@@ -584,7 +584,7 @@ pub(super) fn drive(
 
     // Input: the cursor's, past the dead-zone. The skip is the Esc router's decision, taken with
     // the cursor already checked there; inside the dead-zone the press does nothing.
-    let input = settled && crate::state::cursor_locked(cursor);
+    let input = settled && crate::state::cursor_held(cursor);
     let skip = settled
         && escape
             .as_deref()

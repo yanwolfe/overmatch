@@ -160,7 +160,7 @@ impl Overlays {
     }
 }
 
-/// Shared input license for cursor ownership, `state::cursor_locked`/`PlayerInputSet` and
+/// Shared input license for cursor ownership, `state::cursor_held`/`PlayerInputSet` and
 /// `feed_frame_input`: unfocused, off-match (lobby/connect), or [`Overlay::blocks_input`] means
 /// release the cursor and read no device; `feed_frame_input` decides what the wire carries
 /// instead. Pass live focus separately so the fixed-schedule consumer need not use a stale set
@@ -356,10 +356,10 @@ fn cursor_owner(
     };
     if input_blocked(&overlays, window.focused) {
         // Write the release edge to reconcile requested grab with OS focus loss; repeating it
-        // every blocked frame would mark cursor options changed without a transition.
-        if cursor.grab_mode != CursorGrabMode::None {
-            cursor.grab_mode = CursorGrabMode::None;
-            cursor.visible = true;
+        // every blocked frame would mark cursor options changed without a transition. A lock that the
+        // system refused reads `None` too, with the cursor still hidden.
+        if cursor.grab_mode != CursorGrabMode::None || !cursor.visible {
+            crate::state::release_now(&mut cursor);
         }
         refocus.0 = None; // nothing to (re)grab while blocked
         return;
@@ -668,6 +668,33 @@ mod tests {
             refusal.is_err(),
             "two primary windows must refuse cursor ownership"
         );
+    }
+
+    /// ANOTHER WINDOW GETS THE KEYS: the cursor is given back while the focus is there, also where the system
+    /// had refused the lock, and is held again once the focus is back. Mutants: a release that asks for the
+    /// lock; no re-grab.
+    #[test]
+    fn the_cursor_goes_with_the_focus_and_comes_back_with_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.add_message::<WindowFocused>()
+            .init_resource::<RefocusGrab>()
+            .insert_resource(overlays(&[]))
+            .add_systems(Update, cursor_owner);
+        let window = crate::state::window_with_a_refused_lock();
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let mut held_after = |focused, frames| {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+            (app.world_mut()).write_message(WindowFocused { window, focused });
+            for _ in 0..frames {
+                app.update();
+            }
+            (app.world_mut())
+                .run_system_once(crate::state::cursor_held)
+                .unwrap()
+        };
+        assert!(!held_after(false, 1));
+        assert!(held_after(true, REFOCUS_GRAB_FRAMES));
     }
 
     /// Off the match screen input is blocked whatever is latched, and the default set — the state

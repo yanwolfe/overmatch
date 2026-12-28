@@ -1523,4 +1523,36 @@ mod tests {
         );
         assert_eq!(app.world().resource::<DriveInput>().throttle(), 0.0);
     }
+
+    /// WHAT IS PRESSED DRIVES THE TANK WHILE THE GAME HOLDS THE CURSOR, whatever the system made of the lock: X11
+    /// refuses it to a window that is not shown, and a capture's never is, so its plan's keys would reach no tank.
+    /// Once the cursor is given back, to a menu or to another window, they do not. Mutants: a gate that asks for the
+    /// lock itself; one that is always open.
+    #[test]
+    fn a_held_key_drives_the_tank_while_the_game_holds_the_cursor() {
+        use bevy::window::{CursorOptions, PrimaryWindow};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, core_plugin, client_plugin))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>();
+        crate::gate_player_input(&mut app);
+        let window = crate::state::window_with_a_refused_lock();
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let tank = (app.world_mut())
+            .spawn((TankCommand::default(), Controlled))
+            .id();
+        let press = |app: &mut App, key| {
+            (app.world_mut().resource_mut::<ButtonInput<KeyCode>>()).press(key);
+            app.update();
+            *app.world().get::<TankCommand>(tank).unwrap()
+        };
+        let held = press(&mut app, KeyCode::KeyW);
+        assert!(held.throttle > 0.0, "{held:?}");
+
+        let mut cursor = app.world_mut().get_mut::<CursorOptions>(window).unwrap();
+        crate::state::release_now(&mut cursor);
+        let released = press(&mut app, KeyCode::KeyD);
+        assert_eq!(released.steer, 0.0, "{released:?}");
+    }
 }

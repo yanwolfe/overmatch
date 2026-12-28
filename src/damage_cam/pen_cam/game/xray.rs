@@ -226,7 +226,7 @@ pub(super) fn toggle(
     mut xray: ResMut<XRay>,
 ) {
     let pressed = bindings.is_some_and(|bindings| bindings.xray.just_pressed(&keys, &mouse));
-    if pressed && subject.keyed() && crate::state::cursor_locked(cursor) {
+    if pressed && subject.keyed() && crate::state::cursor_held(cursor) {
         xray.on = !xray.on;
     }
 }
