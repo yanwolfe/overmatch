@@ -51,10 +51,14 @@ pub const TREE_SUFFIX: &str = ".tree.ron";
 /// written file).
 pub(crate) const PLANE_M: f64 = 1.0e-6;
 
+/// The steps [`canon`] rounds to, in one unit of a number (Resolution: a micrometre, a cubic
+/// centimetre, far below anything a player sees).
+const STEPS_PER_UNIT: f64 = 1.0e6;
+
 /// `value` rounded to a millionth of its unit, with `-0.0` made `0.0`, as f32: the canonical
 /// form of every number the bake writes.
 fn canon(value: f64) -> f32 {
-    let rounded = (value * 1.0e6).round() / 1.0e6;
+    let rounded = (value * STEPS_PER_UNIT).round() / STEPS_PER_UNIT;
     if rounded == 0.0 { 0.0 } else { rounded as f32 }
 }
 

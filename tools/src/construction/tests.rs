@@ -141,8 +141,10 @@ fn the_chunks_tile_each_element() {
             let run = &asset.chunks[first as usize..end as usize];
             let sum: f32 = run.iter().map(|chunk| chunk.volume_m3).sum();
             let whole = piece.solid.volume() as f32;
+            // The writer rounds each chunk's volume, by half a step at most.
+            let rounding = run.len() as f32 * 0.5 / STEPS_PER_UNIT as f32;
             assert!(
-                (sum - whole).abs() <= 1e-4 * whole,
+                (sum - whole).abs() <= 1e-4 * whole + rounding,
                 "{id}: {} chunks sum to {sum} m³ of {whole}",
                 element.name
             );
