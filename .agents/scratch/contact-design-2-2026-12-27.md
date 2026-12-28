@@ -1,6 +1,6 @@
 # Contact, second design: tank and ground from one bake (2026-12-27, #523)
 
-A video game's looks, game state only. Paper: nothing here is in the game. It replaces the ground part of [the first design](contact-design-2026-12-26.md); the last section says what still holds there. Chosen from three drafts written without sight of each other, then attacked and corrected.
+A video game's looks, game state only. Steps 1 to 3 are built (`src/contact_shade.rs`, `assets/shaders/contact.wesl`); step 4 is not. It replaces the ground part of [the first design](contact-design-2026-12-26.md); the last section says what still holds there. Chosen from three drafts written without sight of each other, then attacked and corrected.
 MEASURED = timed or counted today; DERIVED = worked out from such numbers; READ = seen in source; GUESS = neither.
 
 ## For the owner
@@ -10,7 +10,7 @@ MEASURED = timed or counted today; DERIVED = worked out from such numbers; READ 
 3. **In which light:** clear on a grey day and in the tank's own shadow. In today's low sun, sunlit ground at the track's foot loses only about 5 %, because contact dims the sky's light and never the sun's.
 4. **When:** after the first step of the new tank surfaces. Tank, tracks, hit marks, ground and Garage come in one build, shown in today's light and in a grey noon, so you judge the whole and not a part.
 5. **What changed and why:** the first patch cost 0.7 to 1.3 ms a frame against a line of 0.2, because the ground worked out an exact formula for every tank in the area. Now the tank's build works it out once and the game only looks it up.
-6. **Not certain: the price.** It may come out over the line, so a test comes before anything is built. If it is over, the ground pays first: its dark gets softer and a little too strong right at the track. The tank's own gaps stay as they are.
+6. **Not certain: the price.** On the Mac it came out at 0.19 ms against a line of 0.20, too rough to say on which side. It lands so; a rented graphics card's reading follows and decides about LOW. If it is over, the ground pays first: its dark gets softer and a little too strong right at the track. The tank's own gaps stay as they are.
 7. **Still missing:** tanks do not darken rubble, walls, grass or each other. A tank on rubble will show bright stones against a dark belly. That picture will be among the ones you see, so you can say if it must come sooner.
 
 ## The choice
@@ -55,7 +55,7 @@ MEASURED = timed or counted today; DERIVED = worked out from such numbers; READ 
 **The tank's surface** looks up where each pixel is now, through the live pose of hull or turret, so a spinning wheel carries no shade round. It steps half a cell off the surface first.
 **Belts** do the same in the hull block. Their `MeshTag` already names their table record, so the slot rides in a free `w` of that record's header (READ, `belt_draw.rs`).
 **Hit marks** carry the same tag as the part they sit on and ask at the surface under them. Marks and belts share today's shader with small rubble, which has no slot, so the two that ask push a shader define.
-**The Garage's tank** holds a slot like any other. Its light off the room is sky light to the shader (READ, `garage/eye.rs`), so its nooks go dark too. **The patch under it** has a law of its own today, two crossed strips in `garage/shade.rs`. That goes: the patch becomes one flat square that asks the ground block and draws black as strongly as the sky is hidden. As today, it also dims what the live lamps lay on the floor, whose own light is baked.
+**The Garage's tank** holds a slot like any other. Its light off the room is sky light to the shader (READ, `garage/eye.rs`), so its nooks go dark too. With its armour or running gear off, or a section in it, it is not the tank that was baked: its record says so and its parts are open. **The patch under it** has a law of its own today, two crossed strips in `garage/shade.rs`. That goes: the patch becomes one flat square that asks the ground block and draws black as strongly as the sky is hidden. As today, it also dims what the live lamps lay on the floor, whose own light is baked.
 **A thrown turret** keeps its slot and its block. In step 4 it also gets a small ground block, fitted to all directions because it can land any way up. The hull's ground block keeps the averaged turret: at most .035 off (MEASURED, T-34).
 **The light.** One function, `under_sky`, in `contact.wesl` for all: the parked bounce formula on `diffuse_occlusion`, Bevy's own mirror formula on `specular_occlusion`. Never the sun, no strength slider, no floor. Open ground skips it.
 
@@ -83,15 +83,15 @@ One throwaway build on the M4 at LOW, all readers, arms switched every 2 s insid
 - **Cut A shows no gain** and is not taken on this evidence, though step 0 says to take it when undecided: it measured dearer, not cheaper.
 - **The Mac was not quiet.** Other programs ran beside both rounds, and memory was tight in most of the second. Pairs inside a run take out a slow drift, not a sudden one.
 - **What settles it:** the same build on a rented Linux machine with an NVIDIA T4, which times each pass on the card.
-- **Step 1, the bake, starts before that.** The way as planned, cut A and cut B all read the same block, so it is needed whatever the price says. Steps 2 and 3 wait for the price.
+- **Steps 1 to 3 are built and land without that reading:** 0.19 ms, give or take 0.12 (two standard errors), on the M4 against a line of 0.20. The card's reading follows, and decides about LOW.
 
 ## For the builder
 
 **Table,** one `ShaderBuffer` of fixed size, about 140 KB (DERIVED), written after transforms and visibility settle. In a match something always moves, so it is made, compared, cloned and written whole every frame: 12 µs for the four passes (MEASURED, stand-in). The belts' page is as big. A write of the same size keeps the GPU buffer (READ, `bevy_render` 0.20.1 `storage.rs`). 64 x 64 cells would save 9 µs, but 12 % of open cells would name a far tank instead of 3 % (DERIVED), and the graphics card has less to spare.
 
 ```
-struct Tank  { hull: mat3x4<f32>, turret: mat3x4<f32>, blocks: vec4<u32> }  // world to block frame; hull, turret, ground, thrown turret's ground (0: none)
-struct Block { low: vec3<f32>, cells_per_m: f32, size: vec3<f32>, _a: f32, offset: vec3<f32>, _b: f32 }
+struct Tank  { hull: mat3x4<f32>, turret: mat3x4<f32>, blocks: u32, bared: u32 }  // world to block frame; its kind's hull block, the turret's and the ground's follow; its armour or running gear off, or a section in it, in the Garage
+struct Block { low: vec3<f32>, cells_per_m: f32, size: vec3<f32>, first_layer: f32 }
 struct Contact { cells: array<vec2<u32>, 16384>, tanks: array<Tank, 64>, blocks: array<Block> }
 let near = contact.cells[...];   // 4 m cells, 128 x 128, by whole cell & 127: repeats every 512 m
 ```

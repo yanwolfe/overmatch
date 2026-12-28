@@ -34,6 +34,7 @@ import bevy_pbr::render::{
     pbr_types,
     mesh_view_bindings as view_bindings,
 };
+import super::contact::{ground_open, under_sky};
 import super::terrain_shadow::visibility;
 
 struct TerrainBlendParams {
@@ -481,6 +482,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // direct sunlight, and only that, where ground stands over the ray to the sun. They are sun
     // shadows like any other, so they lapse with them where the sun casts none (Shadows Off).
     pbr_input.directional_shadow_factor = sun * visibility(pbr_input.world_position.xyz);
+    // The tanks near take of the sky's light, and only that.
+    under_sky(&pbr_input, ground_open(pbr_input.world_position.xyz, pbr_input.N, masks_sampler));
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

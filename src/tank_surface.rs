@@ -71,8 +71,10 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
 use crate::assets::PresentationLoads;
+use crate::contact_shade;
 use crate::keyed_map::KeyedMap;
 use crate::kind::livery::{Livery, Number};
+use crate::kind::look::WITH_ITS_SCENE;
 use crate::kind::{Kind, Look};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
@@ -554,6 +556,11 @@ pub(crate) struct TankSurface {
     pub terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub terrain_shadow: TerrainShadowUniform,
+    /// What its own tank leaves of the sky's light ([`contact_shade`]).
+    #[storage(152, read_only)]
+    pub contact_table: Handle<ShaderBuffer>,
+    #[texture(153, dimension = "3d")]
+    pub contact_blocks: Handle<Image>,
 }
 
 #[cfg(test)]
@@ -563,7 +570,7 @@ impl TankSurface {
         self.params.flags & FLAG_PAINT != 0
     }
 
-    /// Every image the surface binds, the terrain's shadow aside.
+    /// Every image the surface binds, the terrain's shadow and the contact shade's aside.
     pub(crate) fn images(&self) -> impl Iterator<Item = &Handle<Image>> {
         let relief = [&self.visual_normal, &self.visual_arm];
         [&self.visual_albedo, &self.noise, &self.marks]
@@ -786,6 +793,8 @@ fn blank(
         cut: default(),
         terrain_shadow_field: None,
         terrain_shadow: default(),
+        contact_table: contact_shade::TABLE,
+        contact_blocks: contact_shade::BLOCKS,
     }
 }
 
@@ -933,8 +942,7 @@ fn dress(
     let Ok(shown) = tanks.get(landed.entity) else {
         return; // No tank: a round, a prop, or a model an instrument shows bare.
     };
-    let (look, slot) =
-        shown.expect("a tank takes look and slot with its scene, in one batch (`kind::look`)");
+    let (look, slot) = shown.expect(WITH_ITS_SCENE);
     for entity in scenes.iter_instance_entities(landed.instance_id) {
         let Ok((node, original)) = primitives.get(entity) else {
             continue; // A node.

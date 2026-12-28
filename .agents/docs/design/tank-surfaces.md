@@ -213,7 +213,8 @@ setting and no level of detail may change the marks' filtering or their contrast
   primitive whose material names no visual (the collision and shadow proxies, the crew boxes; the
   exporter refuses any other, `L1.SUBSTANCE_IDENTITY`) keeps the glb's own, as the bare track shoes
   do, which nothing draws: the belt draws the shoe. The baked terrain shadow (`terrain_shadow`) falls
-  on every surface; the crew boxes, inside a closed hull, go without. LOD rungs wear their source primitive's
+  on every surface, and what the tank hides of its own sky darkens it (`contact_shade`, found by the
+  same slot and frame); the crew boxes, inside a closed hull, go without either. LOD rungs wear their source primitive's
   material (`geometry_lod`), and the pen cam's x-ray dresses and restores the surface material like
   the standard one.
 - **Loading.** The marks and the maps of every kind a client can show are asked for at startup and

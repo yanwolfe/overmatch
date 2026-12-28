@@ -360,6 +360,8 @@ pub(crate) fn spawn_environment(
                     prints_world: prints.world.clone(),
                     terrain_shadow_field: shadow.field.clone(),
                     terrain_shadow: shadow.uniform,
+                    contact_table: crate::contact_shade::TABLE,
+                    contact_blocks: crate::contact_shade::BLOCKS,
                 },
             });
             // The world layer spans the square the material's `print_world` lane maps it over.

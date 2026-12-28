@@ -1,0 +1,135 @@
+import constants::MATERIAL_BIND_GROUP;
+
+// The contact shade (`src/contact_shade.rs`, which owns the table and the texture): how much of the
+// sky's light the tanks leave to a point, and what that does to its light. One law for the ground,
+// the tanks' surfaces, their belts, the marks on them and the Garage's floor.
+
+import bevy_pbr::render::pbr_lighting::perceptualRoughnessToRoughness;
+import bevy_pbr::render::pbr_types::PbrInput;
+
+// One shown tank, at its slot. `hull` and `turret`: the rows that take a place in the world into the
+// hull's and the turret node's frames. `blocks`: its kind's hull block; the turret's and the ground's
+// follow it. `bared`: not 0 while the tank is not whole, as it was baked.
+struct Tank {
+    hull: mat3x4<f32>,
+    turret: mat3x4<f32>,
+    blocks: u32,
+    bared: u32,
+}
+
+// One block of the texture, in the frame it is fixed to: its lowest corner (m), its cells per metre,
+// its size (cells) and its lowest layer.
+struct Block {
+    low: vec3<f32>,
+    cells_per_m: f32,
+    size: vec3<f32>,
+    first_layer: f32,
+}
+
+// `cells`: squares of the world, by whole cell & 127, so they repeat. Bit `s` of a cell's 64 names the
+// tank in slot `s`, whose block refuses what only the repeat brought in.
+struct Contact {
+    cells: array<vec2<u32>, 16384>,
+    tanks: array<Tank, 64>,
+    blocks: array<Block>,
+}
+
+@group(MATERIAL_BIND_GROUP) @binding(152) var<storage, read> contact_table: Contact;
+// The pictures of the open sky (`scripts/tank/openness.py`), x across, z down and height in layers. A
+// texel's `a` and its rgb, stretched to −1..1, are the `a` and `b` of `open = a + b · normal`.
+@group(MATERIAL_BIND_GROUP) @binding(153) var contact_blocks: texture_3d<f32>;
+
+// `ACROSS` and one over `CELL_M` of `src/contact_shade.rs`.
+const ACROSS: u32 = 128u;
+const CELLS_PER_M: f32 = 0.25;
+
+// The open share at `place` facing `normal`, both the world's, by `block`, into whose frame `rows`
+// take them; asked `off` cells off the surface. Outside the block is open. The clamp keeps the read
+// off the block's neighbours, so any filtering sampler does.
+fn open_in(
+    block: u32,
+    rows: mat3x4<f32>,
+    place: vec3<f32>,
+    normal: vec3<f32>,
+    off: f32,
+    filtering: sampler,
+) -> f32 {
+    let facing = vec4<f32>(normal, 0.0) * rows;
+    let size = contact_table.blocks[block].size;
+    let cell = (vec4<f32>(place, 1.0) * rows - contact_table.blocks[block].low)
+        * contact_table.blocks[block].cells_per_m + facing * off;
+    let within = min(cell, size - cell);
+    if min(within.x, min(within.y, within.z)) < 0.0 {
+        return 1.0;
+    }
+    let texel = clamp(cell, vec3<f32>(0.5), size - vec3<f32>(0.5))
+        + vec3<f32>(0.0, contact_table.blocks[block].first_layer, 0.0);
+    let share = textureSampleLevel(
+        contact_blocks,
+        filtering,
+        texel.xzy / vec3<f32>(textureDimensions(contact_blocks)),
+        0.0,
+    );
+    return saturate(share.a + dot(share.rgb * 2.0 - vec3<f32>(1.0), facing));
+}
+
+// What the tank in `slot` leaves the ground at `place` facing `normal`.
+fn ground_open_under(slot: u32, place: vec3<f32>, normal: vec3<f32>, filtering: sampler) -> f32 {
+    let ground = contact_table.tanks[slot].blocks + 2u;
+    return open_in(ground, contact_table.tanks[slot].hull, place, normal, 0.0, filtering);
+}
+
+// What every tank near leaves of what the others left.
+fn ground_open(place: vec3<f32>, normal: vec3<f32>, filtering: sampler) -> f32 {
+    let at = vec2<u32>(vec2<i32>(floor(place.xz * CELLS_PER_M)) & vec2<i32>(127));
+    let near = contact_table.cells[at.y * ACROSS + at.x];
+    var open = 1.0;
+    for (var word = 0u; word < 2u; word++) {
+        var bits = near[word];
+        while bits != 0u {
+            let slot = word * 32u + firstTrailingBit(bits);
+            bits &= bits - 1u;
+            open *= ground_open_under(slot, place, normal, filtering);
+        }
+    }
+    return open;
+}
+
+// What the tank in `slot` leaves a part of its own, now at `place` facing `normal`: by the turret's
+// block for what rides the turret, else by the hull's. Slot 0 is no tank: open, and so is every part of
+// a bared one. Half a cell off the surface, or the cells behind it would shade it.
+fn part_open(
+    slot: u32,
+    rides_turret: bool,
+    place: vec3<f32>,
+    normal: vec3<f32>,
+    filtering: sampler,
+) -> f32 {
+    if slot == 0u || contact_table.tanks[slot].bared != 0u {
+        return 1.0;
+    }
+    let hull = contact_table.tanks[slot].blocks;
+    if rides_turret {
+        return open_in(hull + 1u, contact_table.tanks[slot].turret, place, normal, 0.5, filtering);
+    }
+    return open_in(hull, contact_table.tanks[slot].hull, place, normal, 0.5, filtering);
+}
+
+// Leave the surface `open` of the sky's light, and never touch the sun's. What light gets in goes on
+// between the surface and what covers it, which is taken to have the surface's own colour. The mirror
+// image's share is bevy's own estimate from the open share (`pbr_fragment.wesl`, Lagarde and de
+// Rousiers 2014).
+fn under_sky(pbr_input: ptr<function, PbrInput>, open: f32) {
+    if open >= 1.0 {
+        return;
+    }
+    let albedo = (*pbr_input).material.base_color.rgb;
+    // The least: a white surface that gets no light would be 0 / 0, which bloom spreads.
+    let kept = max(vec3<f32>(1.0) - albedo * (1.0 - open), vec3<f32>(1e-4));
+    let bounced = vec3<f32>(open) / kept;
+    (*pbr_input).diffuse_occlusion = (*pbr_input).diffuse_occlusion * bounced;
+    let roughness = perceptualRoughnessToRoughness((*pbr_input).material.perceptual_roughness);
+    let facing = max(dot((*pbr_input).N, (*pbr_input).V), 0.0001);
+    let mirrored = saturate(pow(facing + open, exp2(-16.0 * roughness - 1.0)) - 1.0 + open);
+    (*pbr_input).specular_occlusion = (*pbr_input).specular_occlusion * mirrored;
+}

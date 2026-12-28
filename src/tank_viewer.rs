@@ -15,6 +15,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bevy::app::SceneSpawnerSystems;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
@@ -70,6 +71,30 @@ impl Opening {
     /// Whether the tank's inside can be seen.
     fn is_open(&self) -> bool {
         self.ajar || !self.off.is_empty() || self.section.depth > 0.0
+    }
+
+    /// Whether the tank is bared ([`Bared`]).
+    fn is_bared(&self) -> bool {
+        let outside = [Layer::Armour, Layer::Gear];
+        outside.iter().any(|layer| self.off.contains(layer)) || self.section.depth > 0.0
+    }
+}
+
+/// Which tank is bared: its armour or its running gear is off, or a section is in it. Light then falls where
+/// the whole tank lets none.
+#[derive(SystemParam)]
+pub(crate) struct Bared<'w, 's> {
+    viewed: Query<'w, 's, (), With<Viewed>>,
+    /// `None` where no viewer is mounted, and so no tank on view.
+    opening: Option<Res<'w, Opening>>,
+}
+
+impl Bared<'_, '_> {
+    pub(crate) fn has(&self, tank: Entity) -> bool {
+        self.viewed.contains(tank)
+            && (self.opening.as_ref())
+                .expect("a tank comes on view where the viewer is mounted")
+                .is_bared()
     }
 }
 
@@ -266,5 +291,24 @@ fn show(
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tank keeps its shade while its outside is whole: with its crew away it looks from outside as it did.
+    /// Mutant: whatever shows the inside bares the tank too.
+    #[test]
+    fn what_is_off_inside_does_not_bare_a_tank() {
+        let without = |layer| Opening {
+            off: BTreeSet::from([layer]),
+            ..default()
+        };
+        let crew = without(Layer::Crew);
+        assert_eq!((crew.is_open(), crew.is_bared()), (true, false));
+        assert!(without(Layer::Armour).is_bared());
+        assert!(!Opening::default().is_bared());
     }
 }

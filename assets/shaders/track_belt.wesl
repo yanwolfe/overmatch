@@ -4,15 +4,15 @@ import constants::MATERIAL_BIND_GROUP;
 // table.
 //
 // Every material that draws a belt mesh (`track::belt_draw`) binds a table page at binding 100 of
-// its material group and imports this file. A belt's block starts at the record its `MeshTag`
-// names: four header records (the mesh -> canonical rotation's columns in `xyz`, then the canonical
-// origin in `xyz` and the shoe's lateral centre in `w`), then one span per material link. The
-// placement is the CPU placer's (`track::link_view::link_transform`): a mesh-space point `p` of
-// link `l` lands at `swing(correction * (p - origin), dir) + anchor`, where the span `(a, b)` is
-// the link's two pin joints in side-plane `(z, y)`, `anchor = (lateral_x, mid.y, mid.x)` with
-// `mid = (a + b) / 2`, and the swing is the rotation about the belt's lateral axis that carries
-// canonical `+z` onto the unit chord `dir = (b - a) / |b - a|`. A shoe is never stretched to its
-// chord or bent along the route.
+// its material group and imports this file. A belt's block starts at the record its `MeshTag` names:
+// four header records (the mesh -> canonical rotation's columns in `xyz`, the first's `w` the slot
+// of the belt's tank; then the canonical origin in `xyz` and the shoe's lateral centre in `w`), then
+// one span per material link. The placement is the CPU placer's
+// (`track::link_view::link_transform`): a mesh-space point `p` of link `l` lands at
+// `swing(correction * (p - origin), dir) + anchor`, where the span `(a, b)` is the link's two pin
+// joints in side-plane `(z, y)`, `anchor = (lateral_x, mid.y, mid.x)` with `mid = (a + b) / 2`, and
+// the swing is the rotation about the belt's lateral axis that carries canonical `+z` onto the unit
+// chord `dir = (b - a) / |b - a|`. A shoe is never stretched to its chord or bent along the route.
 
 import bevy_pbr::render::mesh_functions::get_tag;
 
@@ -37,6 +37,11 @@ fn belt_at(instance_index: u32) -> Belt {
         placement.xyz,
         placement.w,
     );
+}
+
+// The slot of the tank whose belt the mesh instance `instance_index` draws (`src/tank_slot.rs`).
+fn belt_slot(instance_index: u32) -> u32 {
+    return u32(belt_table[get_tag(instance_index)].w);
 }
 
 // A span's unit chord in side-plane `(z, y)`; a zero chord keeps canonical `+z` on the belt's `+z`.
