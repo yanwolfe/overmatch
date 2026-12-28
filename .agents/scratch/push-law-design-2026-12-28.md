@@ -1,6 +1,6 @@
 # How building parts give way when pushed: one law
 
-The game's buildings, game state only. A design, not built. It answers the three causes in `post-frame-2026-12-28.md` and takes over the spent-joint work of #514 (branch `park/spent-joints`).
+The game's buildings, game state only. A design. Steps 1 to 3 were built and are parked; section 10 says what is missing. It answers the three causes in `post-frame-2026-12-28.md` and takes over the spent-joint work of #514 (branch `park/spent-joints`).
 
 **Reading the numbers.** MEASURED names its run or paper. DERIVED here means worked by hand from the baked constructions with today's strengths and energies, unless it says otherwise; the hand model gives 740,230 N where the game logged 740,489, and 663,479 where it logged 663,837. A tick is 1/32 s. "Clamp" is the friction and weight on a joint once its bond is gone.
 
@@ -159,5 +159,77 @@ No new authored number. Strengths, energies and friction are the ones in the dat
 - **A dragged block is not drawn moving**: it stands, then comes loose from its old place.
 - **A piece touching plate and post presses them as one block**, so one shove can take both.
 - **Tick cost is untested.** A direction prices one way instead of up to 14 (MEASURED ledger), but broken houses stand longer and a collapse takes more solves.
-- **A blow still opens a resting joint for good** (#575): not touched here.
+- **An opened resting joint never shuts again** (#575): not touched by the rules above, and it stopped the building. Section 10.
 - Everything in sections 3 and 4 that is DERIVED is a hand calculation with loads shared by column height, not the game's own solve.
+
+## 10. Resting joints: the missing piece (#575)
+
+Steps 1 to 3 were built and stopped here (`park/push-law`, `park/push-law-try`). This section is a design; nothing in it is built.
+
+**What went wrong.** A block that a push has paid for but not freed stands on dry joints, which walls did not have before. The support solve opens a dry joint that lifts, tips or slides, and never shuts it again. MEASURED, 8 gable rams of the hall an arm (runs 52277626738 and 52286454569):
+
+| | main | the law, steps 1 to 3 | the same, paid joints hidden from the support solve |
+|---|---|---|---|
+| Hall left in place, median | 0.877 | 0.718 | 0.881 |
+| Roof down | 0 of 8 | 7 of 8 | 0 of 8 |
+| Mean tick | 3.9 ms | 7.9 ms | 3.8 ms |
+
+A second drive of the middle arm counted what opens (run 52294634578, roof down in 6 of 8). 1,934 joints parted, broken bonds included, and **none under a blow**: the blow of #575 is not the cause here. But 641 of them, 33 %, are pressed shut by the very field the tick settled on.
+
+**Why: the contact is solved half way.** `settle_contacts` solves, opens every face that pulls or tips in that field, all at once, and solves again until none is left. Nothing may shut, so the end depends on the way there. A separate port of the hall at the scale of its pieces was run on 46 recorded ticks (DERIVED; it takes a joint for bonded unless the trace shows it dry):
+
+| Rule | Shut, of the 286 faces the game opened | Open though pressed, of all open | Passes: median, 9 in 10, most |
+|---|---|---|---|
+| One way, all at once (the game's rule) | 145 | 561 of 1,450 | 6, 11, 16 |
+| One way, worst first | 158 | 341 of 1,274 | 20, 52, 249 |
+| Both ways, no friction | 166 | 31 of 1,168 | 6, 19, 300 |
+| Both ways, friction in rounds | 191 | 31 of 1,092 | 30, 141, 2,410 |
+
+The two one-way orders end differently in 32 of the 46 ticks. Main is hardly touched: its support solve opens 0 to 5 joints in a drive through the long wall. There the push itself carries the roof off (section 1, causes 1 and 3).
+
+**The missing truth.** A dry joint has no bond to lose, only pressing and friction. "Open" is what this tick's load makes of it, not something it remembers. Parts that stand do not move in this game, so no gap between them needs remembering until one leaves.
+
+**The law**
+
+- **Bearing.** A dry joint presses or is open, never both: `N ≥ 0`, `g ≥ 0`, `N · g = 0`, with `N` its force (N) and `g` the gap in the solved field (m). Friction holds up to `μN`. A solve opens the faces that pull and shuts those that would overlap, until neither is left. The last tick's answer is its first guess, no more.
+- **Parting.** A joint is separated when a part leaves. Nothing else separates it.
+- **A blow pays as a push does.** An impulse `J` (N s) on a plug of mass `M` (kg) brings at most `½J²/M` (J). It pays bonds, then rub, through `spent` and `slid` (rules C and D). What is left is speed. Above the landing law's rest speed (0.15 m/s) the part leaves; below it, the part stays and its joints bear. Thrown up at that speed, it is back in its seat after 31 ms, one tick (DERIVED).
+
+**Can a face open and shut for ever?** Yes. Without friction there is one answer, the lowest energy, and a known guard finds it: change all wrong faces at once while their number falls, else only the first by index (Murty; Júdice and Pires 1994). Friction takes that proof away: with slips that only advance, 4 of the first 5 ticks tried still circled after 400 passes. The known way is rounds: hold each face's friction limit, solve that, renew the limits from the new pressing. It is proven only for small friction. In the port it ended in 42 of 46 ticks, after 3 rounds in the median.
+
+**What goes.** "Separation is permanent" between standing parts; the slips kept as state (`Assessment::slipping`); the blow's column in the contact verdict; separation records where nothing leaves. No authored number is added.
+
+**What a burst can still throw.** Any loose part it lifts at 0.15 m/s: 0.75 N s for a 5 kg tile. Level, a dry wall block must slide 0.25 m: 655 N s for 367 kg with nothing on top. An 88 mm AP round's 202 N s moves it 2.4 cm; `slid` keeps that, so the eleventh round pushes it out (DERIVED, friction 0.65).
+
+**By hand: the roof in the 8 gable rams.** The two inner walls carry the ridge over breaches 2.3 to 5.2 m wide (DERIVED, on the third arm's breaches).
+
+| Wall over the breach | Inner north | Inner south | Verdict |
+|---|---|---|---|
+| Keeps its bonds: stress over tensile strength | 0.13 to 0.38 | 0.09 to 0.26 | stands |
+| All dry: piers against tipping, margin | 2.0 to 5.8 | 1.8 to 9.9 | stands |
+| All dry: friction over thrust, top course | 0.50 to 1.04 | 0.60 to 1.27 | slides in 7 of 8 |
+
+So the piers should stand, yet half of the dry openings before the roof goes are in them (775 of 1,541, MEASURED). **The roof is not proven.** It stands if the wall over the breach keeps most of its bonds, and how much of that wall is dry was not measured.
+
+**By hand: the board wall's 12 rests** (DERIVED). An 88 mm AP round at a board brings 0.44 J to 270 kg, 0.06 m/s: no rest opens, and the post feet keep 570 N instead of 2,648 N. At a post it brings 76 J to the whole wall, against 282 J for five feet: the wall stays, though the struck post, which alone could take 1.9 kJ, may lose its foot.
+
+**The tick.** A pass costs the game about 0.6 ms (MEASURED, a loose fit). A solving tick takes 1 pass on main and 2 in the middle arm (medians). In the port, friction rounds take five to seven times the passes of the one-way rule. With the walls standing about 41 ticks a drive solve, not 262, so the mean would be about 4.3 ms against 7.9. But a heavy tick could take 50 passes, 30 ms, which is the whole tick (ESTIMATE, `perf` build, not the game's host). Cost is what could sink this; the first guess is meant to cut it, untested.
+
+**When it would be wrong**
+
+- The gable rams still drop the roof. Then rule D leaves too much dry, and the unfinished solve is not the cause.
+- The rounds do not end, or the same load gives two answers.
+- A wall shoved 2 cm out of line still bears on its whole face. If that shows, the face that bears is the overlap `slid` leaves.
+- The wrong mass is taken for a blow: the struck post alone or the whole wall is 1.9 kJ against 76 J.
+
+**What the owner would see, and is it worth landing?** MEASURED, main against the law as built (`release` build, runs 52286596538 and 52286616095):
+
+| | main | steps 1 to 3 |
+|---|---|---|
+| Long wall of the hall: half the roof or more lost | 2 of 5 | 0 of 5 |
+| Gable of the hall: the same | 0 of 5 | 5 of 5 |
+| Village houses: tanks held to the end of the 45 s | 3 of 20 | 0 of 20 |
+| Village houses: half the roof or more lost | 0 of 20 | 6 of 20 |
+| Village houses: worst tick of all drives | 14.5 ms | 82.4 ms |
+
+Through the hall's long wall, the roof stays on, where today it is sometimes torn off. A tank that comes to rest against a wall works its way through in a second or two (DERIVED, section 4), where today it can stand there for good. Both can be seen, so the law is worth landing, but only with this section solved: as built it drops more roofs than it saves. Rule I alone gives neither: 3 of 19 tanks held, and 3 of 5 long-wall drives lose half the roof. Not measured: a slow hull against a wall's end, tanks resting on stumps, the ticks of five houses at once.
