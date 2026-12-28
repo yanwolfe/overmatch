@@ -37,6 +37,14 @@
         droop: (0.2, Taste("straw: how much of its height a strip that leans as far as it is tall may lose at its tip")),
         round: (0.4, Taste("straw: how much paler than its middle one edge of a strip is, and how much darker the other, so that it is no flat paper")),
     ),
+    // The dead grass between the tufts, which the ground alone draws: its scan's crevices once more, `times` as
+    // large, are the holes in it.
+    mat: (
+        times: (15.0, Taste("matted straw: how many times their size the scan's crevices are its holes, a hand wide and more")),
+        over_m: (0.9, Taste("matted straw: how wide the places are where it lies more open, or closer")),
+        opens: (0.08, Taste("matted straw: how much deeper every crevice is where it lies most open, in the scan's own occlusion")),
+        deep: (0.4, Taste("matted straw: how much darker than the mean its holes are, and how much lighter its lumps")),
+    ),
     // A strip's tone runs from grey over dry to bleached, 0 to 1: `from`, more where the ground's own tone is
     // lighter, and a part by chance.
     tones: (

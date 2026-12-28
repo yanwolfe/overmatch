@@ -18,6 +18,7 @@ LOW, eye 4.5 m up, 25 cm tuft (DERIVED). "Closed" is the share of gaps hidden by
 ## How it is drawn
 
 - **Ground.** Dead grass is one mask layer of `terrain_blend.wesl`, mixed toward the tufts' mean tone by closed = 1 − e^(−density × width × height × cot(view angle to the surface)); 2 × 0.30 × 0.25 = 0.15. The layer's picture must itself average to matted straw: a bank facing you at 20° closes only 34 %.
+- **The mat.** Between the tufts lie lumps of dead grass, a hand to a metre wide, with dark holes; they make the field, and the tufts only finish it. The ground's scan has none: it is evened over 1.5 cm, since its marks would repeat every 2 m, and the map's straw picture starts at 1.46 m a spot. So the scan's own crevices are read once more, 15 times as large, and one noise 0.9 m wide opens the mat more in some places. Both work inside the tone's gain, which keeps its mean, and fade to it by the scan's mips. The cost: one sample and one noise a pixel of grass, about 90 scalar operations (DERIVED, counted in the source), no picture and no binding more.
 - **Tufts.** Opaque strips, placed by a table record in the vertex shader, as small rubble is (`crumbs/draw.rs`), under the existing `terrain_shadowed.wesl`. They take the ground's normal, receive shadows and muzzle light, and cast nothing. Dark roots fade by (1 − closed).
 - **Thinning, one law.** The share that stands is min(1, 20/distance), ramped to zero from 140 to 200 m for tall straw and from 28 to 42 m for short. Each tuft has a rank, shrinks as density falls to it, and goes below two LOW pixels tall. Ends are scattered, so no ring.
 - **Strips.** 2 cm wide, never under 2.06 mm per metre of distance (two LOW pixels), turned to the eye. Eight bent strips (three triangles each) to 16 m, six straight ones (one each) beyond. The bend and spare strips fade out from 12 to 16 m. One edge of a strip is paler than its middle and the other darker, or it reads as folded paper; a second joint would add two vertices to every strip near by.
@@ -86,6 +87,7 @@ LOW's promise cannot include grass until a GTX 1650 is timed.
 - **Sliced far grass:** no published cost found.
 - **Places hashed in the shader:** repeats the height law.
 - **A grass setting:** players would see different things.
+- **A picture of flattened tufts for the mat** (8.8 m, as the page's): nearer the page's look, but one more picture and binding for what the scan's crevices give.
 
 ## Sources
 

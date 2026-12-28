@@ -472,37 +472,40 @@ fn water_and_snow_lie_between_the_tufts_near_and_far() {
 /// ON GRASS THE MAP'S PICTURE ALONE SAYS HOW LIGHT THE GROUND IS: the patches of noise, which know nothing
 /// of the straw, turn its hue there and no more, and a tone of 1 leaves the ground as its pack is, in every
 /// crevice. A tone's mean over the crevices is the tone, so a meadow is as light near by as from afar, and
-/// a spot, dark or pale, is darkest in its crevices, so its edge is no soft stain. Where nothing grows the
-/// patches keep their light, or a road would be one smooth band. Mutant: that light left on the grass, and
-/// a slope reads as dunes.
+/// a spot, dark or pale, is darkest in its crevices, so its edge is no soft stain; the mat has holes on ground of
+/// any tone, and takes no light from it either. Where nothing grows the patches keep their light, or a road would
+/// be one smooth band. Mutants: that light left on the grass, and a slope reads as dunes; a mat that only darkens,
+/// and a ring of paler grass walks ahead of the player where its holes are too small to see.
 #[test]
 fn the_picture_alone_lights_the_grass() {
     let params = look(0.0, 0.0);
-    // FIXTURE: tones of 0.67 and 1.5, and a crevice of half the depth past which none is darker.
+    // FIXTURE: tones of 0.67 and 1.5, a mat on ground of tone 1, and a crevice of half the depth past which none
+    // is darker.
     let results = evaluate_look(
         "let crevice = 0.5 / blend.pattern.z;
-    var tones = array(0.67, 1.5, 1.0);
-    for (var i = 0u; i < 3u; i++) {
-        result[i] = vec4(tone_gain(tones[i], -crevice), tone_gain(tones[i], 0.0),
-            tone_gain(tones[i], crevice), tones[i]);
+    var tones = array(0.67, 1.5, 1.0, 1.0);
+    var mats = array(0.0, 0.0, 0.4, 0.0);
+    for (var i = 0u; i < 4u; i++) {
+        result[i] = vec4(tone_gain(tones[i], -crevice, mats[i]), tone_gain(tones[i], 0.0, mats[i]),
+            tone_gain(tones[i], crevice, mats[i]), tones[i]);
     }
     for (var i = 0u; i < 4u; i++) {
         let value = vec2(select(-1.0, 1.0, i < 2u), select(-1.0, 1.0, i % 2u == 0u));
         let gain = patch_gain(value, 1.0);
-        result[3u + i] = vec4(dot(gain, LUMINANCE), gain.b / gain.r,
+        result[4u + i] = vec4(dot(gain, LUMINANCE), gain.b / gain.r,
             dot(patch_gain(value, 0.0), LUMINANCE), 0.0);
     }",
         &params,
-        7,
+        8,
     );
-    for [clear, mean, deep, tone] in &results[..2] {
+    for [clear, mean, deep, tone] in &results[..3] {
         assert!((mean - tone).abs() < 1e-5, "{results:?}");
         assert!((clear + deep - 2.0 * tone).abs() < 1e-5, "{results:?}");
         assert!(deep < mean, "{results:?}");
     }
-    let plain = results[2].iter().all(|gain| (gain - 1.0).abs() < 1e-5);
+    let plain = results[3].iter().all(|gain| (gain - 1.0).abs() < 1e-5);
     assert!(plain, "{results:?}");
-    let patches = &results[3..];
+    let patches = &results[4..];
     for [light, ..] in patches {
         assert!((light - 1.0).abs() < 1e-5, "{patches:?}");
     }

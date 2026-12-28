@@ -38,6 +38,7 @@ pub(super) struct Look {
     pub(super) bunches: Bunches,
     pub(super) lay: Lay,
     strips: Strips,
+    mat: Mat,
     tones: Tones,
     /// How wide a tuft is to whoever looks across it, m.
     hides_m: Sourced<Positive>,
@@ -149,6 +150,19 @@ struct Tones {
     foot: Sourced<Share>,
 }
 
+/// The dead grass between the tufts, matted, which the ground alone draws (`terrain_blend.wesl`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mat {
+    /// How many times their size the crevices of the ground's scan are laid over it once more.
+    times: Sourced<Positive>,
+    /// How wide the places are where it lies more open, or closer, and how much deeper a crevice is there.
+    over_m: Sourced<Positive>,
+    opens: Sourced<Amount>,
+    /// How far its holes darken the ground, and as far its lumps lighten it.
+    deep: Sourced<Share>,
+}
+
 impl Look {
     pub(super) fn shipped() -> Self {
         let text = include_str!("../../assets/terrain/tufts.ron");
@@ -170,7 +184,7 @@ impl Look {
     /// The lanes of this look on a map that `says` what its picture stands for, on ground of mean albedo
     /// `soil`, in a view that draws no tufts yet.
     pub(super) fn lanes(&self, says: &Says, soil: Vec3) -> StrawLanes {
-        let (strips, tones) = (&self.strips, &self.tones);
+        let (strips, mat, tones) = (&self.strips, &self.mat, &self.tones);
         let [near_m, few_m] = strips.foot_m.0.map(|metres| metres.0);
         let [least, tallest] = strips.uneven.0.map(|share| share.0);
         let [upright, leaning] = strips.lean.0.map(|share| share.0);
@@ -196,6 +210,12 @@ impl Look {
                 says.tall_m.0.0 * self.bunches.gain(0.5, 0.5),
                 says.short_per_m2.0.0,
                 0.5 * (short_m.low + short_m.high),
+            ),
+            mat: Vec4::new(
+                mat.times.0.0.recip(),
+                mat.over_m.0.0.recip(),
+                mat.opens.0.0,
+                mat.deep.0.0,
             ),
             ..default()
         };
@@ -290,6 +310,8 @@ pub(crate) struct StrawLanes {
     /// [`Says`]: `tall_per_m2`, the mean height that `tall_m` makes ([`Bunches::gain`]), `short_per_m2` and the
     /// mean of `short_m`.
     pub(super) full: Vec4,
+    /// [`Mat`]: 1 over `times`, 1 over `over_m`, `opens`, `deep`.
+    pub(super) mat: Vec4,
 }
 
 impl StrawLanes {
@@ -389,6 +411,7 @@ pub(super) mod tests {
             lanes.strip,
             lanes.detail,
             lanes.full,
+            lanes.mat,
         ]
         .map(|lane| format!("vec4{:?}", <(f32, f32, f32, f32)>::from(lane)))
         .join(", ");
