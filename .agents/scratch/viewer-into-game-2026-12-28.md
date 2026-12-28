@@ -52,7 +52,9 @@ One cast yields the main plates on the line in order, each with where the line e
 
 ## Later: the whole viewer
 
-The tank in the Garage gets its inside, and you look around it as on the page: click a part, glide to it, read about it. Most of the page need not be written again. The game has better versions of the shot, the cut and the see-through tank; what it lacks is the drawn inside, the gliding eye and the words. The first step is a measurement, since the inside nearly triples what is drawn for a tank.
+**Not from this page any more:** the eye that glides to a part, and parts that turn see-through by themselves. The owner turned both down (28 December: "remove all the "smart" features"). The page is plain now: drag, wheel and right-drag, eight layers that are there or not, a slice, and a card for the part one clicks, which moves nothing. The tables below were written before that.
+
+The tank in the Garage gets its inside: take layers off, click a part, read about it. Most of the page need not be written again. The game has better versions of the shot, the cut and the see-through tank; what it lacks is the drawn inside and the words. The first step is a measurement, since the inside nearly triples what is drawn for a tank.
 
 ### For the builder
 
