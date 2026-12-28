@@ -33,9 +33,13 @@ struct StrawLanes {
     // What the map's picture of its straw stands for where a channel is full: x: tall tufts a square metre,
     // y: their mean height (m), z: short tufts a square metre. w: the mean height of a short one (m).
     full: vec4<f32>,
-    // The mat's, which the ground alone wears (`terrain_blend.wesl`): x: 1 over `times`, y: 1 over `over_m`,
-    // z: `opens`, w: `deep`.
+    // The mat's, which the ground alone wears (`terrain_blend.wesl`), from here on. x: 1 over `wide_m`, y: 1 over
+    // `again_m`, z: 1 over `over_m`. w: unused.
     mat: vec4<f32>,
+    // x: `clump`, y: `tone`, z: `open`, w: `crevice`.
+    mat_counts: vec4<f32>,
+    // x: `dark`, y: `pale`, zw: `clears`.
+    mat_light: vec4<f32>,
 }
 
 const TURN: f32 = 6.2831853;

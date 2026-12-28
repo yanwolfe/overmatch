@@ -208,7 +208,9 @@ pub(crate) enum PackMap {
     /// Tangent-space normals in the OpenGL convention (+Y green points UP), which bevy and glTF
     /// expect. Poly Haven's `nor_dx` beside it would turn every bump into a dent.
     Normal,
-    /// The glTF-ORM packing: R = ambient occlusion, G = roughness, B = metallic.
+    /// R = ambient occlusion, G = roughness, as glTF packs them. No ground is metal, so B, which would say how
+    /// much is, holds the tufts that lie flat on a pack that grows straw (`scripts/visuals/flattened_tufts.py`),
+    /// and is read on no other.
     Arm,
 }
 

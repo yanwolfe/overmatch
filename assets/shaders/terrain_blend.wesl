@@ -276,21 +276,49 @@ struct Straw {
 // The albedo gain of ground of `tone` in a `crevice` of it. A spot of the picture is over a metre wide and
 // its edge a smooth ramp, which alone reads as a stain. So the further its tone is from 1, dark or pale, the
 // darker its crevices are and the lighter what stands clear of them: a spot is coarser ground, and its edge
-// follows the blades or the clods. Matted grass is at least as coarse as `mat`, whatever its tone. A crevice is 0
-// on the mean, so the mean gain is the tone (DERIVED: within 4 % of it for tones of 0.4 to 2 on the shipped loess
-// and on the shipped grass with its mat, where a pixel spans 4 mm or more).
-fn tone_gain(tone: f32, crevice: f32, mat: f32) -> f32 {
-    let coarse = max(abs(tone - 1.0) / max(tone, 1.0), mat);
+// follows the clods. A crevice is 0 on the mean, so the mean gain is the tone (DERIVED: within 4 % of it for tones
+// of 0.4 to 2 on the shipped loess and grass, where a pixel spans 4 mm or more).
+fn tone_gain(tone: f32, crevice: f32) -> f32 {
+    let coarse = abs(tone - 1.0) / max(tone, 1.0);
     return tone * (1.0 - coarse * clamp(blend.pattern.z * crevice, -1.0, 1.0));
 }
 
-// THE MAT. Dead grass lies in lumps, a hand to a metre wide, with dark holes between them, and nothing else the
-// ground is drawn from is that wide: a scan that grows straw is evened, since its marks would stand in rows,
-// one a repeat, and a spot of the map's straw is over a metre. So the scan's crevices are laid over it once
-// more, many times as large (`lumps`), and a noise opens the mat more in some places than in others. This is how
-// much deeper than the scan's own a crevice is there, at world XZ `p`, by `StrawLanes::mat`.
-fn mat_crevice(mat: vec4<f32>, lumps: f32, p: vec2<f32>, pixel_m: f32) -> f32 {
-    return lumps - mat.z * patch_noise(p * mat.y) * shown(pixel_m * mat.y);
+// Resolution, by eye: how the second copy of the mat's picture hides the repeat of the first. The cosine and the
+// sine of its turn against it, 72 degrees, how far it is moved, in repeats, the periods per metre of the noise by
+// which the two take turns, and how near to 0 that noise is where both are seen.
+const COPY_TURN: vec2<f32> = vec2(0.309, 0.951);
+const COPY_MOVED: f32 = 0.21;
+const COPIES_PER_M: f32 = 0.09;
+const COPIES_MEET: f32 = 0.12;
+
+// THE MAT. Dead grass lies in tufts that the snow pressed flat, a hand to a metre wide, with dark holes between
+// them, and nothing else the ground is drawn from is that wide: a scan that grows straw is evened, since its marks
+// would stand in rows, one a repeat, and a spot of the map's straw is over a metre. So the blue of such a pack's
+// shading picture is a picture of them. This is how far a place at world XZ `p` stands on a tuft, up to 0.5, or in
+// a hole, down to -0.5: by `StrawLanes::mat`, in the arrays' `slice`, `ddx`/`ddy` the screen derivatives of `p`.
+fn clump_at(mat: vec4<f32>, slice: i32, p: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> f32 {
+    let second = smoothstep(-COPIES_MEET, COPIES_MEET, patch_noise(p * COPIES_PER_M));
+    var clump = -0.5;
+    if second < 1.0 {
+        clump += (1.0 - second) * textureSampleGrad(pack_arm_texture, pack_arm_sampler,
+            p * mat.x, slice, ddx * mat.x, ddy * mat.x).b;
+    }
+    if second > 0.0 {
+        let turn = mat2x2<f32>(COPY_TURN, vec2(-COPY_TURN.y, COPY_TURN.x)) * mat.y;
+        clump += second * textureSampleGrad(pack_arm_texture, pack_arm_sampler,
+            turn * p + COPY_MOVED, slice, turn * ddx, turn * ddy).b;
+    }
+    return clump;
+}
+
+// The albedo gain of matted grass on ground of `tone`: on a `clump` of it, where it lies `open`, -1..1, and in a
+// `crevice` of the scan. `counts` and `light` are `StrawLanes::mat_counts` and `mat_light`. A darker place has more
+// holes in it and fewer lumps, and no darker straw, so its edge is ragged and none reads as a stain. From afar the
+// picture is its mean, a clump of 0, and the holes no longer meet their limit: a place of tone 0.8 is then 7 %
+// darker than on the mean near by, and one of 1.2 is 6 % lighter (DERIVED from the picture and the shipped look).
+fn mat_gain(counts: vec4<f32>, light: vec4<f32>, tone: f32, clump: f32, open: f32, crevice: f32) -> f32 {
+    let clear = 0.5 + dot(counts, vec4(clump, tone - 1.0, open, -crevice));
+    return mix(light.x, light.y, smoothstep(light.z, light.w, clear));
 }
 
 // The luminance of linear Rec. 709 colour.
@@ -758,6 +786,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(TERRAIN_BASE_ONLY) {
     painted = vec4(1.0, 0.0, 0.0, 0.0);
 }
+    // Per slot, 1 where the pack is matted: it grows straw, whose lanes hold nothing until it stands, and never
+    // where none does.
+    var matted = vec4(0.0);
+@if(!TERRAIN_NO_GRASS) {
+    matted = select(vec4(0.0), blend.tufted, straw_lanes.mat.x > 0.0);
+}
     // The short side of the pixel on the ground, in the mesh's UV.
     let pixel_uv = min(length(ddx_xz), length(ddy_xz)) * blend.blend_law.w;
     for (var slot = 0u; slot < SLOTS; slot++) {
@@ -782,13 +816,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         occlusion[slot] = arm.r;
         roughness[slot] = roughness_factor * arm.g;
         raw[slot] = weight;
-@if(!TERRAIN_NO_GRASS) {
-        if blend.tufted[slot] * straw_lanes.mat.w > 0.0 {
-            let wide = scale * straw_lanes.mat.x;
-            lumps[slot] = blend.pack_occlusion[slot] - textureSampleGrad(pack_arm_texture,
-                pack_arm_sampler, landed.uv * wide, slice, ddx_uv * wide, ddy_uv * wide).r;
+        if matted[slot] > 0.0 {
+            lumps[slot] = clump_at(straw_lanes.mat, slice, landed_xz, ddx_xz, ddy_xz);
         }
-}
     }
 
     // THE BLEND LAW: bias every weight by its own pack's AO, cut everything more than a window
@@ -843,17 +873,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         straw_spot = textureSampleGrad(straw_texture, masks_sampler, mask_uv,
             ddx_xz * blend.mask_map.xy, ddy_xz * blend.mask_map.xy);
         straw = Straw(grown, min(straw_spot.r + straw_spot.a, 1.0));
-        var deep = crevice;
-        var mat = 0.0;
-@if(!TERRAIN_NO_GRASS) {
+        let tone = picture_tone(straw_spot.b);
+        var gain = tone_gain(tone, crevice);
         // A sole presses it flat.
-        let lies = grown * (1.0 - footprint);
+        let lies = pattern_share(dot(ground, matted)) * (1.0 - footprint);
         if lies > 0.0 {
-            deep += lies * mat_crevice(straw_lanes.mat, lump, world_xz, pixel);
-            mat = lies * straw_lanes.mat.w;
+            let open = patch_noise(world_xz * straw_lanes.mat.z) * shown(pixel * straw_lanes.mat.z);
+            gain = mix(gain, mat_gain(
+                straw_lanes.mat_counts, straw_lanes.mat_light, tone, lump, open, crevice), lies);
         }
-}
-        blended_albedo *= mix(1.0, tone_gain(picture_tone(straw_spot.b), deep, mat), toned);
+        blended_albedo *= mix(1.0, gain, toned);
     }
     patches = patches_at(world_xz, pixel, grown);
     blended_albedo *= patch_gain(patches.value.xy, grown);
@@ -921,7 +950,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4(look.albedo, pbr_input.material.base_color.a);
     pbr_input.N = look.normal;
     pbr_input.diffuse_occlusion = vec3(look.occlusion);
-    // The arrays' B, a pack's metallic, is read nowhere: the ground's is the material's own, 0.
     pbr_input.material.perceptual_roughness = look.roughness;
     pbr_input.material.reflectance = vec3(look.reflectance);
 

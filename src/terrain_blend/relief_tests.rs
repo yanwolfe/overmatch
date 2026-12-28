@@ -471,41 +471,37 @@ fn water_and_snow_lie_between_the_tufts_near_and_far() {
 
 /// ON GRASS THE MAP'S PICTURE ALONE SAYS HOW LIGHT THE GROUND IS: the patches of noise, which know nothing
 /// of the straw, turn its hue there and no more, and a tone of 1 leaves the ground as its pack is, in every
-/// crevice. A tone's mean over the crevices is the tone, so a meadow is as light near by as from afar, and
-/// a spot, dark or pale, is darkest in its crevices, so its edge is no soft stain; the mat has holes on ground of
-/// any tone, and takes no light from it either. Where nothing grows the patches keep their light, or a road would
-/// be one smooth band. Mutants: that light left on the grass, and a slope reads as dunes; a mat that only darkens,
-/// and a ring of paler grass walks ahead of the player where its holes are too small to see.
+/// crevice. A tone's mean over the crevices is the tone, and a spot, dark or pale, is darkest in its crevices, so
+/// its edge is no soft stain. Where nothing grows the patches keep their light, or a road would be one smooth
+/// band. Mutant: that light left on the grass, and a slope reads as dunes.
 #[test]
 fn the_picture_alone_lights_the_grass() {
     let params = look(0.0, 0.0);
-    // FIXTURE: tones of 0.67 and 1.5, a mat on ground of tone 1, and a crevice of half the depth past which none
-    // is darker.
+    // FIXTURE: tones of 0.67 and 1.5, and a crevice of half the depth past which none is darker.
     let results = evaluate_look(
         "let crevice = 0.5 / blend.pattern.z;
-    var tones = array(0.67, 1.5, 1.0, 1.0);
-    var mats = array(0.0, 0.0, 0.4, 0.0);
-    for (var i = 0u; i < 4u; i++) {
-        result[i] = vec4(tone_gain(tones[i], -crevice, mats[i]), tone_gain(tones[i], 0.0, mats[i]),
-            tone_gain(tones[i], crevice, mats[i]), tones[i]);
+    var tones = array(0.67, 1.5, 1.0);
+    for (var i = 0u; i < 3u; i++) {
+        result[i] = vec4(tone_gain(tones[i], -crevice), tone_gain(tones[i], 0.0),
+            tone_gain(tones[i], crevice), tones[i]);
     }
     for (var i = 0u; i < 4u; i++) {
         let value = vec2(select(-1.0, 1.0, i < 2u), select(-1.0, 1.0, i % 2u == 0u));
         let gain = patch_gain(value, 1.0);
-        result[4u + i] = vec4(dot(gain, LUMINANCE), gain.b / gain.r,
+        result[3u + i] = vec4(dot(gain, LUMINANCE), gain.b / gain.r,
             dot(patch_gain(value, 0.0), LUMINANCE), 0.0);
     }",
         &params,
-        8,
+        7,
     );
-    for [clear, mean, deep, tone] in &results[..3] {
+    for [clear, mean, deep, tone] in &results[..2] {
         assert!((mean - tone).abs() < 1e-5, "{results:?}");
         assert!((clear + deep - 2.0 * tone).abs() < 1e-5, "{results:?}");
         assert!(deep < mean, "{results:?}");
     }
-    let plain = results[3].iter().all(|gain| (gain - 1.0).abs() < 1e-5);
+    let plain = results[2].iter().all(|gain| (gain - 1.0).abs() < 1e-5);
     assert!(plain, "{results:?}");
-    let patches = &results[4..];
+    let patches = &results[3..];
     for [light, ..] in patches {
         assert!((light - 1.0).abs() < 1e-5, "{patches:?}");
     }
@@ -517,6 +513,40 @@ fn the_picture_alone_lights_the_grass() {
         (patches[0][2] - patches[3][2]).abs() > 0.1,
         "off the grass the light does: {patches:?}"
     );
+}
+
+/// THE MAT IS DARK IN ITS HOLES AND PALE ON ITS TUFTS ON GROUND OF ANY TONE: a darker place of the map's picture
+/// has more holes and fewer tufts, and each as dark and as pale as elsewhere, so its edge is ragged and nothing
+/// reads as a stain. And on ground of tone 1 it takes no light from it: a tuft gives what the hole beside it
+/// takes. Mutants: the tone multiplies the straw's light instead, and a dark place is a stain; a mat that only
+/// darkens, and a ring of paler grass walks ahead of the player where its holes are too small to see.
+#[test]
+fn a_dark_place_of_the_mat_has_more_holes_and_no_darker_straw() {
+    // FIXTURE: holes of half the light and tufts of one and a half times as much. Per tone: in the deepest hole, on
+    // the clearest tuft, on the mean, and the mean over a hundred places from the one to the other.
+    let results = evaluate_look(
+        "let counts = vec4(1.5, 0.5, 0.2, 1.0);
+    let light = vec4(0.5, 1.5, 0.1, 0.9);
+    var tones = array(0.7, 1.0, 1.3);
+    for (var i = 0u; i < 3u; i++) {
+        var mean = 0.0;
+        for (var place = 0u; place < 100u; place++) {
+            mean += mat_gain(counts, light, tones[i], (f32(place) + 0.5) / 100.0 - 0.5, 0.0, 0.0) / 100.0;
+        }
+        result[i] = vec4(mat_gain(counts, light, tones[i], -0.5, 0.0, 0.0),
+            mat_gain(counts, light, tones[i], 0.5, 0.0, 0.0),
+            mat_gain(counts, light, tones[i], 0.0, 0.0, 0.0), mean);
+    }",
+        &look(0.0, 0.0),
+        3,
+    );
+    let near = |gain: f32, due: f32| (gain - due).abs() < 1e-4;
+    for [hole, tuft, ..] in &results {
+        assert!(near(*hole, 0.5) && near(*tuft, 1.5), "{results:?}");
+    }
+    let [dark, even, pale] = [0, 1, 2].map(|tone| results[tone][3]);
+    assert!(dark < even && even < pale, "{results:?}");
+    assert!(near(results[1][2], 1.0) && near(even, 1.0), "{results:?}");
 }
 
 /// A FIELD KEEPS ITS COLOUR FROM NEAR TO FAR. Furrows too fine for the pixels are drawn as their mean,

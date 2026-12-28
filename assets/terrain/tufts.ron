@@ -42,13 +42,20 @@
         narrows: (0.25, Taste("straw: how much of its width a bent strip loses on its way up, before it comes to its point")),
         round: (0.4, Taste("straw: how much paler than its middle one edge of a strip is, and how much darker the other, so that it is no flat paper")),
     ),
-    // The dead grass between the tufts, which the ground alone draws: its scan's crevices once more, `times` as
-    // large, are the holes in it.
+    // The dead grass between the tufts, which the ground alone draws: tufts that the snow pressed flat, and the
+    // holes between them, by a picture that repeats. How clear of the holes a place stands is a half and what
+    // `clump`, `tone`, `open` and `crevice` add to it or take. Over `clears` its light goes from `dark` to `pale`.
     mat: (
-        times: (15.0, Taste("matted straw: how many times their size the scan's crevices are its holes, a hand wide and more")),
+        wide_m: (8.8, Derived("the width scripts/visuals/flattened_tufts.py draws the picture for, its WIDE_M")),
+        again_m: (7.3, Taste("matted straw: how wide the same picture lies where its second copy, turned, takes the place of the first, so that no eye finds its repeat")),
         over_m: (0.9, Taste("matted straw: how wide the places are where it lies more open, or closer")),
-        opens: (0.08, Taste("matted straw: how much deeper every crevice is where it lies most open, in the scan's own occlusion")),
-        deep: (0.4, Taste("matted straw: how much darker than the mean its holes are, and how much lighter its lumps")),
+        clump: (1.75, Taste("matted straw: what a flattened tuft adds, or a hole takes, per unit of the picture")),
+        tone: (0.42, Taste("matted straw: what ground of a lighter tone adds, or a darker one takes, per unit of the tone of the map's picture; so a dark place is one with more holes")),
+        open: (0.15, Taste("matted straw: what the places add where it lies closest, and take where it lies most open")),
+        crevice: (1.5, Taste("matted straw: what a crevice of the scan takes, per unit of occlusion lost there")),
+        clears: ((0.08, 0.90), Taste("matted straw: how clear a place stands that is still as dark as a hole, and one that is as pale as a tuft")),
+        dark: (0.52, Taste("matted straw: the light of a hole, over the mean albedo of the grass's ground")),
+        pale: (1.46, Taste("matted straw: the light of a tuft, over the mean albedo of the grass's ground")),
     ),
     // A strip's tone runs from grey over dry to bleached, 0 to 1: `from`, more where the ground's own tone is
     // lighter, and a part by chance.

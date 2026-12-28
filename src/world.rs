@@ -344,7 +344,7 @@ pub(crate) fn spawn_environment(
             let material = terrain_materials.add(crate::terrain_blend::TerrainMaterial {
                 base: StandardMaterial {
                     // The shader multiplies this into every pack's roughness, so 1.0 passes the maps
-                    // through. No pack's metallic channel is read: no ground is metal.
+                    // through. No ground is metal.
                     perceptual_roughness: 1.0,
                     metallic: 0.0,
                     ..default()

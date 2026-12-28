@@ -43,7 +43,8 @@
 # the wood that is too dark for its place (`LIFTED`). The other is a ground pack that grows straw
 # (`Tufts`). How light and dark such ground lies is the map's own picture
 # (`derived/terrain_straw.png`), so the scan's marks come off it first (`scripts/visuals/even_scan.py`):
-# nothing else covers them, and they would stand in rows, one a repeat.
+# nothing else covers them, and they would stand in rows, one a repeat. And the tufts that the snow pressed
+# flat go into the blue of its ARM (`scripts/visuals/flattened_tufts.py`): no ground is metal.
 #
 # A ground pack is cut at 2048²: a scan 1.3 to 2 m wide then has 1000 to 1600 texels a metre. A view
 # 1440 lines high and 45 degrees tall (the commander's, assets/ui/camera.ron) draws that many pixels a
@@ -176,8 +177,12 @@ ground_source() {
     if [ "$pack" = "$1" ]; then
         echo "$3"
     else
-        uv run scripts/visuals/even_scan.py "$2" "${1#*:}" "$3" "$SRC/${pack}_$2_even.png" >&2 || exit 1
-        echo "$SRC/${pack}_$2_even.png"
+        even="$SRC/${pack}_$2_even.png"
+        uv run scripts/visuals/even_scan.py "$2" "${1#*:}" "$3" "$even" >&2 || exit 1
+        if [ "$2" = arm ]; then
+            uv run scripts/visuals/flattened_tufts.py "$even" >&2 || exit 1
+        fi
+        echo "$even"
     fi
 }
 
@@ -189,8 +194,9 @@ ground_source() {
 # level darkens. NORMAL is direction data — `-normal_map` switches the codec to linear metrics and
 # drops the RDO passes that smear directions, `-mip_renorm` re-normalizes each mip to unit length
 # (box-filtering unit vectors shortens them, which reads as flattening relief), and the effort
-# level is higher because normals show artifacts first. ARM is AO / roughness / metallic scalars:
-# linear metrics and linear mip filtering, an sRGB curve applied to them is simply wrong.
+# level is higher because normals show artifacts first. ARM is AO / roughness / metallic scalars (a
+# ground pack's flattened tufts in place of the last): linear metrics and linear mip filtering, an
+# sRGB curve applied to them is simply wrong.
 encode() {
     kind="$1"; side="$2"; output="$3"; shift 3
     case "$kind" in

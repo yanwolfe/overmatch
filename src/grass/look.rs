@@ -149,10 +149,16 @@ struct Tones {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Mat {
-    times: Sourced<Positive>,
+    wide_m: Sourced<Positive>,
+    again_m: Sourced<Positive>,
     over_m: Sourced<Positive>,
-    opens: Sourced<Amount>,
-    deep: Sourced<Share>,
+    clump: Sourced<Amount>,
+    tone: Sourced<Amount>,
+    open: Sourced<Amount>,
+    crevice: Sourced<Amount>,
+    clears: Sourced<Span>,
+    dark: Sourced<Share>,
+    pale: Sourced<Positive>,
 }
 
 impl Look {
@@ -213,10 +219,17 @@ impl Look {
                 0.5 * (short_m.low + short_m.high),
             ),
             mat: Vec4::new(
-                mat.times.0.0.recip(),
+                mat.wide_m.0.0.recip(),
+                mat.again_m.0.0.recip(),
                 mat.over_m.0.0.recip(),
-                mat.opens.0.0,
-                mat.deep.0.0,
+                0.0,
+            ),
+            mat_counts: Vec4::new(mat.clump.0.0, mat.tone.0.0, mat.open.0.0, mat.crevice.0.0),
+            mat_light: Vec4::new(
+                mat.dark.0.0,
+                mat.pale.0.0,
+                mat.clears.0.low,
+                mat.clears.0.high,
             ),
             ..default()
         };
@@ -313,8 +326,12 @@ pub(crate) struct StrawLanes {
     /// [`Says`]: `tall_per_m2`, the mean height that `tall_m` makes ([`Bunches::gain`]), `short_per_m2` and the
     /// mean of `short_m`.
     pub(super) full: Vec4,
-    /// [`Mat`]: 1 over `times`, 1 over `over_m`, `opens`, `deep`.
+    /// [`Mat`]: 1 over `wide_m`, over `again_m` and over `over_m`. `w`: unused.
     pub(super) mat: Vec4,
+    /// `x` `clump`, `y` `tone`, `z` `open`, `w` `crevice`.
+    pub(super) mat_counts: Vec4,
+    /// `x` `dark`, `y` `pale`, `zw` `clears`.
+    pub(super) mat_light: Vec4,
 }
 
 impl StrawLanes {
