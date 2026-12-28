@@ -415,6 +415,32 @@ impl BloomLevel {
     pub(crate) const ORDER: [BloomLevel; 2] = [BloomLevel::Low, BloomLevel::Normal];
 }
 
+/// How finely the clouds of a blast are drawn (`vfx::blast`, which owns what a level leaves out). A
+/// cloud hides as much at either level, so neither player sees through what the other cannot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) enum SmokeDetail {
+    Low,
+    /// **The shipped default.**
+    High,
+}
+
+impl Default for SmokeDetail {
+    fn default() -> Self {
+        look::get().defaults.smoke.0
+    }
+}
+
+impl SmokeDetail {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            SmokeDetail::Low => "LOW",
+            SmokeDetail::High => "HIGH",
+        }
+    }
+
+    pub(crate) const ORDER: [SmokeDetail; 2] = [SmokeDetail::Low, SmokeDetail::High];
+}
+
 /// The fraction of the window the 3D world is rendered at, before being upscaled to fill it. See
 /// [`crate::render_scale`] for the mechanism and its honest limits; this type is only the ladder.
 ///
@@ -1503,6 +1529,9 @@ pub(crate) struct Settings {
     /// See [`BloomLevel`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) bloom: BloomLevel,
+    /// See [`SmokeDetail`].
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) smoke: SmokeDetail,
     /// See [`VsyncMode`] for why the persisted key differs from the legacy bool key.
     #[serde(rename = "vsync_mode", skip_serializing_if = "is_default")]
     pub(crate) vsync: VsyncMode,
@@ -1584,6 +1613,7 @@ impl Default for Settings {
             shadow_cascades: ShadowCascades::default(),
             msaa: MsaaLevel::default(),
             bloom: BloomLevel::default(),
+            smoke: SmokeDetail::default(),
             vsync: VsyncMode::default(),
             legacy_vsync: None,
             render_scale: RenderScaleLevel::default(),
@@ -3858,6 +3888,7 @@ mod tests {
         assert!(is_default(&settings.shadow_cascades));
         assert!(is_default(&settings.msaa));
         assert!(is_default(&settings.bloom));
+        assert!(is_default(&settings.smoke));
         assert!(is_default(&settings.vsync));
         assert!(is_default(&settings.render_scale));
         assert!(is_default(&settings.window_mode));

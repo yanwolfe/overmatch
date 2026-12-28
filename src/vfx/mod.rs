@@ -40,6 +40,9 @@ pub(crate) fn reconstruct_world(world: &mut World) {
     if let Some(mut ring) = world.get_resource_mut::<rubble_dust::RubbleDustRing>() {
         occupants.extend(std::mem::take(&mut *ring).puffs.live);
     }
+    if let Some(mut blasts) = world.get_resource_mut::<blast::Blasts>() {
+        blasts.clear();
+    }
     for entity in occupants {
         // A ring keeps an occupant's id past its own end-of-life despawn; that one is already gone.
         let _ = world.try_despawn(entity);
@@ -50,8 +53,8 @@ pub(crate) fn reconstruct_world(world: &mut World) {
 mod world_cycle_tests {
     use super::*;
 
-    /// Ground scars and rubble dust have eviction rings of their own; a world change must retire
-    /// those too, even when the ordinary effects' occupants have already expired. The next map's
+    /// Ground scars, rubble dust and blasts have eviction rings of their own; a world change must
+    /// retire those too, even when the ordinary effects' occupants have already expired. The next map's
     /// players rely on no ring retaining a mark from the previous construction.
     #[test]
     fn a_fresh_world_retires_ground_scars_and_other_billboards() {
@@ -59,6 +62,7 @@ mod world_cycle_tests {
         world.init_resource::<billboard::BillboardRing>();
         world.init_resource::<impact::GroundMarkRing>();
         world.init_resource::<rubble_dust::RubbleDustRing>();
+        world.insert_resource(blast::Blasts::with_one());
         let live = world.spawn_empty().id();
         let scar = world.spawn_empty().id();
         let puff = world.spawn_empty().id();
@@ -85,6 +89,7 @@ mod world_cycle_tests {
         assert!(world.resource::<billboard::BillboardRing>().live.is_empty());
         assert!(world.resource::<impact::GroundMarkRing>().0.live.is_empty());
         assert!((world.resource::<rubble_dust::RubbleDustRing>().puffs.live).is_empty());
+        assert_eq!(world.resource::<blast::Blasts>().count(), 0);
     }
 }
 

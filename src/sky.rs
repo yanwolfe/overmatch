@@ -296,6 +296,40 @@ fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec
     }
 }
 
+/// The luminance a white matt face shows by the sky's light alone, cd/m², for faces that look toward +X,
+/// −X, +Y, −Y, +Z and −Z: what a mass lit in its own shader takes in place of the environment map.
+pub(crate) fn sky_on_faces() -> [Vec3; 6] {
+    /// Resolution: directions over a face's half of the sky; this smooth sky's mean then holds to a
+    /// percent.
+    const LOOKS: u32 = 256;
+    let toward_sun = toward_sun();
+    [
+        Vec3::X,
+        Vec3::NEG_X,
+        Vec3::Y,
+        Vec3::NEG_Y,
+        Vec3::Z,
+        Vec3::NEG_Z,
+    ]
+    .map(|face| {
+        let turned = Quat::from_rotation_arc(Vec3::Z, face);
+        let sum: Vec3 = (0..LOOKS)
+            .map(|k| {
+                // A spiral whose looks lie as thick as the cosine asks for: their plain mean is the face's.
+                let off = ((k as f32 + 0.5) / LOOKS as f32).sqrt();
+                let round = k as f32 * std::f32::consts::PI * (3.0 - 5f32.sqrt());
+                let look = Vec3::new(
+                    off * round.cos(),
+                    off * round.sin(),
+                    (1.0 - off * off).sqrt(),
+                );
+                sky_radiance(&LIGHTING, toward_sun, turned * look, Bake::Light)
+            })
+            .sum();
+        sum / LOOKS as f32 * LIGHTING.sky_intensity_cd_m2.0
+    })
+}
+
 /// The world direction Bevy samples cube direction `cube` for. Bevy treats cubemaps as
 /// left-handed: the skybox (`skybox_fragment`) and the environment light
 /// (`compute_cubemap_sample_dir`) both read a cubemap at (x, y, −z) of the world direction. The

@@ -99,11 +99,10 @@ fn lane_stride() -> usize {
 /// terrain along the quad's own intersection line.
 ///
 /// Exactly one class carries it: the diffuse MASS volumes (impact dust, dirt, spall; the muzzle's
-/// gas smoke and ground dust). Every other layer is 0.0, for three separate mechanisms — additive
-/// HOT layers (flashes, sparks, flame licks, the blast core) are airborne, so their approach to a
-/// wall is not an intersection to hide; the two layers that LIE on a surface (ground scar, shock
-/// ring) have their whole quad inside the band, which scales them out of existence; and ejecta is
-/// solid thrown mass whose silhouette is its own edge, not a gas boundary.
+/// gas smoke and ground dust). Every other layer is 0.0, for two separate mechanisms — additive HOT
+/// layers (flashes, sparks, flame licks, the blast core) are airborne, so their approach to a wall is
+/// not an intersection to hide; and the ground scar, which LIES on a surface, has its whole quad
+/// inside the band, which scales it out of existence.
 pub(crate) fn soft_particle_depth() -> f32 {
     super::look::impact().soft_particle_depth
 }

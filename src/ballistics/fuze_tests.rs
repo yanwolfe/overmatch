@@ -167,7 +167,7 @@ fn listen(app: &mut App) {
             heard.bursts.push((burst.position, burst.blast_j));
         })
         .add_observer(|impact: On<Impact>, mut heard: ResMut<Heard>| {
-            if impact.surface == ImpactSurface::Terrain {
+            if matches!(impact.surface, ImpactSurface::Terrain { .. }) {
                 heard.grounds.push(impact.style);
             }
         })

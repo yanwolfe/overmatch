@@ -781,7 +781,7 @@ fn count_round(
 
 /// In the game's damage model, terrain impacts have no volume identity and are counted here.
 fn count_strike(impact: On<Impact>, mut tally: ResMut<Tally>) {
-    if impact.surface == ImpactSurface::Terrain {
+    if matches!(impact.surface, ImpactSurface::Terrain { .. }) {
         tally.terrain += 1;
     }
 }
