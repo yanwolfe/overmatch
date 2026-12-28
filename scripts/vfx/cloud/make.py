@@ -104,6 +104,33 @@ def coarser(m: np.ndarray, by: int) -> np.ndarray:
     return m.reshape(z // by, by, y // by, by, x // by, by).any((1, 3, 5))
 
 
+def spread(share: np.ndarray, own: np.ndarray, read: np.ndarray, frame: tuple[int, int]) -> np.ndarray:
+    """What a cloud is made of, `share`, carried on from where a frame has any (`own`) to all that is `read`
+    of it: a smoothed reading at the rim, and matter on its way to the next frame, see no share of nothing."""
+    x, y = frame
+    shape = share.shape
+
+    def framed(a: np.ndarray) -> np.ndarray:
+        return a.reshape(shape[0], shape[1] // y, y, shape[2] // x, x)
+
+    def summed(a: np.ndarray) -> np.ndarray:
+        for axis in (0, 2, 4):
+            wide = np.pad(a, [(1, 1) if other == axis else (0, 0) for other in range(5)])
+            a = sum(np.take(wide, range(k, k + a.shape[axis]), axis) for k in range(3))
+        return a
+
+    there = framed(own).astype(np.float32)
+    known = framed(share).astype(np.float32) * there
+    wanted = framed(read)
+    while True:
+        round_ = summed(there)
+        reached = wanted & (there == 0) & (round_ > 0)
+        if not reached.any():
+            return np.round(known).reshape(shape).astype(np.uint8)
+        known = np.where(reached, summed(known) / np.maximum(round_, 1), known)
+        there[reached] = 1
+
+
 def calmed(a: np.ndarray, read: np.ndarray) -> np.ndarray:
     """`a` with each texel nobody reads set to the mean of its block's others: it costs the file nothing
     and does not pull the block's ends away from what is seen."""
@@ -191,7 +218,8 @@ def main() -> None:
     glow = np.stack([now[..., 1], after[..., 1]], -1)
 
     def frame(a: np.ndarray, i: int) -> np.ndarray:
-        return a[:, i // across * y:(i // across + 1) * y, i % across * x:(i % across + 1) * x]
+        rows, columns = a.shape[1] // down, a.shape[2] // across
+        return a[:, i // across * rows:, i % across * columns:][:, :rows, :columns]
 
     # Fire is seen as long as the look that meets the most of it still gathers a hundredth of the peak.
     count = len(about["times"])
@@ -204,7 +232,24 @@ def main() -> None:
     seen[:, :burning_down * y] |= glow.max(-1) > UNSEEN
     # Two voxels wider: what a smoothed reading touches, on the level of half the size as well.
     filled = coarser(grown(seen, (x, y), 2), BLOCK)
-    read = grown(coarser(seen, 2), (x // 2, y // 2), 1)
+    # A frame's light is read for the matter of its own moment and of the next, and, as time nears it, for
+    # that of the frame before, which lies in a box of another size.
+    holds = coarser(seen, 2)
+    read = holds.copy()
+    for i in range(1, count):
+        larger = about["grown"][i] / about["grown"][i - 1]
+        before = frame(holds, i - 1)
+        for axis, foot in enumerate(reversed(about["foot"])):
+            side = before.shape[axis]
+            place = np.floor(((np.arange(side) + 0.5) / side - foot) * larger * side + foot * side)
+            inside = ((place >= 0) & (place < side)).reshape([-1 if axis == other else 1 for other in range(3)])
+            before = before.take(place.clip(0, side - 1).astype(int), axis) & inside
+        frame(read, i)[:] |= before
+    read = grown(read, (x // 2, y // 2), 1)
+
+    high, low = high.copy(), low.copy()
+    for light, matter in ((high, now[..., 0]), (low, now[..., 1])):
+        light[..., 3] = spread(light[..., 3], coarser(matter > UNSEEN, 2), read, (x // 2, y // 2))
 
     OUT.mkdir(parents=True, exist_ok=True)
     pour = asked.pour

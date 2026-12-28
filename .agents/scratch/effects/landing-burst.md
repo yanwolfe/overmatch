@@ -90,7 +90,7 @@ The file is the list; these are the numbers that decide the look.
 | Size of earth clouds | 1.0 | Taste, the family's one scale |
 | Share of a striking round's energy that throws earth | 0.086 | StandIn: the law of craters is missing. ASSUMED, so that a solid shot throws its earth about half as high as an explosive shell of its bore |
 | Clods: fingers, speed, sizes | from the page | Taste; gravity is `presentation.ron`'s |
-| Soil's colour, share lifted | `ground_types.ron` | already there; one Taste, 0.6, turns dry dust into damp soil |
+| Soil's colour, share lifted | `ground_types.ron` | already there; one Taste, 0.4, turns dry dust into damp soil |
 | Flash: brightness, 3.5 ms, 30 ms | from the page, one of its units of light being 2,980 lux (DERIVED from the two suns) | Taste |
 | Time a cloud stands | 12 s for size 1 | Taste |
 | Wind | constant | StandIn, until the match's wind (#544) |
