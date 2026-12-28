@@ -1,0 +1,31 @@
+// The 7.62 mm machine gun of the T-34-85's coax and hull mounts: fed from a drum.
+// Pages cited here by a short name:
+//   DTM manual       service manual of the DTM, 1962,
+//                    ukr.bulletpicker.com/pdf/Руководство службы 7,62 мм модернизированный танковый пулемет ДТМ (1962).pdf
+//   DP manual        short service manual of the DP and DPM, the infantry's twins of the DT and DTM,
+//                    1946,
+//                    ukr.bulletpicker.com/pdf/Краткое руководство службы 7,62-мм ручные пулеметы ДП и ДПМ (1946).pdf
+// The file's fields are `src/guns.rs`'s module doc.
+(
+    names: [
+        ("DT", Measured("T-34 manual, 1944, chapter 1, armament (wio.ru/tank/manual/t34manual.htm):
+            two machine guns, DT. The DTM took its place from 1945, DERIVED from the DTM manual,
+            pp. 78 to 81: its changed parts do not fit guns made before that year. The numbers here are the
+            DTM's; the DP manual, p. 4, gives the DP and its improved DPM one speed and one rate")),
+    ],
+    caliber: (0.00762, Measured("DTM manual, title: 7.62 mm")),
+    ammunition: {
+        "7.62mm_BALL": (muzzle_speed: (840.0, Measured("DTM manual, p. 4: the light bullet of 1908,
+            840 m/s")),
+            powder_kg: (0.00315, Unknown("no source found; the charge of the later steel-cored
+                cartridge of the same case, bullet mass and speed (studref.com/656514, table 2.1). A
+                cited charge for the light bullet would settle it"))),
+    },
+    // Fired on a held trigger, never gated on crew.
+    mechanism: Automatic(cyclic_rpm: (600.0, Measured("DTM manual, p. 4: 600 rounds a minute"))),
+    // The muzzle's construction, the one per-gun fact of its view-only muzzle emission
+    // (`src/guns/muzzle.rs`): each round's muzzle energy sizes the rest (`assets/vfx/muzzle.ron`).
+    muzzle_shape: (FlashHider, StandIn("the DTM manual describes no flash hider, and the shapes hold no
+        plain muzzle; the one that sends its gas forward is the nearer of the two. A plain shape
+        replaces it")),
+)

@@ -712,8 +712,9 @@ impl SourceBox {
         last
     }
 
-    /// The game's damage model uses the same local endpoint chord as moving-collider discovery.
-    /// Return the seconds to its first box exit, nudged beyond the boundary for rediscovery.
+    /// The game's damage model: the seconds to the first box exit, nudged beyond the boundary for
+    /// rediscovery. One chord in the body's frame stands for the whole remaining step; the search for
+    /// the next part cuts its chord to that part's box ([`stretch_inside`]).
     fn exit_seconds(self, point: Vec3, velocity: Vec3, from: f32, remaining: f32) -> Option<f32> {
         let start = self.body.at(from).local(point);
         let end = self.body.to.local(point + velocity * remaining);
@@ -736,6 +737,18 @@ impl SourceBox {
             None // No exit on this remaining relative chord, including relative rest.
         }
     }
+}
+
+/// The stretch of the segment from `start` along `way` inside `held`, as fractions of `way`.
+fn stretch_inside(held: ColliderAabb, start: Vec3, way: Vec3) -> Option<(f32, f32)> {
+    let held = held.grow(Vec3::splat(MARCH_EPS));
+    let held = avian3d::parry::bounding_volume::Aabb::new(held.min, held.max);
+    if way == Vec3::ZERO {
+        // A round at rest: the part comes to it, so the whole step counts.
+        return held.contains_local_point(start).then_some((0.0, 1.0));
+    }
+    let (enters, leaves) = held.clip_line_parameters(start, way)?;
+    (enters <= 1.0 && leaves >= 0.0).then(|| (enters.max(0.0), leaves.min(1.0)))
 }
 
 /// First-surface contact along a march segment ([`cast_disc_segment`]).
@@ -783,7 +796,7 @@ fn cast_disc_segment(
             length: max,
             radius: reach,
         };
-        let boxes = world.near(probe, &mut |entity, _| {
+        let boxes = world.near(probe, &mut |entity, held| {
             let Some(node) = world.struck(entity) else {
                 return; // Terrain, a body's proxy or a crew box: no first contact.
             };
@@ -806,15 +819,27 @@ fn cast_disc_segment(
                 }));
             let mut tested = 0;
             for &offset in offsets {
+                // One chord stands for the round's way as the part sees it, which a turning part
+                // bends: DERIVED, by up to θL/4 for a turn θ over L metres, so L is the stretch
+                // inside the part's box and never the step's whole flight.
+                let start = origin + offset;
+                let Some((enters, leaves)) = stretch_inside(held, start, dir * max) else {
+                    continue;
+                };
+                let span = sweep.to - sweep.from;
                 let swept = motion::sweep_collider(
                     poses,
-                    sweep,
+                    motion::Sweep {
+                        from: sweep.from + span * enters,
+                        to: sweep.from + span * leaves,
+                        dt: sweep.dt,
+                    },
                     node,
                     entity,
                     collider,
                     surfaces,
-                    origin + offset,
-                    origin + offset + dir * max,
+                    start + dir * (max * enters),
+                    start + dir * (max * leaves),
                     &mut tested,
                 );
                 let (mut contact, hit) = if let Some(rest) = poses.still()
@@ -1013,13 +1038,9 @@ pub(crate) struct ShellStrike {
     pub sequence: u32,
     /// The tank whose face it is; `None` for any other matter.
     pub struck: Option<StruckVolume>,
-    /// Where the round met the face (WORLD): a bounce's contact point, a terminal's entrance — the
-    /// face, never an embed point inside the material.
+    /// Where the round met the face (WORLD, as it met it): a bounce's contact point, a terminal's
+    /// entrance — the face, never an embed point inside the material.
     pub at: Vec3,
-    /// The struck face's outward normal (WORLD).
-    pub normal: Vec3,
-    /// The round's direction of travel as it met the face (WORLD, unit).
-    pub incoming: Vec3,
     /// The incoming flying body's calibre (m), retained for the scripted battle's strike log.
     pub caliber: f32,
     /// The calibre (m) of what marked the face ([`face_contact_caliber`]): the hull mark's
@@ -1038,6 +1059,31 @@ pub(crate) struct ShellStrike {
 pub(crate) struct StruckVolume {
     pub tank: Entity,
     pub volume: Entity,
+    /// The contact in the volume's frame as the round met it: a moving tank carries the volume on
+    /// before anything reads the strike.
+    pub contact: StruckFace,
+}
+
+/// The game's damage model: where and how a round met a face.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StruckFace {
+    pub at: Vec3,
+    /// The face's outward normal.
+    pub normal: Vec3,
+    /// The round's direction of travel against the face, unit.
+    pub incoming: Vec3,
+}
+
+impl StruckFace {
+    /// This contact, given in the WORLD, in a frame posed there at `position`, `rotation`.
+    pub(crate) fn seen_from(self, position: Vec3, rotation: Quat) -> Self {
+        let turn = rotation.inverse();
+        Self {
+            at: turn * (self.at - position),
+            normal: turn * self.normal,
+            incoming: turn * self.incoming,
+        }
+    }
 }
 
 /// Authority-only report that a keyed shot first took a shown HP point from a tank's pool
@@ -1123,16 +1169,19 @@ pub struct FireShell {
     /// Whether this round has a tracer visual; flight and collision are unaffected.
     pub tracer: bool,
     pub shot_origin: FireShellOrigin,
-    /// Free-flight ticks to apply at spawn for a reconstructed remote shell.
-    pub catch_up_ticks: u32,
+    /// When in its step the round left the muzzle, which `birth` and `origin` place at that moment.
+    /// The authority flies it from the step's start; a client draws all of its flight this much later.
+    pub into_step: crate::sim_tick::StepPart,
+    /// How long ago the round left (s), on the clock of whoever shows it: 0 for a local shell.
+    pub ago_s: f32,
     /// Network identity; `None` for a shell fired where no shot clock runs.
     pub shot: Option<ShotId>,
 }
 
 impl FireShell {
     /// The game's damage model: physical `birth` and visual muzzle `origin` are shot facts.
-    /// Maps `round` data to a locally authored shell at its own muzzle speed, with no catch-up.
-    /// A reconstructed shell overrides the origin kind and catch-up after supplying both facts.
+    /// Maps `round` data to a locally authored shell at its own muzzle speed, leaving now, as the
+    /// step starts; a shot of which that is not so says when it left.
     #[expect(
         clippy::too_many_arguments,
         reason = "the shot states both physical birth and visual muzzle"
@@ -1169,7 +1218,8 @@ impl FireShell {
             tracer,
             shooter,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks: 0,
+            into_step: default(),
+            ago_s: 0.0,
             shot,
         }
     }
@@ -1692,17 +1742,9 @@ pub struct SpallMarks {
     pub burst: Option<BurstField>,
 }
 
-/// Catch-up age beyond which muzzle effects and fire audio are suppressed; authority dose is
+/// Age (s) beyond which a shot's muzzle effects and fire audio are suppressed; authority dose is
 /// unaffected.
-pub(crate) const STALE_FIRE_TICKS: u32 = match crate::sim_tick::TickSpan::from_duration(
-    authored_constants::STALE_FIRE_DURATION,
-    crate::sim_tick::SIM_STEP.timestep,
-) {
-    Ok(span) => span.raw(),
-    Err(_) => panic!(
-        "assets/vfx/fire_cues.ron: stale_fire_s exceeds the signed tick horizon; reduce the duration"
-    ),
-};
+pub(crate) const STALE_FIRE_S: f32 = authored_constants::STALE_FIRE_DURATION.as_secs_f32();
 
 /// This round carries a tracer — a fact of the BELT it came out of ([`FireShell::tracer`]), and so a
 /// simulation fact: it says what the round IS, not that anything is drawn. Flight and collision are
@@ -1850,6 +1892,15 @@ pub(crate) struct Impact {
     pub(crate) outcome: ImpactOutcome,
 }
 
+/// A round's one burst, where it happens: raised by the authority's march and by a player's copy of
+/// its path, whatever armed the fuze. View only.
+#[derive(Event, Clone, Copy, Debug)]
+pub(crate) struct ShellBurst {
+    pub(crate) position: Vec3,
+    /// The blast's energy (J).
+    pub(crate) blast_j: f32,
+}
+
 /// Tags a debug impact marker for view observers.
 #[derive(Component)]
 pub struct ImpactMarker;
@@ -1952,21 +2003,17 @@ fn on_fire_shell(
     mut commands: Commands,
 ) {
     let now = shot_clock.as_deref().map_or(0, |clock| clock.0.raw());
-    assert!(
-        fire.catch_up_ticks <= MAX_COSMETIC_CATCH_UP_TICKS,
-        "a FireShell {} ticks late: `net::client::policy::LateRound` holds a late round within the \
-         {MAX_COSMETIC_CATCH_UP_TICKS} one shot may cost, and a local one is never late",
-        fire.catch_up_ticks
-    );
     let drag = fire.drag_k;
     let dt = fixed_time.timestep().as_secs_f32();
-    let (position, velocity, points) = fast_forward_shell(
-        fire.birth,
-        fire.direction * fire.speed,
-        drag,
-        dt,
-        fire.catch_up_ticks,
+    let flown = (fire.ago_s / dt) as u32;
+    assert!(
+        fire.ago_s >= 0.0 && flown <= MAX_COSMETIC_CATCH_UP_TICKS,
+        "a FireShell {} s late: `net::client::policy::LateRound` holds a late round within the \
+         {MAX_COSMETIC_CATCH_UP_TICKS} steps one shot may cost, and a local one is never late",
+        fire.ago_s
     );
+    let (position, velocity, points) =
+        fast_forward_shell(fire.birth, fire.direction * fire.speed, drag, dt, flown);
 
     // Travel direction after any catch-up (gravity/drag bend it); fall back to the bore for a
     // degenerate zero velocity so a spent-to-rest catch-up never trips `Dir3`.
@@ -2009,7 +2056,8 @@ fn on_fire_shell(
             replica: replica.is_some().then(|| {
                 path::Replica::born(
                     fire.shot
-                        .map_or(now.wrapping_sub(fire.catch_up_ticks), |shot| shot.fire_tick),
+                        .map_or(now.wrapping_sub(flown), |shot| shot.fire_tick),
+                    fire.into_step,
                     fire.birth,
                     fire.direction * fire.speed,
                 )
@@ -2053,7 +2101,7 @@ fn on_fire_shell(
     }
 
     // Lifecycle trace attribution is explicit: a received `FireEvent` can legitimately reconstruct
-    // at the same tick (`catch_up_ticks == 0`), so timing cannot distinguish it from local fire.
+    // as it leaves (`ago_s == 0`), so timing cannot distinguish it from local fire.
     if let Some(shot) = fire.shot {
         let src = match fire.shot_origin {
             FireShellOrigin::Reconstructed => "obs",
@@ -2065,7 +2113,7 @@ fn on_fire_shell(
             "spawn",
             now,
             shot,
-            || json!({ "src": src, "cu": fire.catch_up_ticks }),
+            || json!({ "src": src, "ago_s": fire.ago_s }),
         );
     }
 }
@@ -2258,6 +2306,44 @@ impl ProjectileMarchWorld<'_, '_> {
         }
     }
 
+    /// The game's damage model: `tank`'s armour volume `volume`, struck at `face` (WORLD) at this
+    /// world's moment.
+    fn struck_volume(&self, tank: Entity, volume: Entity, face: StruckFace) -> StruckVolume {
+        let pose = self.volume_pose(tank, volume);
+        StruckVolume {
+            tank,
+            volume,
+            contact: face.seen_from(pose.position, pose.rotation),
+        }
+    }
+
+    /// The pose of `tank`'s armour volume `volume` at this world's moment. A volume is a node or
+    /// one primitive of it, no collider and often no part itself: it rides the nearest frame at or
+    /// above it, and nothing between the two moves ([`armour_set`]).
+    fn volume_pose(&self, tank: Entity, volume: Entity) -> motion::Pose {
+        let Ok(set) = self.sets.get(tank) else {
+            return self.placed(volume); // A fixture's bare owner: its volumes are colliders.
+        };
+        let mut node = volume;
+        let mut in_frame = motion::Pose::IDENTITY;
+        loop {
+            if let Some(frame) = set.frames().iter().position(|frame| frame.node == node) {
+                return self.frame_pose(set, frame, self.set_clock()) * in_frame;
+            }
+            let (local, parent) = self
+                .locals
+                .get(node)
+                .ok()
+                .zip(self.parents.get(node).ok())
+                .expect("game's damage model: a tank's volume hangs under its root, node by node");
+            in_frame = motion::Pose {
+                position: local.translation,
+                rotation: local.rotation,
+            } * in_frame;
+            node = parent.parent();
+        }
+    }
+
     fn live_pose(&self, entity: Entity) -> motion::Pose {
         let (position, rotation) = self
             .live
@@ -2443,9 +2529,7 @@ impl ProjectileMarchWorld<'_, '_> {
         };
         // Over a sweep the gate is conservative against the true path: a round's sample inside a
         // part at a fraction of it lies within the probe's radius of its segment and within the
-        // set's motion of the part's end-pose box, so the box grown by that motion holds it. It is
-        // deliberately not conservative against `motion::sweep_collider`'s collider-local endpoint
-        // chord: a chord crossing off that path is an artefact the gate drops.
+        // set's motion of the part's end-pose box, so the box grown by that motion holds it.
         let grow = match clock {
             SetClock::Live => {
                 let held = set.world_box(&|base| self.live_pose(base), &|frame| {
@@ -2892,6 +2976,7 @@ fn integrate_projectiles(
                     velocity: Vec3::ZERO,
                     stopped: true,
                     impact: None,
+                    burst: false,
                     body: shell.projectile.body(),
                     drag_k: shell.projectile.flying.drag_k,
                 });
@@ -3103,22 +3188,25 @@ fn march_shell_step(
                 playback.push_front(playing);
                 break;
             }
-            let before_round = shell.projectile.round;
-            let (ended, removed) = follow_crossing(
-                shell,
-                &context,
-                &mut flight,
-                playing.into_decision(),
-                health,
-            );
-            damage_dealt += removed;
-            if shell.projectile.round != before_round {
-                publish_path_state(shell, tick, &budget, &flight, ended, None);
+            let (rests, burst) =
+                follow_crossing(shell, &context, &mut flight, playing, health, tick.commands);
+            let mut ended = rests;
+            if let Some(burst) = burst {
+                damage_dealt += burst.removed;
+                // A crossing that ends at rest was published with its burst.
+                if !rests {
+                    ended = burst.ended;
+                    publish_path_state(shell, tick, &budget, &flight, ended, None, true);
+                }
             }
             if ended {
                 stopped = true;
                 playback.clear();
                 break;
+            }
+            if playback.is_empty() {
+                // Out of the crossings' frame, an `Impact` count goes on at the speed over the ground.
+                shell.projectile.fuze.at_speed(flight.speed);
             }
             continue;
         }
@@ -3174,8 +3262,10 @@ fn march_shell_step(
                     "only an armed fuze expires while the game's damage model waits at rest",
                 );
                 budget.fly(f64::from(after));
-                damage_dealt += burst_here(shell, &context, &flight, 0.0, health).1;
-                publish_path_state(shell, tick, &budget, &flight, true, None);
+                let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands)
+                    .expect("the fuze whose wait expired is armed");
+                damage_dealt += burst.removed;
+                publish_path_state(shell, tick, &budget, &flight, true, None, true);
                 stopped = true;
                 break;
             }
@@ -3191,7 +3281,7 @@ fn march_shell_step(
         // An armed round whose delay runs out short of what lies ahead bursts in the open.
         let open = ahead.open_metres(displacement.length());
         if let Some(at) = open.and_then(|open| shell.projectile.fuze.due_within(open)) {
-            let (ended, removed) = burst_ahead(
+            let burst = burst_ahead(
                 shell,
                 &context,
                 &not_own,
@@ -3200,10 +3290,11 @@ fn march_shell_step(
                 at,
                 None,
                 health,
+                tick.commands,
             );
-            damage_dealt += removed;
-            publish_path_state(shell, tick, &budget, &flight, ended, None);
-            if ended {
+            damage_dealt += burst.removed;
+            publish_path_state(shell, tick, &budget, &flight, burst.ended, None, true);
+            if burst.ended {
                 stopped = true;
                 break;
             }
@@ -3252,6 +3343,8 @@ fn march_shell_step(
                 strike_ground(shell, entry, normal, tick);
                 budget.fly(f64::from(distance / flight.speed));
                 stop_at(shell, &mut flight, entry, distance);
+                let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands);
+                damage_dealt += burst.as_ref().map_or(0, |burst| burst.removed);
                 publish_path_state(
                     shell,
                     tick,
@@ -3259,6 +3352,7 @@ fn march_shell_step(
                     &flight,
                     true,
                     Some(path::PathImpact::Ground { at: entry, normal }),
+                    burst.is_some(),
                 );
                 stopped = true;
                 break;
@@ -3321,7 +3415,7 @@ fn march_shell_step(
             contact = stand_off;
             bent = true;
         }
-        if let Some((ended, removed)) = function_on_contact(
+        if let Some(burst) = function_on_contact(
             shell,
             &context,
             &not_own,
@@ -3330,10 +3424,11 @@ fn march_shell_step(
             contact,
             moving,
             health,
+            tick.commands,
         ) {
-            damage_dealt += removed;
-            if ended {
-                publish_path_state(shell, tick, &budget, &flight, true, None);
+            damage_dealt += burst.removed;
+            if burst.ended {
+                publish_path_state(shell, tick, &budget, &flight, true, None, true);
                 stopped = true;
                 break;
             }
@@ -3343,7 +3438,7 @@ fn march_shell_step(
                 flight.direction = direction;
             } // At world rest the heading is retained.
             flight.speed = velocity.length();
-            publish_path_state(shell, tick, &budget, &flight, false, None);
+            publish_path_state(shell, tick, &budget, &flight, false, None, true);
             bent = true;
             continue;
         }
@@ -3386,11 +3481,6 @@ fn march_shell_step(
             start += playing.seconds() / f64::from(dt);
         }
     }
-    // An armed round that stopped short of its delay bursts where it lies, at rest, when the
-    // delay's remainder runs out (its mark's `after`); its field settles this tick.
-    if stopped {
-        damage_dealt += burst_here(shell, &context, &flight, 0.0, health).1;
-    }
     // The game's damage model carries an immutable playback cursor across ticks, or its clear
     // reached sample starts once its discovery chain has finished.
     shell.projectile.source_cleared = ignored_source.get().is_none()
@@ -3425,6 +3515,7 @@ fn publish_path_state(
     flight: &resolve::Flight,
     stopped: bool,
     impact: Option<path::PathImpact>,
+    burst: bool,
 ) {
     let Some(shot) = shell.shot else { return }; // Tank-less sandbox shots have no network audience.
     let at = 1.0 - budget.remaining() / f64::from(tick.dt);
@@ -3440,6 +3531,7 @@ fn publish_path_state(
         velocity: flight.direction * flight.speed,
         stopped,
         impact,
+        burst,
         body: shell.projectile.body(),
         drag_k: shell.projectile.flying.drag_k,
     });
@@ -3651,6 +3743,7 @@ fn decide_playback(
             playing.on_entry(force, owner, speed, approach);
         }
         flying = playing.outgoing_body();
+        let speed_left = playing.speed_left();
         out.push_back(playing);
         let reached_barrier = barrier.is_some_and(|distance| {
             matches!(&decision,
@@ -3665,7 +3758,12 @@ fn decide_playback(
         // The game's damage model: a skid finishes this immutable contact. Playback
         // spends its approach before discovery can reach another face.
         let bounced = matches!(decision, resolve::Decision::Bounce(_));
-        let stopped = follow_fuzed(&mut fuze, &mut flight, decision);
+        let stopped = follow_fuzed(&mut fuze, &mut flight, decision, speed_left);
+        if stopped && fuze.armed().is_some() {
+            out.back_mut()
+                .expect("the crossing that stopped the round was just decided")
+                .bursts_at_rest();
+        }
         cleared = bounced_out
             || clearance.is_some_and(|bounds| {
                 !flight.holds_material() && !bounds.holds_any(&flight.sample_starts(radius), 0.0)
@@ -3679,8 +3777,8 @@ fn decide_playback(
 
 /// AUTHORITY: an unarmed `Impact` fuze reads the body the flight meets `contact` metres ahead
 /// ([`resolve::entry_force`]) and functions on it ([`burst::Fuze::entered`]). A delay that runs out
-/// by the contact bursts there, before the crossing ([`burst_ahead`]). Returns, when it burst,
-/// whether the round ended and the pool units removed; `None` leaves the crossing to the walk.
+/// by the contact bursts there, before the crossing ([`burst_ahead`]). `None` leaves the crossing
+/// to the walk.
 #[expect(
     clippy::too_many_arguments,
     reason = "the reached contact supplies its frame and clock to burst delivery"
@@ -3694,7 +3792,8 @@ fn function_on_contact(
     contact: f32,
     moving: Option<motion::ContactMotion>,
     health: &mut Query<&mut ComponentHealth>,
-) -> Option<(bool, u64)> {
+    commands: &mut Commands,
+) -> Option<BurstStep> {
     let burst::Fuze::Unarmed(burst::Burst {
         trigger: crate::rounds::fuze::Trigger::Impact { .. },
         ..
@@ -3719,7 +3818,7 @@ fn function_on_contact(
     shell.projectile.fuze.due_within(contact)?;
     shell.projectile.met = owner;
     Some(burst_ahead(
-        shell, context, not_own, flight, budget, contact, moving, health,
+        shell, context, not_own, flight, budget, contact, moving, health, commands,
     ))
 }
 
@@ -3760,52 +3859,68 @@ fn stop_at(shell: &mut MarchingShell, flight: &mut resolve::Flight, entry: Vec3,
 
 /// AUTHORITY: the one step that carries a fuze and a flight over a decided crossing, shared by
 /// playback ([`follow_crossing`]) and discovery ([`decide_playback`]): advance the fuze along the
-/// crossing's path ([`advance_fuze`]), follow it, and rescale an armed `Impact` count to the speed
-/// the crossing hands back ([`burst::Fuze::at_speed`]). Discovery relies on the rescale to end its
-/// immutable chain where playback's fuze runs out: without it a round slowed hard inside a body
-/// keeps its entry-speed metres, and the next frozen span carries the burst past its point.
-/// Returns whether the round came to rest.
+/// crossing's path ([`advance_fuze`]), follow it, and rescale an armed `Impact` count to
+/// `speed_left`, the speed the round leaves at in the crossing's own frame
+/// ([`resolve::Playback::speed_left`], [`burst::Fuze::at_speed`]). Discovery relies on the rescale
+/// to end its immutable chain where playback's fuze runs out: without it a round slowed hard inside
+/// a body keeps its entry-speed metres, and the next frozen span carries the burst past its point.
+/// On a driving tank the chain's metres are the tank's, so playback keeps the count in that frame
+/// too, or it runs out a crossing early or late. Returns whether the round came to rest.
 fn follow_fuzed(
     fuze: &mut burst::Fuze,
     flight: &mut resolve::Flight,
     decision: resolve::Decision,
+    speed_left: f32,
 ) -> bool {
     advance_fuze(fuze, &decision);
     if flight.follow(decision) {
         return true;
     }
-    fuze.at_speed(flight.speed);
+    fuze.at_speed(speed_left);
     false
 }
 
-/// AUTHORITY: advance the fuze ([`advance_fuze`]) and the flight over a decided crossing. A delay
+/// AUTHORITY: advance the fuze ([`advance_fuze`]) and the flight over a played crossing. A delay
 /// that ran out inside the crossing bursts where the crossing hands the flight back, at the speed it
-/// hands back, whatever is left of the step's budget ([`burst_here`]). Returns whether the round
-/// ended, at rest or in the burst, and the pool units the burst removed.
+/// hands back, whatever is left of the step's budget ([`burst_here`]); an armed round that came to
+/// rest bursts where it lies. Returns whether the round came to rest, and its burst.
 fn follow_crossing(
     shell: &mut MarchingShell,
     context: &resolve::ResolveContext<'_, '_, '_>,
     flight: &mut resolve::Flight,
-    decision: resolve::Decision,
+    played: resolve::Playback,
     health: &mut Query<&mut ComponentHealth>,
-) -> (bool, u64) {
+    commands: &mut Commands,
+) -> (bool, Option<BurstStep>) {
+    let speed_left = played.speed_left();
+    let decision = played.into_decision();
     match &decision {
         resolve::Decision::Bite(bite) => shell.projectile.met = bite.owner,
         resolve::Decision::Bounce(bounce) => shell.projectile.met = bounce.owner,
         resolve::Decision::Clear { .. } => {}
     }
-    if follow_fuzed(&mut shell.projectile.fuze, flight, decision) {
-        return (true, 0);
-    }
-    if shell.projectile.fuze.due_within(0.0).is_some() {
-        return burst_here(shell, context, flight, flight.speed, health);
-    }
-    (false, 0)
+    let rests = follow_fuzed(&mut shell.projectile.fuze, flight, decision, speed_left);
+    let burst = if rests {
+        burst_here(shell, context, flight, 0.0, health, commands)
+    } else if shell.projectile.fuze.due_within(0.0).is_some() {
+        burst_here(shell, context, flight, flight.speed, health, commands)
+    } else {
+        None
+    };
+    (rests, burst)
+}
+
+/// AUTHORITY: what a burst left the march to account for ([`burst_here`]).
+struct BurstStep {
+    /// The round was at rest: no nose piece flies on.
+    ended: bool,
+    /// The pool units its field removed.
+    removed: u64,
 }
 
 /// AUTHORITY: fly the round `metres` of open path, where its fuze runs out, with the witness pass
-/// over that leg, and burst there at the flight's speed ([`burst_here`]). Returns whether the round
-/// ended, and the pool units removed.
+/// over that leg, and burst there at the flight's speed ([`burst_here`]). The units removed count
+/// the leg's.
 #[expect(
     clippy::too_many_arguments,
     reason = "a contact burst carries the struck frame to its world endpoint"
@@ -3819,7 +3934,8 @@ fn burst_ahead(
     metres: f32,
     moving: Option<motion::ContactMotion>,
     health: &mut Query<&mut ComponentHealth>,
-) -> (bool, u64) {
+    commands: &mut Commands,
+) -> BurstStep {
     let radius = resolve::disc_radius(shell.projectile.body().caliber);
     let leg = resolve::Leg::new(
         flight.sweep_origin(),
@@ -3837,25 +3953,28 @@ fn burst_ahead(
         context.world.moment.set(Some(moving.fraction));
     }
     budget.fly(f64::from(seconds));
-    let (ended, removed) = burst_here(shell, context, flight, flight.speed, health);
-    (ended, wounded + removed)
+    let burst = burst_here(shell, context, flight, flight.speed, health, commands)
+        .expect("a fuze that runs out ahead is armed");
+    BurstStep {
+        removed: wounded + burst.removed,
+        ..burst
+    }
 }
 
 /// AUTHORITY: burst an armed round where `flight` stands, travelling at `speed` (zero at rest, the
 /// delay's remainder then waited out where it lies): log its [`ArmourMark::Burst`] and settle its
-/// doses at that mark. Its nose piece flies on as the shell's round, inert, unless the round is at
-/// rest, which ends it. Returns whether the round ended and the pool units removed; an unarmed
-/// fuze does nothing.
+/// doses at that mark, this tick whatever the wait. Its nose piece flies on as the shell's round,
+/// inert, unless the round is at rest, which ends it. The caller publishes the burst with the path
+/// that ends here. An unarmed fuze does nothing.
 fn burst_here(
     shell: &mut MarchingShell,
     context: &resolve::ResolveContext<'_, '_, '_>,
     flight: &resolve::Flight,
     speed: f32,
     health: &mut Query<&mut ComponentHealth>,
-) -> (bool, u64) {
-    let Some((burst, tank)) = shell.projectile.fuze.armed() else {
-        return (false, 0);
-    };
+    commands: &mut Commands,
+) -> Option<BurstStep> {
+    let (burst, tank) = shell.projectile.fuze.armed()?;
     let after = if speed > 0.0 {
         0.0
     } else {
@@ -3877,19 +3996,22 @@ fn burst_here(
         inside: inside.map(|bounds| bounds.tank()),
     });
     shell.path.points.push(flight.position);
+    commands.trigger(ShellBurst {
+        position: flight.position,
+        blast_j: burst.blast,
+    });
     throw_burst(shell, context, &burst, (flight, inside), speed, &|volume| {
         health.contains(volume)
     });
     let removed = shell.dose.settle(health, shell.marks.log.len() - 1);
-    let ended = if speed > 0.0 {
+    let ended = speed <= 0.0;
+    if !ended {
         let projectile = &mut **shell.projectile;
         projectile.round = bound(nose);
         projectile.flying = projectile.flying.with_body(nose);
-        false
-    } else {
-        true
-    };
-    (ended, removed)
+        projectile.impact_style = projectile.impact_style.of_piece(nose.mass);
+    }
+    Some(BurstStep { ended, removed })
 }
 
 /// The ground stops the authority's shell at `entry`, publishing the struck terrain impact.
@@ -5562,7 +5684,7 @@ pub(crate) mod march_tests {
     /// Raise an unkeyed catch-up shell and return its fallback impacts.
     fn fire_shell_catch_up(
         app: &mut App,
-        catch_up_ticks: u32,
+        ago_s: f32,
         preset: crate::rounds::ImpactPreset,
     ) -> Vec<Captured> {
         app.add_observer(on_fire_shell);
@@ -5591,7 +5713,8 @@ pub(crate) mod march_tests {
             shooter: None,
             tracer: true,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks,
+            into_step: default(),
+            ago_s,
             shot: None,
         });
         app.world_mut().flush();
@@ -5607,7 +5730,7 @@ pub(crate) mod march_tests {
         for preset in [ImpactPreset::Compact, ImpactPreset::Layered] {
             let style = ImpactStyle::of(preset, FIXTURE_88.mass, 800.0);
             let mut app = world_with_plate(Vec3::new(3.0, 3.0, 0.05), Vec3::new(0.0, 2.0, 0.0));
-            fire_shell_catch_up(&mut app, 0, preset);
+            fire_shell_catch_up(&mut app, 0.0, preset);
             for _ in 0..8 {
                 app.update();
             }
@@ -5667,7 +5790,8 @@ pub(crate) mod march_tests {
             }),
             tracer: true,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks: 0,
+            into_step: default(),
+            ago_s: 0.0,
             shot: Some(shot),
         });
         app.world_mut().flush();
@@ -5717,7 +5841,8 @@ pub(crate) mod march_tests {
             shooter: None,
             tracer: true,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks: 0,
+            into_step: default(),
+            ago_s: 0.0,
             shot: None,
         });
         app.world_mut().flush();
@@ -5752,12 +5877,12 @@ pub(crate) mod march_tests {
     /// A round later than its work bound stops the game before a step of it is flown. The client's
     /// frame relies on the bound: nothing after this gate limits how far one shot is marched.
     #[test]
-    #[should_panic(expected = "ticks late")]
+    #[should_panic(expected = "s late")]
     fn a_fire_shell_beyond_its_work_bound_is_a_bug() {
         let mut app = world_with_plate(Vec3::new(3.0, 3.0, 0.05), Vec3::new(0.0, 2.0, 0.0));
         fire_shell_catch_up(
             &mut app,
-            MAX_COSMETIC_CATCH_UP_TICKS + 1,
+            (MAX_COSMETIC_CATCH_UP_TICKS + 1) as f32 * crate::sim_tick::SIM_STEP.dt(),
             crate::rounds::ImpactPreset::Layered,
         );
     }
@@ -8147,6 +8272,7 @@ pub(crate) fn path_fixture(shot: crate::ShotId, tick: u32) -> FlightOutcome {
         velocity: Vec3::X * 500.0,
         stopped: false,
         impact: None,
+        burst: false,
         body: march_tests::FIXTURE_88,
         drag_k: fixture_drag_k(0.088, 10.2),
     }

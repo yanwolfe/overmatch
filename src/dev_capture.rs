@@ -537,6 +537,12 @@ fn raise_impacts(
                     surface: cue.surface,
                     outcome: crate::ballistics::ImpactOutcome::Struck,
                 });
+                if let Some(blast_j) = cue.blast_j {
+                    commands.trigger(crate::ballistics::ShellBurst {
+                        position,
+                        blast_j,
+                    });
+                }
             }
             None => panic!("capture: terrain collider must cover the impacts.x/z admitted inside its span: {cue:?}"),
         }

@@ -90,8 +90,9 @@ pub(super) struct Left {
 impl Ear {
     fn struck(&mut self, db: f32) {
         let law = &mix().ear;
+        let harms = ((db - law.harms_from_db.0.0) / law.harms_whole_over_db.0.0).clamp(0.0, 1.0);
         // Loudness as heard halves with every 10 dB.
-        let strike = ((db - law.shuts_at_db.0.0) / 10.0).exp2().min(1.0);
+        let strike = harms * ((db - law.shuts_at_db.0.0) / 10.0).exp2().min(1.0);
         self.level.struck(strike);
         self.highs.struck(strike);
         let ring = strike.powf(law.ring_follows.0.0);
@@ -201,11 +202,12 @@ mod tests {
     /// keeps the player's hearing dull for as long as the battle lasts.
     #[test]
     fn far_guns_do_not_keep_an_ear_shut() {
-        let hardest = mix().ear.shuts_at_db.0.0;
+        let law = &mix().ear;
+        let (hardest, faint) = (law.shuts_at_db.0.0, law.harms_from_db.0.0 + 1.0);
         for pace_s in [0.1, 0.3, 0.36, 0.7, 2.0] {
             let mut ear = struck(Ear::default(), hardest, 0.0);
             for _ in 0..(20.0 / pace_s) as usize {
-                ear = struck(ear, hardest - 40.0, pace_s);
+                ear = struck(ear, faint, pace_s);
             }
             let dull = ear.level.by.max(ear.highs.by);
             assert!(dull < 0.1 && ear.ring < 0.01, "every {pace_s} s: {ear:?}");
@@ -221,7 +223,7 @@ mod tests {
         let (stays, longer) = law.stays_shut_s.0;
         let level_open = stays.0 + longer.0 + law.opens_in_s.0.0 + 0.1;
         let before = struck(Ear::default(), hardest, level_open);
-        let after = struck(before, hardest - 40.0, 0.0);
+        let after = struck(before, law.harms_from_db.0.0 + 1.0, 0.0);
         assert!(before.level.by == 0.0 && after.level.by > 0.0);
         assert!(before.highs.by > after.level.by, "{before:?}");
         assert_eq!(before.highs, after.highs);
@@ -237,6 +239,23 @@ mod tests {
             struck(struck(Ear::default(), hardest, 0.02), hardest - 5.0, 0.98),
         );
         assert!((loud.ring - both.ring).abs() < 0.01, "{loud:?}, {both:?}");
+    }
+
+    /// A machine gun may fire all match beside the player's head: a peak that harms no ear dims
+    /// nothing, however many come, and harm grows from there, so that a step of the camera never
+    /// switches the battle's sound. Mutants: a limit that nobody asks about, one that the ear shuts
+    /// at with a jump.
+    #[test]
+    fn harm_to_an_ear_grows_from_nothing() {
+        let unharmed = mix().ear.harms_from_db.0.0;
+        let burst = (0..100).fold(Ear::default(), |ear, _| struck(ear, unharmed, 0.07));
+        assert_eq!(burst, Ear::default());
+        let shut = |over_db| struck(Ear::default(), unharmed + over_db, 0.0).level.by;
+        let (little, more) = (shut(0.1), shut(1.0));
+        assert!(
+            0.0 < little && little < more && more < 0.1,
+            "{little}, {more}"
+        );
     }
 
     /// The law players feel: the farther the muzzle, the less it hurts, twice as far 6 dB less; and

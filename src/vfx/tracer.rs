@@ -62,7 +62,7 @@ mod tests {
     /// The MG tracer round both spawn paths fire (7.9 mm, 11.8 g, 755 m/s).
     const MUZZLE: Vec3 = Vec3::new(0.0, 2.0, 0.0);
 
-    fn fire_shell(catch_up: u32, shot: Option<crate::ShotId>) -> FireShell {
+    fn fire_shell(ago_s: f32, shot: Option<crate::ShotId>) -> FireShell {
         FireShell {
             effects: crate::rounds::FlightEffects::fixture_traced(),
             muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
@@ -94,7 +94,8 @@ mod tests {
             } else {
                 FireShellOrigin::Local
             },
-            catch_up_ticks: catch_up,
+            into_step: default(),
+            ago_s,
             shot,
         }
     }
@@ -173,9 +174,13 @@ mod tests {
             // 0 and 1 ticks are the catch-ups that put the round INSIDE the streak's nominal length,
             // where an unclamped seed drags the tail back through the turret; 4 and 10 are the routine
             // net catch-ups (`fast_forward_shell`), where the round is already far downrange.
-            for catch_up in [0u32, 1, 4, 10] {
+            for catch_up in [0_u8, 1, 4, 10] {
                 let mut app = world();
-                spawn_via(&mut app, born, fire_shell(catch_up, None));
+                spawn_via(
+                    &mut app,
+                    born,
+                    fire_shell(f32::from(catch_up) * crate::sim_tick::SIM_STEP.dt(), None),
+                );
                 for frame in 0..5 {
                     app.update();
                     let Some(tail) = tail_offset_from_muzzle(&mut app) else {
@@ -208,7 +213,7 @@ mod tests {
             FireShell {
                 birth,
                 speed: 25.0,
-                ..fire_shell(0, None)
+                ..fire_shell(0.0, None)
             },
         );
         let mut short = 0;
@@ -393,9 +398,13 @@ mod tests {
         };
 
         let mut local = world();
-        spawn_via(&mut local, Born::Local, fire_shell(0, None));
+        spawn_via(&mut local, Born::Local, fire_shell(0.0, None));
         let mut remote = world();
-        spawn_via(&mut remote, Born::Remote, fire_shell(6, Some(shot)));
+        spawn_via(
+            &mut remote,
+            Born::Remote,
+            fire_shell(6.0 * crate::sim_tick::SIM_STEP.dt(), Some(shot)),
+        );
         for _ in 0..3 {
             local.update();
             remote.update();

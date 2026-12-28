@@ -27,9 +27,8 @@ struct DamageFlash(f32);
 #[derive(Resource, Default)]
 struct HitConfirm(f32);
 
-/// One server-confirmed damaging shot authored by this client. Raised by `net::client` only after the
-/// receipt has been accepted idempotently by [`DamageReceipt`]; the view consumes it without
-/// inferring shot count or attribution from `NetCrew` state deltas.
+/// One server-confirmed damaging shot authored by this client. Raised by `net::client` for each
+/// receipt, of which a shot has one; the view consumes it without inferring shot count or attribution from `NetCrew` state deltas.
 #[derive(Event)]
 pub(super) struct LocalHitConfirmed {
     pub receipt: DamageReceipt,

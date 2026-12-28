@@ -838,14 +838,14 @@ mod tests {
 
     /// Fixture: any shipped gun, fed from belts of ten.
     fn machine_gun() -> crate::tank::Weapon {
-        use crate::sim_tick::TickSpan;
+        use crate::sim_tick::{StepInterval, TickSpan};
         use crate::spec::FireCycle;
         let mut weapon = (crate::kind::fixture().body().weapons())
             .find(|weapon| matches!(weapon.fire_cycle, FireCycle::Automatic { .. }))
             .expect("the fixture kind has a machine gun")
             .clone();
         weapon.fire_cycle = FireCycle::Automatic {
-            cyclic: TickSpan::ONE,
+            cyclic: StepInterval::steps(1),
             change: TickSpan::of(8),
             unit: 10,
             tracer_every: 0,
@@ -874,7 +874,7 @@ mod tests {
     /// alone, whatever the crew does.
     #[test]
     fn a_belts_bar_shows_its_change_and_whether_anybody_makes_it() {
-        use crate::sim_tick::SimTick;
+        use crate::sim_tick::{SimMoment, SimTick};
         use crate::tank::WeaponGateState;
         use crate::tank::loading::{BeltGate, CrewWork};
         let weapon = machine_gun();
@@ -891,7 +891,7 @@ mod tests {
         ] {
             let gate = WeaponGateState::Belt(BeltGate {
                 rounds,
-                cycled: SimTick::new(cycled),
+                cycled: SimMoment::start_of(SimTick::new(cycled)),
                 change: rate.map(|rate| CrewWork::begun(SimTick::new(0), rate)),
             });
             let belt = Belt::of(&weapon, &gate, spare, now, true).expect("a belt");

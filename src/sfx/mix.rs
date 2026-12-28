@@ -27,6 +27,7 @@ pub(super) struct Mix {
     pub tracks: TracksMix,
     pub turret: TurretMix,
     pub gun: GunMix,
+    pub burst: BurstMix,
     pub edge_rounds_at: Sourced<Positive>,
     pub body_rounds_at: Sourced<Positive>,
     pub small_speakers: Sourced<SmallSpeakers>,
@@ -412,6 +413,53 @@ pub(super) struct GunMix {
     pub sound_speed_mps: Sourced<Positive>,
 }
 
+/// The one law of every machine gun ([`super::burst`]).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BurstMix {
+    pub blast_j: Sourced<Positive>,
+    pub bore_m: Sourced<Positive>,
+    pub round: Sourced<Piece>,
+    pub bolt_back: Sourced<Piece>,
+    pub bolt_home: Sourced<Piece>,
+    pub belt: Sourced<Piece>,
+    pub drum: Sourced<Piece>,
+    pub case: Sourced<Piece>,
+    pub when: Sourced<Cycle>,
+    /// The least and the most.
+    pub case_lands_after_s: Sourced<(Amount, Amount)>,
+    pub bag_full_by: Sourced<Positive>,
+    pub strays_db: Sourced<Strays>,
+    pub walk: Sourced<Walk>,
+}
+
+/// Moments between two rounds, as shares of the time from one to the next.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Cycle {
+    pub bolt_back: Positive,
+    pub belt: Positive,
+    pub drum: Positive,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Strays {
+    pub round: Amount,
+    pub action: Amount,
+    pub case: Amount,
+}
+
+/// How a shot is heard behind its round, by a delay that wanders.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Walk {
+    /// At most, by the first machine gun of a tank; each further one walks in as much again behind it.
+    pub within_s: Positive,
+    /// From one random height to the next, in each of two layers.
+    pub turns_s: (Positive, Positive),
+}
+
 /// A sound that plays once, by the size of what makes it.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
@@ -554,6 +602,10 @@ pub(super) struct Seat {
     pub run_out: (Finite, Positive),
     pub breech: (Finite, Positive),
     pub case: (Finite, Positive),
+    pub round: (Finite, Positive),
+    pub own_round: (Finite, Positive),
+    pub action: (Finite, Positive),
+    pub cases: (Finite, Positive),
     pub gear_change: (Finite, Positive),
     pub loader: (Finite, Positive),
     pub exhaust: (Finite, Positive),
@@ -586,6 +638,8 @@ pub(super) struct EarMix {
     pub peak_blast_j: Sourced<Positive>,
     pub peak_at_m: Sourced<Positive>,
     pub brake_db: Sourced<Finite>,
+    pub harms_from_db: Sourced<Finite>,
+    pub harms_whole_over_db: Sourced<Positive>,
     pub shuts_at_db: Sourced<Finite>,
     pub world_drops_db: Sourced<Amount>,
     pub gun_drops_db: Sourced<Amount>,
@@ -616,6 +670,7 @@ impl Mix {
         let (pitch, torn, bangs) = (&engine.pitch.0, &engine.torn.0, &engine.bangs.0);
         let tracks = &self.tracks;
         let (clunks, squeaks, stops) = (&tracks.clunks.0, &tracks.squeaks.0, &tracks.stops.0);
+        let when = &self.burst.when.0;
         let rising = [
             ("engine.pitch", (pitch.true_to, pitch.reaches)),
             ("engine.dies_between", engine.dies_between.0),
@@ -636,9 +691,16 @@ impl Mix {
             ),
             ("gun.shot_sizes", (small, middle)),
             ("gun.shot_sizes", (middle, big)),
+            ("burst.when: bolt_back to belt", (when.bolt_back, when.belt)),
+            ("burst.when: bolt_back to drum", (when.bolt_back, when.drum)),
         ];
         if let Some((field, _)) = rising.iter().find(|(_, (from, to))| from.0 >= to.0) {
             return Some(format!("{field} must rise"));
+        }
+        if when.belt.0.max(when.drum.0) >= 1.0 {
+            return Some(
+                "burst.when: a feed moves before the next round, at a share under 1".into(),
+            );
         }
         if bangs.uneven.0.0.max(bangs.uneven.1.0) * (1.0 + bangs.pulling_strays.0) > 1.0 {
             return Some(
@@ -709,7 +771,7 @@ mod tests {
     #[test]
     fn a_mix_whose_numbers_do_not_go_together_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 18] = [
+        let spoiled: [(&str, Spoil); 22] = [
             ("engine.pitch must rise", |mix| {
                 mix.engine.pitch.0.reaches = mix.engine.pitch.0.true_to
             }),
@@ -760,6 +822,20 @@ mod tests {
             }),
             ("gun.shot_sizes must rise", |mix| {
                 mix.gun.shot_sizes.0.swap(1, 2)
+            }),
+            ("burst.when: bolt_back to belt must rise", |mix| {
+                let when = &mut mix.burst.when.0;
+                when.belt = when.bolt_back
+            }),
+            ("burst.when: bolt_back to drum must rise", |mix| {
+                let when = &mut mix.burst.when.0;
+                when.drum = when.bolt_back
+            }),
+            ("burst.when: a feed", |mix| {
+                mix.burst.when.0.belt = checked::of(1.0)
+            }),
+            ("burst.when: a feed", |mix| {
+                mix.burst.when.0.drum = checked::of(1.0)
             }),
             ("engine.bangs.uneven", |mix| {
                 let bangs = &mut mix.engine.bangs.0;

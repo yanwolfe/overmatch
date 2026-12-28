@@ -12,45 +12,46 @@ present discrete causes and confirmations.
 
 ## Identity and source facts
 
-`ShotId { CombatantId, weapon, fire_tick }` is constructed with the shell at spawn. The current
-weapon mechanism emits at most once per weapon slot per fixed tick; that invariant makes the tuple
-unique. A future mechanism that can emit twice from one slot in one tick must widen `ShotId` before
-shipping.
+`ShotId { CombatantId, weapon, fire_tick }` is constructed with the shell at spawn. A weapon slot
+fires at most once per fixed tick, which makes the tuple unique: the gun registry refuses a cyclic
+rate above one round a tick. A mechanism that can emit twice from one slot in one tick must widen
+`ShotId` before shipping.
 
-`FireShell` carries `FireMechanism` from the spawn-ready weapon specification. Transport policy is
-therefore selected from simulation data present at spawn, never inferred later from caliber, VFX,
-an asset, or a replicated entity's eventual components.
+A gun's next round is due at a time, not a tick, so a burst keeps the sheet's rate.
+`FireEvent::into_step` says how far into its tick the round left, and its origin and birth stand where
+the hull has carried the muzzle by then. The authority flies it from the tick's start; a client draws
+its whole flight, contacts included, from the moment it left, so tracer and flash are as evenly spaced
+as the gun fires and stay on it. A hit is therefore drawn less than a tick
+after the authority resolved it. Flying the authority's round only the rest of its first tick was the
+alternative: a special step in the march, for a difference no player can see.
 
 ## Delivery classes
 
 | Fact | Delivery | Reason |
 |---|---|---|
 | Owner `WeaponGate` and `WeaponFuzes` | Ordered reliable replication insertion; unordered unreliable mutations with latest-state acknowledgement | Snapshots converge, but may coalesce several consumptions; they do not identify fires. |
-| Automatic-weapon `FireEvent` | `FireVisualBatch` on `FireChannel` (`UnorderedUnreliable`) | Frequent presentation may expire; it must not create reliable cosmetic debt. |
-| Single-shot `FireEvent` | Individual message on `OutcomeChannel` (`UnorderedReliable`) | Sparse starts are worth repairing; reliability supplies no finite arrival deadline. |
+| Every weapon's `FireEvent` | Individual message on `OutcomeChannel` (`UnorderedReliable`) | A round the authority fired is one every player sees, late rather than never; reliability supplies no finite arrival deadline. |
 | Every weapon's `FlightOutcome` (including ricochet and impact) | Individual message on `OutcomeChannel` (`UnorderedReliable`) | An announced round must follow the authority's complete path, including automatic fire; large paths may fragment. |
 | Owner-private `DamageConfirm` | Individual message on `DamageChannel` (`UnorderedReliable`) | An authority-confirmed dose must reach its shooter exactly once and must not disclose target internals to observers. |
 
 DERIVED from `src/net/protocol.rs` channel/component registration and
 `src/net/shot_transport.rs` queue and send rules.
 
-Automatic start announcements live in per-combatant queues and are admitted round-robin into bounded batches.
-Current-tick facts outrank older repair copies when the admission budget saturates.
-Each fact is eligible for up to three admission opportunities and expires after 16 authority
-ticks. Under saturation, a fact can expire before its first opportunity or after only some repairs;
-the persisted producer cursor prevents the same producers from always winning, and a smaller repair
-may use residual budget after a larger fresh fact is refused. Batches use a serialized worst-case
-upper-bound cap of 1,100 bytes and a four-batch per-tick admission budget. All four values are
-**DERIVED STARTING DEFAULTS**, not measured product limits. `shot_transport.rs` derives Lightyear
-0.31.0's **DERIVED 1,162-byte** unfragmented-message ceiling from its 1,200-byte default MTU minus
-13 header bytes, 23 fragment-metadata bytes and a 2-byte payload-length prefix. The sizer includes
-the **DERIVED four-byte** maximum message type ID and **DERIVED ten-byte** postcard encoding of
-a recipient-mapped entity with bit 63 set; `Entity::PLACEHOLDER` is not a valid worst case.
+One round is one message, whatever fired it. `FireEvent` names its tank by `CombatantId` and holds no
+entity, so Lightyear encodes it once and every recipient's link repeats the same bytes until that
+recipient acknowledges them.
 
-At 64 Hz, the four-batch admission ceiling is a **DERIVED 281,600 application bytes/s per public
-recipient** before Lightyear packing. This is a shot-visual work bound, not an observed link rate or a
-whole-connection bandwidth reservation; reliable outcomes, replication, acknowledgements, and
-control traffic sit outside it.
+Two other ways to announce a machine gun lost:
+
+- **Expiring copies.** Three copies on successive ticks cost three times the bytes on every line, and
+  a loss window as long as the copies' span took all of them: a hole in the burst, and hits with no
+  round. **MEASURED 2026-12-27** (hosted, sixty guns at their real rate, one client over real UDP):
+  three gaps of 219 ms cost 900 of 19,200 rounds that way and none this way, for a quarter fewer
+  bytes; under scattered loss a repeated round starts late instead, 39 ms typically at a 47 ms round
+  trip and 102 ms at 78 ms, for about the share of packets lost.
+- **Start and stop of a burst.** The fewest bytes, but a lost stop leaves the client drawing rounds
+  the authority never fired, a joiner needs a snapshot, and the client must rebuild bore, birth and
+  tracer. The cure for the first is word of each round, which is this message again.
 
 The authority captures the owning connection when a shot fires. A later damage receipt targets
 only that owner and contains stable shot identity plus the authority damage tick—no target entity,
@@ -67,38 +68,30 @@ correctness default.
 
 - No receive rule infers causality from cross-channel arrival order. `ShotId`, ricochet sequence,
   and `after_bounces` carry the ordering facts.
-- A fire whose mapped shooter root is not ready waits in a bounded `ShotId` queue. It resolves only
-  to an exact agreeing entity mapping or one unique live `CombatantId`; ambiguity fails closed.
+- A fire resolves to the one tank carrying its `CombatantId`. While none or two carry it, the fire
+  waits in a bounded queue.
 - Ricochet and terminal facts enter the sanctioned-outcome buffer without waiting for a shooter
   entity. A received ricochet re-seeds the cosmetic shell from the authority's post-bounce state.
   Each shot stores at most **DERIVED 100 bounces**, matching the maximum reconstructible segment
   count; excess distinct outcomes fail closed and are traced as capacity drops.
-- Visual batches are deduplicated within their bounded presentation horizon. The **DERIVED
-  2,048-entry** fire ledger exceeds the 1,200 distinct IDs accepted across 100 ticks at the current
-  30-combatant, dual-750-RPM load envelope. Owner-private damage
-  receipts remain deduplicated for the whole connection identity scope and are cleared on a new
-  connection. An explicit Battle epoch in `ShotId` is a blocking prerequisite for any session flow
-  that keeps one connection alive across Battles; match-local ids may not be reused before it exists.
+- The channel hands over each message once (READ in Lightyear 0.31.0's reliable receiver), so neither
+  a fire nor an owner-private damage receipt has a ledger of its own: the authority confirms a shot
+  once. A round that arrives and is not drawn is counted and logged as a warning. An explicit Battle
+  epoch in `ShotId` is a
+  blocking prerequisite for any session flow that keeps one connection alive across Battles;
+  match-local ids may not be reused before it exists.
 - A cosmetic shell that reaches armor without a sanctioned outcome holds invisibly for a bounded
   interval, then dissolves. It never improvises the authority's result.
 
 ## Evidence and remaining tuning
 
-`net::shot_transport` exposes enqueue, application-send acceptance, expiry-before-first-opportunity,
-expiry-after-partial-repair, fresh/repair budget refusal, deferral, batch-size, route-conflict, and
-error counters. For the two reliable shot channels it also records the sum of per-link messages that
-Lightyear has actually sent but not acknowledged, their greatest first-send age, and count high-water
-marks. It does not claim bytes, application facts accepted but not yet packed, or delivery. The same
-gauges are written to an armed shot trace whenever their summary changes.
-
 `net::shot_loss` exercises production protocol registration over real loopback UDP with seeded
-10 % inbound loss, on one observer: every authority shot presents exactly one observer shell and
-every sanctioned ricochet carries; then, under a **DERIVED one-second 768-RPM-per-slot** automatic
-stream saturating the visual queue, one reliable cannon shot presents exactly once on the observer
-and its owner-private `DamageConfirm` exactly once on its owner; and a late-joining observer
-receives public status and never private combat state. The same invariants were once measured at
-scale with a 30-combatant × two-weapon volley and a 30-receiver probe, since retired in favour of
-the one-observer tripwire:
+10 % inbound loss, on the shooter and one observer: each draws every round the authority fired
+exactly once and no other, alone and through a second of thirty tanks' machine guns at their real
+rate; every sanctioned ricochet carries; a cannon shot's `DamageConfirm` presents once, on its owner;
+a total loss of 200 ms inside the burst leaves no hole; and a late-joining observer receives public
+status and never private combat state. The same invariants were once measured at scale with a
+30-combatant × two-weapon volley and a 30-receiver probe, since retired:
 
 **MEASURED on 2026-07-13, historical:** repeated local runs presented all 1,800 volley
 receiver/shot pairs exactly once at 10% configured inbound loss, delivered the contended cannon fire
@@ -109,18 +102,13 @@ acknowledgements, and replication—not per-shot bytes or IP/UDP headers.
 
 **MEASURED on 2026-07-14:** a late-joining observer received the existing root's public status with
 zero `NetCrew` and zero owner-private ammunition arrivals, including transient component additions.
-The REV-17 fixture now names that state `WeaponGate` and preserves the same disclosure assertion. A correlated
-six-receive-update loss window contained all three server-traced copy opportunities, dropped six
-opaque payloads, produced zero presentations for the covered automatic shot, and the following
-automatic shot recovered exactly once. The 30-receiver probe also observed nonzero
-sent-unacknowledged high-water marks for both reliable channels and both gauges returned to zero
-after its settlement window. These are local-loopback harness results, not a production Internet
-envelope.
+The 30-receiver probe also observed nonzero sent-unacknowledged high-water marks for both reliable
+channels and both gauges returned to zero after its settlement window. These are local-loopback
+harness results, not a production Internet envelope.
 
-The exact automatic copy count, expiry, visual density, and failure presentation remain playtest
-and network-measurement decisions. Per-recipient visual interest and an enforced aggregate
-whole-link bandwidth budget remain acceptance work before claiming a production 30-player network
-envelope; gameplay-visible tanks may not be hidden as an optimization.
+Per-recipient visual interest and an enforced aggregate whole-link bandwidth budget remain acceptance
+work before claiming a production 30-player network envelope; gameplay-visible tanks may not be
+hidden as an optimization.
 
 ## Related
 

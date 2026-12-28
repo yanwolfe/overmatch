@@ -261,6 +261,8 @@ pub(crate) struct Impact {
     pub(crate) at: f32,
     pub(crate) style: crate::rounds::ImpactStyle,
     pub(crate) surface: crate::ballistics::ImpactSurface,
+    /// The burst (J) of a round whose fuze functions at contact.
+    pub(crate) blast_j: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -329,6 +331,13 @@ impl TryFrom<ImpactInput> for Impact {
             at: input.at,
             style: round.round.impact_style(),
             surface,
+            blast_j: round
+                .round
+                .burst
+                .filter(|burst| {
+                    matches!(burst.trigger, crate::rounds::fuze::Trigger::Impact { .. })
+                })
+                .map(|burst| burst.blast),
         })
     }
 }
@@ -1179,6 +1188,11 @@ mod tests {
                         .feedback
                 ),
                 at: 5.0,
+                blast_j: crate::tank::WeaponRound::resolve("88mm_HE")
+                    .unwrap()
+                    .round
+                    .burst
+                    .map(|burst| burst.blast),
             }]
         );
         assert_eq!(

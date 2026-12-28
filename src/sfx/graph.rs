@@ -73,6 +73,9 @@ layers! {
     Passing: 16, edge;
     Shot: 32, shot;
     Land: 24, land;
+    /// A machine gun's round, whole: at 1.1 s each (MEASURED), a gun of 850 a minute has 16 of them
+    /// sounding at once (DERIVED).
+    Round: 64, round;
     // The player's own tank, whose shot reaches its crew through the steel it is fired from.
     OwnEdge: 4, own_edge;
     OwnShot: 4, own_shot;
@@ -81,6 +84,11 @@ layers! {
     RunOut: 4, run_out;
     Breech: 4, breech;
     Case: 4, case;
+    OwnRound: 32, own_round;
+    /// The bolt and the feed of its machine guns.
+    Action: 16, action;
+    /// Their cases, falling into a bag.
+    Cases: 24, cases;
     GearChange: 4, gear_change;
     Loader: 8, loader;
     /// The turret's gearing.
@@ -100,10 +108,21 @@ const LIMITER_ATTACK_S: f32 = 0.005;
 const LIMITER_HEADROOM: Volume = Volume::Decibels(0.3);
 /// Resolution: the longest answer of a room the echo holds, a bound on its memory.
 const ROOM_S: f64 = 1.0;
-/// Resolution: changes the engine takes in one block. Past its own bound it asks for memory in the
-/// middle of the sound, which can be heard. Every voice of every [`Layer`] starting at once needs
-/// between 512 and 1,024 (MEASURED).
-const CHANGES: usize = 2_048;
+/// Resolution: changes the engine takes in one block, and as many again that name their moment. Past
+/// its own bound it asks for memory in the middle of the sound, which can be heard.
+const CHANGES: usize = 4_096;
+const _: () = {
+    let (mut layer, mut voices) = (0, 0);
+    while layer < Layer::ALL.len() {
+        voices += Layer::ALL[layer].voices();
+        layer += 1;
+    }
+    // 132 voices starting at once needed between 512 and 1,024 changes (MEASURED).
+    assert!(
+        voices * 1_024 <= CHANGES * 132,
+        "every voice of every layer may start in one block: raise CHANGES"
+    );
+};
 /// Past hearing: everything is let through.
 const OPEN_HZ: f32 = 20_000.0;
 
@@ -172,6 +191,7 @@ pub(super) fn stand<N: Component>(
 pub(super) fn plugin(app: &mut App) {
     let mut engine = AudioContextConfig::default();
     engine.0.immediate_event_capacity = CHANGES;
+    engine.0.scheduled_event_capacity = CHANGES;
     app.insert_resource(engine)
         .add_plugins(SeedlingCorePlugin)
         .insert_resource(AudioGraphTemplate::Empty)
@@ -318,8 +338,12 @@ fn build(mut commands: Commands) {
         let filter = commands.spawn(lowpass(OPEN_HZ)).id();
         match layer {
             Layer::Edge | Layer::OwnEdge | Layer::Passing => commands.entity(filter).connect(edges),
-            Layer::Shot | Layer::OwnShot | Layer::Hull => commands.entity(filter).connect(bodies),
-            Layer::Land | Layer::OwnLand => commands.entity(filter).connect(gun),
+            Layer::Shot | Layer::OwnShot | Layer::Hull | Layer::Round | Layer::OwnRound => {
+                commands.entity(filter).connect(bodies)
+            }
+            Layer::Land | Layer::OwnLand | Layer::Action | Layer::Cases => {
+                commands.entity(filter).connect(gun)
+            }
             Layer::GearChange | Layer::Knock => commands.entity(filter).connect(world),
             Layer::Loader => commands.entity(filter).connect(world).connect(room),
             Layer::RunOut | Layer::Breech | Layer::Case => {

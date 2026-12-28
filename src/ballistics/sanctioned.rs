@@ -79,7 +79,6 @@ impl SanctionedShots {
             .flat_map(|entry| &entry.paths)
     }
 
-    #[cfg(test)]
     pub(crate) fn has_shot(&self, shot: ShotId) -> bool {
         self.shots.contains_key(&shot)
     }
@@ -101,10 +100,11 @@ mod tests {
     #[test]
     fn the_thirty_player_automatic_horizon_survives_until_expiry() {
         let mut buffer = SanctionedShots::default();
-        // DERIVED: 750 rounds/minute * 3 seconds / 60 rounds up to 38 rounds per weapon.
+        let interval = crate::guns::GunRegistry::fastest_cyclic().secs();
+        let rounds = (SanctionedShots::MAX_AGE_SECS / interval).ceil() as u32;
         for combatant in 0..30 {
             for weapon in 0..2 {
-                for fire_tick in 0..38 {
+                for fire_tick in 0..rounds {
                     let shot = ShotId {
                         combatant: crate::CombatantId(combatant),
                         weapon,
@@ -117,9 +117,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(buffer.shots.len(), 30 * 2 * 38);
+        assert_eq!(buffer.shots.len(), 30 * 2 * rounds as usize);
         buffer.age(SanctionedShots::MAX_AGE_SECS);
-        assert_eq!(buffer.shots.len(), 30 * 2 * 38);
+        assert_eq!(buffer.shots.len(), 30 * 2 * rounds as usize);
         buffer.age(0.01); // Fixture step across the expiry boundary.
         assert!(buffer.shots.is_empty());
     }

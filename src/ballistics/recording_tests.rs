@@ -326,7 +326,8 @@ fn fixture_fire(
         }),
         tracer: false,
         shot_origin: FireShellOrigin::Local,
-        catch_up_ticks: 0,
+        into_step: default(),
+        ago_s: 0.0,
         shot,
     }
 }
@@ -4089,6 +4090,120 @@ fn a_moving_body_takes_a_strikes_push_where_it_was_struck() {
     }
 }
 
+/// Where a round meets the plate of [`meet_a_moving_plate`], in the plate's frame.
+const MET: Vec3 = Vec3::new(1.4, 0.2, THIN * 0.5);
+
+/// The game's damage model: a tank driving at `drive` and turning its turret by `turn` in the step
+/// in which a round flies down `-Z` onto [`MET`] of the turret's plate, a quarter into it. FIXTURE
+/// DATA; the turn is far past any turret's, to show what a real one does by centimetres. As on a
+/// real tank the plate is a node that carries no collider and its shape is a part under it.
+/// Returns the tank and where the round and the plate meet.
+fn meet_a_moving_plate(app: &mut App, drive: Vec3, turn: f32) -> (Entity, Vec3) {
+    const FRACTION: f32 = 0.25;
+    let hung = Transform::from_xyz(0.0, 0.0, 1.0);
+    let (root, _) = tank(app, Vec3::ZERO, 0.0, Vec3::ZERO, &[]);
+    let world = app.world_mut();
+    let turret = world.get::<Rig>(root).unwrap().turret;
+    let plate = world
+        .spawn((
+            Name::new("plate"),
+            hung,
+            ChildOf(turret),
+            VolumeOf(root),
+            BallisticVolume {
+                material: walk::VolumeMaterial::fixture(STEEL),
+                substance: "fixture".to_owned(),
+            },
+        ))
+        .id();
+    world.spawn((
+        Transform::IDENTITY,
+        ChildOf(plate),
+        Collider::cuboid(3.0, 3.0, THIN),
+        CollisionLayers::new([Layer::Armor], LayerMask::ALL),
+    ));
+    crate::ballistics::armour_set::fixture_framed(world, root, &[turret]);
+    world.entity_mut(root).insert((
+        crate::hull_marks::HullMarks::default(),
+        crate::tank::SimParts([("plate".to_owned(), plate)].into_iter().collect()),
+    ));
+    settle(app);
+
+    let dt = TICK.as_secs_f32();
+    let yaw = Quat::from_rotation_y(turn * FRACTION);
+    let contact = drive * (FRACTION * dt) + yaw * hung.transform_point(MET);
+    let world = app.world_mut();
+    world.entity_mut(root).insert(LinearVelocity(drive));
+    world.get_mut::<Transform>(turret).unwrap().rotation = Quat::from_rotation_y(turn);
+    let from = contact + Vec3::Z * (SPEED * FRACTION * dt);
+    let shot = crate::ShotId {
+        combatant: crate::CombatantId(7),
+        weapon: 0,
+        fire_tick: 100,
+    };
+    let single = FireMechanism::Single;
+    let mut fire = fixture_fire(app, from, Dir3::NEG_Z, single, Some(shot), None);
+    fire.drag_k = 0.0;
+    app.world_mut().trigger(fire);
+    run(app, 1);
+    (root, contact)
+}
+
+/// The moves [`meet_a_moving_plate`] is met with: none, a drive across the line of fire, a turn.
+const MOVES: [(&str, Vec3, f32); 3] = [
+    ("standing", Vec3::ZERO, 0.0),
+    ("driving", Vec3::new(10.0, 0.0, 0.0), 0.0),
+    ("turning its turret", Vec3::ZERO, 0.1),
+];
+
+/// The game's damage model: a round meets a moving part where its own straight path crosses it, to
+/// a centimetre. Every hit's place relies on it. Mutant: one chord swept over the whole step, whose
+/// bend carries the round 0.47 m aside (DERIVED) on the turning plate and past its edge.
+#[test]
+fn a_round_meets_a_moving_part_on_its_own_path() {
+    #[derive(Resource, Default)]
+    struct Met(Vec<Vec3>);
+    for (case, drive, turn) in MOVES {
+        let mut app = recording_world(false);
+        app.init_resource::<Met>()
+            .add_observer(|strike: On<ShellStrike>, mut met: ResMut<Met>| met.0.push(strike.at));
+        let (_, contact) = meet_a_moving_plate(&mut app, drive, turn);
+        let [at] = app.world().resource::<Met>().0[..] else {
+            panic!("{case}: the round strikes the plate once");
+        };
+        assert!(
+            at.distance(contact) < 0.01,
+            "{case}: {at} against {contact}"
+        );
+    }
+}
+
+/// The game's damage model, its visual layer: a mark lies where the round met the part, to a
+/// centimetre, whether the tank stands, drives across the line of fire or turns its turret. The
+/// player reads their own hit off it. Mutants: the contact read against the part's pose as the step
+/// left it (DERIVED: 0.23 m off for the drive), or against its hull's alone, which only the turn
+/// shows.
+#[test]
+fn a_mark_lies_where_the_round_met_a_moving_part() {
+    for (case, drive, turn) in MOVES {
+        let mut app = recording_world(false);
+        crate::hull_marks::plugin(&mut app);
+        let (root, _) = meet_a_moving_plate(&mut app, drive, turn);
+        let marks: Vec<_> = app
+            .world()
+            .get::<crate::hull_marks::HullMarks>(root)
+            .unwrap()
+            .iter()
+            .map(|(_, mark)| (mark.at(), mark.normal()))
+            .collect();
+        let [(at, normal)] = marks[..] else {
+            panic!("{case}: the round leaves one mark: {marks:?}");
+        };
+        assert!(at.distance(MET) < 0.01, "{case}: {at} against {MET}");
+        assert!(normal.angle_between(Vec3::Z) < 0.01, "{case}: {normal}");
+    }
+}
+
 /// The game's damage model: an instant contact burst reaches the moving face's world position.
 /// The mounted burst-mark and fragment-field consumers use the carrier-corrected tip position
 /// and the authored filler setback. Environment delivery is not mounted. Fixture speeds include
@@ -4159,6 +4274,126 @@ fn an_instant_contact_burst_moves_with_its_carrier_before_delivery() {
              {relative_speed} m/s relative"
         );
         assert_eq!(fields.burst.as_ref().unwrap().origin, at);
+    }
+}
+
+/// Of each published path that bursts, whether it stops there too and how far into its step (s).
+#[derive(Resource, Default)]
+struct ToldBursts(Vec<(bool, f64)>);
+
+/// The near face of the first plate [`burst_late_in_a_tank`] meets.
+const LATE_FACE: f32 = 2.0;
+/// How far into the step (s) that round meets it.
+const LATE_CONTACT: f32 = 0.25 * TICK.as_secs_f32();
+
+/// The game's damage model: a round that functions on the first of `plates` of a tank driving at
+/// `drive` and bursts `delay` seconds later. Against the tank it flies at [`SPEED`] down `-Z` in
+/// every case. FIXTURE DATA; the drives are far past any tank's, so that an error stands out.
+fn burst_late_in_a_tank(drive: Vec3, plates: &[Volume], delay: f32) -> App {
+    let mut app = recording_world(false);
+    app.insert_resource(RetainSpentShells(true))
+        .init_resource::<ToldBursts>()
+        .add_observer(|path: On<FlightOutcome>, mut told: ResMut<ToldBursts>| {
+            if path.burst {
+                told.0
+                    .push((path.stopped, path.fraction * TICK.as_secs_f64()));
+            }
+        });
+    let (hull, _) = tank(&mut app, Vec3::ZERO, 0.0, Vec3::ZERO, plates);
+    settle(&mut app);
+    app.world_mut()
+        .entity_mut(hull)
+        .insert(LinearVelocity(drive));
+    let inputs = burst::BurstInputs {
+        trigger: crate::rounds::fuze::Trigger::Impact { sensitivity_n: 0.0 },
+        delay,
+        ..burst::fixture_inputs()
+    };
+    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let shot = crate::ShotId {
+        combatant: crate::CombatantId(7),
+        weapon: 0,
+        fire_tick: 100,
+    };
+    let velocity = drive - Vec3::Z * SPEED;
+    let mut fire = fixture_fire(
+        &mut app,
+        Vec3::Z * (LATE_FACE + SPEED * LATE_CONTACT),
+        Dir3::new(velocity).unwrap(),
+        FireMechanism::Single,
+        Some(shot),
+        Some(burst),
+    );
+    fire.speed = velocity.length();
+    fire.drag_k = 0.0;
+    app.world_mut().trigger(fire);
+    run(&mut app, 4);
+    app
+}
+
+/// The first plate of [`burst_late_in_a_tank`], thin enough to cost the round little speed.
+const SKIN: Volume = (
+    "skin",
+    Vec3::new(3.0, 3.0, 0.01),
+    Vec3::new(0.0, 0.0, LATE_FACE - 0.005),
+    Kind::Plate,
+);
+
+/// The game's damage model: a round at rest in a tank bursts the same whether the tank stands or
+/// drives: told once, with the stop, its field about the round's way in as the tank saw it. The
+/// stations it reaches and the one burst a player sees rely on it. FIXTURE DATA: 3 m of air behind
+/// the skin with a second skin at its end, a plate too thick to leave, and a delay that runs out a
+/// fifth past the air. Mutants: the count carried between crossings at the speed over the ground
+/// (DERIVED: a quarter short on the tank that comes towards the gun, it runs out by the second skin
+/// and the burst is told twice); the field about the round's way over the ground (DERIVED: 14
+/// degrees off across the line of fire).
+#[test]
+fn a_round_at_rest_bursts_the_same_in_a_standing_and_a_driving_tank() {
+    const AIR: f32 = 3.0;
+    let inner = ("inner", SKIN.1, SKIN.2 - Vec3::Z * (AIR - 0.1), Kind::Plate);
+    let deep = (
+        "deep",
+        Vec3::new(3.0, 3.0, 1.0),
+        Vec3::Z * (LATE_FACE - AIR - 0.5),
+        Kind::Plate,
+    );
+    for drive in [Vec3::ZERO, Vec3::Z * 200.0, Vec3::X * 200.0] {
+        let mut app = burst_late_in_a_tank(drive, &[SKIN, inner, deep], 1.2 * AIR / SPEED);
+        let told = &app.world().resource::<ToldBursts>().0;
+        assert!(
+            matches!(told[..], [(true, _)]),
+            "driving at {drive}: one burst, where the round stops, not {told:?}"
+        );
+        let mut fields = app.world_mut().query::<&SpallMarks>();
+        let field = fields.single(app.world()).unwrap().burst.as_ref();
+        let axis = field.expect("the round bursts").axis;
+        // Fixture slack: a tick's gravity turns the way in by `g·dt / SPEED`, under a milliradian.
+        assert!(
+            axis.angle_between(Vec3::NEG_Z) < 2.0e-3,
+            "driving at {drive}: the field lies about {axis:?}"
+        );
+    }
+}
+
+/// The game's damage model: an `Impact` fuze's delay is seconds from contact, also when the round
+/// has passed through a driving tank and flies on behind it. Where a round bursts past a tank relies on it.
+/// Mutant: the count left in the tank's frame once the round is out of it (DERIVED: a third late
+/// behind the tank that comes towards the gun).
+#[test]
+fn a_delay_runs_on_in_seconds_behind_a_driving_tank() {
+    const DELAY: f32 = 0.002;
+    for drive in [Vec3::ZERO, Vec3::Z * 200.0, Vec3::X * 200.0] {
+        let app = burst_late_in_a_tank(drive, &[SKIN], DELAY);
+        let told = &app.world().resource::<ToldBursts>().0;
+        let [(false, at)] = told[..] else {
+            panic!("driving at {drive}: one burst, in flight, not {told:?}");
+        };
+        let after = at as f32 - LATE_CONTACT;
+        // Fixture slack: one per cent, for the skin the round slows down in.
+        assert!(
+            (after - DELAY).abs() < 0.01 * DELAY,
+            "driving at {drive}: {after} s after contact"
+        );
     }
 }
 

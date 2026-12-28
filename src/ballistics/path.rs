@@ -108,6 +108,9 @@ pub struct FlightOutcome {
     pub(crate) velocity: Vec3,
     pub(crate) stopped: bool,
     pub(crate) impact: Option<PathImpact>,
+    /// The round bursts where this stretch ends (`resume`). The stretch carries it, so a copy that
+    /// retires at a stop has heard of the burst there.
+    pub(crate) burst: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,10 +314,15 @@ pub(crate) struct PathClock {
 /// Replica state is constructed from fire data at birth; no loaded asset supplies flight state.
 pub(crate) struct Replica {
     fire_tick: u32,
+    /// The part of its step gone when the round left: its flight, which the authority counts from
+    /// the step's start, is drawn from then on, contacts and all.
+    into: f64,
     origin: Vec3,
     velocity: Vec3,
     outcomes: Vec<ValidatedPath>,
-    drawn: std::collections::BTreeSet<u32>,
+    /// How many outcomes are drawn. The channel keeps no order and the authority numbers a shot's
+    /// outcomes from 0 without a gap, so each waits here for those before it.
+    drawn: u32,
     cache: Option<FreeCache>,
     current: Option<u32>,
     last_age: Option<f64>,
@@ -330,13 +338,19 @@ struct FreeCache {
 }
 
 impl Replica {
-    pub(crate) fn born(fire_tick: u32, origin: Vec3, velocity: Vec3) -> Self {
+    pub(crate) fn born(
+        fire_tick: u32,
+        into: crate::sim_tick::StepPart,
+        origin: Vec3,
+        velocity: Vec3,
+    ) -> Self {
         Self {
             fire_tick,
+            into: into.fraction(),
             origin,
             velocity,
             outcomes: Vec::new(),
-            drawn: default(),
+            drawn: 0,
             cache: None,
             current: None,
             last_age: None,
@@ -451,15 +465,18 @@ pub(crate) fn present(
     mut commands: Commands,
 ) {
     'shells: for (entity, mut projectile, mut transform, mut path, mut marks, shot) in &mut shells {
+        let projectile = &mut *projectile;
         let drag = projectile.flying.drag_k;
-        let style = projectile.impact_style();
         let Some(replica) = &mut projectile.replica else {
             continue;
         }; // Authority shells use playback.
         let Some(ticks) = super::elapsed_ticks(clock.tick, replica.fire_tick) else {
             continue;
-        }; // Fire is ahead of a cursor that stepped back.
-        let age = f64::from(ticks) + clock.fraction;
+        };
+        let age = f64::from(ticks) + clock.fraction - replica.into;
+        if age < 0.0 {
+            continue;
+        } // Fire is ahead of a cursor that stepped back.
         if let Some(buffer) = outcomes.as_deref()
             && let Some(shot) = shot
         {
@@ -507,25 +524,37 @@ pub(crate) fn present(
         }
         replica.last_age = Some(age);
         let dt = fixed.timestep().as_secs_f32();
-        for outcome in &replica.outcomes {
-            if replica.start(outcome) + outcome.seconds() / f64::from(dt) <= age
-                && replica.drawn.insert(outcome.sequence)
-            {
-                if let Some(PathImpact::Bounce { at, .. }) = outcome.impact {
-                    marks.ricochets.push(super::RicochetMark {
-                        at,
-                        path_index: path.points.len(),
-                    });
-                    path.points.push(outcome.resume);
-                }
-                crate::shot_trace::record(
-                    &mut trace,
-                    "path_done",
-                    clock.tick,
-                    outcome.shot,
-                    || serde_json::json!({ "seq": outcome.sequence }),
-                );
-                outcome.impact(style, &mut commands);
+        while let Some(outcome) = replica.outcomes.get(replica.drawn as usize)
+            && outcome.sequence == replica.drawn
+            && replica.start(outcome) + outcome.seconds() / f64::from(dt) <= age
+        {
+            replica.drawn += 1;
+            if let Some(PathImpact::Bounce { at, .. }) = outcome.impact {
+                marks.ricochets.push(super::RicochetMark {
+                    at,
+                    path_index: path.points.len(),
+                });
+                path.points.push(outcome.resume);
+            }
+            crate::shot_trace::record(
+                &mut trace,
+                "path_done",
+                clock.tick,
+                outcome.shot,
+                || serde_json::json!({ "seq": outcome.sequence }),
+            );
+            outcome.impact(projectile.impact_style, &mut commands);
+            if outcome.burst {
+                let Some(burst) = projectile.fuze.burst() else {
+                    warn!(shot = ?outcome.shot, "client: refused a burst this round does not carry");
+                    continue;
+                };
+                projectile.fuze = super::burst::Fuze::Inert;
+                projectile.impact_style = projectile.impact_style.of_piece(outcome.body.mass);
+                commands.trigger(super::ShellBurst {
+                    position: outcome.resume,
+                    blast_j: burst.blast,
+                });
             }
         }
         let (at, velocity, stopped) = match replica.sample(age, dt, drag) {
@@ -548,20 +577,28 @@ pub(crate) fn present(
         }
         projectile.velocity = velocity;
         if stopped {
+            // A stop waits for the outcomes before it as long as the buffer would take them in.
+            if (replica.drawn as usize) < replica.outcomes.len() {
+                let known = outcomes.as_deref().zip(shot);
+                if known.is_some_and(|(buffer, shot)| buffer.has_shot(shot.0)) {
+                    continue;
+                }
+                warn!(shot = ?shot.map(|shot| shot.0), seq = replica.drawn, "client: a public path never arrived");
+            }
             commands.entity(entity).despawn();
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ballistics::{SanctionedInsert, SanctionedShots, march_tests::FIXTURE_88};
     use std::time::Duration;
 
     const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
-    fn shot() -> ShotId {
+    pub(in crate::ballistics) fn shot() -> ShotId {
         ShotId {
             combatant: crate::CombatantId(7),
             weapon: 0,
@@ -596,6 +633,7 @@ mod tests {
             velocity: Vec3::Z * after as f32 + Vec3::X * 3.0,
             stopped: false,
             impact: None,
+            burst: false,
             body: FIXTURE_88,
             drag_k: 0.0,
         }
@@ -639,7 +677,7 @@ mod tests {
             "the exit leg publishes its own drag"
         );
         assert_ne!(core_drag, drag);
-        let mut replica = Replica::born(100, origin, velocity);
+        let mut replica = Replica::born(100, default(), origin, velocity);
         replica.outcomes.extend(
             paths
                 .iter()
@@ -667,7 +705,7 @@ mod tests {
     fn replica_uses_the_resolved_material_clock_and_carrier() {
         let outcome = material_path();
         assert_eq!(outcome.validate(), Ok(()));
-        let mut replica = Replica::born(100, Vec3::ZERO, Vec3::Z * 800.0);
+        let mut replica = Replica::born(100, default(), Vec3::ZERO, Vec3::Z * 800.0);
         replica
             .outcomes
             .push(ValidatedPath::try_from(outcome.clone()).unwrap());
@@ -696,7 +734,7 @@ mod tests {
         ] {
             let velocity = Vec3::new(10.0, 80.0, -800.0);
             let drag = 0.0001; // Fixture drag, per metre.
-            let mut replica = Replica::born(100, origin, velocity);
+            let mut replica = Replica::born(100, default(), origin, velocity);
             for frame in 0..=80 {
                 let age = f64::from(frame) / 4.0;
                 let first = replica.sample(age, DT, drag).unwrap();
@@ -723,7 +761,7 @@ mod tests {
         log.0 += 1;
     }
 
-    fn replica_app() -> (App, Entity) {
+    pub(in crate::ballistics) fn replica_app() -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -735,7 +773,7 @@ mod tests {
             .add_observer(drawn)
             .add_systems(Update, present);
         let mut projectile = super::super::march_tests::fixture_round(FIXTURE_88, Vec3::Z * 800.0);
-        projectile.replica = Some(Replica::born(100, Vec3::ZERO, Vec3::Z * 800.0));
+        projectile.replica = Some(Replica::born(100, default(), Vec3::ZERO, Vec3::Z * 800.0));
         let entity = app
             .world_mut()
             .spawn((
@@ -751,6 +789,36 @@ mod tests {
             fraction: 0.25,
         };
         (app, entity)
+    }
+
+    /// The game's damage model: a round that left inside its step is drawn that much later than its
+    /// step, contacts included, so a burst's rounds fly evenly spaced. Mutants: the part left out of
+    /// the age, or taken from the free flight alone.
+    #[test]
+    fn a_round_is_drawn_from_the_moment_it_left() {
+        use crate::sim_tick::StepPart;
+        let drawn_at = |into, fraction| {
+            let (mut app, entity) = replica_app();
+            let origin = Vec3::Y * 10.0;
+            app.world_mut()
+                .get_mut::<Projectile>(entity)
+                .unwrap()
+                .replica = Some(Replica::born(100, into, origin, Vec3::Z * 800.0));
+            let mut bounce = super::super::path_fixture(shot(), 105);
+            bounce.resume = Vec3::X * 20.0;
+            bounce.velocity = Vec3::X * 300.0;
+            app.world_mut()
+                .resource_mut::<SanctionedShots>()
+                .insert(bounce);
+            [100, 103, 110].map(|tick| {
+                app.insert_resource(PathClock { tick, fraction });
+                app.update();
+                app.world().get::<Transform>(entity).unwrap().translation
+            })
+        };
+        assert_eq!(drawn_at(StepPart::HALF, 0.75), drawn_at(default(), 0.25));
+        let [early, ..] = drawn_at(StepPart::HALF, 0.25);
+        assert_eq!(early, Vec3::ZERO, "it has not left yet");
     }
 
     /// The game's damage model: a late public path replaces the cosmetic flight on arrival.
@@ -854,6 +922,7 @@ mod tests {
             .unwrap()
             .replica = Some(Replica::born(
             100,
+            default(),
             Vec3::Y
                 * (crate::map::tests::fixture_manifest(8.0, 0.0, 10.0)
                     .play_area
@@ -868,6 +937,26 @@ mod tests {
         app.world_mut()
             .resource_mut::<SanctionedShots>()
             .insert(end);
+        app.update();
+        assert!(app.world().get_entity(entity).is_err());
+    }
+
+    /// The game's damage model: a copy that has stopped waits for the outcome ahead of its stop, and
+    /// ends undrawn once the buffer forgets the shot, so an outcome lost or refused leaves no shell
+    /// standing. Mutant: a copy that waits for ever.
+    #[test]
+    fn a_stopped_copy_waits_no_longer_than_its_shot_is_kept() {
+        let (mut app, entity) = replica_app();
+        let mut stop = super::super::path_fixture(shot(), 105);
+        (stop.sequence, stop.stopped) = (1, true);
+        app.world_mut()
+            .resource_mut::<SanctionedShots>()
+            .insert(stop);
+        app.update();
+        assert!(app.world().get_entity(entity).is_ok());
+        app.world_mut()
+            .resource_mut::<SanctionedShots>()
+            .age(2.0 * SanctionedShots::MAX_AGE_SECS);
         app.update();
         assert!(app.world().get_entity(entity).is_err());
     }

@@ -59,6 +59,10 @@ pub(crate) struct Playback {
     next_effect: usize,
     mark: Option<usize>,
     carrier: Vec3,
+    /// The tank's volume whose face the crossing meets, placed where it was decided.
+    struck: Option<super::super::StruckVolume>,
+    /// This crossing brings an armed round to rest, which bursts there.
+    burst: bool,
     frames: Vec<(Entity, crate::damage_cam::record::HullFrame)>,
 }
 
@@ -341,6 +345,25 @@ impl Playback {
             Decision::Bounce(bounce) => crossing.seconds_to(f64::from(bounce.travel)),
             Decision::Clear { .. } => crossing.seconds,
         };
+        let struck = match &crossing.decision {
+            Decision::Clear { .. } => None,
+            Decision::Bounce(bounce) => bounce.owner.map(|tank| {
+                let face = super::super::StruckFace {
+                    at: bounce.position,
+                    normal: bounce.normal,
+                    incoming: *bounce.incoming,
+                };
+                context.world.struck_volume(tank, bounce.struck, face)
+            }),
+            Decision::Bite(bite) => bite.owner.map(|tank| {
+                let face = super::super::StruckFace {
+                    at: bite.entrance,
+                    normal: bite.normal,
+                    incoming: *bite.incoming,
+                };
+                context.world.struck_volume(tank, bite.struck, face)
+            }),
+        };
         crossing.effects.push((finish, Effect::Finish));
         crossing.effects.sort_by(|a, b| a.0.total_cmp(&b.0));
         Self {
@@ -351,12 +374,18 @@ impl Playback {
             next_effect: 0,
             mark: None,
             carrier: Vec3::ZERO,
+            struck,
+            burst: false,
             frames: context.world.hull_frames(),
         }
     }
 
     pub(crate) fn outgoing_body(&self) -> super::super::FlyingBody {
         self.outgoing_body
+    }
+
+    pub(crate) fn bursts_at_rest(&mut self) {
+        self.burst = true;
     }
 
     pub(crate) fn on_entry(
@@ -445,6 +474,7 @@ impl Playback {
             velocity: world.1,
             stopped,
             impact,
+            burst: self.burst,
         }
     }
 
@@ -615,7 +645,8 @@ impl Playback {
                         },
                         cones: 0,
                     });
-                    strike_bite(&bite, self.incoming_body.caliber, mark, shell, commands);
+                    let flying = self.incoming_body.caliber;
+                    strike_bite(&bite, self.struck, flying, mark, shell, commands);
                 }
                 Effect::Reach(tank) => shell.marks.reached.push((
                     self.mark
@@ -694,7 +725,7 @@ impl Playback {
                         if let Some(owner) = bounce.owner {
                             push(owner, bounce.impulse, bounce.position, step_end - *moment);
                         }
-                        apply_bounce(bounce, shell, terminal_emitted, commands);
+                        apply_bounce(bounce, self.struck, shell, terminal_emitted, commands);
                         // Constructions and trunks read only lines. A skid does all its work at the
                         // face, so its line has no length and is all entrance.
                         lines.push(super::super::DeliveredLine {
@@ -733,5 +764,18 @@ impl Playback {
 
     pub(crate) fn into_decision(self) -> Decision {
         self.world_decision()
+    }
+
+    /// The speed (m/s) the round leaves the crossing at, in the crossing's own frame: none where it
+    /// embeds.
+    pub(crate) fn speed_left(&self) -> f32 {
+        match &self.crossing.decision {
+            Decision::Clear { .. } => self.crossing.flight.speed,
+            Decision::Bounce(bounce) => bounce.speed,
+            Decision::Bite(bite) => match bite.end {
+                BiteEnd::Embedded { .. } => 0.0,
+                BiteEnd::Perforated { speed, .. } => speed,
+            },
+        }
     }
 }

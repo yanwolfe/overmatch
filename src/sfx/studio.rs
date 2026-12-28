@@ -1,5 +1,6 @@
 //! The shipped sound layer with a test for its output, so the test hears what a player would.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use bevy::platform::cell::SyncCell;
@@ -9,7 +10,8 @@ use bevy_seedling::context::{AudioContext, SampleRate};
 use bevy_seedling::platform::initialize_stream;
 use bevy_seedling::prelude::{AudioSample, SeedlingStartupSystems};
 
-use super::clips::Clips;
+use super::clips::{Clips, Takes, Which};
+use super::graph::Layer;
 use super::output::{BLOCK, EARS, Engine, RATE};
 use super::synth::Clip;
 use crate::assets::PresentationLoads;
@@ -17,10 +19,36 @@ use crate::battle_mode::Lineup;
 use crate::settings::{Settings, VolumePercent};
 
 #[derive(Resource)]
-struct Tape(SyncCell<Engine>);
+struct Tape {
+    engine: SyncCell<Engine>,
+    /// The next block's end, on the clock that stamps the pictures.
+    until: Instant,
+}
+
+impl Tape {
+    fn pull(&mut self) -> [f32; BLOCK * EARS] {
+        let mut block = [0.0; BLOCK * EARS];
+        self.engine.get().pull_at(self.until, &mut block);
+        self.until += picture();
+        block
+    }
+}
+
+/// A picture lasts one block of sound.
+fn picture() -> Duration {
+    Duration::from_secs_f64(BLOCK as f64 / f64::from(RATE.get()))
+}
+
+/// How many blocks of sound go by under the next picture ([`Studio::hang`]).
+#[derive(Resource, Default)]
+struct Hangs(usize);
 
 pub(super) struct Studio {
     pub(super) app: App,
+    /// The blocks that go by after one picture and the next, in turn: after two for one picture, the
+    /// next begins a block later than it is stamped.
+    pub(super) blocks: &'static [usize],
+    pictures: usize,
 }
 
 impl Studio {
@@ -28,6 +56,10 @@ impl Studio {
     /// heard from the world's origin facing -Z. Nobody sits at a test: its recordings are silence.
     pub(super) fn new(volume: u16) -> Self {
         let mut app = App::new();
+        // An hour ahead, both clocks go by blocks and pictures alone: by the wall's, a slow machine
+        // would start a sound late.
+        let began = Instant::now() + Duration::from_secs(3600);
+        app.insert_resource(Time::<Real>::new(began));
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin {
@@ -48,17 +80,30 @@ impl Studio {
             volume: VolumePercent(volume),
             ..default()
         })
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            BLOCK as f64 / f64::from(RATE.get()),
-        )))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(picture()))
         .init_resource::<crate::command::Bindings>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .add_plugins(super::sounds)
+        .init_resource::<Hangs>()
+        .add_systems(
+            PostUpdate,
+            |mut hangs: ResMut<Hangs>, mut tape: ResMut<Tape>| {
+                for _ in 0..std::mem::take(&mut hangs.0) {
+                    tape.pull();
+                }
+            },
+        )
         .add_systems(
             PostStartup,
-            (|mut context: ResMut<AudioContext>, mut commands: Commands| {
-                commands.insert_resource(Tape(SyncCell::new(Engine::start(&mut context))));
+            (move |mut context: ResMut<AudioContext>, mut commands: Commands| {
+                let mut tape = Tape {
+                    engine: SyncCell::new(Engine::start(&mut context)),
+                    until: began + picture(),
+                };
+                // The first picture, stamped one after the beginning, finds a block of its own clock.
+                tape.pull();
+                commands.insert_resource(tape);
                 initialize_stream(SampleRate::new(RATE), commands);
             })
             .in_set(SeedlingStartupSystems::StreamInitialization),
@@ -68,7 +113,12 @@ impl Studio {
         app.finish();
         app.cleanup();
         app.update();
-        Self { app }
+        app.world_mut().resource_mut::<Tape>().pull();
+        Self {
+            app,
+            blocks: &[1],
+            pictures: 0,
+        }
     }
 
     /// The same with a tone of a second for each recording.
@@ -76,6 +126,15 @@ impl Studio {
         let mut studio = Self::new(volume);
         let tone = studio.tone(1.0);
         (studio.app).insert_resource(Clips::of(|_| tone.clone()));
+        studio
+    }
+
+    /// The same with a tone of `seconds` for the one `kind` of recording, and silence for the others.
+    pub(super) fn hearing(kind: Which, seconds: f32) -> Self {
+        let mut studio = Self::new(100);
+        let tone = studio.tone(seconds);
+        let mut clips = (studio.app.world_mut()).resource_mut::<Clips>();
+        *kind(&mut clips) = Takes::of(vec![tone]);
         studio
     }
 
@@ -100,12 +159,31 @@ impl Studio {
         let mut heard = Vec::new();
         while heard.len() < samples {
             self.app.update();
-            let mut block = [0.0; BLOCK * EARS];
-            let mut tape = self.app.world_mut().resource_mut::<Tape>();
-            tape.0.get().pull(&mut block);
-            heard.extend(block.as_chunks::<EARS>().0);
+            for _ in 0..self.blocks[self.pictures % self.blocks.len()] {
+                let block = self.app.world_mut().resource_mut::<Tape>().pull();
+                heard.extend(block.as_chunks::<EARS>().0);
+            }
+            self.pictures += 1;
         }
         heard
+    }
+
+    /// One picture that takes the game so long that `seconds` of sound go by under it.
+    pub(super) fn hang(&mut self, seconds: f32) {
+        let blocks = (seconds * RATE.get() as f32) as usize / BLOCK;
+        self.app.insert_resource(Hangs(blocks));
+        self.app.update();
+    }
+
+    /// Every layer that has a sound, or one about to start, within `seconds`.
+    pub(super) fn layers(&mut self, seconds: f32) -> HashSet<Layer> {
+        let mut layers = HashSet::new();
+        for _ in 0..(seconds * RATE.get() as f32) as usize / BLOCK {
+            self.roll(BLOCK as f32 / RATE.get() as f32);
+            let world = self.app.world_mut();
+            layers.extend(world.query::<&Layer>().iter(world).copied());
+        }
+        layers
     }
 
     /// Run until the game's own loading gate lets it play. The gate panics on a clip that cannot be

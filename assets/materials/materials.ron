@@ -38,6 +38,7 @@
 //     ρ / ρ_ref ≈ 1.898.
 //   - CastMild, ASTM A27 grade 65-35 analogue: a / a_ref ≈ 0.385 (≈ 385), ρ / ρ_ref ≈ 0.994.
 //   - TrackSteel, ASTM A128 (Hadfield) analogue: a / a_ref ≈ 0.673 (≈ 673), ρ / ρ_ref ≈ 1.005.
+//   - LeadAntimony, a bullet core's alloy: a / a_ref ≈ 0.060 (≈ 60), ρ / ρ_ref ≈ 1.394.
 //   Cast armour has no sourced row.
 //
 // `bulk` = the bulk facts of a non-metal (density kg/m³ and optionally a seam between a
@@ -372,6 +373,32 @@
                     CoorsTek datasheet 01129 E (2017), read")),
                 poisson_ratio: (0.21, Measured("0.21 at 20 °C (ASTM C848), grade ACI-Co6: CoorsTek
                     datasheet 01129 E (2017), read")),
+            )),
+        ),
+        // A ball bullet's core (`assets/rounds/`); no armour is made of it. Its facts are those measured on
+        // the core of one small-calibre bullet, the class analogue.
+        "LeadAntimony": Hard(
+            resistance: Effective((1000.0, StandIn("Stand-in for a soft core that spreads on the plate:
+                carried at the reference factor: no armour is made of it and nothing reads a core's
+                factor under the rigid rule; settled when a deforming core is a law. Not derived
+                from the facts below, which give ≈ 60 (DERIVED)"))),
+            visual: "machined_steel",
+            feedback: (
+                exposed_linear_rgb: ((0.5, 0.51, 0.53), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                powder_linear_rgb: ((0.47, 0.47, 0.47), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                metallic: (1.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                roughness_gain: (1.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            facts: Some((
+                density: (10940.0, Measured("10,940 kg/m³, the lead and antimony core of a
+                    small-calibre bullet: Materials 2020, 13(10), 2357, table 1
+                    (doi.org/10.3390/ma13102357)")),
+                flow_strength: (50.7e6, Derived("the same paper's fit of its compression tests, equation
+                    23 with table 12, at 293 K and 1,850 per second: 15.99 MPa × exp(338.02 / 293)")),
+                youngs_modulus: (25.5e9, Measured("25.5 GPa by ultrasound, the same table 1")),
+                poisson_ratio: (0.40, Measured("0.40 by ultrasound, the same table 1")),
             )),
         ),
         // Crew. A WITNESS, not matter: a crew station neither stops a shell nor shadows a

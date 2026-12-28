@@ -738,10 +738,10 @@ impl MuzzleLook {
         let flame = self.flames.length_m * length;
         let every_rounds = match mechanism {
             Mechanism::Single => 1,
-            Mechanism::Automatic { cyclic_rpm } => {
-                let shots = (self.smoke.puff_interval_s * cyclic_rpm / 60.0).ceil();
+            Mechanism::Automatic { cyclic } => {
+                let shots = (self.smoke.puff_interval_s / cyclic.secs()).ceil();
                 if !(shots.is_finite() && shots >= 0.0 && shots < u32::MAX as f32) {
-                    return Err("smoke.puff_interval_s and cyclic_rpm produce an unrepresentable shot count; reduce the interval or cyclic rate".into());
+                    return Err("smoke.puff_interval_s spans an unrepresentable count of shots; reduce the interval".into());
                 }
                 (shots as u32).max(1)
             }
@@ -1010,6 +1010,7 @@ impl MuzzleEmission {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim_tick::StepInterval;
 
     const SHAPES: [MuzzleShape; 2] = [MuzzleShape::MuzzleBrake, MuzzleShape::FlashHider];
 
@@ -1078,7 +1079,9 @@ mod tests {
         for shape in SHAPES {
             for mechanism in [
                 Mechanism::Single,
-                Mechanism::Automatic { cyclic_rpm: 750.0 },
+                Mechanism::Automatic {
+                    cyclic: StepInterval::steps(3),
+                },
             ] {
                 for pair in ladder.windows(2) {
                     let small = magnitudes(&look.emission(shape, pair[0], mechanism).unwrap());
@@ -1253,10 +1256,10 @@ mod tests {
                 .every_rounds
         };
         assert_eq!(every(Mechanism::Single), 1);
-        let rpm = 750.0;
-        let expected = (look.smoke.puff_interval_s * rpm / 60.0).ceil() as u32;
+        let cyclic = StepInterval::steps(3);
+        let expected = (look.smoke.puff_interval_s / cyclic.secs()).ceil() as u32;
         assert!(expected > 1, "the fixture belt outruns the interval");
-        assert_eq!(every(Mechanism::Automatic { cyclic_rpm: rpm }), expected);
+        assert_eq!(every(Mechanism::Automatic { cyclic }), expected);
     }
 
     /// The energy's inputs are refused, naming which, rather than drawing a zero or NaN flash: the
@@ -1304,17 +1307,13 @@ mod tests {
             ));
         }
         let look = MuzzleLook::shipped();
-        assert!(
-            look.emission(
-                MuzzleShape::FlashHider,
-                energy,
-                Mechanism::Automatic {
-                    cyclic_rpm: f32::MAX
-                }
-            )
-            .unwrap_err()
-            .contains("cyclic_rpm")
-        );
+        let mut rare = look.clone();
+        rare.smoke.puff_interval_s = f32::MAX;
+        let belt = Mechanism::Automatic {
+            cyclic: StepInterval::steps(3),
+        };
+        let refused = rare.emission(MuzzleShape::FlashHider, energy, belt);
+        assert!(refused.unwrap_err().contains("puff_interval_s"));
         // FIXTURE DATA: each factor of a flame plane's end width is representable on its own at
         // the reference energy; their product is not.
         let mut wide = look.clone();

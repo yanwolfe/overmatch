@@ -1334,11 +1334,10 @@ impl Bot {
 
 /// The least time between two rounds of `kind`'s primary weapon.
 fn primary_interval(kind: &Kind) -> TickSpan {
-    (kind.body().weapons())
+    let primary = (kind.body().weapons())
         .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
-        .expect("the tank load gate requires exactly one primary weapon")
-        .fire_cycle
-        .least_interval()
+        .expect("the tank load gate requires exactly one primary weapon");
+    TickSpan::duration(primary.fire_cycle.least_interval())
 }
 
 /// `assets/net/bot.ron` as written.

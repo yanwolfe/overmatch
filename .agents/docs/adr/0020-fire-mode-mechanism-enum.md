@@ -28,7 +28,7 @@ It replaces the flat `reload: f32` + `tracer_every: u32` pair, under which the 8
 
 **One fire system, a `match` per weapon.** `shooting::fire` stays singular with a `match` on `FireMode`; the mechanisms are arms, not systems. The schedule edges (`work_weapons → fire → apply_picks` before `ConsumeCommandEdges`; recoil after fire) are determinism-load-bearing — the MEASURED 2026-07-10 recoil-order divergence came from one missing edge — and a per-mechanism system split would force every such edge to be re-proven per pair. Eligibility is root-resident in `WeaponGate`; recoil and cosmetic tracer phase remain root-resident in `TankSim::weapons`.
 
-**No timer that changes every tick.** A belt's cyclic interval is the tick its mechanism is ready again; the crew's work, on a belt or a shell, is what was left of it at one tick and the rate it goes on at (`tank::loading::CrewWork`), and it waits where it is while nobody can do it.
+**No timer that changes every tick.** A belt's cyclic interval is the moment its mechanism is ready again; the crew's work, on a belt or a shell, is what was left of it at one tick and the rate it goes on at (`tank::loading::CrewWork`), and it waits where it is while nobody can do it.
 
 **`Trigger` is pure input routing.** Which command field a weapon reads (`Primary` → `fire_primary`, `Secondary` → `fire_secondary`) stays `Trigger`; *how* the weapon consumes it derives from the mode — `Single` consumes a click edge, `Automatic` reads a held level. The original mechanism change left `TankCommand` and the wire untouched. ADR-0029 later added `WeaponGate` to the wire without changing this input-routing decision.
 

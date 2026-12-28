@@ -45,6 +45,13 @@ pub(super) struct Recordings<T: Send + Sync + 'static> {
     pub case: T,
     pub room: T,
     pub passing: T,
+    pub burst_shot: T,
+    pub bolt_back: T,
+    pub bolt_home: T,
+    pub belt_on_by_one: T,
+    pub drum_on_by_one: T,
+    pub case_in_bag: T,
+    pub case_on_cases: T,
     pub petrol_outside: T,
     pub petrol_inside: T,
     pub diesel_outside: T,
@@ -106,6 +113,13 @@ impl<T: Send + Sync + 'static> Recordings<T> {
             case: to(&self.case),
             room: to(&self.room),
             passing: to(&self.passing),
+            burst_shot: to(&self.burst_shot),
+            bolt_back: to(&self.bolt_back),
+            bolt_home: to(&self.bolt_home),
+            belt_on_by_one: to(&self.belt_on_by_one),
+            drum_on_by_one: to(&self.drum_on_by_one),
+            case_in_bag: to(&self.case_in_bag),
+            case_on_cases: to(&self.case_on_cases),
             petrol_outside: to(&self.petrol_outside),
             petrol_inside: to(&self.petrol_inside),
             diesel_outside: to(&self.diesel_outside),
@@ -215,6 +229,9 @@ impl Takes {
 }
 
 pub(super) type Clips = Recordings<Takes>;
+
+/// Names one kind of takes among [`Clips`].
+pub(super) type Which = fn(&mut Clips) -> &mut Takes;
 
 impl Clips {
     /// Every take in the register, as `clip` gives it by its name in the pack.

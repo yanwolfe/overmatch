@@ -24,7 +24,7 @@
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::*;
 
-use crate::ballistics::{ShellStrike, StruckVolume, Verdict};
+use crate::ballistics::{ShellStrike, StruckFace, StruckVolume, Verdict};
 use crate::camera::{CameraCaptive, CaptiveCameraPlaced};
 use crate::kind::Kind;
 use crate::tank::{Controlled, SimParts, Tank, ViewNode, Weapon};
@@ -82,7 +82,7 @@ fn strike_target(
     target: Query<(Entity, &GlobalTransform, &SimParts, &Kind), (With<Tank>, Without<Controlled>)>,
     bound: Query<(), With<ViewNode>>,
     weapons: Query<(&Weapon, &crate::tank::TankRoot)>,
-    materials: Query<&crate::ballistics::BallisticVolume>,
+    volumes: Query<(&crate::ballistics::BallisticVolume, &GlobalTransform)>,
     spatial: SpatialQuery,
     armour: crate::ballistics::armour_set::LiveArmour,
     mut commands: Commands,
@@ -156,12 +156,17 @@ fn strike_target(
         } else {
             forward
         };
+        let (matter, placed) = volumes
+            .get(volume)
+            .expect("the capture ray resolved a ballistic volume");
+        let (_, rotation, position) = placed.to_scale_rotation_translation();
+        let face = StruckFace {
+            at,
+            normal,
+            incoming,
+        };
         commands.trigger(ShellStrike {
-            feedback: materials
-                .get(volume)
-                .expect("the capture ray resolved a ballistic volume")
-                .material
-                .feedback,
+            feedback: matter.material.feedback,
             shot: ShotId {
                 combatant: CombatantId(u64::MAX),
                 weapon: 0,
@@ -171,10 +176,9 @@ fn strike_target(
             struck: Some(StruckVolume {
                 tank: target,
                 volume,
+                contact: face.seen_from(position, rotation),
             }),
             at,
-            normal,
-            incoming,
             caliber,
             // The demo's synthetic strike is one full-calibre body.
             contact_caliber: caliber,

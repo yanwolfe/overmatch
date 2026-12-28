@@ -127,6 +127,11 @@ impl Engine {
 
     /// Fill `heard` with what comes next, left and right in turn.
     pub(super) fn pull(&mut self, heard: &mut [f32]) {
+        self.pull_at(Instant::now(), heard);
+    }
+
+    /// The same, stamped `now`: from there the library's clock runs on by the wall's.
+    pub(super) fn pull_at(&mut self, now: Instant, heard: &mut [f32]) {
         let frames = heard.len() / EARS;
         self.processor.process(
             &InterleavedSlice::new(&[], 0, frames).expect("no channel needs no sample"),
@@ -134,7 +139,7 @@ impl Engine {
                 .expect("a frame is a sample for each ear"),
             BackendProcessInfo {
                 frames,
-                process_timestamp: Some(Instant::now()),
+                process_timestamp: Some(now),
                 duration_since_stream_start: length(self.computed, RATE),
                 input_stream_status: StreamStatus::empty(),
                 output_stream_status: StreamStatus::empty(),
