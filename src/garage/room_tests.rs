@@ -1223,6 +1223,100 @@ fn until_there(app: &mut App, insides: &HashSet<String>) {
     }
 }
 
+/// The label measures a tank at rest, so the plates it lights up stand at rest too, those on a joint of the
+/// inside with them, however the player left the turret; under TANK the turret stands as they left it, its gun
+/// held up where the hull is in its way. The section stays where they put it as the turret turns, and the next
+/// tank comes straight. Mutants: plates that turn with the turret, a plate put elsewhere on the joint it rides
+/// on, a turret put back for good, a gun in the hull, a plane that goes by the turned turret, a stance that goes
+/// on to the next tank.
+#[test]
+fn the_armour_stands_at_rest_however_the_turret_was_left() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    // What moves in one update stands so everywhere in the next.
+    let settle = |app: &mut App| {
+        app.update();
+        app.update();
+    };
+    let show = |app: &mut App, what: Shown| {
+        *app.world_mut().resource_mut::<Shown>() = what;
+        settle(app);
+    };
+    let lay = |app: &mut App, traverse: f32, elevation: f32| {
+        crate::tank_viewer::lay(app.world_mut(), traverse, elevation);
+        settle(app);
+    };
+    let plates = |app: &mut App| -> HashMap<Entity, Affine3A> {
+        let world = app.world_mut();
+        let mut plates = world.query_filtered::<(Entity, &GlobalTransform), With<Piece>>();
+        let stand = |(plate, stands): (Entity, &GlobalTransform)| (plate, stands.affine());
+        plates.iter(world).map(stand).collect()
+    };
+    let lie_as = |now: &HashMap<Entity, Affine3A>, before: &HashMap<Entity, Affine3A>| {
+        let mut plates = now.iter();
+        now.len() == before.len() && plates.all(|(plate, now)| now.abs_diff_eq(before[plate], 1e-4))
+    };
+    let lineup = app.world().resource::<Lineup>();
+    let tanks: Vec<Kind> = lineup.tanks().map(|years| years[0].share()).collect();
+    for kind in &tanks {
+        let id = kind.id();
+        app.world_mut().resource_mut::<Garage>().pick(kind);
+        show(&mut app, Shown::Armour);
+        let rest = plates(&mut app);
+        assert!(!rest.is_empty(), "{id}: no plates");
+        show(&mut app, Shown::Tank);
+        assert!(lie_as(&plates(&mut app), &rest), "{id} comes straight");
+        open_up(&mut app, kind);
+        settle(&mut app);
+        assert!(lie_as(&plates(&mut app), &rest), "{id}: a plate moved");
+
+        crate::tank_viewer::cut_to(app.world_mut(), THIRD);
+        app.update();
+        let plane = |app: &mut App| {
+            let cuts = cuts(app.world_mut(), kind);
+            cuts.into_values().next().expect("it is cut").plane
+        };
+        let laid = plane(&mut app);
+        lay(&mut app, 90.0, 5.0);
+        let turned = plates(&mut app);
+        assert!(!lie_as(&turned, &rest), "{id}: the turret turns");
+        assert_eq!(plane(&mut app), laid, "{id}: the plane stays");
+        show(&mut app, Shown::Armour);
+        assert!(lie_as(&plates(&mut app), &rest), "{id}: it is at rest");
+        show(&mut app, Shown::Tank);
+        assert!(
+            lie_as(&plates(&mut app), &turned),
+            "{id}: the turret is as left"
+        );
+
+        let points_up = |app: &mut App| {
+            let gun = gun(kind).expect("a tank of the lineup has a gun");
+            let world = app.world_mut();
+            let mut nodes = world.query::<(&Name, &GlobalTransform)>();
+            let (_, stands) = (nodes.iter(world).find(|(name, _)| name.as_str() == gun))
+                .expect("it stands in the Garage");
+            stands.forward().y.asin()
+        };
+        let stop = kind.body().geometry().deck_stop.as_ref();
+        let stop = stop.expect("a hull is under its gun");
+        let held = |heading: &f32| stop.lowest(heading.to_radians());
+        let heading = (0..360_u16)
+            .map(f32::from)
+            .max_by(|one, other| held(one).total_cmp(&held(other)))
+            .expect("a circle has headings");
+        lay(&mut app, 0.0, 0.0);
+        let level = points_up(&mut app);
+        lay(&mut app, heading, -90.0);
+        let up = points_up(&mut app) - level;
+        assert!(
+            (up - held(&heading)).abs() < 1e-3,
+            "{id}: {up} at {heading}"
+        );
+        lay(&mut app, 90.0, 5.0); // For the next one to come after.
+    }
+}
+
 /// The player's mouse goes to `place` in the window.
 fn move_mouse(world: &mut World, place: Vec2) {
     let window = single::<With<PrimaryWindow>>(world);

@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::camera::primitives::Aabb;
 use bevy::gltf::GltfMaterialName;
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
 
 use super::look;
+use super::moving::Joint;
 use super::{Drawn, Opening, Viewed, When, inside};
 use crate::kind::Kind;
 use crate::kind::livery::WornPaint;
@@ -109,8 +111,7 @@ impl Side {
 pub(super) struct Plane(pub(super) Option<TankCut>);
 
 /// Where a mesh lies along `out`, from its near end to its far one.
-fn span(out: Vec3, stands: &GlobalTransform, bounds: &Aabb) -> (f32, f32) {
-    let stands = stands.affine();
+fn span(out: Vec3, stands: Affine3A, bounds: &Aabb) -> (f32, f32) {
     let middle = out.dot(stands.transform_point3a(bounds.center).into());
     let half = bounds.relative_radius(&out.into(), &stands.matrix3);
     (middle - half, middle + half)
@@ -122,37 +123,44 @@ impl Plane {
         let Some(cut) = self.0 else {
             return true;
         };
-        span(cut.plane.truncate(), stands, bounds).0 < cut.plane.w
+        span(cut.plane.truncate(), stands.affine(), bounds).0 < cut.plane.w
     }
 }
 
-/// Lay the plane, its way as long as the armour and running gear of the tank's own model reach: those land
-/// measured, the meshes of its inside do not.
+/// Lay the plane, its way as long as the armour and running gear of the tank's own model reach with everything
+/// at rest: what moves does not move the plane. They land measured, the meshes of the inside do not.
 fn lay(
     opening: Res<Opening>,
     tanks: Query<(Entity, &Kind), With<Viewed>>,
     drawn: Query<(Entity, &Drawn, &Aabb)>,
+    nodes: Query<(&Transform, Option<&Joint>, &ChildOf)>,
     // In the frame a tank lands in no `GlobalTransform` of its is right yet.
     poses: TransformHelper,
     mut plane: ResMut<Plane>,
 ) {
     let Section { from, depth } = opening.section;
-    let Some((tank, kind)) = tanks.iter().next().filter(|_| depth > 0.0) else {
+    let Some((root, kind)) = tanks.iter().next().filter(|_| depth > 0.0) else {
         plane.set_if_neq(Plane(None));
         return;
     };
-    let stands = |entity| {
-        let pose = poses.compute_global_transform(entity);
-        pose.expect("all of a tank on view hangs in it")
-    };
-    let tank = stands(tank);
+    let tank = poses.compute_global_transform(root);
+    let tank = tank.expect("a tank on view stands somewhere");
     let out = tank.rotation() * from.out();
+    let at_rest = |mesh: Entity| {
+        let (mut node, mut stands) = (mesh, Affine3A::IDENTITY);
+        while node != root {
+            let (now, joint, parent) = (nodes.get(node)).expect("it hangs in the tank on view");
+            let rest = joint.map_or(*now, |joint| joint.rest);
+            (node, stands) = (parent.parent(), rest.compute_affine() * stands);
+        }
+        tank.affine() * stands
+    };
     let reach = (drawn.iter())
         .filter(|(_, drawn, _)| {
             let part = drawn.part(kind).filter(|_| drawn.when != When::Opened);
             part.is_some_and(|part| part.is_in(&[Layer::Armour, Layer::Gear]))
         })
-        .map(|(mesh, _, bounds)| span(*out, &stands(mesh), bounds))
+        .map(|(mesh, _, bounds)| span(*out, at_rest(mesh), bounds))
         .reduce(|one, other| (one.0.min(other.0), one.1.max(other.1)));
     let Some((near, far)) = reach else {
         return; // The tank has not landed yet.

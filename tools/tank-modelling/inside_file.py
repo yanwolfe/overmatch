@@ -6,7 +6,7 @@ Subject: a video game's vehicle; game state only. Run in the repository's root, 
 
 The model: metres, Y up, nose to -Z, as <tank>.glb. Joints stand where the pack's rig has them, unturned, named as in the game. Under a joint hangs one mesh for each part and each joint a piece of it moves with, `<Part>_Inside`, `_on_<Joint>` for the joints after its first,
 and `_<year>` where the years' shapes differ; its colours are in the vertices, and its materials are SHINE, by how a thing shines; what wears a material of the game that takes a tank's paint is `coat`, and has no colour of its own. One shell of each round lies along +X, its base at the origin, under the round's name. `Place_<group>_<nn>` is where a shell lies, in the sheet's order.
-Beside it, the inside's own sheet: `replaced`, the game's nodes that the inside draws better (each that has a `_Look`, each that only a round meets, and what show.REPLACED names: what the inside cuts otherwise), and `places`, the shell the tank's drawings put in each place. The words: as src/kind/words.rs reads them.
+Beside it, the inside's own sheet: `replaced`, the game's nodes that the inside draws better (each that has a `_Look`, each that only a round meets, and what show.REPLACED names: what the inside cuts otherwise), `places`, the shell the tank's drawings put in each place, and `moving`, what its joints follow (src/tank_viewer/moving.rs), from the packs' rigs. The words: as src/kind/words.rs reads them.
 What is wrong stops it, with every fault named; nothing is written then."""
 import itertools, json, pathlib, re, struct, sys
 import numpy as np
@@ -177,7 +177,8 @@ def along(d):
 def quoted(s):
     if odd := {c for c in s if c not in LETTERS}: BAD.append(f'letters the game has not, {sorted(odd)}: {s[:60]}')
     return json.dumps(s, ensure_ascii=False)
-def card(c, pad):
+def card(c):
+    pad = ' ' * 8
     def row(k, items): return f'{pad}    {k}: [' + ('\n' + ''.join(f'{pad}        {i},\n' for i in items) + f'{pad}    ' if items else '') + '],\n'
     rows = row('rows', [f'({quoted(a)}, {quoted(b)})' for a, b in c.get('rows', [])]) + row('more', map(quoted, c.get('more', []))) + row('sources', [quoted(a) for a, _ in c.get('src', [])])
     return f'(\n{pad}    name: {quoted(c["name"])},\n{pad}    what: {quoted(c["what"])},\n{rows}{pad})'
@@ -271,8 +272,8 @@ def say(packs, got, named, shells, said):
 
 
 def entries(parts, game, years):
-    """The entries of the words file, as text: one for a part that is the same in every year, else one for each year."""
-    out, stands = [], {}                                                # `stands`: {(year, node): the pieces it is in}
+    """The words file's parts and their cards, as text: one entry for a part that is the same in every year, else one for each year; a card under the first part that has it."""
+    out, cards, stands = [], {}, {}                                     # `stands`: {(year, node): the pieces it is in}
     inside = lambda e: [[n for n in p if n not in game] for p in e['pieces']]
     for part, by in sorted(parts.items()):
         first = next(iter(by.values()))
@@ -285,37 +286,89 @@ def entries(parts, game, years):
             for y in only or years:
                 for i, q in enumerate(pieces):
                     for n in q: stands.setdefault((y, n), set()).add(f'{name} {i}')
-            out.append(entry(name, e['words'], e['layers'], only, pieces))
+            about = e['words']['card'] and cards.setdefault(card(e['words']['card']), name)
+            out.append(entry(name, e['words'], e['layers'], only, pieces, about))
     if twice := {k: sorted(v) for k, v in stands.items() if len(v) > 1}: BAD.append(f'nodes in two pieces: {twice}')
-    return out
-def entry(name, w, layers, only, pieces):
+    return out, [f'        {quoted(name)}: {text},\n' for text, name in cards.items()]
+def entry(name, w, layers, only, pieces, about):
     a, b, c = ' ' * 8, ' ' * 12, ' ' * 16
     rows = [f'name: {quoted(w["name"])}', *([f'line: {quoted(w["line"])}'] if w['line'] else []), f'sure: {w["sure"]}', f'how: {quoted(w["how"])}', f'layers: [{", ".join(layers)}]', *([f'years: {only}'] if only else [])]
     rows.append('pieces: [\n' + ''.join(f'{c}[{", ".join(map(quoted, q))}],\n' for q in pieces) + f'{b}]')
-    if w['card']: rows.append(f'card: {card(w["card"], b)}')
+    if about: rows.append(f'card: {quoted(about)}')
     return f'{a}{quoted(name)}: (\n' + ''.join(f'{b}{r},\n' for r in rows) + f'{a}),\n'
 
 
-def words_file(texts):
+def followed(rig):
+    """{the rig's driver: (what the game calls it, how many of the rig's units one of the game's is)}; what follows another, such as a pedal, stands still there"""
+    D = rig['drivers']; hand = 'motor' if 'motor' in D else 'hand'
+    return {'yaw': ('Traverse', 1), hand: ('Traverse', 1), 'pitch': ('Elevation', 1), 'recoil': ('Recoil', 1000), 'wedge': ('Breech', D['wedge']['max']), 'trigger': ('Trigger', 1),
+            'crank': ('Engine', 1), 'rpm': ('Revs', 1), **{k: (f'Lid({quoted(k)})', 1) for k, v in D.items() if 'hatch' in v['what']}}
+def one_rig(packs):
+    """The rigs of every year as one; of how far a hatch can open, the least."""
+    rigs = [p.tank['rig'] for p in packs]; one = {k: {} for k in ('nodes', 'drivers')}
+    for p, r in zip(packs, rigs):
+        for k, has in one.items():
+            for n, v in r[k].items():
+                if has.setdefault(n, v) != v: BAD.append(f'{p.year}: {n} of the rig is not as in another year')
+        if (r['shot'], r['open']['pitch']) != (rigs[0]['shot'], rigs[0]['open']['pitch']): BAD.append(f'{p.year}: a shot, or the heights the hatches were tried at, are not as in another year')
+    lids = {k for r in rigs for k in r['open']} - {'pitch'}
+    return dict(one, shot=rigs[0]['shot'], heights=rigs[0]['open']['pitch'], free={k: np.min([r['open'][k] for r in rigs if k in r['open']], axis=0) for k in sorted(lids)})
+def moving(packs, joints, game):
+    """The block `moving` as text: each joint of the model that the game's own has not, one with nothing of the inside on it too."""
+    rig = one_rig(packs); names = followed(rig); number = lambda x: repr(round(float(x), 6) + 0.); on = {}
+    for g in (g for p in packs for g in p.tank['meshes']):
+        for n, j in zip(g.get('name', []), g['on']): on.setdefault(bare(n), set()).add(j)
+    by = {n: [(names[k][0], f * names[k][1]) for k, f in v['by'].items()] if {*v['by']} <= {*names} else [] for n, v in rig['nodes'].items()}
+    rides = {n: sorted(q for q, js in on.items() if js == {n} and q in game) if by[n] or v.get('off') else [] for n, v in rig['nodes'].items()}
+    for n in sorted(rides):
+        if rides[n] and n not in game: joints.put(n)
+    rows, lids = [], {k for n in joints.index if n not in game and by[n] for k in rig['nodes'][n]['by']}
+    for n in sorted({*joints.index} - {*game}):
+        v = rig['nodes'][n]; axis = UP @ np.array(v['axis'], float); off = f"Some({quoted(v['off'])})" if v.get('off') else 'None'
+        way = f"{v['how'].title()}s(({', '.join(map(number, axis / np.linalg.norm(axis)))}), [{', '.join(f'({k}, {number(f)})' for k, f in by[n])}])" if by[n] else 'Stays'
+        rows.append(f"            {quoted(n)}: (moves: {way}, takes: [{', '.join(map(quoted, rides[n]))}], off: {off}),\n")
+    curve = lambda k, unit: f"[{', '.join(f'({number(t)}, {number(x / unit)})' for t, x in rig['shot'][k])}]"
+    line = lambda row: f"                    [{', '.join(map(number, row))}],\n"
+    free = ''.join(f"                {quoted(k)}: [\n{''.join(map(line, t))}                ],\n" for k, t in rig['free'].items() if k in lids)
+    trigger = f"Some({curve('trigger', 1)})" if 'trigger' in rig['shot'] else 'None'
+    return f'''    moving: (
+        joints: {{
+{"".join(rows)}        }},
+        lids: (
+            heights: [{", ".join(map(number, rig['heights']))}],
+            free: {{
+{free}            }},
+        ),
+        shot: (recoil: {curve('recoil', max(x for _, x in rig['shot']['recoil']))}, breech: {curve('wedge', names['wedge'][1])}, trigger: {trigger}),
+    ),
+'''
+
+
+def words_file(parts, cards):
     return f'''#![enable(implicit_some)]
 // What a player reads of this tank, one text for all its years; written by tools/tank-modelling/inside_file.py from the lists of the tank viewer.
 // `parts`: each thing one can point at. The nodes of one list light up together; left and right are two lists. They are the model's and the inside's, of every year that has them.
 (
     parts: {{
-{"".join(texts)}    }},
+{"".join(parts)}    }},
+    cards: {{
+{"".join(cards)}    }},
 )
 '''
-def own_file(better, lies):
+def own_file(better, lies, moves):
     row = lambda group: ', '.join(f'(count: {len([*run])}, shell: {quoted(k)}{", only: true" if only else ", only: false"})' for (k, only), run in itertools.groupby(group))
     rows = ''.join(f'        [{row(group)}],\n' for group in lies)
     return f'''// The tank's inside as the Garage draws it; written with the model beside it by tools/tank-modelling/inside_file.py.
 // `replaced`: nodes of the tank's own model that the inside draws better; not drawn while the inside is.
 // `places`: for each group of the sheet, in the order of Place_<group>_<nn>, how many places in a row and the shell the tank's drawings put there. `only`: no other kind fits.
+// `moving`: `joints`, those of the model beside this that the tank's own has not: about or along which axis each moves, and how far for each unit of what it follows, degrees, or metres for a slide; `takes`,
+// the nodes of the tank's own model that ride there; `off`, the hatch that is only open with it taken off. `lids`: how far a hatch can open beside the gun, a row for each height of it, in 72nds of the
+// turret's circle to the left. `shot`: by seconds, how far the barrel is back, 1 being the sheet's `max_length`, and how far breech and trigger are open and pulled.
 (
     replaced: [{", ".join(map(quoted, better))}],
     places: [
 {rows}    ],
-)
+{moves})
 '''
 
 
@@ -329,12 +382,13 @@ def main():
     glb = Glb(); joints = Joints(packs, game, glb)
     named, count = draw_parts(glb, joints, got, {k: v for p in packs for k, v in p.tank['open'].items()})
     shells, lies = lay_shells(glb, joints, packs[0], racks, sheet['shared']); count |= shells
-    texts = entries(say(packs, got, named, shells, said), game, years)
-    files = {'inside.glb': glb.bytes(), 'inside.ron': own_file(better, lies).encode(), 'words.ron': words_file(texts).encode()}
+    parts, cards = entries(say(packs, got, named, shells, said), game, years)
+    moves = moving(packs, joints, game)
+    files = {'inside.glb': glb.bytes(), 'inside.ron': own_file(better, lies, moves).encode(), 'words.ron': words_file(parts, cards).encode()}
     if (size := len(files['inside.glb'])) > MOST: BAD.append(f'the model has {size} bytes, over {MOST}')
 
     print('# nodes', len(count), 'triangles', sum(count.values()), 'MB', round(size / 1e6, 2), 'places', [*map(len, lies)], 'joints', len(joints.index))
-    print('# most triangles', sorted(count.items(), key=lambda q: -q[1])[:12]); print('# replaced', better); print('# parts', len(texts), 'figures', said)
+    print('# most triangles', sorted(count.items(), key=lambda q: -q[1])[:12]); print('# replaced', better); print('# parts', len(parts), 'cards', len(cards), 'figures', said)
     for n in NOTE: print('#', n)
     if BAD: print('\n'.join(['FAULTS', *BAD])); sys.exit(1)
     out = pathlib.Path(out); out.mkdir(parents=True, exist_ok=True)
