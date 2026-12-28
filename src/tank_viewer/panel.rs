@@ -1,11 +1,15 @@
-//! The tank's layers, each there or not.
+//! The panel with what the player can take away: the tank's layers, each there or not, and the section.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::{ComputedUiRenderTargetInfo, UiGlobalTransform, UiScale};
 
 use super::look::{self, colour};
-use super::{Layers, Viewed};
+use super::section::Side;
+use super::{Opening, Viewed};
 use crate::kind::words::Layer;
+use crate::settings::scroll;
 use crate::ui_font::{TEXT, UiFonts, font};
 
 pub(super) fn plugin(app: &mut App) {
@@ -22,6 +26,7 @@ enum Press {
     Turn(Layer),
     All,
     None,
+    From(Side),
 }
 
 /// Its knob, in the frame of its switch.
@@ -31,13 +36,22 @@ struct Knob(Layer);
 #[derive(Component)]
 struct Switch(Layer);
 
-/// The layers' panel.
+/// The way of the section's knob, from the tank whole to all of it taken.
+#[derive(Component)]
+struct Rail;
+
+/// What of the rail the knob has passed.
+#[derive(Component)]
+struct Passed;
+
+/// The panel; in a room too low for it, it scrolls.
 pub(crate) fn panel(beside: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     let look = &look::get().panel;
     let padding = look.padding_px.0.0;
     let quiet = TextColor(colour(look::get().quiet.0, 1.0));
     let row = Node {
         height: Val::Px(look.row_px.0.0),
+        flex_shrink: 0.0,
         align_items: AlignItems::Center,
         justify_content: JustifyContent::SpaceBetween,
         ..default()
@@ -52,13 +66,15 @@ pub(crate) fn panel(beside: &mut ChildSpawnerCommands, fonts: &UiFonts) {
             Panel,
             Node {
                 width: Val::Px(look.width_px.0.0),
-                flex_shrink: 0.0,
+                min_height: Val::ZERO,
                 padding: UiRect::axes(Val::Px(padding.x), Val::Px(padding.y)),
                 flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
             BackgroundColor(colour(look::get().ground.0, look.ground_share.0.0)),
         ))
+        .observe(scroll)
         .with_children(|panel| {
             panel.spawn(row.clone()).with_children(|head| {
                 head.spawn((
@@ -83,7 +99,112 @@ pub(crate) fn panel(beside: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                         spawn_switch(row, layer);
                     });
             }
+            panel.spawn((
+                Node {
+                    height: Val::Px(look.line_px.0.0),
+                    flex_shrink: 0.0,
+                    margin: UiRect::vertical(Val::Px(look.apart_px.0.0)),
+                    ..default()
+                },
+                BackgroundColor(colour(look::get().line.0, 1.0)),
+            ));
+            panel.spawn(row.clone()).with_child((
+                Text::new("Section view"),
+                font(&fonts.hud, look.text_px.0.0),
+                TextColor(TEXT),
+            ));
+            panel.spawn(row).with_children(|sides| {
+                for side in Side::ALL {
+                    word(sides, Press::From(side), side.name());
+                }
+            });
+            spawn_rail(panel);
         });
+}
+
+fn spawn_rail(panel: &mut ChildSpawnerCommands) {
+    let look = &look::get().panel;
+    let (knob, rail) = (look.depth_knob_px.0.0, look.rail_px.0.0);
+    panel
+        .spawn(Node {
+            height: Val::Px(look.row_px.0.0),
+            flex_shrink: 0.0,
+            padding: UiRect::horizontal(Val::Px(knob.x / 2.0)),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .observe(grab)
+        .observe(draw)
+        .with_children(|row| {
+            row.spawn((
+                Rail,
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(rail),
+                    ..default()
+                },
+                BackgroundColor(colour(look::get().line.0, 1.0)),
+            ))
+            .with_children(|way| {
+                way.spawn((Passed, Node::default(), BackgroundColor(TEXT)))
+                    .with_child((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            right: Val::Px(-knob.x / 2.0),
+                            top: Val::Px((rail - knob.y) / 2.0),
+                            width: Val::Px(knob.x),
+                            height: Val::Px(knob.y),
+                            border_radius: BorderRadius::all(Val::Px(
+                                look.depth_knob_radius_px.0.0,
+                            )),
+                            ..default()
+                        },
+                        BackgroundColor(TEXT),
+                    ));
+            });
+        });
+}
+
+/// Where the rail lies on the screen.
+#[derive(SystemParam)]
+struct Rails<'w, 's> {
+    lie: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static ComputedUiRenderTargetInfo,
+        ),
+        With<Rail>,
+    >,
+    ui_scale: Res<'w, UiScale>,
+}
+
+impl Rails<'_, '_> {
+    /// How deep the section is with its knob under `mouse`, the screen's logical pixels.
+    fn depth(&self, mouse: Vec2) -> Option<f32> {
+        let (rail, lies, screen) = self.lie.iter().next()?;
+        let mouse = mouse * screen.scale_factor() / self.ui_scale.0;
+        let at = rail.normalize_point(*lies, mouse)?; // `None` before it is laid out.
+        Some((at.x + 0.5).clamp(0.0, 1.0))
+    }
+}
+
+fn grab(press: On<PointerPress>, rails: Rails, mut opening: ResMut<Opening>) {
+    if press.button == PointerButton::Primary
+        && let Some(depth) = rails.depth(press.pointer.position)
+    {
+        opening.section.depth = depth;
+    }
+}
+
+fn draw(drag: On<PointerDrag>, rails: Rails, mut opening: ResMut<Opening>) {
+    if drag.button == PointerButton::Primary
+        && let Some(depth) = rails.depth(drag.pointer.position)
+    {
+        opening.section.depth = depth;
+    }
 }
 
 fn spawn_switch(row: &mut ChildSpawnerCommands, layer: Layer) {
@@ -115,7 +236,7 @@ fn spawn_switch(row: &mut ChildSpawnerCommands, layer: Layer) {
     ));
 }
 
-fn turn(click: On<PointerClick>, presses: Query<&Press>, mut layers: ResMut<Layers>) {
+fn turn(click: On<PointerClick>, presses: Query<&Press>, mut opening: ResMut<Opening>) {
     if click.button != PointerButton::Primary {
         return;
     }
@@ -124,15 +245,16 @@ fn turn(click: On<PointerClick>, presses: Query<&Press>, mut layers: ResMut<Laye
         .expect("only a `Press` is watched")
     {
         Press::Turn(layer) => {
-            if !layers.off.remove(&layer) {
-                layers.off.insert(layer);
+            if !opening.off.remove(&layer) {
+                opening.off.insert(layer);
             }
         }
-        Press::All => layers.off.clear(),
+        Press::All => opening.off.clear(),
         Press::None => {
             let rows = &look::get().panel.layers;
-            layers.off = rows.iter().map(|(layer, _)| *layer).collect();
+            opening.off = rows.iter().map(|(layer, _)| *layer).collect();
         }
+        Press::From(side) => opening.section.from = side,
     }
 }
 
@@ -148,11 +270,12 @@ fn stand(tanks: Query<&Visibility, With<Viewed>>, mut panels: Query<&mut Node, W
 }
 
 fn refresh(
-    layers: Res<Layers>,
+    opening: Res<Opening>,
     presses: Query<(&Press, &Hovered, &Children)>,
     mut words: Query<&mut TextColor>,
     mut switches: Query<(&Switch, &mut BorderColor, &mut BackgroundColor), Without<Knob>>,
     mut knobs: Query<(&Knob, &mut Node, &mut BackgroundColor)>,
+    mut passed: Query<&mut Node, (With<Passed>, Without<Knob>)>,
 ) {
     let ink = |on: bool| {
         if on {
@@ -161,9 +284,14 @@ fn refresh(
             colour(look::get().quiet.0, 1.0)
         }
     };
-    let is_on = |layer: &Layer| !layers.off.contains(layer);
+    let is_on = |layer: &Layer| !opening.off.contains(layer);
     for (press, hovered, children) in &presses {
-        let on = hovered.get() || matches!(press, Press::Turn(layer) if is_on(layer));
+        let is_so = match press {
+            Press::Turn(layer) => is_on(layer),
+            Press::From(side) => *side == opening.section.from,
+            Press::All | Press::None => false,
+        };
+        let on = hovered.get() || is_so;
         for &child in children {
             if let Ok(mut word) = words.get_mut(child) {
                 word.set_if_neq(TextColor(ink(on)));
@@ -188,5 +316,11 @@ fn refresh(
             ink(on)
         };
         fill.set_if_neq(BackgroundColor(tone));
+    }
+    for mut passed in &mut passed {
+        let width = Val::Percent(100.0 * opening.section.depth);
+        if passed.width != width {
+            passed.width = width;
+        }
     }
 }

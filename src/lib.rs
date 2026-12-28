@@ -229,6 +229,8 @@ mod state;
 /// gives it its factor. Which nodes are armour is the tank sheet's declaration, never this lookup.
 mod substances;
 mod tank;
+/// A plane that takes a part of a drawn tank away. View-only. See the module doc.
+mod tank_cut;
 /// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
 mod tank_slot;
 /// A tank's drawn surface: each material's visual from the shared library, then the paint, camouflage

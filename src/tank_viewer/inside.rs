@@ -8,14 +8,14 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use bevy::gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode};
+use bevy::gltf::{Gltf, GltfMaterial, GltfMaterialName, GltfMesh, GltfNode};
 use bevy::mesh::PrimitiveTopology;
 use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::stowage::{self, Place, Run};
-use super::{Carried, Drawn, Landed, Layers, Thing, Viewed, When, look, spots};
+use super::{Carried, Drawn, Landed, Opening, Thing, Viewed, When, look, spots};
 use crate::assets::{require_file, required_loaded};
 use crate::battle_mode::Lineup;
 use crate::geometry_lod::certificate::TrioMember;
@@ -190,7 +190,12 @@ impl Inside {
                 "{glb}: a mesh has other vertices than place, normal and colour, or an open material"
             ));
         }
-        if !(document.materials()).any(|material| material.name() == Some(COAT)) {
+        let mut names = HashSet::new();
+        let mut materials = document.materials().map(|material| material.name());
+        if !materials.all(|name| name.is_some_and(|name| names.insert(name))) {
+            refuse(format!("{glb}: every material needs a name of its own"));
+        }
+        if !names.contains(COAT) {
             refuse(format!("{glb} has no material {COAT:?}"));
         }
         let mut told = HashSet::new();
@@ -260,8 +265,9 @@ fn let_go(mut insides: ResMut<Insides>) {
     }
 }
 
-/// A mesh of the drawing and what it is drawn in.
-type Dressed = (Mesh3d, MeshMaterial3d<StandardMaterial>);
+/// A mesh of the drawing and what it is drawn in. The name is what the section knows its cut face by: glass has
+/// the name of the game's own.
+type Dressed = (Mesh3d, MeshMaterial3d<StandardMaterial>, GltfMaterialName);
 
 /// The material of a drawing that stands for the coat of paint its tank wears: weld beads, screws and what
 /// else the tank's own model draws otherwise.
@@ -315,7 +321,7 @@ const LOADED: &str = "a loaded file's assets are in their stores";
 /// Hang the inside in the tank on view, once both have landed; ask for it at the player's first look.
 fn hang(
     tanks: Query<(Entity, &Kind), (With<Viewed>, With<Landed>, Without<Hung>)>,
-    layers: Res<Layers>,
+    opening: Res<Opening>,
     mut insides: ResMut<Insides>,
     mut drawing: Drawing,
     children: Query<&Children>,
@@ -323,7 +329,7 @@ fn hang(
     mut commands: Commands,
 ) {
     for (root, kind) in &tanks {
-        if insides.drawing.is_none() && !layers.opened() {
+        if insides.drawing.is_none() && !opening.is_open() {
             continue;
         }
         let glb = insides.of(kind).glb.clone();
@@ -347,6 +353,9 @@ fn hang(
             materials: &drawing.materials,
             standard: &mut drawing.standard,
             made: HashMap::new(),
+            names: (glb.named_materials.iter())
+                .map(|(name, material)| (material.id(), name.trim_start_matches("Inside_")))
+                .collect(),
         };
         let stowage = kind.sheet().main_gun().stowage();
         let shells: Vec<_> = (stowage.iter())
@@ -397,6 +406,7 @@ struct Graft<'a> {
     materials: &'a Assets<GltfMaterial>,
     standard: &'a mut Assets<StandardMaterial>,
     made: HashMap<AssetId<GltfMaterial>, Handle<StandardMaterial>>,
+    names: HashMap<AssetId<GltfMaterial>, &'a str>,
 }
 
 impl Graft<'_> {
@@ -439,6 +449,7 @@ impl Graft<'_> {
             dressed.push((
                 Mesh3d(primitive.mesh.clone()),
                 MeshMaterial3d(self.worn(worn)),
+                GltfMaterialName(self.names[&worn.id()].to_owned()),
             ));
         }
         dressed

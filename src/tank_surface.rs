@@ -55,10 +55,14 @@ use bevy::asset::{AssetEventSystems, RenderAssetUsages};
 use bevy::gltf::GltfMaterialName;
 use bevy::image::ImageSampler;
 use bevy::math::Affine3A;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat,
 };
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
@@ -74,6 +78,7 @@ use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::spec::{TankSpec, versions};
 use crate::substances::SubstanceRegistry;
+use crate::tank_cut::{self, Cuts, IsCut, TankCut};
 use crate::tank_slot::{self, Frame, Slot};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
@@ -516,6 +521,7 @@ pub(crate) struct TankSurfaceParams {
 /// material extension. One sampler for every map, the marks and the noise: each sampler a material declares
 /// counts against the 16 a stage gets (MEASURED: wgpu's default `max_samplers_per_shader_stage`).
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(IsCut)]
 pub(crate) struct TankSurface {
     #[uniform(100)]
     pub params: TankSurfaceParams,
@@ -540,6 +546,9 @@ pub(crate) struct TankSurface {
     /// What each tank wears ([`Coats`]), indexed by the slot of the primitive's tag.
     #[storage(108, read_only)]
     pub coats: Handle<ShaderBuffer>,
+    /// The plane that takes a part of the tank away; none on the surfaces [`dress`] gives out.
+    #[uniform(120)]
+    pub cut: TankCut,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -566,6 +575,37 @@ impl TankSurface {
 impl MaterialExtension for TankSurface {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        tank_cut::PREPASS_SHADER.into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        key.bind_group_data.specialize(descriptor);
+        Ok(())
+    }
+}
+
+impl From<&TankSurface> for IsCut {
+    fn from(surface: &TankSurface) -> Self {
+        Self::from(&surface.cut)
+    }
+}
+
+impl Cuts for TankSurfaceMaterial {
+    type Copy = Self;
+
+    fn cut_by(&self, cut: TankCut) -> Self {
+        let mut copy = self.clone();
+        copy.base = tank_cut::opened(&self.base);
+        copy.extension.cut = cut;
+        copy
     }
 }
 
@@ -743,6 +783,7 @@ fn blank(
         rest_frames: server.add(rest_table(rows)),
         noise: shared(NOISE_PATH),
         coats: coats.buffer().clone(),
+        cut: default(),
         terrain_shadow_field: None,
         terrain_shadow: default(),
     }

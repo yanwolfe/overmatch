@@ -39,6 +39,7 @@ mod yard;
 
 pub(crate) use armour::{spawn_label, spawn_switch};
 pub(crate) use eye::{BareRoom, Eye};
+pub(crate) use stand::SetDown;
 #[cfg(test)]
 pub(crate) use yard::{RainMaterial, YardMaterial};
 

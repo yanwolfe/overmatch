@@ -87,6 +87,11 @@ pub(crate) struct Card {
 }
 
 impl Part {
+    /// Whether it is in one of `layers`.
+    pub(crate) fn is_in(&self, layers: &[Layer]) -> bool {
+        self.layers.iter().any(|layer| layers.contains(layer))
+    }
+
     fn is_of(&self, year: u16) -> bool {
         self.years
             .as_ref()

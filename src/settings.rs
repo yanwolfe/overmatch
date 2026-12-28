@@ -72,6 +72,7 @@ pub(crate) use store::{location, save};
 /// The page's root, which the UI-ownership audit counts as an owner (`net::ui_ownership`).
 #[cfg(test)]
 pub(crate) use ui::SettingsCard;
+pub(crate) use ui::scroll;
 
 /// Bump only when a field changes meaning under the same name; see the module compatibility policy.
 const SETTINGS_VERSION: u32 = 1;

@@ -26,6 +26,7 @@ use crate::kind::{Look, Looks};
 use crate::ponds::PondMaterial;
 use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
+use crate::tank_cut::CutMaterial;
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_surface::coat::Coats;
@@ -63,9 +64,10 @@ const MATERIALS: [Known; 8] = [
 
 /// What it does not draw, each of which its own test must show: the Garage's (`garage::room_tests`), and the
 /// ponds' and the straw's (`ponds::tests`, `grass::tests`), which not every map has.
-const ELSEWHERE: [Known; 4] = [
+const ELSEWHERE: [Known; 5] = [
     known::<YardMaterial>(),
     known::<RainMaterial>(),
+    known::<CutMaterial>(),
     known::<PondMaterial>(),
     known::<TuftMaterial>(),
 ];
