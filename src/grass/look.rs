@@ -329,18 +329,22 @@ pub(super) mod tests {
     use super::*;
     use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
 
-    /// FIXTURE: a map whose full channels stand for the numbers the shipped one's do.
-    pub(crate) fn says() -> Says {
-        from_shipped_str(
-            "straw.ron",
+    /// FIXTURE: what a map's picture stands for, where its tall straw is `tall_m` high on the mean and its
+    /// tallest short tuft `short_m`.
+    fn text(tall_m: f32, short_m: f32) -> String {
+        format!(
             r#"(
                 tall_per_m2: (6.0, Taste("fixture")),
-                tall_m: (0.6, Taste("fixture")),
+                tall_m: ({tall_m:?}, Taste("fixture")),
                 short_per_m2: (3.5, Taste("fixture")),
-                short_m: ((0.13, 0.22), Taste("fixture")),
-            )"#,
+                short_m: ((0.13, {short_m:?}), Taste("fixture")),
+            )"#
         )
-        .expect("a map's numbers")
+    }
+
+    /// FIXTURE: a map whose full channels stand for the numbers the shipped one's do.
+    pub(crate) fn says() -> Says {
+        from_shipped_str("straw.ron", &text(0.6, 0.22)).expect("a map's numbers")
     }
 
     /// THE PLAYED MAP'S STRAW IS ADMITTED: what the map's build wrote is what a client reads, under this look.
@@ -356,20 +360,12 @@ pub(super) mod tests {
     #[test]
     fn straw_too_high_to_draw_is_refused_by_name() {
         let look = Look::shipped();
-        let text = |tall_m: f32, short_m: f32| {
-            format!(
-                r#"(
-                    tall_per_m2: (6.0, Taste("fixture")),
-                    tall_m: ({tall_m:?}, Taste("fixture")),
-                    short_per_m2: (3.5, Taste("fixture")),
-                    short_m: ((0.1, {short_m:?}), Taste("fixture")),
-                )"#
-            )
-        };
         let limit_m = f32::from(TALLEST_M);
-        assert!(Says::parse("straw.ron", &text(0.5 * limit_m, 0.2), &look).is_ok());
+        let tall_limit_m = limit_m / look.bunches.gain(0.0, 1.0);
+        let highest = text(0.99 * tall_limit_m, 0.99 * limit_m);
+        assert!(Says::parse("straw.ron", &highest, &look).is_ok());
         for (tall_m, short_m, field) in [
-            (0.99 * limit_m, 0.2, "straw.ron: tall_m:"),
+            (1.01 * tall_limit_m, 0.2, "straw.ron: tall_m:"),
             (0.5, 1.01 * limit_m, "straw.ron: short_m:"),
         ] {
             let refused = Says::parse("straw.ron", &text(tall_m, short_m), &look)

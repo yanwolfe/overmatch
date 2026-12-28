@@ -103,7 +103,7 @@ pub(crate) type TuftMaterial = ExtendedMaterial<StandardMaterial, Tufts>;
 pub(super) struct Cut {
     strips: u32,
     bent: bool,
-    tufts: u32,
+    pub(super) tufts: u32,
 }
 
 impl Cut {

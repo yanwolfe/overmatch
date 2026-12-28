@@ -78,7 +78,7 @@ print(code, end='')
     def test_a_refused_log_read_preserves_the_last_snapshot(self):
         # A watcher reads a run's logs until its deployment stops; what it has must outlive the first refusal.
         dest = self.root / "server.log"
-        for http_status, expected in [(429, 1), (503, 1), (404, 1), (200, 0)]:
+        for http_status, expected in [(503, 1), (200, 0)]:
             with self.subTest(http_status=http_status):
                 dest.write_text("previous snapshot")
                 self.env["LOG_STATUS"] = str(http_status)

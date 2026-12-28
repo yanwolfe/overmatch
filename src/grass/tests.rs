@@ -19,6 +19,11 @@ const CLIMB: Vec2 = Vec2::new(0.25, -0.125);
 const NODES: u16 = 5;
 /// FIXTURE: the spots a side of its picture, 2 m each.
 const SPOTS: usize = 32;
+/// FIXTURE: the pupil of a view through a sight.
+const SIGHT: Pupil = Pupil {
+    width_m: 0.02,
+    past_m: 5.0,
+};
 
 fn height_at(at: Vec2) -> f32 {
     MIDDLE_M + CLIMB.dot(at)
@@ -167,10 +172,11 @@ fn field() -> (App, Entity) {
 /// THE TABLE IS WHAT THE PICTURE SAYS: as many tufts as it asks for, tall ones and short ones where it has
 /// them, on the ground, and none on bare earth, whichever way the picture's rows run; and as many and as high
 /// on the mean as the ground's paint takes them for. The first of a pile, which stand when it is far off,
-/// come from all over its tile. The player relies on it: else straw stands on a road or on the wrong side of
-/// the map, a tile empties from one side, or straw grows as it turns into paint. Mutants: the rows' order left
-/// out; the ground under a tuft not asked; ranks in the order the tufts are made in; the bunches' gain left
-/// out of the paint's height.
+/// come from all over its tile, and its record says which they are and of which sort. The player relies on it:
+/// else straw stands on a road or on the wrong side of the map, a tile empties from one side, or straw grows as
+/// it turns into paint. Mutants: the rows' order left out; the ground under a tuft not asked; ranks in the order
+/// the tufts are made in; the bunches' gain left out of the paint's height; a record's words swapped, or the bit
+/// of its sort turned round.
 #[test]
 fn the_table_is_what_the_picture_says() {
     let look = Look::shipped();
@@ -185,6 +191,13 @@ fn the_table_is_what_the_picture_says() {
             let sort = usize::from(pile.sort == Sort::Short);
             assert_eq!(pile.first, next, "piles follow each other");
             next += pile.count;
+            // As `tuft_mesh.wesl` reads its `Pile`.
+            let [first_tuft, count_and_sort] = pile.record();
+            assert_eq!(
+                [first_tuft, count_and_sort >> 1, count_and_sort & 1],
+                [pile.first, pile.count, sort as u32],
+                "{pile:?}"
+            );
             let mut first = [false; 4];
             let mut rank_before = 0.0;
             let records = &tufts[pile.first as usize..][..pile.count as usize];
@@ -209,7 +222,7 @@ fn the_table_is_what_the_picture_says() {
                 let north = if pile.sort == Sort::Tall { at.y } else { -at.y };
                 assert!(north < 4.0, "{:?} straw at {at}", pile.sort);
                 let tallest_m = match pile.sort {
-                    Sort::Tall => 1.5 * says.tall_m.0.0,
+                    Sort::Tall => look.bunches.gain(0.0, 1.0) * says.tall_m.0.0,
                     Sort::Short => says.short_m.0.high,
                 };
                 assert!(height > 0.0 && height < tallest_m + 0.004, "{height} m");
@@ -377,13 +390,9 @@ fn the_shader_reads_the_records_the_table_writes() {
 #[test]
 fn the_sight_leaves_all_straw_to_the_ground() {
     let (mut app, view) = field();
-    let through = Pupil {
-        width_m: 0.02,
-        past_m: 5.0,
-    };
     for (pupil, tufts) in [
         (Pupil::PINHOLE, true),
-        (through, false),
+        (SIGHT, false),
         (Pupil::PINHOLE, true),
     ] {
         app.world_mut().entity_mut(view).insert(pupil);
@@ -402,17 +411,14 @@ fn the_sight_leaves_all_straw_to_the_ground() {
 }
 
 /// THE STRAW FOLLOWS THE EYE: wherever it goes, and back out of the sight, each pile that has a tuft standing
-/// from there is drawn, whole where the eye is over it, and none that is out of reach. The player relies on it:
+/// from there is drawn with room for all of them, and none that is out of reach. The player relies on it:
 /// else straw stands only where the match began, is thin at the tank's own feet, or every pile the tank ever
 /// passed is still paid for. Mutants: the eye looked from once; a pile never taken down; its batch never
-/// changed; the piles near by looked for a tile short; the look missed on leaving the sight.
+/// changed, or half as large; the last tuft that stands not counted; the piles near by looked for a tile short;
+/// the look missed on leaving the sight.
 #[test]
 fn the_straw_follows_the_eye() {
     let (mut app, view) = field();
-    let through = Pupil {
-        width_m: 0.02,
-        past_m: 5.0,
-    };
     // Over the fixture's tall straw, then half way out of its reach, past it, and where only part of it stands.
     let over = Vec3::new(-12.0, height_at(Vec2::splat(-12.0)), -12.0);
     let far_m = Look::shipped().farthest_m();
@@ -420,7 +426,7 @@ fn the_straw_follows_the_eye() {
         (over, Pupil::PINHOLE),
         (over + 0.5 * far_m * Vec3::X, Pupil::PINHOLE),
         (over + 2.0 * far_m * Vec3::Z, Pupil::PINHOLE),
-        (over, through),
+        (over, SIGHT),
         (over + 0.95 * far_m * Vec3::Z, Pupil::PINHOLE),
         (over, Pupil::PINHOLE),
     ] {
@@ -439,17 +445,25 @@ fn the_straw_follows_the_eye() {
         let grass = world.resource::<Grass>();
         for (at, pile) in grass.piles.all.iter().enumerate() {
             let off_m = pile.distance_m(eye);
-            let standing = |off_m: f32| grass.look.thinning(pile.sort).count(pile.count, off_m);
-            let batch = drawn.get(&at);
-            if standing(off_m) > 0 {
-                assert!(batch.is_some(), "{pile:?} is not drawn from {eye}");
-            }
+            // The tufts whose ranks the share that stands has not fallen to, as the shader asks each of them.
+            let standing = |off_m: f32| {
+                let share = grass.look.thinning(pile.sort).standing(off_m);
+                let ranks = (0..pile.count).map(|i| (i as f32 + 0.5) / pile.count as f32);
+                ranks.filter(|rank| *rank < share).count() as u32
+            };
+            let batch = drawn.get(&at).map(|batch| {
+                let mut cuts = grass.batches.iter();
+                let (cut, _) =
+                    (cuts.find(|(_, mesh)| *mesh == batch)).expect("a batch has its cut");
+                cut.tufts
+            });
+            let due = standing(off_m);
+            assert!(
+                batch.unwrap_or(0) >= due,
+                "{pile:?} is drawn with {batch:?} of the {due} tufts that stand from {eye}"
+            );
             if standing(off_m - STEP_M) == 0 {
                 assert!(batch.is_none(), "{pile:?} is still drawn from {eye}");
-            }
-            if off_m == 0.0 {
-                let whole = Cut::of(pile.sort, pile.count, off_m);
-                assert_eq!(batch, Some(&grass.batches[&whole]), "{pile:?}");
             }
         }
         assert_eq!(drawn.is_empty(), eye.z > far_m, "from {eye}");
