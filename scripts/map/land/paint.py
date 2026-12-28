@@ -53,8 +53,6 @@ def paint(drawing, grid, ground, standing, sizes):
     props = round_props((grid.x, grid.z), grid.spacing, standing.props, sizes, rules.grass.round_props_m)
     yards = lay_out(drawing, grid, standing, sizes)
     yard = yards.bare * (1 - props)
-    churned = yards.mud * clamp(fade(slope, rules.mud.slope_deg)) * (bed <= 0.5) * ~wet
-    mud = np.maximum(mud, churned)
     pale = np.maximum(np.maximum(bed, yard) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
     pale = np.minimum(pale, 1 - mud)
     strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))

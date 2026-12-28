@@ -510,8 +510,6 @@ class Yards:
     thin: Share
     thin_m: Wears
     thin_ragged: Waves
-    mud_m: Wears
-    mud_ragged: Waves
 
 
 @dataclass(frozen=True)

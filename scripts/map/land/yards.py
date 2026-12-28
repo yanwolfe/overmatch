@@ -1,5 +1,5 @@
 """What people make of the ground round their houses: a plot of turf that no plough comes to, the ways they
-walk and drive across it, worn bare, and mud where every way passes."""
+walk and drive across it, worn bare."""
 
 from __future__ import annotations
 
@@ -37,7 +37,6 @@ class Yards(NamedTuple):
 
     plots: np.ndarray
     bare: np.ndarray
-    mud: np.ndarray
 
 
 class House:
@@ -81,7 +80,7 @@ def lay_out(drawing, grid, standing, sizes):
     ]
     alone = [one for one in houses if one.placed not in beside_street]
     walks = {road.name: drawing.walk(road.name) for road in drawing.roads.road}
-    ways, worst = [], []
+    ways = []
     for house in houses:
         plot = beside_street.get(house.placed)
         way_in = plot.way_in if plot else house.at
@@ -90,10 +89,8 @@ def lay_out(drawing, grid, standing, sizes):
         road = tuple(walk.at(metres)[0])
         door = house.door(way_in if plot else road)
         ways.append(house.front(door))
-        worst.append(door)
         if plot:
             ways += [[road, way_in], house.way(way_in, door)]
-            worst.append(way_in)
         elif off_m < rules.to_road_m:
             ways.append(house.way(road, door))
     for house in alone:
@@ -109,14 +106,11 @@ def lay_out(drawing, grid, standing, sizes):
             _, *place, _ = covers(sizes[one.kind], one)
             house = min(houses, key=lambda one: math.dist(one.at, place))
             ways.append(house.way(place, house.door(place)))
-            worst.append(tuple(place))
     way_m = metres_to(grid, ways, max(*rules.way_m, *rules.thin_m))
-    worst_m = metres_to(grid, [[one, one] for one in worst], max(rules.mud_m))
     bare = worn(grid, way_m, rules.way_m, rules.way_ragged)
     plots = turf(drawing, grid, standing.plots, houses)
     thin = clamp(rules.thin + grid.waves(rules.thin_ragged)) * clamp(fade(way_m, rules.thin_m)) * plots
-    mud = np.minimum(worn(grid, worst_m, rules.mud_m, rules.mud_ragged), clamp(fade(way_m, rules.way_m)))
-    return Yards(plots, np.maximum(bare, thin), mud)
+    return Yards(plots, np.maximum(bare, thin))
 
 
 def check_doors(name, doors, bounds):

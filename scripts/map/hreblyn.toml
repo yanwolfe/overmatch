@@ -930,10 +930,6 @@ way_ragged = { over_m = 2.4, by = 0.3, seed = 72 }
 thin = 0.35
 thin_m = [10, 1]
 thin_ragged = { over_m = 1.8, by = 0.5, seed = 73 }
-# Where every way passes, at the opening, the doors and the well, the way itself is mud, to this distance
-# along it.
-mud_m = [5, 1.2]
-mud_ragged = { over_m = 2, by = 0.45, seed = 74 }
 
 [paint.mud]
 # Round the water, never farther than `water_reach_m`.
