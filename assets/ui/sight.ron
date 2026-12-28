@@ -1,7 +1,7 @@
 // Required sight appearance. UI pixels follow the UI scale; optic fractions are of the glass.
 (
     gunner_blend: (0.8, Taste("optic view: mostly follow intent while the gun's lag remains visible")),
-    mouse_sensitivity_per_fov: (0.004166667, Taste("optic cursor: 0.0005 rad/count at a 0.12 rad field, scaled by the true field for comparable travel on any glass")),
+    mouse_sensitivity_per_fov: (0.0007, Taste("optic mouse: the hand's speed, the whole glass in 1,430 counts, 3.6 cm of a 1000 DPI mouse; no faster, since one count then moves the picture by a pixel of a 1440-line view and a slow hand shows as steps")),
     range_at_start_m: (800.0, Taste("ranging: the range every match starts with set, a middling fight on this map")),
     range_step_m: (50.0, Taste("ranging: one notch of the wheel, half a division of the scales as drawn")),
     cursor_reach_fraction: (0.9, Taste("optic: how far out on the glass, as a share of its radius, the mouse takes the intended point and the view looks for it")),

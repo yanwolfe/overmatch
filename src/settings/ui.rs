@@ -1,4 +1,4 @@
-//! Settings card with VIDEO and GAMEPLAY tabs, enum steppers (`LABEL < VALUE >`) and scalar
+//! Settings card with one tab per subject ([`Tab`]), enum steppers (`LABEL < VALUE >`) and scalar
 //! sliders (`LABEL [====----] VALUE`). Tabs exist only with rows. View/input writes Settings
 //! and requests saves; `settings::apply_settings` reconciles the world.
 //!
@@ -57,18 +57,21 @@ enum Tab {
     Video,
     /// What the player hears.
     Sound,
+    /// How the game takes the player's hand.
+    Controls,
     /// How the game shows the player's own hits and knockout, plus the online debug card.
     Gameplay,
 }
 
 impl Tab {
-    const ORDER: [Tab; 3] = [Tab::Video, Tab::Sound, Tab::Gameplay];
+    const ORDER: [Tab; 4] = [Tab::Video, Tab::Sound, Tab::Controls, Tab::Gameplay];
 
     /// ASCII only — it reaches `Text`.
     const fn label(self) -> &'static str {
         match self {
             Tab::Video => "VIDEO",
             Tab::Sound => "SOUND",
+            Tab::Controls => "CONTROLS",
             Tab::Gameplay => "GAMEPLAY",
         }
     }
@@ -79,8 +82,8 @@ impl Tab {
 }
 
 /// The footer hint while the tab strip is selected. ASCII only — it reaches `Text`.
-const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO holds display and graphics; \
-     SOUND holds the volume and the ringing; GAMEPLAY holds the pen cam, the kill cam and the debug panel.";
+const TAB_STRIP_HINT: &str = "Left and right switch tabs. VIDEO: display and graphics. SOUND: volume and ringing. \
+     CONTROLS: mouse speed. GAMEPLAY: pen cam, kill cam, reduced motion and debug panel.";
 
 /// VOLUME's hint while there is no device to hear it on.
 const SOUND_MISSING_HINT: &str = "No sound: the game has no working sound device. It keeps trying; plug one in, or check the \
@@ -125,6 +128,10 @@ enum Row {
     Volume,
     /// See `Settings::ringing`.
     Ringing,
+    /// See `Settings::camera_mouse_speed`.
+    CameraMouseSpeed,
+    /// See `Settings::sight_mouse_speed`.
+    SightMouseSpeed,
     DebugPanel,
     /// Which of the player's hits open the pen cam's corner — see `settings::PenCamCorner`.
     PenCamCorner,
@@ -142,7 +149,7 @@ enum RowKind {
 }
 
 impl Row {
-    const ORDER: [Row; 22] = [
+    const ORDER: [Row; 24] = [
         Row::Preset,
         // Preset-driven rows must sit directly below PRESET, as its hint promises.
         Row::RenderScale,
@@ -163,6 +170,8 @@ impl Row {
         Row::ReticleSize,
         Row::Volume,
         Row::Ringing,
+        Row::CameraMouseSpeed,
+        Row::SightMouseSpeed,
         Row::PenCamCorner,
         Row::KillCam,
         Row::ReduceMotion,
@@ -190,6 +199,7 @@ impl Row {
             | Row::UiScale
             | Row::ReticleSize => Tab::Video,
             Row::Volume | Row::Ringing => Tab::Sound,
+            Row::CameraMouseSpeed | Row::SightMouseSpeed => Tab::Controls,
             Row::PenCamCorner | Row::KillCam | Row::ReduceMotion | Row::DebugPanel => Tab::Gameplay,
         }
     }
@@ -217,6 +227,8 @@ impl Row {
             Row::ReticleSize => "RETICLE SIZE",
             Row::Volume => "VOLUME",
             Row::Ringing => "RINGING EARS",
+            Row::CameraMouseSpeed => "CAMERA MOUSE SPEED",
+            Row::SightMouseSpeed => "SIGHT MOUSE SPEED",
             Row::DebugPanel => "DEBUG PANEL",
             Row::PenCamCorner => "PEN CAM CORNER",
             Row::KillCam => "KILL CAM",
@@ -301,6 +313,13 @@ impl Row {
             Row::Ringing => {
                 "How loud your ears ring after a big gun fires close by. 0% is no ringing at all."
             }
+            Row::CameraMouseSpeed => {
+                "How far a movement of the mouse turns the camera outside the tank. Lower is finer."
+            }
+            Row::SightMouseSpeed => {
+                "How far a movement of the mouse turns the gunner's sight. \
+                 Lower is finer; well above 100% a slow hand sees the sight move in steps."
+            }
             Row::DebugPanel => {
                 "Ping, jitter, frame rate and version in the corner during an online match."
             }
@@ -325,7 +344,9 @@ impl Row {
             | Row::UiScale
             | Row::ReticleSize
             | Row::Volume
-            | Row::Ringing => RowKind::Slider,
+            | Row::Ringing
+            | Row::CameraMouseSpeed
+            | Row::SightMouseSpeed => RowKind::Slider,
             _ => RowKind::Stepper,
         }
     }
@@ -384,6 +405,12 @@ impl Row {
                 .percent(settings.reticle_size.0),
             Row::Volume => settings_look().volume.percent(settings.volume.0),
             Row::Ringing => settings_look().volume.percent(settings.ringing.0),
+            Row::CameraMouseSpeed => settings_look()
+                .mouse_speed
+                .percent(settings.camera_mouse_speed.0),
+            Row::SightMouseSpeed => settings_look()
+                .mouse_speed
+                .percent(settings.sight_mouse_speed.0),
             Row::DebugPanel => settings.debug_panel.label().to_string(),
             Row::PenCamCorner => settings.pen_cam_corner.label().to_string(),
             Row::KillCam => settings.kill_cam.label().to_string(),
@@ -454,6 +481,14 @@ impl Row {
                 let ringing = &mut settings.ringing.0;
                 *ringing = settings_look().volume.stepped(*ringing, delta);
             }
+            Row::CameraMouseSpeed => {
+                let speed = &mut settings.camera_mouse_speed.0;
+                *speed = settings_look().mouse_speed.stepped(*speed, delta);
+            }
+            Row::SightMouseSpeed => {
+                let speed = &mut settings.sight_mouse_speed.0;
+                *speed = settings_look().mouse_speed.stepped(*speed, delta);
+            }
             Row::DebugPanel => {
                 settings.debug_panel = step_in(&DebugPanel::ORDER, settings.debug_panel, delta);
             }
@@ -488,6 +523,16 @@ impl Row {
             ),
             Row::Volume => Some(settings_look().volume.fraction(settings.volume.0)),
             Row::Ringing => Some(settings_look().volume.fraction(settings.ringing.0)),
+            Row::CameraMouseSpeed => Some(
+                settings_look()
+                    .mouse_speed
+                    .fraction(settings.camera_mouse_speed.0),
+            ),
+            Row::SightMouseSpeed => Some(
+                settings_look()
+                    .mouse_speed
+                    .fraction(settings.sight_mouse_speed.0),
+            ),
             _ => None,
         }
     }
@@ -513,6 +558,12 @@ impl Row {
             }
             Row::Ringing => {
                 settings.ringing.0 = settings_look().volume.at_fraction(fraction);
+            }
+            Row::CameraMouseSpeed => {
+                settings.camera_mouse_speed.0 = settings_look().mouse_speed.at_fraction(fraction);
+            }
+            Row::SightMouseSpeed => {
+                settings.sight_mouse_speed.0 = settings_look().mouse_speed.at_fraction(fraction);
             }
             _ => {}
         }
@@ -1806,6 +1857,9 @@ mod tests {
                         Row::UiScale => usize::from(settings_look().ui_scale.stops()),
                         Row::ReticleSize => usize::from(settings_look().reticle_size.stops()),
                         Row::Volume | Row::Ringing => usize::from(settings_look().volume.stops()),
+                        Row::CameraMouseSpeed | Row::SightMouseSpeed => {
+                            usize::from(settings_look().mouse_speed.stops())
+                        }
                         Row::PenCamCorner => PenCamCorner::ORDER.len(),
                         Row::KillCam => KillCam::ORDER.len(),
                         Row::ReduceMotion => ReduceMotion::ORDER.len(),
@@ -1988,7 +2042,7 @@ mod tests {
     }
 
     /// Every row must render on exactly one nonempty tab. GAMEPLAY's four rows are the owner's
-    /// split; CONTROLS must wait for its own rows.
+    /// split.
     #[test]
     fn the_tabs_partition_the_rows() {
         for tab in Tab::ORDER {

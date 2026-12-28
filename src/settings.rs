@@ -1436,6 +1436,24 @@ impl VolumePercent {
     }
 }
 
+/// How far a movement of the mouse turns a view, in percent of the turn authored for that view.
+/// Stored and clamped as [`UiScalePercent`] is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct MouseSpeedPercent(pub(crate) u16);
+
+impl Default for MouseSpeedPercent {
+    fn default() -> Self {
+        look::get().defaults.mouse_speed.0
+    }
+}
+
+impl MouseSpeedPercent {
+    pub(crate) fn factor(self) -> f32 {
+        look::get().mouse_speed.factor(self.0)
+    }
+}
+
 /// Read the retired v1 `vsync: bool` key: a bare bool in the file, `Some(bool)` in the shadow
 /// field. See [`Settings::legacy_vsync`] for why this exists (RON refuses a bare value into an
 /// `Option`).
@@ -1531,6 +1549,12 @@ pub(crate) struct Settings {
     /// The ringing in the player's ears after a loud shot, under `volume`.
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) ringing: VolumePercent,
+    /// The camera outside the tank.
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) camera_mouse_speed: MouseSpeedPercent,
+    /// The gunner's sight.
+    #[serde(skip_serializing_if = "is_default")]
+    pub(crate) sight_mouse_speed: MouseSpeedPercent,
     /// The online debug card — see [`DebugPanel`].
     #[serde(skip_serializing_if = "is_default")]
     pub(crate) debug_panel: DebugPanel,
@@ -1571,6 +1595,8 @@ impl Default for Settings {
             reticle_size: ReticleSizePercent::default(),
             volume: VolumePercent::default(),
             ringing: VolumePercent::default(),
+            camera_mouse_speed: MouseSpeedPercent::default(),
+            sight_mouse_speed: MouseSpeedPercent::default(),
             debug_panel: DebugPanel::default(),
             pen_cam_corner: PenCamCorner::default(),
             kill_cam: KillCam::default(),
@@ -3841,6 +3867,8 @@ mod tests {
         assert!(is_default(&settings.ui_scale));
         assert!(is_default(&settings.volume));
         assert!(is_default(&settings.ringing));
+        assert!(is_default(&settings.camera_mouse_speed));
+        assert!(is_default(&settings.sight_mouse_speed));
         assert!(is_default(&settings.debug_panel));
         assert!(is_default(&settings.pen_cam_corner));
         assert!(is_default(&settings.kill_cam));

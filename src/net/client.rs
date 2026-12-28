@@ -2360,6 +2360,7 @@ mod tests {
             .init_resource::<avian3d::collider_tree::ColliderTrees>()
             .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<crate::settings::Settings>()
             .init_resource::<crate::sight::SightMode>()
             .init_resource::<crate::aim::CommittedAim>()
             .init_resource::<crate::firecontrol::Ranging>()

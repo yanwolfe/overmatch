@@ -286,8 +286,9 @@ pub(crate) fn spawn_camera(mut commands: Commands) {
 /// orbit camera, split out so it hangs on `PlayerInputSet` — with the cursor released the orbit
 /// freezes while `orbit_camera` keeps the body following the tank.
 fn orbit_look(
-    camera: Single<&mut Transform, With<PlayerView>>,
+    mut camera: Query<&mut Transform, With<PlayerView>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
+    settings: Res<Settings>,
     tank: Query<(), (With<Tank>, With<Controlled>)>,
 ) {
     // Before spawn or between possessions there is no tank to anchor the view. Only mouse-look
@@ -295,8 +296,11 @@ fn orbit_look(
     if crate::tank::controlled_one(tank.single()).is_none() {
         return;
     }
-    let mut transform = camera.into_inner();
-    transform.rotation = orbit_rotation(transform.rotation, mouse_motion.delta);
+    let mut transform = camera
+        .single_mut()
+        .expect("the installed orbit camera has exactly one declared player view");
+    let hand = mouse_motion.delta * settings.camera_mouse_speed.factor();
+    transform.rotation = orbit_rotation(transform.rotation, hand);
 }
 
 /// The orbit's look law: `rotation` turned by one frame's mouse delta. Yaw and pitch are read back
@@ -550,6 +554,7 @@ mod tests {
         RangeTable,
         lay::{Lay, SightLine},
     };
+    use crate::settings::MouseSpeedPercent;
     use crate::tank::{
         GunnerView, ServoIndex, ServoRest, ServoRole, ServoSpec, TankServos, rig_world_pose,
         shortest_angle,
@@ -883,6 +888,26 @@ mod tests {
         let obstruction = ORBIT_FAR * 0.5; // Fixture: the ground lies halfway to the free camera.
         let pulled = orbit_body(pivot, forward, ORBIT_FAR, |_, max| max.min(obstruction));
         assert!((pulled.distance(pivot) - obstruction).abs() < 1e-4);
+    }
+
+    /// The camera turns by its own mouse speed. Mutants: a look that ignores the player's setting,
+    /// and one that reads the sight's.
+    #[test]
+    fn the_orbit_look_follows_the_cameras_mouse_speed() {
+        let mut world = World::new();
+        // Fixture: two speeds apart from each other and from the shipped one.
+        world.insert_resource(Settings {
+            camera_mouse_speed: MouseSpeedPercent(200),
+            sight_mouse_speed: MouseSpeedPercent(50),
+            ..default()
+        });
+        let delta = Vec2::new(-100.0, 0.0);
+        world.insert_resource(AccumulatedMouseMotion { delta });
+        world.spawn((Tank, Controlled));
+        let camera = world.spawn((PlayerView, Transform::IDENTITY)).id();
+        world.run_system_once(orbit_look).unwrap();
+        let turned = world.get::<Transform>(camera).unwrap().rotation;
+        assert_eq!(turned, orbit_rotation(Quat::IDENTITY, delta * 2.0));
     }
 
     /// The look law turns yaw and pitch by the delta and stops pitch short of vertical.

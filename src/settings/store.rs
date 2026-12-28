@@ -418,10 +418,10 @@ pub(crate) fn save<'a>(
 pub(crate) mod tests {
     use super::*;
     use crate::settings::{
-        BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MsaaLevel, PenCamCorner,
-        PixelBudget, ReduceMotion, RenderScaleLevel, ReticleSizePercent, ShadowCascades,
-        ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief, UiScalePercent,
-        VolumePercent, VsyncMode, WindowModeSetting,
+        BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MouseSpeedPercent, MsaaLevel,
+        PenCamCorner, PixelBudget, ReduceMotion, RenderScaleLevel, ReticleSizePercent,
+        ShadowCascades, ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief,
+        UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
     };
 
     /// Each platform lands on its own convention — and NEVER beside the executable, which is
@@ -637,6 +637,8 @@ pub(crate) mod tests {
                 reticle_size: ReticleSizePercent(125),
                 volume: VolumePercent(0),
                 ringing: VolumePercent(5),
+                camera_mouse_speed: MouseSpeedPercent(50),
+                sight_mouse_speed: MouseSpeedPercent(130),
                 debug_panel: DebugPanel::Off,
                 pen_cam_corner: PenCamCorner::ThroughOnly,
                 kill_cam: KillCam::Off,
@@ -868,6 +870,8 @@ pub(crate) mod tests {
             reticle_size: ReticleSizePercent(110),
             volume: VolumePercent(35),
             ringing: VolumePercent(15),
+            camera_mouse_speed: MouseSpeedPercent(80),
+            sight_mouse_speed: MouseSpeedPercent(70),
             debug_panel: DebugPanel::Off,
             pen_cam_corner: PenCamCorner::Off,
             kill_cam: KillCam::Off,
