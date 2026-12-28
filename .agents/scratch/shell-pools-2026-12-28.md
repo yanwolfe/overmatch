@@ -134,7 +134,7 @@ What we would find believable, and what absurd:
 
 ## 6. For the owner
 
-1. **How dangerous is a full rack?** Today a hit that empties a rack always knocks the tank out. Proposed: about three times in four with a full Tiger and six in ten with a full T-34-85, one in three when half the Tiger's load is gone, almost never with its last quarter. It is one number, easy to move once felt.
+1. **How dangerous is a full rack?** Today a hit that empties a rack always knocks the tank out. Proposed: about three times in four with a full Tiger and six in ten with a full T-34-85, one in three when half the Tiger's load is gone, almost never with its last quarter. With the heat of `compartment-gas-2026-12-28.md` added it is two in three, one in two and one in four, on both tanks. It is one number, easy to move once felt.
 2. **What does one shell do on its own?** Proposed: it puts the nearest crew member out of action, and the tank fights on. The other way, one shell is the end of the tank, and carrying less no longer helps.
 3. **Are explosive shells more dangerous to carry than solid ones?** Proposed: no, every shell burns the same, so what you load is a choice about your targets. Yes would make the T-34-85, with 36 explosive shells of 50, clearly the worse tank to be hit in.
 4. **Do you want to watch it happen?** Proposed: flashes at the hatches for a second or two, and only a big chain throws the turret. The other way is one bang, as today.

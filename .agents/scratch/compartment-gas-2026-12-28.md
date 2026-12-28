@@ -16,7 +16,7 @@ A tank's crew compartment is one volume of gas with a mass `m` and an internal e
 4. **Heat into the crew:** the same flux on every station, summed. That is the dose.
 5. **Lids.** A lid opens when pressure × its area passes its hold, and stays open.
 6. **The turret.** The pressure pushes on the opening of the ring. Past the turret's weight and the ring's hold, the ring breaks and the turret is a body of its own. It is pushed on until the gap under it is as large as the ring (half a radius up), and the hull is pushed down by the same force. Today's detachment stays; its speeds go.
-7. **An explosive shell in the fire.** Its case and powder are gone, the shell itself lies on. After some minutes its filler goes off, at once and whole, and takes the explosive shells beside it along. That is the same source as an explosive round bursting inside, times their number.
+7. **An explosive shell in the fire,** in a tank whose crew no longer fights it. Its case and powder are gone, the shell itself lies on. After some minutes its filler goes off, at once and whole, and takes the explosive shells beside it along. That is the same source as an explosive round bursting inside, times their number.
 
 A tank carries this state only while its gas is hot. There is no launch rule, no cook-off rule, and nothing per tank.
 
@@ -77,7 +77,15 @@ So the T-34-85 stands near an edge: its clamps hold about as much as a latch may
 | Tiger full, half, quarter | 80, 30, 13 % | never |
 | T-34-85 full, half, quarter | 53, 13, 0 % | 1 in 60, 1 in 60, never |
 
-Heat makes the last quarter of the Tiger's load worse than the first paper's 3 %: about one hit in eight, still inside its believable range.
+**Bursts and heat together** knock out more than either (SIMULATED on the page made for the owner, 300 hits a row on the whole side and front of the compartment, so its hits differ a little from the first paper's):
+
+| Load | Tiger | T-34-85 | The first paper, bursts alone |
+|---|---|---|---|
+| Full | 67 % | 66 % | 73 / 59 % |
+| Half | 48 % | 55 % | 33 / 47 % |
+| Quarter | 30 % | 26 % | 3 / 18 % |
+
+So a lighter load still helps, but the last quarter is no longer nearly safe: about one hit in four knocks the tank out.
 
 **Minutes later, the explosive shells.** SIMULATED, with the shells where the drawings put them:
 
