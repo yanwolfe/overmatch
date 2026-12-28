@@ -35,6 +35,7 @@ use crate::checked::{Amount, Finite, Positive, Share, Tint};
 use crate::curve::{self, CURVE};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{CameraProfile, LightProfile};
+use crate::terrain_blend::mean;
 use crate::vfx::billboard::smoothstep;
 use crate::vfx::noise::{fbm, value_noise};
 
@@ -47,7 +48,11 @@ static SKIES: LazyLock<Vec<Admitted>> = LazyLock::new(|| load(&crate::assets::as
 
 fn load(root: &Path) -> Vec<Admitted> {
     let folder = crate::map::map_dir(root).join("view/sky");
-    let sky = |name| Lighting::load(&folder.join(name).with_extension("ron")).admitted(name);
+    let sky = |name| {
+        let look = Lighting::load(&folder.join(name).with_extension("ron"));
+        let ground = mean::albedo(root, look.ground_weather());
+        look.admitted(name, ground)
+    };
     (listed::names().iter())
         .map(|name| sky(name.as_str()))
         .collect()
@@ -59,6 +64,8 @@ struct Admitted {
     look: Lighting,
     toward_sun: Vec3,
     land: LandLight,
+    /// What level land sends up, LINEAR radiance as a share of `Lighting::sky_intensity_cd_m2`.
+    sent_up: Vec3,
 }
 
 /// The sky the world is drawn under, one of its map's.
@@ -144,12 +151,19 @@ impl Sky {
     /// Both of its cube maps.
     pub(crate) fn cube_maps(self) -> CubeMaps {
         CubeMaps {
-            light: self.bake(Bake::Light),
+            light: self.light(),
             drawn: self.bake(Bake::Drawn),
         }
     }
 
-    /// What filters the sky's light out of `source`, its [`Bake::Light`].
+    /// Its [`Bake::Light`].
+    fn light(self) -> Image {
+        self.bake(Bake::Light {
+            sent_up: self.0.sent_up,
+        })
+    }
+
+    /// What filters the light on the world out of `source`, its [`Bake::Light`].
     fn filter(self, source: Handle<Image>) -> impl Bundle {
         (
             Name::new("Sky light filter"),
@@ -224,7 +238,6 @@ struct Lighting {
     zenith_linear: Sourced<Tint>,
     haze_linear: Sourced<Tint>,
     glow_linear: Sourced<Tint>,
-    ground_linear: Sourced<Tint>,
     glow_exponent: Sourced<NonZeroU8>,
     glow_strength: Sourced<Share>,
     /// How the sky goes over from the haze's colour at the horizon to the zenith's: by the sine of the height to
@@ -340,16 +353,19 @@ impl Lighting {
 
     /// A capture plan's `scene.sun_elevation_deg` (`dev_capture::plan`, validated there) stands in for the
     /// file's: it moves the key light, its sky and the baked terrain shadow (`terrain_shadow`) together, so
-    /// a capture can judge terrain shadows on a map whose slopes stay under the shipped sun.
-    fn admitted(self, name: &'static str) -> Admitted {
+    /// a capture can judge terrain shadows on a map whose slopes stay under the shipped sun. `ground` is the mean
+    /// albedo of the map's ground under this weather.
+    fn admitted(self, name: &'static str, ground: Vec3) -> Admitted {
         let elevation_deg = crate::dev_capture::plan()
             .and_then(|plan| plan.scene.sun_elevation_deg)
             .unwrap_or(self.sun_elevation_deg.0.0);
         let toward_sun = toward_light(elevation_deg, self.sun_azimuth_deg.0.0);
+        let land = self.land(toward_sun);
         Admitted {
             name,
             toward_sun,
-            land: self.land(toward_sun),
+            land,
+            sent_up: land.seen(ground, Vec3::Y, 0.0) / self.sky_intensity_cd_m2.0.0,
             look: self,
         }
     }
@@ -418,9 +434,7 @@ impl Lighting {
     /// The light on open land under a sun toward `toward_sun`.
     fn land(&self, toward_sun: Vec3) -> LandLight {
         let dome = self.under(toward_sun);
-        let sky: Vec3 = upper_half()
-            .map(|from| from.y * dome.radiance(from, Bake::Light))
-            .sum();
+        let sky: Vec3 = upper_half().map(|from| from.y * dome.above(from)).sum();
         let sky = sky * self.sky_intensity_cd_m2.0.0 * TAU / (RINGS * BEARINGS) as f32;
         let sun = self.sun_colour().to_linear().to_vec3();
         LandLight {
@@ -585,8 +599,10 @@ pub(crate) fn toward_light(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
 #[derive(Clone, Copy)]
 enum Bake {
     /// The source the environment light is filtered from. No sun disk: the `DirectionalLight`
-    /// carries the sun's light, and a disk here would add it twice.
-    Light,
+    /// carries the sun's light, and a disk here would add it twice. Below the horizon it holds what level
+    /// land sends up, [`Admitted::sent_up`], all of it alike: what stands on the land has it near by on every
+    /// side, with no haze before it.
+    Light { sent_up: Vec3 },
     /// The sky the battlefield views draw (`Skybox`). Below the horizon it holds the horizon's
     /// value at the same azimuth: infinitely distant ground under haze, the limit the fog
     /// converges to.
@@ -601,7 +617,7 @@ impl Bake {
     /// a texel about 7.7× (DERIVED), and the smooth gradient holds at that.
     fn face_px(self) -> u32 {
         match self {
-            Bake::Light => 128,
+            Bake::Light { .. } => 128,
             Bake::Drawn => 512,
         }
     }
@@ -633,19 +649,21 @@ struct Dome<'a> {
 }
 
 impl Dome<'_> {
-    /// The sky toward world direction `dir`: LINEAR radiance as a share of `Lighting::sky_intensity_cd_m2`,
-    /// which may pass 1. The zenith's colour overhead, the haze's at the horizon, a broad glow on the sun's
-    /// side, the cloud over all of it, and the ground's dim bounce below — the ground half matters as much as
-    /// the sky half, because it is what keeps the underside of a hull and the lower run of track darker than
-    /// their tops (a uniform environment would flatten them exactly the way ambient light does).
+    /// What `bake` holds toward world direction `dir`: LINEAR radiance as a share of
+    /// `Lighting::sky_intensity_cd_m2`, which may pass 1.
     fn radiance(&self, dir: Vec3, bake: Bake) -> Vec3 {
-        let look = self.look;
-        let up = dir.y.clamp(-1.0, 1.0);
         match bake {
-            _ if up >= 0.0 => look.cloudless(self.toward_sun, dir, up) * self.gain(dir, up),
-            Bake::Light => (look.haze_linear.0.0).lerp(look.ground_linear.0.0, (-up).sqrt()),
-            Bake::Drawn => look.cloudless(self.toward_sun, dir, 0.0),
+            _ if dir.y >= 0.0 => self.above(dir),
+            Bake::Light { sent_up } => sent_up,
+            Bake::Drawn => self.look.cloudless(self.toward_sun, dir, 0.0),
         }
+    }
+
+    /// The sky toward `dir`, not below the horizon: the zenith's colour overhead, the haze's at the horizon, a
+    /// broad glow on the sun's side and the cloud over all of it.
+    fn above(&self, dir: Vec3) -> Vec3 {
+        let up = dir.y.min(1.0);
+        self.look.cloudless(self.toward_sun, dir, up) * self.gain(dir, up)
     }
 
     /// How bright the sky is toward `dir`, `up` its sine over the horizon, over what it is without its cloud. The
@@ -704,7 +722,7 @@ fn bake_cubemap(sky: &Dome, bake: Bake) -> Image {
         match bake {
             // Both worlds: the generator reads the asset back from `Assets<Image>` to size its
             // convolution, so the main-world copy has to survive extraction.
-            Bake::Light => RenderAssetUsages::all(),
+            Bake::Light { .. } => RenderAssetUsages::all(),
             // Only the skybox reads it, on the GPU: no 12.6 MB main-world copy (DERIVED, 512²·6·8 B).
             Bake::Drawn => RenderAssetUsages::RENDER_WORLD,
         },
@@ -825,7 +843,7 @@ fn light_battlefield_views(
     }
     match light.as_deref() {
         None => {
-            let source = images.add(sky.bake(Bake::Light));
+            let source = images.add(sky.light());
             let filter = commands.spawn(sky.filter(source)).id();
             commands.insert_resource(SkyLight::Filtering(filter));
         }
@@ -1036,8 +1054,7 @@ mod tests {
     use super::*;
     use crate::checked::of;
     const FILE: &str = "fixture/view/sky/fixture.ron";
-    /// A sky for the laws: its glow shows, and its ground is unlike its haze. One field a line,
-    /// because the refusals below edit it by line.
+    /// A sky for the laws: its glow shows. One field a line, because the refusals below edit it by line.
     const SKY: &str = r#"(
     sun_elevation_deg: (17.0, Fixture("a low sun")),
     sun_azimuth_deg: (45.0, Fixture("between two axes")),
@@ -1048,7 +1065,6 @@ mod tests {
     zenith_linear: ((0.2, 0.3, 0.5), Fixture("blue")),
     haze_linear: ((0.6, 0.5, 0.4), Fixture("darker than the glow")),
     glow_linear: ((1.0, 1.0, 1.0), Fixture("the brightest")),
-    ground_linear: ((0.1, 0.1, 0.1), Fixture("darker than the haze")),
     glow_exponent: (6, Fixture("a lobe with one peak")),
     glow_strength: (0.6, Fixture("a glow that shows")),
     climbs: (0.5, Fixture("a low sun's")),
@@ -1153,7 +1169,8 @@ mod tests {
     /// faces — held by every bake, so a bad edit fails here rather than at first render.
     #[test]
     fn the_source_cubemap_matches_what_the_filter_requires() {
-        for bake in [Bake::Light, Bake::Drawn] {
+        let sent_up = Vec3::ZERO;
+        for bake in [Bake::Light { sent_up }, Bake::Drawn] {
             let face = bake.face_px();
             assert!(face.is_power_of_two());
             let size = Sky::default().bake(bake).texture_descriptor.size;
@@ -1177,8 +1194,8 @@ mod tests {
     }
 
     /// Below the horizon the drawn sky is the horizon itself at the same azimuth, so a sightline
-    /// past the terrain's edge meets the haze it fades into, never a darker ground band; the light
-    /// bake keeps the ground's bounce there. FIXTURE DATA: the sampled azimuths and depressions.
+    /// past the terrain's edge meets the haze it fades into, never a darker ground band. FIXTURE DATA: the
+    /// sampled azimuths and depressions.
     #[test]
     fn the_drawn_sky_below_the_horizon_is_the_horizon() {
         let (look, toward) = look();
@@ -1191,7 +1208,6 @@ mod tests {
                 let drawn = sky.radiance(below, Bake::Drawn);
                 // Resolution: the azimuth is renormalized from a shortened vector, a few ulps.
                 assert!(drawn.abs_diff_eq(horizon, 1e-6), "{drawn} under {horizon}");
-                assert!(!sky.radiance(below, Bake::Light).abs_diff_eq(horizon, 1e-3));
             }
         }
     }
@@ -1352,7 +1368,7 @@ mod tests {
     /// counted straight on or white.
     #[test]
     fn level_ground_is_lit_by_the_files_sun_and_sky() {
-        // DERIVED: the integral of `Dome::radiance` over the upper half, by the sine of its height. With t that sine
+        // DERIVED: the integral of `Dome::above` over the upper half, by the sine of its height. With t that sine
         // to the power `climbs`, what the sine comes to by 1 - t, by t, by (1 - t)² and by t (1 - t); and the sun's
         // half of a sixth power of the cosine to 5π/16.
         for (climbs, [low, high, low_low, low_high]) in [
@@ -1400,6 +1416,54 @@ mod tests {
         }
     }
 
+    /// WHAT LOOKS DOWN IS LIT BY THE LAND. In a white furnace, a sky even all over and no sun to speak of, an
+    /// underside gets the sky's light times the ground's albedo, each channel its own; under a black sky it gets the
+    /// sun's, by the sine of its height. What a tank or a wall turns away from the sun relies on it: lit by a sky
+    /// below the horizon it shines at dusk. Mutants: the haze left in below the horizon; the light taken over 2 pi or
+    /// counted straight on; the land lit by its sky alone.
+    #[test]
+    fn an_underside_gets_the_light_on_the_land_times_its_albedo() {
+        let ground = Vec3::new(0.5, 0.25, 0.1);
+        let tint = |light: f32| Sourced(Tint::try_from((light, light, light)).unwrap());
+        let sky = |light: f32, sun_lux: f32, elevation_deg: f32| {
+            let (mut look, _) = look();
+            look.zenith_linear = tint(light);
+            look.haze_linear = tint(light);
+            look.glow_linear = tint(light);
+            look.cloud.depth = Sourced(of(0.0));
+            look.sun_illuminance_lux = Sourced(of(sun_lux));
+            look.sun_elevation_deg = Sourced(of(elevation_deg));
+            look.admitted("fixture", ground)
+        };
+        // On a face that looks down, lux a channel.
+        let under = |sky: &Admitted| {
+            let dome = sky.look.under(sky.toward_sun);
+            let sent_up = sky.sent_up;
+            let sum: Vec3 = upper_half()
+                .map(|to| to.y * dome.radiance(-to, Bake::Light { sent_up }))
+                .sum();
+            sum * sky.look.sky_intensity_cd_m2.0.0 * TAU / (RINGS * BEARINGS) as f32
+        };
+        let near = |lux: Vec3, expected: Vec3| {
+            let off = (lux - expected).abs().max_element();
+            assert!(off < 1e-3 * expected.max_element(), "{lux}, not {expected}");
+        };
+
+        let furnace = sky(1.0, 1e-3, 17.0);
+        near(
+            under(&furnace),
+            ground * PI * furnace.look.sky_intensity_cd_m2.0.0,
+        );
+        for elevation_deg in [5.0_f32, 40.0] {
+            let sunlit = sky(0.0, 20_000.0, elevation_deg);
+            let sun = sunlit.look.sun_colour().to_linear().to_vec3() * 20_000.0;
+            near(
+                under(&sunlit),
+                ground * sun * elevation_deg.to_radians().sin(),
+            );
+        }
+    }
+
     /// Where the light bake's glow lies, which every lit surface relies on: on the side the
     /// directional light comes from. For two sun bearings asymmetric about both world axes, the
     /// bake, read the way Bevy samples a cubemap, is brightest along the horizon at the sun's own
@@ -1410,7 +1474,12 @@ mod tests {
         let (look, _) = look();
         for bearing_deg in [30.0_f32, 235.0] {
             let toward = toward_light(look.sun_elevation_deg.0.0, bearing_deg);
-            let bake = bake_cubemap(&look.under(toward), Bake::Light);
+            let bake = bake_cubemap(
+                &look.under(toward),
+                Bake::Light {
+                    sent_up: Vec3::ZERO,
+                },
+            );
             let brightest = (0..360)
                 .map(|degree| degree as f32)
                 .max_by(|a, b| horizon(&bake, *a).total_cmp(&horizon(&bake, *b)))
@@ -1522,7 +1591,7 @@ mod tests {
         let old = run_filter(&mut app);
 
         let (look, _) = look();
-        let sky = Sky(Box::leak(Box::new(look.admitted("fixture"))));
+        let sky = Sky(Box::leak(Box::new(look.admitted("fixture", Vec3::ZERO))));
         lay(app.world_mut(), sky, sky.cube_maps());
         app.update();
         assert_eq!(lit_by(&app, view), (&old.diffuse_map, &old.specular_map));

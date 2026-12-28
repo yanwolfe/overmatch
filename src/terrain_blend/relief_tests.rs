@@ -431,6 +431,45 @@ fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
     }
 }
 
+/// ONE LAW OF THE LAST SNOW, TWO READERS: the light that the land sends up counts as much of each ground white as
+/// the shader draws of it from afar. On each pack, level and untouched, from a little snow left to all of it; the
+/// furrows lie half way between the way that has no side in the shade and the way that has the most. Mutants: the
+/// furrows or the crevices left out of what is lost on the CPU.
+#[test]
+fn the_cpu_counts_the_snow_the_shader_draws_from_afar() {
+    let mut some = 0;
+    for snow_left in [0.1, 0.5, 1.0] {
+        let params = look(0.0, snow_left);
+        let drawn = evaluate_look(
+            "let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.0), 0.5, level, 1.0, 0.2);
+    let pixel = 1e6; // m
+    for (var slot = 0u; slot < SLOTS; slot++) {
+        var ground = vec4(0.0);
+        ground[slot] = 1.0;
+        var place = bare(ground, level);
+        place.furrows = furrows_at(
+            vec2(0.0), 0.25 * PI, dot(ground, blend.ploughed), vec2(pixel, 0.0), vec2(0.0), 0.0);
+        place.patches = patches_at(vec2(0.0), pixel, 0.0);
+        place.pixel = pixel;
+        result[slot] = vec4(snowy_ground(soil, place).albedo.r / blend.snow.r, 0.0, 0.0, 0.0);
+    }",
+            &params,
+            4,
+        );
+        for ([drawn, ..], ground) in drawn.iter().zip(Vec4::AXES) {
+            let counted = mean::snow_from_afar(&params, ground);
+            let off = (drawn - counted).abs();
+            assert!(
+                off < 1e-3,
+                "{ground}, {snow_left} left: {counted}, not {drawn}"
+            );
+            some += u32::from((0.1..0.9).contains(drawn));
+        }
+    }
+    assert!(some > 1, "snow lies on part of a ground");
+}
+
 /// SNOW LIES ON THE SIDE OF A FURROW THAT LOOKS NORTH before the other, as it does on the land. Mutant: the sides
 /// changed over, and the sun shines on the white ones.
 #[test]

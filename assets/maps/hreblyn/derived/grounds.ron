@@ -1,0 +1,5 @@
+// Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
+// How much of the map each ground of surface.ron covers.
+(
+    shares: ((0.5027, 0.3737, 0.0574, 0.0662), Derived("the mean over the map of what terrain_masks.png shows of the base and of the layers in red, green and blue")),
+)

@@ -10,7 +10,6 @@
     zenith_linear: ((0.14, 0.20, 0.34), Taste("battlefield lighting: zenith linear; a deeper blue than by day")),
     haze_linear: ((0.62, 0.54, 0.52), Taste("battlefield lighting: haze linear; a muted rose")),
     glow_linear: ((1.0, 0.62, 0.34), Taste("battlefield lighting: glow linear; the sunset's side")),
-    ground_linear: ((0.08, 0.065, 0.055), Taste("battlefield lighting: ground linear")),
     glow_exponent: (6, Taste("battlefield lighting: glow exponent")),
     glow_strength: (0.8, Taste("battlefield lighting: glow strength")),
     climbs: (0.5, Taste("battlefield lighting: the haze's warmth stays low in the sky, as under a low sun")),

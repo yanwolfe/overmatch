@@ -91,7 +91,7 @@ Only rules the pieces below exercise.
 |---|---|---|---|
 | `assets/maps/<id>/` | authored data both binaries read: manifest, library, heightmap, masks, `boundary.ron`, `surface.ron`, `skies.ron` | folded | packed |
 | `assets/maps/<id>/view/` (new) | authored data only the client reads: a file for each sky in `sky/`, `outland.ron` | not folded | excluded by one `-not -path 'assets/maps/*/view/*'` line, plus a line in the allowlist comment |
-| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), where last year's straw stands and how light the grass and the bare slopes are (`terrain_straw.png`), how many tufts and how tall that picture stands for (`straw.ron`), where wheels have run on the roads (`ways.ron`), where water stands in a pond and how high (`ponds.ron`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
+| `assets/maps/<id>/derived/` | products we generate for the client: `map_ui.png`, the way of the furrows (`ploughing.png`), where last year's straw stands and how light the grass and the bare slopes are (`terrain_straw.png`), how many tufts and how tall that picture stands for (`straw.ron`), where wheels have run on the roads (`ways.ron`), where water stands in a pond and how high (`ponds.ron`), how much of the map each ground covers (`grounds.ron`), the ground's texture arrays (`ground_{diff,nor_gl,arm}.ktx2`) and the packs they are cut from (`ground_packs.txt`) | not folded | excluded (today) |
 
 - A look edit then moves neither the protocol id nor the server.
 - Changing who reads a file means moving it between folders.
@@ -206,7 +206,7 @@ sampled for: `(c.x, c.y, −c.z)` of the cube direction `c`, the inverse of Bevy
 | Face size | 128², as today (`sky::Bake::face_px`) | 512². `Resolution`: 0.18° per texel. The optic's 24.6° field over about 1080 px is 0.023°/px, about 7.7× texel magnification (DERIVED); the gradient and the haze-faded clouds stay smooth at that. |
 | Format | `Rgba16Float` (L1a). The generator's copy pass converts formats (vendored `light_probe/generate.rs`) and builds its own `D2Array` views (`:605-608`, `:781-787`). | `Rgba16Float`, with a `TextureViewDimension::Cube` view descriptor (`bevy_image-0.20.1/src/image.rs`) |
 | Sun disk | absent: the `DirectionalLight` carries the sun's light. A disk here would add the sun's illuminance twice (DERIVED: disk radiance × disk solid angle = illuminance). | present (§3.4) |
-| Below the horizon | ground bounce, today's law (`sky::Dome::radiance`) | the horizon value of the same azimuth: infinitely distant ground under haze, Koschmieder's limit, which the fog converges to (§3.2) |
+| Below the horizon | what level land sends up, even all over: the mean albedo of the map's ground as the weather leaves it (`terrain_blend::mean`), times the sun's and the sky's light on level ground, over pi (`sky::Admitted::sent_up`) | the horizon value of the same azimuth: infinitely distant ground under haze, Koschmieder's limit, which the fog converges to (§3.2) |
 | GPU memory (DERIVED) | 0.8 MB | 12.6 MB (512²·6·8 B) |
 
 **Drawn (L1b).**

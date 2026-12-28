@@ -24,6 +24,7 @@ STANDING = "derived/straw.ron"
 PLOUGHING = "derived/ploughing.png"
 WAYS = "derived/ways.ron"
 PONDS = "derived/ponds.ron"
+GROUNDS = "derived/grounds.ron"
 MADE = "derived/made.json"
 #: A height's greatest value in the picture.
 FULL = 65535
@@ -47,6 +48,7 @@ def write(folder, drawing, source, sizes, standing, painted, across, straw, shee
         STANDING: standing_straw(drawing.straw, source.name),
         WAYS: ways(drawing, source.name),
         PONDS: ponds(sheets, source.name),
+        GROUNDS: cover(painted, source.name),
     }
     (folder / "derived").mkdir(parents=True, exist_ok=True)
     for name, picture in pictures.items():
@@ -106,6 +108,25 @@ def masks(channels, grounds):
         for names in (channels.red, channels.green, channels.blue)
     ]
     return np.round(np.stack(layers, axis=-1) * 255).astype(np.uint8)
+
+
+def cover(painted, source):
+    """How much of the map each ground covers, each texel weighed as the game weighs it
+    (`terrain_blend::print_weights`): the light they send up together is one for the whole map."""
+    layers = painted / 255
+    base = 1 - np.clip(layers.sum(axis=-1), 0, 1)
+    weights = np.concatenate([base[..., None], layers], axis=-1)
+    shares = (weights / weights.sum(axis=-1, keepdims=True)).mean(axis=(0, 1))
+    shares = ", ".join(f"{share:.4f}" for share in shares)
+    lines = [
+        written_from(source),
+        "// How much of the map each ground of surface.ron covers.",
+        "(",
+        f'    shares: (({shares}), Derived("the mean over the map of what terrain_masks.png shows of the base and of the layers in red, green and blue")),',
+        ")",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def ploughing(across):

@@ -66,6 +66,7 @@ use crate::warm_up;
 
 pub(crate) mod hollows;
 mod look;
+pub(crate) mod mean;
 pub(crate) mod straw;
 use look::GroundLook;
 
@@ -138,6 +139,14 @@ pub(crate) fn damp_gain(params: &TerrainBlendParams, weights: Vec4, damp: f32) -
     1.0 - damp * (1.0 - weights.dot(params.damp_albedo))
 }
 
+/// The mean linear albedo of the played map's soils of print weights `weights`, as damp as they hold the water.
+fn soil_from_afar(params: &TerrainBlendParams, weights: Vec4) -> Vec3 {
+    let dry: Vec3 = (surface().packs().iter().zip(weights.to_array()))
+        .map(|(pack, weight)| pack.albedo * weight)
+        .sum();
+    dry * damp_gain(params, weights, wetness_of(params, weights))
+}
+
 /// The match's ground as it looks from far off: each place in the mean colour of its soils, as damp as
 /// they hold the water. It has no snow on it, no tracks and nothing else the shader adds a pixel.
 pub(crate) struct GroundFromAfar {
@@ -153,10 +162,7 @@ impl GroundFromAfar {
 
     /// The linear albedo of ground of print weights `weights`.
     pub(crate) fn albedo(&self, weights: Vec4) -> Vec3 {
-        let dry: Vec3 = (surface().packs().iter().zip(weights.to_array()))
-            .map(|(pack, weight)| pack.albedo * weight)
-            .sum();
-        dry * damp_gain(&self.params, weights, wetness_of(&self.params, weights))
+        soil_from_afar(&self.params, weights)
     }
 
     /// The linear albedo of the ground that grows straw. Asked where some stands, so a pack grows it.
