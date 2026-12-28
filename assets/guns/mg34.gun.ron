@@ -12,9 +12,12 @@
             cited firing table")),
             powder_kg: (0.0029, Unknown("no source recorded in the repo; settled by a cited charge"))),
     },
-    // A belt fired on a held trigger: 750 rpm is the 0.08 s cyclic interval, never gated on crew.
-    mechanism: Automatic(cyclic_rpm: (750.0, Unknown("no source recorded in the repo; settled by a
-        cited rate of fire"))),
+    // A belt fired on a held trigger, never gated on crew.
+    mechanism: Automatic(cyclic_rpm: (640.0, StandIn("a round cheap enough for the server to fly at
+        the gun's own rate in a full match. That rate is 850: the middle of 800 to 900 (TM E9-206A,
+        1943, p. 4, par. 3, the gun with the perforated jacket), carried over to the tank gun because
+        its barrel recoils inside a jacket that stands still; D 124/1 or a recording of a
+        tank-mounted gun would settle it"))),
     // The muzzle's construction, the one per-gun fact of its view-only muzzle emission
     // (`src/guns/muzzle.rs`): each round's muzzle energy sizes the rest (`assets/vfx/muzzle.ron`).
     muzzle_shape: (FlashHider, Unknown("CLAIMED: the MG 34's muzzle ends in a conical cap on its

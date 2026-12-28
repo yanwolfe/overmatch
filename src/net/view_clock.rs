@@ -997,7 +997,7 @@ mod tests {
         let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
         let cap_s = timing.admission_s;
         let mut clock = ViewClock::default();
-        let mut path = Replica::born(0, Vec3::ZERO, Vec3::Z * 800.0); // Fixture velocity.
+        let mut path = Replica::born(0, default(), Vec3::ZERO, Vec3::Z * 800.0); // Fixture velocity.
         let mut previous = 0.0;
         let mut position = 0.0;
         let mut previous_delta: Option<f64> = None;

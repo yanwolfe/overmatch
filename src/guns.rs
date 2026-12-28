@@ -28,12 +28,12 @@
 //! # What loads
 //!
 //! Each a load error naming the gun: no name, or one the shipped font does not draw whole; a calibre
-//! not finite and positive; a cyclic rate not finite and positive; an empty ammunition table, or one
-//! naming a round twice; a row naming no round; a row whose round the force law cannot state at its
-//! speed ([`RoundFacts::fired_at`]); a row whose round has no positive finite launched mass, or whose
-//! speed is not positive and finite, which leaves its shot no muzzle energy, naming the round's file
-//! or the row; a row whose powder leaves no blast behind its shell. And for the registry as a
-//! whole: a round no gun's table lists, which no shot could ever fire.
+//! not finite and positive; a cyclic rate past one round a step ([`StepInterval`]); an empty
+//! ammunition table, or one naming a round twice; a row naming no round; a row whose round the force
+//! law cannot state at its speed ([`RoundFacts::fired_at`]); a row whose round has no positive finite
+//! launched mass, or whose speed is not positive and finite, which leaves its shot no muzzle energy,
+//! naming the round's file or the row; a row whose powder leaves no blast behind its shell. And for
+//! the registry as a whole: a round no gun's table lists, which no shot could ever fire.
 //!
 //! [`RoundFacts::fired_at`]: crate::rounds::RoundFacts::fired_at
 
@@ -46,6 +46,7 @@ use std::collections::BTreeMap;
 use crate::keyed_map::KeyedMap;
 use crate::provenance::Sourced;
 use crate::rounds::{Round, RoundError, RoundRegistry};
+use crate::sim_tick::StepInterval;
 use crate::spec::FireMechanism;
 
 pub(crate) use blast::MuzzleBlast;
@@ -82,9 +83,9 @@ enum MechanismFile {
 pub(crate) enum Mechanism {
     /// One round per trigger edge; the reload is the mount's.
     Single,
-    /// A belt fired on a held trigger, one round every `60 / cyclic_rpm` s — pure mechanism, never
-    /// gated on crew; the belts are the tank's.
-    Automatic { cyclic_rpm: f32 },
+    /// A belt fired on a held trigger, one round every `cyclic` — pure mechanism, never gated on
+    /// crew; the belts are the tank's.
+    Automatic { cyclic: StepInterval },
 }
 
 impl Mechanism {
@@ -216,15 +217,10 @@ fn resolved(key: &str, file: GunFile, rounds: &RoundRegistry) -> Result<Gun, Str
         MechanismFile::Single => Mechanism::Single,
         MechanismFile::Automatic {
             cyclic_rpm: Sourced(cyclic_rpm),
-        } => {
-            if !cyclic_rpm.is_finite() || cyclic_rpm <= 0.0 {
-                return Err(format!(
-                    "Automatic.cyclic_rpm must be finite and positive (the cyclic interval is \
-                     60/rpm; got {cyclic_rpm})"
-                ));
-            }
-            Mechanism::Automatic { cyclic_rpm }
-        }
+        } => Mechanism::Automatic {
+            cyclic: StepInterval::from_secs(60.0 / f64::from(cyclic_rpm))
+                .map_err(|err| format!("Automatic.cyclic_rpm {cyclic_rpm}: a round every {err}"))?,
+        },
     };
     let Sourced(shape) = file.muzzle_shape;
     let look = MuzzleLook::shipped();
@@ -404,6 +400,20 @@ impl GunRegistry {
             name: round.to_owned(),
             known: self.rounds.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+impl GunRegistry {
+    /// The interval of the fastest belt-fed gun shipped, for a test of what a full battle fires.
+    pub(crate) fn fastest_cyclic() -> StepInterval {
+        (Self::shipped().guns.values())
+            .filter_map(|gun| match gun.mechanism() {
+                Mechanism::Automatic { cyclic } => Some(cyclic),
+                Mechanism::Single => None,
+            })
+            .min_by(|a, b| a.secs().total_cmp(&b.secs()))
+            .expect("a belt-fed gun ships")
     }
 }
 
@@ -599,7 +609,7 @@ mod tests {
     }
 
     /// Each refusal of one gun file names the gun and the field: no name or an undrawable one, a
-    /// calibre not finite and positive, a cyclic rate not finite and positive, an empty table, a row
+    /// calibre not finite and positive, a cyclic rate of no time or under a step, an empty table, a row
     /// naming no round, a round outside the force law's domain at its speed, a powder charge its
     /// shell outweighs, a speed or a cyclic rate without provenance and a round listed twice. Every
     /// one would otherwise hand the shot a round it cannot state, a blast of no size, a belt with no
@@ -650,6 +660,10 @@ mod tests {
             ),
             (
                 belt(r#"Automatic(cyclic_rpm: (NaN, Fixture("x")))"#),
+                "cyclic_rpm",
+            ),
+            (
+                belt(r#"Automatic(cyclic_rpm: (6000.0, Fixture("x")))"#),
                 "cyclic_rpm",
             ),
         ] {

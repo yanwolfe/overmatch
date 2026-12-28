@@ -311,6 +311,9 @@ pub(crate) struct PathClock {
 /// Replica state is constructed from fire data at birth; no loaded asset supplies flight state.
 pub(crate) struct Replica {
     fire_tick: u32,
+    /// The part of its step gone when the round left: its flight, which the authority counts from
+    /// the step's start, is drawn from then on, contacts and all.
+    into: f64,
     origin: Vec3,
     velocity: Vec3,
     outcomes: Vec<ValidatedPath>,
@@ -330,9 +333,15 @@ struct FreeCache {
 }
 
 impl Replica {
-    pub(crate) fn born(fire_tick: u32, origin: Vec3, velocity: Vec3) -> Self {
+    pub(crate) fn born(
+        fire_tick: u32,
+        into: crate::sim_tick::StepPart,
+        origin: Vec3,
+        velocity: Vec3,
+    ) -> Self {
         Self {
             fire_tick,
+            into: into.fraction(),
             origin,
             velocity,
             outcomes: Vec::new(),
@@ -458,8 +467,11 @@ pub(crate) fn present(
         }; // Authority shells use playback.
         let Some(ticks) = super::elapsed_ticks(clock.tick, replica.fire_tick) else {
             continue;
-        }; // Fire is ahead of a cursor that stepped back.
-        let age = f64::from(ticks) + clock.fraction;
+        };
+        let age = f64::from(ticks) + clock.fraction - replica.into;
+        if age < 0.0 {
+            continue;
+        } // Fire is ahead of a cursor that stepped back.
         if let Some(buffer) = outcomes.as_deref()
             && let Some(shot) = shot
         {
@@ -639,7 +651,7 @@ mod tests {
             "the exit leg publishes its own drag"
         );
         assert_ne!(core_drag, drag);
-        let mut replica = Replica::born(100, origin, velocity);
+        let mut replica = Replica::born(100, default(), origin, velocity);
         replica.outcomes.extend(
             paths
                 .iter()
@@ -667,7 +679,7 @@ mod tests {
     fn replica_uses_the_resolved_material_clock_and_carrier() {
         let outcome = material_path();
         assert_eq!(outcome.validate(), Ok(()));
-        let mut replica = Replica::born(100, Vec3::ZERO, Vec3::Z * 800.0);
+        let mut replica = Replica::born(100, default(), Vec3::ZERO, Vec3::Z * 800.0);
         replica
             .outcomes
             .push(ValidatedPath::try_from(outcome.clone()).unwrap());
@@ -696,7 +708,7 @@ mod tests {
         ] {
             let velocity = Vec3::new(10.0, 80.0, -800.0);
             let drag = 0.0001; // Fixture drag, per metre.
-            let mut replica = Replica::born(100, origin, velocity);
+            let mut replica = Replica::born(100, default(), origin, velocity);
             for frame in 0..=80 {
                 let age = f64::from(frame) / 4.0;
                 let first = replica.sample(age, DT, drag).unwrap();
@@ -735,7 +747,7 @@ mod tests {
             .add_observer(drawn)
             .add_systems(Update, present);
         let mut projectile = super::super::march_tests::fixture_round(FIXTURE_88, Vec3::Z * 800.0);
-        projectile.replica = Some(Replica::born(100, Vec3::ZERO, Vec3::Z * 800.0));
+        projectile.replica = Some(Replica::born(100, default(), Vec3::ZERO, Vec3::Z * 800.0));
         let entity = app
             .world_mut()
             .spawn((
@@ -751,6 +763,36 @@ mod tests {
             fraction: 0.25,
         };
         (app, entity)
+    }
+
+    /// The game's damage model: a round that left inside its step is drawn that much later than its
+    /// step, contacts included, so a burst's rounds fly evenly spaced. Mutants: the part left out of
+    /// the age, or taken from the free flight alone.
+    #[test]
+    fn a_round_is_drawn_from_the_moment_it_left() {
+        use crate::sim_tick::StepPart;
+        let drawn_at = |into, fraction| {
+            let (mut app, entity) = replica_app();
+            let origin = Vec3::Y * 10.0;
+            app.world_mut()
+                .get_mut::<Projectile>(entity)
+                .unwrap()
+                .replica = Some(Replica::born(100, into, origin, Vec3::Z * 800.0));
+            let mut bounce = super::super::path_fixture(shot(), 105);
+            bounce.resume = Vec3::X * 20.0;
+            bounce.velocity = Vec3::X * 300.0;
+            app.world_mut()
+                .resource_mut::<SanctionedShots>()
+                .insert(bounce);
+            [100, 103, 110].map(|tick| {
+                app.insert_resource(PathClock { tick, fraction });
+                app.update();
+                app.world().get::<Transform>(entity).unwrap().translation
+            })
+        };
+        assert_eq!(drawn_at(StepPart::HALF, 0.75), drawn_at(default(), 0.25));
+        let [early, ..] = drawn_at(StepPart::HALF, 0.25);
+        assert_eq!(early, Vec3::ZERO, "it has not left yet");
     }
 
     /// The game's damage model: a late public path replaces the cosmetic flight on arrival.
@@ -854,6 +896,7 @@ mod tests {
             .unwrap()
             .replica = Some(Replica::born(
             100,
+            default(),
             Vec3::Y
                 * (crate::map::tests::fixture_manifest(8.0, 0.0, 10.0)
                     .play_area

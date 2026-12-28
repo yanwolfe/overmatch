@@ -549,7 +549,8 @@ fn round_picks_under_loss_apply_once_each_in_order() {
         .unwrap()
         .weapons[0];
     assert_eq!(gate.next(), 1);
-    assert_eq!(gate.chambered(crate::sim_tick::SimTick::new(0)), Some(0));
+    let chambered = gate.chambered(crate::sim_tick::SimTick::new(0));
+    assert_eq!(chambered.map(|(round, _)| round), Some(0));
     assert_eq!(pair.state().answer.resolved, 3);
 }
 

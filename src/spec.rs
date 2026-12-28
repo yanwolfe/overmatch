@@ -7,7 +7,7 @@
 //! [`Kind`](crate::kind::Kind)s, before any schedule runs.
 
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
@@ -19,7 +19,7 @@ use crate::damage::{
 use crate::guns::{GunRegistry, Mechanism};
 use crate::keyed_map::KeyedMap;
 use crate::provenance::Sourced;
-use crate::sim_tick::{SIM_STEP, TickSpan};
+use crate::sim_tick::{SIM_STEP, StepInterval, TickSpan};
 use crate::tank::ServoSpec;
 use crate::tank::loading::{PlaceGroup, Racks, Refill};
 use crate::tank::shell_load::LoadFault;
@@ -400,7 +400,7 @@ pub enum FireCycle {
     /// knocked-out loader does not slow a working action); `unit` rounds on a whole belt, which the
     /// crew needs `change` to put on.
     Automatic {
-        cyclic: TickSpan,
+        cyclic: StepInterval,
         change: TickSpan,
         unit: u32,
         tracer_every: u32,
@@ -416,10 +416,10 @@ impl FireCycle {
     }
 
     /// The least time between two rounds: a load from the ready places, or the cyclic interval.
-    pub fn least_interval(&self) -> TickSpan {
+    pub fn least_interval(&self) -> std::time::Duration {
         match self {
-            Self::Single(racks) => racks.groups()[0].load,
-            Self::Automatic { cyclic, .. } => *cyclic,
+            Self::Single(racks) => SIM_STEP.timestep * racks.groups()[0].load.raw(),
+            Self::Automatic { cyclic, .. } => cyclic.duration(),
         }
     }
 }
@@ -437,8 +437,8 @@ pub struct StowageEntry {
     pub(crate) most: Option<Sourced<u16>>,
 }
 
-/// The mechanism category a fired round carries across the simulation and network seams.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The mechanism category a fired round carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FireMechanism {
     Single,
     Automatic,
@@ -464,7 +464,10 @@ pub enum Feed {
         racks: Racks,
     },
     /// [`FireMode::Automatic`], at the gun's `cyclic_rpm`: the tank's belts ([`TankSpec::belts`]).
-    Belts { cyclic: TickSpan, change: TickSpan },
+    Belts {
+        cyclic: StepInterval,
+        change: TickSpan,
+    },
 }
 
 /// A mount as the game reads it, parsed from its `WeaponSpecFile`.
@@ -778,17 +781,9 @@ impl WeaponSpecFile {
                     racks: Racks::new(groups, refill.transpose()?)?,
                 })
             }
-            // The cyclic rate is the gun's, refused at the gun's load when it is not finite and
-            // positive; its interval must still be a span of ticks.
-            (FireMode::Automatic { change_secs }, Mechanism::Automatic { cyclic_rpm }) => {
+            (FireMode::Automatic { change_secs }, Mechanism::Automatic { cyclic }) => {
                 Ok(Feed::Belts {
-                    cyclic: TickSpan::from_secs(60.0 / f64::from(cyclic_rpm)).map_err(|err| {
-                        format!(
-                            "assets/guns/{}.gun.ron: Automatic.cyclic_rpm {cyclic_rpm} gives an \
-                             interval that {err}; increase cyclic_rpm",
-                            self.gun
-                        )
-                    })?,
+                    cyclic,
                     change: work_span("Automatic.change_secs", change_secs.0)?,
                 })
             }
@@ -2092,8 +2087,8 @@ impl TankSpec {
     ///   belts' unit and its gun's mechanism are refused before, while parsing.
     /// - Hull or turret body data (mass, inertia extents) that is not finite and positive.
     ///
-    /// The gun's own numbers are the gun registry's to refuse (`crate::guns`): a cyclic rate that is
-    /// not finite and positive never loads, so `60 / cyclic_rpm` is always a real interval here.
+    /// The gun's own numbers are the gun registry's to refuse (`crate::guns`), its cyclic rate among
+    /// them.
     ///
     /// Deliberately NOT rejected (documented so a future editor does not "tighten" them into bugs):
     /// - `tracer_every: 0` on the belts — a tracerless "stealth belt".

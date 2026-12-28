@@ -20,10 +20,8 @@ use lightyear::prelude::client::*;
 use lightyear::prelude::{Controlled as NetControlled, *};
 use serde_json::json;
 
-use super::cursor_queue::CursorQueue;
-use super::protocol::{
-    DamageConfirm, DamageReceipt, FireEvent, FireVisualBatch, FireVisualFact, NetTank,
-};
+use super::cursor_queue::{self, CursorQueue};
+use super::protocol::{DamageConfirm, FireEvent, NetTank};
 use super::{diagnostics, harness, open_gameplay_gate, physics, rig};
 use crate::assets::PresentationLoads;
 use crate::ballistics::{
@@ -32,6 +30,7 @@ use crate::ballistics::{
 use crate::command::{DeviceCommand, TankCommand};
 use crate::garage::{Garage, NotFielded};
 use crate::run_window::RunWindow;
+use crate::sim_tick::StepPart;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
     Controlled as GameControlled, Muzzle, Rig, TankRoot, TankSim, Weapon, WeaponIndex,
@@ -710,10 +709,8 @@ pub(super) struct FireIngress;
 /// consumes the resulting buffer in PostUpdate.
 pub(super) fn install_fire_ingress(app: &mut App) {
     app.init_resource::<PendingRecoilKicks>()
-        .init_resource::<SeenShots>()
         .init_resource::<HeldFireEvents>()
         .init_resource::<PendingFireEvents>()
-        .init_resource::<SeenDamage>()
         .init_resource::<SanctionedShots>()
         .init_resource::<crate::ballistics::PathClock>()
         .add_systems(Update, age_sanctioned_shots.before(FireIngress))
@@ -1429,41 +1426,15 @@ impl PendingRecoilKicks {
     }
 }
 
-/// The announced shots a repeat of which would still be drawn: visual batches repeat a fact, and a
-/// direct reliable copy follows it. A shot older than [`fire_catch_up_ticks`] admits is forgotten,
-/// as that gate refuses its repeats.
-#[derive(Resource, Default)]
-pub(super) struct SeenShots {
-    set: bevy::platform::collections::HashSet<ShotId>,
-    /// The view tick the old ones were last forgotten at.
-    swept: Option<Tick>,
-}
-
-impl SeenShots {
-    /// Record `shot`; return whether it was not already present. Without a view cursor yet
-    /// (`now`) no shot has an age, and none is forgotten.
-    fn mark_new(&mut self, shot: ShotId, now: Option<Tick>) -> bool {
-        if let Some(now) = now
-            && self.swept != Some(now)
-        {
-            self.swept = Some(now);
-            self.set
-                .retain(|shot| fire_catch_up_ticks(Tick(shot.fire_tick), now).is_some());
-        }
-        self.set.insert(shot)
-    }
-}
-
 /// The game's damage model: a fire parsed at receipt has a finite origin and a unit bore.
 /// Every later queue holds this type, so presentation never re-checks the wire's raw vectors.
-#[derive(Clone)]
 pub(super) struct ReceivedFire {
     event: FireEvent,
     direction: Dir3,
 }
 
 impl ReceivedFire {
-    fn parse(event: &FireEvent) -> Result<Self, FireRefusal> {
+    fn parse(event: FireEvent) -> Result<Self, FireRefusal> {
         if !event.origin.is_finite() {
             return Err(FireRefusal::Origin);
         }
@@ -1471,10 +1442,7 @@ impl ReceivedFire {
             return Err(FireRefusal::Birth);
         }
         let direction = Dir3::new(event.direction).map_err(|_| FireRefusal::Bore)?;
-        Ok(Self {
-            event: event.clone(),
-            direction,
-        })
+        Ok(Self { event, direction })
     }
 
     fn shot_id(&self) -> ShotId {
@@ -1521,20 +1489,18 @@ fn refuse_fire(
     );
 }
 
-/// A fire visual that arrived before its replica root. Facts are keyed by stable [`ShotId`], never
-/// by the transient entity mapping which may be absent or stale during replication catch-up.
-#[derive(Clone)]
+/// A fire whose tank is not here to draw it from yet.
 struct PendingFire {
     fire: ReceivedFire,
     received_tick: Tick,
 }
 
-/// Bounded, expiring fire visuals awaiting a unique live shooter root.
+/// Bounded, expiring fires awaiting their one live tank and its rig.
 #[derive(Resource)]
 pub(super) struct PendingFireEvents {
     ttl_ticks: i32,
-    order: std::collections::VecDeque<ShotId>,
-    by_shot: bevy::platform::collections::HashMap<ShotId, PendingFire>,
+    capacity: usize,
+    waiting: std::collections::VecDeque<PendingFire>,
 }
 
 impl FromWorld for PendingFireEvents {
@@ -1543,73 +1509,66 @@ impl FromWorld for PendingFireEvents {
         let horizon = world.resource::<super::timing::Timing>().view_pending_s;
         Self {
             ttl_ticks: (horizon / crate::sim_tick::SIM_STEP.dt_f64()).ceil() as i32,
-            order: default(),
-            by_shot: default(),
+            capacity: cursor_queue::capacity(world.resource::<crate::kind::Kinds>()),
+            waiting: default(),
         }
     }
 }
 
 impl PendingFireEvents {
-    /// Insert one unresolved fire. The return value is an older event evicted for bounded memory.
+    /// Keep one unresolved fire. The return value is an older one evicted for bounded memory.
     fn insert(&mut self, fire: ReceivedFire, received_tick: Tick) -> Option<PendingFire> {
-        let shot = fire.shot_id();
-        if self.by_shot.contains_key(&shot) {
-            return None;
-        }
-        self.order.push_back(shot);
-        self.by_shot.insert(
-            shot,
-            PendingFire {
-                fire,
-                received_tick,
-            },
-        );
-        (self.order.len() > super::cursor_queue::CAP)
-            .then(|| self.order.pop_front())
+        self.waiting.push_back(PendingFire {
+            fire,
+            received_tick,
+        });
+        (self.waiting.len() > self.capacity)
+            .then(|| self.waiting.pop_front())
             .flatten()
-            .and_then(|old| self.by_shot.remove(&old))
-    }
-
-    fn pop_front(&mut self) -> Option<PendingFire> {
-        self.order.pop_front().map(|shot| {
-            self.by_shot
-                .remove(&shot)
-                .expect("each pending queue id has exactly one fire in the pending map")
-        })
-    }
-
-    fn requeue(&mut self, pending: PendingFire) {
-        let shot = pending.fire.shot_id();
-        self.order.push_back(shot);
-        self.by_shot.insert(shot, pending);
-    }
-
-    fn len(&self) -> usize {
-        self.order.len()
     }
 }
 
 /// Validated fire announcements awaiting the interpolation cursor (`net::cursor_queue`): each
-/// releases when the cursor crosses its `fire_tick`, so the bang/flash/kick lands as the stream
-/// draws the shooter's hull at the pose it fired from. Dedup ([`SeenShots`]) and wire validation
-/// stay at arrival; shooter resolution happens at release, where [`PendingFireEvents`] already owns
-/// the missing-replica case.
-#[derive(Resource, Default)]
+/// releases when the cursor crosses the moment it left, so the bang/flash/kick lands as the stream
+/// draws the shooter's hull at the pose the round left from. Wire validation stays at arrival; shooter
+/// resolution happens at release, where [`PendingFireEvents`] owns the missing-replica case.
+#[derive(Resource)]
 pub(super) struct HeldFireEvents(CursorQueue<ReceivedFire>);
 
-/// Connection-lifetime dedup ledger for owner-private damage confirmations.
-///
-/// INVARIANT: a [`DamageReceipt`] is never reused within a match. Forgetting one would permit a late
-/// duplicate to raise a second authoritative confirmation, so this ledger has the receipt's lifetime
-/// rather than the bounded presentation lifetime used by automatic-fire visuals.
-#[derive(Resource, Default)]
-pub(super) struct SeenDamage {
-    set: bevy::platform::collections::HashSet<DamageReceipt>,
+impl FromWorld for HeldFireEvents {
+    fn from_world(world: &mut World) -> Self {
+        let capacity = cursor_queue::capacity(world.resource::<crate::kind::Kinds>());
+        Self(CursorQueue::holding(capacity))
+    }
 }
 
-impl SeenDamage {
-    fn mark_new(&mut self, receipt: DamageReceipt) -> bool {
-        self.set.insert(receipt)
+/// The announced rounds that one drain does not draw, counted by why: a round the server fired is
+/// one the player should see (ADR-0021), so each drain that misses some says so once.
+#[derive(Default)]
+struct Undrawn(std::collections::BTreeMap<&'static str, u32>);
+
+impl Undrawn {
+    fn count(
+        &mut self,
+        why: &'static str,
+        now: Option<Tick>,
+        shot: ShotId,
+        shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
+    ) {
+        *self.0.entry(why).or_default() += 1;
+        crate::shot_trace::record(
+            shot_trace,
+            "drop",
+            now.map(|t| t.0),
+            shot,
+            || json!({ "s": "fire", "res": why }),
+        );
+    }
+
+    fn warn(&self) {
+        if !self.0.is_empty() {
+            warn!(rounds = ?self.0, "client: rounds the server announced are not drawn");
+        }
     }
 }
 
@@ -1635,25 +1594,19 @@ fn retire_link_shells(
 fn reset_shot_receive_state(
     _connected: On<Add<Connected>>,
     mut recoil: ResMut<PendingRecoilKicks>,
-    mut shots: ResMut<SeenShots>,
     mut held: ResMut<HeldFireEvents>,
     mut fires: ResMut<PendingFireEvents>,
-    mut damage: ResMut<SeenDamage>,
     mut sanctioned: ResMut<SanctionedShots>,
 ) {
     *recoil = default();
-    *shots = default();
     held.0.clear();
-    fires.order.clear();
-    fires.by_shot.clear();
-    *damage = default();
+    fires.waiting.clear();
     *sanctioned = default();
 }
 
-/// Public batch, fire and outcome receivers drained by [`receive_fire_events`].
+/// Public fire and outcome receivers drained by [`receive_fire_events`].
 #[derive(SystemParam)]
 pub(super) struct FireInbox<'w, 's> {
-    batch_receivers: Query<'w, 's, &'static mut MessageReceiver<FireVisualBatch>>,
     fire_receivers: Query<'w, 's, &'static mut MessageReceiver<FireEvent>>,
     outcome_receivers: Query<'w, 's, &'static mut MessageReceiver<FlightOutcome>>,
 }
@@ -1662,7 +1615,6 @@ pub(super) struct FireInbox<'w, 's> {
 #[derive(SystemParam)]
 pub(super) struct FireLedgers<'w> {
     pending: ResMut<'w, PendingRecoilKicks>,
-    seen: ResMut<'w, SeenShots>,
     held: ResMut<'w, HeldFireEvents>,
     pending_fires: ResMut<'w, PendingFireEvents>,
     sanctioned: ResMut<'w, SanctionedShots>,
@@ -1673,7 +1625,7 @@ pub(super) struct FireLedgers<'w> {
 ///
 /// New fires are validated and held for the interpolation cursor ([`HeldFireEvents`]); the release
 /// pass in this same drain spawns each one's cosmetic shell and enqueues its recoil when the cursor
-/// crosses the fire tick (immediately, for an event the cursor already passed). Paths enter the
+/// crosses the moment it left (immediately, for an event the cursor already passed). Paths enter the
 /// validated buffer at arrival and sample the same fractional cursor in `ballistics::path`. Damage confirmation is owner-private and handled by
 /// [`receive_damage_confirms`].
 ///
@@ -1690,20 +1642,17 @@ pub(super) fn receive_fire_events(
     mut commands: Commands,
 ) {
     let FireInbox {
-        mut batch_receivers,
         mut fire_receivers,
         mut outcome_receivers,
     } = inbox;
     let FireLedgers {
         mut pending,
-        mut seen,
         mut held,
         mut pending_fires,
         mut sanctioned,
         mut path_clock,
     } = ledgers;
     // Waiting for a completed stamp pair is a named absence, also null in trace rows.
-    let now = cursor.now().map(|now| now.tick());
     let cursor = cursor
         .now()
         .map(|now| (now.tick(), f64::from(now.overstep().to_f32())));
@@ -1711,53 +1660,41 @@ pub(super) fn receive_fire_events(
         path_clock.tick = tick.0;
         path_clock.fraction = fraction;
     }
-    for mut receiver in &mut batch_receivers {
-        for batch in receiver.receive() {
-            for fact in batch.facts {
-                consume_fire_visual_fact(
-                    fact,
-                    now,
-                    cursor,
-                    &mut seen,
-                    &mut held,
-                    &mut sanctioned,
-                    &mut shot_trace,
-                );
-            }
-        }
-    }
+    let mut undrawn = Undrawn::default();
     for mut receiver in &mut fire_receivers {
         for event in receiver.receive() {
-            consume_fire_event(&event, now, cursor, &mut seen, &mut held, &mut shot_trace);
+            consume_fire_event(event, cursor, &mut held, &mut undrawn, &mut shot_trace);
         }
     }
+    let now = cursor.map(|(tick, _)| tick);
     for mut receiver in &mut outcome_receivers {
         for outcome in receiver.receive() {
             consume_flight_outcome(outcome, now, &mut sanctioned, &mut shot_trace);
         }
     }
-    let Some(now) = now else {
-        return;
-    }; // No epoch yet: only receipt and holding can run.
-    release_due_fire_events(
-        now,
-        cursor,
-        &shooters,
-        &mut pending,
-        &mut held,
-        &mut pending_fires,
-        &mut shot_trace,
-        &mut commands,
-    );
-    resolve_pending_fire_events(
-        now,
-        cursor,
-        &shooters,
-        &mut pending,
-        &mut pending_fires,
-        &mut shot_trace,
-        &mut commands,
-    );
+    // Before the first epoch only receipt and holding can run.
+    if let Some(cursor) = cursor {
+        release_due_fire_events(
+            cursor,
+            &shooters,
+            &mut pending,
+            &mut held,
+            &mut pending_fires,
+            &mut undrawn,
+            &mut shot_trace,
+            &mut commands,
+        );
+        resolve_pending_fire_events(
+            cursor,
+            &shooters,
+            &mut pending,
+            &mut pending_fires,
+            &mut undrawn,
+            &mut shot_trace,
+            &mut commands,
+        );
+    }
+    undrawn.warn();
 }
 
 /// The fractional cursor as one number — `trace`'s `itick` — for the lifecycle rows.
@@ -1765,70 +1702,38 @@ fn cursor_itick(cursor: Option<(Tick, f64)>) -> Option<f64> {
     cursor.map(|(tick, overstep)| f64::from(tick.0) + overstep)
 }
 
-fn consume_fire_visual_fact(
-    fact: FireVisualFact,
-    now: Option<Tick>,
-    cursor: Option<(Tick, f64)>,
-    seen: &mut SeenShots,
-    held: &mut HeldFireEvents,
-    sanctioned: &mut SanctionedShots,
-    shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
-) {
-    match fact {
-        FireVisualFact::Fire(event) => {
-            consume_fire_event(&event, now, cursor, seen, held, shot_trace)
-        }
-        FireVisualFact::Outcome(outcome) => {
-            consume_flight_outcome(outcome, now, sanctioned, shot_trace)
-        }
-    }
-}
-
-/// Dedup and validate one arriving fire, then hold it for the interpolation cursor. Presentation
-/// happens at release ([`release_due_fire_events`], same drain), never here.
+/// Validate one arriving fire, then hold it for the interpolation cursor. Presentation happens at
+/// release ([`release_due_fire_events`], same drain), never here. The channel hands each round over
+/// once: lightyear 0.31.0's reliable receiver drops a resend of a message it has delivered.
 fn consume_fire_event(
-    event: &FireEvent,
-    now: Option<Tick>,
+    event: FireEvent,
     cursor: Option<(Tick, f64)>,
-    seen: &mut SeenShots,
     held: &mut HeldFireEvents,
+    undrawn: &mut Undrawn,
     shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     let shot = event.shot_id();
-    let fresh = seen.mark_new(shot, cursor.map(|(tick, _)| tick));
-    crate::shot_trace::record(shot_trace, "fire_rx", now.map(|t| t.0), shot, || {
-        json!({
-            "dup": !fresh,
-            "cu": now.and_then(|now| fire_catch_up_ticks(event.fire_tick, now)),
-            "itick": cursor_itick(cursor),
-        })
-    });
-    if !fresh {
-        return;
-    }
+    let now = cursor.map(|(tick, _)| tick);
+    let age = cursor.map(|cursor| fired_ago_s((event.fire_tick, event.into_step), cursor));
+    crate::shot_trace::record(
+        shot_trace,
+        "fire_rx",
+        now.map(|t| t.0),
+        shot,
+        || json!({ "ago_s": age.flatten(), "itick": cursor_itick(cursor) }),
+    );
     let fire = match ReceivedFire::parse(event) {
         Ok(fire) => fire,
         Err(refusal) => return refuse_fire(shot, refusal, now, shot_trace),
     };
-    if cursor.is_some_and(|(tick, _)| fire_catch_up_ticks(event.fire_tick, tick).is_none()) {
-        // Too old to draw (a late reliable resend, a stalled client): a legitimate absence.
-        crate::shot_trace::record(
-            shot_trace,
-            "drop",
-            now.map(|t| t.0),
-            shot,
-            || json!({ "s": "fire", "res": "stale_fire" }),
-        );
+    if age == Some(None) {
+        // Too old to draw: a late resend, a stalled client.
+        undrawn.count("stale_fire", now, shot, shot_trace);
         return;
     }
-    if let Some((_, evicted)) = held.0.hold(event.fire_tick, fire) {
-        crate::shot_trace::record(
-            shot_trace,
-            "drop",
-            now.map(|t| t.0),
-            evicted.shot_id(),
-            || json!({ "s": "fire", "res": "held_capacity" }),
-        );
+    let left = (fire.event.fire_tick, fire.event.into_step);
+    if let Some(evicted) = held.0.hold(left, fire) {
+        undrawn.count("held_capacity", now, evicted.shot_id(), shot_trace);
     }
 }
 
@@ -1857,38 +1762,6 @@ fn consume_flight_outcome(
     );
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShooterResolution {
-    Resolved(Entity),
-    Missing,
-    Ambiguous,
-}
-
-/// Resolve one visual fire to a root. The mapped entity wins only when its immutable identity agrees;
-/// a stale map falls back to exactly one live root with the fact's [`CombatantId`].
-fn resolve_shooter(
-    event: &FireEvent,
-    tanks: &Query<(Entity, &CombatantId), With<NetTank>>,
-) -> ShooterResolution {
-    if let Ok((entity, combatant)) = tanks.get(event.shooter)
-        && *combatant == event.combatant
-    {
-        return ShooterResolution::Resolved(entity);
-    }
-
-    let mut matches = tanks
-        .iter()
-        .filter_map(|(entity, combatant)| (*combatant == event.combatant).then_some(entity));
-    let Some(unique) = matches.next() else {
-        return ShooterResolution::Missing;
-    };
-    if matches.next().is_some() {
-        ShooterResolution::Ambiguous
-    } else {
-        ShooterResolution::Resolved(unique)
-    }
-}
-
 /// What a released fire resolves against on this replica: the live shooter roots, and the weapons
 /// whose round lists bind the fired round.
 #[derive(SystemParam)]
@@ -1898,10 +1771,17 @@ pub(super) struct FireShooters<'w, 's> {
         Query<'w, 's, (&'static Weapon, &'static WeaponIndex, &'static TankRoot), With<Muzzle>>,
 }
 
+/// The shooter's root and what its weapon slot fires: the round, in the fact's fuze mode.
+struct BoundWeapon {
+    tank: Entity,
+    round: Box<crate::rounds::Round>,
+    mechanism: crate::spec::FireMechanism,
+}
+
 /// A released fire against this replica's live roots and rigs.
 enum FireBinding {
-    /// The shooter root and the round its weapon slot fires, in the fact's fuze mode.
-    Bound(Entity, Box<crate::rounds::Round>),
+    /// The weapon that fires it.
+    Bound(BoundWeapon),
     /// Replication has not caught up: no live root carries the combatant, two do, or the root's
     /// rig (every muzzle at once, `rig::attach_replicated_rig`) has not attached. Deferred to
     /// [`PendingFireEvents`], whose expiry is measured in view time.
@@ -1914,7 +1794,8 @@ impl FireShooters<'_, '_> {
     /// Bind the fire's shooter root and the round that root's weapon slot lists at `event.round`,
     /// from this replica's own tank data, in the event's fuze mode.
     fn resolve(&self, event: &FireEvent) -> FireBinding {
-        let ShooterResolution::Resolved(shooter) = resolve_shooter(event, &self.tanks) else {
+        let mut roots = (self.tanks.iter()).filter(|(_, tank)| **tank == event.combatant);
+        let (Some((shooter, _)), None) = (roots.next(), roots.next()) else {
             return FireBinding::Deferred;
         };
         let mut weapons = self
@@ -1926,14 +1807,18 @@ impl FireShooters<'_, '_> {
             return FireBinding::Deferred;
         }
         let (weapon, round, fuze_mode) = (event.weapon, event.round, event.fuze_mode);
-        let Some((fired, ..)) = weapons.find(|(_, slot, _)| slot.0 == usize::from(weapon)) else {
+        let Some((gun, ..)) = weapons.find(|(_, slot, _)| slot.0 == usize::from(weapon)) else {
             return FireBinding::Refused(FireRefusal::WeaponSlot { weapon });
         };
-        let Some(fired) = fired.rounds.get(usize::from(round)) else {
+        let Some(fired) = gun.rounds.get(usize::from(round)) else {
             return FireBinding::Refused(FireRefusal::Round { weapon, round });
         };
         match fired.in_mode(fuze_mode) {
-            Some(bound) => FireBinding::Bound(shooter, Box::new(bound)),
+            Some(bound) => FireBinding::Bound(BoundWeapon {
+                tank: shooter,
+                round: Box::new(bound),
+                mechanism: gun.fire_cycle.mechanism(),
+            }),
             None => FireBinding::Refused(FireRefusal::FuzeMode {
                 weapon,
                 round,
@@ -1944,46 +1829,37 @@ impl FireShooters<'_, '_> {
 }
 
 /// Release at cursor crossing, deferring unresolved shooters to [`PendingFireEvents`]
-/// and its replica-race TTL. No cursor yet means hold.
+/// and its replica-race TTL.
 #[expect(
     clippy::too_many_arguments,
     reason = "one release boundary owns cursor crossing and shooter resolution"
 )]
 fn release_due_fire_events(
-    now: Tick,
-    cursor: Option<(Tick, f64)>,
+    cursor: (Tick, f64),
     shooters: &FireShooters,
     pending_recoil: &mut PendingRecoilKicks,
     held: &mut HeldFireEvents,
     pending_fires: &mut PendingFireEvents,
+    undrawn: &mut Undrawn,
     shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
     commands: &mut Commands,
 ) {
-    let due = match cursor {
-        Some((tick, overstep)) => held.0.release(tick, overstep),
-        None => Vec::new(),
-    };
-    for (_, fire) in due {
+    let (now, overstep) = cursor;
+    for fire in held.0.release(now, overstep) {
         match shooters.resolve(&fire.event) {
-            FireBinding::Bound(shooter, round) => spawn_reconstructed_fire(
+            FireBinding::Bound(weapon) => spawn_reconstructed_fire(
                 &fire,
-                shooter,
-                *round,
-                now,
+                &weapon,
                 cursor,
                 pending_recoil,
+                undrawn,
                 shot_trace,
                 commands,
             ),
             FireBinding::Deferred => {
                 if let Some(evicted) = pending_fires.insert(fire, now) {
-                    crate::shot_trace::record(
-                        shot_trace,
-                        "drop",
-                        now.0,
-                        evicted.fire.shot_id(),
-                        || json!({ "s": "fire", "res": "pending_capacity" }),
-                    );
+                    let shot = evicted.fire.shot_id();
+                    undrawn.count("pending_capacity", Some(now), shot, shot_trace);
                 }
             }
             FireBinding::Refused(refusal) => refuse_fire(fire.shot_id(), refusal, now, shot_trace),
@@ -1992,153 +1868,83 @@ fn release_due_fire_events(
 }
 
 fn resolve_pending_fire_events(
-    now: Tick,
-    cursor: Option<(Tick, f64)>,
+    cursor: (Tick, f64),
     shooters: &FireShooters,
     pending_recoil: &mut PendingRecoilKicks,
     pending_fires: &mut PendingFireEvents,
+    undrawn: &mut Undrawn,
     shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
     commands: &mut Commands,
 ) {
-    if cursor.is_none() {
-        return;
-    } // No presentation epoch yet; keep unresolved facts held.
-    let pending_count = pending_fires.len();
-    for _ in 0..pending_count {
-        let pending = pending_fires.pop_front().expect(
-            "the captured pending count guarantees one queued fire per pass; deferred fires requeue",
-        );
+    let (now, _) = cursor;
+    for pending in core::mem::take(&mut pending_fires.waiting) {
         let shot = pending.fire.shot_id();
         if now - pending.received_tick > pending_fires.ttl_ticks {
-            crate::shot_trace::record(
-                shot_trace,
-                "drop",
-                now.0,
-                shot,
-                || json!({ "s": "fire", "res": "pending_expired" }),
-            );
+            undrawn.count("pending_expired", Some(now), shot, shot_trace);
             continue;
         }
         match shooters.resolve(&pending.fire.event) {
-            FireBinding::Bound(shooter, round) => spawn_reconstructed_fire(
+            FireBinding::Bound(weapon) => spawn_reconstructed_fire(
                 &pending.fire,
-                shooter,
-                *round,
-                now,
+                &weapon,
                 cursor,
                 pending_recoil,
+                undrawn,
                 shot_trace,
                 commands,
             ),
-            FireBinding::Deferred => pending_fires.requeue(pending),
+            FireBinding::Deferred => pending_fires.waiting.push_back(pending),
             FireBinding::Refused(refusal) => refuse_fire(shot, refusal, now, shot_trace),
         }
     }
 }
 
-/// One released shot's wire/state facts — everything presentation needs except its age, which is
-/// the seam's to measure.
-#[derive(Clone, Copy)]
-struct ReleasedShot {
-    birth: Vec3,
-    origin: Vec3,
-    direction: Dir3,
-    /// The fired round, bound from the shooter's weapon data.
-    round: crate::rounds::Round,
-    tracer: bool,
-    mechanism: crate::spec::FireMechanism,
-    shooter: ShotSource,
-    shot: crate::ShotId,
-}
-
-/// The game's damage-model presentation: one announced round, muzzle dressing and recoil kick.
-/// Age is measured on the releasing cursor, not the leading local timeline, so a crossing release
-/// starts at the muzzle. `None` names a release older than the policy's `late_round_s`; the caller
-/// records its omission.
-fn present_released_shot(
-    released_tick: Tick,
-    cursor_tick: Tick,
-    shot: ReleasedShot,
-    recoil: &mut PendingRecoilKicks,
-    commands: &mut Commands,
-) -> Option<u32> {
-    let catch_up_ticks = fire_catch_up_ticks(released_tick, cursor_tick)?;
-    present_shot_at_age(catch_up_ticks, shot, recoil, commands);
-    Some(catch_up_ticks)
-}
-
-/// The game's damage-model presentation: one shell and one barrel kick per released server fact.
-fn present_shot_at_age(
-    catch_up_ticks: u32,
-    shot: ReleasedShot,
-    recoil: &mut PendingRecoilKicks,
-    commands: &mut Commands,
-) {
-    commands.trigger(FireShell {
-        shot_origin: FireShellOrigin::Reconstructed,
-        catch_up_ticks,
-        ..FireShell::of_round(
-            &shot.round,
-            shot.birth,
-            shot.origin,
-            shot.direction,
-            shot.mechanism,
-            shot.tracer,
-            Some(shot.shooter),
-            Some(shot.shot),
-        )
-    });
-    recoil.push(shot.shooter.tank, shot.shooter.weapon);
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one presentation boundary owns reconstruction and its release record"
-)]
+/// The game's damage-model presentation: one shell, muzzle dressing and barrel kick per released
+/// server fact, at its age on the releasing cursor, not the leading local timeline, so a crossing
+/// release starts at the muzzle.
 fn spawn_reconstructed_fire(
     fire: &ReceivedFire,
-    shooter: Entity,
-    round: crate::rounds::Round,
-    now: Tick,
-    cursor: Option<(Tick, f64)>,
+    weapon: &BoundWeapon,
+    cursor: (Tick, f64),
     pending_recoil: &mut PendingRecoilKicks,
+    undrawn: &mut Undrawn,
     shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
     commands: &mut Commands,
 ) {
     let event = &fire.event;
-    let facts = ReleasedShot {
-        birth: event.birth,
-        origin: event.origin,
-        direction: fire.direction,
-        round,
-        tracer: event.tracer,
-        mechanism: event.mechanism,
-        shooter: ShotSource {
-            tank: shooter,
-            weapon: event.weapon as usize,
-            round: event.round,
-        },
-        shot: event.shot_id(),
-    };
-    let cursor = cursor.expect("held fire releases only after the view clock has a cursor");
-    let Some(catch_up_ticks) =
-        present_released_shot(event.fire_tick, cursor.0, facts, pending_recoil, commands)
-    else {
-        crate::shot_trace::record(
-            shot_trace,
-            "drop",
-            now.0,
-            event.shot_id(),
-            || json!({ "s": "fire", "res": "stale_release" }),
-        );
+    let shot = event.shot_id();
+    let (now, _) = cursor;
+    let Some(ago_s) = fired_ago_s((event.fire_tick, event.into_step), cursor) else {
+        undrawn.count("stale_release", Some(now), shot, shot_trace);
         return;
     };
+    let source = ShotSource {
+        tank: weapon.tank,
+        weapon: event.weapon as usize,
+        round: event.round,
+    };
+    commands.trigger(FireShell {
+        shot_origin: FireShellOrigin::Reconstructed,
+        into_step: event.into_step,
+        ago_s,
+        ..FireShell::of_round(
+            &weapon.round,
+            event.birth,
+            event.origin,
+            fire.direction,
+            weapon.mechanism,
+            event.tracer,
+            Some(source),
+            Some(shot),
+        )
+    });
+    pending_recoil.push(source.tank, source.weapon);
     crate::shot_trace::record(
         shot_trace,
         "present",
         now.0,
-        event.shot_id(),
-        || json!({ "itick": cursor_itick(Some(cursor)), "cu": catch_up_ticks }),
+        shot,
+        || json!({ "itick": cursor_itick(Some(cursor)), "ago_s": ago_s }),
     );
 }
 
@@ -2150,32 +1956,25 @@ fn spawn_reconstructed_fire(
 pub(super) fn receive_damage_confirms(
     mut receivers: Query<&mut MessageReceiver<DamageConfirm>>,
     view: Res<ViewClock>,
-    mut seen: ResMut<SeenDamage>,
     mut shot_trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
     mut commands: Commands,
 ) {
     let received_tick = view.now().map(|now| now.tick());
     for mut receiver in &mut receivers {
         for damage in receiver.receive() {
-            consume_damage_confirm(
-                &damage,
-                received_tick,
-                &mut seen,
-                &mut shot_trace,
-                &mut commands,
-            );
+            consume_damage_confirm(&damage, received_tick, &mut shot_trace, &mut commands);
         }
     }
 }
 
-/// Record each owner-private confirmation, then pass only the first occurrence to presentation.
+/// Record an owner-private confirmation and pass it to presentation. The authority confirms a shot
+/// once (`shot_transport`), and the reliable channel hands that over once.
 ///
 /// INVARIANT: `DamageReceipt` is stable match-local data, so reconstructing its [`ShotId`] cannot
 /// depend on a replica that may have despawned between damage and receipt.
 fn consume_damage_confirm(
     damage: &DamageConfirm,
     received_tick: Option<Tick>,
-    seen: &mut SeenDamage,
     shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
     commands: &mut Commands,
 ) {
@@ -2184,27 +1983,18 @@ fn consume_damage_confirm(
         weapon: damage.receipt.weapon,
         fire_tick: damage.receipt.fire_tick,
     };
-    let fresh = seen.mark_new(damage.receipt);
     crate::shot_trace::record(
         shot_trace,
         "dmg_rx",
         received_tick.map(|t| t.0),
         shot,
-        || {
-            json!({
-                "own": true,
-                "dup": !fresh,
-                "dt": damage.damage_tick.0,
-            })
-        },
+        || json!({ "own": true, "dt": damage.damage_tick.0 }),
     );
-    if fresh {
-        commands.trigger(super::hit_feel::LocalHitConfirmed {
-            receipt: damage.receipt,
-            received_tick: received_tick.map(|t| t.0),
-            damage_tick: damage.damage_tick.0,
-        });
-    }
+    commands.trigger(super::hit_feel::LocalHitConfirmed {
+        receipt: damage.receipt,
+        received_tick: received_tick.map(|t| t.0),
+        damage_tick: damage.damage_tick.0,
+    });
 }
 
 /// The game's damage model: path retention advances only with presentation. A stalled cursor
@@ -2231,20 +2021,15 @@ fn age_sanctioned_shots(
     }
 }
 
-/// The game's damage model: whole-tick age bound for late server facts at the view cursor.
-/// `None` refuses an expired cosmetic; `Some(0)` admits a fact still ahead of presentation.
+/// The game's damage model: how long before the view cursor a round left (s), 0 for one still ahead
+/// of it. `None` for one older than the policy's `late_round_s`: too old to draw.
 ///
-/// Lightyear's monotonic u32 `Tick` difference saturates to i32, so outside-input extremes stay
-/// bounded; network publication refuses timeline exhaustion rather than privately wrapping.
-/// Ahead-of-cursor fire ticks yield zero; elapsed ticks through the policy's `late_round_s`
-/// fast-forward (normal case DERIVED approximately 10); older ticks refuse without a catch-up loop.
-fn fire_catch_up_ticks(fire: Tick, now: Tick) -> Option<u32> {
-    let elapsed = now - fire;
-    if elapsed < 0 {
-        return Some(0);
-    }
-    let elapsed = elapsed as u32;
-    (elapsed <= client_policy().late_round_s.0.ticks()).then_some(elapsed)
+/// INVARIANT: lightyear's monotonic u32 `Tick` difference saturates to i32, so no tick off the wire
+/// buys a longer catch-up than the policy's.
+fn fired_ago_s((fired, into): (Tick, StepPart), (now, overstep): (Tick, f64)) -> Option<f32> {
+    let steps = (f64::from(now - fired) + overstep - into.fraction()).max(0.0);
+    (steps <= f64::from(client_policy().late_round_s.0.ticks()))
+        .then(|| (steps * crate::sim_tick::SIM_STEP.dt_f64()) as f32)
 }
 
 /// The game's damage-model presentation: derive barrel kicks from local `Weapon` specs via
@@ -2485,16 +2270,9 @@ mod tests {
     }
 
     use bevy::ecs::system::RunSystemOnce;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
     use crate::ballistics::{FireShell, FireShellOrigin};
-
-    #[derive(Resource)]
-    struct TestDamageCopies(Vec<DamageConfirm>);
-
-    #[derive(Resource, Default)]
-    struct MarkerPulses(usize);
 
     #[test]
     fn server_endpoint_parsing_distinguishes_hostnames_and_raw_ips_without_dns() {
@@ -2639,31 +2417,6 @@ mod tests {
     #[derive(Resource, Default)]
     struct ReconstructedFireShells(Vec<(ShotId, Entity)>);
 
-    fn feed_test_damage_copies(
-        copies: Res<TestDamageCopies>,
-        view: Res<ViewClock>,
-        mut seen: ResMut<SeenDamage>,
-        mut shot_trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
-        mut commands: Commands,
-    ) {
-        for damage in &copies.0 {
-            consume_damage_confirm(
-                damage,
-                view.now().map(|now| now.tick()),
-                &mut seen,
-                &mut shot_trace,
-                &mut commands,
-            );
-        }
-    }
-
-    fn count_marker_pulse(
-        _: On<super::super::hit_feel::LocalHitConfirmed>,
-        mut pulses: ResMut<MarkerPulses>,
-    ) {
-        pulses.0 += 1;
-    }
-
     fn record_reconstructed_fire_shell(
         fire: On<FireShell>,
         mut shells: ResMut<ReconstructedFireShells>,
@@ -2766,8 +2519,8 @@ mod tests {
         }
     }
 
-    /// Catch-up is 0 for a fire tick at or ahead of now (clock skew or a malicious tick never
-    /// rewinds the shell), the elapsed ticks up to the policy's `late_round_s` inclusive, and
+    /// A round's age is 0 for one at or ahead of the cursor (clock skew or a malicious tick never
+    /// rewinds the shell), the time since up to the policy's `late_round_s` inclusive, and
     /// `None` beyond (a stale or corrupt fire is rejected, never a 10^6-step loop). Tick arithmetic
     /// SATURATES rather than wrapping (lightyear 0.31.0's `Tick` is monotonic), so the extreme pairs
     /// land in the bounded arms — never a ~4-billion-tick catch-up loop. Fires if lightyear
@@ -2775,62 +2528,53 @@ mod tests {
     #[test]
     fn extreme_tick_pairs_saturate_into_the_bounded_arms() {
         let bound = client_policy().late_round_s.0.ticks();
-        for (fire, now, expected) in [
-            (500, 500, Some(0)),
-            (503, 500, Some(0)),
-            (500, 505, Some(5)),
-            (500, 500 + bound, Some(bound)),
-            (500, 500 + bound + 1, None),
-            (0, 1_000_000, None),
-            (u32::MAX, 0, Some(0)),
-            (0, u32::MAX, None),
-            (u32::MAX - 2, 3, Some(0)),
+        for (fire, now, overstep, expected) in [
+            (500, 500, 0.0, Some(0.0)),
+            (500, 500, 0.5, Some(0.5)),
+            (503, 500, 0.5, Some(0.0)),
+            (500, 505, 0.0, Some(5.0)),
+            (500, 500 + bound, 0.0, Some(f64::from(bound))),
+            (500, 500 + bound, 0.5, None),
+            (0, 1_000_000, 0.0, None),
+            (u32::MAX, 0, 0.0, Some(0.0)),
+            (0, u32::MAX, 0.0, None),
+            (u32::MAX - 2, 3, 0.0, Some(0.0)),
         ] {
             assert_eq!(
-                fire_catch_up_ticks(Tick(fire), Tick(now)),
-                expected,
-                "fire tick {fire} at now {now}"
+                fired_ago_s((Tick(fire), default()), (Tick(now), overstep)),
+                expected.map(|steps: f64| (steps * crate::sim_tick::SIM_STEP.dt_f64()) as f32),
+                "fire tick {fire} at {now} and {overstep}"
             );
         }
     }
 
-    fn shot(tick: u32) -> ShotId {
-        ShotId {
-            combatant: crate::CombatantId(1),
-            weapon: 0,
-            fire_tick: tick,
-        }
-    }
-
+    /// A later server reuses match-local ids: a round kept from the link before would be drawn in the
+    /// new match.
     #[test]
     fn a_new_connection_resets_match_local_shot_receive_state() {
         let mut app = App::new();
         app.init_resource::<PendingRecoilKicks>()
-            .init_resource::<SeenShots>()
+            .insert_resource(crate::kind::shipped().share())
             .init_resource::<HeldFireEvents>()
             .init_resource::<PendingFireEvents>()
-            .init_resource::<SeenDamage>()
             .init_resource::<SanctionedShots>()
             .add_observer(reset_shot_receive_state);
-        let receipt = DamageReceipt {
-            combatant: crate::CombatantId(1),
-            weapon: 0,
-            fire_tick: 1,
-        };
-        assert!(
-            app.world_mut()
-                .resource_mut::<SeenDamage>()
-                .mark_new(receipt)
-        );
+        let fire = || ReceivedFire::parse(fire_event(1, 1)).expect("the fixture bore is a unit");
         app.world_mut()
-            .resource_mut::<SeenShots>()
-            .mark_new(shot(receipt.fire_tick), None);
+            .resource_mut::<HeldFireEvents>()
+            .0
+            .hold((Tick(1), default()), fire());
+        app.world_mut()
+            .resource_mut::<PendingFireEvents>()
+            .insert(fire(), Tick(1));
 
         app.world_mut()
             .spawn((RemoteId(PeerId::Netcode(99)), Connected));
 
-        assert!(app.world().resource::<SeenDamage>().set.is_empty());
-        assert!(app.world().resource::<SeenShots>().set.is_empty());
+        let mut held = app.world_mut().resource_mut::<HeldFireEvents>();
+        assert!(held.0.release(Tick(1), 0.0).is_empty());
+        let pending = app.world().resource::<PendingFireEvents>();
+        assert!(pending.waiting.is_empty());
     }
 
     /// The game's damage model: a disconnected server cannot finish a cosmetic path.
@@ -2852,81 +2596,60 @@ mod tests {
         assert!(app.world().get_entity(shell).is_err());
     }
 
+    /// The game's damage model: a confirmed hit of the player's own reaches the marker and the trace,
+    /// each with the frame it is shown at and the authority's step. Mutant: the two swapped.
     #[test]
-    fn duplicate_damage_receipts_trace_two_receives_and_one_marker_boundary() {
+    fn a_damage_receipt_marks_and_is_traced_at_its_two_steps() {
         let path = std::env::temp_dir().join(format!(
-            "overmatch-damage-receipt-{}-{}.jsonl",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock after epoch")
-                .as_nanos()
+            "overmatch-damage-receipt-{}.jsonl",
+            std::process::id()
         ));
-        {
-            let receipt = DamageReceipt {
-                combatant: crate::CombatantId(9),
-                weapon: 1,
-                fire_tick: 10,
-            };
-            let damage = DamageConfirm {
-                receipt,
-                damage_tick: Tick(12),
-            };
-            let mut view = ViewClock::default();
-            view.set_now(Tick(13).into());
-            let mut app = App::new();
-            app.insert_resource(view);
-            app.init_resource::<SeenDamage>();
-            app.insert_resource(crate::shot_trace::ShotTrace::for_test(&path, Some(13)));
-            app.insert_resource(TestDamageCopies(vec![damage.clone(), damage]));
-            app.init_resource::<MarkerPulses>();
-            super::super::hit_feel::mount_test_marker_boundary(&mut app);
-            app.add_observer(count_marker_pulse)
-                .add_systems(Update, feed_test_damage_copies);
-
-            app.update();
-            assert_eq!(
-                app.world().resource::<MarkerPulses>().0,
-                1,
-                "receipt dedup permits exactly one presentation pulse"
-            );
-        }
-
+        let mut app = App::new();
+        app.insert_resource(crate::shot_trace::ShotTrace::for_test(&path, Some(13)));
+        super::super::hit_feel::mount_test_marker_boundary(&mut app);
+        app.world_mut()
+            .run_system_once(
+                |mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
+                 mut commands: Commands| {
+                    let damage = DamageConfirm {
+                        receipt: super::super::protocol::DamageReceipt {
+                            combatant: CombatantId(9),
+                            weapon: 1,
+                            fire_tick: 10,
+                        },
+                        damage_tick: Tick(12),
+                    };
+                    consume_damage_confirm(&damage, Some(Tick(13)), &mut trace, &mut commands);
+                },
+            )
+            .expect("the receipt is consumed");
+        drop(app);
         let rows: Vec<serde_json::Value> = std::fs::read_to_string(&path)
             .expect("test trace readable after app drop")
             .lines()
             .map(|line| serde_json::from_str(line).expect("trace row is JSON"))
             .collect();
-        let damage_rows: Vec<_> = rows.iter().filter(|row| row["k"] == "dmg_rx").collect();
-        let marker_rows: Vec<_> = rows.iter().filter(|row| row["k"] == "marker").collect();
-        assert_eq!(damage_rows.len(), 2, "every redundancy copy is traced");
-        assert_eq!(
-            marker_rows.len(),
-            1,
-            "only the first receipt reaches the marker"
-        );
-        assert_eq!(damage_rows[0]["dup"], false);
-        assert_eq!(damage_rows[1]["dup"], true);
-        assert_eq!(damage_rows[0]["t"], 13);
-        assert_eq!(damage_rows[0]["dt"], 12);
-        assert_eq!(marker_rows[0]["t"], 13);
-        assert_eq!(marker_rows[0]["dt"], 12);
+        for kind in ["dmg_rx", "marker"] {
+            let steps: Vec<_> = (rows.iter().filter(|row| row["k"] == kind))
+                .map(|row| (row["t"].as_u64(), row["dt"].as_u64()))
+                .collect();
+            assert_eq!(steps, [(Some(13), Some(12))], "{kind}");
+        }
         std::fs::remove_file(path).expect("test trace removed");
     }
 
-    fn fire_event(shooter: Entity, combatant: u64, tick: u32) -> FireEvent {
+    fn fire_event(combatant: u64, tick: u32) -> FireEvent {
         FireEvent {
             birth: Vec3::ZERO,
             origin: Vec3::ZERO,
             direction: Vec3::NEG_Z,
-            mechanism: crate::spec::FireMechanism::Automatic,
             tracer: true,
-            shooter,
             combatant: CombatantId(combatant),
             weapon: 0,
             round: 0,
             fuze_mode: 0,
             fire_tick: Tick(tick),
+            into_step: default(),
         }
     }
 
@@ -2953,94 +2676,44 @@ mod tests {
         root
     }
 
-    /// A fire may beat its root's replica. It is retained by stable shot identity and resolves when
-    /// exactly one matching combatant root exists, even if the original entity map was unresolved;
-    /// two live roots with one `CombatantId` fail closed.
+    /// A round finds its tank by [`CombatantId`] alone, and waits while none or two carry it: two
+    /// lives of one tank stand together for as long as the old one's despawn is on its way. Mutants:
+    /// a round drawn from the first of two, or dropped because nobody was there yet.
     #[test]
-    fn pending_fire_resolves_when_its_combatant_root_arrives() {
-        let mut world = World::new();
-        let unmapped = Entity::from_raw_u32(999).expect("non-placeholder entity");
-        let event = fire_event(unmapped, 7, 42);
-        let mut pending = PendingFireEvents::from_world(&mut World::new());
-        let fire = ReceivedFire::parse(&event).expect("the fixture bore is a unit direction");
-        assert!(pending.insert(fire, Tick(42)).is_none());
-        assert_eq!(pending.len(), 1, "unresolved fire is retained");
+    fn a_round_waits_for_the_one_tank_of_its_combatant() {
+        let mut app = fire_receive_app();
+        let world = app.world_mut();
+        let event = fire_event(7, 42);
+        let shot = event.shot_id();
+        let drawn = |world: &mut World| world.resource::<ReconstructedFireShells>().0.clone();
 
-        let before = world
-            .run_system_once(move |tanks: Query<(Entity, &CombatantId), With<NetTank>>| {
-                resolve_shooter(&event, &tanks)
-            })
-            .expect("system runs");
-        assert_eq!(before, ShooterResolution::Missing);
-
-        let root = world
-            .spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)))
-            .id();
-        let pending_event = pending
-            .pop_front()
-            .expect("queued event remains")
-            .fire
-            .event;
-        let ambiguous_event = pending_event.clone();
-        let after = world
-            .run_system_once(move |tanks: Query<(Entity, &CombatantId), With<NetTank>>| {
-                resolve_shooter(&pending_event, &tanks)
-            })
-            .expect("system runs");
-        assert_eq!(
-            after,
-            ShooterResolution::Resolved(root),
-            "the stable combatant id repairs an unresolved entity mapping",
-        );
-
-        world.spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)));
-        let ambiguous = world
-            .run_system_once(move |tanks: Query<(Entity, &CombatantId), With<NetTank>>| {
-                resolve_shooter(&ambiguous_event, &tanks)
-            })
-            .expect("system runs");
-        assert_eq!(
-            ambiguous,
-            ShooterResolution::Ambiguous,
-            "two live roots with one CombatantId must not receive an arbitrary visual/recoil event",
-        );
+        spawn_shooter(world, 8);
+        consume_and_release(world, event, Some((Tick(42), 0.0)));
+        assert_eq!(drawn(world), [], "nobody of that name is here");
+        let (old, new) = (spawn_shooter(world, 7), spawn_shooter(world, 7));
+        resolve_pending_at(world, Tick(43));
+        assert_eq!(drawn(world), [], "two of that name are here");
+        world.despawn(old);
+        for tick in [44, 45] {
+            resolve_pending_at(world, Tick(tick));
+            assert_eq!(drawn(world), [(shot, new)], "at {tick}");
+        }
     }
 
     /// Consume one arriving fire through the production gate, then run the release pass at the
     /// given cursor (`None` = waiting for the first completed stamp pair).
-    fn consume_and_release(
-        world: &mut World,
-        event: FireEvent,
-        now: Tick,
-        cursor: Option<(Tick, f64)>,
-    ) {
-        world
-            .run_system_once(
-                move |shooters: FireShooters,
-                      mut recoil: ResMut<PendingRecoilKicks>,
-                      mut seen: ResMut<SeenShots>,
-                      mut held: ResMut<HeldFireEvents>,
-                      mut pending: ResMut<PendingFireEvents>,
-                      mut commands: Commands| {
-                    let mut trace: Option<ResMut<crate::shot_trace::ShotTrace>> = None;
-                    consume_fire_event(&event, Some(now), cursor, &mut seen, &mut held, &mut trace);
-                    release_due_fire_events(
-                        now,
-                        cursor,
-                        &shooters,
-                        &mut recoil,
-                        &mut held,
-                        &mut pending,
-                        &mut trace,
-                        &mut commands,
-                    );
-                },
-            )
-            .expect("production fire-consumption gate runs");
+    fn consume_and_release(world: &mut World, event: FireEvent, cursor: Option<(Tick, f64)>) {
+        let mut trace: Option<ResMut<crate::shot_trace::ShotTrace>> = None;
+        let mut held = world.resource_mut::<HeldFireEvents>();
+        consume_fire_event(event, cursor, &mut held, &mut default(), &mut trace);
+        release_at(world, cursor);
     }
 
     /// Run only the release pass at the given cursor.
-    fn release_at(world: &mut World, now: Tick, cursor: Option<(Tick, f64)>) {
+    fn release_at(world: &mut World, cursor: Option<(Tick, f64)>) {
+        let Some(cursor) = cursor else {
+            return; // As in `receive_fire_events`: nothing is released before the first epoch.
+        };
         world
             .run_system_once(
                 move |shooters: FireShooters,
@@ -3050,12 +2723,12 @@ mod tests {
                       mut commands: Commands| {
                     let mut trace: Option<ResMut<crate::shot_trace::ShotTrace>> = None;
                     release_due_fire_events(
-                        now,
                         cursor,
                         &shooters,
                         &mut recoil,
                         &mut held,
                         &mut pending,
+                        &mut default(),
                         &mut trace,
                         &mut commands,
                     );
@@ -3064,10 +2737,33 @@ mod tests {
             .expect("production release pass runs");
     }
 
+    /// Run only the pass over the rounds that wait for their tank, at `now`.
+    fn resolve_pending_at(world: &mut World, now: Tick) {
+        world
+            .run_system_once(
+                move |shooters: FireShooters,
+                      mut recoil: ResMut<PendingRecoilKicks>,
+                      mut pending: ResMut<PendingFireEvents>,
+                      mut commands: Commands| {
+                    let mut trace: Option<ResMut<crate::shot_trace::ShotTrace>> = None;
+                    resolve_pending_fire_events(
+                        (now, 0.0),
+                        &shooters,
+                        &mut recoil,
+                        &mut pending,
+                        &mut default(),
+                        &mut trace,
+                        &mut commands,
+                    );
+                },
+            )
+            .expect("the repair pass runs");
+    }
+
     fn fire_receive_app() -> App {
         let mut app = App::new();
         app.init_resource::<PendingRecoilKicks>()
-            .init_resource::<SeenShots>()
+            .insert_resource(crate::kind::shipped().share())
             .init_resource::<HeldFireEvents>()
             .init_resource::<PendingFireEvents>()
             .init_resource::<ReconstructedFireShells>()
@@ -3082,11 +2778,10 @@ mod tests {
         let mut app = fire_receive_app();
         let world = app.world_mut();
         let root = spawn_shooter(world, 7);
-        let event = fire_event(root, 7, 42); // Fixture identity and release tick.
-        consume_and_release(world, event, Tick(100), None);
-        release_at(world, Tick(101), None);
+        let event = fire_event(7, 42); // Fixture identity and release tick.
+        consume_and_release(world, event, None);
         assert!(world.resource::<ReconstructedFireShells>().0.is_empty());
-        release_at(world, Tick(42), Some((Tick(42), 0.0)));
+        release_at(world, Some((Tick(42), 0.0)));
         assert_eq!(world.resource::<ReconstructedFireShells>().0.len(), 1);
         assert_eq!(world.resource::<PendingRecoilKicks>().queued(), [(root, 0)]);
     }
@@ -3152,6 +2847,7 @@ mod tests {
                 crate::sim_tick::SIM_STEP.timestep,
             ))
             .insert_resource(Arrival(None));
+        app.insert_resource(crate::kind::shipped().share());
         install_fire_ingress(&mut app);
         app.add_systems(
             Update,
@@ -3249,7 +2945,7 @@ mod tests {
                     world.entity_mut(muzzle).insert(GlobalTransform::IDENTITY);
                 }
                 // Arm from a complete snapshot and close the initial arrival bracket.
-                let event = fire_event(root, 7, 100);
+                let event = fire_event(7, 100);
                 let shot = event.shot_id();
                 let round = world
                     .query::<(&Weapon, &WeaponIndex, &TankRoot)>()
@@ -3281,7 +2977,7 @@ mod tests {
                     );
                 }
                 if announcement_first {
-                    consume_and_release(world, event.clone(), Tick(116), Some((Tick(90), 0.0)));
+                    consume_and_release(world, event.clone(), Some((Tick(90), 0.0)));
                 }
                 world.get_mut::<WeaponGate>(root).unwrap().weapons[0] =
                     WeaponGateState::belt_of(16);
@@ -3289,7 +2985,7 @@ mod tests {
                     .resource_mut::<ViewClock>()
                     .set_now(TickInstant::from(Tick(105)));
                 if announcement_first {
-                    release_at(world, Tick(116), Some((Tick(105), 0.0)));
+                    release_at(world, Some((Tick(105), 0.0)));
                 } else {
                     assert_eq!(
                         world
@@ -3299,10 +2995,8 @@ mod tests {
                         0,
                         "a belt count cannot author an unidentified trajectory"
                     );
-                    consume_and_release(world, event.clone(), Tick(116), Some((Tick(105), 0.0)));
+                    consume_and_release(world, event, Some((Tick(105), 0.0)));
                 }
-                // Bounded redundant copies must remain deduplicated after the belt observation.
-                consume_and_release(world, event, Tick(116), Some((Tick(105), 0.0)));
                 if !path_first {
                     consume_flight_outcome(
                         path,
@@ -3339,49 +3033,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pending_fire_duplicate_is_suppressed_by_shot_id() {
-        let mut app = fire_receive_app();
-        let world = app.world_mut();
-        let unmapped = Entity::from_raw_u32(999).expect("non-placeholder entity");
-        let event = fire_event(unmapped, 7, 42);
-        let shot = event.shot_id();
-
-        consume_and_release(world, event.clone(), Tick(42), Some((Tick(42), 0.0)));
-        let root = spawn_shooter(world, 7);
-        world
-            .run_system_once(
-                |shooters: FireShooters,
-                 mut recoil: ResMut<PendingRecoilKicks>,
-                 mut pending: ResMut<PendingFireEvents>,
-                 mut commands: Commands| {
-                    let mut trace: Option<ResMut<crate::shot_trace::ShotTrace>> = None;
-                    resolve_pending_fire_events(
-                        Tick(42),
-                        Some((Tick(42), 0.0)),
-                        &shooters,
-                        &mut recoil,
-                        &mut pending,
-                        &mut trace,
-                        &mut commands,
-                    );
-                },
-            )
-            .expect("pending fire resolves through the production repair path");
-        consume_and_release(world, event, Tick(42), Some((Tick(42), 0.0)));
-
-        assert_eq!(
-            world.resource::<PendingFireEvents>().len(),
-            0,
-            "the deferred visual resolves before its redundant transport copy arrives"
-        );
-        assert_eq!(
-            world.resource::<ReconstructedFireShells>().0,
-            vec![(shot, root)],
-            "the real receive gate admits one reconstructed shell across pending repair and echo"
-        );
-    }
-
     /// THE CURSOR HOLD, over the production receive gate: a fire whose tick is ahead of the
     /// interpolation cursor presents nothing — however many release passes run at a stalled
     /// reading — and presents exactly once when the cursor crosses its fire tick. A fire the
@@ -3391,36 +3042,35 @@ mod tests {
         let mut app = fire_receive_app();
         let world = app.world_mut();
         let root = spawn_shooter(world, 7);
-        let event = fire_event(root, 7, 100);
+        let event = fire_event(7, 100);
         let shot = event.shot_id();
 
-        // Fixture: local present 108, cursor 93.5; DERIVED fire-tick lead 6.5 ticks.
-        consume_and_release(world, event, Tick(108), Some((Tick(93), 0.5)));
+        consume_and_release(world, event, Some((Tick(93), 0.5)));
         for _ in 0..3 {
-            release_at(world, Tick(108), Some((Tick(93), 0.5)));
+            release_at(world, Some((Tick(93), 0.5)));
         }
         assert!(
             world.resource::<ReconstructedFireShells>().0.is_empty(),
             "a stalled cursor holds the presentation, and holds it across repeated drains",
         );
 
-        release_at(world, Tick(110), Some((Tick(100), 0.0)));
+        release_at(world, Some((Tick(100), 0.0)));
         assert_eq!(
             world.resource::<ReconstructedFireShells>().0,
             vec![(shot, root)],
             "the crossing releases the one presentation",
         );
 
-        release_at(world, Tick(111), Some((Tick(101), 0.0)));
+        release_at(world, Some((Tick(101), 0.0)));
         assert_eq!(
             world.resource::<ReconstructedFireShells>().0.len(),
             1,
             "a released fire never presents again",
         );
 
-        let behind = fire_event(root, 7, 104);
+        let behind = fire_event(7, 104);
         let behind_shot = behind.shot_id();
-        consume_and_release(world, behind, Tick(120), Some((Tick(112), 0.25)));
+        consume_and_release(world, behind, Some((Tick(112), 0.25)));
         assert_eq!(
             world.resource::<ReconstructedFireShells>().0,
             vec![(shot, root), (behind_shot, root)],
@@ -3430,20 +3080,17 @@ mod tests {
 
     /// The game's damage-model presentation: fixture burst through production consume/release
     /// gates, observing reconstructed `FireShell` events. DERIVED 384 rpm at 32 Hz (one every
-    /// five ticks), plus sparse shots. Each event must be unique, tracer-enabled and under the
-    /// flash age gate. Age zero gives DERIVED `catch_up · v · Δt = 0 m` muzzle offset, under
-    /// one flight tick (DERIVED 25 m at 800 m/s, 32 Hz). Redundant copies emit nothing;
-    /// actual sound/flash/tracer consumers are not mounted.
+    /// five ticks), plus sparse shots. Each event must be unique, tracer-enabled and as old as the
+    /// cursor is past it, under the flash age gate. Actual sound/flash/tracer consumers are not
+    /// mounted.
     #[test]
     fn released_burst_presents_every_consumed_round_exactly_once() {
-        use crate::ballistics::STALE_FIRE_TICKS;
-
         #[derive(Resource, Default)]
-        struct Certified(Vec<(u32, bool)>);
+        struct Certified(Vec<(f32, bool)>);
 
         fn certify(fire: On<FireShell>, mut certified: ResMut<Certified>) {
             if fire.shot_origin == FireShellOrigin::Reconstructed {
-                certified.0.push((fire.catch_up_ticks, fire.tracer));
+                certified.0.push((fire.ago_s, fire.tracer));
             }
         }
 
@@ -3451,60 +3098,48 @@ mod tests {
         app.init_resource::<Certified>();
         app.add_observer(certify);
         let world = app.world_mut();
-        let root = spawn_shooter(world, 7);
+        spawn_shooter(world, 7);
 
         // The burst: 20 MG rounds every 5 ticks from tick 100, plus 2 cannon rounds. Every
         // round is a tracer, so the tracer counter must equal the bang counter.
-        let mut events: Vec<FireEvent> =
-            (0..20).map(|i| fire_event(root, 7, 100 + 5 * i)).collect();
+        let mut events: Vec<FireEvent> = (0..20).map(|i| fire_event(7, 100 + 5 * i)).collect();
         for cannon_tick in [103, 158] {
-            let mut cannon = fire_event(root, 7, cannon_tick);
-            cannon.mechanism = crate::spec::FireMechanism::Single;
+            let mut cannon = fire_event(7, cannon_tick);
             cannon.weapon = 1;
             events.push(cannon);
         }
         let consumed = events.len();
-        let duplicate = events[0].clone();
 
-        // The link: a round fired at tick f arrives at local present f+8, while the cursor
-        // renders 16 ticks behind the present — ahead of the cursor at arrival, crossed 8
-        // ticks later with the cursor half a tick into f.
+        // The link: a round fired at tick f arrives 8 ticks ahead of the cursor, which later
+        // crosses it half a tick into f.
         for now in 100u32..=225 {
             let cursor = Some((Tick(now - 16), 0.5));
             let mut arrived = false;
             for event in events.iter().filter(|e| e.fire_tick.0 + 8 == now) {
-                consume_and_release(world, event.clone(), Tick(now), cursor);
+                consume_and_release(world, event.clone(), cursor);
                 arrived = true;
             }
             if !arrived {
-                release_at(world, Tick(now), cursor);
+                release_at(world, cursor);
             }
         }
 
-        // The shot-skip probe: the redundant transport copy of an already-presented shot is
-        // behind the cursor (would present immediately) and must be swallowed by its ShotId.
-        consume_and_release(world, duplicate, Tick(230), Some((Tick(214), 0.5)));
-
         let certified = &world.resource::<Certified>().0;
         let bang = certified.len();
-        let flash = certified
-            .iter()
-            .filter(|(catch_up, _)| *catch_up <= STALE_FIRE_TICKS)
-            .count();
         let tracer = certified.iter().filter(|(_, tracer)| *tracer).count();
-        println!("certification: consumed={consumed} bang={bang} flash={flash} tracer={tracer}",);
         assert_eq!(
-            (bang, flash, tracer),
-            (consumed, consumed, consumed),
-            "every consumed round presents exactly once, under the flash stale gate, tracer lit",
+            (bang, tracer),
+            (consumed, consumed),
+            "every consumed round presents exactly once, tracer lit",
         );
-        for &(catch_up, _) in certified {
+        for &(ago_s, _) in certified {
             assert_eq!(
-                catch_up, 0,
-                "released at the crossing: age < 1 tick, spawn AT the muzzle — never the \
-                 local timeline's arrival lead",
+                ago_s,
+                0.5 * DT,
+                "released at the crossing, never at the local timeline's arrival lead",
             );
         }
+        const { assert!(0.5 * DT < crate::ballistics::STALE_FIRE_S) };
     }
 
     /// A FIRE BINDS ITS ROUND FROM THE RECEIVER'S OWN TANK DATA: the event names the round by its
@@ -3542,16 +3177,15 @@ mod tests {
         app.init_resource::<Bound>();
         app.add_observer(bind);
         let world = app.world_mut();
-        let root = spawn_shooter(world, 7);
+        spawn_shooter(world, 7);
         let named = crate::tank::WeaponRound::resolve("88mm_APCR")
             .expect("a shipped round")
             .round;
 
-        let mut second = fire_event(root, 7, 42);
-        second.mechanism = crate::spec::FireMechanism::Single;
+        let mut second = fire_event(7, 42);
         second.weapon = 1;
         second.round = 1;
-        consume_and_release(world, second, Tick(42), Some((Tick(42), 0.0)));
+        consume_and_release(world, second, Some((Tick(42), 0.0)));
         assert_eq!(
             world.resource::<Bound>().0,
             [(
@@ -3569,18 +3203,17 @@ mod tests {
             "the shell flies the round the index names in the shooter's list",
         );
 
-        let mut unknown = fire_event(root, 7, 43);
+        let mut unknown = fire_event(7, 43);
         unknown.weapon = 1;
         unknown.round = 2;
-        consume_and_release(world, unknown, Tick(43), Some((Tick(43), 0.0)));
+        consume_and_release(world, unknown, Some((Tick(43), 0.0)));
         assert_eq!(
             world.resource::<Bound>().0.len(),
             1,
             "an index past the list presents nothing",
         );
-        assert_eq!(
-            world.resource::<PendingFireEvents>().len(),
-            0,
+        assert!(
+            world.resource::<PendingFireEvents>().waiting.is_empty(),
             "an index past the assembled list is refused, never deferred",
         );
     }
@@ -3591,32 +3224,26 @@ mod tests {
     fn a_non_finite_fire_origin_is_refused_at_receipt() {
         let mut app = fire_receive_app();
         let world = app.world_mut();
-        let root = spawn_shooter(world, 7);
+        spawn_shooter(world, 7);
         for (index, poison) in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY]
             .into_iter()
             .enumerate()
         {
-            let mut event = fire_event(root, 7, 42 + index as u32);
+            let tick = 42 + index as u32;
+            let mut event = fire_event(7, tick);
             event.origin.x = poison;
-            assert_eq!(ReceivedFire::parse(&event).err(), Some(FireRefusal::Origin));
-            consume_and_release(
-                world,
-                event,
-                Tick(42 + index as u32),
-                Some((Tick(42 + index as u32), 0.0)),
-            );
-            let mut event = fire_event(root, 7, 52 + index as u32);
+            let refusal = ReceivedFire::parse(event.clone()).err();
+            assert_eq!(refusal, Some(FireRefusal::Origin));
+            consume_and_release(world, event, Some((Tick(tick), 0.0)));
+            let mut event = fire_event(7, tick + 10);
             event.birth.x = poison;
-            assert_eq!(ReceivedFire::parse(&event).err(), Some(FireRefusal::Birth));
-            consume_and_release(
-                world,
-                event,
-                Tick(52 + index as u32),
-                Some((Tick(52 + index as u32), 0.0)),
-            );
+            let refusal = ReceivedFire::parse(event.clone()).err();
+            assert_eq!(refusal, Some(FireRefusal::Birth));
+            consume_and_release(world, event, Some((Tick(tick + 10), 0.0)));
         }
         assert!(world.resource::<ReconstructedFireShells>().0.is_empty());
-        assert_eq!(world.resource::<PendingFireEvents>().len(), 0);
+        let pending = world.resource::<PendingFireEvents>();
+        assert!(pending.waiting.is_empty());
         assert!(
             world
                 .resource_mut::<HeldFireEvents>()
@@ -3638,169 +3265,47 @@ mod tests {
         let root = world
             .spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)))
             .id();
-        let event = fire_event(root, 7, 42);
+        let event = fire_event(7, 42);
         let shot = event.shot_id();
-        consume_and_release(world, event, Tick(42), Some((Tick(42), 0.0)));
+        consume_and_release(world, event, Some((Tick(42), 0.0)));
         assert_eq!(
-            world.resource::<PendingFireEvents>().len(),
+            world.resource::<PendingFireEvents>().waiting.len(),
             1,
             "a root without its rig defers the fire"
         );
         world.despawn(root);
         let root = spawn_shooter(world, 7);
-        world
-            .run_system_once(
-                |shooters: FireShooters,
-                 mut recoil: ResMut<PendingRecoilKicks>,
-                 mut pending: ResMut<PendingFireEvents>,
-                 mut commands: Commands| {
-                    let mut trace: Option<ResMut<crate::shot_trace::ShotTrace>> = None;
-                    resolve_pending_fire_events(
-                        Tick(43),
-                        Some((Tick(43), 0.0)),
-                        &shooters,
-                        &mut recoil,
-                        &mut pending,
-                        &mut trace,
-                        &mut commands,
-                    );
-                },
-            )
-            .expect("the repair pass runs");
+        resolve_pending_at(world, Tick(43));
         assert_eq!(
             world.resource::<ReconstructedFireShells>().0,
             vec![(shot, root)],
             "the deferred fire presents once its rig attaches"
         );
 
-        let mut malformed = fire_event(root, 7, 44);
+        let mut malformed = fire_event(7, 44);
         malformed.direction = Vec3::ZERO;
-        consume_and_release(world, malformed, Tick(44), Some((Tick(44), 0.0)));
-        assert_eq!(world.resource::<PendingFireEvents>().len(), 0);
+        consume_and_release(world, malformed, Some((Tick(44), 0.0)));
+        let pending = world.resource::<PendingFireEvents>();
+        assert!(pending.waiting.is_empty());
         assert_eq!(
             world.resource::<ReconstructedFireShells>().0.len(),
             1,
             "a malformed bore presents nothing"
         );
         assert_eq!(
-            ReceivedFire::parse(&fire_event(root, 7, 45))
+            ReceivedFire::parse(fire_event(7, 45))
                 .map(|fire| fire.direction)
                 .ok(),
             Some(Dir3::NEG_Z),
             "a unit bore parses to its direction"
         );
-        let mut far = fire_event(root, 7, 46);
+        let mut far = fire_event(7, 46);
         far.direction = Vec3::new(f32::NAN, 0.0, 1.0);
         assert_eq!(
-            ReceivedFire::parse(&far).err(),
+            ReceivedFire::parse(far).err(),
             Some(FireRefusal::Bore),
             "a non-finite bore is refused"
         );
-    }
-
-    /// A mapped `FireEvent.shooter` is only a display/recoil handle. Two receiver-local mappings
-    /// for the same wire fact must share its stable identity, so the production visual-fact seam
-    /// spawns once and its sanctioned outcome remains available under that one [`ShotId`].
-    #[test]
-    fn shot_identity_is_independent_of_entity_mapping() {
-        let mut app = fire_receive_app();
-        app.init_resource::<SanctionedShots>();
-        let world = app.world_mut();
-        let mapped_here = spawn_shooter(world, 7);
-        let mapped_elsewhere = spawn_shooter(world, 7);
-        let here = fire_event(mapped_here, 7, 42);
-        let elsewhere = fire_event(mapped_elsewhere, 7, 42);
-        let shot = here.shot_id();
-
-        assert_ne!(mapped_here, mapped_elsewhere, "receiver mappings differ");
-        assert_eq!(
-            shot,
-            elsewhere.shot_id(),
-            "stable wire fields, not an ECS mapping, define the ShotId"
-        );
-
-        world
-            .run_system_once(
-                move |shooters: FireShooters,
-                      mut recoil: ResMut<PendingRecoilKicks>,
-                      mut seen: ResMut<SeenShots>,
-                      mut held: ResMut<HeldFireEvents>,
-                      mut pending: ResMut<PendingFireEvents>,
-                      mut sanctioned: ResMut<SanctionedShots>,
-                      mut commands: Commands| {
-                    let mut trace: Option<ResMut<crate::shot_trace::ShotTrace>> = None;
-                    consume_fire_visual_fact(
-                        FireVisualFact::Fire(here.clone()),
-                        Some(Tick(42)),
-                        Some((Tick(43), 0.0)),
-                        &mut seen,
-                        &mut held,
-                        &mut sanctioned,
-                        &mut trace,
-                    );
-                    consume_fire_visual_fact(
-                        FireVisualFact::Fire(elsewhere.clone()),
-                        Some(Tick(42)),
-                        Some((Tick(43), 0.0)),
-                        &mut seen,
-                        &mut held,
-                        &mut sanctioned,
-                        &mut trace,
-                    );
-                    consume_fire_visual_fact(
-                        FireVisualFact::Outcome(crate::ballistics::path_fixture(shot, 43)),
-                        Some(Tick(43)),
-                        Some((Tick(43), 0.0)),
-                        &mut seen,
-                        &mut held,
-                        &mut sanctioned,
-                        &mut trace,
-                    );
-                    release_due_fire_events(
-                        Tick(43),
-                        Some((Tick(43), 0.0)),
-                        &shooters,
-                        &mut recoil,
-                        &mut held,
-                        &mut pending,
-                        &mut trace,
-                        &mut commands,
-                    );
-                },
-            )
-            .expect("production visual-fact seam runs");
-
-        assert_eq!(
-            world.resource::<ReconstructedFireShells>().0,
-            vec![(shot, mapped_here)],
-            "the first mapped view reconstructs one shell; its remapped echo is deduped"
-        );
-        assert!(
-            world.resource::<SanctionedShots>().has_shot(shot),
-            "the sanctioned bounce is retrievable through either mapped view's stable ShotId"
-        );
-    }
-
-    /// The `ShotId` dedup in front of the `FireShell` trigger holds a shot for exactly as long as
-    /// the age gate would draw a repeat of it. Forgotten sooner, a late reliable copy draws a second
-    /// round; never forgotten, the ledger grows for the whole match.
-    #[test]
-    fn a_shot_is_remembered_while_a_repeat_would_be_drawn() {
-        let mut seen = SeenShots::default();
-        let first = shot(500);
-        assert!(seen.mark_new(first, None));
-        assert!(!seen.mark_new(first, None), "an echo is not new");
-        let other_weapon = ShotId { weapon: 1, ..first };
-        assert!(seen.mark_new(other_weapon, None), "a distinct shot");
-
-        let oldest_drawn = Tick(500 + client_policy().late_round_s.0.ticks());
-        for now in [Tick(500), oldest_drawn] {
-            assert!(!seen.mark_new(first, Some(now)), "a repeat at {now:?}");
-        }
-        let past = Tick(oldest_drawn.0 + 1);
-        let next = shot(past.0);
-        assert!(seen.mark_new(next, Some(past)));
-        assert_eq!(seen.set.into_iter().collect::<Vec<_>>(), [next]);
     }
 
     /// The backoff never exceeds the cap, no matter how many attempts have piled up — an
@@ -3831,45 +3336,32 @@ mod tests {
         }
     }
 
-    /// The game's damage model: a released shot presents the birth and the visual muzzle its fire
-    /// event states, each as itself. The flight starts at the first and the flash stands at the
-    /// second.
+    /// The game's damage model: a released shot presents the birth, the visual muzzle and the moment
+    /// its fire event states, each as itself: the flight starts at the first, the flash stands at the
+    /// second, and the sound counts from the third. Mutant: the age taken from the step's start.
     #[test]
-    fn a_released_shot_keeps_its_birth_and_its_visual_muzzle_apart() {
+    fn a_released_shot_keeps_the_facts_of_its_event() {
         #[derive(Resource, Default)]
-        struct Points(Vec<(Vec3, Vec3)>);
+        struct Shown(Vec<(Vec3, Vec3, StepPart, f32)>);
 
-        let mut world = World::new();
-        world.init_resource::<Points>();
-        world.init_resource::<PendingRecoilKicks>();
-        world.add_observer(|fire: On<FireShell>, mut points: ResMut<Points>| {
-            points.0.push((fire.birth, fire.origin));
+        let mut app = fire_receive_app();
+        app.init_resource::<Shown>();
+        app.add_observer(|fire: On<FireShell>, mut shown: ResMut<Shown>| {
+            let facts = (fire.birth, fire.origin, fire.into_step, fire.ago_s);
+            shown.0.push(facts);
         });
+        let world = app.world_mut();
+        spawn_shooter(world, 7);
         let (birth, muzzle) = (Vec3::new(1.0, 2.0, 8.0), Vec3::new(1.0, 2.0, 3.0));
-        let shot = ReleasedShot {
+        let event = FireEvent {
             birth,
             origin: muzzle,
-            direction: Dir3::NEG_Z,
-            round: crate::tank::WeaponRound::resolve("88mm_AP")
-                .expect("a shipped round")
-                .round,
-            tracer: true,
-            mechanism: crate::spec::FireMechanism::Single,
-            shooter: ShotSource {
-                tank: Entity::PLACEHOLDER,
-                weapon: 0,
-                round: 0,
-            },
-            shot: shot(100),
+            into_step: StepPart::HALF,
+            ..fire_event(7, 100)
         };
-        world
-            .run_system_once(
-                move |mut recoil: ResMut<PendingRecoilKicks>, mut commands: Commands| {
-                    present_released_shot(Tick(100), Tick(100), shot, &mut recoil, &mut commands)
-                },
-            )
-            .expect("the seam runs");
-        assert_eq!(world.resource::<Points>().0, [(birth, muzzle)]);
+        consume_and_release(world, event, Some((Tick(101), 0.75)));
+        let shown = &world.resource::<Shown>().0;
+        assert_eq!(shown, &[(birth, muzzle, StepPart::HALF, 1.25 * DT)]);
     }
 }
 

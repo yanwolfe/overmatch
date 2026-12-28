@@ -4,9 +4,9 @@
 # ///
 """The game's damage model: join fire, public-path playback, damage receipts and trail evidence.
 
-Automatic fire announcements use bounded visual copies. Resolved paths and private damage use
-reliable delivery. Public paths are identified by (ShotId, sequence), with no client armour test
-or contact wait. The report distinguishes arrival from playback at the shared presentation cursor.
+Every round, resolved path and private damage confirmation uses reliable delivery. Public paths are
+identified by (ShotId, sequence), with no client armour test or contact wait. The report
+distinguishes arrival from playback at the shared presentation cursor.
 """
 
 from __future__ import annotations
@@ -74,7 +74,8 @@ def load(path: Path) -> tuple[dict, list[dict]]:
             if kind in ("path_tx", "path_rx", "path_done"):
                 required += ("seq",)
             if kind in ("send", "transport"):
-                required += ("rcpt" if kind == "send" else "public_recipient_count",)
+                required += (("rcpt",) if kind == "send" else
+                             ("public_queued", "private_damage_queued", "public_recipient_count"))
             if kind == "dmg_rx" and row.get("own"):
                 required += ("dt",)
             if kind == "path_tx":
@@ -131,9 +132,8 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
     # --- index every row by shot key -----------------------------------------------------
     server: dict[tuple[int, int, int], dict] = defaultdict(lambda: defaultdict(list))
     for r in srows:
-        # `send` joins below; `transport` and `reliable_outbox` are per-tick aggregates with no
-        # ShotId (`src/shot_trace.rs`).
-        if r["k"] in ("send", "transport", "reliable_outbox") or not all(k in r for k in ("c", "w", "ft")):
+        # `send` joins below; `transport` is a per-tick aggregate with no ShotId (`src/shot_trace.rs`).
+        if r["k"] in ("send", "transport") or not all(k in r for k in ("c", "w", "ft")):
             continue
         server[shot_key(r)][r["k"]].append(r)
     client: dict[tuple[int, int, int], dict] = defaultdict(lambda: defaultdict(list))
@@ -141,53 +141,21 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
         if all(k in r for k in ("c", "w", "ft")):
             client[shot_key(r)][r["k"]].append(r)
 
-    # Send rows preserve the normal ShotId and add `age`, `rel`, and (for keyframes) `seq`.
+    # Send rows preserve the normal ShotId and add `age` and (for paths) `seq`.
     sends_by_key: dict[tuple[int, int, int], list[dict]] = defaultdict(list)
     for r in srows:
         if r.get("k") != "send":
             continue
         sends_by_key[shot_key(r)].append(r)
     transport_rows = [r for r in srows if r.get("k") == "transport"]
-    transport_totals = (
-        "visual_selected",
-        "visual_facts_send_accepted",
-        "visual_batches_send_accepted",
-        "visual_wire_bytes_send_accepted_upper_bound",
-        "visual_expired",
-        "visual_budget_deferred_producers",
-        "reliable_public_queued",
-        "private_damage_queued",
-        "public_no_recipient_facts",
-        "private_damage_no_recipient_facts",
-        "send_call_errors",
-        "send_call_error_facts",
-    )
     transport = {
         "rows": len(transport_rows),
-        "max_visual_queue_depth": max(
-            (
-                max(int(row.get("visual_queue_before", 0)), int(row.get("visual_queue_after", 0)))
-                for row in transport_rows
-            ),
-            default=0,
-        ),
-        **{
-            field: sum(int(row.get(field, 0)) for row in transport_rows)
-            for field in transport_totals
-        },
+        "public_queued": sum(row["public_queued"] for row in transport_rows),
+        "private_damage_queued": sum(row["private_damage_queued"] for row in transport_rows),
         "max_public_recipient_count": max(
-            (int(row.get("public_recipient_count", 0)) for row in transport_rows), default=0
+            (row["public_recipient_count"] for row in transport_rows), default=0
         ),
     }
-    for field in (
-        "visual_copy_opportunities",
-        "visual_ttl_ticks",
-        "visual_batch_wire_limit",
-        "visual_tick_wire_limit",
-    ):
-        value = next((row[field] for row in transport_rows if field in row), None)
-        if value is not None:
-            transport[field] = value
 
     # Own fire uses the same server identity and presentation path as remote fire (ADR-0037).
     # Control is recorded at the input edge, independently of whether any receipt arrives.
@@ -212,12 +180,9 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
     }
     observed_expected = fired - unaddressed
 
-    # --- delivery / dedup -----------------------------------------------------------------
+    # --- delivery -------------------------------------------------------------------------
     lost = [key for key in sorted(observed_expected) if not client[key].get("fire_rx")]
     delivered = len(observed_expected) - len(lost)
-    # Dedup rejections are counted trace-wide: the visual copies of an own-tank echo are just
-    # as much real dedup traffic as those of a cross-tank fire.
-    dup_rows = sum(1 for r in crows if r["k"] == "fire_rx" and r.get("dup"))
 
     # --- exactly-once shell spawn ---------------------------------------------------------
     multi_spawn = [k for k in observed_expected if len(client[k].get("spawn", [])) > 1]
@@ -227,47 +192,16 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
         if client[k].get("fire_rx") and not client[k].get("spawn") and not client[k].get("end")
     ]
 
-    # Receive age is view tick minus authority fire tick; no epoch means no age yet.
-    fire_cu = [r["cu"] for r in crows if r["k"] == "fire_rx" and not r.get("dup") and r.get("cu") is not None]
+    # Receive age (s) is the view cursor minus the round's moment; no epoch means no age yet.
+    fire_ago_s = [r["ago_s"] for r in crows if r["k"] == "fire_rx" and r.get("ago_s") is not None]
 
     # The game's damage model, game state only: positive means presentation was already past
     # the damage tick at receipt; negative means confirmation arrived ahead of that view crossing.
     dmg_lead = [
         tick_diff(r["t"], r["dt"])
         for r in crows
-        if r["k"] == "dmg_rx" and r.get("own") and not r.get("dup") and r.get("t") is not None
+        if r["k"] == "dmg_rx" and r.get("own") and r.get("t") is not None
     ]
-
-    # --- copies per emitted fact -----------------------------------------------------------
-    # `send` is written only after a successful application send. `rel` is the actual transport
-    # policy, not a guess based on weapon type. A keyframe's sequence is part of its identity;
-    # falling back to zero would silently merge a later bounce with bounce zero.
-    copies: dict[str, dict[str, list[int]]] = {
-        "reliable": {"fire": [], "path": [], "dmg": []},
-        "visual": {"fire": [], "path": [], "dmg": []},
-    }
-    missing_path_send_sequence = 0
-    for key, kinds in server.items():
-        sends = sends_by_key.get(key, [])
-        for stream in ("fire", "dmg"):
-            for emission in kinds.get(stream, []):
-                matching = [r for r in sends if r.get("s") == stream]
-                for policy, reliable in (("reliable", True), ("visual", False)):
-                    copies[policy][stream].append(
-                        sum(
-                            r.get("rel") is reliable and r["rcpt"] > 0
-                            for r in matching
-                        )
-                    )
-        for kf in kinds.get("path_tx", []):  # a shot may bounce more than once
-            seq = kf.get("seq")
-            matching = [r for r in sends if r.get("s") == "path" and r.get("seq") == seq]
-            if any(r.get("s") == "path" and "seq" not in r for r in sends):
-                missing_path_send_sequence += 1
-            for policy, reliable in (("reliable", True), ("visual", False)):
-                copies[policy]["path"].append(
-                    sum(r.get("rel") is reliable and r["rcpt"] > 0 for r in matching)
-                )
 
     # A path may arrive before fire or after its cursor crossing. Sequence joins are exact.
     paths = defaultdict(int)
@@ -298,10 +232,8 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
     # --- shooter marker delivery: discrete damage facts, never reconstructed from NetCrew --------
     damaging_keys = {key for key, kinds in server.items() if kinds.get("dmg")}
     authored_damage = damaging_keys & own_identity
-    fresh_own_damage = {
-        key
-        for key in authored_damage
-        if any(r.get("own") and not r.get("dup") for r in client[key].get("dmg_rx", []))
+    confirmed_damage = {
+        key for key in authored_damage if any(r.get("own") for r in client[key].get("dmg_rx", []))
     }
     marked_damage = {key for key in authored_damage if client[key].get("marker")}
     duplicate_markers = sum(max(0, len(client[key].get("marker", [])) - 1) for key in authored_damage)
@@ -311,9 +243,9 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
     damage = {
         "server": sum(len(kinds.get("dmg", [])) for kinds in server.values()),
         "authored_expected": len(authored_damage),
-        "delivered": len(fresh_own_damage),
+        "delivered": len(confirmed_damage),
         "marked": len(marked_damage),
-        "missing_delivery": len(authored_damage - fresh_own_damage),
+        "missing_delivery": len(authored_damage - confirmed_damage),
         "missing_marker": len(authored_damage - marked_damage),
         "duplicate_markers": duplicate_markers,
         "stray_markers": stray_markers,
@@ -357,17 +289,11 @@ def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> d
         "unaddressed": len(unaddressed),
         "delivered": delivered,
         "lost": len(lost),
-        "dup_rows": dup_rows,
         "multi_spawn": len(multi_spawn),
         "no_spawn": len(no_spawn),
-        "fire_cu": fire_cu,
+        "fire_ago_s": fire_ago_s,
         "dmg_lead": dmg_lead,
-        "copies": copies,
-        "missing_path_send_sequence": missing_path_send_sequence,
         "transport": transport,
-        # Whether the trace carries `send` rows AT ALL. A trace recorded before the server's single
-        # send site was instrumented has none, and every copy count would read as a (meaningless) zero
-        # — say "not instrumented", never "this event rode no datagrams".
         "sends_seen": sum(1 for r in srows if r["k"] == "send"),
         "paths": dict(paths),
         "ends": dict(ends),
@@ -425,8 +351,7 @@ def verification_failures(summary: dict) -> list[str]:
 def reconstruct(key: tuple[int, int, int], s: dict, c: dict) -> list[str]:
     """One shot's life, in tick order across both processes.
 
-    The `send` rows are collapsed per fact and transport policy: they are a count, not a lifecycle
-    moment, and spelling each visual copy out would bury the useful evidence."""
+    The `send` rows are collapsed per fact: they are a count, not a lifecycle moment."""
     events = []
     for kind, rows in s.items():
         if kind == "send":
@@ -447,12 +372,8 @@ def reconstruct(key: tuple[int, int, int], s: dict, c: dict) -> list[str]:
                 if r.get("s") == stream and (stream != "path" or r.get("seq") == seq)
             ]
             if sent:
-                visual = sum(r.get("rel") is False and r["rcpt"] > 0 for r in sent)
-                reliable = sum(r.get("rel") is True and r["rcpt"] > 0 for r in sent)
                 detail = f" seq={seq}" if stream == "path" else ""
-                out.append(
-                    f"      [S] accepted {stream:<4}{detail} visual×{visual} reliable×{reliable}"
-                )
+                out.append(f"      [S] accepted {stream:<4}{detail} ×{len(sent)}")
     for t, role, kind, r in events:
         extra = {
             k: v for k, v in r.items() if k not in ("k", "t", "c", "w", "ft")

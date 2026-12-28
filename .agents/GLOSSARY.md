@@ -210,8 +210,8 @@ The barrel's rest (fully forward) position, to which recoil returns. "Return to 
 
 **Weapon gate**:
 The complete authority-owned state that decides whether a tank's weapons may fire and what: for
-each slot a gun's shells, in the gun, in hand and in their places, or a belt and the tick its
-mechanism is ready again, with the crew's work on either; and the spare belts all slots share
+each slot a gun's shells, in the gun, in hand and in their places, or a belt and the moment its
+mechanism is ready again, finer than a tick, with the crew's work on either; and the spare belts all slots share
 (`src/tank/loading.rs`). The client reads it at its clock; it is not predicted.
 _Avoid_: reload timer (the gate also covers cyclic readiness and belt changes), belt snapshot
 

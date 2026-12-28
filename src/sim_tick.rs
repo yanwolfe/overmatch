@@ -118,6 +118,87 @@ impl TickSpan {
     }
 }
 
+/// A moment inside a step, in 65 536ths of it. Resolution: 0.48 µs (DERIVED), under one sample of
+/// 48 kHz sound. Every value is one, so a peer cannot send a wrong one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StepPart(u16);
+
+impl StepPart {
+    const PER_STEP: u32 = 1 << u16::BITS;
+    #[cfg(test)]
+    pub(crate) const HALF: Self = Self(1 << (u16::BITS - 1));
+
+    /// The share of the step gone by then: at least 0, under 1.
+    pub fn fraction(self) -> f64 {
+        f64::from(self.0) / f64::from(Self::PER_STEP)
+    }
+}
+
+/// A moment on the step clock, finer than a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimMoment {
+    pub tick: SimTick,
+    pub into: StepPart,
+}
+
+impl SimMoment {
+    pub const fn start_of(tick: SimTick) -> Self {
+        let into = StepPart(0);
+        Self { tick, into }
+    }
+    pub const fn after(self, interval: StepInterval) -> Self {
+        let parts = self.into.0 as u64 + interval.0 as u64;
+        Self {
+            tick: SimTick(self.tick.0.wrapping_add((parts >> u16::BITS) as u32)),
+            into: StepPart(parts as u16),
+        }
+    }
+}
+
+/// The time between two of a thing that happens at most once a step, in [`StepPart`]s: no less than
+/// a step, so no two fall in one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepInterval(u32);
+
+/// Seconds that are no [`StepInterval`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoStepInterval(f64);
+
+impl std::fmt::Display for NoStepInterval {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} s, which is not from {} s, one step of the sim, to {} s",
+            self.0,
+            StepInterval(StepPart::PER_STEP).secs(),
+            StepInterval(u32::MAX).secs()
+        )
+    }
+}
+
+impl StepInterval {
+    /// `seconds`, to the nearest [`StepPart`].
+    pub fn from_secs(seconds: f64) -> Result<Self, NoStepInterval> {
+        let parts = (seconds / SIM_STEP.dt_f64() * f64::from(StepPart::PER_STEP)).round();
+        (f64::from(StepPart::PER_STEP)..=f64::from(u32::MAX))
+            .contains(&parts)
+            .then_some(Self(parts as u32))
+            .ok_or(NoStepInterval(seconds))
+    }
+    pub fn duration(self) -> std::time::Duration {
+        (SIM_STEP.timestep).mul_f64(f64::from(self.0) / f64::from(StepPart::PER_STEP))
+    }
+    pub fn secs(self) -> f32 {
+        self.duration().as_secs_f32()
+    }
+    #[cfg(test)]
+    pub(crate) const fn steps(steps: u16) -> Self {
+        assert!(steps > 0, "an interval is at least one step");
+        Self((steps as u32) << u16::BITS)
+    }
+}
+
 /// Resolution: 32 Hz, six solver substeps. The interval bounds hosted work, and the substeps
 /// resolve the drivetrain's explicit torque integration, which advances once per solver interval
 /// ([`SimStep::solver_interval`]). Playtest fork F22 holds the interval's measurements and
@@ -214,6 +295,27 @@ mod tests {
     fn a_zero_composition_timestep_is_a_bug() {
         TickSpan::from_duration(std::time::Duration::ZERO, std::time::Duration::ZERO)
             .expect("the zero timestep must panic before a duration verdict");
+    }
+
+    /// Guns rely on a time under one step being refused, since a shot is named by its step, and on
+    /// whole steps adding up exactly, across the counter's wrap too. Mutants: a time rounded up to a
+    /// step, a remainder dropped at a step or at the wrap.
+    #[test]
+    fn an_interval_is_at_least_a_step_and_keeps_its_remainder() {
+        let step_s = SIM_STEP.dt_f64();
+        for seconds in [0.9 * step_s, 0.0, -1.0, f64::NAN, f64::INFINITY, 1e9] {
+            let refused = StepInterval::from_secs(seconds).unwrap_err();
+            assert!(refused.to_string().contains("one step"), "{refused}");
+        }
+        // Fixture: two and a half steps, from the counter's last but one.
+        let interval = StepInterval::from_secs(2.5 * step_s).unwrap();
+        let start = SimMoment::start_of(SimTick::new(u32::MAX - 1));
+        let first = start.after(interval);
+        assert_eq!((first.tick.raw(), first.into.fraction()), (0, 0.5));
+        assert_eq!(
+            first.after(interval),
+            SimMoment::start_of(SimTick::new(u32::MAX - 1).after(TickSpan::of(5)))
+        );
     }
 
     /// Battle and weapon callers rely on the same deadline relation across wrap and at the

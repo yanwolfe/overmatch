@@ -25,9 +25,8 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-// `STALE_FIRE_TICKS` is shared with the sim-side catch-up impact gate (`ballistics::on_fire_shell`)
-// so the muzzle flash and the impact phantom fall stale together — one constant, no drift.
-use crate::ballistics::{FireShell, STALE_FIRE_TICKS};
+// Shared with the gun's sound (`sfx::gun`): a late shot brings both or neither.
+use crate::ballistics::{FireShell, STALE_FIRE_S};
 use crate::guns::{CoreSprite, GroundBlast};
 use crate::tank::{TankRoot, Weapon, WeaponIndex};
 use crate::view::PlayerView;
@@ -305,7 +304,7 @@ fn refire_interval(
         // or its queued teardown ran. This orphaned flash has no live cadence to repeat at.
         return None;
     };
-    Some(weapon.fire_cycle.least_interval().secs())
+    Some(weapon.fire_cycle.least_interval().as_secs_f32())
 }
 
 /// Spawn a transient light into the shared ring. Its life and minimum refire interval decide
@@ -438,7 +437,7 @@ impl MuzzleKit<'_, '_> {
 /// bore direction).
 fn dress_fire(fire: On<FireShell>, mut kit: MuzzleKit) {
     // Stale remote shot: the flash moment is long past — skip, don't play late.
-    if fire.catch_up_ticks > STALE_FIRE_TICKS {
+    if fire.ago_s > STALE_FIRE_S {
         return;
     }
     let emission = fire.muzzle;
@@ -905,7 +904,7 @@ mod tests {
     /// The muzzle every test shot leaves from.
     const FIRE_ORIGIN: Vec3 = Vec3::new(1.0, 2.0, 3.0);
 
-    use crate::sim_tick::TickSpan;
+    use crate::sim_tick::{StepInterval, TickSpan};
 
     /// FIXTURE DATA: a slow single-shot cycle and a rapid belt; no weapon identity is a rule.
     fn slow() -> FireCycle {
@@ -914,7 +913,7 @@ mod tests {
         )))
     }
     const BELT: FireCycle = FireCycle::Automatic {
-        cyclic: TickSpan::duration(std::time::Duration::from_millis(80)),
+        cyclic: StepInterval::steps(3),
         unit: 100,
         change: TickSpan::duration(std::time::Duration::from_secs(1)),
         tracer_every: 1,
@@ -926,7 +925,7 @@ mod tests {
         muzzle: MuzzleEmission,
         cycle: FireCycle,
         caliber: f32,
-        catch_up_ticks: u32,
+        ago_s: f32,
         tracer: bool,
     ) {
         let root = app
@@ -983,32 +982,33 @@ mod tests {
             }),
             tracer,
             shot_origin: FireShellOrigin::Local,
-            catch_up_ticks,
+            into_step: default(),
+            ago_s,
             shot: None,
         });
         app.world_mut().flush();
     }
 
     /// A shot carrying the full fixture dressing.
-    fn cannon(app: &mut App, catch_up_ticks: u32) {
+    fn cannon(app: &mut App, ago_s: f32) {
         fire_with(
             app,
             MuzzleEmission::fixture_cannon(),
             slow(),
             CANNON_CALIBER,
-            catch_up_ticks,
+            ago_s,
             true,
         );
     }
 
     /// A shot carrying the rationed fixture dressing.
-    fn rifle(app: &mut App, catch_up_ticks: u32, tracer: bool) {
+    fn rifle(app: &mut App, ago_s: f32, tracer: bool) {
         fire_with(
             app,
             MuzzleEmission::fixture_rifle(),
             BELT,
             RIFLE_CALIBER,
-            catch_up_ticks,
+            ago_s,
             tracer,
         );
     }
@@ -1055,7 +1055,7 @@ mod tests {
             MuzzleEmission::fixture_cannon(),
             slow(),
             RIFLE_CALIBER,
-            0,
+            0.0,
             true,
         );
         assert_eq!(billboards(&mut full), CANNON_AIRBORNE);
@@ -1067,7 +1067,7 @@ mod tests {
             MuzzleEmission::fixture_rifle(),
             BELT,
             CANNON_CALIBER,
-            0,
+            0.0,
             true,
         );
         assert_eq!(billboards(&mut rationed), 2, "core + 1 flame plane");
@@ -1110,7 +1110,7 @@ mod tests {
         ] {
             let mut app = harness_ground(0.0);
             app.world_mut().resource_mut::<MuzzleVfxAssets>().renderer = taste;
-            fire_with(&mut app, emission, cycle, CANNON_CALIBER, 0, false);
+            fire_with(&mut app, emission, cycle, CANNON_CALIBER, 0.0, false);
             let world = app.world_mut();
             for (billboard, faces) in world
                 .query::<(&Billboard, Has<crate::vfx::billboard::FaceCamera>)>()
@@ -1219,7 +1219,7 @@ mod tests {
                 added.flames.side_jets = Some(jets);
                 for emission in [resolved, added] {
                     let mut app = harness();
-                    fire_with(&mut app, emission, slow(), CANNON_CALIBER, 0, false);
+                    fire_with(&mut app, emission, slow(), CANNON_CALIBER, 0.0, false);
                     let (mut forward, mut left, mut right) = (0u8, 0u8, 0u8);
                     let world = app.world_mut();
                     for transform in world.query_filtered::<&Transform, (
@@ -1265,7 +1265,7 @@ mod tests {
             PlayerView,
             GlobalTransform::from_translation(Vec3::new(2000.0, 0.0, 0.0)),
         ));
-        cannon(&mut app, 0);
+        cannon(&mut app, 0.0);
         assert_eq!(billboards(&mut app), 2, "far: fireball + core only");
         assert_eq!(
             lights(&mut app),
@@ -1301,7 +1301,7 @@ mod tests {
             .expect("the full fixture states a ground blast");
         // Muzzle at y = 2.0, ground at y = 0.0: inside the fixture's 2.5 m reach.
         let mut low = harness_ground(0.0);
-        cannon(&mut low, 0);
+        cannon(&mut low, 0.0);
         let puffs = dust_puffs(&mut low);
         assert!(
             (blast.puffs.0 as usize..=blast.puffs.1 as usize).contains(&puffs.len()),
@@ -1319,14 +1319,14 @@ mod tests {
         }
 
         let mut high = harness_ground(-6.0);
-        cannon(&mut high, 0);
+        cannon(&mut high, 0.0);
         assert!(
             dust_puffs(&mut high).is_empty(),
             "beyond the reach lifts none"
         );
 
         let mut none = harness_ground(0.0);
-        rifle(&mut none, 0, true);
+        rifle(&mut none, 0.0, true);
         assert!(
             dust_puffs(&mut none).is_empty(),
             "no authored blast, no dust"
@@ -1341,7 +1341,7 @@ mod tests {
     fn ground_dust_follows_the_grounds_erodibility() {
         let count = |erodibility: f32| {
             let mut app = harness_ground_of(0.0, erodibility);
-            cannon(&mut app, 0);
+            cannon(&mut app, 0.0);
             dust_puffs(&mut app).len()
         };
         let full = count(1.0);
@@ -1356,7 +1356,7 @@ mod tests {
             size as u32,
             crate::terrain_grid::FIXTURE_EXTENT,
         ));
-        cannon(&mut undrawn, 0);
+        cannon(&mut undrawn, 0.0);
         assert!(dust_puffs(&mut undrawn).is_empty());
     }
 
@@ -1366,7 +1366,7 @@ mod tests {
     #[test]
     fn ground_dust_never_draws_a_clod_cell() {
         let mut app = harness_ground(0.0);
-        cannon(&mut app, 0);
+        cannon(&mut app, 0.0);
         let puffs = dust_puffs(&mut app);
         assert!(!puffs.is_empty());
         for (puff, ..) in puffs {
@@ -1442,7 +1442,7 @@ mod tests {
                 .expect("the base pack's ground")
                 .dust
                 .colour_srgb = colour;
-            cannon(&mut app, 0);
+            cannon(&mut app, 0.0);
             let puffs = dust_puffs(&mut app);
             assert!(!puffs.is_empty());
             for (puff, _, _) in puffs {
@@ -1525,7 +1525,7 @@ mod tests {
                             crate::terrain_surface::surface().base.ground.clone(),
                             ground.clone(),
                         );
-                    fire_with(&mut app, muzzle, slow(), CANNON_CALIBER, 0, true);
+                    fire_with(&mut app, muzzle, slow(), CANNON_CALIBER, 0.0, true);
                     let puffs = dust_puffs(&mut app);
                     let count = puffs.len();
                     assert!(
@@ -1580,7 +1580,7 @@ mod tests {
         const LIFT_SECS: f32 = 1.0;
         fn puff(muzzle: MuzzleEmission) -> (f32, f32) {
             let mut app = harness_ground(0.0);
-            fire_with(&mut app, muzzle, slow(), CANNON_CALIBER, 0, true);
+            fire_with(&mut app, muzzle, slow(), CANNON_CALIBER, 0.0, true);
             let (entity, size, born) = dust_puffs(&mut app)[0];
             // The arming frame, then the drift frame (see `age_billboards`).
             advance(&mut app, 0.0);
@@ -1672,7 +1672,7 @@ mod tests {
             .fireball
             .expect("the full fixture states a fireball");
         let mut app = harness();
-        cannon(&mut app, 0);
+        cannon(&mut app, 0.0);
         let entity = blast_cores(&mut app)[0];
         let core = app.world().get::<Billboard>(entity).expect("fireball");
         assert_eq!(
@@ -1685,7 +1685,7 @@ mod tests {
         assert!((core.origin.distance(FIRE_ORIGIN) - fireball.standoff_m).abs() < 1e-4);
 
         let mut none = harness();
-        rifle(&mut none, 0, true);
+        rifle(&mut none, 0.0, true);
         assert!(blast_cores(&mut none).is_empty());
     }
 
@@ -1695,13 +1695,13 @@ mod tests {
     #[test]
     fn every_shot_uses_its_loaded_flash_cadence() {
         let mut slow = harness();
-        cannon(&mut slow, 0);
+        cannon(&mut slow, 0.0);
         let world = slow.world_mut();
         let mut q = world.query::<&PointLight>();
         assert!(q.single(world).expect("one light").shadow_maps_enabled);
 
         let mut belt = harness();
-        rifle(&mut belt, 0, true);
+        rifle(&mut belt, 0.0, true);
         let world = belt.world_mut();
         let mut q = world.query::<&PointLight>();
         assert!(!q.single(world).expect("one light").shadow_maps_enabled);
@@ -1715,7 +1715,7 @@ mod tests {
         let light = MuzzleEmission::fixture_rifle().light;
         for tracer in [false, true] {
             let mut app = harness();
-            rifle(&mut app, 0, tracer);
+            rifle(&mut app, 0.0, tracer);
             let world = app.world_mut();
             let point = world
                 .query::<&PointLight>()
@@ -1808,7 +1808,7 @@ mod tests {
         let mut app = harness();
         let rounds = every * 2;
         for _ in 0..rounds {
-            rifle(&mut app, 0, false);
+            rifle(&mut app, 0.0, false);
         }
         // Each round spawns core + flame plane; every Nth adds one puff.
         let expected = (rounds * 2 + rounds / every) as usize;
@@ -1858,14 +1858,14 @@ mod tests {
     #[test]
     fn stale_remote_fire_skips_dressing() {
         let mut app = harness();
-        cannon(&mut app, STALE_FIRE_TICKS + 1);
+        cannon(&mut app, STALE_FIRE_S.next_up());
         assert_eq!(billboards(&mut app), 0);
         assert_eq!(lights(&mut app), 0);
-        rifle(&mut app, STALE_FIRE_TICKS + 1, true);
+        rifle(&mut app, STALE_FIRE_S.next_up(), true);
         assert_eq!(billboards(&mut app), 0, "stale burst skips too");
         assert_eq!(lights(&mut app), 0);
         // At or under the boundary the dressing still plays (~150 ms catch-up is the normal case).
-        cannon(&mut app, STALE_FIRE_TICKS);
+        cannon(&mut app, STALE_FIRE_S);
         assert_eq!(billboards(&mut app), CANNON_AIRBORNE);
     }
 
@@ -1875,7 +1875,7 @@ mod tests {
     fn muzzle_light_decays_then_despawns() {
         let light = MuzzleEmission::fixture_cannon().light;
         let mut app = harness();
-        cannon(&mut app, 0);
+        cannon(&mut app, 0.0);
         let world = app.world_mut();
         let mut q = world.query::<(&MuzzleLight, &PointLight)>();
         let (_, point) = q.single(world).expect("one light");
@@ -1911,7 +1911,7 @@ mod tests {
         let mut app = harness();
         let mut spawned = Vec::with_capacity(LIGHT_CAP + 5);
         for _ in 0..LIGHT_CAP + 5 {
-            cannon(&mut app, 0);
+            cannon(&mut app, 0.0);
             spawned.push(
                 *app.world()
                     .resource::<MuzzleLightRing>()
