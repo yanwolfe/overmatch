@@ -38,11 +38,11 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// foot numbered by its chunk (`construction::breakage::RecordJoint`). The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
-/// history; the hull marks replicate whole. A kind crosses the wire as its place among the kinds
-/// the compatibility record covers: a tank's before the rest of its root, a player's own from the
-/// client as its link connects, with the shells it takes along. Every weapon's round crosses as one
-/// message that names its tank by combatant and is sent again until it arrives.
-pub const PROTOCOL_REV: u32 = 124;
+/// history; a hull's marks reach it the same way, unnumbered. A kind crosses the wire as its place
+/// among the kinds the compatibility record covers: a tank's before the rest of its root, a player's
+/// own from the client as its link connects, with the shells it takes along. Every weapon's round
+/// crosses as one message that names its tank by combatant and is sent again until it arrives.
+pub const PROTOCOL_REV: u32 = 125;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -734,12 +734,13 @@ pub(crate) fn drive_signal_lerp(start: DriveSignal, end: DriveSignal, t: f32) ->
 }
 
 /// Ordered registrations, bound to [`plugin`] and [`WIRE_SURFACE_HASH`]. Channels include
-/// `Name|Mode|Direction`: changing reliability/order or direction renames no type but changes
-/// delivery semantics. Other entries name types; [`WIRE_TYPES_HASH`] covers their serialization.
-/// Every wire change also bumps [`PROTOCOL_REV`] for release bookkeeping.
+/// `Name|Mode|Direction`, and a component sent by diff `Name|diff`: changing reliability/order,
+/// direction or whole for diff renames no type but changes delivery semantics. Other entries name
+/// types; [`WIRE_TYPES_HASH`] covers their serialization. Every wire change also bumps
+/// [`PROTOCOL_REV`] for release bookkeeping.
 #[cfg(test)]
 const WIRE_SURFACE: &[&str] = &[
-    // Plain-replicated markers/snapshots — `app.component::<_>().replicate()`, in order:
+    // Replicated components, in order:
     "Kind",
     "NetTank",
     "NetBot",
@@ -751,9 +752,9 @@ const WIRE_SURFACE: &[&str] = &[
     "NetTankStatus",
     "RespawnState",
     "LaunchedTurretPose",
-    "HullMarks",
+    "HullMarks|diff",
     "DebrisPose",
-    "Ledger",
+    "Ledger|diff",
     "Piece",
     "Scoreboard",
     "TickStamp",
@@ -788,7 +789,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0x0172c5ca46147816;
+const WIRE_SURFACE_HASH: u64 = 0xa39f8e03e6566242;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -854,9 +855,9 @@ pub(crate) fn plugin(app: &mut App) {
     // Authoritative launched-turret world pose (same plain-replication shape): the client shows the
     // cooked-off toss it does NOT simulate locally, writing the pose onto its own rig turret.
     app.component::<LaunchedTurretPose>().replicate();
-    // Each tank root's hull marks, public (ADR-0039): the held set, at most `MARK_CAP` marks,
-    // replicates whole.
-    app.component::<crate::hull_marks::HullMarks>().replicate();
+    // Each tank root's hull marks, public (ADR-0039): new marks ride as diffs (`net::hull_marks`).
+    app.component::<crate::hull_marks::HullMarks>()
+        .replicate_diff();
     // Carrier publication and presentation policies belong to `debris_stress`.
     app.component::<super::debris_stress::DebrisPose>()
         .replicate_with(super::debris_stress::pose_replication())
@@ -1526,9 +1527,10 @@ mod tests {
 
     /// Derive the ordered wire-type list straight from `plugin`'s registration calls, left-to-right,
     /// top-to-bottom. Each marker is immediately followed by `<Type>`; the last `::`-segment is the
-    /// bare type name `WIRE_SURFACE` lists. A channel additionally carries its `|Mode|Direction`,
-    /// scanned from the rest of its statement (up to the terminating `;`), so a lane reconfigured in
-    /// `plugin` without touching `WIRE_SURFACE` trips exactly like a renamed type.
+    /// bare type name `WIRE_SURFACE` lists. A channel additionally carries its `|Mode|Direction` and
+    /// a component sent by diff its `|diff`, scanned from the rest of its statement (up to the
+    /// terminating `;`), so a lane reconfigured in `plugin` without touching `WIRE_SURFACE` trips
+    /// exactly like a renamed type.
     fn registered_types(body: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut rest = body;
@@ -1554,10 +1556,12 @@ mod tests {
                 .to_string();
             let tail = &after[end + 1..];
             // The channel's own statement — `add_channel::<T>(ChannelSettings { .. }).add_direction(..);`
-            // — holds both config facts; every other registration form is its type name alone.
+            // — holds both config facts, a component's whether it is sent by diff.
+            let statement = &tail[..tail.find(';').unwrap_or(tail.len())];
             let annotation = if marker == CHANNEL_MARKER {
-                let statement_end = tail.find(';').unwrap_or(tail.len());
-                channel_config(&tail[..statement_end])
+                channel_config(statement)
+            } else if statement.contains(".replicate_diff(") {
+                "|diff".to_string()
             } else {
                 String::new()
             };

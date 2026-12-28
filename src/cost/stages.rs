@@ -47,12 +47,6 @@ labelled!(Stage, NAMES, COUNT {
     // The belt's face against loose bodies (`run_face`): bounding their rows, giving each pair to
     // the face that answers it, and starting the rows at the belt.
     BeltFaces = "belt_faces_us",
-    // The game's damage model, per field throw: reading its reach, then walking its directions.
-    FieldReach = "field_reach_us",
-    FieldWalk = "field_walk_us",
-    // Per planned crossing: the struck body's completion read, and the crew-box line pass.
-    Completion = "completion_us",
-    LinePass = "line_pass_us",
     // A burst's blast rays cast through avian, apart from the intake around them.
     Blast = "blast_us",
     // Structural commits of a construction change, each with the hooks, observers and nested

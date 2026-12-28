@@ -1327,6 +1327,11 @@ impl Projectile {
         self.velocity.length()
     }
 
+    /// Whether only open air is under way: no decided crossing still plays and no fuze runs.
+    fn flies_free(&self) -> bool {
+        self.playback.is_empty() && self.fuze.armed().is_none()
+    }
+
     /// Whether this tank armed the fuze; its recorder keeps that attribution encounter open.
     pub(crate) fn armed_by(&self, tank: Entity) -> bool {
         self.fuze
@@ -2857,6 +2862,7 @@ fn integrate_projectiles(
     let present = shot_clock.map(|clock| clock.0.raw());
     // Publication tick; clockless fixtures use zero.
     let now = present.unwrap_or(0);
+    let solids = map.solid_bounds();
 
     // The game's damage model: shared HP, impulses and attribution commit by stable source,
     // weapon and fire tick, retaining each shot's internal order. Tank-less unkeyed instruments
@@ -2961,29 +2967,16 @@ fn integrate_projectiles(
             } else {
                 commands.entity(entity).despawn();
             }
-        } else if step.position.y < map.play_area.floor_m() {
-            // Below the world floor: bound a shell that never hits terrain. No impact to inspect,
-            // so even the sandbox despawns it.
-            if let Some(shot) = shot {
-                commands.trigger(FlightOutcome {
-                    shot: shot.0,
-                    sequence: shell.projectile.path_sequence,
-                    tick: now.wrapping_add(1),
-                    fraction: 0.0,
-                    spans: Vec::new(),
-                    carrier: Vec3::ZERO,
-                    resume: step.position,
-                    velocity: Vec3::ZERO,
-                    stopped: true,
-                    impact: None,
-                    burst: false,
-                    body: shell.projectile.body(),
-                    drag_k: shell.projectile.flying.drag_k,
-                });
-            }
-            commands.entity(entity).despawn();
         } else {
             shell.projectile.velocity = Vec3::from(step.direction) * step.speed;
+            if shell.projectile.flies_free()
+                && !solids.ahead_of(step.position, shell.projectile.velocity)
+            {
+                // Nothing more can come of this flight, so nobody is told: a client's copy flies
+                // on and ends by itself (`path::present`), and even the sandbox has nothing to
+                // inspect.
+                commands.entity(entity).despawn();
+            }
         }
     }
 
@@ -4159,18 +4152,14 @@ fn walk_field(
     context: &resolve::ResolveContext<'_, '_, '_>,
     is_box: &dyn Fn(Entity) -> bool,
 ) -> Vec<SpallRay> {
-    use crate::cost::stages::{Stage, Stages, Work};
+    use crate::cost::stages::Work;
     let world = context.world;
     let weight = 1.0 / spread.directions_count() as f32;
     let within = |collider: Entity| world.volume_of(collider).is_some();
-    let reach = {
-        let _leaf = Stages::start(world.stages.as_deref(), Stage::FieldReach);
-        match throw.inside {
-            Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
-            None => resolve::FieldReach::of_throw(context, &within, throw.origin),
-        }
+    let reach = match throw.inside {
+        Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
+        None => resolve::FieldReach::of_throw(context, &within, throw.origin),
     };
-    let _leaf = Stages::start(world.stages.as_deref(), Stage::FieldWalk);
     world.count(Work::FieldThrows, 1);
     world.count(Work::FieldReached, reach.hard_count());
     let mut rays = Vec::with_capacity(spread.directions_count());

@@ -599,14 +599,18 @@ Rejected for the margin's job:
 - **Ceiling.** Admitted, not derived: launch speed is impulse over mass with no ceiling
   (`debris/launch.rs:73`).
 - **Below the floor, simulation ends.** One law for everything:
-  - rounds retire below `PlayArea.floor_m` (W2);
+  - a round's copy on a client ends below `PlayArea.floor_m` (`ballistics::path::present`, W2);
   - debris pieces retire there (W3), logged with their speed. Construction chunks publish dust
     entries and a carrier retirement tick, so the shared cursor owns their disappearance. Live
     bodies still never exceed the breakable chunks. Logged escapes inform authored vertical bounds
     and containment diagnosis.
   - A tank below the floor is a broken invariant, since the wall holds hulls (W1d's witnesses). It
     panics, naming the tank.
-- No side retire: a round leaving a concave polygon can re-enter across a notch.
+- **A flight ends on the server when nothing solid lies ahead of it** (`MapManifest::solid_bounds`):
+  past a side of the terrain square and not heading back, or below the floor and not climbing, with
+  no fuze running. The square, not the polygon: a round lands on terrain beyond the play area, and
+  one leaving a concave polygon can re-enter across a notch. Nobody is told; the client's copy flies
+  on over the outland to its own end, which is where a hit on the drawn outland belongs (#280).
 
 **Load gate.** In `map::load` after the constructions resolve (R6), refusing before play and naming
 the file, the field and the fix.

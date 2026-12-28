@@ -113,8 +113,7 @@ pub fn run() {
     app.add_plugins(crate::shot_trace::server_plugin);
     super::shot_transport::install_server(&mut app);
     super::shot_explanation::install_server(&mut app);
-    // Every strike's hull mark, recorded on the struck root and replicated whole.
-    crate::hull_marks::plugin(&mut app);
+    super::hull_marks::install_server(&mut app);
     // Lightyear visibility hooks require `ReplicationSender` on each remote link.
     app.add_observer(attach_replication_sender);
 
@@ -1255,7 +1254,7 @@ fn spawn_player_tank(
             ),
             (
                 RespawnState::default(),
-                // Born empty in the spawn bundle, public, replicated whole.
+                // Born empty in the spawn bundle, public.
                 HullMarks::default(),
                 // Clients build their own local skeleton; replicate only root state.
                 DisableReplicateHierarchy,

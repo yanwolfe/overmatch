@@ -1,7 +1,7 @@
 # How a machine gun's rounds reach the other players (design, 2026-12-27)
 
 Subject: the game's fire presentation; rounds are game state only. Question: #390, and item 4 of `codebase-patterns-2026-12-27.md`.
-Labels: MEASURED (source named), READ (in the code or library source), DERIVED (worked out from READ facts), GUESS. Sections 1 to 6 were written before any run and describe the code before this change; sections 7 and 8 are measured.
+Labels: MEASURED (source named), READ (in the code or library source), DERIVED (worked out from READ facts), GUESS. Sections 1 to 6 were written before any run and describe the code before this change; sections 7 to 9 are measured.
 
 **Verdict.** Send every machine-gun round exactly like the main gun's, and drop the shooter's entity from that message. It is plainly better than today's way and than a start and stop. It replaces a decision the owner made in November, so it needs their word. The first check has been run and does not refute it (section 7).
 
@@ -150,8 +150,35 @@ The owner's condition for building this: "simpler and about as cheap to simulate
 | The fire's bytes, 8 / 30 (kB/s) | 149 / 489 | 136 / 444 | 153 / 463 |
 
 1. **The announcement meets the condition.** At the same rate the step costs what it did or slightly less, the fire's bytes fall by about a tenth, the client's intake by about a quarter, and some 1,400 lines go.
-2. **The rate does not come free.** 850 a minute costs 0.5 ms a step with 8 tanks firing and 2.3 to 3.0 ms with all 30, more than the spread. It is the price of about a quarter more rounds in flight: the new code at 640 costs what today's does. So the sheet holds 640 as a stand-in, and the gun gets its 850 when a round costs the server less. On the slower machine a match with all 30 firing falls behind its clock already today, and further at 850.
+2. **The rate does not come free.** 850 a minute costs 0.5 ms a step with 8 tanks firing and 2.3 to 3.0 ms with all 30, more than the spread. It is the price of about a quarter more rounds in flight: the new code at 640 costs what today's does. So the sheet held 640 until a round cost the server less (section 9). On the slower machine a match with all 30 firing falls behind its clock already today, and further at 850.
 3. **Start and stop would not save it.** The server flies every round in every design. It would save the announcements only: 7 kB/s with 8 tanks firing at 640 a minute, 9 at 850; 25 and 32 with all 30 (DERIVED, 50 and 53 B a round).
-4. **Section 2 is wrong about the rest.** The fire's bytes that are not announcements come to 0.8 to 1 kB a round (DERIVED from the table), not the 103 to 169 B of one path. What they consist of is not measured.
+4. **Section 2 is wrong about the rest.** The fire's bytes that are not announcements come to 0.8 to 1 kB a round (DERIVED from the table), not the 103 to 169 B of one path. Section 9 says what they are.
 
 Not covered: loss in a full match (section 7 has it for one client), real distance to the server, falling houses during the fire.
+
+## 9. What a round costs the server, and two cures (MEASURED 2026-12-28)
+
+Where it lay, in section 8's match at 640 a minute with all 30 firing (run 52282653229):
+
+- **The step** took 14.2 ms more than with nobody firing, 13.0 of them the march of the rounds. 7.5 ms (DERIVED) of that went to rounds that had left the terrain and still fell about 300 steps to the floor under the map: 79 % of all rounds in the air. Hits took 3.3 ms, the rest of the flight 2.1.
+- **The bytes:** 457 kB/s of fire to one client, 271 of them hull marks, because each hit sent the tank's whole record of 50 again, and 123 the rounds' paths and ends.
+
+The cures: a round ends on the server when nothing it can still meet lies ahead of it (`MapManifest::solid_bounds`), and a client is sent only the new marks on a hull (`net::hull_marks`). Measured beside a match like a real one: the 30 tanks spread over the whole village, each firing at a tank 320 to 590 m off in bursts of 1, 1.5 or 2 s, one every 5 s, all 30 at it. The stats' clock for each round is out of every column.
+
+| Run 52301031369, 3 starts | Before #390, 640 | Section 8's, 640 | Both cures, 640 | **Both cures, 850** |
+|---|---|---|---|---|
+| Server step, 8 tanks firing (ms) | 9.27 ± 0.21 | 9.09 ± 0.23 | 8.46 ± 0.10 | **8.88 ± 0.39** |
+| Server step, 30 firing (ms) | 16.98 ± 0.13 | 16.90 ± 0.62 | 11.77 ± 0.71 | **12.86 ± 0.37** |
+| Server step, like a match (ms) | 10.38 ± 0.17 | 10.33 ± 0.41 | 10.25 ± 0.13 | **10.68 ± 0.19** |
+| 99 steps in 100 are within, 8 / 30 / match (ms) | 17.7 / 29.5 / 18.3 | 16.7 / 28.9 / 18.0 | 16.3 / 23.7 / 17.9 | 17.9 / 26.0 / 19.1 |
+| Longest step, 8 / 30 / match (ms) | 23.6 / 38.5 / 27.9 | 23.6 / 38.2 / 25.4 | 25.7 / 30.1 / 25.5 | 29.7 / 35.0 / 27.4 |
+| To one client, 8 / 30 / match (kB/s) | 223 / 589 / 208 | 201 / 517 / 183 | 111 / 201 / 124 | 122 / 243 / 145 |
+| Rounds fired a second, 8 / 30 / match | 132 / 494 / 187 | 132 / 494 / 187 | 132 / 494 / 187 | 168 / 630 / 246 |
+
+Nobody firing: 6.1 to 6.4 ms and 60 kB/s in every column.
+
+1. **At 850 a step costs less than it did before #390**, by 0.4 ms with 8 tanks firing (inside the spread) and 4.1 ms with all 30. So the gun has its own rate.
+2. **In a match 850 costs 0.3 ms a step more** than before #390, 0.4 more than 640. Most rounds there hit something, and the first cure saves only rounds that miss everything. The bytes fall by 30 % all the same.
+3. **What is left is the hits.** The longest steps are those in which many rounds meet armour at once: about 100 in one step, some 0.17 ms each (DERIVED). At 850 more of them fall together, which is why the longest step with 8 firing grew.
+
+Not covered: what section 8 does not cover either.
