@@ -14,7 +14,6 @@
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
 use bevy::prelude::{Component, FloatExt};
-use firewheel::channel_config::{ChannelConfig, ChannelCount};
 use firewheel::collector::ArcGc;
 use firewheel::diff::{Diff, Patch};
 use firewheel::event::ProcEvents;
@@ -22,11 +21,10 @@ use firewheel::node::{
     AudioNode, AudioNodeInfo, AudioNodeProcessor, ConstructProcessorContext, EmptyConfig,
     NodeError, ProcBuffers, ProcExtra, ProcInfo, ProcessStatus,
 };
-use firewheel::sample_resource::SampleResource;
 use serde::Deserialize;
 
 use super::super::mix::{EngineMix, Pitch, mix};
-use super::super::synth::{InSteps, Note, STEP, TOLD_FOLLOWS_S, goes, passes, rate};
+use super::super::synth::{Clip, InSteps, Note, STEP, TOLD_FOLLOWS_S, gives, goes, passes, rate};
 use super::super::tracks::synth::STILL;
 use crate::checked::{Amount, Finite};
 use crate::spec::Sings;
@@ -49,7 +47,7 @@ const READ: usize = FASTEST * STEP + 5;
 pub(in crate::sfx) struct Reel {
     /// Samples before its start and after its end, so that a read never has to turn around.
     pub lead: usize,
-    pub sound: ArcGc<dyn SampleResource + Send + Sync>,
+    pub sound: Clip,
 }
 
 impl Reel {
@@ -281,12 +279,7 @@ impl AudioNode for EngineNode {
     type Configuration = EmptyConfig;
 
     fn info(&self, _config: &Self::Configuration) -> Result<AudioNodeInfo, NodeError> {
-        Ok(AudioNodeInfo::new()
-            .debug_name("engine")
-            .channel_config(ChannelConfig {
-                num_inputs: ChannelCount::ZERO,
-                num_outputs: ChannelCount::new(PORTS as u32).expect("four are under the most"),
-            }))
+        Ok(gives::<PORTS>("engine"))
     }
 
     fn construct_processor(

@@ -82,6 +82,12 @@ pub(super) struct Recordings<T: Send + Sync + 'static> {
     pub ground_dirt: T,
     pub ground_mud: T,
     pub rumble: T,
+    pub traverse_knock: T,
+    pub traverse_electric: T,
+    pub traverse_oil: T,
+    pub traverse_pump: T,
+    pub traverse_teeth: T,
+    pub traverse_ring: T,
 }
 
 impl<T: Send + Sync + 'static> Recordings<T> {
@@ -137,6 +143,12 @@ impl<T: Send + Sync + 'static> Recordings<T> {
             ground_dirt: to(&self.ground_dirt),
             ground_mud: to(&self.ground_mud),
             rumble: to(&self.rumble),
+            traverse_knock: to(&self.traverse_knock),
+            traverse_electric: to(&self.traverse_electric),
+            traverse_oil: to(&self.traverse_oil),
+            traverse_pump: to(&self.traverse_pump),
+            traverse_teeth: to(&self.traverse_teeth),
+            traverse_ring: to(&self.traverse_ring),
         }
     }
 }
@@ -217,6 +229,14 @@ impl Clips {
             }
         })
     }
+}
+
+/// `Bank` is still to be put together. A run nobody sits at has nothing to make it of.
+pub(super) fn to_gather<Bank: Resource>(
+    bank: Option<Res<Bank>>,
+    unattended: Option<Res<Unattended>>,
+) -> bool {
+    bank.is_none() && unattended.is_none()
 }
 
 /// A clip that ends as it starts.

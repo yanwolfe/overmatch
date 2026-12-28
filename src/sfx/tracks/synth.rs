@@ -4,7 +4,6 @@
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
 use bevy::prelude::{Component, FloatExt};
-use firewheel::channel_config::{ChannelConfig, ChannelCount};
 use firewheel::collector::ArcGc;
 use firewheel::diff::{Diff, Patch};
 use firewheel::dsp::volume::db_to_amp;
@@ -13,10 +12,11 @@ use firewheel::node::{
     AudioNode, AudioNodeInfo, AudioNodeProcessor, ConstructProcessorContext, EmptyConfig,
     NodeError, ProcBuffers, ProcExtra, ProcInfo, ProcessStatus,
 };
-use firewheel::sample_resource::SampleResource;
 
 use super::super::mix::{Mix, TracksMix, mix};
-use super::super::synth::{InSteps, Note, STEP, TOLD_FOLLOWS_S, goes, rate};
+use super::super::synth::{
+    Clip, FASTEST, InSteps, Loop, Note, READ, STEP, TOLD_FOLLOWS_S, gives, goes, play, rate,
+};
 use crate::checked::{Amount, Positive, Share};
 use crate::sight::SightMode;
 use crate::vfx::ViewRng;
@@ -35,18 +35,11 @@ const SHAKE: usize = 4;
 const PIECES: usize = 96;
 /// Resolution: bumps under the wheels at once. The next one waits to be met until one has gone.
 const UNDER: usize = 8;
-/// Resolution: the most a piece is played faster than recorded, a bound on what one step reads.
-pub(in crate::sfx) const FASTEST: usize = 2;
-/// The samples one step reads: its own at the fastest, one for a start between two samples and one
-/// for the far end of the last.
-const READ: usize = FASTEST * STEP + 2;
 /// Resolution: m/s. Slower than this nothing is heard to move, and the node rests.
 pub(in crate::sfx) const STILL: f32 = 0.01;
 /// Resolution: s. What is no longer heard goes over this long, and comes back as slowly: at once, it
 /// clicks.
 const FADES_S: f32 = 0.3;
-
-pub(super) type Clip = ArcGc<dyn SampleResource + Send + Sync>;
 
 /// The recordings, of which the game has several takes each.
 pub(in crate::sfx) struct Recorded {
@@ -148,12 +141,7 @@ impl AudioNode for TracksNode {
     type Configuration = EmptyConfig;
 
     fn info(&self, _config: &Self::Configuration) -> Result<AudioNodeInfo, NodeError> {
-        Ok(AudioNodeInfo::new()
-            .debug_name("tracks")
-            .channel_config(ChannelConfig {
-                num_inputs: ChannelCount::ZERO,
-                num_outputs: ChannelCount::new(PORTS as u32).expect("five are under the most"),
-            }))
+        Ok(gives::<PORTS>("tracks"))
     }
 
     fn construct_processor(
@@ -230,52 +218,6 @@ impl Pieces {
             piece.at += f64::from(piece.speed) * (frames - from) as f64;
             piece.at < piece.clip.len_frames() as f64
         });
-    }
-}
-
-/// Adds the samples `around` to `out`, on straight lines between them, from `begins` on at `speed`, as
-/// the level goes from one of `levels` to the other. Its place is a whole number of 1/65,536 of a
-/// sample: kept as a float, and turned into a place each time, it took twice as long (MEASURED on
-/// hosted Linux and Windows).
-fn play(around: &[f32; READ], begins: f32, speed: f32, levels: [f32; 2], out: &mut [f32]) {
-    const SAMPLE: f32 = 65_536.0;
-    let (mut at, on) = ((begins * SAMPLE) as u32, (speed * SAMPLE) as u32);
-    let [mut level, to] = levels;
-    let grows = (to - level) / out.len() as f32;
-    for out in out {
-        let (near, past) = ((at >> 16) as usize, (at & 0xffff) as f32 / SAMPLE);
-        *out += level * around[near].lerp(around[near + 1], past);
-        at += on;
-        level += grows;
-    }
-}
-
-/// A recording whose end meets its start, and how loud it was a step ago.
-struct Loop {
-    at: f64,
-    level: f32,
-}
-
-impl Loop {
-    /// Adds `frames` of `clip` to `out`, on its way to `level`.
-    fn add(&mut self, clip: &Clip, speed: f32, level: f32, out: &mut [f32]) {
-        let was = std::mem::replace(&mut self.level, level);
-        if was <= 0.0 && level <= 0.0 {
-            return;
-        }
-        let (frames, length) = (out.len(), clip.len_frames() as usize);
-        let first = self.at as usize;
-        let mut around = [0.0; READ];
-        let mut filled = 0;
-        while filled < READ {
-            let from = (first + filled) % length;
-            let until = READ.min(filled + length - from);
-            clip.fill_buffers(&mut [&mut around], filled..until, from as u64);
-            filled = until;
-        }
-        let begins = (self.at - first as f64) as f32;
-        play(&around, begins, speed, [was, level], out);
-        self.at = (self.at + f64::from(speed) * frames as f64) % length as f64;
     }
 }
 
@@ -359,10 +301,6 @@ impl Tracks {
                 })
                 .collect(),
         });
-        let quiet = || Loop {
-            at: 0.0,
-            level: 0.0,
-        };
         let outside = mix.seats.of(SightMode::ThirdPerson);
         let mut tracks = Self {
             law,
@@ -376,9 +314,9 @@ impl Tracks {
             belts_move: Moves(false),
             hull_moves: Moves(false),
             bumps: Vec::with_capacity(UNDER),
-            dirt: quiet(),
-            mud: quiet(),
-            rumble: quiet(),
+            dirt: Loop::default(),
+            mud: Loop::default(),
+            rumble: Loop::default(),
             hull: [0, 1].map(|n| {
                 let ((hz, rings), level) = (law.hull_notes.0[n], law.hull_note_levels.0[n]);
                 Note::new(hz.0, rings.0, level.0)
@@ -408,7 +346,7 @@ impl Tracks {
         self.pieces.sounding.clear();
         self.bumps.clear();
         for bed in [&mut self.dirt, &mut self.mud, &mut self.rumble] {
-            bed.level = 0.0;
+            *bed = Loop::default();
         }
         // Of one that stands nothing sounds that could click: it pulls away as loud as any.
         if self.node.heard && !self.belts_move.0 && !self.hull_moves.0 {
@@ -719,14 +657,8 @@ impl AudioNodeProcessor for Tracks {
 
 #[cfg(test)]
 pub(super) mod fixture {
-    use bevy_seedling::prelude::AudioSample;
-
     use super::*;
-    use crate::sfx::output::RATE;
-
-    pub(in super::super) fn clip(samples: Vec<f32>) -> Clip {
-        AudioSample::new(vec![samples], RATE).get()
-    }
+    use crate::sfx::synth::clip;
 
     /// Recordings of silence, but for what `heard` puts in their place.
     pub(in super::super) fn recorded(heard: impl FnOnce(&mut Recorded)) -> ArcGc<Recorded> {
@@ -748,8 +680,9 @@ pub(super) mod fixture {
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{clip, recorded};
+    use super::fixture::recorded;
     use super::*;
+    use crate::sfx::synth::clip;
 
     const LINKS_ROUND: usize = 50;
     const PITCH_M: f32 = 0.125;
@@ -1063,32 +996,6 @@ mod tests {
                 );
             }
             assert!(sounds, "{belts:?}, {rolls}");
-        }
-    }
-
-    /// A loop goes round without a seam, whatever its length and speed. Mutants: one that starts over
-    /// at its first sample, or reads silence past its end.
-    #[test]
-    fn a_loop_has_no_seam() {
-        let turns = |n: f32| (TAU * n / 100.0).sin();
-        for length in [100_u16, 1000] {
-            let wave = clip((0..length).map(|n| turns(f32::from(n))).collect());
-            let speed = 1.3;
-            let mut bed = Loop {
-                at: 0.0,
-                level: 1.0,
-            };
-            for step in 0..40 {
-                let mut out = [0.0; STEP];
-                bed.add(&wave, speed, 1.0, &mut out);
-                for (n, heard) in out.into_iter().enumerate() {
-                    let ought = turns(speed * (step * STEP + n) as f32);
-                    assert!(
-                        (heard - ought).abs() < 0.01,
-                        "{step}, {n}: {heard}, {ought}"
-                    );
-                }
-            }
         }
     }
 }

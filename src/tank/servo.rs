@@ -63,6 +63,15 @@ enum PowerSource {
     Electric { power_w: Sourced<f32> },
 }
 
+/// The kind of a servo's motor.
+#[cfg(any(test, feature = "audio"))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Motor {
+    /// Fed by the engine, and still when the crank is.
+    OnTheCrank,
+    Electric,
+}
+
 impl PowerSource {
     /// The power (W) the motor has; `engine_w` answers what the engine gives.
     fn supply_w(self, engine_w: impl FnOnce() -> f32) -> f32 {
@@ -165,16 +174,16 @@ impl ServoSpec {
         self.role
     }
 
-    /// Its motor lives on the engine's crank.
-    #[cfg(test)]
-    pub(crate) fn engine_powered(&self) -> bool {
-        matches!(
-            self.drive,
-            ServoDrive::Powered {
-                power: PowerSource::Engine { .. },
-                ..
-            }
-        )
+    /// What turns it, or None where only a hand does.
+    #[cfg(any(test, feature = "audio"))]
+    pub(crate) fn motor(&self) -> Option<Motor> {
+        match self.drive {
+            ServoDrive::Hand { .. } => None,
+            ServoDrive::Powered { power, .. } => Some(match power {
+                PowerSource::Engine { .. } => Motor::OnTheCrank,
+                PowerSource::Electric { .. } => Motor::Electric,
+            }),
+        }
     }
 
     /// Authored travel window converted to runtime radians; `None` means continuous rotation.
