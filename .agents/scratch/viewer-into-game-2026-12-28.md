@@ -1,18 +1,18 @@
 # The tank viewer in the game's Garage: what comes first (#488)
 
-Subject: how the game draws a tank and shows its damage model, game state only. Status: 28 December 2026. The first slice is ordered and on paper below; the rest is a proposal and rests. The page (`tmp/art/viewer/index.html`, local) stays the reference for how the eye feels.
+Subject: how the game draws a tank and shows its damage model, game state only. Status: 28 December 2026. The first slice is ordered and on paper below; the rest is a proposal and rests. **The eye waits for the owner's decision**: they found the page's gliding one overcomplicated (28 December) and choose after seeing a plain page. The gliding eye for the Garage is built and parked on `park/eye`; the first slice stands on the eye the Garage has today.
 
 ## First slice: the armour, standing still
 
 The owner, 28 December: "focus on the static half (armor inspection in the garage), and then the log can build on top of it".
 
-**What the player sees and presses.** The Garage opens as today. A drag turns round the tank, the wheel comes nearer to what lies under the mouse, a drag with the right button moves aside, a click glides to that spot. A button **Armour** beside the tank's name takes everything off but its main armour; there, pointing at a plate says three things by the mouse:
+**What the player sees and presses.** The Garage opens as today, and one looks round the tank as today. A switch **Tank | Armour** takes everything off but the main armour. There, pointing at a plate shows a label by the mouse (the page `tmp/art/viewer/armour-label.html`, local, is its model):
 
-> **Upper front plate**
-> 100 mm thick
-> 131 mm along your line of sight
+- the plate's name and its steel: "Upper side, rolled steel";
+- two icons with a number each: how thick the plate is, and how much of it lies along the line of sight;
+- a small upright cut through the armour along that line, always at one scale, with the line drawn through it.
 
-(The numbers here are an example.) Escape goes one step back: from close up to the whole tank, then to the dressed tank. Nothing else: no firing, no colours, no inside, no cards.
+Escape goes back to the dressed tank. Nothing else: no firing, no colours, no inside, no cards.
 
 **What it stands on**
 
@@ -21,8 +21,10 @@ The owner, 28 December: "focus on the static half (armor inspection in the garag
 | Which part is main armour | `Tier::of` (`pen_cam/view.rs`), by the tank's data | Reuse: it moves out of the X-ray's folder |
 | Pose of each plate on the stand | `NodeGeometry`'s root pose, as `Reach::of` reads it (`garage/stand.rs`) | Reuse |
 | What the mouse meets, and how thick | `trimesh_collider` (`bake.rs`): each plate's own closed shape, the one a round meets, cached with the `Kind` | Small |
-| The eye | `eye.js`, for its feel | New, in place of the walk |
+| The eye | The walk of today | None |
 | Names of plates | Nothing | New: a file of words per tank |
+| The steel's word | The material's data (`materials.ron`) | New: one word a material |
+| The cut | The same closed shapes, those within 40 cm of the spot | New: a plane through triangles, painted into one small picture when the mouse or the eye has moved |
 
 **No second world.** The Garage holds the tank's `Kind`, and that holds every plate's shape. A line from the mouse is cast at each main plate; the nearest hit is the plate, and its name comes with it. Straight through: from that spot inward against the face's normal until the line leaves the same plate. Along the look: the same along the line. Geometric millimetres of that one plate, the glossary's line-of-sight thickness; no material factor and no second plate behind. `HardBodies::cast` would do the same sum, but it is all bodies in one mesh, engine and wheels included, and cannot say which one it met.
 
@@ -30,13 +32,23 @@ The owner, 28 December: "focus on the static half (armor inspection in the garag
 
 1. **The rest: gone, or faint?** *Gone*: hidden parts cost nothing to draw, so the view draws less than the dressed tank, on a LOW that has no room to spare; the hull then hangs over the floor without its tracks. *Faint*: the X-ray's look keeps the outline, for two more full pictures a frame (its masks). **I take gone**, and look at it before deciding about faint. `slice_material` is for cutting and is not needed.
 2. **Where the names live.** *In the sheet* (`main: true` gets a name): one file, but the sheet is part of what client and server must hold alike (`content_digest`), so a corrected word needs a new server. *A file of words* (`<tank>.words.ron`), read by the client alone like `<tank>.livery.ron`: a word is fixed by a client release, and cards and their text go there later. **I take the file of words.** A main plate without a name, or a name without a plate, is refused before play. The words exist on the page; the tank threads match them to the 60 or so plates of each sheet.
-3. **How far the eye goes.** `room.glb` keeps only what is seen from the walk's rectangle, 1.15 to 2.4 m up, and the yard is cut for looks at the tank's middle (`export_room.py`, `seen`, `check_sightlines`). *Inside those limits* nothing is baked again, but the roof of a Tiger, 3 m up, is never seen, and a look past the tank through the doorway may meet the yard's edge. *Higher*, to 3.6 m, under the lamp at 4.23: the exporter tests a space in place of a line, and the room is baked again, a quarter of an hour. **I take higher, second**: first the eye within today's limits, so its feel is judged early, then the bake in the same lane. The view from straight above stays out of reach.
+3. **What lies behind a plate.** *A number* ("behind it: 60 mm") needs a rule for what still counts as behind, since the line goes on and meets the tank's far wall too. **The cut shows it instead**, and no rule is needed (the owner, 28 December).
 
-**Deleted:** the walk: `Eye`'s place on a line, `Walk`'s edges and lengths, the two numbers of `drag`, the refusal of a tank too near the line (`crowding_corner`), and their tests. The rectangle stays, as the space the eye may be in. A capture plan's stop then names a place and what it looks at.
+**How far the eye goes** waits with the eye. Today it stays where `room.glb` was baked for, 1.15 to 2.4 m up; the roof of a Tiger, 3 m up, is never seen. Up to 3.6 m, under the lamp at 4.23, the room has to be baked again, a quarter of an hour.
 
-**Lands with it:** the eye's numbers in `room.ron` as `Taste`, taken from the page. Tests: a plate of known thickness reads it square on and more at a slant; no eye leaves its space, whatever the hand does.
+**Tests:** a plate of known thickness reads it square on and more at a slant.
 
-**Not known:** what the hull looks like without the rest (holes where wheels and drives sit); how the eye behaves very close, where on the page it can pass through a plate; the time of the casts, some 60 shapes a frame. And two plates one behind the other (the mantlet before the turret front): the tip should say that more stands behind, and how thick, but a line goes on through the tank and meets its far wall too, so what counts as behind needs a rule that is no tuned distance. If it takes more than a second hit of the same cast and a line in the tip, it stays out of the slice.
+**Not known:** what the hull looks like without the rest (holes where wheels and drives sit); the time of the casts, some 60 shapes a frame, and of the cut (on the page under 1 ms as a rule, 7 ms at worst, MEASURED in the browser). At a rounded lip, as on the T-34's cast turret, straight in from the face runs along the steel and reads too thick at about one point in fifty (MEASURED on the page); the rule for the plain thickness has to hold there too.
+
+### The second column: all the way in (#558)
+
+One cast yields the main plates on the line in order, each with where the line enters and leaves; the first is *this piece*. The second column reads the same list, so nothing is cast twice. It comes when the tanks have their compartments. PROPOSAL:
+
+1. **Name: compartment** (the crew's, the engine's). Not "room": that is the Garage's (`garage/room.rs`, `room.glb`).
+2. **In the model:** a closed mesh node of its own, under the turret or the hull, wearing no material; so it is never matter, and neither drawn nor met.
+3. **In the sheet:** `compartments: { "<node>": Crew | Engine }` in `shared`, beside `colliders`, since server and client must hold the same. The page's packs name the same objects.
+4. **In the game:** the tank's compile step puts them into the `Kind` as closed shapes with their node, built like the plates' (`trimesh_collider`). One question is asked of them: is this point inside, and where does a line enter? The label is the first to ask; a blast over an open vehicle and sound inside can ask the same.
+5. **Refused before play:** a mesh that is not closed, a node that wears a material or is also a volume, a tank without a crew compartment, a crew box whose middle lies in none.
 
 ## Later: the whole viewer
 
