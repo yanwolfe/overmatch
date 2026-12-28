@@ -88,7 +88,7 @@ into `--out`; without it every contact runs in turn, each into `--out/NAME`. A d
 one contact.
 
 The proving ground is a row of plain walls on kalinovo's level ground, each a construction of its
-own (`tools/constructions/wall_*.wall.ron`):
+own (`tools/constructions/wall_*.building.ron`):
 
 | instance | at (x, z) | what | passes (the hull's travel) |
 |---|---|---|---|

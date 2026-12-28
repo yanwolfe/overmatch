@@ -855,7 +855,7 @@ fence (wall_boards) and the shipped houses (house_1, hall_1)
 
 Subject: the game's building destruction model, game state only.
 
-**Default — 1.6 m** (`TIMBER_PITCH_M`, a `Resolution`). A member `L` long is cut square to its
+**Default — 1.6 m** (`timber` in each building's file, a `Resolution`). A member `L` long is cut square to its
 grain into `round(L / 1.6)` lengths, one site drawn anywhere in each `n`-th (`wander` 1.0, a
 `Taste`), so pieces run 0.6 to 3.0 m and a member under 2.4 m stays whole (DERIVED, design
 section 1). A member snaps only at a cut, and the server pays per piece.
@@ -876,10 +876,10 @@ boards come off a rammed house as chains: a board that bridges a gap under a tra
 because no cut lies near the track reads as the pitch too coarse; a heap of short stubs reads as
 too fine, and the server's tick says what finer costs.
 
-**Revert cost.** One constant and a rebake (`tools/src/construction/spec.rs`, then
-`bake-constructions`); the map digest moves with the baked files.
+**Revert cost.** One number a building and a rebake (`bake-constructions`); the map digest moves with
+the baked files.
 
-**Lives in.** `tools/src/construction/spec.rs` (`TIMBER_PITCH_M`, `BuildingCut::Lengths`),
-`tools/src/construction/fracture.rs` (`Pattern::Lengths`), `tools/constructions/`
-(`wall_boards.wall.ron`, `house_1.house.ron`, `hall_1.house.ron`),
+**Lives in.** `tools/constructions/` (`timber` in `wall_boards`, `house_1` and
+`hall_1.building.ron`), `tools/src/construction/building.rs` (`Cut::Lengths`),
+`tools/src/construction/fracture.rs` (`Pattern::Lengths`),
 `.agents/scratch/timber-fracture-design-2026-12-11.md` (sections 1, 3 and 5).

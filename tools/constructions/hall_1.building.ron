@@ -1,0 +1,63 @@
+// `hall_1`, the village hall: one storey of solid brick in three rooms under a framed timber roof.
+// Frame and fields as `house_1.building.ron`, and what that file sources (the wall, its foundation
+// and courses, the plates, the boards) is as there.
+Building(
+    id: "hall_1",
+    foundation_y_m: -0.45,
+    foundation_attachment: "mortared",
+    piece_m: (0.8, Resolution("the village house's")),
+    timber: (pitch_m: (1.6, Resolution("the village house's")), wander: (1.0, Taste("timber break look, the village house's"))),
+    // ASSUMED construction, every section and spacing Unknown (settled by a span table for the
+    // period's softwood rafters and beams over these spans): 100 x 200 mm rafters at up to 1.0 m,
+    // their tails 0.1 m past the wall, on a 150 x 250 mm ridge beam that spans from wall to wall, 6 m
+    // at most. The beam carries the rafters' heads, so the hall has no ties.
+    parts: [
+        (name: "ridge", material: "Wood", cut: Lengths),
+        (name: "plate", material: "Wood", cut: Lengths),
+        (name: "rafter", material: "Wood", cut: Lengths),
+        (name: "board", material: "Wood", cut: Boards(width_m: (0.4, Resolution("the village house's")))),
+        (name: "wall", material: "Brick", cut: Cells(keep_share: (0.82, Taste("masonry break look, the village house's")), lean: ((0.3, 0.6), Taste("masonry break look, the village house's"))), gives_way_to: ["ridge"]),
+    ],
+    laid: [
+        // Taste, the plan: 12 m by 16 m, the eaves at 3.15 m; a 6 m middle room between two of
+        // 4.75 m; a window 1.0 m wide from 0.9 m to 2.25 m at each end of the long walls, and a
+        // doorway 2.0 m wide and 2.25 m high through the middle of every wall across the ridge.
+        Wall(name: "east", part: "wall", from: (5.875, -8.0), to: (5.875, 8.0), thick_m: 0.25, foot_m: -0.45, top: At(3.15), openings: [(along_m: (1.5, 2.5), up_m: (0.9, 2.25)), (along_m: (13.5, 14.5), up_m: (0.9, 2.25))]),
+        Wall(name: "west", part: "wall", from: (-5.875, -8.0), to: (-5.875, 8.0), thick_m: 0.25, foot_m: -0.45, top: At(3.15), openings: [(along_m: (1.5, 2.5), up_m: (0.9, 2.25)), (along_m: (13.5, 14.5), up_m: (0.9, 2.25))]),
+        Wall(name: "north", part: "wall", from: (-5.75, 7.875), to: (5.75, 7.875), thick_m: 0.25, foot_m: -0.45, top: Under("roof"), openings: [(along_m: (4.75, 6.75), up_m: (0.0, 2.25))]),
+        Wall(name: "south", part: "wall", from: (-5.75, -7.875), to: (5.75, -7.875), thick_m: 0.25, foot_m: -0.45, top: Under("roof"), openings: [(along_m: (4.75, 6.75), up_m: (0.0, 2.25))]),
+        Wall(name: "inner_north", part: "wall", from: (-5.75, 3.0), to: (5.75, 3.0), thick_m: 0.25, foot_m: -0.45, top: Under("roof"), openings: [(along_m: (4.75, 6.75), up_m: (0.0, 2.25))]),
+        Wall(name: "inner_south", part: "wall", from: (-5.75, -3.0), to: (5.75, -3.0), thick_m: 0.25, foot_m: -0.45, top: Under("roof"), openings: [(along_m: (4.75, 6.75), up_m: (0.0, 2.25))]),
+        Wall(name: "east/plate", part: "plate", from: (5.875, -8.0), to: (5.875, 8.0), thick_m: 0.25, foot_m: 3.15, top: Under("roof")),
+        Wall(name: "west/plate", part: "plate", from: (-5.875, -8.0), to: (-5.875, 8.0), thick_m: 0.25, foot_m: 3.15, top: Under("roof")),
+        // One beam to a room, meeting over the inner walls.
+        Wall(name: "ridge_south", part: "ridge", from: (0.0, -8.0), to: (0.0, -3.0), thick_m: 0.15, foot_m: 4.48, top: Under("roof")),
+        Wall(name: "ridge_middle", part: "ridge", from: (0.0, -3.0), to: (0.0, 3.0), thick_m: 0.15, foot_m: 4.48, top: Under("roof")),
+        Wall(name: "ridge_north", part: "ridge", from: (0.0, 3.0), to: (0.0, 8.0), thick_m: 0.15, foot_m: 4.48, top: Under("roof")),
+        // Taste, a low roof over the wide span: 1 : 4.
+        Roof(
+            name: "roof", from: (0.0, -8.0), to: (0.0, 8.0), across_m: 12.0, eaves_m: 3.25, pitch: (1, 4),
+            ends: (Gable, Gable), past_m: (0.1, 0.3), layers: [
+                (part: "rafter", thick_m: 0.2, rafters: (width_m: 0.1, every_m: 1.0)),
+                (part: "board", thick_m: 0.05),
+            ],
+        ),
+    ],
+    joins: [
+        (parts: ("wall", "wall"), by: "mortared"),
+        (parts: ("wall", "plate"), by: "mortared"),
+        // ASSUMED construction: the ridge beam bedded in its seat in each wall, as a plate on its
+        // own. Laid `resting`, the seat's two upright faces (0.03 m² each) read a pull at rest in one
+        // draft and opened, which the bake refuses; whether that pull is the roof's or the solve's is
+        // not settled (#429).
+        (parts: ("wall", "ridge"), by: "mortared"),
+        (parts: ("rafter", "plate"), by: "rafter_foot_nailed"),
+        (parts: ("rafter", "ridge"), by: "rafter_head_nailed"),
+        (parts: ("rafter", "rafter"), by: "rafter_pair_nailed"),
+        (parts: ("ridge", "ridge"), by: "beam_end_nailed"),
+        (parts: ("board", "rafter"), by: "plank_nailed"),
+        (parts: ("board", "board"), by: "plank_edge_nailed"),
+        // The rafter over a wall laid on its rake, nothing fixing it there.
+        (parts: ("wall", "rafter"), by: "resting"),
+    ],
+)

@@ -4,8 +4,8 @@
 // never in the shipped map: `preview_fir_intact`, left whole, and `preview_fir_broken`, whose foot
 // a bare charge bursts against. Two rounds then strike the house's east roof slope square to it,
 // aimed in the house's own frame (an aim that names no instance): one inside a board
-// (`east/board_5`'s centre) and one across the nailed seam between `east/board_5` and
-// `east/board_6`. The preview's camera stands east of the house looking at the slope, a trunk to
+// (`roof/left/board_2`'s centre) and one across the nailed seam between `roof/left/board_2` and
+// `roof/left/board_3`. The preview's camera stands east of the house looking at the slope, a trunk to
 // either side. From the checkout root, hidden and silent under the machine's build lock:
 //
 //   OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
@@ -13,8 +13,8 @@
 //     scripts/build-lock target/debug/overmatch --offline
 //
 // writes tmp/capture/wood-preview-<second>.png at each frame second, then exits. Aim points
-// are house_1 asset metres read from its bake (board 5's section corners (0.8, 3.475),
-// (0.83, 3.515), (0.96, 3.355), (0.99, 3.395); the seam is its lower edge, shared with board 6);
+// are house_1 asset metres read from its bake (board 2's section corners (0.573, 3.645),
+// (0.603, 3.685), (0.874, 3.419), (0.904, 3.459); the seam is its lower edge, shared with board 3);
 // the slope's outward normal is (0.6, 0.8, 0). Offsets, camera, frame size, times and the rounds
 // are capture configuration (ASSUMED), chosen to frame what the laws do. The charge's mass is too
 // (ASSUMED), chosen for an outcome: the least of 2, 4, 8 and 16 kg at which the laws turn chunks of
@@ -36,11 +36,11 @@
                 toward: (-1.0, 0.0, 0.0),
             )),
             Round(round: "88mm_AP", at: 10.0, aim: (
-                at: (0.895, 3.435, -1.5),
+                at: (0.739, 3.552, -1.5),
                 toward: (-0.6, -0.8, 0.0),
             )),
             Round(round: "88mm_AP", at: 12.0, aim: (
-                at: (0.975, 3.375, 1.5),
+                at: (0.889, 3.439, 1.5),
                 toward: (-0.6, -0.8, 0.0),
             )),
         ],

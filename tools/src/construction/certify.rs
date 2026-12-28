@@ -201,7 +201,7 @@ fn reach(asset: &ConstructionAsset) -> Result<(), String> {
 mod tests {
     use overmatch::construction::schema::SurfaceFrame;
 
-    use super::super::fracture::{Pattern, Planar, PlanarRule};
+    use super::super::fracture::{Pattern, Planar};
     use super::super::geom::tests::cuboid;
     use super::super::spec::{Choice, Job, Piece};
     use super::super::{Spec, assemble, fracture, schema, specs};
@@ -262,10 +262,8 @@ mod tests {
                 // Stated for the piece alone: `cut` below is the fixture's.
                 pattern: Pattern::Planar(Planar {
                     depth: DVec3::Z,
-                    rule: PlanarRule {
-                        pitch_m: Choice(1.0, Job::Fixture("fixture".into())),
-                        keep_share: Choice(1.0, Job::Fixture("fixture".into())),
-                    },
+                    pitch_m: Choice(1.0, Job::Fixture("fixture".into())),
+                    keep_share: Choice(1.0, Job::Fixture("fixture".into())),
                 }),
             }],
             joins: Vec::new(),
