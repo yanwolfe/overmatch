@@ -22,7 +22,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
-from drawn import Look, Patch, Prop, add, leaning, log, prism, round_as, strip, tube  # noqa: E402
+from drawn import Look, Prop, add, leaning, log, prism, round_as, strip, tube  # noqa: E402
 
 SCRIPT = "scripts/prop/fences.py"
 UP = (0.0, 1.0, 0.0)
@@ -212,43 +212,38 @@ def sheet(left_m):
     for i in range(len(line) - 1):
         a = 2 * i
         triangles += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
-    facing = drawn.cross(add(corners[1][0], corners[0][0], -1), add(corners[3][0], corners[0][0], -1))
-    if facing[0] < 0:
-        triangles = [(a, c, b) for a, b, c in triangles]
-    return Patch("weave", None, corners, triangles, 2 * BOW_M)
+    return drawn.both_sides("weave", None, corners, triangles, 2 * BOW_M)
 
 
 # ---- Split stakes ----
 
 
-def split(k, z, dice, ground_m=-0.1, tops_m=SPLIT_TOP_M, x=0.012):
+def split(k, z, dice):
     """One split stake: three-sided, thinner toward its top, cut off at a slant."""
-    top = (x + dice.gauss(0, 0.012), dice.uniform(*tops_m), z + dice.gauss(0, 0.022))
+    x = 0.012
+    top = (x + dice.gauss(0, 0.012), dice.uniform(*SPLIT_TOP_M), z + dice.gauss(0, 0.022))
     cut = drawn.unit((dice.uniform(-0.5, 0.5), 1.0, dice.choice((-1, 1)) * dice.uniform(0.3, 1.4)))
     thick = SPLIT_THICK_M * dice.uniform(0.85, 1.2)
     radii = [thick / 2, thick * 0.42]
-    return tube(f"stake {k}", (0.0, 0.3, z), [(x, ground_m, z), top], radii, 3, dice.random() * 6, cut)
+    return tube(f"stake {k}", (0.0, 0.3, z), [(x, -0.1, z), top], radii, 3, dice.random() * 6, cut)
 
 
-def flat(patch):
-    """A round limb as the one strip that is left of it far away, as thick."""
+def flat(patch, across=(0.0, 0.0, 1.0)):
+    """A round limb of one length as the strip that is left of it far away, as thick."""
+    down = [corner[2][1] for corner in patch.corners]
+    # The corners of its first ring lie level in the picture, the last of them on the first.
+    ring = next(k for k, at in enumerate(down) if at != down[0])
     middles = []
-    sides = len([c for c in patch.corners if c[2][1] == patch.corners[0][2][1]])
-    for ring in (patch.corners[: sides - 1], patch.corners[sides : 2 * sides - 1]):
-        middles.append(tuple(sum(c[0][i] for c in ring) / len(ring) for i in range(3)))
-    return strip(patch.limb, None, middles, (0.0, 0.0, 1.0), [patch.thickness_m * 0.85] * 2)
+    for first in (0, ring):
+        places = [corner[0] for corner in patch.corners[first : first + ring - 1]]
+        middles.append(tuple(sum(place[i] for place in places) / len(places) for i in range(3)))
+    return strip(patch.limb, None, middles, across, [patch.thickness_m * 0.85] * 2)
 
 
 def rails(from_z, to_z, at_m, x, dice):
     for k, y in enumerate(at_m):
         ends = [(x, y + dice.gauss(0, 0.02), z) for z in (from_z, to_z)]
         yield tube(f"rail {k}", (0.0, y, 0.0), ends, [RAIL_THICK_M / 2] * 2, 3, 0.4)
-
-
-def rail_strips(near):
-    for rail in near:
-        ends = [drawn.between(rail.corners[i][0], rail.corners[i + 1][0], 0.5) for i in (0, 4)]
-        yield strip(rail.limb, None, ends, UP, [RAIL_THICK_M * 0.85] * 2)
 
 
 def staked(id_, gone, deg):
@@ -262,7 +257,7 @@ def staked(id_, gone, deg):
     cut = drawn.unit((-0.4, 1.0, 0.0))
     post = tube("post", (0.0, 0.1, 0.0), [(-0.1, -0.3, 0.09), top], [0.055, 0.05], 4, 0.3, cut)
     near = [*stakes, *held, post]
-    far = [*(flat(one) for one in (*stakes, post)), *rail_strips(held)]
+    far = [*(flat(one) for one in (*stakes, post)), *(flat(rail, UP) for rail in held)]
     height = sum(SPLIT_TOP_M) / 2
     prop = Prop(id_, FOOT_M, "staked_in_mud", [web(height, height)], [], WHOLE, SPLIT, near, far)
     return leaning(prop, math.tan(math.radians(deg)), 0.0)
@@ -311,12 +306,12 @@ def gate(id_):
     grain = add(leaf_at(LEAF_LONG_M, 0.0), leaf_at(0.0, 0.0), -1)
     leaf = prism("leaf", foot, top, LONG_M, grain)
 
-    near = [skin]
+    bars, stakes = [], []
     hung = leaf_at(LEAF_LONG_M / 2, 0.5)
-    bars = [(0.05, 0.14, LEAF_LONG_M, 0.14), (0.05, 0.86, LEAF_LONG_M, 0.86), (0.1, 0.16, 2.6, 0.84)]
-    for k, (a, low, b, high) in enumerate(bars):
+    runs = [(0.05, 0.14, LEAF_LONG_M, 0.14), (0.05, 0.86, LEAF_LONG_M, 0.86), (0.1, 0.16, 2.6, 0.84)]
+    for k, (a, low, b, high) in enumerate(runs):
         spine = [leaf_at(a, low, -0.035), leaf_at(b, high, -0.035)]
-        near.append(tube(f"bar {k}", hung, spine, [0.032] * 2, 3, 0.4))
+        bars.append(tube(f"bar {k}", hung, spine, [0.032] * 2, 3, 0.4))
     count = 11
     for k in range(count):
         along = 0.14 + k * (LEAF_LONG_M - 0.24) / (count - 1)
@@ -324,22 +319,11 @@ def gate(id_):
         high = add(high, UP, dice.uniform(-0.07, 0.07))
         cut = drawn.unit((dice.uniform(-1, 1), 1.0, 0.0))
         thick = SPLIT_THICK_M * dice.uniform(0.8, 1.05)
-        near.append(tube(f"stake {k}", hung, [low, high], [thick / 2] * 2, 3, dice.random() * 6, cut))
-    far = [flat_toward(one, drawn.unit(drawn.cross(UP, way)), way) for one in near[1:]]
-    far.append(skin._replace(held=None))
+        stakes.append(tube(f"stake {k}", hung, [low, high], [thick / 2] * 2, 3, dice.random() * 6, cut))
+    near = [skin, *bars, *stakes]
+    far = [*(flat(bar, UP) for bar in bars), *(flat(stake, way) for stake in stakes), skin._replace(held=None)]
     joins = [("leaf", "post", "post_foot_nailed")]
     return Prop(id_, GATE_FOOT_M, "dug_in_mud", [post, leaf], joins, WHOLE, SPLIT, near, far)
-
-
-def flat_toward(patch, normal, way):
-    """A limb of the leaf as one strip that faces along `normal`."""
-    ring = 4
-    ends = []
-    for first in (0, ring):
-        points = [c[0] for c in patch.corners[first : first + ring - 1]]
-        ends.append(tuple(sum(p[i] for p in points) / len(points) for i in range(3)))
-    across = drawn.unit(drawn.cross(add(ends[1], ends[0], -1), normal))
-    return strip(patch.limb, None, ends, across, [patch.thickness_m * 0.85] * 2)
 
 
 def fences():

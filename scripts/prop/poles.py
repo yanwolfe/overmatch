@@ -20,7 +20,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
-from drawn import Look, Prop, add, joined, leaning, prism, round_as, strip, tube  # noqa: E402
+from drawn import Look, Prop, add, joined, leaning, log, round_as, strip, tube  # noqa: E402
 
 SCRIPT = "scripts/prop/poles.py"
 
@@ -29,10 +29,10 @@ SCRIPT = "scripts/prop/poles.py"
 # "Telegraph [1]").
 FOOT_M, TOP_M = -1.5, 7.5
 FOOT_THICK_M, TOP_THICK_M = 0.25, 0.16
-# Its top is cut to a slope, so that rain runs off: metres up for each metre along the line.
+# Its top is cut to a slope, so that rain runs off: metres up for each metre along the line, and the way
+# the cut faces.
 TOP_SLOPE = 0.65
-# Corners round a solid.
-SIDES = 8
+SLOPED = drawn.unit((0.0, 1.0, -TOP_SLOPE))
 # How far off the vertical the poles lean, degrees: a line that nobody has straightened for years.
 LEANS_DEG, SUNK_DEG = 2.0, 6.0
 # How far the trunk wanders off its line at these heights, m: a pine is not a pipe.
@@ -72,62 +72,28 @@ def thick_m(y):
     return FOOT_THICK_M + (TOP_THICK_M - FOOT_THICK_M) * (y - FOOT_M) / (TOP_M - FOOT_M)
 
 
-def corner(k, y):
-    """The `k`-th corner of the trunk at a height, counter-clockwise seen from above; a flat side lies
-    toward +x."""
-    angle = -2 * math.pi * (k + 0.5) / SIDES
-    out = round_as(SIDES) * thick_m(y) / 2
-    return out * math.cos(angle), y, out * math.sin(angle)
-
-
 def top_middle_m():
     return TOP_M - TOP_SLOPE * TOP_THICK_M / 2
 
 
 def trunk():
-    """The pole's solid: eight-sided, its top sloped along the line."""
-    foot = [corner(k, FOOT_M) for k in range(SIDES)]
-    top = []
-    for k in range(SIDES):
-        # Where the corner's edge meets the slope y = middle + slope z, z running with y along it.
-        z0, z1 = corner(k, 0.0)[2], corner(k, 1.0)[2]
-        top.append(corner(k, (top_middle_m() + TOP_SLOPE * z0) / (1 - TOP_SLOPE * (z1 - z0))))
-    return prism("trunk", foot, top, LENGTH_M, UP)
+    """The pole's solid, its top sloped along the line."""
+    foot, top = (0.0, FOOT_M, 0.0), (0.0, TOP_M, 0.0)
+    slope = SLOPED, top_middle_m() * SLOPED[1]
+    return log("trunk", foot, top, FOOT_THICK_M, TOP_THICK_M, LENGTH_M, top_cut=slope)
 
 
 def leg(side):
     """The leg's solid, cut off where it lies against the trunk's flat `side`: (normal, how far out)."""
-    grain = drawn.unit((-LEG_OUT_M, LEG_UP_M, 0.0))
-    normal, out = side
-    # Across the leg, both ways: the second is level.
-    lie, level = (LEG_UP_M, LEG_OUT_M, 0.0), (0.0, 0.0, 1.0)
-    lie = drawn.unit(lie)
-    foot, head = [], []
-    for k in range(SIDES):
-        angle = -2 * math.pi * (k + 0.5) / SIDES
-        ring = [
-            add(
-                add(at, lie, thick / 2 * round_as(SIDES) * math.cos(angle)),
-                level,
-                thick / 2 * round_as(SIDES) * math.sin(angle),
-            )
-            for at, thick in (
-                ((LEG_OUT_M, 0.0, 0.0), LEG_FOOT_THICK_M),
-                ((0.0, LEG_UP_M, 0.0), LEG_HEAD_THICK_M),
-            )
-        ]
-        way = add(ring[1], ring[0], -1)
-        foot.append(add(ring[0], way, (FOOT_M - ring[0][1]) / way[1]))
-        head.append(add(ring[0], way, (out - drawn.dot(normal, ring[0])) / drawn.dot(normal, way)))
-    return prism("leg", foot, head, LENGTH_M, grain)
+    foot, head = (LEG_OUT_M, 0.0, 0.0), (0.0, LEG_UP_M, 0.0)
+    return log("leg", foot, head, LEG_FOOT_THICK_M, LEG_HEAD_THICK_M, LENGTH_M, (UP, FOOT_M), side)
 
 
 def bark(bowed, sides):
     """The trunk's drawn wood."""
     spine = [(0.0, FOOT_M, 0.0), *((x, y, z) for y, x, z in bowed), (0.0, top_middle_m(), 0.0)]
     radii = [round_as(sides) * thick_m(at[1]) / 2 for at in spine]
-    cut = drawn.unit((0.0, 1.0, -TOP_SLOPE))
-    return tube("trunk", "trunk", spine, radii, sides, math.pi / sides, cut)
+    return tube("trunk", "trunk", spine, radii, sides, math.pi / sides, SLOPED)
 
 
 def leg_bark(solid, sides):
@@ -187,7 +153,7 @@ def far_hooks(bare):
 
 
 def pole(id_, bare=BARE, torn=True):
-    near = [bark(BOWED, SIDES), *hooks(bare), *(wires() if torn else ())]
+    near = [bark(BOWED, 8), *hooks(bare), *(wires() if torn else ())]
     far = [bark((), 5)._replace(held=None), *far_hooks(bare)]
     return Prop(id_, FOOT_M, "dug_in_mud", [trunk()], [], LENGTHS_WHY, LOOK, near, far)
 

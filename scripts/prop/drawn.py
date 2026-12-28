@@ -184,9 +184,16 @@ def tube(limb, held, spine, radii, sides, turned=0.0, cut=None, foot_cut=None):
     return Patch(limb, held, corners, triangles, 2 * max(radii))
 
 
+def both_sides(limb, held, corners, triangles, thickness_m):
+    """A flat patch and its back. The game draws a triangle from the side it faces alone, and lights each
+    corner by its one normal, so the back has corners of its own."""
+    back = [(at, tuple(-n for n in normal), uv) for at, normal, uv in corners]
+    turned = [tuple(len(corners) + k for k in (a, c, b)) for a, b, c in triangles]
+    return Patch(limb, held, [*corners, *back], [*triangles, *turned], thickness_m)
+
+
 def strip(limb, held, spine, across, widths):
-    """A flat band along `spine`, as wide along `across` as `widths` says at each point; the game draws
-    both its sides."""
+    """A flat band along `spine`, as wide along `across` as `widths` says at each point, with its back."""
     corners, triangles, down = [], [], 0.0
     for i, at in enumerate(spine):
         low, high = spine[max(i - 1, 0)], spine[min(i + 1, len(spine) - 1)]
@@ -197,7 +204,7 @@ def strip(limb, held, spine, across, widths):
     for i in range(len(spine) - 1):
         a = 2 * i
         triangles += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
-    return Patch(limb, held, corners, triangles, max(widths))
+    return both_sides(limb, held, corners, triangles, max(widths))
 
 
 def joined(limb, held, patches):
@@ -313,11 +320,26 @@ def refuse_faults(prop):
             all(dot(normal, patch.held) <= out for normal, out in solid.planes()) for solid in prop.solids
         ):
             wrong.append(f"{patch.limb!r} hangs from {point(patch.held)}, which lies in no solid")
+    wrong += [
+        f"{patch.limb!r} is flat and has no back; make it with `both_sides`"
+        for patch in (*prop.near, *prop.far)
+        if faces_one_way(patch)
+    ]
     if len(groups := joined_groups(solids, prop.joins)) > 1:
         apart = "; ".join(", ".join(group) for group in groups)
         wrong.append(f"no join holds these together: {apart}; add the join, or make each a prop of its own")
     if wrong:
         sys.exit("\n".join(f"{prop.id}: {line}" for line in wrong))
+
+
+def faces_one_way(patch):
+    """Whether over half of a patch faces one way, with nothing of it to see from behind."""
+    facing, area = (0.0, 0.0, 0.0), 0.0
+    for face in patch.triangles:
+        a, b, c = (patch.corners[k][0] for k in face)
+        out = cross(add(b, a, -1), add(c, a, -1))
+        facing, area = add(facing, out), area + math.hypot(*out)
+    return math.hypot(*facing) > area / 2
 
 
 def joined_groups(names, joins):
