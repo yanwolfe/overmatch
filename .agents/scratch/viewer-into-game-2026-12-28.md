@@ -30,9 +30,9 @@ READ with a path, MEASURED or DERIVED as marked; the rest is proposal.
 
 **What it costs on LOW: unknown, and the first thing to find out.**
 - The room alone takes 8.0 to 8.6 ms for 99 of 100 frames (M4, 1080p, MEASURED, #490). Its own ceiling is 7.6 ms (DERIVED), so there is no room to spare.
-- What the page adds inside is 282,000 triangles on the Tiger and 318,000 on the T-34-85, the gun's outside counted in (MEASURED from the page's files). The game's whole tank today is 161,000 and 166,000 (MEASURED from its models).
-- The crew are two thirds of that inside, 187,000 and 208,000 (#577 wants fewer).
-- That inside is 278 and 264 meshes on the page. Joined by part and material they are fewer draws; not counted.
+- What the page adds inside, every rack full, is 312,000 triangles on the Tiger and 332,000 on the T-34-85 (MEASURED from the page's files). The game's whole tank today is 161,000 and 166,000 (MEASURED from its models).
+- The crew are three fifths of that inside, 187,000 and 208,000 (#577 wants fewer).
+- That inside is 268 and 256 meshes on the page, drawn in 448 and 362 places. Joined by part it is 73 and 74 meshes, one place each (MEASURED).
 
 So: a closed tank draws nothing of its inside. The inside shows once a layer opens or a part inside is chosen, and its specimens join the warm-up, or the first click stutters.
 
@@ -46,6 +46,18 @@ So: a closed tank draws nothing of its inside. The inside shows once a layer ope
 **Goes when it lands:** the Garage's walk (`Walk` and its data), and the page's `march.js`, `aim.js` and `hit.js`. The page itself stays as the place to try ideas until the game's viewer does all it does.
 
 **Open**
-- Whether the shipped client can run the resolver on a tank of its own in the Garage, beside no match, without a second physics world. Not looked into.
 - Whether a part may stand in two layers (the fan): with the owner.
 - The game's glass is one layer deep and grey; the page's keeps every layer faintly. Which reads better in the room is for the eye, at step 2.
+
+## Can the client fire at the tank in the Garage, beside no match?
+
+Yes, in a small world of its own; by reading, nothing run.
+
+- **The law is on board.** The client is built with the resolver (`ballistics::sim_plugin`, `src/lib.rs:704`). In the client's own world it stands aside, because a client only replays what the server decided (`ClientReplica`, `src/ballistics.rs`).
+- **The tank on the stand cannot be hit.** It is a look without rig, colliders or armour set (`src/garage/stand.rs`). Making it one in the client's world would mix it with what a match puts there.
+- **The small world exists.** `probe_world_posed` (`src/ballistics/fuzz.rs:498`) builds one: physics, transforms, one still tank from its `Kind`, no window and no files of ours. `record_scenario` puts a round into it, steps it to the end and reads a `PenetrationReport`. The world is in every build; the firing half is compiled for tests only and has to move out of them.
+- **What comes back is plain data,** the record the corner view already draws. So the Garage fires, waits for the record and shows it, by the same path as a hit in battle.
+- **Where it runs:** on a thread of its own, one world per tank, built when the player first picks the tool and dropped with the tank. No frame waits for it.
+- **One more shot is one more world today:** the scripted shots build a world for each. Keeping one for many shots needs the last shot's traces cleared, and the loss of shells and parts from hit to hit, which the page has, needs them kept.
+
+**Not known:** the time to build that world and to fire one shot; both can be read from one hosted test. And the colours for what gets through: they ask the law at thousands of places at once, which is another matter than one shot. The cheap way is thickness along the line by `HardBodies::cast`, coloured by the round's own work against plate, with a real shot to check a click.
