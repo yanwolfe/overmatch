@@ -1291,8 +1291,8 @@ impl SimulateInput {
 /// Serial: [`ServerDrive::driver`] hands each tank the next driver in first-seen order, a shared
 /// counter. The loop is bounded by the script's poses (`scripts/aws/drive/`), on a harness-only system, at
 /// a few arithmetic steps per tank; but on the tick at which the lead ends, each tank that keeps a line
-/// looks for it through every standing construction ([`RunUp::metres`]), some 21,600 box casts for 30
-/// tanks on a map of 720 constructions (DERIVED; not timed). A pooled dispatch is unpriced against it.
+/// looks for it through every standing construction ([`RunUp::metres`]): a box cast for each pair of the two,
+/// not timed, nor a pooled dispatch priced against it.
 fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,

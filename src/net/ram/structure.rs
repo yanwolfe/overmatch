@@ -11,9 +11,8 @@
 //! across grade; chunks built below it are counted apart. The volume-weighted displacement of what
 //! a body still carries above grade is read beside it, for a reader judging the limit.
 //!
-//! PANEL. The construction component the approaching tank meets first: that of the element which the
-//! convex outline of the tank's collision construction touches first as it moves along the recipe's
-//! heading. Chosen before play from the heading and the two geometries, never by the construction's
+//! PANEL. The construction component the approaching tank meets first: that of the element the tank touches
+//! first along the recipe's heading ([`Panel::met`]). Chosen before play from the heading and the two geometries, never by the construction's
 //! shape. Its face is the element's where they touch, of several the one most square to the heading,
 //! clipped at grade; the opening is that face's area over the panel's chunks not in place.
 

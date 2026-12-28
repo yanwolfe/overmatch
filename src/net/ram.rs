@@ -4,9 +4,7 @@
 //!
 //! CONTACT. A recipe states how the hull meets the instance ([`Contact`]): at full throttle from
 //! a run-up long enough for governed speed, at a speed the scripted driver holds, or from rest
-//! against it. The run-up is the free distance the tank's collision solids have along the line to the
-//! first solid of the instance, however it leans, so a deep construction costs no more of it than a thin
-//! one.
+//! against it. The run-up is the tank's free distance to the instance (`scripts/perf/collapse.md`).
 //!
 //! HULL. Each row reads the ram's one tank after the tick's physics step, outside the tick clock
 //! ([`HullRow`]): its motion, and what moved it along its forward over that step, from the step's
@@ -1057,27 +1055,23 @@ mod tests {
         )]
     }
 
-    /// Fixture: the room the area must have for a tank of [`fixture_solids`].
-    const RADIUS_M: f32 = 4.5;
+    /// `recipe`'s plan on the map of `manifest`, for a tank of [`fixture_solids`].
+    fn planned(recipe: &Recipe, manifest: &MapManifest) -> Result<Plan, LeverError> {
+        // Fixture: the room the area must have for that tank.
+        const RADIUS_M: f32 = 4.5;
+        let (spec, solids) = (fixture_sheet(), fixture_solids());
+        recipe.plan("fixture", &spec, &solids, RADIUS_M, manifest, None)
+    }
 
     /// Operators get an unusable route refusal before a join can reach the spawn path.
     #[test]
     fn route_admission_refuses_missing_nonconstruction_and_unreachable_instances() {
         let manifest = crate::map::tests::construction_fixture_manifest();
         let mut recipe = shipped_recipe("governed");
-        let spec = fixture_sheet();
         for instance in ["missing", "house_0001"] {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
-            let error = recipe
-                .plan(
-                    "fixture",
-                    &spec,
-                    &fixture_solids(),
-                    RADIUS_M,
-                    &manifest,
-                    None,
-                )
+            let error = planned(&recipe, &manifest)
                 .err()
                 .expect("unusable target refused")
                 .to_string();
@@ -1087,32 +1081,13 @@ mod tests {
             );
         }
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
-        assert!(
-            recipe
-                .plan(
-                    "fixture",
-                    &spec,
-                    &fixture_solids(),
-                    RADIUS_M,
-                    &manifest,
-                    None
-                )
-                .is_ok()
-        );
+        assert!(planned(&recipe, &manifest).is_ok());
         // Fixture: finite input whose derived run-up cannot fit.
         recipe.contact = Contact::Governed {
             minimum_fraction: 0.95,
             runup_margin: f64::MAX,
         };
-        let error = recipe
-            .plan(
-                "fixture",
-                &spec,
-                &fixture_solids(),
-                RADIUS_M,
-                &manifest,
-                None,
-            )
+        let error = planned(&recipe, &manifest)
             .err()
             .expect("unreachable route refused")
             .to_string();
@@ -1128,7 +1103,6 @@ mod tests {
     #[test]
     fn the_run_up_is_free_distance_to_the_met_face_on_the_offset_line() {
         let manifest = crate::map::tests::construction_fixture_manifest();
-        let spec = fixture_sheet();
         let mut recipe = shipped_recipe("governed");
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
         // Fixture: a gap, a heading and an offset inside the fixture box's half-width.
@@ -1136,16 +1110,7 @@ mod tests {
         recipe.heading_deg = 20.0;
         recipe.lateral_m = lateral_m;
         recipe.contact = Contact::Rest { gap_m };
-        let plan = recipe
-            .plan(
-                "fixture",
-                &spec,
-                &fixture_solids(),
-                RADIUS_M,
-                &manifest,
-                None,
-            )
-            .unwrap();
+        let plan = planned(&recipe, &manifest).unwrap();
         let (instance, _) = recipe.construction(&manifest).unwrap();
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
         let direction = recipe.rotation() * Vec3::NEG_Z;
@@ -1165,16 +1130,7 @@ mod tests {
             within_m_s: 0.5,
             runup_margin: 1.0,
         };
-        let error = recipe
-            .plan(
-                "fixture",
-                &spec,
-                &fixture_solids(),
-                RADIUS_M,
-                &manifest,
-                None,
-            )
-            .err();
+        let error = planned(&recipe, &manifest).err();
         let error = error
             .expect("an unreachable held speed is refused")
             .to_string();
@@ -1213,22 +1169,26 @@ mod tests {
     /// A contact from rest admits whatever speed a standing tank can reach over the gap, whichever tank it
     /// is and however short the gap, and hardly more: a pass from rest is refused for a tank that came
     /// from farther off, never for one that pulls well. Mutants: the tick's gain left out, which refuses
-    /// a gap crossed in one tick; a bound that is a number.
+    /// a gap crossed in one tick; the highest gear read for the lowest; a bound that is a number.
     #[test]
     fn a_contact_from_rest_admits_what_the_tank_can_gain_over_the_gap() {
         let dt = SIM_STEP.dt_f64();
         for kind in crate::kind::shipped_kinds() {
-            let launch = launch(kind.sheet());
+            // Worked out here, and not asked of `launch`, which this holds: the most that any gear gives.
+            let (drive, mass) = (transmission(kind.sheet()), kind.sheet().mass);
+            let hardest = (drive.gears_fwd.iter())
+                .map(|gear| f64::from(drive.clutch_capacity * gear / drive.sprocket_radius / mass))
+                .fold(0.0, f64::max);
             for gap_m in [1e-4, 0.02, 0.5] {
                 // Fixture gaps, m: under one tick's way, a pass's, and many ticks' way.
                 let (mut gone, mut speed) = (0.0, 0.0);
                 while gone < gap_m {
-                    speed += launch * dt;
+                    speed += hardest * dt;
                     gone += speed * dt;
                 }
-                let most = gained_m_s(launch, gap_m);
+                let most = gained_m_s(launch(kind.sheet()), gap_m);
                 assert!(
-                    speed <= most && most <= speed + 2.0 * launch * dt,
+                    speed <= most && most <= speed + 2.0 * hardest * dt,
                     "{} over {gap_m} m: {speed} m/s, admitted to {most}",
                     kind.id()
                 );
