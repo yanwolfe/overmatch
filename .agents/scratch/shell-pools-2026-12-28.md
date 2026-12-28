@@ -20,7 +20,7 @@ The game's damage model, game state only. A design for #499, not built. It comes
 
 ## 2. The law
 
-**A. Places.** Every place is a volume from spawn, with its shape, its group and its turn to be emptied in the tank file. The tank holds a state for each: `Empty`, `Live`, `Burning { until, cause }`, `Spent`. It replaces `lying`; a group's count is a count of its live places. The armour set skips an empty place. Nothing is spawned or removed in play (ADR-0014).
+**A. Places.** Every place is a volume from spawn, with its shape, its group and its turn to be emptied in the tank file. The tank holds a state for each: `Empty`, `Live`, `Burning`, `Spent`. It replaces `lying`; a group's count is a count of its live places. The armour set skips an empty place. Nothing is spawned or removed in play (ADR-0014).
 
 **B. The pool.** A round, a cone or a burst doses a shell like any hard box. At zero, one chance decides, once: it burns and will burst, or it is spent.
 
@@ -31,7 +31,7 @@ The game's damage model, game state only. A design for #499, not built. It comes
 
 **D. What bursts is the powder, not the filler.** In our law a filler goes when an armed fuze sets it off, and a stowed shell's fuze is not armed. So every kind bursts alike (2.5, 2.85 and 2.48 kg of powder). Which kind lay there then does not matter: the shell lost is drawn from the kinds left, by their share.
 
-**E. Who gets the credit.** A burning shell carries the round that emptied it, and a shell emptied by a burst takes over that burst's cause. The knockout goes to that round, seconds later if need be. Its reason stays `Cookoff` when a stowed shell's burst emptied the deciding crew pool.
+**E. Who gets the credit.** The tank holds one cause: the round that lit the first shell while nothing burned. The knockout goes to that round, seconds later if need be. Its reason stays `Cookoff` when a stowed shell's burst emptied the deciding crew pool.
 
 **F. Shells on the way.**
 
@@ -116,8 +116,8 @@ What we would find believable, and what absurd:
 **To the clients.**
 
 - Owner: two bits a place, 23 bytes for the Tiger, 14 for the T-34-85, when a place changes. The kinds left go as today. Shells stay out of `NetCrew`: 92 rows of about 4 bytes would go out with every change of any pool.
-- Everybody: one message a burst, with the tank, the place and the tick, about 8 bytes. A long chain is 330 bytes over two seconds.
-- The record: one row for each shell the round itself dosed, as for any component. It goes out at once; the recorder keeps it until the chain has ended, so that a knockout by the chain still finds its hit.
+- Everybody: one message a burst, with the tank and the tick, about 7 bytes; which place burst is the owner's alone. A long chain is 290 bytes over two seconds.
+- The record: one row for each shell the round itself dosed, as for any component. It goes out at once; a knockout that comes later names it (`single-shells-list-2026-12-28.md`).
 
 **The chain should be seen.** Four to seven rounds of bursts, 0.3 s each: one to two seconds of flashes at the hatches and a thump each, then perhaps the turret. The look and the sound are for `effects` and #231.
 
@@ -136,7 +136,7 @@ What we would find believable, and what absurd:
 
 ## 6. For the owner
 
-1. **How dangerous is a full rack?** Of the rounds that come through the crew armour, a rack loses the tank about one time in four today, whatever it still holds. Proposed: about one in two with a full rack, one in four (Tiger) or two in five (T-34-85) with half, one in seven with a quarter. It is one number, easy to move once felt.
+1. **How dangerous is a full rack?** Of the rounds that come through the crew armour, a rack loses the tank about one time in four today, whatever it still holds. Proposed: about one in two with a full rack, one in four (Tiger) or one in three (T-34-85) with half, one in seven with a quarter. It is one number, easy to move once felt.
 2. **What does one shell do on its own?** Proposed: it puts the nearest crew member out of action, and the tank fights on. The other way, one shell is the end of the tank, and carrying less no longer helps.
 3. **Are explosive shells more dangerous to carry than solid ones?** Proposed: no, every shell burns the same, so what you load is a choice about your targets. Yes would make the T-34-85, with 36 explosive shells of 50, clearly the worse tank to be hit in.
 4. **Do you want to watch it happen?** Proposed: flashes at the hatches for a second or two, and only a big chain throws the turret. The other way is one bang, as today.

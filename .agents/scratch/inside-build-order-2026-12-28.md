@@ -17,12 +17,12 @@ Each lands alone, and nothing in it is written to be thrown away.
 
 ## 2. How dangerous step 1 is
 
-SIMULATED: rounds already through the crew armour, half from the side, half from the front. Share that loses the tank by its rack (DERIVED from two runs, 2,000 lines and 600 hits a load; three points either way):
+SIMULATED: rounds already through the crew armour, half from the side, half from the front. Share that loses the tank by its rack (today 2,000 lines a load, three points either way; step 1 counted directly over 6,000 rounds a load, about one point):
 
 | | Today, any load | Full | Half | Quarter |
 |---|---|---|---|---|
-| Tiger | 25 % | 47 % | 26 % | 12 % |
-| T-34-85 | 29 % | 52 % | 40 % | 15 % |
+| Tiger | 25 % | 49 % | 27 % | 13 % |
+| T-34-85 | 29 % | 48 % | 36 % | 17 % |
 
 **A full rack is about twice as dangerous as today, a quarter load about half as dangerous.** The papers gave shares of the hits that meet a shell, which reads milder: far more rounds empty a shell of 10 HP than a box of 72. If that is too much, the chance of 0.3 is the number to move.
 
@@ -49,7 +49,7 @@ SIMULATED: rounds already through the crew armour, half from the side, half from
 
 ## 5. Before a builder starts
 
-**Step 1**
+**Step 1** (worked out in `single-shells-list-2026-12-28.md`)
 
 - `throw_burst` needs a round in flight and its tally. A shell's burst has neither: the throw must stand on its own first.
 - A record closes when its round ends (`recorder.rs`). Bursts come up to some seconds later, so the credit needs an owner that outlives the round.
