@@ -282,7 +282,7 @@ def client_frames(log, path, duration):
                 break
             raise RuntimeError(f"{path}:{number}: malformed frame row") from error
         if row.get("k") == "meta":
-            interval = tick_seconds(row)
+            interval = tick_seconds(row, f"{path}:{number}")
             if step is not None and interval != step:
                 raise RuntimeError(f"{path}:{number}: timing metadata changed within the capture")
             step = interval

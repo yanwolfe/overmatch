@@ -9,14 +9,14 @@ def positive(value, field, *, where="", error=ValueError):
     return value
 
 
-def tick_seconds(meta, *, error=RuntimeError):
-    """Refuse absent or malformed metadata before converting any tick."""
+def tick_seconds(meta, where, *, error=RuntimeError):
+    """Refuse absent or malformed metadata before converting any tick. `where` names the trace."""
     return 1 / positive(meta.get("tick_hz") if isinstance(meta, dict) else None,
-                        "tick_hz", error=error)
+                        "tick_hz", where=f"{where}: ", error=error)
 
 
-def trace_step(rows):
-    return tick_seconds(next((row for row in rows if row.get("k") == "meta"), None))
+def trace_step(rows, where):
+    return tick_seconds(next((row for row in rows if row.get("k") == "meta"), None), where)
 
 
 def fixed_step(meta, path):
