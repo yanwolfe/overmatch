@@ -798,22 +798,23 @@ tall_from = 3.5
 short = 0.2
 short_from = 3.5
 
-# Where feet and wheels have pressed the grass down: beside the roads, and wider round the yards.
+# Where feet and wheels have pressed the grass down: a step beside the roads, whose verge is where it stands
+# thickest, and wider round the yards.
 [straw.trodden]
-from_road_m = [3, 0]
+from_road_m = [1.2, 0]
 from_yard_m = [16, 4]
 ragged = { over_m = 2.5, by = 0.3, seed = 80 }
 
 # The strip of old grass along bare earth. Never a row: its width wanders, never under the spot and a half
 # below which the picture would lose it, and stretches are missing. `stands` is how much of it is there before
-# `gaps` adds its waves: by the slow ones a side stands bare or almost whole for 100 m, by the quick ones it
-# breaks up in between. Over its width it `rises` to its thickest a little way in and `thins` out into the
-# flat grass, its tufts shorter where they are few.
+# `gaps` adds its waves: at 1 half of an edge is whole, and the waves leave about a seventh of it bare, the slow
+# ones in stretches of some 20 m and the quick ones in breaks between them. Over its width it `rises` to its
+# thickest a little way in and `thins` out into the flat grass, its tufts shorter where they are few.
 [straw.edge]
 width_m = [2, 4.6]
 wander = { over_m = 3.5, by = 0.5, seed = 81 }
-stands = 0.4
-gaps = [{ over_m = 32, by = 0.9, seed = 103 }, { over_m = 4, by = 0.5, seed = 82 }]
+stands = 1.0
+gaps = [{ over_m = 6, by = 0.76, seed = 103 }, { over_m = 1.8, by = 0.54, seed = 82 }]
 rises = [-0.15, 0.25]
 thins = [1.25, 0.4]
 # A lone tuft's height, as a share of those in the thick of the strip.
@@ -838,10 +839,11 @@ patch = { tufts = 5, height_m = 0.36 }
 kept = 0.4
 seed = 83
 
-# A bank is covered in patches about `cover`, drawn out down the slope over `drawn_m`.
+# A bank is covered in patches, drawn out down the slope over `drawn_m`: `cover` is how much is there before
+# `ragged` adds its waves, so at 0 half of a bank is bare. The edges take the tufts that this saves.
 [straw.bank]
 slope_deg = [11, 16]
-cover = 0.3
+cover = 0.0
 ragged = [
     { over_m = 9, by = 0.45, seed = 84, drawn_m = 25 },
     { over_m = 1.8, by = 0.45, seed = 85, drawn_m = 9 },
@@ -921,8 +923,8 @@ by = 2
 # `assets/terrain/tufts.ron`), and wider gaps than that would leave whole views of open grass without.
 [straw.short]
 height_m = [0.13, 0.22]
-everywhere = 0.8
-clustered = 2.2
+everywhere = 0.4
+clustered = 2.4
 clusters = [{ over_m = 1.1, by = 0.4, seed = 98 }, { over_m = 3.5, by = 0.35, seed = 99 }]
 
 # A few old patches that nobody mowed or grazed, ovals on open meadow.
