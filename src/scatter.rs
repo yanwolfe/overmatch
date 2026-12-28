@@ -249,23 +249,27 @@ pub(crate) fn spawn(
         .as_mut()
         .map(|assets| ScatterView::new(meshes, assets, manifest));
     let instances = resolve(&manifest.instances, &manifest.prototypes);
-    // Resolution: a task a placement, for one may cost a rest state and the next nothing.
+    let site = |placement: &Placement| {
+        let Placement {
+            shape,
+            identity,
+            pose,
+            ..
+        } = placement;
+        let Prototype::Construction { asset } = shape else {
+            return None; // A graybox block has no state.
+        };
+        let kind = (manifest.constructions.get(asset))
+            .expect("map::load loaded every construction asset the library names");
+        let site = Site::Terrain(grid, *pose);
+        let breakage = crate::construction::sited(kind, identity, *pose, site);
+        Some((identity.ordinal, breakage))
+    };
+    // A run of placements a task, so that few sitings stand on one stack: a siting opens a scope of
+    // its own, and a thread that waits in one takes up the pool's next task on top of it.
     let sited = place(&instances, grid)
-        .par_chunk_map(ComputeTaskPool::get(), 1, |_, placement| {
-            let Placement {
-                shape,
-                identity,
-                pose,
-                ..
-            } = &placement[0];
-            let Prototype::Construction { asset } = shape else {
-                return None; // A graybox block has no state.
-            };
-            let kind = (manifest.constructions.get(asset))
-                .expect("map::load loaded every construction asset the library names");
-            let site = Site::Terrain(grid, *pose);
-            let breakage = crate::construction::sited(kind, identity, *pose, site);
-            Some((identity.ordinal, breakage))
+        .par_splat_map(ComputeTaskPool::get(), None, |_, placements| {
+            placements.iter().filter_map(site).collect::<Vec<_>>()
         })
         .into_iter()
         .flatten()
@@ -307,7 +311,8 @@ impl ScatterScene {
         for placement in &placements {
             match placement.shape {
                 Prototype::Construction { asset } => {
-                    let breakage = &self.sited[&placement.identity.ordinal];
+                    let breakage = (self.sited.get(&placement.identity.ordinal))
+                        .expect("loading sited every construction the map places");
                     let kind = &breakage.kind;
                     let root = crate::construction::stand(
                         commands,
