@@ -18,6 +18,8 @@ use crate::substances::SubstanceRegistry;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Words {
     parts: KeyedMap<Part>,
+    /// Each by the name the parts it is of give it.
+    cards: KeyedMap<Card>,
 }
 
 /// One thing a player can point at. Its texts may hold figures of the sheet, which [`filled`] writes in.
@@ -36,7 +38,8 @@ pub(crate) struct Part {
     pieces: Vec<Vec<String>>,
     /// Where it, or a word of it, is of some years only.
     years: Option<BTreeSet<u16>>,
-    pub(crate) card: Option<Card>,
+    /// Of [`Words::cards`].
+    card: Option<String>,
 }
 
 /// What can be there or not of a tank a player looks at.
@@ -99,15 +102,17 @@ impl Part {
     }
 
     fn texts(&self) -> impl Iterator<Item = &str> {
-        let card = self.card.iter().flat_map(|card| {
-            let rows = card.rows.iter().flat_map(|(what, says)| [what, says]);
-            let more = card.more.iter().chain(&card.sources);
-            (std::iter::once(&card.name).chain(&card.what))
-                .chain(rows)
-                .chain(more)
-        });
-        let own = [&self.name, &self.how].into_iter().chain(&self.line);
-        own.chain(card).map(String::as_str)
+        ([&self.name, &self.how].into_iter().chain(&self.line)).map(String::as_str)
+    }
+}
+
+impl Card {
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let rows = self.rows.iter().flat_map(|(what, says)| [what, says]);
+        (std::iter::once(&self.name).chain(&self.what))
+            .chain(rows)
+            .chain(self.more.iter().chain(&self.sources))
+            .map(String::as_str)
     }
 }
 
@@ -209,7 +214,8 @@ pub(crate) fn legible(word: &str) -> Result<(), String> {
 }
 
 impl Words {
-    /// Refuses a text the font cannot draw, a part without a layer, and a part or a piece without a node.
+    /// Refuses a text the font cannot draw, a part without a layer, a part or a piece without a node, and a card
+    /// that is not there or is of no part.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let words: Self = ron::de::from_str(text).map_err(|err| err.to_string())?;
         for (id, part) in &words.parts.0 {
@@ -226,6 +232,25 @@ impl Words {
                     "parts[{id:?}]: say what it is, in a line or a card"
                 ));
             }
+            if let Some(card) = part
+                .card
+                .as_ref()
+                .filter(|&card| !words.cards.0.contains_key(card))
+            {
+                return Err(format!("parts[{id:?}]: there is no card {card:?}"));
+            }
+        }
+        for (id, card) in &words.cards.0 {
+            (card.texts().try_for_each(legible))
+                .map_err(|fault| format!("cards[{id:?}]: {fault}"))?;
+            if !words
+                .parts
+                .0
+                .values()
+                .any(|part| part.card.as_ref() == Some(id))
+            {
+                return Err(format!("cards[{id:?}]: no part has it"));
+            }
         }
         Ok(words)
     }
@@ -233,6 +258,17 @@ impl Words {
     /// The part with the id of a [`Spot`] here.
     pub(crate) fn part(&self, id: &str) -> &Part {
         (self.parts.0.get(id)).expect("a spot names a part of the words it was found in")
+    }
+
+    /// The card of `part`, one of these.
+    pub(crate) fn card(&self, part: &Part) -> Option<&Card> {
+        let card = part.card.as_ref()?;
+        Some(
+            self.cards
+                .0
+                .get(card)
+                .expect("`parse` refuses a part whose card is not there"),
+        )
     }
 
     /// Every piece of a tank of `year`: where it is, and its nodes.
@@ -266,7 +302,11 @@ impl Words {
             let (year, sheet) = (kind.id().year, kind.sheet());
             let mut named = BTreeSet::new();
             for (spot, piece) in self.pieces(year) {
-                for text in self.part(&spot.part).texts() {
+                let part = self.part(&spot.part);
+                for text in part
+                    .texts()
+                    .chain(self.card(part).into_iter().flat_map(Card::texts))
+                {
                     filled(text, sheet)?;
                 }
                 for node in piece {
@@ -306,10 +346,16 @@ mod tests {
 
     /// A part of `nodes`, one piece each, with `more` of its fields.
     fn part(more: &str, nodes: &[&str]) -> Result<Words, String> {
+        carded(more, nodes, "")
+    }
+
+    /// The same beside `cards`.
+    fn carded(more: &str, nodes: &[&str], cards: &str) -> Result<Words, String> {
         let pieces: Vec<[&str; 1]> = nodes.iter().map(|&node| [node]).collect();
         let fields = r#"name: "Part", sure: 1, how: "Seen", layers: [Armour]"#;
         Words::parse(&format!(
-            "#![enable(implicit_some)](parts: {{\"Part\": ({fields}, pieces: {pieces:?}, {more})}})"
+            "#![enable(implicit_some)](parts: {{\"Part\": ({fields}, pieces: {pieces:?}, {more})}}, \
+             cards: {{{cards}}})"
         ))
     }
 
@@ -350,18 +396,23 @@ mod tests {
     }
 
     /// A player reads each part's texts in full: one that is empty or that the font cannot draw, or a part
-    /// with nothing to say, is refused with the file. Mutants: a card's row left out of `Part::texts`, a part
-    /// that needs neither line nor card.
+    /// with nothing to say, is refused with the file; so is a part whose card is not there, which would stop the
+    /// game at the click. Mutants: a card's row left out of `Card::texts`, a part that needs neither line nor
+    /// card, a card's name taken unseen.
     #[test]
     fn a_part_nobody_can_read_is_refused() {
-        let card = |says: &str| {
-            format!(r#"card: (name: "Card", rows: [("Row", "{says}")], more: [], sources: [])"#)
+        let with = |says: &str, nodes: &[&str]| {
+            let card = format!(
+                r#""Card": (name: "Card", rows: [("Row", "{says}")], more: [], sources: [])"#
+            );
+            carded(r#"card: "Card""#, nodes, &card)
         };
-        assert!(part(&card("figure"), &["Node"]).is_ok());
-        assert!(part(&card("\u{888}"), &["Node"]).is_err());
-        assert!(part(&card(" "), &["Node"]).is_err());
+        assert!(with("figure", &["Node"]).is_ok());
+        assert!(with("\u{888}", &["Node"]).is_err());
+        assert!(with(" ", &["Node"]).is_err());
         assert!(part("", &["Node"]).is_err());
-        assert!(part(&card("figure"), &[]).is_err());
+        assert!(with("figure", &[]).is_err());
+        assert!(part(r#"card: "Card""#, &["Node"]).is_err());
     }
 
     /// A steel's word stands for a row of `materials.ron`: a row renamed there leaves no word behind that

@@ -36,6 +36,7 @@ pub(super) struct ViewerLook {
     pub(super) tip: TipLook,
     pub(super) panel: PanelLook,
     pub(super) section: SectionLook,
+    pub(super) moving: MovingLook,
     pub(super) card: CardLook,
 }
 
@@ -87,8 +88,9 @@ pub(super) struct PanelLook {
     pub(super) line_px: Sourced<Positive>,
     pub(super) apart_px: Sourced<Positive>,
     pub(super) rail_px: Sourced<Positive>,
-    pub(super) depth_knob_px: Sourced<Positives>,
-    pub(super) depth_knob_radius_px: Sourced<Positive>,
+    pub(super) rail_knob_px: Sourced<Positives>,
+    pub(super) rail_knob_radius_px: Sourced<Positive>,
+    pub(super) rail_name_px: Sourced<Positive>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +111,14 @@ impl SectionLook {
         let face = colour(face, 1.0).to_linear().to_vec3();
         face.extend(self.line_width.0.0)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MovingLook {
+    pub(super) hatches_per_s: Sourced<Positive>,
+    pub(super) breech_per_s: Sourced<Positive>,
+    pub(super) engine_turns_per_s: Sourced<Positive>,
 }
 
 #[derive(Deserialize)]

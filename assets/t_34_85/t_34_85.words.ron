@@ -83,23 +83,7 @@
             pieces: [
                 ["Breech_Inside", "Breech_Inside_on_Breech_Cam", "Breech_Inside_on_Breech_Rod"],
             ],
-            card: (
-                name: "Breech with a falling wedge",
-                what: "A steel block closes the barrel from behind; it drops to open",
-                rows: [
-                    ("Works", "By itself after each shot"),
-                    ("Next shell", "Its rim strikes two claws, and the block shuts behind it"),
-                    ("Fires", "By a pin; the gunner's lever or a handle by the gun lets it go"),
-                ],
-                more: [
-                    "As the gun runs forward again, a cam on its right side meets a rail on the guard. The cam turns, the block falls, and two claws throw the empty case out.",
-                    "The same turn presses a spring together. It shuts the block again as soon as a shell is in.",
-                    "The long handle on the right opens it by hand, for the first shell.",
-                ],
-                sources: [
-                    "Manual of 1944, on the gun",
-                ],
-            ),
+            card: "Breech",
         ),
         "Breech_Wedge": (
             name: "Breech block",
@@ -109,23 +93,7 @@
             pieces: [
                 ["Breech_Wedge_Inside"],
             ],
-            card: (
-                name: "Breech with a falling wedge",
-                what: "A steel block closes the barrel from behind; it drops to open",
-                rows: [
-                    ("Works", "By itself after each shot"),
-                    ("Next shell", "Its rim strikes two claws, and the block shuts behind it"),
-                    ("Fires", "By a pin; the gunner's lever or a handle by the gun lets it go"),
-                ],
-                more: [
-                    "As the gun runs forward again, a cam on its right side meets a rail on the guard. The cam turns, the block falls, and two claws throw the empty case out.",
-                    "The same turn presses a spring together. It shuts the block again as soon as a shell is in.",
-                    "The long handle on the right opens it by hand, for the first shell.",
-                ],
-                sources: [
-                    "Manual of 1944, on the gun",
-                ],
-            ),
+            card: "Breech",
         ),
         "Bump_Stops": (
             name: "Bump stops",
@@ -146,23 +114,7 @@
             pieces: [
                 ["Coax_MG_Barrel", "Coax_MG_Body", "Coax_Gun_Inside"],
             ],
-            card: (
-                name: "DT, 7.62 mm",
-                what: "The tank version of the Red Army's light machine gun",
-                rows: [
-                    ("Drum", "{belt} rounds"),
-                    ("On board", "Two guns, about 30 drums"),
-                    ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
-                ],
-                more: [
-                    "The gun beside the big one moves with it, and the gunner uses the same sight.",
-                    "Taken out of its mount, it can be used outside the tank.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                ],
-            ),
+            card: "Coax_Gun",
         ),
         "Commander": (
             name: "Commander",
@@ -304,28 +256,7 @@
             pieces: [
                 ["Engine_Inside"],
             ],
-            card: (
-                name: "V-2-34",
-                what: "Diesel engine, 12 cylinders in a V, cooled by water",
-                rows: [
-                    ("Power", "500 hp at 1,800 rpm; 400 hp on the march"),
-                    ("Idles", "at 600 rpm"),
-                    ("Size", "38.9 litres; bore 150 mm, stroke 180 mm on the left and 186.7 mm on the right"),
-                    ("Fuel", "Diesel, 540 litres inside"),
-                    ("Moves", "{mass} tonnes, about 300 km on the road"),
-                ],
-                more: [
-                    "The strokes differ because the rods of the right side hang on those of the left.",
-                    "Its block and heads are cast from an aluminium alloy, which keeps it light for its size.",
-                    "Two ways to start it: the electric motor, or compressed air from the bottles in the nose.",
-                    "Its descendants drive the T-54, the T-72 and the T-90.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Engineering analysis of the T-34-85, 1951",
-                    "Kharkiv model V-2, Wikipedia",
-                ],
-            ),
+            card: "Engine",
         ),
         "Engine_Deck": (
             name: "Engine deck",
@@ -537,26 +468,7 @@
             pieces: [
                 ["Main_Gun_Barrel", "Main_Gun_Bore"],
             ],
-            card: (
-                name: "85 mm tank gun of 1944, S-53",
-                what: "The gun that gave the T-34 its larger turret",
-                rows: [
-                    ("Barrel", "4.65 m, 54.6 times its bore"),
-                    ("Muzzle speed", "{muzzle_speed 85mm_AP} m/s armour-piercing, {muzzle_speed 85mm_HE} high-explosive"),
-                    ("Shells", "{shells} here; the manual of 1944 says 56"),
-                    ("Moves", "{gun_up} degrees up, {gun_down} down"),
-                    ("Flies back", "28 to 32 cm after each shot"),
-                ],
-                more: [
-                    "900 kg of it fly back with every shot. When it comes near 33 cm, the crew has to stop firing and look at the oil in the brake.",
-                    "It fires the shells of the 85 mm anti-aircraft gun.",
-                    "24 grooves turn the shell once in 25 times the bore, a little over two metres.",
-                ],
-                sources: [
-                    "Manual of 1944, on the gun",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                ],
-            ),
+            card: "Gun",
         ),
         "Gun_Cradle": (
             name: "Gun cradle",
@@ -627,25 +539,7 @@
             pieces: [
                 ["Hull_MG_Barrel", "Hull_MG_Body", "Hull_MG_Sight_Glass_Telescope", "Hull_MG_Sight_Telescope", "Hull_Gun_Inside_1945"],
             ],
-            card: (
-                name: "DT, 7.62 mm",
-                what: "The tank version of the Red Army's light machine gun",
-                rows: [
-                    ("Drum", "{belt} rounds"),
-                    ("On board", "Two guns, about 30 drums"),
-                    ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
-                ],
-                more: [
-                    "The front gun looks out through a steel ball: 12 degrees to each side, 16 up, 6 down.",
-                    "From December 1944 its gunner had a small telescope, the PPU-8T, and saw 25 degrees of the field instead of 2 to 3.",
-                    "Taken out of its mount, it can be used outside the tank.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                    "T-34 in battle, by Mikhail Baryatinsky (in Russian)",
-                ],
-            ),
+            card: "Hull_Gun_1945",
         ),
         "Hull_Gun_1944": (
             name: "Bow machine gun, DT",
@@ -656,25 +550,7 @@
             pieces: [
                 ["Hull_MG_Barrel", "Hull_MG_Body", "Hull_MG_Sight_Dioptre", "Hull_Gun_Inside_1944"],
             ],
-            card: (
-                name: "DT, 7.62 mm",
-                what: "The tank version of the Red Army's light machine gun",
-                rows: [
-                    ("Drum", "{belt} rounds"),
-                    ("On board", "Two guns, about 30 drums"),
-                    ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
-                ],
-                more: [
-                    "The front gun looks out through a steel ball: 12 degrees to each side, 16 up, 6 down.",
-                    "Its gunner aims through a small hole in the ball and sees only 2 to 3 degrees of the field.",
-                    "Taken out of its mount, it can be used outside the tank.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                    "T-34 in battle, by Mikhail Baryatinsky (in Russian)",
-                ],
-            ),
+            card: "Hull_Gun_1944",
         ),
         "Hull_Roof": (
             name: "Hull roof",
@@ -994,22 +870,7 @@
             pieces: [
                 ["Radio_Inside"],
             ],
-            card: (
-                name: "9-RS",
-                what: "Transmitter and receiver, voice only",
-                rows: [
-                    ("Reaches", "15 km on the move, 25 km standing still"),
-                    ("Aerial", "1 to 4 m; the shorter, the nearer it reaches"),
-                ],
-                more: [
-                    "One at a time: who speaks cannot hear.",
-                    "A second set, for inside the tank, joins driver, gunner and commander through their helmets.",
-                ],
-                sources: [
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                    "Manual of 1944, on the radio",
-                ],
-            ),
+            card: "Radio_1945",
         ),
         "Radio_1944": (
             name: "Radio, 9-RM",
@@ -1020,21 +881,7 @@
             pieces: [
                 ["Radio_Inside"],
             ],
-            card: (
-                name: "9-RM",
-                what: "Transmitter and receiver, voice only",
-                rows: [
-                    ("Reaches", "18 km on the move, 25 km standing still"),
-                    ("Aerial", "1 to 4 m; the shorter, the nearer it reaches"),
-                ],
-                more: [
-                    "One at a time: who speaks cannot hear.",
-                    "A second set, for inside the tank, joins driver, gunner and commander through their helmets.",
-                ],
-                sources: [
-                    "Manual of 1944, on the radio",
-                ],
-            ),
+            card: "Radio_1944",
         ),
         "Rails_And_Hooks": (
             name: "Grab rails and lifting hooks",
@@ -1141,24 +988,7 @@
                 ["Spring_Wells_L_Inside"],
                 ["Spring_Wells_R_Inside"],
             ],
-            card: (
-                name: "Christie suspension",
-                what: "A tall coil spring for each wheel, inside the hull",
-                rows: [
-                    ("Wheel goes", "14 cm up, 11.5 cm down; the front one 7.5 down"),
-                    ("Springs", "Two for each wheel"),
-                    ("Wheels", "Five on each side, 83 cm across"),
-                ],
-                more: [
-                    "The springs stand leaning in wells along the walls, and take room that other tanks give to the crew.",
-                    "The idea came from the American engineer Walter Christie.",
-                    "There is nothing to stop the tank from rocking after a bump but the friction of its joints.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                ],
-            ),
+            card: "Spring_Wells",
         ),
         "Sprocket": (
             name: "Drive sprocket",
@@ -1201,23 +1031,7 @@
                 ["Steering_Clutch_L_Inside"],
                 ["Steering_Clutch_R_Inside"],
             ],
-            card: (
-                name: "Steering clutch",
-                what: "It joins one track to the gearbox, or lets it go",
-                rows: [
-                    ("Discs", "About 20 driving, 20 driven, all steel and dry"),
-                    ("Drum", "50 cm across"),
-                    ("To the sprocket", "5.7 to 1"),
-                    ("Pull at the lever", "Up to 20 kg"),
-                ],
-                more: [
-                    "One lever, two steps: the first parts the discs and that track runs free; the second also tightens the brake band round the drum.",
-                    "So the T-34 turns by slowing one track. It cannot turn on the spot with the tracks running against each other.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                ],
-            ),
+            card: "Steering_Clutch",
         ),
         "Stern_Hatch": (
             name: "Transmission access hatch",
@@ -1249,24 +1063,7 @@
             pieces: [
                 ["Gunner_Telescope", "Gunner_Telescope_Glass", "Telescope_Inside", "Telescope_Inside_on_Main_Gun_Pitch", "Telescope_Inside_on_Telescope_Joint", "Telescope_Inside_on_Telescope_Link", "Telescope_Inside_on_Turret_Yaw"],
             ],
-            card: (
-                name: "TSh-16",
-                what: "A telescope with a joint: its front moves with the gun, its eyepiece hardly moves",
-                rows: [
-                    ("For", "The gun and the machine gun beside it"),
-                    ("Range", "Set with a small wheel; the marks move, not the gun"),
-                    ("Sees through", "A hole in the gun shield"),
-                ],
-                more: [
-                    "Because of the joint, the gunner's eye stays within a centimetre of one place while the gun goes up and down.",
-                    "The glass carries scales for each kind of shell and for the machine gun, and marks to lead a moving target.",
-                    "Tanks of 1944 had the older TSh-15, which works the same way.",
-                ],
-                sources: [
-                    "Manual of 1944, on the gun",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                ],
-            ),
+            card: "Telescope_1945",
         ),
         "Telescope_1944": (
             name: "Gunner's sight",
@@ -1277,23 +1074,7 @@
             pieces: [
                 ["Gunner_Telescope", "Gunner_Telescope_Glass", "Telescope_Inside", "Telescope_Inside_on_Main_Gun_Pitch", "Telescope_Inside_on_Telescope_Joint", "Telescope_Inside_on_Telescope_Link", "Telescope_Inside_on_Turret_Yaw"],
             ],
-            card: (
-                name: "TSh-15",
-                what: "A telescope with a joint: its front moves with the gun, its eyepiece hardly moves",
-                rows: [
-                    ("For", "The gun and the machine gun beside it"),
-                    ("Range", "Set with a small wheel; the marks move, not the gun"),
-                    ("Sees through", "A hole in the gun shield"),
-                ],
-                more: [
-                    "Because of the joint, the gunner's eye stays within a centimetre of one place while the gun goes up and down.",
-                    "The glass carries scales for each kind of shell and for the machine gun, and marks to lead a moving target.",
-                    "Tanks of 1945 had the TSh-16, which works the same way.",
-                ],
-                sources: [
-                    "Manual of 1944, on the gun",
-                ],
-            ),
+            card: "Telescope_1944",
         ),
         "Tow_Cables": (
             name: "Tow cables",
@@ -1324,25 +1105,7 @@
             pieces: [
                 ["Transmission_Inside"],
             ],
-            card: (
-                name: "Gearbox",
-                what: "Toothed wheels on two shafts, changed by hand",
-                rows: [
-                    ("Gears", "Five forward and one back; some tanks had four forward"),
-                    ("Speed by gear", "6.7 / 14 / 20 / 31 / 48 km/h at 1,700 rpm"),
-                    ("Backward", "7.5 km/h"),
-                ],
-                more: [
-                    "It sits behind the engine, so three long rods run from the driver's lever through the whole tank.",
-                    "The bevel gears at the entry slow the engine's turning by 1.86 and turn it sideways, toward the two tracks.",
-                    "The American engineers who took one apart in 1951 called it hard to shift: nothing helps the wheels to match speed, and they found their teeth battered.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                    "Engineering analysis of the T-34-85, 1951",
-                ],
-            ),
+            card: "Transmission",
         ),
         "Traverse_Gear": (
             name: "Turret traverse gear",
@@ -1352,26 +1115,7 @@
             pieces: [
                 ["Traverse_Gear_Inside"],
             ],
-            card: (
-                name: "Turret gear with the motor MB-20V",
-                what: "One gear for the hand and for an electric motor",
-                rows: [
-                    ("Motor", "1.35 kW, two speeds: 3,600 and 5,800 turns a minute"),
-                    ("Gearing", "1,257 turns of the motor for one of the turret"),
-                    ("Once round", "About 13 seconds at full speed"),
-                    ("By hand", "390 turns of the wheel"),
-                ],
-                more: [
-                    "The hand and the motor drive the same worm, the motor through a pair of toothed wheels. The grip on the hand wheel chooses which.",
-                    "A cone clutch between the gear and the small wheel slips when the barrel strikes something, so nothing breaks.",
-                    "It takes up to 120 amperes. The gunner makes the last fine aim by hand.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                    "Engineering analysis of the T-34-85, 1951",
-                ],
-            ),
+            card: "Traverse_Gear",
         ),
         "Traverse_Handwheel": (
             name: "Turret traverse handwheel",
@@ -1391,26 +1135,7 @@
             pieces: [
                 ["Traverse_Motor_Inside"],
             ],
-            card: (
-                name: "Turret gear with the motor MB-20V",
-                what: "One gear for the hand and for an electric motor",
-                rows: [
-                    ("Motor", "1.35 kW, two speeds: 3,600 and 5,800 turns a minute"),
-                    ("Gearing", "1,257 turns of the motor for one of the turret"),
-                    ("Once round", "About 13 seconds at full speed"),
-                    ("By hand", "390 turns of the wheel"),
-                ],
-                more: [
-                    "The hand and the motor drive the same worm, the motor through a pair of toothed wheels. The grip on the hand wheel chooses which.",
-                    "A cone clutch between the gear and the small wheel slips when the barrel strikes something, so nothing breaks.",
-                    "It takes up to 120 amperes. The gunner makes the last fine aim by hand.",
-                ],
-                sources: [
-                    "Manual of the T-34, 1944 (in Russian)",
-                    "Manual of the T-34-85, 1949 (in Russian)",
-                    "Engineering analysis of the T-34-85, 1951",
-                ],
-            ),
+            card: "Traverse_Gear",
         ),
         "Turret_Casting_1945": (
             name: "Turret casting",
@@ -1485,6 +1210,263 @@
             pieces: [
                 ["Wheel_L_0", "Wheel_L_1", "Wheel_L_2", "Wheel_L_3", "Wheel_L_4"],
                 ["Wheel_R_0", "Wheel_R_1", "Wheel_R_2", "Wheel_R_3", "Wheel_R_4"],
+            ],
+        ),
+    },
+    cards: {
+        "Breech": (
+            name: "Breech with a falling wedge",
+            what: "A steel block closes the barrel from behind; it drops to open",
+            rows: [
+                ("Operation", "Semi-automatic: it opens after each shot"),
+                ("Closing", "The next shell's rim strikes two claws, and the block shuts behind it"),
+                ("Firing", "By a pin; the gunner's lever or a handle by the gun lets it go"),
+            ],
+            more: [
+                "As the gun runs forward again, a cam on its right side meets a rail on the guard. The cam turns, the block falls, and two claws throw the empty case out.",
+                "The same turn presses a spring together. It shuts the block again as soon as a shell is in.",
+                "The long handle on the right opens it by hand, for the first shell.",
+            ],
+            sources: [
+                "Manual of 1944, on the gun",
+            ],
+        ),
+        "Coax_Gun": (
+            name: "DT, 7.62 mm",
+            what: "The tank version of the Red Army's light machine gun",
+            rows: [
+                ("Drum", "{belt} rounds"),
+                ("Stowage", "Two guns, about 30 drums"),
+                ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
+            ],
+            more: [
+                "The gun beside the big one moves with it, and the gunner uses the same sight.",
+                "Taken out of its mount, it can be used outside the tank.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+                "Manual of the T-34-85, 1949 (in Russian)",
+            ],
+        ),
+        "Engine": (
+            name: "V-2-34",
+            what: "Diesel engine, 12 cylinders in a V, cooled by water",
+            rows: [
+                ("Power", "500 hp at 1,800 rpm; 400 hp on the march"),
+                ("Idle", "600 rpm"),
+                ("Size", "38.9 litres; bore 150 mm, stroke 180 mm on the left and 186.7 mm on the right"),
+                ("Fuel", "Diesel, 540 litres inside"),
+                ("Combat weight", "{mass} tonnes"),
+                ("Range", "about 300 km on the road"),
+            ],
+            more: [
+                "The strokes differ because the rods of the right side hang on those of the left.",
+                "Its block and heads are cast from an aluminium alloy, which keeps it light for its size.",
+                "Two ways to start it: the electric motor, or compressed air from the bottles in the nose.",
+                "Its descendants drive the T-54, the T-72 and the T-90.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+                "Engineering analysis of the T-34-85, 1951",
+                "Kharkiv model V-2, Wikipedia",
+            ],
+        ),
+        "Gun": (
+            name: "85 mm tank gun of 1944, S-53",
+            what: "The gun that gave the T-34 its larger turret",
+            rows: [
+                ("Barrel", "4.65 m, 54.6 times its bore"),
+                ("Muzzle speed", "{muzzle_speed 85mm_AP} m/s armour-piercing, {muzzle_speed 85mm_HE} high-explosive"),
+                ("Shells", "{shells} here; the manual of 1944 says 56"),
+                ("Elevation", "{gun_up} degrees up, {gun_down} down"),
+                ("Recoil", "28 to 32 cm after each shot"),
+            ],
+            more: [
+                "900 kg of it fly back with every shot. When it comes near 33 cm, the crew has to stop firing and look at the oil in the brake.",
+                "It fires the shells of the 85 mm anti-aircraft gun.",
+                "24 grooves turn the shell once in 25 times the bore, a little over two metres.",
+            ],
+            sources: [
+                "Manual of 1944, on the gun",
+                "Manual of the T-34-85, 1949 (in Russian)",
+            ],
+        ),
+        "Hull_Gun_1945": (
+            name: "DT, 7.62 mm",
+            what: "The tank version of the Red Army's light machine gun",
+            rows: [
+                ("Drum", "{belt} rounds"),
+                ("Stowage", "Two guns, about 30 drums"),
+                ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
+            ],
+            more: [
+                "The front gun looks out through a steel ball: 12 degrees to each side, 16 up, 6 down.",
+                "From December 1944 its gunner had a small telescope, the PPU-8T, and saw 25 degrees of the field instead of 2 to 3.",
+                "Taken out of its mount, it can be used outside the tank.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+                "Manual of the T-34-85, 1949 (in Russian)",
+                "T-34 in battle, by Mikhail Baryatinsky (in Russian)",
+            ],
+        ),
+        "Hull_Gun_1944": (
+            name: "DT, 7.62 mm",
+            what: "The tank version of the Red Army's light machine gun",
+            rows: [
+                ("Drum", "{belt} rounds"),
+                ("Stowage", "Two guns, about 30 drums"),
+                ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
+            ],
+            more: [
+                "The front gun looks out through a steel ball: 12 degrees to each side, 16 up, 6 down.",
+                "Its gunner aims through a small hole in the ball and sees only 2 to 3 degrees of the field.",
+                "Taken out of its mount, it can be used outside the tank.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+                "Manual of the T-34-85, 1949 (in Russian)",
+                "T-34 in battle, by Mikhail Baryatinsky (in Russian)",
+            ],
+        ),
+        "Radio_1945": (
+            name: "9-RS",
+            what: "Transmitter and receiver, voice only",
+            rows: [
+                ("Range", "15 km on the move, 25 km standing still"),
+                ("Antenna", "1 to 4 m; the shorter, the nearer it reaches"),
+            ],
+            more: [
+                "One at a time: who speaks cannot hear.",
+                "A second set, for inside the tank, joins driver, gunner and commander through their helmets.",
+            ],
+            sources: [
+                "Manual of the T-34-85, 1949 (in Russian)",
+                "Manual of 1944, on the radio",
+            ],
+        ),
+        "Radio_1944": (
+            name: "9-RM",
+            what: "Transmitter and receiver, voice only",
+            rows: [
+                ("Range", "18 km on the move, 25 km standing still"),
+                ("Antenna", "1 to 4 m; the shorter, the nearer it reaches"),
+            ],
+            more: [
+                "One at a time: who speaks cannot hear.",
+                "A second set, for inside the tank, joins driver, gunner and commander through their helmets.",
+            ],
+            sources: [
+                "Manual of 1944, on the radio",
+            ],
+        ),
+        "Spring_Wells": (
+            name: "Christie suspension",
+            what: "A tall coil spring for each wheel, inside the hull",
+            rows: [
+                ("Wheel travel", "14 cm up, 11.5 cm down; the front one 7.5 down"),
+                ("Springs", "Two for each wheel"),
+                ("Wheels", "Five on each side, 83 cm across"),
+            ],
+            more: [
+                "The springs stand leaning in wells along the walls, and take room that other tanks give to the crew.",
+                "The idea came from the American engineer Walter Christie.",
+                "There is nothing to stop the tank from rocking after a bump but the friction of its joints.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+                "Manual of the T-34-85, 1949 (in Russian)",
+            ],
+        ),
+        "Steering_Clutch": (
+            name: "Steering clutch",
+            what: "It joins one track to the gearbox, or lets it go",
+            rows: [
+                ("Discs", "About 20 driving, 20 driven, all steel and dry"),
+                ("Drum", "50 cm across"),
+                ("Reduction", "5.7 to 1, at the sprocket"),
+                ("Lever force", "Up to 20 kg"),
+            ],
+            more: [
+                "One lever, two steps: the first parts the discs and that track runs free; the second also tightens the brake band round the drum.",
+                "So the T-34 turns by slowing one track. It cannot turn on the spot with the tracks running against each other.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+            ],
+        ),
+        "Telescope_1945": (
+            name: "TSh-16",
+            what: "A telescope with a joint: its front moves with the gun, its eyepiece hardly moves",
+            rows: [
+                ("Weapons", "The gun and the machine gun beside it"),
+                ("Range setting", "Set with a small wheel; the marks move, not the gun"),
+                ("Aperture", "A hole in the gun mantlet"),
+            ],
+            more: [
+                "Because of the joint, the gunner's eye stays within a centimetre of one place while the gun goes up and down.",
+                "The glass carries scales for each kind of shell and for the machine gun, and marks to lead a moving target.",
+                "Tanks of 1944 had the older TSh-15, which works the same way.",
+            ],
+            sources: [
+                "Manual of 1944, on the gun",
+                "Manual of the T-34-85, 1949 (in Russian)",
+            ],
+        ),
+        "Telescope_1944": (
+            name: "TSh-15",
+            what: "A telescope with a joint: its front moves with the gun, its eyepiece hardly moves",
+            rows: [
+                ("Weapons", "The gun and the machine gun beside it"),
+                ("Range setting", "Set with a small wheel; the marks move, not the gun"),
+                ("Aperture", "A hole in the gun mantlet"),
+            ],
+            more: [
+                "Because of the joint, the gunner's eye stays within a centimetre of one place while the gun goes up and down.",
+                "The glass carries scales for each kind of shell and for the machine gun, and marks to lead a moving target.",
+                "Tanks of 1945 had the TSh-16, which works the same way.",
+            ],
+            sources: [
+                "Manual of 1944, on the gun",
+            ],
+        ),
+        "Transmission": (
+            name: "Gearbox",
+            what: "Toothed wheels on two shafts, changed by hand",
+            rows: [
+                ("Gears", "5 forward, 1 reverse; some tanks had 4 forward"),
+                ("Speed by gear", "6.7 / 14 / 20 / 31 / 48 km/h at 1,700 rpm"),
+                ("Reverse", "7.5 km/h"),
+            ],
+            more: [
+                "It sits behind the engine, so three long rods run from the driver's lever through the whole tank.",
+                "The bevel gears at the entry slow the engine's turning by 1.86 and turn it sideways, toward the two tracks.",
+                "The American engineers who took one apart in 1951 called it hard to shift: nothing helps the wheels to match speed, and they found their teeth battered.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+                "Manual of the T-34-85, 1949 (in Russian)",
+                "Engineering analysis of the T-34-85, 1951",
+            ],
+        ),
+        "Traverse_Gear": (
+            name: "Turret gear with the motor MB-20V",
+            what: "One gear for the hand and for an electric motor",
+            rows: [
+                ("Motor", "1.35 kW, two speeds: 3,600 and 5,800 turns a minute"),
+                ("Reduction", "1,257 turns of the motor for one of the turret"),
+                ("Full traverse", "About 13 seconds at full speed"),
+                ("Hand traverse", "390 turns of the wheel"),
+            ],
+            more: [
+                "The hand and the motor drive the same worm, the motor through a pair of toothed wheels. The grip on the hand wheel chooses which.",
+                "A cone clutch between the gear and the small wheel slips when the barrel strikes something, so nothing breaks.",
+                "It takes up to 120 amperes. The gunner makes the last fine aim by hand.",
+            ],
+            sources: [
+                "Manual of the T-34, 1944 (in Russian)",
+                "Manual of the T-34-85, 1949 (in Russian)",
+                "Engineering analysis of the T-34-85, 1951",
             ],
         ),
     },
