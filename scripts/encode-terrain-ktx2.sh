@@ -26,7 +26,7 @@
 # and then the layers — one array per map type, because the ground material's texture slots are the
 # constraint: twelve separate bindings do not fit beside bevy's PBR bind group, three array bindings
 # do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, their order,
-# which of them grow straw or the metres of one that does change: it leaves what it cut in
+# which of them grow straw, or how a scan is evened change: it leaves what it cut in
 # `ground_packs.txt` beside the arrays, and the game refuses to start on anything else.
 #
 #   pack                                res   source
@@ -39,12 +39,11 @@
 #   woven_rods                           512  1k  the woven fence, drawn by `scripts/visuals/woven_rods.py`
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #
-# Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but two kinds. One is
-# the wood that is too dark for its place (`LIFTED`). The other is a ground pack that grows straw
-# (`Tufts`). How light and dark such ground lies is the map's own picture
-# (`derived/terrain_straw.png`), so the scan's marks come off it first (`scripts/visuals/even_scan.py`):
-# nothing else covers them, and they would stand in rows, one a repeat. And the tufts that the snow pressed
-# flat go into the blue of its ARM (`scripts/visuals/flattened_tufts.py`): no ground is metal.
+# Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but three kinds. One is
+# the wood that is too dark for its place (`LIFTED`). One is a ground pack whose `scan` is `Evened` in
+# `surface.ron`: the marks that would stand in rows, one a repeat, come off it first
+# (`scripts/visuals/even_scan.py`). And into the blue of the ARM of one that grows straw (`Tufts`) go the tufts
+# that the snow pressed flat (`scripts/visuals/flattened_tufts.py`): no ground is metal.
 #
 # A ground pack is cut at 2048²: a scan 1.3 to 2 m wide then has 1000 to 1600 texels a metre. A view
 # 1440 lines high and 45 degrees tall (the commander's, assets/ui/camera.ron) draws that many pixels a
@@ -65,18 +64,24 @@ SRC="${TERRAIN_SRC:-$HOME/Downloads/overmatch-terrain-src}"
 CDN="https://dl.polyhaven.org/file/ph-assets/Textures"
 
 # The folder of the map the game plays, and what its ground's slices are cut from by their owner,
-# `surface.ron`, in the arrays' order: the base, then the layers, each `pack`, or `pack:metres a side` where
-# it grows straw. The game works out the same (`terrain_blend::slices`).
+# `surface.ron`, in the arrays' order: the base, then the layers, each `pack`, after it
+# `:evened:metres a side:over_m:within` where its scan is, and `:tufts` where it grows straw. The game works out
+# the same (`terrain_blend::slices`).
 MAP_DIR="assets/maps/$(sed -n 's/^pub(crate) const MAP_ID: &str = "\(.*\)";$/\1/p' src/map.rs)"
 GROUND_SLICES="$(python3 -I - "$MAP_DIR/surface.ron" <<'PY'
 import sys
 sys.path.insert(0, "scripts/prop")
 import ron
 surface = ron.load(sys.argv[1])
+def named(value, name):
+    return isinstance(value, dict) and value["__struct__"] == name
 def cut(pack):
-    pattern = pack["pattern"][0]
-    straw = isinstance(pattern, dict) and pattern["__struct__"] == "Tufts"
-    return "{}:{}".format(pack["pack"], float(pack["authored_m"][0])) if straw else pack["pack"]
+    parts, scan = [pack["pack"]], pack["scan"][0]
+    if named(scan, "Evened"):
+        parts += ["evened", *(float(one[0]) for one in (pack["authored_m"], scan["over_m"], scan["within"]))]
+    if named(pack["pattern"][0], "Tufts"):
+        parts.append("tufts")
+    return ":".join(map(str, parts))
 print(*map(cut, [surface["base"], *surface["layers"]]))
 PY
 )"
@@ -172,18 +177,28 @@ albedo_source() {
 }
 
 # The picture a ground slice is cut from. $1 = slice, $2 = map kind (albedo | nor_gl | arm), $3 = its master.
+# Run in a subshell: it parts the slice at its colons.
 ground_source() {
-    pack="${1%:*}"
-    if [ "$pack" = "$1" ]; then
-        echo "$3"
-    else
-        even="$SRC/${pack}_$2_even.png"
-        uv run scripts/visuals/even_scan.py "$2" "${1#*:}" "$3" "$even" >&2 || exit 1
-        if [ "$2" = arm ]; then
-            uv run scripts/visuals/flattened_tufts.py "$even" >&2 || exit 1
-        fi
-        echo "$even"
+    kind="$2"
+    picture="$3"
+    IFS=:
+    # shellcheck disable=SC2086
+    set -- $1
+    unset IFS
+    pack="$1"
+    shift
+    if [ "$1" = evened ]; then
+        uv run scripts/visuals/even_scan.py "$kind" "$2" "$3" "$4" "$picture" "$SRC/${pack}_${kind}_even.png" >&2 \
+            || exit 1
+        picture="$SRC/${pack}_${kind}_even.png"
+        shift 4
     fi
+    if [ "$1" = tufts ] && [ "$kind" = arm ]; then
+        cp "$picture" "$SRC/${pack}_arm_tufts.png"
+        picture="$SRC/${pack}_arm_tufts.png"
+        uv run scripts/visuals/flattened_tufts.py "$picture" >&2 || exit 1
+    fi
+    echo "$picture"
 }
 
 # Cut one KTX2. $1 = map kind (albedo | nor_gl | arm), $2 = side in texels or `across x along`, $3 = output path, rest
@@ -261,7 +276,7 @@ encode_ground() {
     nor_sources=""
     arm_sources=""
     for slice in $GROUND_SLICES; do
-        pack="${slice%:*}"
+        pack="${slice%%:*}"
         stage_sources "$pack"
         albedo="$(ground_source "$slice" albedo "$(source_of "$pack" diff jpg)")"
         nor="$(ground_source "$slice" nor_gl "$(source_of "$pack" nor_gl png)")"

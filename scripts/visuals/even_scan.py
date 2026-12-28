@@ -4,16 +4,16 @@
 # ///
 """even_scan.py: take the marks that stand out off a scan that repeats, and leave its grain.
 
-    uv run scripts/visuals/even_scan.py <albedo | nor_gl | arm> <metres a side> <picture> <out.png>
+    uv run scripts/visuals/even_scan.py <albedo | nor_gl | arm> <metres a side> <over_m> <within> <picture> <out.png>
 
 The eye finds a repeat by the few spots that stand out in it, which then lie in rows. So the picture's
-mean over a hand's breadth is held to the mean of the whole: within MOTTLE of it in the albedo, a channel
-at a time, and on it in the normals, the occlusion and the roughness, where what is that wide is the scan's
-own drift and no shape of the ground. What is finer is unchanged, and so is the mean of the whole, which
-the map's tints, dust and crevices are set by.
+mean over `over_m` metres, a standard deviation, is held to the mean of the whole: in the albedo to `within`
+of it, as a share, a channel at a time, and in the normals, the occlusion and the roughness wholly, where what is
+that wide is the scan's own drift and no shape of the ground. What is finer is unchanged, and so is the mean of
+the whole, which the map's tints, dust and crevices are set by.
 
-The ground's packs that grow straw go through it (`scripts/encode-terrain-ktx2.sh`): nothing else covers
-their marks.
+A ground pack goes through it whose `scan` is `Evened` in the map's `surface.ron`, which holds the two numbers
+(`scripts/encode-terrain-ktx2.sh`).
 """
 
 import sys
@@ -22,12 +22,6 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-#: Standard deviation of that mean, metres. Taste: the tangle of the blades is finer and stays, a clod is
-#: wider.
-GRAIN_M = 0.015
-#: How far the albedo's mean over that width may lie from the whole's, as a share of it. Taste: about two
-#: thirds of the scan lies nearer than that anyway. At half of it the mat is a carpet.
-MOTTLE = 0.10
 #: Resolution: how far the mean of the whole may move, in steps of 8 bits.
 MEAN_STEPS = 0.5
 
@@ -41,15 +35,16 @@ def stored(value):
 
 
 def broad(channel, texels):
-    """The mean over the grain. The picture repeats, so its edges see each other."""
-    return ndimage.gaussian_filter(channel, texels, mode="wrap")
+    """The mean over so many texels. The picture repeats, so its edges see each other."""
+    waves = ndimage.fourier_gaussian(np.fft.rfft2(channel), texels, n=channel.shape[1])
+    return np.fft.irfft2(waves, channel.shape)
 
 
-def even_albedo(channel, texels):
+def even_albedo(channel, texels, within):
     """In light, not in stored steps, and as a factor, so that a spot keeps the contrast of its blades."""
     light = linear(channel)
     uneven = broad(light, texels) / light.mean()
-    evened = light * np.clip(uneven, 1 - MOTTLE, 1 + MOTTLE) / uneven
+    evened = light * np.clip(uneven, 1 - within, 1 + within) / uneven
     return stored(np.clip(evened * light.mean() / evened.mean(), 0, 1))
 
 
@@ -62,11 +57,12 @@ def even_normals(picture, texels):
     return normals / np.linalg.norm(normals, axis=0) / 2 + 0.5
 
 
-def main(kind, metres, source, target):
+def main(kind, metres, over_m, within, source, target):
     picture = np.asarray(Image.open(source).convert("RGB"), np.float32).transpose(2, 0, 1) / 255
-    texels = GRAIN_M * picture.shape[2] / float(metres)
+    texels = float(over_m) * picture.shape[2] / float(metres)
     if kind == "albedo":
-        evened, light = np.stack([even_albedo(channel, texels) for channel in picture]), linear
+        evened = np.stack([even_albedo(channel, texels, float(within)) for channel in picture])
+        light = linear
     elif kind == "nor_gl":
         evened, light = even_normals(picture, texels), np.asarray
     elif kind == "arm":
@@ -86,6 +82,6 @@ def main(kind, metres, source, target):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 7:
         sys.exit(__doc__)
     main(*sys.argv[1:])

@@ -61,7 +61,7 @@ use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
 use crate::sky::GroundWeather;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
-use crate::terrain_surface::{Pack, Pattern, TerrainSurface, surface};
+use crate::terrain_surface::{Pack, Pattern, Scan, TerrainSurface, surface};
 use crate::warm_up;
 
 pub(crate) mod hollows;
@@ -227,15 +227,24 @@ impl PackMap {
 /// What the arrays are cut from, a line a slice ([`slices`]). The script that cuts them writes it.
 const CUT_PACKS: &str = "ground_packs.txt";
 
-/// What each slice of `surface`'s arrays is cut from, in slot order: a pack, and its metres a side if it
-/// grows straw, as its scan is evened out over them first.
+/// What each slice of `surface`'s arrays is cut from, in slot order: a pack; if its scan is evened first, the
+/// metres it spans and the two numbers of that; and whether the tufts that lie flat are drawn into it.
 fn slices(surface: &TerrainSurface) -> [String; 4] {
     surface.packs().map(|pack| {
-        if matches!(pack.pattern, Pattern::Tufts { .. }) {
-            format!("{}:{:?}", pack.pack, pack.authored_m)
-        } else {
-            pack.pack.clone()
-        }
+        let evened = match pack.scan {
+            Scan::AsTaken => String::new(),
+            Scan::Evened { over_m, within } => {
+                format!(
+                    ":evened:{:?}:{:?}:{:?}",
+                    pack.authored_m, over_m.0.0, within.0.0
+                )
+            }
+        };
+        let tufts = match pack.pattern {
+            Pattern::Tufts { .. } => ":tufts",
+            Pattern::Plain | Pattern::Furrows { .. } | Pattern::Toned => "",
+        };
+        format!("{}{evened}{tufts}", pack.pack)
     })
 }
 
@@ -741,26 +750,38 @@ mod tests {
     }
 
     /// THE PICTURES ARE THE PACKS': the shipped arrays are cut from what the shipped surface states, and
-    /// a pack swapped, moved, left out or added since the last cut is refused, as is one that grew no straw
-    /// then or has other metres now. FIXTURE DATA: four packs of 10 m, straw on the first.
+    /// a pack swapped, moved, left out or added since the last cut is refused, as is one that was evened
+    /// otherwise or grew no straw then. FIXTURE DATA: four packs of 10 m, the first evened and grown over.
     #[test]
     fn pictures_cut_from_other_packs_are_refused() {
         check_cut(&crate::map::tests::shipped_assets());
 
-        let text = crate::terrain_surface::tests::grown_over_text();
+        let evened =
+            r#"(Evened(over_m: (0.1, Taste("fixture")), within: (0.5, Taste("fixture"))),"#;
+        let text =
+            crate::terrain_surface::tests::grown_over_text().replacen("(AsTaken,", evened, 1);
         let surface = TerrainSurface::parse("surface", &text).expect("the fixture surface");
         let slices = slices(&surface);
-        assert_eq!(cut_from("base:10.0\nred\ngreen\nblue\n", &slices), Ok(()));
-        for cut in [
-            "",
-            "base:10.0\nred\ngreen\ngrey\n",
-            "base:10.0\ngreen\nred\nblue\n",
-            "base:10.0\nred\ngreen\n",
-            "base:10.0\nred\ngreen\nblue\ngrey\n",
-            "base\nred\ngreen\nblue\n",
-            "base:9.0\nred\ngreen\nblue\n",
+        let base = "base:evened:10.0:0.1:0.5:tufts";
+        let cut = |base: &str, layers: &str| cut_from(&format!("{base}\n{layers}"), &slices);
+        assert_eq!(cut(base, "red\ngreen\nblue\n"), Ok(()));
+        assert!(cut_from("", &slices).is_err());
+        for layers in [
+            "red\ngreen\ngrey\n",
+            "green\nred\nblue\n",
+            "red\ngreen\n",
+            "red\ngreen\nblue\ngrey\n",
         ] {
-            assert!(cut_from(cut, &slices).is_err(), "{cut:?}");
+            assert!(cut(base, layers).is_err(), "{layers:?}");
+        }
+        for base in [
+            "base:evened:10.0:0.1:0.5",
+            "base:tufts",
+            "base:evened:9.0:0.1:0.5:tufts",
+            "base:evened:10.0:0.2:0.5:tufts",
+            "base:evened:10.0:0.1:0.0:tufts",
+        ] {
+            assert!(cut(base, "red\ngreen\nblue\n").is_err(), "{base:?}");
         }
     }
 

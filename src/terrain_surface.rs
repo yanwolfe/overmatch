@@ -66,6 +66,7 @@ pub(crate) struct Pack {
     /// taste: mapping a scan onto any other repeat resizes every feature in it. View only: texturing
     /// never changes the grid, the oracle or the collider.
     pub(crate) authored_m: f32,
+    pub(crate) scan: Scan,
     /// The mean of its picture of ambient occlusion, 0..=1. View only: the soil's crevices are what is
     /// darker than this, so on the mean, and from afar, there is none.
     pub(crate) occlusion: f32,
@@ -98,6 +99,22 @@ impl Pack {
             Pattern::Plain | Pattern::Furrows { .. } | Pattern::Toned => self.albedo,
         }
     }
+}
+
+/// What is done to a pack's scan before the ground's pictures are cut from it
+/// (`scripts/encode-terrain-ktx2.sh`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum Scan {
+    AsTaken,
+    /// The spots that stand out in it come off, for they would lie in rows, one a repeat
+    /// (`scripts/visuals/even_scan.py`). The mean of the whole stays.
+    Evened {
+        /// The standard deviation of the mean that is held even, metres. What is finer is not touched.
+        over_m: Sourced<Positive>,
+        /// How far that mean may still lie from the whole's in the albedo, as a share of it.
+        within: Sourced<Part>,
+    },
 }
 
 /// What a scan a few metres wide cannot show of a ground.
@@ -295,6 +312,7 @@ struct RawSurface {
 struct RawPack {
     pack: String,
     authored_m: Sourced<Positive>,
+    scan: Sourced<Scan>,
     occlusion: Sourced<Share>,
     ground: String,
     albedo: Sourced<Albedo>,
@@ -345,6 +363,7 @@ impl RawPack {
         Ok(Pack {
             pack: self.pack,
             authored_m: self.authored_m.0.0,
+            scan: self.scan.0,
             occlusion: self.occlusion.0.0,
             ground: self.ground,
             albedo,
@@ -364,7 +383,7 @@ pub(crate) mod tests {
     /// One pack of [`fixture_text`], its folder and its ground both named `name`.
     fn fixture_pack(name: &str) -> String {
         format!(
-            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{name}", albedo: ((0.5, 0.5, 0.5), Taste("fixture")), mean: ((0.5, 0.5, 0.5), Measured("fixture")), holds_water: (0.5, Taste("fixture")), damp_albedo: (0.6, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
+            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), scan: (AsTaken, Taste("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{name}", albedo: ((0.5, 0.5, 0.5), Taste("fixture")), mean: ((0.5, 0.5, 0.5), Measured("fixture")), holds_water: (0.5, Taste("fixture")), damp_albedo: (0.6, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
         )
     }
 

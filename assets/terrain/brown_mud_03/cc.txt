@@ -8,3 +8,7 @@ repeat every feature in the scan is rendered at the wrong physical size. Declare
 ON THE MAP hreblyn: mud, the blue layer. No file of its own ships from this folder: the pack is one
 slice of the map's `derived/ground_*.ktx2`, cut from the 4k masters by
 `scripts/encode-terrain-ktx2.sh ground`.
+
+CHANGED, not as downloaded: the scan's dark and light spots wider than two hands are taken off all three
+pictures (`scripts/visuals/even_scan.py`), as they would stand in rows on a valley floor. Its mean and its
+lumps are the scan's.
