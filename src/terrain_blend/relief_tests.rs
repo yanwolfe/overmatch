@@ -304,7 +304,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             var place = bare(ground, plane);
             place.hollow = 1.0;
             place.footprint = f32(trodden);
-            place.furrows = Furrows(1.0, 1.0, 1.0, vec3(0.0), vec2(0.0));
+            place.furrows = Furrows(1.0, 1.0, 1.0, vec3(0.0), vec2(0.0), 0.0);
             place.crevice = 0.5;
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
@@ -385,22 +385,26 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
 
 /// A PLOUGHED FIELD KEEPS ITS SHARE OF SNOW TOO, from where each clod is seen to where a furrow no longer is:
 /// what breaks up the snow there is its furrows, its clods and the fray, and each fades at a distance of its
-/// own. To within 0.03 of the field, for ground from bare to all its snow left. Mutants: the clods left out
-/// of what is lost, which moves the share by 0.07; the furrows, by 0.06.
+/// own. To within 0.03 of the field, for ground from bare to all its snow left, whose furrows run north and south,
+/// so that no side of them is in the shade, and nearly east and west. Mutants: the clods left out of what is lost,
+/// which moves the share by 0.08; the furrows' troughs, by 0.06; their shaded sides, by 0.06.
 #[test]
 fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
     let params = look(0.0, 1.0);
     let spread = params.clods.y.sqrt();
     assert!(spread > 0.1, "the fixture has clods: {spread}");
-    // Per tenth of the snow left: the share under it with all three drawn whole, the furrows half and none.
-    // The places stand on 64 phases of a furrow, 64 along each, and the crevices spread evenly about their
-    // mean, by what a pixel of each width leaves to see of them.
+    // Per way the furrows run and tenth of the snow left: the share under it with all three drawn whole, the
+    // furrows half and none. The places stand on 64 phases of a furrow, 64 along each, and the crevices spread
+    // evenly about their mean, by what a pixel of each width leaves to see of them.
     let results = evaluate_look(
         "var widths = array(0.0, 0.375 / blend.furrow.x, 1.0 / blend.furrow.x); // Of a pixel, m.
+    var angles = array(0.0, 1.0); // Of the line across the furrows.
     let level = vec3(0.0, 1.0, 0.0);
     let soil = Look(vec3(0.0), 0.5, level, 1.0, 0.2);
-    for (var tenth = 0u; tenth < 11u; tenth++) {
-        let ground = blend.ploughed * 0.1 * f32(tenth);
+    for (var row = 0u; row < 22u; row++) {
+        let ground = blend.ploughed * 0.1 * f32(row % 11u);
+        let angle = angles[row / 11u];
+        let across = vec2(cos(angle), sin(angle));
         for (var seen = 0u; seen < 3u; seen++) {
             let pixel = widths[seen];
             let left = blend.clods_m.y / (pixel + blend.clods_m.y);
@@ -410,24 +414,54 @@ fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
                 let along = i / 64u;
                 let p = vec2((f32(i % 64u) + 0.5) * (5.0 + 1.0 / 64.0), f32(along) * 1.7) / blend.furrow.x;
                 var place = bare(ground, level);
-                place.furrows = furrows_at(p, 0.0, 1.0, vec2(pixel, 0.0), vec2(0.0), 0.0);
+                place.furrows = furrows_at(p, angle, 1.0, pixel * across, vec2(0.0), 0.0);
                 place.crevice = deepest * ((f32((i * 37u + along * 11u) % 64u) + 0.5) / 32.0 - 1.0);
                 place.at = p;
                 place.pixel = pixel;
                 share += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
             }
-            result[tenth][seen] = share;
+            result[row][seen] = share;
         }
     }",
         &params,
-        11,
+        22,
     );
     for [near, half, far, _] in &results {
         let steady = [half, far].iter().all(|share| (*share - near).abs() < 0.03);
         assert!(steady, "{results:?}");
     }
-    assert_eq!(results[0], [0.0; 4], "no snow left");
-    assert!(results[10][0] > 0.5, "most of it lies: {results:?}");
+    for tenths in results.as_chunks::<11>().0 {
+        assert_eq!(tenths[0], [0.0; 4], "no snow left");
+        assert!(tenths[10][0] > 0.5, "most of it lies: {results:?}");
+    }
+}
+
+/// SNOW LIES ON THE SIDE OF A FURROW THAT LOOKS NORTH before the other, as it does on the land. Mutant: the sides
+/// changed over, and the sun shines on the white ones.
+#[test]
+fn snow_lies_on_a_furrows_north_side() {
+    // Per 64 places across a furrow that runs east and west: the share under snow, and how far its side falls to
+    // the north there.
+    let results = evaluate_look(
+        "let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.0), 0.5, level, 1.0, 0.2);
+    for (var i = 0u; i < 64u; i++) {
+        var place = bare(0.8 * blend.ploughed, level);
+        place.furrows = furrows_at(
+            vec2(0.0, (f32(i) + 0.5) / 64.0 / blend.furrow.x), 0.5 * PI, 1.0, vec2(0.0), vec2(0.0), 0.0);
+        result[i] = vec4(
+            snowy_ground(soil, place).albedo.r / blend.snow.r, -place.furrows.slope.z, 0.0, 0.0);
+    }",
+        &look(0.0, 1.0),
+        64,
+    );
+    let share = |north: bool| -> f32 {
+        let side = results
+            .iter()
+            .filter(|[_, falls, ..]| (*falls > 0.0) == north);
+        side.map(|[snow, ..]| snow).sum()
+    };
+    assert!(share(true) > 1.5 * share(false), "{results:?}");
 }
 
 /// WATER AND SNOW LIE BETWEEN THE TUFTS THE PICTURE HAS, and cover as much of a meadow from afar as near

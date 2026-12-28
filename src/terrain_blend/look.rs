@@ -156,6 +156,7 @@ pub(super) struct Snow {
     pub(super) fray_roughness: Sourced<Share>,
     pub(super) small: Sourced<Amount>,
     pub(super) troughs: Sourced<Amount>,
+    pub(super) furrow_north: Sourced<Amount>,
     pub(super) crevices: Sourced<Amount>,
 }
 
@@ -212,6 +213,7 @@ pub(super) mod tests {
         fray_roughness: (0.48, Taste("fixture")),
         small: (0.1, Taste("fixture")),
         troughs: (0.4, Taste("fixture")),
+        furrow_north: (0.6, Taste("fixture")),
         crevices: (1.0, Taste("fixture")),
     ),
 )"#;

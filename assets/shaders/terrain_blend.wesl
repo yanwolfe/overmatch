@@ -118,8 +118,8 @@ struct TerrainBlendParams {
     // xyz: how much of `fray` each size of that noise has, from the coarsest on, w: the coarsest's periods
     // per metre.
     snow_fray: vec4<f32>,
-    // x: `edge`, y: `buries`, z: how many times finer each size of the fray is than the one before it.
-    // w: unused.
+    // x: `edge`, y: `buries`, z: how many times finer each size of the fray is than the one before it,
+    // w: `furrow_north`.
     snow_edge: vec4<f32>,
     // The clods of ploughed ground, per slot: the variance they add to what keeps snow, and the width of a
     // pixel (m) that leaves half of it to see. Where nothing is ploughed, no variance and a width above 0.
@@ -375,6 +375,8 @@ struct Furrows {
     // Where the place lies among them. x: furrows across them, a whole number on each crest, y: metres along
     // them.
     at: vec2<f32>,
+    // The steepest that `slope` falls to the south or the north, drawn whole.
+    southing: f32,
 }
 
 // The furrows at world XZ `p`, `angle` the line across them (radians from +X toward +Z), `ddx`/`ddy`
@@ -389,7 +391,8 @@ fn furrows_at(
     let fall = cos(turn) * blend.furrow.z * ploughed * drawn / blend.furrow.x;
     let at = vec2(counted + 0.25, dot(p, vec2(-sin(angle), cos(angle))));
     return Furrows(
-        ploughed, sin(turn) * drawn, drawn, vec3(across.x * fall, 0.0, across.y * fall), at);
+        ploughed, sin(turn) * drawn, drawn, vec3(across.x * fall, 0.0, across.y * fall), at,
+        sin(angle) * blend.furrow.z * ploughed);
 }
 
 // A furrow's albedo gain: linear in the wave, so its mean over a furrow is what it fades to.
@@ -494,9 +497,11 @@ fn snowy_ground(look: Look, place: Place) -> Look {
         return look;
     }
     let trough = 0.5 * blend.snow_keeps.z * place.furrows.ploughed;
+    let shade = blend.snow_edge.w * place.furrows.southing;
     var lies = -blend.snow_keeps.x * place.plane.z
         + blend.snow_keeps.y * place.hollow
         + trough * (1.0 + place.furrows.wave)
+        - blend.snow_edge.w * place.furrows.slope.z
         + blend.snow_keeps.w * place.crevice
         + dot(blend.snow_patches.xyz, place.patches.value);
 
@@ -520,15 +525,15 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     // ploughed ground alone: they break up the snow's edge on a ridge near by, and without them the ridges
     // stand out of it from afar as rows of black dashes. In the straw the same term would draw every patch
     // from some metres on as mist. DERIVED for the shipped look, on any slope: for want of it the share moves
-    // by up to 0.035 of a field where the crevices spread by 0.12 about their mean. Half way from the one fray to
-    // the other the two together spread less than either, which is left out: 0.014 of a field at most.
+    // by up to 0.03 of a field where the crevices spread by 0.12 about their mean. Half way from the one fray to
+    // the other the two together spread less than either, which is left out: 0.02 of a field at most.
     let kept_by_patches = blend.snow_patches.xyz * blend.snow_patches.xyz;
     // Of the ploughed packs here, each by its share of them.
     let clods = dot(place.ground, blend.clods * place.pixel / (place.pixel + blend.clods_m))
         / max(dot(place.ground, blend.ploughed), 1e-6);
     let lost = dot(kept_by_patches, place.patches.lost)
         + PATCH_VARIANCE * (dot(blend.snow_fray.xyz, blend.snow_fray.xyz) - dot(fray, fray))
-        + 0.5 * trough * trough * (1.0 - place.furrows.shown * place.furrows.shown)
+        + 0.5 * (trough * trough + shade * shade) * (1.0 - place.furrows.shown * place.furrows.shown)
         + place.furrows.ploughed * clods;
     let edge = blend.snow_edge.x;
     let half = widened(edge, lost);

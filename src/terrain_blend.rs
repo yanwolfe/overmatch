@@ -360,7 +360,7 @@ pub(crate) struct TerrainBlendParams {
     /// `xyz`: what each size of the fray keeps, coarsest first: `fray` in all, as the root of the sum of
     /// their squares. `w`: the coarsest per metre.
     pub snow_fray: Vec4,
-    /// `x` `edge`, `y` `buries`, `z` [`look::FRAY_FINER`], `w`: unused.
+    /// `x` `edge`, `y` `buries`, `z` [`look::FRAY_FINER`], `w` `furrow_north`.
     pub snow_edge: Vec4,
     /// Per slot, of [`Pattern::Furrows`]: the variance that `clods` and the snow's `crevices` make, and
     /// `clods_m`. Where nothing is ploughed, none and 1.
@@ -595,7 +595,12 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
     let falls = look::FRAY_FINER.powf(-snow.fray_roughness.0.0);
     let sizes = Vec3::new(1.0, falls, falls * falls).normalize();
     params.snow_fray = (snow.fray.0.0 * sizes).extend(1.0 / snow.fray_m.0.0);
-    params.snow_edge = Vec4::new(snow.edge.0.0, snow.buries.0.0, look::FRAY_FINER, 0.0);
+    params.snow_edge = Vec4::new(
+        snow.edge.0.0,
+        snow.buries.0.0,
+        look::FRAY_FINER,
+        snow.furrow_north.0.0,
+    );
     let clods = snow.crevices.0.0 * Vec4::from_array(ploughed.map(|[_, spread, _]| spread));
     params.clods = clods * clods;
     params.clods_m = Vec4::from_array(ploughed.map(|[.., pixel_m]| pixel_m));

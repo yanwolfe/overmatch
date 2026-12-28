@@ -49,6 +49,10 @@ const GROWS_IN: f32 = 0.3;
 const TILTS: f32 = 0.6;
 const HALF_WIDTHS: vec2<f32> = vec2(0.5, 0.3);
 const SOFT_FROM: vec2<f32> = vec2(0.86, 0.62);
+// Resolution: how many times as tall as it is drawn wide the straw of a place stands where its strips begin to show,
+// and where they show whole. Far off a strip is a few pixels wide at the least, and one no taller is a dot: there
+// `closing` alone tells of the straw.
+const UPRIGHT: vec2<f32> = vec2(1.0, 3.0);
 // Resolution: the share of the view hidden at which what stands behind is not looked for.
 const ENOUGH: f32 = 0.95;
 // Resolution: the level of the picture whose spots, 8 to a side in one, tell whether anything grows near.
@@ -67,7 +71,8 @@ fn painted_straw(
     seen: Sighting,
 ) -> vec4<f32> {
     let gone = 1.0 - straw.strip.w * (1.0 - ending(straw.tall, seen.off));
-    if gone <= 0.0 {
+    let width = strip_width(straw, seen.picture_m);
+    if gone <= 0.0 || straw.full.y <= UPRIGHT.x * width {
         return vec4(0.0);
     }
     // Toward the eye the line of sight rises 1 m in each `along` metres.
@@ -84,7 +89,6 @@ fn painted_straw(
         return vec4(0.0);
     }
 
-    let width = strip_width(straw, seen.picture_m);
     let strewn = STREWN * ROW_M;
     // From the eye's side, so that what is nearer hides what is farther. A row reaches `strewn` past its square.
     let far = way + 0.5 * strewn;
@@ -123,7 +127,8 @@ fn painted_straw(
                 let lean = TILTS * (chance(own + 4u) - 0.5) * up;
                 let off_middle = abs(beside - strip - 0.5 - lean) / mix(HALF_WIDTHS.x, HALF_WIDTHS.y, up);
                 let cover = (1.0 - smoothstep(SOFT_FROM.x, 1.0, up))
-                    * (1.0 - smoothstep(SOFT_FROM.y, 1.0, off_middle));
+                    * (1.0 - smoothstep(SOFT_FROM.y, 1.0, off_middle))
+                    * smoothstep(UPRIGHT.x, UPRIGHT.y, place_m / width);
                 let light = light_at(straw, clear_at(straw, up), hidden(straw, thick, place_m, along));
                 let albedo = strip_albedo(straw, picture_tone(spot.b), chance(own + 5u)) * light;
                 painted += (1.0 - painted.a) * cover * vec4(albedo, 1.0);
