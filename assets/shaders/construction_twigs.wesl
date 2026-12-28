@@ -30,7 +30,6 @@
 // sample to keep or lose, and a far crown is grainy.
 
 import super::construction_bindings::{surface, secondary_sampler, twig_picture};
-import super::construction_wood::chance;
 import constants::MULTISAMPLE_COUNT;
 
 // A twig's palette lane in UV1.x: `construction::view::TWIG_LANE` (a test pins the two equal).
@@ -46,6 +45,14 @@ const SAMPLE_PLACES = array<vec2<f32>, 7>(
 
 fn is_twig(lane: f32) -> bool {
     return lane > TWIG_LANE - 0.5;
+}
+
+// One number in [0, 1] for each whole place, the same on every machine.
+fn chance(place: vec2<i32>) -> f32 {
+    var h = (u32(place.x) * 0x8da6b343u) ^ (u32(place.y) * 0xd8163841u);
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    return f32((h ^ (h >> 16u)) >> 8u) / 16777215.0;
 }
 
 // The samples of its pixel, a bit each, at which a fragment of `lane` shows, `uv` its place in the

@@ -1,30 +1,15 @@
 import super::construction_bindings::surface;
+import super::noise::noise_at;
 
 // The wood under a kind's own bark, where a break or a hole bares it: split along its fibres, one colour a
 // kind (`own` in `src/construction_surface.rs`), lighter and darker from fibre to fibre, and rough with them.
 // No picture: the timber's shows sawn boards, dry and dark.
 
-// One number in [0, 1] for each whole place, the same on every machine.
-fn chance(place: vec2<i32>) -> f32 {
-    var h = (u32(place.x) * 0x8da6b343u) ^ (u32(place.y) * 0xd8163841u);
-    h = (h ^ (h >> 16u)) * 0x7feb352du;
-    h = (h ^ (h >> 15u)) * 0x846ca68bu;
-    return f32((h ^ (h >> 16u)) >> 8u) / 16777215.0;
-}
-
 // How a point lies among fibres `size` long and thick, m: x how light, in [-0.5, 0.5], y how fast that grows
 // across the grain, per m; both 0 where a pixel, `footprint` m wide, spans one.
 fn fibres(at: vec2<f32>, size: vec2<f32>, footprint: f32) -> vec2<f32> {
-    let place = at / size;
-    let base = floor(place);
-    let part = place - base;
-    let share = smoothstep(vec2(0.0), vec2(1.0), part);
-    let corner = vec2<i32>(base);
-    let near = mix(chance(corner), chance(corner + vec2(1, 0)), share.x);
-    let far = mix(chance(corner + vec2(0, 1)), chance(corner + vec2(1, 1)), share.x);
-    let steep = 6.0 * part.y * (1.0 - part.y) / size.y;
-    return vec2(mix(near, far, share.y) - 0.5, (far - near) * steep)
-        * (1.0 - smoothstep(0.25, 1.0, footprint / size.y));
+    let noise = noise_at(at / size);
+    return 0.5 * vec2(noise.x, noise.z / size.y) * (1.0 - smoothstep(0.25, 1.0, footprint / size.y));
 }
 
 struct Split {

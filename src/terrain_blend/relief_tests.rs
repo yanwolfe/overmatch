@@ -7,7 +7,8 @@ fn helpers() -> String {
     let source = include_str!("../../assets/shaders/terrain_blend.wesl");
     let start = source.find("struct TerrainBlendParams").unwrap();
     let end = source.find("@fragment").unwrap();
-    source[start..end].replace("@group(MATERIAL_BIND_GROUP)", "@group(0)")
+    let own = source[start..end].replace("@group(MATERIAL_BIND_GROUP)", "@group(0)");
+    include_str!("../../assets/shaders/noise.wesl").to_owned() + &own
 }
 
 /// Ground that shows `ground` of each pack, in the plane of the normal `plane`, with nothing on it: every
