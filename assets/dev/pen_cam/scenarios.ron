@@ -4,7 +4,7 @@
 // root at the origin, -Z its front, +Y up; a pose turns the tank under the shot. `verdict` is what
 // the shot earns on that tank today, checked on every run. `round` names a key of the round
 // registry (`assets/rounds/`) that the weapon's gun chambers, whether or not the mount stows it,
-// fired at the gun's muzzle speed for it; the mount's first stowed round fires when it is absent. The main gun's shots fire the solid Pzgr. 39, the fixture
+// fired at the gun's muzzle speed for it unless the shot names its striking `speed`; the mount's first stowed round fires when it is absent. The main gun's shots fire the solid Pzgr. 39, the fixture
 // round, unless they name another: s12 the sub-calibre round, s13, s15 and s16 the burst round,
 // which bursts as the ring. Every shot is fixture data.
 (
@@ -43,8 +43,11 @@
             shows: "an 88 through a road wheel (external armour) stopped in the lower hull side behind it; the wheel's cones fill the gap",
             weapon: "MainGun",
             round: "88mm_AP",
-            from: (-5.0, 0.62, 0.2),
-            toward: (0.0, 0.62, 0.2),
+            // Fixture speed, an 88's at about 2.2 km (DERIVED, its drag). It brings 78 reference-mm; the
+            // wheel takes 58 of them and the side costs 34 (MEASURED), so no other part helps to stop it.
+            speed: 620.0,
+            from: (-5.0, 0.64, 0.26),
+            toward: (0.0, 0.64, 0.26),
             verdict: NonPen,
         ),
         (

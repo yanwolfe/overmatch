@@ -324,7 +324,7 @@ gives. Elsewhere they moved retained speeds, resting places and doses. The recor
 outcomes.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
-Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **seven fields
+Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **six fields
 (MEASURED)**; s16 throws five including the burst.
 The live view refuses a record past the budget at plan construction and at direct atlas/shader
 packing; it never silently discards an excess field. No camera-plane solver or shader math changes.

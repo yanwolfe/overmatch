@@ -36,11 +36,11 @@
             t: 0.0,
             entry: (-1.5699997, 1.4994302, -0.27703905),
             exit: Some((-1.4899998, 1.4994111, -0.2308507)),
-            chord_mm: 87.14083,
-            steel_equiv_mm: 87.14083,
-            cost_mm: 87.14083,
+            chord_mm: 87.14084,
+            steel_equiv_mm: 87.14084,
+            cost_mm: 87.14084,
             class: Main,
-            factor: 1000.0,
+            factor: 1000.00006,
         ),
     ],
     ricochets: [],
@@ -76,325 +76,325 @@
                 ratio: 2.2649755,
             ),
             half_angle_deg: 26.2,
-            strength: 287283.44,
+            strength: 287283.47,
             fragments: [
                 (
                     end: (-1.4825296, 1.4994102, -0.22838783),
-                    strength: 238926.88,
+                    strength: 238926.9,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 7466.465,
+                            damage: 7466.466,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4989057, -0.22941923),
-                    strength: 233014.52,
+                    strength: 233014.55,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 7281.7036,
+                            damage: 7281.7046,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5003953, -0.22875929),
-                    strength: 227117.0,
+                    strength: 227117.03,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 7097.4063,
+                            damage: 7097.407,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4984589, -0.22809362),
-                    strength: 221232.39,
+                    strength: 221232.4,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 6913.512,
+                            damage: 6913.5127,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4996319, -0.23014498),
-                    strength: 215358.52,
+                    strength: 215358.55,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 6729.9536,
+                            damage: 6729.9546,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5002365, -0.22750425),
-                    strength: 209493.1,
+                    strength: 209493.13,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 6546.659,
+                            damage: 6546.66,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4978819, -0.22927427),
-                    strength: 203633.58,
+                    strength: 203633.6,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 6363.5493,
+                            damage: 6363.55,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5009031, -0.22965145),
-                    strength: 197777.13,
+                    strength: 197777.14,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 6180.535,
+                            damage: 6180.5356,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4987369, -0.22694016),
-                    strength: 191920.64,
+                    strength: 191920.66,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 5997.52,
+                            damage: 5997.5205,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4987082, -0.2306099),
-                    strength: 186060.64,
+                    strength: 186060.66,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 5814.395,
+                            damage: 5814.3955,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5013351, -0.22791672),
-                    strength: 180193.27,
+                    strength: 180193.28,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 5631.0396,
+                            damage: 5631.04,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4973001, -0.22816372),
-                    strength: 174314.14,
+                    strength: 174314.16,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 5447.317,
+                            damage: 5447.3174,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5004716, -0.23074484),
-                    strength: 168418.38,
+                    strength: 168418.39,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 5263.074,
+                            damage: 5263.0747,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4999595, -0.22626257),
-                    strength: 162500.36,
+                    strength: 162500.39,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 5078.136,
+                            damage: 5078.137,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4975023, -0.23023796),
-                    strength: 156553.7,
+                    strength: 156553.72,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 4892.303,
+                            damage: 4892.3037,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5018969, -0.22918272),
-                    strength: 150571.03,
+                    strength: 150571.06,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 4705.3447,
+                            damage: 4705.3457,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4975939, -0.22661781),
-                    strength: 144543.8,
+                    strength: 144543.81,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 4516.9937,
+                            damage: 4516.994,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4993081, -0.23141003),
-                    strength: 138461.92,
+                    strength: 138461.94,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 4326.935,
+                            damage: 4326.9355,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5015244, -0.22664976),
-                    strength: 132313.55,
+                    strength: 132313.56,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 4134.7983,
+                            damage: 4134.799,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.496553, -0.22898579),
-                    strength: 126084.38,
+                    strength: 126084.4,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 3940.137,
+                            damage: 3940.1375,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5015388, -0.23068762),
-                    strength: 119757.15,
+                    strength: 119757.164,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 3742.411,
+                            damage: 3742.4114,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4989586, -0.22537518),
-                    strength: 113310.484,
+                    strength: 113310.5,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 3540.9526,
+                            damage: 3540.9531,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4977779, -0.23127794),
-                    strength: 106717.57,
+                    strength: 106717.586,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 3334.924,
+                            damage: 3334.9246,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5025973, -0.2281065),
-                    strength: 99944.016,
+                    strength: 99944.03,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 3123.2505,
+                            damage: 3123.251,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4964099, -0.2270689),
-                    strength: 92944.49,
+                    strength: 92944.5,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 2904.5154,
+                            damage: 2904.5156,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5003242, -0.23181486),
-                    strength: 85657.29,
+                    strength: 85657.3,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 2676.7903,
+                            damage: 2676.7905,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5010133, -0.22525692),
-                    strength: 77994.82,
+                    strength: 77994.83,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 2437.3381,
+                            damage: 2437.3384,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4963384, -0.23017979),
-                    strength: 69825.58,
+                    strength: 69825.586,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 2182.0493,
+                            damage: 2182.0496,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5026236, -0.23004532),
-                    strength: 60935.992,
+                    strength: 60936.0,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 1904.2498,
+                            damage: 1904.25,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4975104, -0.22510672),
-                    strength: 50934.816,
+                    strength: 50934.82,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 1591.713,
+                            damage: 1591.7131,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.4985714, -0.23214483),
-                    strength: 38934.113,
+                    strength: 38934.117,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 1216.691,
+                            damage: 1216.6912,
                         ),
                     ],
                 ),
                 (
                     end: (-1.4825296, 1.5028229, -0.22657728),
-                    strength: 21089.701,
+                    strength: 21089.703,
                     hits: [
                         (
                             volume: "Ammo_L_1",
-                            damage: 659.05316,
+                            damage: 659.0532,
                         ),
                     ],
                 ),
@@ -407,8 +407,8 @@
     doses: [
         (
             volume: "Ammo_L_1",
-            line: 215.07909,
-            field: 351.1242,
+            line: 215.07903,
+            field: 351.12424,
             taken: 72000,
             entered: Some((-1.4825296, 1.4994097, -0.2265377)),
         ),

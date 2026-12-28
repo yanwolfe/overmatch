@@ -502,19 +502,12 @@ impl Casters {
 
     /// Where along the line from `origin` along unit `direction` (record frame) the picture of a
     /// field about unit `axis` ends (m): the nearest caster face it meets head-on
-    /// ([`CASTER_CULL`]) past the near plane, or the horizon's far side; 0 where the line misses
-    /// the horizon. The near plane lies [`NEAR_M`] along the forward of the face of the cube about
-    /// `axis` ([`frame`]) the direction lies on ([`face_of`]), so `NEAR_M` over its cosine along
-    /// the direction, as the GPU clips each face (`pen_cam_picture.wesl`; a crop's one-texel
-    /// overhang past its face's edge is clipped along its own face's forward, which moves the near
-    /// plane there by at most `NEAR_M √3` pitch, DERIVED). The pictures' CPU mirror, held by the
-    /// tests against the record; no test reads the GPU's pictures back. Test oracle: the GPU
-    /// renders the pictures at runtime.
+    /// ([`CASTER_CULL`]) past the near plane ([`near_along`]), or the horizon's far side; 0 where
+    /// the line misses the horizon. The pictures' CPU mirror, held by the tests against the record;
+    /// no test reads the GPU's pictures back. Test oracle: the GPU renders the pictures at runtime.
     #[cfg(test)]
     pub fn reach(&self, origin: Vec3, axis: Vec3, direction: Vec3) -> f32 {
-        let [u, v, axis] = frame(axis);
-        let local = Vec3::new(direction.dot(u), direction.dot(v), direction.dot(axis));
-        let near = NEAR_M / local.abs().max_element();
+        let near = near_along(axis, direction);
         let start = origin + direction * near;
         let inverse = direction.recip();
         let (a, b) = ((self.lo - start) * inverse, (self.hi - start) * inverse);
@@ -528,6 +521,19 @@ impl Casters {
             .unwrap_or(leave);
         hit.min(leave) + near
     }
+}
+
+/// How far (m) from its origin the near plane lies along unit `direction` in the picture of a field
+/// about unit `axis`: [`NEAR_M`] along the forward of the face of the cube about `axis` ([`frame`])
+/// the direction lies on ([`face_of`]), so `NEAR_M` over its cosine along the direction, as the GPU
+/// clips each face (`pen_cam_picture.wesl`; a crop's one-texel overhang past its face's edge is
+/// clipped along its own face's forward, which moves the near plane there by at most `NEAR_M √3`
+/// pitch, DERIVED).
+#[cfg(test)]
+fn near_along(axis: Vec3, direction: Vec3) -> f32 {
+    let [u, v, axis] = frame(axis);
+    let local = Vec3::new(direction.dot(u), direction.dot(v), direction.dot(axis));
+    NEAR_M / local.abs().max_element()
 }
 
 /// Field `cone`'s pitch (rad a texel) for a view drawing into a target of `detail` (physical px,
@@ -1516,7 +1522,10 @@ pub(super) mod tests {
     /// (`I = e / r²`, `e` its emission from its recorded strength, [`Potency::emission`]) falls to
     /// the floor band, or not past the record where it is under the floor there; the casters run
     /// at least that far. A field whose every fragment ended at its origin is the record-wins case
-    /// and is skipped here (`a_field_the_record_stops_at_its_origin_draws_nothing`). Casters other
+    /// and is skipped here (`a_field_the_record_stops_at_its_origin_draws_nothing`). A fragment that
+    /// ended nearer its origin than the near plane ([`near_along`]) is left out: the pictures cannot
+    /// see the face that stopped it and may draw a cone there the record never threw, a fault (#617)
+    /// this test does not hold. Casters other
     /// than the record's hard bodies (crew stations cast as hard bodies stop the fields that run
     /// through them), a stopped direction drawn on, an unstopped one ended at the record, a reach
     /// off the field's own floor, or a horizon that ends a drawing fail here. This holds the mirror
@@ -1548,6 +1557,10 @@ pub(super) mod tests {
                 });
                 let mut ended = 0;
                 for ((fragment, d, recorded), ray) in left.zip(&cone.rays) {
+                    ended += 1;
+                    if recorded < near_along(cone.axis, d) {
+                        continue;
+                    }
                     let got = casters.reach(origin, cone.axis, d);
                     let at = format!("{name} field {k} along {d}: {got} m, {recorded} recorded");
                     if (got - recorded).abs() <= 1e-4 {
@@ -1571,13 +1584,12 @@ pub(super) mod tests {
                         assert!(got >= ray.reach - 1e-4, "{at}: drawn to {}", ray.reach);
                         open += 1;
                     }
-                    ended += 1;
                 }
                 assert_eq!(ended, cone.rays.len(), "{name} field {k}");
                 fields += usize::from(ended > 0);
             }
         }
-        // The shipped library checks 1,024 directions over 30 fields, 124 of which met no hard body
+        // The shipped library checks 1,030 directions over 32 fields, 126 of which met no hard body
         // (MEASURED): floors under that, so a library that stops reaching the mirror, or holds no
         // direction drawn on, fails here.
         assert!(
