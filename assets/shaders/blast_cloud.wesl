@@ -45,7 +45,7 @@ fn box(@builtin(vertex_index) vertex: u32) -> Corner {
         vec3<u32>(0, 4, 2), vec3<u32>(2, 4, 6), vec3<u32>(1, 3, 5), vec3<u32>(3, 7, 5),
     );
     let corner = sides[vertex / 3][vertex % 3];
-    let share = vec3<f32>(f32(corner & 1), f32(corner >> 1 & 1), f32(corner >> 2 & 1));
+    let share = vec3<f32>(f32(corner & 1), f32((corner >> 1) & 1), f32((corner >> 2) & 1));
     let world = cloud.at + (share * 2.0 - 1.0) * cloud.radius;
     return Corner(view.clip_from_world * vec4<f32>(world, 1.0), world);
 }
