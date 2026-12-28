@@ -25,7 +25,7 @@ The game's damage model, game state only. Step 1 of `inside-build-order-2026-12-
 - `Ammo` becomes the marker that names its place. `health_bearing_volumes` leaves those volumes out, so `NetCrew` keeps its rows and its order.
 - A lost shell's kind is drawn from the kinds left without the one in the gun or in hand, whose kind is known. Then `pass_over_what_ran_out`. A refill whose shell is hit starts over with the next.
 - `put_back` keeps its promise of room: a spent shell stays in its own place.
-- **There is no seed yet.** The chance must not follow from what a player can know. The server draws one at the start of a Battle and never sends it; a draw is a hash of it, the tank's life and the place.
+- **One seed, one owner.** The chance must not follow from what a player can know. One such seed exists: `SpawnPlacement` takes it from the system's own randomness at server start and never sends it, for the one thing the server draws today, where a tank appears on an empty field. It moves out into a module of its own beside the simulation (offline play and the sandbox have shells but no net server), and both users ask there. A shell's draw is a hash of the seed, the tank's life and the place, not the next number of a stream: a stream would depend on the order in which tanks are worked.
 
 ## 3. Who gets the credit
 
@@ -61,11 +61,11 @@ Sizes are DERIVED from the fields, not measured.
 | Struck player | A knockout's record: life, shot, encounter | about 20 bytes, once a life |
 | Both | The record: a row for each shell the round itself dosed, not for all 92 | as any component |
 
-`NetTankStatus` stays as it is. `PROTOCOL_REV` 126, and the wire pins of `net::protocol`.
+`NetTankStatus` stays as it is. `PROTOCOL_REV`: the next free number at the landing, and the wire pins of `net::protocol`.
 
 ## 6. Order and price
 
 1. **First, alone, nothing changes in play:** the cells out of the shared world, the tick's log of emptied pools (today's shortcut writes what it empties into it, with its round), the knockout that names its record.
-2. **Then in one landing:** places, chain, wire, and all of § 4. Boxes and places side by side would be two models of one rack.
+2. **Then in one landing:** places, chain, wire, the seed's own module with its second user, and all of § 4. Boxes and places side by side would be two models of one rack.
 
 MEASURE hosted, in this order: a burst in a Tiger with its 92 more parts (the 0.85 ms is DERIVED from tanks without them, and each line now has more to test); 30 tanks at rest with the places; the worst tick of the longest chain. If a burst is too dear, look at the parts a line tests, not at the 128: their number moves the result.
