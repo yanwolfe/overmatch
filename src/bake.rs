@@ -11,11 +11,11 @@ use avian3d::prelude::Collider;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
-use crate::ballistics::BallisticSurfaces;
+use crate::ballistics::{BallisticSurfaces, Shape};
 use crate::geometry_lod::certificate::CertifiedModel;
 use crate::kind::Kind;
 use crate::spec::versions::{self, Parts, Version};
-use crate::spec::{NodeReference, NodeRole, TankSpec};
+use crate::spec::{Compartment, NodeReference, NodeRole, TankSpec};
 use crate::substances::{Matter, SubstanceRegistry};
 use crate::tank::{Barrel, DeckStop, Overtopped, Tank, TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
@@ -51,6 +51,7 @@ static L2_ROLE_COHERENCE: Check = Check {
     severity: Severity::Error,
     law: "a mesh is either wholly a substance solid or wholly art; a substance solid wears matter, \
           never an unworn substance; a declared collider is not armour and carries usable mesh data; \
+          a compartment's bound is air alone, and the middle of every crew box lies in one of the crew's; \
           every declared component is a ballistic node, and a roadwheel station is one or holds \
           a declared hard volume beneath it; an exhaust has a place of its own",
 };
@@ -366,7 +367,7 @@ impl TankGeometry {
             .is_some_and(|index| self.nodes[*index].is_ballistic())
     }
 
-    /// Only declared collision proxies are sim-only and must never render. Ballistic plates form
+    /// Declared collision proxies are the sim's alone and must never render; nor must a compartment. Ballistic plates form
     /// the rendered body; enclosed component volumes render behind the closed hull. The spec's
     /// declaration, not mesh appearance, separates a proxy from the picture.
     pub fn is_collision_proxy(&self, name: &str) -> bool {
@@ -462,6 +463,8 @@ impl TankBlueprint {
 ///   on it is decor or refused ([`MeshCapture::undeclared`]). Nothing is parsed out of a node name.
 /// * **Collision proxies — DECLARED.** The `colliders` list in `<tank>.tank.ron`, never a suffix,
 ///   names them. Every primitive is captured as a hull source, not a substance.
+/// * **Compartments — DECLARED.** The sheet's `compartments` names them. Every primitive is captured as the
+///   bound of air, never as matter.
 ///
 /// Roadwheels are the one node class that is BOTH a rig station and a volume: the wheels ship as one
 /// watertight mesh per station, so the same node is the suspension station AND its own armour. The
@@ -1125,6 +1128,7 @@ fn capture_tank_geometry(
         .map(|collider| collider.node.as_str())
         .collect();
     let declared_armour: HashSet<&str> = spec.volumes.keys().map(String::as_str).collect();
+    let declared_air: HashSet<&str> = spec.compartments.keys().map(String::as_str).collect();
 
     // Only the BIN chunk belongs to the fingerprinted GLB. Refuse `Source::Uri` (sidecars and
     // data: URIs), as `track::marker_model` does, so geometry stays within the named artifact.
@@ -1151,6 +1155,7 @@ fn capture_tank_geometry(
         prove: matches!(model, Model::ToProve(_)),
         declared_colliders: &declared_colliders,
         declared_armour: &declared_armour,
+        declared_air: &declared_air,
         buffers: &buffers,
     };
 
@@ -1293,6 +1298,11 @@ fn capture_tank_geometry(
     if report::has_error(&findings) {
         return Err(sorted(findings));
     }
+    // The compartments are closed shapes by now.
+    let outside = crew_outside(&geometry, spec);
+    if !outside.is_empty() {
+        return Err(sorted(outside));
+    }
     match deck_stop(path, &document, &buffers, &geometry, spec) {
         Ok(stop) => geometry.deck_stop = stop,
         Err(refusal) => {
@@ -1343,6 +1353,7 @@ fn deck_stop(
     let passed_through: HashSet<usize> = (spec.shadow_proxies.iter())
         .chain(spec.colliders.iter().map(|collider| &collider.node))
         .chain(&spec.flexible)
+        .chain(spec.compartments.keys())
         .map(|name| geometry.by_name[name])
         .collect();
 
@@ -1491,20 +1502,27 @@ fn collider_substances(spec: &TankSpec, registry: &SubstanceRegistry) -> Vec<Fin
 }
 
 /// Capture inputs: the substance registry ([`classify`]), whether the armour's buffers are still to
-/// [prove](manifold_gate), declared proxies/armour and resolved buffers.
+/// [prove](manifold_gate), declared proxies/armour/compartments and resolved buffers.
 struct MeshCapture<'a> {
     registry: &'a SubstanceRegistry,
     prove: bool,
     declared_colliders: &'a HashSet<&'a str>,
     declared_armour: &'a HashSet<&'a str>,
+    declared_air: &'a HashSet<&'a str>,
     buffers: &'a [Vec<u8>],
 }
 
 impl MeshCapture<'_> {
-    /// Whether the sheet declares node `name` armour or a collision proxy, so that the sim consumes
-    /// its mesh ([`Self::primitives`]).
+    /// Whether the sheet declares node `name` armour, a collision proxy or a compartment, so that the
+    /// mesh is read ([`Self::primitives`]).
     fn declares(&self, name: &str) -> bool {
-        self.declared_armour.contains(name) || self.declared_colliders.contains(name)
+        [
+            self.declared_armour,
+            self.declared_colliders,
+            self.declared_air,
+        ]
+        .iter()
+        .any(|declared| declared.contains(name))
     }
 
     /// Check what the mesh of node `name`, which the sheet does not declare, is made of: it joins
@@ -1540,9 +1558,9 @@ impl MeshCapture<'_> {
         }
     }
 
-    /// The primitives of the declared node `name`'s mesh, in primitive order: armour, whose
-    /// shells [`manifold_gate`] proves at the node's composed `root_scale` where that is due, and a
-    /// collision proxy's hull sources.
+    /// The primitives of the declared node `name`'s mesh, in primitive order: armour and a
+    /// compartment's bound, whose shells [`manifold_gate`] proves at the node's composed `root_scale`
+    /// where that is due, and a collision proxy's hull sources.
     /// Refusals are appended to `findings`: the node's role-coherence refusals first, then each
     /// captured primitive's, in primitive order.
     fn primitives(
@@ -1554,6 +1572,7 @@ impl MeshCapture<'_> {
     ) -> Vec<MeshGeometry> {
         let is_collider = self.declared_colliders.contains(name);
         let is_armour = self.declared_armour.contains(name);
+        let is_air = self.declared_air.contains(name);
         let mut captured: Vec<(usize, Option<PrimitiveSubstance>)> = Vec::new();
         let mut ballistic = 0usize;
         let mut plain = 0usize;
@@ -1573,9 +1592,15 @@ impl MeshCapture<'_> {
                     "give the primitive a hard or witness substance — an unworn substance's facts \
                      are read by a round, never by the walk",
                 )),
+                Some(_) if is_air => findings.push(Finding::new(
+                    &L2_ROLE_COHERENCE,
+                    Subject::node(name).element(format!("primitive {}", primitive.index())),
+                    "bounds a compartment's air and wears a substance",
+                    "take the material off the compartment, or drop the node from `compartments`",
+                )),
                 _ => {
                     plain += 1;
-                    if is_collider {
+                    if is_collider || is_air {
                         captured.push((primitive.index(), None));
                     }
                 }
@@ -1601,6 +1626,14 @@ impl MeshCapture<'_> {
                 "declared a collision proxy and declared armour",
                 "drop the node from the spec's `colliders` or from its armour declaration — \
                  a convex hull that is also armour is charged twice by the march",
+            ));
+        }
+        if is_air && (is_armour || is_collider) {
+            findings.push(Finding::new(
+                &L2_ROLE_COHERENCE,
+                Subject::node(name),
+                "declared a compartment, and armour or a collision proxy too",
+                "bound the compartment's air by a node of its own",
             ));
         }
         let mut primitives = Vec::new();
@@ -1631,7 +1664,7 @@ impl MeshCapture<'_> {
                 colliders: ColliderCache::default(),
             };
             if self.prove
-                && geometry.substance.is_some()
+                && (geometry.substance.is_some() || is_air)
                 && let Err(refusals) = manifold_gate(name, index, &geometry, root_scale)
             {
                 findings.extend(refusals);
@@ -1715,6 +1748,48 @@ fn component_substances(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding
         .collect()
 }
 
+/// Resolution: metres a line from a seat is followed either way, past the ends of any tank.
+const PAST_A_TANK: f32 = 100.0;
+
+/// The crew boxes whose middle lies in no compartment of the crew's, as the tank stands at rest: a
+/// compartment that is missing or misplaced would leave the plates before that seat out of what stands in
+/// a round's way.
+fn crew_outside(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
+    let node = |name: &str| &geometry.nodes[geometry.by_name[name]];
+    let air: Vec<Shape> = (spec.compartments.iter())
+        .filter(|(_, whose)| **whose == Compartment::Crew)
+        .flat_map(|(name, _)| Shape::all(node(name)))
+        .collect();
+    let seats = (spec.volumes.iter()).filter(|(_, volume)| {
+        (volume.component()).is_some_and(|component| component.crew.is_some())
+    });
+    seats
+        .filter_map(|(name, _)| {
+            let node = node(name);
+            let corners = (node.primitives.iter())
+                .flat_map(|part| &part.positions)
+                .map(|&corner| Vec3::from(corner));
+            let (low, high) = corners
+                .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), at| {
+                    (low.min(at), high.max(at))
+                });
+            let middle = node.root_position + node.root_rotation * low.midpoint(high);
+            let inside = air.iter().any(|shape| {
+                let up = shape.spans(Ray3d::new(middle, Dir3::Y), PAST_A_TANK);
+                up.iter().any(|&(from, to)| from < 0.0 && 0.0 < to)
+            });
+            (!inside).then(|| {
+                Finding::new(
+                    &L2_ROLE_COHERENCE,
+                    Subject::node(name),
+                    format!("its middle, {middle}, lies in no compartment of the crew's"),
+                    "bound the air round that seat by a node of the sheet's `compartments`",
+                )
+            })
+        })
+        .collect()
+}
+
 /// Resolve typed references (`L2.SPEC`), check their roles (`L2.ROLE_COHERENCE`) and require unit
 /// authored scale throughout rigid-pose chains (`L2.UNIT_SCALE`). `TankSpec::node_references` owns
 /// the vocabulary, so new spec fields reach this gate without another field-name list.
@@ -1755,7 +1830,7 @@ fn declared_roles_resolve(
             NodeRole::Collider if node.primitives.iter().any(|p| p.indices.is_empty()) => {
                 Some("its mesh data is unindexed".to_string())
             }
-            NodeRole::Collider if node.primitives.is_empty() => {
+            NodeRole::Collider | NodeRole::Compartment if node.primitives.is_empty() => {
                 Some("it holds no mesh data at all".to_string())
             }
             NodeRole::Collider
@@ -1986,7 +2061,7 @@ mod tests {
     use crate::geometry_lod::certificate::{
         Certificate, TrioMember, certified, sha256_file, verify_member,
     };
-    use fixture::{CLOSED, Node, Primitive, boxed, pierced, solid};
+    use fixture::{AIR, CLOSED, Node, Primitive, boxed, pierced, solid};
 
     /// A registry substance, and a material made of none. Which two does not matter.
     const SUBSTANCE: &str = "RHA";
@@ -2811,6 +2886,7 @@ mod tests {
                 ("volumes", "Fixture_Transmission"),
                 ("volumes", "Plate"),
                 ("colliders", "Proxy"),
+                ("compartments", AIR),
                 ("roadwheels[0].node", "Station_L"),
                 ("roadwheels[1].node", "Station_R"),
                 ("roadwheels[0].arm", "Arm_0"),
@@ -3057,6 +3133,74 @@ mod tests {
             render(&findings)
         );
         assert_eq!(findings[0].subject.name, "Proxy");
+    }
+
+    /// L2.ROLE_COHERENCE, L2.MANIFOLD_WINDING: whether a line has come into the tank is asked of the
+    /// compartments, so each is a closed shape of air alone and every seat lies in one: the label counts
+    /// the plates up to there. Mutants: a compartment left out of the manifold gate or of the role checks,
+    /// the engine's air taken for the crew's, a seat's middle taken in its node's own frame.
+    #[test]
+    fn a_compartment_is_a_closed_shape_of_air_round_the_crew() {
+        let air = |name: &str, mesh| Node::new(name).at([0.0, 40.0, 0.0]).holding(mesh);
+        let open = Primitive {
+            indices: CLOSED[..9].to_vec(),
+            ..solid(ART, [0.0; 3])
+        };
+        let declared = |entries: &str| {
+            let (_, spec) = sound_vehicle();
+            spec.replacen("compartments: {", &format!("compartments: {{{entries}"), 1)
+        };
+        let more = declared("\"More\": Crew, ");
+        let engine_s = more.replace(&format!("\"{AIR}\": Crew"), &format!("\"{AIR}\": Engine"));
+        let seat = Node::new("Seat")
+            .at([0.0, 40.0, 0.0])
+            .holding(solid("Flesh", [0.0; 3]));
+        let far = declared("").replacen("volumes: {", "volumes: {\"Seat\": (crew: Driver), ", 1);
+        let role = "L2.ROLE_COHERENCE";
+        let cases = [
+            (
+                "closed",
+                air("More", solid(ART, [0.0; 3])),
+                more.clone(),
+                vec![],
+                "",
+            ),
+            (
+                "open",
+                air("More", open),
+                more.clone(),
+                vec!["L2.MANIFOLD_WINDING"],
+                "More",
+            ),
+            (
+                "steel",
+                air("More", solid(SUBSTANCE, [0.0; 3])),
+                more.clone(),
+                vec![role],
+                "More",
+            ),
+            (
+                "armour",
+                air("More", solid(ART, [0.0; 3])),
+                declaring(&more, "More"),
+                vec![role],
+                "More",
+            ),
+            (
+                "engine-s",
+                air("More", solid(ART, [0.0; 3])),
+                engine_s,
+                vec![role, role],
+                "Fixture_Seat",
+            ),
+            ("far-seat", seat, far, vec![role], "Seat"),
+        ];
+        for (id, node, spec, refused, named) in cases {
+            let findings = verify(&format!("air-{id}"), &sound_vehicle_with(node), &spec);
+            assert_eq!(refusals(&findings), refused, "{id}: {}", render(&findings));
+            let mut names = findings.iter().map(|finding| &finding.subject.name);
+            assert!(names.all(|name| name.starts_with(named)), "{id}");
+        }
     }
 
     /// L2.WITNESS_ROLE — crew and witness substances name one class: each without the other is

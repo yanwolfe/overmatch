@@ -373,6 +373,18 @@ TankSheet(
             "Wheel_R_6":        (external: true),
             "Wheel_R_7":        (external: true),
         },
+        compartments: {
+            "Compartment_Front": Crew,
+            "Compartment_Front_Foot": Crew,
+            "Compartment_Nose": Crew,
+            "Compartment_Front_Upper": Crew,
+            "Compartment_Front_Sponson": Crew,
+            "Compartment_Turret": Crew,
+            "Compartment_Ring": Crew,
+            "Compartment_Cupola": Crew,
+            "Compartment_Engine": Engine,
+            "Compartment_Engine_Upper": Engine,
+        },
         // Collision proxies (one convex hull per loose part, Vehicle layer) — DECLARED, replacing the `*_Collider` suffix
         // scan. The suffix survives as a name because it reads well in Blender; nothing parses it.
         // `substance` is the `materials.ron` row whose friction the proxy's hulls carry: the rolled

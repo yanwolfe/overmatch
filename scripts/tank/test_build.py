@@ -26,10 +26,13 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lod"))
+# Last: `scripts/prop` has a `build` of its own.
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prop"))
 
 import build  # noqa: E402
 import glb_ktx2  # noqa: E402
 import measure  # noqa: E402
+import ron  # noqa: E402
 import toolchain  # noqa: E402
 import trio as TRIO  # noqa: E402
 
@@ -268,7 +271,8 @@ class ShippedCensus(unittest.TestCase):
     """Every shipped tank, over the DOOR-OWNED PREFIX of its view artifact: its rung records are
     meshes too, and the source census is what `strip_rungs` returns."""
 
-    def test_every_shipped_primitive_is_eligible(self):
+    def test_every_shipped_primitive_can_have_a_far_shape(self):
+        """But a compartment's: nothing draws it, so it carries no texture coordinates."""
         for cert_path in sorted(glob.glob(os.path.join(ROOT, "assets", "*", "*.lod.json"))):
             with self.subTest(os.path.basename(cert_path)):
                 with open(cert_path, encoding="utf-8") as handle:
@@ -284,7 +288,12 @@ class ShippedCensus(unittest.TestCase):
                     len(rows), sum(len(mesh["primitives"]) for mesh in js["meshes"]),
                     "the census holds one row per primitive of every mesh",
                 )
-                self.assertEqual([row["chain"] for row in rows if "refusal" in row], [])
+                with open(cert_path.replace(".lod.json", ".tank.ron"), encoding="utf-8") as handle:
+                    compartments = ron.parse(handle.read())["shared"]["compartments"]
+                undrawn = {js["meshes"][node["mesh"]]["name"] for node in js["nodes"]
+                           if node["name"] in compartments}
+                self.assertEqual([row["chain"] for row in rows if "refusal" in row
+                                  and row["chain"].rsplit("#", 1)[0] not in undrawn], [])
 
 
 # ── embedding and stripping ──────────────────────────────────────────────────────────────────────

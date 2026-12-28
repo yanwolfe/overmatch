@@ -43,10 +43,10 @@ Escape goes back to the dressed tank. Nothing else: no firing, no colours, no in
 One cast yields the main plates on the line in order, each with where the line enters and leaves; the first is the column *Plate*. The second, *Total*, reads the same list, so nothing is cast twice. It comes when the tanks have their compartments. PROPOSAL:
 
 1. **Name: compartment** (the crew's, the engine's). Not "room": that is the Garage's (`garage/room.rs`, `room.glb`).
-2. **In the model:** a closed mesh node of its own, under the turret or the hull, wearing no material; so it is never matter, and neither drawn nor met.
+2. **In the model:** a closed mesh node of its own, under the turret or the hull, wearing no substance; so it is never matter, and neither drawn nor met.
 3. **In the sheet:** `compartments: { "<node>": Crew | Engine }` in `shared`, beside `colliders`, since server and client must hold the same. The page's packs name the same objects.
 4. **In the game:** the tank's compile step puts them into the `Kind` as closed shapes with their node, built like the plates' (`trimesh_collider`). One question is asked of them: is this point inside, and where does a line enter? The label is the first to ask; a blast over an open vehicle and sound inside can ask the same.
-5. **Refused before play:** a mesh that is not closed, a node that wears a material or is also a volume, a tank without a crew compartment, a crew box whose middle lies in none.
+5. **Refused before play:** a mesh that is not closed, a node that wears a substance or is also a volume or a collider, a crew box whose middle lies in no compartment of the crew's.
 6. **"In"** is where the line first lies in a compartment and in no steel. So an edge may lie on the inner face or up to 15 mm in the steel, and changes no thickness. The test: one wall, the edge on its inner face and 10 mm inside it, gives the same two numbers.
 
 ## The whole page, in the game
