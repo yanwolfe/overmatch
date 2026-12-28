@@ -5,9 +5,10 @@
 //! # The record
 //!
 //! One [`HullMarks`] per vehicle root: server-owned, public to every client (ADR-0039: a mark on a
-//! hull is seen by anyone with eyes on it), born empty in the root's spawn bundle and replicated
-//! whole on every change. It holds at most [`MARK_CAP`] marks; recording one more evicts the
-//! oldest mark with the smallest physical footprint. It lasts the root's life.
+//! hull is seen by anyone with eyes on it), born empty in the root's spawn bundle. A client is sent
+//! each new mark and keeps the record by the same rule (`net::hull_marks`). It holds at most
+//! [`MARK_CAP`] marks; recording one more evicts the oldest mark with the smallest physical
+//! footprint. It lasts the root's life.
 //!
 //! A [`HullMark`] is packed plain data, built from the authority's [`ShellStrike`]: its kind
 //! ([`MarkKind::of`] the strike's verdict), the struck part (an index into the root's
@@ -18,10 +19,10 @@
 //!
 //! # Who mounts what
 //!
-//! Whichever app is the authority, the dedicated server or the single-player composition, mounts
-//! [`plugin`], which builds each mark with the [`MarkBuilder`] and writes it to the component;
-//! replication carries the record to clients. The view — decals, textures, the client's diff — is
-//! `vfx::hull_marks`, mounted by every windowed composition.
+//! The authority builds each mark with the [`MarkBuilder`] and records it: the single-player
+//! composition through [`plugin`], the dedicated server through `net::hull_marks`, which also sends
+//! it. The view — decals, textures, what changed since the last frame — is `vfx::hull_marks`,
+//! mounted by every windowed composition.
 
 pub(crate) mod demo;
 
@@ -297,6 +298,10 @@ impl HullMarks {
     /// The game's damage-model view evicts the oldest of the smallest held footprints before
     /// appending. Even a full record admits the new strike; a smaller flood then replaces itself.
     /// Physical footprint is calibre² / cos θ, with the same grazing clamp the view uses.
+    ///
+    /// The authority and every client run this over the same marks and must drop the same one: it
+    /// reads the packed marks and the built-in taste alone, in f32 arithmetic every target rounds
+    /// alike, and a change to it moves `net::protocol::PROTOCOL_REV`.
     pub(crate) fn record(&mut self, mark: HullMark) {
         if self.marks.len() == MARK_CAP {
             let footprint =
@@ -437,7 +442,8 @@ fn seed(strike: &ShellStrike) -> u16 {
     (hash ^ (hash >> 16) ^ (hash >> 32) ^ (hash >> 48)) as u16
 }
 
-/// The authority's recorder: each strike's mark is written to the struck root's record.
+/// The recorder of an authority with no clients: each strike's mark is written to the struck root's
+/// record.
 pub(crate) fn plugin(app: &mut App) {
     max_stretch();
     app.add_observer(record);

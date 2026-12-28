@@ -27,6 +27,7 @@ mod disclosure;
 mod frontier;
 mod harness;
 mod he_stress;
+mod hull_marks;
 mod input_arrival;
 mod input_feedback;
 pub(crate) use harness::{env_flag, env_parse, env_text, env_value, refuse_start};
