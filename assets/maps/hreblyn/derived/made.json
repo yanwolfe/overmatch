@@ -1,70 +1,96 @@
 {
  "from": {
-  "scripts/map/hreblyn.toml": "e1b3cb4bf93f7fc2c2348eaa83aed2c7c9bcf18bf1929541ccc3480115bced7e",
+  "scripts/map/hreblyn.toml": "8421f40a44d3b6a15dd9c7f8e9d213592ac498e30a1e68d3dbec96fcad4c02c4",
   "scripts/map/build_map.py": "2c13c1fc2c6cc22763e023f4452b536d3c83bd052b7cbd0a3bcfc5f486c6af8d",
-  "scripts/map/land/drawing.py": "4f40245a7b393338b655166c980571b7d0da7b1d0ece8fa65c60e9d90a451562",
+  "scripts/map/land/drawing.py": "6c1f2f6d31855e777000fec831ca07f8c7608b64f853d22ae269a3c2c686d2f8",
   "scripts/map/land/earthworks.py": "616849f65a61a6b393483a96fa4a784ddbc96eec5c8c753ac94dd55febec0fc8",
-  "scripts/map/land/folder.py": "0b96079d10cb1c48838cfa4a460bfa6f75456ee944c58fcd6e1a2ed0b9ea2913",
+  "scripts/map/land/folder.py": "4449fba19c6272ba4cd6d74ef9885723242ab18b494ec1eb50193b512f5d86f3",
   "scripts/map/land/heights.py": "aea25ad2b9cd3dcf1eaf95709240bb768cf18e310e3acd80ef00244f33bdf8b9",
   "scripts/map/land/paint.py": "b3025cf06f727881029d64a44f2c6b6ee8b8a6eb434e14da8b4850c6c985d595",
-  "scripts/map/land/placing.py": "630971039dfac1d5302d7fca55b74c880b3ac6cd00a036780db9caffb09a1131",
+  "scripts/map/land/placing.py": "228419e43e76cc57e8eebb3b0f0a4e5043942df25c71a701329d90e8ba811983",
   "scripts/map/land/plane.py": "fd6e5ed909daabc608401074564d21424c64e303905ca86844fec95b8ebaaf64",
-  "scripts/map/land/props.py": "3ca16bf9079274a986599b252baf13bb6f0d3f153b4ef943ec1d3849cbb87bba",
-  "scripts/map/land/room.py": "f06d67ae5ba15aba3e4e2ed886ffac7ac175af8c96972f89f163c8d04ab13603",
+  "scripts/map/land/props.py": "3abdc79eb156802f89d1ce08498289b199d33d122c7c36a7d3a73de7980041d1",
+  "scripts/map/land/room.py": "c6ce5d5914e09b44eff183344b4104c8edbce96f632190382a5dab04bec74c82",
   "scripts/map/land/straw.py": "66180f257749a86415323afafd70734cee5da71a43324774b7805080edf17f57",
-  "scripts/map/land/yards.py": "4d27510b1dda75e4c494e7d88ecbd71187ab7fab26398a6b773e8ef687d873d6",
+  "scripts/map/land/yards.py": "e3a58aa1eeeec6d80d01f92dbf8565557311a12205fd83b96f70e3b2b93b74c2",
   "scripts/prop/ron.py": "a2c635603ea4e9b8f64da157e8af7916965205e96b9d0ed2d5a2436caea421be"
  },
  "footprints_m": {
   "house_1": [
+   -2.08,
+   -3.3,
    2.08,
    3.3
   ],
   "hall_1": [
+   -6.1,
+   -8.3,
    6.1,
    8.3
   ],
   "pole_1": [
+   -0.15875,
+   -0.15875,
    0.262476,
    0.263063
   ],
   "pole_3": [
+   -0.23319,
+   -0.23319,
    0.633142,
    0.635199
   ],
   "pole_2": [
+   -0.12171,
+   -0.12171,
    3.11473,
    0.12171
   ],
   "wattle_1": [
+   -0.015,
+   -1.245,
    0.015,
    1.245
   ],
   "wattle_2": [
+   -0.015,
+   -1.245,
    0.015,
    1.245
   ],
   "stakes_1": [
+   -0.015,
+   -1.245,
    0.015,
    1.245
   ],
   "stakes_2": [
+   -0.086273,
+   -1.245,
    0.186055,
    1.245
   ],
   "stakes_gate_1": [
-   2.736471,
-   1.638158
-  ],
-  "stakes_gate_post_1": [
+   -2.736471,
+   0.889715,
    0.068158,
    1.638158
   ],
+  "stakes_gate_post_1": [
+   -0.068158,
+   -1.638158,
+   0.068158,
+   -1.501842
+  ],
   "sweep_well_1": [
+   -2.362918,
+   -0.107105,
    3.824327,
    0.107105
   ],
   "well_curb_1": [
+   3.084265,
+   -0.6,
    4.284265,
    0.6
   ]
@@ -74,8 +100,8 @@
   "derived/map_ui.png": "b605dab4a888420766b93279c739861c892ebf4a101395658222f27cab057904",
   "terrain_masks.png": "1570c5552ba111780a408bd3b3e5cb4d5d2351afc64c1b42ba42d5b8de91b4f9",
   "derived/ploughing.png": "8ec3870d7f2c51bc1f4dbd058bb6ebf9b555d833ced8b9bd5d5b2a0403d9a58d",
-  "derived/terrain_straw.png": "3902e2348db95a9cd005234662a0f8c096dbb7cada5c537c470b037f7faf7e27",
-  "level.json": "d20b44b80bbdb56d415b45bf66df957eddbac7e1410e812b7ca085ad9fc65c6c",
+  "derived/terrain_straw.png": "846eb4e7bb0cb4e919e238e38d64390cb5f2ebf2aeceae97f5e85228902e5542",
+  "level.json": "c11ba7ef373312d91e9c9472175d278297637c9697d907910eff64ea254580a9",
   "prototypes.ron": "02c95c28fa4eb77d1927360d524eb260416e586a2d3e1edf249978a9884b943c",
   "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
   "derived/ways.ron": "4fbd9368a05b07b38dc9c7d36d57a59658024e11f5fbb569409710b6415213b7",

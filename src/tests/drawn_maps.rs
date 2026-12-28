@@ -21,8 +21,8 @@ const SAME_M: f32 = 1e-4;
 struct Made {
     /// The sha256 of the drawing and of each script, by its path in the repository.
     from: BTreeMap<String, String>,
-    /// Half the width and half the length of each construction the buildings are made of.
-    footprints_m: BTreeMap<String, [f32; 2]>,
+    /// The ground that each construction on it covers, in its own frame, m: its least x and z, then its most.
+    footprints_m: BTreeMap<String, [f32; 4]>,
     /// The sha256 of each file written, by its path in the map's folder.
     files: BTreeMap<String, String>,
 }
@@ -55,8 +55,9 @@ fn changed(repo: &Path, folder: &Path, drawing: &str) -> Vec<String> {
         let asset = ConstructionAsset::from_ron(&text)
             .unwrap_or_else(|err| panic!("{}: {err}", file.display()));
         let points = asset.elements.iter().flat_map(|element| &element.hull);
-        let now = points.fold([0.0_f32; 2], |[width, length], [x, _, z]| {
-            [width.max(x.abs()), length.max(z.abs())]
+        let none = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        let now = points.fold(none, |[west, north, east, south], &[x, _, z]| {
+            [west.min(x), north.min(z), east.max(x), south.max(z)]
         });
         if was
             .iter()

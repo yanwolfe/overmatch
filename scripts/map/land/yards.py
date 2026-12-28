@@ -9,8 +9,9 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .drawing import WrongDrawing
 from .plane import FAR, clamp, fade
-from .room import Placed, apart, covers, outline, wider
+from .room import Placed, apart, covers, into, out_of, outline, wider
 
 # Resolution: a way round a house turns this far out from its corners, metres, and comes no nearer to its
 # walls than half of that.
@@ -43,8 +44,8 @@ class House:
     def __init__(self, placed, doors, bounds):
         self.placed, self.at = placed, (placed.x, placed.z)
         self.half, *self.stands = covers(bounds, placed)
-        cos, sin = math.cos(placed.yaw), math.sin(placed.yaw)
-        self.doors = [(placed.x + x * cos + z * sin, placed.z - x * sin + z * cos) for x, z in doors]
+        turned = (out_of(placed.yaw, *one) for one in doors)
+        self.doors = [(placed.x + x, placed.z + z) for x, z in turned]
 
     def door(self, toward):
         """The door nearest to a place."""
@@ -72,6 +73,8 @@ def lay_out(drawing, grid, standing, sizes):
     turf round it and a way to the road and to the next such house. `sizes` holds the `Bounds` of each kind of
     building and prop."""
     rules = drawing.paint.yards
+    for name, kind in drawing.building_kinds.items():
+        check_doors(name, kind.doors, sizes[name])
     beside_street = {plot.house: plot for plot in standing.plots}
     houses = [
         House(one, drawing.building_kinds[one.kind].doors, sizes[one.kind]) for one in standing.buildings
@@ -94,13 +97,15 @@ def lay_out(drawing, grid, standing, sizes):
         elif off_m < rules.to_road_m:
             ways.append(house.way(road, door))
     for house in alone:
-        other = min((one for one in alone if one is not house), key=lambda one: math.dist(one.at, house.at))
-        if math.dist(other.at, house.at) < rules.to_next_m:
+        others = (one for one in alone if one is not house)
+        # None where a map has a single such house.
+        other = min(others, key=lambda one: math.dist(one.at, house.at), default=None)
+        if other and math.dist(other.at, house.at) < rules.to_next_m:
             there = other.door(house.at)
             _, first, *rest = house.way(there, house.door(other.at))
             ways += [other.way(first, there), [first, *rest]]
     for one in standing.props:
-        if one.kind in rules.goes_to:
+        if houses and one.kind in rules.goes_to:
             _, *place, _ = covers(sizes[one.kind], one)
             house = min(houses, key=lambda one: math.dist(one.at, place))
             ways.append(house.way(place, house.door(place)))
@@ -112,6 +117,20 @@ def lay_out(drawing, grid, standing, sizes):
     thin = clamp(rules.thin + grid.waves(rules.thin_ragged)) * clamp(fade(way_m, rules.thin_m)) * plots
     mud = np.minimum(worn(grid, worst_m, rules.mud_m, rules.mud_ragged), clamp(fade(way_m, rules.way_m)))
     return Yards(plots, np.maximum(bare, thin), mud)
+
+
+def check_doors(name, doors, bounds):
+    """A way passes no nearer to a house, so it would come to no door that is."""
+    clear = ROUND_CORNER_M / 2
+    west, north, east, south = bounds
+    for i, (x, z) in enumerate(doors):
+        if west - clear <= x <= east + clear and north - clear <= z <= south + clear:
+            raise WrongDrawing(
+                f"building_kinds.{name}.doors[{i}]",
+                f"[{x:g}, {z:g}] is in the house or too near for a way to pass",
+                f"write a place more than {clear:g} m out from what the house covers, its eaves among it: "
+                f"x {west:g} to {east:g}, z {north:g} to {south:g}",
+            )
 
 
 def worn(grid, metres, pair, ragged):
@@ -151,7 +170,7 @@ def turf(drawing, grid, plots, houses):
             np.maximum(inside, within, out=inside)
     for house in walls.values():
         (a, b), x, z, yaw = house.half, *house.stands
-        east, south, cos, sin = grid.x - x, grid.z - z, math.cos(yaw), math.sin(yaw)
-        across, along = np.abs(east * cos - south * sin) - a, np.abs(east * sin + south * cos) - b
-        np.maximum(inside, rules.round_m - np.maximum(across, along), out=inside)
+        across, along = into(yaw, grid.x - x, grid.z - z)
+        past = np.maximum(np.abs(across) - a, np.abs(along) - b)
+        np.maximum(inside, rules.round_m - past, out=inside)
     return clamp((inside + grid.waves(rules.border)) / grid.spacing + 0.5)

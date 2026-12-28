@@ -20,6 +20,19 @@ class Placed(NamedTuple):
     yaw: float
 
 
+def out_of(yaw, x, z):
+    """What lies `x` and `z` from the origin in the frame of a thing turned by `yaw`, in the map's: how far
+    east and how far south."""
+    cos, sin = np.cos(yaw), np.sin(yaw)
+    return x * cos + z * sin, z * cos - x * sin
+
+
+def into(yaw, east, south):
+    """And back: the `x` and the `z` of what lies so far east and south."""
+    cos, sin = np.cos(yaw), np.sin(yaw)
+    return east * cos - south * sin, east * sin + south * cos
+
+
 def accidents(drawing, *names):
     """The random numbers of what has these names. A candidate's are drawn before it is tested, so
     that a refused one shifts none of the others."""
@@ -29,9 +42,9 @@ def accidents(drawing, *names):
 
 def outline(half, x, z, yaw):
     """The corners of a turned rectangle, in order round it."""
-    (a, b), cos, sin = half, np.cos(yaw), np.sin(yaw)
-    corners = ((-a, -b), (a, -b), (a, b), (-a, b))
-    return np.array([(x + u * cos + v * sin, z - u * sin + v * cos) for u, v in corners])
+    a, b = half
+    corners = np.array([(-a, -b), (a, -b), (a, b), (-a, b)])
+    return np.stack(out_of(yaw, *corners.T), axis=-1) + (x, z)
 
 
 def apart(first, second):
@@ -54,10 +67,8 @@ def covers(bounds, one):
     """The turned rectangle that a construction of these `Bounds` covers where `one` stands, as `outline`
     takes it. It need not lie about the thing's origin."""
     west, north, east, south = bounds
-    a, b = (east + west) / 2, (south + north) / 2
-    cos, sin = math.cos(one.yaw), math.sin(one.yaw)
-    half = (east - west) / 2, (south - north) / 2
-    return half, one.x + a * cos + b * sin, one.z - a * sin + b * cos, one.yaw
+    x, z = out_of(one.yaw, (east + west) / 2, (south + north) / 2)
+    return ((east - west) / 2, (south - north) / 2), one.x + x, one.z + z, one.yaw
 
 
 def against(share, places, half, x, z, yaw, reach, edge_m):
@@ -66,11 +77,8 @@ def against(share, places, half, x, z, yaw, reach, edge_m):
     far = np.hypot(*half) + reach
     line = places[0][0]
     window = tuple(slice(*np.searchsorted(line, (middle - far, middle + far))) for middle in (z, x))
-    east, south = places[0][window] - x, places[1][window] - z
-    cos, sin = np.cos(yaw), np.sin(yaw)
-    beside = np.abs(east * cos - south * sin) - half[0]
-    along = np.abs(east * sin + south * cos) - half[1]
-    past = np.hypot(np.maximum(beside, 0), np.maximum(along, 0))
+    beside, along = into(yaw, places[0][window] - x, places[1][window] - z)
+    past = np.hypot(np.maximum(np.abs(beside) - half[0], 0), np.maximum(np.abs(along) - half[1], 0))
     np.maximum(share[window], smooth((reach - past) / edge_m), out=share[window])
 
 

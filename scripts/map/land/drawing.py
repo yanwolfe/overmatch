@@ -931,6 +931,7 @@ def check_names(drawing):
         ("masks", painted),
         ("settlements", [one.name for one in drawing.settlement]),
         ("props.line", [line.name for line in drawing.props.line]),
+        ("props.fronts.front", [f"{one.settlement}, {one.road}" for one in drawing.props.fronts.front]),
         ("trees.row", [row.name for row in drawing.trees.row]),
         ("trees.wood", [wood.name for wood in drawing.trees.wood]),
     ):

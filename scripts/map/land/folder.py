@@ -56,9 +56,7 @@ def write(folder, drawing, source, sizes, standing, painted, across, straw, shee
     kinds = {**drawing.building_kinds, **drawing.prop_kinds}
     made = {
         "from": made_from(source),
-        "footprints_m": {
-            kinds[kind].construction: size.half() for kind, size in sizes.items()
-        },
+        "footprints_m": {kinds[kind].construction: size for kind, size in sizes.items()},
         "files": {name: sha256(folder / name) for name in [*pictures, *texts]},
     }
     (folder / MADE).write_text(json.dumps(made, indent=1) + "\n")

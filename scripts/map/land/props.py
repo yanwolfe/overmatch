@@ -35,9 +35,8 @@ class Fitter:
             for name, kind in drawing.prop_kinds.items()
         }
         self.open = [open_ground(one) for one in drawing.trees.open]
-        self.junctions = np.array(
-            [end.nearest for end in road_ends(drawing) if end.off_m < end.other.half_width_m]
-        )
+        junctions = [end.nearest for end in road_ends(drawing) if end.off_m < end.other.half_width_m]
+        self.junctions = np.array(junctions).reshape(-1, 2)
         self.placed = []
         #: What each house beside a street has behind its fence.
         self.plots = []
@@ -88,7 +87,8 @@ class Fitter:
         around = np.concatenate([corners, [[prop.x, prop.z]]]).T
         if np.abs(around).max() > self.grid.side / 2 - rules.from_map_edge_m:
             return False
-        if np.hypot(*(self.junctions - (prop.x, prop.z)).T).min() < rules.from_junction_m:
+        junctions_m = np.hypot(*(self.junctions - (prop.x, prop.z)).T)
+        if junctions_m.min(initial=np.inf) < rules.from_junction_m:
             return False
         if read(self.ground.road, *around).min() < rules.from_road:
             return False

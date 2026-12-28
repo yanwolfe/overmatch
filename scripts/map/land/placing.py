@@ -18,7 +18,7 @@ from scipy import ndimage
 from .drawing import WrongDrawing, spot
 from .plane import smooth
 from .props import Fitter
-from .room import Placed, accidents, apart, open_ground, outline, wider
+from .room import Placed, accidents, apart, into, open_ground, outline, wider
 from .yards import Plot
 
 # Resolution: a yard looks for room on circles this far apart, at angles this far apart (radians).
@@ -185,10 +185,8 @@ class Builder:
         window = grid.window((x, z), (x, z), reach + 2 * grid.spacing)
         land = self.heights[window]
         kept = self.plots[window] | (self.ground.road[window] < rules.road_bed)
-        east, south = grid.x[window] - x, grid.z[window] - z
-        cos, sin = np.cos(yaw), np.sin(yaw)
-        across = np.abs(east * cos - south * sin) - half[0]
-        along = np.abs(east * sin + south * cos) - half[1]
+        across, along = into(yaw, grid.x[window] - x, grid.z[window] - z)
+        across, along = np.abs(across) - half[0], np.abs(along) - half[1]
         past = np.hypot(np.maximum(across - level_m, 0), np.maximum(along - level_m, 0))
         plot = past <= 0
         if (plot & kept).any():

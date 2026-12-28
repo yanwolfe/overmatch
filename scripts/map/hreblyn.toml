@@ -760,12 +760,13 @@ open = [
 
 # Rows along a road or a stream, planted in this order. `every_m` is from tree to tree, `off_m` from
 # the line; each tree stands out of line by `stray_m` (a standard deviation) and `missing` of them
-# are gone. `sides` is "both", "left" or "right".
+# are gone. `sides` is "both", "left" or "right". The poplars stand on the skyline, where an even row reads as
+# posts: a winter of war has burnt three trees in ten, and the rest never stood to a line.
 row = [
     { name = "avenue, west", kind = "linden", along = "town road", start = [-742, 430], end = [-252, 506], sides = "both", every_m = 17, off_m = 8.6, stray_m = 0.5, missing = 0.1 },
     { name = "avenue, east", kind = "linden", along = "town road", start = [520, 520], end = [742, 564], sides = "both", every_m = 19, off_m = 8.4, stray_m = 0.5, missing = 0.1 },
-    { name = "poplars on the ridge", kind = "poplar", along = "ridge track", start = [-172, -372], end = [-146, -90], sides = "right", every_m = 11, off_m = 6.4, stray_m = 0.5, missing = 0.1 },
-    { name = "poplars in the north", kind = "poplar", along = "north road", start = [300, -648], end = [498, -486], sides = "both", every_m = 12, off_m = 6.6, stray_m = 0.5, missing = 0.1 },
+    { name = "poplars on the ridge", kind = "poplar", along = "ridge track", start = [-172, -372], end = [-146, -90], sides = "right", every_m = 11, off_m = 6.4, stray_m = 0.9, missing = 0.3 },
+    { name = "poplars in the north", kind = "poplar", along = "north road", start = [300, -648], end = [498, -486], sides = "both", every_m = 12, off_m = 6.6, stray_m = 0.9, missing = 0.3 },
     { name = "willows, west brook", kind = "willow", along = "west brook", start = [-330, -750], end = [-398, -250], sides = "both", every_m = 16, off_m = 4.6, stray_m = 1.2, missing = 0.35 },
     { name = "willows below the mill", kind = "willow", along = "brook below the mill", start = [-396, -160], end = [190, 424], sides = "both", every_m = 17, off_m = 4.6, stray_m = 1.2, missing = 0.35 },
     { name = "willows, east brook", kind = "willow", along = "east brook", start = [738, -750], end = [334, 340], sides = "both", every_m = 22, off_m = 4.6, stray_m = 1.2, missing = 0.35 },
@@ -1027,7 +1028,7 @@ kept = 0.4
 seed = 83
 
 # A bank is covered in patches, drawn out down the slope over `drawn_m`: `cover` is how much is there before
-# `ragged` adds its waves, so at 0 half of a bank is bare. The edges take the tufts that this saves.
+# `ragged` adds its waves, so at 0 half of a bank is bare.
 [straw.bank]
 slope_deg = [11, 16]
 cover = 0.0
