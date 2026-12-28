@@ -22,7 +22,7 @@
         bends_per_width: (0.6, Taste("sky's cloud: under one, so that a roll bends whole and is not torn")),
         ends: (10.0, Taste("sky's cloud: rolls that crowd toward the horizon, and not into lines")),
     ),
-    exposure_ev100: (12.3, Taste("battlefield lighting: exposure ev100")),
+    exposure_ev100: (13.1, Derived("what a light meter gives level ground: log2(21,400 lux / 2.5), of 53,500 sin 14 deg = 12,900 lux of sun and 8,420 of sky")),
     contrast: (1.35, Taste("battlefield lighting: contrast; as much as Blender's High Contrast look, which the approved pictures were drawn with")),
     visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
     ground_wetness: (0.85, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; a March thaw")),

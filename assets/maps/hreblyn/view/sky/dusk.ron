@@ -22,7 +22,7 @@
         bends_per_width: (0.6, Taste("sky's cloud: under one, so that a roll bends whole and is not torn")),
         ends: (10.0, Taste("sky's cloud: rolls that crowd toward the horizon, and not into lines")),
     ),
-    exposure_ev100: (11.0, Taste("battlefield lighting: exposure ev100; 10.6 would draw level ground as bright as under the low sun after rain, and evening is darker; not yet judged on a picture")),
+    exposure_ev100: (11.0, Taste("battlefield lighting: exposure ev100; a third of a stop brighter than a light meter's 11.3 for level ground, log2(6,380 lux / 2.5)")),
     contrast: (1.35, Taste("battlefield lighting: contrast; as under the low sun after rain")),
     visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
     ground_wetness: (0.75, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; a day's sun after the rain")),

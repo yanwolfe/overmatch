@@ -23,7 +23,8 @@
 //    the luminance of that sum
 //    (0.2126 red + 0.7152 green + 0.0722 blue) is `sky_intensity_cd_m2`.
 //
-// 4. The exposure last, by eye, on a picture of the map.
+// 4. The exposure last: what a light meter gives level ground, log2(lux / 2.5), or by eye, on a picture of the
+//    map.
 //
 // A low sun stands to the south-east or the north-west of the land, so that neither of two sides that meet
 // between the south-west and the north-east looks into it.
