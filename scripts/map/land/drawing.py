@@ -28,6 +28,11 @@ TEXELS = 1024
 # What a tuft's record in the game can say, metres: its height (`TALLEST_M` in `src/grass/look.rs`), and how
 # far it may stray from the middle of its spot (half of `TILE_M` in `src/grass/table.rs`).
 TUFT_M, STRAYS_M = 2.0, 4.0
+# Resolution: the least that a baulk measures, in spots. The game reads which way a furrow runs from one
+# spot of the picture, so that where two ways meet they meet in stairs; with so much turf between them the
+# furrows on both sides keep 0.14 of their strength at the most (DERIVED from `pattern_share` in
+# `assets/shaders/terrain_blend.wesl`).
+BAULK_SPOTS = 1.09
 
 # Resolution: metres of a road's and a stream's line in one piece.
 ROAD_PIECE_M = 4.0
@@ -648,6 +653,7 @@ def load(path):
     check_stretches(drawing)
     check_junctions(drawing)
     check_ruts(drawing)
+    check_baulks(drawing)
     check_straw(drawing)
     return drawing
 
@@ -900,6 +906,18 @@ def check_ruts(drawing):
         if road.passes and road.half_width_m < reach_m
     ]
     refuse_all("ruts", beside, f"they reach {reach_m:g} m to a side: widen the bed, or lessen wander_m")
+
+
+def check_baulks(drawing):
+    """The turf between two ways of ploughing hides the stairs of the picture that says which way each is."""
+    side_m, narrow_m = drawing.map.side_m, drawing.paint.strips.baulk_m[0]
+    least_m = math.ceil(100 * BAULK_SPOTS * side_m / TEXELS) / 100
+    need(
+        narrow_m >= least_m,
+        "paint.strips.baulk_m",
+        f"narrows to {narrow_m:g} m, which shows the picture's stairs on a map of {side_m:g} m",
+        f"let the least be {least_m:g} m or more",
+    )
 
 
 def check_straw(drawing):

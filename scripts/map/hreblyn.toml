@@ -718,7 +718,7 @@ widths_m = [11, 15, 21]
 fallow_share = 0.27
 fallow_seed = 8
 # The baulk, a strip of old turf that no plough comes to, wherever two ways of ploughing meet. Its width
-# wanders between these two. At the lesser it still hides the picture's stairs where the furrows turn.
+# wanders between these two.
 baulk_m = [1.6, 2.2]
 baulk_wander = { over_m = 5, by = 0.5, seed = 62 }
 
@@ -920,8 +920,8 @@ slope_deg = [4, 9]
 by = 2
 
 # Short tufts, the least of them and the tallest. A square metre has so many everywhere, and so many more
-# where they gather, in clusters a few metres wide: they stand to 42 m of the camera, and wider gaps than that
-# would leave whole views of open grass without.
+# where they gather, in clusters a few metres wide: they stand near the camera alone (`short.ends_m` in
+# `assets/terrain/tufts.ron`), and wider gaps than that would leave whole views of open grass without.
 [straw.short]
 height_m = [0.13, 0.22]
 everywhere = 0.8
