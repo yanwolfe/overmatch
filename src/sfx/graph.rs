@@ -433,7 +433,7 @@ pub(super) fn around() -> SpatialBasicNode {
 }
 
 /// What a sound far off keeps of its high notes. The placing node has a filter of its own, half as
-/// steep: a far gun through it hisses.
+/// steep: a far gun through it alone hisses. A gun's takes the hill's share ([`super::hill`]).
 pub(super) fn dulled(hz: f32) -> Filter {
     Filter {
         // At once: a voice that glides from its last sound's filter lets the next one's edge through.
@@ -648,8 +648,10 @@ mod tests {
         assert!(peak(&studio.roll(0.1)) > 0.01);
     }
 
-    /// The edge of a near shot is whole, whichever far gun was heard through the voice before. A
-    /// mutant whose filter glides from one sound to the next dulls it.
+    /// The edge of a near shot is whole, whichever far or hidden gun was heard through its voice
+    /// before, once that one has ended. The air's filter is ours, and a mutant that glides from one
+    /// sound to the next dulls the edge; the placing node's is the library's, which must go on
+    /// clearing it after a silence.
     #[test]
     fn a_voice_keeps_nothing_of_its_last_sound() {
         let edge = |after_a_far_one: bool| {
@@ -659,7 +661,13 @@ mod tests {
                 (studio.app.world_mut()).spawn((
                     Layer::Breech,
                     SamplePlayer::new(clip),
-                    sample_effects![around(), dulled(dull_hz)],
+                    sample_effects![
+                        SpatialBasicNode {
+                            muffle_cutoff_hz: dull_hz,
+                            ..around()
+                        },
+                        dulled(dull_hz)
+                    ],
                 ));
             };
             if after_a_far_one {

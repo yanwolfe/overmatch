@@ -15,6 +15,7 @@ use firewheel::dsp::volume::{amp_to_db, db_to_amp};
 use super::clips::{Clips, Takes};
 use super::ear::{Struck, peak_db};
 use super::graph::{Layer, around, dulled, own, placed, starting_at};
+use super::hill::Hill;
 use super::mix::{GunMix, Piece, mix};
 use crate::ballistics::{FireShell, Projectile, STALE_FIRE_TICKS, ShotSource};
 use crate::flow::{Flow, FlowScoped};
@@ -23,6 +24,7 @@ use crate::sight::SightMode;
 use crate::sim_tick::SIM_STEP;
 use crate::spec::FireMechanism;
 use crate::tank::{Controlled, Muzzle, TankRoot, Weapon, WeaponIndex, controlled_one};
+use crate::terrain_grid::HeightGrid;
 use crate::vfx::ViewRng;
 
 pub(super) fn plugin(app: &mut App) {
@@ -222,6 +224,7 @@ fn shares(size: f32, [small, middle, big]: [f32; 3]) -> [f32; 3] {
 fn on_shot(
     fire: On<FireShell>,
     player: Player,
+    ground: Res<HeightGrid>,
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
     mut hands: Hands,
 ) {
@@ -249,11 +252,17 @@ fn on_shot(
         let distance_m = fire.origin.distance(player.ears());
         let told_after_s = fire.catch_up_ticks as f32 * SIM_STEP.dt();
         let arrives_s = (distance_m / law.sound_speed_mps.0.0 - told_after_s).max(0.0);
+        let hill = Hill::between(&ground, fire.origin, player.ears());
         for mut voice in report {
             voice.after_s += arrives_s;
+            let placed = match voice.layer {
+                // The land answers from beyond the hill and from this side of it.
+                Layer::Land => law.placed(),
+                _ => hill.dulls(law.placed()),
+            };
             let place = (
                 Transform::from_translation(fire.origin),
-                sample_effects![law.placed(), dulled(mix().air_dulls_hz_m.0.0 / distance_m)],
+                sample_effects![placed, dulled(mix().air_dulls_hz_m.0.0 / distance_m)],
             );
             hands.play(voice, place);
         }
@@ -394,7 +403,10 @@ impl Crack {
 mod tests {
     use std::collections::{HashMap, HashSet};
 
+    use bevy_seedling::prelude::EffectOf;
+
     use super::super::ear::Ear;
+    use super::super::hill;
     use super::super::studio::{Studio, peak, peaks};
     use super::*;
     use crate::ballistics::march_tests::{FIXTURE_88, fixture_round};
@@ -534,6 +546,37 @@ mod tests {
         assert_eq!(lost(&studio), 0.0);
         studio.roll(0.15);
         assert!(lost(&studio) > 0.0);
+    }
+
+    /// A gun behind a hill is dull; one in sight loses nothing, and the land answers both alike.
+    /// Mutants: a hill that nobody asks about, one that takes from every gun, one that takes from the
+    /// land's answer too.
+    #[test]
+    fn a_hill_dulls_the_gun_behind_it_and_not_the_land() {
+        let heard = |crests: &[(f32, f32)]| {
+            let mut studio = Studio::sounding(0);
+            (studio.app).insert_resource(hill::tests::ground(crests));
+            fire(&mut studio, false, Vec3::X * 20.0, |_| {});
+            studio.roll(0.1);
+            let world = studio.app.world_mut();
+            (world.query::<(&SpatialBasicNode, &EffectOf)>())
+                .iter(world)
+                .filter_map(|(placed, of)| {
+                    let layer = world.get::<Layer>(of.0)?;
+                    Some((*layer, (placed.volume.decibels(), placed.muffle_cutoff_hz)))
+                })
+                .collect::<HashMap<_, _>>()
+        };
+        let (open, hidden) = (heard(&[]), heard(&[(10.0, 5.0)]));
+        for layer in [Layer::Edge, Layer::Shot] {
+            assert_eq!(open[&layer], open[&Layer::Land], "{layer:?}");
+            let ((open_db, open_hz), (hidden_db, hidden_hz)) = (open[&layer], hidden[&layer]);
+            assert!(
+                hidden_db < open_db && hidden_hz < open_hz,
+                "{layer:?}: {hidden_db} dB, {hidden_hz} Hz"
+            );
+        }
+        assert_eq!(open[&Layer::Land], hidden[&Layer::Land]);
     }
 
     /// The player's own gun is heard at once: in the tank alike in both ears, and from outside from
