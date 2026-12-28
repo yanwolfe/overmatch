@@ -62,7 +62,7 @@
     tones: (
         grey: ((0.86, 0.87, 0.93), Taste("straw: rotted over the winter, over the mean albedo of the grass's ground")),
         dry: ((1.48, 1.54, 1.57), Taste("straw: dry, over the mean albedo of the grass's ground")),
-        bleached: ((2.27, 2.55, 2.84), Taste("straw: bleached by the sun, over the mean albedo of the grass's ground")),
+        bleached: ((1.75, 1.90, 2.02), Taste("straw: bleached by the sun, over the mean albedo of the grass's ground; much lighter and tall tufts look stuck on it")),
         from: (0.3, Taste("straw: the tone of a strip on the darkest ground")),
         ground: (0.42, Taste("straw: how much a strip's tone gains with the ground's, per unit of the picture's tone")),
         chance: (0.55, Taste("straw: how far apart the tones of a tuft's strips lie")),
