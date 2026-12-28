@@ -12,7 +12,7 @@
 use std::num::NonZeroU8;
 use std::path::Path;
 
-use bevy::math::{IVec2, Vec2, Vec3, vec2};
+use bevy::math::{IVec2, Vec2, Vec3};
 use serde::Deserialize;
 
 use super::stamp::{self, ClearanceStamp};
@@ -157,7 +157,7 @@ impl Ways {
     pub(super) fn fixture(lines: &[&[[f32; 2]]]) -> Self {
         Self {
             tread_m: 0.15,
-            wall_m: vec2(0.1, 0.05),
+            wall_m: Vec2::new(0.1, 0.05),
             gauge_m: 2.4,
             wander_m: 0.0,
             wander_over_m: 1.0,

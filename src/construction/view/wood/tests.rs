@@ -24,12 +24,12 @@ fn authored() -> (ConstructionKind, String) {
     authored_in(0.0, "broadleaf_root_plate")
 }
 
-/// Fixture: that tree standing `deep` in the ground, m, held there by `hold`.
-fn authored_in(deep: f32, hold: &str) -> (ConstructionKind, String) {
+/// Fixture: that tree with its foot at height `foot`, m, held to the ground by `hold`.
+fn authored_in(foot: f32, hold: &str) -> (ConstructionKind, String) {
     let substance = "GreenSoftBroadleaf";
     let solids: [(u16, Vec3, Vec3); 5] = [
-        (0, Vec3::new(-0.5, -deep, -0.5), Vec3::new(0.0, 2.0, 0.5)),
-        (0, Vec3::new(0.0, -deep, -0.5), Vec3::new(0.5, 2.0, 0.5)),
+        (0, Vec3::new(-0.5, foot, -0.5), Vec3::new(0.0, 2.0, 0.5)),
+        (0, Vec3::new(0.0, foot, -0.5), Vec3::new(0.5, 2.0, 0.5)),
         (1, Vec3::new(-0.5, 2.0, -0.5), Vec3::new(0.5, 4.0, 0.0)),
         (1, Vec3::new(-0.5, 2.0, 0.0), Vec3::new(0.5, 4.0, 0.5)),
         (2, Vec3::new(0.5, 2.8, -0.2), Vec3::new(1.5, 3.2, 0.2)),
@@ -76,8 +76,8 @@ fn authored_in(deep: f32, hold: &str) -> (ConstructionKind, String) {
         (
             0,
             1,
-            2.0 + deep,
-            Vec3::new(0.0, 1.0 - deep / 2.0, 0.0),
+            2.0 - foot,
+            Vec3::new(0.0, 1.0 + foot / 2.0, 0.0),
             Vec3::X,
             seam,
         ),
@@ -101,12 +101,12 @@ fn authored_in(deep: f32, hold: &str) -> (ConstructionKind, String) {
         chunk,
         attachment: 0,
         area_m2: 0.5,
-        centroid: [x, -deep, 0.0],
+        centroid: [x, foot, 0.0],
     });
     let asset = ConstructionAsset {
         id: "stem_fixture".into(),
         format: schema::Revision,
-        foundation_y_m: -deep,
+        foundation_y_m: foot,
         materials: vec![substance.into()],
         attachments: vec![hold.into(), "soft_broadleaf_union".into()],
         components: vec!["trunk".into(), "bough".into()],
@@ -120,7 +120,7 @@ fn authored_in(deep: f32, hold: &str) -> (ConstructionKind, String) {
     let near = format!(
         "(held: Cut([{LOWER_SITES}, {UPPER_SITES}]), wood: {}), \
          (held: Cut([[(1.0, 3.0, 0.0)]]), wood: {})",
-        tube("trunk", Vec3::Y * -deep, Vec3::Y, 4.2 + deep, 0.6),
+        tube("trunk", Vec3::new(0.0, foot, 0.0), Vec3::Y, 4.2 - foot, 0.6),
         tube("bough", Vec3::new(0.5, 3.0, 0.0), Vec3::X, 1.1, 0.25),
     );
     let far = tube("trunk", Vec3::ZERO, Vec3::Y, 4.2, 0.5);
@@ -303,9 +303,9 @@ fn a_trunk_broken_across_its_grain_ends_in_splinters() {
 #[test]
 fn a_rooted_trunk_ends_in_broken_roots() {
     // Fixture: shallower than two tears of the shipped wood, so that the depth is what holds this one.
-    const DEEP_M: f32 = 0.4;
+    const FOOT_M: f32 = -0.4;
     for (hold, torn) in [("broadleaf_root_plate", true), ("dug_in_mud", false)] {
-        let (mut kind, text) = authored_in(DEEP_M, hold);
+        let (mut kind, text) = authored_in(FOOT_M, hold);
         kind.dressing =
             Dressing::resolve(&text, &kind.asset, &kind.layout).expect("a sound dressing");
         let mesh = piece_mesh(&kind, &[0, 1], Vec3::ZERO);
@@ -325,11 +325,11 @@ fn a_rooted_trunk_ends_in_broken_roots() {
         }
         assert!(open.length() < 1e-3, "{hold}: open by {open} m²");
         assert!(
-            low > -DEEP_M - 1e-4 && high < 1e-4,
+            low > FOOT_M - 1e-4 && high < 1e-4,
             "{hold}: its foot runs from {low} to {high} m"
         );
         assert_eq!(
-            high - low > DEEP_M / 2.0,
+            high - low > -FOOT_M / 2.0,
             torn,
             "{hold}: its foot runs from {low} to {high} m"
         );
