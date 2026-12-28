@@ -27,6 +27,7 @@ use crate::kind::{Kind, Look};
 use crate::render_policy::VisualScope;
 use crate::spec::RoadwheelSpec;
 use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
+use crate::tank_slot::Slot;
 use crate::warm_up;
 
 use super::belt_draw::BeltAssets;
@@ -404,7 +405,7 @@ fn rebind_on_reinstance(
     reason = "attaches a rig: tanks, hierarchy, names, wheels, transforms and the belt assets"
 )]
 fn bind_track_rigs(
-    tanks: Query<(Entity, &Kind, &Look), (With<Tank>, Without<TrackRig>)>,
+    tanks: Query<(Entity, &Kind, &Look, &Slot), (With<Tank>, Without<TrackRig>)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     // A sim part shares its name with the view node it is linked to.
@@ -416,7 +417,7 @@ fn bind_track_rigs(
     mut belt_assets: BeltAssets,
     mut commands: Commands,
 ) {
-    'tank: for (root, kind, look) in &tanks {
+    'tank: for (root, kind, look, slot) in &tanks {
         let (sheet, geom, shoes) = (kind.sheet(), kind.running_gear().geometry(), look.shoes());
         let track = &sheet.track;
         let mut side_wheels: [Vec<(Vec3, GearFrame, Entity, usize)>; 2] = [Vec::new(), Vec::new()];
@@ -490,7 +491,7 @@ fn bind_track_rigs(
                 geom.link_center_x(side),
                 track.link_count,
             );
-            let draw = belt_assets.draw(shoes, side, &frames);
+            let draw = belt_assets.draw(shoes, side, &frames, slot);
             link_view::spawn_belt(&mut commands, look, side, root, frames, draw)
         });
         // Each station's view, found by the sheet row both were declared in.

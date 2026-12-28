@@ -67,25 +67,25 @@ pub(crate) struct Open {
     /// The [`crate::kind::stance::sources`] it was made from.
     sources: String,
     /// Fixed to the hull, over all that is drawn of it, its belts and wheels included.
-    hull: Block,
+    pub(crate) hull: Block,
     /// Fixed to the turret's node.
-    turret: Block,
+    pub(crate) turret: Block,
     /// Fixed to the hull, over the ground under and round it.
-    ground: Block,
+    pub(crate) ground: Block,
 }
 
 /// Where one block of a picture lies.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
-struct Block {
+pub(crate) struct Block {
     /// Its lowest corner in the frame of what it is fixed to, m.
-    low_m: [f32; 3],
+    pub(crate) low_m: [f32; 3],
     /// The edge of a cell, m.
-    cell_m: f32,
+    pub(crate) cell_m: f32,
     /// How many cells it has along x, y and z.
-    cells: [NonZeroU32; 3],
+    pub(crate) cells: [NonZeroU32; 3],
     /// Its lowest layer of the picture: a layer is one height, x across and z down.
-    first_layer: u32,
+    pub(crate) first_layer: u32,
 }
 
 /// One source primitive's ladder.
@@ -285,9 +285,14 @@ pub(crate) fn verify_member(
     CertifiedModel(path)
 }
 
-/// Hold year `id`'s picture of the open sky to the certificate, or abort naming it. `sources` is what
-/// one made now would be made from ([`crate::kind::stance::sources`]).
-pub(crate) fn verify_open(certificate: &Certificate, root: &Path, id: &KindId, sources: &str) {
+/// Where year `id`'s picture of the open sky lies and its row, once the certificate names its bytes; or
+/// abort naming it. `sources` is what one made now would be made from ([`crate::kind::stance::sources`]).
+pub(crate) fn verify_open<'a>(
+    certificate: &'a Certificate,
+    root: &Path,
+    id: &KindId,
+    sources: &str,
+) -> (PathBuf, &'a Open) {
     let path = root.join(folder_file(&id.tank, &format!(".{}.open.ktx2", id.year)));
     let stale = |why: &str| -> ! {
         panic!(
@@ -303,6 +308,7 @@ pub(crate) fn verify_open(certificate: &Certificate, root: &Path, id: &KindId, s
         stale("is stale: the model, or the sheet's belts, turret or drawn parts, changed since")
     }
     verify_bytes(&path, &open.sha, root, &id.tank);
+    (path, open)
 }
 
 /// Hold the bytes at `path` to the sha256 tank `id`'s certificate records, or abort naming both.
@@ -561,7 +567,9 @@ mod tests {
         let trio = Trio::new("open");
         let refusal = |year: u16, sources: &str| {
             let tank = "t".to_owned();
-            let read = || verify_open(&trio.read(), &trio.root, &KindId { tank, year }, sources);
+            let read = || {
+                verify_open(&trio.read(), &trio.root, &KindId { tank, year }, sources);
+            };
             let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
             refusal.map_err(|text| text.downcast_ref::<String>().unwrap().clone())
         };

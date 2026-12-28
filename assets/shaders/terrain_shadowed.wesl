@@ -21,6 +21,17 @@ import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(FORWARD_DECAL)
 import bevy_pbr::decal::forward::get_forward_decal_info;
 
+// What hangs on a tank asks for its contact shade, a belt (`BeltShoes`) by its block of the table and a
+// mark (`TerrainShadowed`) by its tag; the crumbs of small rubble bind none.
+@if(BELT_CONTACT || MARK_CONTACT)
+import bevy_pbr::render::pbr_bindings;
+@if(BELT_CONTACT || MARK_CONTACT)
+import super::contact::{part_open, under_sky};
+@if(BELT_CONTACT)
+import super::track_belt::belt_slot;
+@if(MARK_CONTACT)
+import super::tank_tag::{rides_turret, tank_tag};
+
 import super::terrain_shadow::visibility;
 
 @if(TANK_CUT)
@@ -63,6 +74,14 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     }
 }
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
+@if(BELT_CONTACT) {
+    let slot = belt_slot(in.instance_index);
+    under_sky(&pbr_input, part_open(slot, false, pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));
+}
+@if(MARK_CONTACT) {
+    let tag = tank_tag(in.instance_index);
+    under_sky(&pbr_input, part_open(tag.slot, rides_turret(tag), pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));
+}
 
     var out: FragmentOutput;
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
