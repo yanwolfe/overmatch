@@ -27,7 +27,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::assets::{PresentationLoads, require_text};
-use crate::checked::{Albedo, Fraction, Positives};
+use crate::checked::{Albedo, Fraction, Positives, Tint};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::world::{MapEncoding, MapTiling, required_map};
@@ -59,11 +59,21 @@ impl SurfaceLane {
     }
 }
 
-/// A declared maps visual and its physical repeat.
+/// How constructions wear a visual of maps.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Worn {
+    lane: SurfaceLane,
+    /// What the picture's linear albedo is multiplied by: a scan holds the light it was taken in.
+    tint: Sourced<Tint>,
+}
+
+/// A declared maps visual, its physical repeat and [`Worn::tint`].
 struct SurfacePack {
     visual: String,
     maps: String,
     authored_m: f32,
+    tint: Vec3,
 }
 impl SurfacePack {
     fn uv_per_m(&self) -> f32 {
@@ -77,25 +87,26 @@ fn palette_of(text: &str) -> Result<[SurfacePack; 2], String> {
         if let crate::tank_surface::Visual::Maps {
             maps,
             metres_per_repeat,
-            construction_lane: Some(lane),
+            construction: Some(Worn { lane, tint }),
             ..
         } = visual
         {
             let slot = &mut lanes[lane.index()];
             if slot.is_some() {
                 return Err(format!(
-                    "construction_lane {lane:?} is repeated at visual {key:?}; assign each construction lane once"
+                    "construction.lane {lane:?} is repeated at visual {key:?}; assign each construction lane once"
                 ));
             }
             *slot = Some(SurfacePack {
                 visual: key.to_owned(),
                 maps: maps.clone(),
                 authored_m: metres_per_repeat.0,
+                tint: tint.0.0,
             });
         }
     }
     let [Some(primary), Some(secondary)] = lanes else {
-        return Err("construction_lane is incomplete; declare one Maps visual for Primary and one for Secondary".to_owned());
+        return Err("construction.lane is incomplete; declare one Maps visual for Primary and one for Secondary".to_owned());
     };
     Ok([primary, secondary])
 }
@@ -115,8 +126,12 @@ pub(crate) fn lane_for_visual(key: &str) -> Result<SurfaceLane, String> {
         }
     }
     Err(format!(
-        "materials/visuals.ron visual {key:?} has no construction_lane; declare its palette lane"
+        "materials/visuals.ron visual {key:?} has no construction.lane; declare its palette lane"
     ))
+}
+/// [`Worn::tint`] of the visual `key`.
+pub(crate) fn tint_for_visual(key: &str) -> Result<Vec3, String> {
+    Ok(palette()[lane_for_visual(key)?.index()].tint)
 }
 pub(crate) fn lane_for_substance(name: &str) -> SurfaceLane {
     let registry = crate::substances::SubstanceRegistry::shipped_static();
@@ -194,6 +209,9 @@ pub(crate) struct SurfaceParams {
     pub stave_relief: f32,
     pub groove_shade: f32,
     pub darkest: f32,
+    /// [`Worn::tint`] of the primary pack and of the secondary; none on a kind's own bark.
+    pub primary_tint: Vec3,
+    pub secondary_tint: Vec3,
     /// The kind's wood as a break shows it ([`own`]); black on the shared material, which draws none.
     pub wood: Vec3,
     /// The primary lane's visual's break records, then the secondary's
@@ -316,6 +334,7 @@ pub(crate) fn own(
     let per_m = bark.metres_per_repeat.0.0.recip();
     worn.base = primary_half(server, loads, &brings.bark, per_m);
     worn.extension.params.barked = 1;
+    worn.extension.params.primary_tint = Vec3::ONE;
     worn.extension.params.wood = bark.wood_linear.0.0 * crate::vfx::construction_wood().split_light;
     let Some(twigs) = &brings.twigs else {
         return worn; // Solid wood, opaque as the shared material is.
@@ -412,6 +431,8 @@ pub(crate) fn material(
                 stave_relief: wood_look.stave_relief,
                 groove_shade: wood_look.groove_shade,
                 darkest: wood_look.darkest,
+                primary_tint: primary.tint,
+                secondary_tint: secondary.tint,
                 wood: Vec3::ZERO,
                 twig_lean: twig_look.sky_lean,
                 twig_roughness: twig_look.roughness,
@@ -737,7 +758,7 @@ pub(crate) mod tests {
 
     /// EVERY SHIPPED CONSTRUCTION MATERIAL HAS A PALETTE LANE. A client resolves a material's lane
     /// when it builds the view mesh, and the dedicated server builds none, so the
-    /// shipped data is gated here: a material whose visual has no construction_lane would load on the
+    /// shipped data is gated here: a material whose visual has no construction.lane would load on the
     /// server and refuse every client at map spawn.
     #[test]
     fn every_shipped_construction_material_has_a_lane() {
@@ -771,7 +792,7 @@ pub(crate) mod tests {
     fn palette_assignments_are_complete_and_unique() {
         let visual = |key: &str, lane: &str| {
             format!(
-                "{key:?}: Maps(maps: {key:?}, metres_per_repeat: (1.0, Fixture(\"ASSUMED fixture\")), construction_lane: Some({lane}), takes_paint: false),"
+                "{key:?}: Maps(maps: {key:?}, metres_per_repeat: (1.0, Fixture(\"ASSUMED fixture\")), construction: Some((lane: {lane}, tint: ((1.0, 1.0, 1.0), Fixture(\"as taken\")))), takes_paint: false),"
             )
         };
         let primary = visual("first", "Primary");
@@ -784,7 +805,7 @@ pub(crate) mod tests {
             let error = palette_of(&format!("(visuals: {{{rows}}})"))
                 .err()
                 .expect("bad palette must refuse");
-            assert!(error.contains("construction_lane"), "{error}");
+            assert!(error.contains("construction.lane"), "{error}");
         }
     }
 

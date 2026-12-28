@@ -150,6 +150,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     // The primary pack, through the whole standard path: albedo, normal map against the mesh
     // tangents, ARM, and every non-texture material parameter.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    pbr_input.material.base_color *= vec4(surface.primary_tint, 1.0);
 
     // Through a hole the eye sees past the chunk, or the hole's inner wall: the chunk's own matter,
     // lit where the wall is and facing into the hole, without the face's normal map.
@@ -190,7 +191,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
             & pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u;
         let TBN = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
         let albedo =
-            textureSampleGrad(secondary_albedo_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
+            textureSampleGrad(secondary_albedo_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb
+            * surface.secondary_tint;
         let tangent_normal =
             textureSampleGrad(secondary_normal_texture, secondary_sampler, secondary_uv, ddx, ddy).rgb;
         let arm =

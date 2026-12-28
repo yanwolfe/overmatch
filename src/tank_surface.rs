@@ -355,8 +355,8 @@ pub(crate) enum Visual {
     Maps {
         maps: String,
         metres_per_repeat: Sourced<f32>,
-        /// The construction shader's palette lane, absent for visuals not used by constructions.
-        construction_lane: Option<crate::construction_surface::SurfaceLane>,
+        /// How constructions wear it; absent for visuals they do not use.
+        construction: Option<crate::construction_surface::Worn>,
         takes_paint: bool,
     },
     /// No maps and no paint: a colour, two factors, and a grain over them.

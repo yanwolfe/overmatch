@@ -9,6 +9,7 @@ use bevy::math::Vec3;
 use serde::{Deserialize, de::Error as _};
 
 use super::super::relief;
+use crate::construction_surface::tint_for_visual;
 use crate::keyed_map::KeyedMap;
 use crate::provenance::Sourced;
 use crate::substances::{SubstanceRegistry, SurfaceFeedback, UnitFormat};
@@ -45,6 +46,8 @@ pub(super) struct Matter {
     pub(super) units: UnitFormat,
     pub(super) friction: f32,
     pub(super) feedback: SurfaceFeedback,
+    /// Of its units and of their mortar, linear.
+    skin_linear: Vec3,
     mortar_linear: Vec3,
 }
 
@@ -79,7 +82,7 @@ impl Matter {
 
     /// The linear colour of a unit that mortar clings to by `share` of the most it does.
     pub(super) fn skin(&self, share: f32) -> [f32; 3] {
-        (self.shed.skin_linear_rgb)
+        (self.skin_linear)
             .lerp(self.mortar_linear, share * self.shed.mortar_cover)
             .to_array()
     }
@@ -129,6 +132,7 @@ fn parse(text: &str) -> Result<Data, String> {
                 refuse("author its substance's friction in materials.ron, or drop the row")
             })?,
             feedback: substance.feedback,
+            skin_linear: shed.skin_linear_rgb * tint_for_visual(&visual).map_err(|e| refuse(&e))?,
             mortar_linear: relief::mortar_linear(&visual)
                 .ok_or_else(|| refuse("author its units' mortar in fracture.ron, or drop the row"))?
                 .into(),

@@ -672,7 +672,7 @@
                 flow strength ~1 GPa, × 1000"))),
             visual: "brick",
             feedback: (
-                exposed_linear_rgb: ((0.515, 0.107, 0.042), Taste("material contact and fracture effects: fired clay inside a brick, sRGB (190, 92, 58), as bright as brick_wall_006's photographed bricks' mean (171, 106, 73) and more saturated, unweathered; a hit's mark and a break face show it")),
+                exposed_linear_rgb: ((0.347, 0.109, 0.055), Taste("material contact and fracture effects: fired clay inside a brick, sRGB (159, 93, 66), as bright as a red brick's face (the `tint` of \"brick\" in visuals.ron) and more saturated, unweathered; a hit's mark and a break face show it")),
                 powder_linear_rgb: ((0.4, 0.25, 0.18), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.4, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),

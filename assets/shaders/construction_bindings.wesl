@@ -17,8 +17,7 @@ struct SurfaceParams {
     twig_roughness: f32,
     // 1 where the primary pack is a kind's own bark, over wood that `construction_wood.wesl` draws.
     barked: u32,
-    // That wood where it is bared, as `assets/vfx/presentation.ron` has it by the same names, and its linear
-    // colour.
+    // That wood where it is bared, as `assets/vfx/presentation.ron` has it by the same names.
     wood_roughness: f32,
     fibre_m: f32,
     fibre_run_m: f32,
@@ -31,6 +30,10 @@ struct SurfaceParams {
     stave_relief: f32,
     groove_shade: f32,
     darkest: f32,
+    // What each pack's linear albedo is multiplied by.
+    primary_tint: vec3<f32>,
+    secondary_tint: vec3<f32>,
+    // The linear colour of that wood.
     wood: vec3<f32>,
     // Per lane, primary first: (mortar linear rgb, joint width m, zero without units), (courses per
     // m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
