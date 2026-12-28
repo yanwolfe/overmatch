@@ -1468,6 +1468,40 @@ fn a_face_holds_a_skidding_round_within_the_friction_angle_at_full_coverage() {
     }
 }
 
+/// The game's damage model: a slow round that clips an edge head-on is decided on every heading. Its
+/// `sin θ` comes from a rounded dot, so a few headings read a skid with no part left along the face
+/// (DERIVED: about ten of these 400). The server's march relies on it. FIXTURE DATA: at 1 m/s any part
+/// along the face is a skid. Mutant: a skid that demands a direction along the face.
+#[test]
+fn a_slow_clip_met_head_on_is_decided_on_every_heading() {
+    let laws = WalkLaws::default();
+    let volumes = table(&[(1, 1000.0)]);
+    let shot = Shot {
+        speed: 1.0,
+        ..AP_88
+    };
+    for turn in (0..400).map(|i| i as f32) {
+        let axis = Vec3::new(turn.sin(), (1.7 * turn).cos(), (2.3 * turn + 1.0).sin()).normalize();
+        let steel = [Slab {
+            vol: 1,
+            primitive: 0,
+            front: axis * 0.5,
+            normal: -axis,
+            thickness: 0.4,
+        }];
+        let frame = DiscFrame::anchored(axis).unwrap();
+        let clip = disc_along(Vec3::ZERO, axis, frame, 0.044, 2.0, &steel, |i| i % 2 == 0);
+        let clip = walk_disc(&clip, &volumes, &laws).unwrap();
+        assert!(
+            matches!(
+                begin(&clip, &shot, &laws).unwrap(),
+                Begin::Transit(_) | Begin::Ricochet { .. }
+            ),
+            "along {axis}"
+        );
+    }
+}
+
 /// The transit ray is anchored on the DISC AXIS, never on the covered-sample centroid — a centroid
 /// would drag the shell's line of flight sideways toward whatever part of the disc touched geometry,
 /// which is the lateral asymmetry §13.5 rules out.

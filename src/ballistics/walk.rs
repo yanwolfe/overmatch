@@ -3176,23 +3176,25 @@ pub fn begin(entrance: &DiscWalk, shot: &Shot, laws: &WalkLaws) -> Result<Begin,
             });
         }
         let along = Vec3::from(axis) - Vec3::from(surface) * Vec3::from(axis).dot(normal);
-        let slide = Dir3::new(along)
-            .expect("the game's damage model skids only with sin θ > 0, so a part along the face");
-        // η scales the deflection ANGLE as well as the speed lost (§13.5). A graze that turned the
-        // round as hard as a square bounce made 1 mm of aim the difference between "flies past" and
-        // "full bounce" — the cliff the disc primitive exists to remove. Full coverage returns the
-        // slide verbatim; rotating onto it would perturb its low bits.
-        let direction = if event.coverage >= 1.0 {
-            slide
-        } else {
-            super::turned_toward(axis, slide, event.coverage)
-        };
-        return Ok(Begin::Ricochet {
-            entrance: read,
-            direction: Vec3::from(direction),
-            speed_scale: 1.0 - event.coverage * (1.0 - sliding),
-            hand_offs: at,
-        });
+        // A clip met head-on can have a rounded `sin θ` above zero and no part left along the face:
+        // with nowhere to skid to, it bites.
+        if let Ok(slide) = Dir3::new(along) {
+            // η scales the deflection ANGLE as well as the speed lost (§13.5). A graze that turned
+            // the round as hard as a square bounce made 1 mm of aim the difference between "flies
+            // past" and "full bounce" — the cliff the disc primitive exists to remove. Full
+            // coverage returns the slide verbatim; rotating onto it would perturb its low bits.
+            let direction = if event.coverage >= 1.0 {
+                slide
+            } else {
+                super::turned_toward(axis, slide, event.coverage)
+            };
+            return Ok(Begin::Ricochet {
+                entrance: read,
+                direction: Vec3::from(direction),
+                speed_scale: 1.0 - event.coverage * (1.0 - sliding),
+                hand_offs: at,
+            });
+        }
     }
 
     let cuts = entrance
