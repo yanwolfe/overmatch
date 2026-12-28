@@ -182,10 +182,10 @@ def old_border(rules, strips):
 
 def round_objects(drawing, spots, standing, footprints):
     """1 against every trunk and wall, where no scythe and no hoof comes, to 0 a step away."""
-    rules = drawing.straw.foot
+    rules, crowns = drawing.straw.foot, drawing.crowns()
     share = np.zeros_like(spots.grass)
     for one in standing.trees:
-        reach = rules.trunk_m + rules.per_crown * drawing.tree_kinds[one.kind].crown_m
+        reach = rules.trunk_m + rules.per_crown * crowns[one.kind]
         against(share, spots, one, (0, 0), reach, rules.edge_m)
     for one in standing.buildings:
         against(share, spots, one, footprints[one.kind], rules.wall_m, rules.edge_m)

@@ -81,7 +81,7 @@ def dress(drawing, grid, heights):
 def asked_of_roads(drawing):
     """The farthest from a road, in its half widths, that any rule of the drawing looks."""
     trees, paint = drawing.trees, drawing.paint
-    widest_m = max(kind.crown_m for kind in drawing.tree_kinds.values())
+    widest_m = max(drawing.crowns().values())
     return max(
         drawing.buildings.road_bed,
         *(yard.from_road for one in drawing.settlement for yard in one.yards),

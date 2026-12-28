@@ -186,10 +186,10 @@ def instances(objects):
 
 
 def prototypes(drawing, source):
-    kinds = {**drawing.building_kinds, **drawing.tree_kinds}
-    rows = [
-        f'    "{name}": Construction(asset: "{kind.construction}"),' for name, kind in kinds.items()
-    ]
+    """What each id that `instances` places stands for. A shape of a tree is an id of its own."""
+    assets = {name: kind.construction for name, kind in drawing.building_kinds.items()}
+    assets |= {name: name for name in drawing.crowns()}
+    rows = [f'    "{name}": Construction(asset: "{asset}"),' for name, asset in assets.items()]
     return "\n".join([written_from(source), "{", *rows, "}", ""])
 
 

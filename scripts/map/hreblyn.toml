@@ -448,8 +448,8 @@ kpa = 255
 
 # ---- What stands on the land ----
 
-# The kinds. A kind's name is its id in prototypes.ron; `construction` is the asset it resolves to,
-# and a building's footprint is read from that asset.
+# The kinds. The name of a kind of building is its id in prototypes.ron; `construction` is the
+# asset it resolves to, and its footprint is read from that asset.
 
 [building_kinds.house]
 construction = "house_1"
@@ -463,27 +463,24 @@ construction = "hall_1"
 relief_m = 2.6
 yard_m = 0
 
-# StandIn: one fir for every tree, until the four kinds have constructions of their own.
-# `crown_m` is how far the crown reaches; `water_m` is how near to water the kind stands.
+# A tree is one of its kind's shapes, by lot. Each is a baked construction, whose name is also its id in
+# prototypes.ron, and stands here with how far its twigs reach from the middle of its trunk (measured on its
+# kites). `water_m` is how near to water the kind stands.
 
 [tree_kinds.poplar]
-construction = "fir_1"
-crown_m = 1.3
+shapes_m = { poplar_1 = 2.8, poplar_2 = 3.1, poplar_3 = 2.9 }
 water_m = 3
 
 [tree_kinds.willow]
-construction = "fir_1"
-crown_m = 2.2
+shapes_m = { willow_1 = 3.5, willow_2 = 3.5, willow_3 = 2.7 }
 water_m = 0.6
 
 [tree_kinds.fruit]
-construction = "fir_1"
-crown_m = 2.6
+shapes_m = { fruit_1 = 4.2, fruit_2 = 3.7 }
 water_m = 3
 
 [tree_kinds.linden]
-construction = "fir_1"
-crown_m = 4.6
+shapes_m = { linden_1 = 6.4, linden_3 = 6.3 }
 water_m = 3
 
 [placing]
@@ -632,7 +629,7 @@ share = 0.72
 # Fewest and most trees, how far the middle of them stands from the building, and from tree to tree.
 trees = [2, 4]
 away_m = 13
-every_m = 5.6
+every_m = 7.5
 stray_m = 0.3
 steepest_deg = 12
 
@@ -643,7 +640,7 @@ steepest_deg = 12
 name = "woods on the steep"
 kind = "linden"
 count = 150
-apart_m = 7.5
+apart_m = 8
 slope_deg = [11, 27]
 from_map_edge_m = [0, 750]
 patches = { over_m = 20, by = 1, seed = 31 }

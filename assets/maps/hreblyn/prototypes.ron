@@ -2,8 +2,14 @@
 {
     "house": Construction(asset: "house_1"),
     "hall": Construction(asset: "hall_1"),
-    "poplar": Construction(asset: "fir_1"),
-    "willow": Construction(asset: "fir_1"),
-    "fruit": Construction(asset: "fir_1"),
-    "linden": Construction(asset: "fir_1"),
+    "poplar_1": Construction(asset: "poplar_1"),
+    "poplar_2": Construction(asset: "poplar_2"),
+    "poplar_3": Construction(asset: "poplar_3"),
+    "willow_1": Construction(asset: "willow_1"),
+    "willow_2": Construction(asset: "willow_2"),
+    "willow_3": Construction(asset: "willow_3"),
+    "fruit_1": Construction(asset: "fruit_1"),
+    "fruit_2": Construction(asset: "fruit_2"),
+    "linden_1": Construction(asset: "linden_1"),
+    "linden_3": Construction(asset: "linden_3"),
 }

@@ -1178,7 +1178,7 @@
    "id": "house_0065"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -730.39,
     0.0,
@@ -1190,10 +1190,10 @@
     0.0,
     0.9045386
    ],
-   "id": "linden_0001"
+   "id": "linden_1_0001"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -714.88,
     0.0,
@@ -1205,25 +1205,10 @@
     0.0,
     0.9727467
    ],
-   "id": "linden_0002"
+   "id": "linden_3_0001"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -697.93,
-    0.0,
-    458.1
-   ],
-   "rotation": [
-    0.0,
-    -0.7716937,
-    0.0,
-    0.6359943
-   ],
-   "id": "linden_0003"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -683.51,
     0.0,
@@ -1235,25 +1220,10 @@
     0.0,
     0.9301409
    ],
-   "id": "linden_0004"
+   "id": "linden_1_0002"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -654.21,
-    0.0,
-    481.79
-   ],
-   "rotation": [
-    0.0,
-    0.6015979,
-    0.0,
-    0.7987991
-   ],
-   "id": "linden_0005"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -639.26,
     0.0,
@@ -1265,10 +1235,10 @@
     0.0,
     0.9861709
    ],
-   "id": "linden_0006"
+   "id": "linden_3_0002"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -625.89,
     0.0,
@@ -1280,10 +1250,10 @@
     0.0,
     0.311999
    ],
-   "id": "linden_0007"
+   "id": "linden_1_0003"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -612.99,
     0.0,
@@ -1295,40 +1265,10 @@
     0.0,
     0.9792641
    ],
-   "id": "linden_0008"
+   "id": "linden_3_0003"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -596.82,
-    0.0,
-    516.97
-   ],
-   "rotation": [
-    0.0,
-    -0.9340179,
-    0.0,
-    0.3572261
-   ],
-   "id": "linden_0009"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -581.12,
-    0.0,
-    526.43
-   ],
-   "rotation": [
-    0.0,
-    0.76626,
-    0.0,
-    0.6425307
-   ],
-   "id": "linden_0010"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -550.0,
     0.0,
@@ -1340,25 +1280,10 @@
     0.0,
     0.9839331
    ],
-   "id": "linden_0011"
+   "id": "linden_1_0004"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -533.32,
-    0.0,
-    549.09
-   ],
-   "rotation": [
-    0.0,
-    0.8854679,
-    0.0,
-    0.4647005
-   ],
-   "id": "linden_0012"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -517.42,
     0.0,
@@ -1370,25 +1295,10 @@
     0.0,
     0.8773427
    ],
-   "id": "linden_0013"
+   "id": "linden_3_0004"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -502.17,
-    0.0,
-    557.48
-   ],
-   "rotation": [
-    0.0,
-    0.3443065,
-    0.0,
-    0.9388573
-   ],
-   "id": "linden_0014"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -482.93,
     0.0,
@@ -1400,10 +1310,10 @@
     0.0,
     0.9060254
    ],
-   "id": "linden_0015"
+   "id": "linden_1_0005"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -467.16,
     0.0,
@@ -1415,10 +1325,10 @@
     0.0,
     0.5640616
    ],
-   "id": "linden_0016"
+   "id": "linden_3_0005"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -447.54,
     0.0,
@@ -1430,10 +1340,10 @@
     0.0,
     0.8147491
    ],
-   "id": "linden_0017"
+   "id": "linden_1_0006"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -428.87,
     0.0,
@@ -1445,10 +1355,10 @@
     0.0,
     0.7680537
    ],
-   "id": "linden_0018"
+   "id": "linden_3_0006"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -412.6,
     0.0,
@@ -1460,55 +1370,10 @@
     0.0,
     0.9956321
    ],
-   "id": "linden_0019"
+   "id": "linden_1_0007"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -397.33,
-    0.0,
-    551.41
-   ],
-   "rotation": [
-    0.0,
-    0.998029,
-    0.0,
-    0.0627551
-   ],
-   "id": "linden_0020"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -347.24,
-    0.0,
-    537.91
-   ],
-   "rotation": [
-    0.0,
-    0.2148127,
-    0.0,
-    0.9766553
-   ],
-   "id": "linden_0021"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -330.98,
-    0.0,
-    534.02
-   ],
-   "rotation": [
-    0.0,
-    -0.003,
-    0.0,
-    0.9999955
-   ],
-   "id": "linden_0022"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -315.8,
     0.0,
@@ -1520,40 +1385,10 @@
     0.0,
     0.7791423
    ],
-   "id": "linden_0023"
+   "id": "linden_3_0007"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -301.72,
-    0.0,
-    526.35
-   ],
-   "rotation": [
-    0.0,
-    0.4626659,
-    0.0,
-    0.8865327
-   ],
-   "id": "linden_0024"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -286.04,
-    0.0,
-    522.62
-   ],
-   "rotation": [
-    0.0,
-    0.3903392,
-    0.0,
-    0.9206711
-   ],
-   "id": "linden_0025"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -738.16,
     0.0,
@@ -1565,25 +1400,10 @@
     0.0,
     0.4419724
    ],
-   "id": "linden_0026"
+   "id": "linden_3_0008"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -720.82,
-    0.0,
-    429.95
-   ],
-   "rotation": [
-    0.0,
-    0.4385638,
-    0.0,
-    0.8987
-   ],
-   "id": "linden_0027"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -704.48,
     0.0,
@@ -1595,55 +1415,10 @@
     0.0,
     0.670807
    ],
-   "id": "linden_0028"
+   "id": "linden_1_0008"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -686.86,
-    0.0,
-    445.52
-   ],
-   "rotation": [
-    0.0,
-    -0.4443961,
-    0.0,
-    0.8958304
-   ],
-   "id": "linden_0029"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -659.1,
-    0.0,
-    460.08
-   ],
-   "rotation": [
-    0.0,
-    -0.3169387,
-    0.0,
-    0.948446
-   ],
-   "id": "linden_0030"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -642.97,
-    0.0,
-    469.68
-   ],
-   "rotation": [
-    0.0,
-    -0.4191419,
-    0.0,
-    0.9079207
-   ],
-   "id": "linden_0031"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -630.65,
     0.0,
@@ -1655,10 +1430,10 @@
     0.0,
     0.5310136
    ],
-   "id": "linden_0032"
+   "id": "linden_1_0009"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -618.38,
     0.0,
@@ -1670,25 +1445,10 @@
     0.0,
     0.6513
    ],
-   "id": "linden_0033"
+   "id": "linden_3_0009"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -601.65,
-    0.0,
-    494.99
-   ],
-   "rotation": [
-    0.0,
-    -0.8010217,
-    0.0,
-    0.5986353
-   ],
-   "id": "linden_0034"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -585.85,
     0.0,
@@ -1700,10 +1460,10 @@
     0.0,
     0.5628223
    ],
-   "id": "linden_0035"
+   "id": "linden_1_0010"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -571.56,
     0.0,
@@ -1715,25 +1475,10 @@
     0.0,
     0.6165052
    ],
-   "id": "linden_0036"
+   "id": "linden_3_0010"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -558.17,
-    0.0,
-    520.28
-   ],
-   "rotation": [
-    0.0,
-    0.0439858,
-    0.0,
-    0.9990322
-   ],
-   "id": "linden_0037"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -542.14,
     0.0,
@@ -1745,10 +1490,10 @@
     0.0,
     0.9904242
    ],
-   "id": "linden_0038"
+   "id": "linden_3_0011"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -528.83,
     0.0,
@@ -1760,10 +1505,10 @@
     0.0,
     0.7262124
    ],
-   "id": "linden_0039"
+   "id": "linden_1_0011"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -512.34,
     0.0,
@@ -1775,85 +1520,10 @@
     0.0,
     0.2486598
    ],
-   "id": "linden_0040"
+   "id": "linden_1_0012"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -497.54,
-    0.0,
-    541.65
-   ],
-   "rotation": [
-    0.0,
-    0.9811838,
-    0.0,
-    0.1930762
-   ],
-   "id": "linden_0041"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -482.65,
-    0.0,
-    543.72
-   ],
-   "rotation": [
-    0.0,
-    -0.0429868,
-    0.0,
-    0.9990756
-   ],
-   "id": "linden_0042"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -465.07,
-    0.0,
-    544.14
-   ],
-   "rotation": [
-    0.0,
-    -0.6407694,
-    0.0,
-    0.7677334
-   ],
-   "id": "linden_0043"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -452.0,
-    0.0,
-    543.96
-   ],
-   "rotation": [
-    0.0,
-    0.8299399,
-    0.0,
-    0.5578528
-   ],
-   "id": "linden_0044"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -434.59,
-    0.0,
-    542.1
-   ],
-   "rotation": [
-    0.0,
-    0.9029133,
-    0.0,
-    0.4298226
-   ],
-   "id": "linden_0045"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -416.54,
     0.0,
@@ -1865,25 +1535,10 @@
     0.0,
     0.1778452
    ],
-   "id": "linden_0046"
+   "id": "linden_3_0012"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -384.55,
-    0.0,
-    531.77
-   ],
-   "rotation": [
-    0.0,
-    0.1716458,
-    0.0,
-    0.9851587
-   ],
-   "id": "linden_0047"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -368.65,
     0.0,
@@ -1895,40 +1550,10 @@
     0.0,
     0.3878486
    ],
-   "id": "linden_0048"
+   "id": "linden_1_0013"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -352.94,
-    0.0,
-    522.69
-   ],
-   "rotation": [
-    0.0,
-    0.9659266,
-    0.0,
-    0.2588161
-   ],
-   "id": "linden_0049"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    -337.1,
-    0.0,
-    518.54
-   ],
-   "rotation": [
-    0.0,
-    -0.5434151,
-    0.0,
-    0.8394641
-   ],
-   "id": "linden_0050"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -322.58,
     0.0,
@@ -1940,10 +1565,10 @@
     0.0,
     0.8678192
    ],
-   "id": "linden_0051"
+   "id": "linden_1_0014"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -306.11,
     0.0,
@@ -1955,25 +1580,10 @@
     0.0,
     0.0851929
    ],
-   "id": "linden_0052"
+   "id": "linden_3_0013"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -287.66,
-    0.0,
-    506.19
-   ],
-   "rotation": [
-    0.0,
-    -0.8357515,
-    0.0,
-    0.5491078
-   ],
-   "id": "linden_0053"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -253.82,
     0.0,
@@ -1985,40 +1595,10 @@
     0.0,
     0.9703794
    ],
-   "id": "linden_0054"
+   "id": "linden_1_0015"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    525.21,
-    0.0,
-    525.47
-   ],
-   "rotation": [
-    0.0,
-    -0.9787963,
-    0.0,
-    0.2048362
-   ],
-   "id": "linden_0055"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    541.59,
-    0.0,
-    535.82
-   ],
-   "rotation": [
-    0.0,
-    -0.8110823,
-    0.0,
-    0.5849321
-   ],
-   "id": "linden_0056"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     558.72,
     0.0,
@@ -2030,55 +1610,10 @@
     0.0,
     0.6046261
    ],
-   "id": "linden_0057"
+   "id": "linden_3_0014"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    576.23,
-    0.0,
-    550.13
-   ],
-   "rotation": [
-    0.0,
-    0.8406596,
-    0.0,
-    0.5415639
-   ],
-   "id": "linden_0058"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    597.27,
-    0.0,
-    554.97
-   ],
-   "rotation": [
-    0.0,
-    -0.7864252,
-    0.0,
-    0.6176856
-   ],
-   "id": "linden_0059"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    618.22,
-    0.0,
-    557.91
-   ],
-   "rotation": [
-    0.0,
-    -0.6852887,
-    0.0,
-    0.7282715
-   ],
-   "id": "linden_0060"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     635.19,
     0.0,
@@ -2090,10 +1625,10 @@
     0.0,
     0.2214453
    ],
-   "id": "linden_0061"
+   "id": "linden_1_0016"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     654.27,
     0.0,
@@ -2105,55 +1640,10 @@
     0.0,
     0.8685635
    ],
-   "id": "linden_0062"
+   "id": "linden_3_0015"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    669.45,
-    0.0,
-    562.75
-   ],
-   "rotation": [
-    0.0,
-    0.514136,
-    0.0,
-    0.8577087
-   ],
-   "id": "linden_0063"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    689.97,
-    0.0,
-    565.05
-   ],
-   "rotation": [
-    0.0,
-    -0.9033427,
-    0.0,
-    0.4289195
-   ],
-   "id": "linden_0064"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    710.1,
-    0.0,
-    568.31
-   ],
-   "rotation": [
-    0.0,
-    -0.6067774,
-    0.0,
-    0.7948718
-   ],
-   "id": "linden_0065"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     727.16,
     0.0,
@@ -2165,40 +1655,10 @@
     0.0,
     0.9689124
    ],
-   "id": "linden_0066"
+   "id": "linden_1_0017"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    557.02,
-    0.0,
-    525.49
-   ],
-   "rotation": [
-    0.0,
-    -0.1854207,
-    0.0,
-    0.9826592
-   ],
-   "id": "linden_0067"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    589.69,
-    0.0,
-    536.87
-   ],
-   "rotation": [
-    0.0,
-    0.6943383,
-    0.0,
-    0.7196488
-   ],
-   "id": "linden_0068"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     608.31,
     0.0,
@@ -2210,10 +1670,10 @@
     0.0,
     0.3091473
    ],
-   "id": "linden_0069"
+   "id": "linden_3_0016"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     623.56,
     0.0,
@@ -2225,10 +1685,10 @@
     0.0,
     0.0232942
    ],
-   "id": "linden_0070"
+   "id": "linden_1_0018"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     643.63,
     0.0,
@@ -2240,40 +1700,10 @@
     0.0,
     0.0532711
    ],
-   "id": "linden_0071"
+   "id": "linden_3_0017"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    664.44,
-    0.0,
-    546.19
-   ],
-   "rotation": [
-    0.0,
-    0.581442,
-    0.0,
-    0.8135878
-   ],
-   "id": "linden_0072"
-  },
-  {
-   "prototype": "linden",
-   "translation": [
-    701.73,
-    0.0,
-    550.66
-   ],
-   "rotation": [
-    0.0,
-    -0.8691594,
-    0.0,
-    0.494532
-   ],
-   "id": "linden_0073"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     718.54,
     0.0,
@@ -2285,10 +1715,10 @@
     0.0,
     0.9981095
    ],
-   "id": "linden_0074"
+   "id": "linden_3_0018"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     -178.96,
     0.0,
@@ -2300,10 +1730,10 @@
     0.0,
     0.9643024
    ],
-   "id": "poplar_0001"
+   "id": "poplar_1_0001"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -174.58,
     0.0,
@@ -2315,10 +1745,10 @@
     0.0,
     0.5152474
    ],
-   "id": "poplar_0002"
+   "id": "poplar_3_0001"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -171.91,
     0.0,
@@ -2330,10 +1760,10 @@
     0.0,
     0.9830281
    ],
-   "id": "poplar_0003"
+   "id": "poplar_2_0001"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     -169.05,
     0.0,
@@ -2345,10 +1775,10 @@
     0.0,
     0.3688731
    ],
-   "id": "poplar_0004"
+   "id": "poplar_1_0002"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -162.77,
     0.0,
@@ -2360,10 +1790,10 @@
     0.0,
     0.5788326
    ],
-   "id": "poplar_0005"
+   "id": "poplar_2_0002"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -159.88,
     0.0,
@@ -2375,10 +1805,10 @@
     0.0,
     0.3988811
    ],
-   "id": "poplar_0006"
+   "id": "poplar_3_0002"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     -158.48,
     0.0,
@@ -2390,10 +1820,10 @@
     0.0,
     0.9842882
    ],
-   "id": "poplar_0007"
+   "id": "poplar_1_0003"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -155.72,
     0.0,
@@ -2405,10 +1835,10 @@
     0.0,
     0.4744123
    ],
-   "id": "poplar_0008"
+   "id": "poplar_2_0003"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -154.07,
     0.0,
@@ -2420,10 +1850,10 @@
     0.0,
     0.1866944
    ],
-   "id": "poplar_0009"
+   "id": "poplar_3_0003"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -151.03,
     0.0,
@@ -2435,10 +1865,10 @@
     0.0,
     0.8695529
    ],
-   "id": "poplar_0010"
+   "id": "poplar_2_0004"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     -151.1,
     0.0,
@@ -2450,10 +1880,10 @@
     0.0,
     0.0876836
    ],
-   "id": "poplar_0011"
+   "id": "poplar_1_0004"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -149.12,
     0.0,
@@ -2465,10 +1895,10 @@
     0.0,
     0.9795668
    ],
-   "id": "poplar_0012"
+   "id": "poplar_3_0004"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     -148.63,
     0.0,
@@ -2480,10 +1910,10 @@
     0.0,
     0.9204758
    ],
-   "id": "poplar_0013"
+   "id": "poplar_1_0005"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -147.8,
     0.0,
@@ -2495,10 +1925,10 @@
     0.0,
     0.8725003
    ],
-   "id": "poplar_0014"
+   "id": "poplar_3_0005"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -148.21,
     0.0,
@@ -2510,10 +1940,10 @@
     0.0,
     0.0532711
    ],
-   "id": "poplar_0015"
+   "id": "poplar_2_0005"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     -147.45,
     0.0,
@@ -2525,10 +1955,10 @@
     0.0,
     0.8499004
    ],
-   "id": "poplar_0016"
+   "id": "poplar_1_0006"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -148.0,
     0.0,
@@ -2540,10 +1970,10 @@
     0.0,
     0.95126
    ],
-   "id": "poplar_0017"
+   "id": "poplar_2_0006"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -147.83,
     0.0,
@@ -2555,10 +1985,10 @@
     0.0,
     0.7481678
    ],
-   "id": "poplar_0018"
+   "id": "poplar_3_0006"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -148.44,
     0.0,
@@ -2570,10 +2000,10 @@
     0.0,
     0.9445746
    ],
-   "id": "poplar_0019"
+   "id": "poplar_2_0007"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -148.71,
     0.0,
@@ -2585,10 +2015,10 @@
     0.0,
     0.6018346
    ],
-   "id": "poplar_0020"
+   "id": "poplar_3_0007"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     -148.87,
     0.0,
@@ -2600,10 +2030,10 @@
     0.0,
     0.2776013
    ],
-   "id": "poplar_0021"
+   "id": "poplar_1_0007"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     -147.74,
     0.0,
@@ -2615,10 +2045,10 @@
     0.0,
     0.4504741
    ],
-   "id": "poplar_0022"
+   "id": "poplar_2_0008"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     -147.6,
     0.0,
@@ -2630,10 +2060,10 @@
     0.0,
     0.7213824
    ],
-   "id": "poplar_0023"
+   "id": "poplar_3_0008"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     301.57,
     0.0,
@@ -2645,10 +2075,10 @@
     0.0,
     0.9235727
    ],
-   "id": "poplar_0024"
+   "id": "poplar_2_0009"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     312.52,
     0.0,
@@ -2660,25 +2090,10 @@
     0.0,
     0.8744478
    ],
-   "id": "poplar_0025"
+   "id": "poplar_3_0009"
   },
   {
-   "prototype": "poplar",
-   "translation": [
-    325.49,
-    0.0,
-    -630.05
-   ],
-   "rotation": [
-    0.0,
-    -0.0604631,
-    0.0,
-    0.9981704
-   ],
-   "id": "poplar_0026"
-  },
-  {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     336.85,
     0.0,
@@ -2690,10 +2105,10 @@
     0.0,
     0.808322
    ],
-   "id": "poplar_0027"
+   "id": "poplar_1_0008"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     348.28,
     0.0,
@@ -2705,10 +2120,10 @@
     0.0,
     0.4748524
    ],
-   "id": "poplar_0028"
+   "id": "poplar_3_0010"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     370.68,
     0.0,
@@ -2720,10 +2135,10 @@
     0.0,
     0.7557485
    ],
-   "id": "poplar_0029"
+   "id": "poplar_2_0010"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     380.59,
     0.0,
@@ -2735,10 +2150,10 @@
     0.0,
     0.2881519
    ],
-   "id": "poplar_0030"
+   "id": "poplar_1_0009"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     391.03,
     0.0,
@@ -2750,10 +2165,10 @@
     0.0,
     0.7272428
    ],
-   "id": "poplar_0031"
+   "id": "poplar_3_0011"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     401.59,
     0.0,
@@ -2765,10 +2180,10 @@
     0.0,
     0.6042277
    ],
-   "id": "poplar_0032"
+   "id": "poplar_2_0011"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     411.3,
     0.0,
@@ -2780,10 +2195,10 @@
     0.0,
     0.3271597
    ],
-   "id": "poplar_0033"
+   "id": "poplar_1_0010"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     419.62,
     0.0,
@@ -2795,10 +2210,10 @@
     0.0,
     0.9141055
    ],
-   "id": "poplar_0034"
+   "id": "poplar_2_0012"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     428.55,
     0.0,
@@ -2810,25 +2225,10 @@
     0.0,
     0.0891777
    ],
-   "id": "poplar_0035"
+   "id": "poplar_3_0012"
   },
   {
-   "prototype": "poplar",
-   "translation": [
-    436.74,
-    0.0,
-    -564.86
-   ],
-   "rotation": [
-    0.0,
-    0.99777,
-    0.0,
-    0.0667467
-   ],
-   "id": "poplar_0036"
-  },
-  {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     450.57,
     0.0,
@@ -2840,10 +2240,10 @@
     0.0,
     0.8832723
    ],
-   "id": "poplar_0037"
+   "id": "poplar_1_0011"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     464.35,
     0.0,
@@ -2855,10 +2255,10 @@
     0.0,
     0.976332
    ],
-   "id": "poplar_0038"
+   "id": "poplar_2_0013"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     469.44,
     0.0,
@@ -2870,10 +2270,10 @@
     0.0,
     0.5394606
    ],
-   "id": "poplar_0039"
+   "id": "poplar_1_0012"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     474.7,
     0.0,
@@ -2885,10 +2285,10 @@
     0.0,
     0.102118
    ],
-   "id": "poplar_0040"
+   "id": "poplar_3_0013"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     479.51,
     0.0,
@@ -2900,10 +2300,10 @@
     0.0,
     0.9662613
    ],
-   "id": "poplar_0041"
+   "id": "poplar_2_0014"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     485.48,
     0.0,
@@ -2915,10 +2315,10 @@
     0.0,
     0.9894335
    ],
-   "id": "poplar_0042"
+   "id": "poplar_1_0013"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     303.21,
     0.0,
@@ -2930,10 +2330,10 @@
     0.0,
     0.9795668
    ],
-   "id": "poplar_0043"
+   "id": "poplar_1_0014"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     326.62,
     0.0,
@@ -2945,10 +2345,10 @@
     0.0,
     0.6356084
    ],
-   "id": "poplar_0044"
+   "id": "poplar_1_0015"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     339.99,
     0.0,
@@ -2960,10 +2360,10 @@
     0.0,
     0.8270258
    ],
-   "id": "poplar_0045"
+   "id": "poplar_3_0014"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     351.42,
     0.0,
@@ -2975,10 +2375,10 @@
     0.0,
     0.0846947
    ],
-   "id": "poplar_0046"
+   "id": "poplar_2_0015"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     360.21,
     0.0,
@@ -2990,10 +2390,10 @@
     0.0,
     0.6034306
    ],
-   "id": "poplar_0047"
+   "id": "poplar_1_0016"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     372.6,
     0.0,
@@ -3005,10 +2405,10 @@
     0.0,
     0.949078
    ],
-   "id": "poplar_0048"
+   "id": "poplar_3_0015"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     384.86,
     0.0,
@@ -3020,25 +2420,10 @@
     0.0,
     0.9258566
    ],
-   "id": "poplar_0049"
+   "id": "poplar_3_0016"
   },
   {
-   "prototype": "poplar",
-   "translation": [
-    393.1,
-    0.0,
-    -615.29
-   ],
-   "rotation": [
-    0.0,
-    0.2084599,
-    0.0,
-    0.9780309
-   ],
-   "id": "poplar_0050"
-  },
-  {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     424.81,
     0.0,
@@ -3050,10 +2435,10 @@
     0.0,
     0.8890639
    ],
-   "id": "poplar_0051"
+   "id": "poplar_3_0017"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     433.95,
     0.0,
@@ -3065,10 +2450,10 @@
     0.0,
     0.1209991
    ],
-   "id": "poplar_0052"
+   "id": "poplar_2_0016"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     450.78,
     0.0,
@@ -3080,10 +2465,10 @@
     0.0,
     0.4980047
    ],
-   "id": "poplar_0053"
+   "id": "poplar_2_0017"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     457.99,
     0.0,
@@ -3095,10 +2480,10 @@
     0.0,
     0.8746902
    ],
-   "id": "poplar_0054"
+   "id": "poplar_3_0018"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     464.94,
     0.0,
@@ -3110,10 +2495,10 @@
     0.0,
     0.8334359
    ],
-   "id": "poplar_0055"
+   "id": "poplar_1_0017"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     471.27,
     0.0,
@@ -3125,10 +2510,10 @@
     0.0,
     0.5520296
    ],
-   "id": "poplar_0056"
+   "id": "poplar_3_0019"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     477.0,
     0.0,
@@ -3140,10 +2525,10 @@
     0.0,
     0.1120605
    ],
-   "id": "poplar_0057"
+   "id": "poplar_1_0018"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     483.11,
     0.0,
@@ -3155,10 +2540,10 @@
     0.0,
     0.4805628
    ],
-   "id": "poplar_0058"
+   "id": "poplar_2_0018"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_1",
    "translation": [
     488.04,
     0.0,
@@ -3170,10 +2555,10 @@
     0.0,
     0.8835067
    ],
-   "id": "poplar_0059"
+   "id": "poplar_1_0019"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_3",
    "translation": [
     493.89,
     0.0,
@@ -3185,10 +2570,10 @@
     0.0,
     0.9761152
    ],
-   "id": "poplar_0060"
+   "id": "poplar_3_0020"
   },
   {
-   "prototype": "poplar",
+   "prototype": "poplar_2",
    "translation": [
     498.87,
     0.0,
@@ -3200,10 +2585,10 @@
     0.0,
     0.0697397
    ],
-   "id": "poplar_0061"
+   "id": "poplar_2_0019"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -340.11,
     0.0,
@@ -3215,10 +2600,10 @@
     0.0,
     0.0082962
    ],
-   "id": "willow_0001"
+   "id": "willow_1_0001"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -344.82,
     0.0,
@@ -3230,10 +2615,10 @@
     0.0,
     0.8958304
    ],
-   "id": "willow_0002"
+   "id": "willow_3_0001"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -347.06,
     0.0,
@@ -3245,10 +2630,10 @@
     0.0,
     0.9204758
    ],
-   "id": "willow_0003"
+   "id": "willow_1_0002"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -354.43,
     0.0,
@@ -3260,10 +2645,10 @@
     0.0,
     0.9729781
    ],
-   "id": "willow_0004"
+   "id": "willow_2_0001"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -362.71,
     0.0,
@@ -3275,10 +2660,10 @@
     0.0,
     0.9457178
    ],
-   "id": "willow_0005"
+   "id": "willow_1_0003"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -366.28,
     0.0,
@@ -3290,10 +2675,10 @@
     0.0,
     0.5036308
    ],
-   "id": "willow_0006"
+   "id": "willow_3_0002"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -368.85,
     0.0,
@@ -3305,10 +2690,10 @@
     0.0,
     0.2756793
    ],
-   "id": "willow_0007"
+   "id": "willow_2_0002"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -372.33,
     0.0,
@@ -3320,10 +2705,10 @@
     0.0,
     0.0052963
    ],
-   "id": "willow_0008"
+   "id": "willow_1_0004"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -375.47,
     0.0,
@@ -3335,10 +2720,10 @@
     0.0,
     0.9866636
    ],
-   "id": "willow_0009"
+   "id": "willow_2_0003"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -381.05,
     0.0,
@@ -3350,10 +2735,10 @@
     0.0,
     0.0976405
    ],
-   "id": "willow_0010"
+   "id": "willow_3_0003"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -383.08,
     0.0,
@@ -3365,10 +2750,10 @@
     0.0,
     0.2360474
    ],
-   "id": "willow_0011"
+   "id": "willow_1_0005"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -390.08,
     0.0,
@@ -3380,10 +2765,10 @@
     0.0,
     0.8100846
    ],
-   "id": "willow_0012"
+   "id": "willow_2_0004"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -390.19,
     0.0,
@@ -3395,10 +2780,10 @@
     0.0,
     0.7521353
    ],
-   "id": "willow_0013"
+   "id": "willow_1_0006"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -393.79,
     0.0,
@@ -3410,10 +2795,10 @@
     0.0,
     0.2602647
    ],
-   "id": "willow_0014"
+   "id": "willow_3_0004"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -396.98,
     0.0,
@@ -3425,10 +2810,10 @@
     0.0,
     0.997445
    ],
-   "id": "willow_0015"
+   "id": "willow_1_0007"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -327.12,
     0.0,
@@ -3440,10 +2825,10 @@
     0.0,
     0.8103776
    ],
-   "id": "willow_0016"
+   "id": "willow_2_0005"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -329.5,
     0.0,
@@ -3455,10 +2840,10 @@
     0.0,
     0.9951528
    ],
-   "id": "willow_0017"
+   "id": "willow_2_0006"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -337.71,
     0.0,
@@ -3470,10 +2855,10 @@
     0.0,
     0.5820897
    ],
-   "id": "willow_0018"
+   "id": "willow_3_0005"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -339.69,
     0.0,
@@ -3485,10 +2870,10 @@
     0.0,
     0.2838399
    ],
-   "id": "willow_0019"
+   "id": "willow_1_0008"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -343.38,
     0.0,
@@ -3500,10 +2885,10 @@
     0.0,
     0.5440834
    ],
-   "id": "willow_0020"
+   "id": "willow_3_0006"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -345.64,
     0.0,
@@ -3515,10 +2900,10 @@
     0.0,
     0.4116796
    ],
-   "id": "willow_0021"
+   "id": "willow_1_0009"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -348.16,
     0.0,
@@ -3530,10 +2915,10 @@
     0.0,
     0.2583331
    ],
-   "id": "willow_0022"
+   "id": "willow_2_0007"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -349.43,
     0.0,
@@ -3545,10 +2930,10 @@
     0.0,
     0.7772582
    ],
-   "id": "willow_0023"
+   "id": "willow_3_0007"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -359.1,
     0.0,
@@ -3560,10 +2945,10 @@
     0.0,
     0.345054
    ],
-   "id": "willow_0024"
+   "id": "willow_2_0008"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -362.77,
     0.0,
@@ -3575,10 +2960,10 @@
     0.0,
     0.629412
    ],
-   "id": "willow_0025"
+   "id": "willow_3_0008"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -370.2,
     0.0,
@@ -3590,10 +2975,10 @@
     0.0,
     0.4347821
    ],
-   "id": "willow_0026"
+   "id": "willow_1_0010"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -374.15,
     0.0,
@@ -3605,10 +2990,10 @@
     0.0,
     0.9948533
    ],
-   "id": "willow_0027"
+   "id": "willow_2_0009"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -375.85,
     0.0,
@@ -3620,10 +3005,10 @@
     0.0,
     0.8359142
    ],
-   "id": "willow_0028"
+   "id": "willow_1_0011"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -376.86,
     0.0,
@@ -3635,10 +3020,10 @@
     0.0,
     0.5524464
    ],
-   "id": "willow_0029"
+   "id": "willow_3_0009"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -378.95,
     0.0,
@@ -3650,10 +3035,10 @@
     0.0,
     0.8320517
    ],
-   "id": "willow_0030"
+   "id": "willow_2_0010"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -385.5,
     0.0,
@@ -3665,10 +3050,10 @@
     0.0,
     0.9675371
    ],
-   "id": "willow_0031"
+   "id": "willow_3_0010"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -401.93,
     0.0,
@@ -3680,10 +3065,10 @@
     0.0,
     0.9607786
    ],
-   "id": "willow_0032"
+   "id": "willow_3_0011"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -401.18,
     0.0,
@@ -3695,10 +3080,10 @@
     0.0,
     0.9414132
    ],
-   "id": "willow_0033"
+   "id": "willow_1_0012"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -401.77,
     0.0,
@@ -3710,10 +3095,10 @@
     0.0,
     0.9958168
    ],
-   "id": "willow_0034"
+   "id": "willow_2_0011"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -402.24,
     0.0,
@@ -3725,10 +3110,10 @@
     0.0,
     0.0961476
    ],
-   "id": "willow_0035"
+   "id": "willow_3_0012"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -402.52,
     0.0,
@@ -3740,10 +3125,10 @@
     0.0,
     0.0422837
    ],
-   "id": "willow_0036"
+   "id": "willow_2_0012"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -404.05,
     0.0,
@@ -3755,10 +3140,10 @@
     0.0,
     0.9955382
    ],
-   "id": "willow_0037"
+   "id": "willow_1_0013"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -401.49,
     0.0,
@@ -3770,10 +3155,10 @@
     0.0,
     0.3157968
    ],
-   "id": "willow_0038"
+   "id": "willow_3_0013"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -403.95,
     0.0,
@@ -3785,10 +3170,10 @@
     0.0,
     0.5424043
    ],
-   "id": "willow_0039"
+   "id": "willow_1_0014"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -391.72,
     0.0,
@@ -3800,10 +3185,10 @@
     0.0,
     0.3984225
    ],
-   "id": "willow_0040"
+   "id": "willow_3_0014"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -389.34,
     0.0,
@@ -3815,10 +3200,10 @@
     0.0,
     0.9998555
    ],
-   "id": "willow_0041"
+   "id": "willow_1_0015"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -380.66,
     0.0,
@@ -3830,10 +3215,10 @@
     0.0,
     0.1100728
    ],
-   "id": "willow_0042"
+   "id": "willow_3_0015"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -377.6,
     0.0,
@@ -3845,10 +3230,10 @@
     0.0,
     0.771246
    ],
-   "id": "willow_0043"
+   "id": "willow_2_0013"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -370.16,
     0.0,
@@ -3860,10 +3245,10 @@
     0.0,
     0.999982
    ],
-   "id": "willow_0044"
+   "id": "willow_1_0016"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -351.06,
     0.0,
@@ -3875,10 +3260,10 @@
     0.0,
     0.0247938
    ],
-   "id": "willow_0045"
+   "id": "willow_2_0014"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -340.63,
     0.0,
@@ -3890,10 +3275,10 @@
     0.0,
     0.9705001
    ],
-   "id": "willow_0046"
+   "id": "willow_1_0017"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -332.68,
     0.0,
@@ -3905,10 +3290,10 @@
     0.0,
     0.1185171
    ],
-   "id": "willow_0047"
+   "id": "willow_3_0016"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -255.47,
     0.0,
@@ -3920,10 +3305,10 @@
     0.0,
     0.7327105
    ],
-   "id": "willow_0048"
+   "id": "willow_2_0015"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -242.65,
     0.0,
@@ -3935,10 +3320,10 @@
     0.0,
     0.3318805
    ],
-   "id": "willow_0049"
+   "id": "willow_3_0017"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -226.67,
     0.0,
@@ -3950,10 +3335,10 @@
     0.0,
     0.6767185
    ],
-   "id": "willow_0050"
+   "id": "willow_1_0018"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -211.68,
     0.0,
@@ -3965,10 +3350,10 @@
     0.0,
     0.3167455
    ],
-   "id": "willow_0051"
+   "id": "willow_2_0016"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -180.57,
     0.0,
@@ -3980,10 +3365,10 @@
     0.0,
     0.9032553
    ],
-   "id": "willow_0052"
+   "id": "willow_1_0019"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -167.83,
     0.0,
@@ -3995,10 +3380,10 @@
     0.0,
     0.4633718
    ],
-   "id": "willow_0053"
+   "id": "willow_2_0017"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -148.5,
     0.0,
@@ -4010,10 +3395,10 @@
     0.0,
     0.5250691
    ],
-   "id": "willow_0054"
+   "id": "willow_1_0020"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -135.83,
     0.0,
@@ -4025,10 +3410,10 @@
     0.0,
     0.721036
    ],
-   "id": "willow_0055"
+   "id": "willow_2_0018"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -76.02,
     0.0,
@@ -4040,10 +3425,10 @@
     0.0,
     0.3323521
    ],
-   "id": "willow_0056"
+   "id": "willow_1_0021"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -57.11,
     0.0,
@@ -4055,10 +3440,10 @@
     0.0,
     0.5386183
    ],
-   "id": "willow_0057"
+   "id": "willow_3_0018"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -41.1,
     0.0,
@@ -4070,10 +3455,10 @@
     0.0,
     0.4840668
    ],
-   "id": "willow_0058"
+   "id": "willow_1_0022"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -27.08,
     0.0,
@@ -4085,10 +3470,10 @@
     0.0,
     0.1284405
    ],
-   "id": "willow_0059"
+   "id": "willow_3_0019"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -8.5,
     0.0,
@@ -4100,10 +3485,10 @@
     0.0,
     0.6696937
    ],
-   "id": "willow_0060"
+   "id": "willow_2_0019"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     11.56,
     0.0,
@@ -4115,10 +3500,10 @@
     0.0,
     0.2413884
    ],
-   "id": "willow_0061"
+   "id": "willow_1_0023"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     29.93,
     0.0,
@@ -4130,10 +3515,10 @@
     0.0,
     0.9010985
    ],
-   "id": "willow_0062"
+   "id": "willow_3_0020"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     115.59,
     0.0,
@@ -4145,10 +3530,10 @@
     0.0,
     0.8029906
    ],
-   "id": "willow_0063"
+   "id": "willow_1_0024"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     132.38,
     0.0,
@@ -4160,10 +3545,10 @@
     0.0,
     0.6778221
    ],
-   "id": "willow_0064"
+   "id": "willow_3_0021"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     149.57,
     0.0,
@@ -4175,10 +3560,10 @@
     0.0,
     0.9968017
    ],
-   "id": "willow_0065"
+   "id": "willow_2_0020"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     164.74,
     0.0,
@@ -4190,10 +3575,10 @@
     0.0,
     0.3086718
    ],
-   "id": "willow_0066"
+   "id": "willow_1_0025"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -391.81,
     0.0,
@@ -4205,10 +3590,10 @@
     0.0,
     0.5909987
    ],
-   "id": "willow_0067"
+   "id": "willow_1_0026"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -391.1,
     0.0,
@@ -4220,10 +3605,10 @@
     0.0,
     0.8695529
    ],
-   "id": "willow_0068"
+   "id": "willow_1_0027"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -391.16,
     0.0,
@@ -4235,10 +3620,10 @@
     0.0,
     0.3214841
    ],
-   "id": "willow_0069"
+   "id": "willow_3_0022"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -393.04,
     0.0,
@@ -4250,10 +3635,10 @@
     0.0,
     0.6463539
    ],
-   "id": "willow_0070"
+   "id": "willow_3_0023"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -393.42,
     0.0,
@@ -4265,10 +3650,10 @@
     0.0,
     0.5677716
    ],
-   "id": "willow_0071"
+   "id": "willow_1_0028"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -393.1,
     0.0,
@@ -4280,10 +3665,10 @@
     0.0,
     0.7063272
    ],
-   "id": "willow_0072"
+   "id": "willow_3_0024"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -389.63,
     0.0,
@@ -4295,10 +3680,10 @@
     0.0,
     0.8883763
    ],
-   "id": "willow_0073"
+   "id": "willow_1_0029"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -391.79,
     0.0,
@@ -4310,10 +3695,10 @@
     0.0,
     0.8383756
    ],
-   "id": "willow_0074"
+   "id": "willow_2_0021"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -391.8,
     0.0,
@@ -4325,10 +3710,10 @@
     0.0,
     0.8579656
    ],
-   "id": "willow_0075"
+   "id": "willow_1_0030"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -389.6,
     0.0,
@@ -4340,10 +3725,10 @@
     0.0,
     0.0377873
    ],
-   "id": "willow_0076"
+   "id": "willow_3_0025"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -383.27,
     0.0,
@@ -4355,10 +3740,10 @@
     0.0,
     0.25785
    ],
-   "id": "willow_0077"
+   "id": "willow_1_0031"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -361.58,
     0.0,
@@ -4370,10 +3755,10 @@
     0.0,
     0.3129489
    ],
-   "id": "willow_0078"
+   "id": "willow_2_0022"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -353.92,
     0.0,
@@ -4385,10 +3770,10 @@
     0.0,
     0.9893609
    ],
-   "id": "willow_0079"
+   "id": "willow_1_0032"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -321.84,
     0.0,
@@ -4400,10 +3785,10 @@
     0.0,
     0.9988241
    ],
-   "id": "willow_0080"
+   "id": "willow_1_0033"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -301.31,
     0.0,
@@ -4415,10 +3800,10 @@
     0.0,
     0.2107052
    ],
-   "id": "willow_0081"
+   "id": "willow_3_0026"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -290.6,
     0.0,
@@ -4430,10 +3815,10 @@
     0.0,
     0.1373607
    ],
-   "id": "willow_0082"
+   "id": "willow_1_0034"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -266.76,
     0.0,
@@ -4445,10 +3830,10 @@
     0.0,
     0.2534996
    ],
-   "id": "willow_0083"
+   "id": "willow_3_0027"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -254.36,
     0.0,
@@ -4460,10 +3845,10 @@
     0.0,
     0.6659722
    ],
-   "id": "willow_0084"
+   "id": "willow_3_0028"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -238.76,
     0.0,
@@ -4475,10 +3860,10 @@
     0.0,
     0.3342377
    ],
-   "id": "willow_0085"
+   "id": "willow_2_0023"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -224.43,
     0.0,
@@ -4490,10 +3875,10 @@
     0.0,
     0.072732
    ],
-   "id": "willow_0086"
+   "id": "willow_2_0024"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -212.73,
     0.0,
@@ -4505,10 +3890,10 @@
     0.0,
     0.3077205
    ],
-   "id": "willow_0087"
+   "id": "willow_3_0029"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -196.59,
     0.0,
@@ -4520,10 +3905,10 @@
     0.0,
     0.2703883
    ],
-   "id": "willow_0088"
+   "id": "willow_3_0030"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -136.61,
     0.0,
@@ -4535,10 +3920,10 @@
     0.0,
     0.9892149
    ],
-   "id": "willow_0089"
+   "id": "willow_3_0031"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -106.62,
     0.0,
@@ -4550,10 +3935,10 @@
     0.0,
     0.0302917
    ],
-   "id": "willow_0090"
+   "id": "willow_3_0032"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -32.54,
     0.0,
@@ -4565,10 +3950,10 @@
     0.0,
     0.2934142
    ],
-   "id": "willow_0091"
+   "id": "willow_3_0033"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -14.89,
     0.0,
@@ -4580,10 +3965,10 @@
     0.0,
     0.9993876
    ],
-   "id": "willow_0092"
+   "id": "willow_1_0035"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     67.1,
     0.0,
@@ -4595,10 +3980,10 @@
     0.0,
     0.7140711
    ],
-   "id": "willow_0093"
+   "id": "willow_2_0025"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     83.8,
     0.0,
@@ -4610,10 +3995,10 @@
     0.0,
     0.6309649
    ],
-   "id": "willow_0094"
+   "id": "willow_1_0036"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     169.43,
     0.0,
@@ -4625,10 +4010,10 @@
     0.0,
     0.9894335
    ],
-   "id": "willow_0095"
+   "id": "willow_3_0034"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     731.24,
     0.0,
@@ -4640,10 +4025,10 @@
     0.0,
     0.838648
    ],
-   "id": "willow_0096"
+   "id": "willow_1_0037"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     730.17,
     0.0,
@@ -4655,10 +4040,10 @@
     0.0,
     0.5784248
    ],
-   "id": "willow_0097"
+   "id": "willow_2_0026"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     727.36,
     0.0,
@@ -4670,10 +4055,10 @@
     0.0,
     0.8445886
    ],
-   "id": "willow_0098"
+   "id": "willow_1_0038"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     725.08,
     0.0,
@@ -4685,10 +4070,10 @@
     0.0,
     0.8038837
    ],
-   "id": "willow_0099"
+   "id": "willow_2_0027"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     725.59,
     0.0,
@@ -4700,10 +4085,10 @@
     0.0,
     0.8429786
    ],
-   "id": "willow_0100"
+   "id": "willow_1_0039"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     725.51,
     0.0,
@@ -4715,10 +4100,10 @@
     0.0,
     0.3091473
    ],
-   "id": "willow_0101"
+   "id": "willow_3_0035"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     724.54,
     0.0,
@@ -4730,10 +4115,10 @@
     0.0,
     0.6887738
    ],
-   "id": "willow_0102"
+   "id": "willow_1_0040"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     719.48,
     0.0,
@@ -4745,10 +4130,10 @@
     0.0,
     0.9405671
    ],
-   "id": "willow_0103"
+   "id": "willow_2_0028"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     711.7,
     0.0,
@@ -4760,10 +4145,10 @@
     0.0,
     0.684776
    ],
-   "id": "willow_0104"
+   "id": "willow_1_0041"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     702.28,
     0.0,
@@ -4775,10 +4160,10 @@
     0.0,
     0.8199343
    ],
-   "id": "willow_0105"
+   "id": "willow_3_0036"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     690.15,
     0.0,
@@ -4790,10 +4175,10 @@
     0.0,
     0.921838
    ],
-   "id": "willow_0106"
+   "id": "willow_2_0029"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     681.23,
     0.0,
@@ -4805,10 +4190,10 @@
     0.0,
     0.8256178
    ],
-   "id": "willow_0107"
+   "id": "willow_1_0042"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     673.25,
     0.0,
@@ -4820,10 +4205,10 @@
     0.0,
     0.9427547
    ],
-   "id": "willow_0108"
+   "id": "willow_2_0030"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     663.22,
     0.0,
@@ -4835,10 +4220,10 @@
     0.0,
     0.9958168
    ],
-   "id": "willow_0109"
+   "id": "willow_1_0043"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     649.49,
     0.0,
@@ -4850,10 +4235,10 @@
     0.0,
     0.7320296
    ],
-   "id": "willow_0110"
+   "id": "willow_2_0031"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     619.62,
     0.0,
@@ -4865,10 +4250,10 @@
     0.0,
     0.8630597
    ],
-   "id": "willow_0111"
+   "id": "willow_1_0044"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     604.86,
     0.0,
@@ -4880,10 +4265,10 @@
     0.0,
     0.907291
    ],
-   "id": "willow_0112"
+   "id": "willow_3_0037"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     588.61,
     0.0,
@@ -4895,10 +4280,10 @@
     0.0,
     0.8182133
    ],
-   "id": "willow_0113"
+   "id": "willow_2_0032"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     530.67,
     0.0,
@@ -4910,10 +4295,10 @@
     0.0,
     0.4967034
    ],
-   "id": "willow_0114"
+   "id": "willow_3_0038"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     475.3,
     0.0,
@@ -4925,10 +4310,10 @@
     0.0,
     0.1610913
    ],
-   "id": "willow_0115"
+   "id": "willow_2_0033"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     436.59,
     0.0,
@@ -4940,10 +4325,10 @@
     0.0,
     0.9128849
    ],
-   "id": "willow_0116"
+   "id": "willow_1_0045"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     419.52,
     0.0,
@@ -4955,10 +4340,10 @@
     0.0,
     0.2409032
    ],
-   "id": "willow_0117"
+   "id": "willow_2_0034"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     403.88,
     0.0,
@@ -4970,10 +4355,10 @@
     0.0,
     0.9317839
    ],
-   "id": "willow_0118"
+   "id": "willow_1_0046"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     389.8,
     0.0,
@@ -4985,10 +4370,10 @@
     0.0,
     0.4580465
    ],
-   "id": "willow_0119"
+   "id": "willow_3_0039"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     376.67,
     0.0,
@@ -5000,10 +4385,10 @@
     0.0,
     0.1105698
    ],
-   "id": "willow_0120"
+   "id": "willow_1_0047"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     363.11,
     0.0,
@@ -5015,10 +4400,10 @@
     0.0,
     0.4433175
    ],
-   "id": "willow_0121"
+   "id": "willow_2_0035"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     354.66,
     0.0,
@@ -5030,10 +4415,10 @@
     0.0,
     0.7683738
    ],
-   "id": "willow_0122"
+   "id": "willow_3_0040"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     345.12,
     0.0,
@@ -5045,10 +4430,10 @@
     0.0,
     0.9243377
    ],
-   "id": "willow_0123"
+   "id": "willow_2_0036"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     337.79,
     0.0,
@@ -5060,10 +4445,10 @@
     0.0,
     0.4356824
    ],
-   "id": "willow_0124"
+   "id": "willow_1_0048"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     330.76,
     0.0,
@@ -5075,10 +4460,10 @@
     0.0,
     0.9971888
    ],
-   "id": "willow_0125"
+   "id": "willow_3_0041"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     739.98,
     0.0,
@@ -5090,10 +4475,10 @@
     0.0,
     0.9927487
    ],
-   "id": "willow_0126"
+   "id": "willow_3_0042"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     737.79,
     0.0,
@@ -5105,10 +4490,10 @@
     0.0,
     0.8700463
    ],
-   "id": "willow_0127"
+   "id": "willow_3_0043"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     739.86,
     0.0,
@@ -5120,10 +4505,10 @@
     0.0,
     0.5628223
    ],
-   "id": "willow_0128"
+   "id": "willow_2_0037"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     737.01,
     0.0,
@@ -5135,10 +4520,10 @@
     0.0,
     0.850427
    ],
-   "id": "willow_0129"
+   "id": "willow_2_0038"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     735.71,
     0.0,
@@ -5150,10 +4535,10 @@
     0.0,
     0.7924384
    ],
-   "id": "willow_0130"
+   "id": "willow_1_0049"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     733.86,
     0.0,
@@ -5165,10 +4550,10 @@
     0.0,
     0.7629061
    ],
-   "id": "willow_0131"
+   "id": "willow_2_0039"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     733.83,
     0.0,
@@ -5180,10 +4565,10 @@
     0.0,
     0.7890717
    ],
-   "id": "willow_0132"
+   "id": "willow_2_0040"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     734.32,
     0.0,
@@ -5195,10 +4580,10 @@
     0.0,
     0.061757
    ],
-   "id": "willow_0133"
+   "id": "willow_2_0041"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     728.74,
     0.0,
@@ -5210,10 +4595,10 @@
     0.0,
     0.1492367
    ],
-   "id": "willow_0134"
+   "id": "willow_1_0050"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     720.15,
     0.0,
@@ -5225,10 +4610,10 @@
     0.0,
     0.0697397
    ],
-   "id": "willow_0135"
+   "id": "willow_2_0042"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     714.74,
     0.0,
@@ -5240,10 +4625,10 @@
     0.0,
     0.5909987
    ],
-   "id": "willow_0136"
+   "id": "willow_1_0051"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     710.3,
     0.0,
@@ -5255,10 +4640,10 @@
     0.0,
     0.4284678
    ],
-   "id": "willow_0137"
+   "id": "willow_1_0052"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     691.85,
     0.0,
@@ -5270,10 +4655,10 @@
     0.0,
     0.7747353
    ],
-   "id": "willow_0138"
+   "id": "willow_2_0043"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     657.8,
     0.0,
@@ -5285,10 +4670,10 @@
     0.0,
     0.7098578
    ],
-   "id": "willow_0139"
+   "id": "willow_3_0044"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     576.29,
     0.0,
@@ -5300,10 +4685,10 @@
     0.0,
     0.1378559
    ],
-   "id": "willow_0140"
+   "id": "willow_1_0053"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     485.52,
     0.0,
@@ -5315,10 +4700,10 @@
     0.0,
     0.98892
    ],
-   "id": "willow_0141"
+   "id": "willow_3_0045"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     466.37,
     0.0,
@@ -5330,10 +4715,10 @@
     0.0,
     0.8006003
    ],
-   "id": "willow_0142"
+   "id": "willow_1_0054"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     444.5,
     0.0,
@@ -5345,10 +4730,10 @@
     0.0,
     0.9720467
    ],
-   "id": "willow_0143"
+   "id": "willow_2_0044"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     373.66,
     0.0,
@@ -5360,10 +4745,10 @@
     0.0,
     0.5841207
    ],
-   "id": "willow_0144"
+   "id": "willow_1_0055"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     364.04,
     0.0,
@@ -5375,10 +4760,10 @@
     0.0,
     0.8926977
    ],
-   "id": "willow_0145"
+   "id": "willow_2_0045"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     351.29,
     0.0,
@@ -5390,10 +4775,10 @@
     0.0,
     0.9944926
    ],
-   "id": "willow_0146"
+   "id": "willow_1_0056"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     347.99,
     0.0,
@@ -5405,10 +4790,10 @@
     0.0,
     0.2107052
    ],
-   "id": "willow_0147"
+   "id": "willow_3_0046"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     344.99,
     0.0,
@@ -5420,10 +4805,10 @@
     0.0,
     0.4549324
    ],
-   "id": "willow_0148"
+   "id": "willow_2_0046"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     344.86,
     0.0,
@@ -5435,10 +4820,10 @@
     0.0,
     0.9997355
    ],
-   "id": "willow_0149"
+   "id": "willow_2_0047"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     341.77,
     0.0,
@@ -5450,10 +4835,10 @@
     0.0,
     0.3191158
    ],
-   "id": "willow_0150"
+   "id": "willow_2_0048"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     338.32,
     0.0,
@@ -5465,10 +4850,10 @@
     0.0,
     0.7978958
    ],
-   "id": "willow_0151"
+   "id": "willow_1_0057"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     387.66,
     0.0,
@@ -5480,10 +4865,10 @@
     0.0,
     0.0302917
    ],
-   "id": "willow_0152"
+   "id": "willow_3_0047"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     390.5,
     0.0,
@@ -5495,10 +4880,10 @@
     0.0,
     0.8633122
    ],
-   "id": "willow_0153"
+   "id": "willow_2_0049"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     397.86,
     0.0,
@@ -5510,10 +4895,10 @@
     0.0,
     0.3873877
    ],
-   "id": "willow_0154"
+   "id": "willow_1_0058"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     403.41,
     0.0,
@@ -5525,10 +4910,10 @@
     0.0,
     0.8056645
    ],
-   "id": "willow_0155"
+   "id": "willow_2_0050"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     405.79,
     0.0,
@@ -5540,10 +4925,10 @@
     0.0,
     0.8739622
    ],
-   "id": "willow_0156"
+   "id": "willow_1_0059"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     406.41,
     0.0,
@@ -5555,10 +4940,10 @@
     0.0,
     0.012296
    ],
-   "id": "willow_0157"
+   "id": "willow_3_0048"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     406.86,
     0.0,
@@ -5570,10 +4955,10 @@
     0.0,
     0.9185103
    ],
-   "id": "willow_0158"
+   "id": "willow_2_0051"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     409.92,
     0.0,
@@ -5585,10 +4970,10 @@
     0.0,
     0.3753704
    ],
-   "id": "willow_0159"
+   "id": "willow_1_0060"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     396.71,
     0.0,
@@ -5600,10 +4985,10 @@
     0.0,
     0.9999395
    ],
-   "id": "willow_0160"
+   "id": "willow_1_0061"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     399.35,
     0.0,
@@ -5615,10 +5000,10 @@
     0.0,
     0.5109558
    ],
-   "id": "willow_0161"
+   "id": "willow_1_0062"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     409.49,
     0.0,
@@ -5630,10 +5015,10 @@
     0.0,
     0.3679434
    ],
-   "id": "willow_0162"
+   "id": "willow_3_0049"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     420.9,
     0.0,
@@ -5645,10 +5030,10 @@
     0.0,
     0.938685
    ],
-   "id": "willow_0163"
+   "id": "willow_3_0050"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     422.77,
     0.0,
@@ -5660,10 +5045,10 @@
     0.0,
     0.9628314
    ],
-   "id": "willow_0164"
+   "id": "willow_2_0052"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     424.87,
     0.0,
@@ -5675,10 +5060,10 @@
     0.0,
     0.5541124
    ],
-   "id": "willow_0165"
+   "id": "willow_3_0051"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -470.21,
     0.0,
@@ -5690,10 +5075,10 @@
     0.0,
     0.6352223
    ],
-   "id": "willow_0166"
+   "id": "willow_3_0052"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     253.42,
     0.0,
@@ -5705,10 +5090,10 @@
     0.0,
     0.9249091
    ],
-   "id": "willow_0167"
+   "id": "willow_2_0053"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -449.71,
     0.0,
@@ -5720,10 +5105,10 @@
     0.0,
     0.4531505
    ],
-   "id": "willow_0168"
+   "id": "willow_1_0063"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     -454.1,
     0.0,
@@ -5735,10 +5120,10 @@
     0.0,
     0.330937
    ],
-   "id": "willow_0169"
+   "id": "willow_1_0064"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -325.2,
     0.0,
@@ -5750,10 +5135,10 @@
     0.0,
     0.8758992
    ],
-   "id": "willow_0170"
+   "id": "willow_2_0054"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     347.17,
     0.0,
@@ -5765,10 +5150,10 @@
     0.0,
     0.8623011
    ],
-   "id": "willow_0171"
+   "id": "willow_1_0065"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -398.44,
     0.0,
@@ -5780,10 +5165,10 @@
     0.0,
     0.6062179
    ],
-   "id": "willow_0172"
+   "id": "willow_2_0055"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -332.52,
     0.0,
@@ -5795,10 +5180,10 @@
     0.0,
     0.3148478
    ],
-   "id": "willow_0173"
+   "id": "willow_3_0053"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     375.0,
     0.0,
@@ -5810,10 +5195,10 @@
     0.0,
     0.4401775
    ],
-   "id": "willow_0174"
+   "id": "willow_2_0056"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     316.41,
     0.0,
@@ -5825,10 +5210,10 @@
     0.0,
     0.1773532
    ],
-   "id": "willow_0175"
+   "id": "willow_2_0057"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     484.86,
     0.0,
@@ -5840,10 +5225,10 @@
     0.0,
     0.9006645
    ],
-   "id": "willow_0176"
+   "id": "willow_2_0058"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     241.7,
     0.0,
@@ -5855,10 +5240,10 @@
     0.0,
     0.6161115
    ],
-   "id": "willow_0177"
+   "id": "willow_3_0054"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     268.07,
     0.0,
@@ -5870,10 +5255,10 @@
     0.0,
     0.4365823
    ],
-   "id": "willow_0178"
+   "id": "willow_1_0066"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -432.13,
     0.0,
@@ -5885,10 +5270,10 @@
     0.0,
     0.2360474
    ],
-   "id": "willow_0179"
+   "id": "willow_3_0055"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -461.43,
     0.0,
@@ -5900,10 +5285,10 @@
     0.0,
     0.9952018
    ],
-   "id": "willow_0180"
+   "id": "willow_3_0056"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     241.7,
     0.0,
@@ -5915,10 +5300,10 @@
     0.0,
     0.4962694
    ],
-   "id": "willow_0181"
+   "id": "willow_1_0067"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     464.36,
     0.0,
@@ -5930,10 +5315,10 @@
     0.0,
     0.9856692
    ],
-   "id": "willow_0182"
+   "id": "willow_3_0057"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     312.01,
     0.0,
@@ -5945,10 +5330,10 @@
     0.0,
     0.8993569
    ],
-   "id": "willow_0183"
+   "id": "willow_1_0068"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     382.32,
     0.0,
@@ -5960,10 +5345,10 @@
     0.0,
     0.8734758
    ],
-   "id": "willow_0184"
+   "id": "willow_2_0059"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     480.47,
     0.0,
@@ -5975,10 +5360,10 @@
     0.0,
     0.0886797
    ],
-   "id": "willow_0185"
+   "id": "willow_3_0058"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     468.75,
     0.0,
@@ -5990,10 +5375,10 @@
     0.0,
     0.6157176
    ],
-   "id": "willow_0186"
+   "id": "willow_2_0060"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     367.68,
     0.0,
@@ -6005,10 +5390,10 @@
     0.0,
     0.629412
    ],
-   "id": "willow_0187"
+   "id": "willow_1_0069"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -372.07,
     0.0,
@@ -6020,10 +5405,10 @@
     0.0,
     0.7140711
    ],
-   "id": "willow_0188"
+   "id": "willow_3_0059"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     350.1,
     0.0,
@@ -6035,10 +5420,10 @@
     0.0,
     0.9993339
    ],
-   "id": "willow_0189"
+   "id": "willow_3_0060"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     257.81,
     0.0,
@@ -6050,10 +5435,10 @@
     0.0,
     0.6109787
    ],
-   "id": "willow_0190"
+   "id": "willow_3_0061"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_1",
    "translation": [
     442.38,
     0.0,
@@ -6065,10 +5450,10 @@
     0.0,
     0.9947515
    ],
-   "id": "willow_0191"
+   "id": "willow_1_0070"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     451.17,
     0.0,
@@ -6080,10 +5465,10 @@
     0.0,
     0.2331312
    ],
-   "id": "willow_0192"
+   "id": "willow_2_0061"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     489.26,
     0.0,
@@ -6095,10 +5480,10 @@
     0.0,
     0.9676633
    ],
-   "id": "willow_0193"
+   "id": "willow_2_0062"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     295.9,
     0.0,
@@ -6110,10 +5495,10 @@
     0.0,
     0.1719377
    ],
-   "id": "willow_0194"
+   "id": "willow_2_0063"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -382.32,
     0.0,
@@ -6125,10 +5510,10 @@
     0.0,
     0.6800247
    ],
-   "id": "willow_0195"
+   "id": "willow_2_0064"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     243.16,
     0.0,
@@ -6140,10 +5525,10 @@
     0.0,
     0.8922466
    ],
-   "id": "willow_0196"
+   "id": "willow_2_0065"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     394.04,
     0.0,
@@ -6155,10 +5540,10 @@
     0.0,
     0.6168988
    ],
-   "id": "willow_0197"
+   "id": "willow_3_0062"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_3",
    "translation": [
     -426.27,
     0.0,
@@ -6170,10 +5555,10 @@
     0.0,
     0.6474977
    ],
-   "id": "willow_0198"
+   "id": "willow_3_0063"
   },
   {
-   "prototype": "willow",
+   "prototype": "willow_2",
    "translation": [
     -481.93,
     0.0,
@@ -6185,14 +5570,14 @@
     0.0,
     0.627078
    ],
-   "id": "willow_0199"
+   "id": "willow_2_0066"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -95.72,
+    -96.64,
     0.0,
-    517.24
+    518.22
    ],
    "rotation": [
     0.0,
@@ -6200,14 +5585,14 @@
     0.0,
     0.7296407
    ],
-   "id": "fruit_0001"
+   "id": "fruit_2_0001"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -95.69,
+    -96.67,
     0.0,
-    511.11
+    510.19
    ],
    "rotation": [
     0.0,
@@ -6215,14 +5600,14 @@
     0.0,
     0.8023943
    ],
-   "id": "fruit_0002"
+   "id": "fruit_1_0001"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -89.94,
+    -88.97,
     0.0,
-    517.36
+    518.28
    ],
    "rotation": [
     0.0,
@@ -6230,14 +5615,14 @@
     0.0,
     0.2072825
    ],
-   "id": "fruit_0003"
+   "id": "fruit_1_0002"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -90.04,
+    -89.12,
     0.0,
-    511.54
+    510.56
    ],
    "rotation": [
     0.0,
@@ -6245,14 +5630,14 @@
     0.0,
     0.8844417
    ],
-   "id": "fruit_0004"
+   "id": "fruit_2_0002"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -73.71,
+    -74.63,
     0.0,
-    521.13
+    522.11
    ],
    "rotation": [
     0.0,
@@ -6260,14 +5645,14 @@
     0.0,
     0.9849002
    ],
-   "id": "fruit_0005"
+   "id": "fruit_2_0003"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -74.16,
+    -75.14,
     0.0,
-    515.07
+    514.15
    ],
    "rotation": [
     0.0,
@@ -6275,14 +5660,14 @@
     0.0,
     0.976332
    ],
-   "id": "fruit_0006"
+   "id": "fruit_1_0003"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -68.36,
+    -67.38,
     0.0,
-    520.5
+    521.43
    ],
    "rotation": [
     0.0,
@@ -6290,14 +5675,29 @@
     0.0,
     0.7797687
    ],
-   "id": "fruit_0007"
+   "id": "fruit_1_0004"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    31.26,
+    -49.79,
     0.0,
-    508.61
+    496.7
+   ],
+   "rotation": [
+    0.0,
+    0.9385828,
+    0.0,
+    0.345054
+   ],
+   "id": "fruit_2_0004"
+  },
+  {
+   "prototype": "fruit_1",
+   "translation": [
+    30.27,
+    0.0,
+    507.71
    ],
    "rotation": [
     0.0,
@@ -6305,14 +5705,14 @@
     0.0,
     0.8179257
    ],
-   "id": "fruit_0008"
+   "id": "fruit_1_0005"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    37.72,
+    38.62,
     0.0,
-    508.28
+    507.28
    ],
    "rotation": [
     0.0,
@@ -6320,14 +5720,14 @@
     0.0,
     0.9104192
    ],
-   "id": "fruit_0009"
+   "id": "fruit_2_0005"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    91.05,
+    92.12,
     0.0,
-    512.56
+    513.38
    ],
    "rotation": [
     0.0,
@@ -6335,14 +5735,14 @@
     0.0,
     0.4043759
    ],
-   "id": "fruit_0010"
+   "id": "fruit_1_0006"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    84.95,
+    84.12,
     0.0,
-    512.92
+    513.98
    ],
    "rotation": [
     0.0,
@@ -6350,14 +5750,14 @@
     0.0,
     0.5156759
    ],
-   "id": "fruit_0011"
+   "id": "fruit_2_0006"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    90.47,
+    91.29,
     0.0,
-    507.01
+    505.95
    ],
    "rotation": [
     0.0,
@@ -6365,14 +5765,14 @@
     0.0,
     0.3511475
    ],
-   "id": "fruit_0012"
+   "id": "fruit_2_0007"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    84.93,
+    83.87,
     0.0,
-    507.1
+    506.28
    ],
    "rotation": [
     0.0,
@@ -6380,14 +5780,14 @@
     0.0,
     0.6172923
    ],
-   "id": "fruit_0013"
+   "id": "fruit_1_0007"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    83.33,
+    82.38,
     0.0,
-    490.74
+    491.68
    ],
    "rotation": [
     0.0,
@@ -6395,14 +5795,14 @@
     0.0,
     0.7063272
    ],
-   "id": "fruit_0014"
+   "id": "fruit_2_0008"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    89.11,
+    90.06,
     0.0,
-    490.67
+    491.62
    ],
    "rotation": [
     0.0,
@@ -6410,14 +5810,14 @@
     0.0,
     0.5743389
    ],
-   "id": "fruit_0015"
+   "id": "fruit_1_0008"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    189.4,
+    188.44,
     0.0,
-    505.91
+    506.85
    ],
    "rotation": [
     0.0,
@@ -6425,14 +5825,14 @@
     0.0,
     0.6752446
    ],
-   "id": "fruit_0016"
+   "id": "fruit_2_0009"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    190.02,
+    189.08,
     0.0,
-    500.92
+    499.96
    ],
    "rotation": [
     0.0,
@@ -6440,44 +5840,14 @@
     0.0,
     0.1209991
    ],
-   "id": "fruit_0017"
+   "id": "fruit_1_0009"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -118.94,
+    -118.12,
     0.0,
-    484.61
-   ],
-   "rotation": [
-    0.0,
-    -0.481618,
-    0.0,
-    0.8763813
-   ],
-   "id": "fruit_0018"
-  },
-  {
-   "prototype": "fruit",
-   "translation": [
-    -125.16,
-    0.0,
-    484.54
-   ],
-   "rotation": [
-    0.0,
-    0.6590087,
-    0.0,
-    0.7521353
-   ],
-   "id": "fruit_0019"
-  },
-  {
-   "prototype": "fruit",
-   "translation": [
-    -119.07,
-    0.0,
-    478.7
+    477.75
    ],
    "rotation": [
     0.0,
@@ -6485,14 +5855,14 @@
     0.0,
     0.8620478
    ],
-   "id": "fruit_0020"
+   "id": "fruit_2_0010"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -124.48,
+    -125.42,
     0.0,
-    478.82
+    477.87
    ],
    "rotation": [
     0.0,
@@ -6500,14 +5870,14 @@
     0.0,
     0.4923576
    ],
-   "id": "fruit_0021"
+   "id": "fruit_1_0010"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    33.76,
+    32.84,
     0.0,
-    458.45
+    459.43
    ],
    "rotation": [
     0.0,
@@ -6515,14 +5885,14 @@
     0.0,
     0.6539518
    ],
-   "id": "fruit_0022"
+   "id": "fruit_1_0011"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    33.83,
+    32.86,
     0.0,
-    452.71
+    451.79
    ],
    "rotation": [
     0.0,
@@ -6530,14 +5900,14 @@
     0.0,
     0.0986357
    ],
-   "id": "fruit_0023"
+   "id": "fruit_2_0011"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    39.36,
+    40.33,
     0.0,
-    458.09
+    459.02
    ],
    "rotation": [
     0.0,
@@ -6545,14 +5915,14 @@
     0.0,
     0.6429137
    ],
-   "id": "fruit_0024"
+   "id": "fruit_2_0012"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    39.69,
+    40.62,
     0.0,
-    452.38
+    451.41
    ],
    "rotation": [
     0.0,
@@ -6560,14 +5930,14 @@
     0.0,
     0.6172923
    ],
-   "id": "fruit_0025"
+   "id": "fruit_1_0012"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    90.75,
+    89.86,
     0.0,
-    455.08
+    456.09
    ],
    "rotation": [
     0.0,
@@ -6575,14 +5945,14 @@
     0.0,
     0.038287
    ],
-   "id": "fruit_0026"
+   "id": "fruit_2_0013"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    90.92,
+    89.91,
     0.0,
-    449.76
+    448.88
    ],
    "rotation": [
     0.0,
@@ -6590,14 +5960,14 @@
     0.0,
     0.9453924
    ],
-   "id": "fruit_0027"
+   "id": "fruit_1_0013"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    96.37,
+    97.38,
     0.0,
-    454.82
+    455.71
    ],
    "rotation": [
     0.0,
@@ -6605,14 +5975,14 @@
     0.0,
     0.8645711
    ],
-   "id": "fruit_0028"
+   "id": "fruit_1_0014"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    194.97,
+    194.14,
     0.0,
-    454.41
+    455.46
    ],
    "rotation": [
     0.0,
@@ -6620,14 +5990,14 @@
     0.0,
     0.5503608
    ],
-   "id": "fruit_0029"
+   "id": "fruit_2_0014"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    194.25,
+    193.19,
     0.0,
-    448.94
+    448.11
    ],
    "rotation": [
     0.0,
@@ -6635,14 +6005,14 @@
     0.0,
     0.7648422
    ],
-   "id": "fruit_0030"
+   "id": "fruit_1_0015"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    200.26,
+    201.31,
     0.0,
-    453.42
+    454.25
    ],
    "rotation": [
     0.0,
@@ -6650,14 +6020,14 @@
     0.0,
     0.6336764
    ],
-   "id": "fruit_0031"
+   "id": "fruit_1_0016"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    199.15,
+    199.98,
     0.0,
-    448.1
+    447.04
    ],
    "rotation": [
     0.0,
@@ -6665,14 +6035,14 @@
     0.0,
     0.2515644
    ],
-   "id": "fruit_0032"
+   "id": "fruit_2_0015"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -7.32,
+    -8.65,
     0.0,
-    528.83
+    528.63
    ],
    "rotation": [
     0.0,
@@ -6680,14 +6050,14 @@
     0.0,
     0.338946
    ],
-   "id": "fruit_0033"
+   "id": "fruit_2_0016"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -3.22,
+    -3.03,
     0.0,
-    525.16
+    523.84
    ],
    "rotation": [
     0.0,
@@ -6695,14 +6065,14 @@
     0.0,
     0.9023953
    ],
-   "id": "fruit_0034"
+   "id": "fruit_1_0017"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    37.94,
+    39.27,
     0.0,
-    531.36
+    531.54
    ],
    "rotation": [
     0.0,
@@ -6710,14 +6080,14 @@
     0.0,
     0.9685402
    ],
-   "id": "fruit_0035"
+   "id": "fruit_1_0018"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    56.78,
+    56.9,
     0.0,
-    547.82
+    549.15
    ],
    "rotation": [
     0.0,
@@ -6725,14 +6095,14 @@
     0.0,
     0.57352
    ],
-   "id": "fruit_0036"
+   "id": "fruit_2_0017"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    52.47,
+    51.13,
     0.0,
-    543.99
+    544.11
    ],
    "rotation": [
     0.0,
@@ -6740,14 +6110,14 @@
     0.0,
     0.9788569
    ],
-   "id": "fruit_0037"
+   "id": "fruit_1_0019"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    181.51,
+    181.6,
     0.0,
-    360.46
+    361.8
    ],
    "rotation": [
     0.0,
@@ -6755,14 +6125,14 @@
     0.0,
     0.9053896
    ],
-   "id": "fruit_0038"
+   "id": "fruit_2_0018"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    155.63,
+    155.27,
     0.0,
-    410.51
+    409.22
    ],
    "rotation": [
     0.0,
@@ -6770,14 +6140,14 @@
     0.0,
     0.7445072
    ],
-   "id": "fruit_0039"
+   "id": "fruit_1_0020"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    160.89,
+    162.18,
     0.0,
-    412.77
+    412.4
    ],
    "rotation": [
     0.0,
@@ -6785,14 +6155,14 @@
     0.0,
     0.521234
    ],
-   "id": "fruit_0040"
+   "id": "fruit_2_0019"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    152.84,
+    151.54,
     0.0,
-    415.15
+    415.51
    ],
    "rotation": [
     0.0,
@@ -6800,14 +6170,14 @@
     0.0,
     0.4025459
    ],
-   "id": "fruit_0041"
+   "id": "fruit_2_0020"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -518.22,
+    -519.17,
     0.0,
-    -70.97
+    -70.02
    ],
    "rotation": [
     0.0,
@@ -6815,14 +6185,14 @@
     0.0,
     0.7899922
    ],
-   "id": "fruit_0042"
+   "id": "fruit_2_0021"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -518.5,
+    -519.45,
     0.0,
-    -76.58
+    -77.54
    ],
    "rotation": [
     0.0,
@@ -6830,14 +6200,14 @@
     0.0,
     0.3665482
    ],
-   "id": "fruit_0043"
+   "id": "fruit_1_0021"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -520.94,
+    -521.88,
     0.0,
-    -13.87
+    -12.91
    ],
    "rotation": [
     0.0,
@@ -6845,14 +6215,14 @@
     0.0,
     0.7696523
    ],
-   "id": "fruit_0044"
+   "id": "fruit_1_0022"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -521.34,
+    -522.3,
     0.0,
-    -19.35
+    -20.29
    ],
    "rotation": [
     0.0,
@@ -6860,14 +6230,14 @@
     0.0,
     0.1378559
    ],
-   "id": "fruit_0045"
+   "id": "fruit_2_0022"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -515.56,
+    -514.6,
     0.0,
-    -13.71
+    -12.77
    ],
    "rotation": [
     0.0,
@@ -6875,14 +6245,14 @@
     0.0,
     0.497571
    ],
-   "id": "fruit_0046"
+   "id": "fruit_2_0023"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -503.79,
+    -504.93,
     0.0,
-    83.98
+    83.26
    ],
    "rotation": [
     0.0,
@@ -6890,14 +6260,14 @@
     0.0,
     0.5474352
    ],
-   "id": "fruit_0047"
+   "id": "fruit_1_0023"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -505.38,
+    -506.57,
     0.0,
-    115.29
+    114.66
    ],
    "rotation": [
     0.0,
@@ -6905,14 +6275,14 @@
     0.0,
     0.7648422
    ],
-   "id": "fruit_0048"
+   "id": "fruit_2_0024"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -499.69,
+    -499.07,
     0.0,
-    113.73
+    112.54
    ],
    "rotation": [
     0.0,
@@ -6920,14 +6290,14 @@
     0.0,
     0.8712761
    ],
-   "id": "fruit_0049"
+   "id": "fruit_1_0024"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -503.52,
+    -504.15,
     0.0,
-    120.85
+    122.04
    ],
    "rotation": [
     0.0,
@@ -6935,14 +6305,14 @@
     0.0,
     0.5524464
    ],
-   "id": "fruit_0050"
+   "id": "fruit_1_0025"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -495.04,
+    -496.05,
     0.0,
-    -32.34
+    -33.23
    ],
    "rotation": [
     0.0,
@@ -6950,14 +6320,14 @@
     0.0,
     0.0547689
    ],
-   "id": "fruit_0051"
+   "id": "fruit_1_0026"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -489.17,
+    -488.28,
     0.0,
-    -33.25
+    -34.26
    ],
    "rotation": [
     0.0,
@@ -6965,14 +6335,14 @@
     0.0,
     0.8472551
    ],
-   "id": "fruit_0052"
+   "id": "fruit_2_0025"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -494.36,
+    -495.25,
     0.0,
-    -27.52
+    -26.52
    ],
    "rotation": [
     0.0,
@@ -6980,14 +6350,14 @@
     0.0,
     0.8514774
    ],
-   "id": "fruit_0053"
+   "id": "fruit_2_0026"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -488.72,
+    -487.71,
     0.0,
-    -27.21
+    -26.32
    ],
    "rotation": [
     0.0,
@@ -6995,14 +6365,14 @@
     0.0,
     0.4442136
    ],
-   "id": "fruit_0054"
+   "id": "fruit_1_0027"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -477.53,
+    -478.57,
     0.0,
-    39.67
+    38.83
    ],
    "rotation": [
     0.0,
@@ -7010,14 +6380,14 @@
     0.0,
     0.8561624
    ],
-   "id": "fruit_0055"
+   "id": "fruit_2_0027"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -472.06,
+    -471.22,
     0.0,
-    39.44
+    38.39
    ],
    "rotation": [
     0.0,
@@ -7025,14 +6395,14 @@
     0.0,
     0.6876856
    ],
-   "id": "fruit_0056"
+   "id": "fruit_1_0028"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -476.84,
+    -477.68,
     0.0,
-    45.59
+    46.64
    ],
    "rotation": [
     0.0,
@@ -7040,14 +6410,14 @@
     0.0,
     0.7213824
    ],
-   "id": "fruit_0057"
+   "id": "fruit_1_0029"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -535.32,
+    -536.25,
     0.0,
-    -246.65
+    -245.68
    ],
    "rotation": [
     0.0,
@@ -7055,14 +6425,14 @@
     0.0,
     0.3191158
    ],
-   "id": "fruit_0058"
+   "id": "fruit_2_0028"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -535.66,
+    -536.62,
     0.0,
-    -251.94
+    -252.87
    ],
    "rotation": [
     0.0,
@@ -7070,14 +6440,29 @@
     0.0,
     0.9926884
    ],
-   "id": "fruit_0059"
+   "id": "fruit_1_0030"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -481.91,
+    -495.72,
     0.0,
-    -242.79
+    -283.2
+   ],
+   "rotation": [
+    0.0,
+    -0.5513654,
+    0.0,
+    0.8342639
+   ],
+   "id": "fruit_2_0029"
+  },
+  {
+   "prototype": "fruit_1",
+   "translation": [
+    -482.91,
+    0.0,
+    -243.69
    ],
    "rotation": [
     0.0,
@@ -7085,14 +6470,14 @@
     0.0,
     0.7042004
    ],
-   "id": "fruit_0060"
+   "id": "fruit_1_0031"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -476.23,
+    -475.33,
     0.0,
-    -242.93
+    -243.93
    ],
    "rotation": [
     0.0,
@@ -7100,14 +6485,14 @@
     0.0,
     0.9879342
    ],
-   "id": "fruit_0061"
+   "id": "fruit_2_0030"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -481.87,
+    -482.77,
     0.0,
-    -236.93
+    -235.93
    ],
    "rotation": [
     0.0,
@@ -7115,14 +6500,14 @@
     0.0,
     0.9973001
    ],
-   "id": "fruit_0062"
+   "id": "fruit_2_0031"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -475.94,
+    -474.94,
     0.0,
-    -237.88
+    -236.98
    ],
    "rotation": [
     0.0,
@@ -7130,14 +6515,14 @@
     0.0,
     0.8897496
    ],
-   "id": "fruit_0063"
+   "id": "fruit_1_0032"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -360.22,
+    -361.17,
     0.0,
-    -150.04
+    -149.09
    ],
    "rotation": [
     0.0,
@@ -7145,14 +6530,14 @@
     0.0,
     0.6030318
    ],
-   "id": "fruit_0064"
+   "id": "fruit_2_0032"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -360.45,
+    -361.4,
     0.0,
-    -155.84
+    -156.79
    ],
    "rotation": [
     0.0,
@@ -7160,14 +6545,14 @@
     0.0,
     0.3210106
    ],
-   "id": "fruit_0065"
+   "id": "fruit_1_0033"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    407.68,
+    406.51,
     0.0,
-    -641.15
+    -640.49
    ],
    "rotation": [
     0.0,
@@ -7175,14 +6560,14 @@
     0.0,
     0.932508
    ],
-   "id": "fruit_0066"
+   "id": "fruit_2_0033"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    409.21,
+    408.55,
     0.0,
-    -646.66
+    -647.83
    ],
    "rotation": [
     0.0,
@@ -7190,14 +6575,14 @@
     0.0,
     0.7872252
    ],
-   "id": "fruit_0067"
+   "id": "fruit_1_0034"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    412.96,
+    413.63,
     0.0,
-    -639.62
+    -638.45
    ],
    "rotation": [
     0.0,
@@ -7205,14 +6590,14 @@
     0.0,
     0.7109135
    ],
-   "id": "fruit_0068"
+   "id": "fruit_1_0035"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    -70.35,
+    -71.39,
     0.0,
-    -660.35
+    -661.21
    ],
    "rotation": [
     0.0,
@@ -7220,14 +6605,14 @@
     0.0,
     0.8710305
    ],
-   "id": "fruit_0069"
+   "id": "fruit_1_0036"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    -65.24,
+    -64.38,
     0.0,
-    -660.99
+    -662.02
    ],
    "rotation": [
     0.0,
@@ -7235,14 +6620,14 @@
     0.0,
     0.6988556
    ],
-   "id": "fruit_0070"
+   "id": "fruit_2_0034"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    0.2,
+    -0.84,
     0.0,
-    -640.6
+    -641.46
    ],
    "rotation": [
     0.0,
@@ -7250,14 +6635,14 @@
     0.0,
     0.925099
    ],
-   "id": "fruit_0071"
+   "id": "fruit_1_0037"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    5.37,
+    6.23,
     0.0,
-    -641.11
+    -642.15
    ],
    "rotation": [
     0.0,
@@ -7265,14 +6650,14 @@
     0.0,
     0.8059606
    ],
-   "id": "fruit_0072"
+   "id": "fruit_2_0035"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    0.28,
+    -0.57,
     0.0,
-    -634.97
+    -633.93
    ],
    "rotation": [
     0.0,
@@ -7280,14 +6665,14 @@
     0.0,
     0.9439161
    ],
-   "id": "fruit_0073"
+   "id": "fruit_2_0036"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
-    22.86,
+    21.93,
     0.0,
-    -707.24
+    -706.27
    ],
    "rotation": [
     0.0,
@@ -7295,14 +6680,14 @@
     0.0,
     0.2394471
    ],
-   "id": "fruit_0074"
+   "id": "fruit_1_0038"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
-    22.83,
+    21.85,
     0.0,
-    -712.38
+    -713.31
    ],
    "rotation": [
     0.0,
@@ -7310,10 +6695,10 @@
     0.0,
     0.9971512
    ],
-   "id": "fruit_0075"
+   "id": "fruit_2_0037"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -104.49,
     0.0,
@@ -7325,10 +6710,10 @@
     0.0,
     0.151214
    ],
-   "id": "linden_0075"
+   "id": "linden_3_0019"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     128.91,
     0.0,
@@ -7340,10 +6725,10 @@
     0.0,
     0.0482776
    ],
-   "id": "linden_0076"
+   "id": "linden_1_0019"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -576.53,
     0.0,
@@ -7355,10 +6740,10 @@
     0.0,
     0.9118616
    ],
-   "id": "linden_0077"
+   "id": "linden_1_0020"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -160.1,
     0.0,
@@ -7370,10 +6755,10 @@
     0.0,
     0.0332902
    ],
-   "id": "linden_0078"
+   "id": "linden_1_0021"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -53.26,
     0.0,
@@ -7385,10 +6770,10 @@
     0.0,
     0.6891362
    ],
-   "id": "linden_0079"
+   "id": "linden_3_0020"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -55.97,
     0.0,
@@ -7400,10 +6785,10 @@
     0.0,
     0.3609593
    ],
-   "id": "linden_0080"
+   "id": "linden_1_0022"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -289.27,
     0.0,
@@ -7415,10 +6800,10 @@
     0.0,
     0.0812068
    ],
-   "id": "linden_0081"
+   "id": "linden_3_0021"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -26.18,
     0.0,
@@ -7430,10 +6815,10 @@
     0.0,
     0.6046261
    ],
-   "id": "linden_0082"
+   "id": "linden_1_0023"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -251.32,
     0.0,
@@ -7445,10 +6830,10 @@
     0.0,
     0.5722906
    ],
-   "id": "linden_0083"
+   "id": "linden_1_0024"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     24.48,
     0.0,
@@ -7460,10 +6845,10 @@
     0.0,
     0.3370637
    ],
-   "id": "linden_0084"
+   "id": "linden_3_0022"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -162.93,
     0.0,
@@ -7475,10 +6860,10 @@
     0.0,
     0.5131032
    ],
-   "id": "linden_0085"
+   "id": "linden_3_0023"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     309.9,
     0.0,
@@ -7490,10 +6875,10 @@
     0.0,
     0.9367746
    ],
-   "id": "linden_0086"
+   "id": "linden_3_0024"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -270.6,
     0.0,
@@ -7505,10 +6890,10 @@
     0.0,
     0.9507964
    ],
-   "id": "linden_0087"
+   "id": "linden_1_0025"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     166.09,
     0.0,
@@ -7520,10 +6905,10 @@
     0.0,
     0.35956
    ],
-   "id": "linden_0088"
+   "id": "linden_3_0025"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -347.04,
     0.0,
@@ -7535,10 +6920,10 @@
     0.0,
     0.2886307
    ],
-   "id": "linden_0089"
+   "id": "linden_3_0026"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     344.65,
     0.0,
@@ -7550,10 +6935,10 @@
     0.0,
     0.2607474
    ],
-   "id": "linden_0090"
+   "id": "linden_1_0026"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -145.7,
     0.0,
@@ -7565,10 +6950,10 @@
     0.0,
     0.8405493
    ],
-   "id": "linden_0091"
+   "id": "linden_1_0027"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     657.61,
     0.0,
@@ -7580,10 +6965,10 @@
     0.0,
     0.8135878
    ],
-   "id": "linden_0092"
+   "id": "linden_1_0028"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -314.08,
     0.0,
@@ -7595,10 +6980,10 @@
     0.0,
     0.8179257
    ],
-   "id": "linden_0093"
+   "id": "linden_3_0027"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     165.04,
     0.0,
@@ -7610,10 +6995,10 @@
     0.0,
     0.9981704
    ],
-   "id": "linden_0094"
+   "id": "linden_1_0029"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     220.81,
     0.0,
@@ -7625,10 +7010,10 @@
     0.0,
     0.2981905
    ],
-   "id": "linden_0095"
+   "id": "linden_3_0028"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -133.73,
     0.0,
@@ -7640,10 +7025,10 @@
     0.0,
     0.9998799
    ],
-   "id": "linden_0096"
+   "id": "linden_3_0029"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     90.27,
     0.0,
@@ -7655,10 +7040,10 @@
     0.0,
     0.6417641
    ],
-   "id": "linden_0097"
+   "id": "linden_3_0030"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     53.89,
     0.0,
@@ -7670,10 +7055,10 @@
     0.0,
     0.5816831
    ],
-   "id": "linden_0098"
+   "id": "linden_1_0030"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -572.46,
     0.0,
@@ -7685,10 +7070,10 @@
     0.0,
     0.1871856
    ],
-   "id": "linden_0099"
+   "id": "linden_3_0031"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -137.24,
     0.0,
@@ -7700,10 +7085,10 @@
     0.0,
     0.9649614
    ],
-   "id": "linden_0100"
+   "id": "linden_3_0032"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     142.51,
     0.0,
@@ -7715,10 +7100,10 @@
     0.0,
     0.6452086
    ],
-   "id": "linden_0101"
+   "id": "linden_3_0033"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -468.28,
     0.0,
@@ -7730,10 +7115,10 @@
     0.0,
     0.1234804
    ],
-   "id": "linden_0102"
+   "id": "linden_1_0031"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     379.73,
     0.0,
@@ -7745,10 +7130,10 @@
     0.0,
     0.8167734
    ],
-   "id": "linden_0103"
+   "id": "linden_3_0034"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -66.75,
     0.0,
@@ -7760,10 +7145,10 @@
     0.0,
     0.9632355
    ],
-   "id": "linden_0104"
+   "id": "linden_1_0032"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -268.84,
     0.0,
@@ -7775,10 +7160,10 @@
     0.0,
     0.949078
    ],
-   "id": "linden_0105"
+   "id": "linden_1_0033"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     190.96,
     0.0,
@@ -7790,10 +7175,10 @@
     0.0,
     0.6490206
    ],
-   "id": "linden_0106"
+   "id": "linden_1_0034"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -465.18,
     0.0,
@@ -7805,10 +7190,10 @@
     0.0,
     0.8416311
    ],
-   "id": "linden_0107"
+   "id": "linden_3_0035"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -176.92,
     0.0,
@@ -7820,10 +7205,10 @@
     0.0,
     0.5861481
    ],
-   "id": "linden_0108"
+   "id": "linden_1_0035"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -288.33,
     0.0,
@@ -7835,10 +7220,10 @@
     0.0,
     0.8802061
    ],
-   "id": "linden_0109"
+   "id": "linden_3_0036"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     139.58,
     0.0,
@@ -7850,10 +7235,10 @@
     0.0,
     0.96639
    ],
-   "id": "linden_0110"
+   "id": "linden_1_0036"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -521.88,
     0.0,
@@ -7865,10 +7250,10 @@
     0.0,
     0.0072963
    ],
-   "id": "linden_0111"
+   "id": "linden_1_0037"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -284.83,
     0.0,
@@ -7880,10 +7265,10 @@
     0.0,
     0.9429213
    ],
-   "id": "linden_0112"
+   "id": "linden_1_0038"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -51.71,
     0.0,
@@ -7895,10 +7280,10 @@
     0.0,
     0.4157764
    ],
-   "id": "linden_0113"
+   "id": "linden_1_0039"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     434.94,
     0.0,
@@ -7910,10 +7295,10 @@
     0.0,
     0.3586267
    ],
-   "id": "linden_0114"
+   "id": "linden_1_0040"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -319.01,
     0.0,
@@ -7925,10 +7310,10 @@
     0.0,
     0.3323521
    ],
-   "id": "linden_0115"
+   "id": "linden_1_0041"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     296.26,
     0.0,
@@ -7940,10 +7325,10 @@
     0.0,
     0.4958352
    ],
-   "id": "linden_0116"
+   "id": "linden_1_0042"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     173.43,
     0.0,
@@ -7955,10 +7340,10 @@
     0.0,
     0.1822717
    ],
-   "id": "linden_0117"
+   "id": "linden_3_0037"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -594.18,
     0.0,
@@ -7970,10 +7355,10 @@
     0.0,
     0.5263451
    ],
-   "id": "linden_0118"
+   "id": "linden_1_0043"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -280.3,
     0.0,
@@ -7985,10 +7370,10 @@
     0.0,
     0.2258313
    ],
-   "id": "linden_0119"
+   "id": "linden_3_0038"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     13.64,
     0.0,
@@ -8000,10 +7385,10 @@
     0.0,
     0.99922
    ],
-   "id": "linden_0120"
+   "id": "linden_3_0039"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -36.98,
     0.0,
@@ -8015,10 +7400,10 @@
     0.0,
     0.7641976
    ],
-   "id": "linden_0121"
+   "id": "linden_3_0040"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     99.99,
     0.0,
@@ -8030,10 +7415,10 @@
     0.0,
     0.8969386
    ],
-   "id": "linden_0122"
+   "id": "linden_1_0044"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     532.28,
     0.0,
@@ -8045,10 +7430,10 @@
     0.0,
     0.0227944
    ],
-   "id": "linden_0123"
+   "id": "linden_3_0041"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     34.8,
     0.0,
@@ -8060,10 +7445,10 @@
     0.0,
     0.3716599
    ],
-   "id": "linden_0124"
+   "id": "linden_3_0042"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     603.62,
     0.0,
@@ -8075,10 +7460,10 @@
     0.0,
     0.356759
    ],
-   "id": "linden_0125"
+   "id": "linden_3_0043"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     151.55,
     0.0,
@@ -8090,10 +7475,10 @@
     0.0,
     0.0087962
    ],
-   "id": "linden_0126"
+   "id": "linden_1_0045"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     375.38,
     0.0,
@@ -8105,10 +7490,10 @@
     0.0,
     0.3952099
    ],
-   "id": "linden_0127"
+   "id": "linden_1_0046"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -17.55,
     0.0,
@@ -8120,10 +7505,10 @@
     0.0,
     0.8695529
    ],
-   "id": "linden_0128"
+   "id": "linden_1_0047"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -148.94,
     0.0,
@@ -8135,10 +7520,10 @@
     0.0,
     0.9996489
    ],
-   "id": "linden_0129"
+   "id": "linden_3_0044"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -288.87,
     0.0,
@@ -8150,25 +7535,10 @@
     0.0,
     0.1388463
    ],
-   "id": "linden_0130"
+   "id": "linden_1_0048"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -277.32,
-    0.0,
-    -573.77
-   ],
-   "rotation": [
-    0.0,
-    0.3311292,
-    0.0,
-    0.9435854
-   ],
-   "id": "linden_0131"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -133.81,
     0.0,
@@ -8180,10 +7550,10 @@
     0.0,
     0.6452086
    ],
-   "id": "linden_0132"
+   "id": "linden_1_0049"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     476.3,
     0.0,
@@ -8195,10 +7565,10 @@
     0.0,
     0.8156179
    ],
-   "id": "linden_0133"
+   "id": "linden_1_0050"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     179.6,
     0.0,
@@ -8210,10 +7580,10 @@
     0.0,
     0.290545
    ],
-   "id": "linden_0134"
+   "id": "linden_1_0051"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -83.92,
     0.0,
@@ -8225,10 +7595,10 @@
     0.0,
     0.4638148
    ],
-   "id": "linden_0135"
+   "id": "linden_3_0045"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     601.99,
     0.0,
@@ -8240,10 +7610,10 @@
     0.0,
     0.9529418
    ],
-   "id": "linden_0136"
+   "id": "linden_1_0052"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -301.95,
     0.0,
@@ -8255,10 +7625,10 @@
     0.0,
     0.1773532
    ],
-   "id": "linden_0137"
+   "id": "linden_1_0053"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     145.62,
     0.0,
@@ -8270,10 +7640,10 @@
     0.0,
     0.1060963
    ],
-   "id": "linden_0138"
+   "id": "linden_3_0046"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -649.25,
     0.0,
@@ -8285,10 +7655,10 @@
     0.0,
     0.4352323
    ],
-   "id": "linden_0139"
+   "id": "linden_3_0047"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     69.72,
     0.0,
@@ -8300,10 +7670,10 @@
     0.0,
     0.9521809
    ],
-   "id": "linden_0140"
+   "id": "linden_1_0054"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     358.74,
     0.0,
@@ -8315,10 +7685,10 @@
     0.0,
     0.2929362
    ],
-   "id": "linden_0141"
+   "id": "linden_3_0048"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     193.22,
     0.0,
@@ -8330,10 +7700,10 @@
     0.0,
     0.8643198
    ],
-   "id": "linden_0142"
+   "id": "linden_3_0049"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     104.08,
     0.0,
@@ -8345,10 +7715,10 @@
     0.0,
     0.3219575
    ],
-   "id": "linden_0143"
+   "id": "linden_1_0055"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     413.96,
     0.0,
@@ -8360,10 +7730,10 @@
     0.0,
     0.228266
    ],
-   "id": "linden_0144"
+   "id": "linden_3_0050"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     185.15,
     0.0,
@@ -8375,10 +7745,10 @@
     0.0,
     0.3520836
    ],
-   "id": "linden_0145"
+   "id": "linden_1_0056"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -68.56,
     0.0,
@@ -8390,10 +7760,10 @@
     0.0,
     0.0397858
    ],
-   "id": "linden_0146"
+   "id": "linden_3_0051"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     602.97,
     0.0,
@@ -8405,10 +7775,10 @@
     0.0,
     0.9720467
    ],
-   "id": "linden_0147"
+   "id": "linden_1_0057"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -78.03,
     0.0,
@@ -8420,10 +7790,10 @@
     0.0,
     0.6398448
    ],
-   "id": "linden_0148"
+   "id": "linden_3_0052"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     590.49,
     0.0,
@@ -8435,10 +7805,10 @@
     0.0,
     0.2938922
    ],
-   "id": "linden_0149"
+   "id": "linden_3_0053"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     610.3,
     0.0,
@@ -8450,10 +7820,10 @@
     0.0,
     0.3488056
    ],
-   "id": "linden_0150"
+   "id": "linden_3_0054"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     4.69,
     0.0,
@@ -8465,10 +7835,10 @@
     0.0,
     0.7504855
    ],
-   "id": "linden_0151"
+   "id": "linden_1_0058"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -630.94,
     0.0,
@@ -8480,10 +7850,10 @@
     0.0,
     0.7119677
    ],
-   "id": "linden_0152"
+   "id": "linden_1_0059"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -55.66,
     0.0,
@@ -8495,10 +7865,10 @@
     0.0,
     0.0432828
    ],
-   "id": "linden_0153"
+   "id": "linden_3_0055"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     596.08,
     0.0,
@@ -8510,10 +7880,10 @@
     0.0,
     0.7494933
    ],
-   "id": "linden_0154"
+   "id": "linden_3_0056"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     64.27,
     0.0,
@@ -8525,10 +7895,10 @@
     0.0,
     0.8467235
    ],
-   "id": "linden_0155"
+   "id": "linden_3_0057"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -334.2,
     0.0,
@@ -8540,10 +7910,10 @@
     0.0,
     0.7518057
    ],
-   "id": "linden_0156"
+   "id": "linden_1_0060"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     653.69,
     0.0,
@@ -8555,10 +7925,10 @@
     0.0,
     0.2665351
    ],
-   "id": "linden_0157"
+   "id": "linden_1_0061"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -308.68,
     0.0,
@@ -8570,10 +7940,10 @@
     0.0,
     0.4162311
    ],
-   "id": "linden_0158"
+   "id": "linden_3_0058"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -125.04,
     0.0,
@@ -8585,10 +7955,10 @@
     0.0,
     0.1120605
    ],
-   "id": "linden_0159"
+   "id": "linden_1_0062"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -281.41,
     0.0,
@@ -8600,10 +7970,10 @@
     0.0,
     0.6539518
    ],
-   "id": "linden_0160"
+   "id": "linden_3_0059"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -129.05,
     0.0,
@@ -8615,10 +7985,10 @@
     0.0,
     0.9943342
    ],
-   "id": "linden_0161"
+   "id": "linden_3_0060"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     573.79,
     0.0,
@@ -8630,10 +8000,10 @@
     0.0,
     0.4002561
    ],
-   "id": "linden_0162"
+   "id": "linden_3_0061"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -156.37,
     0.0,
@@ -8645,10 +8015,10 @@
     0.0,
     0.0682432
    ],
-   "id": "linden_0163"
+   "id": "linden_3_0062"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     616.78,
     0.0,
@@ -8660,10 +8030,10 @@
     0.0,
     0.9941196
    ],
-   "id": "linden_0164"
+   "id": "linden_1_0063"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -51.1,
     0.0,
@@ -8675,10 +8045,10 @@
     0.0,
     0.280962
    ],
-   "id": "linden_0165"
+   "id": "linden_3_0063"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     240.83,
     0.0,
@@ -8690,10 +8060,10 @@
     0.0,
     0.6262987
    ],
-   "id": "linden_0166"
+   "id": "linden_1_0064"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -323.77,
     0.0,
@@ -8705,10 +8075,10 @@
     0.0,
     0.3100982
    ],
-   "id": "linden_0167"
+   "id": "linden_1_0065"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     173.72,
     0.0,
@@ -8720,10 +8090,10 @@
     0.0,
     0.8225021
    ],
-   "id": "linden_0168"
+   "id": "linden_3_0064"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     298.92,
     0.0,
@@ -8735,10 +8105,10 @@
     0.0,
     0.9301409
    ],
-   "id": "linden_0169"
+   "id": "linden_3_0065"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -302.21,
     0.0,
@@ -8750,10 +8120,10 @@
     0.0,
     0.4695635
    ],
-   "id": "linden_0170"
+   "id": "linden_3_0066"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -74.83,
     0.0,
@@ -8765,10 +8135,10 @@
     0.0,
     0.7960838
    ],
-   "id": "linden_0171"
+   "id": "linden_3_0067"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     457.09,
     0.0,
@@ -8780,10 +8150,10 @@
     0.0,
     0.992445
    ],
-   "id": "linden_0172"
+   "id": "linden_3_0068"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     577.46,
     0.0,
@@ -8795,10 +8165,10 @@
     0.0,
     0.9155191
    ],
-   "id": "linden_0173"
+   "id": "linden_1_0066"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     412.03,
     0.0,
@@ -8810,10 +8180,10 @@
     0.0,
     0.4611549
    ],
-   "id": "linden_0174"
+   "id": "linden_1_0067"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     553.56,
     0.0,
@@ -8825,10 +8195,10 @@
     0.0,
     0.3181679
    ],
-   "id": "linden_0175"
+   "id": "linden_1_0068"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -314.97,
     0.0,
@@ -8840,10 +8210,10 @@
     0.0,
     0.9691593
    ],
-   "id": "linden_0176"
+   "id": "linden_3_0069"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -494.86,
     0.0,
@@ -8855,10 +8225,10 @@
     0.0,
     0.6436793
    ],
-   "id": "linden_0177"
+   "id": "linden_3_0070"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     199.42,
     0.0,
@@ -8870,10 +8240,10 @@
     0.0,
     0.7306656
    ],
-   "id": "linden_0178"
+   "id": "linden_1_0069"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     650.46,
     0.0,
@@ -8885,10 +8255,10 @@
     0.0,
     0.0207948
    ],
-   "id": "linden_0179"
+   "id": "linden_3_0071"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     576.6,
     0.0,
@@ -8900,10 +8270,10 @@
     0.0,
     0.8830378
    ],
-   "id": "linden_0180"
+   "id": "linden_3_0072"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -357.33,
     0.0,
@@ -8915,10 +8285,10 @@
     0.0,
     0.6157176
    ],
-   "id": "linden_0181"
+   "id": "linden_1_0070"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -478.47,
     0.0,
@@ -8930,10 +8300,10 @@
     0.0,
     0.8732322
    ],
-   "id": "linden_0182"
+   "id": "linden_3_0073"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -63.85,
     0.0,
@@ -8945,10 +8315,10 @@
     0.0,
     0.036788
    ],
-   "id": "linden_0183"
+   "id": "linden_1_0071"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -554.12,
     0.0,
@@ -8960,10 +8330,10 @@
     0.0,
     0.9869872
    ],
-   "id": "linden_0184"
+   "id": "linden_3_0074"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -314.39,
     0.0,
@@ -8975,10 +8345,10 @@
     0.0,
     0.6524375
    ],
-   "id": "linden_0185"
+   "id": "linden_3_0075"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     175.89,
     0.0,
@@ -8990,10 +8360,10 @@
     0.0,
     0.8922466
    ],
-   "id": "linden_0186"
+   "id": "linden_3_0076"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     160.09,
     0.0,
@@ -9005,10 +8375,10 @@
     0.0,
     0.922804
    ],
-   "id": "linden_0187"
+   "id": "linden_1_0072"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     39.86,
     0.0,
@@ -9020,10 +8390,10 @@
     0.0,
     0.9114506
    ],
-   "id": "linden_0188"
+   "id": "linden_3_0077"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     443.32,
     0.0,
@@ -9035,10 +8405,10 @@
     0.0,
     0.9701373
    ],
-   "id": "linden_0189"
+   "id": "linden_3_0078"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     195.11,
     0.0,
@@ -9050,10 +8420,10 @@
     0.0,
     0.2136369
    ],
-   "id": "linden_0190"
+   "id": "linden_3_0079"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -84.71,
     0.0,
@@ -9065,10 +8435,10 @@
     0.0,
     0.5603401
    ],
-   "id": "linden_0191"
+   "id": "linden_3_0080"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -260.14,
     0.0,
@@ -9080,10 +8450,10 @@
     0.0,
     0.4576019
    ],
-   "id": "linden_0192"
+   "id": "linden_1_0073"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -162.66,
     0.0,
@@ -9095,10 +8465,10 @@
     0.0,
     0.9881654
    ],
-   "id": "linden_0193"
+   "id": "linden_3_0081"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -35.79,
     0.0,
@@ -9110,10 +8480,10 @@
     0.0,
     0.9062369
    ],
-   "id": "linden_0194"
+   "id": "linden_3_0082"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -644.26,
     0.0,
@@ -9125,25 +8495,10 @@
     0.0,
     0.3841586
    ],
-   "id": "linden_0195"
+   "id": "linden_1_0074"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    -48.12,
-    0.0,
-    303.59
-   ],
-   "rotation": [
-    0.0,
-    -0.6687305,
-    0.0,
-    0.7435049
-   ],
-   "id": "linden_0196"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -175.38,
     0.0,
@@ -9155,10 +8510,10 @@
     0.0,
     0.9936785
    ],
-   "id": "linden_0197"
+   "id": "linden_1_0075"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     219.17,
     0.0,
@@ -9170,10 +8525,10 @@
     0.0,
     0.9700159
    ],
-   "id": "linden_0198"
+   "id": "linden_3_0083"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     168.22,
     0.0,
@@ -9185,10 +8540,10 @@
     0.0,
     0.4491344
    ],
-   "id": "linden_0199"
+   "id": "linden_3_0084"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -272.39,
     0.0,
@@ -9200,10 +8555,10 @@
     0.0,
     0.9200846
    ],
-   "id": "linden_0200"
+   "id": "linden_3_0085"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     187.83,
     0.0,
@@ -9215,10 +8570,10 @@
     0.0,
     0.1190136
    ],
-   "id": "linden_0201"
+   "id": "linden_1_0076"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -594.54,
     0.0,
@@ -9230,10 +8585,10 @@
     0.0,
     0.7151204
    ],
-   "id": "linden_0202"
+   "id": "linden_3_0086"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -514.12,
     0.0,
@@ -9245,10 +8600,10 @@
     0.0,
     0.0297919
    ],
-   "id": "linden_0203"
+   "id": "linden_3_0087"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -452.76,
     0.0,
@@ -9260,10 +8615,10 @@
     0.0,
     0.2612301
    ],
-   "id": "linden_0204"
+   "id": "linden_3_0088"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -242.87,
     0.0,
@@ -9275,10 +8630,10 @@
     0.0,
     0.6573496
    ],
-   "id": "linden_0205"
+   "id": "linden_1_0077"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -602.91,
     0.0,
@@ -9290,10 +8645,10 @@
     0.0,
     0.9588139
    ],
-   "id": "linden_0206"
+   "id": "linden_3_0089"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -643.61,
     0.0,
@@ -9305,10 +8660,10 @@
     0.0,
     0.9803635
    ],
-   "id": "linden_0207"
+   "id": "linden_1_0078"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -312.55,
     0.0,
@@ -9320,10 +8675,10 @@
     0.0,
     0.3942911
    ],
-   "id": "linden_0208"
+   "id": "linden_1_0079"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     665.51,
     0.0,
@@ -9335,10 +8690,10 @@
     0.0,
     0.999259
    ],
-   "id": "linden_0209"
+   "id": "linden_1_0080"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -261.89,
     0.0,
@@ -9350,10 +8705,10 @@
     0.0,
     0.4180488
    ],
-   "id": "linden_0210"
+   "id": "linden_1_0081"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -285.69,
     0.0,
@@ -9365,10 +8720,10 @@
     0.0,
     0.9486044
    ],
-   "id": "linden_0211"
+   "id": "linden_1_0082"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -292.73,
     0.0,
@@ -9380,10 +8735,10 @@
     0.0,
     0.8643198
    ],
-   "id": "linden_0212"
+   "id": "linden_1_0083"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -97.63,
     0.0,
@@ -9395,10 +8750,10 @@
     0.0,
     0.952486
    ],
-   "id": "linden_0213"
+   "id": "linden_1_0084"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     414.92,
     0.0,
@@ -9410,10 +8765,10 @@
     0.0,
     0.1615848
    ],
-   "id": "linden_0214"
+   "id": "linden_1_0085"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     338.77,
     0.0,
@@ -9425,10 +8780,10 @@
     0.0,
     0.2742371
    ],
-   "id": "linden_0215"
+   "id": "linden_3_0090"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     181.84,
     0.0,
@@ -9440,10 +8795,10 @@
     0.0,
     0.7791423
    ],
-   "id": "linden_0216"
+   "id": "linden_1_0086"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -295.13,
     0.0,
@@ -9455,25 +8810,10 @@
     0.0,
     0.0147958
    ],
-   "id": "linden_0217"
+   "id": "linden_1_0087"
   },
   {
-   "prototype": "linden",
-   "translation": [
-    187.86,
-    0.0,
-    -198.26
-   ],
-   "rotation": [
-    0.0,
-    0.9470756,
-    0.0,
-    0.3210106
-   ],
-   "id": "linden_0218"
-  },
-  {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -312.56,
     0.0,
@@ -9485,10 +8825,10 @@
     0.0,
     0.9909685
    ],
-   "id": "linden_0219"
+   "id": "linden_3_0091"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -173.62,
     0.0,
@@ -9500,10 +8840,10 @@
     0.0,
     0.1615848
    ],
-   "id": "linden_0220"
+   "id": "linden_3_0092"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     167.65,
     0.0,
@@ -9515,10 +8855,10 @@
     0.0,
     0.9996489
    ],
-   "id": "linden_0221"
+   "id": "linden_1_0088"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     39.9,
     0.0,
@@ -9530,10 +8870,10 @@
     0.0,
     0.3398866
    ],
-   "id": "linden_0222"
+   "id": "linden_1_0089"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -648.44,
     0.0,
@@ -9545,10 +8885,10 @@
     0.0,
     0.1462697
    ],
-   "id": "linden_0223"
+   "id": "linden_3_0093"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     181.52,
     0.0,
@@ -9560,10 +8900,55 @@
     0.0,
     0.9901461
    ],
-   "id": "linden_0224"
+   "id": "linden_3_0094"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
+   "translation": [
+    -278.64,
+    0.0,
+    169.76
+   ],
+   "rotation": [
+    0.0,
+    0.9939235,
+    0.0,
+    0.1100728
+   ],
+   "id": "linden_3_0095"
+  },
+  {
+   "prototype": "linden_1",
+   "translation": [
+    -148.87,
+    0.0,
+    558.09
+   ],
+   "rotation": [
+    0.0,
+    0.3764857,
+    0.0,
+    0.9264224
+   ],
+   "id": "linden_1_0090"
+  },
+  {
+   "prototype": "linden_1",
+   "translation": [
+    -49.92,
+    0.0,
+    313.43
+   ],
+   "rotation": [
+    0.0,
+    0.9781774,
+    0.0,
+    0.2077716
+   ],
+   "id": "linden_1_0091"
+  },
+  {
+   "prototype": "linden_3",
    "translation": [
     -697.27,
     0.0,
@@ -9575,10 +8960,10 @@
     0.0,
     0.9999999
    ],
-   "id": "linden_0225"
+   "id": "linden_3_0096"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -694.34,
     0.0,
@@ -9590,10 +8975,10 @@
     0.0,
     0.9470102
    ],
-   "id": "linden_0226"
+   "id": "linden_3_0097"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     651.86,
     0.0,
@@ -9605,10 +8990,10 @@
     0.0,
     0.9053896
    ],
-   "id": "linden_0227"
+   "id": "linden_3_0098"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -158.2,
     0.0,
@@ -9620,10 +9005,10 @@
     0.0,
     0.99918
    ],
-   "id": "linden_0228"
+   "id": "linden_3_0099"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -503.91,
     0.0,
@@ -9635,10 +9020,10 @@
     0.0,
     0.9992396
    ],
-   "id": "linden_0229"
+   "id": "linden_3_0100"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     389.65,
     0.0,
@@ -9650,10 +9035,10 @@
     0.0,
     0.627078
    ],
-   "id": "linden_0230"
+   "id": "linden_1_0092"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     522.95,
     0.0,
@@ -9665,10 +9050,10 @@
     0.0,
     0.9842882
    ],
-   "id": "linden_0231"
+   "id": "linden_3_0101"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     520.02,
     0.0,
@@ -9680,10 +9065,10 @@
     0.0,
     0.5122446
    ],
-   "id": "linden_0232"
+   "id": "linden_3_0102"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -726.56,
     0.0,
@@ -9695,10 +9080,10 @@
     0.0,
     0.6792912
    ],
-   "id": "linden_0233"
+   "id": "linden_1_0093"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -694.34,
     0.0,
@@ -9710,10 +9095,10 @@
     0.0,
     0.1556608
    ],
-   "id": "linden_0234"
+   "id": "linden_1_0094"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -723.63,
     0.0,
@@ -9725,10 +9110,10 @@
     0.0,
     0.960222
    ],
-   "id": "linden_0235"
+   "id": "linden_1_0095"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     730.96,
     0.0,
@@ -9740,10 +9125,10 @@
     0.0,
     0.3167455
    ],
-   "id": "linden_0236"
+   "id": "linden_1_0096"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     711.91,
     0.0,
@@ -9755,10 +9140,10 @@
     0.0,
     0.1190136
    ],
-   "id": "linden_0237"
+   "id": "linden_3_0103"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     725.1,
     0.0,
@@ -9770,10 +9155,10 @@
     0.0,
     0.2804821
    ],
-   "id": "linden_0238"
+   "id": "linden_1_0097"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -701.66,
     0.0,
@@ -9785,10 +9170,10 @@
     0.0,
     0.1989597
    ],
-   "id": "linden_0239"
+   "id": "linden_1_0098"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     234.38,
     0.0,
@@ -9800,10 +9185,10 @@
     0.0,
     0.9586717
    ],
-   "id": "linden_0240"
+   "id": "linden_3_0104"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -530.27,
     0.0,
@@ -9815,10 +9200,10 @@
     0.0,
     0.8790169
    ],
-   "id": "linden_0241"
+   "id": "linden_3_0105"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -130.37,
     0.0,
@@ -9830,10 +9215,10 @@
     0.0,
     0.9840222
    ],
-   "id": "linden_0242"
+   "id": "linden_1_0099"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     728.03,
     0.0,
@@ -9845,10 +9230,10 @@
     0.0,
     0.9247189
    ],
-   "id": "linden_0243"
+   "id": "linden_3_0106"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     720.7,
     0.0,
@@ -9860,10 +9245,10 @@
     0.0,
     0.0302917
    ],
-   "id": "linden_0244"
+   "id": "linden_3_0107"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     716.31,
     0.0,
@@ -9875,10 +9260,10 @@
     0.0,
     0.7133707
    ],
-   "id": "linden_0245"
+   "id": "linden_1_0100"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -178.71,
     0.0,
@@ -9890,10 +9275,10 @@
     0.0,
     0.3043884
    ],
-   "id": "linden_0246"
+   "id": "linden_1_0101"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     716.31,
     0.0,
@@ -9905,10 +9290,10 @@
     0.0,
     0.2953256
    ],
-   "id": "linden_0247"
+   "id": "linden_1_0102"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -710.45,
     0.0,
@@ -9920,10 +9305,10 @@
     0.0,
     0.0452808
    ],
-   "id": "linden_0248"
+   "id": "linden_3_0108"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     728.03,
     0.0,
@@ -9935,10 +9320,10 @@
     0.0,
     0.9912347
    ],
-   "id": "linden_0249"
+   "id": "linden_3_0109"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -698.73,
     0.0,
@@ -9950,10 +9335,10 @@
     0.0,
     0.4810012
    ],
-   "id": "linden_0250"
+   "id": "linden_1_0103"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -725.1,
     0.0,
@@ -9965,10 +9350,10 @@
     0.0,
     0.8038837
    ],
-   "id": "linden_0251"
+   "id": "linden_3_0110"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -697.27,
     0.0,
@@ -9980,10 +9365,10 @@
     0.0,
     0.7557485
    ],
-   "id": "linden_0252"
+   "id": "linden_1_0104"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -714.84,
     0.0,
@@ -9995,10 +9380,10 @@
     0.0,
     0.5566072
    ],
-   "id": "linden_0253"
+   "id": "linden_1_0105"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     723.63,
     0.0,
@@ -10010,10 +9395,10 @@
     0.0,
     0.1333975
    ],
-   "id": "linden_0254"
+   "id": "linden_1_0106"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     398.44,
     0.0,
@@ -10025,10 +9410,10 @@
     0.0,
     0.8722559
    ],
-   "id": "linden_0255"
+   "id": "linden_3_0111"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     240.23,
     0.0,
@@ -10040,10 +9425,10 @@
     0.0,
     0.2564005
    ],
-   "id": "linden_0256"
+   "id": "linden_1_0107"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     575.68,
     0.0,
@@ -10055,10 +9440,10 @@
     0.0,
     0.4535961
    ],
-   "id": "linden_0257"
+   "id": "linden_1_0108"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     726.56,
     0.0,
@@ -10070,10 +9455,10 @@
     0.0,
     0.0901737
    ],
-   "id": "linden_0258"
+   "id": "linden_1_0109"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     720.7,
     0.0,
@@ -10085,10 +9470,10 @@
     0.0,
     0.6117701
    ],
-   "id": "linden_0259"
+   "id": "linden_1_0110"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -376.46,
     0.0,
@@ -10100,10 +9485,10 @@
     0.0,
     0.9590974
    ],
-   "id": "linden_0260"
+   "id": "linden_1_0111"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     703.12,
     0.0,
@@ -10115,10 +9500,10 @@
     0.0,
     0.4034611
    ],
-   "id": "linden_0261"
+   "id": "linden_3_0112"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     224.12,
     0.0,
@@ -10130,10 +9515,10 @@
     0.0,
     0.9961743
    ],
-   "id": "linden_0262"
+   "id": "linden_1_0112"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -166.99,
     0.0,
@@ -10145,10 +9530,10 @@
     0.0,
     0.6030318
    ],
-   "id": "linden_0263"
+   "id": "linden_3_0113"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -717.77,
     0.0,
@@ -10160,10 +9545,10 @@
     0.0,
     0.9573817
    ],
-   "id": "linden_0264"
+   "id": "linden_3_0114"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -736.82,
     0.0,
@@ -10175,10 +9560,10 @@
     0.0,
     0.995054
    ],
-   "id": "linden_0265"
+   "id": "linden_1_0113"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     432.13,
     0.0,
@@ -10190,10 +9575,10 @@
     0.0,
     0.1472588
    ],
-   "id": "linden_0266"
+   "id": "linden_1_0114"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     626.95,
     0.0,
@@ -10205,10 +9590,10 @@
     0.0,
     0.2258313
    ],
-   "id": "linden_0267"
+   "id": "linden_1_0115"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     235.84,
     0.0,
@@ -10220,10 +9605,10 @@
     0.0,
     0.9844643
    ],
-   "id": "linden_0268"
+   "id": "linden_3_0115"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -728.03,
     0.0,
@@ -10235,10 +9620,10 @@
     0.0,
     0.8309407
    ],
-   "id": "linden_0269"
+   "id": "linden_3_0116"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -701.66,
     0.0,
@@ -10250,10 +9635,10 @@
     0.0,
     0.8584789
    ],
-   "id": "linden_0270"
+   "id": "linden_3_0117"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     717.77,
     0.0,
@@ -10265,10 +9650,10 @@
     0.0,
     0.9264224
    ],
-   "id": "linden_0271"
+   "id": "linden_3_0118"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     82.03,
     0.0,
@@ -10280,10 +9665,10 @@
     0.0,
     0.462042
    ],
-   "id": "linden_0272"
+   "id": "linden_1_0116"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     698.73,
     0.0,
@@ -10295,10 +9680,10 @@
     0.0,
     0.952486
    ],
-   "id": "linden_0273"
+   "id": "linden_1_0117"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     67.38,
     0.0,
@@ -10310,10 +9695,10 @@
     0.0,
     0.9975159
    ],
-   "id": "linden_0274"
+   "id": "linden_3_0119"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -735.35,
     0.0,
@@ -10325,10 +9710,10 @@
     0.0,
     0.2727943
    ],
-   "id": "linden_0275"
+   "id": "linden_1_0118"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     578.61,
     0.0,
@@ -10340,10 +9725,10 @@
     0.0,
     0.5553604
    ],
-   "id": "linden_0276"
+   "id": "linden_3_0120"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     89.36,
     0.0,
@@ -10355,10 +9740,10 @@
     0.0,
     0.5148188
    ],
-   "id": "linden_0277"
+   "id": "linden_3_0121"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     413.09,
     0.0,
@@ -10370,10 +9755,10 @@
     0.0,
     0.2190067
    ],
-   "id": "linden_0278"
+   "id": "linden_1_0119"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -725.1,
     0.0,
@@ -10385,10 +9770,10 @@
     0.0,
     0.048777
    ],
-   "id": "linden_0279"
+   "id": "linden_3_0122"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -714.84,
     0.0,
@@ -10400,10 +9785,10 @@
     0.0,
     0.418957
    ],
-   "id": "linden_0280"
+   "id": "linden_3_0123"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     511.23,
     0.0,
@@ -10415,10 +9800,10 @@
     0.0,
     0.9902856
    ],
-   "id": "linden_0281"
+   "id": "linden_1_0120"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -253.42,
     0.0,
@@ -10430,10 +9815,10 @@
     0.0,
     0.6833172
    ],
-   "id": "linden_0282"
+   "id": "linden_1_0121"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -711.91,
     0.0,
@@ -10445,10 +9830,10 @@
     0.0,
     0.8858377
    ],
-   "id": "linden_0283"
+   "id": "linden_1_0122"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -388.18,
     0.0,
@@ -10460,10 +9845,10 @@
     0.0,
     0.3929122
    ],
-   "id": "linden_0284"
+   "id": "linden_3_0124"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -726.56,
     0.0,
@@ -10475,10 +9860,10 @@
     0.0,
     0.5619955
    ],
-   "id": "linden_0285"
+   "id": "linden_3_0125"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     732.42,
     0.0,
@@ -10490,10 +9875,10 @@
     0.0,
     0.5524464
    ],
-   "id": "linden_0286"
+   "id": "linden_1_0123"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     429.2,
     0.0,
@@ -10505,10 +9890,10 @@
     0.0,
     0.4682386
    ],
-   "id": "linden_0287"
+   "id": "linden_3_0126"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     184.57,
     0.0,
@@ -10520,10 +9905,10 @@
     0.0,
     0.7296407
    ],
-   "id": "linden_0288"
+   "id": "linden_3_0127"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -360.35,
     0.0,
@@ -10535,10 +9920,10 @@
     0.0,
     0.9992396
    ],
-   "id": "linden_0289"
+   "id": "linden_3_0128"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -691.41,
     0.0,
@@ -10550,10 +9935,10 @@
     0.0,
     0.6046261
    ],
-   "id": "linden_0290"
+   "id": "linden_1_0124"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     634.28,
     0.0,
@@ -10565,10 +9950,10 @@
     0.0,
     0.4752924
    ],
-   "id": "linden_0291"
+   "id": "linden_3_0129"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     704.59,
     0.0,
@@ -10580,10 +9965,10 @@
     0.0,
     0.9269861
    ],
-   "id": "linden_0292"
+   "id": "linden_3_0130"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     372.07,
     0.0,
@@ -10595,10 +9980,10 @@
     0.0,
     0.9930461
    ],
-   "id": "linden_0293"
+   "id": "linden_3_0131"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     708.98,
     0.0,
@@ -10610,10 +9995,10 @@
     0.0,
     0.9900056
    ],
-   "id": "linden_0294"
+   "id": "linden_3_0132"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
     -608.7,
     0.0,
@@ -10625,10 +10010,10 @@
     0.0,
     0.9928684
    ],
-   "id": "fruit_0076"
+   "id": "fruit_2_0038"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -221.95,
     0.0,
@@ -10640,10 +10025,10 @@
     0.0,
     0.279042
    ],
-   "id": "linden_0295"
+   "id": "linden_3_0133"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -507.2,
     0.0,
@@ -10655,10 +10040,10 @@
     0.0,
     0.4664705
    ],
-   "id": "linden_0296"
+   "id": "linden_3_0134"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -35.17,
     0.0,
@@ -10670,10 +10055,10 @@
     0.0,
     0.7049101
    ],
-   "id": "linden_0297"
+   "id": "linden_1_0125"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     154.27,
     0.0,
@@ -10685,10 +10070,10 @@
     0.0,
     0.6137457
    ],
-   "id": "linden_0298"
+   "id": "linden_1_0126"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -162.75,
     0.0,
@@ -10700,10 +10085,10 @@
     0.0,
     0.6509205
    ],
-   "id": "linden_0299"
+   "id": "linden_1_0127"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -458.8,
     0.0,
@@ -10715,10 +10100,10 @@
     0.0,
     0.5767922
    ],
-   "id": "linden_0300"
+   "id": "linden_1_0128"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
     81.52,
     0.0,
@@ -10730,10 +10115,10 @@
     0.0,
     0.0297919
    ],
-   "id": "fruit_0077"
+   "id": "fruit_1_0039"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
     47.37,
     0.0,
@@ -10745,10 +10130,10 @@
     0.0,
     0.6455906
    ],
-   "id": "fruit_0078"
+   "id": "fruit_2_0039"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -569.49,
     0.0,
@@ -10760,10 +10145,10 @@
     0.0,
     0.5706493
    ],
-   "id": "linden_0301"
+   "id": "linden_3_0135"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     81.97,
     0.0,
@@ -10775,10 +10160,10 @@
     0.0,
     0.6592315
    ],
-   "id": "linden_0302"
+   "id": "linden_3_0136"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -470.13,
     0.0,
@@ -10790,10 +10175,10 @@
     0.0,
     0.9735523
    ],
-   "id": "linden_0303"
+   "id": "linden_1_0129"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
     -356.88,
     0.0,
@@ -10805,10 +10190,10 @@
     0.0,
     0.9198886
    ],
-   "id": "fruit_0079"
+   "id": "fruit_1_0040"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
     564.85,
     0.0,
@@ -10820,10 +10205,10 @@
     0.0,
     0.4598234
    ],
-   "id": "fruit_0080"
+   "id": "fruit_2_0040"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -377.3,
     0.0,
@@ -10835,10 +10220,10 @@
     0.0,
     0.591402
    ],
-   "id": "linden_0304"
+   "id": "linden_3_0137"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_2",
    "translation": [
     -106.94,
     0.0,
@@ -10850,10 +10235,10 @@
     0.0,
     0.3186419
    ],
-   "id": "fruit_0081"
+   "id": "fruit_2_0041"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -170.37,
     0.0,
@@ -10865,10 +10250,10 @@
     0.0,
     0.390612
    ],
-   "id": "linden_0305"
+   "id": "linden_1_0130"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     -33.61,
     0.0,
@@ -10880,10 +10265,10 @@
     0.0,
     0.2151021
    ],
-   "id": "linden_0306"
+   "id": "linden_3_0138"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_3",
    "translation": [
     241.39,
     0.0,
@@ -10895,10 +10280,10 @@
     0.0,
     0.3896913
    ],
-   "id": "linden_0307"
+   "id": "linden_3_0139"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     -418.22,
     0.0,
@@ -10910,10 +10295,10 @@
     0.0,
     0.6528163
    ],
-   "id": "linden_0308"
+   "id": "linden_1_0131"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
     -49.06,
     0.0,
@@ -10925,10 +10310,10 @@
     0.0,
     0.2428438
    ],
-   "id": "fruit_0082"
+   "id": "fruit_1_0041"
   },
   {
-   "prototype": "fruit",
+   "prototype": "fruit_1",
    "translation": [
     -630.8,
     0.0,
@@ -10940,10 +10325,10 @@
     0.0,
     0.4633718
    ],
-   "id": "fruit_0083"
+   "id": "fruit_1_0042"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     311.3,
     0.0,
@@ -10955,10 +10340,10 @@
     0.0,
     0.9675371
    ],
-   "id": "linden_0309"
+   "id": "linden_1_0132"
   },
   {
-   "prototype": "linden",
+   "prototype": "linden_1",
    "translation": [
     557.32,
     0.0,
@@ -10970,7 +10355,7 @@
     0.0,
     0.990355
    ],
-   "id": "linden_0310"
+   "id": "linden_1_0133"
   }
  ]
 }

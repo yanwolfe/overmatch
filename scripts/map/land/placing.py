@@ -243,6 +243,7 @@ class Planter:
         # The land before its plots: a tree asks for the slope of the hill, not of an apron.
         self.slope = grid.slope_deg(ground.heights, blur_steps=1)
         self.open = [open_ground(one) for one in drawing.trees.open]
+        self.crowns = drawing.crowns()
         self.placed = []
 
     def plant(self):
@@ -262,8 +263,16 @@ class Planter:
         print(f"trees, {name}: {len(self.placed) - before}{asked}")
 
     def tree(self, kind, x, z, yaw, apart_m=None, steepest_deg=None):
-        """Plants one if it has room."""
+        """Plants one of the kind's shapes if it has room."""
         rules, own = self.drawing.trees, self.drawing.tree_kinds[kind]
+        shapes = list(own.shapes_m)
+        kin = [one for one in self.placed if one.kind in shapes]
+        if kin and len(shapes) > 1:
+            # Nobody sees one shape twice side by side.
+            shapes.remove(min(kin, key=lambda one: math.hypot(one.x - x, one.z - z)).kind)
+        # To the metre: a tree that a distant edit moves by a hair draws the same lot.
+        shape = accidents(self.drawing, "shape", round(x), round(z)).choice(shapes).item()
+        crown_m = self.crowns[shape]
         if steepest_deg is None:
             steepest_deg = rules.steepest_deg
         read = self.grid.sample
@@ -271,23 +280,23 @@ class Planter:
             return
         if read(self.slope, x, z) > steepest_deg:
             return
-        from_road = rules.from_road + rules.from_road_per_crown_m * own.crown_m
+        from_road = rules.from_road + rules.from_road_per_crown_m * crown_m
         if read(self.ground.road, x, z) < from_road:
             return
         if read(self.builder.water_m, x, z) < own.water_m:
             return
-        wall = rules.from_wall_m + rules.from_wall_crowns * own.crown_m
+        wall = rules.from_wall_m + rules.from_wall_crowns * crown_m
         beside = self.builder.near(x, z, math.sqrt(2) * wall)
         walls = [self.builder.outline(one, wall) for one in beside]
         trunk = np.array([(x, z)])
         if not all(apart(one, trunk) for one in walls + self.open):
             return
         for other in self.placed:
-            crowns = own.crown_m + self.drawing.tree_kinds[other.kind].crown_m
+            crowns = crown_m + self.crowns[other.kind]
             room = rules.apart_crowns * crowns if apart_m is None else apart_m
             if math.hypot(other.x - x, other.z - z) < room:
                 return
-        self.placed.append(Placed(kind, float(x), float(z), yaw))
+        self.placed.append(Placed(shape, float(x), float(z), yaw))
 
     def plant_row(self, row):
         walk = self.drawing.walk(row.along)

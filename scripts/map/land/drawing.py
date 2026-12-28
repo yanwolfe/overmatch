@@ -211,8 +211,8 @@ class BuildingKind:
 
 @dataclass(frozen=True)
 class TreeKind:
-    construction: str
-    crown_m: From0
+    #: The baked constructions a tree of the kind may be, and how far the twigs of each reach from its trunk.
+    shapes_m: dict[str, From0]
     water_m: From0
 
 
@@ -632,6 +632,10 @@ class Drawing:
     masks: Masks
     straw: Straw
 
+    def crowns(self):
+        """How far the twigs of each shape of tree reach from its trunk, m."""
+        return {name: reach for kind in self.tree_kinds.values() for name, reach in kind.shapes_m.items()}
+
     def walk(self, name):
         """Along the middle of the road or stream of this name, as it is built."""
         works = ((self.roads, self.roads.road), (self.streams, self.streams.stream))
@@ -804,11 +808,12 @@ def check_names(drawing):
     """Every name that points at another entry finds one, and only one."""
     roads = [one.name for one in drawing.roads.road]
     lines = roads + [one.name for one in drawing.streams.stream]
-    kinds = [*drawing.building_kinds, *drawing.tree_kinds]
+    shapes = [name for kind in drawing.tree_kinds.values() for name in kind.shapes_m]
+    kinds = [*drawing.building_kinds, *shapes]
     painted = drawing.masks.red + drawing.masks.green + drawing.masks.blue
     for where, names in (
         ("roads and streams", lines),
-        ("kinds", kinds),
+        ("kinds and tree_kinds.shapes_m", kinds),
         ("masks", painted),
         ("settlements", [one.name for one in drawing.settlement]),
         ("trees.row", [row.name for row in drawing.trees.row]),
@@ -828,6 +833,8 @@ def check_names(drawing):
 
 
 def check_tree_names(drawing, lines):
+    for name, kind in drawing.tree_kinds.items():
+        need(kind.shapes_m, f"tree_kinds.{name}.shapes_m", "is empty", "name a baked tree in it")
     trees = drawing.trees
     growing = [(f'trees.row "{row.name}"', row.kind) for row in trees.row]
     growing += [(f'trees.wood "{wood.name}"', wood.kind) for wood in trees.wood]
@@ -967,11 +974,12 @@ def footprints(drawing):
     """Half the width (x) and half the length (z) of each building kind: of the rectangle about its
     construction's origin that holds all its elements, the eaves included."""
     for name, kind in drawing.tree_kinds.items():
-        construction(f"tree_kinds.{name}", kind)
+        for shape in kind.shapes_m:
+            construction(f"tree_kinds.{name}.shapes_m", shape)
     sizes = {}
     for name, kind in drawing.building_kinds.items():
         entry = f"building_kinds.{name}"
-        path = construction(entry, kind)
+        path = construction(entry, kind.construction)
         try:
             points = [point for element in ron.load(path)["elements"] for point in element["hull"]]
             sizes[name] = tuple(max(abs(point[axis]) for point in points) for axis in (0, 2))
@@ -981,9 +989,8 @@ def footprints(drawing):
     return sizes
 
 
-def construction(entry, kind):
-    """The baked file a kind resolves to."""
-    name = kind.construction
+def construction(entry, name):
+    """The baked file of the construction a kind names."""
     path = REPO / "assets/constructions" / name / f"{name}.construction.ron"
     need(path.is_file(), entry, f"names {name!r}, and there is no {path.name}", "name a baked one")
     return path
