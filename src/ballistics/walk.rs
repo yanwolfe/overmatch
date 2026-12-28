@@ -277,9 +277,8 @@ impl VolumeTable {
             let factor = material.factor;
             assert!(
                 factor.is_finite() && factor >= 0.0,
-                "the load-validated substance registry supplies finite nonnegative resistance: {volume:?}, {factor}"
+                "the game's damage model integrates finite nonnegative resistance: {volume:?}, {factor}"
             );
-            let factor = if factor == 0.0 { 0.0 } else { factor };
             let declared = *factors.entry(material.substance).or_insert(factor);
             assert_eq!(
                 declared.to_bits(),
@@ -288,9 +287,7 @@ impl VolumeTable {
                 material.substance
             );
             assert!(
-                materials
-                    .insert(volume, VolumeMaterial { factor, ..material })
-                    .is_none(),
+                materials.insert(volume, material).is_none(),
                 "the adapter supplies each volume exactly once: {volume:?}"
             );
         }
@@ -771,8 +768,8 @@ pub struct RayWalk {
 }
 
 impl RayWalk {
-    /// The game's damage model masks witness lines wherever any hard volume is present,
-    /// including zero-resistance matter. Return that union over a stretch, relative to `start`.
+    /// The game's damage model masks witness lines wherever any hard volume is present. Return that
+    /// union over a stretch, relative to `start`.
     pub(crate) fn occupied(&self, start: f64, length: f64) -> Vec<(f64, f64)> {
         let mut out: Vec<(f64, f64)> = Vec::new();
         for layer in self.layers.iter().filter(|layer| !layer.present.is_empty()) {

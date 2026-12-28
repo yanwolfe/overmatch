@@ -514,8 +514,6 @@ fn invalid_material_construction_panics() {
             .is_err()
         );
     }
-    let table = VolumeTable::new([(volume(1), VolumeMaterial::fixture(-0.0))]);
-    assert_eq!(table.factor(volume(1)).unwrap().to_bits(), 0.0f32.to_bits());
 }
 
 /// The game's damage model relies on one factor per registry identity and one row per volume;

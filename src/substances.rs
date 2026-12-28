@@ -1040,9 +1040,8 @@ impl<'de> Deserialize<'de> for SubstanceMap {
     }
 }
 
-/// One entry's own validity, with `-0.0` canonicalized. A witness states nothing to check; burst
-/// facts, wherever stated, are each finite and positive; an unworn row states them, or it states
-/// nothing at all.
+/// One entry's own validity. A witness states nothing to check; burst facts, wherever stated, are
+/// each finite and positive; an unworn row states them, or it states nothing at all.
 fn checked(name: &str, substance: Substance) -> Result<Substance, String> {
     if let Some(facts) = substance.burst() {
         checked_burst(name, facts)?;
@@ -1139,18 +1138,15 @@ fn checked_hard(name: &str, substance: HardSubstance) -> Result<HardSubstance, S
         Resistance::Effective(factor) => {
             if !factor.is_finite() {
                 return Err(format!(
-                    "substance {name:?} resistance.Effective is non-finite ({factor}) — author a finite nonnegative factor; NaN poisons the chord integral"
+                    "substance {name:?} resistance.Effective is non-finite ({factor}) — author a finite factor above zero; NaN poisons the chord integral"
                 ));
             }
-            if factor < 0.0 {
+            if factor <= 0.0 {
                 return Err(format!(
-                    "substance {name:?} resistance.Effective is negative ({factor}) — author a finite nonnegative factor; negative resistance breaks monotonicity"
+                    "substance {name:?} resistance.Effective is not positive ({factor}) — author a finite factor above zero; hard matter resists, and a `Witness` is what does not"
                 ));
             }
-            // `-0.0` is canonicalized so "no resistance" has exactly one bit pattern; the walk
-            // coalesces canonical spans by factor BITS, and a second zero would cut a span where
-            // the field never changed.
-            Resistance::Effective(if factor == 0.0 { 0.0 } else { factor })
+            Resistance::Effective(factor)
         }
     };
     Ok(HardSubstance {
@@ -1456,7 +1452,7 @@ mod tests {
     }
 
     /// The game's damage model relies on each kind preserving its walk interface: hard matter
-    /// carries finite nonnegative resistance, witnesses carry none, and unworn rows supply only
+    /// carries finite positive resistance, witnesses carry none, and unworn rows supply only
     /// burst facts. Material authors may change or add rows within those domains.
     #[test]
     fn every_shipped_row_holds_its_kinds_invariants() {
@@ -1468,8 +1464,8 @@ mod tests {
                 Substance::Hard(hard) => {
                     let factor = hard.factor();
                     assert!(
-                        factor.is_finite() && factor >= 0.0,
-                        "{name} has finite nonnegative resistance (factor {factor})"
+                        factor.is_finite() && factor > 0.0,
+                        "{name} has finite positive resistance (factor {factor})"
                     );
                     assert!(
                         matches!(substance.matter(), Some(Matter::Hard { .. })),
@@ -2186,21 +2182,25 @@ mod tests {
         assert!(err.to_string().contains("twice"), "{err}");
     }
 
-    /// A negative factor breaks §13.6 monotonicity — adding the volume would LOWER protection.
+    /// The game's damage model: hard matter resists, and a round at rest against it lodges by that
+    /// alone. A negative factor breaks §13.6 monotonicity (adding the volume would LOWER
+    /// protection), and matter of none is a witness.
     #[test]
-    fn a_negative_factor_fails_the_parse() {
-        let err = SubstanceRegistry::from_ron_at(std::path::Path::new("assets/materials/materials.ron"), &with(
-            r#""Rubber": Hard(resistance: Effective((-50.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
-        ))
-        .expect_err("a negative factor must not parse");
-        assert!(err.to_string().contains("Rubber"), "{err}");
-        assert!(err.to_string().contains("negative"), "{err}");
-        for required in [
-            "assets/materials/materials.ron",
-            "resistance.Effective",
-            "author a finite nonnegative factor",
-        ] {
-            assert!(err.to_string().contains(required), "{err}");
+    fn a_factor_that_is_not_positive_fails_the_parse() {
+        for factor in ["-50.0", "0.0", "-0.0"] {
+            let text = with(&format!(
+                r#""Rubber": Hard(resistance: Effective(({factor}, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
+            ));
+            let path = std::path::Path::new("assets/materials/materials.ron");
+            let err = SubstanceRegistry::from_ron_at(path, &text).expect_err(factor);
+            for required in [
+                "assets/materials/materials.ron",
+                "Rubber",
+                "resistance.Effective is not positive",
+                "author a finite factor above zero",
+            ] {
+                assert!(err.to_string().contains(required), "{err}");
+            }
         }
     }
 
@@ -2261,30 +2261,6 @@ mod tests {
             missing.to_string().contains("debris_half_angle_deg"),
             "{missing}"
         );
-    }
-
-    /// The game's damage model admits zero resistance as hard matter. The walk coalesces spans
-    /// by factor bits, so both signed zeros must share the positive-zero representation.
-    #[test]
-    fn zero_resistance_is_admitted_and_canonicalized() {
-        for zero in ["0.0", "-0.0"] {
-            let registry = SubstanceRegistry::from_ron(&with(&format!(
-                r#""Void": Hard(resistance: Effective(({zero}, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
-            )))
-            .expect("zero resistance is in the admitted hard-matter domain");
-            let substance = registry.get("Void").unwrap();
-            let hard = substance
-                .hard()
-                .expect("zero resistance remains hard matter");
-            assert_eq!(hard.factor().to_bits(), 0.0f32.to_bits());
-            assert_eq!(
-                substance.matter(),
-                Some(Matter::Hard {
-                    factor: 0.0,
-                    debris_ratio: hard.debris_ratio,
-                })
-            );
-        }
     }
 
     /// Every fact out of its domain is refused by entry and by field.
