@@ -19,7 +19,8 @@ impl Diffable for HullMarks {
     /// A mark names no serial of its own. Replicon places a diff by a wrapping `u16`, so a message
     /// would have to arrive 32768 marks late to be mistaken for a newer one
     /// (`net::construction::Appended`), while netcode refuses one 256 packets late, about 4 s
-    /// (DERIVED); no hull takes 8000 marks a second.
+    /// (DERIVED); no hull takes 8000 marks a second. Nor can a client that stops answering skip a whole
+    /// cycle of 65536 marks: the link closes after 3 s, which would take 21,800 marks a second (DERIVED).
     const HISTORY_LEN: usize = MARK_CAP;
 
     fn apply_diff(&mut self, mark: &HullMark) -> Result<()> {

@@ -304,8 +304,10 @@ impl HullMarks {
     /// alike, and a change to it moves `net::protocol::PROTOCOL_REV`.
     pub(crate) fn record(&mut self, mark: HullMark) {
         if self.marks.len() == MARK_CAP {
-            let footprint =
-                |mark: &HullMark| mark.caliber().powi(2) * stretch(mark.along(), mark.normal());
+            let footprint = |mark: &HullMark| {
+                let caliber = mark.caliber();
+                caliber * caliber * stretch(mark.along(), mark.normal())
+            };
             let smallest = self
                 .marks
                 .iter()

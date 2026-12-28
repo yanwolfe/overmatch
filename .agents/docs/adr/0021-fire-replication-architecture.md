@@ -31,7 +31,7 @@ alternative: a special step in the march, for a difference no player can see.
 |---|---|---|
 | Owner `WeaponGate` and `WeaponFuzes` | Ordered reliable replication insertion; unordered unreliable mutations with latest-state acknowledgement | Snapshots converge, but may coalesce several consumptions; they do not identify fires. |
 | Every weapon's `FireEvent` | Individual message on `OutcomeChannel` (`UnorderedReliable`) | A round the authority fired is one every player sees, late rather than never; reliability supplies no finite arrival deadline. |
-| Every weapon's `FlightOutcome` (including ricochet and impact) | Individual message on `OutcomeChannel` (`UnorderedReliable`) | An announced round must follow the authority's complete path, including automatic fire; large paths may fragment. |
+| Every weapon's `FlightOutcome` (including ricochet and impact) | Individual message on `OutcomeChannel` (`UnorderedReliable`) | An announced round must follow the authority's complete path, including automatic fire; large paths may fragment. A round with nothing solid left ahead ends on the authority untold, and the client's copy flies on until it is below the map's floor. |
 | Owner-private `DamageConfirm` | Individual message on `DamageChannel` (`UnorderedReliable`) | An authority-confirmed dose must reach its shooter exactly once and must not disclose target internals to observers. |
 
 DERIVED from `src/net/protocol.rs` channel/component registration and

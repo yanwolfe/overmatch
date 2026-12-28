@@ -169,8 +169,10 @@ impl SpawnPoints {
     }
 }
 
-/// The box round everything a flight can meet, world metres. It has no top: gravity brings a climbing
-/// flight back down.
+/// The box round everything a flight can meet, world metres, but for what overhangs the terrain
+/// square's edge (a gun, which no collider holds back, or the face of a wall on that edge): a flight
+/// already outside and heading out does not meet it. It has no top: gravity brings a climbing flight
+/// back down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SolidBounds {
     half_m: f32,
