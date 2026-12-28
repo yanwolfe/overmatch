@@ -43,6 +43,13 @@ TankSheet(
             (years: [1944], parts: ["Gun_Sleeve_Bulged"], volumes: {"Gun_Mantlet_Sleeve_Bulged": (main: true)}),
             (years: [1945], parts: ["Gun_Sleeve_Round"], volumes: {"Gun_Mantlet_Sleeve_Round": (main: true)}),
         ],
+        "Bow gun's sight": [
+            // MEASURED: 1949 manual, fig. 48, for the telescope PPU-8T, whose front tube fills the hole in the
+            // ball; it came in December 1944. Before, the hole was open to the gun's own sight behind it.
+            // STAND-IN: the telescope is solid mild steel here, which was a tube with lenses (#609).
+            (years: [1944], parts: ["MG_Sight_Dioptre"], volumes: {"Hull_MG_Sight_Dioptre": (main: true)}),
+            (years: [1945], parts: ["MG_Sight_Telescope"], volumes: {"Hull_MG_Sight_Telescope": (main: true)}),
+        ],
         "Front fenders": [
             (years: [1944], parts: ["Fenders_Rounded"]),
             (years: [1945], parts: ["Fenders_Angular"]),
@@ -222,13 +229,16 @@ TankSheet(
             "Hull_Side_Upper_R":              (main: true),
             "Hull_Sponson_Floor_L":           (main: true),
             "Hull_Sponson_Floor_R":           (main: true),
-            "Hull_Sponson_Welds":             (main: true),
+            "Hull_Sponson_Welds_L":           (main: true),
+            "Hull_Sponson_Welds_R":           (main: true),
             "Hull_Stern_Lower":               (main: true),
             "Hull_Stern_Upper":               (main: true),
             "Loader_Hatch":                   (main: true),
             "Loader_Hatch_Seat":              (main: true),
             "Periscope_Gunner":               (main: true),
             "Periscope_Loader":               (main: true),
+            // STAND-IN: the prisms are solid mild steel here, which were glass in a sheet case (#609).
+            "Periscopes_Driver":              (main: true),
             "Stern_Access_Hatch":             (main: true),
             "Turret_Fan_Cover_L":             (main: true),
             "Turret_Fan_Cover_R":             (main: true),

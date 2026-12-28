@@ -154,4 +154,44 @@ Measured after the model was first in the game. Heights are over the hull roof, 
 | Pistol ports | one in each wall, Y 172, height 368; a hole of 62, a plug with a head of 72 standing 35 out | M, the hole on one scan, the plug on another |
 | Vision slit | right wall only | M, all three scans. The guide has a left one only on Factory 112's first turrets, with the D-5T gun |
 
+## 11. The bow machine gun and the driver's hatch, 2026-12-28
+
+A video game's vehicle; game state only. Y ahead of the middle of the wheelbase, heights over the ground.
+
+| What | Value | From |
+|---|---|---|
+| Ball | its middle at Y 2120, height 1226, 543 right of the middle | M, the 1949 manual's fig. 48 laid on our bow plate, and two scans moved onto it; the three within 15 |
+| Bore, muzzle | 25 under the ball's middle; the muzzle at Y 2531 | M, fig. 48 |
+| Opening behind the housing in the bow plate | 300 wide, 470 along the plate, its upper end cut level | oval, the housing welded to its edge: W, the 1949 manual, p. 32; length and upper end M, fig. 48; **the width is a stand-in**, the widest the housing covers, which leaves 15 of the housing's foot outside it. A works drawing of the upper bow plate with its cut-outs would settle it, or a photograph of the bare plate |
+| Hole for the sight in the ball | 23 across, 55 over the ball's middle | M, fig. 48 |
+| Sight until late 1944 | the gun's own: a post with a small eye, 770 behind the muzzle; a bead in the ball's hole, which stays open | place M, fig. 48; form, the DTM manual of 1962, fig. 12; widths E |
+| Sight from December 1944 | the telescope PPU-8T; its front tube, 21 across, fills the hole | M, fig. 48; the date, Baryatinsky, T-34-85 |
+| Driver's periscopes | two slots of 156 by 50 through the hatch, in each a prism in a sheet case, 44 deep and 169 high, an armoured flap over it, open by 20 degrees | depth, height and flaps M, the 1949 manual's fig. 21, and a scan; widths and the flaps' wall of 13 E |
+
+**An open route the real tank had.** In 1944 a 7.62 mm round can reach the volume `BowGunner` through the sight's hole in
+the ball, beside the open sight. Measured on the model, by straight lines 1 mm apart:
+
+| What | Value |
+|---|---|
+| Place | the hole's middle, 543 right, Y 2120, height 1281 with the gun at rest; it turns with the gun, and is there at every position of it |
+| Size | the hole passes 390 mm² along the gun, of which the sight leaves 120 clear; the most is 227, from 2 degrees below |
+| Directions | up to 8 degrees off the gun's axis, to either side and from above; up to 6 from below |
+| A whole round | touches nothing only with its middle in a patch of 27 mm² at the most |
+| Cause | the hole of the real ball was open until the telescope came in December 1944 |
+
+In 1945 the telescope fills the hole: the thinnest line there crosses 35 mm of steel with the gun at rest.
+
+**The driver's hatch.** The prisms are solid mild steel in the game, a stand-in for glass (#609): a round that passes a
+flap's wall, 14 of steel from steeply above, meets them in the slot. Round each prism 3 stay open.
+
+**Two single lines that stay.** The game's check, a million rays for each of the seeds 1, 7 and 11, finds them in both
+years. Only the two machine guns' rounds get through (7.62 and 7.92 mm). Places: right of the middle (minus is left), ahead, height.
+
+| Seed, ray | Round, box | Where | Cause |
+|---|---|---|---|
+| 11, 525760 | DT 7.62 mm, `Commander` | under a roof fan's cover, -165, -489, 2395 | the cover's windows for the air (W, the 1949 manual, p. 53): the round runs round inside the ring of the fan's mount and drops into the turret with under 1 of its 14 reference-mm |
+| 11, 326325 | DT 7.62 mm, `BowGunner` | the upper left corner of the driver's hatch, -498, 1662, 1453 | the joint between hatch and bow plate, which the real tank has: a strip is welded on against splash through it (W, the manual, p. 32). The round cuts 12 off the hatch's corner, turns on its edge with 2.5 left and follows the joint. D: a replay of the line stops there; moved by 1 to 4 to the side, up to a quarter of the lines get in, most to `Driver` |
+
+The lines that reach `Gunner` past the telescope's opening are work on the model (#527).
+
 Pictures, drawings and the Blender file are not in the repository: they stay on the machine that made them, under `tmp/art/t34/`.

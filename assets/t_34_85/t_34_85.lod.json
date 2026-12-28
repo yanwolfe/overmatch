@@ -1,7 +1,7 @@
 {
-  "view_glb_sha": "e32ec8d70fbacf247667a70405d281e737262df858abe4c1d548c8149bf1138e",
-  "sim_glb_sha": "c8f7e709beba65d56a8130c90d263a2a877d908052178c314b2a0f97e2f14c1b",
-  "mesh_count": 205,
+  "view_glb_sha": "9dfd4134866d5804aeda8bc404c873883e6d6a1af69a1cf253c8c16cb8395037",
+  "sim_glb_sha": "0c251721e2cf81b638905ee218cf5820fd83bb357eb1c8a609a03af2dea9301f",
+  "mesh_count": 211,
   "chains": {
     "Link#0": {
       "radius_m": 0.275986,
@@ -60,8 +60,8 @@
   },
   "open": {
     "1944": {
-      "sha": "e60b45724faed850844fe48b040c720faf2961062f57827ff505e92f6c76a09e",
-      "sources": "bb04b404db3921ada67a7077d4db9da823ec1c27ba2bfbe008af869e53e62ba6",
+      "sha": "a4a89ba622f814f99d24091be8135b001f349598f2ec0d1545887bcafb6058a9",
+      "sources": "e723668a57f41e4b506f1ec6114033b1bf6f4dffa7b2ab03fc0e32e3ab8d4781",
       "hull": {
         "low_m": [
           -1.65,
@@ -106,8 +106,8 @@
       }
     },
     "1945": {
-      "sha": "3ee7f741c94400ce3e4ba63edbba92fdaeca9ead79ef605abc87b3d74cbe5a3a",
-      "sources": "defdd57add4efbc6f80d93512cd1acc6cccb8dbd5bb334bd8920e2ef4287e15a",
+      "sha": "9f0e2f8fe8e781d933c75477cd3efd4544b71baa7d391a2f05a0ac013886c968",
+      "sources": "cc1e316f99f3d59827359a1051328489757901260e60df7bfb3915fad99ac8d4",
       "hull": {
         "low_m": [
           -1.65,
