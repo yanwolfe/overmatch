@@ -4152,18 +4152,14 @@ fn walk_field(
     context: &resolve::ResolveContext<'_, '_, '_>,
     is_box: &dyn Fn(Entity) -> bool,
 ) -> Vec<SpallRay> {
-    use crate::cost::stages::{Stage, Stages, Work};
+    use crate::cost::stages::Work;
     let world = context.world;
     let weight = 1.0 / spread.directions_count() as f32;
     let within = |collider: Entity| world.volume_of(collider).is_some();
-    let reach = {
-        let _leaf = Stages::start(world.stages.as_deref(), Stage::FieldReach);
-        match throw.inside {
-            Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
-            None => resolve::FieldReach::of_throw(context, &within, throw.origin),
-        }
+    let reach = match throw.inside {
+        Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
+        None => resolve::FieldReach::of_throw(context, &within, throw.origin),
     };
-    let _leaf = Stages::start(world.stages.as_deref(), Stage::FieldWalk);
     world.count(Work::FieldThrows, 1);
     world.count(Work::FieldReached, reach.hard_count());
     let mut rays = Vec::with_capacity(spread.directions_count());

@@ -60,7 +60,7 @@ use super::{
     MarchingShell, ProjectileMarchWorld, ShellRicochet, ShellStrike, ShellTerminal, StruckVolume,
     TerminalVerdict, Verdict, VolumeCrossing,
 };
-use crate::cost::stages::{Stage, Stages, Work};
+use crate::cost::stages::Work;
 
 mod playback;
 pub(crate) use playback::Playback;
@@ -2582,7 +2582,6 @@ pub(crate) fn body_completion(
     flight: &Flight,
     radius: f32,
 ) -> Result<f32, WalkError> {
-    let _leaf = Stages::start(context.world.stages.as_deref(), Stage::Completion);
     let parts: Vec<_> = context
         .world
         .body_primitives(struck)
