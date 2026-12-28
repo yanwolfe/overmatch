@@ -36,10 +36,18 @@ BY_HAND = "boundary.ron", "surface.ron", "skies.ron"
 APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.
 PAD_M = 0.02
-# How a thing holds to the ground, by the form of its attachment's row in `attachments.ron`: a bed of mortar,
-# the soil round a post, a tree's roots.
-HOLDS = {"Seam": "laid", "Stated": "dug", "RootPlate": "grown"}
-# What is dug in holds by its depth: this share of the depth it was built for must be in the soil.
+# How a thing holds to the ground, by the row of `attachments.ron` its foot has: a bed of mortar, the soil
+# round a post, a tree's roots.
+HOLDS = {
+    "mortared": "laid",
+    "dug_in_mud": "dug",
+    "staked_in_mud": "dug",
+    "norway_spruce_root_plate": "grown",
+    "broadleaf_root_plate": "grown",
+}
+# StandIn for a law of a foot by its depth: the game holds one alike however deep it stands. This share of the
+# depth it was built for must be in the soil, where a post still holds 4/9 of what turns the whole (DERIVED by
+# the law beside `dug_in_mud`).
 DUG = 0.75
 # From a parked tank to an object, m. Stricter than the start points' test, which asks for the
 # widest tank's radius along one axis: 10 m leaves at least 7 m there, and the tanks that ship
@@ -160,7 +168,6 @@ class Placed(NamedTuple):
 
 def read_placed(folder, assets, level):
     kinds = {}
-    attachments = ron.load(assets / "materials/attachments.ron")
     for name, kind in ron.load(folder / "prototypes.ron").items():
         feet, toes, holds = np.empty((0, 3)), np.empty((0, 3)), "laid"
         if kind["__struct__"] == "Block":
@@ -173,8 +180,7 @@ def read_placed(folder, assets, level):
             solids = [part["hull"] for part in baked["elements"]]
             feet = np.array([anchor["centroid"] for anchor in baked["anchors"]])
             toes = np.array([toe for anchor in baked["anchors"] for toe in round_foot(baked, anchor)])
-            held = {baked["attachments"][anchor["attachment"]] for anchor in baked["anchors"]}
-            holds = " and ".join(sorted({HOLDS[form(attachments[one])] for one in held}))
+            holds = how_held(asset, {baked["attachments"][anchor["attachment"]] for anchor in baked["anchors"]})
         whole, *solids = [(np.min(one, axis=0), np.max(one, axis=0)) for one in (points, *solids)]
         kinds[name] = Kind(*whole, solids, feet, toes, holds)
     placed = []
@@ -189,9 +195,15 @@ def read_placed(folder, assets, level):
     return placed
 
 
-def form(row):
-    """The form of an attachment's row: its fields have names, or it is written like a call."""
-    return row["__struct__"] if isinstance(row, dict) else row.name
+def how_held(asset, rows):
+    """The one way in which a construction whose feet have these rows holds to the ground."""
+    for row in rows:
+        if row not in HOLDS:
+            sys.exit(f"check_map: {asset} stands on {row!r}: say in HOLDS how that holds to the ground")
+    ways = sorted({HOLDS[row] for row in rows})
+    if len(ways) != 1:
+        sys.exit(f"check_map: {asset} holds to the ground in {len(ways)} ways {ways}; the checks here know one")
+    return ways[0]
 
 
 def round_foot(baked, anchor):

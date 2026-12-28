@@ -5,10 +5,14 @@ player sees, in a near shape and a far one. `files` gives its two texts:
 `tools/constructions/<id>.pieces.ron`, which the construction bake cuts, and
 `assets/constructions/<id>/<id>.dressing.ron`, which `src/construction/view/wood.rs` draws. Metres of the
 construction frame: +y up, the origin on the ground. Stdlib only.
+
+A script of props calls `main`, which writes both texts of each, or with `--check` compares them with the files
+and exits 1 where one is not what the script writes. Then the construction bake cuts the solids.
 """
 
 from __future__ import annotations
 
+import argparse
 import math
 import sys
 from pathlib import Path
@@ -468,15 +472,17 @@ def files(prop, script):
 
 
 def main(props, script):
-    """Writes the props' files, or with `--check` compares them; returns how many are not what the script
-    writes."""
-    check, stale = "--check" in sys.argv[1:], 0
+    """Writes the props' files, or with `--check` compares them; returns 1 where one is not what the script
+    writes, for its exit."""
+    asked = argparse.ArgumentParser(prog=script)
+    asked.add_argument("--check", action="store_true", help="compare the files and write none")
+    check, stale = asked.parse_args().check, False
     for prop in props:
         for place, text in files(prop, script).items():
             file = REPO / place
             if check:
                 if not file.is_file() or file.read_text() != text:
-                    stale += 1
+                    stale = True
                     print(f"{place}: not what {script} writes; run it and bake again")
             else:
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -484,4 +490,4 @@ def main(props, script):
         count = [sum(len(patch.triangles) for patch in shape) for shape in (prop.near, prop.far)]
         gap = gap_m(prop.near, prop.far)
         print(f"{prop.id}: {count[0]} triangles near, {count[1]} far, {gap * 100:.1f} cm apart")
-    return stale
+    return 1 if stale else 0

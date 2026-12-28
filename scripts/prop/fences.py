@@ -6,8 +6,7 @@ post it shuts against, which nothing joins to it. Both stand about the middle of
 
     python3 scripts/prop/fences.py [--check]
 
-writes their solids and what is drawn of them (`drawn.py`); `--check` compares instead and exits 1 where a
-file is not what this writes. Then the construction bake cuts them.
+writes them, as `drawn.py` says, which also says what `--check` does.
 
 A panel runs along z, and the street lies toward +x. Its solid is one thin web, uncut: a panel goes down
 whole and lies flat. The web stops shot and hull where the drawn wood has gaps. What is drawn reaches a
@@ -322,6 +321,7 @@ def gate(id_):
         stakes.append(tube(f"stake {k}", hung, [low, high], [thick / 2] * 2, 3, dice.random() * 6, cut))
     near = [skin, *bars, *stakes]
     far = [*(flat(bar, UP) for bar in bars), *(flat(stake, way) for stake in stakes), skin._replace(held=None)]
+    # StandIn for two hinges: `attachments.ron` has no row for one, so they hold as a post's nailed foot does.
     joins = [("leaf", "post", "post_foot_nailed")]
     return Prop(id_, GATE_FOOT_M, "dug_in_mud", [post, leaf], joins, WHOLE, SPLIT, near, far)
 

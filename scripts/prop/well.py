@@ -4,8 +4,7 @@
 
     python3 scripts/prop/well.py [--check]
 
-writes its solids and what is drawn of them (`drawn.py`); `--check` compares instead and exits 1 where a
-file is not what this writes. Then the construction bake cuts them.
+writes them, as `drawn.py` says, which also says what `--check` does.
 
 Both stand about the post, with the curb toward +x. There is no shaft: the lid lies on the curb, so that
 nothing shows a hole which a tank would not fall into. The curb is the top of the shaft's lining and reaches
@@ -190,6 +189,8 @@ def curb():
     ends = [(at_x + x, CURB_TOP_M + 0.05, 0.0) for x in (-0.68, 0.68)]
     shape.append(strip("lid", None, ends, (0.0, 0.0, -1.0), [CURB_M + 0.06] * 2))
     near, solids = [*logs(at_x, boards, dice), *lid(at_x, dice)], [board[0] for board in boards]
+    # StandIn for boards on edge in the soil: `attachments.ron` has no row for them, so they hold as a round post
+    # does.
     return Prop("well_curb_1", FOOT_M, "dug_in_mud", solids, joins, WHOLE, LOOK, near, shape)
 
 
@@ -200,6 +201,8 @@ def sweep():
     foot, head = (0.0, FOOT_M, 0.0), (0.0, POST_TOP_M, 0.0)
     post = log("post", foot, head, POST_THICK_M, POST_THICK_M, LENGTH_M, top_cut=under)
     butt, tip = ends_of(solid)
+    # StandIn for the pin the beam turns on: `attachments.ron` has no row for one, so it holds as a post's nailed
+    # foot does.
     joins = [("beam", "post", "post_foot_nailed")]
 
     bowed = [tip, add(drawn.between(tip, butt, 0.3), UP, BOW_M), drawn.between(butt, tip, 0.42), butt]

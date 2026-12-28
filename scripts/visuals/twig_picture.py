@@ -43,12 +43,9 @@ POINTS = 1 << 18
 #: texel wide it finds a share up to 6 % off, and at the texels' middles alone a quarter too large
 #: (MEASURED).
 STEP = (0.7548776662466927, 0.5698402909980532)
-#: The coverage from which a sample is kept. Resolution: half, where a drawn edge lies.
-CUTOFF = 0.5
-#: The level from which on a texel holds a share. Resolution: dozens of twigs cross a texel of it, 16 of level
-#: 0's a side, and one yes or no for all of them makes black blots of a crown 200 m off; shares from level 1
-#: on make one grainy at 60 to 120 m (both judged on pictures).
-FAR_LEVEL = 4
+#: The coverage from which a sample is kept, and the level from which on a texel holds a share: 16 of level
+#: 0's a side. Why these is in their labels, which `main` writes; the second was judged on pictures.
+CUTOFF, FAR_LEVEL = 0.5, 4
 #: How far a spray's share may lie off level 0's, as a share of it. Resolution: half of what the test
 #: of the shipped pictures lets pass.
 OFF = 0.01

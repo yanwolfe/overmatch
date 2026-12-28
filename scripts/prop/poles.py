@@ -4,8 +4,7 @@ and `pole_3`, which has sunk far to a side and lost its bells.
 
     python3 scripts/prop/poles.py [--check]
 
-writes their solids and what is drawn of them (`drawn.py`); `--check` compares instead and exits 1 where a
-file is not what this writes. Then the construction bake cuts them.
+writes them, as `drawn.py` says, which also says what `--check` does.
 
 A pole's line runs along z and its hooks stand to both sides, along x; the leg stands off toward +x: turn
 that side to the inside of a bend, or back along the line at its end. The others lean between the two, so
