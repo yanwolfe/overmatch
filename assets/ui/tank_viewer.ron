@@ -1,4 +1,4 @@
-// Looking at a tank: its layers, the card of a part and the name at the mouse (`src/tank_viewer.rs`).
+// Looking at a tank: its layers, the section through it, what moves, the card of a part and the name at the mouse (`src/tank_viewer.rs`).
 // Lengths are UI pixels.
 (
     pointed: ("#3F3F3F", Taste("tank viewer: light added to what the mouse is on, enough to see its outline")),
@@ -30,11 +30,33 @@
         width_px: (268.0, Taste("layers: the longest name and its switch")),
         padding_px: ((16.0, 13.0), Taste("layers: room round the rows")),
         text_px: (18.0, Taste("layers: legible beside the strip's text")),
-        row_px: (24.0, Taste("layers: a row high enough to hit, and all of the panel fits a window 864 high")),
+        row_px: (24.0, Taste("layers: a row high enough to hit")),
         head_gap_px: (16.0, Taste("layers: between the two buttons over the rows")),
         switch_px: ((28.0, 15.0), Taste("layers: a switch reads as one")),
         knob_px: (8.0, Taste("layers: the switch's knob, clear of its edge")),
         edge_px: (1.5, Taste("layers: the switch's edge")),
+        line_px: (1.0, Taste("layers: the line over the section, hair thin")),
+        apart_px: (11.0, Taste("layers: over and under that line")),
+        rail_px: (3.0, Taste("section and moving parts: the way of a knob")),
+        rail_knob_px: ((12.0, 20.0), Taste("section and moving parts: a knob high enough to grab")),
+        rail_knob_radius_px: (2.0, Taste("section and moving parts: the knob's corners")),
+        rail_name_px: (68.0, Taste("moving parts: the column with the names before their rails")),
+    ),
+    section: (
+        face: ("#B9B2A1", Taste("section: a cut face, lighter than any paint, so that steel reads as cut")),
+        // Of what is not steel, by its material's name in assets/materials/materials.ron.
+        faces: [
+            ("Glass", ("#6FB3AD", Taste("section: a vision block does not read as a steel one"))),
+            ("Rubber", ("#4A463D", Taste("section: a tyre stands out from its rim"))),
+        ],
+        lines_per_metre: (37.0, Taste("section: the drawing office's lines, close enough for a thin plate to hold two")),
+        line_width: (0.28, Taste("section: a line's share of the way to the next, thinner than the face it leaves")),
+        lines_share: (0.35, Taste("section: how much darker the lines are than the face")),
+    ),
+    moving: (
+        hatches_per_s: (1.3, Taste("moving parts: a hatch opens in under a second, slow enough to follow")),
+        breech_per_s: (3.0, Taste("moving parts: a breech opens faster than a hatch")),
+        engine_turns_per_s: (0.6, Taste("moving parts: the crank turns slowly enough for the eye to follow its gear")),
     ),
     card: (
         width_px: (318.0, Taste("card: lines of eight to ten words")),

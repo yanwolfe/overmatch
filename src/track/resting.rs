@@ -20,6 +20,7 @@ use super::rig_geom::nodes_field;
 use super::side::{PerSide, Side};
 use super::wrap::{self, WrapInput, WrapSideInput};
 use crate::kind::{Kind, Look};
+use crate::tank_slot::Slot;
 
 /// Where every shoe of `kind`'s belts lies on level ground, the model at rest above it, in the
 /// model's frame.
@@ -68,9 +69,16 @@ pub(crate) struct RestingBelts<'w, 's> {
 }
 
 impl RestingBelts<'_, '_> {
-    /// Hang both belts on the tank `root`, whose scene has landed as `landed`. It stands its
+    /// Hang both belts on the tank `root` in `slot`, whose scene has landed as `landed`. It stands its
     /// `RigGeom::hull_rest_y` above its ground, level.
-    pub(crate) fn hang(&mut self, root: Entity, landed: &[Entity], kind: &Kind, look: &Look) {
+    pub(crate) fn hang(
+        &mut self,
+        root: Entity,
+        landed: &[Entity],
+        kind: &Kind,
+        look: &Look,
+        slot: &Slot,
+    ) {
         let (track, geom) = (&kind.sheet().track, kind.running_gear().geometry());
         let pitch = geom.belt_len() / track.link_count as f32;
 
@@ -104,7 +112,7 @@ impl RestingBelts<'_, '_> {
         );
 
         for (side, frames) in Side::ALL.into_iter().zip(lie(kind).0) {
-            let draw = self.assets.draw(look.shoes(), side, &frames);
+            let draw = self.assets.draw(look.shoes(), side, &frames, slot);
             let belt = spawn_belt(&mut self.commands, look, side, root, frames, draw);
             (self.commands.entity(belt).entry::<ShoeBelt>()).and_modify(|mut belt| belt.pin(0));
         }

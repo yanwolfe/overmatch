@@ -55,10 +55,14 @@ use bevy::asset::{AssetEventSystems, RenderAssetUsages};
 use bevy::gltf::GltfMaterialName;
 use bevy::image::ImageSampler;
 use bevy::math::Affine3A;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat,
 };
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
@@ -67,13 +71,16 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
 use crate::assets::PresentationLoads;
+use crate::contact_shade;
 use crate::keyed_map::KeyedMap;
 use crate::kind::livery::{Livery, Number};
+use crate::kind::look::WITH_ITS_SCENE;
 use crate::kind::{Kind, Look};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::spec::{TankSpec, versions};
 use crate::substances::SubstanceRegistry;
+use crate::tank_cut::{self, Cuts, IsCut, TankCut};
 use crate::tank_slot::{self, Frame, Slot};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
@@ -516,6 +523,7 @@ pub(crate) struct TankSurfaceParams {
 /// material extension. One sampler for every map, the marks and the noise: each sampler a material declares
 /// counts against the 16 a stage gets (MEASURED: wgpu's default `max_samplers_per_shader_stage`).
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+#[bind_group_data(IsCut)]
 pub(crate) struct TankSurface {
     #[uniform(100)]
     pub params: TankSurfaceParams,
@@ -540,11 +548,19 @@ pub(crate) struct TankSurface {
     /// What each tank wears ([`Coats`]), indexed by the slot of the primitive's tag.
     #[storage(108, read_only)]
     pub coats: Handle<ShaderBuffer>,
+    /// The plane that takes a part of the tank away; none on the surfaces [`dress`] gives out.
+    #[uniform(120)]
+    pub cut: TankCut,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub terrain_shadow: TerrainShadowUniform,
+    /// What its own tank leaves of the sky's light ([`contact_shade`]).
+    #[storage(152, read_only)]
+    pub contact_table: Handle<ShaderBuffer>,
+    #[texture(153, dimension = "3d")]
+    pub contact_blocks: Handle<Image>,
 }
 
 #[cfg(test)]
@@ -554,7 +570,7 @@ impl TankSurface {
         self.params.flags & FLAG_PAINT != 0
     }
 
-    /// Every image the surface binds, the terrain's shadow aside.
+    /// Every image the surface binds, the terrain's shadow and the contact shade's aside.
     pub(crate) fn images(&self) -> impl Iterator<Item = &Handle<Image>> {
         let relief = [&self.visual_normal, &self.visual_arm];
         [&self.visual_albedo, &self.noise, &self.marks]
@@ -566,6 +582,37 @@ impl TankSurface {
 impl MaterialExtension for TankSurface {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        tank_cut::PREPASS_SHADER.into()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        key.bind_group_data.specialize(descriptor);
+        Ok(())
+    }
+}
+
+impl From<&TankSurface> for IsCut {
+    fn from(surface: &TankSurface) -> Self {
+        Self::from(&surface.cut)
+    }
+}
+
+impl Cuts for TankSurfaceMaterial {
+    type Copy = Self;
+
+    fn cut_by(&self, cut: TankCut) -> Self {
+        let mut copy = self.clone();
+        copy.base = tank_cut::opened(&self.base);
+        copy.extension.cut = cut;
+        copy
     }
 }
 
@@ -743,8 +790,11 @@ fn blank(
         rest_frames: server.add(rest_table(rows)),
         noise: shared(NOISE_PATH),
         coats: coats.buffer().clone(),
+        cut: default(),
         terrain_shadow_field: None,
         terrain_shadow: default(),
+        contact_table: contact_shade::TABLE,
+        contact_blocks: contact_shade::BLOCKS,
     }
 }
 
@@ -892,8 +942,7 @@ fn dress(
     let Ok(shown) = tanks.get(landed.entity) else {
         return; // No tank: a round, a prop, or a model an instrument shows bare.
     };
-    let (look, slot) =
-        shown.expect("a tank takes look and slot with its scene, in one batch (`kind::look`)");
+    let (look, slot) = shown.expect(WITH_ITS_SCENE);
     for entity in scenes.iter_instance_entities(landed.instance_id) {
         let Ok((node, original)) = primitives.get(entity) else {
             continue; // A node.

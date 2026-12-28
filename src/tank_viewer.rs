@@ -1,17 +1,21 @@
-//! Looking at a tank: its layers there or not, what lies inside it, and what each part of it is.
+//! Looking at a tank: its layers there or not, a section through it, what lies inside it, what moves, and
+//! what each part of it is.
 //!
 //! It knows no tank and no screen. Whoever shows a tank puts [`Viewed`] and [`Carried`] on its root beside
 //! its `Kind`, lays out [`panel`], [`card`] and [`tip`], writes the player's line of sight to [`Sight`] and
 //! tells a click as [`Pick`]. One tank is on view at a time.
 //!
 //! - What a part is, and which layers it is in, is the tank's own data (`kind::words`).
-//! - A closed tank is drawn as its own model has it, and nothing of its inside. With a layer off it is
-//!   opened: the inside ([`inside`]) is drawn too, in place of the model's own nodes it draws better.
-//! - Nothing moves, hides or turns see-through by itself.
+//! - A closed tank is drawn as its own model has it, and nothing of its inside. With a layer off, a
+//!   section in or a hatch open it is opened: the inside ([`inside`]) is drawn too, in place of the model's own
+//!   nodes it draws better.
+//! - The player lays its turret and gun and has the rest move ([`moving`]). Nothing hides or turns see-through
+//!   by itself.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bevy::app::SceneSpawnerSystems;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
@@ -24,12 +28,15 @@ use crate::track::link_view::ShoeBelt;
 mod card;
 mod inside;
 mod look;
+mod moving;
 mod panel;
 mod pointing;
+mod section;
 mod stowage;
 
 pub(crate) use card::card;
 use inside::Insides;
+use moving::{Motion, Moved};
 pub(crate) use panel::panel;
 pub(crate) use pointing::{Beside, Look, Pick, Sight, Sighted, tip};
 
@@ -48,18 +55,46 @@ struct Landed;
 
 /// What the player has taken away.
 #[derive(Resource, Default)]
-struct Layers {
+struct Opening {
+    /// The layers that are not there.
     off: BTreeSet<Layer>,
+    section: section::Section,
+    /// A hatch is open, or about to be.
+    ajar: bool,
 }
 
-impl Layers {
+impl Opening {
     fn shows(&self, part: &Part) -> bool {
         part.layers.iter().any(|layer| !self.off.contains(layer))
     }
 
     /// Whether the tank's inside can be seen.
-    fn opened(&self) -> bool {
-        !self.off.is_empty()
+    fn is_open(&self) -> bool {
+        self.ajar || !self.off.is_empty() || self.section.depth > 0.0
+    }
+
+    /// Whether the tank is bared ([`Bared`]).
+    fn is_bared(&self) -> bool {
+        let outside = [Layer::Armour, Layer::Gear];
+        outside.iter().any(|layer| self.off.contains(layer)) || self.section.depth > 0.0
+    }
+}
+
+/// Which tank is bared: its armour or its running gear is off, or a section is in it. Light then falls where
+/// the whole tank lets none.
+#[derive(SystemParam)]
+pub(crate) struct Bared<'w, 's> {
+    viewed: Query<'w, 's, (), With<Viewed>>,
+    /// `None` where no viewer is mounted, and so no tank on view.
+    opening: Option<Res<'w, Opening>>,
+}
+
+impl Bared<'_, '_> {
+    pub(crate) fn has(&self, tank: Entity) -> bool {
+        self.viewed.contains(tank)
+            && (self.opening.as_ref())
+                .expect("a tank comes on view where the viewer is mounted")
+                .is_bared()
     }
 }
 
@@ -85,6 +120,13 @@ struct Drawn {
     when: When,
 }
 
+impl Drawn {
+    fn part<'a>(&self, kind: &'a Kind) -> Option<&'a Part> {
+        let thing = self.of.as_ref()?;
+        Some(kind.words().part(&thing.spot.part))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum When {
     Always,
@@ -95,12 +137,14 @@ enum When {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.init_resource::<Layers>()
+    app.init_resource::<Opening>()
         .add_plugins((
             inside::plugin,
+            moving::plugin,
             panel::plugin,
             card::plugin,
             pointing::plugin,
+            section::plugin,
         ))
         .add_observer(turn)
         .add_observer(take_up)
@@ -113,15 +157,15 @@ pub(crate) fn plugin(app: &mut App) {
         )
         .add_systems(
             SpawnScene,
-            show.after(inside::Stowed)
-                .run_if(resource_changed::<Layers>.or_else(any_match_filter::<Added<Drawn>>)),
+            show.after(Moved)
+                .run_if(resource_changed::<Opening>.or_else(any_match_filter::<Added<Drawn>>)),
         );
 }
 
 /// Take a layer away, as the player does.
 #[cfg(test)]
 pub(crate) fn open(world: &mut World) {
-    world.resource_mut::<Layers>().off.insert(Layer::Armour);
+    world.resource_mut::<Opening>().off.insert(Layer::Armour);
 }
 
 /// The mouse goes on what `mesh` is of; whether that is a thing with words.
@@ -131,6 +175,21 @@ pub(crate) fn point_at(world: &mut World, mesh: Entity) -> bool {
     let told = thing.is_some();
     world.insert_resource(pointing::Pointed(thing));
     told
+}
+
+/// Put every layer back and the section so deep into the tank on view, 0 to 1.
+#[cfg(test)]
+pub(crate) fn cut_to(world: &mut World, depth: f32) {
+    let mut opening = world.resource_mut::<Opening>();
+    opening.off.clear();
+    opening.section.depth = depth;
+}
+
+/// Turn the turret `traverse` degrees to the left and the gun `elevation` up.
+#[cfg(test)]
+pub(crate) fn lay(world: &mut World, traverse: f32, elevation: f32) {
+    let mut motion = world.resource_mut::<Motion>();
+    (motion.traverse, motion.elevation) = (traverse, elevation);
 }
 
 /// Where each node a tank of `kind` can have belongs.
@@ -145,12 +204,14 @@ fn spots(kind: &Kind) -> HashMap<&str, Spot> {
 fn turn(
     add: On<Add<Viewed>>,
     tanks: Query<&Kind>,
-    (mut insides, mut layers, mut card): (ResMut<Insides>, ResMut<Layers>, ResMut<card::Open>),
+    (mut insides, mut opening): (ResMut<Insides>, ResMut<Opening>),
+    (mut motion, mut card): (ResMut<Motion>, ResMut<card::Open>),
 ) {
     let kind = (tanks.get(add.entity)).expect("a tank comes on view with its `Kind`");
     let another = insides.turn_to(kind);
     if another {
-        *layers = Layers::default();
+        *opening = Opening::default();
+        *motion = Motion::default();
     }
     let mut pieces = kind.words().pieces(kind.id().year);
     let has = |part: &String| !another && pieces.any(|(spot, _)| spot.part == *part);
@@ -211,7 +272,7 @@ fn take_up_belt(
 }
 
 fn show(
-    layers: Res<Layers>,
+    opening: Res<Opening>,
     tanks: Query<&Kind, With<Viewed>>,
     mut drawn: Query<(&Drawn, &mut Visibility)>,
 ) {
@@ -221,15 +282,33 @@ fn show(
     for (drawn, mut visibility) in &mut drawn {
         let its_time = match drawn.when {
             When::Always => true,
-            When::Closed => !layers.opened(),
-            When::Opened => layers.opened(),
+            When::Closed => !opening.is_open(),
+            When::Opened => opening.is_open(),
         };
-        let part = (drawn.of.as_ref()).map(|thing| kind.words().part(&thing.spot.part));
-        let there = its_time && part.is_none_or(|part| layers.shows(part));
+        let there = its_time && (drawn.part(kind)).is_none_or(|part| opening.shows(part));
         visibility.set_if_neq(if there {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tank keeps its shade while its outside is whole: with its crew away it looks from outside as it did.
+    /// Mutant: whatever shows the inside bares the tank too.
+    #[test]
+    fn what_is_off_inside_does_not_bare_a_tank() {
+        let without = |layer| Opening {
+            off: BTreeSet::from([layer]),
+            ..default()
+        };
+        let crew = without(Layer::Crew);
+        assert_eq!((crew.is_open(), crew.is_bared()), (true, false));
+        assert!(without(Layer::Armour).is_bared());
+        assert!(!Opening::default().is_bared());
     }
 }

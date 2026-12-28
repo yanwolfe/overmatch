@@ -18,12 +18,13 @@ use bevy::window::PrimaryWindow;
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction_surface::ConstructionMaterial;
-use crate::garage::{RainMaterial, YardMaterial};
+use crate::garage::{RainMaterial, ShadeMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
 use crate::kind::{Look, Looks};
 use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
+use crate::tank_cut::CutMaterial;
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_surface::coat::Coats;
@@ -60,7 +61,12 @@ const MATERIALS: [Known; 8] = [
 ];
 
 /// The Garage's own, which its test must show (`garage::room_tests`).
-const GARAGE: [Known; 2] = [known::<YardMaterial>(), known::<RainMaterial>()];
+const GARAGE: [Known; 4] = [
+    known::<YardMaterial>(),
+    known::<RainMaterial>(),
+    known::<CutMaterial>(),
+    known::<ShadeMaterial>(),
+];
 
 /// What a mesh asks a view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

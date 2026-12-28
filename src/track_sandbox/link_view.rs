@@ -15,6 +15,7 @@
 use bevy::prelude::*;
 
 use crate::kind::{Kind, Look};
+use crate::tank_slot::Slot;
 use crate::track::belt_draw::BeltAssets;
 use crate::track::link_view::{BeltFrames, ShoeBelt, Stragglers, spawn_belt};
 
@@ -50,7 +51,7 @@ struct LinkPool(PerSide<Option<Entity>>);
 /// it.
 fn sync_link_pool(
     mut commands: Commands,
-    look: Query<&Look>,
+    shown: Query<(&Look, &Slot)>,
     hull: Query<(Entity, &Kind), With<Hull>>,
     mut belts: Query<&mut BeltFrames>,
     mut assets: BeltAssets,
@@ -58,14 +59,14 @@ fn sync_link_pool(
 ) {
     let (hull, kind) = hull.single().expect(ONE_HULL);
     let geom = kind.running_gear().geometry();
-    let look = (look.single()).expect("the sandbox shows one tank model");
+    let (look, tank) = (shown.single()).expect("the sandbox shows one tank model");
     let (shoes, want) = (look.shoes(), geom.link_count);
     for side in Side::ALL {
         let slot = pool.0.get_mut(side);
         match *slot {
             None => {
                 let frames = BeltFrames::new(shoes.frame(side), geom.link_center_x(side), want);
-                let draw = assets.draw(shoes, side, &frames);
+                let draw = assets.draw(shoes, side, &frames, tank);
                 *slot = Some(spawn_belt(&mut commands, look, side, hull, frames, draw));
             }
             Some(belt) => {
@@ -76,7 +77,7 @@ fn sync_link_pool(
                     continue;
                 }
                 frames.resize(want);
-                let draw = assets.draw(shoes, side, &frames);
+                let draw = assets.draw(shoes, side, &frames, tank);
                 commands.entity(belt).insert(draw);
             }
         }

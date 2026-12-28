@@ -23,6 +23,7 @@ use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::garage::{self, Garage, Step};
 use crate::overlay::look;
+use crate::settings::scroll;
 use crate::shell_choice::ShellChoice;
 use crate::tank_viewer;
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts, font};
@@ -131,6 +132,8 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
             FlowScoped(Flow::Lobby),
             garage::BareRoom,
             Node {
+                // A root in the flow is as high as its content where that is higher than the window.
+                position_type: PositionType::Absolute,
                 width: FILL_PARENT,
                 height: FILL_PARENT,
                 flex_direction: FlexDirection::Column,
@@ -147,7 +150,7 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
 }
 
 /// Above the strip: title, version and the card of a tank's part on the left; on the right the region list
-/// and under it the tank's layers, for which it leaves room.
+/// and under it the tank's layers. Each scrolls where the window is too low for it, and the list stays in view.
 fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     let look = &look::get().lobby;
     screen
@@ -194,21 +197,26 @@ fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 ..column
             };
             let mut right = upper.spawn((Pickable::IGNORE, right));
-            right.with_child((
-                LobbyList,
-                Node {
-                    width: Val::Px(look.list_width_px.0),
-                    min_height: Val::ZERO,
-                    padding: UiRect::all(Val::Px(look.list_padding_px.0)),
-                    border_radius: BorderRadius::all(Val::Px(look.list_radius_px.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(look.list_row_gap_px.0),
-                    overflow: Overflow::clip_y(),
-                    ..default()
-                },
-                BackgroundColor(MODAL_BG),
-            ));
-            right.with_children(|right| tank_viewer::panel(right, fonts));
+            right.with_children(|right| {
+                right
+                    .spawn((
+                        LobbyList,
+                        Node {
+                            width: Val::Px(look.list_width_px.0),
+                            max_height: Val::Percent(look.list_most_percent.0),
+                            flex_shrink: 0.0,
+                            padding: UiRect::all(Val::Px(look.list_padding_px.0)),
+                            border_radius: BorderRadius::all(Val::Px(look.list_radius_px.0)),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(look.list_row_gap_px.0),
+                            overflow: Overflow::scroll_y(),
+                            ..default()
+                        },
+                        BackgroundColor(MODAL_BG),
+                    ))
+                    .observe(scroll);
+                tank_viewer::panel(right, fonts);
+            });
         });
 }
 
@@ -763,6 +771,8 @@ pub(super) fn clicked(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ui::{ComputedNode, UiGlobalTransform};
+
     use super::*;
     use crate::kind::Kind;
 
@@ -772,6 +782,52 @@ mod tests {
         assert_eq!(printable("Zürich, Österreich"), "Zurich, Osterreich");
         assert_eq!(printable("東京"), "??");
         assert_eq!(printable("plain ASCII ~"), "plain ASCII ~");
+    }
+
+    /// JOIN stays in the window, however low that is for what stands above it, or a player with a small one could
+    /// not join a match. Fixture: a window lower than the tank's layers and the strip under them.
+    #[test]
+    fn join_stays_in_a_window_too_low_for_what_is_above_it() {
+        const HEIGHT: u32 = 600;
+        let lineup = Lineup::of_every_shipped_kind();
+        let garage = Garage::of(lineup.deal(0).share());
+        let window = Window {
+            resolution: bevy::window::WindowResolution::new(1280, HEIGHT),
+            ..default()
+        };
+        let mut app = App::new();
+        app.add_plugins(crate::gpu_less_default_plugins(Some(window)))
+            .add_plugins((crate::ui_font::plugin, crate::flow::plugin))
+            .insert_resource(lineup)
+            .insert_resource(garage)
+            .add_systems(Startup, |mut commands: Commands| {
+                commands.spawn(Camera2d);
+            });
+        // A closed local port: the list waits for no location.
+        super::super::install(&mut app, "http://127.0.0.1:9");
+        while app.plugins_state() == bevy::app::PluginsState::Adding {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        app.finish();
+        app.cleanup();
+        app.update();
+        (app.world_mut().resource_mut::<NextState<Flow>>()).set(Flow::Lobby);
+        // The panel's rows have heights of their own, so no font needs to have landed.
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut nodes = world.query::<&ComputedNode>();
+        assert!(
+            (nodes.iter(world)).any(|node| node.content_size.y > node.size.y + 1.0),
+            "the fixture's window has room for all"
+        );
+        let mut targets = world.query::<(&Target, &ComputedNode, &UiGlobalTransform)>();
+        let (_, node, lies) = (targets.iter(world))
+            .find(|(target, ..)| **target == Target::Join)
+            .expect("the strip has its button");
+        let lowest = lies.translation.y + node.size.y / 2.0;
+        assert!(node.size.y > 0.0 && lowest <= HEIGHT as f32, "{lowest}");
     }
 
     /// A player reads which tank they bring, in which year and which paint where it has several, and

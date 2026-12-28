@@ -1,20 +1,26 @@
 //! The card of a part: what it is, its figures and where its shape is from. It stays until it is closed,
-//! another part is clicked or the part is taken away.
+//! another part is clicked or nothing of the part is left.
 
-use bevy::input::mouse::MouseScrollPixelsPerLine;
+use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
 use super::look::{self, colour};
-use super::{Layers, Viewed};
+use super::moving::Joint;
+use super::section::{Cut, Plane, Sectioned};
+use super::{Drawn, Opening, Viewed};
 use crate::kind::Kind;
 use crate::kind::words::{Part, Sure, filled};
+use crate::settings::scroll;
 use crate::ui_font::{TEXT, UiFonts, font};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Open>().add_systems(
-        Update,
+        SpawnScene,
         (
-            close.run_if(resource_changed::<Layers>),
+            close.after(Sectioned).run_if(
+                resource_changed::<Opening>
+                    .or_else(any_match_filter::<(With<Joint>, Changed<GlobalTransform>)>),
+            ),
             write.run_if(resource_changed::<Open>.or_else(any_match_filter::<Added<Viewed>>)),
         )
             .chain(),
@@ -79,10 +85,24 @@ pub(crate) fn card(beside: &mut ChildSpawnerCommands) {
         .observe(scroll);
 }
 
-/// The card goes with the last layer its part is in.
-fn close(layers: Res<Layers>, tanks: Query<&Kind, With<Viewed>>, mut open: ResMut<Open>) {
-    let part = open.part().zip(tanks.iter().next());
-    if part.is_some_and(|(part, kind)| !layers.shows(kind.words().part(part))) {
+/// The card goes with the last layer its part is in, and once the section has taken all of the part.
+fn close(
+    (opening, plane): (Res<Opening>, Res<Plane>),
+    tanks: Query<&Kind, With<Viewed>>,
+    drawn: Query<(&Drawn, &GlobalTransform, &Aabb, Has<Cut>)>,
+    mut open: ResMut<Open>,
+) {
+    let Some((part, kind)) = open.part().zip(tanks.iter().next()) else {
+        return;
+    };
+    let is_left = drawn.iter().any(|(drawn, stands, bounds, cut)| {
+        let of = drawn
+            .of
+            .as_ref()
+            .is_some_and(|thing| thing.spot.part == *part);
+        of && (!cut || plane.leaves(stands, bounds))
+    });
+    if !is_left || !opening.shows(kind.words().part(part)) {
         *open = Open::default();
     }
 }
@@ -124,7 +144,7 @@ fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: 
             TextColor(ink),
         )
     };
-    let about = part.card.as_ref();
+    let about = kind.words().card(part);
 
     card.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,
@@ -235,18 +255,4 @@ fn press(click: On<PointerClick>, presses: Query<&Press>, mut open: ResMut<Open>
             }
         }
     }
-}
-
-/// The wheel over a card longer than its room. Bevy holds what it draws to the text, and not the place
-/// kept here, which would first have to be wound back.
-fn scroll(
-    scroll: On<PointerScroll>,
-    line: Res<MouseScrollPixelsPerLine>,
-    mut cards: Query<(&ComputedNode, &mut ScrollPosition), With<Card>>,
-) {
-    let (card, mut at) = (cards.get_mut(scroll.entity)).expect("only the card is watched");
-    let scale = card.inverse_scale_factor();
-    let most = ((card.content_size().y - card.size().y) * scale).max(0.0);
-    let by = scroll.to_lines(&line).y * look::get().card.text_px.0.0;
-    at.0.y = (at.0.y - by).clamp(0.0, most);
 }

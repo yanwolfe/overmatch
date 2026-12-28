@@ -52,6 +52,9 @@ mod construction_surface;
 /// How hard two bodies stop each other on impact (the game's environment destruction): the
 /// elastic contact law a landing reads.
 mod contact_law;
+/// What a tank leaves of the sky's light under and beside it and in its own nooks. View-only. See the
+/// module doc.
+mod contact_shade;
 /// What the physics solver moved through each contact, per step (the game's environment
 /// destruction): the reading landings take. Mounted by `SimPlugin`.
 mod contact_transfer;
@@ -222,6 +225,8 @@ mod state;
 /// gives it its factor. Which nodes are armour is the tank sheet's declaration, never this lookup.
 mod substances;
 mod tank;
+/// A plane that takes a part of a drawn tank away. View-only. See the module doc.
+mod tank_cut;
 /// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
 mod tank_slot;
 /// A tank's drawn surface: each material's visual from the shared library, then the paint, camouflage

@@ -31,8 +31,12 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-import super::tank_tag::{tank_tag, FRAME_TURRET};
+import super::contact::{part_open, under_sky};
+import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
 import super::terrain_shadow::visibility;
+
+@if(TANK_CUT)
+import super::tank_cut::{cut_face, is_unseen, to_cut_face};
 
 struct TankSurfaceParams {
     // rgb: the grain's second colour, linear. a: the share of the surface it holds.
@@ -270,6 +274,8 @@ fn numbered(colour: vec3<f32>, slot: u32, p: vec3<f32>, n: vec3<f32>, dpx: vec3<
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+@if(TANK_CUT)
+    let face = cut_face(in.world_position.xyz);
     // The standard half: the material's factors (white and 1 under a pack, the visual's own on a
     // finish), bevy's own normal preparation and every non-texture parameter.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -399,9 +405,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.metallic = metallic;
     pbr_input.diffuse_occlusion *= occlusion;
     pbr_input.N = normalize(transpose(local_m3) * (transpose(rest_from_local) * normal));
+@if(TANK_CUT) {
+    // After every derivative: none may follow a discard.
+    if is_unseen(in.world_position.xyz, is_front, face) {
+        discard;
+    }
+    if !is_front {
+        to_cut_face(&pbr_input, face);
+    }
+}
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
+    under_sky(&pbr_input, part_open(tag.slot, rides_turret(tag), pbr_input.world_position.xyz, pbr_input.N, surface_sampler));
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);

@@ -477,7 +477,10 @@ fn prepare_constraint(
             #[cfg(test)]
             effective_mass: point.normal_part.effective_mass,
             closing_speed: -point.normal_speed,
-            gap: point.initial_separation,
+            // Avian stores a point's separation less its anchors' own along the normal, which each
+            // solve adds back (`ContactConstraint::solve`). A belt's row starts at the belt
+            // (`run_face::datum`).
+            gap: point.initial_separation + (point.anchor2 - point.anchor1).dot(constraint.normal),
             friction: constraint.friction,
         });
         running.push(Running {
@@ -696,7 +699,7 @@ mod tests {
 
     use avian3d::prelude::{
         Collider, ColliderDensity, ComputedMass, ConstantForce, Friction, Gravity, LinearVelocity,
-        Physics, Restitution, RigidBody, SleepingDisabled,
+        Physics, Restitution, RigidBody, SleepingDisabled, SpeculativeCcd,
     };
     use bevy::time::TimeUpdateStrategy;
 
@@ -1026,7 +1029,6 @@ mod tests {
                             assert_eq!(point.normal, constraint.normal);
                             assert_eq!(point.effective_mass, solver.normal_part.effective_mass);
                             assert_eq!(point.closing_speed, -solver.normal_speed);
-                            assert_eq!(point.gap, solver.initial_separation);
                         }
                         orders.insert(body1 == fixed);
                         observed = true;
@@ -1072,6 +1074,65 @@ mod tests {
         }
         assert_eq!(orders, [false, true].into_iter().collect());
     }
+
+    /// A POINT'S GAP IS THE DISTANCE BETWEEN THE TWO SURFACES THERE, wherever the bodies' centres
+    /// lie: a body closing at `v` from `h` away is due `h / v` after the step's start, by which a
+    /// landing tells the points that struck together from those still clear (`debris::crumble`'s
+    /// `due`). Mutants: the separation Avian stores, off by the centres' distance along the normal
+    /// (here 3 m); the penetration, its sign turned. Fixture: a 6 m bar flying end on into the
+    /// wall, square and leaning, where its upper and lower corners are 2 cm apart.
+    #[test]
+    fn a_points_gap_is_the_distance_between_the_surfaces_there() {
+        const FACE_X: f32 = -0.25; // `wall`'s face toward −x.
+        let (half, speed) = (Vec3::new(3.0, 0.5, 0.5), 4.0);
+        for lean in [0.0, 0.02] {
+            let mut app = world(1.0);
+            wall(&mut app);
+            let start = Vec3::new(FACE_X - half.x - 0.3, 0.0, 0.0);
+            let bar = app
+                .world_mut()
+                .spawn((
+                    Transform::from_translation(start).with_rotation(Quat::from_rotation_z(lean)),
+                    RigidBody::Dynamic,
+                    Collider::cuboid(2.0 * half.x, 2.0 * half.y, 2.0 * half.z),
+                    ColliderDensity(1000.0),
+                    LinearVelocity(Vec3::X * speed),
+                    // Met while still clear, as a swept pair is.
+                    SpeculativeCcd::default(),
+                ))
+                .id();
+            app.update();
+            let mut heights = Vec::new();
+            for _ in 0..8 {
+                let at = app.world().get::<Position>(bar).expect("a body").0;
+                let turn = app.world().get::<Rotation>(bar).expect("a body").0;
+                app.update();
+                for point in (app.world().resource::<ContactTransfers>().groups()).flatten() {
+                    let side = (turn.inverse() * (point.point - at)).signum();
+                    let height = FACE_X - (at + turn * (half * side)).x;
+                    let (due, true_due) = (point.gap / point.closing_speed, height / speed);
+                    assert!(
+                        (point.gap - height).abs() <= 1e-5 && (due - true_due).abs() <= 1e-5,
+                        "lean {lean}: a corner {height} m from the wall reads {} m, due after \
+                         {due} s and not {true_due} s",
+                        point.gap
+                    );
+                    heights.push(height);
+                }
+                if !heights.is_empty() {
+                    break;
+                }
+            }
+            let nearest = heights.iter().copied().fold(f32::INFINITY, f32::min);
+            assert!(
+                nearest > 0.0,
+                "lean {lean}: met clear of the wall, {heights:?}"
+            );
+            let apart = heights.iter().any(|height| height - nearest > 0.01);
+            assert_eq!(apart, lean != 0.0, "{heights:?}");
+        }
+    }
+
     /// Destruction-model load readers need the actual exchange from finite surfaces too. A
     /// scaled custom warm start updates its accumulator, so subtracting an unapplied share again
     /// makes the reading disagree with the rigid body's momentum.

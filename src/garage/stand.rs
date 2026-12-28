@@ -9,15 +9,16 @@ use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use super::Garage;
 use super::room::{self, Room};
-use super::shade::Shades;
 use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::geometry_lod::SourceDetail;
 use crate::kind::livery::WornPaint;
+use crate::kind::look::WITH_ITS_SCENE;
 use crate::kind::{Kind, KindId, Look, Looks};
 use crate::render_policy::VisualScope;
 use crate::spec::Feed;
 use crate::tank::loading::ShellSupply;
+use crate::tank_slot::Slot;
 use crate::tank_viewer::{Carried, Viewed};
 use crate::track::resting::RestingBelts;
 use crate::track::rig_geom::RigGeom;
@@ -26,6 +27,11 @@ use crate::track::side::Side;
 /// The root of the tank that stands in the Garage.
 #[derive(Component)]
 pub(crate) struct OnStand;
+
+/// The picked tank stands there with its shells aboard. Whoever picks one in `Update` does so before this, or
+/// the shells of the next go aboard the last.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct SetDown;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_observer(settle)
@@ -37,6 +43,7 @@ pub(super) fn plugin(app: &mut App) {
                 load.run_if(resource_changed::<Garage>.or_else(any_match_filter::<Added<OnStand>>)),
             )
                 .chain()
+                .in_set(SetDown)
                 .run_if(in_state(Flow::Lobby)),
         );
 }
@@ -48,7 +55,6 @@ pub(super) fn set_down(
     garage: Res<Garage>,
     looks: Res<Looks>,
     places: Res<Places>,
-    shades: Res<Shades>,
     standing: Query<(Entity, &Kind, &WornPaint), With<OnStand>>,
     mut commands: Commands,
 ) {
@@ -62,7 +68,7 @@ pub(super) fn set_down(
         }
         commands.entity(tank).despawn();
     }
-    let mut tank = commands.spawn((
+    commands.spawn((
         Name::new("Garage tank"),
         OnStand,
         Viewed,
@@ -75,7 +81,6 @@ pub(super) fn set_down(
         places.of(picked).stands,
         Visibility::default(),
     ));
-    tank.with_child(shades.under(picked));
 }
 
 /// Put the shells picked for the tank aboard it, as it would go into battle with them.
@@ -93,14 +98,15 @@ fn load(garage: Res<Garage>, standing: Query<Entity, With<OnStand>>, mut command
 fn settle(
     ready: On<WorldInstanceReady>,
     scenes: Res<WorldInstanceSpawner>,
-    stands: Query<(&Kind, &Look), With<OnStand>>,
+    stands: Query<(&Kind, Option<(&Look, &Slot)>), With<OnStand>>,
     names: Query<&Name>,
     mut belts: RestingBelts,
     mut commands: Commands,
 ) {
-    let Ok((kind, look)) = stands.get(ready.entity) else {
+    let Ok((kind, shown)) = stands.get(ready.entity) else {
         return; // A scene that stands elsewhere.
     };
+    let (look, slot) = shown.expect(WITH_ITS_SCENE);
     let landed: Vec<Entity> = scenes.iter_instance_entities(ready.instance_id).collect();
     for &node in &landed {
         let proxy = (names.get(node)).is_ok_and(|name| crate::tank::proxy_of(kind, name).is_some());
@@ -108,7 +114,7 @@ fn settle(
             commands.entity(node).insert(Visibility::Hidden);
         }
     }
-    belts.hang(ready.entity, &landed, kind, look);
+    belts.hang(ready.entity, &landed, kind, look, slot);
 }
 
 /// Where each tank of the lineup stands, by [`Kind::id`].

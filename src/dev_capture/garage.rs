@@ -78,6 +78,7 @@ pub(crate) fn garage_plugin(app: &mut App) {
                 .chain()
                 .before(capture)
                 .before(crate::shell_choice::fit)
+                .before(garage::SetDown)
                 .in_set(clock::Cues),
         );
 }
