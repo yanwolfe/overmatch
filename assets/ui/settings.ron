@@ -87,7 +87,7 @@
         card_padding_px: (24.0, Taste("settings page: card padding px")),
         card_row_gap_px: (6.0, Taste("settings page: card row gap px")),
         card_max_height_percent: (90.0, Taste("settings page: leave scrim and clipped-row scrolling affordance; MEASURED 11 rows at UI 75/100/150 percent need 506/666/1000 logical px against a 720 px window")),
-        wheel_line_px: (40.0, Taste("settings page: one LINE-unit wheel notch scrolls roughly one readable row")),
+        wheel_line_px: (40.0, Taste("settings page, and every list the wheel scrolls: one LINE-unit wheel notch scrolls roughly one readable row")),
         card_radius_px: (6.0, Taste("settings page: card radius px")),
         title_font_px: (30.0, Taste("settings page: title font px")),
         title_bottom_margin_px: (10.0, Taste("settings page: title bottom margin px")),

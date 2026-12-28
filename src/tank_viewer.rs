@@ -1,12 +1,13 @@
-//! Looking at a tank: its layers there or not, what lies inside it, and what each part of it is.
+//! Looking at a tank: its layers there or not, a section through it, what lies inside it, and what each part
+//! of it is.
 //!
 //! It knows no tank and no screen. Whoever shows a tank puts [`Viewed`] and [`Carried`] on its root beside
 //! its `Kind`, lays out [`panel`], [`card`] and [`tip`], writes the player's line of sight to [`Sight`] and
 //! tells a click as [`Pick`]. One tank is on view at a time.
 //!
 //! - What a part is, and which layers it is in, is the tank's own data (`kind::words`).
-//! - A closed tank is drawn as its own model has it, and nothing of its inside. With a layer off it is
-//!   opened: the inside ([`inside`]) is drawn too, in place of the model's own nodes it draws better.
+//! - A closed tank is drawn as its own model has it, and nothing of its inside. With a layer off or a section
+//!   in it is opened: the inside ([`inside`]) is drawn too, in place of the model's own nodes it draws better.
 //! - Nothing moves, hides or turns see-through by itself.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -26,6 +27,7 @@ mod inside;
 mod look;
 mod panel;
 mod pointing;
+mod section;
 mod stowage;
 
 pub(crate) use card::card;
@@ -48,18 +50,20 @@ struct Landed;
 
 /// What the player has taken away.
 #[derive(Resource, Default)]
-struct Layers {
+struct Opening {
+    /// The layers that are not there.
     off: BTreeSet<Layer>,
+    section: section::Section,
 }
 
-impl Layers {
+impl Opening {
     fn shows(&self, part: &Part) -> bool {
         part.layers.iter().any(|layer| !self.off.contains(layer))
     }
 
     /// Whether the tank's inside can be seen.
-    fn opened(&self) -> bool {
-        !self.off.is_empty()
+    fn is_open(&self) -> bool {
+        !self.off.is_empty() || self.section.depth > 0.0
     }
 }
 
@@ -85,6 +89,13 @@ struct Drawn {
     when: When,
 }
 
+impl Drawn {
+    fn part<'a>(&self, kind: &'a Kind) -> Option<&'a Part> {
+        let thing = self.of.as_ref()?;
+        Some(kind.words().part(&thing.spot.part))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum When {
     Always,
@@ -95,12 +106,13 @@ enum When {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.init_resource::<Layers>()
+    app.init_resource::<Opening>()
         .add_plugins((
             inside::plugin,
             panel::plugin,
             card::plugin,
             pointing::plugin,
+            section::plugin,
         ))
         .add_observer(turn)
         .add_observer(take_up)
@@ -114,14 +126,14 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(
             SpawnScene,
             show.after(inside::Stowed)
-                .run_if(resource_changed::<Layers>.or_else(any_match_filter::<Added<Drawn>>)),
+                .run_if(resource_changed::<Opening>.or_else(any_match_filter::<Added<Drawn>>)),
         );
 }
 
 /// Take a layer away, as the player does.
 #[cfg(test)]
 pub(crate) fn open(world: &mut World) {
-    world.resource_mut::<Layers>().off.insert(Layer::Armour);
+    world.resource_mut::<Opening>().off.insert(Layer::Armour);
 }
 
 /// The mouse goes on what `mesh` is of; whether that is a thing with words.
@@ -131,6 +143,14 @@ pub(crate) fn point_at(world: &mut World, mesh: Entity) -> bool {
     let told = thing.is_some();
     world.insert_resource(pointing::Pointed(thing));
     told
+}
+
+/// Put every layer back and the section so deep into the tank on view, 0 to 1.
+#[cfg(test)]
+pub(crate) fn cut_to(world: &mut World, depth: f32) {
+    let mut opening = world.resource_mut::<Opening>();
+    opening.off.clear();
+    opening.section.depth = depth;
 }
 
 /// Where each node a tank of `kind` can have belongs.
@@ -145,12 +165,12 @@ fn spots(kind: &Kind) -> HashMap<&str, Spot> {
 fn turn(
     add: On<Add<Viewed>>,
     tanks: Query<&Kind>,
-    (mut insides, mut layers, mut card): (ResMut<Insides>, ResMut<Layers>, ResMut<card::Open>),
+    (mut insides, mut opening, mut card): (ResMut<Insides>, ResMut<Opening>, ResMut<card::Open>),
 ) {
     let kind = (tanks.get(add.entity)).expect("a tank comes on view with its `Kind`");
     let another = insides.turn_to(kind);
     if another {
-        *layers = Layers::default();
+        *opening = Opening::default();
     }
     let mut pieces = kind.words().pieces(kind.id().year);
     let has = |part: &String| !another && pieces.any(|(spot, _)| spot.part == *part);
@@ -211,7 +231,7 @@ fn take_up_belt(
 }
 
 fn show(
-    layers: Res<Layers>,
+    opening: Res<Opening>,
     tanks: Query<&Kind, With<Viewed>>,
     mut drawn: Query<(&Drawn, &mut Visibility)>,
 ) {
@@ -221,11 +241,10 @@ fn show(
     for (drawn, mut visibility) in &mut drawn {
         let its_time = match drawn.when {
             When::Always => true,
-            When::Closed => !layers.opened(),
-            When::Opened => layers.opened(),
+            When::Closed => !opening.is_open(),
+            When::Opened => opening.is_open(),
         };
-        let part = (drawn.of.as_ref()).map(|thing| kind.words().part(&thing.spot.part));
-        let there = its_time && part.is_none_or(|part| layers.shows(part));
+        let there = its_time && (drawn.part(kind)).is_none_or(|part| opening.shows(part));
         visibility.set_if_neq(if there {
             Visibility::Inherited
         } else {
