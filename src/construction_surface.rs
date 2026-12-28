@@ -169,7 +169,7 @@ fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
 }
 
 /// Laid out as `assets/shaders/construction_bindings.wesl` declares it.
-#[derive(ShaderType, Reflect, Debug, Clone, Default)]
+#[derive(ShaderType, Reflect, Debug, Clone)]
 pub(crate) struct SurfaceParams {
     /// The secondary pack's repeats per metre.
     pub secondary_per_m: f32,
@@ -868,30 +868,14 @@ pub(crate) mod tests {
         (kept / f64::from(inside)) as f32
     }
 
-    /// THE SHADER READS THE PARAMETERS THE CPU WRITES: same fields, same order. Nothing else holds the
-    /// two declarations together, so two numbers swapped on one side alone cut every twig at its
+    /// THE SHADER READS THE PARAMETERS THE CPU WRITES: same fields, same order, same types. Nothing else
+    /// holds the two declarations together, so two numbers swapped on one side alone cut every twig at its
     /// roughness.
     #[test]
     fn the_parameters_are_laid_out_as_the_shader_reads_them() {
-        use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+        use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
         let read = wgsl_lanes(&shader("construction_bindings.wesl"), "SurfaceParams");
-        let (names, types): (Vec<String>, Vec<String>) = read.into_iter().unzip();
-        assert_eq!(rust_lanes(&SurfaceParams::default()), names);
-        let numbers = [
-            "f32",
-            "f32",
-            "u32",
-            "f32",
-            "f32",
-            "u32",
-            "f32",
-            "f32",
-            "f32",
-            "f32",
-            "vec3<f32>",
-            "array<vec4<f32>, 6>",
-        ];
-        assert_eq!(types, numbers);
+        assert_eq!(typed_lanes::<SurfaceParams>(), read);
     }
 
     /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. A shipped twig picture is one linear channel

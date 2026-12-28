@@ -251,6 +251,7 @@ pub(crate) mod gpu_layout_tests {
     use std::mem::size_of;
 
     use bevy::math::Vec4;
+    use bevy::reflect::{TypeInfo, Typed};
     use bevy::render::render_resource::ShaderType;
 
     use super::{billboard::VfxParams, trail::TrailParams};
@@ -298,6 +299,36 @@ pub(crate) mod gpu_layout_tests {
             }
         }
         lanes
+    }
+
+    /// The `(name, type)` of every field of a reflected struct, in declaration order, each type as WGSL
+    /// writes it: what [`wgsl_lanes`] reads of the shader's half.
+    pub(crate) fn typed_lanes<T: Typed>() -> Vec<(String, String)> {
+        let lanes = (T::type_info().as_struct()).expect("a uniform is a struct with named fields");
+        (lanes.iter())
+            .map(|lane| {
+                let rust = lane
+                    .type_info()
+                    .expect("a uniform's field is no dynamic type");
+                (lane.name().to_owned(), wgsl_type(rust))
+            })
+            .collect()
+    }
+
+    fn wgsl_type(rust: &TypeInfo) -> String {
+        if let TypeInfo::Array(array) = rust {
+            let item = array
+                .item_info()
+                .expect("a uniform's array holds no dynamic type");
+            return format!("array<{}, {}>", wgsl_type(item), array.capacity());
+        }
+        match rust.type_path() {
+            number @ ("f32" | "u32") => number,
+            "glam::Vec3" => "vec3<f32>",
+            "glam::Vec4" => LANE_WGSL,
+            other => panic!("say here how WGSL writes `{other}`"),
+        }
+        .to_owned()
     }
 
     /// The `(name, type)` of every field of `struct <name>` in a WGSL source, in declaration order.
