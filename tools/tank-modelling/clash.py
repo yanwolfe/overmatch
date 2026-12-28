@@ -94,7 +94,8 @@ class Pair:
         for k in self.K:
             d = t.drivers[k]; F = [abs(t.nodes[n]['by'][k]) if t.nodes[n]['how'] == 'turn' else 0 for n in self.a + self.b if k in t.nodes[n]['by']]; self.lo[k], self.hi[k] = d['min'], d['max']; turn = 360 / min(F) * (1 + (len(set(F)) > 1)) if min(F) else math.inf
             if d['max'] - d['min'] > turn: self.lo[k], self.hi[k] = 0, turn                       # what spins is done after one turn
-        if 'Hoses' in (A, B) and 'deck' in self.K: self.hi['deck'] = 0                             # they are taken off before the lid under them opens
+        for n in self.a + self.b:
+            if (k := t.nodes[n].get('off')) in self.hi: self.lo[k] = self.hi[k] = 0                     # it is taken off as soon as that driver leaves 0
     def put(self, at): return run(self.t, self.b, at).inverted() @ run(self.t, self.a, at)
     def among(self):
         """The pairs of pieces that can come near each other at all: rings about the axis of the outermost joint that turns the furthest, against each other."""

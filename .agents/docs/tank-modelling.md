@@ -84,7 +84,7 @@ The owner found a dozen slips in our two tanks by eye. These rules catch their k
 
 It finds what a script can of all but 2 and 8, in about four minutes, worst first; for rule 6 it tries every two parts that move against each other over all positions of the joints between them: part, node, driver, position, millimetres. Those two are for the eye. The sheet helps it: each layer alone, then each joint at rest and at both ends, what moves in orange. For rule 2, lay the sheets of two years side by side.
 
-**Done when** every line of the report is mended or named with its cause (`--bends` names what gives way, such as a whip aerial), and every joint on the sheet has been looked at.
+**Done when** every line of the report is mended or named with its cause (`--bends` names what gives way, such as a whip aerial; `off: "<driver>"` on a rig node says that it is taken off before that driver moves), and every joint on the sheet has been looked at.
 
 ## 6. Show the owner
 
