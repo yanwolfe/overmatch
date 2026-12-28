@@ -172,10 +172,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     if surface.barked == 1u && (timber || walled) {
         // A bare face's grain runs along its u, a limb along the v of its bark.
         let at = select(in.uv.yx, in.uv, timber);
+        let split = split_wood(at, footprint);
         pbr_input.material.base_color = vec4(
-            pbr_bindings::material.base_color.rgb * split_wood(at, footprint),
+            pbr_bindings::material.base_color.rgb * split.colour,
             pbr_input.material.base_color.a);
         pbr_input.N = pbr_input.world_normal;
+        if timber {
+            let across = cross(pbr_input.world_normal, in.world_tangent.xyz) * in.world_tangent.w;
+            pbr_input.N = normalize(pbr_input.world_normal - split.slope * across);
+        }
         pbr_input.diffuse_occlusion = vec3(1.0);
         pbr_input.material.perceptual_roughness = surface.wood_roughness;
         pbr_input.material.metallic = 0.0;

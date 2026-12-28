@@ -2,5 +2,5 @@
 // And of the wood under it, where the tree breaks.
 (
     metres_per_repeat: ((1.0, 1.0), Derived("the size the script that joins the picture lays it out at: `trees/` in the repository overmatch-art")),
-    wood_linear: ((0.74, 0.63, 0.42), Taste("a fresh break of lime: cream. Its wood is described as pale white to cream: https://www.wood-database.com/european-lime/")),
+    wood_linear: ((0.74, 0.63, 0.42), Taste("lime, sawn and dry: cream. Its wood is described as pale white to cream: https://www.wood-database.com/european-lime/")),
 )

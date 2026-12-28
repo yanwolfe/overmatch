@@ -144,7 +144,7 @@ pub(crate) struct OwnSurface {
 struct Bark {
     /// Across the limb and along it: a pack need not be square.
     metres_per_repeat: Sourced<Positives>,
-    /// The kind's wood where a break or a hole bares it.
+    /// The kind's wood: a sawn face of it, dry and lit whole. A break shows it darker ([`own`]).
     wood_linear: Sourced<Albedo>,
 }
 
@@ -186,7 +186,8 @@ pub(crate) struct SurfaceParams {
     pub fibre_m: f32,
     pub fibre_run_m: f32,
     pub fibre_shade: f32,
-    /// [`Bark::wood_linear`]; black on the shared material, which draws none.
+    pub fibre_relief: f32,
+    /// The kind's wood as a break shows it ([`own`]); black on the shared material, which draws none.
     pub wood: Vec3,
     /// The primary lane's visual's break records, then the secondary's
     /// ([`crate::construction::view::break_params`]).
@@ -308,7 +309,7 @@ pub(crate) fn own(
     let per_m = bark.metres_per_repeat.0.0.recip();
     worn.base = primary_half(server, loads, &brings.bark, per_m);
     worn.extension.params.barked = 1;
-    worn.extension.params.wood = bark.wood_linear.0.0;
+    worn.extension.params.wood = bark.wood_linear.0.0 * crate::vfx::construction_wood().split_light;
     let Some(twigs) = &brings.twigs else {
         return worn; // Solid wood, opaque as the shared material is.
     };
@@ -396,6 +397,7 @@ pub(crate) fn material(
                 fibre_m: wood_look.fibre_m,
                 fibre_run_m: wood_look.fibre_run_m,
                 fibre_shade: wood_look.fibre_shade,
+                fibre_relief: wood_look.fibre_relief,
                 wood: Vec3::ZERO,
                 twig_lean: twig_look.sky_lean,
                 twig_roughness: twig_look.roughness,
@@ -537,7 +539,7 @@ pub(crate) mod tests {
 
     /// EACH KIND DRAWN IN LIMBS WEARS ITS OWN BARK AND ITS OWN TWIGS: its bark in the primary lane at
     /// the metres its file states across the limb and along it, its twigs cut along its picture from
-    /// the coverage that one's file states, its bared wood in its file's colour. One without twigs is
+    /// the coverage that one's file states, its bared wood its file's colour split. One without twigs is
     /// opaque, as the shared material is: a fence costs no discard. The loading screen waits for every
     /// picture. Three kinds differ in all of it (fixture data). Mutants: the two repeats swapped; the
     /// walls' brick left on a trunk; every kind broken in one colour; a picture nothing waits for; solid
@@ -572,7 +574,8 @@ pub(crate) mod tests {
             let one = base.uv_transform.transform_point2(Vec2::new(across, along));
             assert!(one.abs_diff_eq(Vec2::ONE, 1e-6), "{name}: {one}");
             assert_eq!(extension.params.barked, 1);
-            let wood = Vec3::new(across / 4.0, 0.5, 0.25);
+            let split_light = crate::vfx::construction_wood().split_light;
+            let wood = Vec3::new(across / 4.0, 0.5, 0.25) * split_light;
             assert_eq!(extension.params.wood, wood, "{name}");
             assert_eq!(extension.params.twig_cutoff, cutoff.unwrap_or(0.0));
             let far_level = 8.0 * extension.params.twig_cutoff;

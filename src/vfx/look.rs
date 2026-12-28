@@ -408,10 +408,12 @@ pub(crate) fn construction_twigs() -> &'static ConstructionTwigs {
 }
 
 look_table! { pub(crate) ConstructionWood {
+    split_light: f32 => fraction,
     wood_roughness: f32 => fraction,
     fibre_m: f32 => positive,
     fibre_run_m: f32 => positive,
-    fibre_shade: f32 => fraction,
+    fibre_shade: f32 => nonnegative,
+    fibre_relief: f32 => nonnegative,
 }}
 pub(crate) fn construction_wood() -> &'static ConstructionWood {
     &load().construction_wood
@@ -504,10 +506,12 @@ mod tests {
             "color_srgb",
             "sky_lean",
             "roughness",
+            "split_light",
             "wood_roughness",
             "fibre_m",
             "fibre_run_m",
             "fibre_shade",
+            "fibre_relief",
             "dust_size",
         ] {
             let missing = DATA
@@ -528,7 +532,9 @@ mod tests {
             ("roughness", "1.1"),
             ("fibre_m", "0.0"),
             ("fibre_run_m", "0.0"),
-            ("fibre_shade", "1.1"),
+            ("split_light", "1.1"),
+            ("fibre_shade", "-0.1"),
+            ("fibre_relief", "-0.1"),
         ] {
             let error = parse(&with_value(field, value)).unwrap_err();
             assert!(error.contains(FILE) && error.contains(field), "{error}");

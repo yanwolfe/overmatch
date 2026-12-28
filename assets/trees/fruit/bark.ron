@@ -2,5 +2,5 @@
 // And of the wood under it, where the tree breaks.
 (
     metres_per_repeat: ((1.0, 2.2), Derived("the size the script that joins the picture lays it out at: `trees/` in the repository overmatch-art")),
-    wood_linear: ((0.46, 0.26, 0.16), Taste("a fresh break of fruit wood: reddish brown. Pear is described as pale pink or light reddish brown: https://www.wood-database.com/pear/")),
+    wood_linear: ((0.5, 0.35, 0.21), Taste("fruit wood, sawn and dry: a tan with little red, since a redder one looks pink where it is split. Pear is described as pale pink or light reddish brown: https://www.wood-database.com/pear/")),
 )
