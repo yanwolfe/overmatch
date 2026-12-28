@@ -41,20 +41,20 @@
                 Furrows(
                     crevices: (0.147, Measured("the spread about its mean of the red of the scan's `arm` picture, its crevices")),
                     crevices_m: (0.0052, Measured("the same picture drawn ever coarser: at a pixel this wide, metres, half of that spread's square is left")),
-                    // A place stands 0 on the mean, about -0.25 at the bottom of a gap and 0.6 on the highest clod.
+                    // A place stands 0 on the mean, -0.28 at the bottom of the lowest gap and 0.62 on the highest clod.
                     clods: (
-                        wide_m: (0.42, Taste("clods: metres a large one")),
-                        small_m: (0.17, Taste("clods: metres a small one, that lies on the large ones and in their gaps")),
-                        small_share: (0.4, Taste("clods: the small ones' share of how high a place stands, less than half, so the large ones give the field its shape")),
-                        rounding: (0.15, Taste("clods: how round the bottom of a gap is, on the noise's scale of 0 to 1; a sharp fold draws hard black edges in low sun and creases through the snow")),
-                        height_m: (0.1, Taste("clods: metres that 1 of that scale is high, so the highest stand some 8 cm over the gaps")),
-                        gaps: ((-0.55, 0.05), Taste("clods: how low a place stands that lies wholly in the dark of a gap, and one that lies clear of it; the first is lower than any gap, so none is black")),
-                        gaps_dark: (0.6, Taste("clods: the share of the sky's light that the dark of a gap takes; the lowest gap is half in it")),
+                        wide_m: (0.24, Taste("clods: metres a large one")),
+                        small_m: (0.08, Taste("clods: metres a small one, that lies on the large ones and in their gaps")),
+                        small_share: (0.45, Taste("clods: the small ones' share of how high a place stands, less than half, so the large ones give the field its shape")),
+                        rounding: (0.1, Taste("clods: how round the bottom of a gap is, on the noise's scale of 0 to 1; a sharp fold draws hard black edges in low sun and creases through the snow")),
+                        height_m: (0.05, Taste("clods: metres that 1 of that scale is high, so the highest stand some 4 cm over the gaps")),
+                        gaps: ((-0.35, -0.02), Taste("clods: how low a place stands that lies wholly in the dark of a gap, and one that lies clear of it; the first is lower than any gap, so none is black")),
+                        gaps_dark: (0.85, Taste("clods: the share of the sky's light that the dark of a gap takes; the lowest gap is nine tenths in it and keeps a quarter of that light")),
                         light: (
-                            swing: (0.5, Taste("ploughed field: the most by which a place is lighter or darker than the field, as a share of its albedo")),
+                            swing: (0.6, Taste("ploughed field: the most by which a place is lighter or darker than the field, as a share of its albedo")),
                             clods: (2.4, Taste("ploughed field: how far toward that a place is by how high it stands")),
                             crevices: (2.0, Taste("ploughed field: how far by the picture's own crevices, per unit of occlusion lost there")),
-                            furrows: (0.4, Taste("ploughed field: how far a furrow's crest is, and its trough the other way; the clods hide much of the furrows")),
+                            furrows: (0.55, Taste("ploughed field: how far a furrow's crest is, and its trough the other way; under a grey sky, where no sun draws their slopes, this alone lets the rows be read through the clods")),
                         ),
                     ),
                 ),
