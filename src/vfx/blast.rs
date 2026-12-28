@@ -3,13 +3,14 @@
 //! A blast is thrown once, by [`Blaster::throw`] or by a [`ShellBurst`], and never written again: all
 //! that is drawn of it follows from its age ([`draw`]). `assets/vfx/blast.ron` states one of size 1; its
 //! size is the cube root of its energy over the reference. A length grows with the size, a time and a
-//! speed with its root, light with its square, and nothing with the viewer's distance (ADR-0023).
+//! speed with its root, light with its square, and nothing with the viewer's distance (ADR-0023). Only
+//! the splinters of a flash and the life of its glow are the same at every size.
 //!
 //! What pushes the earth: the filler along the ground's normal, the round's own energy along the normal
 //! and, by the cosine of its angle to the ground, onward. So a flat solid shot throws its earth forward.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -25,8 +26,11 @@ mod draw;
 mod film;
 mod look;
 
-/// Resolution: this many show at once, the oldest going first: a bound on what one picture costs.
-const MOST: usize = 16;
+/// Resolution: this many clouds stand at once, the oldest going first: a bound on what one picture costs.
+const MOST_CLOUDS: usize = 16;
+/// Resolution: how far toward the sun a hill is looked for that hides it, m: a farther one would have to
+/// stand 900 m over the blast at the sun's 17°.
+const HILLS_M: f32 = 3000.0;
 /// Resolution: how long a clod's flight is followed for its landing, s.
 const LONGEST_FLIGHT_S: f32 = 9.0;
 
@@ -45,7 +49,7 @@ struct Blast {
     at: Vec3,
     size: f32,
     /// What it throws one by one, the largest first.
-    bits: Arc<[Bit]>,
+    bits: Vec<Bit>,
     kind: Kind,
 }
 
@@ -141,13 +145,11 @@ pub(super) struct Contact {
 impl Contact {
     /// How much of the push burns, the size of what is thrown, and which way.
     fn push(&self) -> (f32, f32, Vec3) {
-        let look = &look().earth;
-        let own = look.own_share * self.arriving_j;
+        let own = look().earth.own_share * self.arriving_j;
         let push = own + self.blast_j;
         let onward = (self.arriving.normalize_or_zero()).reject_from_normalized(self.normal);
         let way = (self.normal + onward * (own / push)).normalize();
-        let size = look.size * (push / look.reference_j).cbrt();
-        (self.blast_j / push, size, way)
+        (self.blast_j / push, size_of(push), way)
     }
 }
 
@@ -178,7 +180,7 @@ impl Blaster<'_> {
         let lit = |height: f32| {
             let from = contact.at + Vec3::Y * height * size;
             let toward = light().toward_sun;
-            (self.ground.as_ref()).is_none_or(|grid| grid.cast_ray(from, toward, 3000.0).is_none())
+            (self.ground.as_ref()).is_none_or(|grid| grid.cast_ray(from, toward, HILLS_M).is_none())
         };
         let sunlit = [1.0, 4.0, 8.0]
             .iter()
@@ -206,8 +208,12 @@ impl Blasts {
         bits: Vec<Bit>,
         kind: Kind,
     ) -> u64 {
-        if self.live.len() == MOST {
-            self.live.pop_front();
+        if matches!(kind, Kind::Earth(_)) {
+            let mut standing = (self.live.iter().enumerate())
+                .filter(|(_, blast)| matches!(blast.kind, Kind::Earth(_)));
+            if let Some((oldest, _)) = standing.nth_back(MOST_CLOUDS - 1) {
+                self.live.remove(oldest);
+            }
         }
         self.thrown += 1;
         self.live.push_back(Blast {
@@ -215,7 +221,7 @@ impl Blasts {
             since_s: time.elapsed_secs_f64(),
             at,
             size,
-            bits: bits.into(),
+            bits,
             kind,
         });
         self.thrown
@@ -247,10 +253,11 @@ impl Blast {
 
     /// How long it shows, s.
     fn stands_s(&self) -> f32 {
-        match self.kind {
-            Kind::Earth(_) => look().earth.stands_s * self.size.sqrt(),
+        let stands_s = match self.kind {
+            Kind::Earth(_) => look().earth.stands_s,
             Kind::Flash => look().flash.ends_s,
-        }
+        };
+        stands_s * self.size.sqrt()
     }
 }
 
@@ -278,7 +285,8 @@ fn clods(
             let rises = (rises + bell(dice) * look.spread_rad.1).min(steepest);
             let speed = speed * dice.range(look.slower.0, look.slower.1);
             let (smallest, largest) = look.radius_m;
-            let radius = smallest + (largest - smallest) * dice.next_f32().powf(look.rarer) * size;
+            let radius =
+                (smallest + (largest - smallest) * dice.next_f32().powf(look.rarer)) * size;
             let leaves = ground_up
                 * Vec3::new(
                     rises.cos() * round.cos(),
@@ -317,7 +325,7 @@ fn flash(
     mut commands: Commands,
 ) {
     let look = &look().flash;
-    let size = look_size(burst.blast_j);
+    let size = size_of(burst.blast_j);
     // Its middle stands clear of the ground it burst on; one in the air or on a wall is where it is.
     let ground = (blaster.ground.as_ref()).map_or(burst.position.y, |grid| {
         grid.height_at(burst.position.x, burst.position.z)
@@ -361,17 +369,17 @@ fn flash(
     ));
 }
 
-/// The size of a blast of `blast_j` by itself.
-fn look_size(blast_j: f32) -> f32 {
-    let look = &look().earth;
-    look.size * (blast_j / look.reference_j).cbrt()
+/// The size of what `push_j` throws or lights.
+fn size_of(push_j: f32) -> f32 {
+    let look = &look().scale;
+    look.size * (push_j / look.reference_j).cbrt()
 }
 
 /// What a flash of `size` gives `age` seconds in, candela: an instant of white, then the gas that burns.
 fn flash_cd(size: f32, age: f32) -> Vec3 {
-    let look = &look().flash;
-    let peak = look.peak_cd * (-age / look.fades_s).exp();
-    size * size * (peak + look.embers_cd * (-age / look.embers_fade_s).exp())
+    let (look, t) = (&look().flash, age / size.sqrt());
+    let peak = look.peak_cd * (-t / look.fades_s).exp();
+    size * size * (peak + look.embers_cd * (-t / look.embers_fade_s).exp())
 }
 
 /// The same as a light.
@@ -579,7 +587,8 @@ mod tests {
             seen.push(lights(&mut app).into_iter().fold(0.0, f32::max));
         }
         assert!((seen[1] / seen[0] - 4.0).abs() < 1e-2, "{seen:?}");
-        let later = std::time::Duration::from_secs_f32(look().flash.ends_s * 1.01);
+        let ends_s = look().flash.ends_s * size_of(8.0e6).sqrt();
+        let later = std::time::Duration::from_secs_f32(ends_s * 1.01);
         app.world_mut()
             .resource_mut::<Time<Virtual>>()
             .advance_by(later);
@@ -588,18 +597,27 @@ mod tests {
         assert_eq!(app.world().resource::<Blasts>().count(), 0);
     }
 
-    /// A storm of shells keeps to the bound, and the newest is always seen.
+    /// A storm of shells keeps to the bound: each new cloud takes the place of the oldest, and a flash
+    /// takes none. Mutant: a bound over both, by which a shell's own flash clears away a standing cloud.
     #[test]
-    fn the_oldest_blast_makes_room() {
+    fn the_oldest_cloud_makes_room_and_a_flash_takes_none() {
         let mut app = battlefield();
-        for _ in 0..MOST + 3 {
+        let all = MOST_CLOUDS + 3;
+        for _ in 0..all {
             throw(&mut app, contact(Vec3::NEG_Y, 0.0, 1.5e6));
+            app.world_mut().trigger(ShellBurst {
+                position: Vec3::ZERO,
+                blast_j: 1.5e6,
+            });
         }
         let blasts = app.world().resource::<Blasts>();
-        assert_eq!(blasts.count(), MOST);
-        assert_eq!(
-            blasts.live.back().map(|blast| blast.name),
-            Some(MOST as u64 + 3)
-        );
+        let clouds: Vec<_> = (blasts.live.iter())
+            .filter(|blast| matches!(blast.kind, Kind::Earth(_)))
+            .map(|blast| blast.name)
+            .collect();
+        // Each shell threw its cloud, then its flash.
+        let newest: Vec<_> = (3..all).map(|shell| 2 * shell as u64 + 1).collect();
+        assert_eq!(clouds, newest);
+        assert_eq!(blasts.count(), MOST_CLOUDS + all);
     }
 }

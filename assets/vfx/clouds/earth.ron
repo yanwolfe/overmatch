@@ -1,26 +1,33 @@
 // Written by scripts/vfx/cloud/make.py, never by hand: how the film of this cloud lies in the pictures
-// beside this file, and the sha256 of each and of the pour it was made from.
+// beside this file, and the sha256 of each and of the scripts that made them.
 // Frames lie side by side, `across` in a row, `down` rows; the first `burning` of them glow, and
 // earth.glow.ktx2 holds `burning_down` rows. thickness and glow: a frame's own moment, then the next one's,
 // as square roots of `thickest` and `brightest` (per metre, at the largest size). high and low: the light
 // that arrives from +x +y +z and from -x -y -z, as square roots; then the share of soil, and the heat.
-// filled: whether a block of 8 voxels a side holds anything. heaps.ktx2 is every film's.
+// filled: whether a block of `block` voxels a side holds anything. heaps.ktx2 is every film's.
 // size_m: the box at its largest; `foot`, 0..1, is the place in it that stays still. A frame's box is
 // `grown` of that, and `holds` is the part of it, 0..1, where there is anything.
 // Made in Google Chrome for Testing 156.0.8078.4 on apple metal-3, with --use-angle=metal --enable-gpu --ignore-gpu-blocklist --enable-unsafe-webgpu --enable-features=WebGPU.
 (
-    poured: "e44cc64901516317eaa7591a199468c43a6dde2af0140631b3d26d7a004bd6ba",
+    made_from: {
+        "blocks.py": "4a6e99eef99e612ae4630eacd42ec0d897cabc45213e173344cb165e89c29a14",
+        "earth.js": "e44cc64901516317eaa7591a199468c43a6dde2af0140631b3d26d7a004bd6ba",
+        "film.html": "810d94ca0e51e7bbc80cd024a58df526f46bab8392ab0ce2b6608f1dbcacb95a",
+        "fluid.js": "cc67db2965217f6fff432dd8df932ae110cea45fbe699635533d8fd5cec77fda",
+        "make.py": "413147e05d9bb671c5ff7232e0fa9fd0c39ff4746dfdc2c052b4c64f9e810903",
+    },
     shipped: {
-        "earth.thickness.ktx2": "c7b4aca5244ef3bf7f7877b793d3e336e115b1fe01ce58d3279df9a79b52bc83",
+        "earth.filled.ktx2": "b8fafcec8b0d22c0597de5b6d8c7e8418c95b519d52a1f9f1b20caf4fd2499f1",
         "earth.glow.ktx2": "9f732669b19ada98c7209e890a6808a30ca2a911bc929e1b3cfaba6d91f64c66",
         "earth.high.ktx2": "5f865f7dbc91c1443a8abaf2befd1f3e46e45f02daaad1b566702205951d981b",
         "earth.low.ktx2": "cb6a12f38a3bae68a3542b9e46dacdd218b07aadcf7e44c79244586f9414fd4d",
-        "earth.filled.ktx2": "b8fafcec8b0d22c0597de5b6d8c7e8418c95b519d52a1f9f1b20caf4fd2499f1",
+        "earth.thickness.ktx2": "c7b4aca5244ef3bf7f7877b793d3e336e115b1fe01ce58d3279df9a79b52bc83",
         "heaps.ktx2": "41c56c0014211214426a9b8a671439cd3b3d5fa59429bf4d96bf3299d3fc2856",
     },
     voxels: (96, 80, 96),
     across: 8,
     down: 6,
+    block: 8,
     burning: 7,
     burning_down: 1,
     size_m: (20.6, 18.2, 20.6),

@@ -1,11 +1,14 @@
 //! Draws [`Blasts`]. The clouds and the shade they throw are looked through into a picture smaller than
 //! the view, once the solid scene stands (`scene_depth`). That picture is laid over the scene as one item
 //! among the see-through things, at the nearest blast's distance: the clods before it, what glows after.
+//! A view that has no cloud before it pays for no picture.
 //! The shaders are `assets/shaders/blast_cloud.wesl` and `blast_bits.wesl`.
 
 use std::collections::HashMap;
 
 use bevy::camera::MainPassResolutionOverride;
+use bevy::camera::primitives::{Aabb, Frustum};
+use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::core_3d::{
     CORE_3D_DEPTH_FORMAT, Transparent3d, TransparentSortingInfo3d, main_transparent_pass_3d,
 };
@@ -15,6 +18,7 @@ use bevy::ecs::query::ROQueryItem;
 use bevy::ecs::system::SystemParamItem;
 use bevy::ecs::system::lifetimeless::{Read, SRes};
 use bevy::image::ToExtents;
+use bevy::math::Affine3A;
 use bevy::pbr::main_transmissive_pass_3d;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
@@ -53,12 +57,16 @@ use super::film::{Film, Pictures};
 use super::look::look;
 use super::{Bit, Blast, Blasts, Earth, Kind, flash_cd, gravity_mps2, light, ramp};
 use crate::assets::PresentationLoads;
+use crate::render_policy::sees_battlefield;
 use crate::render_scale::ready_pipeline;
 use crate::scene_depth::{MainPassDepth, copy_main_pass_depth};
 use crate::settings::{Settings, SmokeDetail};
 
 /// The clouds' light, already multiplied by their cover, and the cover.
 const PICTURE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+/// Resolution: a ball's shade is drawn this many radii off its axis, where it takes less than a hundredth.
+const SHADE_REACHES: f32 = 1.7;
 
 /// Resolution: what a level of [`SmokeDetail`] costs less than the best one.
 struct Detail {
@@ -138,6 +146,8 @@ struct Drawn {
     detail: Detail,
     /// Where each stands, for the order of the see-through things.
     places: Vec<Vec3>,
+    /// What the clouds and the shade they throw fill, each a box and where it stands: for who sees any.
+    filled: Vec<(Aabb, Affine3A)>,
     clouds: Sent<Cloud>,
     shades: Sent<Shade>,
     bits: Sent<Thrown>,
@@ -230,6 +240,8 @@ struct SharedLook {
     hot_at: Vec2,
     fine_repeats: Vec2,
     fine_relief: f32,
+    fine_fire: f32,
+    thin_more: f32,
 }
 
 /// `Shade` in `blast_cloud.wesl`.
@@ -250,6 +262,9 @@ struct Thrown {
     lying: f32,
     gravity: f32,
     soil: Vec3,
+    keeps: f32,
+    soft: Vec2,
+    ragged: f32,
     sun: Vec3,
     toward_sun: Vec3,
     sky_high: [Vec4; 3],
@@ -264,6 +279,7 @@ impl Drawn {
             film,
             detail,
             places: Vec::new(),
+            filled: Vec::new(),
             clouds: Sent::default(),
             shades: Sent::default(),
             bits: Sent::default(),
@@ -276,13 +292,16 @@ impl Drawn {
 impl Thrown {
     /// What nothing dims or colours yet, `age_s` after it was thrown.
     fn of(age_s: f32) -> Self {
-        let light = light();
+        let (light, look) = (light(), look());
         Self {
             age_s,
-            shutter_s: look().clods.shutter_s,
+            shutter_s: look.clods.shutter_s,
             lying: 0.0,
             gravity: gravity_mps2(),
             soil: Vec3::ZERO,
+            keeps: look.flash.splinter_keeps,
+            soft: look.clods.soft.into(),
+            ragged: look.clods.ragged,
             sun: light.sun,
             toward_sun: light.toward_sun,
             sky_high: [0, 2, 4].map(|side| light.sky[side].extend(0.0)),
@@ -303,8 +322,7 @@ impl SharedLook {
             down: film.down as f32,
             foot: film.foot,
             burning_down: film.burning_down as f32,
-            // The packer's block of 8 voxels a side (`BLOCK` in make.py).
-            blocks: voxels / 8.0,
+            blocks: voxels / film.block as f32,
             level: detail.level as f32,
             burning: film.burning as f32,
             light_power: look.light_power,
@@ -326,6 +344,8 @@ impl SharedLook {
             hot_at: look.hot_at.into(),
             fine_repeats: look.fine_repeats.into(),
             fine_relief: look.fine_relief,
+            fine_fire: look.fine_fire,
+            thin_more: look.thin_more,
         }
     }
 }
@@ -341,7 +361,7 @@ impl Cloud {
         let gone = ramp(look.thins_from * stands, stands, t);
         let in_box = |share: Vec3| (share - film.foot) * film.size_m * now.grown;
         let (low, high) = (in_box(now.holds.0), in_box(now.holds.1));
-        let at = blast.at + drift(age);
+        let at = blast.at + drift(size, age);
 
         let light = light();
         let middle = at + earth.axes * (0.5 * (low + high)) * size;
@@ -387,12 +407,34 @@ impl Cloud {
             worn: gone * look.wears,
         }
     }
+
+    fn fills(&self) -> (Aabb, Affine3A) {
+        (
+            Aabb::from_min_max(self.low, self.high),
+            Affine3A::from_mat3_translation(self.world_from_box * self.scale, self.at),
+        )
+    }
 }
 
-/// How far the wind has carried a cloud.
-fn drift(age: f32) -> Vec3 {
+impl Shade {
+    /// The box the shader draws it in, whichever way round that stands on its axis.
+    fn fills(&self) -> (Aabb, Affine3A) {
+        let across = SHADE_REACHES * self.radius * std::f32::consts::SQRT_2;
+        let turned = Quat::from_rotation_arc(Vec3::Z, self.toward_sun);
+        (
+            Aabb::from_min_max(
+                Vec3::new(-across, -across, -self.reach),
+                Vec3::new(across, across, self.radius),
+            ),
+            Affine3A::from_rotation_translation(turned, self.at),
+        )
+    }
+}
+
+/// How far the wind has carried a cloud of `size`.
+fn drift(size: f32, age: f32) -> Vec3 {
     let look = &look().earth;
-    look.wind_mps * (age - look.drifts_after_s).max(0.0)
+    look.wind_mps * (age - look.drifts_after_s * size.sqrt()).max(0.0)
 }
 
 /// The shade of a cloud: its foot and its head as two balls.
@@ -411,10 +453,10 @@ fn shades(blast: &Blast, earth: &Earth, age: f32) -> [Shade; 2] {
         (look.high, look.rises_m.1, look.widens_m.1),
     ]
     .map(|(ball, rises, widens)| {
-        let height = (ball.x + rises * (t / 3.0).min(1.0)) * size;
+        let height = (ball.x + rises * (t / look.rises_s).min(1.0)) * size;
         let radius = (ball.y + widens * wider) * size;
         Shade {
-            at: blast.at + drift(age) + earth.axes.y_axis * height,
+            at: blast.at + drift(size, age) + earth.axes.y_axis * height,
             radius,
             toward_sun: light.toward_sun,
             takes: ball.z * there * of_sun,
@@ -438,6 +480,7 @@ fn extract(
     }
     drawn.detail = detail;
     drawn.places.clear();
+    drawn.filled.clear();
     drawn.clouds.all.clear();
     drawn.shades.all.clear();
     drawn.bits.all.clear();
@@ -448,13 +491,15 @@ fn extract(
         let mut thrown = Thrown::of(age);
         let mut count = blast.bits.len();
         if let Kind::Earth(earth) = &blast.kind {
-            drawn
-                .clouds
-                .all
-                .push(Cloud::of(blast, earth, age, &drawn.film));
-            drawn.shades.all.extend(shades(blast, earth, age));
+            let cloud = Cloud::of(blast, earth, age, &drawn.film);
+            let shades = shades(blast, earth, age);
+            drawn.filled.push(cloud.fills());
+            drawn.filled.extend(shades.iter().map(Shade::fills));
+            drawn.clouds.all.push(cloud);
+            drawn.shades.all.extend(shades);
             thrown.sun *= earth.sunlit;
             thrown.soil = earth.soil;
+            thrown.keeps = look().clods.keeps;
             // What lies on the ground sinks into it over the cloud's last second.
             thrown.lying = 1.0 - ramp(blast.stands_s() - 1.0, blast.stands_s(), age);
             count = (blast.bits).partition_point(|clod| clod.size >= drawn.detail.least_clod_m);
@@ -463,7 +508,7 @@ fn extract(
             let glows = matches!(blast.kind, Kind::Flash);
             drawn.bits.all.push(thrown);
             drawn.thrown.push((blast.name, glows, count as u32));
-            (drawn.stored.entry(blast.name)).or_insert_with(|| blast.bits.to_vec().into());
+            (drawn.stored.entry(blast.name)).or_insert_with(|| blast.bits.clone().into());
         }
     }
     (drawn.stored).retain(|name, _| blasts.live.iter().any(|blast| blast.name == *name));
@@ -611,11 +656,13 @@ impl SpecializedRenderPipeline for Passes {
             shader_defs.push("MULTISAMPLED".into());
         }
         let shader = if one_by_one { &self.bits } else { &self.cloud };
-        let constants = if one_by_one {
-            Vec::new()
-        } else {
-            vec![("SHRINK".into(), f64::from(key.shrink))]
-        };
+        let mut constants = Vec::new();
+        if !one_by_one {
+            constants.push(("SHRINK".into(), f64::from(key.shrink)));
+        }
+        if key.step == Step::Shade {
+            constants.push(("SHADE_REACHES".into(), f64::from(SHADE_REACHES)));
+        }
         RenderPipelineDescriptor {
             label: Some(name.into()),
             layout,
@@ -682,21 +729,28 @@ struct Pipelines {
     embers: CachedRenderPipelineId,
 }
 
-/// What a view with a blast before it draws the clouds into.
+/// On a view that draws a battlefield where a blast shows.
+#[derive(Component)]
+struct Shows {
+    /// Whether a cloud or its shade lies in what the view sees.
+    clouds: bool,
+}
+
+/// What a view draws the clouds it sees into.
 #[derive(Component)]
 struct Picture(TextureView);
 
 #[derive(Component)]
 struct Groups {
     scene: BindGroup,
-    /// None before the first cloud, and while the film is on its way to the card.
+    /// None where no cloud is seen, and while the film is on its way to the card.
     clouds: Option<CloudGroups>,
-    picture: BindGroup,
     /// Beside [`Drawn::thrown`].
     bits: Vec<BindGroup>,
 }
 
 struct CloudGroups {
+    picture: BindGroup,
     shades: BindGroup,
     clouds: BindGroup,
     film: BindGroup,
@@ -714,9 +768,18 @@ fn queue(
     mut pipelines: ResMut<SpecializedRenderPipelines<Passes>>,
     draw_functions: Res<DrawFunctions<Transparent3d>>,
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
-    views: Query<(Entity, &ExtractedView, &Msaa), With<MainPassDepth>>,
+    views: Query<
+        (
+            Entity,
+            &ExtractedView,
+            &Msaa,
+            &Frustum,
+            Option<&RenderLayers>,
+        ),
+        With<MainPassDepth>,
+    >,
 ) {
-    for (entity, view, msaa) in &views {
+    for (entity, view, msaa, frustum, layers) in &views {
         let mut ask = |step, shrink| {
             let key = Key {
                 step,
@@ -745,10 +808,19 @@ fn queue(
         let eye = view.world_from_view.translation();
         let nearest = (drawn.places.iter().copied())
             .min_by(|a, b| (eye.distance_squared(*a)).total_cmp(&eye.distance_squared(*b)));
-        let (Some(nearest), Some(phase)) = (nearest, phases.get_mut(&view.retained_view_entity))
-        else {
-            continue; // Nothing shows, or the view has not drawn yet.
+        let (Some(nearest), Some(phase), true) = (
+            nearest,
+            phases.get_mut(&view.retained_view_entity),
+            sees_battlefield(layers),
+        ) else {
+            // No blast stands, the view has not drawn yet, or it is of another room.
+            commands.entity(entity).remove::<(Shows, Picture, Groups)>();
+            continue;
         };
+        commands.entity(entity).insert(Shows {
+            clouds: (drawn.filled.iter())
+                .any(|(filled, stands)| frustum.intersects_obb(filled, stands, true, false)),
+        });
         phase.add_transient(Transparent3d {
             sorting_info: TransparentSortingInfo3d::Sorted {
                 mesh_center: nearest,
@@ -772,7 +844,7 @@ fn prepare(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     mut textures: ResMut<TextureCache>,
-    views: Query<(Entity, &ExtractedCamera), With<Pipelines>>,
+    views: Query<(Entity, &ExtractedCamera, &Shows)>,
 ) {
     let drawn = &mut *drawn;
     drawn.clouds.send(&device, &queue);
@@ -784,10 +856,10 @@ fn prepare(
             bits.write_buffer(&device, &queue);
         }
     }
-    for (view, camera) in &views {
+    for (view, camera, shows) in &views {
         let size = (camera.physical_target_size).filter(|size| size.min_element() > 0);
-        let Some(size) = size.filter(|_| !drawn.places.is_empty()) else {
-            commands.entity(view).remove::<(Picture, Groups)>();
+        let Some(size) = size.filter(|_| shows.clouds) else {
+            commands.entity(view).remove::<Picture>();
             continue;
         };
         let picture = textures.get(
@@ -822,7 +894,7 @@ fn bind(
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     view_uniforms: Res<ViewUniforms>,
-    views: Query<(Entity, &Picture, &Msaa, &ViewPrepassTextures)>,
+    views: Query<(Entity, Option<&Picture>, &Msaa, &ViewPrepassTextures), With<Shows>>,
 ) {
     let Some(view_binding) = view_uniforms.uniforms.binding() else {
         return; // The first frame's uniforms are not up yet.
@@ -851,8 +923,13 @@ fn bind(
             .depth_only_view()
             .expect("the player's camera copies its main pass's depth (`scene_depth`)");
         // The warm-up waits for the film; its first pictures come before that.
-        let clouds = (|| {
+        let clouds = picture.and_then(|picture| {
             Some(CloudGroups {
+                picture: device.create_bind_group(
+                    "blast_picture",
+                    &layout(picture_layout()),
+                    &BindGroupEntries::sequential((&picture.0, &passes.even)),
+                ),
                 shades: device.create_bind_group(
                     "blast_shade",
                     &layout(one_layout::<Shade>("blast_shade")),
@@ -865,7 +942,7 @@ fn bind(
                 ),
                 film: of_film()?,
             })
-        })();
+        });
         let bits = (drawn.thrown.iter())
             .filter_map(|(name, ..)| {
                 Some(device.create_bind_group(
@@ -885,11 +962,6 @@ fn bind(
                 &BindGroupEntries::sequential((view_binding.clone(), depth)),
             ),
             clouds,
-            picture: device.create_bind_group(
-                "blast_picture",
-                &layout(picture_layout()),
-                &BindGroupEntries::sequential((&picture.0, &passes.even)),
-            ),
             bits,
         });
     }
@@ -910,8 +982,8 @@ fn look_through(
     mut ctx: RenderContext,
 ) {
     let (camera, pipelines, picture, groups, view_at, extracted, scaled) = view.into_inner();
-    let Some(full) = camera.physical_target_size else {
-        return; // A camera without a target has no picture either.
+    let (Some(full), Some(clouds)) = (camera.physical_target_size, &groups.clouds) else {
+        return; // The film has not loaded, and a camera without a target has no picture.
     };
     let ready = |id| ready_pipeline(cache.get_render_pipeline_state(id), "blast cloud");
     let size = scaled.map_or(full, |size| size.0).as_vec2() / drawn.detail.shrink as f32;
@@ -919,7 +991,7 @@ fn look_through(
     let diagnostics = diagnostics.as_deref();
     let time_span = diagnostics.time_span(ctx.command_encoder(), "blast_look");
     {
-        // Cleared also where no cloud stands: a flash alone still lays the picture over.
+        // Cleared also before the shaders have loaded: it is laid over all the same.
         let mut pass = ctx
             .command_encoder()
             .begin_render_pass(&RenderPassDescriptor {
@@ -938,11 +1010,7 @@ fn look_through(
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-        if let (Some(clouds), Some(shade), Some(look)) = (
-            &groups.clouds,
-            ready(pipelines.shade),
-            ready(pipelines.look),
-        ) {
+        if let (Some(shade), Some(look)) = (ready(pipelines.shade), ready(pipelines.look)) {
             pass.set_viewport(0.0, 0.0, size.x, size.y, 0.0, 1.0);
             pass.set_bind_group(0, &groups.scene, &[view_at.offset]);
             pass.set_pipeline(shade);
@@ -993,9 +1061,11 @@ impl RenderCommand<Transparent3d> for LayOver {
         };
         pass.set_bind_group(0, &groups.scene, &[view_at.offset]);
         draw_bits(pass, clods, (groups, drawn), false);
-        pass.set_render_pipeline(lay_over);
-        pass.set_bind_group(1, &groups.picture, &[]);
-        pass.draw(0..3, 0..1);
+        if let Some(clouds) = &groups.clouds {
+            pass.set_render_pipeline(lay_over);
+            pass.set_bind_group(1, &clouds.picture, &[]);
+            pass.draw(0..3, 0..1);
+        }
         draw_bits(pass, embers, (groups, drawn), true);
         RenderCommandResult::Success
     }
@@ -1059,7 +1129,7 @@ mod tests {
             since_s: 0.0,
             at: Vec3::ZERO,
             size: 1.0,
-            bits: [].into(),
+            bits: Vec::new(),
             kind: Kind::Flash,
         };
         let cloud = Cloud::of(&blast, &earth, 1.0, &film);

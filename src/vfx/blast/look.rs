@@ -11,10 +11,13 @@ use crate::vfx::look::{
     positive_vec3, sampled_pair,
 };
 
-look_table! { pub(super) EarthLook {
+look_table! { pub(super) ScaleLook {
     reference_j: f32 => positive,
     size: f32 => positive,
-    own_share: f32 => fraction,
+}}
+
+look_table! { pub(super) EarthLook {
+    own_share: f32 => positive,
     smoke_linear: Vec3 => fraction_vec3,
     smoke_share: f32 => fraction,
     soil_shade: f32 => fraction,
@@ -39,8 +42,11 @@ look_table! { pub(super) ClodLook {
     rarer: f32 => positive,
     drag_per_s: (f32, f32) => positive_pair,
     shutter_s: f32 => positive,
+    keeps: f32 => fraction,
     foot_m: f32 => positive,
     shade: (f32, f32) => sampled_pair,
+    ragged: f32 => fraction,
+    soft: (f32, f32) => positive_pair,
 }}
 
 look_table! { pub(super) FlashLook {
@@ -61,6 +67,7 @@ look_table! { pub(super) FlashLook {
     splinter_s: (f32, f32) => sampled_pair,
     splinter_m: (f32, f32) => sampled_pair,
     splinter_cd_m2: Vec3 => positive_vec3,
+    splinter_keeps: f32 => fraction,
 }}
 
 // A ball: height m, radius m, the most it takes of the sun.
@@ -68,6 +75,7 @@ look_table! { pub(super) ShadeLook {
     low: Vec3 => positive_vec3,
     high: Vec3 => positive_vec3,
     rises_m: (f32, f32) => positive_pair,
+    rises_s: f32 => positive,
     widens_m: (f32, f32) => positive_pair,
     widens_s: f32 => positive,
     thins_from: f32 => fraction,
@@ -76,6 +84,7 @@ look_table! { pub(super) ShadeLook {
 
 look_table! { pub(super) CloudLook {
     light_power: f32 => positive,
+    thin_more: f32 => nonnegative,
     lump_m: (f32, f32) => positive_pair,
     lump_depth: (f32, f32) => positive_pair,
     worn_depth: f32 => nonnegative,
@@ -94,11 +103,13 @@ look_table! { pub(super) CloudLook {
     fine_core: f32 => fraction,
     fine_shade: f32 => fraction,
     fine_relief: f32 => fraction,
+    fine_fire: f32 => fraction,
 }}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BlastLook {
+    pub(super) scale: ScaleLook,
     pub(super) earth: EarthLook,
     pub(super) clods: ClodLook,
     pub(super) flash: FlashLook,

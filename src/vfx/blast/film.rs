@@ -19,19 +19,30 @@ use crate::geometry_lod::certificate::sha256_file;
 const FOLDER: &str = "vfx/clouds";
 const STAMP: &str = "assets/vfx/clouds/earth.ron";
 const MAKE: &str = "scripts/vfx/cloud/make.py";
+/// The pictures a film is read from, in [`FOLDER`].
+const PICTURES: [&str; 6] = [
+    "earth.filled.ktx2",
+    "earth.glow.ktx2",
+    "earth.high.ktx2",
+    "earth.low.ktx2",
+    "earth.thickness.ktx2",
+    "heaps.ktx2",
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Film {
-    /// The sha256 of what was poured, `scripts/vfx/cloud/earth.js`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "a player has no such file"))]
-    poured: String,
-    /// The sha256 of each picture, by its name in [`FOLDER`].
+    /// The sha256 of all that makes the film, by its name beside [`MAKE`].
+    #[cfg_attr(not(test), expect(dead_code, reason = "a player has no such files"))]
+    made_from: BTreeMap<String, String>,
+    /// The sha256 of each of [`PICTURES`].
     shipped: BTreeMap<String, String>,
     pub(super) voxels: (u32, u32, u32),
     /// Frames in a row, and rows.
     pub(super) across: u32,
     pub(super) down: u32,
+    /// Voxels a side of a block that is stepped over whole when it is empty.
+    pub(super) block: u32,
     /// Frames that glow, and the rows of them in the picture of the glow.
     pub(super) burning: u32,
     pub(super) burning_down: u32,
@@ -62,6 +73,11 @@ impl Film {
 
     fn parse(text: &str) -> Result<Self, String> {
         let film: Self = ron::de::from_str(text).map_err(|error| error.to_string())?;
+        if !film.shipped.keys().map(String::as_str).eq(PICTURES) {
+            return Err(format!(
+                "shipped: the game reads {PICTURES:?}, no fewer and no others"
+            ));
+        }
         let frames = &film.frames;
         if frames.len() < 2 || frames.len() != (film.across * film.down) as usize {
             return Err(format!("frames: {} do not fill its rows", frames.len()));
@@ -118,8 +134,8 @@ pub(super) struct Pictures {
 impl Pictures {
     /// Ask for them, and make the warm-up wait.
     pub(super) fn load(assets: &AssetServer, required: &mut PresentationLoads) -> Self {
-        let mut load = |name: &str| {
-            let path = format!("{FOLDER}/{name}.ktx2");
+        let [filled, glow, light_high, light_low, thickness, heaps] = PICTURES.map(|name| {
+            let path = format!("{FOLDER}/{name}");
             let picture: Handle<Image> = assets
                 .load_builder()
                 .with_settings(|settings: &mut ImageLoaderSettings| {
@@ -129,14 +145,14 @@ impl Pictures {
                 .load(path.clone());
             required.0.push((path, picture.clone().untyped()));
             picture
-        };
+        });
         Self {
-            thickness: load("earth.thickness"),
-            glow: load("earth.glow"),
-            light_high: load("earth.high"),
-            light_low: load("earth.low"),
-            filled: load("earth.filled"),
-            heaps: load("heaps"),
+            thickness,
+            glow,
+            light_high,
+            light_low,
+            filled,
+            heaps,
         }
     }
 }
@@ -145,14 +161,17 @@ impl Pictures {
 mod tests {
     use super::*;
 
-    /// The film shown is the one its pour makes and its stamp names: a picture or a pour changed alone
-    /// is found here, before a player's game stops over it.
+    /// The film shown is the one its stamp names, made by the scripts as they stand: a picture or a script
+    /// changed alone is found here, before a player's game stops over it.
     #[test]
     fn the_film_is_the_one_its_stamp_was_written_with() {
         let film = Film::shipped();
         film.verify(&crate::assets::asset_root());
-        let pour = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vfx/cloud/earth.js");
-        assert_eq!(sha256_file(&pour).unwrap(), film.poured, "{MAKE} earth");
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join(MAKE);
+        for (name, written) in &film.made_from {
+            let found = sha256_file(&scripts.with_file_name(name)).unwrap();
+            assert_eq!(found, *written, "{name}: run {MAKE} earth");
+        }
     }
 
     /// A cloud's looks run on through its whole film without a jump: each moment lies between the two

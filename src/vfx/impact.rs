@@ -896,6 +896,18 @@ mod tests {
         assert_eq!(app.world().resource::<Blasts>().count(), 0, "nor thrown");
     }
 
+    /// A heavy round throws the ground's earth, once, and a light one raises its powder alone: the drawn
+    /// burst relies on it. Mutants: a read that never throws; one that throws under every style.
+    #[test]
+    fn a_heavy_round_throws_the_earth_once() {
+        for (style, thrown) in [(LAYERED, 1), (COMPACT, 0)] {
+            let mut app = harness();
+            trigger_impact(&mut app, Vec3::Y, style);
+            let blasts = app.world().resource::<Blasts>();
+            assert_eq!(blasts.count(), thrown, "{style:?}");
+        }
+    }
+
     /// The game's damage-model view consumes the ground's own colour and strike share, never its
     /// muzzle share. FIXTURE: vary all grounds together so this test owns no terrain pack's
     /// identity, with no sparks stated so the powder read stands alone.

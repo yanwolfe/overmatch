@@ -9,7 +9,8 @@
 `<pour>.js` says what is poured in, `fluid.js` moves it on the graphics card and `film.html` runs both
 in a browser, unseen. Written to `assets/vfx/clouds/`: `<pour>.<picture>.ktx2`, `heaps.ktx2` (the lumps
 too fine for any film) and `<pour>.ron`, which says how the film lies in its pictures and holds the
-sha256 of each and of `<pour>.js`. The game refuses a picture that differs; a test compares the pour.
+sha256 of each and of every script that made them. The game refuses a picture that differs; a test
+compares the scripts, so any change to one asks for the film anew.
 
 A graphics card's arithmetic differs from card to card, so another run gives another film, alike and not
 the same: the files are the truth. About a minute on a laptop's card, then one for packing.
@@ -237,7 +238,8 @@ def main() -> None:
             f"{pour}.filled.ktx2", (filled[..., None] * 255).astype(np.uint8), R8, 1),
         "heaps.ktx2": written("heaps.ktx2", lumps, R8, 6),
     }
-    source = hashlib.sha256((HERE / f"{pour}.js").read_bytes()).hexdigest()
+    scripts = {name: hashlib.sha256((HERE / name).read_bytes()).hexdigest()
+               for name in ("blocks.py", f"{pour}.js", "film.html", "fluid.js", "make.py")}
 
     def listed(values) -> str:
         return "[" + ", ".join(f"{value:.6g}" if value % 1 else f"{value:.1f}" for value in values) + "]"
@@ -249,25 +251,30 @@ def main() -> None:
         f"        (at_s: {about['times'][i]:.6g}, grown: {about['grown'][i]:.4f}, "
         f"holds: ({three(box[:3])}, {three(box[3:])})),\n"
         for i, box in ((i, bounds(frame(seen, i))) for i in range(count)))
-    digests = "".join(f'        "{name}": "{digest}",\n' for name, digest in shipped.items())
+
+    def digests(files: dict[str, str]) -> str:
+        return "".join(f'        "{name}": "{digest}",\n' for name, digest in sorted(files.items()))
+
     (OUT / f"{pour}.ron").write_text(f"""\
 // Written by scripts/vfx/cloud/make.py, never by hand: how the film of this cloud lies in the pictures
-// beside this file, and the sha256 of each and of the pour it was made from.
+// beside this file, and the sha256 of each and of the scripts that made them.
 // Frames lie side by side, `across` in a row, `down` rows; the first `burning` of them glow, and
 // {pour}.glow.ktx2 holds `burning_down` rows. thickness and glow: a frame's own moment, then the next one's,
 // as square roots of `thickest` and `brightest` (per metre, at the largest size). high and low: the light
 // that arrives from +x +y +z and from -x -y -z, as square roots; then the share of soil, and the heat.
-// filled: whether a block of {BLOCK} voxels a side holds anything. heaps.ktx2 is every film's.
+// filled: whether a block of `block` voxels a side holds anything. heaps.ktx2 is every film's.
 // size_m: the box at its largest; `foot`, 0..1, is the place in it that stays still. A frame's box is
 // `grown` of that, and `holds` is the part of it, 0..1, where there is anything.
 // Made in {version} on {about['card']}, with {' '.join(FLAGS[2:])}.
 (
-    poured: "{source}",
+    made_from: {{
+{digests(scripts)}    }},
     shipped: {{
-{digests}    }},
+{digests(shipped)}    }},
     voxels: ({x}, {y}, {z}),
     across: {across},
     down: {down},
+    block: {BLOCK},
     burning: {burning},
     burning_down: {burning_down},
     size_m: {three(about['size'])},

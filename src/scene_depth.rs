@@ -1,8 +1,8 @@
 //! The scene depth a camera's translucent draws read, copied from that camera's own main pass
-//! instead of drawn a second time by a depth prepass. Two readers sample it: the VFX billboards'
-//! soft-particle fade (`assets/shaders/vfx_billboard.wesl`) and the hull marks' `ForwardDecal`
-//! (`vfx/hull_marks.rs`), whose fade is also what hides a mark behind a nearer surface. Both draw
-//! in `Transparent3d`.
+//! instead of drawn a second time by a depth prepass. Three readers sample it: the VFX billboards'
+//! soft-particle fade (`assets/shaders/vfx_billboard.wesl`), the hull marks' `ForwardDecal`
+//! (`vfx/hull_marks.rs`), whose fade is also what hides a mark behind a nearer surface, and the clouds of
+//! a blast (`vfx/blast/draw.rs`), looked through as far as the solid scene. All draw in `Transparent3d`.
 //!
 //! # Mechanism (bevy 0.20.1, `bevy_core_pipeline` 0.20.1 and the vendored `bevy_pbr`)
 //!

@@ -10,6 +10,9 @@ import bevy_render::view::View;
 
 // Resolution: how many pixels of the view one of the picture's stands for, each way.
 override SHRINK: f32;
+// Resolution: how many of its radii off its axis a ball's shade is drawn.
+@if(SHADE)
+override SHADE_REACHES: f32;
 // Resolution: what is still seen of the background when a look ends. DERIVED: a white sky through it is
 // darker than the darkest smoke in daylight.
 const SEEN_THROUGH: f32 = 0.03;
@@ -20,6 +23,10 @@ const STEP_VOXELS: f32 = 2.0;
 const STEP_GROWS: f32 = 1.0;
 // Resolution: how much cover one reading of the light serves. The light changes slowly in a cloud.
 const LIGHT_SERVES: f32 = 0.3;
+// Resolution: behind so much cover no heap is told from the next.
+const HEAPS_SHOW: f32 = 0.2;
+// Resolution: over how much of a pattern of lumps its slope toward the sun is taken.
+const SLOPE_OVER: f32 = 0.04;
 // Resolution: less than this of a voxel's full value is nothing, and so is a step that covers less.
 const NOTHING: vec3<f32> = vec3<f32>(0.012, 0.01, 0.002);
 // Resolution: a bound for a loop that ends by itself: steps and skipped blocks along a box's diagonal.
@@ -91,6 +98,8 @@ struct Film {
     hot_at: vec2<f32>,
     fine_repeats: vec2<f32>,
     fine_relief: f32,
+    fine_fire: f32,
+    thin_more: f32,
 }
 
 @if(SHADE)
@@ -175,9 +184,8 @@ fn box_corner(vertex: u32, mirrored: bool) -> vec3<f32> {
 fn shade_box(@builtin(vertex_index) vertex: u32) -> Corner {
     let sun = thrown.toward_sun;
     let side = normalize(cross(sun, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), sun.y > 0.99)));
-    // Resolution: 1.7 radii off its axis a ball takes less than a hundredth.
     let part = box_corner(vertex, false);
-    let across = (part.xy * 2.0 - 1.0) * 1.7 * thrown.radius;
+    let across = (part.xy * 2.0 - 1.0) * SHADE_REACHES * thrown.radius;
     let world = thrown.at + side * across.x + cross(sun, side) * across.y
         + sun * mix(-thrown.reach, thrown.radius, part.z);
     return Corner(view.clip_from_world * vec4<f32>(world, 1.0), world);
@@ -194,6 +202,7 @@ fn shade(in: Corner) -> @location(0) vec4<f32> {
     if behind < -thrown.radius || behind > thrown.reach {
         discard;
     }
+    // A soft ball: 1.9 leaves a seventh at what is called its radius.
     return vec4<f32>(vec3<f32>(0.0), thrown.takes * exp(-1.9 * off * off));
 }
 
@@ -221,7 +230,8 @@ struct Lit {
 
 @if(LOOK)
 fn lit(at: vec3<f32>, frame: f32, grown: f32) -> Lit {
-    let place = in_film(at / (film.size * grown) + film.foot, frame, film.down, film.voxels * 0.5);
+    let place = in_film(at / (film.size * grown) + film.foot, frame, film.down,
+        film.voxels * 0.5 / exp2(film.level));
     let high = textureSampleLevel(light_high, even, place, film.level);
     let low = textureSampleLevel(light_low, even, place, film.level);
     let a = pow(high.rgb, vec3<f32>(film.light_power));
@@ -268,7 +278,6 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
     // Heaps grow with the cloud. No finer than a step, or they would only be noise.
     let repeats = 1.0 / (film.lump_m.x + film.lump_m.y * cloud.grown);
     let heap_level = log2(max(step * repeats * f32(textureDimensions(heaps).x) * 0.7, 1.0));
-    let heap_from = cloud.frame * 0.003;
 
     // The same look in blocks of the film, to step over the empty ones.
     let blocks_eye = (eye / (film.size * cloud.grown) + film.foot) * film.blocks;
@@ -324,8 +333,8 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
             full = 0.0;
             fire = 0.0;
         } else {
-            if seen > 0.2 {
-                heap = textureSampleLevel(heaps, round_and_round, at * repeats + heap_from, heap_level).r;
+            if seen > HEAPS_SHOW {
+                heap = textureSampleLevel(heaps, round_and_round, at * repeats, heap_level).r;
             }
             // Heaps eat into the thin rim first and leave the thick middle whole.
             full = max(full - (1.0 - heap) * (1.0 - full)
@@ -341,7 +350,8 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
         // Between two readings the cloud is taken to run straight from the one to the other (after Engel
         // 2001), so it does not show where along a look the readings fall.
         let squares = full_before * full_before + full_before * full + full * full;
-        let smoke = squares / 3.0 * cloud.thickest * (1.5 - 0.25 * (full_before + full)) * here_m;
+        let thicker = 1.0 + film.thin_more * (1.0 - 0.5 * (full_before + full));
+        let smoke = squares / 3.0 * cloud.thickest * thicker * here_m;
         let flame = 0.5 * (fire_before + fire);
         let flames = flame * film.fire_cover * here_m;
         let covers = 1.0 - exp(-smoke - flames);
@@ -392,18 +402,19 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
     }
     // Resolution: a surface that runs away from the eye would draw them out into lines.
     let faces = 1.0 / (1.0 + 0.06 * runs * runs);
-    let fine = middle * repeats + heap_from;
-    let coarse = textureSample(heaps, round_and_round, fine * film.fine_repeats.x + 0.3).r;
-    let finest = textureSample(heaps, round_and_round, fine * film.fine_repeats.y + 0.6).r;
-    let sunward = textureSample(heaps, round_and_round, fine * film.fine_repeats.x + 0.3 + cloud.sun * 0.04).r;
-    let bump = clamp((coarse * 0.55 + finest * 0.45 - 0.5) * 2.2, -1.0, 1.0) * faces;
-    let relief = clamp((coarse - sunward) * 2.2, -0.6, 0.6) * faces;
+    let fine = middle * repeats;
+    let coarse = textureSample(heaps, round_and_round, fine * film.fine_repeats.x).r;
+    let finest = textureSample(heaps, round_and_round, fine * film.fine_repeats.y).r;
+    let sunward = textureSample(heaps, round_and_round, fine * film.fine_repeats.x + cloud.sun * SLOPE_OVER).r;
+    // From -1 in a gap between lumps to 1 on one, and as far on the side away from the sun and toward it.
+    let bump = (coarse + finest - 1.0) * faces;
+    let relief = (coarse - sunward) * faces;
     let cover = 1.0 - seen;
     let bumped = clamp(cover * (1.0 + bump * (film.fine_rim + film.fine_core * seen)), 0.0, 1.0);
     let rougher = bumped / max(cover, 1e-4);
     // Thin haze has no surface to shape.
     sent *= rougher * (1.0 + cover * cover * (film.fine_shade * bump + film.fine_relief * relief));
-    burnt *= cloud.fire_cd_m2 * max(1.0 + 1.1 * bump, 0.15) * mix(1.0, rougher, 0.5);
+    burnt *= cloud.fire_cd_m2 * (1.0 + film.fine_fire * bump);
     return vec4<f32>((sent + burnt) * view.exposure, bumped) * cloud.left;
 }
 

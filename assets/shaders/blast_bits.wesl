@@ -25,6 +25,11 @@ struct Thrown {
     lying: f32,
     gravity: f32,
     soil: vec3<f32>,
+    // How much of its cover or light one keeps that is drawn long, beside what its length thins.
+    keeps: f32,
+    // How soft a clod's edge is, and how much more on one drawn long; how deep its outline is notched.
+    soft: vec2<f32>,
+    ragged: f32,
     // The sun's light on a white face turned to it, cd/m2, and the way to it.
     sun: vec3<f32>,
     toward_sun: vec3<f32>,
@@ -69,13 +74,13 @@ fn flight(bit: Bit, age: f32) -> Flight {
         (bit.velocity + falls) * left - falls);
 }
 
-fn drawn(vertex: u32, bit: Bit, place: vec3<f32>, velocity: vec3<f32>, colour: vec4<f32>, half_faded: f32) -> Seen {
+fn drawn(vertex: u32, bit: Bit, place: vec3<f32>, velocity: vec3<f32>, colour: vec4<f32>) -> Seen {
     let corner = vec2<f32>(f32(vertex & 1), f32(vertex >> 1)) * 2.0 - 1.0;
     let to_eye = view.world_position - place;
     let far = length(to_eye);
     let toward_eye = to_eye / far;
-    // No thinner than a pixel, and then as much fainter: nothing flickers, and nothing grows.
-    let pixel = 1.1 * far / (view.clip_from_view[1][1] * view.main_pass_viewport.w);
+    // Resolution: no thinner than two pixels, and then as much fainter: nothing flickers, and nothing grows.
+    let pixel = far / (view.clip_from_view[1][1] * view.main_pass_viewport.w);
     let size = max(bit.size, pixel);
     let went = velocity * thrown.shutter_s;
     let seen_way = went - toward_eye * dot(went, toward_eye);
@@ -85,7 +90,7 @@ fn drawn(vertex: u32, bit: Bit, place: vec3<f32>, velocity: vec3<f32>, colour: v
     let aside = cross(toward_eye, along);
     let half_long = size + long * 0.5;
     let world = place - went * 0.5 + along * corner.x * half_long + aside * corner.y * size;
-    let faint = bit.size * bit.size / (size * size) * mix(1.0, 2.0 * size / (2.0 * size + long), half_faded);
+    let faint = bit.size * bit.size / (size * size) * mix(2.0 * size / (2.0 * size + long), 1.0, thrown.keeps);
     return Seen(view.clip_from_world * vec4<f32>(world, 1.0), vec2<f32>(corner.x * half_long / size, corner.y),
         vec4<f32>(colour.rgb, colour.a * faint), half_long / size - 1.0, fract(bit.size * 9173.0),
         along, aside, toward_eye);
@@ -100,9 +105,9 @@ fn clod(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u
     }
     let now = flight(bit, min(thrown.age_s, bit.ends_s));
     // One that has landed lies half in the ground, and sinks into it at the end.
-    let place = now.place + select(vec3<f32>(0.0), vec3<f32>(0.0, (thrown.lying * 1.25 - 1.0) * bit.size, 0.0), lies);
+    let place = now.place + select(vec3<f32>(0.0), vec3<f32>(0.0, (thrown.lying - 1.0) * bit.size, 0.0), lies);
     return drawn(vertex, bit, place, select(now.velocity, vec3<f32>(0.0), lies),
-        vec4<f32>(bit.colour * thrown.soil, 1.0), 0.85);
+        vec4<f32>(bit.colour * thrown.soil, 1.0));
 }
 
 @fragment
@@ -110,14 +115,17 @@ fn earth(in: Seen) -> @location(0) vec4<f32> {
     let past = max(abs(in.across.x) - in.longer, 0.0);
     let off = length(vec2<f32>(past, in.across.y));
     let round = atan2(in.across.y, in.across.x);
-    let edge = 0.78 + 0.13 * sin(round + in.dice * 40.0) + 0.09 * sin(round * 2.0 + in.dice * 93.0)
-        + 0.05 * sin(round * 5.0 + in.dice * 57.0);
-    let cover = smoothstep(edge, edge - 0.22 - 1.5 * in.longer / (in.longer + 3.0), off) * in.colour.a;
+    // Three waves round it, each as high as it is long, 1.7 in all, set off by its dice.
+    let waves = sin(round + in.dice * 40.0) + sin(round * 2.0 + in.dice * 93.0) / 2.0
+        + sin(round * 5.0 + in.dice * 57.0) / 5.0;
+    let edge = 1.0 - thrown.ragged * (1.0 + waves / 1.7);
+    let soft = thrown.soft.x + thrown.soft.y * in.longer / (in.longer + 1.0);
+    let cover = smoothstep(edge, edge - soft, off) * in.colour.a;
     if cover < 0.01 {
         discard;
     }
-    let faces = normalize(in.along * clamp(in.across.x, -1.0, 1.0) * 0.8 + in.aside * in.across.y * 0.9
-        + in.toward_eye * sqrt(max(1.0 - off * off, 0.05)));
+    let faces = normalize(in.along * clamp(in.across.x, -1.0, 1.0) + in.aside * in.across.y
+        + in.toward_eye * sqrt(max(1.0 - off * off, 0.0)));
     let share = faces * faces;
     var light = thrown.sun * max(dot(faces, thrown.toward_sun), 0.0);
     for (var axis = 0; axis < 3; axis++) {
@@ -136,14 +144,16 @@ fn ember(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: 
     // It cools from white to red: green and blue go first.
     let left = 1.0 - thrown.age_s / bit.ends_s;
     let heat = vec3<f32>(left, left * left, left * left * left);
-    return drawn(vertex, bit, now.place, now.velocity, vec4<f32>(bit.colour * heat, 1.0), 0.55);
+    return drawn(vertex, bit, now.place, now.velocity, vec4<f32>(bit.colour * heat, 1.0));
 }
 
 @fragment
 fn fire(in: Seen) -> @location(0) vec4<f32> {
     let past = max(abs(in.across.x) - in.longer, 0.0);
     let off = length(vec2<f32>(past, in.across.y));
-    let front = select(1.0, 0.25 + 0.75 * smoothstep(-in.longer - 1.0, in.longer + 1.0, in.across.x), in.longer > 0.5);
-    let bright = exp(-3.5 * off * off) * smoothstep(1.0, 0.7, off) * front * in.colour.a;
+    // The longer it is drawn, the more its light gathers at the head.
+    let front = mix(1.0 / (1.0 + in.longer), 1.0, smoothstep(-in.longer - 1.0, in.longer + 1.0, in.across.x));
+    let inside = max(1.0 - off * off, 0.0);
+    let bright = inside * inside * inside * front * in.colour.a;
     return vec4<f32>(in.colour.rgb * bright * view.exposure, 0.0);
 }

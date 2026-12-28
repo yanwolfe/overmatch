@@ -1,12 +1,15 @@
 // The game's visual effects: what a blast throws and lights, once for every round and gun. The law is
 // `src/vfx/blast.rs`, the look was made on a page (.agents/scratch/effects/landing-burst.md). What is
 // given here is a blast of size 1, whose size is the cube root of its energy over `reference_j`: a
-// length grows with the size, a time and a speed with its root, light with its square. Never the
-// viewer's distance (ADR-0023). Light is in cd/m2 and candela, as the sun's is in lux.
+// length grows with the size, a time and a speed with its root, light with its square; the splinters and
+// the glow's life alone are the same at every size. Never the viewer's distance (ADR-0023). Light is in
+// cd/m2 and candela, as the sun's is in lux.
 (
-    earth: (
+    scale: (
         reference_j: (1.75e6, Derived("the blast the film was poured for: 0.9 kg of amatol in a steel shell leaves 1.5 MJ for the air (`ballistics::burst`), and own_share of 3.1 MJ of flight is 0.27 MJ")),
-        size: (1.0, Taste("thrown earth: the family's one scale, on every length")),
+        size: (1.0, Taste("blasts: the family's one scale, on every length of cloud, clods, shade and flash")),
+    ),
+    earth: (
         own_share: (0.086, StandIn("the law of craters: how much of a round's own energy throws earth. ASSUMED, so that a solid shot throws its earth half as high as an explosive shell of its bore")),
         smoke_linear: ((0.085, 0.080, 0.074), Taste("thrown earth: the colour of an explosive's smoke")),
         smoke_share: (0.35, StandIn("the film keeps smoke and soil in one thickness: how much of a burst's cloud is left over ground that lifts nothing. ASSUMED")),
@@ -31,8 +34,11 @@
         rarer: (4.5, Taste("thrown clods: how much rarer the large ones are, a power")),
         drag_per_s: ((0.10, 0.006), StandIn("drag that grows with the square of speed: what the air takes per second of any clod, and what more of one of a metre, by the inverse of its radius")),
         shutter_s: (0.008, Taste("thrown clods and splinters: what moves is drawn as long as it goes in this time")),
+        keeps: (0.15, Taste("thrown clods: how much of its cover one keeps that is drawn long, beside what its length thins")),
         foot_m: (0.4, Taste("thrown clods: how far from the middle they start")),
         shade: ((0.7, 1.3), Taste("thrown clods: how much one's colour differs from the next's")),
+        ragged: (0.25, Taste("thrown clods: how deep the notches of an outline are, a share of its radius each way")),
+        soft: ((0.22, 0.9), Taste("thrown clods: how soft an edge is, a share of the radius, and how much softer on one drawn long")),
     ),
     flash: (
         peak_cd: ((5.66e6, 3.96e6, 2.38e6), Taste("a burst's flash: the light of its first instant")),
@@ -52,11 +58,13 @@
         splinter_s: ((0.05, 0.15), Taste("a burst's flash: how long one glows")),
         splinter_m: ((0.010, 0.022), Taste("a burst's flash: half a splinter's width")),
         splinter_cd_m2: ((1.79e5, 8.9e4, 2.7e4), Taste("a burst's flash: how bright one is")),
+        splinter_keeps: (0.45, Taste("a burst's flash: how much of its light one keeps that is drawn long, beside what its length thins")),
     ),
     shade: (
         low: ((1.4, 1.6, 0.85), Taste("a cloud's shade on the ground: its foot as a ball: height m, radius m, the most it takes of the sun")),
         high: ((3.6, 1.4, 0.60), Taste("a cloud's shade on the ground: its head as a ball, likewise")),
-        rises_m: ((2.7, 4.5), Taste("a cloud's shade on the ground: how much higher the two balls stand after 3 s")),
+        rises_m: ((2.7, 4.5), Taste("a cloud's shade on the ground: how much higher the two balls come to stand")),
+        rises_s: (3.0, Taste("a cloud's shade on the ground: in how long")),
         widens_m: ((1.2, 1.3), Taste("a cloud's shade on the ground: how much wider they grow")),
         widens_s: (0.75, Taste("a cloud's shade on the ground: how fast")),
         thins_from: (0.25, Taste("a cloud's shade on the ground: the share of the cloud's time after which it thins")),
@@ -64,6 +72,7 @@
     ),
     cloud: (
         light_power: (1.8, Taste("all clouds: how deep their hollows are: the film's light, stored as a root, is raised to this")),
+        thin_more: (0.5, Taste("all clouds: how much thicker than the film the thinnest smoke is drawn")),
         lump_m: ((0.7, 1.2), Taste("all clouds: the size of a pattern of heaps at birth, and how much it grows with the cloud")),
         lump_depth: ((0.26, 0.8), Taste("all clouds: how deep the hollows between heaps cut, at most, and as a share of how thick the cloud is there")),
         worn_depth: (0.06, Taste("all clouds: how much deeper they cut where a cloud has worn away")),
@@ -78,9 +87,10 @@
         warm_at: ((0.15, 0.333), Taste("all clouds: the film's heat where one turns into the other")),
         hot_at: ((0.30, 0.567), Taste("all clouds: the film's heat where that turns into the last")),
         fine_repeats: ((1.6, 4.6), Taste("all clouds: two sizes of lumps finer than the film, as patterns to one of the heaps'")),
-        fine_rim: (0.05, Taste("all clouds: how much of its cover such a lump gives or takes where a cloud is thick")),
-        fine_core: (0.42, Taste("all clouds: how much more it does where the cloud is thin")),
-        fine_shade: (0.16, Taste("all clouds: how much brighter one is than the gap beside it")),
-        fine_relief: (0.42, Taste("all clouds: how much brighter its side toward the sun is")),
+        fine_rim: (0.055, Taste("all clouds: how much of its cover such a lump gives or takes where a cloud is thick")),
+        fine_core: (0.46, Taste("all clouds: how much more it does where the cloud is thin")),
+        fine_shade: (0.18, Taste("all clouds: how much brighter one is than the gap beside it")),
+        fine_relief: (0.8, Taste("all clouds: how much brighter its side toward the sun is, by its slope")),
+        fine_fire: (0.9, Taste("all clouds: how much more fire shows in one than in the gap beside it")),
     ),
 )
