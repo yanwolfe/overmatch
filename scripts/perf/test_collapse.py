@@ -316,6 +316,9 @@ class CollapseTests(unittest.TestCase):
                 path.write_text(json.dumps(bad))
                 with self.assertRaisesRegex(ValueError, f"^{path}: "):
                     collapse.recipe_for(path, 30, stage)
+            path.write_text("{")
+            with self.assertRaisesRegex(ValueError, f"^{path}: .*line 1"):
+                collapse.recipe_for(path, 30, stage)
 
 
 class RamTests(unittest.TestCase):

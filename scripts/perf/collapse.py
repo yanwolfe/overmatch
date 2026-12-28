@@ -128,9 +128,17 @@ def local_env(assets):
     return dict(env, OVERMATCH_UNATTENDED="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(assets))
 
 
+def stated(path):
+    """What a JSON file states; a slip in it names the file."""
+    try:
+        return json.loads(path.read_text())
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
 def recipe_for(path, tanks, stage):
     """The recorder's recipe for a schedule file, its houses brought onto `stage`."""
-    value = json.loads(path.read_text())
+    value = stated(path)
     if not isinstance(value, dict) or set(value) != {"events"} or not isinstance(value["events"], list) or not value["events"]:
         raise ValueError(f"{path}: expected {{events: [{{at_s, kind, count}}, ...]}}")
     try:
@@ -492,7 +500,7 @@ def ram_pass(path):
     scripts/perf/ground.py), with what every pass shares, which none states again. The server
     derives speed and run-up from its admitted tank data and admits each contact's domains
     (src/net/ram.rs, Recipe)."""
-    own, shared = (json.loads(file.read_text()) for file in (path, EVERY_RAM))
+    own, shared = stated(path), stated(EVERY_RAM)
     for file, words, keys in ((path, own, {"kind", "heading_deg", "side_m"}),
                               (EVERY_RAM, shared, {"contacts", "approach_s", "deadline_s", "settle_s", "in_place_m"})):
         if not isinstance(words, dict) or set(words) != keys:
