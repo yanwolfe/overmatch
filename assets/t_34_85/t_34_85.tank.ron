@@ -5,6 +5,8 @@
 // Pages cited here by a short name:
 //   1949 manual      T-34-85 service manual, 1949, archive.org/details/nikita_201905
 //   1944 manual      T-34 manual, 1944, wio.ru/tank/manual/t34manual.htm
+//   DTM manual       service manual of the DTM machine gun, 1962,
+//                    ukr.bulletpicker.com/pdf/Руководство службы 7,62 мм модернизированный танковый пулемет ДТМ (1962).pdf
 //   US analysis      engineering analysis of a captured T-34-85, 1951,
 //                    archive.org/details/cia-readingroom-document-cia-rdp81-01044r000100070001-4
 TankSheet(
@@ -334,39 +336,36 @@ TankSheet(
                 fire: [Gunner, Breech, GunBarrel],
                 load: [Loader, Breech],
             ),
-            // Both machine guns stand in for the 7.62 mm DTM: no page read gives its bullet's mass, its
-            // speed or its cyclic rate. Its magazine is its own.
+            // Neither machine gun names a moving barrel: gas works the gun (DTM manual p. 6) and the
+            // barrel stands fast in its receiver (p. 41).
             "Coax": (
                 trigger: Secondary,
                 muzzle: "Coax_MG_Muzzle",
-                bore_length: (0.312, StandIn("the model's muzzle back to its gun body; no barrel length read")),
-                barrel: "Coax_MG_Recoil",
-                gun: "mg34",
+                bore_length: (0.605, Measured("DTM manual p. 4: barrel 605 mm; p. 5, the chamber is part of it")),
+                gun: "dt",
                 fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's magazine"))),
-                recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
-                    StandIn("the stand-in gun's, on its other mounts"))),
                 fire: [Backup([(1.0, [Gunner]), (1.0, [Loader])]), CoaxMgBarrel],
                 load: [Loader],
             ),
             "HullMG": (
                 trigger: Secondary,
                 muzzle: "Hull_MG_Muzzle",
-                bore_length: (0.38, StandIn("the model's muzzle back to its gun body; no barrel length read")),
-                barrel: "Hull_MG_Recoil",
-                gun: "mg34",
+                bore_length: (0.605, Measured("DTM manual p. 4: barrel 605 mm; p. 5, the chamber is part of it")),
+                gun: "dt",
                 fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's magazine"))),
-                recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
-                    StandIn("the stand-in gun's, on its other mounts"))),
                 fire: [BowGunner, BowMgBarrel],
                 load: [BowGunner],
             ),
         },
         belts: (
-            round: "7.9mm_AP",
+            round: "7.62mm_BALL",
             unit: (63, Derived("1,890 cartridges in 30 magazines, 1949 manual p. 17")),
             held_in: (Drum, Derived("what the same page calls magazines")),
-            spare: (28, Derived("the 30 magazines less the one on each gun")),
-            tracer_every: (5, Unknown("ASSUMED: one round in five; settled by a cited loading order")),
+            spare: (28, Derived("the 30 magazines less the one on each gun; the 1944 manual, chapter 1, gives
+                31 and 1,953 cartridges")),
+            tracer_every: (6, Derived("1944 manual, chapter 3, stowage of the 76 mm tank: 510 tracer rounds
+                in 43 magazines, 153 of them beside 540 armour-piercing in 11, so 357 in the 32 that
+                mix tracer with the light bullet, one round in 5.6")),
         ),
         drive_controls: Any([[Driver]]),
         capabilities: {

@@ -86,5 +86,20 @@
                 hemispherical cap. Settled by a sourced drawing of the bullet hit nose")),
             carrier: (None, Derived("a full-calibre bullet: the whole round meets the plate")),
         ),
+        // Ball small-arms bullet: a jacket round a soft core.
+        "BALL": (
+            contact_density: (6000.0, StandIn("Deformation proxy: no survey of a soft-cored bullet
+                read; the steel types' value")),
+            slope_penalty_deg: (8.0, StandIn("Deformation proxy: no survey of a soft-cored bullet read;
+                the steel types' value")),
+            flight_nose: (Ogive(crh: 5.7), Derived("a tangent ogive 18.4 mm long on a 7.87 mm body, the
+                light bullet of 1908 (description of the automatic rifle of 1936, paragraph 111,
+                arsenal-info.ru/b/book/1855409256/24): 2.34 calibres, squared, plus a quarter")),
+            hit_nose: (Cap(radius_calibres: 0.5), StandIn("a soft core spreads on the plate instead of
+                staying whole, and the force law knows only rigid rounds: a hemispherical cap of the
+                bullet's own calibre lets it through more steel than it should. Settled by a law of
+                a deforming core, which reads the core's flow strength")),
+            carrier: (None, Derived("a full-calibre bullet: the whole round meets the plate")),
+        ),
     },
 )

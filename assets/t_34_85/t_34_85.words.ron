@@ -4,7 +4,7 @@
 (
     parts: {
         "Ball_Mount": (name: "Ball mount", pieces: [["Hull_MG_Ball", "Hull_MG_Mantlet", "Hull_MG_Seat"]]),
-        "Coax_Gun": (name: "Coaxial machine gun, DTM", pieces: [["Coax_MG_Body"]]),
+        "Coax_Gun": (name: "Coaxial machine gun, DT", pieces: [["Coax_MG_Body"]]),
         "Commander_Hatch": (
             name: "Commander's hatch",
             pieces: [
@@ -33,7 +33,7 @@
         "Front_Plate": (name: "Upper glacis plate", pieces: [["Hull_Bow_Upper"]]),
         "Hull_Engine_Bulkhead": (name: "Engine bulkhead", pieces: [["Hull_Engine_Bulkhead"]]),
         "Hull_Floor": (name: "Hull floor", pieces: [["Hull_Floor"]]),
-        "Hull_Gun": (name: "Bow machine gun, DTM", pieces: [["Hull_MG_Body"]]),
+        "Hull_Gun": (name: "Bow machine gun, DT", pieces: [["Hull_MG_Body"]]),
         "Hull_Roof": (name: "Hull roof", pieces: [["Hull_Roof"]]),
         "Hull_Shelf": (name: "Sponson floor", pieces: [["Hull_Sponson_Floor_L"], ["Hull_Sponson_Floor_R"]]),
         "Hull_Side_Lower": (name: "Lower hull side", pieces: [["Hull_Side_Lower_L"], ["Hull_Side_Lower_R"]]),

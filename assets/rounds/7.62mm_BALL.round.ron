@@ -1,0 +1,46 @@
+// Subject: the game's damage model and its view, game state only.
+// The light bullet of 1908, the ordinary cartridge of the DT: 2,100 of the 3,150 the 76 mm T-34
+// carried, beside 540 armour-piercing and 510 tracer (T-34 manual, 1944, chapter 3, stowage), and
+// the one the 85 mm gun's sight has its machine-gun scale for (the same, S-53 appendix). The rigid
+// law takes it through about 14 mm of the reference steel at the muzzle (DERIVED), as far as a
+// steel-cored bullet; the hit nose of its type names what is missing.
+// Pages cited here by a short name:
+//   Rifle manual     description of the automatic rifle of 1936, paragraph 111, "Main data of the
+//                    light bullet"; a web edition without page numbers,
+//                    arsenal-info.ru/b/book/1855409256/24, also at web.archive.org
+//   DP manual        short service manual of the DP and DPM, 1946,
+//                    ukr.bulletpicker.com/pdf/Краткое руководство службы 7,62-мм ручные пулеметы ДП и ДПМ (1946).pdf
+// The file's fields are `src/rounds.rs`'s module doc.
+(
+    nose: None,
+    penetrator: None,
+    burst: None,
+    fuze: None,
+    name: ("7.62 mm light ball", Measured("DP manual, p. 62: the 7.62 mm cartridge with the bullet
+        of 1908, light")),
+    round_type: ("BALL", Measured("Rifle manual: a jacket of plated iron round a core of lead and
+        antimony")),
+    core: ("LeadAntimony", Measured("Rifle manual: a core of lead and antimony, 7.36 g of the bullet")),
+    mass: (0.0096, Derived("the middle of 9.5 to 9.7 g, Rifle manual")),
+    caliber: (0.0079, Derived("the bullet's guiding part at its widest, 7.87 to 7.92 mm, Rifle manual")),
+    wound: (10.0, Unit("the rifle-calibre crew line rate: a rifle-calibre bullet empties the 30 HP crew
+        pool at ~30 cm of chord (3 / 0.30)")),
+    effects: (
+        impact: (Compact, Taste("round impact effects: ASSUMED: provisional authored contact-read
+            recipe; no emission measurement")),
+        ember: (None, Taste("round flight effects: ASSUMED: no base-tracer emission authored for this round; belt-selected light streaks are a separate weapon read")),
+        smoke: (None, Taste("round flight effects: ASSUMED: no sustained flight smoke emission authored")),
+        body: (None, Taste("round flight effects: a rifle bullet flies undrawn; its belt's tracers
+            draw the streak")),
+        streak: (Some((
+            radius_m: (0.018, Taste("round flight effects: ASSUMED: provisional streak radius,
+                preserved from the original effect")),
+            length_per_speed_s: (0.018, Taste("round flight effects: ASSUMED: provisional drawn
+                length per m/s of speed, preserved from the original effect")),
+            min_length_m: (2.0, Taste("round flight effects: ASSUMED: provisional floor for slow
+                rounds, preserved from the original effect")),
+            emissive: ((30.0, 12.0, 3.0), Taste("round flight effects: ASSUMED: provisional
+                warm-orange linear HDR output, preserved from the original effect")),
+        )), Taste("round flight effects: ASSUMED: retained provisional tracer streak; no measured tracer emission data has been read for this round")),
+    ),
+)
