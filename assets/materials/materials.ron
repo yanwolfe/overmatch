@@ -660,7 +660,7 @@
                 reference flow strength ~1 GPa, x 1000: the Wood row's reading of its own"))),
             visual: "dark_planks",
             feedback: (
-                exposed_linear_rgb: ((0.32, 0.18, 0.08), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                exposed_linear_rgb: ((0.68, 0.54, 0.38), Taste("material contact and fracture effects: the crumbs a break throws, fresh wood: the middle of willow, poplar, lime and fruit wood as their `bark.ron` states each (`wood_linear`)")),
                 powder_linear_rgb: ((0.34, 0.22, 0.12), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -695,7 +695,7 @@
                 reference flow strength ~1 GPa, x 1000: the Wood row's reading of its own"))),
             visual: "dark_planks",
             feedback: (
-                exposed_linear_rgb: ((0.32, 0.18, 0.08), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                exposed_linear_rgb: ((0.68, 0.54, 0.38), Taste("material contact and fracture effects: the crumbs a break throws, fresh wood: the middle of willow, poplar, lime and fruit wood as their `bark.ron` states each (`wood_linear`)")),
                 powder_linear_rgb: ((0.34, 0.22, 0.12), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
