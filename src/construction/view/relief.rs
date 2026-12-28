@@ -1682,13 +1682,14 @@ mod tests {
                                     && step.length() <= bound * (1.0 + 1e-5),
                                 "chunk {c} beside {gone}: {p} drawn at {at}"
                             );
-                            let depth = (crossed.iter())
-                                .map(|(n, offset)| (n.dot(p) - offset).abs())
-                                .fold(f32::INFINITY, f32::min);
+                            let (depth, lean) = (crossed.iter())
+                                .map(|(n, offset)| ((n.dot(p) - offset).abs(), n.dot(grain).abs()))
+                                .fold((f32::INFINITY, 1.0), |a, b| if b.0 < a.0 { b } else { a });
                             // Resolution: a corner sits off its hull plane by the baked file's
-                            // micrometre and f32's rounding, many times over.
+                            // micrometre and f32's rounding, many times over, and off it along the
+                            // grain by that over how steeply the grain crosses it.
                             assert!(
-                                depth > 1e-5 || step.length() < 1e-5,
+                                depth > 1e-5 || step.length() < 1e-5 / lean,
                                 "chunk {c} beside {gone}: {p}, on the hull, drawn at {at}"
                             );
                             // Twice: an end near square to the grain never doubles it.
