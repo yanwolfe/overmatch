@@ -475,10 +475,14 @@ pub struct Spec {
     pub dressing: Option<tree::Dressing>,
 }
 
-/// Every spec under the repository root's [`SPECS_DIR`], of every form, in file name order. Refuses
-/// a file whose id is not its stem and two specs of one id.
-pub fn specs(root: &Path) -> Result<Vec<Spec>, BakeError> {
-    let _shipped = spec::Shipped::enter();
+/// The stem of the spec file `name` and its form's reader; `None` for a file that is no spec.
+fn form(name: &str) -> Option<(&str, Reader)> {
+    (FORMS.iter()).find_map(|&(suffix, read)| Some((name.strip_suffix(suffix)?, read)))
+}
+
+/// The file name of every spec under the repository root's [`SPECS_DIR`], of every form, in order.
+/// Refuses two of one stem, which is the id each bakes.
+pub fn spec_names(root: &Path) -> Result<Vec<String>, BakeError> {
     let dir = root.join(SPECS_DIR);
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .map_err(|source| BakeError::Io {
@@ -496,40 +500,51 @@ pub fn specs(root: &Path) -> Result<Vec<Spec>, BakeError> {
         })
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .filter(|name| FORMS.iter().any(|(suffix, _)| name.ends_with(suffix)))
+        .filter(|name| form(name).is_some())
         .collect();
     names.sort();
-    let mut out: Vec<Spec> = Vec::with_capacity(names.len());
-    for name in names {
-        let path = format!("{SPECS_DIR}/{name}");
-        let text = std::fs::read_to_string(root.join(&path)).map_err(|source| BakeError::Io {
-            path: root.join(&path),
-            operation: "read spec",
-            source,
-        })?;
-        let (stem, read) = (FORMS.iter())
-            .find_map(|(suffix, read)| Some((name.strip_suffix(suffix)?, read)))
-            .expect("the filter keeps only the forms' suffixes");
-        let (construction, dressing) =
-            read(&text).map_err(|err| BakeError::Admission(format!("{path}: {err}")))?;
-        if stem != construction.id {
+    let stem = |name: &String| form(name).map(|(stem, _)| stem.to_owned());
+    for (k, name) in names.iter().enumerate() {
+        if (names[..k].iter()).any(|other| stem(other) == stem(name)) {
             return Err(BakeError::Admission(format!(
-                "{path}: id {:?} is not the file's stem",
-                construction.id
+                "{SPECS_DIR}/{name}: another spec already bakes this id"
             )));
         }
-        if out.iter().any(|spec| spec.construction.id == stem) {
-            return Err(BakeError::Admission(format!(
-                "{path}: another spec already bakes {stem}"
-            )));
-        }
-        out.push(Spec {
-            path,
-            construction,
-            dressing,
-        });
     }
-    Ok(out)
+    Ok(names)
+}
+
+/// The spec of the file `name` ([`spec_names`]). Refuses one whose id is not its stem.
+pub fn read_spec(root: &Path, name: &str) -> Result<Spec, BakeError> {
+    let _shipped = spec::Shipped::enter();
+    let path = format!("{SPECS_DIR}/{name}");
+    let refused = |err: String| BakeError::Admission(format!("{path}: {err}"));
+    let (stem, read) = form(name).ok_or_else(|| refused("no form's suffix ends it".into()))?;
+    let text = std::fs::read_to_string(root.join(&path)).map_err(|source| BakeError::Io {
+        path: root.join(&path),
+        operation: "read spec",
+        source,
+    })?;
+    let (construction, dressing) = read(&text).map_err(refused)?;
+    if stem != construction.id {
+        return Err(refused(format!(
+            "id {:?} is not the file's stem",
+            construction.id
+        )));
+    }
+    Ok(Spec {
+        path,
+        construction,
+        dressing,
+    })
+}
+
+/// Every spec, or the first refusal.
+#[cfg(test)]
+fn specs(root: &Path) -> Result<Vec<Spec>, BakeError> {
+    (spec_names(root)?.iter())
+        .map(|name| read_spec(root, name))
+        .collect()
 }
 
 fn spec_filename(directory: &Path, name: std::ffi::OsString) -> Result<String, BakeError> {

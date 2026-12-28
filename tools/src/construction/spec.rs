@@ -47,7 +47,7 @@ thread_local! {
 }
 
 /// While held, specs read on this thread are shipped files, whose `Fixture` labels are refused in
-/// the test build as in every other: [`super::specs`] holds one.
+/// the test build as in every other: [`super::read_spec`] holds one.
 pub(super) struct Shipped {
     #[cfg(test)]
     was: bool,
