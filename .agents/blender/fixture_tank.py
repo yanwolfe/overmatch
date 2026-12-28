@@ -13,6 +13,7 @@ Writes a whole asset under `<workdir>`, in the layout the door derives every pat
                                         gun, two roadwheels a side on their arms, and the
                                         textured shoe its belts are made of
     assets/testbed/testbed.tank.ron     the spec sheet those nodes are declared in
+    assets/testbed/testbed.livery.ron   its one paint and its number
     assets/testbed/testbed_*.png        one texture per colour role, so the chain has work to do
 
 It is the smallest thing that is a TANK to every stage of the door and the build: the source pass
@@ -195,6 +196,29 @@ TankSheet(versions: [1], varies: {}, shared: (
 ))
 """
 
+LIVERY = """\
+(
+    paints: [(
+        name: "Grey",
+        worn: "Testbed",
+        paint: (
+            colour: ("#808080", Taste("livery surface appearance: a plain grey")),
+            sheen: (0.1, Taste("livery surface appearance: a matte finish")),
+        ),
+        camouflage: None,
+    )],
+    unpatterned: [],
+    number: (
+        hand: "soviet",
+        middle: (0.0, Taste("turret number: over the turret's middle")),
+        foot: (0.1, Taste("turret number: low on its wall")),
+        height: (0.3, Taste("turret number: large enough to read")),
+        ink: ("#FFFFFF", Taste("turret number: plain white")),
+        line: None,
+    ),
+)
+"""
+
 
 def purge():
     """Empty the session, libraries first — linked datablocks are freed by their library."""
@@ -345,8 +369,9 @@ def build(directory, library, defect):
         hull.modifiers.new(name="Bevel", type="BEVEL")
 
     path = os.path.join(directory, "testbed.blend")
-    with open(os.path.join(directory, "testbed.tank.ron"), "w", encoding="utf-8") as handle:
-        handle.write(SPEC)
+    for kind, text in (("tank", SPEC), ("livery", LIVERY)):
+        with open(os.path.join(directory, "testbed.{}.ron".format(kind)), "w", encoding="utf-8") as handle:
+            handle.write(text)
     bpy.ops.wm.save_as_mainfile(filepath=path)
     return path
 
