@@ -304,7 +304,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             var place = bare(ground, plane);
             place.hollow = 1.0;
             place.footprint = f32(trodden);
-            place.furrows = Furrows(1.0, 1.0, 1.0, vec3(0.0));
+            place.furrows = Furrows(1.0, 1.0, 1.0, vec3(0.0), vec2(0.0));
             place.crevice = 0.5;
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(

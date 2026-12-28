@@ -42,7 +42,8 @@
     // and the match's `snow_left` times the pack's `keeps_snow` lowers it, to 0. What adds up: `north` times
     // the sine of a slope to the north (a slope to the south takes as much away), `hollows` times how far the
     // place lies in a hollow of the land, 1 in a ditch or at the foot of a bank and -1 on a ridge, `wide`
-    // and `narrow` times a patch each, -1 to 1, `fray` times a finer noise of three sizes, `small` times 1
+    // and `narrow` times a patch each, -1 to 1, `fray` times a finer noise of three sizes, whose patches lie
+    // along the ridges of ploughed ground, one ridge wide and as large as elsewhere, `small` times 1
     // between the straw's tufts and -1 on them, or a small patch where no straw stands, `troughs` times the
     // depth in a furrow, 0 on its crest and 1 in its trough, and `crevices` times how much darker a dip in the
     // soil is than the mean of its pack (`occlusion` in `surface.ron`). So with half of it left, a `north` of

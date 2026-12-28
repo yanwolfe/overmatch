@@ -325,6 +325,9 @@ struct Furrows {
     shown: f32,
     // The ground's fall toward the trough, world XZ in xz, like the prints' `depth_slope`.
     slope: vec3<f32>,
+    // Where the place lies among them. x: furrows across them, a whole number on each crest, y: metres along
+    // them.
+    at: vec2<f32>,
 }
 
 // The furrows at world XZ `p`, `angle` the line across them (radians from +X toward +Z), `ddx`/`ddy`
@@ -334,9 +337,12 @@ fn furrows_at(
 ) -> Furrows {
     let across = vec2(cos(angle), sin(angle)) * blend.furrow.x;
     let drawn = shown(abs(dot(ddx, across)) + abs(dot(ddy, across)));
-    let turn = fract(dot(p, across) + blend.furrow.w * bend) * 2.0 * PI;
+    let counted = dot(p, across) + blend.furrow.w * bend;
+    let turn = fract(counted) * 2.0 * PI;
     let fall = cos(turn) * blend.furrow.z * ploughed * drawn / blend.furrow.x;
-    return Furrows(ploughed, sin(turn) * drawn, drawn, vec3(across.x * fall, 0.0, across.y * fall));
+    let at = vec2(counted + 0.25, dot(p, vec2(-sin(angle), cos(angle))));
+    return Furrows(
+        ploughed, sin(turn) * drawn, drawn, vec3(across.x * fall, 0.0, across.y * fall), at);
 }
 
 // A furrow's albedo gain: linear in the wave, so its mean over a furrow is what it fades to.
@@ -448,9 +454,18 @@ fn snowy_ground(look: Look, place: Place) -> Look {
         + dot(blend.snow_patches.xyz, place.patches.value);
 
     let finer = blend.snow_edge.z;
-    let per_metre = blend.snow_fray.w * vec3(1.0, finer, finer * finer);
+    let sizes = vec3(1.0, finer, finer * finer);
+    let per_metre = blend.snow_fray.w * sizes;
     let spanned = place.pixel * per_metre;
     let fray = blend.snow_fray.xyz * vec3(shown(spanned.x), shown(spanned.y), shown(spanned.z));
+
+    // A field's ridges are all alike, so a patch of the fray that lay over several would bare each of them at the
+    // same place, and the field would stand in rows of dots. They thaw one by one. So as far as the furrows are
+    // drawn the fray lies along them: a patch of its coarsest size is one ridge wide, and so long that it is as
+    // large as elsewhere and fades where it does there.
+    let rows = place.furrows.ploughed * place.furrows.shown;
+    let in_rows = place.furrows.at
+        * vec2(1.0, blend.snow_fray.w * blend.snow_fray.w / blend.furrow.x);
 
     // `lost` holds the spread of every patch, furrow and size of the fray too fine to draw, so a field keeps
     // its share of snow from near to far. The straw needs no part in it: what lies in its gaps and on its
@@ -458,7 +473,8 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     // ploughed ground alone: they break up the snow's edge on a ridge near by, and without them the ridges
     // stand out of it from afar as rows of black dashes. In the straw the same term would draw every patch
     // from some metres on as mist. DERIVED for the shipped look, on any slope: for want of it the share moves
-    // by up to 0.035 of a field where the crevices spread by 0.12 about their mean.
+    // by up to 0.035 of a field where the crevices spread by 0.12 about their mean. Half way from the one fray to
+    // the other the two together spread less than either, which is left out: 0.014 of a field at most.
     let kept_by_patches = blend.snow_patches.xyz * blend.snow_patches.xyz;
     // Of the ploughed packs here, each by its share of them.
     let clods = dot(place.ground, blend.clods * place.pixel / (place.pixel + blend.clods_m))
@@ -479,7 +495,14 @@ fn snowy_ground(look: Look, place: Place) -> Look {
         if rest[i] <= 0.0 || abs(lies - bar) >= half + abs(kept) + rest[i] {
             break;
         }
-        lies += fray[i] * patch_noise(place.at * per_metre[i]);
+        var value = 0.0;
+        if rows < 1.0 {
+            value = patch_noise(place.at * per_metre[i]);
+        }
+        if rows > 0.0 {
+            value = mix(value, patch_noise(in_rows * sizes[i]), rows);
+        }
+        lies += fray[i] * value;
     }
 
     let snows = smoothstep(vec2(bar - half), vec2(bar + half), lies + vec2(kept, -kept));
