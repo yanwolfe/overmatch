@@ -388,9 +388,11 @@ A moving group's landings crumble it (`debris::crumble`), from the solver's tran
 Round and field impulse laws retain their own fracture-work and launch accounts.
 
 **Trees are constructions by the same laws.**
-The prop generator authors one convex trunk element. The common cutter's grain-stretched
-pattern alone partitions its interior into chunks; source mesh rings introduce no internal
-break plane. Species data selects the shape, material, pattern, ground attachment and colours.
+A grown limb is a component of lengths, each one convex element, that meet on the planes its bends
+lie on and share one grain. So it can part on planes of two kinds, each a bond of green wood over its
+area: those the common cutter's grain-stretched pattern cuts a length into chunks by, long along the
+grain, and those of its bends, across it, which its shape chose and not the pattern. The view tears the
+second kind (*Torn*, below). `fir_1`'s trunk is one element, which the pattern alone cuts. Species data selects the shape, material, pattern, ground attachment and colours.
 `assets/trees/<kind>/` holds the bark and the twigs a grown tree's dressing names; the placed game reads
 `assets/constructions/` geometry and dressing through the common construction library.
 
@@ -444,7 +446,12 @@ member's thickness, its hull's least width across the grain; across the grain th
 lattice one thickness wide, and along it the tear varies, and fades away from the break and toward
 any end its grain crosses, square or oblique (a rafter's plumb cut), over eight amplitudes
 (`Resolution`), which keeps any length along the grain over half itself (DERIVED). A lengthwise
-split, such as a trunk's shards, draws bare. The load gate (`view::refuse_folds`) proves every face
+split, such as a trunk's shards, draws bare. A limb drawn in its own bark (`construction::view::wood`)
+is no hull whose matter could move, so where two of its lengths part the cut itself tears: over a
+lattice of splinters `splinter_m` thick (`Taste`; by the limb's own thickness a trunk would tear by
+metres) it runs where the same field takes its plane, flat between the lattice's corners. Planes thus
+cut bark and wood alike, the standing half and the piece share one outline, and no silhouette moves.
+The load gate (`view::refuse_folds`) proves every face
 of a relieved chunk, hull or cut, unfolded at every reach the breaks its form can draw could give
 it, a point none of them reaches staying put, so no drawn outline folds. A point apart from an edge
 across their largest shift stays clear of it: that certificate passes a torn face, all of whose

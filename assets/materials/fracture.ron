@@ -19,5 +19,6 @@
     ),
     "dark_planks": Torn(
         tear: (4.0, Taste("broken timber look: a snapped end tears along its grain up to this many of its member's thicknesses either way")),
+        splinter_m: (0.06, Taste("broken trunk look: a limb drawn in its bark tears in splinters this thick, however thick it is, so up to 24 cm either way (DERIVED, by tear)")),
     ),
 }

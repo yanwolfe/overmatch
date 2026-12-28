@@ -2121,7 +2121,7 @@ pub(crate) mod tests {
     use bevy::camera::visibility::NoFrustumCulling;
     use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
 
-    use super::wood::tests::{DRAWN, stem};
+    use super::wood::tests::{DRAWN, stem, tear_m};
     use super::*;
     use crate::construction::fracture::Block;
     use crate::construction::tests::{
@@ -4247,6 +4247,8 @@ pub(crate) mod tests {
     fn a_broken_tree_draws_the_wood_it_has_left() {
         let mut world = World::new();
         let (kind, shapes) = grown_tree(&mut world);
+        // A stump ends in splinters, which reach past the plane its chunks end on.
+        let splinter = Vec2::Y * tear_m(&kind);
         let near = shapes.near.clone();
         let whole = Shape::intact(&kind.layout);
         let root = world
@@ -4276,15 +4278,16 @@ pub(crate) mod tests {
         stump.fate[2..].fill(Fate::Dust);
         let [_, foot, _, top, bough] = DRAWN.map(|[_, hi]| hi);
         let all = Vec2::new(bough.x, top.y);
-        for (shape, shared, wood) in [
-            (&whole, true, all),
-            (&broken, false, all),
-            (&stump, false, foot.truncate()),
-            (&whole, true, all),
+        for (shape, shared, wood, more) in [
+            (&whole, true, all, Vec2::ZERO),
+            (&broken, false, all, Vec2::ZERO),
+            (&stump, false, foot.truncate(), splinter),
+            (&whole, true, all, Vec2::ZERO),
         ] {
             let (one, reach, asked) = show(&mut world, shape);
             assert_eq!([one, asked], [shared; 2]);
-            assert!(reach.abs_diff_eq(wood, 1e-5), "{reach}, not {wood}");
+            let within = reach.clamp(wood, wood + more);
+            assert!(reach.abs_diff_eq(within, 1e-5), "{reach}, not {wood}");
         }
     }
 

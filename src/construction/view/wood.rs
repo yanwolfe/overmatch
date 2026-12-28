@@ -17,8 +17,10 @@
 //!
 //! The bake cut each length of a solid limb into the cells of its sites, and parted a limb's lengths
 //! on the planes its bends lie on. [`Cells`] is that cut again as functions of a point, which deal out
-//! the space round a limb as they do its solid: with no gap and no overlap, so bark standing off its
-//! solid belongs to the chunk beneath it. A chunk draws ([`Cut`]):
+//! the space round a limb with no gap and no overlap, so bark standing off its solid belongs to the
+//! chunk beneath it. Between two cells of a length it is the plane their solids meet on, long along the
+//! grain. Between two lengths, across the grain, the drawn wood tears instead, bark and all ([`Bend`]),
+//! so a chunk's splinters reach past the end of its solid. A chunk draws ([`Cut`]):
 //!
 //! - **its skin**: its share of the limb's drawn triangles, cut where they cross from cell to cell,
 //!   each new corner between its edge's two in all it holds;
@@ -27,8 +29,9 @@
 //! - **its walls**: the section of the closed limb between two cells, bare wood, drawn by either of its
 //!   two chunks while the other is not drawn with it.
 //!
-//! Together they close, so a broken limb shows no inside. A limb too thin to be solid goes whole with
-//! the chunk it hangs from.
+//! Together they close, so a broken limb shows no inside. Each shell of a limb's bark, a knob's beside
+//! the trunk's it stands in, is closed by itself, and a scrap of bark that bounds no wood stays bark.
+//! A limb too thin to be solid goes whole with the chunk it hangs from.
 //!
 //! The cut is made once for a kind, where it is first asked for: [`Shapes::of`] asks while the map
 //! loads. A server resolves the same file and never asks, since the laws read the chunks' hulls alone.
@@ -37,6 +40,7 @@ use std::sync::OnceLock;
 
 use super::super::fracture::{Joint, plane_axes};
 use super::super::schema::HeldBy;
+use super::relief::{Facet, Field};
 use super::*;
 
 /// The wood of the limbs a kind is drawn in.
@@ -108,13 +112,17 @@ impl Wood {
                 faces.placed(&limb.faces, (offset, 0.0));
             }
         }
+        let looks: Vec<ElementLook> = (0..kind.layout.element_blocks.len())
+            .map(|e| ElementLook::of(kind, e))
+            .collect();
         for wall in &cut.walls {
             let (side, tag) = match wall.chunks.map(|c| tags[c]) {
                 [Some(tag), None] => (0, tag),
                 [None, Some(tag)] => (1, tag),
                 _ => continue, // Neither is drawn here, or both are and hide it.
             };
-            wall.draw(&mut faces, kind, side, (offset, tag));
+            let look = &looks[usize::from(kind.layout.element_of[wall.chunks[side]])];
+            wall.draw(&mut faces, look, side, (offset, tag));
         }
         faces
     }
@@ -154,12 +162,68 @@ fn height(plane: Vec4, p: Vec3) -> f32 {
     plane.truncate().dot(p) + plane.w
 }
 
-/// Which chunk of a solid limb each point round it belongs to: that of the first length it lies under
+/// Drawn wood that planes cut.
+trait Cuttable: Clone {
+    /// What of it lies under `plane`; `None` where it has none.
+    fn under(self, plane: Vec4) -> Option<Self>;
+    /// Its corners.
+    fn places(&self) -> impl Iterator<Item = Vec3>;
+}
+
+/// What of `wood` lies under every one of `planes`.
+fn within<T: Cuttable>(wood: T, planes: &[Vec4]) -> Option<T> {
+    (planes.iter()).try_fold(wood, |wood, &plane| wood.under(plane))
+}
+
+/// Resolution: least cosine between a limb's grain and the normal of a plane two of its lengths meet on.
+/// Its torn cut is a height along the grain over that plane, stretched by one over this at most.
+const BEND_LEAN_MIN: f32 = 0.5;
+
+/// Where a length of a limb ends and the next one begins.
+#[derive(Debug, Clone, PartialEq)]
+struct Bend {
+    /// The plane their solids meet on, the next length above it.
+    plane: Vec4,
+    /// The limb's other ones.
+    beside: Vec<Vec4>,
+    /// How the wood tears there, `None` where it breaks clean.
+    tear: Option<Field>,
+}
+
+impl Bend {
+    /// The cut there through the wood `pieces`, each its places ([`Field::facets`]).
+    fn facets(&self, pieces: impl Iterator<Item = impl Iterator<Item = Vec3>>) -> Vec<Facet> {
+        match &self.tear {
+            Some(tear) => tear.facets(self.plane, &self.beside, pieces),
+            None => vec![Facet::flat(self.plane)],
+        }
+    }
+
+    /// The parts of `wood` before it and those past it: `wood` itself where all of it lies on one side.
+    fn part<T: Cuttable>(&self, wood: T) -> [Vec<T>; 2] {
+        let (mut before, mut past) = (Vec::new(), Vec::new());
+        for Facet { column, face } in self.facets(std::iter::once(wood.places())) {
+            let Some(cut) = within(wood.clone(), &column) else {
+                continue; // The facet cuts none of it.
+            };
+            before.extend(cut.clone().under(face));
+            past.extend(cut.under(-face));
+        }
+        if past.is_empty() {
+            before = vec![wood];
+        } else if before.is_empty() {
+            past = vec![wood];
+        }
+        [before, past]
+    }
+}
+
+/// Which chunk of a solid limb each point round it belongs to: that of the first length it lies before
 /// the bend of, whose cell there is the highest.
 #[derive(Debug, Clone, PartialEq)]
 struct Cells {
-    /// Between each length, foot first, and the next: the plane they meet on, the next above it.
-    bends: Vec<Vec4>,
+    /// Between each length, foot first, and the next.
+    bends: Vec<Bend>,
     /// Per length, each of its law chunks and its cell: a function of a point ([`height`]) that is the
     /// highest of the length's where the chunk's site `s` is the nearest, `2 p·Ms − s·Ms` in the cut's
     /// metric `M`, which counts `1 / stretch²` of a square along the grain.
@@ -169,7 +233,8 @@ struct Cells {
 impl Cells {
     /// Those of the component `limb`, whose elements are its lengths, cut about `sites` under
     /// `stretch`. Refuses a limb that is no component, sites that are not one in each chunk of each
-    /// length, in their order, a length with no grain, and two that follow each other and do not meet.
+    /// length, in their order, a length with no grain, and two that follow each other and do not meet, or
+    /// meet along their grain ([`BEND_LEAN_MIN`]).
     fn resolve(
         limb: &str,
         sites: &[Vec<[f32; 3]>],
@@ -190,11 +255,13 @@ impl Cells {
                 elements.len()
             ));
         }
+        let grain_of = |i: usize| match asset.elements[elements[i]].surface_frame {
+            SurfaceFrame::Grain(grain) => Ok(Vec3::from_array(grain).normalize()),
+            _ => Err(format!("its length {i} has no grain to be cut along")),
+        };
         let lengths = (elements.iter().zip(sites).enumerate())
             .map(|(i, (&e, sites))| {
-                let SurfaceFrame::Grain(grain) = asset.elements[e].surface_frame else {
-                    return Err(format!("its length {i} has no grain to be cut along"));
-                };
+                let grain = grain_of(i)?;
                 let chunks = layout.chunks_of(e);
                 let own = |(c, &site): (usize, &[f32; 3])| {
                     let site = Vec3::from_array(site);
@@ -211,7 +278,6 @@ impl Cells {
                         chunks.len()
                     ));
                 }
-                let grain = Vec3::from_array(grain);
                 let shrink = 1.0 / (stretch * stretch) - 1.0;
                 let cell = |&site: &[f32; 3]| {
                     let site = Vec3::from_array(site);
@@ -221,7 +287,11 @@ impl Cells {
                 Ok(chunks.zip(sites.iter().map(cell)).collect::<Vec<_>>())
             })
             .collect::<Result<_, String>>()?;
-        let bends = (elements.windows(2).enumerate())
+        // Its lengths share one grain and one substance.
+        let grain = grain_of(0)?;
+        let material = &asset.materials[usize::from(asset.elements[elements[0]].material)];
+        let tear = Field::of_limb(material, grain);
+        let planes: Vec<Vec4> = (elements.windows(2).enumerate())
             .map(|(i, pair)| {
                 let element = |c: usize| usize::from(layout.element_of[c]);
                 let meets = |joint: &&Joint| match joint.b {
@@ -242,17 +312,41 @@ impl Cells {
                 } else {
                     joint.normal
                 };
+                if up.dot(grain).abs() < BEND_LEAN_MIN {
+                    return Err(format!(
+                        "its length {i} meets the next along their grain; bend the limb less there, or \
+                         grow what lies past the bend as a limb of its own"
+                    ));
+                }
                 Ok(up.extend(-up.dot(joint.centroid)))
             })
             .collect::<Result<_, String>>()?;
+        let bends = (0..planes.len())
+            .map(|i| Bend {
+                plane: planes[i],
+                beside: [&planes[..i], &planes[i + 1..]].concat(),
+                tear,
+            })
+            .collect();
         Ok(Self { bends, lengths })
     }
 
-    /// The planes a point of length `i` lies under.
-    fn ends(&self, i: usize) -> Vec<Vec4> {
-        let mut ends: Vec<Vec4> = self.bends[..i].iter().map(|&bend| -bend).collect();
-        ends.extend(self.bends.get(i));
-        ends
+    /// The parts of `wood` on each length of the limb, by its index, the bend `on` left out: what lies on
+    /// that one has the length before it on its other side.
+    fn along<T: Cuttable>(&self, wood: T, on: Option<usize>) -> Vec<(usize, T)> {
+        let (mut dealt, mut rest) = (Vec::new(), vec![wood]);
+        for (i, bend) in self.bends.iter().enumerate() {
+            if Some(i) == on {
+                continue;
+            }
+            for wood in std::mem::take(&mut rest) {
+                let [before, past] = bend.part(wood);
+                dealt.extend(before.into_iter().map(|part| (i, part)));
+                rest.extend(past);
+            }
+        }
+        dealt.extend(rest.into_iter().map(|part| (self.bends.len(), part)));
+        dealt
     }
 
     /// The planes a point of the `k`-th cell of length `i` lies under, that parting it from the
@@ -267,10 +361,8 @@ impl Cells {
 
     /// Give each chunk its part of the triangle `face`, a convex polygon.
     fn deal(&self, face: [Corner; 3], mut give: impl FnMut(usize, &[Corner])) {
-        for (i, cells) in self.lengths.iter().enumerate() {
-            let Some(part) = self.ends(i).into_iter().try_fold(face.to_vec(), kept) else {
-                continue; // It lies on the limb's other lengths.
-            };
+        for (i, part) in self.along(face.to_vec(), None) {
+            let cells = &self.lengths[i];
             let heights: Vec<Vec<f32>> = (cells.iter())
                 .map(|&(_, cell)| part.iter().map(|corner| height(cell, corner.at)).collect())
                 .collect();
@@ -293,7 +385,7 @@ impl Cells {
             for &k in &near {
                 let mine = (near.iter().filter(|&&o| o != k))
                     .map(|&o| cells[o].1 - cells[k].1)
-                    .try_fold(part.clone(), kept);
+                    .try_fold(part.clone(), Cuttable::under);
                 if let Some(mine) = mine {
                     give(cells[k].0, &mine);
                 }
@@ -307,24 +399,39 @@ impl Cells {
         for (i, cells) in self.lengths.iter().enumerate() {
             for (a, &(one, cell)) in cells.iter().enumerate() {
                 for (b, &(other, next)) in cells.iter().enumerate().skip(a + 1) {
-                    let bounds = [self.ends(i), self.sides(i, a, Some(b))].concat();
-                    let cut = Section::of(solid, next - cell).within(&bounds);
-                    walls.extend(cut.walls([one, other]));
+                    let section = Section::of(solid, next - cell);
+                    let Some(between) = within(section, &self.sides(i, a, Some(b))) else {
+                        continue; // Two cells that do not meet.
+                    };
+                    for (length, part) in self.along(between, None) {
+                        if length == i {
+                            walls.extend(part.walls([one, other]));
+                        }
+                    }
                 }
             }
-            let Some(&bend) = self.bends.get(i) else {
-                continue; // The limb's last length.
-            };
-            let section = Section::of(solid, bend);
-            for k in i + 1..self.lengths.len() {
-                let mut ends = self.ends(k);
-                ends.remove(i); // The bend itself, which the section lies on.
-                let shared = section.clone().within(&ends);
-                for (a, &(one, _)) in cells.iter().enumerate() {
-                    let own = shared.clone().within(&self.sides(i, a, None));
-                    for (b, &(other, _)) in self.lengths[k].iter().enumerate() {
-                        let cut = own.clone().within(&self.sides(k, b, None));
-                        walls.extend(cut.walls([one, other]));
+        }
+        for (i, bend) in self.bends.iter().enumerate() {
+            let sides = solid.sides.iter();
+            let pieces = sides.map(|(side, _)| side.map(|p| solid.places[p]).into_iter());
+            for facet in bend.facets(pieces) {
+                let section = Section::of(solid, facet.face);
+                let Some(cut) = within(section, &facet.column) else {
+                    continue; // The limb does not reach under the facet.
+                };
+                for (k, part) in self.along(cut, Some(i)) {
+                    if k < i {
+                        continue; // It lies on an earlier length, which the bend does not end.
+                    }
+                    for (a, &(one, _)) in self.lengths[i].iter().enumerate() {
+                        let Some(own) = within(part.clone(), &self.sides(i, a, None)) else {
+                            continue;
+                        };
+                        for (b, &(other, _)) in self.lengths[k].iter().enumerate() {
+                            if let Some(wall) = within(own.clone(), &self.sides(k, b, None)) {
+                                walls.extend(wall.walls([one, other]));
+                            }
+                        }
                     }
                 }
             }
@@ -398,33 +505,39 @@ fn crossing(from: f32, to: f32) -> f32 {
     from / (from - to)
 }
 
-/// The part of a convex `polygon` under `plane`, each of its corners once; `None` where it has none.
-fn kept(polygon: Vec<Corner>, plane: Vec4) -> Option<Vec<Corner>> {
-    let heights: Vec<f32> = (polygon.iter())
-        .map(|corner| height(plane, corner.at))
-        .collect();
-    if heights.iter().all(|&h| h <= 0.0) {
-        return Some(polygon);
-    }
-    let mut part = Vec::with_capacity(polygon.len() + 1);
-    for k in 0..polygon.len() {
-        let next = (k + 1) % polygon.len();
-        if heights[k] <= 0.0 {
-            part.push(polygon[k]);
+/// A convex polygon of a limb's drawn faces, each of its corners once.
+impl Cuttable for Vec<Corner> {
+    fn under(self, plane: Vec4) -> Option<Self> {
+        let heights: Vec<f32> = (self.iter())
+            .map(|corner| height(plane, corner.at))
+            .collect();
+        if heights.iter().all(|&h| h <= 0.0) {
+            return Some(self);
         }
-        // An edge that ends on the plane does not cross it: that corner is the part's already.
-        if heights[k] * heights[next] < 0.0 {
-            // One place whichever way the edge is walked: the face beyond it walks it back.
-            let ends = if polygon[k].at.to_array() <= polygon[next].at.to_array() {
-                [k, next]
-            } else {
-                [next, k]
-            };
-            let share = crossing(heights[ends[0]], heights[ends[1]]);
-            part.push(polygon[ends[0]].toward(polygon[ends[1]], share));
+        let mut part = Vec::with_capacity(self.len() + 1);
+        for k in 0..self.len() {
+            let next = (k + 1) % self.len();
+            if heights[k] <= 0.0 {
+                part.push(self[k]);
+            }
+            // An edge that ends on the plane does not cross it: that corner is the part's already.
+            if heights[k] * heights[next] < 0.0 {
+                // One place whichever way the edge is walked: the face beyond it walks it back.
+                let ends = if self[k].at.to_array() <= self[next].at.to_array() {
+                    [k, next]
+                } else {
+                    [next, k]
+                };
+                let share = crossing(heights[ends[0]], heights[ends[1]]);
+                part.push(self[ends[0]].toward(self[ends[1]], share));
+            }
         }
+        (part.len() > 2).then_some(part)
     }
-    (part.len() > 2).then_some(part)
+
+    fn places(&self) -> impl Iterator<Item = Vec3> {
+        self.iter().map(|corner| corner.at)
+    }
 }
 
 /// The near wood of a kind's solid limbs dealt out to its chunks (module doc).
@@ -446,12 +559,22 @@ impl Cut {
             // A limb's lengths share one grain, run and substance.
             let first = cells.lengths[0][0].0;
             let look = ElementLook::of(kind, usize::from(kind.layout.element_of[first]));
-            let solid = Solid::of(&limb.faces, &look);
-            for face in solid.drawn.indices.as_chunks::<3>().0 {
-                let face = face.map(|v| Corner::of(&solid.drawn, v as usize));
+            let mut deal = |faces: &Faces, face: [u32; 3]| {
+                let face = face.map(|v| Corner::of(faces, v as usize));
                 cells.deal(face, |c, part| skins[c].convex(part));
+            };
+            for shell in shells(&limb.faces) {
+                for &face in &shell {
+                    deal(&limb.faces, face);
+                }
+                let Some(solid) = Solid::of(&limb.faces, &shell, &look) else {
+                    continue; // A scrap of bark, which bounds no wood.
+                };
+                for &face in solid.lids.indices.as_chunks::<3>().0 {
+                    deal(&solid.lids, face);
+                }
+                walls.extend(cells.walls(&solid));
             }
-            walls.extend(cells.walls(&solid));
         }
         Self { skins, walls }
     }
@@ -498,15 +621,9 @@ struct Wall {
 }
 
 impl Wall {
-    /// Add it as the `side`-th of its chunks shows it, drawn `offset` back and tagged `tag`.
-    fn draw(
-        &self,
-        faces: &mut Faces,
-        kind: &ConstructionKind,
-        side: usize,
-        (offset, tag): (Vec3, f32),
-    ) {
-        let look = ElementLook::of(kind, usize::from(kind.layout.element_of[self.chunks[side]]));
+    /// Add it as the `side`-th of its chunks, of its element's `look`, shows it, drawn `offset` back and
+    /// tagged `tag`.
+    fn draw(&self, faces: &mut Faces, look: &ElementLook, side: usize, (offset, tag): (Vec3, f32)) {
         let (n, triangles) = if side == 0 {
             (self.normal, self.triangles.clone())
         } else {
@@ -514,14 +631,40 @@ impl Wall {
             (-self.normal, turned.collect())
         };
         let vertices: Vec<(Vec3, Vec3)> = self.outline.iter().map(|&(p, _)| (p, n)).collect();
-        faces.polygon(n, &vertices, &triangles, &look, offset, (tag, Skin::BARE));
+        faces.polygon(n, &vertices, &triangles, look, offset, (tag, Skin::BARE));
     }
 }
 
-/// A limb's drawn wood, closed: a lid of bare wood lies over each rim no two of its triangles share.
+/// The triangles of `bark` by the shells they make: those of one are joined by edges they share.
+fn shells(bark: &Faces) -> Vec<Vec<[u32; 3]>> {
+    let faces = bark.indices.as_chunks::<3>().0;
+    // Per triangle, one of its own shell, up to the one that stands for all of it.
+    let mut joined: Vec<usize> = (0..faces.len()).collect();
+    fn standing(joined: &[usize], mut k: usize) -> usize {
+        while joined[k] != k {
+            k = joined[k];
+        }
+        k
+    }
+    let mut first = BTreeMap::new();
+    for (k, face) in faces.iter().enumerate() {
+        let places = face.map(|v| relief::key(bark.positions[v as usize].into()));
+        for (p, q) in edges(places) {
+            let other = *first.entry((p.min(q), p.max(q))).or_insert(k);
+            let (one, other) = (standing(&joined, k), standing(&joined, other));
+            joined[one.max(other)] = one.min(other);
+        }
+    }
+    let mut shells: BTreeMap<usize, Vec<[u32; 3]>> = BTreeMap::new();
+    for (k, &face) in faces.iter().enumerate() {
+        shells.entry(standing(&joined, k)).or_default().push(face);
+    }
+    shells.into_values().collect()
+}
+
+/// A shell of a limb's bark, closed: a lid of bare wood lies over each rim no two of its triangles share.
 struct Solid {
-    /// Its bark, then its lids.
-    drawn: Faces,
+    lids: Faces,
     /// The places its corners lie in, each once ([`relief::key`]; the bake writes no −0).
     places: Vec<Vec3>,
     /// The closed surface: each triangle's `places`, counter-clockwise seen from outside, and its
@@ -540,9 +683,10 @@ fn leave<K: Ord, V>(ways: &mut BTreeMap<K, Vec<V>>, from: K) -> V {
 }
 
 impl Solid {
-    /// `bark` with its lids in `look`: about each rim a fan from its middle, so a rim off one plane
-    /// closes too.
-    fn of(bark: &Faces, look: &ElementLook) -> Self {
+    /// The `shell` of `bark` with its lids in `look`: about each rim a fan from its middle, so a rim off
+    /// one plane closes too. `None` for a flat one, which bounds no wood: its lid would be its own back,
+    /// and show through it.
+    fn of(bark: &Faces, shell: &[[u32; 3]], look: &ElementLook) -> Option<Self> {
         let mut named = BTreeMap::new();
         let mut places: Vec<Vec3> = Vec::new();
         let corners: Vec<usize> = (bark.positions.iter())
@@ -556,11 +700,13 @@ impl Solid {
         let mut sides = Vec::new();
         // Per edge, lower place first: how many more triangles run along it than back.
         let mut open: BTreeMap<(usize, usize), i32> = BTreeMap::new();
-        for face in bark.indices.as_chunks::<3>().0 {
+        let mut bark_m2 = 0.0;
+        for face in shell {
             let face = face.map(|v| corners[v as usize]);
             let [a, b, c] = face.map(|p| places[p]);
-            let out = (b - a).cross(c - a).normalize();
-            sides.push((face, Some(out)));
+            let out = (b - a).cross(c - a);
+            bark_m2 += out.length() / 2.0;
+            sides.push((face, Some(out.normalize())));
             for (p, q) in edges(face) {
                 *open.entry((p.min(q), p.max(q))).or_default() += if p < q { 1 } else { -1 };
             }
@@ -573,7 +719,7 @@ impl Solid {
                 ways.entry(from).or_default().push(to);
             }
         }
-        let mut drawn = bark.clone();
+        let mut lids = Faces::default();
         while let Some((&first, _)) = ways.first_key_value() {
             let mut rim = vec![first];
             loop {
@@ -591,20 +737,25 @@ impl Solid {
                 let [a, b, c] = lid.map(|p| places[p]);
                 // One with no area closes the surface and draws nothing.
                 if let Some(n) = (b - a).cross(c - a).try_normalize() {
-                    drawn.face(n, &[a, b, c], look, Vec3::ZERO, (0.0, Skin::BARE));
+                    lids.face(n, &[a, b, c], look, Vec3::ZERO, (0.0, Skin::BARE));
                 }
             }
         }
-        Self {
-            drawn,
+        let from = places[sides[0].0[0]];
+        let volume_m3 = (sides.iter())
+            .map(|(side, _)| side.map(|p| places[p] - from))
+            .map(|[a, b, c]| a.dot(b.cross(c)) / 6.0)
+            .sum::<f32>();
+        (volume_m3 > PLANE_TOLERANCE_M * bark_m2).then_some(Self {
+            lids,
             places,
             sides,
-        }
+        })
     }
 }
 
 /// A triangle's edges, each from its corner to the next.
-fn edges([a, b, c]: [usize; 3]) -> [(usize, usize); 3] {
+fn edges<T: Copy>([a, b, c]: [T; 3]) -> [(T, T); 3] {
     [(a, b), (b, c), (c, a)]
 }
 
@@ -660,17 +811,6 @@ impl Section {
         }
     }
 
-    /// What of it lies under every one of `planes`.
-    fn within(mut self, planes: &[Vec4]) -> Self {
-        for &plane in planes {
-            if self.loops.is_empty() {
-                break;
-            }
-            self.loops = under(self.loops, self.normal, plane);
-        }
-        self
-    }
-
     /// The walls it makes between `chunks`, the first under its plane.
     fn walls(self, chunks: [usize; 2]) -> impl Iterator<Item = Wall> {
         let normal = self.normal;
@@ -692,6 +832,17 @@ impl Section {
                 triangles,
             })
         })
+    }
+}
+
+impl Cuttable for Section {
+    fn under(mut self, plane: Vec4) -> Option<Self> {
+        self.loops = under(self.loops, self.normal, plane);
+        (!self.loops.is_empty()).then_some(self)
+    }
+
+    fn places(&self) -> impl Iterator<Item = Vec3> {
+        self.loops.iter().flatten().map(|&(at, _)| at)
     }
 }
 

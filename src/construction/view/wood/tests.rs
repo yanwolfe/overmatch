@@ -6,7 +6,7 @@ use super::super::tests::{limbed, limbs, packs, triangles};
 use super::*;
 use crate::construction::fracture::Material;
 use crate::construction::schema;
-use crate::construction::tests::resolved;
+use crate::construction::tests::{resolved, shipped_kinds};
 
 /// Fixture: the box each chunk of [`stem`] draws, from its low corner to its high one.
 pub(in crate::construction::view) const DRAWN: [[Vec3; 2]; 5] = [
@@ -149,89 +149,208 @@ pub(in crate::construction::view) fn stem() -> ConstructionKind {
     kind
 }
 
-/// THE PIECES OF A TREE ARE THE TREE, CUT: chunks drawn together each show their own share of the bark,
-/// laid as it lay, and bare wood wherever a neighbour is not drawn with them, and they close, so a
-/// stump keeps its share, a limb broken off its heel, and no player looks into a tree or through it.
-/// Areas and volumes are those of the boxes [`DRAWN`], less the sides two of them share. Mutants: a
-/// triangle left whole to one chunk; a wall drawn by both its chunks, by neither, or lit from within; a
-/// limb's foot left open; cells that leave a gap or overlap where two lengths meet; a corner on the cut
-/// taken twice, which draws a face of no area.
+/// How far a splinter of `kind`'s trunk may reach along the grain past the plane its lengths meet on, m.
+pub(in crate::construction::view) fn tear_m(kind: &ConstructionKind) -> f32 {
+    let limbs = kind.dressing.limbs().expect("a tree");
+    let Held::Cut(cells) = &limbs.wood.near[0].held else {
+        panic!("a solid trunk");
+    };
+    let tear = cells.bends[0].tear.expect("wood that tears");
+    tear.amplitude_m
+}
+
+/// THE PIECES OF A TREE ARE THE TREE, CUT: however it breaks, its pieces share out its bark, laid as it
+/// lay, and its wood, and each is closed by bare wood lit from outside, so a stump keeps its share, both
+/// sides of a break fit, and no player looks into a tree or through it. Each chunk draws its own box
+/// ([`DRAWN`]), give or take a tear along the grain where the trunk's lengths meet. Areas and volumes are
+/// those of the boxes, less the sides two of them share. Mutants: a triangle left whole to one chunk; a
+/// wall drawn by both its chunks, by neither, or lit from within; a limb's foot left open; cells that
+/// leave a gap or overlap where two lengths meet; bark cut along another line than the wood under it.
 #[test]
 fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
+    // Splinters end in faces as thin as rounding, m²: what a sum over a piece may be off by.
+    const ROUNDING_M2: f32 = 1e-3;
     let kind = stem();
+    let tear = tear_m(&kind);
     let origin = Vec3::new(0.7, 1.1, -0.4);
-    // The chunks drawn together, and their bark and bare wood, m².
-    let cases: [(&[u16], f32, f32); 6] = [
-        (&[0], 4.8, 3.84),
-        (&[3], 5.28, 4.08),
-        (&[4], 2.2, 0.5),
-        (&[1, 0], 9.6, 2.88),
-        (&[2, 0], 10.08, 7.2),
-        (&[0, 1, 2, 3, 4], 22.36, 3.38),
+    // The ways it breaks: the chunks of each piece.
+    let breaks: [&[&[u16]]; 4] = [
+        &[&[0, 1, 2, 3, 4]],
+        &[&[0], &[1], &[2], &[3], &[4]],
+        &[&[1, 0], &[2, 3, 4]],
+        &[&[2, 0], &[3, 1], &[4]],
     ];
-    for (chunks, bark_m2, bare_m2) in cases {
-        let mesh = piece_mesh(&kind, chunks, origin);
-        let (lanes, tags) = (packs(&mesh, 0), packs(&mesh, 1));
-        let (
-            Some(VertexAttributeValues::Float32x3(normals)),
-            Some(VertexAttributeValues::Float32x2(uvs)),
-            Some(Indices::U32(indices)),
-        ) = (
-            mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
-            mesh.attribute(Mesh::ATTRIBUTE_UV_0),
-            mesh.indices(),
-        )
-        else {
-            panic!("normals, places in the pictures and u32 indices");
-        };
-        let (mut bark, mut bare, mut open, mut volume) = (0.0, 0.0, Vec3::ZERO, 0.0);
-        for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
-            let face = face.map(|v| v as usize);
-            if lanes[face[0]] == TWIG_LANE {
-                continue;
+    for pieces in breaks {
+        let (mut bark, mut bare, mut volume) = (0.0, 0.0, 0.0);
+        for &chunks in pieces {
+            let mesh = piece_mesh(&kind, chunks, origin);
+            let (lanes, tags) = (packs(&mesh, 0), packs(&mesh, 1));
+            let (
+                Some(VertexAttributeValues::Float32x3(normals)),
+                Some(VertexAttributeValues::Float32x2(uvs)),
+                Some(Indices::U32(indices)),
+            ) = (
+                mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+                mesh.attribute(Mesh::ATTRIBUTE_UV_0),
+                mesh.indices(),
+            )
+            else {
+                panic!("normals, places in the pictures and u32 indices");
+            };
+            let (mut open, mut lit) = (Vec3::ZERO, 0.0);
+            let mut drawn = 0.0;
+            for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
+                let face = face.map(|v| v as usize);
+                if lanes[face[0]] == TWIG_LANE {
+                    continue;
+                }
+                let corners = corners.map(|at| at + origin);
+                let [a, b, c] = corners;
+                let area = (b - a).cross(c - a) / 2.0;
+                open += area;
+                volume += a.dot(area) / 3.0;
+                let barked = lanes[face[0]] == BARK_LANE;
+                *(if barked { &mut bark } else { &mut bare }) += area.length();
+                drawn += area.length();
+                let normal = face.map(|v| Vec3::from_array(normals[v]));
+                lit += normal
+                    .iter()
+                    .map(|n| area.dot(*n))
+                    .fold(f32::INFINITY, f32::min);
+                let chunk = usize::from(chunks[tags[face[0]] as usize - 1]);
+                let [mut lo, mut hi] = DRAWN[chunk];
+                match chunk {
+                    0 | 1 => hi.y += tear,
+                    2 | 3 => lo.y -= tear,
+                    _ => {} // The bough is one length.
+                }
+                for (at, v) in corners.into_iter().zip(face) {
+                    assert!(
+                        at.distance(at.clamp(lo, hi)) < 1e-5,
+                        "{chunks:?}: chunk {chunk} draws {at}"
+                    );
+                    // The bark's picture runs up each limb from its foot.
+                    let up = if chunk == 4 { at.x - 0.5 } else { at.y };
+                    assert!(
+                        !barked || (uvs[v][1] + up).abs() < 1e-5,
+                        "{chunks:?}: the bark at {at} lies at {:?}",
+                        uvs[v]
+                    );
+                }
             }
-            let corners = corners.map(|at| at + origin);
-            let [a, b, c] = corners;
-            let area = (b - a).cross(c - a) / 2.0;
-            open += area;
-            volume += a.dot(area) / 3.0;
-            let barked = lanes[face[0]] == BARK_LANE;
-            *(if barked { &mut bark } else { &mut bare }) += area.length();
-            let chunk = usize::from(chunks[tags[face[0]] as usize - 1]);
-            let [lo, hi] = DRAWN[chunk];
-            for (at, v) in corners.into_iter().zip(face) {
-                assert!(
-                    at.distance(at.clamp(lo, hi)) < 1e-5,
-                    "{chunks:?}: chunk {chunk} draws {at}"
-                );
-                assert!(
-                    area.dot(Vec3::from_array(normals[v])) > 0.0,
-                    "{chunks:?}: chunk {chunk} draws {corners:?}, of area {area}, lit along {:?}",
-                    normals[v]
-                );
-                // The bark's picture runs up each limb from its foot.
-                let up = if chunk == 4 { at.x - 0.5 } else { at.y };
-                assert!(
-                    !barked || (uvs[v][1] + up).abs() < 1e-5,
-                    "{chunks:?}: the bark at {at} lies at {:?}",
-                    uvs[v]
-                );
-            }
-        }
-        let boxes = chunks.iter().map(|&c| DRAWN[usize::from(c)]);
-        let volume_m3: f32 = boxes.map(|[lo, hi]| (hi - lo).element_product()).sum();
-        for (what, drawn, expected) in [
-            ("bark", bark, bark_m2),
-            ("bare wood", bare, bare_m2),
-            ("open side", open.length(), 0.0),
-            ("volume", volume, volume_m3),
-        ] {
+            assert!(open.length() < ROUNDING_M2, "{chunks:?}: open by {open} m²");
             assert!(
-                (drawn - expected).abs() < 1e-4,
-                "{chunks:?}: {what} {drawn}, not {expected}"
+                (drawn - lit).abs() < ROUNDING_M2,
+                "{chunks:?}: {drawn} m² drawn, {lit} m² lit from outside"
             );
         }
+        let boxes = DRAWN.map(|[lo, hi]| (hi - lo).element_product());
+        for (what, drawn, whole) in [
+            ("bark", bark, 22.36),
+            ("wood", volume, boxes.iter().sum::<f32>()),
+        ] {
+            assert!(
+                (drawn - whole).abs() < ROUNDING_M2,
+                "{pieces:?}: {what} {drawn}, not {whole}"
+            );
+        }
+        assert!(
+            pieces.len() > 1 || (bare - 3.38).abs() < ROUNDING_M2,
+            "the lids alone are bare on a whole tree, not {bare} m²"
+        );
     }
+}
+
+/// A TRUNK BROKEN ACROSS ITS GRAIN ENDS IN SPLINTERS, bark and all: the line its bark ends in between
+/// two lengths wanders a fair part of a tear to either side of the plane their solids meet on. Mutant:
+/// the plane itself, which draws a break as if sawn.
+#[test]
+fn a_trunk_broken_across_its_grain_ends_in_splinters() {
+    let kind = stem();
+    let tear = tear_m(&kind);
+    let cut = kind.dressing.limbs().expect("a tree").wood.cut(&kind);
+    let ends: Vec<f32> = [(0, 2), (0, 3), (1, 2), (1, 3)]
+        .into_iter()
+        .flat_map(|(below, above)| cut.rims(below, above))
+        .flat_map(|((p, q), _)| [p.y, q.y])
+        .collect();
+    let plane = DRAWN[0][1].y;
+    for side in [-1.0, 1.0] {
+        let farthest = (ends.iter().map(|y| side * (y - plane))).fold(0.0, f32::max);
+        assert!(
+            (tear / 4.0..=tear).contains(&farthest),
+            "the longest splinter to side {side} reaches {farthest} m of {tear}"
+        );
+    }
+}
+
+/// A SCRAP OF BARK STAYS BARK: a flat shell of a limb's bark, as two limbs that grow into each other
+/// leave between them, bounds no wood. Mutant: closed as wood is, it wears its own back as a lid, and a
+/// crown's material, which draws both sides of a triangle, shows that pale in the bark.
+#[test]
+fn a_scrap_of_bark_draws_no_wood() {
+    let mut kind = stem();
+    let Crown::Limbs(limbs) = &mut kind.dressing.crown else {
+        panic!("a tree");
+    };
+    // Off the trunk's side, where nothing else is drawn.
+    let z = DRAWN[0][1].z + 0.1;
+    let scrap = [(-0.5, 0.5), (-0.3, 0.5), (-0.3, 0.9)].map(|(x, y)| Corner {
+        at: Vec3::new(x, y, z),
+        normal: Vec3::Z,
+        tangent: Vec4::new(1.0, 0.0, 0.0, 1.0),
+        uv: Vec2::new(x, -y),
+        pack: [BARK_LANE, 0.0],
+        color: Vec4::ONE,
+    });
+    limbs.wood.near[0].faces.convex(&scrap);
+    let mesh = piece_mesh(&kind, &[0], Vec3::ZERO);
+    let lanes = packs(&mesh, 0);
+    let Some(Indices::U32(indices)) = mesh.indices() else {
+        panic!("u32 indices");
+    };
+    let mut drawn = 0.0;
+    for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
+        if corners.iter().all(|at| at.z == z) {
+            let [a, b, c] = *corners;
+            drawn += (b - a).cross(c - a).length() / 2.0;
+            assert_eq!(lanes[face[0] as usize], BARK_LANE, "at {corners:?}");
+        }
+    }
+    assert!((drawn - 0.04).abs() < 1e-5, "{drawn} m² of it");
+}
+
+/// NO SHIPPED TREE DRAWS WOOD OUTSIDE ITS BARK, OR LEAVES A GAP IN IT, HOWEVER IT BREAKS: every wall
+/// covers what its outline bounds and nothing past it. Mutant: the shells of a limb, a trunk's and that
+/// of a knob standing in it, closed as one, whose outlines cross and fill beyond themselves.
+#[test]
+fn every_wall_of_a_shipped_tree_fills_its_outline() {
+    let mut walls = 0;
+    for kind in shipped_kinds() {
+        let Some(limbs) = kind.dressing.limbs() else {
+            continue; // It is drawn in hulls.
+        };
+        for wall in &limbs.wood.cut(kind).walls {
+            let places: Vec<Vec3> = wall.outline.iter().map(|&(at, _)| at).collect();
+            let from = places[0];
+            let bounded: Vec3 = (places.iter().zip(places.iter().cycle().skip(1)))
+                .map(|(&p, &q)| (p - from).cross(q - from) / 2.0)
+                .sum();
+            let filled: f32 = (wall.triangles.iter())
+                .map(|corners| corners.map(|v| places[v]))
+                .map(|[a, b, c]| (b - a).cross(c - a).length() / 2.0)
+                .sum();
+            let bounded = bounded.dot(wall.normal);
+            assert!(
+                (bounded - filled).abs() < 1e-4,
+                "{}: the wall of chunks {:?} at {from} bounds {bounded} m² and fills {filled} m²",
+                kind.asset.id,
+                wall.chunks
+            );
+            walls += 1;
+        }
+    }
+    assert!(walls > 0, "premise: a tree is shipped");
 }
 
 /// BARK GOES WITH THE CHUNK UNDER IT WHERE THE CUT LEANS: a cell is as much longer along its grain than
@@ -258,7 +377,8 @@ fn a_cell_is_longer_along_its_grain_by_the_stretch() {
 
 /// WOOD THAT WOULD HANG IN THE AIR, OR GO WITH THE WRONG CHUNK, ONCE THE TREE BREAKS IS REFUSED BEFORE
 /// PLAY by its limb's name: a limb the construction does not have, one baked for another cut of it, and
-/// a thin one that grows from nothing.
+/// a thin one that grows from nothing. So is a limb whose lengths meet along their grain: no cut across
+/// the grain parts them, so nothing there tears.
 #[test]
 fn wood_the_construction_does_not_hold_is_refused() {
     let (mut kind, text) = authored();
@@ -295,6 +415,10 @@ fn wood_the_construction_does_not_hold_is_refused() {
             assert!(error.contains(word), "{fault}: {error}");
         }
     }
+    kind.asset.elements[0].surface_frame = SurfaceFrame::Grain([0.0, 0.0, 1.0]);
+    let error = resolve(&kind, &text);
+    let words = "\"trunk\": held: its length 0 meets the next along their grain";
+    assert!(error.contains(words), "{error}");
     kind.layout.joints.clear();
     let error = resolve(&kind, &text);
     assert!(error.contains("no joint holds its length 0"), "{error}");
@@ -302,7 +426,8 @@ fn wood_the_construction_does_not_hold_is_refused() {
 
 /// A HOLE IN A TREE OPENS IN ITS BARK, WHICH STANDS OFF THE HULL THE ROUND WAS CUT IN: a channel's end
 /// and a dish on the hull reach out to where the chunk's drawn wood ends, an end inside stays, and the
-/// planes the hole's wall is drawn within lie there too, on the standing tree and on a fallen piece.
+/// planes the hole's wall is drawn within lie there too, on the standing tree and on a fallen piece: that
+/// of the trunk's torn end at its longest splinter.
 /// Mutant: the hull's own planes and ends, which leave whole bark over a hole in the wood under it.
 #[test]
 fn a_hole_in_a_tree_opens_in_its_bark() {
@@ -342,14 +467,18 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
         for plane in planes {
             let n = plane.truncate();
             let farthest = n.dot(Vec3::select(n.cmpgt(Vec3::ZERO), hi, lo) - origin);
-            assert!((plane.w - farthest).abs() < 1e-5, "{plane}, not {farthest}");
+            let splinter = if n.y > 0.5 { tear_m(&kind) } else { 0.0 };
+            assert!(
+                (-1e-5..=splinter + 1e-5).contains(&(plane.w - farthest)),
+                "{plane}, not {farthest}"
+            );
         }
     }
 }
 
 /// A CRACK SHOWS ON THE BARK: its strips run where the wall between its two chunks meets the drawn
-/// wood, up both sides of the trunk, and neither over a lid nor along the cut to the next length.
-/// Mutant: strips along the hull's edges, which the bark hides.
+/// wood, up both sides of the trunk to where its length ends in splinters, and neither over a lid nor
+/// along the cut to the next length. Mutant: strips along the hull's edges, which the bark hides.
 #[test]
 fn a_crack_runs_along_the_bark() {
     let kind = stem();
@@ -366,8 +495,8 @@ fn a_crack_runs_along_the_bark() {
     assert!(
         lengths
             .iter()
-            .all(|length: &f32| (length - 2.0).abs() < 1e-4),
-        "{lengths:?}, not the lower length's 2 m a side"
+            .all(|length: &f32| (length - 2.0).abs() <= tear_m(&kind)),
+        "{lengths:?}, not the lower length's 2 m a side, give or take a tear"
     );
 }
 
@@ -392,7 +521,9 @@ fn a_forked_section_is_cut_prong_by_prong() {
     };
     let across = Vec4::new(0.0, 1.0, 0.0, -1.5);
     for (plane, parts, m2) in [(across, 1, 4.0), (-across, 2, 1.0)] {
-        let walls: Vec<Wall> = section.clone().within(&[plane]).walls([0, 1]).collect();
+        let walls: Vec<Wall> = (within(section.clone(), &[plane]).into_iter())
+            .flat_map(|section| section.walls([0, 1]))
+            .collect();
         let mut drawn = 0.0;
         for wall in &walls {
             for corners in &wall.triangles {

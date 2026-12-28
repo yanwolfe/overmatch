@@ -25,6 +25,9 @@
 //! - **Triangles.** A face with a moved point ear-clips its drawn outline seen along its normal,
 //!   which the load gate proves no break folds ([`refuse_folds`]). An open face takes the
 //!   field's normals ([`Field::normal`]); another keeps its plane's.
+//! - **Limbs.** Wood drawn in its own bark ([`super::wood`]) is no hull, so nothing of it moves: the
+//!   cut between two of its lengths tears instead, by the same field ([`Field::facets`]), in splinters
+//!   of one thickness however thick the limb.
 //! - **Optics.** A cut face is core: its substance's exposed colour, with its visual's [`Units`]
 //!   drawn where the construction's joint planes cross it (`construction_surface.wesl` owns the
 //!   vertex contract), read at its asset-frame position so they move with a fallen piece.
@@ -54,6 +57,9 @@ enum Relief {
     Torn {
         /// The farthest a point moves, in its member's thicknesses.
         tear: Sourced<f32>,
+        /// The thickness a limb drawn in its own bark tears by, m: a trunk splinters, where a sawn
+        /// member snaps as one.
+        splinter_m: Sourced<f32>,
     },
 }
 
@@ -63,6 +69,10 @@ enum Relief {
 /// and the fade by one amplitude each (DERIVED). So no length along the grain is drawn under half
 /// itself, and every face along the grain draws unfolded however far it tears.
 const TORN_REACH: f32 = 8.0;
+
+/// Resolution: a cut across a limb tears over this many amplitudes from the next one: each then moves at
+/// most half the run between them, so no two cross (DERIVED).
+const CUT_REACH: f32 = 2.0;
 
 /// Resolution: a torn relief's edges are cut every quarter of its member's thickness, the lattice
 /// its tear varies on across the grain: two samples to a half wavelength.
@@ -76,7 +86,7 @@ pub(super) struct Field {
     visual: &'static str,
     form: Form,
     /// The farthest a point moves, m.
-    amplitude_m: f32,
+    pub(super) amplitude_m: f32,
     /// The lattice its noise varies on, every way or across the grain, m.
     wavelength_m: f32,
     /// How far from a break, and from a hull plane, it fades out, m; a torn relief's lattice along
@@ -390,7 +400,9 @@ impl Relief {
                 ],
                 units.as_ref(),
             ),
-            Self::Torn { tear } => (&[("tear", tear.0)], None),
+            Self::Torn { tear, splinter_m } => {
+                (&[("tear", tear.0), ("splinter_m", splinter_m.0)], None)
+            }
         };
         for &(field, value) in lengths {
             if !(value.is_finite() && value > 0.0) {
@@ -424,7 +436,7 @@ impl Field {
                 reach_m: wavelength_m.0,
                 pitch_m: edge_pitch_m.0,
             }),
-            Relief::Torn { tear } => {
+            Relief::Torn { tear, .. } => {
                 let SurfaceFrame::Grain(axis) = frame else {
                     return Err(format!(
                         "{visual}'s relief tears along a grain, and its element declares none: \
@@ -454,20 +466,105 @@ impl Field {
                     .map(width)
                     .reduce(f32::min)
                     .expect("an admitted hull is solid, so its shadow holds two points apart");
-                let amplitude = tear.0 * thickness;
-                Ok(Self {
-                    visual,
-                    form: Form::Torn {
-                        grain,
-                        across: [u, v],
-                    },
-                    amplitude_m: amplitude,
-                    wavelength_m: thickness,
-                    reach_m: TORN_REACH * amplitude,
-                    pitch_m: TORN_PITCH * thickness,
-                })
+                Ok(Self::torn(visual, grain, (tear.0, thickness), TORN_REACH))
             }
         }
+    }
+
+    /// How a limb of `material` drawn in its own bark, its fibres along unit `grain`, tears between two
+    /// of its lengths; `None` where its visual tears nothing, so it breaks clean.
+    pub(super) fn of_limb(material: &str, grain: Vec3) -> Option<Self> {
+        let registry = crate::substances::SubstanceRegistry::shipped_static();
+        let visual = (registry.visual(material)).expect(
+            "a kind drawn in limbs was admitted by its substances' lanes, so by their visuals",
+        );
+        match RELIEFS.get_key_value(visual)? {
+            (visual, Relief::Torn { tear, splinter_m }) => {
+                let member = (tear.0, splinter_m.0);
+                Some(Self::torn(visual, grain, member, CUT_REACH))
+            }
+            (_, Relief::Rough { .. }) => None,
+        }
+    }
+
+    /// The field that tears `visual` along unit `grain` by up to `tear` times `thickness`, fading over
+    /// `reach` amplitudes.
+    fn torn(visual: &'static str, grain: Vec3, (tear, thickness): (f32, f32), reach: f32) -> Self {
+        let amplitude_m = tear * thickness;
+        Self {
+            visual,
+            form: Form::Torn {
+                grain,
+                across: grain.any_orthonormal_pair().into(),
+            },
+            amplitude_m,
+            wavelength_m: thickness,
+            reach_m: reach * amplitude_m,
+            pitch_m: TORN_PITCH * thickness,
+        }
+    }
+
+    /// The cut `plane` makes across a limb, as it tears where the limb's wood `pieces` lies, each piece
+    /// its places. Over each corner of the lattice across the grain it runs where [`Self::shift`] takes
+    /// the plane's point, held off the limb's cuts `beside` it, and flat between three; so whoever asks
+    /// gets one cut, and both sides of a break fit. The plane itself where no piece lies within a tear
+    /// of it.
+    pub(super) fn facets(
+        &self,
+        plane: Vec4,
+        beside: &[Vec4],
+        pieces: impl Iterator<Item = impl Iterator<Item = Vec3>>,
+    ) -> Vec<Facet> {
+        let Form::Torn {
+            grain,
+            across: [u, v],
+        } = self.form
+        else {
+            return vec![Facet::flat(plane)]; // A rough relief moves matter and leaves the cut.
+        };
+        let lean = plane.truncate().dot(grain);
+        // How far along the grain `p` lies past the plane.
+        let past = |p: Vec3| (plane.truncate().dot(p) + plane.w) / lean;
+        let on = |p: Vec3| (Vec2::new(u.dot(p), v.dot(p)) / self.wavelength_m).extend(past(p));
+        let over = pieces
+            .map(|piece| {
+                (piece.map(on)).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
+                    (lo.min(p), hi.max(p))
+                })
+            })
+            .filter(|(lo, hi)| lo.z < self.amplitude_m && hi.z > -self.amplitude_m)
+            .reduce(|(lo, hi), (low, high)| (lo.min(low), hi.max(high)));
+        let Some((lo, hi)) = over else {
+            return vec![Facet::flat(plane)];
+        };
+        let [lo, hi] = [lo, hi].map(|at| at.truncate().floor().as_ivec2());
+        let beside: Vec<(Vec3, f32)> = (beside.iter())
+            .map(|other| (other.truncate(), -other.w))
+            .collect();
+        let corner = |at: IVec2| {
+            let p = (u * at.x as f32 + v * at.y as f32) * self.wavelength_m;
+            let p = p - grain * past(p);
+            p + self.shift(p, &beside)
+        };
+        // Under it lies what comes to at most `at` along `axis`.
+        let side = |axis: Vec3, at: i32| (axis / self.wavelength_m).extend(-(at as f32));
+        let mut facets = Vec::new();
+        for (x, y) in (lo.x..=hi.x).flat_map(|x| (lo.y..=hi.y).map(move |y| (x, y))) {
+            let (at, split) = (IVec2::new(x, y), side(u - v, x - y));
+            for (tip, column) in [
+                (IVec2::X, vec![-side(v, y), side(u, x + 1), -split]),
+                (IVec2::Y, vec![-side(u, x), side(v, y + 1), split]),
+            ] {
+                let [a, b, c] = [at, at + tip, at + IVec2::ONE].map(corner);
+                let n = (b - a).cross(c - a).normalize();
+                let up = if n.dot(grain) * lean < 0.0 { -n } else { n };
+                facets.push(Facet {
+                    column,
+                    face: up.extend(-up.dot(a)),
+                });
+            }
+        }
+        facets
     }
 
     /// Whether an open `cut` draws relief: any under a rough relief, a section under a torn one.
@@ -717,6 +814,24 @@ impl Field {
                 (face.drawn.iter().copied().zip(face.normals.iter().copied())).collect();
             let triangles = face.triangles();
             faces.polygon(face.n, &vertices, &triangles, look, offset, (tag, skin));
+        }
+    }
+}
+
+/// One flat part of a cut across a limb ([`Field::facets`]).
+pub(super) struct Facet {
+    /// The planes along the grain that the wood it cuts lies under: none for a cut of one facet.
+    pub(super) column: Vec<Vec4>,
+    /// Its own, what lies past the cut above it.
+    pub(super) face: Vec4,
+}
+
+impl Facet {
+    /// A cut that is `plane`.
+    pub(super) fn flat(plane: Vec4) -> Self {
+        Self {
+            column: Vec::new(),
+            face: plane,
         }
     }
 }
@@ -1655,7 +1770,7 @@ mod tests {
                 let Form::Torn { grain, .. } = field.form else {
                     continue; // Drawn rough.
                 };
-                let Relief::Torn { tear } = &RELIEFS[field.visual] else {
+                let Relief::Torn { tear, .. } = &RELIEFS[field.visual] else {
                     panic!("a torn field reads a torn row");
                 };
                 let e = usize::from(kind.layout.element_of[gone]);
