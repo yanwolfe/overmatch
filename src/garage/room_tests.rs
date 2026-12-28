@@ -315,7 +315,6 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         );
         let mut kinds_of_mesh = HashSet::new();
         let mut meshes = shown(world, eye);
-        let whole = meshes.len();
         meshes.retain(|(_, asked)| asked.seen && kinds_of_mesh.insert(asked.clone()));
         let mut lit = 0;
         for (mesh, _) in meshes {
@@ -324,10 +323,19 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
             }
             app.update();
             let world = app.world_mut();
+            // It is lit by a mesh hung on it. How many show in all says nothing: the thing at the mouse as the
+            // last year went stays lit in this one until the first is pointed at.
+            let now = shown(world, eye);
+            let on_it = |one: Entity| {
+                world
+                    .get::<ChildOf>(one)
+                    .is_some_and(|of| of.parent() == mesh)
+            };
             assert!(
-                shown(world, eye).len() > whole,
-                "{}: it lights up",
-                kind.id()
+                now.iter().any(|&(one, _)| on_it(one)),
+                "{}: {:?} does not light up",
+                kind.id(),
+                name(world, mesh)
             );
             check(world, tank, kind);
             lit += 1;
