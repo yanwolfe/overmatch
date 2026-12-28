@@ -36,6 +36,7 @@
 #   wood_planks_grey                    1024  2k  the wood of poles and fences (their dressings' `bark`)
 #   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
+#   woven_rods                           512  1k  the woven fence, drawn by `scripts/visuals/woven_rods.py`
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #
 # Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but two kinds. One is
@@ -90,10 +91,13 @@ GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 # of `wood_planks_grey` were scanned at a mean of 0.27 (MEASURED), and 1.7 brings them to 0.35.
 LIFTED="wood_planks_grey:1.7"
 
+# The packs a script of ours draws, `scripts/visuals/<pack>.py`, each as `pack:texels`.
+DRAWN_PACKS="woven_rods:512"
+
 # The trees' barks, each as `kind:texels across the limb x texels along it`.
 BARKS="willow:512x1024 poplar:512x256 fruit:256x512 linden:256x256"
 
-TARGETS="${*:-ground $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g')}"
+TARGETS="${*:-ground $(echo "$BUILDING_PACKS $GARAGE_PACKS $DRAWN_PACKS" | sed 's/:[0-9]*//g')}"
 
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
@@ -231,6 +235,18 @@ encode_pack() {
     echo "ktx2  ▸ $pack at ${res}² — $(du -ch "$out"/*.ktx2 | tail -1 | cut -f1)"
 }
 
+# One pack a script of ours draws, three standalone maps in its own folder.
+encode_drawn() {
+    side="$(size_in "$1" "$DRAWN_PACKS")"
+    out="assets/constructions/$1"
+    mkdir -p "$out"
+    uv run "scripts/visuals/$1.py" "$SRC"
+    encode albedo "$side" "$out/$1_diff.ktx2" "$SRC/$1_diff.png"
+    encode nor_gl "$side" "$out/$1_nor_gl.ktx2" "$SRC/$1_nor_gl.png"
+    encode arm "$side" "$out/$1_arm.ktx2" "$SRC/$1_arm.png"
+    echo "ktx2  ▸ $1 at ${side}² — $(du -ch "$out"/*.ktx2 | tail -1 | cut -f1)"
+}
+
 # The ground's three arrays: one per map type, $GROUND_SLICES in their order.
 encode_ground() {
     out="$MAP_DIR/derived"
@@ -283,7 +299,12 @@ for target in $TARGETS; do
     case "$target" in
         ground) encode_ground ;;
         *_bark) encode_bark "$target" ;;
-        *)      encode_pack "$target" ;;
+        *)
+            if size_in "$target" "$DRAWN_PACKS" >/dev/null; then
+                encode_drawn "$target"
+            else
+                encode_pack "$target"
+            fi ;;
     esac
 done
 

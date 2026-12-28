@@ -166,7 +166,7 @@ jobs:
       # A prop's solids and what is drawn of it are written by one script, and changed there alone.
       - name: Scripted props
         if: matrix.task == 'tests'
-        run: python3 scripts/prop/poles.py --check
+        run: for prop in poles fences; do python3 "scripts/prop/$prop.py" --check || exit 1; done
 
       # The same feature set as clippy and lane tests: compiles the sandbox panels and their
       # required-feature bin targets. Every codegen workflow (`assets.yml`, `field-casts.yml`) builds

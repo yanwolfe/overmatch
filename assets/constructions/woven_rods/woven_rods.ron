@@ -1,0 +1,6 @@
+// The rods of a woven fence, a pack a dressing names as its `bark`
+// (`src/construction_surface.rs`, `Bark`): the rods run up the picture.
+(
+    metres_per_repeat: ((0.84, 2.0), Derived("four lays of rods a band wide and the plain bark beside them, by the length the script draws: LAYS, BAND_M, BARK_M and PICTURE_LONG_M in scripts/prop/fences.py")),
+    wood_linear: ((0.5, 0.38, 0.22), Taste("a fresh break of a rod or a stake that has dried under its bark: pale, yellower than a living tree's")),
+)
