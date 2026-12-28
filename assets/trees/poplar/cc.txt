@@ -1,0 +1,15 @@
+bark: the bark of the trunk, going over into the smooth skin of the limbs
+----
+"Bark Brown 01" (https://polyhaven.com/a/bark_brown_01) by Poly Haven (Rob Tuytel) and "Bark 012"
+(https://ambientcg.com/a/Bark012) by ambientCG are licensed under CC0
+(https://creativecommons.org/publicdomain/zero/1.0/).
+A script of our own takes the light painted into the first out of it, turns its gold to grey, heals its knots and
+joins the second to it as the skin of the limbs.
+Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 512x256, cut from the picture's 2k masters by
+`scripts/encode-terrain-ktx2.sh poplar_bark`.
+
+twigs
+-----
+Our own drawing, by a script kept with the bark's. Shipped as KTX2, one linear channel of coverage at 2048 texels a
+side, uncompressed, its mip levels made by `scripts/visuals/twig_picture.py` so that each spray hides as much from afar
+as from near.

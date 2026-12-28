@@ -1,7 +1,8 @@
 #!/bin/sh
 # encode-terrain-ktx2.sh — re-encode the surface packs into the KTX2 files the game actually ships:
 # the played map's ground (`assets/maps/<id>/derived/ground_*.ktx2`), the scatter constructions'
-# (`assets/constructions/<pack>/<pack>_*.ktx2`) and the Garage's (`assets/garage/<pack>/<pack>_*.ktx2`).
+# (`assets/constructions/<pack>/<pack>_*.ktx2`), the Garage's (`assets/garage/<pack>/<pack>_*.ktx2`) and the
+# trees' barks (`assets/trees/<kind>/bark_*.ktx2`).
 #
 # WHY KTX2 AND NOT PNG/JPG: bevy's PNG/JPG loaders produce a texture with ONE mip level. A ground
 # texture tiled every few metres, sampled at grazing angles across the whole horizon, then misses
@@ -12,8 +13,11 @@
 # SOURCES stay OUT of the repo (they are lossless masters, ~200 MB): this script fetches them from
 # Poly Haven's CDN into $TERRAIN_SRC (default ~/Downloads/overmatch-terrain-src) and reuses
 # whatever is already there. Everything is CC0 — see each pack's `cc.txt` in the asset folder.
+# A bark is a pack of our own, put together from such scans by the script that grows its kind, so it cannot
+# be fetched: copy its three masters into $TERRAIN_SRC from `trees/` in the repository overmatch-art, as
+# `<kind>_bark_{diff,nor_gl,rough}_2k.jpg`.
 #
-#   usage: scripts/encode-terrain-ktx2.sh [pack | ground ...]   (default: everything below)
+#   usage: scripts/encode-terrain-ktx2.sh [pack | ground | <kind>_bark ...]   (default: all but the barks)
 #   needs: basisu (brew install basis_universal), magick (only for 16-bit source normalization),
 #          python3 (reads the ground's packs from the played map's `surface.ron`), uv (evens a scan)
 #
@@ -31,6 +35,7 @@
 #   dark_planks                         1024  2k  the secondary construction lane (visuals.ron "dark_planks")
 #   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
+#   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #
 # Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but one kind: a ground
 # pack that grows straw (`Tufts`). How light and dark such ground lies is the map's own picture
@@ -46,6 +51,9 @@
 # A construction pack is cut at 1024²: a house face spans metres, not a horizon, and the LOW preset's
 # GPU is a GTX 1650-class part. A 1024² cut comes from 2k masters: two master texels per shipped
 # texel is all the resample's filter uses.
+#
+# A bark is cut to what a tree 8 m off fills on a screen 1440 lines high, 217 pixels a metre (DERIVED, the
+# same view), rounded up to a power of two: its picture spans what `bark.ron` beside it says.
 set -e
 cd "$(git rev-parse --show-toplevel)"
 
@@ -75,12 +83,15 @@ GROUND_RES=2048
 BUILDING_PACKS="brick_wall_006:1024 dark_planks:1024"
 GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 
+# The trees' barks, each as `kind:texels across the limb x texels along it`.
+BARKS="willow:512x1024 poplar:512x256 fruit:256x512 linden:256x256"
+
 TARGETS="${*:-ground $(echo "$BUILDING_PACKS $GARAGE_PACKS" | sed 's/:[0-9]*//g')}"
 
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
 
-# The texels pack $1 stands with in the list $2; fails for a pack the list does not hold.
+# The number pack $1 stands with in the list $2; fails for a pack the list does not hold.
 size_in() {
     for entry in $2; do
         if [ "${entry%:*}" = "$1" ]; then
@@ -147,7 +158,7 @@ ground_source() {
     fi
 }
 
-# Cut one KTX2. $1 = map kind (albedo | nor_gl | arm), $2 = side in texels, $3 = output path, rest
+# Cut one KTX2. $1 = map kind (albedo | nor_gl | arm), $2 = side in texels or `across x along`, $3 = output path, rest
 # = source files in LAYER ORDER. More than one source writes a 2D ARRAY, one layer per file, which
 # is why every layer must be cut at the same side.
 #
@@ -177,7 +188,7 @@ encode() {
     fi
     # Word splitting on $codec / $array / $inputs is the point — they are argument lists.
     # shellcheck disable=SC2086
-    basisu -uastc -ktx2 -ktx2_zstandard_level 9 -mipmap -resample "$side" "$side" \
+    basisu -uastc -ktx2 -ktx2_zstandard_level 9 -mipmap -resample "${side%x*}" "${side#*x}" \
         $array $codec $inputs -output_file "$output" >/dev/null
 }
 
@@ -231,9 +242,27 @@ encode_ground() {
         "$(du -ch "$out"/ground_*.ktx2 | tail -1 | cut -f1)"
 }
 
+# One kind's bark: three maps, the ARM made of its roughness, with nothing shaded and no metal.
+encode_bark() {
+    kind="${1%_bark}"
+    side="$(size_in "$kind" "$BARKS")" || { echo "unknown target: $1" >&2; exit 1; }
+    out="assets/trees/$kind"
+    mkdir -p "$out"
+    for map in diff nor_gl rough; do
+        [ -f "$SRC/$1_${map}_2k.jpg" ] || { echo "copy $1_${map}_2k.jpg into $SRC first (above)" >&2; exit 1; }
+    done
+    magick -size 2048x2048 xc:white \( "$SRC/$1_rough_2k.jpg" -colorspace Gray -set colorspace sRGB \) xc:black \
+        -set colorspace sRGB -combine -depth 8 -define png:color-type=2 "$SRC/$1_arm_2k.png"
+    encode albedo "$side" "$out/bark_diff.ktx2" "$SRC/$1_diff_2k.jpg"
+    encode nor_gl "$side" "$out/bark_nor_gl.ktx2" "$SRC/$1_nor_gl_2k.jpg"
+    encode arm "$side" "$out/bark_arm.ktx2" "$SRC/$1_arm_2k.png"
+    echo "ktx2  ▸ $1 at $side — $(du -ch "$out"/bark_*.ktx2 | tail -1 | cut -f1)"
+}
+
 for target in $TARGETS; do
     case "$target" in
         ground) encode_ground ;;
+        *_bark) encode_bark "$target" ;;
         *)      encode_pack "$target" ;;
     esac
 done

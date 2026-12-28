@@ -391,7 +391,7 @@ Round and field impulse laws retain their own fracture-work and launch accounts.
 The prop generator authors one convex trunk element. The common cutter's grain-stretched
 pattern alone partitions its interior into chunks; source mesh rings introduce no internal
 break plane. Species data selects the shape, material, pattern, ground attachment and colours.
-`assets/trees/` holds generator inputs and inspection artifacts; the placed game reads
+`assets/trees/<kind>/` holds the bark and the twigs a grown tree's dressing names; the placed game reads
 `assets/constructions/` geometry and dressing through the common construction library.
 
 Green-wood density, strength and separation energy live in `assets/materials/materials.ron`.

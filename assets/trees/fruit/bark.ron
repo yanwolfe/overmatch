@@ -1,0 +1,4 @@
+// The bark of a kind of tree (`src/construction_surface.rs`, `Bark`): the limb runs up the picture.
+(
+    metres_per_repeat: ((1.0, 2.2), Derived("the size the script that joins the picture lays it out at: `trees/` in the repository overmatch-art")),
+)

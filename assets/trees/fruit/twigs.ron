@@ -1,0 +1,3 @@
+// Written by scripts/visuals/twig_picture.py beside twigs.ktx2. `cutoff`: the coverage
+// from which a fragment is kept.
+(cutoff: (0.5, Resolution("half, where a drawn edge lies; every level keeps each spray's share at it")))
