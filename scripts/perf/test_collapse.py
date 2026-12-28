@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import collapse
 import ground
+import proving
 from test_ground import land
 
 
@@ -655,6 +656,17 @@ class RamTests(unittest.TestCase):
                         file.write_text(json.dumps(dict(json.loads(authored.read_text()), **{key: bad})))
                         with self.subTest(file=file.name, field=key, bad=bad), self.assertRaisesRegex(ValueError, file.name):
                             collapse.ram_pass(path)
+
+    def test_the_battery_holds_no_invalid_contact(self):
+        # A run writes its numbers before it is judged. Taken for a measurement, an invalid one's would stand
+        # in the table, and the contact would never be run again.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.assertIn("no result", proving.row("ram", "slow", folder, True))
+            for valid in (True, False):
+                (folder / "result.json").write_text(json.dumps(dict(capacity=dict(valid=valid))))
+                self.assertIs(proving.held(folder), valid)
+            self.assertIn("invalid", proving.row("ram", "slow", folder, True))
 
     def test_the_shell_runners_read_one_tank_a_line_in_client_order(self):
         # A runner takes line k for client k: any other line would hand a client another's tank or

@@ -26,12 +26,20 @@ COLUMNS = ("pass", "contact", "contact m/s", "least forward m/s", "worst tick ch
            "in place", "opening m2", "end", "map digest")
 
 
-def row(stem, name, folder, keep):
-    """One run's row, from its result.json (collapse.py, HULL_DEFINITIONS); a run that left none
-    reads as not run. Unless `keep`, the file is rewritten without its per-tick lists."""
+def held(folder):
+    """Whether `folder` holds a contact's valid run. A run writes its result.json first and is judged then,
+    so one whose client did not keep up leaves numbers that are no measurement."""
     path = folder / "result.json"
-    if not path.is_file():
-        return (stem, name) + ("",) * (len(COLUMNS) - 4) + ("no result", "")
+    return path.is_file() and json.loads(path.read_text())["capacity"]["valid"]
+
+
+def row(stem, name, folder, keep):
+    """One run's row, from its result.json (collapse.py, HULL_DEFINITIONS); one that is not `held` shows
+    why and no numbers. Unless `keep`, the file is rewritten without its per-tick lists."""
+    path = folder / "result.json"
+    if not held(folder):
+        why = "invalid" if path.is_file() else "no result"
+        return (stem, name) + ("",) * (len(COLUMNS) - 4) + (why, "")
     result = json.loads(path.read_text())
     if not keep and (result.pop("ticks", None), result.pop("rows", None)) != (None, None):
         path.write_text(json.dumps(result, indent=2) + "\n")
@@ -70,7 +78,7 @@ def main():
             for name in collapse.ram_pass(path)["contacts"]]
     failed = []
     for stem, name, folder in runs:
-        if args.table or (folder / "result.json").is_file():
+        if args.table or held(folder):
             continue
         folder.mkdir(parents=True, exist_ok=True)
         wait_for_port()
