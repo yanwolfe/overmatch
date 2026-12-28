@@ -266,7 +266,10 @@ pub(crate) fn spawn(
         Some((identity.ordinal, breakage))
     };
     // A run of placements a task, so that few sitings stand on one stack: a siting opens a scope of
-    // its own, and a thread that waits in one takes up the pool's next task on top of it.
+    // its own, and a thread that waits in one takes up the pool's next task on top of it. MEASURED on
+    // two cores, dev build, 719 placements: with a task a placement the server's start overflows a
+    // worker's stack of 1.75 MiB and passes at 2 MiB, the default; with a run a task it passes at 1 MiB,
+    // the smallest tried.
     let sited = place(&instances, grid)
         .par_splat_map(ComputeTaskPool::get(), None, |_, placements| {
             placements.iter().filter_map(site).collect::<Vec<_>>()
