@@ -1,7 +1,7 @@
 //! What a player reads of a tank's parts (`assets/<tank>/<tank>.words.ron`, one text for all its years) and
 //! of steels (`assets/materials/words.ron`). The client shows them; the server reads them as the first gate
-//! that can refuse a fault. Neither is in a digest of `net::compatibility`, so a word can be corrected
-//! without a new server.
+//! that can refuse a fault. Neither is in a digest of `net::compatibility`: no word is part of the game's
+//! rules.
 
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use super::Kind;
 use crate::keyed_map::KeyedMap;
 use crate::spec::VolumeSpec;
+use crate::substances::SubstanceRegistry;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,13 +37,21 @@ struct Materials {
 
 static MATERIALS: LazyLock<Materials> = LazyLock::new(|| {
     let text = include_str!("../../assets/materials/words.ron");
-    let read = ron::de::from_str::<Materials>(text).map_err(|err| err.to_string());
-    let checked = read.and_then(|materials| {
-        (materials.steels.0.values()).try_for_each(|word| legible(word))?;
-        Ok(materials)
-    });
-    checked.unwrap_or_else(|fault| panic!("assets/materials/words.ron: {fault}"))
+    Materials::parse(text, SubstanceRegistry::shipped_static())
+        .unwrap_or_else(|fault| panic!("assets/materials/words.ron: {fault}"))
 });
+
+impl Materials {
+    /// Refuses a word the font cannot draw, and one for no hard row of `substances`.
+    fn parse(text: &str, substances: &SubstanceRegistry) -> Result<Self, String> {
+        let materials: Self = ron::de::from_str(text).map_err(|err| err.to_string())?;
+        for (name, word) in &materials.steels.0 {
+            legible(word)?;
+            (substances.hard(name)).map_err(|fault| format!("steels[{name:?}]: {fault}"))?;
+        }
+        Ok(materials)
+    }
+}
 
 /// What a player reads a plate of the substance `name` is made of; `None` where the file has no word.
 pub(crate) fn steel(name: &str) -> Option<&'static str> {
@@ -59,10 +68,14 @@ fn legible(word: &str) -> Result<(), String> {
 }
 
 impl Words {
+    /// Refuses a name the font cannot draw, and a part or a piece without a node.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let words: Self = ron::de::from_str(text).map_err(|err| err.to_string())?;
         for (id, part) in &words.parts.0 {
             legible(&part.name).map_err(|fault| format!("parts[{id:?}]: {fault}"))?;
+            if part.pieces.is_empty() || part.pieces.iter().any(Vec::is_empty) {
+                return Err(format!("parts[{id:?}]: name the nodes of each piece"));
+            }
         }
         Ok(words)
     }
@@ -157,7 +170,29 @@ mod tests {
             let refused = named(&nodes).fit(&years).unwrap_err();
             assert!(refused.contains(faulty), "{refused}");
         }
-        let unreadable = "(parts: {\"Plate\": (name: \"\u{888}\", pieces: [])})";
-        assert!(Words::parse(unreadable).is_err());
+        for (name, pieces) in [
+            ("\u{888}", "[[\"Node\"]]"),
+            ("Plate", "[]"),
+            ("Plate", "[[]]"),
+        ] {
+            let text = format!("(parts: {{\"Plate\": (name: {name:?}, pieces: {pieces})}})");
+            assert!(Words::parse(&text).is_err(), "{text}");
+        }
+    }
+
+    /// A steel's word stands for a row of `materials.ron`: a row renamed there leaves no word behind that
+    /// nobody reads. Mutant: `Materials::parse` without the look into the registry.
+    #[test]
+    fn a_word_for_no_steel_is_refused() {
+        let substances = SubstanceRegistry::shipped_static();
+        let word = |name: &str| format!("(steels: {{{name:?}: \"steel\"}})");
+        let worn = MATERIALS
+            .steels
+            .0
+            .keys()
+            .next()
+            .expect("the shipped steels have words");
+        assert!(Materials::parse(&word(worn), substances).is_ok());
+        assert!(Materials::parse(&word("No_Such_Steel"), substances).is_err());
     }
 }
