@@ -185,7 +185,7 @@ fn provide_depth_texture(
     }
 }
 
-fn copy_main_pass_depth(
+pub(crate) fn copy_main_pass_depth(
     view: ViewQuery<(&ViewDepthStencilTexture, &ViewPrepassTextures), Served>,
     mut ctx: RenderContext,
 ) {

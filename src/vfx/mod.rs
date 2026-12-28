@@ -6,6 +6,7 @@
 use bevy::prelude::*;
 
 pub(crate) mod billboard;
+mod blast;
 mod ember;
 mod ground;
 /// The decals that draw each vehicle's replicated hull marks.
@@ -98,6 +99,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins((
         billboard::plugin,
         impact::plugin,
+        blast::plugin,
         muzzle::plugin,
         trail::plugin,
         ember::plugin,
