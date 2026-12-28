@@ -650,7 +650,7 @@ class RamTests(unittest.TestCase):
                       ("contacts", {"Slow": {"Held": held}}), ("contacts", {"slow": {"Coast": held}}),
                       ("contacts", {"slow": {"Held": dict(held, typo=1)}}),
                       ("contacts", {"slow": {"Held": dict(held, speed_m_s=float("nan"))}}),
-                      ("contacts", {"slow": {"Held": held, "Rest": dict(gap_m=1, at_most_m_s=1)}})])):
+                      ("contacts", {"slow": {"Held": held, "Rest": dict(gap_m=1)}})])):
                 for key, bad in bads:
                     path.write_text((collapse.ROOT / "scripts/perf/ram.json").read_text())
                     shared.write_text(collapse.EVERY_RAM.read_text())

@@ -487,7 +487,7 @@ def run_match(args, out, recipe, assets):
 
 # Each contact kind's fields (src/net/ram.rs, Contact, which owns their domains).
 CONTACTS = dict(Governed={"minimum_fraction", "runup_margin"}, Held={"speed_m_s", "within_m_s", "runup_margin"},
-                Rest={"gap_m", "at_most_m_s"})
+                Rest={"gap_m"})
 
 
 # What every ram pass shares: its named contacts, each a way the hull meets the construction, its limits

@@ -41,10 +41,11 @@ use crate::{
     map::{InstanceRecord, MapManifest, Prototype},
     provenance::{Labelled, Provenance, with_shipped_policy},
     scatter::MapInstance,
+    sim_tick::SIM_STEP,
     spec::TankSpec,
     tank::Tank,
     terrain_grid::{HeightGrid, Stance, spawn_pos},
-    track::sim::TrackDrive,
+    track::{sim::TrackDrive, transmission::TransmissionParams},
 };
 
 mod structure;
@@ -87,8 +88,8 @@ enum Contact {
         runup_margin: f64,
     },
     /// Full throttle from a standing hull whose nearest point is `gap_m` short of the instance;
-    /// admitted at `at_most_m_s` or under.
-    Rest { gap_m: f64, at_most_m_s: f64 },
+    /// admitted up to what the tank can gain over the gap ([`gained_m_s`]).
+    Rest { gap_m: f64 },
 }
 
 impl Contact {
@@ -110,7 +111,7 @@ impl Contact {
                     && within_m_s < speed_m_s
                     && margin(runup_margin)
             }
-            Self::Rest { gap_m, at_most_m_s } => positive(gap_m) && positive(at_most_m_s),
+            Self::Rest { gap_m } => positive(gap_m),
         }
     }
 }
@@ -121,7 +122,7 @@ impl Recipe {
             LeverError::invalid(
                 LEVER,
                 text,
-                "JSON ram recipe: nonempty instance, finite heading_deg and lateral_m, contact as {\"Governed\": {\"minimum_fraction\": in (0,1], \"runup_margin\": >= 1}}, {\"Held\": {\"speed_m_s\": > 0, \"within_m_s\": in (0, speed_m_s), \"runup_margin\": >= 1}} or {\"Rest\": {\"gap_m\": > 0, \"at_most_m_s\": > 0}}, positive approach_s/deadline_s/settle_s with settle_s < deadline_s, in_place_m as [metres > 0, {\"Unit\": \"why this scale\"}]",
+                "JSON ram recipe: nonempty instance, finite heading_deg and lateral_m, contact as {\"Governed\": {\"minimum_fraction\": in (0,1], \"runup_margin\": >= 1}}, {\"Held\": {\"speed_m_s\": > 0, \"within_m_s\": in (0, speed_m_s), \"runup_margin\": >= 1}} or {\"Rest\": {\"gap_m\": > 0}}, positive approach_s/deadline_s/settle_s with settle_s < deadline_s, in_place_m as [metres > 0, {\"Unit\": \"why this scale\"}]",
             )
         };
         let recipe: Self =
@@ -377,10 +378,7 @@ pub(super) fn install_fixture(app: &mut App) {
 /// margin buys distance, and measured first-contact speed is the admission gate. It never
 /// substitutes an estimated impact speed.
 fn top_gear(spec: &TankSpec) -> (f32, f32) {
-    let drive = spec
-        .track
-        .nominal_transmission_params(&spec.roadwheels, spec.mass)
-        .expect("spawn uses an admitted tank transmission");
+    let drive = transmission(spec);
     let top = drive
         .gears_fwd
         .last()
@@ -388,6 +386,26 @@ fn top_gear(spec: &TankSpec) -> (f32, f32) {
     let acceleration =
         drive.torque_at(drive.peak_torque_rpm) * top / drive.sprocket_radius / spec.mass;
     (drive.governed_speed(false), acceleration)
+}
+
+/// The most the tank can speed up by, m/s²: all its main clutch can pass, in its lowest gear. The ground
+/// may hold its tracks to less, never to more.
+fn launch(spec: &TankSpec) -> f64 {
+    let drive = transmission(spec);
+    let lowest = (drive.gears_fwd.first()).expect("transmission admission requires forward gears");
+    f64::from(drive.clutch_capacity * lowest / drive.sprocket_radius / spec.mass)
+}
+
+fn transmission(spec: &TankSpec) -> TransmissionParams {
+    spec.track
+        .nominal_transmission_params(&spec.roadwheels, spec.mass)
+        .expect("spawn uses an admitted tank transmission")
+}
+
+/// The most speed a body gains from rest over `gap_m` at no more than `launch` m/s², m/s: v² = 2as, and
+/// one tick's gain more, since it moves and meets things a whole tick at a time.
+fn gained_m_s(launch: f64, gap_m: f64) -> f64 {
+    (2.0 * launch * gap_m).sqrt() + launch * SIM_STEP.dt_f64()
 }
 
 impl Recipe {
@@ -430,7 +448,7 @@ impl Recipe {
                 let admitted = (speed_m_s - within_m_s, Some(speed_m_s + within_m_s));
                 (to_speed(runup_margin, speed_m_s), admitted)
             }
-            Contact::Rest { gap_m, at_most_m_s } => (gap_m as f32, (0.0, Some(at_most_m_s))),
+            Contact::Rest { gap_m } => (gap_m as f32, (0.0, Some(gained_m_s(launch(spec), gap_m)))),
         };
         let rotation = self.rotation();
         let direction = rotation * Vec3::NEG_Z;
@@ -1025,10 +1043,7 @@ mod tests {
                 "contact",
                 json!({"Held": {"speed_m_s": 2.0, "within_m_s": 0.5}}),
             ),
-            (
-                "contact",
-                json!({"Rest": {"gap_m": 0.0, "at_most_m_s": 0.5}}),
-            ),
+            ("contact", json!({"Rest": {"gap_m": 0.0}})),
             ("settle_s", json!(0)),
             ("deadline_s", json!(-1)),
             ("approach_s", json!("60")),
@@ -1114,10 +1129,7 @@ mod tests {
         let (gap_m, lateral_m) = (0.25, 0.5);
         recipe.heading_deg = 20.0;
         recipe.lateral_m = lateral_m;
-        recipe.contact = Contact::Rest {
-            gap_m,
-            at_most_m_s: 1.0,
-        };
+        recipe.contact = Contact::Rest { gap_m };
         let turned = |turn: Quat| (fixture_points(turn).into_iter().map(|p| turn * p)).collect();
         let plan = recipe
             .plan("fixture", &spec, turned, RADIUS_M, &manifest, None)
@@ -1148,6 +1160,32 @@ mod tests {
             .expect("an unreachable held speed is refused")
             .to_string();
         assert!(error.contains("Held.speed_m_s"), "{error}");
+    }
+
+    /// A contact from rest admits whatever speed a standing tank can reach over the gap, whichever tank it
+    /// is and however short the gap, and hardly more: a pass from rest is refused for a tank that came
+    /// from farther off, never for one that pulls well. Mutants: the tick's gain left out, which refuses
+    /// a gap crossed in one tick; a bound that is a number.
+    #[test]
+    fn a_contact_from_rest_admits_what_the_tank_can_gain_over_the_gap() {
+        let dt = SIM_STEP.dt_f64();
+        for kind in crate::kind::shipped_kinds() {
+            let launch = launch(kind.sheet());
+            for gap_m in [1e-4, 0.02, 0.5] {
+                // Fixture gaps, m: under one tick's way, a pass's, and many ticks' way.
+                let (mut gone, mut speed) = (0.0, 0.0);
+                while gone < gap_m {
+                    speed += launch * dt;
+                    gone += speed * dt;
+                }
+                let most = gained_m_s(launch, gap_m);
+                assert!(
+                    speed <= most && most <= speed + 2.0 * launch * dt,
+                    "{} over {gap_m} m: {speed} m/s, admitted to {most}",
+                    kind.id()
+                );
+            }
+        }
     }
 
     /// The production installer checks and retains the route without a client, while sampling
