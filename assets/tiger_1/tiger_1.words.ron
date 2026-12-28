@@ -23,7 +23,7 @@
         "Hull_Breather": (name: "Engine compartment vent", pieces: [["Hull_Breather"]]),
         "Hull_Cap_Water": (name: "Coolant filler cap", pieces: [["Hull_Cap_Water"]]),
         "Hull_Engine_Bulkhead": (name: "Engine bulkhead", pieces: [["Hull_Engine_Bulkhead"]]),
-        "Hull_Gun": (name: "Bow machine gun, MG 34", pieces: [["Hull_MG_Body"]]),
+        "Hull_Gun": (name: "Bow machine gun, MG 34", pieces: [["Hull_MG_Body", "Hull_MG_Telescope"]]),
         "Hull_Rear": (name: "Hull rear plate", pieces: [["Hull_Rear"]]),
         "Hull_Rear_Deck": (name: "Engine deck", pieces: [["Hull_Rear_Deck"]]),
         "Hull_Rear_Lower": (name: "Lower hull rear plate", pieces: [["Hull_Rear_Lower"]]),

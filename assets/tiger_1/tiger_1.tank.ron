@@ -254,6 +254,7 @@ TankSheet(
             "Hull_MG_Body":            (main: true),
             "Hull_MG_Mantlet":         (main: true),
             "Hull_MG_Socket":          (main: true),
+            "Hull_MG_Telescope":       (main: true),
             "Hull_Rear":               (main: true),
             "Hull_Rear_Deck":          (main: true),
             "Hull_Rear_Lower":         (main: true),
@@ -455,10 +456,7 @@ TankSheet(
             "Coax": (
                 trigger: Secondary,
                 muzzle: "Coax_MG_Muzzle",
-                bore_length: (0.243, Derived("DERIVED from the battery muzzle-to-Main_Gun_Pitch
-                    bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
-                    The start moves with barrel recoil; replace this construction assumption with a
-                    measured breech-to-muzzle distance when available")),
+                bore_length: (0.622, Measured("the barrel, 24 1/2 in (TM E9-206A, 1943, p. 4, par. 3)")),
                 barrel: "Coax_MG_Recoil",
                 gun: "mg34",
                 fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's bag"))),
@@ -474,10 +472,7 @@ TankSheet(
             "HullMG": (
                 trigger: Secondary,
                 muzzle: "Hull_MG_Muzzle",
-                bore_length: (0.3552, Derived("DERIVED from the battery muzzle-to-Hull_MG_Pitch
-                    bore projection in tiger_1.sim.glb; ASSUMED that this pivot locates the bore start.
-                    The start moves with barrel recoil; replace this construction assumption with a
-                    measured breech-to-muzzle distance when available")),
+                bore_length: (0.622, Measured("the barrel, 24 1/2 in (TM E9-206A, 1943, p. 4, par. 3)")),
                 barrel: "Hull_MG_Recoil",
                 gun: "mg34",
                 fire_mode: Automatic(change_secs: (3.5, StandIn("a timed change of this gun's bag"))),
