@@ -13,7 +13,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::ballistics::{Impact, ImpactOutcome, ImpactSurface};
+use crate::ballistics::{Impact, ImpactOutcome, ImpactSurface, ShellBurst};
 use crate::rounds::{ImpactPreset, ImpactStyle};
 use crate::view::PlayerView;
 
@@ -48,7 +48,8 @@ pub(super) fn plugin(app: &mut App) {
         // The ship impact read: a view-side subscriber to `ballistics`' sim `Impact` event
         // (ADR-0014) — the same seam the debug marker and the sandbox subscribe to. Dust/ping/sparks
         // ride the shared billboard ring + ager, so no impact-local ring or aging system is needed.
-        .add_observer(spawn_impact_read);
+        .add_observer(spawn_impact_read)
+        .add_observer(spawn_burst_flash);
 }
 
 /// Shared geometry, atlases and material palettes.
@@ -335,18 +336,7 @@ fn spawn_impact_read(
 ) {
     let normal = *Dir3::new(impact.normal)
         .expect("the resolved impact carries a finite nonzero surface normal");
-    let (to_camera, exposure) = if camera.is_empty() {
-        (Vec3::Z, Exposure::default()) // An undrawn effect harness has no viewer.
-    } else {
-        let (eye, exposure) = camera
-            .single()
-            .expect("exactly one camera declares PlayerView");
-        // Bevy 0.20.1 camera extraction uses its default exposure when the component is absent.
-        (
-            eye.translation() - impact.position,
-            exposure.copied().unwrap_or_default(),
-        )
-    };
+    let (to_camera, exposure) = to_viewer(&camera, impact.position);
     match impact.surface {
         ImpactSurface::Terrain => spawn_ground_read(
             impact.position,
@@ -366,15 +356,34 @@ fn spawn_impact_read(
             &mut kit,
         ),
     }
-    if let ImpactPreset::Bursting { blast_j } = impact.style.preset {
-        spawn_burst_flash(impact.position, normal, blast_j, &mut kit);
-    }
 }
 
-/// The hot layer of a round whose burst functions at this contact, on any surface: the round's blast
-/// energy, never the surface or the viewer, sets its size (ADR-0023). A round with no burst has no
-/// such layer; what else glows at a contact is the surface's own fact.
-fn spawn_burst_flash(position: Vec3, normal: Vec3, blast_j: f32, kit: &mut ImpactKit) {
+/// From `at` to the player's eye, with the exposure they see by.
+fn to_viewer(
+    camera: &Query<(&GlobalTransform, Option<&Exposure>), With<PlayerView>>,
+    at: Vec3,
+) -> (Vec3, Exposure) {
+    if camera.is_empty() {
+        return (Vec3::Z, Exposure::default()); // An undrawn effect harness has no viewer.
+    }
+    let (eye, exposure) = camera
+        .single()
+        .expect("exactly one camera declares PlayerView");
+    // Bevy 0.20.1 camera extraction uses its default exposure when the component is absent.
+    (
+        eye.translation() - at,
+        exposure.copied().unwrap_or_default(),
+    )
+}
+
+/// The hot layer of a burst: its blast energy, never what stands there or the viewer, sets its size
+/// (ADR-0023). It stands off towards the eye, clear of whatever face it burst on.
+fn spawn_burst_flash(
+    burst: On<ShellBurst>,
+    mut kit: ImpactKit,
+    camera: Query<(&GlobalTransform, Option<&Exposure>), With<PlayerView>>,
+) {
+    let (to_camera, _) = to_viewer(&camera, burst.position);
     let ImpactKit {
         assets,
         materials,
@@ -382,8 +391,8 @@ fn spawn_burst_flash(position: Vec3, normal: Vec3, blast_j: f32, kit: &mut Impac
         rng,
         commands,
         ..
-    } = kit;
-    let size = look().burst_flash_scale * blast_j.cbrt();
+    } = &mut kit;
+    let size = look().burst_flash_scale * burst.blast_j.cbrt();
     spawn_billboard(
         commands,
         materials,
@@ -392,7 +401,7 @@ fn spawn_burst_flash(position: Vec3, normal: Vec3, blast_j: f32, kit: &mut Impac
         BillboardSpec {
             material: assets.ping_material(),
             lifetime: look().burst_flash_lifetime,
-            origin: position + normal * look().wide_quad_clearance_m,
+            origin: burst.position + to_camera.clamp_length_max(look().wide_quad_clearance_m),
             drift: Vec3::ZERO,
             frames: 1,
             flipbook: Flipbook::Loop {
@@ -498,7 +507,7 @@ pub(super) fn spawn_material_read(
 /// What every length of a contact read is multiplied by: its round's energy against the reference
 /// its recipe is stated at.
 fn read_scale(style: ImpactStyle) -> f32 {
-    (style.energy_j / look().impact_reference_energy_j).powf(look().impact_size_exponent)
+    (style.energy_j() / look().impact_reference_energy_j).powf(look().impact_size_exponent)
 }
 
 /// Powder opacity follows the resolved lifted share, its size the round's energy.
@@ -1022,7 +1031,8 @@ mod tests {
             .init_resource::<BillboardFamilies>()
             .init_resource::<Time>()
             .insert_resource(ViewRng::seeded(42))
-            .add_observer(spawn_impact_read);
+            .add_observer(spawn_impact_read)
+            .add_observer(spawn_burst_flash);
         app.insert_resource(ImpactAssets::test_stub())
             .insert_resource(crate::ground_types::GroundTypes::load_shipped())
             .insert_resource(crate::track_prints::PrintDepths::unpainted());
@@ -1286,7 +1296,8 @@ mod tests {
                 ground.strike.sparks.value = false;
             }
             app.insert_resource(table);
-            trigger_impact(&mut app, Vec3::Y, ImpactStyle { preset, energy_j });
+            let style = ImpactStyle::of(preset, 2.0 * energy_j, 1.0);
+            trigger_impact(&mut app, Vec3::Y, style);
             let world = app.world_mut();
             world
                 .query::<&Billboard>()
@@ -1426,20 +1437,20 @@ mod tests {
         assert_eq!(luts.len(), 1, "one contact, one soil's palette");
     }
 
-    /// The hot layer follows the round's data: a burst round flashes on any surface by the cube
-    /// root of its own blast energy, and an inert round has none on a surface stating no sparks.
-    /// ADR-0023 relies on it. FIXTURE energies and a sparkless ground and substance; a mutant with
-    /// the flash on every layered round, a fixed size, or the flash on terrain alone fails here.
+    /// The hot layer follows what is hot: a burst flashes by the cube root of its own blast energy,
+    /// and a contact on a surface stating no sparks has none, whatever the round's style. ADR-0023
+    /// relies on it. FIXTURE energies and a sparkless ground and substance; a mutant with a flash on
+    /// every layered contact, or a flash of a fixed size, fails here.
     #[test]
-    fn a_burst_round_flashes_by_its_energy_and_an_inert_round_does_not() {
-        let hot_sizes = |style: ImpactStyle, surface: ImpactSurface| {
+    fn a_burst_flashes_by_its_energy_and_a_contact_does_not() {
+        let hot_sizes = |raise: &dyn Fn(&mut App)| {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();
             for ground in table.types.values_mut() {
                 ground.strike.sparks.value = false;
             }
             app.insert_resource(table);
-            trigger_surface(&mut app, Vec3::Y, style, surface, ImpactOutcome::Struck);
+            raise(&mut app);
             let world = app.world_mut();
             world
                 .query::<&Billboard>()
@@ -1453,17 +1464,22 @@ mod tests {
             ..SurfaceFeedback::fixture()
         });
         for surface in [ImpactSurface::Terrain, sparkless] {
-            assert_eq!(hot_sizes(LAYERED, surface), Vec::<f32>::new());
-            assert_eq!(hot_sizes(COMPACT, surface), Vec::<f32>::new());
-            for blast_j in [1.0e6_f32, 8.0e6] {
-                assert_eq!(
-                    hot_sizes(
-                        ImpactStyle::fixture(ImpactPreset::Bursting { blast_j }),
-                        surface
-                    ),
-                    [look().burst_flash_scale * blast_j.cbrt()],
-                );
+            for style in [LAYERED, COMPACT] {
+                let contact = hot_sizes(&|app| {
+                    trigger_surface(app, Vec3::Y, style, surface, ImpactOutcome::Struck);
+                });
+                assert_eq!(contact, Vec::<f32>::new());
             }
+        }
+        for blast_j in [1.0e6_f32, 8.0e6] {
+            let flash = hot_sizes(&|app| {
+                app.world_mut().trigger(ShellBurst {
+                    position: Vec3::ZERO,
+                    blast_j,
+                });
+                app.world_mut().flush();
+            });
+            assert_eq!(flash, [look().burst_flash_scale * blast_j.cbrt()]);
         }
     }
 

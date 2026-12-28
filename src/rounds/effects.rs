@@ -17,26 +17,34 @@ use serde::Deserialize;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ImpactStyle {
     pub(crate) preset: ImpactPreset,
-    /// J: half the flying body's mass times its muzzle speed squared.
-    pub(crate) energy_j: f32,
+    mass_kg: f32,
+    muzzle_speed_mps: f32,
 }
 
 impl ImpactStyle {
-    /// A shot of `mass_kg` leaving at `speed_mps`.
-    pub(crate) fn of(preset: ImpactPreset, mass_kg: f32, speed_mps: f32) -> Self {
+    /// A shot of `mass_kg` leaving at `muzzle_speed_mps`.
+    pub(crate) const fn of(preset: ImpactPreset, mass_kg: f32, muzzle_speed_mps: f32) -> Self {
         Self {
             preset,
-            energy_j: 0.5 * mass_kg * speed_mps * speed_mps,
+            mass_kg,
+            muzzle_speed_mps,
         }
+    }
+
+    /// The same shot once only a piece of `mass_kg` flies on.
+    pub(crate) fn of_piece(self, mass_kg: f32) -> Self {
+        Self { mass_kg, ..self }
+    }
+
+    /// J: half the flying body's mass times the muzzle speed squared.
+    pub(crate) fn energy_j(self) -> f32 {
+        0.5 * self.mass_kg * self.muzzle_speed_mps * self.muzzle_speed_mps
     }
 
     /// FIXTURE DATA: `preset` at 1 MJ, for a test that raises a read and flies no round.
     #[cfg(test)]
     pub(crate) const fn fixture(preset: ImpactPreset) -> Self {
-        Self {
-            preset,
-            energy_j: 1.0e6,
-        }
+        Self::of(preset, 2.0, 1.0e3)
     }
 }
 
@@ -46,13 +54,6 @@ impl ImpactStyle {
 pub(crate) enum ImpactPreset {
     Compact,
     Layered,
-    /// A layered round whose burst functions at contact, its blast energy in J. Never authored: the
-    /// registry derives it from the round's fuze and burst ([`crate::rounds`]), so the presentation
-    /// cannot disagree with the round's data.
-    #[serde(skip_deserializing)]
-    Bursting {
-        blast_j: f32,
-    },
 }
 
 /// The round's flight emissions, present on the shell from complete spawn on every role. View

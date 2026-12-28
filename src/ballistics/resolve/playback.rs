@@ -59,6 +59,8 @@ pub(crate) struct Playback {
     next_effect: usize,
     mark: Option<usize>,
     carrier: Vec3,
+    /// This crossing brings an armed round to rest, which bursts there.
+    burst: bool,
     frames: Vec<(Entity, crate::damage_cam::record::HullFrame)>,
 }
 
@@ -351,12 +353,17 @@ impl Playback {
             next_effect: 0,
             mark: None,
             carrier: Vec3::ZERO,
+            burst: false,
             frames: context.world.hull_frames(),
         }
     }
 
     pub(crate) fn outgoing_body(&self) -> super::super::FlyingBody {
         self.outgoing_body
+    }
+
+    pub(crate) fn bursts_at_rest(&mut self) {
+        self.burst = true;
     }
 
     pub(crate) fn on_entry(
@@ -445,6 +452,7 @@ impl Playback {
             velocity: world.1,
             stopped,
             impact,
+            burst: self.burst,
         }
     }
 

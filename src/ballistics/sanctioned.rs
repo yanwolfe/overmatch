@@ -79,7 +79,6 @@ impl SanctionedShots {
             .flat_map(|entry| &entry.paths)
     }
 
-    #[cfg(test)]
     pub(crate) fn has_shot(&self, shot: ShotId) -> bool {
         self.shots.contains_key(&shot)
     }

@@ -189,7 +189,8 @@ fn queue_path(
         outcome.shot,
         || {
             json!({ "seq": outcome.sequence, "start": outcome.tick, "fraction": outcome.fraction,
-            "seconds": outcome.seconds(), "impact": impact, "ordinal": ordinal })
+            "seconds": outcome.seconds(), "impact": impact, "ordinal": ordinal,
+            "burst": outcome.burst })
         },
     );
     transport.public.push(PublicFact::Path(outcome.clone()));

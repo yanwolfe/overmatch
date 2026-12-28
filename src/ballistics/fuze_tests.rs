@@ -38,7 +38,12 @@ fn shot(app: &mut App, origin: Vec3, velocity: Vec3, burst: burst::Burst) -> Ent
 
 /// A world with the fixture slab made of the shipped substance `substance`.
 fn slab_of(substance: &str) -> App {
-    let mut app = world_with_plate(Vec3::new(3.0, 3.0, THICKNESS), PLATE);
+    slab(Vec3::new(3.0, 3.0, THICKNESS), PLATE, substance)
+}
+
+/// A world with one slab of the shipped substance `substance`, extents `size`, centred at `at`.
+fn slab(size: Vec3, at: Vec3, substance: &str) -> App {
+    let mut app = world_with_plate(size, at);
     let material = walk::VolumeMaterial::of(SubstanceRegistry::shipped_static(), substance)
         .expect("a shipped hard substance");
     let world = app.world_mut();
@@ -134,6 +139,136 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
             "{substance}: in flight, at {speed} m/s"
         );
         assert_eq!(after, 0.0, "{substance}");
+    }
+}
+
+/// What a view and the network hear of a round.
+#[derive(Resource, Default)]
+struct Heard {
+    /// Each burst's place and blast energy.
+    bursts: Vec<(Vec3, f32)>,
+    /// The style of each strike on the ground.
+    grounds: Vec<crate::rounds::ImpactStyle>,
+    paths: Vec<FlightOutcome>,
+}
+
+fn listen(app: &mut App) {
+    app.init_resource::<Heard>()
+        .add_observer(|burst: On<ShellBurst>, mut heard: ResMut<Heard>| {
+            heard.bursts.push((burst.position, burst.blast_j));
+        })
+        .add_observer(|impact: On<Impact>, mut heard: ResMut<Heard>| {
+            if impact.surface == ImpactSurface::Terrain {
+                heard.grounds.push(impact.style);
+            }
+        })
+        .add_observer(|path: On<FlightOutcome>, mut heard: ResMut<Heard>| {
+            heard.paths.push(path.clone());
+        });
+}
+
+/// The game's damage model: a round's burst is told once, where it happens, to the authority's own
+/// view and to a player's copy that has only the published paths, each arriving alone and in any
+/// order. The nose piece that flies on strikes the ground as its own mass. What is drawn of an
+/// explosive round relies on it. Mutants: a path that leaves the burst out; a burst published after
+/// the stop it belongs to; a nose piece that keeps the round's style; a copy that draws an outcome,
+/// or retires, before the ones ahead of it have arrived.
+/// Fixture: a slab whose upper face lies 2 m over flat ground, struck from above, and the ground
+/// beside it.
+#[test]
+fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
+    const FACE: f32 = 2.0;
+    enum Lands {
+        Nose,
+        Whole,
+        Nothing,
+    }
+    for (case, x, substance, thickness, delay, burst_at, lands) in [
+        (
+            "on the slab's face",
+            0.0,
+            "Wood",
+            0.1,
+            0.0,
+            FACE..=FACE,
+            Lands::Nose,
+        ),
+        (
+            "past the slab",
+            0.0,
+            "Wood",
+            0.1,
+            1.0 / SPEED,
+            0.5..=1.5,
+            Lands::Nose,
+        ),
+        (
+            "at rest inside",
+            0.0,
+            "RHA",
+            1.0,
+            DELAY_S,
+            1.0..=FACE,
+            Lands::Nothing,
+        ),
+        (
+            "on the ground",
+            10.0,
+            "Wood",
+            0.1,
+            DELAY_S,
+            0.0..=0.0,
+            Lands::Whole,
+        ),
+    ] {
+        let mut app = slab(
+            Vec3::new(3.0, thickness, 3.0),
+            Vec3::Y * (FACE - 0.5 * thickness),
+            substance,
+        );
+        app.insert_resource(flat_grid(0.0))
+            .insert_resource(crate::ShotClock(crate::sim_tick::SimTick::new(100)));
+        listen(&mut app);
+        let burst = impact(delay);
+        let shell = shot(&mut app, Vec3::new(x, 4.0, 0.0), Vec3::NEG_Y * SPEED, burst);
+        app.world_mut()
+            .entity_mut(shell)
+            .insert(Shot(path::tests::shot()));
+        let fired = app.world().get::<Projectile>(shell).unwrap().impact_style();
+        advance(&mut app);
+        let (at, _, _) = burst_mark(&app, shell);
+        assert!(
+            (burst_at.start() - 1e-4..=burst_at.end() + 1e-4).contains(&at.y),
+            "{case}: {at}"
+        );
+        let told = app.world_mut().remove_resource::<Heard>().unwrap();
+        assert_eq!(told.bursts, [(at, burst.blast)], "{case}");
+        let landed: &[_] = match lands {
+            Lands::Nose => &[fired.of_piece(burst.nose.mass)],
+            Lands::Whole => &[fired],
+            Lands::Nothing => &[],
+        };
+        assert_eq!(told.grounds, landed, "{case}");
+
+        let last_first: Vec<_> = told.paths.iter().rev().cloned().collect();
+        for (order, arriving) in [("in order", told.paths), ("last first", last_first)] {
+            let (mut copy, entity) = path::tests::replica_app();
+            copy.world_mut().get_mut::<Projectile>(entity).unwrap().fuze =
+                burst::Fuze::of(Some(burst));
+            listen(&mut copy);
+            for path in arriving {
+                let mut paths = copy.world_mut().resource_mut::<SanctionedShots>();
+                assert_eq!(paths.insert(path), SanctionedInsert::Inserted, "{case}");
+                copy.update();
+            }
+            let drawn = copy.world().resource::<Heard>();
+            assert_eq!(drawn.bursts, told.bursts, "{case}: a copy, {order}");
+            assert_eq!(drawn.grounds, told.grounds, "{case}: a copy, {order}");
+            assert!(
+                copy.world().get_entity(entity).is_err(),
+                "{case}: retired, {order}"
+            );
+        }
     }
 }
 
