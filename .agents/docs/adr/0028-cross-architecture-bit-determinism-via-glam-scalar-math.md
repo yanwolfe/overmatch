@@ -62,9 +62,10 @@ Rejected alternatives:
 - `deny.toml` refuses a second built glam instance, which would escape the scalar feature pin;
   `tests::determinism_deps` holds the pin itself. GPU data copied as Rust bytes must still match its shader layout;
   `tests::gpu_layout` guards those uploads.
-- `scripts/bitprobe` is the verification instrument for cross-target raw-bit behavior. Dependency,
-  compiler, or profile changes touching math or physics must rerun the macOS-aarch64/Linux-x86_64
-  pair before merge.
+- No instrument in the tree checks cross-target raw-bit behavior. The bitprobe that proved the pair
+  went with #570, since no client steps the shared world
+  ([[0037-one-authoritative-timeline-and-view-overlays]]); a dependency, compiler or profile change
+  can reopen the divergence unseen.
 - `.agents/scratch/fork-moves-history-2026-11-16/avian-enhanced-determinism-simd-reductions.md` records the feature-contract gap and its
   evidence. This is an archived local investigation, not a current proposal.
 

@@ -134,7 +134,6 @@ impl Coordinates {
 
     pub(crate) fn finish(
         &self,
-        tp: &transmission::TransmissionParams,
         state: &mut transmission::DriveState,
         warm: &mut WarmStart,
         h: f32,
@@ -148,7 +147,7 @@ impl Coordinates {
         // its totals here; otherwise this commits the solution the contacts exchanged against.
         let current = drive.current();
         warm.clone_from(&current.warm);
-        transmission::finish_advance(tp, state, &drive.prepared, &current.solved, h)
+        transmission::finish_advance(state, &drive.prepared, &current.solved, h)
     }
 
     #[cfg(test)]
@@ -179,7 +178,8 @@ impl Coordinates {
             self.push(i, p);
         }
     }
-    #[cfg(feature = "bitprobe")]
+    /// What the contacts did on the belts over the interval (J).
+    #[cfg(test)]
     pub(crate) fn work(&self) -> f64 {
         let Self::Drivetrain(drive) = self else {
             return 0.0;
@@ -301,7 +301,7 @@ mod tests {
                 let final_load = sign * 0.5 * (capacity + f64::from(tp.brake_capacity_n * h));
                 coordinates.push(0, final_load - impulse);
                 assert_eq!(coordinates.speeds(), [0.0; 2]);
-                tick.finish_contact(&tp, &coordinates, h);
+                tick.finish_contact(&coordinates, h);
                 assert!(
                     !tick.report(1).brakes_slide && tick.report(1).held == [true; 2],
                     "the final within-static demand must restore hold"

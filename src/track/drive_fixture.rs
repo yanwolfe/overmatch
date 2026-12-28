@@ -388,10 +388,6 @@ pub(crate) fn input(
         intent: DriveIntent::Axes(DriveAxes { throttle, steer }),
         throttle,
         steer,
-        side_commands: [
-            (throttle + steer).clamp(-1.0, 1.0),
-            (throttle - steer).clamp(-1.0, 1.0),
-        ],
         speeds,
         reactions,
         // Fixture: reactions that do not move with belt speed.

@@ -1303,7 +1303,7 @@ def main():
         build.extend(["--bin", "overmatch-server"])
     if recipe or ram:
         build.extend(["--bin", "overmatch"])
-    build.extend(["--features", "dev_ui,bitprobe"])
+    build.extend(["--features", "dev_ui"])
     built = subprocess.run(build, cwd=ROOT, env=env) if args.bin == BIN else None
     elapsed = time.monotonic() - start
     print(f"Build/freshness wall time (including lock wait): {elapsed:.2f} s", file=sys.stderr)

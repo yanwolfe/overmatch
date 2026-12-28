@@ -1,4 +1,4 @@
-//! The bake-scale §13.6 ray fuzzer — a runtime shell, like `bin/bitprobe.rs`.
+//! The bake-scale §13.6 ray fuzzer: a runtime shell.
 //!
 //! `cargo run --bin ballistic_fuzzer -- --tank tiger_1/1942 --rays 1000000 --seed 7 --out tmp/fuzz.md`
 //!

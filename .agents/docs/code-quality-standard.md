@@ -50,8 +50,8 @@ local `pre-push` hook is the git-lfs upload and nothing else):
 ```
 cargo fmt --all --check                                                # job `fmt`
 cargo deny --locked check -W unmaintained                              # job `deny`
-cargo clippy --locked --workspace --all-targets --features dev_ui,bitprobe -- -D warnings   # `check (clippy)`
-cargo test --locked --workspace --features dev_ui,bitprobe -- --skip ballistics::field_casts::                # `check (tests)`
+cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings   # `check (clippy)`
+cargo test --locked --workspace --features dev_ui -- --skip ballistics::field_casts::                # `check (tests)`
 ```
 
 The asset door is `.github/workflows/assets.yml`, under its own required context, `assets`.
@@ -445,7 +445,7 @@ prohibited is a pattern arriving as a side effect of a cleanup commit, where nob
 ### C3. CI is the single full verdict
 
 Before each commit: `cargo fmt --all --check`, CI's clippy (`cargo clippy --locked --all-targets
---features dev_ui,bitprobe -- -D warnings`), and the targeted tests of what changed (`cargo test
+--features dev_ui -- -D warnings`), and the targeted tests of what changed (`cargo test
 --lib <module>`). Every commit compiles and passes clippy. The full suite runs once, on CI, after
 the push; a thread of work is pushed once, not once per fix, and a red on `main` is fixed
 forward.

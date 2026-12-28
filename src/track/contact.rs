@@ -59,8 +59,6 @@ pub(crate) mod world_contact;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-#[cfg(feature = "bitprobe")]
-use std::sync::OnceLock;
 
 use avian3d::dynamics::solver::solver_body::SolverBodyIndex;
 use avian3d::prelude::{
@@ -76,8 +74,6 @@ use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use bevy::utils::Parallel;
 
-#[cfg(feature = "bitprobe")]
-use crate::bitprobe::BitprobeCapture;
 use crate::contact_transfer::ContactTransfers;
 use crate::cost::stages::{Stage, Stages, Work};
 use crate::kind::Kind;
@@ -755,9 +751,6 @@ struct Shared<'a, 'w, 's> {
     hard: &'a BTreeMap<Entity, Vec<stop_contacts::BeltImpulse>>,
     hard_dt: f32,
     faces: &'a Query<'w, 's, (&'static BeltFace, &'static ColliderOf)>,
-    /// The tank the differential probe captures, the greatest settled, and its capture.
-    #[cfg(feature = "bitprobe")]
-    probe: Option<(Entity, OnceLock<BitprobeCapture>)>,
 }
 
 /// Settle (module doc), with standing matter `M`: tanks settle in parallel, each setting its own
@@ -778,15 +771,10 @@ pub(crate) fn settle<M: SystemParam + 'static>(
     mut matter: StaticSystemParam<M>,
     mut supports: ResMut<Supports>,
     mut loose: ResMut<LooseLoads>,
-    #[cfg(feature = "bitprobe")] mut capture: Option<ResMut<BitprobeCapture>>,
 ) where
     for<'w, 's> SystemParamItem<'w, 's, M>: FixedMatter,
 {
     let _stage = Stages::start(ground.stages.as_deref(), Stage::BeltSettle);
-    #[cfg(feature = "bitprobe")]
-    if let Some(capture) = capture.as_deref_mut() {
-        capture.clear_tick();
-    }
     let step = *step;
     read_late(step, &ground, &mut bodies);
     let hard = stop_contacts::by_owner(&transfers, &faces);
@@ -797,14 +785,6 @@ pub(crate) fn settle<M: SystemParam + 'static>(
         hard: &hard,
         hard_dt: transfers.dt(),
         faces: &faces,
-        #[cfg(feature = "bitprobe")]
-        probe: capture.as_ref().and_then(|_| {
-            (bodies.p1().iter())
-                .filter(|tank| matches!(tank.pass.0, Phase::Read { .. }))
-                .map(|tank| tank.entity)
-                .max()
-                .map(|tank| (tank, OnceLock::new()))
-        }),
     };
     let mut settled: Parallel<Vec<(Entity, Settled)>> = Parallel::default();
     bodies.p1().par_iter_mut().for_each(|mut tank| {
@@ -834,18 +814,6 @@ pub(crate) fn settle<M: SystemParam + 'static>(
         (all.iter_mut()).map(|(tank, outcome)| (*tank, std::mem::take(&mut outcome.loose))),
     );
     commit(&all, &mut matter, &mut bodies, &mut supports);
-    #[cfg(feature = "bitprobe")]
-    if let Some(capture) = capture.as_deref_mut()
-        && let Some((tank, probe)) = shared.probe
-    {
-        *capture = BitprobeCapture {
-            tanks_seen: all.len() as u32,
-            tank: Some(tank),
-            ..probe
-                .into_inner()
-                .expect("the probe's tank was read in this step, so it settled")
-        };
-    } // Otherwise no tank was read this step, and the capture stays clear.
 }
 
 /// The late read (module doc): every dynamic tank in the solver whose pass Read did not open.
@@ -912,36 +880,12 @@ fn settle_tank(
     tank.rise.write(&sides);
     let [left, right] = sides;
     let elements = &mut tank.elements.sides;
-    #[cfg_attr(
-        not(feature = "bitprobe"),
-        expect(
-            unused_mut,
-            reason = "only bitprobe takes its probes out of the reports"
-        )
-    )]
-    let mut reports = [
+    let reports = [
         left.settle(shared.dt, |p| hull.motion.velocity_at(p), &mut elements[0]),
         right.settle(shared.dt, |p| hull.motion.velocity_at(p), &mut elements[1]),
     ];
     for (si, report) in reports.iter().enumerate() {
         tank.grip.sides[si] = [report.state.grip.x, report.state.grip.y];
-    }
-    #[cfg(feature = "bitprobe")]
-    if let Some((selected, captured)) = &shared.probe
-        && *selected == tank.entity
-    {
-        captured
-            .set(BitprobeCapture {
-                contact_inputs: reports
-                    .each_mut()
-                    .map(|report| std::mem::take(&mut report.bitprobe_contacts)),
-                element_outputs: reports
-                    .each_mut()
-                    .map(|report| std::mem::take(&mut report.bitprobe_elements)),
-                belt_reaction: [reports[0].belt_reaction, reports[1].belt_reaction],
-                ..Default::default()
-            })
-            .expect("a parallel query visits its selected capture tank exactly once");
     }
     let hard = stop_contacts::reactions(
         // No entry: no solver contact touched this tank's belt faces over the step before.
@@ -999,7 +943,7 @@ fn settle_tank(
         }
         tank.contacts.0[si] = report.contacts;
     }
-    #[cfg(any(test, feature = "bitprobe"))]
+    #[cfg(test)]
     {
         effect.field_digest = crate::track::sim::coarse_grip_digest(&tank.elements);
     }

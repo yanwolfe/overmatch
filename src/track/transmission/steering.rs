@@ -459,14 +459,6 @@ impl Steering {
 }
 
 impl TransmissionParams {
-    #[cfg(feature = "bitprobe")]
-    pub(crate) fn steering_startup(&self, out: &mut crate::bitprobe::StartupBuilder) {
-        match &self.steering {
-            Steering::Geared(gear) => gear.startup(out),
-            Steering::ClutchBrake(levers) => levers.startup(out),
-        }
-    }
-
     /// The order `steer` gives, within `limit`, a tank on the `reverse` ladder or the forward.
     pub(crate) fn steer_order(&self, steer: f32, reverse: bool, limit: TurnLimit) -> SteerOrder {
         match &self.steering {

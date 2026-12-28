@@ -247,7 +247,7 @@ Command (the queue holds the machine lock through the test run):
 ```sh
 export OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=headless
 export OVERMATCH_CARGO_LOCK_WAIT_S=10800
-scripts/serial-cargo test --lib --features dev_ui,bitprobe server_stall_probe -- --nocapture
+scripts/serial-cargo test --lib --features dev_ui server_stall_probe -- --nocapture
 ```
 The temporary probe is preserved in the bay's `target/server-stall/probe.red.rs`;
 its module was mounted under `net::server` for the measurement. No fixture threshold

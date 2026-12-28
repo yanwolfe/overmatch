@@ -933,7 +933,6 @@ fn near_dependent_construction_is_refused_while_exact_dependencies_are_admitted(
 /// Repeated owner solves rely on reusing the accepted faces, while changed row identities
 /// must start without history. Fixture: one saturated row whose optimum is the lower bound.
 #[test]
-#[cfg(feature = "bitprobe")]
 fn accepted_faces_warm_the_next_solve_until_the_layout_changes() {
     let speeds = [Speed {
         value: 4.0,

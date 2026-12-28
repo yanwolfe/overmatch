@@ -228,45 +228,6 @@ impl RunningGear {
     pub(crate) fn face_offset(&self) -> f32 {
         self.params.face_offset
     }
-
-    #[cfg(feature = "bitprobe")]
-    pub(crate) fn bitprobe_startup(&self, out: &mut crate::bitprobe::StartupBuilder) {
-        out.u32("track_gear.count", self.count as u32);
-        for side in Side::ALL {
-            let si = side.index();
-            out.f32(
-                &format!("track_gear.{side:?}.plane_x"),
-                self.geometry.side_plane_x(side),
-            );
-            for (index, point) in self.loop_pts[si].iter().enumerate() {
-                out.vec2(&format!("track_gear.{side:?}.route[{index}]"), *point);
-            }
-        }
-        let p = &self.params;
-        out.f32("force.face_offset", p.face_offset);
-        out.f32("force.free_travel", p.free_travel);
-        for side in Side::ALL {
-            for (index, (z, travel)) in self.travel_knots[side.index()].iter().copied().enumerate()
-            {
-                out.f32(&format!("force.{side:?}.travel_knots[{index}].z"), z);
-                out.f32(
-                    &format!("force.{side:?}.travel_knots[{index}].travel"),
-                    travel,
-                );
-            }
-        }
-        for (si, side) in ["left", "right"].into_iter().enumerate() {
-            for (index, (offset, weight)) in self.columns[si].samples().iter().copied().enumerate()
-            {
-                out.f32(&format!("force.columns.{side}[{index}].offset"), offset);
-                out.f32(&format!("force.columns.{side}[{index}].weight"), weight);
-            }
-        }
-        out.f32("force.support_stiffness_per_m", p.support_stiffness_per_m);
-        out.f32("force.support_damping_per_m", p.support_damping_per_m);
-        out.f32("force.engage_depth", p.engage_depth);
-        out.f32("force.probe_reach", p.probe_reach);
-    }
 }
 
 impl Drivetrain {
@@ -288,13 +249,13 @@ impl Drivetrain {
     }
 
     /// Coupled translation mass for a torque-cut landing: hull plus both belt inertias (kg).
-    #[cfg(all(test, feature = "bitprobe"))]
+    #[cfg(test)]
     pub(crate) fn landing_mass(&self) -> f32 {
         coupled_mass(&self.construction)
     }
 
     /// The construction the Driver prices candidates against.
-    #[cfg(any(feature = "dev_ui", all(test, feature = "bitprobe")))]
+    #[cfg(any(test, feature = "dev_ui"))]
     pub(crate) fn construction(&self) -> DriveConstruction {
         self.construction
     }
@@ -315,49 +276,6 @@ impl Drivetrain {
         let available =
             (2.0 * self.trans.brake_capacity_n).min(contact_capacity_n) + rolling_braking_n;
         (available + direction * weight * grade_sine) / coupled_mass(&self.construction)
-    }
-
-    #[cfg(feature = "bitprobe")]
-    pub(crate) fn bitprobe_startup(&self, out: &mut crate::bitprobe::StartupBuilder) {
-        out.f32("force.inertia", self.construction.belt_inertia);
-        let grip = self.construction.grip();
-        out.f32("force.grip.track", grip.track.dynamic_coefficient);
-        out.f32("force.grip.nominal_pressure_kpa", grip.nominal_pressure_kpa);
-        out.f32("force.grip.side_weight", grip.side_weight);
-        out.f32("force.grip.hull_coupling", grip.hull_coupling);
-
-        let tp = &self.trans;
-        out.f32("transmission.engine.idle_rpm", tp.engine.idle_rpm);
-        out.f32("transmission.engine.governed_rpm", tp.engine.governed_rpm);
-        out.f32(
-            "transmission.engine.crank_limit_rpm",
-            tp.engine.crank_limit_rpm,
-        );
-        for (index, (rpm, torque)) in tp.engine.torque_nm.iter().copied().enumerate() {
-            out.f32(&format!("transmission.engine.torque[{index}].rpm"), rpm);
-            out.f32(
-                &format!("transmission.engine.torque[{index}].torque_nm"),
-                torque,
-            );
-        }
-        for (index, value) in tp.gears_fwd.iter().copied().enumerate() {
-            out.f32(&format!("transmission.gears_fwd[{index}]"), value);
-        }
-        for (index, value) in tp.gears_rev.iter().copied().enumerate() {
-            out.f32(&format!("transmission.gears_rev[{index}]"), value);
-        }
-        out.f32("transmission.sprocket_radius", tp.sprocket_radius);
-        out.u32("transmission.launch_gears", u32::from(tp.launch_gears));
-        out.u32("transmission.max_step", u32::from(tp.max_step));
-        tp.steering_startup(out);
-        out.f32("transmission.brake_capacity_n", tp.brake_capacity_n);
-        out.f32("transmission.brake_static_factor", tp.brake_static_factor);
-        out.f32("transmission.drag_fraction", tp.drag_fraction);
-        out.f32("transmission.engine_inertia", tp.engine_inertia);
-        out.f32("transmission.clutch_capacity", tp.clutch_capacity);
-        out.u32("transmission.shift_ticks", u32::from(tp.shift_ticks.get()));
-        out.f32("transmission.peak_torque_rpm", tp.peak_torque_rpm);
-        out.f32("transmission.peak_torque_nm", tp.peak_torque_nm);
     }
 }
 

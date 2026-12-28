@@ -463,7 +463,7 @@ def main():
         env.pop(key, None)
     if not args.holding_lock:
         subprocess.run([str(root / "scripts/serial-cargo"), "build", "--locked", "--features",
-                        "dev_ui,bitprobe", "--bin", "overmatch", "--bin", "overmatch-server"],
+                        "dev_ui", "--bin", "overmatch", "--bin", "overmatch-server"],
                        cwd=root, env=env, check=True)
         os.execve("/usr/bin/lockf", ["lockf", "-k", "-t", "10800", "/tmp/overmatch-cargo.lock",
                   sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--holding-lock"],

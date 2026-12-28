@@ -145,7 +145,6 @@ fn open_drivetrain(
             intent: crate::track::drive::DriveIntent::Axes(raw.0),
             throttle: shaped.0.throttle,
             steer: shaped.0.steer,
-            side_commands: shaped.0.side_commands(),
             speeds,
             reactions: load.reaction_at(speeds),
             reaction_slopes: load.slope,
@@ -191,18 +190,17 @@ fn prepare_surface_speeds(
 
 fn collect_surface_speeds(
     bodies: Res<avian3d::dynamics::solver::solver_body::SolverBodies>,
-    hull: Query<(&SolverBodyIndex, &Kind), With<Hull>>,
+    hull: Query<&SolverBodyIndex, With<Hull>>,
     mut pending: ResMut<PendingDrivetrain>,
     time: Res<Time<avian3d::prelude::Substeps>>,
 ) {
-    let (index, kind) = hull.single().expect(ONE_HULL);
+    let index = hull.single().expect(ONE_HULL);
     pending
         .0
         .as_mut()
         .expect("surface preparation creates this interval's mechanical state")
         .tick
         .finish_contact(
-            kind.drivetrain().trans(),
             crate::track::surface_motion::surface(
                 bodies
                     .get(*index)
@@ -218,7 +216,6 @@ fn commit_drivetrain(
     (step, raw): (Res<crate::track::contact::Step>, Res<RawDriveInput>),
     mut pending: ResMut<PendingDrivetrain>,
     mut state: ResMut<TransState>,
-    mut telemetry: ResMut<TransTelemetry>,
     mut dynamics: ResMut<SideDynamics>,
     mut hull: Query<
         (
@@ -239,7 +236,6 @@ fn commit_drivetrain(
     state.1.drove(&report);
     let (mut motion, mut hold) = hull.single_mut().expect(ONE_HULL);
     hold.write(*step, crate::track::sim::held(raw.0, &motion, &report));
-    telemetry.0 = Some(report);
     for side in Side::ALL {
         let i = side.index();
         *dynamics.engine.get_mut(side) = report.forces[i];

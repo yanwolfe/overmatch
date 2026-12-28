@@ -3,7 +3,7 @@
 #
 #   usage: scripts/perf/tick-trace.sh <out-dir> [label]
 #   build: CARGO_PROFILE_PERF_STRIP=false scripts/serial-cargo build --locked --profile perf \
-#            --features dev_ui,bitprobe,bevy/trace_chrome --bin overmatch --bin overmatch-server
+#            --features dev_ui,bevy/trace_chrome --bin overmatch --bin overmatch-server
 #   env:   BIN (default target/perf), BOTS (default 29), EMPTY_WARMUP_S (5), EMPTY_S (30),
 #          COMBAT_WARMUP_S (15), COMBAT_S (120)
 #

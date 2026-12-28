@@ -1,12 +1,11 @@
-//! The drive-command seam: raw two-axis intent → slewed axes → per-side belt commands. One pure
-//! implementation shared by the game adapter (`track::sim`) and the sandbox, both running it on
-//! the FIXED tick — so identical raw command scripts produce identical shaped axes and side
-//! commands everywhere (the harness enters through raw edges and tests the slew as part of the
-//! path, not around it).
+//! The drive-command seam: raw two-axis intent → slewed axes. One pure implementation shared by the
+//! game adapter (`track::sim`) and the sandbox, both running it on the FIXED tick — so identical raw
+//! command scripts produce identical shaped axes everywhere (the harness enters through raw edges and
+//! tests the slew as part of the path, not around it).
 //!
 //! Deliberately NOT in [`super::contact::forces`]: the force core is per-side physics; input feel
-//! (slew), differential mixing, and the side clamp are vehicle command policy — a separate
-//! seam, so testing one belt never requires understanding keyboard shaping.
+//! (slew) is vehicle command policy — a separate seam, so testing one belt never requires
+//! understanding keyboard shaping.
 
 /// The two-axis drive intent/state in [−1, 1] per axis.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -122,20 +121,6 @@ pub fn shape_drive(current: DriveAxes, target: DriveAxes, dt: f32) -> DriveAxes 
     }
 }
 
-impl DriveAxes {
-    /// The additive differential mix, `[left, right]`: steer adds to the left track and
-    /// subtracts from the right, each side clamped to [−1, 1] independently. The clamp is
-    /// command policy and lives HERE, not in the adapters — at full throttle it saturates the
-    /// outer track and only slows the inner one (expected nonlinearity near full throttle;
-    /// radius-monotonicity gates must use unsaturated commands).
-    pub fn side_commands(self) -> [f32; 2] {
-        [
-            (self.throttle + self.steer).clamp(-1.0, 1.0),
-            (self.throttle - self.steer).clamp(-1.0, 1.0),
-        ]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,31 +205,6 @@ mod tests {
                 steer: step
             }
         );
-    }
-
-    #[test]
-    fn side_mixer_signs_and_clamp() {
-        // Positive steer speeds the LEFT track (index 0) — the sign convention the yaw-gate
-        // tests key on (left-fast → right turn).
-        let cmds = DriveAxes {
-            throttle: 0.5,
-            steer: 0.2,
-        }
-        .side_commands();
-        assert_eq!(cmds, [0.7, 0.3]);
-        // Saturation: the outer side clamps, the inner keeps moving.
-        let cmds = DriveAxes {
-            throttle: 1.0,
-            steer: 0.4,
-        }
-        .side_commands();
-        assert_eq!(cmds, [1.0, 0.6]);
-        let cmds = DriveAxes {
-            throttle: 0.0,
-            steer: 1.0,
-        }
-        .side_commands();
-        assert_eq!(cmds, [1.0, -1.0]);
     }
 
     /// Command gathering must reach full throttle in exactly the authored count of taps,

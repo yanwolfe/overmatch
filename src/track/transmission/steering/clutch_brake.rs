@@ -80,15 +80,6 @@ impl ClutchBrake {
             power: pulled.map_or(TurnPower::None, |pulled| TurnPower::LowGear(pulled.share)),
         }
     }
-
-    #[cfg(feature = "bitprobe")]
-    pub(super) fn startup(&self, out: &mut crate::bitprobe::StartupBuilder) {
-        out.f32(
-            "transmission.steering.clutch_capacity_n",
-            self.clutch_capacity_n,
-        );
-        out.f32("transmission.steering.gauge_m", self.gauge_m);
-    }
 }
 
 /// The turn of a tank holding a belt `behind` the other ([`SteerState::ClutchBrake`]).

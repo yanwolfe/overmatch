@@ -541,15 +541,6 @@ impl HeightGrid {
             }
         })
     }
-
-    /// Deterministic content fingerprint for the bitprobe startup dump (exact bit patterns, so
-    /// any cross-platform grid divergence shows up here first).
-    #[cfg(feature = "bitprobe")]
-    pub(crate) fn byte_sum(&self) -> u32 {
-        self.samples
-            .iter()
-            .fold(0u32, |acc, &s| acc.wrapping_add(s.to_bits()))
-    }
 }
 
 /// Decode synchronously at Startup, before `world::spawn_environment` (chained by `world::plugin`).

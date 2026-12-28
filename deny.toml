@@ -8,7 +8,7 @@ targets = [
     "aarch64-apple-darwin",
 ]
 # The feature set CI's clippy and test lanes build.
-features = ["dev_ui", "bitprobe"]
+features = ["dev_ui"]
 
 [advisories]
 # Vulnerabilities are always an error. `yanked` is a level; `unmaintained` is only a scope, so

@@ -84,7 +84,7 @@ runs:
           pkg-config libudev-dev \
           libwayland-dev libxkbcommon-dev libx11-dev
 
-    # One server build cache (`server-net`) — release, dispatch, deploy and bitprobe all warm the
+    # One server build cache (`server-net`) — release, dispatch and deploy all warm the
     # same entry on purpose: `shared-key` replaces the job id rust-cache otherwise puts in the key.
     # The vendored crates are cached with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`),
     # so a change to their content must change the key.

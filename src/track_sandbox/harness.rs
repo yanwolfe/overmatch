@@ -346,25 +346,22 @@ pub(super) fn harness_record(
                 &crate::track::sim::TrackGripEffect,
             ),
             &crate::track::sim::TrackDrive,
-            &Kind,
         ),
         With<Hull>,
     >,
     raw: Res<RawDriveInput>,
     shaped: Res<ShapedDrive>,
     dynamics: Res<SideDynamics>,
-    (trans_telemetry, trans_state): (Res<TransTelemetry>, Res<TransState>),
     pose: Res<PassPose>,
     pieces: Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
     pressed: rubble::Pressed,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (transform, lin, ang, (contacts, grip, grip_elements, effect), drive, kind) =
+    let (transform, lin, ang, (contacts, grip, grip_elements, effect), drive) =
         hull.single().expect(ONE_HULL);
     let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
     // Body-frame yaw rate: world av.y lies on slopes.
     let yawrate_body = ang.0.dot(transform.rotation * Vec3::Y);
-    let side_cmd = shaped.0.side_commands();
     let total: f32 = super::all_contacts(contacts).map(|c| c.load).sum();
     // Per-side contact arrays: positional prefix [x,y,z,load,slip,ny] kept from schema 1,
     // appended [load_elastic, slip_lat, f_long, f_lat, capacity_n]; the point is hull-local at
@@ -406,7 +403,7 @@ pub(super) fn harness_record(
     let k = log.tick;
     writeln!(
         log.writer,
-        "{{\"t\":\"k\",\"k\":{k},\"hull\":{},\"q\":{},\"av\":{},\"pitch\":{:.5},\"yaw\":{:.5},\"yawrate\":{:.5},\"raw\":{},\"shaped\":{},\"side_cmd\":{},\"vel\":{},\"belt\":{},\"phase\":{},\"engine\":{},\"reaction\":{},\"qgrip\":[{},{}],\"load\":{},\"load_el\":{},\"flat\":{},\"sup\":{:.0},\"contacts\":[[{}],[{}]]}}",
+        "{{\"t\":\"k\",\"k\":{k},\"hull\":{},\"q\":{},\"av\":{},\"pitch\":{:.5},\"yaw\":{:.5},\"yawrate\":{:.5},\"raw\":{},\"shaped\":{},\"vel\":{},\"belt\":{},\"phase\":{},\"engine\":{},\"reaction\":{},\"qgrip\":[{},{}],\"load\":{},\"load_el\":{},\"flat\":{},\"sup\":{:.0},\"contacts\":[[{}],[{}]]}}",
         arr([
             transform.translation.x,
             transform.translation.y,
@@ -424,7 +421,6 @@ pub(super) fn harness_record(
         yawrate_body,
         arr([raw.0.throttle, raw.0.steer]),
         arr([shaped.0.throttle, shaped.0.steer]),
-        arr(side_cmd),
         arr([lin.0.x, lin.0.y, lin.0.z]),
         arr(drive.sides.map(|side| side.speed)),
         arr(drive.sides.map(|side| side.phase as f32)),
@@ -477,22 +473,6 @@ pub(super) fn harness_record(
         "{{\"t\":\"e\",\"k\":{k},\"n\":[{ln},{rn}],\"jsum\":[{ls:.6},{rs:.6}],\"jmax\":[{lm:.6},{rm:.6}]}}"
     )
     .unwrap_or_else(|error| crate::refuse_start(crate::trace::SinkError::Write(harness.out.clone().into(), error)));
-    // Transmission telemetry follows each tick that has an operating point and joint solve.
-    if let Some(t) = &trans_telemetry.0 {
-        writeln!(
-            log.writer,
-            "{{\"t\":\"tr\",\"k\":{k},\"gear\":{},\"rev\":{},\"turn\":{},\"shift\":{},\"rpm\":{:.1},\"pavail\":{:.0},\"q\":[{:.1},{:.1}]}}",
-            t.gear,
-            u8::from(t.reverse),
-            serde_json::json!(kind.drivetrain().trans().turn(&trans_state.0)),
-            u8::from(t.shifting),
-            t.rpm,
-            t.power_available,
-            t.forces[0],
-            t.forces[1],
-        )
-        .unwrap_or_else(|error| crate::refuse_start(crate::trace::SinkError::Write(harness.out.clone().into(), error)));
-    }
     log.tick += 1;
     if log.tick >= harness.warmup + harness.ticks {
         log.writer.flush().unwrap_or_else(|error| {

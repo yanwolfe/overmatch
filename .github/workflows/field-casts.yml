@@ -88,4 +88,4 @@ jobs:
 
       - name: Field-walk invariants and direction pin
         shell: bash
-        run: "cargo test --locked --lib --features dev_ui,bitprobe -- ballistics::field_casts:: ballistics::spall_cone:: --nocapture"
+        run: "cargo test --locked --lib --features dev_ui -- ballistics::field_casts:: ballistics::spall_cone:: --nocapture"

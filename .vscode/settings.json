@@ -4,7 +4,7 @@
   // ~2.9 GB resident while agent `cargo` runs held several GB apiece on the same graph.
 
   // The load-bearing one. rust-analyzer runs its own `cargo check` into `target/` by default — the
-  // SAME directory the terminal builds use. Terminal builds run `--features dev_ui,bitprobe` and
+  // SAME directory the terminal builds use. Terminal builds run `--features dev_ui` and
   // rust-analyzer checks the featureless build, so a build under one resolution evicts the artifacts
   // the other just produced, and each rebuilds what the other threw away. `true` moves rust-analyzer to `target/rust-analyzer`, ending the mutual eviction. Costs a
   // second artifact tree on disk; `target/` is already in `.cursorignore`, so this is covered.
@@ -27,5 +27,5 @@
   "rust-analyzer.cachePriming.enable": false
 
   // Not set: `rust-analyzer.cargo.features`. The crate has no default features, so rust-analyzer
-  // checks the shipped feature set; `dev_ui` and `bitprobe` code reads as inactive.
+  // checks the shipped feature set; `dev_ui` code reads as inactive.
 }

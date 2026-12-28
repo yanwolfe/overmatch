@@ -13,8 +13,6 @@ pub(crate) struct DriveState {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Orders {
     pub(super) controls: Controls,
-    #[cfg(feature = "bitprobe")]
-    candidates: usize,
 }
 
 pub(crate) fn prepare_orders(
@@ -23,13 +21,8 @@ pub(crate) fn prepare_orders(
     state: &mut TransmissionState,
     input: &TransmissionInput,
 ) -> Orders {
-    #[cfg(feature = "bitprobe")]
-    super::super::block::take_assignment_work();
-    let controls = driver(fp, tp, state, input);
     Orders {
-        controls,
-        #[cfg(feature = "bitprobe")]
-        candidates: super::super::block::take_assignment_work(),
+        controls: driver(fp, tp, state, input),
     }
 }
 
@@ -48,22 +41,13 @@ pub(crate) struct DriveTick {
     gear_impulse: [f64; 2],
     /// What the solver's contacts moved into each belt, N s.
     contact_impulse: [f64; 2],
-    power_time: f64,
     burn_time: f64,
     held: [bool; 2],
     locked: bool,
     driving: bool,
     brakes_slide: bool,
-    #[cfg(feature = "bitprobe")]
-    assignments: usize,
-    #[cfg(feature = "bitprobe")]
-    rows: usize,
-    #[cfg(feature = "bitprobe")]
-    max_rows: usize,
-    #[cfg(feature = "bitprobe")]
-    max_assignments: usize,
-    #[cfg(feature = "bitprobe")]
-    pub(crate) belt_work: crate::bitprobe::BeltWorkProbe,
+    #[cfg(test)]
+    belt_work_j: f64,
 }
 
 impl DriveTick {
@@ -90,25 +74,13 @@ impl DriveTick {
             impulse: [0.0; 2],
             gear_impulse: [0.0; 2],
             contact_impulse: [0.0; 2],
-            power_time: 0.0,
             burn_time: 0.0,
             held: [true; 2],
             locked: true,
             driving: false,
             brakes_slide: false,
-            #[cfg(feature = "bitprobe")]
-            assignments: 0,
-            #[cfg(feature = "bitprobe")]
-            rows: 0,
-            #[cfg(feature = "bitprobe")]
-            max_rows: 0,
-            #[cfg(feature = "bitprobe")]
-            max_assignments: 0,
-            #[cfg(feature = "bitprobe")]
-            belt_work: crate::bitprobe::BeltWorkProbe {
-                start_speeds: state.speeds,
-                ..Default::default()
-            },
+            #[cfg(test)]
+            belt_work_j: 0.0,
         }
     }
 
@@ -147,24 +119,17 @@ impl DriveTick {
             self.gear_impulse[i] += f64::from(report.gear_forces[i]) * dt;
             self.held[i] &= report.held[i];
         }
-        self.power_time += f64::from(report.power_available) * dt;
         self.burn_time += f64::from(report.burn) * dt;
         self.locked &= report.locked;
         self.driving |= report.driving;
         self.brakes_slide |= report.brakes_slide;
-        #[cfg(feature = "bitprobe")]
+        #[cfg(test)]
         {
-            self.assignments += report.assignments_tried;
-            self.rows += report.rows;
-            self.max_assignments = self.max_assignments.max(report.assignments_tried);
-            self.max_rows = self.max_rows.max(report.rows);
-            for i in 0..2 {
-                // Work uses the mean speed of this interval: integral of a linear speed ramp.
-                let travel = (f64::from(report.bitprobe.speeds[i])
-                    + f64::from(report.next_speeds[i]))
-                    * 0.5
-                    * dt;
-                self.belt_work.sprocket_work_j[i] += f64::from(report.forces[i]) * travel;
+            let start = (self.last).map_or(self.initial.speeds, |last| last.next_speeds);
+            for (side, start) in start.into_iter().enumerate() {
+                // The belt's speed ramps over the interval, so its mean carries the work.
+                let mean = 0.5 * (f64::from(start) + f64::from(report.next_speeds[side]));
+                self.belt_work_j += f64::from(report.forces[side]) * mean * dt;
             }
         }
         self.last = Some(report);
@@ -194,18 +159,17 @@ impl DriveTick {
 
     pub(crate) fn finish_contact(
         &mut self,
-        tp: &TransmissionParams,
         coordinates: &super::super::surface_motion::Coordinates,
         h: f32,
     ) {
-        let report = coordinates.finish(tp, &mut self.state, &mut self.warm, h);
+        let report = coordinates.finish(&mut self.state, &mut self.warm, h);
         self.record(report, h);
         for (sum, moved) in (self.contact_impulse.iter_mut()).zip(coordinates.contact_impulses()) {
             *sum += moved;
         }
-        #[cfg(feature = "bitprobe")]
+        #[cfg(test)]
         {
-            self.belt_work.solver_work_j += coordinates.work();
+            self.belt_work_j += coordinates.work();
         }
     }
 
@@ -237,25 +201,14 @@ impl DriveTick {
         let mean = |impulse: f64| (impulse / self.elapsed) as f32;
         report.forces = self.impulse.map(mean);
         report.gear_forces = self.gear_impulse.map(mean);
-        report.power_available = (self.power_time / self.elapsed) as f32;
         report.burn = (self.burn_time / self.elapsed) as f32;
         report.held = self.held;
         report.locked = self.locked;
         report.driving = self.driving;
         report.brakes_slide = self.brakes_slide;
-        #[cfg(feature = "bitprobe")]
+        #[cfg(test)]
         {
-            report.assignments_tried = self.assignments;
-            report.rows = self.rows;
-            report.bitprobe.assignments_tried = self.assignments + self.orders.candidates;
-            report.bitprobe.mechanical_assignments = self.assignments;
-            report.bitprobe.mechanical_rows = self.rows;
-            report.bitprobe.mechanical_advances = self.steps as usize;
-            report.bitprobe.max_substep_assignments = self.max_assignments;
-            report.bitprobe.max_substep_rows = self.max_rows;
-            report.bitprobe.belt_work = self.belt_work;
-            report.bitprobe.driving = self.driving;
-            report.bitprobe.brakes_slide = self.brakes_slide;
+            report.belt_work_j = self.belt_work_j;
         }
         report
     }

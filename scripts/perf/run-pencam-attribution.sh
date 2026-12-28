@@ -19,7 +19,7 @@
 # first run after a rebuild) and is muted. A run is ~90 s, so the battery is ~15 min.
 #
 # Usage: run-pencam-attribution.sh <out-dir>
-# Build first: scripts/serial-cargo build --locked --profile perf --features dev_ui,bitprobe --bin overmatch
+# Build first: scripts/serial-cargo build --locked --profile perf --features dev_ui --bin overmatch
 # (the levers are compiled into every binary; they act only when SPIKE_ABLATE names them).
 # =======================================================================
 

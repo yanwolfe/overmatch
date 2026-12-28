@@ -19,7 +19,7 @@ source "$REPO/scripts/lib/harness-start.zsh"
 # Build in the queue, then hold one machine lock for the server and both clients.
 if [[ "${1:-}" != --holding-lock ]]; then
   export OVERMATCH_CARGO_LOCK_WAIT_S=10800
-  (cd "$REPO" && scripts/serial-cargo build --locked --features dev_ui,bitprobe --bin overmatch --bin overmatch-server)
+  (cd "$REPO" && scripts/serial-cargo build --locked --features dev_ui --bin overmatch --bin overmatch-server)
   exec /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock "$0" --holding-lock "$@"
 fi
 shift
