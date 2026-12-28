@@ -40,8 +40,8 @@ free. The boundary: a dynamic body on the run's layer meets the run's face, ever
 sampled support, and mass is never asked. A loose body's rows under one side of one tank return
 through the solver, between them, at most the support law's whole load on it, weighted where the law
 loads it; what one row does not take the others have. The side slices meet fixed matter and standing
-construction, never a piece, and the stop, the belt's hard limit, meets every solid. A frozen piece
-keeps the run's layer, and thaws before an awake track can meet it.
+construction, never a piece, and the stop, the belt's hard limit, meets every solid. A piece at rest
+sleeps and stays a dynamic body on the run's layer, so the run meets it as any other.
 
 This supersedes the amendments of 2026-12-11 and 2026-12-12. Of what they superseded, four hold
 again: that no side plate meets loose pieces; that pieces leave the spring channel; the rejection,

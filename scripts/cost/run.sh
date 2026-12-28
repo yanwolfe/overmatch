@@ -30,7 +30,7 @@ CLIENT="${CLIENT_BIN:-$BIN}/overmatch"
 mkdir -p "$OUT" || exit 1
 cd "$REPO" || exit 1
 [[ -x "$SERVER" && -x "$CLIENT" ]] || {
-  echo "build first: scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch --bin overmatch-server" >&2
+  echo "build first: scripts/serial-cargo build --features dev_ui --bin overmatch --bin overmatch-server" >&2
   exit 1
 }
 SCENARIOS=("$@")

@@ -2,7 +2,7 @@
 //! shipped tank on a heap of loose construction pieces, and which state flips while it climbs
 //! or stalls there. A diagnosis instrument, run on demand:
 //!
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe rubble_climb_probe -- --ignored --nocapture`
+//! `scripts/serial-cargo test --lib --features dev_ui rubble_climb_probe -- --ignored --nocapture`
 //!
 //! Each case writes its per-tick series to `tmp/rubble-climb/<label>.csv`.
 //!
@@ -145,7 +145,7 @@ const ROLES: [&str; 4] = ["run face", "bump stop", "side plate", "hull proxy"];
 enum Solid {
     /// Standing construction ([`StandingConstruction`]).
     Standing,
-    /// A loose piece, a construction's loose group among them, or a frozen one.
+    /// A loose piece, a construction's loose group among them.
     Piece,
     /// Anything else: a ground slab, another hull, a turret.
     Other,
@@ -462,7 +462,6 @@ fn house_bed() -> Bed {
         app,
         tank,
         rest_y,
-        assignment_work: AssignmentWork::default(),
         pieces: Vec::new(),
     };
     // Fixture: well clear of the house and of what falls from it.
@@ -1048,9 +1047,7 @@ fn park_read(bed: &mut Bed) -> ParkTick {
     let mut piece_speed_max = 0.0_f32;
     let mut moving_touch = Vec::new();
     for &piece in &bed.pieces {
-        if world.get::<Sleeping>(piece).is_some()
-            || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
-        {
+        if world.get::<Sleeping>(piece).is_some() {
             continue;
         }
         awake += 1;
@@ -1269,7 +1266,7 @@ fn hold_arrival_brakes(
 /// The tank on `heap`, driven at full throttle from the given approach in m until its hull origin
 /// passes the heap's middle, then braked to a stop; or on flat ground for `None`. Returns the bed
 /// and the arrival's record.
-pub(super) fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Value) {
+fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Value) {
     match heap {
         None => {
             let mut bed = house_bed();
@@ -1374,7 +1371,6 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str) {
         "window": park_summary(&ticks[PARK_SETTLE_S * TICKS..]),
     });
     println!("RUBBLEPARK {line}");
-    bed.assignment_work.print(label);
 }
 
 /// Each piece in the tank's island still failing the rest test this tick (awake, its rest timer
@@ -1394,7 +1390,6 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
     let mut out = Vec::new();
     for &piece in &bed.pieces {
         if world.get::<Sleeping>(piece).is_some()
-            || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
             || island(piece) != island(bed.tank)
             || world
                 .get::<SleepTimer>(piece)

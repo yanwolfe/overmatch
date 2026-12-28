@@ -81,14 +81,17 @@ class CollapseTests(unittest.TestCase):
         self.assertEqual(counts["links"]["fixture"]["bytes_per_s"], 24000 / 3)
         self.assertTrue(counts["links"]["fixture"]["all_windows"])
         self.assertEqual(counts["targets"]["a"]["quiet_s"], 2)
-        for fields in [dict(awake=1), dict(dust=2), dict(sleeping=0), dict(frozen=1)]:
+        for fields in [dict(awake=1), dict(dust=2), dict(sleeping=0)]:
             changed = copy.deepcopy(rows)
             changed[-1]["loadtest"]["targets"][0].update(fields)
             self.assertEqual(collapse.match_counts(changed)["targets"]["a"]["quiet_s"], 0)
-        # Sleeping pieces freezing keep the rest unchanged.
-        frozen = copy.deepcopy(rows)
-        frozen[-1]["loadtest"]["targets"][0].update(sleeping=0, frozen=2)
-        self.assertEqual(collapse.match_counts(frozen)["targets"]["a"]["quiet_s"], 2)
+
+    def test_counts_refuse_a_server_that_froze_its_rubble(self):
+        """Its frozen pieces are at rest and in no other count, so a house of them would never read as quiet."""
+        _, rows = self.match_fixture()
+        rows[-1]["loadtest"]["targets"][0]["frozen"] = 2
+        with self.assertRaisesRegex(RuntimeError, "predates #569"):
+            collapse.match_counts(rows)
 
     def test_ram_capacity_omits_startup_and_the_admission_straddling_period(self):
         rows = [dict(ram=dict(ticks=[])), dict(ram=dict(ticks=[1])), dict(ram=dict(ticks=[2, 3]))]
@@ -135,7 +138,7 @@ class CollapseTests(unittest.TestCase):
                    loadtest=dict(recipe=recipe, sequence=1, elapsed_s=1.1, window_start_s=0.1, combat=True,
                                  send_bytes=12000, awake_bodies=12, construction_pieces=20,
                                  constructions=10, events_fired=1,
-                                 targets=[dict(id=i, falls=1, dust=1, chunks=3, awake=0, sleeping=2, frozen=0) for i in ["a", "b"]],
+                                 targets=[dict(id=i, falls=1, dust=1, chunks=3, awake=0, sleeping=2) for i in ["a", "b"]],
                                  ticks=[tick_fixture(1, 2)], sends=[dict(tick=1, us=10)],
                                  pieces=EMPTY_PIECES))
         second = copy.deepcopy(row)

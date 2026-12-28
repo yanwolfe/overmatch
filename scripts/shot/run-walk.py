@@ -92,7 +92,7 @@ def main():
         env = dict(os.environ, OVERMATCH_CARGO_LOCK_WAIT_S="10800",
                    OVERMATCH_UNATTENDED="1")
         subprocess.run([str(root / "scripts/serial-cargo"), "build", "--locked",
-                        "--bin", "overmatch-server", "--features", "dev_ui,bitprobe"],
+                        "--bin", "overmatch-server", "--features", "dev_ui"],
                        cwd=root, env=env, check=True)
         os.execv("/usr/bin/lockf", ["lockf", "-k", "-t", "10800",
                  "/tmp/overmatch-cargo.lock", sys.executable, str(Path(__file__).resolve()),

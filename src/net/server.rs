@@ -26,6 +26,7 @@ use crate::command::{ConsumeCommandEdges, TankCommand};
 use crate::damage::TankKnockedOut;
 use crate::hull_marks::HullMarks;
 use crate::kind::Kind;
+use crate::kind::livery::WornPaint;
 use crate::map::PlayArea;
 use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
@@ -39,6 +40,7 @@ use crate::tank::Rig;
 use crate::terrain_grid::{HeightGrid, spawn_pos};
 // The spawn selector reads the world's standing geometry through the SAME encoding the analytic
 // track field is built from (`world::TerrainMap` blocks → `TerrainBlock`), so the two cannot drift.
+use crate::tank_slot::BATTLE_TANKS;
 use crate::track::oracle::TerrainBlock;
 use crate::world::{SpawnObstacles, TerrainMap};
 use crate::{CombatantId, CombatantLife, SimPlugin};
@@ -71,6 +73,8 @@ pub fn run() {
         .unwrap_or_else(harness::refuse_start);
     let bot_count = harness::env_text(BOT_LEVER)
         .and_then(|value| BotCount::from_value(value.as_deref()))
+        .unwrap_or_else(harness::refuse_start);
+    let seats = seats(hosted.as_ref().map(HostedConfig::capacity), bot_count)
         .unwrap_or_else(harness::refuse_start);
     let mut app = App::new();
     app.add_plugins(crate::server_plugin_floor().set(bevy::log::LogPlugin {
@@ -122,7 +126,7 @@ pub fn run() {
         .world_mut()
         .spawn((
             Name::new("Server"),
-            netcode_server(hosted.as_ref(), admission),
+            netcode_server(hosted.as_ref(), seats, admission),
             LocalAddr(SocketAddr::new(bind.into(), PORT)),
             ServerUdpIo,
         ))
@@ -308,11 +312,12 @@ fn bind_ip(value: Option<&str>) -> Result<Ipv4Addr, harness::LeverError> {
     }
 }
 
-/// The netcode endpoint. Hosted: the Worker's per-match key and its player cap, past which the
-/// handshake answers `ServerFull`. Otherwise: the all-zero dev key every direct client's token is
-/// sealed with, and lightyear's default cap.
+/// The netcode endpoint for `seats` players, past which the handshake answers `ServerFull`. Hosted:
+/// the Worker's per-match key. Otherwise: the all-zero dev key every direct client's token is sealed
+/// with.
 pub(super) fn netcode_server(
     hosted: Option<&HostedConfig>,
+    seats: usize,
     admission: JoinAdmission,
 ) -> NetcodeServer {
     let defaults = NetcodeConfig::default();
@@ -320,7 +325,7 @@ pub(super) fn netcode_server(
         // Must match the tag the client's token is sealed under.
         protocol_id: protocol_id(),
         private_key: hosted.map_or([0; 32], HostedConfig::netcode_key),
-        max_clients: hosted.map_or(defaults.max_clients, HostedConfig::max_clients),
+        max_clients: seats,
         // OFF: a manual token names the address the CLIENT dialled — the host's public IP and
         // mapped port — while this socket binds `0.0.0.0`, and netcode's check matches an
         // unspecified bind only against LOOPBACK token addresses. Left on, every non-loopback
@@ -1231,8 +1236,7 @@ fn spawn_player_tank(
             (
                 Name::new("Tank"),
                 NetTank,
-                combatant,
-                life,
+                (combatant, life, loadout.paint()),
                 Transform::default(),
                 // Authority body role and colliders enter the same command flush.
                 RigidBody::Dynamic,
@@ -1456,6 +1460,20 @@ impl BotCount {
     }
 }
 
+/// The players a server seats beside `bots`: its operator's `cap`, or, without one, all a client can
+/// show. Refuses more tanks than that, for every client would stop at the first past it.
+fn seats(cap: Option<usize>, bots: BotCount) -> Result<usize, harness::LeverError> {
+    let free = BATTLE_TANKS.checked_sub(bots.0 as usize);
+    let seats = cap.or(free);
+    (seats.filter(|&seats| free.is_some_and(|free| seats <= free))).ok_or_else(|| {
+        harness::LeverError::invalid(
+            "OVERMATCH_BOT + OVERMATCH_CAPACITY",
+            format!("{} + {}", bots.0, cap.unwrap_or(0)),
+            format!("at most {BATTLE_TANKS} tanks, all a client can show"),
+        )
+    })
+}
+
 /// Bot lives evaluated this tick, in the order their systems pushed them, awaiting
 /// [`commit_bot_spawns`].
 #[derive(Resource, Default)]
@@ -1568,8 +1586,7 @@ fn spawn_bot_entity(
                 // Name is not replicated; NetBot identifies it to the client HUD.
                 super::protocol::NetBot,
                 NetTank,
-                combatant,
-                life,
+                (combatant, life, WornPaint::default()),
                 Transform::default(),
                 RigidBody::Dynamic,
                 Position(spawn_pos),
@@ -2124,6 +2141,19 @@ mod tests {
         ] {
             assert!(BotCount::from_value(Some(bad)).is_err(), "{bad}");
         }
+    }
+
+    /// A SERVER FIELDS NO MORE TANKS THAN ITS CLIENTS CAN SHOW: past that every client stops, on an
+    /// operator's setting. Mutants: players or bots counted alone, a direct server's seats left open.
+    #[test]
+    fn a_server_seats_no_more_than_a_client_can_show() {
+        let seats = |cap, bots| super::seats(cap, BotCount(bots)).ok();
+        let all = BATTLE_TANKS;
+        assert_eq!(seats(Some(10), 20), Some(10));
+        assert_eq!(seats(Some(all), 0), Some(all));
+        assert_eq!(seats(Some(all), 1), None);
+        assert_eq!(seats(None, 1), Some(all - 1));
+        assert_eq!(seats(None, u32::MAX), None);
     }
 
     /// A circling bot's primary period and identity slot, in ticks.
@@ -2840,7 +2870,10 @@ mod tests {
 
     /// `link` states `kinds` in one frame; the kinds its player then has on the field.
     fn state_tanks(app: &mut App, link: Entity, kinds: &[&Kind]) -> Vec<String> {
-        let usual = |kind: &&Kind| JoinBattle::bringing(kind, &ShellLoad::usual(kind.sheet()));
+        let usual = |kind: &&Kind| {
+            let load = ShellLoad::usual(kind.sheet());
+            JoinBattle::bringing(kind, &load, WornPaint::default())
+        };
         state(app, link, kinds.iter().map(usual));
         app.world_mut()
             .query_filtered::<&Kind, With<ControlledBy>>()
@@ -2885,29 +2918,39 @@ mod tests {
         assert_eq!(answers.receive().count(), 1);
     }
 
-    /// A player fights with the shells they chose, and shells that are not their tank's are refused
-    /// whole. A load trimmed to fit, or the usual one in its place, would send them out with shells
-    /// they did not choose, and a peer's counts taken unread would break the loading law.
+    /// A player fights with the shells and in the paint they chose, and what is not their tank's is
+    /// refused whole. A load trimmed to fit, or the usual one in its place, would send them out with
+    /// shells they did not choose; a peer's counts taken unread would break the loading law, and its
+    /// paint every other client's match, which refuses a tank in a paint its livery lacks.
     #[test]
-    fn a_tank_comes_with_the_shells_its_player_chose_and_never_with_others() {
+    fn a_tank_comes_with_the_shells_and_paint_its_player_chose_and_never_with_others() {
         let mut app = spawn_pick_app();
-        let brought = crate::kind::fixture();
-        app.insert_resource(Lineup::of(brought));
+        let brought = shipped_lineup()
+            .kinds()
+            .find(|kind| kind.livery().paints().len() > 1)
+            .expect("the fixture needs a tank with a choice of paint")
+            .share();
+        app.insert_resource(Lineup::of(&brought));
         let link = stating_link(&mut app);
-        let chosen = one_fewer(brought);
-        let stated = JoinBattle::bringing(brought, &chosen);
+        let (chosen, paint) = (one_fewer(&brought), WornPaint(1));
+        let stated = JoinBattle::bringing(&brought, &chosen, paint);
         let of_other_kinds = [chosen.counts(), &[1]].concat();
-        let refused = stated.clone().with_shells(of_other_kinds);
-        state(&mut app, link, [refused, stated]);
+        let past = WornPaint(brought.livery().paints().len() as u8);
+        let refused = [
+            stated.clone().with_shells(of_other_kinds),
+            stated.clone().with_paint(past),
+        ];
+        state(&mut app, link, refused.into_iter().chain([stated]));
         let world = app.world_mut();
         let mut answers = world
             .get_mut::<MessageReceiver<LoadoutRefusal>>(link)
             .unwrap();
-        assert_eq!(answers.receive().count(), 1);
-        let gate = (world.query_filtered::<&WeaponGate, With<ControlledBy>>())
-            .single(world)
-            .expect("the second statement brings the tank");
-        assert_eq!(shells(gate), chosen.counts());
+        assert_eq!(answers.receive().count(), 2);
+        let (gate, worn) = (world
+            .query_filtered::<(&WeaponGate, &WornPaint), With<ControlledBy>>())
+        .single(world)
+        .expect("the last statement brings the tank");
+        assert_eq!((shells(gate), *worn), (chosen.counts(), paint));
     }
 
     /// A load of the player's own: the usual one less a shell of the first kind.
@@ -3500,10 +3543,10 @@ mod tests {
         }
     }
 
-    /// In the game's damage model, every life of a player is a tank of the kind and with the shells
-    /// they brought, and every life of a bot one of the kind it was dealt. A spawn or a respawn that
-    /// asked the lineup for a player's tank, or its sheet for the shells, would hand them what they
-    /// did not pick. Fixture: the players bring the lineup's kinds against its order.
+    /// In the game's damage model, every life of a player is a tank of the kind, with the shells and
+    /// in the paint they brought, and every life of a bot one of the kind it was dealt. A spawn or a
+    /// respawn that asked the lineup for a player's tank, or its sheet for the shells, would hand
+    /// them what they did not pick. Fixture: the players bring the lineup's kinds against its order.
     #[test]
     fn every_life_is_a_tank_of_the_kind_its_owner_brought_or_was_dealt() {
         let mut app = placement_app();
@@ -3520,12 +3563,12 @@ mod tests {
             );
         app.update();
         let kinds = |app: &mut App| {
-            let mut kinds: Vec<(CombatantId, (String, Vec<u16>), Entity)> = app
+            let mut kinds: Vec<(CombatantId, (String, Vec<u16>, WornPaint), Entity)> = app
                 .world_mut()
-                .query::<(&CombatantId, &Kind, &WeaponGate, Entity)>()
+                .query::<(&CombatantId, &Kind, &WeaponGate, &WornPaint, Entity)>()
                 .iter(app.world())
-                .map(|(&combatant, kind, gate, root)| {
-                    let brought = (kind.id().to_string(), shells(gate).to_vec());
+                .map(|(&combatant, kind, gate, &worn, root)| {
+                    let brought = (kind.id().to_string(), shells(gate).to_vec(), worn);
                     (combatant, brought, root)
                 })
                 .collect();
@@ -3541,14 +3584,15 @@ mod tests {
         for (nth, brought) in brought.iter().enumerate() {
             let link = join(&mut app, nth as u64 + 1, brought);
             let load = one_fewer(brought);
-            let stated = JoinBattle::bringing(brought, &load);
+            let paint = WornPaint(brought.livery().paints().len() as u8 - 1);
+            let stated = JoinBattle::bringing(brought, &load, paint);
             let loadout = Loadout::admit(stated, app.world().resource::<Lineup>());
             (app.world_mut().entity_mut(link)).insert(loadout.expect("the lineup holds it"));
             app.update();
-            let (_, (kind, shells), root) = kinds(&mut app).pop().expect("the player's tank");
+            let (_, (kind, shells, worn), root) = kinds(&mut app).pop().expect("the player's tank");
             assert_eq!(
-                (&*kind, &*shells),
-                (&*brought.id().to_string(), load.counts()),
+                (&*kind, &*shells, worn),
+                (&*brought.id().to_string(), load.counts(), paint),
                 "player {nth}"
             );
             knock_out(&mut app, root);

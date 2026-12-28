@@ -1,4 +1,4 @@
-// From the bay, after scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch:
+// From the bay, after scripts/serial-cargo build --features dev_ui --bin overmatch:
 // /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=-20,-74,90 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/surroundings/p3-hill.ron target/debug/overmatch --offline
 // Sky and horizon survey: a third-person height (12 m behind the tank, 4.7 m above its ground) on a
 // hill 44.2 m high, looking at the east edge 770 m away, which is the skyline from there (MEASURED on the

@@ -332,8 +332,17 @@ def capacity_frames(log, path, duration):
         return dict(keeping_up=False, reason=str(error))
 
 
+def refuse_frozen(windows):
+    """Raises where a target counts frozen pieces: that server held rubble at rest as static bodies,
+    apart from the sleeping, and a count here would leave them out."""
+    if any("frozen" in target for row in windows for target in row["loadtest"]["targets"]):
+        raise RuntimeError("the log counts frozen pieces, so its server predates #569: "
+                           "read it with the scripts of a checkout from before, such as bca79defd")
+
+
 def match_counts(windows):
     """Connection bytes and target-rest suffixes, without interpreting tick timings as a price."""
+    refuse_frozen(windows)
     links = collections.defaultdict(lambda: dict(bytes=0, periods=0, seconds=0))
     rest = {}
     for row in windows:
@@ -344,11 +353,9 @@ def match_counts(windows):
             sample["seconds"] += span
             sample["periods"] += 1
         for target in row["loadtest"]["targets"]:
-            # A piece moving from asleep to frozen is still at rest (src/debris/freeze.rs).
-            resting = target["sleeping"] + target["frozen"]
-            signature = (target["falls"], target["dust"], resting)
+            signature = (target["falls"], target["dust"], target["sleeping"])
             previous = rest.get(target["id"])
-            quiet = target["falls"] > 0 and target["awake"] == 0 and resting > 0
+            quiet = target["falls"] > 0 and target["awake"] == 0 and target["sleeping"] > 0
             since = None
             if quiet:
                 since = row["loadtest"]["elapsed_s"]
@@ -1009,7 +1016,7 @@ def main():
     env["OVERMATCH_CARGO_LOCK_WAIT_S"] = "10800"
     start = time.monotonic()
     build = [str(ROOT / "scripts/serial-cargo"), "build", "--locked", "--bin", "overmatch-server", "--bin", "overmatch",
-             "--features", "dev_ui,bitprobe"]
+             "--features", "dev_ui"]
     built = subprocess.run(build, cwd=ROOT, env=env) if args.bin == BIN else None
     elapsed = time.monotonic() - start
     print(f"Build/freshness wall time (including lock wait): {elapsed:.2f} s", file=sys.stderr)

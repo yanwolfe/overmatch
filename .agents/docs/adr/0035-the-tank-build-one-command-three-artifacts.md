@@ -33,6 +33,16 @@ order the triangles first name it, and the materials they wear by name. A client
 two files' meshes when a tank's scene lands: the build, a test and the certificate's hashes settle that.
 MEASURED: the Tiger's file 3.80 to 1.48 MB, the T-34-85's 3.26 to 1.30 MB.
 
+Amended 2026-12-28 (#523): a fourth kind of artifact, one per year of the tank: `<id>.<year>.open.ktx2`,
+how much of the sky each spot on and round the resting tank sees (`scripts/tank/openness.py`). The build
+asks the game how that year stands at rest and what is drawn of it (`asset_verify --stance`), so the belts'
+law has one owner. The certificate gains the field `open`: per year the picture's sha256, where its three
+blocks lie, and `sources`, the game's digest of the view artifact and the lines of the sheet the stance is
+read from. A client works that digest out again before play: a missing picture, another's bytes or a sheet
+edited since stops the start, naming the file and the build. `verify` makes each picture again and holds
+the tracked one to it within one step of 255, which is what catches a change of the belts' law or of the
+light's. The server neither ships nor opens a picture.
+
 ## Decision
 
 One command per tank — the **build** (`scripts/tank/build.py`; the asset door becomes its

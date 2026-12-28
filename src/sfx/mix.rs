@@ -8,7 +8,8 @@ use serde::Deserialize;
 
 use super::graph::placed;
 use super::output::RATE;
-use super::tracks::synth::{FASTEST, STILL};
+use super::synth::FASTEST;
+use super::tracks::synth::STILL;
 use crate::checked::{Amount, Finite, Part, Positive, Share};
 use crate::keyed_map::KeyedMap;
 use crate::provenance::{Sourced, from_shipped_str};
@@ -24,6 +25,7 @@ pub(super) struct Mix {
     pub click_level_db: Sourced<Finite>,
     pub engine: EngineMix,
     pub tracks: TracksMix,
+    pub turret: TurretMix,
     pub gun: GunMix,
     pub edge_rounds_at: Sourced<Positive>,
     pub body_rounds_at: Sourced<Positive>,
@@ -52,6 +54,8 @@ pub(super) struct EngineMix {
     pub pipes_ring: Sourced<[(Positive, Positive); 3]>,
     pub torn: Sourced<Torn>,
     pub spits: Sourced<Spits>,
+    pub sings: Sourced<Singing>,
+    pub fans: Sourced<Blowing>,
     pub weight_drives: Sourced<Positive>,
     pub near_m: Sourced<Positive>,
     pub far_falls: Sourced<Positive>,
@@ -110,6 +114,37 @@ pub(super) struct Spits {
     pub chance: Share,
     pub level: Amount,
     pub for_s: Positive,
+}
+
+/// The gears of [`crate::spec::Sings`]: louder as their teeth mesh faster, by that to the power
+/// `grows`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Singing {
+    pub with_crank: Gear,
+    pub with_sprocket: Gear,
+    pub grows: Positive,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Gear {
+    /// From outside, and from inside.
+    pub level: (Amount, Amount),
+    /// The teeth a second from which on it is as loud as that.
+    pub whole_hz: Positive,
+    /// What is left of it with no load on its teeth.
+    pub unloaded: Share,
+}
+
+/// The cooling fans, whose level is that at the governed revs, from outside and from inside. The
+/// pair of `grows` is of their deep half and of the high one, which is `high` as loud.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Blowing {
+    pub level: (Amount, Amount),
+    pub high: Amount,
+    pub grows: (Positive, Positive),
 }
 
 impl EngineMix {
@@ -426,14 +461,96 @@ impl Seats {
     }
 }
 
+/// The one law of every turret ([`super::turret`]).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TurretMix {
+    pub electric: Sourced<Whirl>,
+    pub oil: Sourced<Whirl>,
+    /// Its `speed` goes by the crank's, as a share of the governed.
+    pub pump: Sourced<Whirl>,
+    pub teeth: Sourced<Whirl>,
+    pub ring: Sourced<Whirl>,
+    pub knocks: Sourced<Knocks>,
+}
+
+/// The knock of a turret's gearing.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Knocks {
+    /// Degrees/s: slower than the first it stands, and from the second on it has set out.
+    pub between_deg_s: (Positive, Positive),
+    pub sets_out: Piece,
+    /// Its size is the fastest the turret went since it set out, of `whole_deg_s`.
+    pub halts: Piece,
+    pub whole_deg_s: Positive,
+}
+
+/// A loop that sounds as a turret turns.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Whirl {
+    /// The turret's speed, degrees/s, from which on it is at its `level`; slower it falls as that speed
+    /// to the power `grows`.
+    pub whole_deg_s: Positive,
+    pub level: Amount,
+    pub grows: Positive,
+    pub speed: Paces,
+}
+
+/// How fast a loop plays at rest, and how much faster for every whole of what it goes by: at most
+/// [`FASTEST`] at the first whole.
+#[derive(Deserialize)]
+#[serde(try_from = "(Positive, Amount)")]
+pub(super) struct Paces {
+    rests: f32,
+    gains: f32,
+}
+
+impl TryFrom<(Positive, Amount)> for Paces {
+    type Error = String;
+
+    fn try_from((rests, gains): (Positive, Amount)) -> Result<Self, String> {
+        let (rests, gains) = (rests.0, gains.0);
+        if rests + gains > FASTEST as f32 {
+            return Err(format!(
+                "a loop plays at most {FASTEST} times as fast as it was made, not {}",
+                rests + gains
+            ));
+        }
+        Ok(Self { rests, gains })
+    }
+}
+
+impl Whirl {
+    pub(super) fn loud(&self, deg_s: f32) -> f32 {
+        let share = (deg_s / self.whole_deg_s.0).min(1.0);
+        self.level.0 * share.powf(self.grows.0)
+    }
+
+    /// How fast it plays at `share` of what its `speed` goes by, capped because a late picture makes a
+    /// turret jump.
+    pub(super) fn pace(&self, share: f32) -> f32 {
+        (self.speed.rests + self.speed.gains * share).min(FASTEST as f32)
+    }
+
+    /// How fast it plays while the turret turns at `deg_s`, and how loud.
+    pub(super) fn at(&self, deg_s: f32) -> (f32, f32) {
+        (self.pace(deg_s / self.whole_deg_s.0), self.loud(deg_s))
+    }
+}
+
 /// What each piece loses on its way to a seat: dB, and the highest note let through in Hz.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Seat {
     pub edge: (Finite, Positive),
     pub shot: (Finite, Positive),
-    pub hull: (Finite, Positive),
     pub land: (Finite, Positive),
+    pub own_edge: (Finite, Positive),
+    pub own_shot: (Finite, Positive),
+    pub own_land: (Finite, Positive),
+    pub hull: (Finite, Positive),
     pub run_out: (Finite, Positive),
     pub breech: (Finite, Positive),
     pub case: (Finite, Positive),
@@ -446,6 +563,9 @@ pub(super) struct Seat {
     pub ground: (Finite, Positive),
     pub bumps: (Finite, Positive),
     pub shake: (Finite, Positive),
+    pub traverse: (Finite, Positive),
+    pub ring: (Finite, Positive),
+    pub knock: (Finite, Positive),
     /// The room's answer, whose recording is far louder than what it answers.
     pub room_db: Finite,
 }
@@ -510,6 +630,10 @@ impl Mix {
                 (squeaks.slow.until, squeaks.slow.gone_by),
             ),
             ("tracks.stops: under to over", (stops.under, stops.over)),
+            (
+                "turret.knocks: between_deg_s",
+                self.turret.knocks.0.between_deg_s,
+            ),
             ("gun.shot_sizes", (small, middle)),
             ("gun.shot_sizes", (middle, big)),
         ];
@@ -570,12 +694,22 @@ mod tests {
     use super::*;
     use crate::checked;
 
+    /// A loop that would have to play faster than it can stops the loading. A mutant that lets it
+    /// through is a turret that keeps one note.
+    #[test]
+    fn a_loop_plays_no_faster_than_it_can() {
+        let paces = |rests, gains| Paces::try_from((checked::of(rests), checked::of(gains)));
+        let most = FASTEST as f32;
+        assert!(paces(0.5 * most, 0.5 * most).is_ok());
+        assert!(paces(0.5 * most, 0.6 * most).is_err());
+    }
+
     /// Numbers that are each good alone and make no sound together are named while loading. Let
     /// through, they are a sound nobody can explain. Mutants: a rule left out, a rule turned round.
     #[test]
     fn a_mix_whose_numbers_do_not_go_together_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 17] = [
+        let spoiled: [(&str, Spoil); 18] = [
             ("engine.pitch must rise", |mix| {
                 mix.engine.pitch.0.reaches = mix.engine.pitch.0.true_to
             }),
@@ -615,6 +749,10 @@ mod tests {
             }),
             ("tracks.beds.speed", |mix| {
                 mix.tracks.beds.0.speed.0 = checked::of(1.1 * FASTEST as f32)
+            }),
+            ("turret.knocks: between_deg_s must rise", |mix| {
+                let between = &mut mix.turret.knocks.0.between_deg_s;
+                between.1 = between.0
             }),
             ("tracks.grounds lacks", |mix| mix.tracks.grounds.0.clear()),
             ("gun.shot_sizes must rise", |mix| {

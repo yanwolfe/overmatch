@@ -231,10 +231,10 @@ fn at_warm_start(
 
 /// A point's friction warm start re-applies the world-space impulse it ended the last step with,
 /// whatever the tangent directions do between steps, carried onto the new contact plane. Who
-/// relies on it: resting rubble's sleep (Avian's, judged by `avian_ext::rest_test`) and its freeze
-/// (`debris::freeze`). Fixture: a box held by static friction on a slab under gravity tilted along
-/// X, its velocity set along X+Z for one step and along X−Z for the next, a quarter turn of the
-/// first direction with the held impulse on both directions of each step. Fails if the warm start
+/// relies on it: resting rubble's sleep (Avian's, judged by `avian_ext::rest_test`). Fixture: a box
+/// held by static friction on a slab under gravity tilted along X, its velocity set along X+Z for
+/// one step and along X−Z for the next, a quarter turn of the first direction with the held impulse
+/// on both directions of each step. Fails if the warm start
 /// re-applies components along the turned directions (upstream 0.8.0), if the point stores its
 /// components padded into a vector, or if the matcher drops the impulse.
 #[test]

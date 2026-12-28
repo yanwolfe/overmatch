@@ -97,12 +97,22 @@ _Avoid_: an override (a sheet states every value once)
 The tanks a Battle may field, in order, each with the years it fields. The game mode names them; players pick from them, bots are dealt a tank in turn and then one of its years, and a client takes no tank of another **kind**.
 
 **Loadout**:
-What a player brings to a match: today, the kind of their tank. The server admits it against the lineup once for each connection, and every tank it gives that player is of it.
+What a player brings to a match: the kind of their tank, its shells and its paint. The server admits it against the lineup and the tank's files once for each connection, and every tank it gives that player is of it.
 _Avoid_: garage (that is where the player chooses it)
 
 **Look**:
-What a client draws a kind with: its model, shoe, levels of detail and livery. The simulation reads none of it.
+What a client draws a kind with: its model, shoe, levels of detail and surfaces. The simulation reads none of it.
 _Avoid_: for one material of a model (that is a **Material look**)
+
+**Livery**:
+The paints a tank's player picks from, and where and how its number is written, one for all its years. The server counts the paints, to refuse one the list has not, and reads nothing else of it.
+_Avoid_: for the one paint a tank wears (that is its **Paint**)
+
+**Paint**:
+One entry of a **livery**: a colour with a sheen and an optional pattern over it. A tank wears one for the whole match.
+
+**Turret number**:
+The three digits on both sides of a tank's turret, one number to a combatant in every life, shared by no two tanks of a Battle.
 
 **Material look**:
 A material that differs from another only to the eye. It names the substance it is made of, or none, and rounds read that.
@@ -180,12 +190,16 @@ What happens closer than a shape's band, including closer than the source's own 
 The guarantee is positional only. Silhouette IS covered (silhouette error is surface deviation). Light is not: normals, UVs and a defaulted tangent can be wrong over a whole triangle while its surface lies within the budget.
 
 **Build** (the one command):
-`scripts/tank/build.py` — one command per tank, a `.blend` in and three shipped artifacts out (view glb, sim artifact, certificate); the asset door is its certification step.
+`scripts/tank/build.py` — one command per tank, a `.blend` in and its shipped artifacts out (view glb, sim artifact, a picture of the open sky per year, certificate); the asset door is its certification step.
 _Avoid_: export, generate (those are stages inside it, not the command)
 
 **Certificate** (`<id>.lod.json`):
-The per-tank record of what was measured — `view_glb_sha` + `sim_glb_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`. Carries no metre distances: the runtime derives those from certified deviation and the active view profile. Carries no staleness field either: whether a trio is stale is `build.py verify`'s re-export compare.
+The per-tank record of what was measured — `view_glb_sha` + `sim_glb_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`, and per year where its picture of the open sky lies. Carries no metre distances for a rung: the runtime derives those from certified deviation and the active view profile. Only a picture's row says what it was made from (`sources`), which a client compares with its sheet; whether the models are stale is `build.py verify`'s re-export compare.
 _Avoid_: manifest (the retired global `lod_manifest.json` was one; a certificate is per tank)
+
+**Picture of the open sky** (`<id>.<year>.open.ktx2`):
+How much of the sky each spot on and round one year of a tank sees, worked out once by the build with the tank at rest: a 3D picture of three blocks of cells, the hull's, the turret's and the ground's.
+_Avoid_: ambient occlusion map (that is a texture over a surface), contact shade (the look drawn from it)
 
 **Sim artifact** (`<id>.sim.glb`):
 The certified view glb's LOD0 triangles, bit for bit and in order, each position stored once, and the material names. Server and client walk this one file. How the view stores its vertices and what its materials look like moves no byte of it.

@@ -1,4 +1,4 @@
-//! The tank build's certificate, read as data — four fields, nothing derivable (ADR-0035).
+//! The tank build's certificate, read as data (ADR-0035).
 //!
 //! NO METRE DISTANCES SHIP. The certificate carries a chain's bounding `radius_m` and its rungs'
 //! certified `deviation_mm`; the metres a [`VisibilityRange`] is written with are derived here,
@@ -15,21 +15,23 @@
 //! repeat it (ADR-0035): [`CertifiedModel`], which only the check makes, is all a tank is read from.
 //!
 //! EACH SIDE FINGERPRINTS WHAT IT READS. The dedicated server opens only `<id>.sim.glb`, so it
-//! verifies `sim_glb_sha`; a client opens both artifacts and verifies both. [`TrioMember`] is that
-//! choice, made by the composition root rather than probed for.
+//! verifies `sim_glb_sha`; a client opens both models and its years' pictures of the open sky, and
+//! verifies them all. [`TrioMember`] is that choice between the models, made by the composition root
+//! rather than probed for.
 //!
 //! A CHAIN ABSENT FROM THE CERTIFICATE IS NOT A FAILURE — that primitive renders at source detail.
 //! Coverage is the build's own (`mesh_count` is its tripwire), and a runtime refusal there would
 //! turn "this mesh declares no far shape" into a crash.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use bevy::camera::visibility::VisibilityRange;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::kind::folder_file;
+use crate::kind::{KindId, folder_file};
 use crate::view::ViewProfile;
 
 // ---------------------------------------------------------------------------------------------
@@ -51,6 +53,39 @@ pub(crate) struct Certificate {
     pub(crate) mesh_count: usize,
     /// Per unique source primitive, keyed `<meshName>#<primitiveIndex>`.
     pub(crate) chains: BTreeMap<String, Chain>,
+    /// Per year of the tank's sheet, its picture of the open sky.
+    pub(crate) open: BTreeMap<u16, Open>,
+}
+
+/// One year's `<id>.<year>.open.ktx2`: how much of the sky each spot on and round the tank sees, a 3D
+/// picture of three blocks of cells one over the other (`scripts/tank/openness.py`).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Open {
+    /// sha256 of the picture.
+    sha: String,
+    /// The [`crate::kind::stance::sources`] it was made from.
+    sources: String,
+    /// Fixed to the hull, over all that is drawn of it, its belts and wheels included.
+    hull: Block,
+    /// Fixed to the turret's node.
+    turret: Block,
+    /// Fixed to the hull, over the ground under and round it.
+    ground: Block,
+}
+
+/// Where one block of a picture lies.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+struct Block {
+    /// Its lowest corner in the frame of what it is fixed to, m.
+    low_m: [f32; 3],
+    /// The edge of a cell, m.
+    cell_m: f32,
+    /// How many cells it has along x, y and z.
+    cells: [NonZeroU32; 3],
+    /// Its lowest layer of the picture: a layer is one height, x across and z down.
+    first_layer: u32,
 }
 
 /// One source primitive's ladder.
@@ -140,8 +175,8 @@ pub(crate) fn parse(text: &str, path: &Path) -> Certificate {
     let certificate: Certificate = serde_json::from_str(text).unwrap_or_else(|err| {
         panic!(
             "geometry_lod: the certificate {} is malformed ({err}). It carries exactly \
-             view_glb_sha, sim_glb_sha, mesh_count and chains — rebuild the trio rather than \
-             editing it",
+             view_glb_sha, sim_glb_sha, mesh_count, chains and open — rebuild the trio rather \
+             than editing it",
             path.display(),
         )
     });
@@ -195,6 +230,30 @@ fn validate(certificate: &Certificate, path: &Path) {
             previous = rung.deviation_mm;
         }
     }
+    for (year, open) in &certificate.open {
+        let mut layer = 0;
+        for (name, block) in [
+            ("hull", &open.hull),
+            ("turret", &open.turret),
+            ("ground", &open.ground),
+        ] {
+            let placed = block.low_m.iter().all(|low| low.is_finite());
+            if !placed || !block.cell_m.is_finite() || block.cell_m <= 0.0 {
+                refuse(format!(
+                    "the {name} block of {year} has its corner at {:?} and cells of {} m",
+                    block.low_m, block.cell_m
+                ));
+            }
+            if block.first_layer != layer {
+                refuse(format!(
+                    "the {name} block of {year} starts at layer {} and the one under it ends at \
+                     {layer}",
+                    block.first_layer
+                ));
+            }
+            layer += block.cells[1].get();
+        }
+    }
 }
 
 /// A trio member on disk whose bytes its certificate names. [`verify_member`] alone makes one.
@@ -222,7 +281,33 @@ pub(crate) fn verify_member(
     member: TrioMember,
 ) -> CertifiedModel {
     let path = member_path(root, id, member);
-    let measured = sha256_file(&path).unwrap_or_else(|err| {
+    verify_bytes(&path, member.recorded_sha(certificate), root, id);
+    CertifiedModel(path)
+}
+
+/// Hold year `id`'s picture of the open sky to the certificate, or abort naming it. `sources` is what
+/// one made now would be made from ([`crate::kind::stance::sources`]).
+pub(crate) fn verify_open(certificate: &Certificate, root: &Path, id: &KindId, sources: &str) {
+    let path = root.join(folder_file(&id.tank, &format!(".{}.open.ktx2", id.year)));
+    let stale = |why: &str| -> ! {
+        panic!(
+            "geometry_lod: {}, how much of the sky {id} hides, {why} — make it with {}",
+            path.display(),
+            rebuild_command(&id.tank),
+        )
+    };
+    let Some(open) = certificate.open.get(&id.year) else {
+        stale("was never made: the certificate has no row for the year")
+    };
+    if open.sources != sources {
+        stale("is stale: the model, or the sheet's belts, turret or drawn parts, changed since")
+    }
+    verify_bytes(&path, &open.sha, root, &id.tank);
+}
+
+/// Hold the bytes at `path` to the sha256 tank `id`'s certificate records, or abort naming both.
+fn verify_bytes(path: &Path, recorded: &str, root: &Path, id: &str) {
+    let measured = sha256_file(path).unwrap_or_else(|err| {
         panic!(
             "geometry_lod: {} could not be read ({err}), and the certificate {} names its \
              sha256 — the trio is incomplete",
@@ -230,7 +315,6 @@ pub(crate) fn verify_member(
             certificate_path(root, id).display(),
         )
     });
-    let recorded = member.recorded_sha(certificate);
     assert!(
         measured == recorded,
         "geometry_lod: {} hashes to {measured} and the certificate {} records {recorded}. The \
@@ -240,7 +324,6 @@ pub(crate) fn verify_member(
         certificate_path(root, id).display(),
         rebuild_command(id),
     );
-    CertifiedModel(path)
 }
 
 /// [`sha256`] of a file, streamed — the artifacts run to tens of megabytes and never need to be
@@ -348,8 +431,13 @@ mod tests {
             let trio = Self { root };
             trio.write(TrioMember::View, b"view bytes");
             trio.write(TrioMember::Sim, b"sim bytes");
+            std::fs::write(trio.picture(), b"open sky").unwrap();
             trio.write_certificate(&trio.certificate_text());
             trio
+        }
+
+        fn picture(&self) -> PathBuf {
+            self.root.join("t/t.1944.open.ktx2")
         }
 
         fn write(&self, member: TrioMember, bytes: &[u8]) {
@@ -371,9 +459,17 @@ mod tests {
         fn certificate_with(&self, chain: &str) -> String {
             format!(
                 r#"{{"view_glb_sha": "{}", "sim_glb_sha": "{}",
-                    "mesh_count": 1, "chains": {{"M#0": {chain}}}}}"#,
+                    "mesh_count": 1, "chains": {{"M#0": {chain}}},
+                    "open": {{"1944": {{"sha": "{}", "sources": "today's",
+                        "hull": {{"low_m": [-2, 0, -3], "cell_m": 0.05, "cells": [80, 40, 120],
+                                  "first_layer": 0}},
+                        "turret": {{"low_m": [-1, 0, -5], "cell_m": 0.05, "cells": [40, 30, 130],
+                                    "first_layer": 40}},
+                        "ground": {{"low_m": [-5, -2, -6], "cell_m": 0.2, "cells": [50, 19, 60],
+                                    "first_layer": 70}}}}}}}}"#,
                 sha256_file(&member_path(&self.root, "t", TrioMember::View)).unwrap(),
                 sha256_file(&member_path(&self.root, "t", TrioMember::Sim)).unwrap(),
+                sha256_file(&self.picture()).unwrap(),
             )
         }
 
@@ -383,6 +479,15 @@ mod tests {
             verify_member(&certificate, &self.root, "t", TrioMember::View);
             verify_member(&certificate, &self.root, "t", TrioMember::Sim);
             certificate
+        }
+
+        /// What [`Self::read`] says of a trio it has to refuse.
+        fn refusal(&self) -> String {
+            let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.read()))
+                .expect_err("the trio must be refused, not accepted");
+            (refusal.downcast_ref::<String>())
+                .expect("a refusal is a formatted panic")
+                .clone()
         }
     }
 
@@ -430,7 +535,7 @@ mod tests {
         trio.read();
     }
 
-    /// A MALFORMED certificate — here, one field short of the four.
+    /// A MALFORMED certificate — here, two fields short.
     #[test]
     #[should_panic(expected = "is malformed")]
     fn a_malformed_certificate_aborts() {
@@ -446,6 +551,34 @@ mod tests {
         let trio = Trio::new("no-sim");
         std::fs::remove_file(member_path(&trio.root, "t", TrioMember::Sim)).unwrap();
         trio.read();
+    }
+
+    /// A PICTURE OF THE OPEN SKY that is not today's stops the start, naming the file: its shade would
+    /// lie beside the wheels it belongs to, which nobody reads as an error. Mutants: any one of the
+    /// checks taken out.
+    #[test]
+    fn a_picture_that_is_not_today_s_aborts() {
+        let trio = Trio::new("open");
+        let refusal = |year: u16, sources: &str| {
+            let tank = "t".to_owned();
+            let read = || verify_open(&trio.read(), &trio.root, &KindId { tank, year }, sources);
+            let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+            refusal.map_err(|text| text.downcast_ref::<String>().unwrap().clone())
+        };
+        let refused = |year: u16, sources: &str, why: &str| {
+            let text = refusal(year, sources).expect_err(why);
+            assert!(
+                text.contains(&format!("t.{year}.open.ktx2")) && text.contains(why),
+                "{text}"
+            );
+        };
+        assert_eq!(refusal(1944, "today's"), Ok(()));
+        refused(1945, "today's", "no row");
+        refused(1944, "tomorrow's", "is stale");
+        std::fs::write(trio.picture(), b"open skY").unwrap();
+        refused(1944, "today's", "hashes to");
+        std::fs::remove_file(trio.picture()).unwrap();
+        refused(1944, "today's", "could not be read");
     }
 
     /// A CHAIN THAT PARSES AND MEANS NOTHING. Every one of these reproduces both recorded hashes
@@ -497,11 +630,7 @@ mod tests {
         ] {
             let trio = Trio::new("nonsense");
             trio.write_certificate(&trio.certificate_with(chain));
-            let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| trio.read()))
-                .expect_err(&format!("a {label} chain must be refused, not accepted"));
-            let text = refusal
-                .downcast_ref::<String>()
-                .map_or_else(String::new, Clone::clone);
+            let text = trio.refusal();
             assert!(
                 text.contains("is malformed") && text.contains(expected),
                 "a {label} chain must be refused NAMING what is wrong with it, got: {text}",
@@ -509,8 +638,35 @@ mod tests {
         }
     }
 
+    /// A PICTURE'S BLOCKS THAT OVERLAP OR LIE NOWHERE would shade a wheel by the turret's cells, so the
+    /// loader refuses them as it does a chain.
+    #[test]
+    fn a_block_that_lies_nowhere_aborts() {
+        for (stands, instead, expected) in [
+            ("[-1, 0, -5]", "[-1, 0, 1e39]", "the turret block of 1944"),
+            (
+                r#""cell_m": 0.2"#,
+                r#""cell_m": 0.0"#,
+                "the ground block of 1944",
+            ),
+            (
+                r#""first_layer": 70"#,
+                r#""first_layer": 69"#,
+                "starts at layer 69",
+            ),
+        ] {
+            let trio = Trio::new("nowhere");
+            trio.write_certificate(&trio.certificate_text().replace(stands, instead));
+            let text = trio.refusal();
+            assert!(
+                text.contains("is malformed") && text.contains(expected),
+                "{instead}: {text}"
+            );
+        }
+    }
+
     /// THE SHIPPED TRIOS. The ones that matter: every tank folder's certificate describes the two
-    /// artifacts beside it, byte for byte, and passes [`validate`].
+    /// artifacts beside it and each year's picture, byte for byte, and passes [`validate`].
     #[test]
     fn every_shipped_trio_is_coherent() {
         let root = crate::assets::asset_root();
@@ -522,6 +678,11 @@ mod tests {
                 !certificate.chains.is_empty(),
                 "{id}: the certificate names no chain at all",
             );
+        }
+        for kind in crate::kind::shipped_kinds() {
+            let certificate = load(&root, &kind.id().tank);
+            let sources = crate::kind::stance::sources(kind, &certificate);
+            verify_open(&certificate, &root, kind.id(), &sources);
         }
     }
 

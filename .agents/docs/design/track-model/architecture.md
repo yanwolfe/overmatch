@@ -904,20 +904,17 @@ The [brake-law record](../../../scratch/research/law-drive-4-brake-2026-11-02.md
 The protective upshift is absent: the existing clutch over-rev slip guard bounds crank speed
 and retains motoring drag while the Driver holds an overrun gear no cut buys drive from. Service
 braking at the ceiling
-belongs to the next ceiling law. The bitprobe records the reading, the engaged gear's force
-price (`price_driver_force`) and the delivered force: `headless_test::drive_load` splits each
-landing's forecast gap into the landing speed's share and the price model's share at the engaged
-point, and the chooser never reads that price.
+belongs to the next ceiling law.
 
 **Historical drivetrain and soil-law measurements.** The following record predates direct
 μ and pressure drag. Its figures are observations of those laws, not acceptance conditions
 for the current coefficients. New measurements belong to the lane report below.
 
-MEASURED by `headless_test::drive_load` after one-rack fueling and `ClutchState` launch slip.
-The instrument waits for the post-tick crank to settle within one rpm of its Slip target or In
-shaft, then averages delivery over up to one interruption's coupled ticks (a new cut ends a
-partial sample). The forecast belongs to the same landing gear; the raw first coupled force and
-forecast speed error remain diagnostic fields. This replaces the first-tick 327,846 N bound,
+MEASURED after one-rack fueling and `ClutchState` launch slip, by an instrument no longer in the
+tree (#570). It waited for the post-tick crank to settle within one rpm of its Slip target or In
+shaft, then averaged delivery over up to one interruption's coupled ticks (a new cut ended a
+partial sample). The forecast belonged to the same landing gear; the raw first coupled force and
+forecast speed error were diagnostic fields. This replaced the first-tick 327,846 N bound,
 which priced clutch lock-up impulses and even a still-spooling zero-force tick as steady work.
 The following table records the scheduler before the accepted gear law.
 
@@ -967,9 +964,9 @@ in `drive-load-measurements-2026-11-02.json` for comparison.
 records the same clipped convex face for the Driver and the physical contact law. Turn resistance
 uses normal pressure, `mu_t W cos(theta) length/(4 R_g)`, consistently with grip and rolling.
 
-The same-instant instrument separates forecast-speed drift, actual crank rpm and crank
-acceleration from the numerical residual. MEASURED 524 settled samples leave -1.546875 to
-1.062500 N residual. Including the MEASURED 0.406250 N observer bound gives a DERIVED proposed
+The same-instant instrument, no longer in the tree (#570), separated forecast-speed drift, actual
+crank rpm and crank acceleration from the numerical residual. MEASURED 524 settled samples leave
+-1.546875 to 1.062500 N residual. Including the MEASURED 0.406250 N observer bound gives a DERIVED proposed
 gear-comparison resolution `0.000006 W` (3.355020 N on the 559170 N rig). The preceding D2
 262 kN envelope includes physical transients; the maximum landing mean contains about 202 kN
 crank inertia and 64 kN speed drift, offset by about -5 kN crank-speed difference. It is not an
@@ -1003,9 +1000,8 @@ owns the executed proof and remaining S4 work.
 subtraction's scale is `J*omega_over/h*max(G/r)`, about 201,407,600 N on the calibration rig
 (the shipped tank's drivetrain). That dependence on `h` is DERIVED from the subtraction's form,
 and "The share is the rounding's bound", below, measures it at a second interval. MEASURED again
-at that scale by the same instrument (`drive_load`'s `sensed_resistance_and_landing_gaps` runs on the declared grounds and
-the course, 520 settled samples): residual -1.718750 to 1.343750 N. DERIVED span 3.062500 N over
-the scale is 0.0000000152; rounded upward to one significant digit, 0.00000002, a span share,
+at that scale by the same instrument (on the declared grounds and the course, 520 settled samples):
+residual -1.718750 to 1.343750 N. DERIVED span 3.062500 N over the scale is 0.0000000152; rounded upward to one significant digit, 0.00000002, a span share,
 which made M 4.03 N on the rig (3.36 N at the whole-tick scale); the rounding's bound below
 replaces it.
 
@@ -1018,7 +1014,7 @@ crank speed: the subtraction `J*(omega - omega_pre)/h` carries half an ulp of `o
 `J*k*ulp(omega)/(2h)` at the belt, and half an ulp is at most 2^-24 of the value, so the residual
 is at most 2^-24 of the scale. Rounded upward to one significant digit the share is
 **0.00000006**: M is 6.04 N at 32 Hz × 6 and 12.08 N at 64 Hz × 6 (DERIVED). MEASURED by the same
-instrument (`residual_over_bound`), every settled sample lies within its own
+instrument, every settled sample lies within its own
 `J*k*ulp(omega)/(2h)`: 270 at 32 Hz × 6, the largest at 0.96 of it, and 560 at 64 Hz × 6, the
 largest at 0.998. At 32 Hz × 6 the largest residual, 2.594 N in second gear, passes the 2.01 N
 that the span share 0.00000002 gives there. A share read off a sample span sits wherever the samples fell inside the

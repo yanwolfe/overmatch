@@ -1,12 +1,13 @@
 import constants::MATERIAL_BIND_GROUP;
 
-// The tank surface (`src/tank_surface.rs`, `TankSurfaceMaterial`): a material's visual, then the
-// livery's paint and camouflage where the visual takes paint, through bevy's standard PBR lighting.
+// The tank surface (`src/tank_surface.rs`, `TankSurfaceMaterial`): a material's visual, then what its
+// tank wears where the visual takes paint — paint, camouflage and the number on the turret — through
+// bevy's standard PBR lighting.
 // Design: `.agents/docs/design/tank-surfaces.md`.
 //
 // TRIPLANAR IN THE REST FRAME, NEVER THROUGH UVS. A position is projected from the fragment's
 // mesh-local position carried into its part's REST FRAME by the primitive's row of `rest_frames`
-// (the row its `MeshTag` names): the mesh-local frame through every node up to, and not including,
+// (the row its tag names): the mesh-local frame through every node up to, and not including,
 // the first one the tank file moves. Plates of one rigid part share that frame, so a pattern runs on
 // across them; a moving part carries the frame with it, so nothing swims. The row is rigid (rotation
 // and translation): the rest frame is in metres.
@@ -30,23 +31,44 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
+import super::tank_tag::{tank_tag, FRAME_TURRET};
 import super::terrain_shadow::visibility;
 
 struct TankSurfaceParams {
-    // rgb: the livery's paint, linear. a: its perceptual roughness (1 − sheen).
-    paint: vec4<f32>,
-    // The livery's camouflage colours, linear rgb, for the pattern's R, G and B coverage in turn.
-    // a: 1 where the livery names that colour, 0 where it does not.
-    camo_r: vec4<f32>,
-    camo_g: vec4<f32>,
-    camo_b: vec4<f32>,
-    // x: the visual's repeats per metre. y: the camouflage pattern's repeats per metre. z: the
-    // grain's relief, 0..1. w: its growth rings per metre, 0 for patches.
-    scale: vec4<f32>,
     // rgb: the grain's second colour, linear. a: the share of the surface it holds.
     second: vec4<f32>,
+    // Repeats of the visual's maps per metre.
+    repeats_per_metre: f32,
+    // The grain's relief, 0..1.
+    relief: f32,
+    // The grain's growth rings per metre, 0 for patches.
+    rings_per_metre: f32,
+    // One over the metres from one piece's wood to the next.
+    pieces_per_metre: f32,
     // `FLAG_*` below.
     flags: u32,
+}
+
+// What one tank wears (`src/tank_surface/coat.rs`), colours linear.
+struct Coat {
+    // rgb: the paint. a: its perceptual roughness (1 − sheen).
+    paint: vec4<f32>,
+    // rgb: the colours for the pattern's R, G and B coverage in turn. a: 1 where the paint names that
+    // colour, 0 where it does not.
+    pattern_colours: array<vec4<f32>, 3>,
+    // What the number is painted in, and its middle along the turret (m).
+    ink: vec3<f32>,
+    middle: f32,
+    // The colour of the line over the ink, and a digit's height (m), 0 without a number.
+    line: vec3<f32>,
+    height: f32,
+    // Each digit: x along the row from its middle, y up (m), z its lean (rad), w which digit it is.
+    digits: array<vec4<f32>, 3>,
+    // Repeats of the pattern per metre, 0 without one.
+    repeats_per_metre: f32,
+    // The layers of `marks`: the pattern's, and the hand's that writes the number.
+    pattern: u32,
+    hand: u32,
 }
 
 // One rest frame: the rows of the rigid 3×4 transform from a primitive's mesh-local frame to its
@@ -59,7 +81,7 @@ struct RestFrame {
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: TankSurfaceParams;
 @group(MATERIAL_BIND_GROUP) @binding(101) var visual_albedo: texture_2d<f32>;
-// The one sampler of the extension (repeat, trilinear, anisotropic): every map, the pattern and the
+// The one sampler of the extension (repeat, trilinear, anisotropic): every map, the marks and the
 // noise read through it. Bevy takes it from the image at 101, which a surface always binds: the
 // visual's albedo, or a stand-in carrying the same sampler where the surface draws none
 // (`src/tank_surface.rs`). Every sampler a material declares counts against the 16 a stage gets
@@ -67,18 +89,21 @@ struct RestFrame {
 @group(MATERIAL_BIND_GROUP) @binding(102) var surface_sampler: sampler;
 @group(MATERIAL_BIND_GROUP) @binding(103) var visual_normal: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(104) var visual_arm: texture_2d<f32>;
-@group(MATERIAL_BIND_GROUP) @binding(105) var camo_pattern: texture_2d<f32>;
+// The patterns and hands every livery names, one a layer (`assets/materials/marks.ron`).
+@group(MATERIAL_BIND_GROUP) @binding(105) var marks: texture_2d_array<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(106) var<storage, read> rest_frames: array<RestFrame>;
 // Four octaves of noise, repeating in all three directions (`scripts/visuals/surface_noise.py`): its
 // slope in rgb, its height in a.
 @group(MATERIAL_BIND_GROUP) @binding(107) var noise: texture_3d<f32>;
+// One a slot.
+@group(MATERIAL_BIND_GROUP) @binding(108) var<storage, read> coats: array<Coat>;
 
 // The visual ships maps (`Maps` in `visuals.ron`); without, the standard half's factors are its look.
 const FLAG_MAPS: u32 = 1u;
-// The visual takes the livery's paint.
+// The visual takes the tank's paint.
 const FLAG_PAINT: u32 = 2u;
-// The livery carries a camouflage pattern.
-const FLAG_CAMO: u32 = 4u;
+// The part wears its tank's pattern, where its paint has one.
+const FLAG_PATTERNED: u32 = 4u;
 // The visual carries a grain (`Grain` in `visuals.ron`).
 const FLAG_GRAIN: u32 = 8u;
 
@@ -123,8 +148,6 @@ const CROOKED = mat3x3<f32>(
 );
 // Sets two reads of one place apart, so that they do not show the same spots.
 const APART = vec3<f32>(0.31, 0.57, 0.83);
-// Metres from one piece's wood to the next (`PIECE` in `src/tank_surface.rs`).
-const PIECE: f32 = 5.0;
 
 // The noise at `at`, in repeats: slope (xyz) and height, −1..1 (w).
 fn noise_at(at: vec3<f32>, level: f32) -> vec4<f32> {
@@ -173,7 +196,7 @@ fn patches(first: Grained, p: vec3<f32>, level: f32) -> Grained {
     out.roughness = clamp(
         first.roughness + 0.12 * share * (1.0 - first.roughness) + 0.05 * fine.w, 0.0, 1.0);
     out.metallic = first.metallic * (1.0 - 0.35 * share);
-    out.tilt = fine.xyz * (0.004 + 0.053 * surface.scale.z);
+    out.tilt = fine.xyz * (0.004 + 0.053 * surface.relief);
     return out;
 }
 
@@ -182,7 +205,7 @@ fn patches(first: Grained, p: vec3<f32>, level: f32) -> Grained {
 fn wood(first: Grained, p: vec3<f32>, n: vec3<f32>, px: f32, level: f32) -> Grained {
     // Metres from the piece's middle to the pith.
     const PITH = vec2<f32>(0.045, 0.028);
-    let rings = surface.scale.w;
+    let rings = surface.rings_per_metre;
     let sway = noise_at(vec3(p.z * 0.7, 0.13, 0.37), 3.0).xy;
     // Never finer than 8 mm: sharper, the grain breaks up into streaks close by.
     let coarse = grain_at(p, 21.0, 0.8, 1.0, max(level, 0.0));
@@ -199,10 +222,49 @@ fn wood(first: Grained, p: vec3<f32>, n: vec3<f32>, px: f32, level: f32) -> Grai
     let dark = saturate(
         surface.second.a + 0.62 * (late - LATE) + 0.28 * coarse.w + 0.25 * broad.w);
     // No two pieces come from one tree.
-    let tone = 0.86 + 0.28 * fract(0.618 * round(p.z / PIECE));
+    let tone = 0.86 + 0.28 * fract(0.618 * round(p.z * surface.pieces_per_metre));
     var out = first;
     out.albedo = mix(first.albedo, surface.second.rgb, dark) * tone * (1.0 - 0.30 * sawn);
-    out.tilt = vec3(coarse.xy, 0.0) * 0.024 * surface.scale.z * (1.0 - sawn);
+    out.tilt = vec3(coarse.xy, 0.0) * 0.024 * surface.relief * (1.0 - sawn);
+    return out;
+}
+
+// A hand's layer: `CELLS` by `CELLS` square cells, the digits 0 to 9 from the top left. A digit's box
+// is drawn over `BOX` of the layer inside its cell's empty rim, and stands `WIDE` of its height across
+// (`scripts/visuals/turret_digits.py`: 224 of 1024 texels).
+const CELLS: f32 = 4.0;
+const BOX: f32 = 0.21875;
+const WIDE: f32 = 0.55;
+
+// `colour` under the number of the tank in `slot`, at `p` in the turret's own frame with the normal
+// `n`: on both sides, read from the front to the rear on one and from the rear to the front on the
+// other, and never on a face that looks inward.
+fn numbered(colour: vec3<f32>, slot: u32, p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec3<f32> {
+    let height = coats[slot].height;
+    if height == 0.0 || n.x * p.x <= 0.0 {
+        return colour;
+    }
+    // From outside, +Z runs to the right on the side of −X and to the left on the other.
+    let right = -sign(p.x);
+    let at = vec2((p.z - coats[slot].middle) * right, p.y);
+    var out = colour;
+    for (var nth = 0u; nth < 3u; nth++) {
+        let digit = coats[slot].digits[nth];
+        let c = cos(digit.z);
+        let s = sin(digit.z);
+        // From the turret's side to the layer: the lean undone, y down as a picture runs.
+        let drawn = mat2x2(c / WIDE, s, s / WIDE, -c) * (BOX / height);
+        let off = drawn * (at - digit.xy);
+        // The whole cell: its rim holds what the smaller levels spread past the box.
+        if any(abs(off) > vec2(0.5 / CELLS)) {
+            continue;
+        }
+        let cell = vec2(digit.w % CELLS, floor(digit.w / CELLS)) + 0.5;
+        let cover = textureSampleGrad(
+            marks, surface_sampler, cell / CELLS + off, coats[slot].hand,
+            drawn * vec2(dpx.z * right, dpx.y), drawn * vec2(dpy.z * right, dpy.y)).rg;
+        out = mix(mix(out, coats[slot].ink, cover.r), coats[slot].line, cover.g);
+    }
     return out;
 }
 
@@ -214,7 +276,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let local_from_world = mesh_functions::get_local_from_world(in.instance_index);
-    let row = rest_frames[mesh_functions::get_tag(in.instance_index)];
+    let tag = tank_tag(in.instance_index);
+    let row = rest_frames[tag.row];
     let local = (local_from_world * in.world_position).xyz;
     let p = vec3(
         dot(row.x, vec4(local, 1.0)),
@@ -249,7 +312,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var normal = n;
 
     if (flags & FLAG_MAPS) != 0u {
-        let s = surface.scale.x;
+        let s = surface.repeats_per_metre;
         var sampled_albedo = vec3(0.0);
         var arm = vec3(0.0);
         var blended = vec3(0.0);
@@ -283,7 +346,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let level = log2(max(px, 1e-6) * f32(textureDimensions(noise).x));
         let first = Grained(albedo, roughness, metallic, vec3(0.0));
         var grained: Grained;
-        if surface.scale.w > 0.0 {
+        if surface.rings_per_metre > 0.0 {
             grained = wood(first, p, n, px, level);
         } else {
             grained = patches(first, p, level);
@@ -295,11 +358,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     if paint {
-        albedo = surface.paint.rgb;
-        roughness = surface.paint.a;
+        let slot = tag.slot;
+        albedo = coats[slot].paint.rgb;
+        roughness = coats[slot].paint.a;
         metallic = 0.0;
-        if (flags & FLAG_CAMO) != 0u {
-            let s = surface.scale.y;
+        let s = coats[slot].repeats_per_metre;
+        if (flags & FLAG_PATTERNED) != 0u && s > 0.0 {
+            let pattern = coats[slot].pattern;
             var coverage = vec3(0.0);
             for (var axis = 0u; axis < 3u; axis++) {
                 let w = weights[axis];
@@ -308,10 +373,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 }
                 let uv = project(p, axis) * s;
                 coverage += w * textureSampleGrad(
-                    camo_pattern, surface_sampler, uv, project(dpx, axis) * s,
+                    marks, surface_sampler, uv, pattern, project(dpx, axis) * s,
                     project(dpy, axis) * s).rgb;
             }
-            coverage *= vec3(surface.camo_r.a, surface.camo_g.a, surface.camo_b.a);
+            let first = coats[slot].pattern_colours[0];
+            let second = coats[slot].pattern_colours[1];
+            let third = coats[slot].pattern_colours[2];
+            coverage *= vec3(first.a, second.a, third.a);
             // A pattern's coverage is non-negative and sums to at most 1 per texel
             // (`scripts/visuals/camo_stripes.py` cuts the second colour by the first), and linear
             // filtering and the projection blend keep that bound. Quantisation and compression can
@@ -319,9 +387,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // back so the base paint's weight never goes negative.
             coverage /= max(1.0, coverage.r + coverage.g + coverage.b);
             albedo = albedo * (1.0 - coverage.r - coverage.g - coverage.b)
-                + surface.camo_r.rgb * coverage.r
-                + surface.camo_g.rgb * coverage.g
-                + surface.camo_b.rgb * coverage.b;
+                + first.rgb * coverage.r + second.rgb * coverage.g + third.rgb * coverage.b;
+        }
+        if tag.frame == FRAME_TURRET {
+            albedo = numbered(albedo, slot, p, n, dpx, dpy);
         }
     }
 

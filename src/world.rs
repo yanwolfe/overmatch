@@ -242,7 +242,7 @@ pub(crate) fn spawn_environment(
     // The scatter constructions' shared materials (`construction_surface`).
     mut construction_materials: ResMut<Assets<crate::construction_surface::ConstructionMaterial>>,
     // Their hole tables' store, which the shared materials bind an empty one from: the render
-    // plugin's, so absent where nothing draws.
+    // plugin's, there without a window too; the dedicated server mounts none.
     mut buffers: Option<ResMut<Assets<bevy::render::storage::ShaderBuffer>>>,
     // The track prints' two stores, which the ground's material reads (`track_prints`).
     mut images: ResMut<Assets<Image>>,

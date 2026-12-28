@@ -3,3 +3,8 @@ Substance material library (materials.blend)
 Every material is an original flat-PBR datablock authored in-project — no external assets.
 
 surface_noise.ktx2 is written by scripts/visuals/surface_noise.py.
+
+marks.ktx2 is generated in-project, no external source: its camouflage patterns by
+scripts/visuals/camo_<pattern>.py and its turret digits by scripts/visuals/turret_digits.py, drawn
+after wartime photographs that were looked at and not traced. scripts/encode-visuals-ktx2.sh marks
+puts them together in the order of marks.ron.

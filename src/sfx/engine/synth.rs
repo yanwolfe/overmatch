@@ -5,7 +5,8 @@
 //! at the one place the crank stands at, so neither starts over and neither beats against the other.
 //! Each is split into its notes, which repeat with the cycle, and its breath, which does not: the
 //! breath plays at its own speed and only swells with the crank, for breath that rises with the revs
-//! sounds like a mouth over a microphone. Under both, every cylinder's bang is made here.
+//! sounds like a mouth over a microphone. Under both, every cylinder's bang is made here. Beside
+//! them one wheel of the drive sings by its teeth, and the cooling fans blow by the revs.
 //!
 //! How bright and sharp they are goes by what the engine burns. How loud goes by that only at low
 //! revs: one that turns fast is nearly as loud with its throttle shut as pulling.
@@ -13,7 +14,6 @@
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 
 use bevy::prelude::{Component, FloatExt};
-use firewheel::channel_config::{ChannelConfig, ChannelCount};
 use firewheel::collector::ArcGc;
 use firewheel::diff::{Diff, Patch};
 use firewheel::event::ProcEvents;
@@ -21,12 +21,13 @@ use firewheel::node::{
     AudioNode, AudioNodeInfo, AudioNodeProcessor, ConstructProcessorContext, EmptyConfig,
     NodeError, ProcBuffers, ProcExtra, ProcInfo, ProcessStatus,
 };
-use firewheel::sample_resource::SampleResource;
 use serde::Deserialize;
 
 use super::super::mix::{EngineMix, Pitch, mix};
-use super::super::synth::{InSteps, Note, STEP, TOLD_FOLLOWS_S, goes, passes, rate};
+use super::super::synth::{Clip, InSteps, Note, STEP, TOLD_FOLLOWS_S, gives, goes, passes, rate};
+use super::super::tracks::synth::STILL;
 use crate::checked::{Amount, Finite};
+use crate::spec::Sings;
 use crate::vfx::ViewRng;
 
 /// What the node gives, by port: the exhausts in the left ear and in the right, the engine as its
@@ -34,11 +35,66 @@ use crate::vfx::ViewRng;
 /// one sound and the others silent.
 const PORTS: usize = 4;
 /// Resolution: the most a loop is played faster than recorded, a bound on what one step reads.
-/// [`Recorded::refused`] holds neighbours to it, and [`Make::sounding`] what lies past the last.
+/// [`Recorded::refused`] holds neighbours to it, [`Make::sounding`] what lies past the last, and
+/// [`Make::refused`] a [`Song`], which stays at that pitch where a belt overruns its tank's top
+/// speed.
 const FASTEST: usize = 2;
 /// The samples one step reads: its own at the fastest, the three more that the curve between two
 /// needs, and one each for a start between two samples and for rounding.
 const READ: usize = FASTEST * STEP + 5;
+
+/// A recording that goes round.
+pub(in crate::sfx) struct Reel {
+    /// Samples before its start and after its end, so that a read never has to turn around.
+    pub lead: usize,
+    pub sound: Clip,
+}
+
+impl Reel {
+    /// Why it cannot go round in `samples`.
+    fn misfit(&self, samples: usize, channels: usize) -> Option<String> {
+        if samples == 0 {
+            return Some("it has no length".into());
+        }
+        if self.lead < READ {
+            return Some(format!(
+                "a `lead` of {} samples, where one reading takes {READ}",
+                self.lead
+            ));
+        }
+        let (held, held_in) = (self.sound.len_frames(), self.sound.num_channels());
+        let needed = samples + 2 * self.lead;
+        (held != needed as u64 || held_in.get() != channels).then(|| {
+            format!(
+                "{held} samples in {held_in} channels, where its cut wants {needed} in {channels}"
+            )
+        })
+    }
+
+    /// Adds the first channel to `out`, from `from` samples after its start on, `speed` times as fast
+    /// as recorded and `loud` times as loud.
+    fn glide(&self, from: f64, speed: f64, loud: f32, out: &mut [f32]) {
+        let first = from as usize;
+        let mut around = [0.0; READ];
+        let wanted = (from - first as f64 + speed * out.len() as f64) as usize + 4;
+        let start = (self.lead + first - 1) as u64;
+        (self.sound).fill_buffers(&mut [&mut around], 0..wanted, start);
+        for (n, out) in out.iter_mut().enumerate() {
+            let at = from - first as f64 + speed * n as f64;
+            let near = at as usize;
+            *out += loud * between(&around[near..near + 4], (at - near as f64) as f32);
+        }
+    }
+
+    /// Both channels as recorded, from `from` samples after its start on.
+    fn both(&self, from: usize, frames: usize) -> [[f32; STEP]; 2] {
+        let mut channels = [[0.0; STEP]; 2];
+        let [left, right] = &mut channels;
+        let start = (self.lead + from) as u64;
+        (self.sound).fill_buffers(&mut [left, right], 0..frames, start);
+        channels
+    }
+}
 
 /// How a recording was cut.
 #[derive(Deserialize, Clone)]
@@ -53,10 +109,8 @@ pub(in crate::sfx) struct Cut {
 /// An engine that holds its revs, as recorded.
 pub(in crate::sfx) struct Loop {
     pub cut: Cut,
-    /// Samples before its start and after its end, so that a read never has to turn around.
-    pub lead: usize,
     /// The notes and the breath, a channel each.
-    pub sound: ArcGc<dyn SampleResource + Send + Sync>,
+    pub reel: Reel,
 }
 
 impl Loop {
@@ -66,6 +120,53 @@ impl Loop {
 
     fn rpm(&self) -> f32 {
         120.0 * rate() / self.cut.samples_per_cycle as f32
+    }
+}
+
+/// How a singing wheel's recording was cut.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub(in crate::sfx) struct Teeth {
+    pub teeth: u32,
+    pub samples_per_tooth: u32,
+}
+
+impl Teeth {
+    pub(super) fn samples(self) -> usize {
+        (self.teeth * self.samples_per_tooth) as usize
+    }
+
+    /// The most teeth a second it can be read at.
+    fn fastest(self) -> f32 {
+        FASTEST as f32 * rate() / self.samples_per_tooth as f32
+    }
+}
+
+/// One wheel whose teeth sing as they mesh, in one channel.
+pub(in crate::sfx) struct Song {
+    pub cut: Teeth,
+    pub reel: Reel,
+}
+
+impl Song {
+    /// Why it cannot be played.
+    pub(super) fn refused(&self) -> Option<String> {
+        let why = self.reel.misfit(self.cut.samples(), 1);
+        why.map(|why| format!("a gear that sings: {why}"))
+    }
+}
+
+/// Cooling fans at a steady speed: their deep half and their high one, a channel each.
+pub(in crate::sfx) struct Fans {
+    pub samples: usize,
+    pub reel: Reel,
+}
+
+impl Fans {
+    /// Why they cannot be played.
+    pub(super) fn refused(&self) -> Option<String> {
+        let why = self.reel.misfit(self.samples, 2);
+        why.map(|why| format!("the fans: {why}"))
     }
 }
 
@@ -83,23 +184,11 @@ impl Recorded {
                 return Some(format!("{side}: an engine's revs run between two loops"));
             }
             for (n, one) in (1..).zip(loops) {
-                let cut = &one.cut;
-                if one.samples() == 0 || cut.pulse.is_empty() {
-                    return Some(format!("{side} {n}: it has no cycle, or no pulse"));
+                if one.cut.pulse.is_empty() {
+                    return Some(format!("{side} {n}: it has no pulse"));
                 }
-                if one.lead < READ {
-                    return Some(format!(
-                        "{side} {n}: a `lead` of {} samples, where one reading takes {READ}",
-                        one.lead
-                    ));
-                }
-                let (held, needed) = (one.sound.len_frames(), one.samples() + 2 * one.lead);
-                if held != needed as u64 || one.sound.num_channels().get() != 2 {
-                    return Some(format!(
-                        "{side} {n}: {held} samples in {} channels, where its cut wants {needed} \
-                         in 2",
-                        one.sound.num_channels()
-                    ));
+                if let Some(why) = one.reel.misfit(one.samples(), 2) {
+                    return Some(format!("{side} {n}: {why}"));
                 }
             }
             if !(loops.windows(2))
@@ -127,11 +216,16 @@ pub(in crate::sfx) struct Make {
     pub silenced: bool,
     /// What is left in the pipes when the throttle shuts goes off by itself, as petrol does.
     pub spits: bool,
+    pub sings: Sings,
+    pub song: ArcGc<Song>,
+    /// The belt that one turn of the sprocket moves.
+    pub sprocket_m: f32,
+    pub fans: ArcGc<Fans>,
     pub seed: u64,
 }
 
 impl Make {
-    /// The revs the recordings are read at, and the bangs come at.
+    /// The revs the recordings are read at, and the bangs and a wheel on the crank go by.
     fn sounding(&self, rpm: f32, pitch: &Pitch) -> f32 {
         let Recorded { outside, inside } = &*self.recorded;
         let [highest, highest_inside] = [outside, inside].map(|side| side[side.len() - 1].rpm());
@@ -139,6 +233,31 @@ impl Make {
         let climb = (end - bend) / (self.governed_rpm - bend).max(end - bend);
         (rpm.min(bend) + (rpm - bend).max(0.0) * climb)
             .min(FASTEST as f32 * highest.min(highest_inside))
+    }
+
+    /// Teeth of the singing wheel that mesh in a second while the crank sounds at `sounding` revs and
+    /// the belts run at `belt` m/s.
+    fn meshing(&self, sounding: f32, belt: f32) -> f32 {
+        match self.sings {
+            Sings::WithCrank(teeth) => teeth.get() as f32 * sounding / 60.0,
+            Sings::WithSprocket(teeth) => teeth.get() as f32 * belt / self.sprocket_m,
+        }
+    }
+
+    /// Why a tank whose crank turns at up to `rpm` and whose belts then run at `belt` m/s cannot sound
+    /// like this.
+    pub(super) fn refused(&self, rpm: f32, belt: f32, pitch: &Pitch) -> Option<String> {
+        let (meshing, most) = (
+            self.meshing(self.sounding(rpm, pitch), belt),
+            self.song.cut.fastest(),
+        );
+        (meshing > most).then(|| {
+            format!(
+                "{meshing:.0} of its teeth mesh in a second at the crank's limit in top gear, and \
+                 its recording can follow {most:.0}: name a wheel of fewer teeth, or cut the \
+                 recording for more"
+            )
+        })
     }
 }
 
@@ -150,6 +269,8 @@ pub(in crate::sfx) struct EngineNode {
     pub rpm: f32,
     /// [`EngineRun::burn`](crate::track::sim::EngineRun::burn).
     pub burn: f32,
+    /// How fast the faster of its belts runs, m/s, either way.
+    pub belt: f32,
     /// The player sits in this tank.
     pub own: bool,
 }
@@ -158,12 +279,7 @@ impl AudioNode for EngineNode {
     type Configuration = EmptyConfig;
 
     fn info(&self, _config: &Self::Configuration) -> Result<AudioNodeInfo, NodeError> {
-        Ok(AudioNodeInfo::new()
-            .debug_name("engine")
-            .channel_config(ChannelConfig {
-                num_inputs: ChannelCount::ZERO,
-                num_outputs: ChannelCount::new(PORTS as u32).expect("four are under the most"),
-            }))
+        Ok(gives::<PORTS>("engine"))
     }
 
     fn construct_processor(
@@ -180,6 +296,14 @@ impl AudioNode for EngineNode {
 struct Place {
     turned: f64,
     breathed: u64,
+}
+
+impl Place {
+    /// Where a recording `samples` long that plays at its own speed, breath or fans, is read `apart`
+    /// of its length on.
+    fn breathed_round(self, samples: usize, apart: f64) -> usize {
+        (self.breathed as usize + (samples as f64 * apart) as usize) % samples
+    }
 }
 
 /// One step's way through the loops.
@@ -230,27 +354,10 @@ impl Loop {
         let (cycles, per_cycle) = (f64::from(*cycles), f64::from(*samples_per_cycle));
         // Whole cycles apart, so that both readings stand at the same place of the crank.
         let cycle = (place.turned + (cycles * apart).floor()) % cycles;
-        let from = cycle * per_cycle;
-        let speed = turns * per_cycle;
-        let first = from as usize;
-        let mut around = [0.0; READ];
-        let wanted = (from - first as f64 + speed * frames as f64) as usize + 4;
-        self.sound.fill_buffers(
-            &mut [&mut around],
-            0..wanted,
-            (self.lead + first - 1) as u64,
-        );
-        for (n, out) in notes[..frames].iter_mut().enumerate() {
-            let at = from - first as f64 + speed * n as f64;
-            let near = at as usize;
-            *out += share * between(&around[near..near + 4], (at - near as f64) as f32);
-        }
-        let from =
-            (place.breathed as usize + (self.samples() as f64 * apart) as usize) % self.samples();
-        let mut both = [[0.0; STEP]; 2];
-        let [unheard, air] = &mut both;
-        self.sound
-            .fill_buffers(&mut [unheard, air], 0..frames, (self.lead + from) as u64);
+        let out = &mut notes[..frames];
+        (self.reel).glide(cycle * per_cycle, turns * per_cycle, share, out);
+        let from = place.breathed_round(self.samples(), apart);
+        let [_, air] = self.reel.both(from, frames);
         for (n, out) in breath[..frames].iter_mut().enumerate() {
             let at = (cycle + turns * n as f64).fract() * pulse.len() as f64;
             let near = (at as usize).min(pulse.len() - 1);
@@ -285,7 +392,10 @@ struct Engine {
     rng: ViewRng,
     rpm: f32,
     burn: f32,
+    belt: f32,
     place: Place,
+    /// Teeth of the singing wheel that have meshed, round its recording.
+    meshed: f64,
     /// No two cylinders bang alike.
     strength: Vec<f32>,
     /// Cylinders fired, from the crank's own zero.
@@ -313,6 +423,8 @@ impl Engine {
         Self {
             rpm: node.rpm,
             burn: node.burn,
+            belt: node.belt,
+            meshed: 0.0,
             strength,
             place: Place {
                 turned,
@@ -332,19 +444,46 @@ impl Engine {
             node,
         }
     }
+
+    /// The next step of the wheel that sings, by its load and its speed, and how loud it is from
+    /// outside and from inside.
+    fn sing(&mut self, frames: usize, sounding: f32) -> ([f32; STEP], (Amount, Amount)) {
+        let (law, make) = (&self.mix.sings.0, &*self.node.make);
+        let gear = match make.sings {
+            Sings::WithCrank(_) => &law.with_crank,
+            Sings::WithSprocket(_) => &law.with_sprocket,
+        };
+        let Song { cut, reel } = &*make.song;
+        let per_tooth = f64::from(cut.samples_per_tooth);
+        let meshing = (make.meshing(sounding, self.belt)).min(cut.fastest());
+        let speed = f64::from(meshing / rate()) * per_tooth;
+        let loud = (meshing / gear.whole_hz.0).min(1.0).powf(law.grows.0)
+            * gear.unloaded.0.lerp(1.0, self.burn);
+        let mut song = [0.0; STEP];
+        reel.glide(self.meshed * per_tooth, speed, loud, &mut song[..frames]);
+        self.meshed = (self.meshed + speed * frames as f64 / per_tooth) % f64::from(cut.teeth);
+        (song, gear.level)
+    }
 }
 
 impl InSteps<PORTS> for Engine {
-    /// The crank is at rest, and what it did last has rung out.
+    /// The crank is at rest and what it did last has rung out, and no wheel sings with the belts.
     fn rests(&self) -> bool {
-        self.node.rpm <= 0.0 && self.rpm < self.mix.dies_between.0.0.0 * self.node.make.idle_rpm
+        let howls = matches!(self.node.make.sings, Sings::WithSprocket(_))
+            && self.node.belt.max(self.belt) >= STILL;
+        self.node.rpm <= 0.0
+            && self.rpm < self.mix.dies_between.0.0.0 * self.node.make.idle_rpm
+            && !howls
     }
 
     fn step(&mut self, frames: usize) -> [[f32; STEP]; PORTS] {
-        let (mix, make) = (self.mix, &*self.node.make);
         self.rpm += (self.node.rpm - self.rpm) * goes(frames, TOLD_FOLLOWS_S);
-        self.burn += (self.node.burn - self.burn) * goes(frames, mix.load_follows_s.0.0);
+        self.belt += (self.node.belt - self.belt) * goes(frames, TOLD_FOLLOWS_S);
+        self.burn += (self.node.burn - self.burn) * goes(frames, self.mix.load_follows_s.0.0);
         let (rpm, burn) = (self.rpm, self.burn);
+        let sounding = self.node.make.sounding(rpm, &self.mix.pitch.0);
+        let (song, sung) = self.sing(frames, sounding);
+        let (mix, make) = (self.mix, &*self.node.make);
         let share = |(from, to): (f32, f32), at: f32| ((at - from) / (to - from)).clamp(0.0, 1.0);
         let revs = share((make.idle_rpm, make.governed_rpm), rpm);
         // What the engine moves: at its idling revs what it burns, at high ones all it can.
@@ -355,7 +494,6 @@ impl InSteps<PORTS> for Engine {
         let (dead, whole) = mix.dies_between.0;
         let alive = share((dead.0, whole.0), rpm / make.idle_rpm) * size;
 
-        let sounding = make.sounding(rpm, &mix.pitch.0);
         // Two turns of the crank to a cycle.
         let turns = f64::from(sounding) / 120.0 / f64::from(rate());
         let (notes, breath) = (&mix.notes.0, &mix.breath.0);
@@ -366,7 +504,22 @@ impl InSteps<PORTS> for Engine {
         );
         let (low, air) = (passes(notes.bright_from_hz.0), of_moves(breath.level));
         let loudness = alive * of_revs(mix.revs_level.0);
-        let voice = |lows: &mut f32, loops: &[Loop], apart: f64| {
+        let (fans, fast) = (&mix.fans.0, rpm / make.governed_rpm);
+        let (rush, hiss) = (
+            fast.powf(fans.grows.0.0),
+            fans.high.0 * fast.powf(fans.grows.1.0),
+        );
+        let outside = (
+            &make.recorded.outside[..],
+            sung.0.0 * size,
+            fans.level.0.0 * size,
+        );
+        let inside = (
+            &make.recorded.inside[..],
+            sung.1.0 * size,
+            fans.level.1.0 * size,
+        );
+        let voice = |lows: &mut f32, (loops, sung, blows): (&[Loop], f32, f32), apart: f64| {
             let span = Span {
                 place: self.place,
                 turns,
@@ -380,17 +533,29 @@ impl InSteps<PORTS> for Engine {
                 *lows += (note - *lows) * low;
                 *sound = (*lows + (note - *lows) * bright + breath * air) * loudness;
             }
+            let from = self.place.breathed_round(make.fans.samples, apart);
+            let [deep, high] = make.fans.reel.both(from, frames);
+            for (n, sound) in sound.iter_mut().enumerate() {
+                *sound += song[n] * sung + (deep[n] * rush + high[n] * hiss) * blows;
+            }
             sound
         };
         let [left_low, right_low, inside_low] = &mut self.lows;
-        let left = voice(left_low, &make.recorded.outside, 0.0);
+        let left = voice(left_low, outside, 0.0);
         let mut ports = if self.node.own {
-            let right = voice(right_low, &make.recorded.outside, 0.5);
-            let inside = voice(inside_low, &make.recorded.inside, 0.0);
+            let right = voice(right_low, outside, 0.5);
+            let inside = voice(inside_low, inside, 0.0);
             [left, right, inside, [0.0; STEP]]
         } else {
             [left, left, [0.0; STEP], [0.0; STEP]]
         };
+        let was = self.place.turned;
+        self.place.turned += turns * frames as f64;
+        self.place.breathed += frames as u64;
+        if alive == 0.0 {
+            // Its pipes would ring on unheard, in numbers so small that they slow a processor down.
+            return ports;
+        }
 
         let (bangs, torn, spits) = (&mix.bangs.0, &mix.torn.0, &mix.spits.0);
         let bang = (bangs.level.0.0).lerp(bangs.level.1.0, moves.powf(bangs.grows.0));
@@ -413,7 +578,7 @@ impl InSteps<PORTS> for Engine {
         let [left, right, _, under] = &mut ports;
         let heard = left.iter_mut().zip(right).zip(under).take(frames);
         for (n, ((left, right), under)) in heard.enumerate() {
-            let turned = self.place.turned + turns * n as f64;
+            let turned = was + turns * n as f64;
             let fired = (turned * make.cylinders as f64) as u64;
             if fired != self.fired {
                 self.fired = fired;
@@ -454,8 +619,6 @@ impl InSteps<PORTS> for Engine {
                 *right += both;
             }
         }
-        self.place.turned += turns * frames as f64;
-        self.place.breathed += frames as u64;
         ports
     }
 }
@@ -491,6 +654,13 @@ pub(super) mod fixture {
     pub(in super::super) const RPM: [f32; 3] = [600.0, 1000.0, 2000.0];
     const LEAD: usize = 200;
 
+    fn reel(sound: AudioSample) -> Reel {
+        Reel {
+            lead: LEAD,
+            sound: sound.get(),
+        }
+    }
+
     pub(in super::super) fn loops(tone: f32, breath: f32) -> Vec<Loop> {
         loops_of([tone; 3], breath)
     }
@@ -510,17 +680,43 @@ pub(super) mod fixture {
                     samples_per_cycle,
                     pulse: vec![checked::of(1.0); 4],
                 },
-                lead: LEAD,
-                sound: sound.get(),
+                reel: reel(sound),
             }
         };
         RPM.into_iter().zip(tones).map(one).collect()
+    }
+
+    /// One period of a tone a tooth, `tone` loud.
+    pub(in super::super) fn song(tone: f32) -> Song {
+        let cut = Teeth {
+            teeth: 40,
+            samples_per_tooth: 100,
+        };
+        let samples = cut.samples() + 2 * LEAD;
+        let turned = |n: usize| (n as f32 - LEAD as f32) / cut.samples_per_tooth as f32;
+        let sings = (0..samples).map(|n| tone * (TAU * turned(n).fract()).sin());
+        Song {
+            cut,
+            reel: reel(AudioSample::new(vec![sings.collect()], RATE)),
+        }
+    }
+
+    /// A level of `air` in both halves.
+    pub(in super::super) fn fans(air: f32) -> Fans {
+        let samples = 4_000;
+        let blows = vec![vec![air; samples + 2 * LEAD]; 2];
+        Fans {
+            samples,
+            reel: reel(AudioSample::new(blows, RATE)),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{RPM, loops, loops_of};
+    use std::num::NonZeroU32;
+
+    use super::fixture::{RPM, fans, loops, loops_of, song};
     use super::*;
     use crate::checked;
     use crate::sfx::mix::Mix;
@@ -549,12 +745,17 @@ mod tests {
             pipe_hz: [50.0, 100.0, 200.0],
             silenced: false,
             spits: false,
+            sings: Sings::WithCrank(NonZeroU32::MIN),
+            song: ArcGc::new(song(0.0)),
+            sprocket_m: 2.0,
+            fans: ArcGc::new(fans(0.0)),
             seed: 7,
         };
         let node = EngineNode {
             make: ArcGc::new(make),
             rpm,
             burn: 1.0,
+            belt: 0.0,
             own: false,
         };
         Engine::new(node, &mix.engine)
@@ -567,6 +768,11 @@ mod tests {
     fn heard(engine: &mut Engine, seconds: f32) -> Vec<f32> {
         let steps = (seconds * rate()) as usize / STEP;
         (0..steps).flat_map(|_| engine.step(STEP)[0]).collect()
+    }
+
+    fn rises(sound: &[f32]) -> f32 {
+        let two = sound.windows(2);
+        two.filter(|two| two[0] < 0.0 && two[1] >= 0.0).count() as f32
     }
 
     fn loudest(sound: &[f32]) -> f32 {
@@ -583,9 +789,7 @@ mod tests {
         const SECONDS: f32 = 8.0;
         for rpm in [0.8 * RPM[0], RPM[0], 0.5 * (RPM[1] + RPM[2]), RPM[2]] {
             let cycles = SECONDS * rpm / 120.0;
-            let sound = heard(&mut engine(0.2, 12, rpm, without_bangs), SECONDS);
-            let rises = sound.windows(2).filter(|two| two[0] < 0.0 && two[1] >= 0.0);
-            let periods = rises.count() as f32;
+            let periods = rises(&heard(&mut engine(0.2, 12, rpm, without_bangs), SECONDS));
             assert!(
                 (periods - 6.0 * cycles).abs() < 2.0,
                 "{periods} periods in {cycles} cycles at {rpm} rpm"
@@ -608,6 +812,63 @@ mod tests {
                 "{bangs} bangs of one cylinder in {cycles} cycles at {rpm} rpm"
             );
         }
+    }
+
+    /// An engine without a sound of its own, on a tank whose sprocket turns twice a second. Its wheel
+    /// sings `tone` loud, and its fans blow `air` loud.
+    fn rolling(rpm: f32, sings: Sings, tone: f32, air: f32) -> Engine {
+        let quiet = engine(0.0, 12, rpm, without_bangs);
+        let make = Make {
+            sings,
+            song: ArcGc::new(song(tone)),
+            recorded: quiet.node.make.recorded.clone(),
+            fans: ArcGc::new(fans(air)),
+            ..*quiet.node.make
+        };
+        let node = EngineNode {
+            belt: 2.0 * make.sprocket_m,
+            make: ArcGc::new(make),
+            ..quiet.node
+        };
+        Engine::new(node, quiet.mix)
+    }
+
+    /// A gear on the road's side holds its note while the engine drops through a change, and howls on
+    /// when the engine has stopped and the tank still rolls; one on the crank's side goes with the
+    /// engine. No wheel is read faster than a step can read. Mutants: the two swapped, a song at its
+    /// recorded speed, one without its bound, a node that rests while its tank rolls.
+    #[test]
+    fn a_gear_sings_by_what_turns_it() {
+        const SECONDS: f32 = 4.0;
+        let teeth = |teeth| NonZeroU32::new(teeth).unwrap();
+        let fastest = song(0.0).cut.fastest();
+        for rpm in [0.0, RPM[0], RPM[1]] {
+            for (sings, teeth_a_second) in [
+                (Sings::WithCrank(teeth(20)), 20.0 * rpm / 60.0),
+                (Sings::WithSprocket(teeth(20)), 20.0 * 2.0),
+                (Sings::WithSprocket(teeth(fastest as u32)), fastest),
+            ] {
+                let mut singing = rolling(rpm, sings, 0.2, 0.0);
+                assert!(teeth_a_second == 0.0 || !singing.rests());
+                let sung = rises(&heard(&mut singing, SECONDS)) / SECONDS;
+                assert!(
+                    (sung - teeth_a_second).abs() < 1.0,
+                    "{sings:?} at {rpm} rpm: {sung} a second, not {teeth_a_second}"
+                );
+            }
+        }
+    }
+
+    /// The fans blow by the crank, so a stopped engine's are still while its tank rolls on. Mutants:
+    /// fans left out, or as loud at any revs.
+    #[test]
+    fn the_fans_blow_by_the_revs() {
+        let [stopped, idling, governed] = [0.0, RPM[0], 1.5 * RPM[2]].map(|rpm| {
+            let sings = Sings::WithCrank(NonZeroU32::MIN);
+            loudest(&heard(&mut rolling(rpm, sings, 0.0, 0.1), 0.1))
+        });
+        assert_eq!(stopped, 0.0);
+        assert!(governed > idling && idling > 0.0, "{idling}, {governed}");
     }
 
     /// An engine that revs up and down through its recordings is one engine: a jump in its sound is
@@ -710,10 +971,10 @@ mod tests {
         };
         assert_eq!(refused(|_| ()), None);
         let spoiled: [(&str, Spoil); 7] = [
-            ("`lead`", |loops| loops[0].lead = 10),
+            ("`lead`", |loops| loops[0].reel.lead = 10),
             ("between two loops", |loops| loops.truncate(1)),
             ("inside 2: ", |loops| loops[1].cut.samples_per_cycle += 1),
-            ("no cycle", |loops| loops[0].cut.cycles = 0),
+            ("no length", |loops| loops[0].cut.cycles = 0),
             ("no pulse", |loops| loops[0].cut.pulse.clear()),
             ("must rise", |loops| loops.swap(0, 1)),
             // The same samples as three times the cycles: an engine three times as fast.
@@ -725,6 +986,29 @@ mod tests {
         for (why, spoil) in spoiled {
             let refused = refused(spoil).unwrap_or_default();
             assert!(refused.contains(why), "{why}: {refused}");
+        }
+
+        let (mut song, mut fans) = (song(0.2), fans(0.1));
+        assert_eq!(song.refused().or(fans.refused()), None);
+        song.cut.teeth += 1;
+        fans.samples -= 1;
+        for (refused, of) in [(song.refused(), "gear"), (fans.refused(), "fans")] {
+            assert!(refused.unwrap_or_default().contains(of), "{of}");
+        }
+
+        // Fixture: a recording that can follow 960 teeth a second, and wheels that turn five and forty
+        // times in one.
+        let wheels: [(fn(NonZeroU32) -> Sings, u32); 2] =
+            [(Sings::WithSprocket, 180), (Sings::WithCrank, 18)];
+        for (sings, fits) in wheels {
+            let refused = |teeth| {
+                let sings = sings(NonZeroU32::new(teeth).unwrap());
+                let engine = rolling(RPM[0], sings, 0.2, 0.0);
+                let pitch = &engine.mix.pitch.0;
+                (engine.node.make).refused(1.5 * RPM[2], 10.0, pitch)
+            };
+            assert_eq!(refused(fits), None);
+            assert!(refused(2 * fits).unwrap_or_default().contains("teeth"));
         }
     }
 }

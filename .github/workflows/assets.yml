@@ -113,6 +113,7 @@ jobs:
         if: steps.scope.outputs.affected == 'true'
         with:
           shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The pins are read OUT OF `scripts/toolchain.py`, never restated here: that file is the one
       # declaration, and a version written down in a workflow is a second one that drifts silently.
@@ -256,10 +257,10 @@ jobs:
             --python .agents/blender/test_far_shapes.py
 
       # The derivation's laws, mutated one at a time on a real exported/baked pair; the door's own
-      # chain and its refusals; the trio the build assembles and takes apart; the finding shape; the
-      # coverage table; the prop build's laws over the tracked tree trio and its mutants, with
-      # generation under the pinned Blender; and the assets lane's own discovery, selection and
-      # hydration.
+      # chain and its refusals; the trio the build assembles and takes apart; the picture of the open
+      # sky against a box; the finding shape; the coverage table; the prop build's laws over the
+      # tracked tree trio and its mutants, with generation under the pinned Blender; and the assets
+      # lane's own discovery and selection.
       - name: The derivation, door and build suites
         if: steps.scope.outputs.affected == 'true'
         run: |
@@ -269,13 +270,14 @@ jobs:
           python3 scripts/tank/test_glb_ktx2.py
           sh scripts/tank/test_ktx2_cache.sh
           python3 scripts/tank/test_build.py
+          python3 scripts/tank/test_openness.py
           python3 scripts/tank/test_asset_door.py
           python3 scripts/prop/test_prop.py
           sh scripts/hooks/test_pushed_assets.sh
 
       - name: The Rust consumer contract
         if: steps.scope.outputs.affected == 'true'
-        run: "cargo test --locked --lib --features dev_ui,bitprobe bake::"
+        run: "cargo test --locked --lib --features dev_ui bake::"
 
       - name: Asset reports
         if: ${{ !cancelled() && steps.scope.outputs.affected == 'true' }}

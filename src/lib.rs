@@ -34,10 +34,6 @@ mod ballistics;
 pub use ballistics::fuzz::run_ballistic_fuzzer;
 /// The Battle mode's data and the lineup every composition takes its tanks from.
 mod battle_mode;
-#[cfg(feature = "bitprobe")]
-mod bitprobe;
-#[cfg(feature = "bitprobe")]
-pub use bitprobe::run_bitprobe;
 mod branding;
 mod camera;
 mod checked;
@@ -126,6 +122,8 @@ mod keyed_map;
 /// A kind of tank: everything one tank folder says of one year, finished before play. Every tank carries its
 /// own (`.agents/docs/design/tank-kinds.md`).
 mod kind;
+/// How a tank stands at rest, for the build that works out how much sky it hides (`bin/asset_verify`).
+pub use kind::stances;
 /// How the player sees the guns being loaded: the reticle's arcs and seconds, the card of shells
 /// with the pile of ready ones, and the machine guns' belts.
 mod loading_hud;
@@ -229,8 +227,10 @@ mod state;
 /// gives it its factor. Which nodes are armour is the tank sheet's declaration, never this lookup.
 mod substances;
 mod tank;
-/// A tank's drawn surface: each material's visual from the shared library, then the vehicle's
-/// livery (paint, camouflage), through one `ExtendedMaterial`. View-only. See the module doc.
+/// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
+mod tank_slot;
+/// A tank's drawn surface: each material's visual from the shared library, then the paint, camouflage
+/// and number its tank wears, through one `ExtendedMaterial`. View-only. See the module doc.
 pub(crate) mod tank_surface;
 /// The ground's surface blend: four material packs mixed per fragment by the map's author-painted
 /// weight masks. Its CPU weights also select ground facts; rendering uses `ExtendedMaterial`.
@@ -375,8 +375,8 @@ pub(crate) fn gpu_less_default_plugins(
         .disable::<bevy::winit::WinitPlugin>()
 }
 
-/// Server/bitprobe floor: [`gpu_less_default_plugins`] minus presentation/device plugins,
-/// with `net::server_host::host_task_pools` sizing. The fixture uses the authority's floor.
+/// Server floor: [`gpu_less_default_plugins`] minus presentation/device plugins, with
+/// `net::server_host::host_task_pools` sizing.
 /// No authority system reads the removed plugins' outputs: UI/text, sprites, picking, focus,
 /// accessibility, gamepads, clipboard, animation, gizmos, light clusters/frusta/cascades,
 /// or scenes. `world::spawn_environment`'s `DirectionalLight` is unused on the server; only the

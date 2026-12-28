@@ -1,6 +1,8 @@
 //! Inline driving fixtures shared by the transmission's and the Driver's arithmetic tests and by
 //! spec/contact composition tests.
 
+use std::num::NonZeroU32;
+
 use bevy::math::{Quat, Vec3};
 
 use super::contact::forces;
@@ -14,7 +16,7 @@ use super::transmission::{
 };
 use crate::provenance::{Provenance, Sourced};
 use crate::spec::{
-    BrakeRating, BrakesSpec, EngineSpec, ExhaustSpec, Fuel, GearboxSpec, TransmissionSpec,
+    BrakeRating, BrakesSpec, EngineSpec, ExhaustSpec, Fuel, GearboxSpec, Sings, TransmissionSpec,
 };
 
 /// Fixture: a lighter three-speed construction on the fixture kind's model and running gear, its
@@ -216,6 +218,7 @@ pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
             max_step: Sourced(3),
             shift_secs: Sourced(0.31),
         },
+        sings: Sourced(Sings::WithCrank(NonZeroU32::MIN)),
         steering: SteeringSpec::Geared {
             radii: Sourced(vec![
                 (3.0, 8.9),
@@ -388,10 +391,6 @@ pub(crate) fn input(
         intent: DriveIntent::Axes(DriveAxes { throttle, steer }),
         throttle,
         steer,
-        side_commands: [
-            (throttle + steer).clamp(-1.0, 1.0),
-            (throttle - steer).clamp(-1.0, 1.0),
-        ],
         speeds,
         reactions,
         // Fixture: reactions that do not move with belt speed.

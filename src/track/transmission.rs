@@ -32,9 +32,6 @@ pub use steering::{Detent, SteerState, Turn};
 use steering::{DrivePath, Fitting, Pulled, Steering, TurnPower};
 pub(crate) use steering::{SteerOrder, SteeringSpec, TurnLimit};
 
-#[cfg(feature = "bitprobe")]
-use crate::bitprobe::TransmissionProbe;
-
 /// Engine and Driver stand-ins, admitted before the drivetrain can be constructed.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -247,6 +244,8 @@ impl TransmissionParams {
             gearbox,
             steering,
             brakes,
+            // Heard, and nothing drives by it.
+            sings: _,
         } = spec;
         let DriveMount {
             sprocket_radius_m,
@@ -954,7 +953,6 @@ impl DriveSupply {
 }
 
 /// Shaped drive axes, requested intent, pre-tick belt speeds and ground reactions.
-/// The mixed side commands are probe telemetry only.
 #[derive(Clone, Copy, Debug)]
 pub struct TransmissionInput {
     /// The game's damage model: what the crew, engine and transmission each supply this tick.
@@ -963,7 +961,6 @@ pub struct TransmissionInput {
     pub intent: DriveIntent,
     pub throttle: f32,
     pub steer: f32,
-    pub side_commands: [f32; 2],
     pub speeds: [f32; 2],
     /// The ground reaction each belt meets if it holds its speed through the tick, the hull's own
     /// motion over the tick included (N).
@@ -975,18 +972,11 @@ pub struct TransmissionInput {
     pub sensed: Option<super::driver::Sensed>,
 }
 
-/// What the joint solve produced: the integrated next belt speeds, the per-side sprocket
-/// forces actually applied (telemetry — the `engine` slot of the harness rows), and the
-/// operating point for HUD/legend display.
+/// What the joint solve produced: the integrated next belt speeds and the per-side sprocket
+/// forces actually applied (telemetry — the `engine` slot of the harness rows).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TransmissionReport {
     pub next_speeds: [f32; 2],
-    /// Assignment trials in the mechanical solve (candidate pricing reports its own work).
-    #[cfg(feature = "bitprobe")]
-    pub assignments_tried: usize,
-    /// Mechanical rows evaluated; candidate pricing is counted separately.
-    #[cfg(feature = "bitprobe")]
-    pub rows: usize,
     /// Each side's capacity-limited brake supplied the exact stop force: a held constraint.
     pub held: [bool; 2],
     /// A holding brake (a side's stop brake or the held mean path) met a stop beyond its
@@ -995,7 +985,6 @@ pub struct TransmissionReport {
     pub forces: [f32; 2],
     /// What of `forces` came through the engaged gear, no brake's share in it (N).
     pub gear_forces: [f32; 2],
-    pub rpm: f32,
     pub gear: u8,
     pub reverse: bool,
     pub shifting: bool,
@@ -1015,13 +1004,11 @@ pub struct TransmissionReport {
     pub locked: bool,
     /// The steering order turned nothing ([`SteerOrder::straight`]).
     pub straight: bool,
-    /// Combustion power capacity at the pre-tick operating point (W).
-    pub power_available: f32,
     /// What the engine burned ([`burn_share`]).
     pub burn: f32,
-    /// The last mechanical interval; its named work counters cover the enclosing tick.
-    #[cfg(feature = "bitprobe")]
-    pub(crate) bitprobe: TransmissionProbe,
+    /// What the brakes and the shaft, then the solver's contacts, did on the belts over the tick (J).
+    #[cfg(test)]
+    pub(crate) belt_work_j: f64,
 }
 
 impl TransmissionReport {
@@ -1131,7 +1118,7 @@ fn idle_catch_capacity(tp: &TransmissionParams, supply: DriveSupply) -> f32 {
 /// commanded launch speed while slipping, bounded by the clutch. A cut cannot reverse a free
 /// crank, so pricing uses the saturated catch floor. This shared price does not select a gear
 /// or change delivery.
-#[cfg(any(test, feature = "bitprobe"))]
+#[cfg(test)]
 pub(crate) fn price_driver_force(
     tp: &TransmissionParams,
     supply: DriveSupply,
@@ -1144,7 +1131,7 @@ pub(crate) fn price_driver_force(
     free_driver_force(tp, supply, shaft, gear, command, clutch).clamp(-capacity, capacity)
 }
 
-#[cfg(any(test, feature = "bitprobe"))]
+#[cfg(test)]
 fn free_driver_force(
     tp: &TransmissionParams,
     supply: DriveSupply,
@@ -1196,17 +1183,12 @@ pub(crate) fn coupled_mass(fp: &DriveConstruction) -> f32 {
 
 /// The Driver's force comparison resolution: cancellation in the crank acceleration follows
 /// `J·ω/h` over the solver interval, reflected through the gearbox, independently of weight.
-#[derive(bevy::prelude::Resource, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct DriverResolution {
-    pub(crate) crank_roundoff_share: f32,
+    crank_roundoff_share: f32,
 }
 
 impl DriverResolution {
-    /// The margin `M` a gear's spare must exceed (N).
-    pub(crate) fn margin_n(&self, tp: &TransmissionParams) -> f32 {
-        self.crank_roundoff_share * tp.roundoff_force_scale()
-    }
-
     pub(crate) fn load() -> Self {
         static DATA: std::sync::LazyLock<DriverResolution> = std::sync::LazyLock::new(|| {
             #[derive(serde::Deserialize)]
@@ -1225,7 +1207,7 @@ impl DriverResolution {
                 matches!(share.label, crate::provenance::Provenance::Resolution(_))
                     && share.value.is_finite()
                     && share.value > 0.0,
-                "{PATH}: crank_roundoff_share must be finite, positive and Resolution; remeasure the same-instant crank residual"
+                "{PATH}: crank_roundoff_share must be finite, positive and Resolution; derive it from the f32 rounding of the solved crank speed"
             );
             DriverResolution {
                 crank_roundoff_share: share.value,
@@ -1235,8 +1217,9 @@ impl DriverResolution {
     }
 }
 
+/// The margin `M` a gear's spare must exceed (N).
 pub(super) fn force_margin(tp: &TransmissionParams) -> f32 {
-    DriverResolution::load().margin_n(tp)
+    DriverResolution::load().crank_roundoff_share * tp.roundoff_force_scale()
 }
 
 /// Candidate acceleration price with the hull carried in the belt inertia, over one solver
@@ -1283,7 +1266,6 @@ pub(super) fn candidate_pull(
         }),
         throttle: command,
         steer: 0.0,
-        side_commands: [command; 2],
         speeds: [shaft; 2],
         reactions: [load * 0.5; 2],
         reaction_slopes: [0.0; 2],
@@ -1305,7 +1287,7 @@ pub(super) fn candidate_pull(
         ratio,
     };
     let [fuel, catch, drag] = engine_torques(tp, supply, omega, command);
-    let (report, _, _) = advance_rows(
+    let report = advance_rows(
         &price_construction,
         tp,
         &mut state,
@@ -1590,7 +1572,6 @@ pub(crate) struct MechanicalRows {
     /// The clutch rows, each with whether its clutch is closed rather than holding a belt; none with
     /// the crank off the shaft.
     clutches: Vec<(usize, bool)>,
-    tie: Option<usize>,
     stops: std::ops::Range<usize>,
 }
 
@@ -1665,7 +1646,7 @@ fn prepare_rows(
     }
     // The drive's own rows, what bounds the crank's impulse through them, and each output the crank
     // can overrun with the share of its brakes in use.
-    let (mut rows, clutches, tie, crank, outputs) = match order.path {
+    let (mut rows, clutches, crank, outputs) = match order.path {
         DrivePath::Tied {
             ratio, capacity_n, ..
         } => (
@@ -1677,7 +1658,6 @@ fn prepare_rows(
                 ),
             ],
             vec![(0, true)],
-            Some(1),
             guard,
             vec![(MEAN, shares[0].max(shares[1]))],
         ),
@@ -1732,7 +1712,6 @@ fn prepare_rows(
             (
                 rows,
                 clutches,
-                None,
                 // The main clutch is in series above both side clutches, so it bounds their sum.
                 Bounds {
                     lower: guard.lower.max(main.lower),
@@ -1784,7 +1763,6 @@ fn prepare_rows(
         limits,
         main,
         clutches,
-        tie,
         stops,
     }
 }
@@ -1796,12 +1774,11 @@ fn finish_rows(
     mechanical: &MechanicalRows,
     solved: &super::block::Solution,
     h: f32,
-) -> (TransmissionReport, f32, f32) {
+) -> TransmissionReport {
     let MechanicalRows {
         rows,
         main,
         clutches,
-        tie,
         stops,
         ..
     } = mechanical;
@@ -1851,35 +1828,24 @@ fn finish_rows(
     });
     let brakes_slide =
         stops.any(|i| solved.rows[i].impulse != 0.0 && rows[i].starts_sliding(&solved.speeds));
-    let steer_force = tie.map_or(0.0, |i| (solved.rows[i].impulse / dt) as f32);
-    let clutch_torque = -through / dt;
-    (
-        TransmissionReport {
-            next_speeds,
-            #[cfg(feature = "bitprobe")]
-            assignments_tried: solved.assignments_tried,
-            #[cfg(feature = "bitprobe")]
-            rows: rows.len(),
-            held,
-            brakes_slide,
-            forces,
-            gear_forces,
-            rpm: st.omega_e / RPM_TO_RAD,
-            gear: st.gear,
-            reverse: st.reverse,
-            shifting: controls.shifting,
-            pulling: controls.propulsive >= dead(),
-            turns_alone: controls.turns_alone,
-            drags_belt: controls.drags_belt,
-            judged: controls.judged,
-            driving,
-            locked,
-            straight: controls.order.straight(),
-            ..TransmissionReport::default()
-        },
-        clutch_torque as f32,
-        steer_force,
-    )
+    TransmissionReport {
+        next_speeds,
+        held,
+        brakes_slide,
+        forces,
+        gear_forces,
+        gear: st.gear,
+        reverse: st.reverse,
+        shifting: controls.shifting,
+        pulling: controls.propulsive >= dead(),
+        turns_alone: controls.turns_alone,
+        drags_belt: controls.drags_belt,
+        judged: controls.judged,
+        driving,
+        locked,
+        straight: controls.order.straight(),
+        ..TransmissionReport::default()
+    }
 }
 
 fn advance_rows(
@@ -1890,7 +1856,7 @@ fn advance_rows(
     crank_impulse: f64,
     warm: &mut WarmStart,
     h: f32,
-) -> (TransmissionReport, f32, f32) {
+) -> TransmissionReport {
     let mechanical = prepare_rows(fp, tp, st, controls, crank_impulse, h);
     let solved = mechanical.solve([0.0; 2], warm);
     finish_rows(st, controls, &mechanical, &solved, h)
@@ -2172,9 +2138,8 @@ fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32,
 }
 
 /// Engine force law at the starting crank speed: the crank's free impulse (N m s) over an
-/// interval of `h` s, the combustion power available (W) and the [`burn_share`]. Pedal, steering and
-/// shift matching request one fuel rack; idle catch and construction drag retain their own
-/// data-owned laws.
+/// interval of `h` s and the [`burn_share`]. Pedal, steering and shift matching request one fuel
+/// rack; idle catch and construction drag retain their own data-owned laws.
 #[expect(
     clippy::too_many_arguments,
     reason = "the free-impulse law's inputs: params, supply, the turn's crank speed, engagement, throttle, belt speed, ratio, crank speed and the interval"
@@ -2190,8 +2155,7 @@ fn crank_free(
     k: f32,
     omega_e: f32,
     h: f32,
-    #[cfg(feature = "bitprobe")] probe: &mut TransmissionProbe,
-) -> (f64, f32, f32) {
+) -> (f64, f32) {
     let matching = shifting.then(|| (m * k).max(tp.launch_omega(propulsive)));
     let asked = matching.into_iter().chain(turning).reduce(f32::max);
     let steer_fuel = asked.map_or(0.0, |omega| {
@@ -2204,27 +2168,10 @@ fn crank_free(
         steer_fuel
     };
 
-    let rpm = omega_e / RPM_TO_RAD;
     let torques = engine_torques(tp, supply, omega_e, u_fuel);
     let [tau_ind, tau_idle, tau_drag] = torques;
     let impulse = free_crank_impulse(tp, omega_e, tau_ind + tau_idle, tau_drag, h);
-
-    let p_avail = if supply.engine_in_action {
-        tp.torque_at(rpm) * omega_e.max(0.0)
-    } else {
-        0.0
-    };
-    #[cfg(feature = "bitprobe")]
-    {
-        probe.u_fuel = u_fuel * supply.served_task_rate();
-        probe.rpm = rpm;
-        probe.tau_idle = tau_idle;
-        probe.tau_induced = tau_ind;
-        probe.tau_drag = tau_drag;
-        probe.tau_free = (impulse / f64::from(h)) as f32;
-        probe.power_available = p_avail;
-    }
-    (impulse, p_avail, burn_share(tp, omega_e, torques))
+    (impulse, burn_share(tp, omega_e, torques))
 }
 
 /// The saturated catch protects only a nonnegative live crank. A cut's free crank cannot cross
@@ -2235,48 +2182,6 @@ fn idle_floor(tp: &TransmissionParams, supply: DriveSupply, omega_e: f32) -> Opt
     let point = (tp.engine.idle_rpm - engine_control().idle_guard_band_rpm.value) * RPM_TO_RAD;
     let [_, catch, drag] = engine_torques(tp, supply, point, 0.0);
     (omega_e >= 0.0 && catch > drag).then_some(point)
-}
-
-/// The input half of the optional drivetrain trace over an interval of `h` s, kept out of the
-/// physical solve.
-#[cfg(feature = "bitprobe")]
-fn input_probe(
-    st: &TransmissionState,
-    inp: &TransmissionInput,
-    m: f32,
-    d: f32,
-    h: f32,
-) -> TransmissionProbe {
-    TransmissionProbe {
-        throttle: inp.throttle,
-        steer: inp.steer,
-        side_commands: inp.side_commands,
-        speeds: inp.speeds,
-        reactions: inp.reactions,
-        dt: h,
-        mean_speed: m,
-        difference_speed: d,
-        sensed: inp.sensed.is_some(),
-        sensed_speed: inp.sensed.map_or(0.0, |s| s.speed),
-        sensed_resistance_n: inp.sensed.map_or(0.0, |s| s.resistance),
-        sensed_push_difference_n: inp.sensed.map_or(0.0, |s| s.push_difference),
-        omega_pre: st.omega_e,
-        ..Default::default()
-    }
-}
-
-/// The output half of the optional force trace. The operating point is signed shaft speed,
-/// reduction and delivered mean-axis force; recording it cannot mutate the physical solve.
-#[cfg(feature = "bitprobe")]
-fn force_probe(
-    tp: &TransmissionParams,
-    inp: &TransmissionInput,
-    (shaft, reduction, delivered, command): (f32, f32, f32, f32),
-    clutch: ClutchState,
-    probe: &mut TransmissionProbe,
-) {
-    probe.priced_force_n = price_driver_force(tp, inp.supply, shaft, reduction, command, clutch);
-    probe.delivered_force_n = delivered;
 }
 
 /// Consume one tick of the paid drive interruption.
@@ -2291,14 +2196,7 @@ fn advance_shift_window(st: &mut TransmissionState) -> bool {
 pub(crate) struct PreparedDrive {
     pub(crate) mechanical: MechanicalRows,
     controls: Controls,
-    power: f32,
     burn: f32,
-    #[cfg(feature = "bitprobe")]
-    omega_pre: f32,
-    #[cfg(feature = "bitprobe")]
-    ratio: f32,
-    #[cfg(feature = "bitprobe")]
-    probe: TransmissionProbe,
 }
 
 pub(crate) fn prepare_advance(
@@ -2323,19 +2221,9 @@ pub(crate) fn prepare_advance(
     let inp = &controls.input;
     let st = &state.transmission;
     let shaft = (controls.order).shaft_speed(controls.dir, inp.speeds);
-    #[cfg(feature = "bitprobe")]
-    let mut probe = input_probe(
-        st,
-        inp,
-        (inp.speeds[0] + inp.speeds[1]) * 0.5,
-        (inp.speeds[0] - inp.speeds[1]) * 0.5,
-        h,
-    );
     let ratio = tp.ratio(st.reverse, st.gear);
     let k = ratio / tp.sprocket_radius;
-    #[cfg(feature = "bitprobe")]
-    let omega_pre = st.omega_e;
-    let (impulse, power, burn) = crank_free(
+    let (impulse, burn) = crank_free(
         tp,
         inp.supply,
         match controls.order.power {
@@ -2349,26 +2237,16 @@ pub(crate) fn prepare_advance(
         k,
         st.omega_e,
         h,
-        #[cfg(feature = "bitprobe")]
-        &mut probe,
     );
     let mechanical = prepare_rows(fp, tp, st, &controls, impulse, h);
     PreparedDrive {
         mechanical,
         controls,
-        power,
         burn,
-        #[cfg(feature = "bitprobe")]
-        omega_pre,
-        #[cfg(feature = "bitprobe")]
-        ratio,
-        #[cfg(feature = "bitprobe")]
-        probe,
     }
 }
 
 pub(crate) fn finish_advance(
-    tp: &TransmissionParams,
     state: &mut DriveState,
     prepared: &PreparedDrive,
     solved: &super::block::Solution,
@@ -2377,75 +2255,11 @@ pub(crate) fn finish_advance(
     let PreparedDrive {
         ref mechanical,
         controls,
-        power,
         burn,
-        #[cfg(feature = "bitprobe")]
-        mut probe,
-        ..
     } = *prepared;
-    let inp = &controls.input;
     let st = &mut state.transmission;
-    let (mut report, clutch_torque, steer_force) =
-        finish_rows(st, &controls, mechanical, solved, h);
-    report.power_available = power;
+    let mut report = finish_rows(st, &controls, mechanical, solved, h);
     report.burn = burn;
-    #[cfg(feature = "bitprobe")]
-    {
-        let PreparedDrive {
-            omega_pre, ratio, ..
-        } = *prepared;
-        let mean = (inp.speeds[0] + inp.speeds[1]) * 0.5;
-        force_probe(
-            tp,
-            inp,
-            (
-                controls.dir * mean,
-                ratio,
-                controls.dir * (report.forces[0] + report.forces[1]),
-                controls.propulsive,
-            ),
-            st.clutch,
-            &mut probe,
-        );
-        probe.assignments_tried = report.assignments_tried;
-        probe.mechanical_assignments = report.assignments_tried;
-        probe.mechanical_rows = report.rows;
-        probe.mechanical_advances = 1;
-        probe.max_substep_assignments = report.assignments_tried;
-        probe.max_substep_rows = report.rows;
-        probe.direction = controls.dir;
-        probe.shaft_speed = controls.dir * mean;
-        probe.gear_reduction = ratio;
-        probe.k = ratio / tp.sprocket_radius;
-        probe.omega_idle = tp.engine.idle_rpm * RPM_TO_RAD;
-        probe.omega_floor = if st.launch != LaunchState::Locked && controls.propulsive >= dead() {
-            tp.launch_omega(controls.propulsive)
-        } else {
-            idle_floor(tp, inp.supply, omega_pre).unwrap_or(0.0)
-        };
-        probe.locked = report.locked;
-        probe.shifting = controls.shifting;
-        probe.engaged = st.clutch != ClutchState::Out;
-        probe.tau_c = clutch_torque;
-        probe.clutch_force_n = controls.dir * probe.k * clutch_torque;
-        probe.steering_force_n = steer_force;
-        probe.lambda = steer_force;
-        probe.j = [0.5, -0.5];
-        probe.omega_integrated = st.omega_e;
-        probe.omega_end = st.omega_e;
-        probe.forces = report.forces;
-        probe.next_speeds = report.next_speeds;
-        let powers =
-            [0, 1].map(|i| report.forces[i] * (inp.speeds[i] + report.next_speeds[i]) * 0.5);
-        probe.power_left = powers[0];
-        probe.power_right = powers[1];
-        probe.power_positive = powers.iter().map(|p| p.max(0.0)).sum();
-        probe.power_negative = powers.iter().map(|p| (-p).max(0.0)).sum();
-        probe.power_net = powers.iter().sum();
-        report.bitprobe = probe;
-    }
-    #[cfg(not(feature = "bitprobe"))]
-    let _ = (tp, inp, clutch_torque, steer_force);
     for (phase, speed) in state.phases.iter_mut().zip(state.speeds) {
         *phase += f64::from(speed * h);
     }
@@ -2464,7 +2278,7 @@ pub(crate) fn advance(
 ) -> TransmissionReport {
     let prepared = prepare_advance(fp, tp, state, orders, h);
     let solved = prepared.mechanical.solve(contacts, warm);
-    finish_advance(tp, state, &prepared, &solved, h)
+    finish_advance(state, &prepared, &solved, h)
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ use super::shade::Shades;
 use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::geometry_lod::SourceDetail;
+use crate::kind::livery::WornPaint;
 use crate::kind::{Kind, KindId, Look, Looks};
 use crate::render_policy::VisualScope;
 use crate::track::resting::RestingBelts;
@@ -29,20 +30,23 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Update, set_down.run_if(in_state(Flow::Lobby)));
 }
 
-/// Set the picked tank down in place of another. Every look is made before the start screen shows,
-/// since the warm-up draws them all, so the scene lands in this frame and no frame shows the stand
-/// empty.
+/// Set the picked tank down in place of another, in the paint picked for it. Every look is made
+/// before the start screen shows, since the warm-up draws them all, so the scene lands in this frame
+/// and no frame shows the stand empty.
 fn set_down(
     garage: Res<Garage>,
     looks: Res<Looks>,
     places: Res<Places>,
     shades: Res<Shades>,
-    standing: Query<(Entity, &Kind), With<OnStand>>,
+    standing: Query<(Entity, &Kind, &WornPaint), With<OnStand>>,
     mut commands: Commands,
 ) {
     let picked = garage.tank();
-    for (tank, kind) in &standing {
+    for (tank, kind, worn) in &standing {
         if kind.id() == picked.id() {
+            if *worn != garage.paint() {
+                commands.entity(tank).insert(garage.paint());
+            }
             return;
         }
         commands.entity(tank).despawn();
@@ -52,6 +56,7 @@ fn set_down(
         OnStand,
         FlowScoped(Flow::Lobby),
         picked.share(),
+        garage.paint(),
         looks.view(picked),
         VisualScope::GARAGE_SOLID,
         SourceDetail,

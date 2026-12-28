@@ -6,7 +6,7 @@
 //! platform, and each stage's tests bake twice and compare.
 //!
 //! Run a stage through the build queue, in the agent feature set so the game library compiles once:
-//! `scripts/serial-cargo run -p overmatch-tools --features overmatch/dev_ui,overmatch/bitprobe --bin
+//! `scripts/serial-cargo run -p overmatch-tools --features overmatch/dev_ui --bin
 //! <stage>`.
 
 use std::path::{Path, PathBuf};

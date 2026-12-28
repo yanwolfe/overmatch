@@ -453,7 +453,7 @@ describe("bounded archive redaction", () => {
 
 	it("configuration names and netcode diagnostics survive value redaction for the operator", () => {
 		// hosting.rs ConfigError::Display and the vendored server.rs whitelist info! shape.
-		const configError = "fatal: OVERMATCH_CAPACITY: expected an integer from 1 to 256";
+		const configError = "fatal: OVERMATCH_CAPACITY: expected a positive integer";
 		const netcode = "server ignored connection request. server address not in connect token whitelist token_addresses=[192.0.2.1:5888] server_addr=192.0.2.2:5888";
 		const { log } = sanitizedTail([configError, netcode, "Netcode error: InvalidToken(InvalidVersion)", "request token=opaque-value rejected: expired", "OVERMATCH_API=value"].join("\n"), "");
 		expect(log).toContain(configError);

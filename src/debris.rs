@@ -5,48 +5,43 @@
 //! with [`DebrisPiece`]; its colliders are the body's own ([`RigidBodyColliders`]). Paths below
 //! are under `vendor/avian3d-0.8.0-overmatch/src/`.
 //!
-//! REST IS AVIAN'S ISLAND SLEEP, THEN A FREEZE. A piece spawns a dynamic body. Avian 0.8 links
-//! dynamic bodies through touching contacts into islands and puts an island to sleep once every
-//! member has passed its rest test for `TimeToSleep`: either both velocity thresholds pass or
+//! REST IS AVIAN'S ISLAND SLEEP. A piece is a dynamic body from spawn to retirement. Avian 0.8
+//! links dynamic bodies through touching contacts into islands and puts an island to sleep once
+//! every member has passed its rest test for `TimeToSleep`: either both velocity thresholds pass or
 //! kinetic energy per mass is below the linear rest-speed energy (see the vendor's
 //! `OVERMATCH_PATCH.md`). A sleeping body leaves the solver and keeps its mass, so what touches it
-//! next meets finite mass. Only its touching contact pairs move to the sleeping set the narrow
-//! phase skips (`dynamics/solver/islands/sleeping.rs`, `sleep_islands`); a pair that overlaps in
-//! bounds without touching stays active and its inputs are checked every tick
-//! (`collision/narrow_phase/system_param.rs`, `update_contacts`). A sleeping island of pieces alone
-//! that rests on fixed matter turns static, and turns dynamic again before anything can touch it
-//! or as its support changes ([`freeze`]). An awake body that starts touching a sleeping one queues
-//! its island's wake at solver start (`dynamics/solver/plugin.rs`, `apply_contact_status_changes`),
-//! as does a body or a body's collider of that island going (`collision/narrow_phase/mod.rs`,
-//! `remove_body_on`, `remove_collider_on`). An island sleeps whole: a piece touching an awake body
-//! that is no piece (a driven tank) shares its island and stays awake while it touches, with every
-//! piece that touches it in turn. A tank's belts set their forces with `Forces::non_waking`
-//! (`dynamics/rigid_body/forces/query_data.rs`); its pass alone judges whether it rests
-//! (`track::contact`, Close), so a parked tank rests with its pile whatever carries it, and drive
-//! demand or a drivetrain step that no longer holds its belts ends that rest
+//! next meets finite mass. Its pairs with bodies that rest or cannot move, touching or not, leave
+//! the narrow phase until it wakes (`dynamics/solver/islands/sleeping.rs`, `SleepIslands`); what
+//! that costs a struck or pushed piece is the construction design's to say
+//! (`.agents/docs/design/construction-destruction.md`, "Rubble settlement and the cap"). An awake
+//! body that starts touching a sleeping one queues its island's wake at solver start
+//! (`dynamics/solver/plugin.rs`, `apply_contact_status_changes`). An island sleeps whole: a piece
+//! touching an awake body that is no piece (a driven tank) shares its island and stays awake while
+//! it touches, with every piece that touches it in turn. A tank's belts set their forces with
+//! `Forces::non_waking` (`dynamics/rigid_body/forces/query_data.rs`); its pass alone judges whether
+//! it rests (`track::contact`, Close), so a parked tank rests with its pile whatever carries it,
+//! and drive demand or a drivetrain step that no longer holds its belts ends that rest
 //! (`track::sim::wake_driven_tanks`, and Close).
 //!
-//! THE WAKES AVIAN LACKS. Avian wakes no body when a support with no dynamic body of its own goes,
-//! is disabled or moves (the TODO in `collision/narrow_phase/mod.rs`, `remove_collider`), so a
-//! construction chunk turned to dust under a sleeping piece would leave it hanging. The rule wakes
-//! every sleeping body, a piece or any other (a launched turret), that touches a support, and every
-//! resting tank whose sampled support stands on it (no collider pair records a sampled support;
-//! the belts' pass indexes it for [`Rest::support_changed`]), for each way a support can change: it
-//! exists, is enabled, is solid, and has a pose, a shape, layers and a body type. The support:
-//! * goes ([`wake_on_collider_gone`]: `Discard` runs before avian's `Remove` drops the pairs);
-//! * goes with its body, or its body changes type ([`wake_on_body_gone`]: a static root despawned
-//!   with child colliders, whose pairs avian's `Remove<RigidBody>` drops before the children's
-//!   queued despawn; a type switch is an insert, which discards the old type);
-//! * is disabled, turns sensor or loses its body to a disable ([`wake_on_collider_disabled`],
-//!   [`wake_on_collider_sensed`], [`wake_on_body_disabled`]): avian may drop the pairs in an `Add`
-//!   observer that Bevy runs before these, so they read bounds instead ([`Unheld`]);
-//! * changes in place ([`wake_on_static_moved`]: a collider of a static body or of none re-posed,
-//!   by its own [`Position`] or [`Rotation`] or by its body's, reshaped or re-layered), read inside
-//!   the step before the broad phase, while the last step's pairs still stand. It relies on the
-//!   game-owned child-pose writer (`avian_ext::child_poses`) writing a child collider's pose only when its
-//!   bits change, and on avian rescaling a collider only when its scale changes
-//!   (`collision/collider/backend.rs`, `update_collider_scale`): a writer that rewrote either
-//!   every step would wake every sleeper touching a construction every step.
+//! THE WAKES A SUPPORT OWES. A construction chunk turned to dust must not leave a piece hanging.
+//! Avian wakes what sleeps on a collider that stops holding it. One that goes, is disabled or turns
+//! sensor, or whose body goes, is disabled or switches type, loses its pairs
+//! (`collision/narrow_phase/mod.rs`, `remove_collider_on`, `remove_body_on`), and the next step,
+//! before its broad phase, wakes the island of each that touched (`dynamics/solver/plugin.rs`,
+//! `apply_contact_status_changes` in `PhysicsStepSystems::First`). The game owes three more:
+//! * a support that joins another body: [`crate::collider_rehome`] disables and enables the
+//!   collider, which drops its pairs, so that rule is this wake too;
+//! * a support that changes in place ([`wake_on_static_moved`]: a collider of a static body or of
+//!   none re-posed, by its own [`Position`] or [`Rotation`] or by its body's, reshaped or
+//!   re-layered) keeps its pairs. The rule reads it inside the step before the broad phase, while
+//!   the last step's pairs still stand. It relies on the game-owned child-pose writer
+//!   (`avian_ext::child_poses`) writing a child collider's pose only when its bits change, and on
+//!   avian rescaling a collider only when its scale changes (`collision/collider/backend.rs`,
+//!   `update_collider_scale`): a writer that rewrote either every step would wake every sleeper
+//!   touching a construction every step;
+//! * a resting tank's sampled support is no collider pair, so the game answers every way it can
+//!   change ([`Rest::support_changed`]; [`wake_on_collider_lost`], [`wake_on_body_lost`] and
+//!   [`wake_on_static_moved`]).
 //!
 //! A moving support needs none of these: a tank's pass never finds it at rest on one, and a body
 //! it carries through a pair shares its island.
@@ -60,11 +55,9 @@
 //! and every split partitions its owned chunks, so live construction bodies never exceed the map's
 //! breakable chunks. The construction design owns the retained carriers' bound and the split model.
 //! Awake pieces are the ones in the solver. A sleeping piece's own per-tick cost is unpriced; a
-//! hosted drive prices the pile under resting tanks (`scripts/aws/drive/e3-park-on.json`). A frozen
-//! piece has no pair with fixed matter.
+//! hosted drive prices the pile under resting tanks (`scripts/aws/drive/e3-park-on.json`).
 
 pub(crate) mod crumble;
-pub(crate) mod freeze;
 pub(crate) mod launch;
 pub(crate) mod press;
 
@@ -106,7 +99,7 @@ impl PresentationClock {
 #[require(press::Strength)]
 pub(crate) struct DebrisPiece;
 
-/// The sleeping bodies a support carries (module doc).
+/// The sleeping bodies a support that changed in place carries (module doc).
 #[derive(bevy::ecs::system::SystemParam)]
 struct Carried<'w, 's> {
     contacts: Res<'w, ContactGraph>,
@@ -132,109 +125,34 @@ impl Carried<'_, '_> {
     }
 }
 
-/// A collider about to go: every sleeping body it carries wakes (module doc).
-fn wake_on_collider_gone(
-    gone: On<Discard<ColliderMarker>>,
-    carried: Carried,
+/// A collider that goes, is disabled or turns sensor: the resting tanks whose sampled support
+/// stands on it wake (module doc).
+fn wake_on_collider_lost<E: EventPattern<Event: EntityEvent>>(
+    lost: On<E>,
+    rest: Rest,
     mut commands: Commands,
 ) {
-    carried.wake(gone.entity, &mut commands);
+    rest.support_changed(lost.event_target(), &mut commands);
 }
 
-/// A body about to go or change type: every sleeping body any of its colliders carries wakes
-/// (module doc). A body without attached colliders carries nothing.
-fn wake_on_body_gone(
-    gone: On<Discard<RigidBody>>,
+/// A body that switches type or is disabled: the resting tanks whose sampled support stands on any
+/// of its colliders wake (module doc). A body without attached colliders carries nothing.
+fn wake_on_body_lost<E: EventPattern<Event: EntityEvent>>(
+    lost: On<E>,
     bodies: Query<&RigidBodyColliders>,
-    carried: Carried,
+    rest: Rest,
     mut commands: Commands,
 ) {
-    for collider in bodies.get(gone.entity).into_iter().flatten() {
-        carried.wake(collider, &mut commands);
-    }
-}
-
-/// The sleeping bodies near a collider that holds nothing up any more, read by bounds (module
-/// doc).
-#[derive(bevy::ecs::system::SystemParam)]
-struct Unheld<'w, 's> {
-    aabbs: Query<'w, 's, &'static ColliderAabb>,
-    spatial: SpatialQuery<'w, 's>,
-    collider_of: Query<'w, 's, &'static ColliderOf>,
-    config: Res<'w, NarrowPhaseConfig>,
-    carried: Carried<'w, 's>,
-}
-
-impl Unheld<'_, '_> {
-    /// Wake every sleeping body with a collider whose bounds come within avian's contact tolerance
-    /// of `collider`'s, and every resting tank its sampled support carries.
-    ///
-    /// Serial, in the observer: the wake must be visible to every reader of sleep state after the
-    /// flush that removed the support ([`freeze`] after the splits, the driving pass, the next
-    /// step), and those readers follow different flushes; a body still asleep past that flush can
-    /// be frozen over support it no longer has. The work is one AABB query per removed support,
-    /// over the colliders within its bounds; a sensor spawned with its collider holds avian's empty
-    /// bound until the step computes one, and finds nothing.
-    fn wake(&self, collider: Entity, commands: &mut Commands) {
-        let aabb = self
-            .aabbs
-            .get(collider)
-            .expect("a support is a collider, which carries its bounds");
-        let grown = ColliderAabb::from_min_max(
-            aabb.min - Vec3::splat(self.config.contact_tolerance),
-            aabb.max + Vec3::splat(self.config.contact_tolerance),
-        );
-        self.spatial
-            .aabb_intersections_with_aabb_callback(grown, |other| {
-                if let Ok(&ColliderOf { body }) = self.collider_of.get(other)
-                    && self.carried.sleeping.contains(body)
-                {
-                    commands.entity(body).try_remove::<Sleeping>();
-                }
-                true
-            });
-        self.carried.rest.support_changed(collider, commands);
-    }
-}
-
-/// A collider disabled: what it carried wakes (module doc).
-fn wake_on_collider_disabled(
-    disabled: On<Add<ColliderDisabled>>,
-    unheld: Unheld,
-    mut commands: Commands,
-) {
-    unheld.wake(disabled.entity, &mut commands);
-}
-
-/// A collider turned sensor: what it carried wakes (module doc). A `Sensor` marks a collider;
-/// on any other entity avian reads nothing of it.
-fn wake_on_collider_sensed(sensed: On<Add<Sensor>>, unheld: Unheld, mut commands: Commands) {
-    if unheld.aabbs.contains(sensed.entity) {
-        unheld.wake(sensed.entity, &mut commands);
-    }
-}
-
-/// A body disabled: what each of its colliders carried wakes (module doc). A body without
-/// attached colliders carries nothing.
-fn wake_on_body_disabled(
-    disabled: On<Add<RigidBodyDisabled>>,
-    bodies: Query<&RigidBodyColliders>,
-    unheld: Unheld,
-    mut commands: Commands,
-) {
-    for collider in bodies.get(disabled.entity).into_iter().flatten() {
-        unheld.wake(collider, &mut commands);
+    for collider in bodies.get(lost.event_target()).into_iter().flatten() {
+        rest.support_changed(collider, &mut commands);
     }
 }
 
 /// Every collider of a static body or of none re-posed, reshaped or re-layered since the last step:
-/// every sleeping body it carries wakes (module doc), and each frozen island depending on any of
-/// them is judged at this step's thaw ([`freeze`]). One pass on the compute pool reads each
-/// collider's change ticks, selects the changed ones and wakes what they carry; the notes commit
-/// after it, and the thaw reads them as a set, so their order decides nothing. The pass dispatches
-/// every step whatever it finds (bevy_ecs 0.20.1 `QueryParIter`): MEASURED on the M4 server with
-/// nothing changed, 9 to 13 µs more per tick in the physics schedule's own systems than a serial
-/// scan (one tank parked on a pile and on flat ground); unmeasured on the hosted allocation.
+/// every sleeping body it carries wakes (module doc). The parallel pass dispatches every step
+/// whatever it finds (bevy_ecs 0.20.1 `QueryParIter`): MEASURED on the M4 server with nothing
+/// changed, 9 to 13 µs more per tick in the physics schedule's own systems than a serial scan
+/// (one tank parked on a pile and on flat ground); unmeasured on the hosted allocation.
 fn wake_on_static_moved(
     changed: Query<
         (Entity, Option<&ColliderOf>),
@@ -250,22 +168,15 @@ fn wake_on_static_moved(
     >,
     bodies: Query<&RigidBody>,
     carried: Carried,
-    mut islands: ResMut<freeze::FrozenIslands>,
     commands: ParallelCommands,
-    mut moved: Local<bevy::utils::Parallel<Vec<Entity>>>,
 ) {
-    let notes = &*moved;
     changed.par_iter().for_each(|(collider, of)| {
         // A collider with no body is static to the solver, and the belt's sampling reads it as
         // one (`track::contact::rubble::RubbleQuery`); a moving body's colliders move with it.
         if of.is_none_or(|of| bodies.get(of.body).is_ok_and(RigidBody::is_static)) {
             commands.command_scope(|mut commands| carried.wake(collider, &mut commands));
-            notes.scope(|notes| notes.push(collider));
         }
     });
-    for collider in moved.iter_mut().flat_map(|notes| notes.drain(..)) {
-        islands.changed_in_place(collider);
-    }
 }
 
 /// Why a piece leaves the simulation.
@@ -389,15 +300,15 @@ fn assert_tanks_above_floor(
 
 /// Mount the rule.
 pub(crate) fn sim_plugin(app: &mut App) {
-    freeze::sim_plugin(app);
     // Without the belts' pass no tank samples a support, and the index stays empty.
     crate::track::contact::mount_rest(app);
     app.init_resource::<crate::map::MapManifest>()
-        .add_observer(wake_on_collider_gone)
-        .add_observer(wake_on_body_gone)
-        .add_observer(wake_on_collider_disabled)
-        .add_observer(wake_on_collider_sensed)
-        .add_observer(wake_on_body_disabled)
+        .add_observer(wake_on_collider_lost::<Remove<ColliderMarker>>)
+        .add_observer(wake_on_collider_lost::<Add<ColliderDisabled>>)
+        .add_observer(wake_on_collider_lost::<Add<Sensor>>)
+        // A switched type is an insert, which discards the old one and removes nothing.
+        .add_observer(wake_on_body_lost::<Discard<RigidBody>>)
+        .add_observer(wake_on_body_lost::<Add<RigidBodyDisabled>>)
         .add_systems(
             PhysicsSchedule,
             wake_on_static_moved
@@ -439,6 +350,8 @@ mod tests {
             bevy::transform::TransformPlugin,
             AssetPlugin::default(),
             crate::offline_physics(),
+            // The server's rule for a collider that changes body, one of a support's wakes.
+            crate::collider_rehome::plugin,
             sim_plugin,
         ))
         .init_asset::<Mesh>()
@@ -569,94 +482,111 @@ mod tests {
             .expect("the body came to rest and slept within 10 s");
     }
 
-    /// The same cube with no [`DebrisPiece`]: a launched turret's stand-in, which sleeps where a
-    /// piece would freeze (fixture data).
+    /// The same cube with no [`DebrisPiece`]: a launched turret's stand-in (fixture data).
     pub(super) fn other_body(app: &mut App, at: Vec3) -> Entity {
         let body = piece(app, at);
         app.world_mut().entity_mut(body).remove::<DebrisPiece>();
         body
     }
 
-    /// `resting`, asleep on a support at 1 m that `go` has just taken away: awake in the tick
-    /// after, and fallen below the support's top within 16 more.
-    pub(super) fn wakes_and_falls(app: &mut App, resting: Entity) {
+    /// `resting`, asleep on a support at 1 m that has just changed as `change` says: awake in the
+    /// tick after, and fallen below the support's top within 16 more.
+    pub(super) fn wakes_and_falls(app: &mut App, resting: Entity, change: &str) {
         app.update();
-        assert!(app.world().get::<Sleeping>(resting).is_none(), "it woke");
+        assert!(
+            app.world().get::<Sleeping>(resting).is_none(),
+            "it wakes as its support {change}"
+        );
         for _ in 0..16 {
             app.update();
         }
         assert!(
             app.world().get::<Position>(resting).unwrap().0.y < 1.1,
-            "it falls"
+            "it falls as its support {change}"
         );
     }
 
-    /// A SLEEPING BODY WAKES WHEN WHAT IT RESTS ON GOES: a body that is no piece (a launched
-    /// turret) asleep on a static slab wakes in the tick after the slab despawns (a chunk turned to
-    /// dust under it) and falls. Avian wakes nothing for a static collider's removal, so a mutant
-    /// that drops [`wake_on_collider_gone`] leaves the body hanging where the slab was.
+    /// NOTHING SLEEPS IN THE AIR: a stack asleep on a static support, a body that is no piece
+    /// under one that is, wakes whole in the tick after the support stops holding it, whichever way
+    /// it does, and falls. Each row has one wake behind it (module doc, THE WAKES A SUPPORT OWES):
+    /// [`wake_on_static_moved`] for "is reshaped", "is re-layered" and "moves with its root",
+    /// `collider_rehome` for "leaves its root", avian's own for the others. Fixture: the support is
+    /// the child collider of a static root, its top at 1 m.
     #[test]
-    fn a_sleeping_body_wakes_when_its_support_goes() {
-        let mut app = settling(Vec3::NEG_Y * 9.81);
-        let support = slab(&mut app, 1.0);
-        let resting = other_body(&mut app, Vec3::Y * 1.25);
-        until_asleep(&mut app, resting);
-        app.world_mut().entity_mut(support).despawn();
-        wakes_and_falls(&mut app, resting);
-    }
-
-    /// A SLEEPING BODY WAKES WHEN ITS SUPPORT'S STATIC ROOT GOES WITH IT: a body asleep on a slab
-    /// that is the child collider of a static root wakes when the root is despawned, and falls.
-    /// The children's despawn is queued after avian's `Remove<RigidBody>` has dropped their pairs,
-    /// so a mutant that drops [`wake_on_body_gone`] leaves the body hanging.
-    #[test]
-    fn a_sleeping_body_wakes_when_its_supports_root_goes() {
-        let mut app = settling(Vec3::NEG_Y * 9.81);
-        let at = Vec3::new(0.0, 0.5, 0.0);
-        let root = app
-            .world_mut()
-            .spawn((
-                Transform::from_translation(at),
-                Position(at),
-                RigidBody::Static,
-            ))
-            .id();
-        app.world_mut().spawn((
-            ChildOf(root),
-            Transform::IDENTITY,
-            Collider::cuboid(20.0, 1.0, 20.0),
-            CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
-        ));
-        let resting = other_body(&mut app, Vec3::Y * 1.25);
-        until_asleep(&mut app, resting);
-        app.world_mut().entity_mut(root).despawn();
-        wakes_and_falls(&mut app, resting);
-    }
-
-    /// Avian wakes no body for a static collider's move; without [`wake_on_static_moved`] a piece
-    /// stays hanging when the tree trunk under it moves.
-    #[test]
-    fn a_sleeping_body_wakes_when_its_support_moves() {
-        let mut app = settling(Vec3::NEG_Y * 9.81);
-        let support = slab(&mut app, 1.0);
-        let resting = other_body(&mut app, Vec3::Y * 1.25);
-        until_asleep(&mut app, resting);
-        app.world_mut().get_mut::<Position>(support).unwrap().0 += Vec3::NEG_Y;
-        wakes_and_falls(&mut app, resting);
-    }
-
-    /// A SLEEPING BODY WAKES WHEN ITS SUPPORT IS DISABLED: a body asleep on a static slab wakes
-    /// when the slab takes `ColliderDisabled`, and falls through it. Avian drops the slab's pairs
-    /// and wakes no other body, so a mutant that drops [`wake_on_collider_disabled`] leaves the
-    /// body hanging over a slab it no longer meets.
-    #[test]
-    fn a_sleeping_body_wakes_when_its_support_is_disabled() {
-        let mut app = settling(Vec3::NEG_Y * 9.81);
-        let support = slab(&mut app, 1.0);
-        let resting = other_body(&mut app, Vec3::Y * 1.25);
-        until_asleep(&mut app, resting);
-        app.world_mut().entity_mut(support).insert(ColliderDisabled);
-        wakes_and_falls(&mut app, resting);
+    fn what_sleeps_on_a_support_falls_however_the_support_goes() {
+        type Change = fn(&mut World, Entity, Entity);
+        let changes: [(&str, Change); 10] = [
+            ("goes", |world, support, _| {
+                world.despawn(support);
+            }),
+            ("goes with its root", |world, _, root| {
+                world.despawn(root);
+            }),
+            ("is disabled", |world, support, _| {
+                world.entity_mut(support).insert(ColliderDisabled);
+            }),
+            ("turns sensor", |world, support, _| {
+                world.entity_mut(support).insert(Sensor);
+            }),
+            ("is reshaped", |world, support, _| {
+                *world.get_mut::<Collider>(support).unwrap() = Collider::cuboid(20.0, 0.2, 20.0);
+            }),
+            ("is re-layered", |world, support, _| {
+                world
+                    .entity_mut(support)
+                    .insert(CollisionLayers::new([Layer::Terrain], LayerMask::NONE));
+            }),
+            ("moves with its root", |world, _, root| {
+                world.get_mut::<Position>(root).unwrap().0 += Vec3::NEG_Y;
+            }),
+            ("has its root disabled", |world, _, root| {
+                world.entity_mut(root).insert(RigidBodyDisabled);
+            }),
+            ("has its root turn dynamic", |world, _, root| {
+                world.entity_mut(root).insert(RigidBody::Dynamic);
+            }),
+            (
+                "leaves its root for a falling body",
+                |world, support, root| {
+                    let at = *world.get::<Position>(root).unwrap();
+                    let body = world
+                        .spawn((Transform::from_translation(at.0), at, RigidBody::Dynamic))
+                        .id();
+                    world.entity_mut(support).insert(ChildOf(body));
+                },
+            ),
+        ];
+        for (change, apply) in changes {
+            let mut app = settling(Vec3::NEG_Y * 9.81);
+            let at = Vec3::Y * 0.5;
+            let root = app
+                .world_mut()
+                .spawn((
+                    Transform::from_translation(at),
+                    Position(at),
+                    RigidBody::Static,
+                ))
+                .id();
+            let support = app
+                .world_mut()
+                .spawn((
+                    ChildOf(root),
+                    Transform::IDENTITY,
+                    Collider::cuboid(20.0, 1.0, 20.0),
+                    CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
+                ))
+                .id();
+            let lower = other_body(&mut app, Vec3::Y * 1.21);
+            let upper = piece(&mut app, Vec3::Y * 1.62);
+            until_asleep(&mut app, upper);
+            let top = app.world().get::<Position>(upper).unwrap().0.y;
+            apply(app.world_mut(), support, root);
+            wakes_and_falls(&mut app, lower, change);
+            assert!(
+                app.world().get::<Position>(upper).unwrap().0.y < top - 0.1,
+                "the whole stack falls as its support {change}"
+            );
+        }
     }
 
     /// A BODY THAT TRULY DISTURBS A SLEEPING BODY WAKES IT AND MEETS FINITE MASS: a hovering body
@@ -664,7 +594,7 @@ mod tests {
     /// finds it awake and moving in the first tick the two touch, and pushes it. No game code runs
     /// here: this is the tripwire on avian's wake-on-touch (`collision/narrow_phase/system_param.rs:
     /// 247-261`, `dynamics/solver/islands/mod.rs:964-966`) that a sleeping piece or launched
-    /// turret rests on, and the one test of it; a frozen piece thaws earlier, by reach ([`freeze`]).
+    /// turret rests on, and the one test of it.
     #[test]
     fn a_body_that_touches_a_sleeping_body_wakes_and_pushes_it() {
         for mover_is_a_piece in [false, true] {

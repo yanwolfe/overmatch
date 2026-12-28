@@ -3,7 +3,7 @@
 //! stops, stands and shoots. A diagnosis instrument, run on demand, before and after a change of
 //! the grip law:
 //!
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe turn_probe -- --ignored --nocapture`
+//! `scripts/serial-cargo test --lib --features dev_ui turn_probe -- --ignored --nocapture`
 //!
 //! Each turn case prints one `TURNPROBE {json}` line: the rig's constants, the per-tick series of
 //! the run-up's last second, the steer hold and the release, the per-station force sums and each
@@ -54,23 +54,6 @@ const BINS: usize = 12;
 fn rung(kind: &Kind, eighths: u8) -> u8 {
     let gears = kind.drivetrain().trans().gears_fwd.len() as u8;
     (gears * eighths).div_ceil(8)
-}
-
-#[cfg(all(feature = "bitprobe", feature = "dev_ui"))]
-pub(super) fn measure_drive_cost(kind: &Kind, run: usize) {
-    let (low, mid) = (rung(kind, 2), rung(kind, 4));
-    for case in [
-        flat_case(Some(low), 1.0, &format!("cost g{low} tight")),
-        flat_case(Some(mid), 1.0 / 3.0, &format!("cost g{mid} wide")),
-        flat_case(None, 1.0, "cost neutral pivot"),
-    ] {
-        let mut bed = settled(kind, &case.ground);
-        if let Some(gear) = case.gear {
-            run_up_to(&mut bed, gear, |_| {});
-        }
-        let label = format!("{} {}", kind.id(), case.label);
-        bed.measure_drive_cost(&label, run, case.throttle, case.steer);
-    }
 }
 
 #[derive(Clone)]
@@ -513,7 +496,6 @@ fn run(kind: &Kind, case: &Case) {
         "series": series.cols,
     });
     println!("TURNPROBE {line}");
-    bed.assignment_work.print(&case.label);
 }
 
 /// Straight full throttle from rest on the level grid until the top gear has held `CRUISE_S`:
@@ -794,7 +776,6 @@ fn brake_stop(kind: &Kind, gear: u8) {
         "peak_reverse_mm_s": -reverse_speed * 1e3,
     });
     println!("TURNPROBE-BRAKE {line}");
-    bed.assignment_work.print("brake");
 }
 
 /// The shipped map's ground under candidate drops: (x, z, mean slope rad, roughness m), where

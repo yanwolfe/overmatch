@@ -306,9 +306,9 @@ impl Loadtest {
                 let falls = body.live.state.fate.iter().filter(|&&fate| fate == crate::construction::fracture::Fate::Fallen).count();
                 // A construction with no dust events has a zero census.
                 let dust = dust_by_construction.get(&id.ordinal).copied().unwrap_or(0);
-                // A target with no loose bodies has zero awake, sleeping and frozen groups.
-                let Rest { awake, sleeping, frozen } = rest.get(&id.ordinal).copied().unwrap_or_default();
-                json!({"id": id.id, "falls": falls, "dust": dust, "chunks": body.kind.layout.chunks.len(), "awake": awake, "sleeping": sleeping, "frozen": frozen})
+                // A target with no loose bodies has zero awake and sleeping groups.
+                let Rest { awake, sleeping } = rest.get(&id.ordinal).copied().unwrap_or_default();
+                json!({"id": id.id, "falls": falls, "dust": dust, "chunks": body.kind.layout.chunks.len(), "awake": awake, "sleeping": sleeping})
             })
             .collect();
         let (elapsed, next) = match &self.state {
@@ -323,36 +323,26 @@ impl Loadtest {
     }
 }
 
-/// The loose bodies of constructions, each awake, asleep or frozen (`crate::debris::freeze`).
-pub(super) type LoosePieces<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Piece,
-        Has<Sleeping>,
-        Has<crate::debris::freeze::Frozen>,
-    ),
-    With<crate::debris::DebrisPiece>,
->;
+/// The loose bodies of constructions, each awake or asleep.
+pub(super) type LoosePieces<'w, 's> =
+    Query<'w, 's, (&'static Piece, Has<Sleeping>), With<crate::debris::DebrisPiece>>;
 
 /// One construction's loose bodies by rest state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Rest {
     awake: usize,
     sleeping: usize,
-    frozen: usize,
 }
 
 /// Only physical loose bodies own matter; replicated pose carriers repeat metadata.
 fn rest_counts(pieces: &LoosePieces) -> BTreeMap<u16, Rest> {
     let mut rest = BTreeMap::<u16, Rest>::new();
-    for (piece, sleeping, frozen) in pieces {
+    for (piece, sleeping) in pieces {
         let counts = rest.entry(piece.construction).or_default();
-        match (sleeping, frozen) {
-            (false, false) => counts.awake += 1,
-            (true, false) => counts.sleeping += 1,
-            (false, true) => counts.frozen += 1,
-            (true, true) => unreachable!("a frozen piece is static, and no static body sleeps"),
+        if sleeping {
+            counts.sleeping += 1;
+        } else {
+            counts.awake += 1;
         }
     }
     rest
@@ -544,13 +534,12 @@ mod tests {
     use crate::net::battle::BattlePhase;
 
     /// Operators rely on per-instance rest counts excluding repeated network metadata and
-    /// retaining awake, sleeping and frozen authority bodies, even when an island mixes targets.
+    /// retaining awake and sleeping authority bodies, even when an island mixes targets.
     #[test]
     fn resting_census_counts_only_physical_groups_by_construction() {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
-        // Fixture: two constructions, one awake group, two sleeping groups, one frozen group and
-        // one pose carrier.
+        // Fixture: two constructions, one awake group, two sleeping groups and one pose carrier.
         let piece = |construction| Piece {
             construction,
             chunks: vec![0],
@@ -560,24 +549,12 @@ mod tests {
         world.spawn((piece(1), crate::debris::DebrisPiece));
         world.spawn((piece(1), crate::debris::DebrisPiece, Sleeping));
         world.spawn((piece(2), crate::debris::DebrisPiece, Sleeping));
-        world.spawn((
-            piece(2),
-            crate::debris::DebrisPiece,
-            crate::debris::freeze::Frozen::fixture(),
-        ));
         world.spawn(piece(1));
         let counts = world
             .run_system_once(|pieces: LoosePieces| rest_counts(&pieces))
             .unwrap();
-        let rest = |awake, sleeping, frozen| Rest {
-            awake,
-            sleeping,
-            frozen,
-        };
-        assert_eq!(
-            counts,
-            BTreeMap::from([(1, rest(1, 1, 0)), (2, rest(0, 1, 1))])
-        );
+        let rest = |awake, sleeping| Rest { awake, sleeping };
+        assert_eq!(counts, BTreeMap::from([(1, rest(1, 1)), (2, rest(0, 1))]));
     }
 
     /// `scripts/aws/drive_price.py` reads a tank row by these keys, units and signs: velocity along

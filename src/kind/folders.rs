@@ -1,5 +1,5 @@
-//! Which folders of `assets/` are tanks. The build script embeds each one's sheet by this rule and
-//! the game checks the shipped tree by it, so both refuse the same folders.
+//! Which folders of `assets/` are tanks. The build script embeds each one's sheet and livery by this
+//! rule and the game checks the shipped tree by it, so both refuse the same folders.
 //!
 //! A tank's id is its folder's name, and each of its files is `<id><suffix>`. A folder is a tank's
 //! when it directly holds a file with a suffix of [`MEMBERS`].
@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 
 /// The sheet's suffix.
 pub(crate) const SHEET: &str = ".tank.ron";
+/// The livery's suffix.
+pub(crate) const LIVERY: &str = ".livery.ron";
 
-/// The files only a tank's folder holds: its sheet, the model the simulation reads and the
+/// The files only a tank's folder holds: its sheet, its livery, the model the simulation reads and the
 /// certificate that pairs the two models.
-const MEMBERS: [&str; 3] = [SHEET, ".sim.glb", ".lod.json"];
+const MEMBERS: [&str; 4] = [SHEET, LIVERY, ".sim.glb", ".lod.json"];
 
 /// The file of tank `id` with `suffix`, under the asset root.
 pub(crate) fn file(id: &str, suffix: &str) -> String {
@@ -26,13 +28,9 @@ pub(crate) enum FolderFault {
         error: std::io::Error,
     },
     /// A tank file under another folder's id: a copied folder, whose tank would be two tanks' one id.
-    OtherId {
-        file: PathBuf,
-        expected: String,
-    },
-    NoSheet {
-        sheet: PathBuf,
-    },
+    OtherId { file: PathBuf, expected: String },
+    /// A tank's folder without its sheet or its livery.
+    Missing { file: PathBuf },
 }
 
 impl FolderFault {
@@ -40,8 +38,7 @@ impl FolderFault {
     pub(crate) fn path(&self) -> &Path {
         match self {
             Self::Unreadable { path, .. } => path,
-            Self::OtherId { file, .. } => file,
-            Self::NoSheet { sheet } => sheet,
+            Self::OtherId { file, .. } | Self::Missing { file } => file,
         }
     }
 }
@@ -56,9 +53,9 @@ impl std::fmt::Display for FolderFault {
                 "{path} carries another tank's id: a tank's id is its folder's name; rename the \
                  file {expected}, or move it to the folder of the tank it names"
             ),
-            Self::NoSheet { .. } => write!(
+            Self::Missing { .. } => write!(
                 f,
-                "{path} is missing: the folder holds a tank's files and no sheet; add the sheet, or \
+                "{path} is missing: a tank's folder holds a sheet and a livery; add the file, or \
                  remove the folder"
             ),
         }
@@ -91,9 +88,9 @@ pub(crate) fn tank_ids(assets: &Path) -> Result<Vec<String>, FolderFault> {
         if held.is_empty() {
             continue;
         }
-        if !held.contains(&SHEET) {
-            let sheet = assets.join(file(&id, SHEET));
-            return Err(FolderFault::NoSheet { sheet });
+        if let Some(suffix) = [SHEET, LIVERY].iter().find(|suffix| !held.contains(suffix)) {
+            let file = assets.join(file(&id, suffix));
+            return Err(FolderFault::Missing { file });
         }
         ids.push(id);
     }
@@ -150,9 +147,11 @@ mod tests {
             "found",
             &[
                 "b/b.tank.ron",
+                "b/b.livery.ron",
                 "b/b.sim.glb",
                 "b/b.glb",
                 "a/a.tank.ron",
+                "a/a.livery.ron",
                 "shell/shell.glb",
                 "trees/oak/oak.lod.json",
                 "readme.lod.json",
@@ -167,20 +166,30 @@ mod tests {
     fn a_copied_folder_carrying_the_first_tanks_id_is_refused() {
         let refused = ids(
             "copied",
-            &["a/a.tank.ron", "a/a.sim.glb", "b/a.tank.ron", "b/a.sim.glb"],
+            &[
+                "a/a.tank.ron",
+                "a/a.livery.ron",
+                "a/a.sim.glb",
+                "b/a.sim.glb",
+                "b/a.tank.ron",
+            ],
         )
         .expect_err("two folders state one id");
         assert!(refused.path().ends_with("b/a.sim.glb"), "{refused}");
         assert!(refused.to_string().contains("b.sim.glb"), "{refused}");
     }
 
-    /// A model without a sheet is a tank nobody described: it is refused naming the sheet to add,
-    /// where ignoring the folder would ship a tank that is silently absent.
+    /// A model without a sheet or a livery is a tank nobody described or can paint: it is refused naming
+    /// the file to add, where ignoring the folder would ship a tank that is silently absent.
     #[test]
-    fn a_tank_folder_without_a_sheet_is_refused() {
-        let refused =
-            ids("bare", &["a/a.sim.glb", "a/a.lod.json"]).expect_err("the folder holds no sheet");
-        assert!(refused.path().ends_with("a/a.tank.ron"), "{refused}");
+    fn a_tank_folder_without_its_sheet_or_its_livery_is_refused() {
+        for (held, missing) in [
+            (&["a/a.sim.glb", "a/a.lod.json"][..], "a/a.tank.ron"),
+            (&["a/a.sim.glb", "a/a.tank.ron"], "a/a.livery.ron"),
+        ] {
+            let refused = ids("bare", held).expect_err("the folder lacks a file");
+            assert!(refused.path().ends_with(missing), "{refused}");
+        }
     }
 
     /// An entry of the asset root that cannot be read stops the build and the game with its name: one

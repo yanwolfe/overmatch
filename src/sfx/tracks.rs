@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use bevy_seedling::prelude::{AudioSample, SpatialBasicNode, SpatialListener3D};
 use firewheel::collector::ArcGc;
 
-use super::clips::{Clips, Takes};
+use super::clips::{Clips, Takes, to_gather};
 use super::graph::{Desk, GOES_ALONG, Stands, stand};
 use super::mix::mix;
 use crate::ground_field::GroundField;
@@ -17,7 +17,6 @@ use crate::tank::Controlled;
 use crate::track::rig_geom::RoadStation;
 use crate::track::side::Side;
 use crate::track::sim::TrackDrive;
-use crate::unattended::Unattended;
 use crate::vfx::ViewRng;
 
 pub(super) mod synth;
@@ -33,10 +32,7 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(
         Update,
         (
-            // A run nobody sits at has no recordings but silence.
-            gather
-                .run_if(not(resource_exists::<Bank>))
-                .run_if(not(resource_exists::<Unattended>)),
+            gather.run_if(to_gather::<Bank>),
             (fit, follow).chain().run_if(resource_exists::<Bank>),
         )
             .chain(),
@@ -183,9 +179,9 @@ fn follow(
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
-    use super::super::output::RATE;
-    use super::super::studio::{Studio, peak, peaks};
-    use super::synth::fixture::{clip, recorded};
+    use super::super::studio::{Studio, numbered, peak, peaks};
+    use super::super::synth::{Clip, clip};
+    use super::synth::fixture::recorded;
     use super::*;
     use crate::battle_mode::Lineup;
     use crate::track::sim::{TankTransmission, TrackDriveSide};
@@ -323,18 +319,11 @@ mod tests {
     #[test]
     fn every_recording_comes_to_its_own_sound() {
         let mut studio = Studio::new(0);
+        let names = studio.number();
         let world = studio.app.world_mut();
-        let mut samples = world.resource_mut::<Assets<AudioSample>>();
-        // Each is one number all through: which it is.
-        let mut names = Vec::new();
-        let clips = Clips::of(|name| {
-            names.push(name.to_owned());
-            samples.add(AudioSample::new(vec![vec![names.len() as f32]], RATE))
-        });
-        world.insert_resource(clips);
         world.run_system_once(gather).unwrap();
         let recorded = &world.resource::<Bank>().recorded;
-        let one = |clip: &synth::Clip| vec![clip.clone()];
+        let one = |clip: &Clip| vec![clip.clone()];
         for (file, takes) in [
             ("link", recorded.links.clone()),
             ("clunk", recorded.clunks.clone()),
@@ -345,15 +334,9 @@ mod tests {
             ("mud", one(&recorded.mud)),
             ("rumble", one(&recorded.rumble)),
         ] {
-            let heard: Vec<_> = (takes.iter())
-                .map(|clip| {
-                    let mut first = [0.0];
-                    clip.fill_buffers(&mut [&mut first], 0..1, 0);
-                    names[first[0] as usize - 1].clone()
-                })
-                .collect();
+            let heard: Vec<_> = (takes.iter()).map(|clip| &names[numbered(clip)]).collect();
             let of_it = |name: &&String| name.trim_end_matches(char::is_numeric) == file;
-            let ought: Vec<_> = names.iter().filter(of_it).cloned().collect();
+            let ought: Vec<_> = names.iter().filter(of_it).collect();
             assert_eq!(heard, ought);
         }
     }

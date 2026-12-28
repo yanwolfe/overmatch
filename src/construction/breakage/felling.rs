@@ -91,9 +91,9 @@ pub(crate) fn fell(commands: &mut Commands, lines: Vec<DeliveredLine>) {
 mod tests {
     use super::*;
 
-    /// Felling must remove buried supports as well as anchor faces: the scheduled workload and
-    /// the frozen-rubble bed rely on it, and leaving either ground path behind changes a requested
-    /// collapse into a partial break.
+    /// Felling must remove buried supports as well as anchor faces: the scheduled workload relies
+    /// on it, and leaving either ground path behind changes a requested collapse into a partial
+    /// break.
     #[test]
     fn support_selection_includes_buried_matter_without_an_anchor_face() {
         let kind = crate::construction::tests::column_construction();

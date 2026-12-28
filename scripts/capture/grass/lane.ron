@@ -1,4 +1,4 @@
-// From the bay, after scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch:
+// From the bay, after scripts/serial-cargo build --features dev_ui --bin overmatch:
 // /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=60,-232,28 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/grass/lane.ron target/debug/overmatch --offline
 // Last year's straw along the lane between fields: the bank beside it thick with tall straw, the bed bare.
 (

@@ -18,12 +18,14 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 |---|---|---|---|
 | Engine, how often it bangs | crank speed, cylinder count | built, off `EngineRun` | nothing |
 | Engine, how hard it bangs | load: what it burns, as a share of what it could at these revs; and the revs | built, off `EngineRun` | nothing |
+| A gear that sings | the crank's speed, or the belt's, by its teeth; how hard the engine pulls | built, off `EngineRun`, `TrackDrive` and the tank sheet | which wheel it is, measured for either tank |
+| Cooling fans | the engine's revs | built, off `EngineRun` | a tank's own fans |
 | Gear change | the end of the change, and how long it took | built for the player's own tank, off `TankTransmission` | nothing |
 | Track links | how far each belt has run, link pitch, each shoe's mass, how soft the ground is | built, off `TrackDrive`, the tank sheet and the ground types | whether the tracks touch the ground: a tank on its roof slaps its links all the same |
 | Squeaks | low speed, dry or cold weather | built, with one share of dry pins, less on mud and sand | a weather fact on the map |
 | Bumps, lumps of earth, the ground's own sound | how far the tank has rolled, the ground under it, where its road wheels stand | built, off the hull's speed and the painted ground | roughness finer than the map's height grid |
 | Deep shake | the same link and bump knocks, through two slow hull notes | built, for the player's own tank | hull notes per tank |
-| Turret | true turning speed; the drive kind (electric, oil from the engine) | pose, on every client | drive kind as a sound choice |
+| Turret | true turning speed; the drive kind (electric, oil from the engine, by hand) | built for the player's own tank, off the angle it is drawn at and the drive on its sheet | the teeth of its ring, its weight, and what stands between power and gearing: an electric motor that drives an oil pump sounds as a bare one |
 | Gun, body | blast: powder energy left after the shell has gone, by its cube root | built (`src/guns/blast.rs`, `src/sfx/gun.rs`) | true powder weights for the high-explosive rounds |
 | Gun, edge | speed of the round, bore | built | nothing |
 | Gun, brake slap | muzzle construction | built, off `MuzzleShape` | a plain muzzle; the 85 mm carries a stand-in today |
@@ -38,12 +40,15 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 ## The engine
 
 - **One node for each tank reads the recordings from where the crank stands** (`src/sfx/engine/synth.rs`), so no loop starts over and none is pitched as a whole. The library's sampler cannot hold two loops at one place of the crank. Load changes how sharply each cylinder bangs and how open the highs are, and at low revs how loud it all is; no filter slides.
+- **The player's two ears read a loop half its length apart**, which makes their engine wide. So a loop must be level along its length, and its bass the same in every cycle: whatever drifts along it swings from ear to ear, once a loop, for as long as the revs stand still. The Tiger's fastest loop drifted by 9 dB, and in a long turn on the spot its engine swung by 2.8 dB each way every three seconds; cut level, by 0.3 (MEASURED in the game's mixer, with made-up sound as loud along its length as the recordings). With one bass for all cycles, an engine's loops are also shifted along the crank's cycle to where that bass adds to the cylinders' bangs; elsewhere it cancels them between 100 and 200 Hz.
 - **An engine turned fast stays loud when its throttle shuts**, and sinks with its revs. By load alone, every change of gear is a hole in the sound: 10 to 16 dB within a quarter of a second (DERIVED, with the law run outside the game, above 100 Hz), where recorded tanks fall by 3 dB at most and lose the rest with their revs, over a second or two (MEASURED: a Tiger II by its engine, a T-34 from inside, a Panzer IV's exhaust, of which only the hiss goes at once). The price is less between coasting and pulling. At high revs a shut throttle takes 2 to 5 dB, a light one 1 to 4 and top speed 1 to 2 (DERIVED).
 - Load leaves the governor out of its whole: with it, a tank that holds its top speed would sound flat out. It is measured against a healthy engine, so in the game's damage model a reduced engine, or a short-handed Drive task, sounds duller, and at low revs weaker. Matching revs, turning on the spot and catching the idle burn too, and are heard. MEASURED in scripted drives of both tanks: 0.14 to 0.17 idling, 1 pulling, about 0.7 at top speed, 0 for as long as the tank drags its engine along or changes gear.
 - Revs and load reach a client once a tick at most, up to 97 rpm apart (MEASURED). They are blended on the view cursor, as the hull and the belts are, so a tank is heard straining where it is seen climbing.
 - No recording was made near a governor. Above about 1,200 rpm the pitch climbs less than the crank does: a taste the owner has accepted.
 - A petrol engine spits in its pipes when the throttle shuts, because it is petrol. What a tank's own pipes ring at, and whether they have a silencer, is on its sheet, unmeasured for both tanks.
-- **Only the player's own engine has the full form:** two exhausts, the engine from inside, the weight under it. Another's is one channel with every bang in it, for from outside its two pipes are one point. Share of a block of sound, middle value on the slowest of three hosted machines (Windows, MEASURED): 0.73 % for the own, 0.31 % for another's, so about 10 % for a battle of 32 (DERIVED). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
+- **One wheel of the drive sings by its teeth** (`sings` on the tank sheet). A Tiger II's gears whine with the crank in every gear and a T-34's howl with the road (MEASURED: against the crank's angle the one's lines stay level, the other's jump with each gear). So the T-34 holds its note while its engine drops through a change. On the owner's page the whine was "very dominant": inside and under load the Tiger's stood 4 dB over the sound a third of an octave around its note, the T-34-85's 10. Now it is 0 and 2, and the Tiger's comes 3 dB forward as the throttle shuts (DERIVED, with the law run outside the game).
+- **The cooling fans** grow louder with the revs, their high half more steeply than their deep one. The recording is an air conditioner's, for no tank's fan was found alone.
+- **Only the player's own engine has the full form:** two exhausts, the engine from inside, the weight under it. Another's is one channel with every bang in it, for from outside its two pipes are one point. Share of a block of sound on the slowest of three hosted machines (Windows): 0.76 % for the own, 0.34 % for another's, so about 11 % for a battle of 32 (DERIVED: MEASURED there without the gear and the fans, which add 5 and 9 %, MEASURED on one). Far engines keep their bangs: those cost next to nothing over the loops and carry the low notes, which travel furthest.
 - A bigger engine sounds fuller: its loudness follows its peak torque. All of them are heard as a V whose cylinders fire into two pipes in turn; another construction needs a field on the sheet.
 - A tank brings its node when it spawns. MEASURED: forty added under a steady tone left the tone the same to the sample.
 - The silence after an engine stops needs a way to stop it. In the game's damage model it stops only when it, or the Driver, is out of action.
@@ -61,6 +66,13 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - Another's tank is one sound with no shake in it, as with engines.
 - **The eight loudest are heard**, by speed and nearness, the player's own always among them; the others fade out and cost nothing. At 14 m/s the eight take 5 to 6 % of the sound thread's time (MEASURED on hosted machines of all three systems); a battle's thirty took over a fifth. One more sound for the drowned ones together is the next step if a big attack sounds thin.
 
+## The turret
+
+- **Five loops go by the turret's true speed** (`src/sfx/turret/synth.rs`): the electric motor, or the oil motor and its pump; the teeth, heard one by one at a slow turn; the ring, its weight. The laws take degrees a second, never a share of the tank's own best, so a slow turret sounds slow.
+- **The gearing knocks** as the turret sets out and as it halts, harder after a faster swing. A turn under 2 degrees a second makes none: the gunner's small corrections, and every turret turned by hand.
+- An oil drive's pump turns with the crank and sounds by the oil it gives, so with the engine at rest only teeth and ring are left.
+- **Only the player's own is made.** On the owner's page the turret, heard from behind its tank, was let through 29 dB softer than the exhausts. Over an engine that is out of action it would be heard, and is missing.
+
 ## The gun's numbers
 
 - Blast = 3.8 MJ per kg of powder, less 1.2 times the shell's energy. Size = cube root, 1 at the T-34-85's gun.
@@ -68,6 +80,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 - The gun files hold each round's powder and where it was read. For guns the game does not have: [75 mm, 2.41 kg](https://en.wikipedia.org/wiki/KwK_40), read in a search excerpt; the 37, 120, 122 and 152 mm are guesses.
 - The spread between guns is widened by a power of 1.4: a taste, named as such.
 - Inside, the hull has its own low notes whichever gun fires, and does not ring: struck steel in that layer sounded like a bell and was taken out.
+- Inside, the own shot and the land's answer to it keep their middle notes, and the land lasts after the thump. Cut to a thud at 420 Hz, the gun was "a bit too quiet" there once engines and tracks played under it, and the Tiger's peak leaves no room to raise it as a whole. Another's gun stays that thud, on layers of its own.
 - Hiss belongs to the first moment of the blast and dies with it. Any hiss that arrives later reads as a separate sound.
 - Recoil: the T-34-85's gun slides [280 to 320 mm](https://firearmcentral.fandom.com/wiki/ZiS-S-53), the Merkava 3's [300 mm](https://en.wikipedia.org/wiki/IMI_120_mm_gun); both are pushed back by gas. The Tiger's is assumed to be. The game hears the run-out its own barrel makes: 0.53 s for both main guns (DERIVED from the recoil springs in the tank sheets), where the page guessed 0.60 and 0.65 s.
 - Passing round: peak by Whitham's formula, about 160 dB for an 88 mm at 6 m (DERIVED). From 800 m the 85 mm's boom follows its crack by 1.3 s (DERIVED), so the gap tells a player how far off the gun is.
@@ -92,14 +105,20 @@ Nothing simulates the air. These are the known tricks, and what fits this game:
 | Search for the cheapest way round the walls | [Rainbow Six Siege](https://www.gamedeveloper.com/design/game-design-deep-dive-dynamic-audio-in-destructible-levels-in-i-rainbow-six-siege-i-) | later, if at all: it is made for rooms |
 | Simulate the waves beforehand, keep four numbers per spot | [Gears of War](https://learn.microsoft.com/es-mx/gaming/acoustics/what-is-acoustics) | no: baked for a world that stands still |
 
-Proposal, all of it view only:
+Built:
+
+- **Distance** makes a gun quieter, duller and later.
+- **A hill** (`src/sfx/hill.rs`) makes the gun behind it quieter and, more so, duller: sound bends over a crest, low notes better than high ones. The loss goes by the extra way over the crest, by [Maekawa's law](https://www.stline.it/en/wiki/maekawa/): 5 dB where the gun just goes out of sight. The land's answer keeps its strength, so more of a hidden gun is echo.
+- On Kalinovo's ground, trees and houses left out, 32 % of the ways of 150 to 300 m are hidden and 58 % of those of 300 to 500 m; half of the latter lose more than 6 dB at 125 Hz and 10 at 1 kHz (MEASURED on the height map, a gun 2.2 m and an ear 2.6 m up, about a gunner's). The camera outside stands higher and sees over more.
+- Each shot of another's costs one ray through the ground's cells, and only where that hits, one walk over the heights of the whole way, one every 1.5 m and 1,450 at the most (DERIVED); not timed.
+- Not done: houses and woods in the way; engines behind a hill, which are heard over short ways, and of those of 50 to 150 m 3 % are hidden; the strike at the ear, where a hill would change what an 85 mm at 150 m does by about 1 dB (DERIVED).
+
+Proposed, once a map has woods and villages. On Kalinovo about 1 spot in 100 has six firs or more within 30 m, and 2 in 100 have three houses or more within 40 m (MEASURED on a grid of 20 m); the rest is the open field that the land's one answer was chosen for.
 
 1. A few times a second, about 16 flat rays go out from the ear. What they hit (wall, trunk, nothing) and how far off gives three shares: open, wood, built-up. The three echoes are mixed by those shares.
 2. The nearest three or four walls each send back an echo of their own, from their side, as late as their distance says. A house that falls stops answering, with no extra rule.
-3. One ray from each loud sound to the ear. If a house or a hill is in the way, the sound is duller and quieter.
-4. Distance makes a sound quieter, duller and later (340 m/s).
 
-Cost: about 20 rays a few times a second and three fixed echoes, whatever the map holds. Not measured.
+Its cost: about 16 rays a few times a second and three fixed echoes, whatever the map holds. Not measured.
 
 ## Inside the turret: loading
 
@@ -127,7 +146,7 @@ Built for a person who loads (`src/sfx/loader.rs`, `assets/sfx/loader.ron`), as 
 ## How to build it
 
 - **Use [bevy_seedling 0.9.0](https://docs.rs/bevy_seedling/0.9.0/bevy_seedling/) in place of Bevy's own audio.** It is made for [Bevy 0.20 on Firewheel 0.15](https://github.com/CorvusPrudens/bevy_seedling/releases/tag/v0.9.0). It has groups, sends, effects per sound, places in 3D and custom nodes, and Firewheel has an [echo node, filters and a sampler](https://docs.rs/firewheel-nodes/0.15.0/firewheel_nodes/). Firewheel is [planned to become Bevy's own default](https://github.com/BillyDM/Firewheel), so this goes the engine's way. Its device part is replaced by `src/sfx/output.rs`.
-- **Nodes of our own**, straight from the page: the engine, the tracks and the soft rounding of loud shots. The ear, the seats, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
+- **Nodes of our own**, straight from the page: the engine, the tracks, the turret and the soft rounding of loud shots. The ear, the seats, the room's answer and the final limiter are the library's volumes, filters, echo and limiter.
 - The [echo node](https://docs.rs/firewheel-nodes/0.15.0/src/firewheel_nodes/convolution.rs.html) takes echoes up to 4 s by default (ours run 2.6 s), gives the echo alone, and fades out and in when the echo is swapped. Three places mixed by share therefore means three nodes with a level each. It works in blocks of 1,024 samples, 21 ms at 48 kHz (DERIVED).
 - MEASURED in a throwaway hosted build on Windows, Linux and macOS: an echo is not late (0 samples), but a pool made by its own first sound loses that sound's send, so every pool stands before play; swapping an echo dips it 13 dB for 25 ms. Forty plain sounds cost 0.1 ms of a 10.7 ms block on macOS. Twenty-four placed by the shape of the head and three echoes besides cost 2.2 to 6.1 ms on average and up to 9.5 ms on Windows, 25 ms on a hosted Mac: so that placing is for the nearest few only.
 - Rejected: one mixer of our own behind Bevy's `Decodable`. It would work, but we would write and keep the groups, sends, echo and resampling ourselves.
@@ -142,13 +161,13 @@ Order of work, each ending in a build the owner can play:
 5. **The place:** rays and echoes.
 6. **Loading and turret life.**
 
-New data still to come: per gun, gas or spring, what it leaves behind, a plain muzzle; per tank, drive kind of the turret, hull notes.
+New data still to come: per gun, gas or spring, what it leaves behind, a plain muzzle; per tank, what carries the turret's power, the teeth of its ring, its weight, hull notes.
 
 ## Clips and licences
 
 - Public domain (CC0) clips may go in the public repository.
 - Most engine, track, turret and shot layers come from the Sonniss GDC bundles: free to use in the game, not to be passed on as sounds. They must stay out of the public repository, edited or not.
-- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 4.7 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
+- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 5.2 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
 - **Neither a cache nor an artifact of this public repository may hold a clip on its own:** anyone can open a pull request that reads the cache.
 - Offered, not bought: Panther pack, 299 USD.
 

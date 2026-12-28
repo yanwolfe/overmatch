@@ -28,7 +28,7 @@ use crate::contact_transfer::ContactTransfers;
 use crate::cost::stages::{Capture, Stage, Stages};
 
 use crate::construction::{Body, breakage::Piece};
-use crate::debris::{DebrisPiece, freeze::Frozen};
+use crate::debris::DebrisPiece;
 use crate::tank::Tank;
 use crate::track::contact::run_face::RunFace;
 
@@ -611,7 +611,6 @@ pub(super) struct ContactCensus<'w, 's> {
     belts: Query<'w, 's, (), With<RunFace>>,
     pieces: Query<'w, 's, PieceFields, With<DebrisPiece>>,
     piece_marks: Query<'w, 's, (), With<DebrisPiece>>,
-    frozen: Query<'w, 's, (), With<Frozen>>,
     poses: Query<
         'w,
         's,
@@ -812,12 +811,8 @@ impl ContactCensus<'_, '_> {
                 point.reference_collider.max(other),
             );
             *self.normal_transfers.entry(key).or_default() += point.impulse.dot(point.normal);
-            // The two endpoints can have different rest speeds; each owns its impact test. A
-            // frozen piece is static, outside the motion record until it thaws.
+            // The two endpoints can have different rest speeds; each owns its impact test.
             for entity in [point.reference, point.other] {
-                if self.frozen.contains(entity) {
-                    continue;
-                }
                 if let Some(record) = self.records.live.get_mut(&entity) {
                     let rest = self
                         .pieces

@@ -1,5 +1,5 @@
 #!/bin/sh
-# test_pushed_assets.sh — the assets lane's four questions, driven over synthetic revisions.
+# test_pushed_assets.sh — the assets lane's questions, driven over synthetic revisions.
 #
 #     sh scripts/hooks/test_pushed_assets.sh
 #
@@ -12,9 +12,7 @@
 #
 # HERMETIC, with ONE named exception. Every run builds its own git repository under `mktemp -d` and
 # deletes it: no network, no remote, no LFS daemon, and nothing read out of this work tree.
-# Remote-tracking refs are written with `git update-ref`, and a git-lfs pointer is a few lines of
-# text beside a file placed by hand in the scratch repo's own object store — which is exactly what a
-# clone that committed an asset holds, and the only thing `assets_hydrate_file` ever reads.
+# No function reads an asset's bytes, so each is one line of text.
 #
 # The exception is the shared-surface coverage cases, which read each build's declared
 # `PIPELINE_SOURCES` out of this tree. They have to: the thing they prove is that each list and its
@@ -66,36 +64,22 @@ commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
 
 at() { git -C "$REPO" rev-parse "$1"; }
 
-sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi }
-
-# A git-lfs pointer for `content`, with the real object put where this clone would hold it.
-# `place` decides whether the object is there at all: the missing-object refusal is a case.
-pointer() {   # <path> <content> <place|absent>
-    _digest=$(printf '%s\n' "$2" | sha256 | cut -d' ' -f1)
-    _size=$(printf '%s\n' "$2" | wc -c | tr -d ' ')
-    mkdir -p "$(dirname "$REPO/$1")"
-    printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %s\n' \
-        "$_digest" "$_size" > "$REPO/$1"
-    [ "$3" = place ] || return 0
-    _store=$REPO/.git/lfs/objects/$(printf %s "$_digest" | cut -c1-2)/$(printf %s "$_digest" | cut -c3-4)
-    mkdir -p "$_store"
-    printf '%s\n' "$2" > "$_store/$_digest"
-}
-
 git init -q "$REPO"
 MAIN=$(git -C "$REPO" symbolic-ref --short HEAD)
 git -C "$REPO" config user.email door@overmatch.test
 git -C "$REPO" config user.name  door
 git -C "$REPO" config commit.gpgsign false
 
-# BASE — one asset trio with the two artifacts the build publishes beside it, the shared material
-# library, and some code.
-pointer assets/tiger_1/tiger_1.blend "tiger blend v1" place
+# BASE — one asset trio with the artifacts the build publishes beside it, two years' pictures of the
+# open sky among them, the shared material library, and some code.
+write   assets/tiger_1/tiger_1.blend "tiger blend v1"
 write   assets/tiger_1/tiger_1.tank.ron "TankSheet(mass: 1.0)"
-pointer assets/tiger_1/tiger_1.glb   "tiger model v1" place
-pointer assets/tiger_1/tiger_1.sim.glb "tiger sim v1" place
+write   assets/tiger_1/tiger_1.glb   "tiger model v1"
+write   assets/tiger_1/tiger_1.sim.glb "tiger sim v1"
 write   assets/tiger_1/tiger_1.lod.json "{}"
-pointer assets/materials/materials.blend "material library v1" place
+write   assets/tiger_1/tiger_1.1942.open.ktx2 "tiger sky of 1942"
+write   assets/tiger_1/tiger_1.1944.open.ktx2 "tiger sky of 1944"
+write   assets/materials/materials.blend "material library v1"
 write   assets/materials/materials.ron "SubstanceRegistry()"
 write   src/bake.rs "// the consumer contract"
 write   src/net.rs  "// the sim, which the door does not read"
@@ -116,16 +100,16 @@ commit "partial assets"
 PARTIAL=$(at HEAD)
 
 # A SECOND VEHICLE, in a directory nobody wrote down.
-pointer assets/panther/panther.blend "panther blend v1" place
+write   assets/panther/panther.blend "panther blend v1"
 write   assets/panther/panther.tank.ron "TankSheet(mass: 2.0)"
-pointer assets/panther/panther.glb   "panther model v1" place
-pointer assets/panther/panther.sim.glb "panther sim v1" place
+write   assets/panther/panther.glb   "panther model v1"
+write   assets/panther/panther.sim.glb "panther sim v1"
 write   assets/panther/panther.lod.json "{}"
 commit "a second vehicle"
 TWO=$(at HEAD)
 
 # ONE VEHICLE'S OWN BYTES MOVE.
-pointer assets/panther/panther.glb "panther model v2" place
+write   assets/panther/panther.glb "panther model v2"
 commit "re-export the panther"
 PANTHER=$(at HEAD)
 
@@ -134,16 +118,12 @@ write src/substances.rs "// the registry's interpreter"
 commit "the registry gains an interpreter"
 SUBSTANCES=$(at HEAD)
 
-# A MERGE whose only content is the resolution.
+# A SIDE BRANCH that changes no asset, off a main line that has since re-exported one.
 git -C "$REPO" checkout -q -b side "$TWO"
 write src/net.rs "// the sim, edited on a side branch"
 commit "a side branch"
-SIDE=$(at side)
+SIDE=$(at HEAD)
 git -C "$REPO" checkout -q "$MAIN"
-git -C "$REPO" merge -q --no-ff --no-commit side >/dev/null 2>&1
-write assets/tiger_1/tiger_1.tank.ron "TankSheet(mass: 1.5)"   # in neither parent
-git -C "$REPO" add -A && git -C "$REPO" commit -q -m "merge side"
-MERGE=$(at HEAD)
 
 # THE MEASURE OF A FAR SHAPE MOVES, and no asset does — on a branch of its own so the revisions the rest
 # of this file reads are untouched. `scripts/lod/measure.py` is inside `scripts/tank/build.py`'s
@@ -192,9 +172,9 @@ git -C "$REPO" checkout -q "$MAIN"
 # vehicle's, beside the species table the prop build reads. The revisions the rest of this file
 # reads are untouched.
 git -C "$REPO" checkout -q -b treelane "$TWO"
-pointer assets/trees/fir_1/fir_1.blend "fir blend v1" place
+write   assets/trees/fir_1/fir_1.blend "fir blend v1"
 write   assets/trees/fir_1/fir_1.tree.ron "TreeSource(species: \"norway_spruce\")"
-pointer assets/trees/fir_1/fir_1.glb   "fir model v1" place
+write   assets/trees/fir_1/fir_1.glb   "fir model v1"
 write   assets/trees/fir_1/fir_1.lod.json "{}"
 write   assets/trees/species.ron "{}"
 commit "a tree"
@@ -214,13 +194,10 @@ LANE_TANK=$(at HEAD)
 write assets/materials/materials.ron "SubstanceRegistry(edited)"
 commit "the substance registry moves"
 LANE_BOTH=$(at HEAD)
-pointer assets/tiger_1/tiger_1.glb "tiger model, re-exported" place
+write   assets/tiger_1/tiger_1.glb "tiger model, re-exported"
 commit "re-export the tiger"
 LANE_TRIO=$(at HEAD)
 git -C "$REPO" checkout -q "$MAIN"
-
-# The remote, as this clone knows it: refs only, never a connection.
-git -C "$REPO" update-ref "refs/remotes/origin/$MAIN" "$BASE"
 
 cd "$REPO" || exit 1
 SCRATCH=$WORK/scratch
@@ -258,7 +235,7 @@ is "a revision predating any asset holds none" \
 is "the list is sorted, byte by byte" \
    "$(assets_trios "$TWO")" "$(assets_trios "$TWO" | LC_ALL=C sort)"
 
-is "a stem names the source trio and the two artifacts the build publishes, and nothing else" \
+is "a stem names the source trio and what the build publishes beside it, and nothing else" \
    "5" "$(git -C "$REPO" ls-tree -r --name-only "$TWO" | grep -c '^assets/panther/panther\.')"
 
 is "a tree is a trio whose sheet is a .tree.ron, one directory deeper" \
@@ -289,6 +266,12 @@ is "a trio whose spec sheet changed is selected" \
 
 is "a trio whose model changed is selected" \
    "assets/panther/panther" "$(changed_of assets/panther/panther.glb)"
+
+is "a trio one year's picture of which changed is selected" \
+   "assets/tiger_1/tiger_1" "$(changed_of assets/tiger_1/tiger_1.1944.open.ktx2)"
+
+is "a picture under another root is not the trio's" \
+   "" "$(changed_of vendor/assets/tiger_1/tiger_1.1944.open.ktx2)"
 
 is "a trio nothing of which changed is not selected" \
    "" "$(changed_of src/bake.rs)"
@@ -341,6 +324,8 @@ scripts/prop/build.py tree
 scripts/prop/gen_tree.py tree
 scripts/prop/test_prop.py tree
 assets/trees/species.ron tree
+src/kind/stance.rs tank
+src/track/contact/envelope.rs tank
 ROWS
 
 # EVERY SOURCE A BUILD DECLARES, READ OUT OF THE BUILD AND FED TO THE REAL PREDICATE. The one case
@@ -380,6 +365,7 @@ for path in \
     assets/maps/hreblyn/level.json \
     src/net.rs \
     src/lib.rs \
+    src/track/sim.rs \
     scripts/tank/test_asset_door.py \
     scripts/lod/test_refusals.py \
     assets/trees/fir_1/fir_1.tree.ron \
@@ -413,98 +399,15 @@ says "a changed set that does not name lib.rs never reads the diff" no $?
 printf 'src/lib.rs\n' | assets_lib_exposure "$ZERO" "$LIB_GAME"
 says "no resolvable baseline fails toward running" yes $?
 
-is "a crate-root game refactor selects no trio" \
-   "" \
-   "$(printf 'refs/heads/liblane %s refs/heads/liblane %s\n' "$LIB_GAME" "$LIB_WIRED" |
-      assets_push_targets origin "$SCRATCH")"
+# ── whether this clone holds a commit ────────────────────────────────────────────────────────────
 
-is "a crate-root contract rewire selects every trio, as shared-surface" \
-   "refs/heads/liblane $LIB_UNWIRED assets/panther/panther shared-surface
-refs/heads/liblane $LIB_UNWIRED assets/tiger_1/tiger_1 shared-surface" \
-   "$(printf 'refs/heads/liblane %s refs/heads/liblane %s\n' "$LIB_UNWIRED" "$LIB_GAME" |
-      assets_push_targets origin "$SCRATCH")"
+group "a revision — assets_holds"
 
-# ── the ref list: every (revision, asset) pair a push must verify ────────────────────────────────
-
-group "ref list — assets_pushed_commit and assets_pushed_paths"
-
-assets_pushed_commit "$BASE"; says "a commit this clone holds resolves" yes $?
-assets_pushed_commit "$ZERO"; says "the all-zero sha of a deleted ref resolves to nothing" no $?
-assets_pushed_commit "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+assets_holds "$BASE"; says "a commit this clone holds resolves" yes $?
+assets_holds "$ZERO"; says "the all-zero sha of a ref that is not there resolves to nothing" no $?
+assets_holds "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 says "a sha this clone does not have resolves to nothing" no $?
-assets_pushed_commit ""; says "an empty sha resolves to nothing" no $?
-
-is "a known remote sha is an exact two-tree diff" \
-   "assets/panther/panther.glb" \
-   "$(assets_pushed_paths "$PANTHER" "$TWO" origin)"
-
-# Every commit past the remote's tip, not just the last one: `shell.blend` and `panther.glb` were
-# written two commits apart, and both are in the push.
-is "a ref the remote does not have is measured against everything it holds" \
-   "assets/panther/panther.glb assets/shell/shell.blend" \
-   "$(assets_pushed_paths "$PANTHER" "$ZERO" origin | LC_ALL=C sort -u |
-      grep -e 'panther\.glb$' -e 'shell\.blend$' | tr '\n' ' ' | sed 's/ $//')"
-
-is "a merge's own resolution is in the push and in the diff" \
-   "assets/tiger_1/tiger_1.tank.ron" \
-   "$(assets_pushed_paths "$MERGE" "$ZERO" origin | grep 'tiger_1.tank.ron' | head -1)"
-
-is "a clone that knows no remote refs yields the whole history" \
-   "assets/tiger_1/tiger_1.blend" \
-   "$(assets_pushed_paths "$BASE" "$ZERO" nosuchremote | LC_ALL=C sort -u | grep 'tiger_1.blend')"
-
-group "ref list — assets_push_targets"
-
-targets() { printf '%s\n' "$1" | assets_push_targets origin "$SCRATCH"; }
-
-is "an ordinary push verifies the trios it changed" \
-   "refs/heads/main $PANTHER assets/panther/panther changed" \
-   "$(targets "refs/heads/main $PANTHER refs/heads/main $TWO")"
-
-is "a push that moves the shared surface verifies every trio" \
-   "refs/heads/main $SUBSTANCES assets/panther/panther shared-surface
-refs/heads/main $SUBSTANCES assets/tiger_1/tiger_1 shared-surface" \
-   "$(targets "refs/heads/main $SUBSTANCES refs/heads/main $PANTHER")"
-
-is "a ref being deleted verifies nothing" \
-   "" "$(targets "refs/heads/gone $ZERO refs/heads/gone $TWO")"
-
-is "…and says nothing: git is never asked about the revision that is not there" \
-   "" "$(printf 'refs/heads/gone %s refs/heads/gone %s\n' "$ZERO" "$TWO" |
-         assets_push_targets origin "$SCRATCH" 2>&1 >/dev/null)"
-
-is "a local sha this clone cannot resolve verifies nothing" \
-   "" "$(targets "refs/heads/x deadbeefdeadbeefdeadbeefdeadbeefdeadbeef refs/heads/x $TWO")"
-
-is "…and says nothing either" \
-   "" "$(printf 'refs/heads/x deadbeefdeadbeefdeadbeefdeadbeefdeadbeef refs/heads/x %s\n' "$TWO" |
-         assets_push_targets origin "$SCRATCH" 2>&1 >/dev/null)"
-
-is "a push that moves the measure of a far shape verifies every tank trio" \
-   "refs/heads/lodlane $LOD_LANE assets/panther/panther shared-surface
-refs/heads/lodlane $LOD_LANE assets/tiger_1/tiger_1 shared-surface" \
-   "$(targets "refs/heads/lodlane $LOD_LANE refs/heads/lodlane $TWO")"
-
-is "a push that moves only the tree lane verifies only the tree trio" \
-   "refs/heads/lanes $LANE_TREE assets/trees/fir_1/fir_1 shared-surface" \
-   "$(targets "refs/heads/lanes $LANE_TREE refs/heads/lanes $TREE")"
-
-is "a push that changed no trio and no shared surface verifies nothing" \
-   "" "$(targets "refs/heads/main $PARTIAL refs/heads/main $BASE")"
-
-is "a revision holding no trio verifies nothing" \
-   "" "$(targets "refs/heads/x $(git commit-tree "$(git hash-object -w -t tree /dev/null)" -m empty </dev/null) refs/heads/x $ZERO")"
-
-is "several refs at once each contribute their own lines" \
-   "refs/heads/main $PANTHER assets/panther/panther changed
-refs/tags/v1 $SUBSTANCES assets/panther/panther shared-surface
-refs/tags/v1 $SUBSTANCES assets/tiger_1/tiger_1 shared-surface" \
-   "$(printf 'refs/heads/main %s refs/heads/main %s\nrefs/tags/v1 %s refs/tags/v1 %s\n' \
-        "$PANTHER" "$TWO" "$SUBSTANCES" "$PANTHER" | assets_push_targets origin "$SCRATCH")"
-
-is "a new ref carries its own local ref name" \
-   "refs/heads/topic" \
-   "$(targets "refs/heads/topic $PANTHER refs/heads/topic $ZERO" | head -1 | cut -d' ' -f1)"
+assets_holds ""; says "an empty sha resolves to nothing" no $?
 
 # ── the CI gate: whether a RANGE can have moved any verdict ──────────────────────────────────────
 #
@@ -607,6 +510,12 @@ is "a path both builds read selects every trio" \
 is "a changed trio alone selects that trio" \
    "assets/tiger_1/tiger_1" "$(selects "$LANE_BOTH" "$LANE_TRIO")"
 
+is "a crate-root game refactor selects no trio" \
+   "" "$(selects "$LIB_WIRED" "$LIB_GAME")"
+
+is "a crate-root contract rewire selects every trio" \
+   "assets/panther/panther assets/tiger_1/tiger_1" "$(selects "$LIB_GAME" "$LIB_UNWIRED")"
+
 is "a range it cannot know selects every trio" \
    "assets/panther/panther assets/tiger_1/tiger_1 assets/trees/fir_1/fir_1" \
    "$(selects "$ZERO" "$LANE_TRIO")"
@@ -638,7 +547,7 @@ stems_of() {
         "$SCRATCH/github-output" | tr '\n' ' ' | sed 's/ $//'
 }
 
-# The scratch repository's checkout is `$MERGE`, which holds both tank trios.
+# The scratch repository's checkout is `$SUBSTANCES`, which holds both tank trios.
 is "…and hands the verify step the checkout's selected trios as the stems output" \
    "assets/panther/panther" "$(scope push "$TWO" "$PANTHER" >/dev/null; stems_of)"
 
@@ -655,109 +564,6 @@ is "…and verifies every trio the checkout holds" \
 
 is "a scheduled run would be too" \
    "true" "$(scope schedule "" "")"
-
-# ── hydration: the bytes of the pushed revision, never of the work tree ──────────────────────────
-
-group "hydration — assets_lfs_object, assets_hydrate_file, assets_hydrate"
-
-OID=abcd000000000000000000000000000000000000000000000000000000000000
-is "an object's path is its own first four hex digits" \
-   "$(git rev-parse --git-common-dir)/lfs/objects/ab/cd/$OID" \
-   "$(assets_lfs_object "$OID")"
-
-assets_hydrate_file "$BASE" assets/tiger_1/tiger_1.tank.ron "$SCRATCH/sheet.ron" 2>/dev/null
-says "a small non-pointer blob hydrates" yes $?
-is "…verbatim" "TankSheet(mass: 1.0)" "$(cat "$SCRATCH/sheet.ron")"
-
-assets_hydrate_file "$BASE" assets/tiger_1/tiger_1.glb "$SCRATCH/model.glb" 2>/dev/null
-says "a pointer hydrates through this clone's object store" yes $?
-is "…as the real bytes, not the pointer" "tiger model v1" "$(cat "$SCRATCH/model.glb")"
-
-is "the revision's bytes, never the work tree's" \
-   "tiger model v1" \
-   "$(printf 'the work tree, edited\n' > assets/tiger_1/tiger_1.glb
-      assets_hydrate_file "$BASE" assets/tiger_1/tiger_1.glb "$SCRATCH/tree.glb" 2>/dev/null
-      cat "$SCRATCH/tree.glb"
-      git checkout -q -- assets/tiger_1/tiger_1.glb)"
-
-is "an earlier revision's bytes are that revision's" \
-   "panther model v1" \
-   "$(assets_hydrate_file "$TWO" assets/panther/panther.glb "$SCRATCH/old.glb" 2>/dev/null
-      cat "$SCRATCH/old.glb")"
-
-assets_hydrate_file "$BASE" assets/panther/panther.glb "$SCRATCH/absent.glb" 2>/dev/null
-says "a path the revision does not hold refuses" no $?
-
-is "…naming the file and the revision" \
-   "yes" \
-   "$(assets_hydrate_file "$BASE" assets/panther/panther.glb "$SCRATCH/absent.glb" 2>&1 >/dev/null |
-      grep -q "assets/panther/panther.glb is not in $BASE" && echo yes || echo no)"
-
-pointer assets/tiger_1/tiger_1.glb "tiger model v3, uploaded nowhere" absent
-commit "an asset whose object never left the machine that made it"
-UNFETCHED=$(at HEAD)
-assets_hydrate_file "$UNFETCHED" assets/tiger_1/tiger_1.glb "$SCRATCH/gone.glb" 2>/dev/null
-says "a pointer whose object is not in this clone refuses" no $?
-
-is "…naming the object and the way out" \
-   "yes" \
-   "$(assets_hydrate_file "$UNFETCHED" assets/tiger_1/tiger_1.glb "$SCRATCH/gone.glb" 2>&1 >/dev/null |
-      grep -q 'git lfs fetch' && echo yes || echo no)"
-
-is "a whole asset hydrates as the trio the door reads" \
-   "assets/tiger_1/tiger_1.blend" \
-   "$(assets_hydrate "$BASE" assets/tiger_1/tiger_1 "$SCRATCH/whole" 2>/dev/null |
-      sed "s|$SCRATCH/whole/||")"
-
-is "…beside the shared material library its source links" \
-   "material library v1" "$(cat "$SCRATCH/whole/assets/materials/materials.blend" 2>/dev/null)"
-
-is "…and the registry half of that library, from the same revision" \
-   "SubstanceRegistry()" "$(cat "$SCRATCH/whole/assets/materials/materials.ron" 2>/dev/null)"
-
-is "…with every sibling the build reads and publishes, and their real bytes" \
-   "tiger blend v1 TankSheet(mass: 1.0) tiger model v1 tiger sim v1 {}" \
-   "$(cat "$SCRATCH/whole/assets/tiger_1/tiger_1.blend" \
-          "$SCRATCH/whole/assets/tiger_1/tiger_1.tank.ron" \
-          "$SCRATCH/whole/assets/tiger_1/tiger_1.glb" \
-          "$SCRATCH/whole/assets/tiger_1/tiger_1.sim.glb" \
-          "$SCRATCH/whole/assets/tiger_1/tiger_1.lod.json" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
-
-is "a second vehicle hydrates by the same rule" \
-   "panther blend v1 TankSheet(mass: 2.0) panther model v2 panther sim v1 {}" \
-   "$(assets_hydrate "$PANTHER" assets/panther/panther "$SCRATCH/second" >/dev/null 2>&1
-      cat "$SCRATCH/second/assets/panther/panther.blend" \
-          "$SCRATCH/second/assets/panther/panther.tank.ron" \
-          "$SCRATCH/second/assets/panther/panther.glb" \
-          "$SCRATCH/second/assets/panther/panther.sim.glb" \
-          "$SCRATCH/second/assets/panther/panther.lod.json" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
-
-assets_hydrate "$UNFETCHED" assets/tiger_1/tiger_1 "$SCRATCH/broken" >/dev/null 2>&1
-says "an asset with one unfetchable file refuses whole" no $?
-
-# The registry is DATA, so it is the pushed revision's registry or it is nobody's: a lane that
-# hydrated an older trio and read today's substance numbers would certify a pair that never existed.
-write assets/materials/materials.ron "SubstanceRegistry(edited)"
-# …and the trio is whole again, so the two absence cases below refuse for the reason they name
-# rather than for the unfetchable model the case above left at HEAD.
-pointer assets/tiger_1/tiger_1.glb "tiger model v4" place
-commit "the registry moves"
-is "an earlier revision's registry is that revision's" \
-   "SubstanceRegistry()" \
-   "$(assets_hydrate "$BASE" assets/tiger_1/tiger_1 "$SCRATCH/oldreg" >/dev/null 2>&1
-      cat "$SCRATCH/oldreg/assets/materials/materials.ron" 2>/dev/null)"
-
-git rm -q --cached assets/materials/materials.ron >/dev/null
-rm -f assets/materials/materials.ron
-git commit -q -m "a revision without the substance registry"
-assets_hydrate "$(at HEAD)" assets/tiger_1/tiger_1 "$SCRATCH/noregistry" >/dev/null 2>&1
-says "a revision without the substance registry refuses" no $?
-
-git rm -q --cached assets/materials/materials.blend >/dev/null
-rm -f assets/materials/materials.blend
-git commit -q -m "a revision without the canonical material library"
-assets_hydrate "$(at HEAD)" assets/tiger_1/tiger_1 "$SCRATCH/nolib" >/dev/null 2>&1
-says "a revision without the material library refuses" no $?
 
 # ── tracking: which blends a revision can hold at all ────────────────────────────────────────────
 #
@@ -906,9 +712,6 @@ for _tool in cargo python3 git-lfs; do
         > "$HOOK_BIN/$_tool"
     chmod +x "$HOOK_BIN/$_tool"
 done
-# The hook sources this beside itself, out of the work tree it is run in.
-mkdir -p "$REPO/scripts/hooks"
-cp "$_here/pushed_assets.sh" "$REPO/scripts/hooks/pushed_assets.sh"
 
 # One hook run with an empty ref list. Prints every shimmed command it ran, one per line.
 hook() {

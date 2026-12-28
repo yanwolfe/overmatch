@@ -1,10 +1,11 @@
-"""build.py — the tank build: one command per tank, three artifacts (ADR 0035).
+"""build.py — the tank build: one command per tank, every file made from its source (ADR 0035).
 
     python3 scripts/tank/build.py build  assets/<id>/<id>.blend
     python3 scripts/tank/build.py verify assets/<id>/<id>.blend
     python3 scripts/tank/build.py lint   assets/<id>/<id>.blend
 
-A `.blend` goes in; `<id>.glb`, `<id>.sim.glb` and `<id>.lod.json` come out. The asset door
+A `.blend` goes in; `<id>.glb`, `<id>.sim.glb`, a `<id>.<year>.open.ktx2` for each year of the tank
+and `<id>.lod.json` come out. The asset door
 (`scripts/tank/asset_door.py`) is this build's CERTIFICATION STEP rather than a second entrance: it
 cuts the candidate from the stored source, runs the consumer contract, the texture derivation and
 the contract again, and hands back bytes nothing has published yet. Every one of its checks is
@@ -19,17 +20,19 @@ WHAT `build` DOES, IN ORDER
    Blender. A part that declares none is drawn whole at every distance;
 4. those appended to the candidate as additional mesh records, the rungs — the view artifact;
 5. that one's near triangles, welded by position — the sim artifact;
-6. the four-field certificate;
-7. a STAGED publish: both binaries land, and the certificate last, so an interruption leaves a
+6. how much of the sky each spot on and round the tank sees, one picture a year (`openness.py`), from
+   the view artifact and the way the game says that year stands at rest;
+7. the certificate;
+8. a STAGED publish: the binaries land, and the certificate last, so an interruption leaves a
    certificate naming bytes that are not there and every reader says so.
 
-WHAT `verify` DOES. The same door chain, and then: the tracked trio's own coherence — its two
+WHAT `verify` DOES. The same door chain, and then: the tracked trio's own coherence — its
 hashes AND every constructive law its certificate body must satisfy — the tracked view glb with its
 certified rung records STRIPPED held against the rebuilt candidate by the door's own
 section-by-section comparison, the sim artifact re-derived from the tracked view glb and compared
-byte for byte, `mesh_count` against the meshes the source actually produces, and the far shapes the
-source declares, exported and measured again, against the ones that ship. Those comparisons are the
-staleness check. It writes nothing.
+byte for byte, `mesh_count` against the meshes the source actually produces, the far shapes the
+source declares, exported and measured again, against the ones that ship, and each year's picture of
+the open sky against one made now. Those comparisons are the staleness check. It writes nothing.
 
 Exit is non-zero exactly when a stage refused.
 """
@@ -37,8 +40,10 @@ Exit is non-zero exactly when a stage refused.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -51,6 +56,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import asset_door  # noqa: E402  — the paths above are what make these importable
 import glb_ktx2  # noqa: E402
 import measure  # noqa: E402
+import openness  # noqa: E402
 import report  # noqa: E402
 import trio as TRIO  # noqa: E402
 from asset_door import Refused  # noqa: E402
@@ -61,14 +67,21 @@ MODES = ("build", "verify", "lint")
 #: The Blender half: what exports and measures the far shapes a source declares.
 FAR_SHAPES = os.path.join("scripts", "tank", "far_shapes.py")
 
-#: What can move ANY of the three artifacts — the build's declared dependency list, relative to this
+#: What can move ANY of the artifacts — the build's declared dependency list, relative to this
 #: directory. Read only by `scripts/hooks/test_pushed_assets.sh`, by text: its coverage row holds
 #: the CI lane's surface (`assets_shared_lanes`, `scripts/hooks/pushed_assets.sh`) to re-verify
 #: every tank trio when an entry moves.
 PIPELINE_SOURCES = (
-    "build.py", "trio.py", "asset_door.py", "far_shapes.py", "glb_ktx2.py", "../lod/measure.py",
-    "../toolchain.py", "../encode-tank-ktx2.sh", "../serial-cargo",
-    "../../.agents/blender/export_tank.py",
+    "build.py", "trio.py", "asset_door.py", "far_shapes.py", "glb_ktx2.py", "openness.py",
+    "../lod/measure.py", "../visuals/volume_ktx2.py", "../toolchain.py",
+    "../encode-tank-ktx2.sh", "../serial-cargo", "../../.agents/blender/export_tank.py",
+    # How a tank stands at rest, which each picture of the open sky is made from.
+    "../../src/kind/stance.rs", "../../src/track/circles.rs", "../../src/track/derive.rs",
+    "../../src/track/link_view.rs", "../../src/track/loop_geom.rs",
+    "../../src/track/marker_model.rs", "../../src/track/oracle.rs", "../../src/track/resting.rs",
+    "../../src/track/rig_geom.rs", "../../src/track/route.rs", "../../src/track/running_gear.rs",
+    "../../src/track/side.rs", "../../src/track/wrap.rs",
+    "../../src/track/contact/envelope.rs", "../../src/track/contact/forces.rs",
 )
 
 
@@ -78,9 +91,9 @@ TRIO_INCOHERENT = Check(
     id="build.trio-incoherent",
     stage=Stage.DERIVATION,
     severity=Severity.ERROR,
-    law="the certificate names the bytes beside it: view_glb_sha and sim_glb_sha hash the tracked "
-        "binaries, mesh_count is the number of meshes the source produces, and every rung a chain "
-        "names is a mesh record in the view artifact no scene node references",
+    law="the certificate names the bytes beside it: view_glb_sha, sim_glb_sha and each year's sha "
+        "hash the tracked binaries, mesh_count is the number of meshes the source produces, and "
+        "every rung a chain names is a mesh record in the view artifact no scene node references",
 )
 
 SIM_NOT_DERIVED = Check(
@@ -98,6 +111,15 @@ FAR_SHAPES_STALE = Check(
     severity=Severity.ERROR,
     law="a tank ships the far shapes its source declares and no others, each under the deviation "
         "measured on its own bytes",
+)
+
+
+OPEN_SKY_STALE = Check(
+    id="build.open-sky-stale",
+    stage=Stage.DERIVATION,
+    severity=Severity.ERROR,
+    law="each year of a tank ships one picture of how much of the sky it hides, made from its view "
+        "artifact and the way the game stands that year at rest",
 )
 
 
@@ -189,6 +211,49 @@ def stale_far_shapes(view_blob: bytes, cert: dict, shapes: Dict[str, dict], out:
     )]
 
 
+# ── the open sky ─────────────────────────────────────────────────────────────────────────────────
+
+def stances(spec: str, root: str, work: str, registry: str) -> Dict[str, dict]:
+    """How each year of the tank stands at rest, which the game says of the trio beside `spec`."""
+    told = os.path.join(work, "stance.json")
+    with open(told, "wb") as handle:
+        asset_door.run_stage("stance", asset_door.contract(registry, "--stance", spec), root,
+                             stdout=handle)
+    with open(told, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def open_sky(view_blob: bytes, years: Dict[str, dict]):
+    """`(each year's picture, the certificate's row for it)`."""
+    pictures, rows = {}, {}
+    for year, stance in years.items():
+        pictures[year], blocks = openness.bake(view_blob, stance)
+        rows[year] = {"sha": TRIO.sha256_bytes(pictures[year]), "sources": stance["sources"],
+                      **blocks}
+    return pictures, rows
+
+
+def stale_pictures(tracked: Dict[str, bytes], cert: dict, view_blob: bytes, years: Dict[str, dict],
+                   label: str) -> List[Finding]:
+    """The tracked pictures and their rows, beside the model `label`, against ones made now."""
+    pictures, rows = open_sky(view_blob, years)
+
+    def moved(year):
+        if year not in rows:
+            return "the tank has no such year"
+        if year not in cert["open"]:
+            return "the year has no picture"
+        apart = sorted(field for field in set(rows[year]) | set(cert["open"][year]) if field != "sha"
+                       and rows[year].get(field) != cert["open"][year].get(field))
+        if apart:
+            return "its row differs from a new one at {}".format(", ".join(apart))
+        return openness.difference(tracked[year], pictures[year])
+
+    found = ((year, moved(year)) for year in sorted(set(rows) | set(cert["open"])))
+    return [finding(OPEN_SKY_STALE, Subject(SubjectKind.FILE, TRIO.picture_path(label, year)),
+                    what, REBUILD) for year, what in found if what]
+
+
 # ── assembling the trio ──────────────────────────────────────────────────────────────────────────
 
 def assemble(candidate_blob: bytes, shapes: Dict[str, dict], out: str):
@@ -250,13 +315,27 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
     with timeline.stage("assemble"):
         view_blob, mesh_count, chains = assemble(candidate_blob, shapes, out)
         sim_blob = TRIO.sim_bytes(view_blob, mesh_count)
-        cert = TRIO.certificate(
-            TRIO.sha256_bytes(view_blob), TRIO.sha256_bytes(sim_blob), mesh_count, chains,
-        )
+
+        def certificate(rows):
+            return TRIO.certificate(TRIO.sha256_bytes(view_blob), TRIO.sha256_bytes(sim_blob),
+                                    mesh_count, chains, rows)
+
+    with timeline.stage("open sky"):
+        # The game reads a tank from its folder, so it is asked of this one before the tracked one:
+        # the models made here beside what is written by hand.
+        folder = os.path.join(work, os.path.splitext(os.path.basename(glb))[0])
+        os.mkdir(folder)
+        for written in sorted(glob.glob(os.path.join(os.path.dirname(spec), "*.ron"))):
+            shutil.copy(written, folder)
+        staged_spec = os.path.join(folder, os.path.basename(spec))
+        TRIO.publish(os.path.join(folder, os.path.basename(glb)), view_blob, sim_blob, {},
+                     certificate({}))
+        years = stances(staged_spec, root, work, asset_door.registry_of(blend))
+        pictures, rows = open_sky(view_blob, years)
 
     with timeline.stage("publish"):
-        view_path, sim_path, cert_path = TRIO.publish(glb, view_blob, sim_blob, cert)
-    for path in (view_path, sim_path, cert_path):
+        published = TRIO.publish(glb, view_blob, sim_blob, pictures, certificate(rows))
+    for path in (*published, *(TRIO.picture_path(glb, year) for year in pictures)):
         print("build ▸ published {} — {:.1f} MB, sha256 {}".format(
             os.path.relpath(path, root), os.path.getsize(path) / 1e6, TRIO.sha256_file(path),
         ), flush=True)
@@ -292,9 +371,13 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         sim_blob = handle.read()
     with open(cert_path, "rb") as handle:
         cert = json.loads(handle.read().decode())
+    pictures = {}
+    for year in TRIO.picture_years(glb):
+        with open(TRIO.picture_path(glb, year), "rb") as handle:
+            pictures[year] = handle.read()
 
     with timeline.stage("certificate"):
-        failures = TRIO.coherence(cert, view_blob, sim_blob)
+        failures = TRIO.coherence(cert, view_blob, sim_blob, pictures)
         findings += [
             finding(TRIO_INCOHERENT, Subject(SubjectKind.FILE, os.path.relpath(cert_path, root)),
                     text, REBUILD)
@@ -359,6 +442,12 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
             view_blob, cert, far_shapes(root, blender, blend, candidate, out), out, label)
     if findings:
         raise Refused("far shapes", findings)
+
+    with timeline.stage("open sky"):
+        years = stances(spec, root, work, asset_door.registry_of(blend))
+        findings += stale_pictures(pictures, cert, view_blob, years, label)
+    if findings:
+        raise Refused("open sky", findings)
     print("build ▸ compare: {} carries the rebuilt candidate under {} chain(s) naming {} rung(s)"
           .format(os.path.relpath(view_path, root), len(cert["chains"]),
                   sum(len(chain["rungs"]) for chain in cert["chains"].values())), flush=True)

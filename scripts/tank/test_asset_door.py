@@ -101,7 +101,7 @@ def door(mode, blend, env=None, *extra):
 def stage(blend, env=None):
     """The export chain, ending where `scripts/tank/build.py` drives it to: a staged candidate.
 
-    THE DOOR HAS NO EXPORT COMMAND. It publishes nothing (ADR 0035 gives all three artifacts to the
+    THE DOOR HAS NO EXPORT COMMAND. It publishes nothing (ADR 0035 gives every artifact to the
     build), so a case that needs a tracked model asks for the same `chain(..., stage_to=)` the build
     asks for, and lands the result itself with `land`. That is not a test seam: it is the build's
     own two steps, split so a case can assert between them.
@@ -856,7 +856,7 @@ class RefusalsLeaveTheModelAlone(unittest.TestCase):
             "count=$((count + 1))\n"
             "echo \"$count\" > '{counter}'\n"
             "if [ \"$count\" -ge 3 ]; then\n"
-            "  echo 'L2.MANIFOLD_WINDING error: node `Wheel_L` — injected'\n"
+            "  echo 'L2.MANIFOLD_WINDING error: node `Wheel_L_Front` — injected'\n"
             "  exit 1\n"
             "fi\n"
             "exec '{cargo}' \"$@\"\n"
@@ -1054,7 +1054,7 @@ class TrackedPath(unittest.TestCase):
 
 
 class TheSideDoorIsClosed(unittest.TestCase):
-    """ADR 0035 gives all three artifacts to one writer, so this door publishes nothing.
+    """ADR 0035 gives every artifact to one writer, so this door publishes nothing.
 
     `export` reaches the chain only through `build.py`'s `stage_to`; without one there is no
     landing branch to reach, and the door writes no tracked model of its own.

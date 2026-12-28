@@ -115,6 +115,7 @@ TankSheet(
                         max_step: (3, Derived("Tigerfibel D 656/27 (1943) p. 40: 1-2 gears may be skipped, up or down, once the transmission is warm; skipping two, one selector event moves three gears")),
                         shift_secs: (0.31, Unknown("OLVAR preselector: a pre-selected shift completes with the drive uncoupled for a noticeable fraction of a second; 0.31 s is inferred from that, no shift-time datum reached. Settled by a measured OLVAR shift interruption time")),
                     ),
+                    sings: (WithCrank(20), Unknown("a Tiger II's, whose OLVAR box is of the same make: past the engine's own notes, the strongest line of its recording from the engine bay lies at 20 to a turn of the crank in every gear (MEASURED), and none goes by the road. This box's own drawing or a recording of a Tiger I would settle it")),
                     steering: Geared(
                         // (R_tight, R_wide) per forward gear (m).
                         radii: ([

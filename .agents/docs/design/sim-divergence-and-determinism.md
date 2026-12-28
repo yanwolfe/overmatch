@@ -747,14 +747,14 @@ turn genuinely different inputs into the same simulation.
 
 | Divergence class | Current status | Verification / handling |
 |---|---|---|
-| Architecture-specific glam SIMD reduction order | **CLOSED** by workspace-wide `scalar-math` | Cross-target bitprobe pair: raw startup and every tick seam must be identical |
-| Deliberate gameplay impulses applied differently or on different ticks | **REMAINS** as a different-input/ordering class | Live state hashes and rollback metrics detect it; the bitprobe separates it from background architecture drift |
+| Architecture-specific glam SIMD reduction order | **CLOSED** by workspace-wide `scalar-math` | MEASURED by the cross-target pair above |
+| Deliberate gameplay impulses applied differently or on different ticks | **REMAINS** as a different-input/ordering class | Live state hashes and rollback metrics detect it |
 | Other-client inputs not yet known to the predictor | **REMAINS**, irreducible misprediction rather than numerical divergence | Server authority re-anchors it; the render-error layer presents the correction |
-| Future dependency, compiler, profile, or target-feature upgrades | **CAN REOPEN** numerical divergence | Rerun the macOS-aarch64/Linux-x86_64 bitprobe pair before merge for every math/physics-affecting upgrade |
+| Future dependency, compiler, profile, or target-feature upgrades | **CAN REOPEN** numerical divergence | No instrument in the tree checks it; `deny.toml` and `tests::determinism_deps` hold the scalar feature pin |
 
-The bitprobe is now the cross-architecture verification instrument, not a one-off diagnosis. Keep
-the raw dumps when a pair fails: `scripts/bitprobe/diff.py` names the first field and seam, then
-reports downstream seam growth without rounding payload values.
+The bitprobe that took the pair is no longer in the tree (#570): no client steps the shared world
+([ADR-0037](../adr/0037-one-authoritative-timeline-and-view-overlays.md)), so nothing in play rests
+on it. Git keeps it for whoever needs a pair again.
 
 ## 12. 2026-07-21: MG rollback storm traced to an arrival-pumped weapon gate
 

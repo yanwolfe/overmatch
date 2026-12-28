@@ -36,10 +36,10 @@ origin` — the plain per-branch form computes an empty delta and uploads nothin
 
 ## `pushed_assets.sh`
 
-Asset discovery, selection and hydration — an asset is a sibling trio `<id>.blend`,
+Asset discovery and selection — an asset is a sibling trio `<id>.blend`,
 `<id>.tank.ron`, `<id>.glb` in one directory, so adding a second vehicle needs no edit anywhere.
-It lives here for historical reasons and its remaining consumer is **CI's assets job**, which asks
-its two predicates over a push's whole range to decide whether to run the ~35 minute re-cut at all.
+It lives here for historical reasons and its consumer is **CI's assets job**, which asks it over a
+push's whole range whether to run the ~35 minute re-cut at all, and for which assets.
 `sh scripts/hooks/test_pushed_assets.sh` drives all of it over synthetic revisions, plus the
 pre-push hook over a synthetic push.
 

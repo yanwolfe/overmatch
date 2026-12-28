@@ -2,7 +2,7 @@
 //! friction on a moving shoe face and the belt's speed answer each other tick by tick on loose
 //! pieces, and what that friction does to the pieces. A diagnosis instrument, run on demand:
 //!
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe belt_friction_probe -- --ignored --nocapture`
+//! `scripts/serial-cargo test --lib --features dev_ui belt_friction_probe -- --ignored --nocapture`
 //!
 //! Each case's per-tick series is written to `tmp/belt-friction/<label>.csv`.
 //!
@@ -49,8 +49,9 @@ struct Reading {
     hull_speed: f32,
     yaw_rate: f32,
     sides: [SideRead; 2],
-    /// The transmission's last solve this tick.
-    drive: crate::bitprobe::TransmissionProbe,
+    /// The sprockets' force on each belt, and what of it came through the gear (N).
+    sprockets: [f32; 2],
+    gear_forces: [f32; 2],
 }
 
 impl Reading {
@@ -70,7 +71,7 @@ impl Reading {
 /// The step just run, read as the drivetrain reads it, plus the contact kinematics.
 fn read(bed: &mut Bed) -> Reading {
     let tank = bed.tank;
-    let hull = bed.hull();
+    let (hull, report) = (bed.hull(), bed.report());
     let mut sides = bed.hard_reactions().map(|hard| {
         hard.map_or(SideRead::default(), |h| SideRead {
             delivered: h.friction.dot(hull.forward()),
@@ -100,7 +101,8 @@ fn read(bed: &mut Bed) -> Reading {
         hull_speed: hull.speed(),
         yaw_rate: hull.yaw_rate(),
         sides,
-        drive: effect.transmission_probe,
+        sprockets: report.forces,
+        gear_forces: report.gear_forces,
     }
 }
 
@@ -356,15 +358,13 @@ fn write_series(label: &str, ticks: &[Reading]) {
     std::fs::create_dir_all(&dir).expect("the scratch directory exists or can be made");
     let mut csv = String::from(
         "tick,clutch,gear,shift,hull,yaw,belt_l,belt_r,deliv_l,deliv_r,charged_l,charged_r,\
-         grip_l,grip_r,sprocket_l,sprocket_r,clutch_n,tie_n,tie_l,react_in_l,\
-         react_in_r\n",
+         grip_l,grip_r,sprocket_l,sprocket_r,gear_l,gear_r\n",
     );
     for (i, t) in ticks.iter().enumerate() {
         let [l, r] = t.sides;
-        let d = &t.drive;
         csv += &format!(
             "{i},{:?},{},{},{:.4},{:.4},{:.4},{:.4},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},\
-             {:.0},{:.0},{:.3},{:.0},{:.0}\n",
+             {:.0},{:.0}\n",
             t.clutch,
             t.gear,
             t.shift,
@@ -378,13 +378,10 @@ fn write_series(label: &str, ticks: &[Reading]) {
             r.charged,
             l.grip,
             r.grip,
-            d.forces[0],
-            d.forces[1],
-            d.clutch_force_n,
-            d.lambda,
-            d.j[0],
-            d.reactions[0],
-            d.reactions[1],
+            t.sprockets[0],
+            t.sprockets[1],
+            t.gear_forces[0],
+            t.gear_forces[1],
         );
     }
     std::fs::write(dir.join(format!("{label}.csv")), csv).expect("the series writes");
@@ -499,7 +496,7 @@ fn run(case: &Case) {
     let mut bed = (case.bed)();
     println!(
         "BELTLAUNCH {}",
-        json!({"label":case.label,"state":format!("{:?}",bed.app.world().get::<crate::track::sim::TankTransmission>(bed.tank).unwrap().0),"sense":format!("{:?}",bed.app.world().get::<crate::track::driver::DriverSense>(bed.tank).unwrap().reading),"probe":format!("{:?}",bed.app.world().get::<crate::track::sim::TrackGripEffect>(bed.tank).unwrap().transmission_probe)})
+        json!({"label":case.label,"state":format!("{:?}",bed.app.world().get::<crate::track::sim::TankTransmission>(bed.tank).unwrap().0),"sense":format!("{:?}",bed.app.world().get::<crate::track::driver::DriverSense>(bed.tank).unwrap().reading)})
     );
     let (mut ticks, mut modes, mut pieces) = (Vec::new(), Value::Null, BTreeMap::new());
     for tick in 0..case.seconds * TICKS {
@@ -538,7 +535,6 @@ fn run(case: &Case) {
         "end_hull_m_s": ticks.last().map(|t| t.hull_speed),
     });
     println!("BELTFRICTION {line}");
-    bed.assignment_work.print(label);
 }
 
 /// The tank on its layer of pieces (`parked_over`), settled.

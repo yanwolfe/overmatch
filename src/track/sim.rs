@@ -39,9 +39,6 @@ use crate::kind::Kind;
 use crate::state::{GameplaySet, SimPhase};
 use crate::tank::Tank;
 
-#[cfg(feature = "bitprobe")]
-use crate::bitprobe::BitprobeCapture;
-
 use super::contact::forces::{BeltContact, GripElements, LinkRise};
 use super::contact::{BeltHold, BeltLoad, BeltStep, Rest, Step, Traction};
 use super::drive::{DriveAxes, DriveIntent, DriveTarget, shape_drive};
@@ -202,11 +199,8 @@ pub struct TrackGripEffect {
     /// Longitudinal ground reaction on `[left, right]` belts (N).
     pub belt_reaction: [f32; 2],
     /// Coarse, quantized digest of the complete element field. Diagnostic evidence only.
-    #[cfg(any(test, feature = "bitprobe"))]
+    #[cfg(test)]
     pub field_digest: u32,
-    /// Per-source trace, so multi-tank headless probes read their own solve. Never replicated.
-    #[cfg(feature = "bitprobe")]
-    pub(crate) transmission_probe: crate::bitprobe::TransmissionProbe,
 }
 
 /// Apply an explicit hull impulse at a world point (retaining its torque arm). Forces-based, so
@@ -245,6 +239,9 @@ pub(crate) struct DrivetrainStep {
     /// The mean force the solver's faces put on each belt over the last step awake (N): what a
     /// resting trial, which runs no solver, meets in their place ([`wake_driven_tanks`]).
     faces: [f64; 2],
+    /// The last committed step's report.
+    #[cfg(test)]
+    pub(crate) report: transmission::TransmissionReport,
 }
 
 pub(crate) struct PendingDrive {
@@ -288,7 +285,7 @@ impl TrackGripElements {
 /// projected to signed logarithmic bins before FNV-1a. Four bins per octave at a
 /// 0.5 mm Resolution distinguish recoverable shear without coupling to solver compliance.
 /// Determinism traces retain raw-bit state.
-#[cfg(any(test, feature = "bitprobe"))]
+#[cfg(test)]
 pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let mut write = |byte: u8| {
@@ -324,7 +321,7 @@ pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
 /// physics steps.
 pub fn sim_plugin(app: &mut App) {
     super::contact::mount_rest(app);
-    app.insert_resource(super::transmission::DriverResolution::load());
+    super::transmission::DriverResolution::load(); // Refuses a bad `driver.ron` before play.
     app.add_systems(
         FixedUpdate,
         wake_driven_tanks
@@ -424,7 +421,6 @@ fn drivetrain_tick(
             intent,
             throttle: signal.throttle,
             steer: signal.steer,
-            side_commands: shaped.side_commands(),
             speeds,
             reactions: load.reaction_at(speeds),
             reaction_slopes: load.slope,
@@ -622,7 +618,6 @@ fn wake_driven_tanks(
 #[derive(QueryData)]
 #[query_data(mutable)]
 struct OpenTank {
-    entity: Entity,
     kind: &'static Kind,
     body: &'static RigidBody,
     rotation: &'static Rotation,
@@ -648,13 +643,8 @@ fn open_drivetrains(
     step: Res<Step>,
     volumes: Query<VolumeFacets>,
     mut tanks: Query<OpenTank, (With<Tank>, With<SolverBodyIndex>)>,
-    #[cfg(feature = "bitprobe")] mut capture: Option<ResMut<BitprobeCapture>>,
 ) {
     let (dt, step) = (time.delta_secs(), *step);
-    #[cfg(feature = "bitprobe")]
-    let selected = capture.as_ref().and_then(|capture| capture.tank);
-    #[cfg(feature = "bitprobe")]
-    let command = std::sync::OnceLock::new();
     tanks.par_iter_mut().for_each(|mut tank| {
         if !tank.body.is_dynamic() {
             return; // A replica consumes the server stream.
@@ -695,19 +685,7 @@ fn open_drivetrains(
             tick,
             kind: DriveKind::Awake,
         });
-        #[cfg(feature = "bitprobe")]
-        if selected == Some(tank.entity) {
-            command
-                .set([tank.command.throttle, tank.command.steer])
-                .expect("a parallel query visits its selected capture tank exactly once");
-        }
     });
-    #[cfg(feature = "bitprobe")]
-    if let Some(capture) = capture.as_deref_mut()
-        && let Some(command) = command.into_inner()
-    {
-        capture.command = command;
-    } // Otherwise no tank was read this step, or the one read kept a resting trial.
 }
 
 /// Only active tank owners prepare scratch; every BeltFace owner carries TrackDrive from spawn.
@@ -772,7 +750,6 @@ fn collect_surface_speeds(
     time: Res<Time<Substeps>>,
     mut tanks: Query<
         (
-            &Kind,
             &RigidBody,
             &avian3d::dynamics::solver::solver_body::SolverBodyIndex,
             &mut DrivetrainStep,
@@ -783,27 +760,24 @@ fn collect_surface_speeds(
     if tanks.is_empty() {
         return;
     } // No active tank has mechanical work to finish.
-    tanks
-        .par_iter_mut()
-        .for_each(|(kind, body, index, mut step)| {
-            if !body.is_dynamic() {
-                return;
-            } // Replicas consume streamed belt state.
-            let tick = &mut step
-                .pending
-                .as_mut()
-                .expect("surface preparation creates this interval's mechanical state")
-                .tick;
-            tick.finish_contact(
-                &kind.drivetrain().trans,
-                crate::track::surface_motion::surface(
-                    bodies
-                        .get(*index)
-                        .expect("an active tank's solver index addresses its state"),
-                ),
-                time.delta_secs(),
-            );
-        });
+    tanks.par_iter_mut().for_each(|(body, index, mut step)| {
+        if !body.is_dynamic() {
+            return;
+        } // Replicas consume streamed belt state.
+        let tick = &mut step
+            .pending
+            .as_mut()
+            .expect("surface preparation creates this interval's mechanical state")
+            .tick;
+        tick.finish_contact(
+            crate::track::surface_motion::surface(
+                bodies
+                    .get(*index)
+                    .expect("an active tank's solver index addresses its state"),
+            ),
+            time.delta_secs(),
+        );
+    });
 }
 
 /// Avian 0.8.0's PostSubstep is after the whole substep loop, before island sleeping.
@@ -814,36 +788,29 @@ fn collect_surface_speeds(
     reason = "one tank's drivetrain step and every state it publishes"
 )]
 fn commit_drivetrains(
-    #[cfg(feature = "bitprobe")] mut capture: Option<ResMut<BitprobeCapture>>,
     step: Res<Step>,
     mut tanks: Query<
         (
-            (Entity, &RigidBody, &ParsedTankCommand),
+            (&RigidBody, &ParsedTankCommand),
             &mut DrivetrainStep,
             &mut TrackDrive,
             (&mut TankTransmission, &mut EngineRun),
             &mut DriveSignal,
             &mut super::driver::DriverSense,
-            &mut TrackGripEffect,
             &mut BeltHold,
         ),
         With<Tank>,
     >,
 ) {
-    #[cfg(feature = "bitprobe")]
-    let selected = capture.as_ref().and_then(|capture| capture.tank);
-    #[cfg(feature = "bitprobe")]
-    let captured = std::sync::OnceLock::new();
     let step = *step;
     tanks.par_iter_mut().for_each(
         |(
-            (entity, body, command),
+            (body, command),
             mut pending,
             mut drive,
             (mut transmission, mut engine),
             mut signal,
             mut sense,
-            mut effect,
             mut hold,
         )| {
             let prepared = pending.pending.take();
@@ -872,33 +839,15 @@ fn commit_drivetrains(
                 }),
             });
             pending.warm = tick.warm;
+            #[cfg(test)]
+            {
+                pending.report = report;
+            }
             transmission.set_if_neq(TankTransmission(tick.state.transmission));
             engine.set_if_neq(EngineRun::of(&transmission, report.burn));
-            #[cfg(feature = "bitprobe")]
-            {
-                effect.transmission_probe = report.bitprobe;
-                if selected == Some(entity) {
-                    captured
-                        .set(report.bitprobe)
-                        .expect("the selected drivetrain commits once");
-                }
-            }
-            #[cfg(not(feature = "bitprobe"))]
-            let _ = (entity, &mut effect);
         },
     );
-    #[cfg(feature = "bitprobe")]
-    if let Some(capture) = capture.as_deref_mut()
-        && let Some(probe) = captured.into_inner()
-    {
-        capture.transmission = probe;
-    } // Otherwise no tank was read this step.
 }
-
-#[cfg(test)]
-#[cfg(feature = "bitprobe")]
-#[path = "sim/cost_probe.rs"]
-pub(crate) mod cost_probe;
 
 #[cfg(test)]
 mod tests {
@@ -1029,8 +978,6 @@ mod tests {
         }
         app.finish();
         app.cleanup();
-        #[cfg(feature = "bitprobe")]
-        app.init_resource::<BitprobeCapture>();
         matter(&mut app);
         app.update();
         let running = crate::kind::fixture().running_gear();
@@ -1431,7 +1378,7 @@ mod tests {
             for (actual, impulses) in observed.steps.iter().zip(&observed.impulses) {
                 let mut coordinates = expected.prepare_contact(&construction(&fp), &tp, h, false);
                 coordinates.add_impulses(*impulses);
-                expected.finish_contact(&tp, &coordinates, h);
+                expected.finish_contact(&coordinates, h);
                 assert_eq!(*actual, expected.state);
                 assert_eq!(
                     bits(*actual),
@@ -1637,9 +1584,9 @@ mod tests {
                             app.world_mut().run_schedule(PhysicsSchedule);
                             slid |= app
                                 .world()
-                                .get::<TrackGripEffect>(root)
+                                .get::<DrivetrainStep>(root)
                                 .unwrap()
-                                .transmission_probe
+                                .report
                                 .brakes_slide;
                             if tick >= crate::sim_tick::seconds(1) {
                                 peak = peak.max(
@@ -2867,38 +2814,20 @@ mod tests {
         assert!(runs[0] == runs[1], "a reduced engine drives differently");
     }
 
-    /// The game's damage model: an emptied engine supplies no fuel or catch, and its free
-    /// torque dissipates crank motion. The authority relies on source condition surviving the
-    /// adapter. Pedal intent also changes clutch bounds, so coast distances are observations.
+    /// The game's damage model: an emptied engine burns nothing under a held pedal or a released one,
+    /// its idle catch included. The authority relies on source condition surviving the adapter. Pedal
+    /// intent also changes clutch bounds, so coast distances are observations.
     #[test]
-    #[cfg(feature = "bitprobe")]
-    fn an_emptied_engine_has_no_combustion_or_motoring_relief_under_either_pedal() {
+    fn an_emptied_engine_burns_nothing_under_either_pedal() {
         let runs = [1.0, 0.0].map(|pedal| {
             let mut hull = DrivenHull::new();
             hull.drive_to(5.0); // Fixture rolling initial condition.
             hull.engine_held(0);
             hull.distance = 0.0;
-            for _ in 0..crate::sim_tick::seconds(3) {
+            for tick in 0..crate::sim_tick::seconds(3) {
                 hull.tick(pedal, 0.0);
-                let probe = hull
-                    .app
-                    .world()
-                    .get::<TrackGripEffect>(hull.root)
-                    .unwrap()
-                    .transmission_probe;
-                assert_eq!(
-                    [probe.tau_induced, probe.tau_idle],
-                    [0.0; 2],
-                    "an emptied source supplies neither pedal fuel nor idle catch"
-                );
-                assert!(
-                    probe.tau_free * probe.omega_pre <= 0.0,
-                    "motoring torque opposes the current crank motion"
-                );
-                assert!(
-                    probe.tau_drag * probe.omega_pre >= 0.0,
-                    "construction drag retains its dissipative sign under either pedal"
-                );
+                let step = hull.app.world().get::<DrivetrainStep>(hull.root).unwrap();
+                assert_eq!(step.report.burn, 0.0, "tick {tick} at pedal {pedal}");
             }
             (hull.distance, hull.speed)
         });
@@ -3912,20 +3841,6 @@ mod tests {
                     "the comparison must exercise supported driving"
                 );
                 observed.push(u64::from(effect.traction_capacity_n.to_bits()));
-                #[cfg(feature = "bitprobe")]
-                {
-                    let selected = *roots.iter().max().unwrap();
-                    let capture = app.world().resource::<BitprobeCapture>();
-                    assert_eq!(capture.tanks_seen as usize, count);
-                    assert_eq!(
-                        capture.transmission,
-                        app.world()
-                            .get::<TrackGripEffect>(selected)
-                            .unwrap()
-                            .transmission_probe,
-                        "capture commits the selected source, regardless of its worker's completion order"
-                    );
-                }
             }
             if let Some(reference) = &reference {
                 assert_eq!(

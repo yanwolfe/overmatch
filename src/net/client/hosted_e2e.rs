@@ -184,7 +184,7 @@ fn ticketed_players_reach_the_match_over_real_udp() {
     let endpoint = server_app
         .world_mut()
         .spawn((
-            server::netcode_server(None, default()),
+            server::netcode_server(None, crate::tank_slot::BATTLE_TANKS, default()),
             LocalAddr(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)),
             ServerUdpIo,
         ))

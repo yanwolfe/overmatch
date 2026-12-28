@@ -1,4 +1,4 @@
-// After scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch:
+// After scripts/serial-cargo build --features dev_ui --bin overmatch:
 // /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/sky/low_sun_after_rain.ron target/debug/overmatch --offline
 // The map under the low sun after rain, from where every recipe in this folder looks, so that its skies compare.
 (

@@ -42,7 +42,7 @@ STATS = (
     '"tick_us":{"max":900,"p50":210,"p95":480,"p99":700,"total":20000},"ticks":64,'
     '"inputs":[{"link":"9v1","arrival":{"state":"live","silence_ms":0,"gap_ms":null,'
     '"stale_threshold_ms":100,"stale_declarations":1,"stale_arrivals":2}}],'
-    '"debris":{"live":0,"sleeping":0,"frozen":0}}'
+    '"debris":{"live":0,"sleeping":0}}'
 )
 
 
@@ -184,7 +184,7 @@ def debris_line(tick_p50: float, live: int) -> str:
         '"period_s":1.0,"projectiles":0,"rss_mb":90.0,"tanks":30,"tick_hz":64.0,'
         f'"tick_us":{{"max":3000,"p50":{tick_p50},"p95":2500}},"ticks":64,'
         '"physics_us":{"max":900,"p50":400,"p95":700},"send_us":{"max":300,"p50":100,"p95":200},'
-        f'"debris":{{"live":{live},"sleeping":120,"frozen":0,"breaches":4,"released":{40 * live}}},'
+        f'"debris":{{"live":{live},"sleeping":120,"breaches":4,"released":{40 * live}}},'
         '"inputs":[]'
         "}"
     )

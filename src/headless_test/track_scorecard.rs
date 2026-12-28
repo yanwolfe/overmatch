@@ -21,7 +21,6 @@
 //!
 //! Fixture: every dimension and placement below is fixture data, chosen to pose its question.
 
-#[cfg(feature = "bitprobe")]
 mod belt_friction;
 // The sandbox's rubble yard builds line 8c's heap; the sandbox builds with `dev_ui`.
 #[cfg(feature = "dev_ui")]
@@ -218,29 +217,7 @@ struct WorldForce {
 }
 
 /// One booted scenario: the shipped plugin, the controlled tank alone, and the fixtures.
-#[derive(Default)]
-struct AssignmentWork {
-    ticks: usize,
-    total: usize,
-    max: usize,
-}
-
-impl AssignmentWork {
-    fn record(&mut self, work: usize) {
-        self.ticks += 1;
-        self.total += work;
-        self.max = self.max.max(work);
-    }
-    fn print(&self, label: &str) {
-        println!(
-            "ASSIGNMENTS {}",
-            json!({"label": label, "max_per_tank_tick": self.max, "mean_per_tank_tick": self.total as f64 / self.ticks as f64, "tank_ticks": self.ticks})
-        );
-    }
-}
-
 struct Bed {
-    assignment_work: AssignmentWork,
     app: BootedSim,
     tank: Entity,
     rest_y: f32,
@@ -277,77 +254,6 @@ fn flat() -> HeightGrid {
 }
 
 impl Bed {
-    /// The ignored cost observation brackets the production drivetrain systems only.
-    #[cfg(all(feature = "bitprobe", feature = "dev_ui"))]
-    fn measure_drive_cost(mut self, label: &str, run: usize, throttle: f32, steer: f32) {
-        crate::track::sim::cost_probe::install(&mut self.app);
-        // Fixture: ten seconds at the fixture's requested input, after its normal settling/run-up.
-        let ticks = 10 * TICKS;
-        let mut costs = Vec::with_capacity(ticks);
-        let mut work = Vec::with_capacity(ticks);
-        let mut mechanical = [0usize; 5];
-        let mut contact_points = Vec::with_capacity(ticks);
-        let mut world_constraints = 0usize;
-        for _ in 0..ticks {
-            self.tick(throttle, steer);
-            costs.push(
-                std::mem::take(
-                    &mut self
-                        .app
-                        .world_mut()
-                        .resource_mut::<crate::track::sim::cost_probe::Meter>()
-                        .ns,
-                ) as f64
-                    / 1000.0,
-            );
-            let probe = self
-                .app
-                .world()
-                .get::<crate::track::sim::TrackGripEffect>(self.tank)
-                .unwrap()
-                .transmission_probe;
-            work.push(probe.assignments_tried);
-            mechanical[0] += probe.mechanical_advances;
-            mechanical[1] += probe.mechanical_rows;
-            // The committed solution's own search trials, 0 after a face step; not every visit's.
-            mechanical[2] += probe.mechanical_assignments;
-            mechanical[3] = mechanical[3].max(probe.max_substep_rows);
-            mechanical[4] = mechanical[4].max(probe.max_substep_assignments);
-            let graph = self
-                .app
-                .world()
-                .resource::<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>();
-            world_constraints += graph
-                .colors
-                .iter()
-                .map(|c| c.contact_constraints.len())
-                .sum::<usize>();
-            // Sleeping bodies have no solver index and no active contact rows.
-            let count = self
-                .app
-                .world()
-                .get::<avian3d::dynamics::solver::solver_body::SolverBodyIndex>(self.tank)
-                .map_or(0, |index| {
-                    graph
-                        .colors
-                        .iter()
-                        .flat_map(|color| &color.contact_constraints)
-                        .filter(|constraint| {
-                            constraint.body_index1 == *index || constraint.body_index2 == *index
-                        })
-                        .map(|constraint| constraint.points.len())
-                        .sum::<usize>()
-                });
-            contact_points.push(count);
-        }
-
-        costs.sort_by(f64::total_cmp);
-        println!(
-            "DRIVECOST {}",
-            json!({"world_constraints_mean_tick":world_constraints as f64 / ticks as f64, "label":label, "run":run, "ticks":ticks, "mean_us":costs.iter().sum::<f64>() / ticks as f64, "median_us":costs[ticks / 2], "assignments_mean_tick":work.iter().sum::<usize>() as f64 / ticks as f64, "assignments_max_tick":work.iter().max().unwrap(), "mechanical_advances":mechanical[0], "rows_mean_substep":mechanical[1] as f64 / mechanical[0] as f64, "assignments_mean_substep":mechanical[2] as f64 / mechanical[0] as f64, "rows_max_substep":mechanical[3], "assignments_max_substep":mechanical[4], "active_tank_contact_points_mean_tick":contact_points.iter().sum::<usize>() as f64 / ticks as f64, "active_tank_contact_points_max_tick":contact_points.iter().max().unwrap()})
-        );
-    }
-
     /// A bed whose tank is of `kind`.
     fn driving(kind: &Kind, grid: HeightGrid) -> Self {
         let lineup = crate::battle_mode::Lineup::of(kind);
@@ -370,7 +276,6 @@ impl Bed {
             app,
             tank,
             rest_y,
-            assignment_work: AssignmentWork::default(),
             pieces: Vec::new(),
         }
     }
@@ -416,26 +321,15 @@ impl Bed {
     }
 
     fn tick(&mut self, throttle: f32, steer: f32) {
-        #[cfg(feature = "bitprobe")]
-        {
-            // Reset only telemetry: a sleeping tick does no solve, but a tick entering sleep does.
-            self.app
-                .world_mut()
-                .get_mut::<crate::track::sim::TrackGripEffect>(self.tank)
-                .expect("a tank reports its drive")
-                .transmission_probe
-                .assignments_tried = 0;
-        }
         drive_tick(&mut self.app, self.tank, throttle, steer);
-        #[cfg(feature = "bitprobe")]
-        self.assignment_work.record(
-            self.app
-                .world()
-                .get::<crate::track::sim::TrackGripEffect>(self.tank)
-                .expect("a tank reports its drive")
-                .transmission_probe
-                .assignments_tried,
-        );
+    }
+
+    /// The drive train's report on the tank's last committed step.
+    fn report(&self) -> crate::track::transmission::TransmissionReport {
+        (self.app.world())
+            .get::<crate::track::sim::DrivetrainStep>(self.tank)
+            .expect("a tank carries its drivetrain's step")
+            .report
     }
 
     fn hull(&self) -> Hull {
@@ -776,11 +670,7 @@ impl Bed {
         self.pieces
             .iter()
             .copied()
-            .filter(|&p| {
-                let world = self.app.world();
-                world.get::<Sleeping>(p).is_none()
-                    && world.get::<crate::debris::freeze::Frozen>(p).is_none()
-            })
+            .filter(|&p| self.app.world().get::<Sleeping>(p).is_none())
             .collect()
     }
 
@@ -887,40 +777,6 @@ impl Bed {
             .iter()
             .map(|(k, v)| (k.clone(), v.as_f64().expect("a count is a number")))
             .collect()
-    }
-}
-
-/// Cost is an observation on the existing headless fixtures, never an acceptance condition.
-/// Run on demand: `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=headless scripts/serial-cargo test
-/// --lib --features dev_ui,bitprobe drive_relocate_cost_probe -- --ignored --nocapture`.
-#[cfg(all(feature = "bitprobe", feature = "dev_ui"))]
-#[test]
-#[ignore = "the drivetrain relocation cost reading, run on demand"]
-fn drive_relocate_cost_probe() {
-    for run in 1..=3 {
-        let (bed, _) = rubble_climb::park_arrival(
-            Some((rubble_climb::Heap::Yard, rubble_climb::APPROACH_M)),
-            "yard",
-        );
-        bed.measure_drive_cost("parked-yard", run, 0.0, 0.0);
-        for kind in crate::kind::shipped_kinds() {
-            turn_probe::measure_drive_cost(kind, run);
-        }
-        // Fixture: independent loose pieces contact the field, away from either belt.
-        let mut bed = Bed::on_ground(base_ground(), flat());
-        bed.place(Vec3::ZERO, Quat::IDENTITY);
-        for x in 0..16 {
-            for z in 0..16 {
-                let piece =
-                    bed.spawn_piece(Vec3::new(20.0 + x as f32, 0.15, z as f32), Vec3::splat(0.3));
-                bed.app
-                    .world_mut()
-                    .entity_mut(piece)
-                    .insert(SleepingDisabled);
-            }
-        }
-        bed.start();
-        bed.measure_drive_cost("parked-loose-field", run, 0.0, 0.0);
     }
 }
 
@@ -2351,7 +2207,6 @@ fn assert_coast_and_sleep(bed: &mut Bed) -> usize {
 
 /// A sleeping tank must answer its driver: drive demand wakes it on that tick.
 #[test]
-#[cfg(feature = "bitprobe")]
 fn a_tank_asleep_on_loose_pieces_wakes_on_drive_demand() {
     let mut bed = parked_over(&Side::ALL);
     let settled = until_resting(&mut bed);
@@ -2528,11 +2383,27 @@ fn a_resting_tank_wakes_and_falls_when_its_support_changes() {
             .entity_mut(slab)
             .insert(CollisionLayers::new([Layer::Terrain], LayerMask::NONE));
     });
+    // It meets nothing, so it falls through the ground and the tank with it.
+    let freed: Change = ("turns into a body that falls", SLAB.y, |world, slab| {
+        world.entity_mut(slab).insert((
+            RigidBody::Dynamic,
+            CollisionLayers::new([Layer::Terrain], LayerMask::NONE),
+        ));
+    });
     let supports: [(&str, fn(&mut Bed, Vec3, Vec3) -> Entity, &[Change]); 2] = [
         (
             "static",
             Bed::spawn_static,
-            &[goes, disabled, body_disabled, sensor, moves, shrinks, unmet],
+            &[
+                goes,
+                disabled,
+                body_disabled,
+                sensor,
+                moves,
+                shrinks,
+                unmet,
+                freed,
+            ],
         ),
         ("bodyless", Bed::spawn_bodyless, &[moves, shrinks, unmet]),
     ];
@@ -2909,14 +2780,14 @@ impl Straddle {
 /// the work of gravity, of the sampled support and of the solver's normal rows, and the most its
 /// engine can do (its greatest torque at its crank limit). The support's work is its forces on the
 /// hull over the hull's mean motion less what each belt paid it: the reaction the drivetrain landed
-/// the belt against (sprocket work plus same-step solver work, less belt kinetic gain).
+/// the belt against (what drove the belt, `TransmissionReport::belt_work_j`, less its kinetic gain up
+/// to the speeds that report gives: a belt published faster than it was solved shows as a gain).
 /// Brakes, clutch and finite-surface friction move energy among hull, belts and crank or spend
 /// it. Normal-row work is booked as the solver applied it; the vacated-band witness owns
 /// whether it was owed. The belt side trusts the surface adapter's work tally. Fixture: `Straddle`, eight seconds at full pedal across the sills.
-#[cfg(feature = "bitprobe")]
 #[test]
 fn the_drivetrains_books_close_over_standing_matter() {
-    use crate::track::sim::{TankTransmission, TrackDrive, TrackGripEffect};
+    use crate::track::sim::{TankTransmission, TrackDrive};
     let mut straddle = Straddle::new();
     let tank = straddle.bed.tank;
     let drivetrain = straddle.bed.kind().drivetrain();
@@ -2926,21 +2797,25 @@ fn the_drivetrains_books_close_over_standing_matter() {
     let engine =
         torque * trans.engine.crank_limit_rpm * crate::track::transmission::RPM_TO_RAD * DT;
     let (belt, crank) = (drivetrain.belt_inertia(), trans.engine_inertia);
+    let published = |bed: &Bed| {
+        (bed.app.world().get::<TrackDrive>(tank))
+            .expect("a driving tank")
+            .sides
+            .map(|side| side.speed)
+    };
+    let rolling = |speeds: [f32; 2]| 0.5 * belt * speeds.iter().map(|v| v * v).sum::<f32>();
     let energy = |bed: &Bed| {
-        let world = bed.app.world();
-        let belts = world.get::<TrackDrive>(tank).expect("a driving tank");
-        let omega = (world.get::<TankTransmission>(tank))
+        let omega = (bed.app.world().get::<TankTransmission>(tank))
             .expect("a driving tank")
             .0
             .omega_e;
-        bed.kinetic_energy()
-            + 0.5 * belt * belts.sides.iter().map(|s| s.speed * s.speed).sum::<f32>()
-            + 0.5 * crank * omega * omega
+        bed.kinetic_energy() + rolling(published(bed)) + 0.5 * crank * omega * omega
     };
     let (mut carried, mut most) = (false, f32::MIN);
     for tick in 0..8 * TICKS {
         let bed = &mut straddle.bed;
         let (before, com, held) = (bed.hull(), bed.center_of_mass(), energy(bed));
+        let started = rolling(published(bed));
         bed.tick(1.0, 0.0);
         let after = bed.hull();
         let mean = |point: Vec3| {
@@ -2954,22 +2829,9 @@ fn the_drivetrains_books_close_over_standing_matter() {
             .map(|(f, normal)| f.force.dot(*normal) * normal.dot(mean(f.point)))
             .sum();
         let gravity = -bed.weight() * (before.velocity.y + after.velocity.y) / 2.0;
-        let probe = (bed.app.world().get::<TrackGripEffect>(tank))
-            .expect("a driving tank")
-            .transmission_probe;
-        // Sampled traction work is the belt's input work less its kinetic gain.
-        let work = probe.belt_work;
-        let paid: f64 = (0..2)
-            .map(|i| {
-                let (from, to) = (
-                    f64::from(work.start_speeds[i]),
-                    f64::from(probe.next_speeds[i]),
-                );
-                work.sprocket_work_j[i] - 0.5 * f64::from(belt) * (to * to - from * from)
-            })
-            .sum::<f64>()
-            + work.solver_work_j;
-        let excess = energy(bed) - held - (gravity + support + rows) * DT + paid as f32;
+        let report = bed.report();
+        let paid = report.belt_work_j as f32 - (rolling(report.next_speeds) - started);
+        let excess = energy(bed) - held - (gravity + support + rows) * DT + paid;
         most = most.max(excess);
         carried |= straddle.carried();
         assert!(

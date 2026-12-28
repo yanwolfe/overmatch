@@ -42,6 +42,8 @@ pub use model::{
 };
 pub(crate) use model::{HullBody, controlled_one, explicit_mass};
 pub use scenario::{client_plugin, sp_spawn_plugin};
+#[cfg(any(test, feature = "audio"))]
+pub(crate) use servo::Motor;
 pub(crate) use servo::{
     OverDeck, ServoRest, StreamedServoPose, registered_angle, selected, servo_aim_frame,
 };

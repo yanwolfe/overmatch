@@ -14,9 +14,9 @@
 //! naming the file: a stray file there is an authoring slip, never an ignored one. Dotfiles are
 //! skipped (a platform's folder metadata is not data).
 //!
-//! Writes `$OUT_DIR/tank_sheets.rs` in the same form: every tank folder's sheet
-//! (`assets/<id>/<id>.tank.ron`) under its id. A folder no tank can be read from fails the build
-//! (`src/kind/folders.rs`).
+//! Writes `$OUT_DIR/tank_files.rs` in the same form: every tank folder's sheet
+//! (`assets/<id>/<id>.tank.ron`) and livery (`assets/<id>/<id>.livery.ron`) under its id. A folder no
+//! tank can be read from fails the build (`src/kind/folders.rs`).
 //!
 //! Sets `OVERMATCH_FEATURES`, the build's enabled cargo features by name, sorted and
 //! comma-separated, for the startup build line (`net::compatibility`).
@@ -58,18 +58,18 @@ fn main() {
         armaments += &index(constant, entries(&directory, suffix));
     }
     write(&out.join("armaments_index.rs"), armaments);
-    // Each sheet is watched, and no folder: cargo watches a directory to its leaves, so a texture
+    // Each file is watched, and no folder: cargo watches a directory to its leaves, so a texture
     // edit would recompile the crate. The game refuses a folder this build did not see.
     let assets = manifest.join("assets");
-    let sheets = folders::tank_ids(&assets)
-        .unwrap_or_else(|fault| panic!("{fault}"))
-        .into_iter()
-        .map(|id| {
-            let sheet = assets.join(folders::file(&id, folders::SHEET));
-            (id, sheet)
-        })
-        .collect();
-    write(&out.join("tank_sheets.rs"), index("TANK_SHEETS", sheets));
+    let ids = folders::tank_ids(&assets).unwrap_or_else(|fault| panic!("{fault}"));
+    let every = |suffix: &str| {
+        (ids.iter())
+            .map(|id| (id.clone(), assets.join(folders::file(id, suffix))))
+            .collect()
+    };
+    let sheets = index("TANK_SHEETS", every(folders::SHEET));
+    let liveries = index("TANK_LIVERIES", every(folders::LIVERY));
+    write(&out.join("tank_files.rs"), sheets + &liveries);
 }
 
 /// `files` as the embedded index `constant`, each `(key, file text)`, rebuilt when one changes.

@@ -279,6 +279,7 @@ TankSheet(versions: [1], varies: {{}}, shared: (
                     max_step: (3, Fixture(\"fixture shift reach\")),
                     shift_secs: (0.3, Fixture(\"fixture shift interruption\")),
                 ),
+                sings: (WithCrank(20), Fixture(\"fixture gear\")),
                 steering: Geared(
                     radii: ([(4.0, 12.0), (6.4, 19.2)], Fixture(\"fixture radii\")),
                     reverse_radii: ([(4.0, 12.0)], Fixture(\"fixture radii\")),

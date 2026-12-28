@@ -1,4 +1,4 @@
-// From the bay, after scripts/serial-cargo build --features dev_ui,bitprobe --bin overmatch:
+// From the bay, after scripts/serial-cargo build --features dev_ui --bin overmatch:
 // /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=75,290,270 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/grass/edge.ron target/debug/overmatch --offline
 // Where a field ends at a bank of tall straw, 1.5 m over the ground.
 (

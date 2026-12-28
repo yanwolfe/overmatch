@@ -68,7 +68,7 @@ When a breach slips past a lens and is found later, the miss becomes a line in t
 | driving | `track*`, `track_prints*`, `tank*`, `tank_surface.rs` (not `track_sandbox/`) |
 | net | `net/`, `state.rs`, `flow.rs`, `command.rs`, `platform.rs`, `quit.rs`, `lib.rs`, `main.rs` |
 | view | `view.rs`, `camera.rs`, `hud.rs`, `drive_hud.rs`, `crew_ui.rs`, `sight*`, `overlay.rs`, `vfx/`, `sfx/`, `hull_marks*`, `render_*`, `scene_depth.rs`, `terrain_shadow.rs`, `ui_font.rs`, `branding.rs`, `lod_showcase.rs` |
-| dev | `dev_capture*`, `sandbox*`, `track_sandbox/`, `debug.rs`, `bitprobe.rs`, `frame_cost.rs`, `cost.rs`, `headless_test.rs`, `bin/`, `scripts/` |
+| dev | `dev_capture*`, `sandbox*`, `track_sandbox/`, `debug.rs`, `frame_cost.rs`, `cost.rs`, `headless_test.rs`, `bin/`, `scripts/` |
 
 Paths are under `src/` unless named otherwise. A file no row names belongs to the area of the module
 that uses it; `src/tests/` and `#[cfg(test)]` code belong to the area they test.

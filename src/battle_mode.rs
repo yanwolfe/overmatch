@@ -60,8 +60,9 @@ pub(crate) struct SpawnRule {
 pub(crate) struct Lineup(Vec<Vec<Kind>>);
 
 impl Lineup {
-    /// The one kind data calls `name`. A name of no kind stops startup with `field`, the file and the
-    /// field that hold it.
+    /// The one kind data calls `name`, a dev tool's lineup. A name of no kind stops startup with
+    /// `field`, the file and the field that hold it.
+    #[cfg(feature = "dev_ui")]
     pub(crate) fn named(field: &str, name: &str, kinds: &Kinds) -> Self {
         let named = kinds.named(name);
         let kind = named.unwrap_or_else(|unknown| panic!("{field}: {unknown}"));

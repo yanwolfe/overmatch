@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "245250fab39e9a6fad814c503d098d71e1444997",
-    sha256: "20234ed0e03a8a42585f089b4cab36f397f0259e171e21a5ce1379e5e6309b85",
+    commit: "0464f69d2d7a46275f337ad700c512602596d32d",
+    sha256: "503e5cdc1a0ba97c3dac2cc320db93e8ed3c01417f287f447996bf595285d06d",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -113,6 +113,17 @@
         ]),
         diesel_inside: (file: "dieselIn", takes: 3, from: [
             Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
+        ]),
+        // What sounds along with an engine: a wheel that goes round with the crank, one that goes round with the road, and the
+        // cooling fans, deep half left, high half right.
+        gear_whine: (file: "whine", takes: 1, from: [
+            Sonniss("tiger_ii_t12_onbrd_start_drive_gearshifts_stop_off_engine_RE20"),
+        ]),
+        gear_howl: (file: "howl", takes: 1, from: [
+            Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
+        ]),
+        fans: (file: "fans", takes: 1, from: [
+            Sonniss("FAN_Outdoor_AC_Unit,_Constant_Blow_Drone_Noise,_LOOP"),
         ]),
         // The gearbox taking up the load.
         gear_change: (file: "gear", takes: 3, from: [
@@ -281,6 +292,27 @@
         // A hull shaking under way, a loop.
         rumble: (file: "rumble", takes: 1, from: [
             Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
+        ]),
+        // A turret turning, each a loop: its electric motor, or its oil motor and the pump that feeds it; the teeth of the
+        // gearing; the ring it rolls on.
+        traverse_electric: (file: "electric", takes: 1, from: [
+            Sonniss("WR_INT_Turret_Movements_Short_Troop_Area_POV_Mono"),
+        ]),
+        traverse_oil: (file: "oil", takes: 1, from: [
+            Sonniss("chaffee_m24_t7_var_sfx_ext_hydraulic_traverse_XY_RSM191"),
+        ]),
+        traverse_pump: (file: "pump", takes: 1, from: [
+            Sonniss("chaffee_m24_t7_var_sfx_ext_hydraulic_traverse_XY_RSM191"),
+        ]),
+        traverse_teeth: (file: "teeth", takes: 1, from: [
+            Sonniss("T-34_foley_cannon_height_adjustment"),
+        ]),
+        traverse_ring: (file: "ring", takes: 1, from: [
+            Sonniss("M18_t9_foley_cannon_elevating_manually_slow_from_inside_CMC6"),
+        ]),
+        // A turret setting out, and halting.
+        traverse_knock: (file: "halt", takes: 3, from: [
+            Sonniss("WR_INT_Turret_Movements_Short_Troop_Area_POV_Mono"),
         ]),
     ),
 )

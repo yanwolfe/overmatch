@@ -15,7 +15,7 @@
 # level lighting, parallax or sun. Default order: mud-lighting mud-parallax mud-sun turf-lighting
 # turf-parallax turf-sun. Deltas print per ground against its lighting condition.
 #
-# Build: the shipped features (no dev_ui, no bitprobe), which carry the demo, under the `perf` profile:
+# Build: the shipped features (no dev_ui), which carry the demo, under the `perf` profile:
 #   scripts/serial-cargo build --locked --profile perf --bin overmatch
 #
 # Validity: every precondition and gate of the frame sweep (run-frame-sweep.sh's runbook, code in

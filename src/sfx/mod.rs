@@ -4,10 +4,12 @@
 //! simulation state; which take plays is view-local randomness. Mounted by the windowed client
 //! compositions only: the dedicated server is built without the sound engine.
 //!
-//! The sound library's types stay in this folder. The rest of the game asks for a [`Click`], and the
-//! player's camera wears the [`listener`]. [`gun`] is the law of a shot's sound, [`engine`] that
-//! of an engine's, [`tracks`] that of a running gear's and [`loader`] that of the loader's work,
-//! [`graph`] the way a sound takes, [`ear`] what a loud one does to the player's own ears, [`clips`] the recordings and [`output`] what pulls it all. The design is
+//! The sound library's types stay in this folder. The rest of the game asks for a [`Click`], and
+//! the player's camera wears the [`listener`]. [`gun`] is the law of a shot's sound, [`hill`] what
+//! the ground between leaves of it, [`engine`] the law of an engine's, [`tracks`] that of a running
+//! gear's, [`turret`] that of the player's turret and [`loader`] that of the loader's work,
+//! [`graph`] the way a sound takes, [`ear`] what a loud one does to the player's own ears,
+//! [`clips`] the recordings and [`output`] what pulls it all. The design is
 //! `.agents/docs/design/sound.md`.
 //!
 //! No tank fact lives here: a tank's own are on its sheet and its rounds', and the levels and tastes
@@ -25,6 +27,7 @@ mod ear;
 mod engine;
 mod graph;
 mod gun;
+mod hill;
 mod loader;
 mod mix;
 mod output;
@@ -33,6 +36,7 @@ mod rounding;
 mod studio;
 mod synth;
 mod tracks;
+mod turret;
 
 use clips::Clips;
 use graph::Hand;
@@ -66,6 +70,7 @@ fn sounds(app: &mut App) {
         gun::plugin,
         engine::plugin,
         tracks::plugin,
+        turret::plugin,
         loader::plugin,
         clicks,
     ))

@@ -53,7 +53,7 @@ Replication frequency, rendering LOD, occlusion, and interest management are opt
 
 ## Determinism, replay, and supported targets
 
-The simulation is intended to reach forward and replay determinism across macOS ARM, Linux, and Windows x86. This is a staged engineering target, not a current claim.
+The simulation is intended to reach forward and replay determinism across macOS ARM, Linux, and Windows x86. This is a staged engineering target, not a current claim: nothing in the repository compares two architectures today.
 
 Input-centric replay requires an initial authoritative state plus every non-derived decision: accepted player and bot commands, admission and departure, spawns, team assignment, game-mode decisions, random seeds, and external administrative events. Content, configuration, protocol, and executable identity remain part of the replay contract. Checkpoints remain useful for seeking and validation even when inputs are sufficient for correctness.
 

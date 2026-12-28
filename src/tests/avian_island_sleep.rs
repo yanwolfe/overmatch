@@ -476,95 +476,6 @@ fn a_newly_enabled_island_has_its_timer_before_its_first_solver_index() {
     );
 }
 
-/// Solver users need the wake source to survive every merge in one narrow phase. A mutant
-/// carrying an island ID from the first contact can lose it when a later sleeping contact
-/// merges that island into a larger one, leaving finite-mass bodies asleep during the impact.
-/// The merging pair is a miss between resting sides, met through the sleeper's reshaped collider
-/// in the impact step: a mutant whose misses sleep with the island (avian #1032's transfer)
-/// restores it at the wake with its old miss, and the group stays apart through the impact.
-#[test]
-fn an_impact_wakes_an_island_that_merges_again_before_the_solver() {
-    fn no_mixed_island_before_solver(bodies: Query<(&BodyIslandNode, Has<Sleeping>)>) {
-        let mut states = std::collections::HashMap::<u32, (bool, bool)>::new();
-        for (node, sleeping) in &bodies {
-            let state = states.entry(node.island_id().0).or_default();
-            if sleeping {
-                state.1 = true;
-            } else {
-                state.0 = true;
-            }
-        }
-        assert!(
-            states.values().all(|&(awake, asleep)| !(awake && asleep)),
-            "the solver must not meet a partly sleeping island after a real impact"
-        );
-    }
-    let mut app = physics_app();
-    app.insert_resource(Gravity::ZERO);
-    // Fixture gap lies outside touching tolerance but inside the sum of the AABB growths.
-    let gap = app
-        .world()
-        .resource::<NarrowPhaseConfig>()
-        .contact_tolerance
-        * 1.5;
-    let incoming = body(&mut app, Vec3::X * -(SIDE + gap));
-    app.world_mut()
-        .entity_mut(incoming)
-        .insert(SleepingDisabled);
-    let single = body(&mut app, Vec3::ZERO);
-    until_asleep(&mut app, single);
-    let first_pair = app
-        .world()
-        .resource::<ContactGraph>()
-        .get(incoming, single)
-        .expect("the expanded bounds retain the incoming speculative pair");
-    assert!(
-        !first_pair.0.is_touching(),
-        "the gap must keep the islands separate"
-    );
-    let first_id = first_pair.0.id;
-    let group = [1.0, 2.0, 3.0].map(|n| body(&mut app, Vec3::X * (n * SIDE + gap)));
-    for resting in group {
-        until_asleep(&mut app, resting);
-    }
-    assert_ne!(
-        app.world()
-            .get::<BodyIslandNode>(single)
-            .unwrap()
-            .island_id(),
-        app.world()
-            .get::<BodyIslandNode>(group[0])
-            .unwrap()
-            .island_id()
-    );
-    app.world_mut()
-        .entity_mut(single)
-        .insert(Collider::cuboid(SIDE + 2.0 * gap, SIDE, SIDE));
-    app.world_mut()
-        .entity_mut(incoming)
-        .insert(LinearVelocity(Vec3::X));
-    app.add_systems(
-        PhysicsSchedule,
-        no_mixed_island_before_solver
-            .after(PhysicsStepSystems::NarrowPhase)
-            .before(PhysicsStepSystems::Solver),
-    );
-    app.update();
-    let contacts = app.world().resource::<ContactGraph>();
-    for (a, b) in [(incoming, single), (single, group[0])] {
-        assert!(
-            contacts
-                .get(a, b)
-                .is_some_and(|(edge, _)| edge.is_touching()),
-            "both contacts must reach the wake boundary"
-        );
-    }
-    assert!(
-        first_id.0 < contacts.get(single, group[0]).unwrap().0.id.0,
-        "the fixture must process the impact before the later sleeping merge"
-    );
-}
-
 /// The solver constraints the contact holds in Avian's constraint graph.
 fn solved(app: &App, contact: ContactId) -> usize {
     app.world()
@@ -573,155 +484,142 @@ fn solved(app: &App, contact: ContactId) -> usize {
         .len()
 }
 
-/// Solver users need a miss that a body's last awake step closed to within the contact tolerance
-/// met at the resting poses, which links the two sleeping islands the step after. A mutant whose
-/// misses sleep with the island (avian #1032's transfer) holds the pair with the update from
-/// before that step's motion: the islands stay apart, and a later impact on one side wakes it
-/// alone, its contact with the other unsolved in that step. Fixture: a body drifting at half
-/// Avian's default rest speed with a mature rest timer, so it sleeps in the step that carries it
-/// across the tolerance.
-#[test]
-fn a_miss_closed_by_the_last_awake_step_links_the_resting_islands() {
-    let mut app = physics_app();
-    app.insert_resource(Gravity::ZERO);
-    let tolerance = tolerance(&app);
-    let dt = app
-        .world()
-        .resource::<Time<Fixed>>()
-        .timestep()
-        .as_secs_f32();
-    let rest_speed =
-        SleepThreshold::default().linear * app.world().resource::<PhysicsLengthUnit>().0;
-    let drift = 0.5 * rest_speed * dt;
-    let anchor = body(&mut app, Vec3::ZERO);
-    until_asleep(&mut app, anchor);
-    // Faces 2.5 drifts outside the tolerance.
-    let drifter = body(&mut app, Vec3::X * (SIDE + tolerance + 2.5 * drift));
-    app.world_mut()
-        .entity_mut(drifter)
-        .insert(LinearVelocity(Vec3::NEG_X * drift / dt));
-    let gap = |app: &App| app.world().get::<Position>(drifter).unwrap().0.x - SIDE;
-    let mature = app.world().resource::<TimeToSleep>().0;
-    let slept = (0..8).find(|_| {
-        if gap(&app) < tolerance + drift {
-            app.world_mut().get_mut::<SleepTimer>(drifter).unwrap().0 = mature;
-        }
-        app.update();
-        app.world().get::<Sleeping>(drifter).is_some()
-    });
-    assert!(slept.is_some(), "the drifter must sleep");
-    assert!(
-        gap(&app) < tolerance,
-        "the fixture's last awake step crosses the tolerance"
-    );
+/// Whether the pair of `a` and `b` touches, is awake and is in the solver.
+fn in_solver(app: &App, a: Entity, b: Entity) -> bool {
     let (edge, _) = app
         .world()
         .resource::<ContactGraph>()
-        .get(drifter, anchor)
+        .get(a, b)
         .expect("the bounds hold the pair");
-    assert!(
-        !edge.is_touching(),
-        "the last awake update saw the gap outside the tolerance"
-    );
-    app.update();
-    let island = |app: &App, body| app.world().get::<BodyIslandNode>(body).unwrap().island_id();
-    assert_eq!(
-        island(&app, drifter),
-        island(&app, anchor),
-        "the next step links the bodies resting within the tolerance"
-    );
-    assert!(
-        [drifter, anchor].map(|body| app.world().get::<Sleeping>(body).is_some()) == [true; 2],
-        "a contact between resting sides wakes neither"
-    );
-    // Fixture: an awake cube 10 cm beyond the drifter at 2 m/s.
-    let at = Vec3::X * (gap(&app) + 2.0 * SIDE + 0.1);
-    let striker = body(&mut app, at);
+    edge.is_touching() && !edge.is_sleeping() && solved(app, edge.id) > 0
+}
+
+/// Fixture: an awake cube within the contact tolerance of the +x face of the [`body`] at the
+/// origin, closing on it at 2 m/s.
+fn striker(app: &mut App) -> Entity {
+    let at = Vec3::X * (SIDE + tolerance(app) / 2.0);
+    let striker = body(app, at);
     app.world_mut()
         .entity_mut(striker)
-        .insert((SleepingDisabled, LinearVelocity(Vec3::NEG_X * 2.0)));
-    let struck = (0..16).find(|_| {
-        app.update();
-        app.world()
-            .resource::<ContactGraph>()
-            .get(striker, drifter)
-            .is_some_and(|(edge, _)| edge.is_touching())
-    });
-    assert!(struck.is_some(), "the striker meets the drifter");
-    let (edge, _) = app
-        .world()
-        .resource::<ContactGraph>()
-        .get(drifter, anchor)
-        .unwrap();
+        .insert(LinearVelocity(Vec3::NEG_X * 2.0));
+    striker
+}
+
+/// One step, in which the [`striker`]'s blow must wake `struck` before the solver, which moves it.
+fn blow_lands(app: &mut App, striker: Entity, struck: Entity) {
+    app.update();
     assert!(
-        edge.is_touching() && !edge.is_sleeping() && solved(&app, edge.id) > 0,
-        "the impact step solves the resting contact"
+        app.world().get::<Sleeping>(struck).is_none() && in_solver(app, striker, struck),
+        "the blow wakes the struck body in its step"
     );
     assert!(
-        app.world().get::<Sleeping>(anchor).is_none(),
-        "the impact wakes the island it shares"
+        app.world().get::<LinearVelocity>(struck).unwrap().0.x < 0.0,
+        "the blow moves the struck body in its step"
     );
 }
 
-/// Solver users need an impulse on a sleeping body met in its step: for a body with speculative
-/// contacts (`SpeculativeCcd`) the velocity widens the pair's speculative margin, with no bound or
-/// pose changed, and the body wakes only at the step's end. A mutant whose misses sleep with the
-/// island (avian #1032's transfer) holds the pair, so an impact on the neighbour in the same step
-/// wakes the neighbour alone, the impulse's contact unsolved in that step. Fixture: cubes 1.5
-/// tolerances apart, the impulse closing twice that gap in one step, a striker within the tolerance
-/// of the neighbour's far face.
+/// A parked tank's servo turns its gun onto standing matter and wakes nothing, and a body can
+/// strike the tank in that step. The wake rule puts the new support's pair to sleep with the
+/// sleeper; the blow's wake in the same step must bring it back, or the solver drives the sleeper
+/// into a support it does not hold it by. Fails if the rule takes the blow for a contact at rest,
+/// or takes the support's entry without putting its pair to sleep. Fixture: a cube asleep under no
+/// gravity, and a slab that appears under it in the step it is struck.
 #[test]
-fn an_impulse_on_a_sleeper_meets_its_neighbour_struck_in_the_same_step() {
+fn a_sleeper_struck_as_it_gains_a_support_is_held_by_it_in_that_step() {
     let mut app = physics_app();
     app.insert_resource(Gravity::ZERO);
-    let tolerance = tolerance(&app);
-    let gap = 1.5 * tolerance;
-    let dt = app
-        .world()
-        .resource::<Time<Fixed>>()
-        .timestep()
-        .as_secs_f32();
-    let pushed = body(&mut app, Vec3::X * -(SIDE + gap));
-    app.world_mut()
-        .entity_mut(pushed)
-        .insert(SpeculativeCcd::MAX);
-    let neighbour = body(&mut app, Vec3::ZERO);
-    until_asleep(&mut app, pushed);
-    until_asleep(&mut app, neighbour);
-    let island = |app: &App, body| app.world().get::<BodyIslandNode>(body).unwrap().island_id();
-    assert_ne!(
-        island(&app, pushed),
-        island(&app, neighbour),
-        "the gap keeps the islands apart"
-    );
-    let striker = body(&mut app, Vec3::X * (SIDE + tolerance / 2.0));
-    app.world_mut()
-        .entity_mut(striker)
-        .insert((SleepingDisabled, LinearVelocity(Vec3::NEG_X)));
-    let impulse =
-        Vec3::X * 2.0 * gap / dt * app.world().get::<ComputedMass>(pushed).unwrap().value();
-    app.world_mut()
-        .run_system_once(move |mut forces: Query<Forces>| {
-            forces
-                .get_mut(pushed)
-                .unwrap()
-                .apply_linear_impulse(impulse);
-        })
-        .unwrap();
-    app.update();
-    let contacts = app.world().resource::<ContactGraph>();
+    let sleeper = body(&mut app, Vec3::ZERO);
+    until_asleep(&mut app, sleeper);
+    let support = app
+        .world_mut()
+        .spawn((
+            RigidBody::Static,
+            Position(Vec3::NEG_Y * (SIDE + 1.0) / 2.0),
+            Collider::cuboid(20.0, 1.0, 20.0),
+        ))
+        .id();
+    let striker = striker(&mut app);
+    blow_lands(&mut app, striker, sleeper);
     assert!(
-        contacts
-            .get(striker, neighbour)
-            .is_some_and(|(edge, _)| edge.is_touching()),
-        "the striker meets the neighbour in the impulse's step"
+        in_solver(&app, support, sleeper),
+        "the solver holds the woken body by its new support"
     );
-    let (edge, _) = contacts
-        .get(pushed, neighbour)
+}
+
+/// Two sleepers can come to touch with neither awake: a parked tank's servo turns its gun onto a
+/// resting piece. The wake rule merges their islands, so what wakes one wakes the other in its
+/// step; apart, the piece sleeps on as the tank drives off and stands against the gun like a wall.
+/// Fails if the rule leaves the contact out of the islands, or reads a sleeping body as a side that
+/// can wake. Fixture: two cubes asleep under no gravity, too far apart to pair, and the lower one
+/// grown in place until half the contact tolerance parts their faces.
+#[test]
+fn two_sleepers_that_come_to_touch_wake_as_one() {
+    let mut app = physics_app();
+    app.insert_resource(Gravity::ZERO);
+    let struck = body(&mut app, Vec3::ZERO);
+    let neighbour = body(&mut app, Vec3::NEG_Y * 3.0 * SIDE);
+    until_asleep(&mut app, struck);
+    until_asleep(&mut app, neighbour);
+    let pair = |app: &App| {
+        (app.world().resource::<ContactGraph>())
+            .get(struck, neighbour)
+            .map(|(edge, _)| (edge.is_touching(), edge.is_sleeping()))
+    };
+    assert_eq!(pair(&app), None, "fixture: the bounds hold no pair");
+    // DERIVED: half its height above its centre, 3 sides down, ends half a tolerance short of the
+    // other's face.
+    let height = 5.0 * SIDE - tolerance(&app);
+    *app.world_mut().get_mut::<Collider>(neighbour).unwrap() = Collider::cuboid(SIDE, height, SIDE);
+    app.update();
+    assert_eq!(
+        pair(&app),
+        Some((true, true)),
+        "they touch, and their pair sleeps"
+    );
+    let [one, other] = [struck, neighbour].map(|body| {
+        let entity = app.world().entity(body);
+        assert!(entity.contains::<Sleeping>(), "the touch wakes neither");
+        entity.get::<BodyIslandNode>().unwrap().island_id()
+    });
+    assert_eq!(one, other, "the touch makes them one island");
+    let striker = striker(&mut app);
+    blow_lands(&mut app, striker, struck);
+    assert!(
+        app.world().get::<Sleeping>(neighbour).is_none() && in_solver(&app, struck, neighbour),
+        "the blow on one wakes the other in its step, and the solver holds them apart"
+    );
+}
+
+/// Two pieces rest side by side without touching, an island each, and their pair sleeps with them.
+/// A blow on one must still carry into the other: the struck piece wakes in the blow's step, and
+/// the pair that wakes with it meets the neighbour in the next. That one step is the price of a
+/// pile whose resting pairs cost the narrow phase nothing; a wake that brought back touching pairs
+/// alone would drive the struck piece into a neighbour that sleeps on. Fixture: cubes 1.5
+/// tolerances apart, and a blow that closes them to within the tolerance in its step.
+#[test]
+fn a_struck_sleeper_meets_its_resting_neighbour_within_one_step() {
+    let mut app = physics_app();
+    app.insert_resource(Gravity::ZERO);
+    let gap = 1.5 * tolerance(&app);
+    let struck = body(&mut app, Vec3::ZERO);
+    let neighbour = body(&mut app, Vec3::NEG_X * (SIDE + gap));
+    until_asleep(&mut app, struck);
+    until_asleep(&mut app, neighbour);
+    let (edge, _) = app
+        .world()
+        .resource::<ContactGraph>()
+        .get(struck, neighbour)
         .expect("the bounds hold the pair");
     assert!(
-        edge.is_touching() && !edge.is_sleeping() && solved(&app, edge.id) > 0,
-        "the impulse's step solves its contact"
+        edge.is_sleeping() && !edge.is_touching(),
+        "fixture: the pair sleeps without touching"
+    );
+    let striker = striker(&mut app);
+    blow_lands(&mut app, striker, struck);
+    app.update();
+    assert!(
+        app.world().get::<Sleeping>(neighbour).is_none() && in_solver(&app, struck, neighbour),
+        "the step after, the neighbour is awake and met in the solver"
     );
 }
 

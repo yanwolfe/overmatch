@@ -152,20 +152,6 @@ labelled!(
         MarchFrameBoxes = "march_frame_boxes",
         MarchPartBoxes = "march_part_boxes",
         MarchArmourShapes = "march_armour_shapes",
-        // Loose pieces switched to static and back (`debris::freeze`), and the frozen islands
-        // each thaw cause woke.
-        FrozePieces = "froze_pieces",
-        ThawedPieces = "thawed_pieces",
-        ThawReach = "thaw_reach",
-        ThawLoad = "thaw_load",
-        ThawSupport = "thaw_support",
-        // Entities the freeze and the thaw visit; the bodies whose reach they evaluate, the
-        // collider-tree queries the thaw casts for them (`debris::freeze::Reach` owns the rule),
-        // and those that reach a body the system keeps.
-        FreezeVisits = "freeze_visits",
-        ReachMovers = "reach_movers",
-        ReachQueries = "reach_queries",
-        ReachFinds = "reach_finds",
         // The building model's seam pricing (`construction::breakage::bounded`): its (block,
         // push) units.
         SeamUnits = "seam_units",

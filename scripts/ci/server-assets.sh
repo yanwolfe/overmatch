@@ -29,13 +29,15 @@
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)
 #   <id>/<id>.lod.json               geometry_lod::certificate::load, which panics without it
-#   <id>/<id>.tank.ron               the spec sheet, read with both by kind::Kinds::load
+#   <id>/<id>.{tank,livery}.ron      kind::Kinds::load refuses a tank's folder without either; their
+#                                    text is the binary's own
 #   terrain/ground_types.ron         crate::ground_types::GroundTypes::load_shipped, the friction
 #                                    the terrain collider carries (world::spawn_environment);
 #                                    it panics without it
 #
 # WHAT IS DELIBERATELY ABSENT, each proven client-only by the plugin that loads it: `<id>.glb`,
-# the 64 MB view artifact (kind::look::plugin, mounted only by the client roots);
+# the 64 MB view artifact, and `<id>.<year>.open.ktx2`, the shade a tank lies in (kind::look::plugin,
+# mounted only by the client roots);
 # `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
 # server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the
 # terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the
@@ -69,7 +71,8 @@ stems=()
 while IFS= read -r stem; do stems+=("$stem"); done <<< "$trios"
 paths=()
 for stem in "${stems[@]}"; do
-  paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron")
+  paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron"
+    "${stem}.livery.ron")
 done
 # Each listing is checked before its output is consumed; process substitutions hide failures.
 maps=$(find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \

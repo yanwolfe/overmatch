@@ -16,15 +16,13 @@ Each patch takes one form, named in its section:
 
 - **hook**: a narrow extension point inside an upstream file; the law it serves lives in the game
   (`src/avian_ext/`, one file per seam). `avian_ext::plugin` installs it after `PhysicsPlugins`.
-- **module**: a self-contained fork file with a few call sites in upstream files.
 - **game-side**: no fork line; the game attaches through public schedule slots, components and
   resources.
 - **kept**: an edit inside an upstream file, with the reason no narrower form exists.
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1246 in all (MEASURED), 1168 in upstream files and 78 in the
-fork-only `src/collision/narrow_phase/stationary_miss.rs`.
+of `src/` against the published crate: 1085 in all (MEASURED), every one in an upstream file.
 
 Guards run as the game's own tests, each named in its patch's section.
 
@@ -39,7 +37,7 @@ manifolds fill four slots. No projected-anchor deduplication or lone-point fallb
 Kept as an upstream bug fix: separation must not displace bearing support or be rewarded.
 The selection runs before the contact modification hook, so a game-side pass cannot recover
 points it discarded. This patch has 156 fork lines (MEASURED, added plus removed against the
-cached published crate); the file has 187 including its pair-state field and warm-start correctness fix. Guard:
+cached published crate); the file has 193 with its two warm-start fixes. Guard:
 `src/tests/avian_contact_pruning.rs` (R1–R7 and the upstream under-capacity witness).
 Mechanism, exact patch and compile proof: [local upstream draft](../../upstream/avian-prune-points-unsigned-depth.md).
 
@@ -282,14 +280,12 @@ reaches the collider trees). Record: `upstream/avian-moved-aabb-prune.md`.
 
 Not a patch: a configuration several patches and game seams rely on. A pair Avian recycles
 (`NarrowPhaseConfig::recycle_distance` above zero, its bodies' relative motion small) returns from
-the narrow phase's per-pair update before the geometry query, warm-start matching, the
-stationary-miss cache and the pair's collision hooks, keeping last step's manifolds. The game runs
-with recycling off, set where the game composes physics (`src/net/physics.rs`, guard
-`shared_physics_keeps_contact_recycling_off`); the guard fixtures here do the same. Turning it on
-stops warm-start matching and the stationary cache for recycled pairs (0.00 cache returns per
-awake piece per tick against 0.4 to 1.9, MEASURED 2026-11-28), and skips the belt's
-`WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`), which must run every step for
-every candidate belt-face pair: those pairs at least would have to stay exempt.
+the narrow phase's per-pair update before the geometry query, warm-start matching and the pair's
+collision hooks, keeping last step's manifolds. The game runs with recycling off, set where the
+game composes physics (`src/net/physics.rs`, guard `shared_physics_keeps_contact_recycling_off`);
+the guard fixtures here do the same. Turning it on stops warm-start matching for recycled pairs and
+skips the belt's `WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`), which must
+run every step for every candidate belt-face pair: those pairs at least would have to stay exempt.
 
 Exempting them is not enough. The recycle test reads the two bodies' relative pose and nothing
 else of what the query reads, and a recycled contact keeps the last query's anchors, world point
@@ -298,9 +294,8 @@ and normal speed recomputed (MEASURED 2026-11-28, a trial that did not land):
 
 - A collider moved on its body is not seen: a tank's turret proxy turns on a hull at rest and its
   pairs stay recycled (DERIVED from the test, which reads `body.position` and `body.rotation`
-  only). Neither is a collider reshaped in place:
-  `a_sleeping_island_that_meets_a_frozen_one_waits_for_its_thaw` (`src/debris/freeze.rs`) fails
-  at "the grown collider touches the sleeping piece".
+  only). Neither is a collider reshaped in place: one grown until it touched a sleeping piece
+  made no contact (MEASURED).
 - The solver takes a recycled point's anchors as the last query left them, so the game's contact
   reading does not reproduce the solver's effective mass from the point
   (`the_reading_is_the_momentum_the_solver_moved` and its finite-surface twin in
@@ -313,8 +308,8 @@ and normal speed recomputed (MEASURED 2026-11-28, a trial that did not land):
 Per awake piece per tick on local passes through the map's house and hall, bounds test live in
 both arms (two or three gate-valid passes an arm and workload): 4.7 to 6.9 geometry queries with
 recycling against 9.4 to 12.2 without. The effect on tick time on the hosted allocation is
-unmeasured. A recycler the game could run keys on every input the stationary-miss key holds,
-within a motion budget; that is one design with that cache, not a setting.
+unmeasured. A recycler the game could run keys on every input of the query (poses, shapes,
+velocities, margins, tolerance) within a motion budget: a design, not a setting.
 
 ## Minimum speculative margin: dropped
 
@@ -481,42 +476,6 @@ constraint, 23 in the solver plugin). Guard: `src/tests/avian_warm_start.rs`,
 `.agents/scratch/friction-warm-start-report.md`. Record:
 `upstream/avian-friction-warm-start-turned-basis.md`.
 
-## Stationary non-touching pair cache (`src/collision/narrow_phase/stationary_miss.rs`, `src/collision/narrow_phase/system_param.rs`, `src/collision/contact_types/mod.rs`, `src/collision/diagnostics.rs`): module
-
-Subject: the game's server physics, contacts between bodies, game state only.
-
-A pair of built-in colliders whose geometry query found no contact while both sides held still
-keeps every input that query and its point pruning read, boxed on the pair (`ContactPair`'s
-`pub(crate)` `stationary_miss`, skipped by serde). A later visit of the same non-touching, still pair
-with equal inputs skips the query: the query is a pure function of them. Touching pairs, pairs a
-hook rejected (the key is kept only when the geometry itself found no manifold) and custom collider
-backends, whose `Context` may feed the query, always query. A side holds still when standalone, or
-when its body is static, sleeping or at exactly zero velocity; a body the narrow phase reads as
-absent is unknown, never still. The inputs: both colliders' poses, shape change ticks and owners,
-the summed collision margin, the speculative distance (contact tolerance and speculative CCD
-included), the relative linear velocity, both angular velocities, the collider offsets and rotated
-centers of mass, and the step length.
-
-`CollisionDiagnostics::{stationary_non_touching_pairs, stationary_non_touching_queries}` count the
-step's still non-touching pairs visited and the queries they made, the query count beside the
-query; the game's tick trace reads them.
-
-Recycling (`recycle_distance > 0`) returns before the cache, so with it on a recycled miss is
-counted neither as a pair nor as a query.
-
-Module: the key, the tallies and their rules live in the fork-only `stationary_miss.rs` (78 lines);
-not game-side, because the check runs inside the private per-pair closure before the geometry query.
-74 lines in upstream files (MEASURED: 56 in `system_param.rs`, the key built inline from the
-closure's locals; 12 in the diagnostics; 5 for the field; 1 for the module).
-
-Guards: `src/tests/avian_narrow_phase.rs`, the seven `stationary_*` tests: reuse and per-step reset,
-motion and touching pairs, each key input, a wake with and without motion, a new neighbour, a
-child's motion and rehoming, a hook rejection. With the cache bypassed five fail (MEASURED); a key
-kept through a hook rejection fails the hook test (MEASURED). The wake test also needs a sleeping
-side's miss to stay active, which Avian 0.8.0's island sleep breaks (it moves every pair whose
-other body rests to the sleeping set); see "Resting misses stay active", which keeps it. Count evidence and
-reproduction: `upstream/avian-still-pairs.md`.
-
 ## Bounds test before the geometry query (`src/collision/narrow_phase/system_param.rs`, `src/collider_tree/update.rs`): kept
 
 Subject: the game's server physics, contacts between bodies, game state only.
@@ -525,8 +484,7 @@ A pair lives while its enlarged bounds overlap, and upstream runs the geometry q
 such pair it does not recycle. The patch tests the two colliders' own bounds first: with one
 `ColliderAabb` grown by `max_contact_distance - contact_tolerance`, disjoint bounds are the
 query's miss. The query is skipped, the manifold list is cleared as the query clears it, and the
-rest of the per-pair update (pruning, the stationary key, matching, the status flags) runs as
-after any miss.
+rest of the per-pair update (pruning, matching, the status flags) runs as after any miss.
 
 Same contacts: the comment beside the test states the invariant, and
 `upstream/avian-bounds-test-before-query.md` holds the argument and the counts. Each thing it
@@ -549,12 +507,13 @@ test (MEASURED), 20 of them the query call re-indented under it; 14 for the asse
 
 Guards, in `src/tests/avian_narrow_phase.rs`:
 `a_contact_inside_a_margin_the_static_body_lends_is_found_past_the_bounds` and its dynamic-body
-twin witness the margin term of the reach (both red with the growth two tolerances short, in a
-build of that mutant alone, MEASURED); its speculative term has no witness, backlog
-`destruction-30`. `a_pair_the_bounds_test_skips_holds_no_contact` and the gate's per-component
-refusals went red under their mutants applied together in one build (MEASURED). The game's
-required-state gate (`avian_ext::required_state`) refuses a posed enabled collider without its
-`ColliderAabb`, which the bounds test reads.
+twin witness the margin term of the reach (both red with the growth two tolerances short, in a build
+of that mutant alone, MEASURED), and
+`a_contact_inside_the_speculative_distance_is_found_past_the_bounds` its speculative term.
+`a_pair_the_bounds_test_skips_holds_no_contact` and the gate's per-component refusals went red under
+their mutants applied together in one build (MEASURED). The game's required-state gate
+(`avian_ext::required_state`) refuses a posed enabled collider without its `ColliderAabb`, which the
+bounds test reads.
 
 ## Bounds at the collider's pose (`src/collider_tree/update.rs`): kept bug fix
 
@@ -581,8 +540,8 @@ window is the whole of that span; a collider enabled inside it keeps its old bou
 until its pose next changes. No game system writes there (checked by reading every game writer
 of `Position`, `Rotation`, `ColliderDisabled`, `Disabled` and `RigidBody`: child placement in
 `First` and `AfterFixedMainLoop`, the launched turret's pose in `FixedUpdate`, construction
-release and freeze in `FixedPostUpdate`, the rehome toggle outside the schedule). A form that
-closes the window is backlog `destruction-31`.
+release in `FixedPostUpdate`, the rehome toggle outside the schedule). A form that closes the
+window is backlog `destruction-31`.
 
 34 fork lines (MEASURED: `update.rs`'s count less the 64 it held before and the asserts' 14, so
 the prune's reworded comment is inside it). Rejected: a list in `SolverBodies` of the bodies that left,
@@ -593,39 +552,6 @@ Guards: `src/tests/avian_bounds_at_pose.rs` (asleep, made static, disabled; a co
 entity enabled again). The first three are red with the pass back after `Finalize` and the last
 two red without the joined-a-tree check, each mutant in its own build (MEASURED). Record:
 `upstream/avian-bounds-of-a-body-leaving-the-solver.md`.
-
-## Resting misses stay active (`src/collision/contact_types/contact_graph.rs`, `src/dynamics/solver/islands/sleeping.rs`): hook
-
-Subject: the game's rigid-body rest, server physics, game state only.
-
-Avian 0.8.0 (#1032) moves to the sleeping set every pair of a sleeping island whose other body
-rests, misses included. A held miss skips the narrow phase, so it needs a second, hand-kept list of
-the inputs a miss reads, and each input the list lacks is a contact found late. Three holes, each a
-witness that fails under the transfer (MEASURED on this fork with the refusal removed): the held
-update predates the sleeping step's motion; a sleeping body's collider reshaped; an impulse widens
-a sleeper's speculative margin with no bound changed (for a body with `SpeculativeCcd`: 0.8.0's
-speculative contacts are opt-in, and without them a velocity is no input of a miss).
-
-`ContactGraph::sleep_entity_with`'s `should_sleep` now sees the pair's edge with the other body
-(its signature: `Fn(&ContactEdge, Option<Entity>) -> bool`), and `SleepIslands` passes "touching,
-and the other body rests". A miss stays active and the narrow phase reads its inputs every step,
-the stationary-miss cache making that cheap. Touching pairs sleep as upstream. 12 fork lines
-(MEASURED: 8 in the graph, 4 at the caller).
-
-The saving forgone, measured on 0.7 with the misses held: the shipped server parked on a pile
-(`scripts/perf/pile_park.py pile`) went from 430.9 to 335.8 µs of physics per tick (MEASURED,
-2026-11-15, medians of 4 interleaved runs).
-
-Guards, all green and all red with the transfer restored (MEASURED): in
-`src/tests/avian_island_sleep.rs`, `an_impact_wakes_an_island_that_merges_again_before_the_solver`,
-`a_miss_closed_by_the_last_awake_step_links_the_resting_islands` and
-`an_impulse_on_a_sleeper_meets_its_neighbour_struck_in_the_same_step` (the middle one also needs
-the wake rule, "Island contact waking"); in `src/tests/avian_narrow_phase.rs`,
-`stationary_miss_retests_when_a_woken_body_moves`.
-
-The guards run with recycling off, as the game does: a recycled pair returns before the narrow
-phase's query, so a resting miss closed by a sleeper's last awake step is never found
-(MEASURED: `recycled_count` 1, the islands left apart).
 
 ## Island contact waking: game-side
 
@@ -640,28 +566,32 @@ standalone collider, or a body out of the solver without a node: static, disable
 its spawn), at least one in an island, leaves the queue; a body in the solver without a node has
 lost state `IslandPlugin` requires and is refused (guard:
 `an_awake_body_without_its_island_node_is_refused`). The pass links the contact with
-`PhysicsIslands::add_contact`, merging the resting islands it bridges, and moves the pair to the
-sleeping set with `ContactGraph::sleep_entity_with`, so the solver gets no constraint for it. The
-island's next wake (`WakeIslands`) returns the pair and pushes its manifolds. A merge the pass makes
-stands when a later entry of the same step wakes the merged island, which then holds the pair. Sleep
-is read from the island (`PhysicsIsland::is_sleeping`, public), not the body's `Sleeping` marker.
-Upstream composes without `IslandPlugin` too; the game's does not (no app in the tree installs the
-seams without it), and `avian_ext::plugin` refuses such a composition as it is built, naming the
-plugin (guard: `the_seams_refuse_a_composition_without_islands`).
+`PhysicsIslands::add_contact`, merging the resting islands it bridges, and moves the pair, with any
+other between that collider and that body, to the sleeping set with
+`ContactGraph::sleep_entity_with`, so the solver gets no constraint for it. The island's next wake
+(`WakeIslands`) returns the pair and pushes its manifolds. A merge the pass makes stands when a
+later entry of the same step wakes the merged island, which then holds the pair. Sleep is read from
+the island (`PhysicsIsland::is_sleeping`, public), not the body's `Sleeping` marker. Upstream
+composes without `IslandPlugin` too; the game's does not (no app in the tree installs the seams
+without it), and `avian_ext::plugin` refuses such a composition as it is built, naming the plugin
+(guard: `the_seams_refuse_a_composition_without_islands`).
 
 A predicate inside `apply_contact_status_change` was not enough: by then the pair's manifolds are in
 the constraint graph, and the flush holds the contact graph read-only, so the hook would also have
 to pop them and transfer the pair. The pass does both before the flush, with no fork line.
 
-0 fork lines. Row-5 check, on this fork with the pass off and on (MEASURED): off,
-`stationary_contact_does_not_wake_a_resting_island` and
-`a_miss_closed_by_the_last_awake_step_links_the_resting_islands` fail, and
-`an_impact_wakes_an_island_that_merges_again_before_the_solver`,
-`removing_sleeping_restarts_the_woken_bodys_rest_interval` and
-`an_impulse_on_a_sleeper_meets_its_neighbour_struck_in_the_same_step` pass; on, all five pass.
-Mutants, each red (MEASURED): an awake side counted as resting (the impact test), no transfer to
-the sleeping set (the stationary, closed-miss and impulse tests), no island link (the closed-miss
-test).
+0 fork lines. Guards, in `src/tests/avian_island_sleep.rs`:
+`stationary_contact_does_not_wake_a_resting_island` (red with the pass off, or without the transfer
+to the sleeping set, MEASURED),
+`a_sleeper_struck_as_it_gains_a_support_is_held_by_it_in_that_step` (red when an awake side counts
+as resting, or without the transfer, MEASURED) and `two_sleepers_that_come_to_touch_wake_as_one`
+(red with no island link, or with the pass narrowed to a static side, MEASURED).
+
+A pair between two resting bodies sleeps with them whether it touches or not (upstream #1032), so
+one that did not touch is met in the step after a blow wakes a side of it:
+`a_struck_sleeper_meets_its_resting_neighbour_within_one_step` holds that bound (red when a wake
+returns only the touching pairs, MEASURED). What the step costs in play, MEASURED:
+`.agents/scratch/rests-once-2026-12-28.md`.
 
 ## Island rest history (`src/dynamics/solver/islands/sleeping.rs`, `src/dynamics/solver/islands/mod.rs`): kept
 
@@ -810,15 +740,15 @@ side of the rule (`record`, `reset`) has no live witness.
 Subject: the game's server physics step on the two-core host, game state only.
 
 `utils::par_for_each` cut a parallel slice into one chunk per compute thread, equal by count. Its
-callers' items differ in cost: in the narrow phase a resting contact pair runs the full query and
-a still miss returns early (the game sets `recycle_distance` to zero, so no resting pair skips the
-query). The costly pairs can sit in one half of `ContactGraph::active_pairs`, and the thread
-holding that half runs on alone. On the hosted two-core allocation, in a fifth of a 300 s drive
-with two tanks working through rubble (1,920 of about 9,840 ticks), the upper half took 11.5 ms
-against the lower's 4.6 and the narrow phase 12.1 ms of wall (MEASURED,
-`.agents/scratch/hosted-profile-five-questions-2026-12-02.md`, section 1). That a large pile's
-freeze and thaw puts them there is INFERRED in the same source. The pair order cannot be changed
-from outside: each graph edge holds its pair's index.
+callers' items differ in cost: in the narrow phase a touching pair runs the full query and a pair
+whose bounds are apart returns early (the game sets `recycle_distance` to zero, so no touching pair
+skips the query). The costly pairs can sit in one half of `ContactGraph::active_pairs`, and the
+thread holding that half runs on alone. On the hosted two-core allocation, in a fifth of a 300 s
+drive with two tanks working through rubble (1,920 of about 9,840 ticks), the upper half took
+11.5 ms against the lower's 4.6 and the narrow phase 12.1 ms of wall (MEASURED while resting pieces'
+non-touching pairs stayed in the list, `.agents/scratch/hosted-profile-five-questions-2026-12-02.md`,
+section 1; unmeasured now that they sleep). The pair order cannot be changed from outside: each
+graph edge holds its pair's index.
 
 The patch cuts several equal chunks per thread, floored at `min_len`; the rule and its reasons are
 beside the code, the stealing they rest on in `async-executor` 1.14.0, `Runner::runnable`. The

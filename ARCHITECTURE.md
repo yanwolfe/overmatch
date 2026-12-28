@@ -275,7 +275,7 @@ local gates before each commit; the full `cargo test --locked` runs once, on CI,
 
 ```text
 cargo fmt --all --check
-cargo clippy --locked --all-targets --features dev_ui,bitprobe -- -D warnings
+cargo clippy --locked --all-targets --features dev_ui -- -D warnings
 ```
 
 ## Cargo workspace extraction gates

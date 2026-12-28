@@ -6819,7 +6819,6 @@ dependencies = [
  "cpal 0.18.2",
  "firewheel",
  "fixed-resample",
- "flate2",
  "glam 0.33.12",
  "gltf",
  "image",

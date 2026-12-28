@@ -85,7 +85,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Field-walk invariants and direction pin
         shell: bash
-        run: "cargo test --locked --lib --features dev_ui,bitprobe -- ballistics::field_casts:: ballistics::spall_cone:: --nocapture"
+        run: "cargo test --locked --lib --features dev_ui -- ballistics::field_casts:: ballistics::spall_cone:: --nocapture"

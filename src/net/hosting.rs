@@ -121,10 +121,6 @@ fn await_panic_exit() {
     }
 }
 
-/// The largest `OVERMATCH_CAPACITY` accepted: lightyear netcode's own default client ceiling, 256 in
-/// 0.31.0.
-const MAX_CAPACITY: u32 = 256;
-
 const SERVER_ID: &str = "OVERMATCH_SERVER_ID";
 const API: &str = "OVERMATCH_API";
 const NETCODE_KEY: &str = "OVERMATCH_NETCODE_KEY";
@@ -143,7 +139,7 @@ pub(super) struct HostedConfig {
     api: String,
     netcode_key: Secret<[u8; 32]>,
     report_secret: Secret<String>,
-    /// `1..=MAX_CAPACITY`: lightyear's netcode handshake denies every connection past it.
+    /// At least 1: lightyear's netcode handshake denies every connection past it.
     capacity: u32,
     heartbeat_interval: Duration,
     empty_exit: Duration,
@@ -216,10 +212,10 @@ impl HostedConfig {
         let capacity = required(CAPACITY)?
             .parse::<u32>()
             .ok()
-            .filter(|n| (1..=MAX_CAPACITY).contains(n))
+            .filter(|&n| n > 0)
             .ok_or(ConfigError {
                 var: CAPACITY,
-                problem: "expected an integer from 1 to 256",
+                problem: "expected a positive integer",
             })?;
         let seconds = |var: &'static str, default: u64| -> Result<Duration, ConfigError> {
             match read(var)? {
@@ -246,8 +242,8 @@ impl HostedConfig {
         self.netcode_key.0
     }
 
-    /// The player cap, as lightyear's `NetcodeConfig::max_clients`.
-    pub(super) fn max_clients(&self) -> usize {
+    /// The player cap, which `net::server` holds against what a client can show.
+    pub(super) fn capacity(&self) -> usize {
         self.capacity as usize
     }
 }
@@ -787,7 +783,7 @@ mod tests {
         assert_eq!(config.api, env[API]);
         assert_eq!(config.report_secret.0, env[REPORT_SECRET]);
         assert_eq!(config.capacity, 10);
-        assert_eq!(config.max_clients(), 10);
+        assert_eq!(config.capacity(), 10);
         assert_eq!(config.heartbeat_interval, Duration::from_secs(5));
         assert_eq!(config.empty_exit, Duration::from_secs(300));
         let key = config.netcode_key();
@@ -849,7 +845,7 @@ mod tests {
             (REPORT_SECRET, format!("{secret_shaped} x")),
             (REPORT_SECRET, String::new()),
             (CAPACITY, "-3".into()),
-            (CAPACITY, "257".into()),
+            (CAPACITY, "0".into()),
             (HEARTBEAT_INTERVAL, "0.0".into()),
             (HEARTBEAT_INTERVAL, "NaN".into()),
             (EMPTY_EXIT, "-5".into()),
@@ -1582,7 +1578,7 @@ mod tests {
         let server = app
             .world_mut()
             .spawn((
-                crate::net::server::netcode_server(Some(config), admission),
+                crate::net::server::netcode_server(Some(config), config.capacity(), admission),
                 LocalAddr(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)),
                 ServerUdpIo,
             ))

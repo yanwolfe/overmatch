@@ -32,23 +32,23 @@ MEASURED = timed or counted today; DERIVED = worked out from such numbers; READ 
 | Between the belts | .02 / .01 | +.005 / +.002 | −.003 / −.002 |
 | Rut wall leaning 58° to the belt, the steepest in 150 mm mud (DERIVED) | .11 / .09 | +.037 / +.035 | not asked |
 
-10 cm cells would bring the first row to .006 or less: not worth the memory. **Over the whole patch** the block's mean error is .006, the box's .033 and .024 (MEASURED), if the block ends 3.5 m past the tank; at 2.5 m it is .016. With the belly 0.3 m low, the tank lifted, a 15° side slope or a crest, a 2.5 m block is off by .014 to .021, the box by .017 to .036 (MEASURED).
+**As baked** (step 1, real shoes, T-34-85 of 1945 / Tiger, MEASURED): −.004 / +.002, +.003 / +.001, .000 / +.001, +.013 / +.021. A ground cell whose middle lies under a belt looks from the belt's side: from its middle the Tiger's foot came out .061 too dark. **Over the whole patch** the block's mean error is .006, the box's .033 and .024 (MEASURED), if the block ends 3.5 m past the tank; at 2.5 m it is .016. With the belly 0.3 m low, the tank lifted, a 15° side slope or a crest, a 2.5 m block is off by .014 to .021, the box by .017 to .036 (MEASURED).
 
 ## What each part uses
 
-**The files.** One file per kind (a year is a kind of its own, #515), `<id>.open.ktx2`: a 3D picture with that kind's blocks stacked by height. One ray tool in `scripts/tank/build.py` makes it after the view glb. The certificate gains one hash, a digest of the sources, and a row per block: fixed to what, corner, cell size, first layer. A stale or missing file stops startup, naming it (amends ADR-0035).
+**The files.** One file per kind (a year is a kind of its own, #515), `<id>.<year>.open.ktx2`: a 3D picture with that kind's blocks stacked by height. One ray tool in `scripts/tank/build.py` makes it after the view glb. The certificate gains one hash, a digest of the sources, and a row per block: fixed to what, corner, cell size, first layer. A stale or missing file stops startup, naming it (amends ADR-0035). A year's file is 3.1 MB for the T-34, 4.6 for the Tiger (MEASURED): the three blocks are of unlike width and length, and it stays uncompressed so that two bakes can be compared. A year took GitHub's machine 155 s for the T-34, 228 for the Tiger, on one thread (MEASURED); the rays now share its threads, and two of them take a third off (MEASURED on the Mac).
 
 | Block | Fixed to | Cell | In memory | What its rays meet |
 |---|---|---|---|---|
 | Hull | hull | 5 cm | 1.4 MB T-34, 2.0 Tiger (MEASURED) | hull, wheels, arms, belts at rest, turret averaged over eight headings |
-| Turret | turret node | 5 cm | about 0.3 MB (GUESS) | turret, gun level, hull averaged the same way |
-| Ground | hull | 20 cm | 0.26 MB T-34, 0.28 Tiger (MEASURED) | as the hull block; from 2.0 m under the rest ground to 1.6 m over it |
+| Turret | turret node | 5 cm | 0.8 MB T-34, 1.2 Tiger (MEASURED) | turret, gun level, hull averaged the same way |
+| Ground | hull | 20 cm | 0.25 MB T-34, 0.27 Tiger (MEASURED) | as the hull block; from 2.0 m under the rest ground to 1.6 m over it |
 
-- **One texture for all.** At startup the lineup's files are stacked into one 3D texture, before a material binds it. Ground, plates, belts and marks all bind it and the table, and one shader function answers. About 7 MB for both tanks, 2.4 of it empty (DERIVED); a side may have 2048 cells (READ, wgpu's default), far more than a lineup needs.
+- **One texture for all.** At startup the lineup's files are stacked into one 3D texture, before a material binds it. Ground, plates, belts and marks all bind it and the table, and one shader function answers. About 9 MB for one year of each tank, 3 of it empty (DERIVED); a side may have 2048 cells (READ, wgpu's default), far more than a lineup needs.
 - **One cell, one law.** `Rgba8Unorm`: alpha is `a`, rgb is `b/2 + 1/2`, and `open = clamp(a + b·normal)`. No second copy of this law exists in Rust.
 - **The fit.** Each cell is fitted to the directions that will ask it. Tank blocks: the normals of nearby surfaces, plus 15 % on straight up for dust and rain. Error falls from .043 to .028 (T-34) and .049 to .031 (Tiger); straight up from .055 to .040 (MEASURED). Ground block: directions within 40° of the hull's up. A fit to 60° is no better on rut walls (.035 against .037), one to all directions is worse (.12) (MEASURED).
 - **Who else may ask the ground block.** Stones, on their upper sides: off by .024. Not a wall that faces the tank: off by .19 (MEASURED).
-- **Ground first.** In the tank blocks, a ray that meets the ground counts as open as the ground block says that spot is, so belt and ground meet without a seam.
+- **Ground first.** In the tank blocks, a ray that meets the ground at rest counts as open as that spot of it is.
 - **Edge.** The ground block eases to fully open over its outer 1 m; everything outside a block is open. Closed cells take their open neighbours' value, in the ground block only sideways.
 
 **The ground** asks at the point the rut sank to, with its leaned normal, as the parked code does. Shares of several tanks multiply (error .014 to .017 at 4.5 m apart, MEASURED).
@@ -97,8 +97,8 @@ let near = contact.cells[...];   // 4 m cells, 128 x 128, by whole cell & 127: r
 ```
 
 - **A bit names a tank by its slot.** Its record says which blocks to test. Two places 512 m apart share a cell; the block's bounds refuse the wrong one.
-- **The lasting slot is built here,** in one module: given to every root that takes a `Look`, the Garage's included, and freed when it goes. 0 is what is no tank (the warm-up's specimens): open. 63 are free for a 30-tank Battle. A start lever that asks for more is refused at start. The surface design calls slot 0 "a staged tank"; that line changes.
-- **`MeshTag` on tank parts and marks** is slot, a turret bit, and the rest row. One Rust function packs it, one shader file takes it apart; LOD rungs copy it (READ).
+- **The lasting slot stands** (`src/tank_slot.rs`, built with the paint, its first user), in one module: given to every root that takes a `Look`, the Garage's included, and freed when it goes. 0 is what is no tank (the warm-up's specimens): open. 63 are free for a 30-tank Battle. A start lever that asks for more is refused at start. The surface design calls slot 0 "a staged tank"; that line changes.
+- **`MeshTag` on tank parts and marks** is slot, which block the part moves with (hull or turret), whether its rest frame is that block's, and the rest row. One Rust function packs it, one shader file takes it apart; LOD rungs copy it (READ). **A turret bit alone is not enough:** the mantlet moves with the turret but its rest frame is the gun's, where the same numbers are another place. Cut A may skip the record only where the frames are one, and the turret's number (#553) would else land on the mantlet too.
 - **Bindings.** 152 the table, 153 the texture with `dimension = "3d"` (READ, `as_bind_group.rs`), on all four materials. KTX2 files of depth over 1 load as 3D (READ, `ktx2.rs`). No new sampler: 16 a stage is the limit that binds, and textures follow the card's own limit (READ, `renderer/mod.rs`).
 
 ### Order
@@ -107,7 +107,7 @@ let near = contact.cells[...];   // 4 m cells, 128 x 128, by whole cell & 127: r
    - Bits in the table switch off, ground, ground and tanks, all, 2 s each in turn, by the clock the frame log writes (READ, `frame_cost.rs`). Each run then holds its own pairs, and the scatter from run to run (.01 to .26 ms, MEASURED) drops out. One more pair without the code at all shows what its mere presence costs.
    - **Decide on all of it, in both scenes.** Two standard errors under 0.20: go. Two over: cut A, then B, in the same build. Neither after 8 runs a scene: take cut A and go on.
 1. **The bake,** certificate and loading, for both tanks, with the real shoes posed. Repeat the ray comparison, the track's foot by itself.
-2. **Slot, tag, table and the ground.**
+2. **Slot, tag, table and the ground.** The tag tells three kinds of part apart: in the hull's frame, in the turret's, in one of its own on either.
 3. **Tank, belts, marks and the Garage's patch. All contact at most 0.20 ms in both scenes;** as a guide, ground 0.08, tanks 0.09, belts and marks 0.03. Now the owner looks at steps 1 to 3 together: today's light, a brighter sky, a grey noon (another `sky.ron` in a test asset folder), the Garage, and a tank on rubble.
 4. **The thrown turret's ground block.** Later, each with its own price: rubble, then walls, which need a fit of their own.
 
@@ -128,6 +128,7 @@ let near = contact.cells[...];   // 4 m cells, 128 x 128, by whole cell & 127: r
 ### Where it may be wrong
 
 - **Belts are baked at rest.** Under a hanging or lifted wheel the shade at the belt's foot is off, up to .24 at the worst spots (MEASURED, belts as bands).
+- **Narrow gaps on the turret** come out too bright, by .034 (T-34) and .058 (Tiger) where under .25 of the sky is open (MEASURED): 5 cm cells are wider than the gaps.
 - **No smaller levels in the textures,** so a far tank may shimmer. Look at one driving at 300 m; add levels to the tank blocks if it does.
 - **A gap that stays bright in the sun** is a fault of the sun's shadow. Within 120 m the drawn parts cast it (READ, `shadow_proxy.rs`).
 

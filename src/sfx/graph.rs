@@ -1,8 +1,8 @@
-//! The way every sound takes. A piece of a gun's sound goes through its [`Layer`], and an engine's or
-//! a running gear's through a bus for each of its ports, where the seat takes its share. The guns go
-//! on by the gun's bus, the rest of the world by the world's. The ear ([`Ear`]) turns both down
-//! after a loud shot, the limiter keeps the sum under full scale, and the player's volume comes
-//! last. A click and the ringing pass the ear by.
+//! The way every sound takes. A piece of a gun's sound goes through its [`Layer`], and an engine's,
+//! a running gear's or a turret's through a bus for each of its ports, where the seat takes its
+//! share. The guns go on by the gun's bus, the rest of the world by the world's. The ear ([`Ear`])
+//! turns both down after a loud shot, the limiter keeps the sum under full scale, and the player's
+//! volume comes last. A click and the ringing pass the ear by.
 //!
 //! The pools stand from `Startup` on. One made by its own first sound would lose that sound's
 //! effects.
@@ -24,6 +24,7 @@ use super::mix::{Seat, mix};
 use super::output::RATE;
 use super::rounding::RoundingNode;
 use super::tracks::synth::TracksNode;
+use super::turret::synth::TurretNode;
 use crate::checked::{Finite, Positive};
 use crate::settings::Settings;
 use crate::sight::SightMode;
@@ -37,7 +38,7 @@ pub(super) struct Hand;
 /// The layers, each in one line: its name, how many of it sound at once, and its place in a [`Seat`].
 macro_rules! layers {
     ($($(#[$doc:meta])* $layer:ident: $voices:literal, $seat:ident;)+) => {
-        /// One sound that plays once: a piece of a gun's, of the loader's work, or the gearbox's.
+        /// One sound that plays once: a piece of a gun's, of the loader's work, or of a gear's.
         #[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub(super) enum Layer {
             $($(#[$doc])* $layer,)+
@@ -72,13 +73,18 @@ layers! {
     Passing: 16, edge;
     Shot: 32, shot;
     Land: 24, land;
-    // The player's own tank.
+    // The player's own tank, whose shot reaches its crew through the steel it is fired from.
+    OwnEdge: 4, own_edge;
+    OwnShot: 4, own_shot;
+    OwnLand: 4, own_land;
     Hull: 4, hull;
     RunOut: 4, run_out;
     Breech: 4, breech;
     Case: 4, case;
     GearChange: 4, gear_change;
     Loader: 8, loader;
+    /// The turret's gearing.
+    Knock: 4, knock;
 }
 
 /// What a seat lets through of one sound: dB, and the highest note in Hz.
@@ -110,6 +116,8 @@ pub(super) struct Desk {
     pub(super) engines: [Entity; 3],
     /// Of every running gear: its links, the ground, the bumps, the hull shaking.
     pub(super) tracks: [Entity; 4],
+    /// Of the player's turret: what drives it with its teeth, and its ring.
+    pub(super) turret: [Entity; 2],
     room: Entity,
     /// What the ear leaves of the world and of the guns, and the filter over both.
     world: Entity,
@@ -171,6 +179,7 @@ pub(super) fn plugin(app: &mut App) {
         .register_node::<ConvolutionNode>()
         .register_node::<EngineNode>()
         .register_node::<TracksNode>()
+        .register_node::<TurretNode>()
         .register_simple_node::<RoundingNode>()
         .add_systems(Startup, build)
         .add_systems(
@@ -294,6 +303,7 @@ fn build(mut commands: Commands) {
         bumps,
         bus(|seat| seat.shake),
     ];
+    let turret = [bus(|seat| seat.traverse), bus(|seat| seat.ring)];
     // What a wheel strikes, the hull rings with.
     commands.entity(bumps).connect(room);
 
@@ -307,10 +317,10 @@ fn build(mut commands: Commands) {
     for &layer in Layer::ALL {
         let filter = commands.spawn(lowpass(OPEN_HZ)).id();
         match layer {
-            Layer::Edge | Layer::Passing => commands.entity(filter).connect(edges),
-            Layer::Shot | Layer::Hull => commands.entity(filter).connect(bodies),
-            Layer::Land => commands.entity(filter).connect(gun),
-            Layer::GearChange => commands.entity(filter).connect(world),
+            Layer::Edge | Layer::OwnEdge | Layer::Passing => commands.entity(filter).connect(edges),
+            Layer::Shot | Layer::OwnShot | Layer::Hull => commands.entity(filter).connect(bodies),
+            Layer::Land | Layer::OwnLand => commands.entity(filter).connect(gun),
+            Layer::GearChange | Layer::Knock => commands.entity(filter).connect(world),
             Layer::Loader => commands.entity(filter).connect(world).connect(room),
             Layer::RunOut | Layer::Breech | Layer::Case => {
                 commands.entity(filter).connect(gun).connect(room)
@@ -333,6 +343,7 @@ fn build(mut commands: Commands) {
         seated,
         engines,
         tracks,
+        turret,
         room,
         world,
         gun,
@@ -422,7 +433,7 @@ pub(super) fn around() -> SpatialBasicNode {
 }
 
 /// What a sound far off keeps of its high notes. The placing node has a filter of its own, half as
-/// steep: a far gun through it hisses.
+/// steep: a far gun through it alone hisses. A gun's takes the hill's share ([`super::hill`]).
 pub(super) fn dulled(hz: f32) -> Filter {
     Filter {
         // At once: a voice that glides from its last sound's filter lets the next one's edge through.
@@ -637,8 +648,10 @@ mod tests {
         assert!(peak(&studio.roll(0.1)) > 0.01);
     }
 
-    /// The edge of a near shot is whole, whichever far gun was heard through the voice before. A
-    /// mutant whose filter glides from one sound to the next dulls it.
+    /// The edge of a near shot is whole, whichever far or hidden gun was heard through its voice
+    /// before, once that one has ended. The air's filter is ours, and a mutant that glides from one
+    /// sound to the next dulls the edge; the placing node's is the library's, which must go on
+    /// clearing it after a silence.
     #[test]
     fn a_voice_keeps_nothing_of_its_last_sound() {
         let edge = |after_a_far_one: bool| {
@@ -648,7 +661,13 @@ mod tests {
                 (studio.app.world_mut()).spawn((
                     Layer::Breech,
                     SamplePlayer::new(clip),
-                    sample_effects![around(), dulled(dull_hz)],
+                    sample_effects![
+                        SpatialBasicNode {
+                            muffle_cutoff_hz: dull_hz,
+                            ..around()
+                        },
+                        dulled(dull_hz)
+                    ],
                 ));
             };
             if after_a_far_one {

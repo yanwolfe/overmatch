@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// history; the hull marks replicate whole. A kind crosses the wire as its place among the kinds
 /// the compatibility record covers: a tank's before the rest of its root, a player's own from the
 /// client as its link connects, with the shells it takes along.
-pub const PROTOCOL_REV: u32 = 122;
+pub const PROTOCOL_REV: u32 = 123;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -807,6 +807,7 @@ const WIRE_SURFACE: &[&str] = &[
     "NetBot",
     "CombatantId",
     "CombatantLife",
+    "WornPaint",
     "ServoAngles",
     "NetCrew",
     "NetTankStatus",
@@ -851,7 +852,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0x24abada61b7c6157;
+const WIRE_SURFACE_HASH: u64 = 0x6bf51229e389ef47;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -866,7 +867,7 @@ const WIRE_SURFACE_HASH: u64 = 0x24abada61b7c6157;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x969a432c91c973e7;
+const WIRE_TYPES_HASH: u64 = 0x3b1c9fae9a59193b;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -901,6 +902,9 @@ pub(crate) fn plugin(app: &mut App) {
     // Immutable spawn identity: which of its combatant's lives a root is, so a record of a shot
     // against an earlier life is never read against this one.
     app.component::<CombatantLife>().replicate();
+    // Immutable for a life, and only seen: nothing on the server reads it off the tank.
+    app.component::<crate::kind::livery::WornPaint>()
+        .replicate_with(super::tank_wire::paint());
     // Sampled on the hull's cursor, so every servo and hull are one picture (`net::rig`).
     app.component::<ServoAngles>()
         .replicate_with(super::tank_wire::servo_angles())
@@ -1691,6 +1695,7 @@ mod tests {
         ("src/net/protocol.rs", "NetBot"),
         ("src/lib.rs", "CombatantId"),
         ("src/lib.rs", "CombatantLife"),
+        ("src/kind/livery.rs", "WornPaint"),
         ("src/net/protocol.rs", "ServoAngles"),
         ("src/net/protocol.rs", "ServoAnglesWire"),
         ("src/net/protocol.rs", "NetCrew"),

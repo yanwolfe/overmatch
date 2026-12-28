@@ -9,16 +9,19 @@ Writes a whole asset under `<workdir>`, in the layout the door derives every pat
 
     assets/materials/materials.blend    the canonical substance library, linked from below
     assets/materials/materials.ron      its numeric half, which the consumer contract is handed
-    assets/testbed/testbed.blend        the model: a hull, a collision proxy, two roadwheels on
-                                        their arms, and a textured track shoe
+    assets/testbed/testbed.blend        the model: a hull, a collision proxy, a turret with a
+                                        gun, two roadwheels a side on their arms, and the
+                                        textured shoe its belts are made of
     assets/testbed/testbed.tank.ron     the spec sheet those nodes are declared in
+    assets/testbed/testbed.livery.ron   its one paint and its number
     assets/testbed/testbed_*.png        one texture per colour role, so the chain has work to do
 
-It is the smallest thing that is a TANK to every stage of the door: the source pass finds a clean
-source, the consumer contract finds two watertight ballistic wheels and a usable collision proxy,
-and the texture derivation finds a colour map, a normal map and a data map to bake — one per role,
-which is what makes the derivation's role, transfer and tangent laws apply to it at all. Nothing
-here is Tiger-shaped — the door is generic, so its fixture is a second vehicle.
+It is the smallest thing that is a TANK to every stage of the door and the build: the source pass
+finds a clean source, the consumer contract finds watertight ballistic wheels and a usable collision
+proxy, the texture derivation finds a colour map, a normal map and a data map to bake — one per role,
+which is what makes the derivation's role, transfer and tangent laws apply to it at all — and the
+game, asked how the tank stands, finds a belt that closes round the wheels and a gun its gunner can
+lay. Nothing here is Tiger-shaped — the door is generic, so its fixture is a second vehicle.
 
 The admission sheet states a nominal construction. Its sourced masses and inertias are `Derived`
 from the design inputs in their notes. `Fixture` is reserved for inline Rust test data; the ordinary
@@ -63,19 +66,33 @@ TankSheet(versions: [1], varies: {}, shared: (
     display_name: "Testbed",
     mass: 1000.0,
     inertia_extents: (2.0, 1.0, 3.0),
-    turret: (node: "Hull", mass: (100.0, Derived("nominal cuboid design: 100 kg/m^3 density x 1 m^3 volume = 100 kg")), inertia_extents: ((1.0, 1.0, 1.0), Derived("nominal uniform one-metre cube"))),
-    gunner: None,
+    turret: (node: "Turret_Yaw", mass: (100.0, Derived("nominal cuboid design: 100 kg/m^3 density x 1 m^3 volume = 100 kg")), inertia_extents: ((1.0, 1.0, 1.0), Derived("nominal uniform one-metre cube"))),
+    gunner: (
+        yaw: "Turret_Yaw",
+        pitch: "Gun_Pitch",
+        sight: (
+            lens: (
+                left_m: (0.3, Derived("nominal gun design: the lens 0.3 m left of the bore")),
+                up_m: (0.05, Derived("nominal gun design: the lens 0.05 m above the bore")),
+                ahead_m: (0.1, Derived("nominal gun design: the lens 0.1 m ahead of the trunnions")),
+            ),
+            instrument: "tzf_9b",
+        ),
+        requires: [],
+    ),
     commander: (field_deg: (60.0, Taste("nominal view; nobody plays this sheet")), requires: []),
     hull_keeps_out_db: (20.0, Unknown("nominal; nobody hears this sheet")),
     track: (
         pin_plane_x: (left: -1.0, right: 1.0),
-        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End", mass: (10.0, Derived("nominal link design: 20 kg/m linear mass x 0.5 m length = 10 kg")))],
+        shoes: [(node: "Link", pin_start: "Pin_Start", pin_end: "Pin_End", mass: (4.0, Derived("nominal link design: 20 kg/m linear mass x 0.2 m length = 4 kg")))],
         substance: "RHA",
-        link_count: 8,
+        // DERIVED from the axles `build` places: taut, the belt is 11.75 m round the wheels at rest and
+        // 11.93 m with them hanging on their springs, so 59 links of 0.2 m close and stop the droop.
+        link_count: 59,
         hinge_torque: 1.0,
         link_angle: (inward_deg: 40.0, outward_deg: 10.0),
-        sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), first_shoe_rad: (left: 0.0, right: 0.0), teeth: 9, nodes: (left: "Sprocket_L", right: "Sprocket_R")),
-        idler: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), radius: (left: 0.5, right: 0.5), nodes: (left: "Idler_L", right: "Idler_R")),
+        sprocket: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), first_shoe_rad: (left: 0.0, right: 0.0), teeth: 12, nodes: (left: "Sprocket_L", right: "Sprocket_R")),
+        idler: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Derived("nominal rotating design: two 8 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 4 kg m^2")), radius: (left: 0.4, right: 0.4), nodes: (left: "Idler_L", right: "Idler_R")),
         powertrain: (
             transmission: (
                 engine: (
@@ -99,6 +116,7 @@ TankSheet(versions: [1], varies: {}, shared: (
                     max_step: (1, Derived("nominal gearbox design: one selector event moves one gear")),
                     shift_secs: (0.3, Derived("nominal gearbox design: a shift uncouples the drive for 0.3 s")),
                 ),
+                sings: (WithCrank(20), Derived("nominal gearbox design: a wheel of 20 teeth on the crank's side")),
                 steering: Geared(
                     radii: ([(4.0, 12.0), (6.4, 19.2)], Derived("nominal steering design: 4 m and 12 m in first gear, scaled by the gear speeds 5 and 8 km/h")),
                     reverse_radii: ([(4.0, 12.0)], Derived("nominal steering design: reverse has first gear's speed, so its radii")),
@@ -120,7 +138,7 @@ TankSheet(versions: [1], varies: {}, shared: (
         ),
     ),
     servos: {
-        "Drive_Test": (
+        "Turret_Yaw": (
             role: Yaw,
             drive: Powered(
                 power: Engine(share: (0.01, Unknown("provisional nominal pump share; pump design data would settle it"))),
@@ -132,10 +150,19 @@ TankSheet(versions: [1], varies: {}, shared: (
             travel: Continuous,
             requires: [],
         ),
+        "Gun_Pitch": (
+            role: Pitch,
+            drive: Hand(hand_rate: (1.0, Unknown("provisional nominal degrees/s; handwheel design data would settle it"))),
+            travel: Limited(min: -5.0, max: 10.0),
+            requires: [],
+        ),
     },
     volumes: {
-        "Wheel_L": (external: true),
-        "Wheel_R": (external: true),
+        "Turret": (main: true),
+        "Wheel_L_Front": (external: true),
+        "Wheel_L_Rear": (external: true),
+        "Wheel_R_Front": (external: true),
+        "Wheel_R_Rear": (external: true),
         "Driver": (crew: Driver),
         "Commander": (crew: Commander),
         "Engine": (hp: 80, function: Engine, supply: Whole),
@@ -145,13 +172,51 @@ TankSheet(versions: [1], varies: {}, shared: (
     shadow_proxies: [],
     flexible: [],
     roadwheels: [
-        (node: "Wheel_L", arm: "Arm_L", side: Left, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
-        (node: "Wheel_R", arm: "Arm_R", side: Right, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.5, 0.5)])),
+        (node: "Wheel_L_Front", arm: "Arm_L_Front", side: Left, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.25, 0.25)])),
+        (node: "Wheel_L_Rear", arm: "Arm_L_Rear", side: Left, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.25, 0.25)])),
+        (node: "Wheel_R_Front", arm: "Arm_R_Front", side: Right, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.25, 0.25)])),
+        (node: "Wheel_R_Rear", arm: "Arm_R_Rear", side: Right, spin_inertia_kgm2: (8.0, Derived("nominal rotating design: two 16 kg point masses at 0.5 m from the axis; I = sum(m*r^2) = 8 kg m^2")), tread: (radius: 0.5, spans: [(-0.25, 0.25)])),
     ],
-    weapons: {},
+    weapons: {
+        "Gun": (
+            trigger: Primary,
+            muzzle: "Muzzle",
+            bore_length: (1.0, Derived("nominal gun design: one metre of bore")),
+            gun: "kwk36_l56",
+            fire_mode: Single(
+                stowage: [(round: "88mm_AP", count: (1, Derived("nominal gun design: one shell")))],
+                places: [(count: (1, Derived("nominal gun design: one place")), load_secs: (3.0, Unknown("nominal; nobody loads this gun")))],
+            ),
+            fire: [],
+            load: [],
+        ),
+    },
     capabilities: {Drive: [Engine, Transmission]},
     drive_controls: NotRequired,
 ))
+"""
+
+LIVERY = """\
+(
+    paints: [(
+        name: "Grey",
+        worn: "Testbed",
+        paint: (
+            colour: ("#808080", Taste("livery surface appearance: a plain grey")),
+            sheen: (0.1, Taste("livery surface appearance: a matte finish")),
+        ),
+        camouflage: None,
+    )],
+    unpatterned: [],
+    number: (
+        hand: "soviet",
+        middle: (0.0, Taste("turret number: over the turret's middle")),
+        foot: (0.1, Taste("turret number: low on its wall")),
+        height: (0.3, Taste("turret number: large enough to read")),
+        ink: ("#FFFFFF", Taste("turret number: plain white")),
+        line: None,
+    ),
+)
 """
 
 
@@ -164,10 +229,12 @@ def purge():
             collection.remove(datablock)
 
 
-def cube(name, faces=CUBE_FACES, uv=False):
-    """One cube mesh datablock, optionally unwrapped a face at a time."""
+def cube(name, faces=CUBE_FACES, uv=False, size=(1.0, 1.0, 1.0)):
+    """One box mesh datablock, a unit cube unless `size` says otherwise, optionally unwrapped a face at
+    a time."""
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(list(CUBE_VERTICES), [], list(faces))
+    mesh.from_pydata([[at * along for at, along in zip(corner, size)] for corner in CUBE_VERTICES],
+                     [], list(faces))
     mesh.update()
     if uv:
         layer = mesh.uv_layers.new(name="UVMap")
@@ -176,10 +243,13 @@ def cube(name, faces=CUBE_FACES, uv=False):
     return mesh
 
 
-def place(scene, name, mesh, location, material):
+def place(scene, name, mesh, location, material=None, parent=None):
+    """One object at `location` in its parent's frame: a part of `mesh`, or a bare frame for `None`."""
     obj = bpy.data.objects.new(name, mesh)
     obj.location = location
-    mesh.materials.append(material)
+    obj.parent = parent
+    if material is not None:
+        mesh.materials.append(material)
     scene.collection.objects.link(obj)
     return obj
 
@@ -253,45 +323,55 @@ def link(path, name):
     return material
 
 
+#: The shoe: 0.2 m from pin to pin.
+SHOE = (0.5, 0.2, 0.1)
+
+
 def build(directory, library, defect):
-    """The tank blend: an art hull, a collision proxy, a ballistic roadwheel per side on its arm, and
-    the shoe, the one drawn part that keeps a material and textures of its own."""
+    """The tank blend: an art hull, a collision proxy, a turret and gun on their servo frames, two
+    ballistic roadwheels a side on their arms between a sprocket's axle and an idler's, and the shoe,
+    the one drawn part that keeps a material and textures of its own. It faces +Y, and its parts stand
+    in a row along it."""
     purge()
     scene = bpy.context.window.scene
     hull = place(scene, "Hull", cube("Hull"), (0.0, 0.0, 1.0), link(library, "MildSteel"))
     place(scene, "Hull_Collider", cube("Hull_Collider"), (0.0, 0.0, 1.0),
           bpy.data.materials.new("Mat_Collider"))
+    place(scene, "Center_Of_Mass", None, (0.0, 0.0, 1.0))
     # An explicit actuator frame exercises the same Powered schema as shipped construction.
-    scene.collection.objects.link(bpy.data.objects.new("Drive_Test", None))
+    yaw = place(scene, "Turret_Yaw", None, (0.0, 0.0, 1.6))
+    place(scene, "Turret", cube("Turret"), (0.0, 0.0, 0.5), link(library, "MildSteel"), yaw)
+    pitch = place(scene, "Gun_Pitch", None, (0.0, 0.5, 0.5), parent=yaw)
+    place(scene, "Muzzle", None, (0.0, 1.0, 0.0), parent=pitch)
     # An open shell is what the consumer contract refuses on the RAW candidate: no source law
     # measures watertightness, so this defect passes L1 and stops the chain before the encode.
     wheel_faces = CUBE_FACES[:-1] if defect == "open-wheel" else CUBE_FACES
-    for name, offset in (("Wheel_L", -1.0), ("Wheel_R", 1.0)):
-        place(scene, name, cube(name, faces=wheel_faces), (0.0, offset, 0.0),
-              link(library, "MildSteel"))
-    # Each arm's pivot stands half a metre behind its axle and level with it.
-    for name, offset in (("Arm_L", -1.5), ("Arm_R", 0.5)):
-        arm = bpy.data.objects.new(name, None)
-        arm.location = (0.0, offset, 0.0)
-        scene.collection.objects.link(arm)
-    for name, offset in (("Driver", 2.0), ("Commander", 4.0)):
-        place(scene, name, cube(name), (offset, 0.0, 0.0), link(library, "Flesh"))
-    for name, offset in (("Engine", -2.0), ("Transmission", -4.0)):
-        place(scene, name, cube(name), (offset, 0.0, 0.0), link(library, "MildSteel"))
-    # The shoe the sheet lists, on its two pin markers.
-    shoe = place(scene, "Link", cube("Link", uv=True), (6.0, 0.0, 0.0),
+    for side, across in (("L", -1.0), ("R", 1.0)):
+        place(scene, "Sprocket_" + side, None, (across, 2.2, 0.5))
+        for end, along in (("Front", 1.0), ("Rear", -1.0)):
+            name = "Wheel_{}_{}".format(side, end)
+            place(scene, name, cube(name, faces=wheel_faces, size=(0.5, 1.0, 1.0)),
+                  (across, along, 0.0), link(library, "MildSteel"))
+            # Each arm's pivot stands half a metre behind its axle and level with it.
+            place(scene, "Arm_{}_{}".format(side, end), None, (across, along - 0.5, 0.0))
+        place(scene, "Idler_" + side, None, (across, -2.2, 0.5))
+    for name, along, matter in (("Transmission", 2.5, "MildSteel"), ("Driver", 1.25, "Flesh"),
+                                ("Commander", -1.25, "Flesh"), ("Engine", -2.5, "MildSteel")):
+        place(scene, name, cube(name), (0.0, along, 1.0), link(library, matter))
+    # The shoe the sheet lists, on its two pin markers, with the box that says how far its faces lie
+    # from them.
+    shoe = place(scene, "Link", cube("Link", uv=True, size=SHOE), (6.0, 0.0, 0.0),
                  painted("Mat_Link", directory))
+    place(scene, "Link_Box", cube("Link_Box", size=SHOE), (0.0, 0.0, 0.0), parent=shoe)
     for name, offset in (("Pin_Start", -0.5), ("Pin_End", 0.5)):
-        marker = bpy.data.objects.new(name, None)
-        marker.parent = shoe
-        marker.location = (0.0, offset, 0.0)
-        scene.collection.objects.link(marker)
+        place(scene, name, None, (0.0, offset * SHOE[1], 0.0), parent=shoe)
     if defect == "modifier":
         hull.modifiers.new(name="Bevel", type="BEVEL")
 
     path = os.path.join(directory, "testbed.blend")
-    with open(os.path.join(directory, "testbed.tank.ron"), "w", encoding="utf-8") as handle:
-        handle.write(SPEC)
+    for kind, text in (("tank", SPEC), ("livery", LIVERY)):
+        with open(os.path.join(directory, "testbed.{}.ron".format(kind)), "w", encoding="utf-8") as handle:
+            handle.write(text)
     bpy.ops.wm.save_as_mainfile(filepath=path)
     return path
 

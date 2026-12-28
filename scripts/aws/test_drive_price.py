@@ -62,7 +62,7 @@ def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
     """One recorder row: the step, the contact law, 100 us in a phase no report row names, and its tanks at
     their spawn poses."""
     leaves = dict.fromkeys(LEAVES, 0.0) | {"bound_us": bound_us}
-    phases = {"physics_step_us": solve_us, "driving_us": 100.0, "publication_ecs_us": 0.0, "construction_ecs_us": 0.0}
+    phases = {"physics_step_us": solve_us, "driving_us": 100.0}
     return {"tick": number, "tanks": tanks, "elapsed_s": number * DT_S, "dt_s": DT_S, "awake": number % 7,
             "tick_us": solve_us + bound_us + 100.0, "physics_us": solve_us, "sleep_us": 0.0, "collector_us": 0.0,
             "phases_us": phases, "phases_cpu_us": dict(phases), "stages_cpu_us": dict(leaves),
@@ -80,12 +80,12 @@ def log(ticks: list[dict], falls=lambda second: (3, 4), clients: int = 2, stampe
     lines = [f"server: build: OVERMATCH rev=fixture ver=0 wire={'f' * 16} map={digest} dirty=0"]
     for second, start in enumerate(range(0, len(ticks), per), 1):
         row = {"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
-               "debris": {"live": 5, "sleeping": 1, "frozen": 2},
+               "debris": {"live": 5, "sleeping": 3},
                "send_clients": [{"link": f"l{k}", "bytes_per_s": 1000.0 * (k + 1)} for k in range(clients)],
                "loadtest": {"recipe": drive_price.recipe(workload), "elapsed_s": second * period_s,
                             "window_start_s": (second - 1) * period_s, "ticks": ticks[start:start + per],
                             "sends": [{"tick": start + 1, "us": 10.0}],
-                            "targets": [{"id": name, "falls": fallen, "awake": 1, "sleeping": 0, "frozen": 0}
+                            "targets": [{"id": name, "falls": fallen, "awake": 1, "sleeping": 0}
                                         for name, fallen in zip("ab", falls(second))],
                             "pieces": {"thresholds": None, "records": [], "episodes": [],
                                        "lifecycle_outside_tick_us": 0.0}}}
@@ -115,6 +115,13 @@ def driven(rows, lost: dict[int, int] | None = None) -> list[dict]:
 
 
 class Reading(unittest.TestCase):
+    def test_a_log_that_counts_frozen_pieces_is_refused(self):
+        """A kept log or an old arm of a session can come from a server that froze its rubble: read
+        without those pieces, its arm would seem to hold less rubble than the one beside it."""
+        text = log(quiet()).replace('"awake": 1, "sleeping": 0', '"awake": 1, "sleeping": 0, "frozen": 2')
+        with self.assertRaisesRegex(drive_price.Invalid, "predates #569"):
+            drive_price.analyse(text, WORKLOAD)
+
     def test_a_late_tick_is_one_over_its_own_timestep_and_a_run_is_unbroken(self):
         """The report's over-budget count and longest run decide whether the hosted allocation
         fits: both are judged against the row's own `dt_s`, and a run ends at the first tick
@@ -431,20 +438,18 @@ class SessionReading(unittest.TestCase):
         costs are not proportional to their counts, so a mean of per-row ratios misprices every
         unit, and three solver terms carry cost, so pricing one term misprices the solver."""
         rows = [tick(1, 30, 12), tick(2, 90, 48)]
-        # Fixture: (awake, constraints, pairs, narrow us, three solver terms' us, standing points,
-        # publication us, construction us) per row.
-        counts = ((2, 3, 4, 10, (5, 18, 1), 5, 6, 8), (10, 7, 20, 15, (2, 30, 4), 3, 30, 2))
+        # Fixture: (awake, constraints, pairs, narrow us, three solver terms' us, standing points)
+        # per row.
+        counts = ((2, 3, 4, 10, (5, 18, 1), 5), (10, 7, 20, 15, (2, 30, 4), 3))
         solver = ("prepare_constraints_us", "solve_constraints_us", "store_impulses_us")
-        for row, (awake, constraints, pairs, narrow, terms, standing, publication, construction) in zip(rows, counts):
+        for row, (awake, constraints, pairs, narrow, terms, standing) in zip(rows, counts):
             row["awake"] = awake
             row["avian"].update(constraints=constraints, pairs=pairs, narrow_phase_us=narrow, **dict(zip(solver, terms)))
             row["contacts"]["kinds"]["piece_standing"]["points"] = standing
-            row["phases_us"].update(publication_ecs_us=publication, construction_ecs_us=construction)
         self.assertEqual(drive_price.unit_prices(rows), {
             "solver_us_per_constraint": 60 / 10,
             "narrow_us_per_pair": 25 / 24,
             "bound_us_per_standing_point": 60 / 8,
-            "freeze_phases_us_per_awake": 46 / 12,
             "step_phase_us_per_awake": 120 / 12,
         })
 

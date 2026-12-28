@@ -27,9 +27,8 @@ Registry paths below are relative to `~/.cargo/registry/src/index.crates.io-1949
   change notifications. The game-side placement law and Lightyear adapter still avoid them.
 - **Pairless layers:** `vendor/avian3d-0.8.0-overmatch/src/collision/broad_phase/bvh_broad_phase.rs:89`
   skips tree traversals for layers that cannot pair. This is geometry eligibility, not change detection.
-- **Stationary misses and owner aggregation:** their keys include collision-law inputs and collider
-  ownership, respectively. A table tick does not establish either unchanged geometry-query inputs
-  or one aggregation per body; their fork inventories and guards still describe the pinned code.
+- **Owner aggregation:** its key is collider ownership. A table tick does not establish one
+  aggregation per body; its fork inventory and guards still describe the pinned code.
 - **PBR removals:** `vendor/bevy_pbr-0.20.1-overmatch/src/render/mesh.rs:2168` avoids removing
   nonexistent instances; `:2740` batches real removals at their consumer. Summary ticks do neither.
 - **Replicon:** `bevy_replicon-0.45.5/src/server.rs:820` skips an idle archetype only when its scan

@@ -1,8 +1,7 @@
 //! What the dedicated server's host gives it: the CPU it may use and the threads it starts.
 //!
 //! - [`host_task_pools`] sizes Bevy's task pools for this host and sets the compute workers'
-//!   scheduling policy by the rules below; `server_plugin_floor` mounts it, so the server and the
-//!   bitprobe fixture follow the same rules.
+//!   scheduling policy by the rules below; `server_plugin_floor` mounts it.
 //! - [`log_startup`] prints one `server: host` line at startup: `available_parallelism`, each Bevy task
 //!   pool's thread count, the compute workers' policy, and (Linux) the container's cgroup CPU quota
 //!   and cpuset. An unreadable value logs as `unknown`.
@@ -373,7 +372,7 @@ mod tests {
     /// The compute pool is exactly the cores the process may use: one fewer leaves a core idle,
     /// one more starts a thread no core can run (module doc, "Task-pool sizing", with its MEASURED
     /// runs). Async compute and IO keep one thread each, the least that runs a spawned task.
-    /// `server_plugin_floor` mounts this sizing on the server and the bitprobe fixture.
+    /// `server_plugin_floor` mounts this sizing on the server.
     #[test]
     fn the_compute_pool_gets_every_core_and_no_more() {
         for cores in [1, 2, 4, 10] {

@@ -80,7 +80,6 @@ OWNERS = [(name, re.compile(pattern)) for name, pattern in [
     ("avian_ext, other", r" @src/avian_ext/"),
     ("belts: contact transfer and track", r" @src/contact_transfer| @src/track/"),
     ("debris judging: crumble", r" @src/debris/crumble"),
-    ("debris freeze", r" @src/debris/freeze"),
     ("debris, other", r" @src/debris/"),
     ("construction, other: breakage, structure solve, refit, ledger", r" @src/construction/"),
     ("solver: prepare contact constraints", r"prepare_contact_constraints|update_contact_softness"),

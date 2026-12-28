@@ -1,5 +1,6 @@
-//! What an engine sounds like. One law makes every engine's sound from how fast it turns and how
-//! much it burns ([`EngineRun`]), which every client is told of every tank. [`synth`] is the node.
+//! What an engine sounds like. One law makes every engine's sound, its fans and its singing gear
+//! ([`Sings`]) included, from how fast it turns, how much it burns ([`EngineRun`]) and how fast its
+//! belts run ([`TrackDrive`]), which every client is told of every tank. [`synth`] is the node.
 //!
 //! A tank brings its engine's node with it and takes it along when it goes, so a stopped engine is a
 //! silent node and none is ever started over.
@@ -13,16 +14,17 @@ use super::clips::{CUTS, Clips, Takes};
 use super::graph::{Desk, GOES_ALONG, Layer, Stands, stand};
 use super::gun::Hands;
 use super::mix::mix;
+use crate::battle_mode::Lineup;
 use crate::kind::Kind;
 use crate::sim_tick::SIM_STEP;
-use crate::spec::Fuel;
+use crate::spec::{Fuel, Sings};
 use crate::tank::{Controlled, controlled_one};
-use crate::track::sim::{EngineRun, TankTransmission};
+use crate::track::sim::{EngineRun, TankTransmission, TrackDrive};
 use crate::vfx::ViewRng;
 
 pub(super) mod synth;
 
-use synth::{Cut, EngineNode, Loop, Make, Recorded};
+use synth::{Cut, EngineNode, Fans, Loop, Make, Recorded, Reel, Song, Teeth};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(
@@ -36,12 +38,15 @@ pub(super) fn plugin(app: &mut App) {
     .add_systems(Update, change_gears);
 }
 
-/// The recordings of each kind of engine. There are none while they load, and none in a run nobody
-/// sits at.
+/// The recordings of each kind of engine, and of what goes with any. There are none while they load,
+/// and none in a run nobody sits at.
 #[derive(Resource)]
 struct Engines {
     petrol: ArcGc<Recorded>,
     diesel: ArcGc<Recorded>,
+    whine: ArcGc<Song>,
+    howl: ArcGc<Song>,
+    fans: ArcGc<Fans>,
 }
 
 impl Engines {
@@ -51,25 +56,59 @@ impl Engines {
             Fuel::Diesel => &self.diesel,
         }
     }
+
+    fn song(&self, sings: Sings) -> &ArcGc<Song> {
+        match sings {
+            Sings::WithCrank(_) => &self.whine,
+            Sings::WithSprocket(_) => &self.howl,
+        }
+    }
+
+    fn make(&self, kind: &Kind, seed: u64) -> Make {
+        let track = &kind.sheet().track;
+        let drive = &track.powertrain.transmission;
+        let (spec, sings) = (&drive.engine, drive.sings.0);
+        Make {
+            recorded: self.of(spec.fuel.0).clone(),
+            idle_rpm: spec.idle_rpm.0,
+            governed_rpm: spec.governed_rpm.0,
+            cylinders: spec.cylinders.0 as usize,
+            peak_torque_nm: kind.drivetrain().trans().peak_torque_nm,
+            pipe_hz: spec.exhaust.notes_hz.0,
+            silenced: spec.exhaust.silenced.0,
+            spits: spec.fuel.0 == Fuel::Petrol,
+            sings,
+            song: self.song(sings).clone(),
+            sprocket_m: kind.running_gear().geometry().pitch * track.sprocket.teeth as f32,
+            fans: self.fans.clone(),
+            seed,
+        }
+    }
 }
 
-/// How the engines' recordings were cut, each kind's in the order of its takes: `engines.ron` of the
-/// sound pack.
+/// How the engines' recordings were cut, each kind's in the order of its takes, and what goes with
+/// them: `engines.ron` of the sound pack.
 #[derive(Resource, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cuts {
-    /// [`Loop::lead`].
+    /// [`Reel::lead`].
     lead: usize,
     petrol_outside: Vec<Cut>,
     petrol_inside: Vec<Cut>,
     diesel_outside: Vec<Cut>,
     diesel_inside: Vec<Cut>,
+    whine: Teeth,
+    howl: Teeth,
+    /// The samples the fans go round in.
+    fans: usize,
 }
 
-/// Puts the engines' recordings together with their cuts, once the last of them has loaded.
+/// Puts the engines' recordings together with their cuts, once the last of them has loaded, and
+/// refuses a tank whose wheel outruns its recording.
 fn gather(
     cuts: Res<Cuts>,
     clips: Res<Clips>,
+    lineup: Res<Lineup>,
     samples: Res<Assets<AudioSample>>,
     mut commands: Commands,
 ) {
@@ -81,12 +120,19 @@ fn gather(
         (&clips.diesel_outside, &cuts.diesel_outside),
         (&clips.diesel_inside, &cuts.diesel_inside),
     ];
+    let along = [&clips.gear_whine, &clips.gear_howl, &clips.fans];
     if !(petrol.iter().chain(&diesel))
-        .flat_map(|(takes, _)| takes.all())
+        .map(|(takes, _)| *takes)
+        .chain(along)
+        .flat_map(|takes| takes.all())
         .all(|clip| samples.contains(clip))
     {
         return;
     }
+    let reel = |clip: &Handle<AudioSample>| Reel {
+        lead: cuts.lead,
+        sound: samples.get(clip).expect("every one has loaded").get(),
+    };
     let loops = |(takes, cut): (&Takes, &Vec<Cut>)| {
         assert_eq!(
             takes.all().len(),
@@ -96,57 +142,94 @@ fn gather(
         (takes.all().iter().zip(cut))
             .map(|(clip, cut)| Loop {
                 cut: cut.clone(),
-                lead: cuts.lead,
-                sound: samples.get(clip).expect("every one has loaded").get(),
+                reel: reel(clip),
             })
             .collect()
+    };
+    let fits = |refused: Option<String>| {
+        if let Some(refused) = refused {
+            panic!("{CUTS} of the sound pack: {refused}");
+        }
     };
     let recorded = |sides: [(&Takes, &Vec<Cut>); 2]| {
         let [outside, inside] = sides.map(&loops);
         let recorded = Recorded { outside, inside };
-        if let Some(refused) = recorded.refused() {
-            panic!("{CUTS} of the sound pack: {refused}");
-        }
+        fits(recorded.refused());
         ArcGc::new(recorded)
     };
-    commands.insert_resource(Engines {
+    let only = |takes: &Takes| {
+        let [clip] = takes.all() else {
+            panic!(
+                "assets/sfx/clips.ron: a gear and the fans have one take each, as {CUTS} has one cut"
+            );
+        };
+        reel(clip)
+    };
+    let song = |takes: &Takes, cut: Teeth| {
+        let song = Song {
+            cut,
+            reel: only(takes),
+        };
+        fits(song.refused());
+        ArcGc::new(song)
+    };
+    let fans = Fans {
+        samples: cuts.fans,
+        reel: only(&clips.fans),
+    };
+    fits(fans.refused());
+    let engines = Engines {
         petrol: recorded(petrol),
         diesel: recorded(diesel),
-    });
+        whine: song(&clips.gear_whine, cuts.whine),
+        howl: song(&clips.gear_howl, cuts.howl),
+        fans: ArcGc::new(fans),
+    };
+    for kind in lineup.kinds() {
+        let drive = &kind.sheet().track.powertrain.transmission;
+        let (limit, rated) = (drive.engine.crank_limit_rpm.0, drive.engine.rated_rpm.0);
+        let top_kmh = drive.gearbox.forward_speeds_kmh.0.last();
+        let belt = top_kmh.expect("admission wants a forward gear") / 3.6 * limit / rated;
+        let pitch = &mix().engine.pitch.0;
+        if let Some(refused) = engines.make(kind, 0).refused(limit, belt, pitch) {
+            let file = kind.file();
+            panic!("{file}: track.powertrain.transmission.sings: {refused}");
+        }
+    }
+    commands.insert_resource(engines);
     commands.remove_resource::<Cuts>();
 }
 
-/// Gives every tank that has come into the match its engine's nodes. One whose place or engine the
-/// server has not told yet waits for it.
+/// Gives every tank that has come into the match its engine's nodes. One whose place, engine or belts
+/// the server has not told yet waits for them.
 fn fit(
     engines: Res<Engines>,
     desk: Res<Desk>,
-    tanks: Query<(Entity, &Kind, &EngineRun), (With<GlobalTransform>, Without<Stands<EngineNode>>)>,
+    tanks: Query<
+        (Entity, &Kind),
+        (
+            With<GlobalTransform>,
+            With<EngineRun>,
+            With<TrackDrive>,
+            Without<Stands<EngineNode>>,
+        ),
+    >,
     mut rng: ResMut<ViewRng>,
     mut commands: Commands,
 ) {
-    for (tank, kind, run) in &tanks {
-        let spec = &kind.sheet().track.powertrain.transmission.engine;
-        let make = Make {
-            recorded: engines.of(spec.fuel.0).clone(),
-            idle_rpm: spec.idle_rpm.0,
-            governed_rpm: spec.governed_rpm.0,
-            cylinders: spec.cylinders.0 as usize,
-            peak_torque_nm: kind.drivetrain().trans().peak_torque_nm,
-            pipe_hz: spec.exhaust.notes_hz.0,
-            silenced: spec.exhaust.silenced.0,
-            spits: spec.fuel.0 == Fuel::Petrol,
-            seed: u64::from(rng.next_f32().to_bits()),
-        };
+    for (tank, kind) in &tanks {
+        let make = engines.make(kind, u64::from(rng.next_f32().to_bits()));
+        // `follow` tells it the rest before it sounds.
         let node = EngineNode {
             make: ArcGc::new(make),
-            rpm: run.rpm(),
-            burn: run.burn(),
+            rpm: 0.0,
+            burn: 0.0,
+            belt: 0.0,
             own: false,
         };
         let place = SpatialBasicNode {
             // One exhaust takes the bangs of both banks.
-            downmix: spec.exhaust.nodes.len() == 1,
+            downmix: exhaust_nodes(kind).len() == 1,
             ..mix().engine.placed()
         };
         let place = (place, exhausts(kind));
@@ -158,29 +241,35 @@ fn fit(
 /// Pipes at both its sides are equally loud, for nothing grows louder within
 /// [`super::mix::EngineMix::near_m`].
 fn exhausts(kind: &Kind) -> Vec3 {
-    let nodes = &kind
-        .sheet()
-        .track
-        .powertrain
-        .transmission
-        .engine
-        .exhaust
-        .nodes;
+    let nodes = exhaust_nodes(kind);
     let model = kind.body().geometry();
     // The bake's `L2.SPEC` refuses a name its model lacks.
     let places = (nodes.iter()).map(|name| model.nodes[model.by_name[name]].root_position);
     places.sum::<Vec3>() / nodes.len() as f32
 }
 
+fn exhaust_nodes(kind: &Kind) -> &[String] {
+    let engine = &kind.sheet().track.powertrain.transmission.engine;
+    &engine.exhaust.nodes
+}
+
 /// Every engine sounds as its tank runs.
 fn follow(
-    tanks: Query<(&EngineRun, &Stands<EngineNode>, Has<Controlled>)>,
+    tanks: Query<(
+        &EngineRun,
+        &TrackDrive,
+        &Stands<EngineNode>,
+        Has<Controlled>,
+    )>,
     mut engines: Query<&mut EngineNode>,
 ) {
-    for (run, stands, own) in &tanks {
+    for (run, drive, stands, own) in &tanks {
         let mut engine = engines.get_mut(stands.node).expect(GOES_ALONG);
         engine.rpm = run.rpm();
         engine.burn = run.burn();
+        let [left, right] = drive.sides.map(|side| side.speed.abs());
+        // The faster belt: a turn holds the other back, or drives this one on.
+        engine.belt = left.max(right);
         engine.own = own;
     }
 }
@@ -210,12 +299,14 @@ fn change_gears(
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use super::super::output::RATE;
     use super::super::studio::{Studio, peak, peaks};
-    use super::synth::fixture::{RPM, loops};
+    use super::synth::fixture::{RPM, fans, loops, song};
     use super::*;
-    use crate::battle_mode::Lineup;
     use crate::sight::SightMode;
+    use crate::track::sim::TrackDriveSide;
 
     /// Seconds for the seat, the limiter and an engine that has stopped to settle.
     const SETTLE: f32 = 1.0;
@@ -233,9 +324,13 @@ mod tests {
             outside: loops(0.2, 0.05),
             inside: loops(0.2, 0.05),
         });
+        let silent = ArcGc::new(song(0.0));
         studio.app.insert_resource(Engines {
             petrol: recorded.clone(),
             diesel: recorded,
+            whine: silent.clone(),
+            howl: silent,
+            fans: ArcGc::new(fans(0.0)),
         });
         // The same engine in every battle: no two cylinders bang alike.
         studio.app.insert_resource(ViewRng::seeded(7));
@@ -247,6 +342,7 @@ mod tests {
             kind,
             gearbox,
             EngineRun::at_rpm(RPM[1] as u16),
+            TrackDrive::default(),
             Transform::from_translation(at - exhausts),
         )))
         .id();
@@ -340,18 +436,55 @@ mod tests {
     fn the_exhausts_lie_evenly_about_where_the_engine_is_heard() {
         for kind in Lineup::of_every_shipped_kind().kinds() {
             let model = kind.body().geometry();
-            let nodes = &kind
-                .sheet()
-                .track
-                .powertrain
-                .transmission
-                .engine
-                .exhaust
-                .nodes;
+            let nodes = exhaust_nodes(kind);
             let off: Vec3 = (nodes.iter())
                 .map(|name| model.nodes[model.by_name[name]].root_position - exhausts(kind))
                 .sum();
             assert!(off.length() < 1e-4, "{}: {off}", kind.id());
+        }
+    }
+
+    /// The same tank, but for a wheel of `teeth` that howls by its belts.
+    fn howling(kind: &Kind, teeth: u32) -> Kind {
+        let mark = |sheet: &mut crate::spec::TankSpec| {
+            let wheel = Sings::WithSprocket(NonZeroU32::new(teeth).unwrap());
+            sheet.track.powertrain.transmission.sings.0 = wheel;
+        };
+        kind.retuned(mark)
+            .unwrap_or_else(|findings| panic!("{}", crate::bake::render(&findings)))
+    }
+
+    /// What a tank's belts do reaches the wheel its sheet names, by its own sprocket, with the engine
+    /// at rest. Mutants: belts that are never told, or the slower one, a wheel that goes silent in
+    /// reverse, the other wheel's recording, another length of belt to a turn.
+    #[test]
+    fn a_rolling_tank_howls_by_its_faster_belt() {
+        const TEETH: u32 = 400;
+        const BELT_MPS: f32 = 3.0;
+        for belts in [[1.0, 1.0], [-1.0, -1.0], [1.0, 0.0]] {
+            let howls = |kind: &Kind| howling(kind, TEETH);
+            let (mut studio, tank) = battle_of(howls, Vec3::NEG_Z * 20.0, false);
+            let world = studio.app.world_mut();
+            world.resource_mut::<Engines>().howl = ArcGc::new(song(0.2));
+            let mut tank = world.entity_mut(tank);
+            *tank.get_mut::<EngineRun>().unwrap() = EngineRun::at_rpm(0);
+            tank.get_mut::<TrackDrive>().unwrap().sides = belts.map(|share| TrackDriveSide {
+                speed: share * BELT_MPS,
+                phase: 0.0,
+            });
+            let kind = tank.get::<Kind>().unwrap();
+            let links = kind.sheet().track.sprocket.teeth as f32;
+            let turn_m = kind.running_gear().geometry().pitch * links;
+            studio.roll(SETTLE);
+            let sound = studio.roll(1.0);
+            let rises = sound
+                .windows(2)
+                .filter(|two| two[0][0] < 0.0 && two[1][0] >= 0.0);
+            let (heard, meshed) = (rises.count() as f32, TEETH as f32 * BELT_MPS / turn_m);
+            assert!(
+                (heard / meshed - 1.0).abs() < 0.02,
+                "{belts:?}: {heard}, not {meshed}"
+            );
         }
     }
 
@@ -379,11 +512,63 @@ mod tests {
     /// Each recording reaches the engine it is of, the side it was made from and the revs it was made
     /// at: swapped, a petrol engine sounds like a diesel. The cuts are written as the art
     /// repository's recipe writes them, which no other test reads. Mutants: two of the four sets
-    /// swapped, of the recordings or of their cuts, one set used twice, a set in another order.
+    /// swapped, of the recordings or of their cuts, one set used twice, a set in another order, the
+    /// whine of a wheel on the crank given to one on the road.
     #[test]
     fn every_recording_comes_to_its_own_engine() {
+        let studio = loaded(0, 1);
+        let engines = studio.app.world().resource::<Engines>();
+        let heard: Vec<f32> = [Fuel::Petrol, Fuel::Diesel]
+            .into_iter()
+            .flat_map(|fuel| {
+                let recorded = engines.of(fuel);
+                recorded.outside.iter().chain(&recorded.inside)
+            })
+            .map(|one| &one.reel.sound)
+            .chain([
+                &engines.song(Sings::WithCrank(NonZeroU32::MIN)).reel.sound,
+                &engines
+                    .song(Sings::WithSprocket(NonZeroU32::MIN))
+                    .reel
+                    .sound,
+                &engines.fans.reel.sound,
+            ])
+            .map(|sound| {
+                let mut first = [0.0];
+                sound.fill_buffers(&mut [&mut first], 0..1, 0);
+                first[0]
+            })
+            .collect();
+        let made: Vec<f32> = (1..=heard.len() as u16).map(f32::from).collect();
+        assert_eq!(heard, made);
+    }
+
+    /// The pack is made apart from the game: one that does not fit its cuts stops the loading, and
+    /// never plays. A mutant that drops what a recording is refused for.
+    #[test]
+    #[should_panic(expected = "engines.ron of the sound pack: the fans")]
+    fn a_recording_that_does_not_fit_its_cut_stops_the_loading() {
+        loaded(1, 1);
+    }
+
+    /// A tank whose wheel no recording can follow stops the loading, and never holds a wrong note.
+    /// Mutants: a tank that is not asked, one asked at its first gear's speed.
+    #[test]
+    #[should_panic(expected = "track.powertrain.transmission.sings")]
+    fn a_wheel_that_outruns_its_recording_stops_the_loading() {
+        // Fixture: past the recording at any tank's top speed, and not in its first gear.
+        loaded(0, 200);
+    }
+
+    /// The engines as the game puts them together from a pack in which each recording is one number
+    /// all through: which it is, from 1. The fans' is `short` samples too short, and the battle's one
+    /// tank howls by a wheel of `teeth`.
+    fn loaded(short: usize, teeth: u32) -> Studio {
         let mut studio = Studio::new(0);
         let world = studio.app.world_mut();
+        let first = world.resource::<Lineup>().kinds().next().unwrap();
+        let howls = howling(first, teeth);
+        world.insert_resource(Lineup::of(&howls));
         let written = "(
             // As make_engines.py writes it.
             lead: 200,
@@ -403,43 +588,34 @@ mod tests {
                 (cycles: 6, samples_per_cycle: 9000, pulse: [0.951, 1.049]),
                 (cycles: 6, samples_per_cycle: 6000, pulse: [0.951, 1.049]),
             ],
+            whine: (teeth: 70, samples_per_tooth: 97),
+            howl: (teeth: 80, samples_per_tooth: 200),
+            fans: 9000,
         )";
         let cuts: Cuts = ron::de::from_str(written).unwrap();
         let mut samples = world.resource_mut::<Assets<AudioSample>>();
-        // Each is one number all through: which it is.
         let mut made = 0.0;
+        let mut take = |cut: usize, channels| {
+            made += 1.0;
+            let sound = vec![vec![made; cut + 2 * cuts.lead]; channels];
+            samples.add(AudioSample::new(sound, RATE))
+        };
         let mut record = |side: &[Cut]| {
-            let takes = side.iter().map(|cut| {
-                made += 1.0;
-                let length = (cut.cycles * cut.samples_per_cycle) as usize + 2 * cuts.lead;
-                samples.add(AudioSample::new(vec![vec![made; length]; 2], RATE))
-            });
-            Takes::of(takes.collect())
+            let lengths = side.iter().map(|cut| cut.cycles * cut.samples_per_cycle);
+            Takes::of(lengths.map(|length| take(length as usize, 2)).collect())
         };
         let mut clips = Clips::of(|_| Handle::default());
         clips.petrol_outside = record(&cuts.petrol_outside);
         clips.petrol_inside = record(&cuts.petrol_inside);
         clips.diesel_outside = record(&cuts.diesel_outside);
         clips.diesel_inside = record(&cuts.diesel_inside);
+        clips.gear_whine = Takes::of(vec![take(cuts.whine.samples(), 1)]);
+        clips.gear_howl = Takes::of(vec![take(cuts.howl.samples(), 1)]);
+        clips.fans = Takes::of(vec![take(cuts.fans - short, 2)]);
         world.insert_resource(clips);
         world.insert_resource(cuts);
         studio.app.update();
-
-        let engines = studio.app.world().resource::<Engines>();
-        let heard: Vec<f32> = [Fuel::Petrol, Fuel::Diesel]
-            .into_iter()
-            .flat_map(|fuel| {
-                let recorded = engines.of(fuel);
-                recorded.outside.iter().chain(&recorded.inside)
-            })
-            .map(|one| {
-                let mut first = [0.0];
-                one.sound.fill_buffers(&mut [&mut first], 0..1, 0);
-                first[0]
-            })
-            .collect();
-        let made: Vec<f32> = (1..=made as u16).map(f32::from).collect();
-        assert_eq!(heard, made);
+        studio
     }
 
     /// What sounds in the player's own tank goes along with it, and is around them once they sit in
