@@ -14,7 +14,6 @@ pub(super) struct Run {
     /// A round the sheet stows.
     pub(super) shell: String,
     /// Whether no other kind fits there.
-    #[serde(default)]
     pub(super) only: bool,
 }
 

@@ -193,7 +193,7 @@ pub(crate) fn steel(name: &str) -> Option<&'static str> {
 }
 
 /// Refuses a word that shows nothing, and one the game's font cannot draw.
-fn legible(word: &str) -> Result<(), String> {
+pub(crate) fn legible(word: &str) -> Result<(), String> {
     if word.trim().is_empty() {
         Err("the word is empty".to_owned())
     } else if crate::ui_font::drawable(word).as_deref() == Some(word) {

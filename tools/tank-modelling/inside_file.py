@@ -306,7 +306,7 @@ def words_file(texts):
 )
 '''
 def own_file(better, lies):
-    row = lambda group: ', '.join(f'(count: {len([*run])}, shell: {quoted(k)}{", only: true" * only})' for (k, only), run in itertools.groupby(group))
+    row = lambda group: ', '.join(f'(count: {len([*run])}, shell: {quoted(k)}{", only: true" if only else ", only: false"})' for (k, only), run in itertools.groupby(group))
     rows = ''.join(f'        [{row(group)}],\n' for group in lies)
     return f'''// The tank's inside as the Garage draws it; written with the model beside it by tools/tank-modelling/inside_file.py.
 // `replaced`: nodes of the tank's own model that the inside draws better; not drawn while the inside is.

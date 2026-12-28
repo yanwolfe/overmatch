@@ -44,7 +44,7 @@ pub(crate) struct Sighted;
 pub(crate) struct Pick(pub(crate) Ray3d);
 
 #[derive(Resource, Default, PartialEq)]
-struct Pointed(Option<Thing>);
+pub(super) struct Pointed(pub(super) Option<Thing>);
 
 /// What a mesh that is pointed at, or whose card is open, is drawn in once more over itself.
 #[derive(Resource)]
@@ -65,16 +65,19 @@ pub(super) fn plugin(app: &mut App) {
             Update,
             (
                 point.run_if(resource_changed::<Sight>),
-                light.run_if(
-                    (resource_changed::<Pointed>)
-                        .or_else(resource_changed::<card::Open>)
-                        .or_else(any_match_filter::<Added<Drawn>>),
-                ),
                 name.run_if(resource_changed::<Pointed>),
                 follow,
             )
                 .chain()
                 .after(Sighted),
+        )
+        .add_systems(
+            SpawnScene,
+            light.after(super::show).run_if(
+                (resource_changed::<Pointed>)
+                    .or_else(resource_changed::<card::Open>)
+                    .or_else(any_match_filter::<Added<Drawn>>),
+            ),
         );
 }
 

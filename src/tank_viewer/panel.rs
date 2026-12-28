@@ -12,33 +12,6 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(Update, (stand, refresh));
 }
 
-impl Layer {
-    /// From the outside in.
-    const ALL: [Self; 8] = [
-        Self::Fittings,
-        Self::Armour,
-        Self::Gear,
-        Self::Gun,
-        Self::Crew,
-        Self::Shells,
-        Self::Drive,
-        Self::Cooling,
-    ];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Fittings => "External fittings",
-            Self::Armour => "Armour",
-            Self::Gear => "Running gear",
-            Self::Gun => "Armament and turret drive",
-            Self::Crew => "Crew stations",
-            Self::Shells => "Ammunition",
-            Self::Drive => "Powertrain",
-            Self::Cooling => "Cooling and fuel",
-        }
-    }
-}
-
 /// A panel of the viewer's, away while no tank shows.
 #[derive(Component)]
 struct Panel;
@@ -102,15 +75,11 @@ pub(crate) fn panel(beside: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     word(both, Press::None, "None");
                 });
             });
-            for layer in Layer::ALL {
+            for &(layer, ref name) in &look.layers {
                 (panel.spawn((Press::Turn(layer), Hovered::default(), row.clone())))
                     .observe(turn)
                     .with_children(|row| {
-                        row.spawn((
-                            Text::new(layer.name()),
-                            font(&fonts.body, look.text_px.0.0),
-                            quiet,
-                        ));
+                        row.spawn((Text::new(name), font(&fonts.body, look.text_px.0.0), quiet));
                         spawn_switch(row, layer);
                     });
             }
@@ -150,15 +119,20 @@ fn turn(click: On<PointerClick>, presses: Query<&Press>, mut layers: ResMut<Laye
     if click.button != PointerButton::Primary {
         return;
     }
-    match presses.get(click.entity) {
-        Ok(&Press::Turn(layer)) => {
+    match *presses
+        .get(click.entity)
+        .expect("only a `Press` is watched")
+    {
+        Press::Turn(layer) => {
             if !layers.off.remove(&layer) {
                 layers.off.insert(layer);
             }
         }
-        Ok(Press::All) => layers.off.clear(),
-        Ok(Press::None) => layers.off = Layer::ALL.into(),
-        Err(_) => {} // What lies on it, whose click comes up to it next.
+        Press::All => layers.off.clear(),
+        Press::None => {
+            let rows = &look::get().panel.layers;
+            layers.off = rows.iter().map(|(layer, _)| *layer).collect();
+        }
     }
 }
 

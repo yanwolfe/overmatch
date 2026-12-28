@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use bevy::app::SceneSpawnerSystems;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
@@ -104,11 +105,32 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(turn)
         .add_observer(take_up)
         .add_observer(take_up_belt)
+        // A tank set down in `Update` lands here: it is opened in the frame it lands in, and the one it takes
+        // the place of has gone.
+        .configure_sets(
+            SpawnScene,
+            inside::Stowed.after(SceneSpawnerSystems::WorldInstanceSpawn),
+        )
         .add_systems(
-            Update,
+            SpawnScene,
             show.after(inside::Stowed)
                 .run_if(resource_changed::<Layers>.or_else(any_match_filter::<Added<Drawn>>)),
         );
+}
+
+/// Take a layer away, as the player does.
+#[cfg(test)]
+pub(crate) fn open(world: &mut World) {
+    world.resource_mut::<Layers>().off.insert(Layer::Armour);
+}
+
+/// The mouse goes on what `mesh` is of; whether that is a thing with words.
+#[cfg(test)]
+pub(crate) fn point_at(world: &mut World, mesh: Entity) -> bool {
+    let thing = (world.get::<Drawn>(mesh)).and_then(|drawn| drawn.of.clone());
+    let told = thing.is_some();
+    world.insert_resource(pointing::Pointed(thing));
+    told
 }
 
 /// Where each node a tank of `kind` can have belongs.

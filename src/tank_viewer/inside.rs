@@ -15,12 +15,12 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::stowage::{self, Place, Run};
-use super::{Carried, Drawn, Landed, Layers, Thing, Viewed, When, spots};
+use super::{Carried, Drawn, Landed, Layers, Thing, Viewed, When, look, spots};
 use crate::assets::{require_file, required_loaded};
 use crate::battle_mode::Lineup;
 use crate::geometry_lod::certificate::TrioMember;
 use crate::kind::livery::WornPaint;
-use crate::kind::words::Spot;
+use crate::kind::words::{Layer, Spot};
 use crate::kind::{Kind, folder_file};
 use crate::render_policy::VisualScope;
 use crate::spec::Feed;
@@ -35,7 +35,7 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(Startup, read)
         .add_observer(show_specimen)
         .add_systems(
-            Update,
+            SpawnScene,
             (
                 let_go.run_if(not(any_with_component::<Viewed>)),
                 (hang, paint, stow)
@@ -117,6 +117,30 @@ fn drawn<'a>(document: &'a gltf::Document, lacks: &BTreeSet<String>) -> HashSet<
     drawn
 }
 
+/// Where the nodes of `document` stand, by name.
+fn places(document: &gltf::Document) -> HashMap<&str, Mat4> {
+    let roots = document.scenes().flat_map(|scene| scene.nodes());
+    let mut open: Vec<_> = roots.map(|node| (node, Mat4::IDENTITY)).collect();
+    let mut places = HashMap::new();
+    while let Some((node, parent)) = open.pop() {
+        let place = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        open.extend(node.children().map(|child| (child, place)));
+        places.insert(node.name().unwrap_or_default(), place);
+    }
+    places
+}
+
+/// A node that `model` and its `inside` both have, and not at one place.
+fn astray<'a>(model: &gltf::Document, inside: &'a gltf::Document) -> Option<&'a str> {
+    /// Resolution: a millimetre, and one for each metre from the node; the export rounds to a hundredth.
+    const APART: f32 = 0.001;
+    let model = places(model);
+    let at_one_place = |(node, place): &(&str, Mat4)| {
+        (model.get(node)).is_none_or(|own| own.abs_diff_eq(*place, APART))
+    };
+    (places(inside).into_iter()).find_map(|node| (!at_one_place(&node)).then_some(node.0))
+}
+
 /// Whether the warm-up has drawn what `primitive` is drawn with ([`show_specimen`]).
 fn is_warmed(primitive: &gltf::Primitive) -> bool {
     use gltf::Semantic::{Colors, Normals, Positions};
@@ -139,7 +163,8 @@ impl Inside {
     }
 
     /// Read a tank's inside, or stop the game on one that does not fit it in one of its `years`: a drawn
-    /// node without words, words for a node that is not drawn, a shell or a place that is not there.
+    /// node without words, words for a node that is not drawn, a shell or a place that is not there, a joint
+    /// that stands elsewhere.
     fn read(years: &[Kind]) -> Self {
         let tank = &years[0].id().tank;
         let [glb, file] = [".inside.glb", ".inside.ron"].map(|suffix| folder_file(tank, suffix));
@@ -150,6 +175,11 @@ impl Inside {
 
         let model = view_document(&folder_file(tank, TrioMember::View.suffix()));
         let document = view_document(&glb);
+        if let Some(node) = astray(&model, &document) {
+            refuse(format!(
+                "{glb} was made for another model: {node:?} stands elsewhere in the tank's own"
+            ));
+        }
         let (outside, inside) = (drawn(&model, &default()), drawn(&document, &default()));
         if let Some(node) = (written.replaced.iter()).find(|&node| !outside.contains(&**node)) {
             refuse(format!("replaced: the tank's model draws no {node:?}"));
@@ -164,8 +194,18 @@ impl Inside {
             refuse(format!("{glb} has no material {COAT:?}"));
         }
         let mut told = HashSet::new();
+        let rows = &look::get().panel.layers;
         for kind in years {
             let (year, sheet, spots) = (kind.id().year, kind.sheet(), spots(kind));
+            for part in spots.values().map(|spot| kind.words().part(&spot.part)) {
+                let has_row = |layer: &Layer| rows.iter().any(|(row, _)| row == layer);
+                if let Some(layer) = part.layers.iter().find(|&layer| !has_row(layer)) {
+                    refuse(format!(
+                        "{:?} is in {layer:?}, a layer without a row in assets/ui/tank_viewer.ron",
+                        part.name
+                    ));
+                }
+            }
             told.extend(spots.keys().map(|&node| node.to_owned()));
             let apart: HashSet<&str> = sheet.own_material_nodes().collect();
             let wordless = (drawn(&model, &kind.parts().lacks).into_iter())
@@ -489,6 +529,27 @@ pub(super) fn layout() -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An inside made for an older model is refused: its joints would carry it beside the ones the player
+    /// sees. Fixtures. Mutants: a node's place under its parent alone, a turned joint taken for the same.
+    #[test]
+    fn an_inside_made_for_another_model_is_refused() {
+        let file = |hull: &str, gun: &str| {
+            let nodes =
+                format!(r#"[{{"name":"Hull","children":[1],{hull}}},{{"name":"Gun",{gun}}}]"#);
+            let json = format!(
+                r#"{{"asset":{{"version":"2.0"}},"scenes":[{{"nodes":[0]}}],"nodes":{nodes}}}"#
+            );
+            gltf::Gltf::from_slice(json.as_bytes()).unwrap().document
+        };
+        let at = |x: f32| format!(r#""translation":[{x},0,0]"#);
+        let model = file(&at(1.0), &at(2.0));
+        assert_eq!(astray(&model, &file(&at(1.0), &at(2.0001))), None);
+        assert_eq!(astray(&model, &file(&at(1.0), &at(2.033))), Some("Gun"));
+        assert!(astray(&model, &file(&at(1.033), &at(2.0))).is_some());
+        let turned = at(2.0) + r#","rotation":[0,0,0.1,0.994987]"#;
+        assert_eq!(astray(&model, &file(&at(1.0), &turned)), Some("Gun"));
+    }
 
     /// A tank's weld beads and screws are of its own colour, whichever paint the player steps to: in another they
     /// draw a seam along every plate of an opened tank. Mutants: the first paint for every pick, a coat given once.

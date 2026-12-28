@@ -4,7 +4,7 @@
 (
     replaced: ["Ammo_L_0", "Ammo_L_1", "Ammo_R_0", "Ammo_R_1", "BowGunner", "Breech", "Coax_MG_Body", "Commander", "Deck_Screws", "Driver", "Engine", "Engine_Room_L", "Engine_Room_R", "Gunner", "Hull_MG_Body", "Loader", "Transmission", "Turret_Welds", "Welds"],
     places: [
-        [(count: 32, shell: "88mm_APHE_ring"), (count: 1, shell: "88mm_HE"), (count: 7, shell: "88mm_APHE_ring"), (count: 8, shell: "88mm_APCR"), (count: 16, shell: "88mm_HE")],
-        [(count: 6, shell: "88mm_HE"), (count: 22, shell: "88mm_APHE_ring")],
+        [(count: 32, shell: "88mm_APHE_ring", only: false), (count: 1, shell: "88mm_HE", only: false), (count: 7, shell: "88mm_APHE_ring", only: false), (count: 8, shell: "88mm_APCR", only: false), (count: 16, shell: "88mm_HE", only: false)],
+        [(count: 6, shell: "88mm_HE", only: false), (count: 22, shell: "88mm_APHE_ring", only: false)],
     ],
 )

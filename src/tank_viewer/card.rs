@@ -209,11 +209,11 @@ fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: 
         card.spawn(text(said(more), TEXT));
     }
     let sure = match part.sure {
-        Sure::Drawn => "From drawings",
-        Sure::Partly => "Partly reconstructed",
-        Sure::Guessed => "Reconstructed",
+        Sure::Drawn => "",
+        Sure::Partly => "Partly reconstructed. ",
+        Sure::Guessed => "Reconstructed. ",
     };
-    card.spawn(text(format!("{sure}. {}", said(&part.how)), quiet));
+    card.spawn(text(sure.to_owned() + &said(&part.how), quiet));
     if let Some(about) = about.filter(|about| !about.sources.is_empty()) {
         let sources = about.sources.join(", ");
         card.spawn(text(format!("Sources: {sources}"), quiet));
@@ -224,14 +224,16 @@ fn press(click: On<PointerClick>, presses: Query<&Press>, mut open: ResMut<Open>
     if click.button != PointerButton::Primary {
         return;
     }
-    match presses.get(click.entity) {
-        Ok(Press::Close) => *open = Open::default(),
-        Ok(Press::Details) => {
+    match presses
+        .get(click.entity)
+        .expect("only a `Press` is watched")
+    {
+        Press::Close => *open = Open::default(),
+        Press::Details => {
             if let Some(opened) = &mut open.0 {
                 opened.details = !opened.details;
             }
         }
-        Err(_) => {} // Its word, whose click comes up to it next.
     }
 }
 
@@ -242,9 +244,7 @@ fn scroll(
     line: Res<MouseScrollPixelsPerLine>,
     mut cards: Query<(&ComputedNode, &mut ScrollPosition), With<Card>>,
 ) {
-    let Ok((card, mut at)) = cards.get_mut(scroll.entity) else {
-        return; // Its text, whose wheel comes up to it next.
-    };
+    let (card, mut at) = (cards.get_mut(scroll.entity)).expect("only the card is watched");
     let scale = card.inverse_scale_factor();
     let most = ((card.content_size().y - card.size().y) * scale).max(0.0);
     let by = scroll.to_lines(&line).y * look::get().card.text_px.0.0;

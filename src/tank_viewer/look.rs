@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::checked::{Positive, Positives, Share};
+use crate::kind::words::{Layer, legible};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::tank_surface::Srgb;
 
@@ -13,6 +14,7 @@ pub(super) fn get() -> &'static ViewerLook {
     static LOOK: LazyLock<ViewerLook> = LazyLock::new(|| {
         const FILE: &str = "assets/ui/tank_viewer.ron";
         from_shipped_str(FILE, include_str!("../../assets/ui/tank_viewer.ron"))
+            .and_then(|look: ViewerLook| look.checked().map_err(|fault| format!("{FILE}: {fault}")))
             .unwrap_or_else(|error| panic!("{error}"))
     });
     &LOOK
@@ -35,6 +37,21 @@ pub(super) struct ViewerLook {
     pub(super) card: CardLook,
 }
 
+impl ViewerLook {
+    /// Refuses a layer in two rows and a name the font cannot draw. That no part is in a layer without a row
+    /// is held against each tank (`super::inside`).
+    fn checked(self) -> Result<Self, String> {
+        let layers = &self.panel.layers;
+        for (nth, (layer, name)) in layers.iter().enumerate() {
+            legible(name).map_err(|fault| format!("panel.layers: {fault}"))?;
+            if layers[..nth].iter().any(|(above, _)| above == layer) {
+                return Err(format!("panel.layers: {layer:?} has two rows"));
+            }
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TipLook {
@@ -49,6 +66,8 @@ pub(super) struct TipLook {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PanelLook {
+    /// From the outside in.
+    pub(super) layers: Vec<(Layer, String)>,
     pub(super) ground_share: Sourced<Share>,
     pub(super) width_px: Sourced<Positive>,
     pub(super) padding_px: Sourced<Positives>,
