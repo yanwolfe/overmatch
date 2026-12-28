@@ -6,7 +6,7 @@
 
 ## The landings
 
-Each stands alone. First the worn edges (#222), then #538.
+Each stands alone, after the worn edges (#222); #538 is on main. **c waits** for one check: whether loose parts can use the damage model's own march and materials instead of a table of boxes beside it.
 
 | | What lands | What goes | On the wire |
 |---|---|---|---|
