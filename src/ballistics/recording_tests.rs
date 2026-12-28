@@ -2786,56 +2786,52 @@ fn a_moving_body_born_around_an_in_flight_round_crosses_it_in_its_frame() {
     );
 }
 
-/// The game's damage model: material born around a round at relative rest holds it with no
-/// relative motion, so no crossing clock can be built from it (travel over zero speed). The
-/// authority must neither panic nor skip the material: the round rests in the material's frame
-/// to the tick boundary and its next step reads that membership again. Both a resisting and a
-/// load-admitted zero-resistance plate; the zeroed velocity and plates are fixture data.
+/// The game's damage model: a round at rest against the body that holds it has lodged, and ends in
+/// the tick that finds it so, whether the body holds all of it or its rim alone. A round's end in a
+/// body that comes to be around it, or that moves with it, relies on it. FIXTURE DATA: the plate's
+/// face runs 30 mm beside the axis of the rim's case, and the round drifts towards it by one step
+/// of f32 a tick in the last case of each. Mutants: rest that waits out the tick; rest read as an
+/// exact zero, which flies the drifting round's 30 mm to the face for minutes (DERIVED).
 #[test]
-fn a_round_at_relative_rest_inside_new_material_builds_no_zero_clock() {
-    for factor in [0.0, STEEL] {
-        let mut app = recording_world(false);
-        app.insert_resource(RetainSpentShells(true));
-        settle(&mut app);
-        fire(&mut app, Vec3::new(0.0, 20.0, 30.0), FireMechanism::Single);
-        app.update();
-        let mut shells = app
-            .world_mut()
-            .query_filtered::<(&Transform, &mut Projectile), With<Projectile>>();
-        let (pose, mut projectile) = shells.single_mut(app.world_mut()).unwrap();
-        let at = pose.translation;
-        // Fixture: the next free-flight step integrates exactly zero world velocity.
-        projectile.velocity = -gravity() * TICK.as_secs_f32();
-        let root = app
-            .world_mut()
-            .spawn((Transform::from_translation(at), RigidBody::Static))
-            .id();
-        let plate = app
-            .world_mut()
-            .spawn((
-                Transform::IDENTITY,
-                ChildOf(root),
-                Collider::cuboid(2.0, 2.0, 0.1),
-                CollisionLayers::new([Layer::Armor], LayerMask::ALL),
-                BallisticVolume {
-                    material: walk::VolumeMaterial::fixture(factor),
-                    substance: "fixture".to_owned(),
-                },
-                VolumeOf(root),
-            ))
-            .id();
-        run(&mut app, 4);
-        if factor == 0.0 {
-            continue; // Unresisting material admits the round's flight; the authority ran on.
+fn a_round_at_rest_against_the_body_holding_it_lodges() {
+    let at = Vec3::new(0.0, 20.0, 32.0);
+    let drift = Vec3::X * (at.z.next_up() - at.z) / TICK.as_secs_f32();
+    let with_the_body = [0.0, 256.0, 320.0, 640.0].map(|speed| (Vec3::NEG_Z * speed, Vec3::ZERO));
+    for (held, beside) in [("whole", 0.0), ("rim", 1.03)] {
+        for (drive, drift) in with_the_body.into_iter().chain([(Vec3::ZERO, drift)]) {
+            let mut app = recording_world(false);
+            app.insert_resource(RetainSpentShells(true));
+            settle(&mut app);
+            fire(&mut app, Vec3::new(0.0, 20.0, 30.0), FireMechanism::Single);
+            app.update();
+            let mut shells = app.world_mut().query::<(&mut Transform, &mut Projectile)>();
+            let (mut pose, mut projectile) = shells.single_mut(app.world_mut()).unwrap();
+            pose.translation = at;
+            projectile.starts = Some(resolve::Interior::laid(
+                at,
+                resolve::layout(
+                    &projectile.disc,
+                    resolve::disc_radius(projectile.flying.caliber),
+                ),
+            ));
+            projectile.flying.drag_k = 0.0;
+            // The next free-flight step integrates exactly the body's velocity and the drift.
+            projectile.velocity = drive + drift - gravity() * TICK.as_secs_f32();
+            tank(
+                &mut app,
+                at,
+                0.0,
+                drive,
+                &[("holding", Vec3::splat(2.0), Vec3::X * beside, Kind::Plate)],
+            );
+            app.update();
+            let mut flying = app.world_mut().query::<&Projectile>();
+            assert_eq!(
+                flying.iter(app.world()).count(),
+                0,
+                "{held}, driving at {drive}, drifting at {drift}: the round has ended"
+            );
         }
-        let mut logs = app.world_mut().query::<&PenetrationMarks>();
-        assert!(
-            logs.iter(app.world())
-                .flat_map(|marks| &marks.log)
-                .any(|mark| matches!(mark,
-                ArmourMark::Crossing { volumes, .. } if volumes.iter().any(|v| v.volume == plate))),
-            "the held material is crossed once relative motion resumes"
-        );
     }
 }
 
@@ -2874,73 +2870,6 @@ fn a_slowing_shared_crossing_in_a_moving_frame_is_admitted() {
         crate::damage_cam::PenetrationReport::from_ron(&text)
             .expect("a slowing moving crossing is a legitimate record");
     }
-}
-
-/// The game's damage model: resting relative to one material cannot hide a different body's
-/// plate later in the same tick; collision discovery still owns the remaining seconds. Stated in
-/// the carrier's rest frame, where rest is exact by construction: the round's step integrates
-/// exactly zero velocity and the carrier does not move, so the separate plate comes to the round.
-/// A round moving with a moving carrier rests against it only where f32 rounding of the
-/// carrier's sampled motion happens to cancel (backlog sim-step-33). Mutant: relative rest ends
-/// the round's tick. All dimensions and velocities below are fixture data.
-#[test]
-fn relative_rest_still_discovers_a_separate_plate_in_the_same_tick() {
-    // Fixture: the plate's half thickness, and its centre's distance from the round.
-    const HALF: f32 = 0.25;
-    const AWAY: f32 = 5.0;
-    // The plate's near face reaches the round a quarter of the way into the tick.
-    let closing = (AWAY - HALF) / (0.25 * TICK.as_secs_f32());
-    let mut app = recording_world(false);
-    app.insert_resource(RetainSpentShells(true));
-    settle(&mut app);
-    fire(&mut app, Vec3::new(0.0, 20.0, 30.0), FireMechanism::Single);
-    app.update();
-    let mut shells = app.world_mut().query::<(&mut Transform, &mut Projectile)>();
-    let (mut pose, mut projectile) = shells.single_mut(app.world_mut()).unwrap();
-    let at = Vec3::new(0.0, 20.0, 32.0);
-    pose.translation = at;
-    projectile.starts = Some(resolve::Interior::laid(
-        at,
-        resolve::layout(
-            &projectile.disc,
-            resolve::disc_radius(projectile.flying.caliber),
-        ),
-    ));
-    projectile.flying.drag_k = 0.0;
-    // The next free-flight step integrates exactly zero world velocity.
-    projectile.velocity = -gravity() * TICK.as_secs_f32();
-    let (_, carrier) = tank(
-        &mut app,
-        at,
-        0.0,
-        Vec3::ZERO,
-        &[("carrier", Vec3::splat(2.0), Vec3::ZERO, Kind::Plate)],
-    );
-    let (_, separate) = tank(
-        &mut app,
-        at + Vec3::NEG_Z * AWAY,
-        0.0,
-        Vec3::Z * closing,
-        &[(
-            "separate",
-            Vec3::new(4.0, 4.0, 2.0 * HALF),
-            Vec3::ZERO,
-            Kind::Plate,
-        )],
-    );
-    // The containing material has no relative traversal, regardless of its resistance.
-    assert_ne!(carrier[0], separate[0]);
-    app.update();
-    let mut logs = app.world_mut().query::<&PenetrationMarks>();
-    let marks: Vec<_> = logs
-        .iter(app.world())
-        .flat_map(|marks| &marks.log)
-        .collect();
-    assert!(
-        marks.iter().any(|mark| matches!(mark,
-        ArmourMark::Crossing { volumes, .. } if volumes.iter().any(|v| v.volume == separate[0]))),
-        "the separate plate must resolve before this tick ends: {marks:?}"
-    );
 }
 
 /// The game's damage model: a barrel through foreign armour or a wall cannot skip it. The

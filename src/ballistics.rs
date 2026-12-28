@@ -3076,12 +3076,10 @@ fn march_shell_step(
                 !shell.projectile.playback.is_empty() || bounds.holds_any(&laid, 0.0)
             })
     }));
-    let resting = std::cell::RefCell::new(Vec::new());
     let not_own = |entity: Entity| {
-        !resting.borrow().contains(&entity)
-            && ignored_source
-                .get()
-                .is_none_or(|source| world.owner(entity) != Some(source))
+        ignored_source
+            .get()
+            .is_none_or(|source| world.owner(entity) != Some(source))
     };
     // Gravity and drag on the velocity through the free-flight kernel the FireEvent catch-up folds
     // ([`fast_forward_shell`]). An unbent open-air step flies exactly `stepped × dt`. The march may
@@ -3182,7 +3180,6 @@ fn march_shell_step(
             damage_dealt += removed;
             budget.fly(spent);
             flight = playing.flight();
-            resting.borrow_mut().clear();
             bent = true;
             if !complete {
                 playback.push_front(playing);
@@ -3372,7 +3369,7 @@ fn march_shell_step(
             // a moving body can still enter a stationary round's position.
             let seconds = (moving.fraction - from) * dt;
             // No relative traversal: there is no frame to decide a crossing in.
-            let opened = (flight.direction * flight.speed != moving.velocity).then(|| {
+            let opened = (!moving.at_rest(flight.direction * flight.speed, dt)).then(|| {
                 resolve::at_first_touch(
                     &context,
                     &not_own,
@@ -3395,17 +3392,16 @@ fn march_shell_step(
             budget.fly(f64::from((seconds - short).max(0.0)));
             shell.projectile.fuze.flown(flown);
             let Some((opened, stand_off)) = opened else {
-                // The game's damage model: other bodies can still meet the world path during the
-                // remaining seconds. Rediscover without this resting material until another
-                // crossing changes the velocity; the next tick reads all membership again.
-                resting.borrow_mut().push(
-                    hit.expect("relative-rest contact was discovered on an addressed collider")
-                        .entity,
-                );
+                // The game's damage model: hard matter resists and this round has nothing left to
+                // overcome it with, so it has lodged, however little of it the body holds.
+                let holding = hit.expect("a contact in motion is a contact with a collider");
+                shell.projectile.met = world.owner(holding.entity);
                 flight.position = moving.point;
-                flight.continuation = None;
-                bent = true;
-                continue;
+                let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands);
+                damage_dealt += burst.as_ref().map_or(0, |burst| burst.removed);
+                publish_path_state(shell, tick, &budget, &flight, true, None, burst.is_some());
+                stopped = true;
+                break;
             };
             carrier = moving.velocity;
             flight = opened;
