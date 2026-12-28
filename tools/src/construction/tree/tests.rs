@@ -38,7 +38,6 @@ macro_rules! drawn_solid {
 pub(in crate::construction) const TREE: &str = concat!(
     r#"(
     id: "fixture",
-    grown_by: {"grow.py": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
     foundation_y_m: 0.0,
     foundation_attachment: "broadleaf_root_plate",
     material: "GreenSoftBroadleaf",
@@ -429,35 +428,6 @@ fn the_gap_is_that_of_the_limb_that_strays_most() {
             );
             std::mem::swap(&mut tree.near, &mut tree.far);
         }
-    }
-}
-
-/// A TREE ANSWERS TO THE SCRIPT THAT GREW IT: one whose script has changed since, or is gone, or
-/// that names none, is refused, so a shape in the game can always be grown again from the
-/// repository. Fixture: a script whose bytes are the FIPS 180-2 example `abc`, whose published
-/// digest [`TREE`] states.
-#[test]
-fn a_tree_its_script_no_longer_grows_is_refused() {
-    let root = std::env::temp_dir().join(format!("overmatch-tree-grown-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
-    let script = root.join("grow.py");
-    let mut tree = grown();
-    std::fs::write(&script, "abc").unwrap();
-    let same = tree.check_grown(&root);
-    std::fs::write(&script, "abd").unwrap();
-    let changed = tree.check_grown(&root);
-    std::fs::remove_file(&script).unwrap();
-    let gone = tree.check_grown(&root);
-    std::fs::remove_dir_all(&root).unwrap();
-    tree.grown_by.clear();
-    assert_eq!(same, Ok(()));
-    for (refused, word) in [
-        (changed, "has changed"),
-        (gone, "cannot be read"),
-        (tree.check_grown(&root), "name each script"),
-    ] {
-        let err = refused.unwrap_err();
-        assert!(err.contains("grown_by") && err.contains(word), "{err}");
     }
 }
 

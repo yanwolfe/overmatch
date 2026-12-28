@@ -1,7 +1,7 @@
-//! The tree form: a [`Tree`] spec (`tools/constructions/<id>.tree.ron`), grown by a script, to its
-//! [`Construction`] and its [`Dressing`], what the game draws of it. The script says what bears
-//! what; the planes limbs meet on are laid here, so two solids that meet share one plane exactly
-//! and none reaches into another.
+//! The tree form: a [`Tree`] spec (`tools/constructions/<id>.tree.ron`) to its [`Construction`] and its
+//! [`Dressing`], what the game draws of it. The spec is plain data here: its shape was grown elsewhere, as
+//! its head says. It states what bears what; the planes limbs meet on are laid here, so two solids that
+//! meet share one plane exactly and none reaches into another.
 //!
 //! A limb is a chain of round sections. One [`Tree::solid_from_m`] thick or more at its foot is a
 //! component of the construction, one convex length between each two sections:
@@ -19,21 +19,18 @@
 //! from the limb that bears it.
 //!
 //! What the eye sees of a tree is drawn wood, not these solids: a [`Patch`] of every solid limb and of
-//! any thinner one, in a near shape and a far one. The script grows both, and how far apart they are is
+//! any thinner one, in a near shape and a far one. The spec holds both, and how far apart they are is
 //! measured here ([`Tree::gap`]). How the game draws them is told where it does:
 //! `src/construction/view/wood.rs`.
 //!
 //! The construction frame of [`overmatch::construction::schema`]: `+Y` up, the origin on the
 //! ground point. No trigonometry, as [`super::geom`].
 
-use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
-use std::path::Path;
 
 use glam::{DVec2, DVec3};
 use overmatch::construction::schema::{DrawnKite, DrawnLimb, DrawnPatch, HeldBy, SurfaceFrame};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::fracture::{self, Cells, Pattern};
 use super::geom::{Polyhedron, WELD_M, plane_basis};
@@ -45,9 +42,6 @@ use super::{PLANE_M, canon, canon3, contact};
 #[serde(deny_unknown_fields)]
 pub struct Tree {
     pub id: String,
-    /// The scripts that grew it, by path under the repository root, each with its sha256 at the
-    /// time ([`Self::check_grown`]).
-    pub grown_by: BTreeMap<String, String>,
     /// The foundation plane's height, m: every limb on the ground stands on it.
     pub foundation_y_m: f64,
     pub foundation_attachment: String,
@@ -530,30 +524,6 @@ impl Tree {
             }
         }
         Ok(tree)
-    }
-
-    /// Refuses a tree that names no script, and one a script of which, under the repository `root`,
-    /// is gone or is no longer the one that grew it: the shape would then answer to nothing in the
-    /// repository. A script's fits may differ in their last digits between machines, so the tree is
-    /// never grown again to compare.
-    pub fn check_grown(&self, root: &Path) -> Result<(), String> {
-        if self.grown_by.is_empty() {
-            return Err("grown_by: name each script that grew it, with its sha256".into());
-        }
-        for (script, grown) in &self.grown_by {
-            let bytes = std::fs::read(root.join(script))
-                .map_err(|err| format!("grown_by: {script} cannot be read: {err}"))?;
-            let now: String = (Sha256::digest(&bytes).iter())
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            if now != *grown {
-                return Err(format!(
-                    "grown_by: {script} has changed since it grew this tree (sha256 {now} now, \
-                     {grown} then): grow the tree again"
-                ));
-            }
-        }
-        Ok(())
     }
 
     /// The tree as a construction, its pieces in the limbs' order, and its dressing. Refuses a limb

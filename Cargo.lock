@@ -6855,7 +6855,6 @@ dependencies = [
  "overmatch",
  "ron",
  "serde",
- "sha2",
 ]
 
 [[package]]

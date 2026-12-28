@@ -449,25 +449,20 @@ pub fn dressing_path(root: &Path, id: &str) -> PathBuf {
     overmatch::construction::dressing_file(&root.join("assets"), id)
 }
 
-/// Reads a spec's text, the repository root beside it: its construction, and its dressing where the
-/// form states one.
-type Reader = fn(&Path, &str) -> Result<(Construction, Option<tree::Dressing>), String>;
+/// Reads a spec's text: its construction, and its dressing where the form states one.
+type Reader = fn(&str) -> Result<(Construction, Option<tree::Dressing>), String>;
 
 /// Each authored form's file suffix and its reader.
 const FORMS: [(&str, Reader); 4] = [
-    (HOUSE_SUFFIX, |_, text| {
+    (HOUSE_SUFFIX, |text| {
         Ok((house::construction(&House::from_ron(text)?)?, None))
     }),
-    (WALL_SUFFIX, |_, text| {
-        Ok((wall::Wall::from_ron(text)?, None))
-    }),
-    (PIECES_SUFFIX, |_, text| {
+    (WALL_SUFFIX, |text| Ok((wall::Wall::from_ron(text)?, None))),
+    (PIECES_SUFFIX, |text| {
         Ok((ConstructionSpec::from_ron(text)?, None))
     }),
-    (TREE_SUFFIX, |root, text| {
-        let tree = tree::Tree::from_ron(text)?;
-        tree.check_grown(root)?;
-        let (construction, dressing) = tree.resolve()?;
+    (TREE_SUFFIX, |text| {
+        let (construction, dressing) = tree::Tree::from_ron(text)?.resolve()?;
         Ok((construction, Some(dressing)))
     }),
 ];
@@ -516,7 +511,7 @@ pub fn specs(root: &Path) -> Result<Vec<Spec>, BakeError> {
             .find_map(|(suffix, read)| Some((name.strip_suffix(suffix)?, read)))
             .expect("the filter keeps only the forms' suffixes");
         let (construction, dressing) =
-            read(root, &text).map_err(|err| BakeError::Admission(format!("{path}: {err}")))?;
+            read(&text).map_err(|err| BakeError::Admission(format!("{path}: {err}")))?;
         if stem != construction.id {
             return Err(BakeError::Admission(format!(
                 "{path}: id {:?} is not the file's stem",
