@@ -146,14 +146,19 @@ impl Gun {
         }
     }
 
-    /// What anyone hears of it.
-    fn report(&self, law: &GunMix, hands: &mut Hands) -> Vec<Voice> {
-        let mut edge = hands.voice(Layer::Edge, |clips| &mut clips.crack, law.edge.0, self.bore);
+    /// What anyone hears of it, in the layers of its edge, its body and the land's answer.
+    fn report(
+        &self,
+        [edges, shot, land]: [Layer; 3],
+        law: &GunMix,
+        hands: &mut Hands,
+    ) -> Vec<Voice> {
+        let mut edge = hands.voice(edges, |clips| &mut clips.crack, law.edge.0, self.bore);
         edge.level *= self.speed.powf(law.edge_sharpens.0.0);
         let mut voices = vec![edge];
         if self.brake {
             let slap = law.slap.0;
-            voices.push(hands.voice(Layer::Edge, |clips| &mut clips.slap, slap, self.size));
+            voices.push(hands.voice(edges, |clips| &mut clips.slap, slap, self.size));
         }
         let sizes @ [small, middle, big] = law.shot_sizes.0.map(|size| size.0);
         let [of_small, of_middle, of_big] = shares(self.size, sizes);
@@ -167,14 +172,14 @@ impl Gun {
             if share <= 0.02 {
                 continue;
             }
-            let mut body = hands.voice(Layer::Shot, takes, law.shot.0, self.size);
+            let mut body = hands.voice(shot, takes, law.shot.0, self.size);
             // Two recordings that share nothing add up as their powers do.
             body.level *= share.sqrt();
             // Each is already as deep as its own size.
             body.speed *= law.shot.0.speed(recorded, 0.0).recip();
             voices.push(body);
         }
-        voices.push(hands.voice(Layer::Land, |clips| &mut clips.land, law.land.0, self.size));
+        voices.push(hands.voice(land, |clips| &mut clips.land, law.land.0, self.size));
         voices
     }
 
@@ -226,7 +231,12 @@ fn on_shot(
     }
     let law = &mix().gun;
     let gun = Gun::of(&fire, law);
-    let report = gun.report(law, &mut hands);
+    let by_player = (fire.shooter).filter(|source| player.fired(source));
+    let layers = match by_player {
+        Some(_) => [Layer::OwnEdge, Layer::OwnShot, Layer::OwnLand],
+        None => [Layer::Edge, Layer::Shot, Layer::Land],
+    };
+    let report = gun.report(layers, law, &mut hands);
     let struck = |ears: Vec3| Struck {
         db: peak_db(
             fire.blast,
@@ -235,7 +245,7 @@ fn on_shot(
             player.hull_db(),
         ),
     };
-    let Some(source) = fire.shooter.filter(|source| player.fired(source)) else {
+    let Some(source) = by_player else {
         let distance_m = fire.origin.distance(player.ears());
         let told_after_s = fire.catch_up_ticks as f32 * SIM_STEP.dt();
         let arrives_s = (distance_m / law.sound_speed_mps.0.0 - told_after_s).max(0.0);
@@ -268,12 +278,12 @@ fn on_shot(
     let breech = (weapon.recoil).map(|recoil| gun.at_the_breech(recoil.home_s, law, &mut hands));
     for voice in (report.into_iter().chain([hull])).chain(breech.into_iter().flatten()) {
         match voice.layer {
-            Layer::Edge | Layer::Shot => {
+            Layer::OwnEdge | Layer::OwnShot => {
                 let muzzle = Transform::from_translation(fire.origin);
                 hands.play(voice, (muzzle, own(law.placed())));
             }
             // The land about the player answers from all sides, and a far gun's from over there.
-            Layer::Land => hands.play(voice, sample_effects![around()]),
+            Layer::OwnLand => hands.play(voice, sample_effects![around()]),
             _ => hands.play_aboard(voice, source.tank, law.placed()),
         }
     }
@@ -528,7 +538,7 @@ mod tests {
 
     /// The player's own gun is heard at once: in the tank alike in both ears, and from outside from
     /// its muzzle. Its breech opens when the barrel they see is home, and its case lands after.
-    /// Another's is not heard at all.
+    /// Of another's none of that is heard, and its shot comes the way of the world outside.
     #[test]
     fn the_breech_and_the_case_are_the_own_guns_alone() {
         let first_heard = |own, view| {
@@ -556,7 +566,9 @@ mod tests {
             left > 0.0 && (left / right - 1.0).abs() < 1e-3,
             "{left}, {right}"
         );
-        assert!(first.contains_key(&Layer::Hull) && first.contains_key(&Layer::RunOut));
+        for layer in [Layer::OwnShot, Layer::Hull, Layer::RunOut] {
+            assert!(first.contains_key(&layer), "{layer:?}");
+        }
         for (layer, due_s) in [
             (Layer::Breech, home_s),
             (Layer::Case, home_s + mix().gun.case_lands_after_s.0.0),
@@ -566,9 +578,8 @@ mod tests {
             assert!((-1e-3..0.023).contains(&late_s), "{layer:?}: {late_s}");
         }
         let (_, others, _) = first_heard(false, SightMode::ThirdPerson);
-        for layer in [Layer::Hull, Layer::RunOut, Layer::Breech, Layer::Case] {
-            assert!(!others.contains_key(&layer), "{layer:?}");
-        }
+        let outside = [Layer::Edge, Layer::Shot, Layer::Land];
+        assert_eq!(others.into_keys().collect::<HashSet<_>>(), outside.into());
     }
 
     /// A battle that ends takes its tanks, and what was still to sound in them. A mutant that lets it

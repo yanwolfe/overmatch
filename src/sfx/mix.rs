@@ -432,8 +432,11 @@ impl Seats {
 pub(super) struct Seat {
     pub edge: (Finite, Positive),
     pub shot: (Finite, Positive),
-    pub hull: (Finite, Positive),
     pub land: (Finite, Positive),
+    pub own_edge: (Finite, Positive),
+    pub own_shot: (Finite, Positive),
+    pub own_land: (Finite, Positive),
+    pub hull: (Finite, Positive),
     pub run_out: (Finite, Positive),
     pub breech: (Finite, Positive),
     pub case: (Finite, Positive),

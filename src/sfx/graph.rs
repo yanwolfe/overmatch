@@ -72,7 +72,10 @@ layers! {
     Passing: 16, edge;
     Shot: 32, shot;
     Land: 24, land;
-    // The player's own tank.
+    // The player's own tank, whose shot reaches its crew through the steel it is fired from.
+    OwnEdge: 4, own_edge;
+    OwnShot: 4, own_shot;
+    OwnLand: 4, own_land;
     Hull: 4, hull;
     RunOut: 4, run_out;
     Breech: 4, breech;
@@ -307,9 +310,9 @@ fn build(mut commands: Commands) {
     for &layer in Layer::ALL {
         let filter = commands.spawn(lowpass(OPEN_HZ)).id();
         match layer {
-            Layer::Edge | Layer::Passing => commands.entity(filter).connect(edges),
-            Layer::Shot | Layer::Hull => commands.entity(filter).connect(bodies),
-            Layer::Land => commands.entity(filter).connect(gun),
+            Layer::Edge | Layer::OwnEdge | Layer::Passing => commands.entity(filter).connect(edges),
+            Layer::Shot | Layer::OwnShot | Layer::Hull => commands.entity(filter).connect(bodies),
+            Layer::Land | Layer::OwnLand => commands.entity(filter).connect(gun),
             Layer::GearChange => commands.entity(filter).connect(world),
             Layer::Loader => commands.entity(filter).connect(world).connect(room),
             Layer::RunOut | Layer::Breech | Layer::Case => {
