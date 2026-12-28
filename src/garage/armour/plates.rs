@@ -43,9 +43,11 @@ impl Plates {
                     .expect("a volume of the sheet wears the registry's substances alone");
                 let steel = words::steel(&substance.name)
                     .expect("`Words::fit` refuses a main plate of a steel without a word");
+                let (words, year) = (kind.words(), kind.id().year);
+                let (spot, _) = words.plate(year, &node.name);
                 Plate {
                     node: node.name.clone(),
-                    name: kind.words().piece(&node.name).0.into(),
+                    name: words.part(&spot.part).name.clone(),
                     steel: steel.into(),
                     body: Body {
                         collider: part.trimesh_collider(),

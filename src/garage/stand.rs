@@ -16,6 +16,9 @@ use crate::geometry_lod::SourceDetail;
 use crate::kind::livery::WornPaint;
 use crate::kind::{Kind, KindId, Look, Looks};
 use crate::render_policy::VisualScope;
+use crate::spec::Feed;
+use crate::tank::loading::ShellSupply;
+use crate::tank_viewer::{Carried, Viewed};
 use crate::track::resting::RestingBelts;
 use crate::track::rig_geom::RigGeom;
 use crate::track::side::Side;
@@ -27,7 +30,15 @@ pub(crate) struct OnStand;
 pub(super) fn plugin(app: &mut App) {
     app.add_observer(settle)
         .add_systems(Startup, admit)
-        .add_systems(Update, set_down.run_if(in_state(Flow::Lobby)));
+        .add_systems(
+            Update,
+            (
+                set_down,
+                load.run_if(resource_changed::<Garage>.or_else(any_match_filter::<Added<OnStand>>)),
+            )
+                .chain()
+                .run_if(in_state(Flow::Lobby)),
+        );
 }
 
 /// Set the picked tank down in place of another, in the paint picked for it. Every look is made
@@ -54,6 +65,7 @@ pub(super) fn set_down(
     let mut tank = commands.spawn((
         Name::new("Garage tank"),
         OnStand,
+        Viewed,
         FlowScoped(Flow::Lobby),
         picked.share(),
         garage.paint(),
@@ -64,6 +76,17 @@ pub(super) fn set_down(
         Visibility::default(),
     ));
     tank.with_child(shades.under(picked));
+}
+
+/// Put the shells picked for the tank aboard it, as it would go into battle with them.
+fn load(garage: Res<Garage>, standing: Query<Entity, With<OnStand>>, mut commands: Commands) {
+    let Feed::Shells { racks, .. } = &garage.tank().sheet().main_gun().feed else {
+        return; // A gun fed from belts has no shells to pick.
+    };
+    for tank in &standing {
+        let aboard = ShellSupply::stowed(racks, garage.shells().counts());
+        commands.entity(tank).insert(Carried(aboard));
+    }
 }
 
 /// As its scene lands: hide what only stands in for a part, and hang its belts.

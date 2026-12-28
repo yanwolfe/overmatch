@@ -1,94 +1,1491 @@
-// What a player reads of this tank, one text for all its years. `parts`: each thing one can point at, its
-// name and its nodes in the model; the nodes of one list light up together, left and right are two lists.
-// Every main plate of the sheet stands in one of them.
+#![enable(implicit_some)]
+// What a player reads of this tank, one text for all its years; written by tools/tank-modelling/inside_file.py from the lists of the tank viewer.
+// `parts`: each thing one can point at. The nodes of one list light up together; left and right are two lists. They are the model's and the inside's, of every year that has them.
 (
     parts: {
-        "Ball_Mount": (name: "Ball mount", pieces: [["Hull_MG_Ball", "Hull_MG_Mantlet", "Hull_MG_Seat"]]),
-        "Coax_Gun": (name: "Coaxial machine gun, DT", pieces: [["Coax_MG_Body"]]),
-        "Commander_Hatch": (
-            name: "Commander's hatch",
+        "Aerial": (
+            name: "Antenna",
+            line: "A rod of one to four metres, screwed together from pieces.",
+            sure: 1,
+            how: "The tank's manual of 1949.",
+            layers: [Fittings],
             pieces: [
-                ["Commander_Hatch_Front_Two_Leaf", "Commander_Hatch_One_Piece", "Commander_Hatch_Rear_Two_Leaf",
-                 "Commander_Hatch_Seat_One_Piece", "Commander_Hatch_Seats_Two_Leaf"],
+                ["Aerial", "Aerial_Base"],
+            ],
+        ),
+        "Air_Bottles": (
+            name: "Starter air bottles",
+            line: "Compressed air, up to 150 atmospheres. It starts the engine when the electric starter cannot.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Crew],
+            pieces: [
+                ["Air_Bottles_Inside"],
+            ],
+        ),
+        "Arm": (
+            name: "Suspension arm",
+            line: "Each holds one axle and leans on a spring in the hull: 14 cm up, 11.5 down.",
+            sure: 1,
+            how: "The tank's manual of 1949.",
+            layers: [Gear],
+            pieces: [
+                ["Arm_L_0", "Arm_L_1", "Arm_L_2", "Arm_L_3", "Arm_L_4"],
+                ["Arm_R_0", "Arm_R_1", "Arm_R_2", "Arm_R_3", "Arm_R_4"],
+            ],
+        ),
+        "Arm_Axles": (
+            name: "Suspension arm axles",
+            line: "Solid steel through the hull's side.",
+            sure: 1,
+            how: "Their thickness from the wear limits in a Polish manual.",
+            layers: [Gear],
+            pieces: [
+                ["Arm_Axles_Inside"],
+            ],
+        ),
+        "Ball_Mount": (
+            name: "Ball mount",
+            line: "The machine gun turns in it: 12 degrees to each side, 16 up, 6 down.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_MG_Ball", "Hull_MG_Mantlet", "Hull_MG_Seat"],
+            ],
+        ),
+        "Batteries": (
+            name: "Batteries",
+            line: "Two on each side, 12 volts each.",
+            sure: 2,
+            how: "Size from the type, place from a textbook's section.",
+            layers: [Crew],
+            pieces: [
+                ["Batteries_L_Inside"],
+                ["Batteries_R_Inside"],
+            ],
+        ),
+        "BowGunner": (
+            name: "Bow machine gunner",
+            line: "In front on the right, with the second machine gun.",
+            sure: 3,
+            how: "By eye.",
+            layers: [Crew],
+            pieces: [
+                ["BowGunner_Inside"],
+            ],
+        ),
+        "Breech": (
+            name: "Breech",
+            sure: 1,
+            how: "From the manuals' drawings and photographs of a kept gun.",
+            layers: [Gun],
+            pieces: [
+                ["Breech_Inside", "Breech_Inside_on_Breech_Cam", "Breech_Inside_on_Breech_Rod"],
+            ],
+            card: (
+                name: "Breech with a falling wedge",
+                what: "A steel block closes the barrel from behind; it drops to open",
+                rows: [
+                    ("Works", "By itself after each shot"),
+                    ("Next shell", "Its rim strikes two claws, and the block shuts behind it"),
+                    ("Fires", "By a pin; the gunner's lever or a handle by the gun lets it go"),
+                ],
+                more: [
+                    "As the gun runs forward again, a cam on its right side meets a rail on the guard. The cam turns, the block falls, and two claws throw the empty case out.",
+                    "The same turn presses a spring together. It shuts the block again as soon as a shell is in.",
+                    "The long handle on the right opens it by hand, for the first shell.",
+                ],
+                sources: [
+                    "Manual of 1944, on the gun",
+                ],
+            ),
+        ),
+        "Breech_Wedge": (
+            name: "Breech block",
+            sure: 1,
+            how: "From the manual of 1944; how far it falls is worked out from the shell's size.",
+            layers: [Gun],
+            pieces: [
+                ["Breech_Wedge_Inside"],
+            ],
+            card: (
+                name: "Breech with a falling wedge",
+                what: "A steel block closes the barrel from behind; it drops to open",
+                rows: [
+                    ("Works", "By itself after each shot"),
+                    ("Next shell", "Its rim strikes two claws, and the block shuts behind it"),
+                    ("Fires", "By a pin; the gunner's lever or a handle by the gun lets it go"),
+                ],
+                more: [
+                    "As the gun runs forward again, a cam on its right side meets a rail on the guard. The cam turns, the block falls, and two claws throw the empty case out.",
+                    "The same turn presses a spring together. It shuts the block again as soon as a shell is in.",
+                    "The long handle on the right opens it by hand, for the first shell.",
+                ],
+                sources: [
+                    "Manual of 1944, on the gun",
+                ],
+            ),
+        ),
+        "Bump_Stops": (
+            name: "Bump stops",
+            line: "Rubber blocks that catch an arm on a hard bump.",
+            sure: 2,
+            how: "Measured on a museum tank's scan.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Bump_Stops_L"],
+                ["Hull_Bump_Stops_R"],
+            ],
+        ),
+        "Coax_Gun": (
+            name: "Coaxial machine gun, DT",
+            sure: 2,
+            how: "Its place is measured, the gun's shape follows photographs of the DTM.",
+            layers: [Gun],
+            pieces: [
+                ["Coax_MG_Barrel", "Coax_MG_Body", "Coax_Gun_Inside"],
+            ],
+            card: (
+                name: "DT, 7.62 mm",
+                what: "The tank version of the Red Army's light machine gun",
+                rows: [
+                    ("Drum", "{belt} rounds"),
+                    ("On board", "Two guns, about 30 drums"),
+                    ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
+                ],
+                more: [
+                    "The gun beside the big one moves with it, and the gunner uses the same sight.",
+                    "Taken out of its mount, it can be used outside the tank.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                ],
+            ),
+        ),
+        "Commander": (
+            name: "Commander",
+            line: "Under the cupola, behind the gunner.",
+            sure: 3,
+            how: "By eye.",
+            layers: [Crew],
+            pieces: [
+                ["Commander_Inside"],
+            ],
+        ),
+        "Commander_Hatch_1945": (
+            name: "Commander's hatch",
+            line: "One lid across the cupola, with a periscope ahead of it.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            years: [1945],
+            pieces: [
+                ["Commander_Hatch_Handle_One_Piece", "Commander_Hatch_Hinges_One_Piece", "Commander_Hatch_One_Piece", "Commander_Hatch_Seat_One_Piece"],
+            ],
+        ),
+        "Commander_Hatch_1944": (
+            name: "Commander's hatch",
+            line: "Two leaves: one opens forward, the other back.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            years: [1944],
+            pieces: [
+                ["Commander_Hatch_Front_Hinges_Two_Leaf", "Commander_Hatch_Front_Two_Leaf", "Commander_Hatch_Rear_Hinges_Two_Leaf", "Commander_Hatch_Rear_Two_Leaf", "Commander_Hatch_Seats_Two_Leaf"],
             ],
         ),
         "Cupola": (
             name: "Commander's cupola",
+            line: "Five slits look all round.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
             pieces: [
-                ["Commander_Cupola", "Commander_Cupola_Race", "Commander_Cupola_Roof_One_Piece",
-                 "Commander_Cupola_Roof_Two_Leaf"],
+                ["Commander_Cupola", "Commander_Cupola_Race", "Commander_Cupola_Roof_Bolts_Two_Leaf", "Commander_Cupola_Roof_One_Piece", "Commander_Cupola_Roof_Two_Leaf"],
             ],
         ),
-        "Driver_Hatch": (name: "Driver's hatch", pieces: [["Driver_Hatch", "Driver_Hatch_Periscope_Covers"]]),
+        "Cupola_Slits": (
+            name: "Cupola vision slits",
+            line: "Five of them, each with a thick block of glass behind.",
+            sure: 1,
+            how: "Measured on a scan.",
+            layers: [Armour],
+            pieces: [
+                ["Commander_Cupola_Slit_Glass", "Commander_Cupola_Slits", "Cupola_Slits_Inside"],
+            ],
+        ),
+        "Driver": (
+            name: "Driver",
+            line: "In front on the left, a hand on each steering lever.",
+            sure: 3,
+            how: "By eye.",
+            layers: [Crew],
+            pieces: [
+                ["Driver_Inside"],
+            ],
+        ),
+        "Driver_Hatch": (
+            name: "Driver's hatch",
+            line: "The driver's only way in and out, and the window: two periscopes stand in it, each with a cover.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Driver_Hatch", "Driver_Hatch_Hinge", "Driver_Hatch_Locks", "Driver_Hatch_Periscope_Covers"],
+            ],
+        ),
+        "Driving_Controls": (
+            name: "Driver's control mounts",
+            line: "From here rods run under the floor boxes to the stern.",
+            sure: 3,
+            how: "By eye.",
+            layers: [Crew],
+            pieces: [
+                ["Driving_Controls_Inside"],
+            ],
+        ),
+        "Elevation_Arc": (
+            name: "Elevation rack",
+            line: "27 degrees from the lowest place of the gun to the highest.",
+            sure: 2,
+            how: "Its size is worked out from the gear and the gun's pivot.",
+            layers: [Gun],
+            pieces: [
+                ["Elevation_Arc_Inside"],
+            ],
+        ),
+        "Elevation_Bracket": (
+            name: "Gun travel lock",
+            line: "A pin holds the gun still on the march, level or 16 degrees up.",
+            sure: 1,
+            how: "The tank's manual of 1949.",
+            layers: [Gun],
+            pieces: [
+                ["Elevation_Bracket_Inside"],
+            ],
+        ),
+        "Elevation_Drive": (
+            name: "Elevation gear",
+            line: "The handwheel turns a worm in this box, the worm a toothed wheel, and that tips the gun by the arc on its cradle. There is no motor.",
+            sure: 1,
+            how: "Place from the factory's own drawing, shape from the manual of 1949; the number of teeth is ours.",
+            layers: [Gun],
+            pieces: [
+                ["Elevation_Drive_Inside"],
+            ],
+        ),
+        "Elevation_Handwheel": (
+            name: "Elevation handwheel",
+            line: "The gunner tips the gun with the right hand. The lever on the grip fires it, by an electric magnet.",
+            sure: 2,
+            how: "Shape and trigger from the manuals. How far one turn tips the gun is not known: about a degree here.",
+            layers: [Gun],
+            pieces: [
+                ["Elevation_Handwheel_Inside"],
+            ],
+        ),
+        "Elevation_Pinion": (
+            name: "Elevation pinion",
+            line: "It climbs along the arc on the gun.",
+            sure: 2,
+            how: "Its size is measured, its 14 teeth are ours.",
+            layers: [Gun],
+            pieces: [
+                ["Elevation_Pinion_Inside"],
+            ],
+        ),
+        "Engine": (
+            name: "Engine",
+            sure: 1,
+            how: "Shape and place from the manual's drawings and a textbook's section.",
+            layers: [Drive],
+            pieces: [
+                ["Engine_Inside"],
+            ],
+            card: (
+                name: "V-2-34",
+                what: "Diesel engine, 12 cylinders in a V, cooled by water",
+                rows: [
+                    ("Power", "500 hp at 1,800 rpm; 400 hp on the march"),
+                    ("Idles", "at 600 rpm"),
+                    ("Size", "38.9 litres; bore 150 mm, stroke 180 mm on the left and 186.7 mm on the right"),
+                    ("Fuel", "Diesel, 540 litres inside"),
+                    ("Moves", "{mass} tonnes, about 300 km on the road"),
+                ],
+                more: [
+                    "The strokes differ because the rods of the right side hang on those of the left.",
+                    "Its block and heads are cast from an aluminium alloy, which keeps it light for its size.",
+                    "Two ways to start it: the electric motor, or compressed air from the bottles in the nose.",
+                    "Its descendants drive the T-54, the T-72 and the T-90.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Engineering analysis of the T-34-85, 1951",
+                    "Kharkiv model V-2, Wikipedia",
+                ],
+            ),
+        ),
         "Engine_Deck": (
             name: "Engine deck",
+            line: "Cool air comes in through the long grilles beside the engine and leaves through the mesh at the back.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
             pieces: [
-                ["Deck_Louvres", "Hull_Deck_Centre", "Hull_Deck_Fan_Cover", "Hull_Deck_Inner"],
-                ["Hull_Deck_Side_L"],
-                ["Hull_Deck_Side_R"],
+                ["Deck_Fan_Mesh", "Deck_Fan_Mesh_Frame", "Deck_Handles", "Deck_Hinges", "Deck_Louvres", "Hull_Deck_Centre", "Hull_Deck_Fan_Cover", "Hull_Deck_Inner"],
+                ["Deck_Grille_Inner_L", "Deck_Grille_Outer_L", "Hull_Deck_Side_L"],
+                ["Deck_Grille_Inner_R", "Deck_Grille_Outer_R", "Hull_Deck_Side_R"],
             ],
         ),
-        "Engine_Hatch": (name: "Engine hatch", pieces: [["Engine_Hatch"]]),
-        "Exhaust_Cover": (name: "Exhaust guard", pieces: [["Exhaust_Cover_L"], ["Exhaust_Cover_R"]]),
-        "Final_Drive": (name: "Final drive", pieces: [["Final_Drive_L"], ["Final_Drive_R"]]),
-        "Front_Plate": (name: "Upper glacis plate", pieces: [["Hull_Bow_Upper"]]),
-        "Hull_Engine_Bulkhead": (name: "Engine bulkhead", pieces: [["Hull_Engine_Bulkhead"]]),
-        "Hull_Floor": (name: "Hull floor", pieces: [["Hull_Floor"]]),
-        "Hull_Gun": (
+        "Engine_Hatch": (
+            name: "Engine hatch",
+            line: "It opens to the rear, with the turret turned aside.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Engine_Hatch"],
+            ],
+        ),
+        "Exhaust": (
+            name: "Exhaust pipe",
+            line: "One for each side of the engine.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Exhaust_Pipe_L"],
+                ["Exhaust_Pipe_R"],
+            ],
+        ),
+        "Exhaust_Cover": (
+            name: "Exhaust guard",
+            line: "Cast steel round the end of the pipe.",
+            sure: 2,
+            how: "Measured on a museum tank's scan.",
+            layers: [Armour],
+            pieces: [
+                ["Exhaust_Bolts_L", "Exhaust_Cover_L"],
+                ["Exhaust_Bolts_R", "Exhaust_Cover_R"],
+            ],
+        ),
+        "Exhaust_Pipes": (
+            name: "Exhaust pipes",
+            line: "One from each side of the engine to the stern.",
+            sure: 3,
+            how: "Both ends are measured, the way between is by eye.",
+            layers: [Drive],
+            pieces: [
+                ["Exhaust_Pipes_Inside"],
+            ],
+        ),
+        "Extinguisher": (
+            name: "Fire extinguisher",
+            line: "One on each side wall in the front, to be used by hand.",
+            sure: 2,
+            how: "That there are two, and where, is in the manual of 1944; the size follows from its three litres.",
+            layers: [Crew],
+            pieces: [
+                ["Extinguisher_L_Inside"],
+                ["Extinguisher_R_Inside"],
+            ],
+        ),
+        "Fan": (
+            name: "Cooling fan",
+            line: "Thirty steel blades on the clutch's drum, as fast as the engine itself. It pulls air through the radiators and pushes it out at the back.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Drive, Cooling],
+            pieces: [
+                ["Fan_Inside"],
+            ],
+        ),
+        "Fan_Wall": (
+            name: "Fan shroud",
+            line: "It keeps the air from going round in a circle.",
+            sure: 2,
+            how: "Place from drawings, shape partly by eye.",
+            layers: [Cooling],
+            pieces: [
+                ["Fan_Wall_Inside"],
+            ],
+        ),
+        "Fenders": (
+            name: "Fenders",
+            line: "Thin sheet over the tracks; it breaks off easily.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Fittings],
+            pieces: [
+                ["Fender_Front_L_Angular", "Fender_Front_L_Rounded", "Fender_Front_Ridge_L_Angular", "Fender_Front_Ridge_L_Rounded", "Fender_Middle_L", "Fender_Rear_L", "Fender_Seals_L"],
+                ["Fender_Front_R_Angular", "Fender_Front_R_Rounded", "Fender_Front_Ridge_R_Angular", "Fender_Front_Ridge_R_Rounded", "Fender_Middle_R", "Fender_Rear_R", "Fender_Seals_R"],
+            ],
+        ),
+        "Final_Drive": (
+            name: "Final drive",
+            line: "The last gears before the sprocket, 5.7 to 1.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Armour, Gear],
+            pieces: [
+                ["Final_Drive_Bolts_L", "Final_Drive_L", "Final_Drive_Shaft_L", "Final_Drive_L_Inside"],
+                ["Final_Drive_Bolts_R", "Final_Drive_R", "Final_Drive_Shaft_R", "Final_Drive_R_Inside"],
+            ],
+        ),
+        "Floor_Boxes": (
+            name: "Floor ammunition bins",
+            line: "Five boxes across the hull. The loader stands on their lids, and lifts one to reach the shells below.",
+            sure: 1,
+            how: "Laid out after the manual of 1949.",
+            layers: [Shells],
+            pieces: [
+                ["Floor_Boxes_Inside"],
+            ],
+        ),
+        "Front_Plate": (
+            name: "Upper glacis plate",
+            line: "45 mm thick and leaning back 60 degrees, so that a shell from ahead has to go through twice as much steel.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Bow_Plugs", "Hull_Bow_Upper", "Hull_Splash_Strips"],
+            ],
+        ),
+        "Fuel_Drum_Front": (
+            name: "Fuel drum",
+            line: "90 litres more, outside. The pipes of the engine do not reach it: the crew refills the tanks from it.",
+            sure: 2,
+            how: "Three drums hold 270 litres: the manual of 1944; shape from a scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Fuel_Tank_Brackets_R_Front", "Fuel_Tank_R_Front", "Fuel_Tank_Straps_R_Front"],
+            ],
+        ),
+        "Fuel_Drum_Rear": (
+            name: "Fuel drum",
+            line: "90 litres more, outside. The pipes of the engine do not reach it: the crew refills the tanks from it.",
+            sure: 2,
+            how: "Three drums hold 270 litres: the manual of 1944; shape from a scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Fuel_Tank_Brackets_L_Rear", "Fuel_Tank_L_Rear", "Fuel_Tank_Straps_L_Rear"],
+                ["Fuel_Tank_Brackets_R_Rear", "Fuel_Tank_R_Rear", "Fuel_Tank_Straps_R_Rear"],
+            ],
+        ),
+        "Fuel_Tank_Inner_Front": (
+            name: "Lower front fuel tank",
+            line: "Diesel, 55 litres, low between the springs. A round can damage it.",
+            sure: 2,
+            how: "Litres from the manual of 1944, the shape fits our hull.",
+            layers: [Cooling],
+            pieces: [
+                ["Fuel_Tank_Inner_Front_L_Inside"],
+                ["Fuel_Tank_Inner_Front_R_Inside"],
+            ],
+        ),
+        "Fuel_Tank_Inner_Middle": (
+            name: "Middle fuel tank",
+            line: "Diesel, 45 litres. A round can damage it.",
+            sure: 2,
+            how: "Litres from the manual of 1944, the shape fits our hull.",
+            layers: [Cooling],
+            pieces: [
+                ["Fuel_Tank_Inner_Middle_L_Inside"],
+                ["Fuel_Tank_Inner_Middle_R_Inside"],
+            ],
+        ),
+        "Fuel_Tank_Inner_Rear": (
+            name: "Rear fuel tank",
+            line: "Diesel, 80 litres, beside the gearbox. A round can damage it.",
+            sure: 2,
+            how: "Litres from the manual of 1944, the shape fits our hull.",
+            layers: [Cooling],
+            pieces: [
+                ["Fuel_Tank_Inner_Rear_L_Inside"],
+                ["Fuel_Tank_Inner_Rear_R_Inside"],
+            ],
+        ),
+        "Fuel_Tank_Inner_Upper": (
+            name: "Upper front fuel tank",
+            line: "Diesel, 105 litres. It stands beside the crew, behind a thin sheet. A round can damage it.",
+            sure: 2,
+            how: "Litres from the manual of 1944, the shape fits our hull.",
+            layers: [Cooling],
+            pieces: [
+                ["Fuel_Tank_Inner_Upper_L_Inside"],
+                ["Fuel_Tank_Inner_Upper_R_Inside"],
+            ],
+        ),
+        "Gear_Lever": (
+            name: "Gear lever",
+            line: "Changing gear is heavy work: the wheels are pushed into one another by hand.",
+            sure: 3,
+            how: "Place from the manuals, shape and travel by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Gear_Lever_Inside"],
+            ],
+        ),
+        "Gun": (
+            name: "Main gun",
+            sure: 1,
+            how: "Outline from drawings and a scan.",
+            layers: [Gun],
+            pieces: [
+                ["Main_Gun_Barrel", "Main_Gun_Bore"],
+            ],
+            card: (
+                name: "85 mm tank gun of 1944, S-53",
+                what: "The gun that gave the T-34 its larger turret",
+                rows: [
+                    ("Barrel", "4.65 m, 54.6 times its bore"),
+                    ("Muzzle speed", "{muzzle_speed 85mm_AP} m/s armour-piercing, {muzzle_speed 85mm_HE} high-explosive"),
+                    ("Shells", "{shells} here; the manual of 1944 says 56"),
+                    ("Moves", "{gun_up} degrees up, {gun_down} down"),
+                    ("Flies back", "28 to 32 cm after each shot"),
+                ],
+                more: [
+                    "900 kg of it fly back with every shot. When it comes near 33 cm, the crew has to stop firing and look at the oil in the brake.",
+                    "It fires the shells of the 85 mm anti-aircraft gun.",
+                    "24 grooves turn the shell once in 25 times the bore, a little over two metres.",
+                ],
+                sources: [
+                    "Manual of 1944, on the gun",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                ],
+            ),
+        ),
+        "Gun_Cradle": (
+            name: "Gun cradle",
+            line: "The gun slides back in it when it fires. The two cylinders below slow it down and push it forward again.",
+            sure: 2,
+            how: "From the manual of 1949, details by eye.",
+            layers: [Gun],
+            pieces: [
+                ["Gun_Cradle_Inside"],
+            ],
+        ),
+        "Gun_Guard": (
+            name: "Recoil guard",
+            line: "It keeps the crew out of the way of the gun, and turns the empty case down into a bag.",
+            sure: 1,
+            how: "From the manual of 1949.",
+            layers: [Gun],
+            pieces: [
+                ["Gun_Guard_Inside"],
+            ],
+        ),
+        "Gunner": (
+            name: "Gunner",
+            line: "On the left of the gun, a hand on each wheel.",
+            sure: 3,
+            how: "By eye.",
+            layers: [Crew],
+            pieces: [
+                ["Gunner_Inside"],
+            ],
+        ),
+        "Headlight": (
+            name: "Headlight",
+            line: "One, on the left.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Headlight", "Headlight_Bracket"],
+            ],
+        ),
+        "Hull_Engine_Bulkhead": (
+            name: "Engine bulkhead",
+            line: "It keeps heat and fumes away from the crew.",
+            sure: 2,
+            how: "Its place is from drawings, its plate by eye.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Engine_Bulkhead"],
+            ],
+        ),
+        "Hull_Floor": (
+            name: "Hull floor",
+            line: "20 mm thick.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Floor"],
+            ],
+        ),
+        "Hull_Gun_1945": (
             name: "Bow machine gun, DT",
+            sure: 2,
+            how: "The ball is measured, the gun's shape follows photographs of the DTM.",
+            layers: [Gun],
+            years: [1945],
             pieces: [
-                ["Hull_MG_Body", "Hull_MG_Sight_Dioptre", "Hull_MG_Sight_Telescope"],
+                ["Hull_MG_Barrel", "Hull_MG_Body", "Hull_MG_Sight_Glass_Telescope", "Hull_MG_Sight_Telescope", "Hull_Gun_Inside_1945"],
+            ],
+            card: (
+                name: "DT, 7.62 mm",
+                what: "The tank version of the Red Army's light machine gun",
+                rows: [
+                    ("Drum", "{belt} rounds"),
+                    ("On board", "Two guns, about 30 drums"),
+                    ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
+                ],
+                more: [
+                    "The front gun looks out through a steel ball: 12 degrees to each side, 16 up, 6 down.",
+                    "From December 1944 its gunner had a small telescope, the PPU-8T, and saw 25 degrees of the field instead of 2 to 3.",
+                    "Taken out of its mount, it can be used outside the tank.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                    "T-34 in battle, by Mikhail Baryatinsky (in Russian)",
+                ],
+            ),
+        ),
+        "Hull_Gun_1944": (
+            name: "Bow machine gun, DT",
+            sure: 2,
+            how: "The ball is measured, the gun's shape follows photographs of the DTM.",
+            layers: [Gun],
+            years: [1944],
+            pieces: [
+                ["Hull_MG_Barrel", "Hull_MG_Body", "Hull_MG_Sight_Dioptre", "Hull_Gun_Inside_1944"],
+            ],
+            card: (
+                name: "DT, 7.62 mm",
+                what: "The tank version of the Red Army's light machine gun",
+                rows: [
+                    ("Drum", "{belt} rounds"),
+                    ("On board", "Two guns, about 30 drums"),
+                    ("Fired by", "The gunner, or by hand; the front one by its own gunner"),
+                ],
+                more: [
+                    "The front gun looks out through a steel ball: 12 degrees to each side, 16 up, 6 down.",
+                    "Its gunner aims through a small hole in the ball and sees only 2 to 3 degrees of the field.",
+                    "Taken out of its mount, it can be used outside the tank.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                    "T-34 in battle, by Mikhail Baryatinsky (in Russian)",
+                ],
+            ),
+        ),
+        "Hull_Roof": (
+            name: "Hull roof",
+            line: "20 mm thick, round the turret's ring.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Roof", "Roof_Cover_Plates"],
             ],
         ),
-        "Hull_Roof": (name: "Hull roof", pieces: [["Hull_Roof"]]),
-        "Hull_Shelf": (name: "Sponson floor", pieces: [["Hull_Sponson_Floor_L"], ["Hull_Sponson_Floor_R"]]),
-        "Hull_Side_Lower": (name: "Lower hull side", pieces: [["Hull_Side_Lower_L"], ["Hull_Side_Lower_R"]]),
+        "Hull_Shelf": (
+            name: "Sponson floor",
+            line: "Fuel tanks and radiators stand beside it.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Sponson_Floor_L"],
+                ["Hull_Sponson_Floor_R"],
+            ],
+        ),
+        "Hull_Side_Lower": (
+            name: "Lower hull side",
+            line: "45 mm thick and upright, behind the wheels.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Side_Lower_L"],
+                ["Hull_Side_Lower_R"],
+            ],
+        ),
         "Hull_Side_Upper": (
             name: "Upper hull side",
+            line: "45 mm thick, leaning in 40 degrees.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
             pieces: [
-                ["Hull_Side_Upper_L", "Hull_Sponson_Welds_L"],
-                ["Hull_Side_Upper_R", "Hull_Sponson_Welds_R"],
+                ["Hull_Ring_Guard_L", "Hull_Side_Upper_L", "Hull_Sponson_Welds_L"],
+                ["Hull_Ring_Guard_R", "Hull_Side_Upper_R", "Hull_Sponson_Welds_R"],
             ],
         ),
-        "Hull_Stern_Lower": (name: "Lower hull rear plate", pieces: [["Hull_Stern_Lower"]]),
-        "Hull_Stern_Upper": (name: "Upper hull rear plate", pieces: [["Hull_Stern_Upper"]]),
-        "Loader_Hatch": (name: "Loader's hatch", pieces: [["Loader_Hatch", "Loader_Hatch_Seat"]]),
+        "Hull_Stern_Lower": (
+            name: "Lower hull rear plate",
+            line: "Behind it lie the last gears before the sprockets.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Stern_Lower"],
+            ],
+        ),
+        "Hull_Stern_Upper": (
+            name: "Upper hull rear plate",
+            line: "It hinges down, so that the gearbox can come out.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Stern_Bolts", "Hull_Stern_Hinges", "Hull_Stern_Upper"],
+            ],
+        ),
+        "Idler": (
+            name: "Idler",
+            line: "The front wheel, on a crank: turning the crank tightens the track.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Gear],
+            pieces: [
+                ["Idler_Crank_L", "Idler_L"],
+                ["Idler_Crank_R", "Idler_R"],
+            ],
+        ),
+        "Instruments": (
+            name: "Instrument panel",
+            line: "Speed, engine turns, oil, water and the electric current.",
+            sure: 2,
+            how: "From the manuals, sizes by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Instruments_Inside"],
+            ],
+        ),
+        "Lamp": (
+            name: "Interior lamp",
+            line: "It lights the inside of the turret.",
+            sure: 3,
+            how: "By eye.",
+            layers: [Crew],
+            pieces: [
+                ["Lamp_Inside"],
+            ],
+        ),
+        "Lever": (
+            name: "Steering lever",
+            line: "One for each track. A pull lets that side run free, a longer pull brakes it, and the tank turns.",
+            sure: 2,
+            how: "How it moves is in the manual of 1944. The driver here holds them half pulled; let go, they lean further forward.",
+            layers: [Crew],
+            pieces: [
+                ["Lever_L_Inside"],
+                ["Lever_R_Inside"],
+            ],
+        ),
+        "Link": (
+            name: "Track link",
+            line: "72 steel shoes on each side, half a metre wide. Every second one has a horn, and the sprocket pushes the horns.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Gear],
+            pieces: [
+                ["Link"],
+            ],
+        ),
+        "Link_Plain": (
+            name: "Track link",
+            line: "72 steel shoes on each side, half a metre wide. Every second one has a horn, and the sprocket pushes the horns.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Gear],
+            pieces: [
+                ["Link_Plain"],
+            ],
+        ),
+        "Loader": (
+            name: "Loader",
+            line: "On the right of the gun.",
+            sure: 3,
+            how: "By eye.",
+            layers: [Crew],
+            pieces: [
+                ["Loader_Inside"],
+            ],
+        ),
+        "Loader_Hatch": (
+            name: "Loader's hatch",
+            line: "It opens forward.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Loader_Hatch", "Loader_Hatch_Hinge", "Loader_Hatch_Lock", "Loader_Hatch_Ring", "Loader_Hatch_Seat", "Loader_Hatch_Inside"],
+            ],
+        ),
+        "Magazines": (
+            name: "Machine gun magazines",
+            line: "Each holds {belt} rounds; the tank carries about thirty.",
+            sure: 2,
+            how: "The number is from the manuals, where they stand partly by eye.",
+            layers: [Shells],
+            pieces: [
+                ["Magazines_Inside", "Magazines_Inside_on_Turret_Yaw"],
+            ],
+        ),
+        "Main_Clutch": (
+            name: "Main clutch",
+            line: "Eleven steel discs against eleven: the left pedal parts them, so that the driver can change gear. The fan is bolted to its drum.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Drive],
+            pieces: [
+                ["Main_Clutch_Inside"],
+            ],
+        ),
         "Mantlet": (
             name: "Gun mantlet",
+            line: "It moves up and down with the gun and closes the turret's front.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
             pieces: [
-                ["Coax_MG_Shield", "Gun_Mantlet", "Gun_Mantlet_Sleeve_Bulged", "Gun_Mantlet_Sleeve_Round",
-                 "Gunner_Telescope_Shade"],
+                ["Coax_MG_Shield", "Gun_Mantlet", "Gun_Mantlet_Bolts", "Gun_Mantlet_Sleeve_Bulged", "Gun_Mantlet_Sleeve_Round", "Gunner_Telescope_Shade"],
             ],
         ),
-        "Nose_Beam": (name: "Nose beam", pieces: [["Hull_Bow_Beam"]]),
-        "Nose_Plate": (name: "Lower glacis plate", pieces: [["Hull_Bow_Lower"]]),
-        "Periscope_Commander": (
+        "Nose_Beam": (
+            name: "Nose beam",
+            line: "Where the two front plates meet.",
+            sure: 2,
+            how: "Its shape follows drawings and photographs.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Bow_Beam"],
+            ],
+        ),
+        "Nose_Plate": (
+            name: "Lower glacis plate",
+            line: "45 mm thick, sloped the other way.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Hull_Bow_Lower"],
+            ],
+        ),
+        "Oil_Tanks": (
+            name: "Oil tank",
+            line: "40 litres on each side for the engine, which burns up to two litres an hour on the march.",
+            sure: 2,
+            how: "Litres from the manuals, the shape by eye.",
+            layers: [Cooling],
+            pieces: [
+                ["Oil_Tanks_L_Inside"],
+                ["Oil_Tanks_R_Inside"],
+            ],
+        ),
+        "Pedal_Brake": (
+            name: "Brake pedal",
+            line: "It brakes both tracks at once. A toothed bar can hold it down on a slope.",
+            sure: 2,
+            how: "Shape from the manual of 1944, size and travel by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Pedal_Brake_Inside"],
+            ],
+        ),
+        "Pedal_Clutch": (
+            name: "Clutch pedal",
+            line: "It parts engine and gearbox.",
+            sure: 2,
+            how: "Shape from the manual of 1944, size and travel by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Pedal_Clutch_Inside"],
+            ],
+        ),
+        "Pedal_Fuel": (
+            name: "Accelerator pedal",
+            line: "With a rest for the heel. A small hand lever sets how fast the engine idles; it is not drawn.",
+            sure: 2,
+            how: "From the manual of 1944, size and travel by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Pedal_Fuel_Inside"],
+            ],
+        ),
+        "Periscope_Commander_1945": (
             name: "Commander's periscope, MK-4",
+            line: "A Polish invention, built in Britain for its tanks and then copied here. It turns all round, and looks backward too.",
+            sure: 1,
+            how: "Measured on a scan; the inside after photographs.",
+            layers: [Crew],
+            years: [1945],
             pieces: [
-                ["Periscope_Commander_One_Piece", "Periscope_Commander_Two_Leaf"],
+                ["Periscope_Commander_Glass_One_Piece", "Periscope_Commander_One_Piece", "Periscope_Commander_Inside_on_Turret_Yaw"],
             ],
         ),
-        "Periscope_Gunner": (name: "Gunner's periscope, MK-4", pieces: [["Periscope_Gunner"]]),
-        "Periscope_Loader": (name: "Loader's periscope, MK-4", pieces: [["Periscope_Loader"]]),
-        "Periscopes_Driver": (name: "Driver's periscopes", pieces: [["Periscopes_Driver"]]),
-        "Stern_Hatch": (name: "Transmission access hatch", pieces: [["Stern_Access_Hatch"]]),
-        "Telescope": (name: "Gunner's sight", pieces: [["Gunner_Telescope"]]),
-        "Turret_Casting": (name: "Turret casting", pieces: [["Turret_Casting_Bulged", "Turret_Casting_Smooth"]]),
+        "Periscope_Commander_1944": (
+            name: "Commander's periscope, MK-4",
+            line: "A Polish invention, built in Britain for its tanks and then copied here. It turns all round, and looks backward too.",
+            sure: 1,
+            how: "Measured on a scan; the inside after photographs.",
+            layers: [Crew],
+            years: [1944],
+            pieces: [
+                ["Periscope_Commander_Glass_Two_Leaf", "Periscope_Commander_Two_Leaf", "Periscope_Commander_Inside"],
+            ],
+        ),
+        "Periscope_Gunner": (
+            name: "Gunner's periscope, MK-4",
+            line: "For looking round. The gunner aims with the sight beside the gun, not with this.",
+            sure: 1,
+            how: "Measured on a scan; the inside after photographs.",
+            layers: [Crew],
+            pieces: [
+                ["Periscope_Gunner", "Periscope_Gunner_Glass", "Periscope_Gunner_Inside"],
+            ],
+        ),
+        "Periscope_Loader": (
+            name: "Loader's periscope, MK-4",
+            line: "It turns all round.",
+            sure: 1,
+            how: "Measured on a scan; the inside after photographs.",
+            layers: [Crew],
+            pieces: [
+                ["Periscope_Loader", "Periscope_Loader_Glass", "Periscope_Loader_Inside"],
+            ],
+        ),
+        "Periscopes_Driver": (
+            name: "Driver's periscopes",
+            line: "Two glass prisms stand upright in the hatch. The driver looks into the lower ends and out under the flaps, each shut or opened a little by its own lever.",
+            sure: 1,
+            how: "From the manual of 1949 and photographs; how wide they are is by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Periscopes_Driver", "Periscopes_Driver_Glass", "Periscopes_Driver_Inside"],
+            ],
+        ),
+        "Pistol_Ports": (
+            name: "Pistol ports",
+            line: "Small openings with a steel plug.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Armour],
+            pieces: [
+                ["Turret_Pistol_Ports_Plain", "Turret_Pistol_Ports_Ringed"],
+            ],
+        ),
+        "Radiator": (
+            name: "Radiator",
+            line: "One on each side of the engine. A round can damage it, and the engine runs hot. Together with the engine they hold 80 litres of water.",
+            sure: 2,
+            how: "The manual gives surface and water, a drawing the outline; how far they lean is by eye.",
+            layers: [Cooling],
+            pieces: [
+                ["Radiator_L_Inside"],
+                ["Radiator_R_Inside"],
+            ],
+        ),
+        "Radio_1945": (
+            name: "Radio, 9-RS",
+            sure: 2,
+            how: "From photographs; how far back it hangs is by eye.",
+            layers: [Crew],
+            years: [1945],
+            pieces: [
+                ["Radio_Inside"],
+            ],
+            card: (
+                name: "9-RS",
+                what: "Transmitter and receiver, voice only",
+                rows: [
+                    ("Reaches", "15 km on the move, 25 km standing still"),
+                    ("Aerial", "1 to 4 m; the shorter, the nearer it reaches"),
+                ],
+                more: [
+                    "One at a time: who speaks cannot hear.",
+                    "A second set, for inside the tank, joins driver, gunner and commander through their helmets.",
+                ],
+                sources: [
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                    "Manual of 1944, on the radio",
+                ],
+            ),
+        ),
+        "Radio_1944": (
+            name: "Radio, 9-RM",
+            sure: 2,
+            how: "From photographs; how far back it hangs is by eye.",
+            layers: [Crew],
+            years: [1944],
+            pieces: [
+                ["Radio_Inside"],
+            ],
+            card: (
+                name: "9-RM",
+                what: "Transmitter and receiver, voice only",
+                rows: [
+                    ("Reaches", "18 km on the move, 25 km standing still"),
+                    ("Aerial", "1 to 4 m; the shorter, the nearer it reaches"),
+                ],
+                more: [
+                    "One at a time: who speaks cannot hear.",
+                    "A second set, for inside the tank, joins driver, gunner and commander through their helmets.",
+                ],
+                sources: [
+                    "Manual of 1944, on the radio",
+                ],
+            ),
+        ),
+        "Rails_And_Hooks": (
+            name: "Grab rails and lifting hooks",
+            line: "Rails for the soldiers who ride on the tank, hooks for the crane.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Armour],
+            pieces: [
+                ["Turret_Grab_Rails", "Turret_Lifting_Hooks", "Turret_Tarpaulin_Loops"],
+                ["Grab_Rails_L"],
+                ["Grab_Rails_R"],
+            ],
+        ),
+        "Saw": (
+            name: "Saw",
+            line: "For trees and logs across the way.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Saw", "Saw_Clips", "Saw_Handle_F", "Saw_Handle_R"],
+            ],
+        ),
+        "Seat_Loader": (
+            name: "Loader's seat",
+            line: "A piece of leather on three straps. The loader hangs it up for the march and takes it down to work.",
+            sure: 1,
+            how: "Outline and hooks from the manual of 1949.",
+            layers: [Crew],
+            pieces: [
+                ["Seat_Loader_Inside"],
+            ],
+        ),
+        "Seats_Hull": (
+            name: "Bow crew seats",
+            line: "For the driver and the machine gunner.",
+            sure: 2,
+            how: "Places from the manual of 1949, the shapes by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Seats_Hull_Inside"],
+            ],
+        ),
+        "Seats_Turret": (
+            name: "Turret crew seats",
+            line: "The commander's folds up, to stand in the cupola. The gunner's hangs from the gun's mount and turns with the turret.",
+            sure: 2,
+            how: "Their places from the manual of 1949, the shapes by eye.",
+            layers: [Crew],
+            pieces: [
+                ["Seats_Turret_Inside"],
+            ],
+        ),
+        "Shell": (
+            name: "Round",
+            line: "For the 85 mm gun.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Shells],
+            pieces: [
+                ["85mm_AP"],
+                ["85mm_HE"],
+            ],
+        ),
+        "Side_Slit": (
+            name: "Vision slit",
+            line: "For the loader, on the right.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Armour],
+            pieces: [
+                ["Turret_Side_Slit_Glass", "Turret_Side_Slits"],
+            ],
+        ),
+        "Smoke_Canisters": (
+            name: "Smoke canisters",
+            line: "Two drums at the stern. They burn with thick smoke, and the tank drives away behind it.",
+            sure: 2,
+            how: "Size from a document, place from a drawing.",
+            layers: [Fittings],
+            years: [1945],
+            pieces: [
+                ["Smoke_Canister_Wire"],
+                ["Smoke_Canister_L", "Smoke_Canister_Mount_L"],
+                ["Smoke_Canister_Mount_R", "Smoke_Canister_R"],
+            ],
+        ),
+        "Spare_Shoes": (
+            name: "Spare track links",
+            line: "Kept on the front plate.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Spare_Shoes"],
+            ],
+        ),
+        "Spring_Wells": (
+            name: "Suspension springs",
+            sure: 2,
+            how: "Their lean and place from the suspension's drawing, the sheet round them by eye.",
+            layers: [Gear],
+            pieces: [
+                ["Spring_Wells_L_Inside"],
+                ["Spring_Wells_R_Inside"],
+            ],
+            card: (
+                name: "Christie suspension",
+                what: "A tall coil spring for each wheel, inside the hull",
+                rows: [
+                    ("Wheel goes", "14 cm up, 11.5 cm down; the front one 7.5 down"),
+                    ("Springs", "Two for each wheel"),
+                    ("Wheels", "Five on each side, 83 cm across"),
+                ],
+                more: [
+                    "The springs stand leaning in wells along the walls, and take room that other tanks give to the crew.",
+                    "The idea came from the American engineer Walter Christie.",
+                    "There is nothing to stop the tank from rocking after a bump but the friction of its joints.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                ],
+            ),
+        ),
+        "Sprocket": (
+            name: "Drive sprocket",
+            line: "The gearbox turns it. It has no teeth: six rollers push the horns of the track.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Gear],
+            pieces: [
+                ["Sprocket_L"],
+                ["Sprocket_R"],
+            ],
+        ),
+        "Starter": (
+            name: "Electric starter",
+            line: "15 hp, on top of the gearbox. It turns the engine by the toothed ring on the clutch.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Drive],
+            pieces: [
+                ["Starter_Inside"],
+            ],
+        ),
+        "Steering_Brake": (
+            name: "Steering brake",
+            line: "A steel band lined with cast iron. It grips the drum of its side: both together stop the tank, one alone turns it.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Drive],
+            pieces: [
+                ["Steering_Brake_L_Inside"],
+                ["Steering_Brake_R_Inside"],
+            ],
+        ),
+        "Steering_Clutch": (
+            name: "Steering clutch",
+            sure: 1,
+            how: "From the manual of 1949.",
+            layers: [Drive],
+            pieces: [
+                ["Steering_Clutch_L_Inside"],
+                ["Steering_Clutch_R_Inside"],
+            ],
+            card: (
+                name: "Steering clutch",
+                what: "It joins one track to the gearbox, or lets it go",
+                rows: [
+                    ("Discs", "About 20 driving, 20 driven, all steel and dry"),
+                    ("Drum", "50 cm across"),
+                    ("To the sprocket", "5.7 to 1"),
+                    ("Pull at the lever", "Up to 20 kg"),
+                ],
+                more: [
+                    "One lever, two steps: the first parts the discs and that track runs free; the second also tightens the brake band round the drum.",
+                    "So the T-34 turns by slowing one track. It cannot turn on the spot with the tracks running against each other.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                ],
+            ),
+        ),
+        "Stern_Hatch": (
+            name: "Transmission access hatch",
+            line: "Through it the crew reaches the gearbox.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Stern_Access_Hatch", "Stern_Hatch_Fittings"],
+            ],
+        ),
+        "Stowage_Box": (
+            name: "Stowage box",
+            line: "Tools and spare parts.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Stowage_Box_L"],
+                ["Stowage_Box_R"],
+            ],
+        ),
+        "Telescope_1945": (
+            name: "Gunner's sight",
+            sure: 1,
+            how: "From the manual of 1949.",
+            layers: [Gun],
+            years: [1945],
+            pieces: [
+                ["Gunner_Telescope", "Gunner_Telescope_Glass", "Telescope_Inside", "Telescope_Inside_on_Main_Gun_Pitch", "Telescope_Inside_on_Telescope_Joint", "Telescope_Inside_on_Telescope_Link", "Telescope_Inside_on_Turret_Yaw"],
+            ],
+            card: (
+                name: "TSh-16",
+                what: "A telescope with a joint: its front moves with the gun, its eyepiece hardly moves",
+                rows: [
+                    ("For", "The gun and the machine gun beside it"),
+                    ("Range", "Set with a small wheel; the marks move, not the gun"),
+                    ("Sees through", "A hole in the gun shield"),
+                ],
+                more: [
+                    "Because of the joint, the gunner's eye stays within a centimetre of one place while the gun goes up and down.",
+                    "The glass carries scales for each kind of shell and for the machine gun, and marks to lead a moving target.",
+                    "Tanks of 1944 had the older TSh-15, which works the same way.",
+                ],
+                sources: [
+                    "Manual of 1944, on the gun",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                ],
+            ),
+        ),
+        "Telescope_1944": (
+            name: "Gunner's sight",
+            sure: 1,
+            how: "From the manual of 1949.",
+            layers: [Gun],
+            years: [1944],
+            pieces: [
+                ["Gunner_Telescope", "Gunner_Telescope_Glass", "Telescope_Inside", "Telescope_Inside_on_Main_Gun_Pitch", "Telescope_Inside_on_Telescope_Joint", "Telescope_Inside_on_Telescope_Link", "Telescope_Inside_on_Turret_Yaw"],
+            ],
+            card: (
+                name: "TSh-15",
+                what: "A telescope with a joint: its front moves with the gun, its eyepiece hardly moves",
+                rows: [
+                    ("For", "The gun and the machine gun beside it"),
+                    ("Range", "Set with a small wheel; the marks move, not the gun"),
+                    ("Sees through", "A hole in the gun shield"),
+                ],
+                more: [
+                    "Because of the joint, the gunner's eye stays within a centimetre of one place while the gun goes up and down.",
+                    "The glass carries scales for each kind of shell and for the machine gun, and marks to lead a moving target.",
+                    "Tanks of 1945 had the TSh-16, which works the same way.",
+                ],
+                sources: [
+                    "Manual of 1944, on the gun",
+                ],
+            ),
+        ),
+        "Tow_Cables": (
+            name: "Tow cables",
+            line: "Steel rope.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Fittings],
+            pieces: [
+                ["Tow_Cable_Clips", "Tow_Cable_Inner", "Tow_Cable_Outer"],
+            ],
+        ),
+        "Tow_Hooks": (
+            name: "Tow hooks",
+            line: "Two in front, two behind.",
+            sure: 1,
+            how: "Measured on a museum tank's scan.",
+            layers: [Armour],
+            pieces: [
+                ["Tow_Hook_Front_L", "Tow_Hook_Rear_L"],
+                ["Tow_Hook_Front_R", "Tow_Hook_Rear_R"],
+            ],
+        ),
+        "Transmission": (
+            name: "Gearbox",
+            sure: 1,
+            how: "From the manual of 1949, seen from above and in section; how wide the bulge below is, is by eye.",
+            layers: [Drive],
+            pieces: [
+                ["Transmission_Inside"],
+            ],
+            card: (
+                name: "Gearbox",
+                what: "Toothed wheels on two shafts, changed by hand",
+                rows: [
+                    ("Gears", "Five forward and one back; some tanks had four forward"),
+                    ("Speed by gear", "6.7 / 14 / 20 / 31 / 48 km/h at 1,700 rpm"),
+                    ("Backward", "7.5 km/h"),
+                ],
+                more: [
+                    "It sits behind the engine, so three long rods run from the driver's lever through the whole tank.",
+                    "The bevel gears at the entry slow the engine's turning by 1.86 and turn it sideways, toward the two tracks.",
+                    "The American engineers who took one apart in 1951 called it hard to shift: nothing helps the wheels to match speed, and they found their teeth battered.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                    "Engineering analysis of the T-34-85, 1951",
+                ],
+            ),
+        ),
+        "Traverse_Gear": (
+            name: "Turret traverse gear",
+            sure: 1,
+            how: "Shape from the manual of 1949, place from the factory's own drawing of the turret.",
+            layers: [Gun],
+            pieces: [
+                ["Traverse_Gear_Inside"],
+            ],
+            card: (
+                name: "Turret gear with the motor MB-20V",
+                what: "One gear for the hand and for an electric motor",
+                rows: [
+                    ("Motor", "1.35 kW, two speeds: 3,600 and 5,800 turns a minute"),
+                    ("Gearing", "1,257 turns of the motor for one of the turret"),
+                    ("Once round", "About 13 seconds at full speed"),
+                    ("By hand", "390 turns of the wheel"),
+                ],
+                more: [
+                    "The hand and the motor drive the same worm, the motor through a pair of toothed wheels. The grip on the hand wheel chooses which.",
+                    "A cone clutch between the gear and the small wheel slips when the barrel strikes something, so nothing breaks.",
+                    "It takes up to 120 amperes. The gunner makes the last fine aim by hand.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                    "Engineering analysis of the T-34-85, 1951",
+                ],
+            ),
+        ),
+        "Traverse_Handwheel": (
+            name: "Turret traverse handwheel",
+            line: "Its grip chooses the drive. Laid down, it turns the turret by hand, 390 turns for once round. Stood up, it works the motor: toward the gunner for left, away for right.",
+            sure: 2,
+            how: "Shape from the manual of 1949, the grip from that of 1944. The 390 is quoted in two places, neither says from where.",
+            layers: [Gun],
+            pieces: [
+                ["Traverse_Handwheel_Inside"],
+            ],
+        ),
+        "Traverse_Motor": (
+            name: "Turret traverse motor",
+            sure: 1,
+            how: "Shape from the manual of 1949, place from the factory's own drawing of the turret.",
+            layers: [Gun],
+            pieces: [
+                ["Traverse_Motor_Inside"],
+            ],
+            card: (
+                name: "Turret gear with the motor MB-20V",
+                what: "One gear for the hand and for an electric motor",
+                rows: [
+                    ("Motor", "1.35 kW, two speeds: 3,600 and 5,800 turns a minute"),
+                    ("Gearing", "1,257 turns of the motor for one of the turret"),
+                    ("Once round", "About 13 seconds at full speed"),
+                    ("By hand", "390 turns of the wheel"),
+                ],
+                more: [
+                    "The hand and the motor drive the same worm, the motor through a pair of toothed wheels. The grip on the hand wheel chooses which.",
+                    "A cone clutch between the gear and the small wheel slips when the barrel strikes something, so nothing breaks.",
+                    "It takes up to 120 amperes. The gunner makes the last fine aim by hand.",
+                ],
+                sources: [
+                    "Manual of the T-34, 1944 (in Russian)",
+                    "Manual of the T-34-85, 1949 (in Russian)",
+                    "Engineering analysis of the T-34-85, 1951",
+                ],
+            ),
+        ),
+        "Turret_Casting_1945": (
+            name: "Turret casting",
+            line: "Cast in one piece. The bulge on the left gives room to the turning gear.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            years: [1945],
+            pieces: [
+                ["Turret_Casting_Bulged"],
+            ],
+        ),
+        "Turret_Casting_1944": (
+            name: "Turret casting",
+            line: "Cast in one piece. The first ones had a smooth left side.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            years: [1944],
+            pieces: [
+                ["Turret_Casting_Smooth"],
+            ],
+        ),
         "Turret_Fans": (
             name: "Turret ventilators",
+            line: "Two under their caps draw the powder smoke out.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
             pieces: [
+                ["Turret_Fan_Cover_Feet", "Turret_Fan_Cover_Ring", "Turret_Fan_Mounts"],
                 ["Turret_Fan_Cover_L"],
                 ["Turret_Fan_Cover_R"],
-                ["Turret_Fan_Mounts"],
             ],
         ),
         "Turret_Front": (
             name: "Turret front",
+            line: "The opening for the gun and its thick walls.",
+            sure: 2,
+            how: "From drawings and a model.",
+            layers: [Armour],
             pieces: [
                 ["Gun_Opening_Cover", "Turret_Gun_Wall", "Turret_Gun_Wall_Cheeks"],
             ],
         ),
-        "Turret_Ring": (name: "Turret ring", pieces: [["Hull_Ring_Race", "Turret_Ring"]]),
-        "Turret_Roof": (name: "Turret roof", pieces: [["Turret_Roof", "Turret_Roof_Weld"]]),
+        "Turret_Ring": (
+            name: "Turret ring",
+            line: "The turret rolls on steel balls. The toothed ring stays with the hull; the turret's small wheel climbs round it.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Gun],
+            pieces: [
+                ["Hull_Ring_Race", "Turret_Ring"],
+            ],
+        ),
+        "Turret_Roof": (
+            name: "Turret roof",
+            line: "20 mm thick.",
+            sure: 1,
+            how: "From drawings.",
+            layers: [Armour],
+            pieces: [
+                ["Turret_Roof", "Turret_Roof_Weld"],
+            ],
+        ),
+        "Wheel": (
+            name: "Road wheels",
+            line: "83 cm across, with rubber on the rim.",
+            sure: 1,
+            how: "The tank's manual of 1944.",
+            layers: [Gear],
+            pieces: [
+                ["Wheel_L_0", "Wheel_L_1", "Wheel_L_2", "Wheel_L_3", "Wheel_L_4"],
+                ["Wheel_R_0", "Wheel_R_1", "Wheel_R_2", "Wheel_R_3", "Wheel_R_4"],
+            ],
+        ),
     },
 )

@@ -1,0 +1,40 @@
+// Looking at a tank: its layers, the card of a part and the name at the mouse (`src/tank_viewer.rs`).
+// Lengths are UI pixels.
+(
+    pointed: ("#3F3F3F", Taste("tank viewer: light added to what the mouse is on, enough to see its outline")),
+    open: ("#4B4B4B", Taste("tank viewer: light added to the part whose card is open, a little more than at the mouse")),
+    ground: ("#03080E", Taste("tank viewer: panels dark, like the strip")),
+    quiet: ("#A9BAC4", Taste("tank viewer: what is second to read")),
+    line: ("#46535C", Taste("tank viewer: the lines between a card's rows")),
+    tip: (
+        ground_share: (0.86, Taste("name at the mouse: the tank behind it only just shows")),
+        padding_px: ((10.0, 6.0), Taste("name at the mouse: room round it")),
+        name_px: (19.0, Taste("name at the mouse: read at a glance")),
+        line_px: (17.0, Taste("name at the mouse: its second line, quieter")),
+        off_mouse_px: ((18.0, 16.0), Taste("name at the mouse: clear of the arrow")),
+        edge_px: (8.0, Taste("name at the mouse: kept from the window's edges")),
+    ),
+    panel: (
+        ground_share: (0.8, Taste("layers: the room behind them shows a little")),
+        width_px: (268.0, Taste("layers: the longest name and its switch")),
+        padding_px: ((16.0, 13.0), Taste("layers: room round the rows")),
+        text_px: (18.0, Taste("layers: legible beside the strip's text")),
+        row_px: (24.0, Taste("layers: a row high enough to hit, and all of the panel fits a window 864 high")),
+        head_gap_px: (16.0, Taste("layers: between the two buttons over the rows")),
+        switch_px: ((28.0, 15.0), Taste("layers: a switch reads as one")),
+        knob_px: (8.0, Taste("layers: the switch's knob, clear of its edge")),
+        edge_px: (1.5, Taste("layers: the switch's edge")),
+    ),
+    card: (
+        width_px: (318.0, Taste("card: lines of eight to ten words")),
+        padding_px: ((16.0, 14.0), Taste("card: room round its texts")),
+        under_title_px: (24.0, Taste("card: clear of the game's name")),
+        name_px: (24.0, Taste("card: what it is about, first to read")),
+        text_px: (18.0, Taste("card: running text")),
+        gap_px: (9.0, Taste("card: between its paragraphs")),
+        row_gap_px: (5.0, Taste("card: over and under a row of figures")),
+        row_name_px: (104.0, Taste("card: the column with the names of the figures")),
+        close_px: (28.0, Taste("card: the side of the button that closes it")),
+        line_px: (1.0, Taste("card: the lines between its rows, hair thin")),
+    ),
+)

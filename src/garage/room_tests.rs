@@ -935,7 +935,8 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
                     let (from, along) = (line.origin, *line.direction);
                     let hit = (part.trimesh_collider())
                         .cast_ray(at, turned, from, along, 100.0, false)?;
-                    Some((hit.0, kind.words().piece(&node.name).0))
+                    let (spot, _) = kind.words().plate(kind.id().year, &node.name);
+                    Some((hit.0, &*kind.words().part(&spot.part).name))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, name)| name)

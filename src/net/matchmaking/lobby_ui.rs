@@ -24,6 +24,7 @@ use crate::flow::{Flow, FlowScoped};
 use crate::garage::{self, Garage, Step};
 use crate::overlay::look;
 use crate::shell_choice::ShellChoice;
+use crate::tank_viewer;
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts, font};
 
 // Resolution: full-parent extents let flex layout position the panels and their rows.
@@ -141,10 +142,12 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
             garage::spawn_switch(screen, &fonts);
             spawn_strip(screen, &fonts);
             garage::spawn_label(screen, &fonts);
+            tank_viewer::tip(screen, &fonts);
         });
 }
 
-/// Above the strip: title and version on the left, the region list docked right.
+/// Above the strip: title, version and the card of a tank's part on the left; on the right the region list
+/// and under it the tank's layers, for which it leaves room.
 fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     let look = &look::get().lobby;
     screen
@@ -158,19 +161,17 @@ fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 min_height: Val::Px(0.0),
                 padding: UiRect::all(Val::Px(look.margin_px.0)),
                 justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::FlexStart,
                 ..default()
             },
         ))
         .with_children(|upper| {
+            let column = Node {
+                height: FILL_PARENT,
+                flex_direction: FlexDirection::Column,
+                ..default()
+            };
             upper
-                .spawn((
-                    Pickable::IGNORE,
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        ..default()
-                    },
-                ))
+                .spawn((Pickable::IGNORE, column.clone()))
                 .with_children(|header| {
                     header.spawn((
                         Pickable::IGNORE,
@@ -184,12 +185,20 @@ fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                         font(&fonts.body, look.small_px.0),
                         TextColor(TEXT_DIM),
                     ));
+                    tank_viewer::card(header);
                 });
-            upper.spawn((
+            let right = Node {
+                align_items: AlignItems::FlexEnd,
+                justify_content: JustifyContent::SpaceBetween,
+                row_gap: Val::Px(look.margin_px.0),
+                ..column
+            };
+            let mut right = upper.spawn((Pickable::IGNORE, right));
+            right.with_child((
                 LobbyList,
                 Node {
                     width: Val::Px(look.list_width_px.0),
-                    max_height: FILL_PARENT,
+                    min_height: Val::ZERO,
                     padding: UiRect::all(Val::Px(look.list_padding_px.0)),
                     border_radius: BorderRadius::all(Val::Px(look.list_radius_px.0)),
                     flex_direction: FlexDirection::Column,
@@ -199,6 +208,7 @@ fn spawn_upper(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 },
                 BackgroundColor(MODAL_BG),
             ));
+            right.with_children(|right| tank_viewer::panel(right, fonts));
         });
 }
 

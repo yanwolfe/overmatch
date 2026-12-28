@@ -7,6 +7,8 @@ were read off them; no shape of theirs is in this folder:
 "Tank Tiger Ausf. E 1:16" (https://sketchfab.com/3d-models/tank-tiger-ausf-e-116-9bb284efd5d24717bcd5e9a505d9cec9) by T-FLEX CAD ST (Free), author Mikhail Verevkin, is licensed under Creative Commons Attribution-NonCommercial (http://creativecommons.org/licenses/by-nc/4.0/).
 "Pz.Kpfw. VI Ausf. H1 Tiger with full interior" (https://sketchfab.com/3d-models/x-b86bbbc8eb8a40368a96d09725f381fc) by 610member is licensed under Creative Commons Attribution (http://creativecommons.org/licenses/by/4.0/).
 
+The crew figures in tiger_1.inside.glb are bodies made with MPFB (MakeHuman for Blender) 2.0.18, whose base mesh and shapes are licensed under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/); poses and equipment are our own.
+
 Textures
 --------
 "Metal046B" (https://ambientcg.com/view?id=Metal046B) by ambientCG (https://ambientcg.com)

@@ -15,6 +15,7 @@ use crate::kind::{Kind, KindId};
 use crate::overlay::look as overlay;
 use crate::render_policy::VisualScope;
 use crate::spec::VolumeSpec;
+use crate::tank_viewer::Sighted;
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts, font};
 use crate::warm_up;
 
@@ -71,7 +72,7 @@ pub(super) fn plugin(app: &mut App) {
             Update,
             (
                 back,
-                strip.after(set_down),
+                strip.after(set_down).after(Sighted),
                 label::read,
                 (label::light, label::tell).run_if(resource_changed::<label::Pointed>),
                 (label::follow, label::draw, refresh_switch),
