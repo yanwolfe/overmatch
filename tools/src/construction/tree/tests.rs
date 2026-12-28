@@ -9,8 +9,8 @@ use overmatch::construction::schema::substance_density;
 macro_rules! drawn_solid {
     () => {
         r#"        (limb: "trunk", corners: [
-            ((-0.3, 0.0, 0.3), (0.0, 0.0, 1.0), (-0.3, 0.0)),
-            ((0.3, 0.0, 0.3), (0.0, 0.0, 1.0), (0.3, 0.0)),
+            ((-0.3, -0.2, 0.3), (0.0, 0.0, 1.0), (-0.3, 0.2)),
+            ((0.3, -0.2, 0.3), (0.0, 0.0, 1.0), (0.3, 0.2)),
             ((0.1, 3.2, 0.4), (0.0, 0.0, 1.0), (0.1, -3.2)),
         ], triangles: [(0, 1, 2)]),
         (limb: "left", corners: [
@@ -32,13 +32,13 @@ macro_rules! drawn_solid {
     };
 }
 
-/// FIXTURE DATA: a trunk with a bend, a fork of two arms, a bent limb on the trunk's side, and a
-/// twig too thin to be solid on one arm; each drawn as one triangle, the twig from near alone. The
-/// colours carry `Taste`: the game's own reader parses them, and it takes no `Fixture`.
+/// FIXTURE DATA: a trunk with a bend and its foot in the ground, a fork of two arms, a bent limb on the
+/// trunk's side, and a twig too thin to be solid on one arm; each drawn as one triangle, the twig from
+/// near alone. The colours carry `Taste`: the game's own reader parses them, and it takes no `Fixture`.
 pub(in crate::construction) const TREE: &str = concat!(
     r#"(
     id: "fixture",
-    foundation_y_m: 0.0,
+    foundation_y_m: -0.2,
     foundation_attachment: "broadleaf_root_plate",
     material: "GreenSoftBroadleaf",
     union: "soft_broadleaf_union",
@@ -51,7 +51,7 @@ pub(in crate::construction) const TREE: &str = concat!(
     twig_srgb: ((0.3, 0.25, 0.2), Taste("a test's twigs")),
     limbs: [
         (name: "trunk", on: Ground, rings: [
-            ((0.0, 0.0, 0.0), 0.3), ((0.1, 2.2, 0.0), 0.25), ((0.1, 3.2, 0.2), 0.22),
+            ((0.0, -0.2, 0.0), 0.3), ((0.1, 2.2, 0.0), 0.25), ((0.1, 3.2, 0.2), 0.22),
         ]),
         (name: "left", on: End("trunk"), rings: [
             ((0.0, 3.2, 0.2), 0.15), ((-0.7, 4.8, 0.2), 0.12), ((-1.0, 6.2, 0.3), 0.06),
@@ -154,13 +154,14 @@ fn a_bent_limb_weighs_what_its_round_one_does() {
     tree.near.truncate(1);
     tree.far.truncate(1);
     tree.kites.clear();
+    let foot = DVec3::Y * tree.foundation_y_m;
     let (radius, bend, tip) = (0.3, DVec3::new(0.0, 2.0, 0.0), DVec3::new(0.5, 3.5, 0.4));
-    tree.limbs[0].rings = [DVec3::ZERO, bend, tip].map(|at| Ring(at, radius)).into();
+    tree.limbs[0].rings = [foot, bend, tip].map(|at| Ring(at, radius)).into();
     let (construction, _) = tree.resolve().unwrap();
     let volume: f64 = (construction.pieces.iter())
         .map(|piece| piece.solid.volume())
         .sum();
-    let round = PI * radius * radius * (bend.length() + bend.distance(tip));
+    let round = PI * radius * radius * (foot.distance(bend) + bend.distance(tip));
     assert!((volume - round).abs() < 1e-9, "{volume} m³ of {round}");
 }
 
@@ -364,7 +365,7 @@ fn drawn_wood_that_is_no_triangles_is_refused_naming_its_limb() {
     for (sound, fault, words) in [
         ("(0, 1, 2)", "(0, 1, 3)", "triangles[0]"),
         ("[(0, 1, 2)]", "[]", "triangles: draw"),
-        ("(-0.3, 0.0, 0.3)", "(NaN, 0.0, 0.3)", "corners[0]"),
+        ("(-0.3, -0.2, 0.3)", "(NaN, -0.2, 0.3)", "corners[0]"),
     ] {
         assert!(TREE.contains(sound), "the fixture states {sound}");
         let err = Tree::from_ron(&TREE.replace(sound, fault)).unwrap_err();
