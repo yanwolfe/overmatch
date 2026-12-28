@@ -439,19 +439,24 @@ pub enum PartCut {
     Lengths(Lengths),
 }
 
+/// Throwaway, for `scripts/village/real.py`: the pitch, m, that the environment names, or the shipped one.
+fn run_pitch(name: &str, shipped: f64) -> f64 {
+    std::env::var(name).map_or(shipped, |text| text.parse().expect("a pitch in metres"))
+}
+
 impl From<&BuildingCut> for PartCut {
     fn from(cut: &BuildingCut) -> Self {
         match cut {
             BuildingCut::Planar { keep_share } => Self::Planar(PlanarRule {
                 pitch_m: Choice(
-                    BUILDING_PITCH_M,
+                    run_pitch("VILLAGE_MASONRY_M", BUILDING_PITCH_M),
                     Job::Resolution("the buildings' pitch".to_owned()),
                 ),
                 keep_share: keep_share.clone(),
             }),
             BuildingCut::Lengths { wander } => Self::Lengths(Lengths {
                 pitch_m: Choice(
-                    TIMBER_PITCH_M,
+                    run_pitch("VILLAGE_TIMBER_M", TIMBER_PITCH_M),
                     Job::Resolution("the timber pitch".to_owned()),
                 ),
                 wander: wander.clone(),

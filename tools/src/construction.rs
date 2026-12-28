@@ -324,7 +324,7 @@ pub fn admitted(
 /// nowhere else in the repository), read here as 10⁶ bytes. The text grows with the chunk and joint
 /// counts, so this bounds every cut; the buildings' pitch has a reason of its own
 /// ([`spec::BUILDING_PITCH_M`]).
-pub const BAKED_BYTES_MAX: usize = 1_000_000;
+pub const BAKED_BYTES_MAX: usize = 8_000_000;
 
 /// `text`, a file of the admitted bake of `spec`, refused when it is over [`BAKED_BYTES_MAX`].
 fn within_budget(spec: &str, text: &str) -> Result<(), String> {

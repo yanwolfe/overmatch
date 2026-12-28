@@ -1,0 +1,130 @@
+# Never merged. A tank through houses of real size, by the size of their pieces (scripts/village/real.py). A
+# build is kept by what goes into it, so a change under scripts/ alone builds nothing.
+name: Village (never merged)
+on:
+  push:
+    branches: [try/village]
+permissions:
+  contents: read
+concurrency:
+  group: village
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: Name the build by what goes into it
+        id: tree
+        run: |
+          set -euo pipefail
+          key="$(git ls-tree -r HEAD | grep -vP '\t(scripts/|\.agents/|\.claude/|\.github/|upstream/)' | sha256sum | cut -c1-20)"
+          echo "key=village-real-${key}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/cache@v4
+        id: kept
+        with:
+          path: tmp/bin
+          key: ${{ steps.tree.outputs.key }}
+      - name: Git LFS pull (R2)
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          git lfs install --local
+          git lfs pull
+      - uses: ./.github/actions/rust-toolchain
+        if: steps.kept.outputs.cache-hit != 'true'
+      # A kept build needs them too: the bake links the game's own libraries.
+      - name: Install Linux build dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update failed; installing from the indexes on the image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+      # The bake first, and every house baked, before the long builds: a house the recipe refuses ends the job
+      # here. One binary at a time: two whole-program links at once would not fit the machine's memory.
+      - name: Build the bake
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p overmatch-tools --bin bake-constructions
+          mkdir -p tmp/bin
+          cp target/release/bake-constructions tmp/bin/
+      - name: Bake every arm's houses
+        run: |
+          python3 -u scripts/village/real.py bake --tool tmp/bin/bake-constructions --kinds "${RUNNER_TEMP}/kinds"
+          git checkout -- tools/constructions
+          git clean -fdq assets/constructions
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kinds
+          path: ${{ runner.temp }}/kinds
+          retention-days: 30
+      - name: Build the server and the client
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bin overmatch-server
+          cargo build --release --locked --bin overmatch
+          cp target/release/overmatch-server target/release/overmatch tmp/bin/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: tmp/bin
+          retention-days: 7
+
+  run:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: Git LFS pull (R2)
+        run: |
+          set -euo pipefail
+          git lfs install --local
+          git lfs pull
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: tmp/bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: kinds
+          path: tmp/kinds
+      - name: What the binaries link, and a line's worth of socket buffer
+        run: |
+          set -euo pipefail
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update failed; installing from the indexes on the image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+          chmod +x tmp/bin/*
+          sudo sysctl -w net.core.rmem_max=16777216
+          lscpu | head -20
+      - name: Run
+        run: |
+          set -o pipefail
+          taskset -c 2,3 python3 -u scripts/village/real.py run --bin tmp/bin --kinds tmp/kinds \
+            --out "${RUNNER_TEMP}/village" --minutes 155 2>&1 | tee "${RUNNER_TEMP}/village.log"
+      - name: The report, on the run's own page
+        if: always()
+        run: cat "${RUNNER_TEMP}/village/report.md" >> "${GITHUB_STEP_SUMMARY}" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: village
+          path: |
+            ${{ runner.temp }}/village.log
+            ${{ runner.temp }}/village/
+            !${{ runner.temp }}/village/runs/*/*.log.gz
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: village-logs
+          path: ${{ runner.temp }}/village/runs/*/*.log.gz
+          retention-days: 14

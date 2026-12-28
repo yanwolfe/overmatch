@@ -1,0 +1,92 @@
+// Throwaway input for the breach run (`real.py`): a town house of one storey, brick, long side to the
+// street. Fields and frame as `tools/constructions/house_1.house.ron`, the framed roof as `hall_1`'s.
+House(
+    id: "town_house",
+    // ASSUMED: 9.0 m deep under the gables, 12 m along the street.
+    width_m: 9.0,
+    length_m: 12.0,
+    // ASSUMED: a brick and a half, 0.38 m, outside and between the rooms.
+    wall_thickness_m: 0.38,
+    course_m: 0.075,
+    foundation_courses: 6,
+    foundation_attachment: "mortared",
+    // The eaves 3.225 m above the ground point.
+    eaves_course: 49,
+    pitch: (3, 4),
+    plate_height_m: 0.10,
+    // Resolution: `hall_1`'s sheathing courses. 15 a slope reach the rafters' tails 5.85 m from the
+    // ridge (DERIVED: 4.8 m of run at 3 : 4).
+    board_width_m: 0.40,
+    board_thickness_m: 0.05,
+    boards_per_slope: 15,
+    gable_overhang_m: 0.30,
+    parts: (
+        walls: (
+            material: "Brick",
+            surface_frame: Upright,
+            cut: Planar(keep_share: (0.82, Taste("masonry break look, the village house's"))),
+        ),
+        plates: (
+            material: "Wood",
+            surface_frame: Grain((0.0, 0.0, 1.0)),
+            cut: Lengths(wander: (1.0, Taste("timber break look, the village house's"))),
+        ),
+        roof: (
+            material: "Wood",
+            surface_frame: Grain((0.0, 0.0, 1.0)),
+            cut: Lengths(wander: (1.0, Taste("timber break look, the village house's"))),
+        ),
+    ),
+    // Windows 1.0 m wide from 0.9 m to 2.475 m above the ground point, doors 1.1 m wide to the same head.
+    // The tank's line crosses the east wall at u 2.15 and the west wall at u -2.15, each through a window's
+    // middle. The piers beside it, 1.85 m and more, reach half a metre past a hull 3.7 m wide, so a breach
+    // ends in torn wall and not at the next opening.
+    walls: (
+        east: [
+            (u: (-5.0, -4.0), courses: (18, 39)),
+            (u: (-3.1, -2.0), courses: (6, 39)),
+            (u: (-1.25, -0.25), courses: (18, 39)),
+            (u: (1.65, 2.65), courses: (18, 39)),
+            (u: (4.5, 5.5), courses: (18, 39)),
+        ],
+        west: [
+            (u: (-5.5, -4.5), courses: (18, 39)),
+            (u: (-2.65, -1.65), courses: (18, 39)),
+            (u: (0.2, 1.2), courses: (18, 39)),
+            (u: (2.6, 3.7), courses: (6, 39)),
+            (u: (4.5, 5.5), courses: (18, 39)),
+        ],
+        north: [(u: (-2.5, -1.5), courses: (18, 39)), (u: (1.5, 2.5), courses: (18, 39))],
+        south: [(u: (-2.5, -1.5), courses: (18, 39)), (u: (1.5, 2.5), courses: (18, 39))],
+    ),
+    // Off the middle, so that a tank through the long walls crosses the larger room, 6.9 m wide, and never
+    // meets this wall end-on.
+    cross_walls: [
+        (name: "inner", at_z_m: 1.5, thickness_m: 0.38, openings: [(u: (-0.5, 0.5), courses: (6, 36))]),
+    ],
+    // ASSUMED construction: `hall_1`'s sections, spacing and joins; the longer ridge beam spans 6.9 m clear.
+    roof_frame: Some((
+        material: "Wood",
+        cut: Lengths(wander: (1.0, Taste("timber break look, the village house's"))),
+        rafter_width_m: 0.10,
+        rafter_depth_m: 0.20,
+        rafter_spacing_m: 1.0,
+        eaves_overhang_m: 0.30,
+        ridge_width_m: 0.15,
+        ridge_depth_m: 0.25,
+    )),
+    joins: [
+        (parts: ("pier", "pier"), by: "mortared"),
+        (parts: ("pier", "wall_plate"), by: "mortared"),
+        (parts: ("lintel", "wall_plate"), by: "mortared"),
+        (parts: ("gable", "wall_plate"), by: "mortared"),
+        (parts: ("gable", "ridge"), by: "mortared"),
+        (parts: ("rafter", "wall_plate"), by: "rafter_foot_nailed"),
+        (parts: ("rafter", "ridge"), by: "rafter_head_nailed"),
+        (parts: ("rafter", "rafter"), by: "rafter_pair_nailed"),
+        (parts: ("ridge", "ridge"), by: "beam_end_nailed"),
+        (parts: ("roof", "rafter"), by: "plank_nailed"),
+        (parts: ("roof", "roof"), by: "plank_edge_nailed"),
+        (parts: ("gable", "rafter"), by: "resting"),
+    ],
+)
