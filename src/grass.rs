@@ -100,7 +100,7 @@ struct Grown {
 }
 
 /// The played map's straw, where the world stands on that map's own land; no other land has any, nor has a
-/// map whose picture shows none.
+/// map whose picture shows none. A picture that shows some on ground that grows none is refused.
 #[expect(
     clippy::too_many_arguments,
     reason = "the last of them is the pricing lever, which goes when it has reported"
@@ -162,6 +162,13 @@ fn read(
         started.elapsed().as_secs_f64() * 1000.0,
     );
     if table.piles.all.is_empty() {
+        let mut spots = land.picture.chunks_exact(4);
+        assert!(
+            spots.all(|spot| spot[0] == 0 && spot[3] == 0),
+            "straw: the map's picture of its straw shows tufts, and its ground grows none; give the pack they \
+             stand on the `pattern` `Tufts` in {}",
+            crate::terrain_surface::surface_path(&crate::assets::asset_root()).display(),
+        );
         return None;
     }
     let lanes = look.lanes(&says, soil(&manifest, sky.ground_weather()));

@@ -113,26 +113,6 @@ impl Pile {
     }
 }
 
-/// One tuft, as `straw.wesl`'s `Tuft` reads it.
-struct Tuft {
-    place: u32,
-    ground_m: f32,
-    lie: u32,
-    grows: u32,
-}
-
-impl Tuft {
-    fn record(self) -> [u32; 4] {
-        let Self {
-            place,
-            ground_m,
-            lie,
-            grows,
-        } = self;
-        [place, ground_m.to_bits(), lie, grows]
-    }
-}
-
 /// A tuft that has its place, but no rank among its pile's yet.
 struct Placed {
     at: Vec3,
@@ -171,21 +151,16 @@ impl Land<'_> {
                 scope.spawn(async move { self.row(row) });
             }
         });
-        let mut tufts = vec![[0; 4]; rows.iter().map(|row| row.tufts.len()).sum()];
+        let mut tufts = Vec::with_capacity(rows.iter().map(|row| row.tufts.len()).sum());
         let mut all = Vec::new();
-        let (mut free, mut first) = (tufts.as_mut_slice(), 0);
-        pool.scope(|scope| {
-            for row in rows {
-                let (own, rest) = std::mem::take(&mut free).split_at_mut(row.tufts.len());
-                free = rest;
-                all.extend(row.piles.into_iter().map(|pile| Pile {
-                    first: first + pile.first,
-                    ..pile
-                }));
-                first += own.len() as u32;
-                scope.spawn(async move { own.copy_from_slice(&row.tufts) });
-            }
-        });
+        for row in rows {
+            let first = tufts.len() as u32;
+            all.extend(row.piles.into_iter().map(|pile| Pile {
+                first: first + pile.first,
+                ..pile
+            }));
+            tufts.extend(row.tufts);
+        }
         Table {
             tufts,
             piles: Piles::new(all),
@@ -328,13 +303,13 @@ impl Land<'_> {
             let [z0, z1] = unorm16(0.5 * local.y + 0.25);
             let height = unorm8(tuft.height_m / f32::from(TALLEST_M));
             let [rank0, rank1] = unorm16((i as f32 + 0.5) / count);
-            let record = Tuft {
-                place: u32::from_le_bytes([x0, x1, z0, z1]),
-                ground_m: tuft.at.y,
-                lie: tuft.lie,
-                grows: u32::from_le_bytes([height, tuft.share, rank0, rank1]),
-            };
-            row.tufts.push(record.record());
+            // As `straw.wesl`'s `Tuft` reads it.
+            row.tufts.push([
+                u32::from_le_bytes([x0, x1, z0, z1]),
+                tuft.at.y.to_bits(),
+                tuft.lie,
+                u32::from_le_bytes([height, tuft.share, rank0, rank1]),
+            ]);
         }
         let reach_m = self.look.reach_m(tallest_m);
         row.piles.push(Pile {

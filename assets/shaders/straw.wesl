@@ -44,7 +44,7 @@ fn toward(angle: f32) -> vec2<f32> {
     return vec2(cos(angle), sin(angle));
 }
 
-// One tuft, as `table::Tuft` packs it.
+// One tuft, as `table::Land::pile` packs it.
 struct Tuft {
     // Two 16-bit shares: its place on its tile and half a tile to each side, x and z.
     place: u32,
