@@ -255,11 +255,14 @@ The middle arm of section 10 (paid joints go on bearing in the support solve) wa
 
 A count of roofs, tanks or tons is an observation under these, never a bar.
 
-**Still open.**
+**Judged by that list, neither version is right.** Fourteen of the fallen roofs (ten under the law, four on main) were put back by script on the walls as they stood just before the fall, in one solve over every block and joint, own weight only (DERIVED from the recordings). None had to fall for want of wall: in seven the walls could have carried the whole roof whichever way overloaded joints are treated, in seven the two ways of treating them disagree.
 
-1. Whether the walls left standing in those ten drives could have carried the roof. The support solve opens joints one way (section 10), so "its support gave way" is the game's word for it, not yet a proof. By hand, on the breaches as they were.
-2. Two single ticks of 873 and 181 ms in the arm's hall drives.
-3. One tank of 40 village drives stands at the end, pushing 238 kN against 1,391 kN: a fair stall. On main none does.
+1. **Under the law a push takes the roof's feet.** The plate on top of a side wall is one 16 m piece of timber that cannot break. The tank touches the wall, the whole plate leaves with 0 to 11 wall blocks, and it lifts 9 to 17 rafters within two ticks in 7 of 10 drives (MEASURED). In the worst it would have to bear at least 187 kNm and can bear 43; by hand it should snap about 1.8 m to either side of the push (DERIVED). And a rafter leaves once its nails' work is paid and a small force presses it, though the law itself reckons far more to lift it with what it carries. That breaks "nothing leaves that was not touched".
+2. **On main the solver takes it.** In the three gable drives nothing had been pushed off; about 1,500 joints opened in 7 to 8 ticks over nearly whole walls.
+3. **The long ticks are ours.** 862 of 873 ms and 162 of 181 ms went into crumble on landing, each time one tick after a bare sheet of 160 roof-board blocks touched the ground (MEASURED). Likely repeated solving; its rounds are not recorded.
+4. One tank of 40 village drives stands at the end, pushing 238 kN against 1,391 kN: a fair stall. On main none does.
+
+**So the law stays parked.** What is missing is a truth about timber, not a term of this law: a long piece snaps when asked for more than it bears, and a push takes only the length its bending can drag. That is the third missing piece, and it goes into the one design for all breaking.
 
 The worst ticks are otherwise alike: five houses at once 26.4 ms against main's 28.1, the hall 34.7 against 28.9.
 
