@@ -192,6 +192,15 @@ years. Only the two machine guns' rounds get through (7.62 and 7.92 mm). Places:
 | 11, 525760 | DT 7.62 mm, `Commander` | under a roof fan's cover, -165, -489, 2395 | the cover's windows for the air (W, the 1949 manual, p. 53): the round runs round inside the ring of the fan's mount and drops into the turret with under 1 of its 14 reference-mm |
 | 11, 326325 | DT 7.62 mm, `BowGunner` | the upper left corner of the driver's hatch, -498, 1662, 1453 | the joint between hatch and bow plate, which the real tank has: a strip is welded on against splash through it (W, the manual, p. 32). The round cuts 12 off the hatch's corner, turns on its edge with 2.5 left and follows the joint. D: a replay of the line stops there; moved by 1 to 4 to the side, up to a quarter of the lines get in, most to `Driver` |
 
-The lines that reach `Gunner` past the telescope's opening are work on the model (#527).
+**Three lines past the telescope's opening, until the elevation gearbox is a body rounds meet (#560).** The same runs
+find them, for both machine guns' rounds, to `Gunner`: 1, 125828 and 7, 441080 in both years; 7, 802141 in 1944.
+
+- Cause (D, a replay of each line): the round glances off the mantlet's left edge at about -320, 1824, 2055, follows the
+  opening's lower lip down the inside of the turret's front, and leaves it at -340, 1650, 1838 with under 4 of its 14.5 reference-mm.
+- What stood round the telescope closes nothing there (M, the 1949 manual, figs. 54 and 61): a cast bracket on the cradle, its
+  plate 15 thick and 294 to 309 left of the bore, ends 82 below the trunnions; the round leaves the wall 168 below them. The
+  bracket's shutter stands open in battle. Fig. 54 is scaled by the toothed arc's radius, good to about 3 %.
+- What stood in the way is the gun's elevation gearbox (D, on the inside's model): all three lines meet its body about 515
+  behind the lip and would cross 107 to 186 of it. Of the lines within 30 of each, 56 to 96 % meet it: the way gets narrower, not shut.
 
 Pictures, drawings and the Blender file are not in the repository: they stay on the machine that made them, under `tmp/art/t34/`.
