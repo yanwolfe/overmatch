@@ -245,6 +245,11 @@ impl Attachments {
         }
     }
 
+    /// Whether kind `name` is a root plate, so that what it holds to the ground grows there.
+    pub(crate) fn roots(&self, name: &str) -> Result<bool, String> {
+        Ok(matches!(self.kind(name)?, Kind::RootPlate(_)))
+    }
+
     /// A table entry may name either a joint kind or a root plate.
     pub(crate) fn holds_kind(&self, name: &str) -> Result<(), String> {
         self.kind(name).map(|_| ())

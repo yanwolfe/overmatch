@@ -21,10 +21,15 @@ pub(in crate::construction::view) const DRAWN: [[Vec3; 2]; 5] = [
 /// and a bough out of the upper one's side; and its dressing file, whose bark stands off the solid all
 /// round ([`DRAWN`]), open at each limb's foot and tip, with one kite on the bough.
 fn authored() -> (ConstructionKind, String) {
+    authored_in(0.0, "broadleaf_root_plate")
+}
+
+/// Fixture: that tree standing `deep` in the ground, m, held there by `hold`.
+fn authored_in(deep: f32, hold: &str) -> (ConstructionKind, String) {
     let substance = "GreenSoftBroadleaf";
     let solids: [(u16, Vec3, Vec3); 5] = [
-        (0, Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.0, 2.0, 0.5)),
-        (0, Vec3::new(0.0, 0.0, -0.5), Vec3::new(0.5, 2.0, 0.5)),
+        (0, Vec3::new(-0.5, -deep, -0.5), Vec3::new(0.0, 2.0, 0.5)),
+        (0, Vec3::new(0.0, -deep, -0.5), Vec3::new(0.5, 2.0, 0.5)),
         (1, Vec3::new(-0.5, 2.0, -0.5), Vec3::new(0.5, 4.0, 0.0)),
         (1, Vec3::new(-0.5, 2.0, 0.0), Vec3::new(0.5, 4.0, 0.5)),
         (2, Vec3::new(0.5, 2.8, -0.2), Vec3::new(1.5, 3.2, 0.2)),
@@ -68,7 +73,14 @@ fn authored() -> (ConstructionKind, String) {
     });
     let (seam, union) = (schema::Bond::Seam, schema::Bond::Attached(1));
     let joints = [
-        (0, 1, 2.0, Vec3::new(0.0, 1.0, 0.0), Vec3::X, seam),
+        (
+            0,
+            1,
+            2.0 + deep,
+            Vec3::new(0.0, 1.0 - deep / 2.0, 0.0),
+            Vec3::X,
+            seam,
+        ),
         (0, 2, 0.25, Vec3::new(-0.25, 2.0, -0.25), Vec3::Y, seam),
         (0, 3, 0.25, Vec3::new(-0.25, 2.0, 0.25), Vec3::Y, seam),
         (1, 2, 0.25, Vec3::new(0.25, 2.0, -0.25), Vec3::Y, seam),
@@ -89,14 +101,14 @@ fn authored() -> (ConstructionKind, String) {
         chunk,
         attachment: 0,
         area_m2: 0.5,
-        centroid: [x, 0.0, 0.0],
+        centroid: [x, -deep, 0.0],
     });
     let asset = ConstructionAsset {
         id: "stem_fixture".into(),
         format: schema::Revision,
-        foundation_y_m: 0.0,
+        foundation_y_m: -deep,
         materials: vec![substance.into()],
-        attachments: vec!["broadleaf_root_plate".into(), "soft_broadleaf_union".into()],
+        attachments: vec![hold.into(), "soft_broadleaf_union".into()],
         components: vec!["trunk".into(), "bough".into()],
         elements: elements.into(),
         chunks: chunks.into(),
@@ -108,7 +120,7 @@ fn authored() -> (ConstructionKind, String) {
     let near = format!(
         "(held: Cut([{LOWER_SITES}, {UPPER_SITES}]), wood: {}), \
          (held: Cut([[(1.0, 3.0, 0.0)]]), wood: {})",
-        tube("trunk", Vec3::ZERO, Vec3::Y, 4.2, 0.6),
+        tube("trunk", Vec3::Y * -deep, Vec3::Y, 4.2 + deep, 0.6),
         tube("bough", Vec3::new(0.5, 3.0, 0.0), Vec3::X, 1.1, 0.25),
     );
     let far = tube("trunk", Vec3::ZERO, Vec3::Y, 4.2, 0.5);
@@ -284,6 +296,46 @@ fn a_trunk_broken_across_its_grain_ends_in_splinters() {
     }
 }
 
+/// A TREE TORN OUT OF THE GROUND SHOWS BROKEN ROOTS, A POLE THE FOOT IT WAS SAWN TO: what a root plate holds
+/// ends in a tear that stays under the ground and is closed by bare wood; what soil holds ends flat, as it
+/// is drawn. Mutants: the flat end kept, the tear left open, one that reaches above the ground, a dug-in
+/// foot torn.
+#[test]
+fn a_rooted_trunk_ends_in_broken_roots() {
+    // Fixture: shallower than two tears of the shipped wood, so that the depth is what holds this one.
+    const DEEP_M: f32 = 0.4;
+    for (hold, torn) in [("broadleaf_root_plate", true), ("dug_in_mud", false)] {
+        let (mut kind, text) = authored_in(DEEP_M, hold);
+        kind.dressing =
+            Dressing::resolve(&text, &kind.asset, &kind.layout).expect("a sound dressing");
+        let mesh = piece_mesh(&kind, &[0, 1], Vec3::ZERO);
+        let lanes = packs(&mesh, 0);
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("u32 indices");
+        };
+        let (mut open, mut low, mut high) = (Vec3::ZERO, f32::INFINITY, f32::NEG_INFINITY);
+        for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
+            let [a, b, c] = *corners;
+            open += (b - a).cross(c - a) / 2.0;
+            // The bare wood of the lower length's other end lies a tear about 2 m up.
+            if lanes[face[0] as usize] != BARK_LANE && a.y < 1.0 {
+                low = low.min(a.y.min(b.y).min(c.y));
+                high = high.max(a.y.max(b.y).max(c.y));
+            }
+        }
+        assert!(open.length() < 1e-3, "{hold}: open by {open} m²");
+        assert!(
+            low > -DEEP_M - 1e-4 && high < 1e-4,
+            "{hold}: its foot runs from {low} to {high} m"
+        );
+        assert_eq!(
+            high - low > DEEP_M / 2.0,
+            torn,
+            "{hold}: its foot runs from {low} to {high} m"
+        );
+    }
+}
+
 /// A SCRAP OF BARK STAYS BARK: a flat shell of a limb's bark, as two limbs that grow into each other
 /// leave between them, bounds no wood. Mutant: closed as wood is, it wears its own back as a lid, and a
 /// crown's material, which draws both sides of a triangle, shows that pale in the bark.
@@ -364,7 +416,7 @@ fn a_cell_is_longer_along_its_grain_by_the_stretch() {
         vec![[-0.25, 0.5, 0.0], [0.25, 1.5, 0.0]],
         vec![[0.0, 3.0, -0.25], [0.0, 3.0, 0.25]],
     ];
-    let cells = Cells::resolve("trunk", &sites, 2.0, &kind.asset, &kind.layout)
+    let cells = Cells::resolve(("trunk", 0.0), &sites, 2.0, &kind.asset, &kind.layout)
         .expect("a site in each of its chunks");
     let &[(_, lower), (_, upper)] = &cells.lengths[0][..] else {
         panic!("two chunks");

@@ -487,6 +487,16 @@ impl Field {
         }
     }
 
+    /// This tear across a limb held to `most_m` to either side.
+    pub(super) fn held_to(self, most_m: f32) -> Self {
+        let amplitude_m = self.amplitude_m.min(most_m);
+        Self {
+            amplitude_m,
+            reach_m: CUT_REACH * amplitude_m,
+            ..self
+        }
+    }
+
     /// The field that tears `visual` along unit `grain` by up to `tear` times `thickness`, fading over
     /// `reach` amplitudes.
     fn torn(visual: &'static str, grain: Vec3, (tear, thickness): (f32, f32), reach: f32) -> Self {
