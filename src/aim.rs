@@ -298,6 +298,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::damage::{LaunchedTurret, VolumeOf};
     use crate::firecontrol::{RangeTable, lay::SightLine};
+    use crate::settings::{MouseSpeedPercent, Settings};
     use crate::sight::{drive_gunner_aim, instrument::Instrument};
     use crate::tank::{
         Controlled, GunnerView, ServoIndex, ServoRest, ServoSpec, Tank, TankViews, drive_servos,
@@ -360,6 +361,7 @@ pub(crate) mod tests {
             world.init_resource::<ButtonInput<MouseButton>>();
             world.init_resource::<AccumulatedMouseMotion>();
             world.init_resource::<AccumulatedMouseScroll>();
+            world.init_resource::<Settings>();
             // An empty collider set: every aim ray misses, so `aim_distance` returns the shared sky
             // fallback and the picked point is a pure bearing off the camera.
             world.init_resource::<ColliderTrees>();
@@ -1206,8 +1208,9 @@ pub(crate) mod tests {
 
     /// Setting the range moves the mark down the glass and leaves the gun where it is told to
     /// stand: the player ranges first and then lifts the mark onto the target. A mouse nudge after
-    /// it moves the gun by the nudge alone. Mutants: a point kept while the range changes, and one
-    /// stored for the old range.
+    /// it moves the gun by the nudge alone, at the sight's own mouse speed. Mutants: a point kept
+    /// while the range changes, and one stored for the old range; a nudge that ignores the player's
+    /// setting, or reads the camera's.
     #[test]
     fn setting_the_range_leaves_the_gun_where_it_is() {
         let mut rig = AimRig::sighted();
@@ -1230,12 +1233,19 @@ pub(crate) mod tests {
             "the wheel moved the gun {moved}"
         );
 
+        // Fixture: two speeds apart from each other and from the shipped one.
+        rig.world.insert_resource(Settings {
+            camera_mouse_speed: MouseSpeedPercent(50),
+            sight_mouse_speed: MouseSpeedPercent(200),
+            ..default()
+        });
         rig.mouse_motion(Vec2::X);
         rig.frame(0.0, 0.0, Author::Optic);
         rig.mouse_motion(Vec2::ZERO);
         rig.settle(Author::Optic);
         let turned = rig.targets() - stood;
-        let count = crate::sight::look::get().mouse_sensitivity_per_fov.0 * 15_f32.to_radians();
+        let count =
+            2.0 * crate::sight::look::get().mouse_sensitivity_per_fov.0 * 15_f32.to_radians();
         assert!(
             (turned - Vec2::new(-count, 0.0)).length() < LAY_SLACK,
             "one count of mouse turned the gun {turned}, not {count}"
@@ -1260,7 +1270,9 @@ pub(crate) mod tests {
             Vec2::new(3.0, -2.0),
         ] {
             rig.world.insert_resource(CommittedAim::default());
-            rig.mouse_motion(toward * 1000.0);
+            // Fixture: as much of the mouse as crosses the glass twice.
+            let counts = 2.0 / crate::sight::look::get().mouse_sensitivity_per_fov.0;
+            rig.mouse_motion(toward * counts);
             rig.run(drive_gunner_aim);
             let off = rig.mark_off_axis();
             assert!(

@@ -23,6 +23,7 @@ use crate::damage::ControlledTank;
 use crate::firecontrol::Ranging;
 use crate::flow::MatchResourceExt;
 use crate::render_policy::VisualScope;
+use crate::settings::{MouseSpeedPercent, Settings};
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{Controlled, Tank, TankViews, ViewKind};
 
@@ -171,6 +172,7 @@ fn mark_view_subject_body(
 )]
 pub(crate) fn drive_gunner_aim(
     motion: Res<AccumulatedMouseMotion>,
+    settings: Res<Settings>,
     scroll: Res<AccumulatedMouseScroll>,
     spatial: SpatialQuery,
     armour: crate::ballistics::armour_set::LiveArmour,
@@ -193,8 +195,7 @@ pub(crate) fn drive_gunner_aim(
             .and_then(|point| laying.lay_for(point, ranging.range))
             .unwrap_or(laying.present);
         if motion.delta != Vec2::ZERO {
-            // The gain follows the field, so one hand movement crosses as much of any glass.
-            let gain = look.mouse_sensitivity_per_fov.0 * instrument.field();
+            let gain = mouse_gain(instrument.field(), settings.sight_mouse_speed);
             lay = laying.steered(lay, motion.delta * gain, range);
         }
         ranging.range = range;
@@ -220,11 +221,33 @@ pub(crate) fn drive_gunner_aim(
         .map(AimIntent::HullLocal);
 }
 
+/// What one count of the mouse turns the lay behind a glass of the true field `field` (radians).
+fn mouse_gain(field: f32, speed: MouseSpeedPercent) -> f32 {
+    look::get().mouse_sensitivity_per_fov.0 * field * speed.factor()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use crate::render_policy::{self, CameraProfile};
+
+    /// A slow hand follows a far tank's edge only where the least a mouse reports, one count, moves
+    /// the picture by less than a pixel: any more shows as steps, whatever the mouse. Held for every
+    /// shipped sight at the speed the game ships with, on a view of 1440 lines, the limit chosen
+    /// between a fine step and a quick hand: a view of 2160 steps by up to 1.5 pixels (DERIVED).
+    #[test]
+    fn one_count_of_the_mouse_moves_a_sight_less_than_a_pixel_at_1440_lines() {
+        const VIEW: Vec2 = Vec2::new(2560.0, 1440.0);
+        let shipped = instrument::InstrumentRegistry::shipped();
+        for (key, _) in crate::armaments_index::SIGHT_FILES {
+            let field = shipped.get(key).unwrap().field();
+            let turn = mouse_gain(field, Settings::default().sight_mouse_speed);
+            let half_height = (glass::lens_fov(field, VIEW.x / VIEW.y) / 2.0).tan();
+            let pixels = turn.tan() / half_height * VIEW.y / 2.0;
+            assert!(pixels < 1.0, "{key}: one count moves the glass {pixels} px");
+        }
+    }
 
     /// The game's shape in miniature: the one view that leaves the player's own tank out, the sun,
     /// and tanks, with the subject's marking and the `render_policy` resolver as the client mounts them.
