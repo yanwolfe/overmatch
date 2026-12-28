@@ -397,6 +397,10 @@ impl Kinds {
         Ok(kinds)
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Kind> {
+        self.0.iter()
+    }
+
     /// The same kinds for a test's app.
     #[cfg(test)]
     pub(crate) fn share(&self) -> Self {

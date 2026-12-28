@@ -4,12 +4,16 @@
 //!
 //! Releases are in tick order, arrival order within a tick. Entries are wire facts rather than
 //! entity mappings, so a despawn cannot strand them: the consumer resolves the subject at release.
-//! [`CAP`] bounds retained facts. Public paths use their own buffer on the same cursor;
+//! [`capacity`] bounds retained facts. Public paths use their own buffer on the same cursor;
 //! owner-private hit cues have a separate receiver.
 
 use std::collections::VecDeque;
 
 use lightyear::core::tick::Tick;
+
+use crate::kind::{Kind, Kinds};
+use crate::sim_tick::SIM_STEP;
+use crate::tank_slot::BATTLE_TANKS;
 
 /// Whether the fractional cursor `cursor_tick + overstep` has crossed `event` — lightyear's signed
 /// tick difference (monotonic ticks, saturating to the `i32` range).
@@ -17,29 +21,41 @@ fn crossed(event: Tick, cursor_tick: Tick, overstep: f64) -> bool {
     f64::from(event - cursor_tick) <= overstep
 }
 
-/// Resolution: the most shots a queue of presentation holds, to bound its memory while the cursor
-/// stalls or a shooter does not arrive. A full queue visibly omits its oldest cosmetic.
-pub(super) const CAP: usize = 256;
+/// The most shots a queue of presentation holds: all that the fullest Battle of the fastest-firing
+/// kind fires while a silent link lives, so a gap the link survives is drawn whole. It bounds the
+/// queue's memory while the cursor stalls or a shooter does not arrive; past it the oldest go.
+pub(super) fn capacity(kinds: &Kinds) -> usize {
+    let silent = super::server::connection_timeout();
+    let fired = |kind: &Kind| -> usize {
+        (kind.body().weapons())
+            .map(|weapon| {
+                let steps = weapon.fire_cycle.least_interval().raw();
+                silent.div_duration_f64(SIM_STEP.timestep * steps) as usize + 1
+            })
+            .sum()
+    };
+    BATTLE_TANKS * (kinds.iter().map(fired).max()).expect("a game without tanks does not load")
+}
 
 /// Bounded hold of tick-stamped announcements awaiting the interpolation cursor.
 #[derive(Debug)]
 pub(super) struct CursorQueue<T> {
     held: VecDeque<(Tick, T)>,
-}
-
-impl<T> Default for CursorQueue<T> {
-    fn default() -> Self {
-        Self {
-            held: VecDeque::new(),
-        }
-    }
+    capacity: usize,
 }
 
 impl<T> CursorQueue<T> {
+    pub(super) fn holding(capacity: usize) -> Self {
+        Self {
+            held: VecDeque::new(),
+            capacity,
+        }
+    }
+
     /// Hold one announcement. Returns the oldest entry evicted when the bound is hit.
     pub(super) fn hold(&mut self, tick: Tick, payload: T) -> Option<(Tick, T)> {
         self.held.push_back((tick, payload));
-        (self.held.len() > CAP)
+        (self.held.len() > self.capacity)
             .then(|| self.held.pop_front())
             .flatten()
     }
@@ -84,7 +100,7 @@ mod tests {
     /// margin, or releasing unconditionally reds one of the three asserts.
     #[test]
     fn an_announcement_ahead_of_the_cursor_releases_exactly_at_the_crossing() {
-        let mut queue = CursorQueue::default();
+        let mut queue = CursorQueue::holding(16);
         queue.hold(Tick(100), "shot");
         assert!(
             queue.release(Tick(98), 0.5).is_empty(),
@@ -111,7 +127,7 @@ mod tests {
     /// and lose nothing. Any time-based expiry in the queue reds this.
     #[test]
     fn a_stalled_cursor_holds_and_never_drops() {
-        let mut queue = CursorQueue::default();
+        let mut queue = CursorQueue::holding(16);
         queue.hold(Tick(500), "stalled");
         for _ in 0..1_000 {
             assert!(queue.release(Tick(490), 0.7).is_empty());
@@ -124,7 +140,7 @@ mod tests {
     /// can deliver a later tick first). An unstable sort or plain arrival-order drain reds this.
     #[test]
     fn a_release_is_tick_ordered_and_arrival_ordered_within_a_tick() {
-        let mut queue = CursorQueue::default();
+        let mut queue = CursorQueue::holding(16);
         queue.hold(Tick(12), "a");
         queue.hold(Tick(10), "b");
         queue.hold(Tick(12), "c");
@@ -144,12 +160,12 @@ mod tests {
     /// under a stall without any entry expiring by time.
     #[test]
     fn capacity_evicts_the_oldest_entry_only() {
-        let mut queue = CursorQueue::default();
-        for index in 0..CAP {
-            assert!(queue.hold(Tick(1_000 + index as u32), index).is_none());
+        let mut queue = CursorQueue::holding(3);
+        for index in 0..3 {
+            assert!(queue.hold(Tick(1_000 + index), index).is_none());
         }
-        let evicted = queue.hold(Tick(9_999), usize::MAX);
+        let evicted = queue.hold(Tick(9_999), 3);
         assert_eq!(evicted, Some((Tick(1_000), 0)), "the oldest entry evicts");
-        assert_eq!(queue.len(), CAP);
+        assert_eq!(queue.len(), 3);
     }
 }

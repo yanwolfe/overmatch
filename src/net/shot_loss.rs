@@ -48,7 +48,7 @@ const SHOOTER_COMBATANT: CombatantId = CombatantId(1);
 /// Non-default owner-private snapshots prove the disclosure filter, rather than mere component setup.
 const OWNER_SNAPSHOT_HELD: u32 = 73;
 
-/// Shots fired by the scripted run: both delivery classes, alternating.
+/// Shots fired by the scripted run: both fire mechanisms, alternating.
 const SHOTS: u32 = 10;
 
 /// DERIVED from the scale scenario: the public roots the sustained stream fires from.
@@ -154,16 +154,14 @@ fn arm_fixture_weapons(add: On<Add<NetTank>>, mut commands: Commands) {
         ));
     }
 }
-/// Fixture: twelve automatic facts per tick stress batch rotation and reliable-slot isolation.
-const SUSTAINED_AUTOMATIC_FACTS_PER_TICK: usize = 12;
+/// Fixture: thirty tanks with two 750-round-a-minute guns each fire 23.4 rounds a tick (DERIVED).
+const SUSTAINED_ROUNDS_PER_TICK: usize = 24;
 /// Fixture: one second of sustained traffic.
 const SUSTAINED_STREAM_TICKS: u32 = crate::sim_tick::seconds(1);
-/// The reliable single is injected while the automatic stream is active. Its slot must not be one
-/// of that tick's automatic slots, preserving the once-per-(combatant, weapon, tick) invariant.
-// Fixture: protocol-slot phase, not elapsed time: this index leaves the reliable
-// identity outside the rotating automatic slot block.
-const SUSTAINED_RELIABLE_TICK: u32 = 31;
-/// Fixture: one second for repair and ACK settlement, including a late duplicate.
+/// Fixture: the stream tick a cannon also fires on, one whose machine guns leave its slot free: a
+/// slot fires once a tick.
+const SUSTAINED_CANNON_TICK: u32 = 31;
+/// Fixture: one second for repair and ACK settlement, and for a second copy of a round to show.
 const SETTLEMENT_STEPS: u32 = crate::sim_tick::seconds(1);
 
 /// Configured spacing between scripted shots.
@@ -334,7 +332,6 @@ fn fire_script(
     timeline: Res<LocalTimeline>,
     mut fired: Local<u32>,
     mut tick: Local<u32>,
-    mut modes: ResMut<ScriptedShotModes>,
     mut commands: Commands,
 ) {
     // The fixture arms after the peer has received its shooter and idle stream.
@@ -361,9 +358,6 @@ fn fire_script(
         // `shot_transport::queue_fire` reads this same authority timeline in this fixed step.
         fire_tick: timeline.tick().0,
     };
-    modes.0.push((shot, mechanism));
-    // Attribution names the replicated shooter root. Stable `ShotId` data remains independent of
-    // each client's mapped display/self-exclusion entity.
     commands.trigger(scripted_shell(
         mechanism,
         ShotSource {
@@ -380,8 +374,8 @@ fn fire_script(
 struct ShooterTank(Option<Entity>);
 
 /// The public replicated roots the sustained stream fires from. They are deliberately server-side
-/// scripted roots rather than socket clients: this isolates public fan-out and batching from
-/// client-process scheduling while retaining real server-to-client UDP delivery.
+/// scripted roots rather than socket clients: this isolates public fan-out from client-process
+/// scheduling while retaining real server-to-client UDP delivery.
 #[derive(Resource, Default)]
 struct VolleyRoots(Vec<Entity>);
 
@@ -389,15 +383,15 @@ struct VolleyRoots(Vec<Entity>);
 #[derive(Resource, Default)]
 struct VolleyArmed(bool);
 
-/// Enables the sustained automatic stream once the observer holds every public root.
+/// Enables the sustained automatic stream once its receivers hold every public root.
 #[derive(Resource, Default)]
 struct SustainedStreamArmed(bool);
 
-/// The authority ledger for the sustained stream's reliable insertion.
+/// How far the sustained stream has come, and the cannon's shot in it.
 #[derive(Resource, Default)]
 struct SustainedStreamShots {
     ticks_emitted: u32,
-    reliable: Option<ShotId>,
+    cannon: Option<ShotId>,
 }
 
 /// The shooter's gate: what its kind spawns with.
@@ -487,8 +481,8 @@ fn spawn_volley_roots(
 #[derive(Resource, Default)]
 struct FireArmed(bool);
 
-/// Emit one second of target-envelope automatic fire, then one reliable single-shot trajectory
-/// amidst it. The scripts use the production `FireShell` seam; no message is manufactured here.
+/// Emit one second of every tank's machine guns at their real rate, with one cannon shot amidst it.
+/// The scripts use the production `FireShell` seam; no message is manufactured here.
 fn fire_sustained_stream(
     armed: Res<SustainedStreamArmed>,
     roots: Res<VolleyRoots>,
@@ -504,9 +498,9 @@ fn fire_sustained_stream(
     }
     let stream_tick = stream.ticks_emitted;
     stream.ticks_emitted += 1;
-    let first_slot = (stream_tick as usize * SUSTAINED_AUTOMATIC_FACTS_PER_TICK)
+    let first_slot = (stream_tick as usize * SUSTAINED_ROUNDS_PER_TICK)
         % (VOLLEY_COMBATANTS as usize * VOLLEY_WEAPONS as usize);
-    for offset in 0..SUSTAINED_AUTOMATIC_FACTS_PER_TICK {
+    for offset in 0..SUSTAINED_ROUNDS_PER_TICK {
         let slot = (first_slot + offset) % (VOLLEY_COMBATANTS as usize * VOLLEY_WEAPONS as usize);
         let root_index = slot / VOLLEY_WEAPONS as usize;
         let weapon = (slot % VOLLEY_WEAPONS as usize) as u8;
@@ -525,21 +519,19 @@ fn fire_sustained_stream(
         ));
     }
 
-    if stream_tick != SUSTAINED_RELIABLE_TICK {
+    if stream_tick != SUSTAINED_CANNON_TICK {
         return;
     }
-    // DERIVED from the configured cadence: stream tick 31 uses automatic slots 12..24 (exclusive),
-    // leaving root zero / weapon zero available.
-    debug_assert!(
-        !(first_slot..first_slot + SUSTAINED_AUTOMATIC_FACTS_PER_TICK).contains(&0),
-        "sustained reliable insertion must not collide with an automatic ShotId"
+    assert!(
+        !(first_slot..first_slot + SUSTAINED_ROUNDS_PER_TICK).contains(&0),
+        "fixture: the cannon's slot must be free on its tick"
     );
-    let reliable = ShotId {
+    let cannon = ShotId {
         combatant: SHOOTER_COMBATANT,
         weapon: 0,
         fire_tick: timeline.tick().0,
     };
-    stream.reliable = Some(reliable);
+    stream.cannon = Some(cannon);
     commands.trigger(scripted_shell(
         crate::spec::FireMechanism::Single,
         ShotSource {
@@ -547,7 +539,7 @@ fn fire_sustained_stream(
             weapon: 0,
             round: CANNON_ROUND,
         },
-        reliable,
+        cannon,
     ));
 }
 
@@ -555,11 +547,6 @@ fn fire_sustained_stream(
 /// the fire seam has spawned each complete shell.
 #[derive(Resource, Default)]
 struct ServerShots(Vec<ShotId>);
-
-/// The requested mechanism for every script fire. This is recorded synchronously beside the source
-/// trigger, so the harness proves that its real-link assertions covered both delivery classes.
-#[derive(Resource, Default)]
-struct ScriptedShotModes(Vec<(ShotId, crate::spec::FireMechanism)>);
 
 fn collect_server_shots(stamped: Query<&Shot, Added<Shot>>, mut shots: ResMut<ServerShots>) {
     for shot in &stamped {
@@ -760,7 +747,6 @@ fn build_server(port: u16) -> App {
     app.add_systems(Update, spawn_volley_roots.after(spawn_owned_shooter));
     app.init_resource::<FireArmed>();
     app.init_resource::<ServerShots>();
-    app.init_resource::<ScriptedShotModes>();
     app.init_resource::<ShellCalibers>();
     app.add_observer(collect_shell_calibers);
     app.init_resource::<ServerBounces>();
@@ -820,6 +806,7 @@ fn build_client(port: u16, client_id: u64, seed: u64, role: HarnessClient) -> Ap
     // The game's damage model: replicas replay public paths and never reduce local HP pools.
     app.insert_resource(ClientReplica);
 
+    app.insert_resource(crate::kind::shipped().share());
     install_fire_ingress(&mut app);
     app.add_observer(arm_fixture_weapons);
 
@@ -960,6 +947,40 @@ fn client_root_count(client: &mut App) -> usize {
         .count()
 }
 
+/// The machine-gun stream has run its second and `client` has drawn as many rounds as were fired.
+fn stream_drawn(server: &App, client: &App) -> bool {
+    server
+        .world()
+        .resource::<SustainedStreamShots>()
+        .ticks_emitted
+        == SUSTAINED_STREAM_TICKS
+        && client.world().resource::<ClientShells>().0.len()
+            >= server.world().resource::<ServerShots>().0.len()
+}
+
+/// Every round the authority has fired is drawn exactly once on `client`, and no other is.
+fn assert_each_round_drawn_once(role: &str, server: &App, client: &App) {
+    let fired = &server.world().resource::<ServerShots>().0;
+    let mut drawn = std::collections::HashMap::<ShotId, usize>::new();
+    for (shot, _) in &client.world().resource::<ClientShells>().0 {
+        *drawn.entry(*shot).or_default() += 1;
+    }
+    let never: Vec<_> = (fired.iter())
+        .filter(|shot| !drawn.contains_key(*shot))
+        .collect();
+    let twice: Vec<_> = drawn.iter().filter(|(_, times)| **times > 1).collect();
+    let loss = client.world().resource::<SeededLoss>();
+    assert!(
+        never.is_empty() && twice.is_empty() && drawn.len() == fired.len(),
+        "the {role} drew {} rounds of the {} fired, with {} payloads dropped and {} let through: \
+         never drawn {never:?}, drawn more than once {twice:?}",
+        drawn.len(),
+        fired.len(),
+        loss.dropped,
+        loss.passed,
+    );
+}
+
 /// Every scripted shot has resolved on the authority and each ledger holds at least its count: a
 /// shell per shot on both clients, every sanctioned ricochet carried and rendered on the observer,
 /// a hit confirm per damaging shot on the shooter. The exact counts are asserted after settlement.
@@ -976,20 +997,17 @@ fn mixed_ledgers_filled(server: &App, shooter: &App, observer: &App) -> bool {
         && shooter.world().resource::<ClientHitConfirms>().0.len() >= damaged
 }
 
-/// **THE TRIPWIRE.** Over a real Lightyear link with configured seeded loss, every authority shot
-/// spawns exactly one observer shell and every sanctioned ricochet carries through. Then, with one
-/// second of target-envelope automatic fire saturating the visual queue, a reliable cannon shot
-/// presents exactly once on the observer and its owner-private `DamageConfirm` exactly once on its
-/// owner.
-///
-/// If this fails, the split shot transport or the `ShotId` dedup (`net::client::SeenShots`) does not
-/// do on a real channel what its focused tests say it does — read the failure message for which half
-/// broke.
+/// **THE TRIPWIRE.** Over a real Lightyear link with configured seeded loss, each client draws every
+/// round the authority fired exactly once, and no other: a main gun's and a machine gun's, first
+/// alone, then through a second of thirty tanks' machine guns at their real rate. Every sanctioned
+/// ricochet carries through, and each damaging shot confirms once, to its owner alone. Players rely
+/// on it for what they see fired at them. Mutant: a round of either mechanism on a channel that
+/// never sends again.
 #[expect(
     clippy::too_many_lines,
-    reason = "one real-UDP scenario whose phases (a volley under seeded loss, a saturating automatic \
-              stream around one reliable cannon shot, the owner-private receipt) each assert on the \
-              live link the previous phase built, so splitting them would rebuild that link per phase"
+    reason = "one real-UDP scenario whose phases (scripted shots under seeded loss, a machine-gun \
+              stream around one cannon shot, the owner-private receipt) each assert on the live link \
+              the previous phase built, so splitting them would rebuild that link per phase"
 )]
 #[test]
 fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
@@ -1100,7 +1118,6 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
     }
 
     let fired = server.world().resource::<ServerShots>().0.clone();
-    let scripted_modes = server.world().resource::<ScriptedShotModes>().0.clone();
     let bounced = server.world().resource::<ServerBounces>().0.clone();
     let observer_spawned = observer.world().resource::<ClientShells>().0.clone();
     let observer_carried = observer.world().resource::<ClientBounces>().0;
@@ -1110,7 +1127,6 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
         .0
         .clone();
     let observer_catch_up_holds = observer.world().resource::<ClientHiddenShells>().0.clone();
-    let shooter_spawned = shooter.world().resource::<ClientShells>().0.clone();
     let damaged = server.world().resource::<ServerDamages>().0.clone();
     let shooter_hit_confirms = shooter.world().resource::<ClientHitConfirms>().0.clone();
     let observer_hit_confirms = observer.world().resource::<ClientHitConfirms>().0.clone();
@@ -1153,9 +1169,6 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
     let observer_raw = raw_inbound_sample(&observer);
     let shooter_noisy_estimate = shooter_active.noisy_estimate_after_baseline(shooter_idle);
     let observer_noisy_estimate = observer_active.noisy_estimate_after_baseline(observer_idle);
-    let shot_metrics = server
-        .world()
-        .resource::<super::shot_transport::ShotTransportMetrics>();
 
     // The conditioning actually bit. If an upstream reorder ever moves `LinkSystems::Receive`, this
     // fails loudly rather than passing a no-loss run as a loss run.
@@ -1173,103 +1186,9 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
         "the server's fire script did not fire {SHOTS} shots (fired {}) — the harness is broken",
         fired.len()
     );
-    assert_eq!(
-        scripted_modes.len(),
-        fired.len(),
-        "the script did not record one delivery class for every authority shot"
-    );
-    assert!(
-        scripted_modes
-            .iter()
-            .any(|(_, mechanism)| *mechanism == crate::spec::FireMechanism::Single)
-            && scripted_modes
-                .iter()
-                .any(|(_, mechanism)| *mechanism == crate::spec::FireMechanism::Automatic),
-        "the real-link run must exercise both Single reliable outcomes and Automatic visual batches"
-    );
-    assert!(
-        shot_metrics.reliable_public_send_accepted_facts > 0
-            && shot_metrics.visual_send_accepted_facts > 0,
-        "the server did not emit both transport classes: reliable={}, visual={}",
-        shot_metrics.reliable_public_send_accepted_facts,
-        shot_metrics.visual_send_accepted_facts,
-    );
-
-    // EXACTLY ONE SHELL PER SHOT. A missing shell means the selected delivery class did not reach
-    // presentation; a duplicate means the `ShotId` dedup admitted a second copy.
-    let mut missing = Vec::new();
-    let mut duplicated = Vec::new();
-    for shot in &fired {
-        let n = observer_spawned
-            .iter()
-            .filter(|(seen, _)| seen == shot)
-            .count();
-        match n {
-            1 => {}
-            0 => missing.push(*shot),
-            _ => duplicated.push((*shot, n)),
-        }
-    }
-    assert!(
-        missing.is_empty(),
-        "{} of {} shots NEVER spawned a cosmetic shell on the observer at {:.0}% loss \
-         ({observer_dropped} payloads dropped, {observer_passed} delivered) — public shot transport did not repair the \
-         drops: {missing:?}",
-        missing.len(),
-        fired.len(),
-        LOSS * 100.0,
-    );
-    assert!(
-        duplicated.is_empty(),
-        "{} shot(s) spawned MORE THAN ONE cosmetic shell — the ShotId dedup (SeenShots) failed to \
-         reject a redundancy-window duplicate: {duplicated:?}",
-        duplicated.len(),
-    );
-    // No shell for a shot the server never fired (a mangled ShotId off the wire would show up here).
-    assert_eq!(
-        observer_spawned.len(),
-        fired.len(),
-        "the observer spawned {} shells for {} shots — an unattributed shell got through",
-        observer_spawned.len(),
-        fired.len(),
-    );
-    // FUSED OWN FIRE: the shooter presents its own rounds from the server echo — exactly once per
-    // shot, over the same loss-repaired transport the observer rides.
-    let mut own_missing = Vec::new();
-    let mut own_duplicated = Vec::new();
-    for shot in &fired {
-        let n = shooter_spawned
-            .iter()
-            .filter(|(seen, _)| seen == shot)
-            .count();
-        match n {
-            1 => {}
-            0 => own_missing.push(*shot),
-            _ => own_duplicated.push((*shot, n)),
-        }
-    }
-    assert!(
-        own_missing.is_empty(),
-        "{} of {} shots never presented on the SHOOTER at {:.0}% loss ({shooter_dropped} payloads \
-         dropped, {shooter_passed} delivered) — under fused own fire the echo is the shooter's only \
-         presentation path: {own_missing:?}",
-        own_missing.len(),
-        fired.len(),
-        LOSS * 100.0,
-    );
-    assert!(
-        own_duplicated.is_empty(),
-        "{} shooter shot(s) presented MORE THAN ONCE — the ShotId dedup (SeenShots) admitted a \
-         redundancy-window duplicate of the own echo: {own_duplicated:?}",
-        own_duplicated.len(),
-    );
-    assert_eq!(
-        shooter_spawned.len(),
-        fired.len(),
-        "the shooter spawned {} shells for {} shots — an unattributed shell got through",
-        shooter_spawned.len(),
-        fired.len(),
-    );
+    // The shooter draws its own rounds from the same announcements as the observer.
+    assert_each_round_drawn_once("observer", &server, &observer);
+    assert_each_round_drawn_once("shooter", &server, &shooter);
 
     // The game's damage model: every public ricochet plays on the observer's path and produces
     // its deflecting `Impact`, including under transport loss.
@@ -1412,18 +1331,6 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
         observer_raw.bytes,
     );
 
-    // RELIABLE UNDER CONTENTION: one second of target-envelope automatic fire from every public
-    // root keeps the visual queue saturated while a reliable cannon shot and its owner-private
-    // damage confirmation enter the same transport flush.
-    let presentations = |client: &App, shot: ShotId| {
-        client
-            .world()
-            .resource::<ClientShells>()
-            .0
-            .iter()
-            .filter(|(seen, _)| *seen == shot)
-            .count()
-    };
     let receipts = |client: &App, shot: ShotId| {
         client
             .world()
@@ -1447,41 +1354,25 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
         "the observer did not receive all {VOLLEY_COMBATANTS} public roots before the stream"
     );
     server.world_mut().resource_mut::<SustainedStreamArmed>().0 = true;
-    let mut reliable = None;
     for _ in 0..1_800 {
         step(&mut server, &mut shooter, &mut observer);
-        let stream = server.world().resource::<SustainedStreamShots>();
-        reliable = reliable.or(stream.reliable);
-        if let Some(shot) = reliable
-            && stream.ticks_emitted == SUSTAINED_STREAM_TICKS
-            && presentations(&observer, shot) == 1
-            && receipts(&shooter, shot) == 1
-        {
+        if stream_drawn(&server, &observer) && stream_drawn(&server, &shooter) {
             break;
         }
     }
     for _ in 0..SETTLEMENT_STEPS {
         step(&mut server, &mut shooter, &mut observer);
     }
-    let reliable = reliable.expect("the sustained stream never injected its reliable cannon shot");
+    assert_each_round_drawn_once("observer", &server, &observer);
+    assert_each_round_drawn_once("shooter", &server, &shooter);
+    let cannon = server.world().resource::<SustainedStreamShots>().cannon;
     assert_eq!(
-        server
-            .world()
-            .resource::<SustainedStreamShots>()
-            .ticks_emitted,
-        SUSTAINED_STREAM_TICKS,
-        "the sustained automatic stream ended before its one-second target envelope"
-    );
-    assert_eq!(
-        presentations(&observer, reliable),
+        receipts(
+            &shooter,
+            cannon.expect("the stream fires its cannon before it ends")
+        ),
         1,
-        "the observer did not present the reliable cannon fire exactly once under sustained visual \
-         contention"
-    );
-    assert_eq!(
-        receipts(&shooter, reliable),
-        1,
-        "the reliable cannon's owner-private DamageConfirm must present exactly once on its owner"
+        "the cannon's owner-private DamageConfirm must present exactly once on its owner"
     );
 
     // ROUND BINDING over the real wire: every shell a client presented flies the round the
@@ -1511,6 +1402,68 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
             );
         }
     }
+}
+
+/// All that the server sends for 200 ms inside thirty tanks' bursts is lost: every round of them is
+/// still drawn once, and every bounce of their paths still played. A player relies on it to read a
+/// burst's direction through a bad moment on their line. Mutant: an unreliable channel, or copies
+/// that leave within the gap.
+#[test]
+fn a_total_loss_of_200_ms_inside_a_burst_leaves_no_hole() {
+    const GAP_STEPS: u32 = crate::sim_tick::ticks(Duration::from_millis(200));
+    let _udp = lock_real_udp_test();
+    let port = free_port();
+    let mut server = build_server(port);
+    let mut client = build_client(
+        port,
+        SHOOTER_CLIENT_ID,
+        SHOOTER_SEED,
+        HarnessClient::Shooter,
+    );
+    let lose = |client: &mut App, share| {
+        client.world_mut().resource_mut::<SeededLoss>().loss = share;
+    };
+    lose(&mut client, 0.0);
+    finish(&mut server);
+    finish(&mut client);
+    server.world_mut().resource_mut::<VolleyArmed>().0 = true;
+    for _ in 0..1_200 {
+        step_many(&mut server, std::slice::from_mut(&mut client));
+        if client_root_count(&mut client) == VOLLEY_COMBATANTS as usize {
+            break;
+        }
+    }
+    assert_eq!(client_root_count(&mut client), VOLLEY_COMBATANTS as usize);
+
+    server.world_mut().resource_mut::<SustainedStreamArmed>().0 = true;
+    let mut fire_for = |client: &mut App, ticks: u32| {
+        for _ in 0..ticks {
+            step_many(&mut server, std::slice::from_mut(client));
+        }
+    };
+    fire_for(&mut client, SUSTAINED_STREAM_TICKS / 2);
+    lose(&mut client, 1.0);
+    fire_for(&mut client, GAP_STEPS);
+    lose(&mut client, 0.0);
+    for _ in 0..1_200 {
+        step_many(&mut server, std::slice::from_mut(&mut client));
+        if stream_drawn(&server, &client) {
+            break;
+        }
+    }
+    for _ in 0..SETTLEMENT_STEPS {
+        step_many(&mut server, std::slice::from_mut(&mut client));
+    }
+    assert!(
+        client.world().resource::<SeededLoss>().dropped >= GAP_STEPS,
+        "the gap swallowed at least a payload a step"
+    );
+    assert_each_round_drawn_once("client", &server, &client);
+    assert_eq!(
+        client.world().resource::<ClientBounces>().0 as usize,
+        server.world().resource::<ServerBounces>().0.len(),
+        "every bounce the authority resolved is played on its round's path"
+    );
 }
 
 /// A client that joins after the replicated combat root exists receives public life state but never

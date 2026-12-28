@@ -4,7 +4,6 @@
 //! The game's damage-model snapshots and shot facts carry game state only.
 
 use avian3d::prelude::{LinearVelocity, Position, RigidBody, Rotation};
-use bevy::ecs::entity::{EntityMapper, MapEntities};
 use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 // `Remote` (bevy_replicon's "this entity arrived by replication", re-exported): the honest
@@ -41,8 +40,9 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
 /// history; the hull marks replicate whole. A kind crosses the wire as its place among the kinds
 /// the compatibility record covers: a tank's before the rest of its root, a player's own from the
-/// client as its link connects, with the shells it takes along.
-pub const PROTOCOL_REV: u32 = 122;
+/// client as its link connects, with the shells it takes along. Every weapon's round crosses as one
+/// message that names its tank by combatant and is sent again until it arrives.
+pub const PROTOCOL_REV: u32 = 123;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -233,9 +233,10 @@ pub struct SetSpawnPoint {
     pub z: f32,
 }
 
-/// A public, loss-tolerant reconstruction of an authoritative shot. The receiver maps `shooter` for
-/// recoil and self-echo suppression, validates the raw bore, binds the fired round from its own
-/// copy of the shooter's weapon, and reconstructs a cosmetic shell.
+/// One authoritative round, of any weapon, for every client to draw. The receiver finds the firing
+/// tank by its `combatant`, validates the raw bore, binds the fired round from its own copy of that
+/// tank's weapon, and reconstructs a cosmetic shell. It names no entity, so one encoding serves
+/// every link.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct FireEvent {
     /// The game's damage model: authoritative collider-exit birth, separate from the muzzle.
@@ -243,12 +244,9 @@ pub struct FireEvent {
     pub origin: Vec3,
     /// Raw bore direction, validated before conversion to `Dir3` on receipt.
     pub direction: Vec3,
-    pub mechanism: crate::spec::FireMechanism,
     /// Authoritative tracer selection.
     pub tracer: bool,
-    /// Entity-mapped firing root, used for recoil and self-echo suppression.
-    pub shooter: Entity,
-    /// Stable match-local identity; unlike `shooter`, this is not entity-mapped.
+    /// The firing tank's match-local identity.
     pub combatant: CombatantId,
     /// Weapon slot in the local rig; receipt code bounds-checks it.
     pub weapon: u8,
@@ -268,66 +266,6 @@ impl FireEvent {
             combatant: self.combatant,
             weapon: self.weapon,
             fire_tick: self.fire_tick.0,
-        }
-    }
-}
-
-impl MapEntities for FireEvent {
-    fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
-        // `CombatantId`, weapon, and tick are stable data, not replica entities.
-        self.shooter = mapper.get_mapped(self.shooter);
-    }
-}
-
-/// Shared public trajectory facts, before delivery policy chooses their carrier.
-///
-/// Automatic weapons pack these into loss-bounded [`FireVisualBatch`] messages; sparse single-shot
-/// facts leave individually on the reliable outcome channel. Gameplay truth does not ride either
-/// carrier.
-#[derive(Clone, Serialize, Deserialize)]
-pub enum FireVisualFact {
-    Fire(FireEvent),
-    Outcome(crate::ballistics::FlightOutcome),
-}
-
-impl FireVisualFact {
-    pub fn shot_id(&self) -> ShotId {
-        match self {
-            Self::Fire(event) => event.shot_id(),
-            Self::Outcome(outcome) => outcome.shot,
-        }
-    }
-
-    pub fn authority_tick(&self) -> Tick {
-        match self {
-            Self::Fire(event) => event.fire_tick,
-            Self::Outcome(outcome) => Tick(outcome.tick),
-        }
-    }
-}
-
-impl MapEntities for FireVisualFact {
-    fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
-        if let Self::Fire(event) = self {
-            event.map_entities(mapper);
-        }
-    }
-}
-
-/// One independently droppable automatic-fire visual payload.
-///
-/// The server bounds its encoded size below Lightyear's fragmentation threshold and may emit
-/// several batches in one tick. [`FireChannel`] is unordered so a newer batch never suppresses an
-/// older independent batch.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct FireVisualBatch {
-    pub facts: Vec<FireVisualFact>,
-}
-
-impl MapEntities for FireVisualBatch {
-    fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
-        for fact in &mut self.facts {
-            fact.map_entities(mapper);
         }
     }
 }
@@ -367,11 +305,9 @@ pub struct DamageConfirm {
     pub damage_tick: Tick,
 }
 
-/// Public unordered-unreliable channel for bounded automatic-fire visual batches.
-pub struct FireChannel;
-
-/// Public reliable channel for individual single-shot [`FireEvent`], the ricochet message, and
-/// the impact message facts.
+/// Public reliable channel for every round's [`FireEvent`] and every
+/// [`crate::ballistics::FlightOutcome`] of its flight. Unordered: a [`ShotId`] joins the two, and a
+/// resend never holds up another round.
 pub struct OutcomeChannel;
 
 /// Owner-private reliable channel for individual [`DamageConfirm`] facts.
@@ -822,12 +758,10 @@ const WIRE_SURFACE: &[&str] = &[
     "BattleState",
     "WorldGeneration",
     // Message channels (`Name|Mode|Direction`), followed by their message types.
-    "FireChannel|UnorderedUnreliable|ServerToClient",
     "OutcomeChannel|UnorderedReliable|ServerToClient",
     "DamageChannel|UnorderedReliable|ServerToClient",
     "ShotExplanationChannel|UnorderedReliable|ServerToClient",
     "SpawnChannel|OrderedReliable|Bidirectional",
-    "FireVisualBatch",
     "FireEvent",
     "FlightOutcome",
     "DamageConfirm",
@@ -852,7 +786,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0x6bf51229e389ef47;
+const WIRE_SURFACE_HASH: u64 = 0x0172c5ca46147816;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -867,7 +801,7 @@ const WIRE_SURFACE_HASH: u64 = 0x6bf51229e389ef47;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x7e8ff1b3db5e53f9;
+const WIRE_TYPES_HASH: u64 = 0x422336486b558dc7;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -942,13 +876,6 @@ pub(crate) fn plugin(app: &mut App) {
     app.component::<super::battle::BattleState>().replicate();
     app.component::<crate::world::WorldGeneration>().replicate();
 
-    // Automatic-fire visuals may be lost or reordered. Application ShotId dedup and bounded copies
-    // repair ordinary loss without retaining stale cosmetic debt in the transport.
-    app.add_channel::<FireChannel>(ChannelSettings {
-        mode: ChannelMode::UnorderedUnreliable,
-        ..default()
-    })
-    .add_direction(NetworkDirection::ServerToClient);
     app.add_channel::<OutcomeChannel>(ChannelSettings {
         mode: ChannelMode::UnorderedReliable(ReliableSettings::default()),
         ..default()
@@ -971,12 +898,7 @@ pub(crate) fn plugin(app: &mut App) {
     })
     .add_direction(NetworkDirection::Bidirectional);
 
-    app.register_message::<FireVisualBatch>()
-        .add_map_entities()
-        .add_direction(NetworkDirection::ServerToClient);
-    // Single-shot starts share the reliable outcome lane with their continuations.
     app.register_message::<FireEvent>()
-        .add_map_entities()
         .add_direction(NetworkDirection::ServerToClient);
     app.register_message::<crate::ballistics::FlightOutcome>()
         .add_direction(NetworkDirection::ServerToClient);
@@ -1730,15 +1652,11 @@ mod tests {
         ("src/net/battle.rs", "BattleOutcome"),
         ("src/net/score.rs", "Standing"),
         ("src/net/score.rs", "Respawn"),
-        ("src/net/protocol.rs", "FireChannel"),
         ("src/net/protocol.rs", "OutcomeChannel"),
         ("src/net/protocol.rs", "DamageChannel"),
         ("src/net/protocol.rs", "ShotExplanationChannel"),
         ("src/net/protocol.rs", "SpawnChannel"),
-        ("src/net/protocol.rs", "FireVisualBatch"),
-        ("src/net/protocol.rs", "FireVisualFact"),
         ("src/net/protocol.rs", "FireEvent"),
-        ("src/spec.rs", "FireMechanism"),
         ("src/ballistics/path.rs", "FlightOutcome"),
         ("src/ballistics/path.rs", "Span"),
         ("src/ballistics/path.rs", "PathImpact"),

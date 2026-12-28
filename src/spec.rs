@@ -7,7 +7,7 @@
 //! [`Kind`](crate::kind::Kind)s, before any schedule runs.
 
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
@@ -437,8 +437,8 @@ pub struct StowageEntry {
     pub(crate) most: Option<Sourced<u16>>,
 }
 
-/// The mechanism category a fired round carries across the simulation and network seams.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The mechanism category a fired round carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FireMechanism {
     Single,
     Automatic,

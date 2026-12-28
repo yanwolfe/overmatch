@@ -1,7 +1,7 @@
 # How a machine gun's rounds reach the other players (design, 2026-12-27)
 
 Subject: the game's fire presentation; rounds are game state only. Question: #390, and item 4 of `codebase-patterns-2026-12-27.md`.
-Labels: MEASURED (source named), READ (in the code or library source), DERIVED (worked out from READ facts), GUESS. Sections 1 to 6 were written before any run; section 7 is measured.
+Labels: MEASURED (source named), READ (in the code or library source), DERIVED (worked out from READ facts), GUESS. Sections 1 to 6 were written before any run and describe the code before this change; sections 7 and 8 are measured.
 
 **Verdict.** Send every machine-gun round exactly like the main gun's, and drop the shooter's entity from that message. It is plainly better than today's way and than a start and stop. It replaces a decision the owner made in November, so it needs their word. The first check has been run and does not refute it (section 7).
 
@@ -127,3 +127,31 @@ Hosted runs 52127993835 (today's transport) and 52128038291 (the one-line rerout
 4. **Lateness: holds.** The late share is the lost share: 1.0, 6.0 and 10.0 %, typically 39 / 102 ms. No round lost its flash.
 
 A gap costs today 1.7 rounds per gun. The gap cases repeat each other across seeds, since nothing else in them is random. Not covered: jitter, several clients, moving tanks, and how the lateness looks in play.
+
+## 8. The full match (MEASURED 2026-12-28)
+
+The owner's condition for building this: "simpler and about as cheap to simulate as individual rounds". Hosted, 30 tanks and 30 links on loopback without loss, the server on two cores, no house falling; a firing tank holds the trigger of both its machine guns; mean and run-to-run spread, with the arms interleaved. Two machines, so compare within a run only. "Rate" is what a gun fires between belt changes: today's code rounds the sheet's 750 up to one round every 3 steps, which is 640 a minute.
+
+| Run 52249131232, 4 repeats | Today, 640 | New, sheet set to 640 | New, 850 |
+|---|---|---|---|
+| Server step, 8 tanks firing (ms) | 7.72 ± 0.23 | 7.64 ± 0.14 | **8.23 ± 0.29** |
+| Server step, 30 firing (ms) | 16.46 ± 0.55 | 16.35 ± 0.42 | **18.73 ± 0.26** |
+| Longest step, 8 / 30 (ms) | 24.7 / 37.3 | 19.6 / 36.3 | 24.5 / 43.3 |
+| To one client, 8 / 30 (kB/s) | 212 / 570 | 199 / 502 | 221 / 580 |
+| Of it the fire's, 8 / 30 (kB/s) | 151 / 509 | 139 / 442 | 161 / 520 |
+| Client taking the rounds in, 8 / 30 (ms a second) | 0.41 / 1.05 | 0.32 / 0.77 | 0.39 / 0.88 |
+| Rounds fired a second, 8 / 30 | 132 / 494 | 132 / 494 | 163 / 608 |
+
+| Run 52228451437, 5 repeats, a slower machine | Today, 640 | The announcement alone (#390), 640 | With #589, 850 |
+|---|---|---|---|
+| Server step, 8 / 30 firing (ms) | 12.16 ± 0.18 / 23.76 ± 0.20 | 12.04 ± 0.14 / 23.44 ± 0.17 | **12.62 ± 0.24 / 26.79 ± 0.22** |
+| Longest step, 8 / 30 (ms) | 30.1 / 46.5 | 27.4 / 44.6 | 31.1 / 55.5 |
+| Steps a second held, 30 firing (of 32) | 30.4 | 30.7 | 27.9 |
+| The fire's bytes, 8 / 30 (kB/s) | 149 / 489 | 136 / 444 | 153 / 463 |
+
+1. **The announcement meets the condition.** At the same rate the step costs what it did or slightly less, the fire's bytes fall by about a tenth, the client's intake by about a quarter, and some 1,400 lines go.
+2. **The rate does not come free.** 850 a minute costs 0.5 ms a step with 8 tanks firing and 2.3 to 3.0 ms with all 30, more than the spread. It is the price of about a quarter more rounds in flight: the new code at 640 costs what today's does. On the slower machine a match with all 30 firing falls behind its clock already today, and further at 850.
+3. **Start and stop would not save it.** The server flies every round in every design. It would save the announcements only: 7 kB/s with 8 tanks firing at 640 a minute, 9 at 850; 25 and 32 with all 30 (DERIVED, 50 and 53 B a round).
+4. **Section 2 is wrong about the rest.** The fire's bytes that are not announcements come to 0.8 to 1 kB a round (DERIVED from the table), not the 103 to 169 B of one path. What they consist of is not measured.
+
+Not covered: loss in a full match (section 7 has it for one client), real distance to the server, falling houses during the fire.
