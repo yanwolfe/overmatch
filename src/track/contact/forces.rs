@@ -35,8 +35,6 @@ use crate::track::oracle::DepthOracle;
 use crate::track::oracle::TerrainContact;
 use crate::track::oracle::TerrainOracle;
 
-#[cfg(feature = "bitprobe")]
-use crate::bitprobe::{ContactInputProbe, ElementOutputProbe};
 use crate::track::route::{polyline_len, resample_loop};
 
 /// The grip law's shared data, admitted before contact construction. Architecture section 5a owns
@@ -368,8 +366,7 @@ pub struct ForceParams {
     /// envelope→rest band is what carries the hull, and the authored rest pose is the
     /// flat-ground equilibrium when the stiffness is calibrated to it. The LAW reads the
     /// per-position [`SideInput::travel`] profile (whose road-wheel peak is this value);
-    /// this scalar is the calibrated vehicle datum it derives from, kept here as telemetry
-    /// (the bitprobe startup digest echoes it).
+    /// this scalar is the calibrated vehicle datum it derives from.
     pub free_travel: f32,
     /// Support spring (N/m per metre of contacting belt) and damping (N·s/m per metre).
     pub support_stiffness_per_m: f32,
@@ -776,12 +773,6 @@ pub struct SideReport {
     /// The rolling resistance its contacts apply to a hull travelling forward past the fade
     /// (N, world): each contact's [`BeltContact::rolling_force`] unfaded, `-long_dir r N`.
     pub rolling_budget: Vec3,
-    /// Material-station depth probes; surface quadrature casts are not recorded.
-    #[cfg(feature = "bitprobe")]
-    pub(crate) bitprobe_contacts: Vec<ContactInputProbe>,
-    /// Per-station/column post-update load, slip, force and shear state. Measurement builds only.
-    #[cfg(feature = "bitprobe")]
-    pub(crate) bitprobe_elements: Vec<ElementOutputProbe>,
 }
 
 /// Integrate `max(0, pen(x))` over one linear piece of a pressure profile: `pen` runs
@@ -825,14 +816,8 @@ pub fn read<O: TerrainOracle>(
         params: params.clone(),
         affine,
         element_len: input.count * input.columns.samples().len(),
-        #[cfg(feature = "bitprobe")]
-        lateral_points: input.columns.samples().len(),
         bearings: Vec::new(),
         rise: Vec::new(),
-        #[cfg(feature = "bitprobe")]
-        bitprobe_contacts: Vec::new(),
-        #[cfg(feature = "bitprobe")]
-        bitprobe_elements: Vec::new(),
     };
     collect_bearings(input, params, oracle, pieces, &mut reading);
     reading
@@ -847,16 +832,10 @@ pub struct SideReading {
     affine: Affine3A,
     /// The grip slabs' length: stations × lateral points.
     element_len: usize,
-    #[cfg(feature = "bitprobe")]
-    lateral_points: usize,
     /// In station, column and patch order.
     bearings: Vec<Bearing>,
     /// Every link with a footprint, in station order: a hull-fixed face rises zero.
     rise: Vec<LinkRise>,
-    #[cfg(feature = "bitprobe")]
-    bitprobe_contacts: Vec<ContactInputProbe>,
-    #[cfg(feature = "bitprobe")]
-    bitprobe_elements: Vec<ElementOutputProbe>,
 }
 
 /// One patch a station column bears on, as [`read`] found it.
@@ -885,8 +864,6 @@ struct Bearing {
     elastic_length_m: f32,
     mobility: f32,
     rolling: f32,
-    #[cfg(feature = "bitprobe")]
-    probe_index: usize,
 }
 
 impl Bearing {
@@ -981,14 +958,8 @@ impl SideReading {
             params,
             affine,
             element_len,
-            #[cfg(feature = "bitprobe")]
-            lateral_points,
             bearings,
             rise: _,
-            #[cfg(feature = "bitprobe")]
-            bitprobe_contacts,
-            #[cfg(feature = "bitprobe")]
-            bitprobe_elements,
         } = self;
         let sizes = [
             elements.strain.len(),
@@ -1003,10 +974,6 @@ impl SideReading {
         let elements_mode = params.grip.is_some();
         let mut report = SideReport {
             state,
-            #[cfg(feature = "bitprobe")]
-            bitprobe_contacts,
-            #[cfg(feature = "bitprobe")]
-            bitprobe_elements,
             ..Default::default()
         };
         let (cols, held) = load_bearings(
@@ -1016,19 +983,11 @@ impl SideReading {
             vel_at,
             state.speed,
             elements_mode,
-            &mut report,
         );
         let grips = match &params.grip {
             Some(grip) => update_grip_elements(&cols, &held, elements, grip, dt, element_len),
             None => Vec::new(),
         };
-        #[cfg(feature = "bitprobe")]
-        for output in &mut report.bitprobe_elements {
-            let element = output.material as usize * lateral_points + output.column as usize;
-            output.strain = elements.strain[element];
-            output.slid = elements.slid[element];
-            output.dwell = u32::from(elements.dwell[element]);
-        }
         let (elem_sum, belt_reaction) = emit_contact_forces(
             &mut report,
             &cols,
@@ -1137,26 +1096,6 @@ fn probe_depths<O: TerrainOracle>(
     ];
     *previous = Some((probe_key(points[2], out, reach[2]), depths[2]));
     depths
-}
-
-/// Fold one support patch into its element's probe record: the load-weighted point, the loads
-/// and the normal. Measurement builds only.
-#[cfg(feature = "bitprobe")]
-fn probe_patch(
-    output: &mut ElementOutputProbe,
-    (p, normal): (Vec3, Vec3),
-    (load, load_elastic): (f32, f32),
-) {
-    if output.load == 0.0 {
-        output.point = p;
-        output.normal = normal;
-    } else {
-        let share = load / (output.load + load);
-        output.point = output.point.lerp(p, share);
-        output.normal = output.normal.lerp(normal, share);
-    }
-    output.load += load;
-    output.load_elastic += load_elastic;
 }
 
 /// A patch's support load (N): the spring on its profile `area` (m²) and the damper on normal
@@ -1292,30 +1231,6 @@ fn collect_bearings<O: TerrainOracle>(
                 out,
                 travel.map(|travel| params.probe_reach + travel),
             );
-            #[cfg(feature = "bitprobe")]
-            let probe_index = {
-                let (query_a, query_m, query_b) =
-                    (ca + face_a, (ca + cb) / 2.0 + face_m, cb + face_b);
-                let material = material(i);
-                reading.bitprobe_contacts.push(ContactInputProbe {
-                    station: i as u32,
-                    material: material as u32,
-                    column: ci as u32,
-                    query_a,
-                    query_m,
-                    query_b,
-                    out,
-                    reach: params.probe_reach,
-                    depths: pen,
-                });
-                reading.bitprobe_elements.push(ElementOutputProbe {
-                    station: i as u32,
-                    material: material as u32,
-                    column: ci as u32,
-                    ..Default::default()
-                });
-                reading.bitprobe_elements.len() - 1
-            };
             let ascending = samples[0].0 < samples[samples.len() - 1].0;
             let strip = column_strip(lateral, (share, weight), ascending);
             share += weight;
@@ -1371,8 +1286,6 @@ fn collect_bearings<O: TerrainOracle>(
                     elastic_length_m: surface.elastic_length_m,
                     mobility: surface.mobility,
                     rolling: surface.rolling,
-                    #[cfg(feature = "bitprobe")]
-                    probe_index,
                 });
             }
         }
@@ -1392,7 +1305,6 @@ fn load_bearings<'a>(
     vel_at: impl Fn(Vec3) -> Vec3,
     belt_speed: f32,
     elements_mode: bool,
-    report: &mut SideReport,
 ) -> (Vec<ColumnContact<'a>>, Vec<(usize, f32)>) {
     let mut cols: Vec<ColumnContact> = Vec::with_capacity(bearings.len());
     let mut held: Vec<(usize, f32)> = Vec::new();
@@ -1402,12 +1314,6 @@ fn load_bearings<'a>(
         let vel = hull_vel - b.surface_velocity;
         let load_elastic = b.weight * params.support_stiffness_per_m * b.area * b.engage;
         let load = b.load(params, hull_vel);
-        #[cfg(feature = "bitprobe")]
-        probe_patch(
-            &mut report.bitprobe_elements[b.probe_index],
-            (p, normal),
-            (load, load_elastic),
-        );
         if load <= 0.0 {
             if elements_mode && load_elastic > 0.0 {
                 held.push((b.element, load_elastic));
@@ -1431,8 +1337,6 @@ fn load_bearings<'a>(
             travel_speed: vel.dot(long_dir),
         });
     }
-    #[cfg(not(feature = "bitprobe"))]
-    let _ = report;
     (cols, held)
 }
 
@@ -1816,15 +1720,6 @@ fn emit_contact_forces(
             collider: c.bearing.collider,
             mu: c.bearing.mu,
         });
-        #[cfg(feature = "bitprobe")]
-        {
-            let output = &mut report.bitprobe_elements[c.bearing.probe_index];
-            output.active = true;
-            output.slip_long = c.slip_long;
-            output.slip_lat = c.slip_lat;
-            output.f_long += f_long;
-            output.f_lat += f_lat;
-        }
     }
     (elem_sum, belt_reaction)
 }
@@ -1857,8 +1752,6 @@ mod tests {
                 elastic_length_m,
                 mobility: 0.0,
                 rolling: 0.0,
-                #[cfg(feature = "bitprobe")]
-                probe_index: 0,
             }
         }
     }
@@ -1879,17 +1772,6 @@ mod tests {
                 travel_speed: 0.0,
             }
         }
-    }
-
-    /// Force traces reconstruct the support resultant from total load and mean normal.
-    /// FIXTURE: two perpendicular surface patches carrying 2 and 3 N.
-    #[cfg(feature = "bitprobe")]
-    #[test]
-    fn a_probe_preserves_the_sum_of_its_patch_support_vectors() {
-        let mut output = ElementOutputProbe::default();
-        probe_patch(&mut output, (Vec3::ZERO, Vec3::Y), (2.0, 2.0));
-        probe_patch(&mut output, (Vec3::ZERO, Vec3::X), (3.0, 3.0));
-        assert!((output.normal * output.load - (Vec3::Y * 2.0 + Vec3::X * 3.0)).length() < 1e-6);
     }
 
     /// Force and view material identities must remain a permutation across the entire admitted
@@ -2041,12 +1923,11 @@ mod tests {
         report
     }
 
-    /// Every collocation depth keeps the uncached oracle's exact bits, while neighbouring
-    /// straight links cast their shared pin once. Driving relies on unchanged support arithmetic;
-    /// direction or travel changes must prevent reuse. The closed pad is fixture geometry.
-    #[cfg(feature = "bitprobe")]
+    /// A link's depths keep the uncached oracle's exact bits, and a neighbour in line with it casts
+    /// their shared pin once. Driving relies on unchanged support arithmetic; another direction or
+    /// reach at the pin must cast it again. Fixture: links end to end, rising off flat ground.
     #[test]
-    fn shared_pin_probes_are_cast_once_without_changing_any_depth_bits() {
+    fn a_shared_pin_is_cast_once_without_changing_any_depth_bits() {
         struct CountedGround {
             calls: std::cell::Cell<usize>,
         }
@@ -2061,57 +1942,27 @@ mod tests {
                 FlatGround { surface_y: 0.0 }.contact_along(station, out, reach)
             }
         }
-        let loop_pts = spring_pad(0.02);
-        let input = SideInput {
-            loop_pts: &loop_pts,
-            count: 25,
-            plane_x: 0.0,
-            columns: TEST_COLUMNS.into(),
-            travel: TravelField { knots: &PAD_TRAVEL },
+        let oracle = CountedGround {
+            calls: std::cell::Cell::new(0),
         };
-        for phase in [0.0, 0.13] {
-            let oracle = CountedGround {
-                calls: std::cell::Cell::new(0),
-            };
-            let report = read(
-                &input,
-                SideState {
-                    phase,
-                    ..SideState::default()
-                },
-                Affine3A::IDENTITY,
-                &rig_params(),
-                &oracle,
-                &RubbleBodies::default(),
-            )
-            .settle(
-                DT,
-                |_| Vec3::ZERO,
-                &mut GripElements::for_stations(input.count, 3),
-            );
-            // CountedGround counts scalar profile casts; the contact query is separate.
-            let raw = report.bitprobe_contacts.len() * 3;
-            assert!(
-                oracle.calls.get() < raw,
-                "straight neighbours must share their pin casts"
-            );
-            for contact in &report.bitprobe_contacts {
-                for (point, depth) in [contact.query_a, contact.query_m, contact.query_b]
-                    .into_iter()
-                    .zip(contact.depths)
-                {
-                    let expected = FlatGround { surface_y: 0.0 }.depth_along(
-                        point,
-                        contact.out,
-                        contact.reach,
-                    );
-                    assert_eq!(depth.to_bits(), expected.to_bits());
-                }
+        let pins = |link: usize| {
+            [0.0, 0.5, 1.0].map(|along| Vec3::new(0.1, 0.03, 0.13) * (link as f32 + along))
+        };
+        let tilted = Vec3::new(0.0, -1.0, 0.2).normalize();
+        let mut previous = None;
+        for (points, out, reach, casts) in [
+            (pins(0), Vec3::NEG_Y, 0.3, 3),
+            (pins(1), Vec3::NEG_Y, 0.3, 2),
+            (pins(2), tilted, 0.3, 3),
+            (pins(3), tilted, 0.4, 3),
+        ] {
+            oracle.calls.set(0);
+            let depths = probe_depths(&mut previous, &oracle, points, out, [reach; 3]);
+            assert_eq!(oracle.calls.get(), casts, "{points:?} along {out}");
+            for (point, depth) in points.into_iter().zip(depths) {
+                let alone = FlatGround { surface_y: 0.0 }.depth_along(point, out, reach);
+                assert_eq!(depth.to_bits(), alone.to_bits());
             }
-            println!(
-                "MEASURED fixture terrain casts at phase {phase}: before={raw} after={}",
-                oracle.calls.get()
-            );
         }
     }
 

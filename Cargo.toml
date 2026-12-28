@@ -64,7 +64,6 @@ winit = "0.30"
 # `PresentMode` — neither of which bevy re-exports. No features: bevy enables what the backend needs.
 wgpu = { version = "30.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
-flate2 = { version = "1", optional = true }
 bevy_egui = { version = "0.43", optional = true }
 # Named by no code: it fixes bevy_winit's feature set across builds. bevy_egui asks for its default
 # features, bevy does not, so without this line a `dev_ui` build hashes bevy_winit differently and
@@ -155,7 +154,6 @@ audio = [
     "dep:fixed-resample",
     "dep:audioadapter-buffers",
 ]
-bitprobe = ["dep:flate2"]
 dev_ui = ["dep:bevy_egui"]
 
 # The one home for lint policy, for every package of the workspace (each opts in with
@@ -200,12 +198,6 @@ test = false
 name = "asset_verify"
 path = "src/bin/asset_verify.rs"
 test = false
-
-[[bin]]
-name = "bitprobe"
-path = "src/bin/bitprobe.rs"
-test = false
-required-features = ["bitprobe"]
 
 [[bin]]
 name = "ballistic_fuzzer"

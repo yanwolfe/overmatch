@@ -248,19 +248,6 @@ impl Geared {
             Detent::Tight => tight,
         }
     }
-
-    #[cfg(feature = "bitprobe")]
-    pub(super) fn startup(&self, out: &mut crate::bitprobe::StartupBuilder) {
-        out.f32(
-            "transmission.steering.crank_ratio.tight",
-            self.crank_ratio.0,
-        );
-        out.f32("transmission.steering.crank_ratio.wide", self.crank_ratio.1);
-        out.f32("transmission.steering.capacity_n", self.capacity_n);
-        if let Some(rating) = self.neutral_hold_n {
-            out.f32("transmission.steering.neutral_hold_n", rating);
-        }
-    }
 }
 
 #[cfg(test)]

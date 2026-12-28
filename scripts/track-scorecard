@@ -4,5 +4,5 @@
 set -eu
 cd "$(dirname "$0")/.."
 export OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=headless
-exec scripts/serial-cargo test --lib --features dev_ui,bitprobe \
+exec scripts/serial-cargo test --lib --features dev_ui \
     headless_test::track_scorecard::track_scorecard -- --ignored --nocapture

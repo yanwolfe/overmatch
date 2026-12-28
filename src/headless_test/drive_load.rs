@@ -3,9 +3,11 @@
 //! outcomes.
 
 use super::*;
-use crate::bitprobe::TransmissionProbe;
-use crate::track::sim::{TankTransmission, TrackContacts, TrackDrive, TrackGripEffect};
-use crate::track::transmission::{DriveSupply, price_driver_force};
+use crate::track::driver::{DriverSense, Sensed};
+use crate::track::sim::{DrivetrainStep, TankTransmission, TrackContacts, TrackDrive};
+use crate::track::transmission::{
+    ClutchState, DriveSupply, TransmissionReport, price_driver_force,
+};
 
 /// Independent force-balance inverse for a freely motoring, unclamped drivetrain.
 /// The positive root includes the ground law's linear rolling fade; a root beyond the
@@ -43,15 +45,6 @@ pub(crate) fn coast_equilibrium(
     .then_some(speed)
 }
 
-struct Landing {
-    gear: u8,
-    price: f32,
-    speed: f32,
-    first_delivery: Option<f32>,
-    delivery: Vec<f32>,
-    terms: Vec<[f32; 4]>,
-}
-
 /// `n`, minimum, median, 95th percentile and maximum of `values`, or `none`.
 fn summary(values: &[f32]) -> String {
     if values.is_empty() {
@@ -69,198 +62,19 @@ fn summary(values: &[f32]) -> String {
     )
 }
 
+/// What the Driver felt as the last tick opened, once its ledger reads.
+fn sensed(app: &App, tank: Entity) -> Option<Sensed> {
+    app.world().get::<DriverSense>(tank).unwrap().reading
+}
+
 /// The sensed resistance this tick (N), when the Driver has a reading.
 fn sensed_resistance(app: &App, tank: Entity) -> Option<f32> {
-    let p = probe(app, tank);
-    p.sensed.then_some(p.sensed_resistance_n)
+    sensed(app, tank).map(|felt| felt.resistance)
 }
 
-#[derive(Default)]
-struct Measurements {
-    /// Sensed resistance over every tick, and split by cut.
-    resist: Vec<f32>,
-    resist_coupled: Vec<f32>,
-    resist_cut: Vec<f32>,
-    gaps: Vec<f32>,
-    residuals: Vec<f32>,
-    landing_speed_errors: Vec<f32>,
-    pending: Option<Landing>,
-    was_shifting: bool,
-    last_gear: u8,
-}
-
-impl Measurements {
-    fn finish_landing(&mut self) {
-        let Some(landing) = self.pending.take() else {
-            return;
-        }; // No cut observed yet.
-        if landing.delivery.is_empty() {
-            return;
-        } // Another cut overtook coupling settlement.
-        let mean = landing.delivery.iter().map(|x| f64::from(*x)).sum::<f64>() as f32
-            / landing.delivery.len() as f32;
-        let gap = landing.price - mean;
-        self.gaps.push(gap);
-        let means: [f32; 4] = std::array::from_fn(|i| {
-            landing.terms.iter().map(|t| t[i] as f64).sum::<f64>() as f32
-                / landing.terms.len() as f32
-        });
-        println!(
-            "MEASURED decomposition gear={} forecast_gap_n={gap:.6} speed_n={:.6} crank_n={:.6} inertia_n={:.6} residual_n={:.6}",
-            landing.gear, means[0], means[1], means[2], means[3]
-        );
-        println!(
-            "MEASURED sustained_landing gear={} predicted_force_n={:.6} first_delivery_n={:.6} mean_delivery_n={mean:.6} gap_n={gap:.6} samples={}",
-            landing.gear,
-            landing.price,
-            landing
-                .first_delivery
-                .expect("coupled samples follow the first coupled tick"),
-            landing.delivery.len()
-        );
-    }
-
-    fn tick(&mut self, app: &App, tank: Entity) {
-        use crate::track::transmission::ClutchState;
-        let probe = probe(app, tank);
-        if probe.sensed {
-            self.resist.push(probe.sensed_resistance_n);
-            if probe.shifting {
-                self.resist_cut.push(probe.sensed_resistance_n);
-            } else {
-                self.resist_coupled.push(probe.sensed_resistance_n);
-            }
-        }
-        let drivetrain = kind_of(app.world(), tank).drivetrain();
-        let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|landing| landing.gear != state.gear)
-        {
-            // A parked C3 preselection pays no cut and is not a landing in the previous gear.
-            self.finish_landing();
-        }
-        if probe.shifting && (!self.was_shifting || state.gear != self.last_gear) {
-            self.finish_landing();
-            let speed = probe.sensed_speed
-                - probe.sensed_resistance_n
-                    * f32::from(drivetrain.trans().shift_ticks.get())
-                    * crate::sim_tick::SIM_STEP.dt()
-                    / drivetrain.landing_mass();
-            let price = price_driver_force(
-                drivetrain.trans(),
-                DriveSupply::WHOLE,
-                speed,
-                probe.gear_reduction,
-                1.0,
-                state.clutch,
-            );
-            self.pending = Some(Landing {
-                gear: state.gear,
-                price,
-                speed,
-                first_delivery: None,
-                delivery: Vec::new(),
-                terms: Vec::new(),
-            });
-        }
-        if !probe.shifting
-            && probe.engaged
-            && let Some(landing) = &mut self.pending
-        {
-            assert_eq!(
-                landing.gear, state.gear,
-                "price and delivery must name the same landing gear"
-            );
-            // The delivery a price prices is the clutch's. The probe's whole delivered force also
-            // carries the side stops and the crank-speed ceiling, rows no price claims: a landing
-            // the one-way stops catch rolling back delivers their sliding rating beside it.
-            let delivered = probe.clutch_force_n;
-            if landing.first_delivery.is_none() {
-                landing.first_delivery = Some(delivered);
-                self.landing_speed_errors
-                    .push(probe.shaft_speed - landing.speed);
-            }
-            let tp = drivetrain.trans();
-            let target = match state.clutch {
-                ClutchState::Out => unreachable!("an engaged probe has a coupled clutch"),
-                ClutchState::Slip => tp.launch_omega(probe.throttle.abs()),
-                ClutchState::In => {
-                    (probe.next_speeds[0] + probe.next_speeds[1]) * 0.5 * probe.direction * probe.k
-                }
-            };
-            // Resolution: one rpm distinguishes spool/lock transients from a settled coupling,
-            // matching the public crank readout. Observe one whole interruption's coupled ticks.
-            if (state.omega_e - target).abs() <= crate::track::transmission::RPM_TO_RAD {
-                landing.delivery.push(delivered);
-                let tick_price = probe.priced_force_n;
-                let crank_price = probe.tau_free.min(tp.clutch_capacity) * probe.k;
-                let acceleration = (probe.omega_integrated - probe.omega_pre) / probe.dt;
-                let inertial_price = (probe.tau_free - tp.engine_inertia * acceleration)
-                    .min(tp.clutch_capacity)
-                    * probe.k;
-                // The residual's own bound, the rounding of the solved crank speed at the belt:
-                // `J·k·ulp(ω)/(2h)` (`driver.ron`, `crank_roundoff_share`).
-                let omega = probe.omega_integrated.abs();
-                let ulp = f32::from_bits(omega.to_bits() + 1) - omega;
-                let bound = tp.engine_inertia * probe.k * ulp / (2.0 * probe.dt);
-                println!(
-                    "MEASURED instantaneous gear={} forecast_n={:.6} speed_n={:.6} crank_n={:.6} inertia_n={:.6} residual_n={:.6} residual_over_bound={:.4}",
-                    landing.gear,
-                    landing.price - delivered,
-                    landing.price - tick_price,
-                    tick_price - crank_price,
-                    crank_price - inertial_price,
-                    inertial_price - delivered,
-                    (inertial_price - delivered).abs() / bound
-                );
-                self.residuals.push(inertial_price - delivered);
-                landing.terms.push([
-                    landing.price - tick_price,
-                    tick_price - crank_price,
-                    crank_price - inertial_price,
-                    inertial_price - delivered,
-                ]);
-            }
-            if landing.delivery.len() >= usize::from(tp.shift_ticks.get()) {
-                self.finish_landing();
-            }
-        }
-        self.was_shifting = probe.shifting;
-        self.last_gear = state.gear;
-    }
-
-    fn report(
-        &mut self,
-        label: &str,
-        expected: f32,
-        weight: f32,
-        tp: &crate::track::transmission::TransmissionParams,
-        settled: &mut usize,
-    ) {
-        self.finish_landing();
-        let margin = crate::track::transmission::DriverResolution::load().margin_n(tp);
-        assert!(
-            self.residuals
-                .iter()
-                .all(|gap| gap.is_finite() && gap.abs() < margin),
-            "the deadband M must cover the same-instant numerical residual"
-        );
-        *settled += self.residuals.len();
-        self.residuals.clear();
-        println!(
-            "MEASURED landing {label}: weight_n={weight:.6} sustained_gap_n[{}] landing_speed_error_m_s[{}]",
-            summary(&self.gaps),
-            summary(&self.landing_speed_errors)
-        );
-        println!(
-            "MEASURED sensed {label}: expected_n={expected:.6} R[{}] R_coupled[{}] R_cut[{}]",
-            summary(&self.resist),
-            summary(&self.resist_coupled),
-            summary(&self.resist_cut)
-        );
-    }
+/// The tank's transmission as the last tick left it.
+fn transmission(app: &App, tank: Entity) -> crate::track::transmission::TransmissionState {
+    app.world().get::<TankTransmission>(tank).unwrap().0
 }
 
 /// Every paid cut of one drive, held to the rules its construction states (architecture §5a): a
@@ -281,7 +95,7 @@ struct Cuts {
     since: Option<usize>,
     /// The gear and clutch the last driven tick left, which the next choice starts from.
     gear: u8,
-    clutch: crate::track::transmission::ClutchState,
+    clutch: ClutchState,
 }
 
 impl Cuts {
@@ -292,7 +106,7 @@ impl Cuts {
             open: 0,
             since: None,
             gear: 0,
-            clutch: crate::track::transmission::ClutchState::Out,
+            clutch: ClutchState::Out,
         }
     }
 
@@ -301,9 +115,8 @@ impl Cuts {
         let drivetrain = kind_of(app.world(), tank).drivetrain();
         let tp = drivetrain.trans();
         let window = usize::from(tp.shift_ticks.get());
-        let p = probe(app, tank);
-        let state = app.world().get::<TankTransmission>(tank).unwrap().0;
-        if !p.shifting {
+        let state = transmission(app, tank);
+        if !report(app, tank).shifting {
             if self.open > 0 {
                 assert_eq!(self.open, window, "a cut lasts one shift");
                 self.open = 0;
@@ -315,7 +128,7 @@ impl Cuts {
             (self.gear, self.clutch) = (state.gear, state.clutch);
             return;
         }
-        assert!(!p.engaged, "a cut opens the clutch");
+        assert_eq!(state.clutch, ClutchState::Out, "a cut opens the clutch");
         self.open += 1;
         if self.open > 1 {
             return;
@@ -336,16 +149,16 @@ impl Cuts {
         if new > old {
             return;
         }
-        assert!(p.sensed, "a cut is chosen on a reading");
+        let felt = sensed(app, tank).expect("a cut is chosen on a reading");
         let (ladder, dir) = if state.reverse {
             (&tp.gears_rev, -1.0)
         } else {
             (&tp.gears_fwd, 1.0)
         };
         let ratio = |gear: u8| ladder[usize::from(gear - 1)];
-        let speed = (dir * p.sensed_speed).max(0.0);
+        let speed = (dir * felt.speed).max(0.0);
         let landing = (speed
-            - dir * p.sensed_resistance_n * f32::from(tp.shift_ticks.get())
+            - dir * felt.resistance * f32::from(tp.shift_ticks.get())
                 / FIXED_TICKS_PER_SECOND as f32
                 / drivetrain.landing_mass())
         .max(0.0);
@@ -391,11 +204,9 @@ fn settled_on_grade(angle: f32) -> (BootedSim, Entity, Quat) {
     (app, tank, rotation)
 }
 
-fn probe(app: &App, tank: Entity) -> TransmissionProbe {
-    app.world()
-        .get::<TrackGripEffect>(tank)
-        .unwrap()
-        .transmission_probe
+/// The drive train's report on the last tick.
+fn report(app: &App, tank: Entity) -> TransmissionReport {
+    app.world().get::<DrivetrainStep>(tank).unwrap().report
 }
 
 /// Fixture placement resets the complete rig, never a production spawn path. The rest height,
@@ -442,98 +253,6 @@ pub(super) fn place(
         );
 }
 
-/// The Driver's ledger on each declared ground's flat, from rest and from top gear, printed beside
-/// nominal weight times the ground's rolling coefficient: the readings are observations of the
-/// ride, and the ledger's own arithmetic is held by `resistance_is_unchanged_through_a_paid_cut`.
-/// Every coupled landing's same-instant residual, the f32 rounding of the solved crank speed, stays
-/// inside M, which is that rounding's bound; no particular ground, vehicle or gear is a pass
-/// condition. Fixture: uniform flat ground, rest/top-gear entry, full command for 40 simulated
-/// seconds, last-second observation.
-#[test]
-fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
-    let mut settled = 0;
-    for (name, ground) in crate::ground_types::GroundTypes::load_shipped().types {
-        let (mut app, tank) = booted_offline_sim();
-        {
-            let mut track = app
-                .world_mut()
-                .resource_mut::<crate::track::terrain::TrackField>();
-            let field = track.field.take().unwrap();
-            track.field = Some(
-                field.with_ground(Some(crate::ground_field::GroundField::uniform(
-                    ground.contact(),
-                ))),
-            );
-        }
-        face_positive_z(&mut app, tank);
-        let start = app
-            .world()
-            .get::<avian3d::prelude::Position>(tank)
-            .unwrap()
-            .0;
-        let weight = kind_of(app.world(), tank).sheet().mass * crate::track::derive::G;
-        for rolling in [false, true] {
-            let params = kind_of(app.world(), tank).drivetrain().trans();
-            let (speed, gear) = if rolling {
-                (params.governed_speed(false), params.gears_fwd.len() as u8)
-            } else {
-                (0.0, 1)
-            };
-            place(
-                &mut app,
-                tank,
-                start,
-                Quat::from_rotation_y(std::f32::consts::PI),
-                speed,
-                gear,
-            );
-            let mut measurements = Measurements::default();
-            let mut launch_tick = None;
-            let mut initial_launch_tick = None;
-            // Fixture: elapsed simulation time to 2 m/s, measured on every declared ground.
-            for tick in 0..40 * FIXED_TICKS_PER_SECOND {
-                drive_tick(&mut app, tank, 1.0, 0.0);
-                measurements.tick(&app, tank);
-                let speed = app
-                    .world()
-                    .get::<avian3d::prelude::LinearVelocity>(tank)
-                    .unwrap()
-                    .0
-                    .length();
-                if !rolling && initial_launch_tick.is_none() && speed >= 0.5 {
-                    initial_launch_tick = Some(tick + 1);
-                }
-                if !rolling && launch_tick.is_none() && speed >= 2.0 {
-                    launch_tick = Some(tick + 1);
-                }
-                if tick < 39 * FIXED_TICKS_PER_SECOND {
-                    measurements.resist.clear();
-                }
-            }
-            if !rolling {
-                println!(
-                    "MEASURED launch {name}: time_to_0_5_m_s={:?} time_to_2_m_s={:?}",
-                    initial_launch_tick.map(|ticks| ticks as f32 / FIXED_TICKS_PER_SECOND as f32),
-                    launch_tick.map(|ticks| ticks as f32 / FIXED_TICKS_PER_SECOND as f32)
-                );
-            }
-            let expected = ground.contact().rolling_at(nominal_pressure(&app, tank)) * weight;
-            let tp = kind_of(app.world(), tank).drivetrain().trans();
-            measurements.report(
-                &format!("{name} rolling={rolling}"),
-                expected,
-                weight,
-                tp,
-                &mut settled,
-            );
-        }
-    }
-    assert!(
-        settled > 0,
-        "an instrument that settled no same-instant sample measured nothing"
-    );
-}
-
 /// The ledger closes on an incline: a rolling hull feels `W sin θ + c_rr W cos θ` along its
 /// heading whether it gains or loses speed, the gear law's one reading of the world. Parked, the contact law's
 /// rolling fade leaves the grade alone. Each cut the launch and the rolling entry pay keeps its
@@ -542,8 +261,7 @@ fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
 /// owes progress only on a grade its ground and drivetrain can carry. Extending the faces isolates
 /// their support from the flat slab and short course crests.
 #[test]
-fn sensed_resistance_and_landing_gaps_on_the_course() {
-    let mut settled = 0;
+fn a_rolling_hull_feels_its_incline_and_a_capable_launch_climbs() {
     // DERIVED: a launch is capable while grip carries the grade and the rolling load,
     // `tan θ < μ − r`; a fixture grade past that is no capable launch on this ground.
     let ground = crate::ground_types::GroundTypes::load_shipped()
@@ -568,11 +286,9 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
         let pull = tp.torque_at(tp.peak_torque_rpm).min(tp.clutch_capacity) * tp.gears_fwd[0]
             / tp.sprocket_radius;
         let capable = angle.tan() < ground.grip - rolling && pull > expected;
-        let mut measurements = Measurements::default();
         let mut parked = Vec::new();
         for _ in 0..crate::sim_tick::seconds(1) {
             drive_tick(&mut app, tank, 0.0, 0.0);
-            measurements.tick(&app, tank);
             parked.extend(sensed_resistance(&app, tank));
         }
         println!(
@@ -615,25 +331,22 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
         let (mut launch_coupled, mut launch_cut) = (Vec::new(), Vec::new());
         for tick in 0..30 * FIXED_TICKS_PER_SECOND {
             drive_tick(&mut app, tank, 1.0, 0.0);
-            let p = probe(&app, tank);
+            let (p, state) = (report(&app, tank), transmission(&app, tank));
             // The launch gear is the one the clutch first engages; a fresh placement has felt
             // nothing on its first tick.
-            if launch_gear == 0 && p.engaged {
-                launch_gear = app.world().get::<TankTransmission>(tank).unwrap().0.gear;
+            if launch_gear == 0 && state.clutch != ClutchState::Out {
+                launch_gear = state.gear;
             }
             // The first second holds the launch's own slip; the rest is the run-up.
-            if p.sensed && tick >= FIXED_TICKS_PER_SECOND {
+            if tick >= FIXED_TICKS_PER_SECOND {
                 if p.shifting {
-                    launch_cut.push(p.sensed_resistance_n);
+                    launch_cut.extend(sensed_resistance(&app, tank));
                 } else {
-                    launch_coupled.push(p.sensed_resistance_n);
+                    launch_coupled.extend(sensed_resistance(&app, tank));
                 }
             }
             cuts.tick(&app, tank);
-            slip_ticks += usize::from(
-                app.world().get::<TankTransmission>(tank).unwrap().0.clutch
-                    == crate::track::transmission::ClutchState::Slip,
-            );
+            slip_ticks += usize::from(state.clutch == ClutchState::Slip);
             minimum = minimum.min(p.next_speeds[0]).min(p.next_speeds[1]);
             if degrees == 20.0 && capable {
                 // Fixture: S2's specified class witness.
@@ -641,8 +354,7 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
                     p.next_speeds
                         .iter()
                         .all(|v| *v >= -crate::track::transmission::park_engage_speed()),
-                    "a supported launch must not roll against intent: tick={tick} speeds={:?} next={:?} forces={:?}",
-                    p.speeds,
+                    "a supported launch must not roll against intent: tick={tick} next={:?} forces={:?}",
                     p.next_speeds,
                     p.forces
                 );
@@ -691,17 +403,17 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
         let mut entry_cuts = Cuts::at(1.0);
         for _ in 0..crate::sim_tick::seconds(8) {
             drive_tick(&mut app, tank, 1.0, 0.0);
-            measurements.tick(&app, tank);
             entry_cuts.tick(&app, tank);
-            let p = probe(&app, tank);
-            if p.sensed && !p.shifting {
+            if let Some(resistance) = sensed_resistance(&app, tank)
+                && !report(&app, tank).shifting
+            {
                 let heading = app
                     .world()
                     .get::<avian3d::prelude::Rotation>(tank)
                     .unwrap()
                     .0
                     * Vec3::NEG_Z;
-                rolling_entry.push(p.sensed_resistance_n - expected * uphill.dot(heading));
+                rolling_entry.push(resistance - expected * uphill.dot(heading));
             }
         }
         rolling_entry.sort_by(f32::total_cmp);
@@ -718,19 +430,7 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
             median.abs() < allowance,
             "a rolling hull must feel its incline whatever its acceleration: off by {median} of {expected}"
         );
-        let tp = kind_of(app.world(), tank).drivetrain().trans();
-        measurements.report(
-            &format!("course {degrees} degrees"),
-            expected,
-            weight,
-            tp,
-            &mut settled,
-        );
     }
-    assert!(
-        settled > 0,
-        "an instrument that settled no same-instant sample measured nothing"
-    );
 }
 
 /// The game's driving model, game state only: a gear its pedal cannot hold steps down. At part pedal
@@ -739,13 +439,12 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
 /// stalls; the Driver relies on judging the engaged gear on its pedal to leave that crawl. Each cut
 /// keeps its construction's rules ([`Cuts`]). Mutant: without the verdict on the engaged gear, the
 /// entry gear slows into the catch's band and crawls carried for the whole drive. When it steps
-/// down, how long any gear rode the catch and where the drive ends are observations: the reading's
-/// error, which the ride's scatter sets, decides when. Fixture: an uninterrupted grade meeting
-/// 46.5 kN, entered at a mid-band crank in the lowest gear whose step down cannot reach first, at
-/// 0.25 pedal for 40 seconds.
+/// down and where the drive ends are observations: the reading's error, which the ride's scatter
+/// sets, decides when. Fixture: an uninterrupted grade meeting 46.5 kN, entered at a mid-band crank
+/// in the lowest gear whose step down cannot reach first, at 0.25 pedal for 40 seconds.
 #[test]
 fn a_gear_its_pedal_cannot_hold_steps_down_before_the_catch_carries_it() {
-    use crate::track::transmission::{ClutchState, RPM_TO_RAD, viable_pull};
+    use crate::track::transmission::{RPM_TO_RAD, viable_pull};
     // Fixture: the grade's resistance (N) and the pedal.
     let (resistance, pedal) = (46_500.0_f32, 0.25);
     let rolling = crate::ground_types::GroundTypes::load_shipped()
@@ -777,28 +476,15 @@ fn a_gear_its_pedal_cannot_hold_steps_down_before_the_catch_carries_it() {
     let uphill = rotation * Vec3::NEG_Z;
     let mut cuts = Cuts::at(pedal);
     let mut gears = vec![(0, entry)];
-    // Per gear, the longest run of ticks the catch fueled past the pedal through a held clutch.
-    let mut carried = std::collections::BTreeMap::<u8, usize>::new();
-    let mut run = 0;
     let mut sensed = Vec::new();
     for tick in 0..40 * FIXED_TICKS_PER_SECOND {
         drive_tick(&mut app, tank, pedal, 0.0);
         cuts.tick(&app, tank);
-        let p = probe(&app, tank);
-        let gear = app.world().get::<TankTransmission>(tank).unwrap().0.gear;
+        let gear = transmission(&app, tank).gear;
         if gears.last().is_some_and(|&(_, last)| last != gear) {
             gears.push((tick, gear));
         }
-        // Every gear change opens the clutch, so a run never spans two gears. The clutch holding
-        // the crank to the belts is the report's `locked` outcome.
-        run = if p.tau_idle > 0.0 && p.locked {
-            run + 1
-        } else {
-            0
-        };
-        let longest = carried.entry(gear).or_default();
-        *longest = (*longest).max(run);
-        if !p.shifting {
+        if !report(&app, tank).shifting {
             sensed.extend(sensed_resistance(&app, tank));
         }
     }
@@ -817,7 +503,7 @@ fn a_gear_its_pedal_cannot_hold_steps_down_before_the_catch_carries_it() {
         - start)
         .dot(uphill);
     println!(
-        "MEASURED unheld gear witness: pedal={pedal} entry_gear={entry} window_ticks={window} gears(tick, gear)={gears:?} longest_carried_ticks={carried:?} cuts={} final_gear={} final_speed_m_s={final_speed} final_rpm={} distance_m={distance} R[{}]",
+        "MEASURED unheld gear witness: pedal={pedal} entry_gear={entry} window_ticks={window} gears(tick, gear)={gears:?} cuts={} final_gear={} final_speed_m_s={final_speed} final_rpm={} distance_m={distance} R[{}]",
         cuts.count,
         state.gear,
         state.omega_e / RPM_TO_RAD,
@@ -943,7 +629,7 @@ fn a_rearward_shot_uphill_reads_as_falling_resistance() {
 #[test]
 fn empty_driver_station_coast_and_rollback() {
     use crate::damage::{CrewStation, Dead, VolumeOf};
-    use crate::track::transmission::{ClutchState, RPM_TO_RAD};
+    use crate::track::transmission::RPM_TO_RAD;
     for (kind, degrees, settles) in crate::kind::shipped_kinds().flat_map(|kind| {
         [-10.0_f32, 10.0]
             .into_iter()
@@ -1015,7 +701,7 @@ fn empty_driver_station_coast_and_rollback() {
         let seconds = if settles { 40 } else { 20 };
         for tick in 0..seconds * FIXED_TICKS_PER_SECOND {
             drive_tick(&mut app, tank, 0.0, 0.0);
-            let sample = probe(&app, tank);
+            let sample = report(&app, tank);
             let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
             assert_ne!(
                 state.clutch,
@@ -1025,7 +711,7 @@ fn empty_driver_station_coast_and_rollback() {
 
             assert_eq!(state.gear, gear);
             assert!(!sample.shifting && !state.park);
-            assert_eq!([sample.tau_induced, sample.tau_idle], [0.0; 2]);
+            assert_eq!(sample.burn, 0.0, "nobody works the pedal or the idle catch");
             assert!(
                 state.omega_e.abs() <= guard + 0.001,
                 "a crank starting inside its guard stays inside: {} vs {guard}",
@@ -1053,7 +739,7 @@ fn empty_driver_station_coast_and_rollback() {
                 let belt_speed = 0.5 * (belts[0].speed + belts[1].speed);
                 final_lo = final_lo.min(belt_speed);
                 final_hi = final_hi.max(belt_speed);
-                final_drag += sample.delivered_force_n;
+                final_drag += sample.forces.iter().sum::<f32>();
             }
         }
         let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
@@ -1167,7 +853,7 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
             let mut capable = false;
             for tick in 0..60 * FIXED_TICKS_PER_SECOND {
                 drive_tick(&mut app, tank, pedal, 0.0);
-                let p = probe(&app, tank);
+                let p = report(&app, tank);
                 if tick == 0 {
                     let tp = kind_of(app.world(), tank).drivetrain().trans();
                     // The parked ledger holds the grade alone: rolling resistance fades out at rest
@@ -1182,7 +868,7 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
                             0.0,
                             tp.gears_fwd[usize::from(g - 1)],
                             pedal,
-                            crate::track::transmission::ClutchState::Slip,
+                            ClutchState::Slip,
                         ) > resistance
                     });
                 }
@@ -1199,8 +885,7 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
                     p.next_speeds
                         .iter()
                         .all(|v| *v >= -crate::track::transmission::park_engage_speed()),
-                    "grade={degrees} pedal={pedal} tick={tick} speeds={:?} next={:?} forces={:?}",
-                    p.speeds,
+                    "grade={degrees} pedal={pedal} tick={tick} next={:?} forces={:?}",
                     p.next_speeds,
                     p.forces
                 );

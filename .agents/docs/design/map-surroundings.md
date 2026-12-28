@@ -490,8 +490,8 @@ below. `MapManifest` carries it.
 
 **Shape (W1c).**
 - One `Collider::cuboid` per polygon edge, along the edge, from floor to ceiling, extruded outward
-  by 20 m (`Resolution`: more than one tick's travel of a body at the edge; DERIVED 100 m/s at 64 Hz,
-  `src/bitprobe.rs:37`, is 1.6 m).
+  by 20 m (`Resolution`: more than one tick's travel of a body at the edge; DERIVED 100 m/s at 64 Hz is
+  1.6 m).
 - **Corners.** At a convex vertex the two boxes' inner faces meet on the vertex line, leaving no gap
   on the play side. At a reflex vertex their outward parts overlap.
 - **Contact margin** (`world::boundary::CONTACT_MARGIN_M`, 0.5 m, `Resolution`): a `CollisionMargin`

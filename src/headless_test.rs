@@ -1068,7 +1068,6 @@ fn flat_run(app: &mut BootedSim, tank: Entity, rolling: bool) -> usize {
 /// called converged or a vehicle-truth split. Mutants which strand a launch, lose support,
 /// exhaust the plane or retain a force deficit fail independently of the selector's answer.
 /// Fixture: fresh app per entry, driven until a whole second is steady, on [`flat_run`]'s plane.
-#[cfg(feature = "bitprobe")]
 #[test]
 fn contact_law_shipped_ground_speeds() {
     use crate::track::sim::{TankTransmission, TrackContacts};
@@ -1176,7 +1175,6 @@ fn contact_law_shipped_ground_speeds() {
 /// The production app must publish the capacity its contact law uses while stopping.
 /// FIXTURE: the shipped vehicle on flat mud at 4 m/s, held service brakes, 20 simulated
 /// seconds. Drivers rely on bounded recoverable element strain; hull rebound is an observation.
-#[cfg(feature = "bitprobe")]
 #[test]
 fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
     use crate::track::sim::{TrackContacts, TrackGripEffect};
@@ -3443,15 +3441,11 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
     println!("{checked} contact colliders carry their material's friction");
 }
 
-#[cfg(feature = "bitprobe")]
 mod belt_cells;
-#[cfg(feature = "bitprobe")]
 mod boundary;
-#[cfg(feature = "bitprobe")]
 mod drive_load;
 mod floor;
 mod frozen_rubble;
 mod track_scorecard;
 pub(crate) mod warm_up;
-#[cfg(feature = "bitprobe")]
 pub(crate) use drive_load::coast_equilibrium;

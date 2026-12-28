@@ -114,8 +114,8 @@ pub(crate) struct RowResult {
 pub(crate) struct Solution {
     pub speeds: Inline<f64>,
     pub rows: Inline<RowResult>,
-    /// Deterministic work across every static-to-dynamic stage.
-    #[cfg(feature = "bitprobe")]
+    /// Assignments tried across every static-to-dynamic stage.
+    #[cfg(test)]
     pub assignments_tried: usize,
     assignment: Inline<State>,
     /// One shadow price per limit, zero while the limit is interior.
@@ -331,7 +331,7 @@ impl Solution {
                     dynamic: result.dynamic,
                 })
                 .collect(),
-            #[cfg(feature = "bitprobe")]
+            #[cfg(test)]
             assignments_tried: 0,
             assignment: self.assignment.clone(),
             multipliers,
@@ -498,17 +498,6 @@ impl WarmStart {
     }
 }
 
-#[cfg(feature = "bitprobe")]
-thread_local! {
-    static ASSIGNMENT_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Per-worker diagnostic work; a mechanical tick drains it around its candidate and final solves.
-#[cfg(feature = "bitprobe")]
-pub(super) fn take_assignment_work() -> usize {
-    ASSIGNMENT_WORK.with(|work| work.replace(0))
-}
-
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
@@ -602,11 +591,11 @@ pub(crate) fn solve_limited(
             seed[i] = State::Lower;
         }
     }
-    #[cfg(feature = "bitprobe")]
+    #[cfg(test)]
     let mut assignments_tried = 0;
     loop {
         let search = Search {
-            #[cfg(feature = "bitprobe")]
+            #[cfg(test)]
             assignments_tried: std::cell::Cell::new(0),
             speeds,
             rows,
@@ -619,7 +608,7 @@ pub(crate) fn solve_limited(
                 search.neighbours(&seed, &mut Inline::with_capacity(rows.len()), distance)
             })
             .expect("positive inertias always leave an optimal face with independent held rows; admission certifies its pivots clear the rank threshold in the unloaded metric");
-        #[cfg(feature = "bitprobe")]
+        #[cfg(test)]
         {
             assignments_tried += search.assignments_tried.get();
             result.assignments_tried = assignments_tried;
@@ -634,8 +623,6 @@ pub(crate) fn solve_limited(
             result.rows[i].dynamic = dynamic[i];
         }
         if !broke {
-            #[cfg(feature = "bitprobe")]
-            ASSIGNMENT_WORK.with(|work| work.set(work.get() + assignments_tried));
             warm.assignment.clone_from(&result.assignment);
             return result;
         }
@@ -644,7 +631,7 @@ pub(crate) fn solve_limited(
 }
 
 struct Search<'a> {
-    #[cfg(feature = "bitprobe")]
+    #[cfg(test)]
     assignments_tried: std::cell::Cell<usize>,
     speeds: &'a [Speed],
     rows: &'a [Row],
@@ -698,7 +685,7 @@ impl Search<'_> {
     }
 
     fn trial(&self, states: &[State]) -> Option<Solution> {
-        #[cfg(feature = "bitprobe")]
+        #[cfg(test)]
         self.assignments_tried.set(self.assignments_tried.get() + 1);
         let n = self.rows.len();
         let FaceSystem {
@@ -779,7 +766,7 @@ impl Search<'_> {
             "an accepted finite independent block produces finite speeds and impulses"
         );
         Some(Solution {
-            #[cfg(feature = "bitprobe")]
+            #[cfg(test)]
             assignments_tried: 0,
             assignment: states.iter().copied().collect(),
             speeds: velocity,

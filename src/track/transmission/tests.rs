@@ -591,10 +591,10 @@ fn coast_drag_reaches_belt_through_coupling() {
     }
     // And the crank sits AT the geared speed (locked coast — the readout truth).
     let geared_rpm = v * g3 / tp.sprocket_radius / RPM_TO_RAD;
+    let rpm = st.omega_e / RPM_TO_RAD;
     assert!(
-        (rep.rpm - geared_rpm).abs() < 25.0,
-        "locked coast must carry the crank at the geared rpm ({geared_rpm:.0}), got {:.0}",
-        rep.rpm
+        (rpm - geared_rpm).abs() < 25.0,
+        "locked coast must carry the crank at the geared rpm ({geared_rpm:.0}), got {rpm:.0}"
     );
 }
 
@@ -844,12 +844,7 @@ fn drag_release_and_driver_read_the_command() {
     let speed = st.omega_e * tp.sprocket_radius / ratio;
     let mut inp = input(1.0, 0.0, [speed; 2], [0.0; 2]);
     inp.supply.task_rate = 0.25;
-    #[cfg(feature = "bitprobe")]
-    let mut first = None;
-    let rep = step_each(&fp, &tp, &mut st, &inp, |_, _, _report, _| {
-        #[cfg(feature = "bitprobe")]
-        first.get_or_insert(_report.bitprobe);
-    });
+    let rep = step(&fp, &tp, &mut st, &inp);
     let modeled = price_driver_force(&tp, inp.supply, speed, ratio, 1.0, ClutchState::In);
     let [induced, idle, drag] = engine_torques(&tp, inp.supply, 1550.0 * RPM_TO_RAD, 1.0);
     let actual =
@@ -860,13 +855,11 @@ fn drag_release_and_driver_read_the_command() {
         "Driver price {modeled}, crank {actual}"
     );
     assert!(rep.forces[0].is_finite());
-    // The interval starting at the fixture's crank speed.
-    #[cfg(feature = "bitprobe")]
-    {
-        let first = first.expect("a tick has a first interval");
-        assert_eq!(first.tau_drag, engine_drag(&tp, 1550.0 * RPM_TO_RAD));
-        assert!((first.tau_free - (induced + idle - drag)).abs() < 1e-3);
-    }
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
+    let (k, omega) = (ratio / tp.sprocket_radius, 1550.0 * RPM_TO_RAD);
+    let (impulse, _) = crank_free(&tp, inp.supply, None, true, false, 1.0, speed, k, omega, h);
+    let free = impulse / f64::from(h);
+    assert!((free - f64::from(induced + idle - drag)).abs() < 1e-3);
 }
 
 /// Players tell a tank that climbs from one that coasts by how hard its engine is heard to work: all
@@ -1021,15 +1014,13 @@ fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
                 if !above {
                     below_target = true;
                     crossed_mid_tick = began_above;
-                    #[cfg(feature = "bitprobe")]
                     assert!(
-                        report.bitprobe.u_fuel > 0.0,
+                        report.burn > 0.0,
                         "the first interval below the rev target is fuelled"
                     );
                     return;
                 }
-                #[cfg(feature = "bitprobe")]
-                assert_eq!(report.bitprobe.tau_induced + report.bitprobe.tau_idle, 0.0);
+                assert_eq!(report.burn, 0.0);
                 assert!(!report.driving);
                 let (before, after) = (
                     kinetic_energy(&tp, &fp, start),
@@ -1434,11 +1425,7 @@ fn zero_rate_catch_cannot_sustain_lug_or_pivot() {
             for _ in 0..crate::sim_tick::seconds(4) {
                 last = step(&fp, &tp, &mut st, &inp);
             }
-            #[cfg(feature = "bitprobe")]
-            assert_eq!(
-                [last.bitprobe.tau_induced, last.bitprobe.tau_idle],
-                [0.0; 2]
-            );
+            assert_eq!(last.burn, 0.0);
             assert!(
                 !last.driving,
                 "zero task rate cannot send clutch propulsion"
@@ -2455,7 +2442,6 @@ fn ceiling_brake_requires_a_driver_and_holds_the_current_gear() {
 
 /// Open-clutch rest cannot invent rev-match work. The Driver's catch is accounted separately;
 /// the window blip requires both authority and an actual paid interruption.
-#[cfg(feature = "bitprobe")]
 #[test]
 fn rev_match_requires_a_window_or_steering_and_authority() {
     let tp = lab_tp();
@@ -2465,8 +2451,9 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
             inp.supply.control_authority = authority;
 
             let controls = driver(&construction(&lab_fp()), &tp, &mut fresh(&tp), &inp);
-            let mut probe = TransmissionProbe::default();
-            crank_free(
+            let omega = tp.engine.idle_rpm * RPM_TO_RAD;
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
+            let (blipped, _) = crank_free(
                 &tp,
                 controls.input.supply,
                 None, // The input steers nothing.
@@ -2475,11 +2462,12 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
                 0.0,
                 5.0,
                 100.0,
-                tp.engine.idle_rpm * RPM_TO_RAD,
-                crate::sim_tick::SIM_STEP.solver_dt(),
-                &mut probe,
+                omega,
+                h,
             );
-            assert_eq!(probe.tau_induced > 0.0, authority && shifting);
+            let [_, catch, drag] = engine_torques(&tp, controls.input.supply, omega, 0.0);
+            let released = free_crank_impulse(&tp, omega, catch, drag, h);
+            assert_eq!(blipped > released, authority && shifting);
         }
     }
 }
@@ -2619,22 +2607,7 @@ fn free_crank_drag_stops_without_crossing_zero() {
             coulomb / 3.0,
             0.5 * coulomb,
         ] {
-            #[cfg(feature = "bitprobe")]
-            let mut probe = TransmissionProbe::default();
-            let (impulse, ..) = crank_free(
-                &tp,
-                supply,
-                None,
-                false,
-                false,
-                0.0,
-                0.0,
-                1.0,
-                omega,
-                h,
-                #[cfg(feature = "bitprobe")]
-                &mut probe,
-            );
+            let (impulse, _) = crank_free(&tp, supply, None, false, false, 0.0, 0.0, 1.0, omega, h);
             let next = f64::from(omega) + impulse / f64::from(tp.engine_inertia);
             assert_eq!(
                 next, 0.0,
@@ -2715,7 +2688,6 @@ fn zero_rate_staffed_descent_keeps_the_crank_ceiling_with_brakes() {
 
 /// A phase hold remains a service brake with an empty station, but it cannot work the
 /// retained park lever or refill the crank. The phase gate relies on this independent hold.
-#[cfg(feature = "bitprobe")]
 #[test]
 fn explicit_hold_without_a_driver_retains_construction_rest() {
     let (fp, tp) = (lab_fp(), lab_tp());
@@ -2731,10 +2703,7 @@ fn explicit_hold_without_a_driver_retains_construction_rest() {
     assert!(!state.park);
     assert_eq!(state.clutch, ClutchState::In);
     assert_eq!(report.next_speeds, [0.0; 2]);
-    assert_eq!(
-        [report.bitprobe.tau_induced, report.bitprobe.tau_idle],
-        [0.0; 2]
-    );
+    assert_eq!(report.burn, 0.0);
 }
 
 /// Admission follows algebraic domains and representability, not a vehicle class's scale.
@@ -2777,7 +2746,6 @@ fn construction_admits_finite_scales_and_refuses_unrepresentable_arithmetic() {
 /// The coast expectation must solve the same force balance below and above the rolling
 /// fade, on every construction; a full-resistance inverse rejects valid slow roots.
 #[test]
-#[cfg(feature = "bitprobe")]
 fn coast_expectation_includes_the_rolling_fade_for_every_drivetrain() {
     let mut fade_roots = 0;
     for (fp, mut tp) in class_drivetrains() {
@@ -3533,7 +3501,7 @@ fn the_foot_and_a_turns_lever_share_a_belt_without_hunting() {
                     state.speeds
                 );
                 let solved = (prepared.mechanical).solve([0.0; 2], &mut WarmStart::default());
-                finish_advance(&tp, &mut state, &prepared, &solved, h);
+                finish_advance(&mut state, &prepared, &solved, h);
             }
         }
     }
@@ -3979,7 +3947,7 @@ fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
         let inp = felt_free_at_rest(input(1.0, steer, [0.0; 2], [0.0; 2]));
         let controls = driver(&construction, &tp, &mut st, &inp);
         let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
-        let (_, torque, _) = advance_rows(
+        let report = advance_rows(
             &construction,
             &tp,
             &mut st,
@@ -3988,8 +3956,9 @@ fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
             &mut WarmStart::default(),
             h,
         );
-        let side = side_clutch_n(&tp) * tp.sprocket_radius / tp.gears_fwd[0];
-        (torque, side)
+        let radius = tp.sprocket_radius / tp.gears_fwd[0];
+        let torque = report.gear_forces.iter().sum::<f32>() * radius;
+        (torque, side_clutch_n(&tp) * radius)
     };
     for (steer, main_rules) in [(0.0, true), (1.0, false), (-1.0, false)] {
         let (torque, side) = passed(steer);
@@ -4361,7 +4330,7 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                                 "unbilled energy: {before} -> {after}, work={}, allowance={allowance}",
                                 crank_work + ground_work
                             );
-                            finish_advance(&tp, &mut state, &prepared, &solved, h);
+                            finish_advance(&mut state, &prepared, &solved, h);
                         }
                         st = state.transmission;
                         speeds = state.speeds;
@@ -4399,7 +4368,7 @@ fn unused_steering_rating_cannot_reduce_a_powered_launch() {
         // The Driver decides over the tick; the rows solve one solver interval.
         let h = crate::sim_tick::SIM_STEP.solver_dt();
         let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
-        let (report, _, steering) = advance_rows(
+        let report = advance_rows(
             &construction(&fp),
             &tp,
             &mut st,
@@ -4408,6 +4377,8 @@ fn unused_steering_rating_cannot_reduce_a_powered_launch() {
             &mut WarmStart::default(),
             h,
         );
+        // The clutch drives both belts alike, so what parts them is the steering member's.
+        let steering = report.gear_forces[0] - report.gear_forces[1];
         assert!(steering.abs() < rating, "the member rating must be unused");
         assert!(report.driving, "the witness must deliver clutch propulsion");
         outcomes.push(report.forces.iter().sum::<f32>());

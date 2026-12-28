@@ -276,7 +276,7 @@ jobs:
 
       - name: The Rust consumer contract
         if: steps.scope.outputs.affected == 'true'
-        run: "cargo test --locked --lib --features dev_ui,bitprobe bake::"
+        run: "cargo test --locked --lib --features dev_ui bake::"
 
       - name: Asset reports
         if: ${{ !cancelled() && steps.scope.outputs.affected == 'true' }}

@@ -211,7 +211,6 @@ pub fn plugin(app: &mut App) {
         .add_plugins(PhysicsDebugPlugin)
         .init_resource::<SideDynamics>()
         .init_resource::<PassPose>()
-        .init_resource::<TransTelemetry>()
         .init_resource::<Paused>()
         .init_resource::<ResetSpot>()
         .init_resource::<RawDriveInput>()
@@ -351,11 +350,6 @@ impl TransState {
         )
     }
 }
-
-/// Last tick's transmission report (gear/rpm/power scale) — harness `tr` rows + the
-/// legend. `None` before the first tick.
-#[derive(Resource, Default)]
-struct TransTelemetry(Option<crate::track::transmission::TransmissionReport>);
 
 /// Whether the sim is frozen (`Esc`). The belt model gates on this so it doesn't accumulate force
 /// against a paused physics world.

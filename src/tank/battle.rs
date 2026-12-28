@@ -1163,7 +1163,6 @@ mod ownership_tests {
     /// shot's aim, on the ground the hull stands on, goes out raised by what the round falls.
     /// FIXTURE: one slab-lane pose between two capacities' stopping points. Approach speed
     /// fits the lane at any declared brake strength and build-up.
-    #[cfg(feature = "bitprobe")]
     #[test]
     fn scripted_reversal_reads_live_contact_capacity() {
         use crate::track::sim::TrackGripEffect;

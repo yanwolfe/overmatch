@@ -39,8 +39,8 @@ Four modules, whose items state their own contracts:
 - **What stops a view glb, a surface map or a sound read in a match.** A client asks for those of its
   lineup's kinds before the first frame, and takes no tank of another kind.
 - The lineup (which tanks a Battle may field, in which years) is a line in `assets/modes/battle.ron`. Each
-  sandbox's data file has a `tank` line, and its lineup is that kind alone; `bitprobe` and the
-  ballistic fuzzer take the kind's name as a required argument. None has a default.
+  sandbox's data file has a `tank` line, and its lineup is that kind alone; the ballistic
+  fuzzer takes the kind's name as a required argument. None has a default.
 
 ## 2. Mechanisms
 

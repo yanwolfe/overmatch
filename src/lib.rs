@@ -34,10 +34,6 @@ mod ballistics;
 pub use ballistics::fuzz::run_ballistic_fuzzer;
 /// The Battle mode's data and the lineup every composition takes its tanks from.
 mod battle_mode;
-#[cfg(feature = "bitprobe")]
-mod bitprobe;
-#[cfg(feature = "bitprobe")]
-pub use bitprobe::run_bitprobe;
 mod branding;
 mod camera;
 mod checked;
@@ -370,8 +366,8 @@ pub(crate) fn gpu_less_default_plugins(
         .disable::<bevy::winit::WinitPlugin>()
 }
 
-/// Server/bitprobe floor: [`gpu_less_default_plugins`] minus presentation/device plugins,
-/// with `net::server_host::host_task_pools` sizing. The fixture uses the authority's floor.
+/// Server floor: [`gpu_less_default_plugins`] minus presentation/device plugins, with
+/// `net::server_host::host_task_pools` sizing.
 /// No authority system reads the removed plugins' outputs: UI/text, sprites, picking, focus,
 /// accessibility, gamepads, clipboard, animation, gizmos, light clusters/frusta/cascades,
 /// or scenes. `world::spawn_environment`'s `DirectionalLight` is unused on the server; only the

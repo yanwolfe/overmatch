@@ -2,7 +2,7 @@
 //! shipped tank on a heap of loose construction pieces, and which state flips while it climbs
 //! or stalls there. A diagnosis instrument, run on demand:
 //!
-//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe rubble_climb_probe -- --ignored --nocapture`
+//! `scripts/serial-cargo test --lib --features dev_ui rubble_climb_probe -- --ignored --nocapture`
 //!
 //! Each case writes its per-tick series to `tmp/rubble-climb/<label>.csv`.
 //!
@@ -462,7 +462,6 @@ fn house_bed() -> Bed {
         app,
         tank,
         rest_y,
-        assignment_work: AssignmentWork::default(),
         pieces: Vec::new(),
     };
     // Fixture: well clear of the house and of what falls from it.
@@ -1269,7 +1268,7 @@ fn hold_arrival_brakes(
 /// The tank on `heap`, driven at full throttle from the given approach in m until its hull origin
 /// passes the heap's middle, then braked to a stop; or on flat ground for `None`. Returns the bed
 /// and the arrival's record.
-pub(super) fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Value) {
+fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Value) {
     match heap {
         None => {
             let mut bed = house_bed();
@@ -1374,7 +1373,6 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str) {
         "window": park_summary(&ticks[PARK_SETTLE_S * TICKS..]),
     });
     println!("RUBBLEPARK {line}");
-    bed.assignment_work.print(label);
 }
 
 /// Each piece in the tank's island still failing the rest test this tick (awake, its rest timer

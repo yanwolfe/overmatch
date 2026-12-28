@@ -662,7 +662,7 @@ mod tests {
                         (delivered - expected).abs() <= 4e-6 * expected,
                         "{delivered} != {expected}, held={held}"
                     );
-                    tick.finish_contact(&tp, surface(&body), h);
+                    tick.finish_contact(surface(&body), h);
                     assert!(
                         !tick.report(1).locked,
                         "inactive clutch rows cannot report lock to the Driver"
