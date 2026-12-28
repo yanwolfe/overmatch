@@ -504,9 +504,8 @@
                     by a measured across-fibre fracture energy of dry spruce"))),
             )),
         ),
-        // A living conifer's or birch's green wood, one row per species (`assets/trees/species.ron`
-        // names each): the fresh wood's density, its water in it, and its along-grain facts as ForestGALES
-        // carries them. A trunk's section, two of its chunks parting across its fibres, reads the
+        // A living spruce's green wood: the fresh wood's density, its water in it, and its along-grain facts
+        // as ForestGALES carries them. A trunk's section, two of its chunks parting across its fibres, reads the
         // green modulus of rupture and the along-grain opening work; the facts across the grain and
         // those the crush and punch laws read are the dry spruce's, ASSUMED.
         "GreenNorwaySpruce": Hard(
@@ -556,96 +555,6 @@
                 Douglas fir, no measured parallel-mode data. Species and living-trunk transfer are
                 unverified. https://www.fhwa.dot.gov/publications/research/safety/04097/04097.pdf.
                 Settled by a living Norway-spruce along-grain opening fracture-energy measurement"))),
-            )),
-        ),
-        "GreenScotsPine": Hard(
-            resistance: Effective((40.0, StandIn("Stand-in for porous timber penetration from its own density and strength: the Wood row's factor, the trunk's today; no green-wood crushing strength read"))),
-            visual: "dark_planks",
-            feedback: (
-                exposed_linear_rgb: ((0.32, 0.18, 0.08), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                powder_linear_rgb: ((0.34, 0.22, 0.12), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
-            ),
-            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
-            friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
-            facts: None,
-            bulk: Some((
-                density: (850.0, Measured("MEASURED transcription: fgr species
-                parameters, row SP, stem_density 850 kg/m3, green wood density (same source as norway_spruce above; the same
-                table states SP mor 4.6e7 Pa). A model parameter, not a measurement of these
-                trees")),
-                tensile: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Scots pine measurement of this quantity"))),
-                fracture_energy: Some((327.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce's across-grain opening work, K_IC² / E_T, Wood Handbook FPL-GTR-282 Tables 5-10 and 5-1). Settled by a green Scots pine measurement of this quantity"))),
-                blast: Some((
-                    compressive_strength: Some((5.6e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential quasi-static compression of dry spruce, Zulkifli et al. 2021). Settled by a green Scots pine measurement of this quantity"))),
-                    compressive_dif: Some((5.960714285714286, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (dynamic over static tangential compression of dry spruce, Zulkifli et al. 2021). Settled by a green Scots pine measurement of this quantity"))),
-                    solid_density: Some((1500.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (cell-wall density, Kamke 2006). Settled by a green Scots pine measurement of this quantity"))),
-                    youngs_modulus: Some((118.23e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential compression modulus of dry spruce, Zulkifli et al. 2021). Settled by a green Scots pine measurement of this quantity"))),
-                    tensile_dif: Some((1.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (no dynamic tensile ratio read for any spruce). Settled by a green Scots pine measurement of this quantity"))),
-                )),
-                shear_modulus: Some((47292000.0, Unknown("StandIn isotropic G = E / (2 (1 + nu)), with ASSUMED nu = 0.25 and E from this row's bulk.blast.youngs_modulus. No matched shear-modulus measurement was read; settled by a shear-compliance measurement for this material and construction direction"))),
-                shear_cohesion: Some((8.9e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce shear parallel to grain at 12 % moisture, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Scots pine measurement of this quantity"))),
-                shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green Scots pine measurement of this quantity"))),
-                along_grain_youngs_modulus: Some((9.68e9, Unknown("ASSUMED related-species value: red pine's (Pinus resinosa) green modulus of elasticity, 8,800 MPa in centre-loaded static bending, raised 10 % for its shear deflection as the table's note c directs: 9,680 MPa (DERIVED) (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no Scots pine value read. Settled by a green Scots pine measurement of this quantity"))),
-                along_grain_tensile_strength: Some((46.0e6, Unknown("ASSUMED: no green pull along the grain read; this row's modulus of rupture carried, so a trunk's section bears pull and bending at one strength. Settled by a green Scots pine measurement of tension parallel to grain"))),
-                along_grain_bending_strength: Some((46.0e6, Measured("MEASURED transcription: Merlin et al.
-                (2025), Table 2, default Scots pine MOR 46 MPa, the green-wood ForestGALES
-                parameter. Same source and MOR unit correction as norway_spruce above."))),
-                along_grain_fracture_energy: Some((22340.0, Unknown("ASSUMED saturated clear-softwood
-                analogue, not measured Scots pine: Murray, FHWA-HRT-04-097 (2007), section 1.7.3,
-                Table 10, saturated parallel mode I 2.234 MPa cm = 22340 J/m2 (DERIVED conversion).
-                Correlated model values for southern yellow pine and Douglas fir; species and
-                living-trunk transfer unverified. Same FHWA source as norway_spruce above. Settled
-                by a living Scots-pine along-grain opening fracture-energy measurement"))),
-            )),
-        ),
-        "GreenSilverBirch": Hard(
-            resistance: Effective((40.0, StandIn("Stand-in for porous timber penetration from its own density and strength: the Wood row's factor, the trunk's today; no green-wood crushing strength read"))),
-            visual: "dark_planks",
-            feedback: (
-                exposed_linear_rgb: ((0.32, 0.18, 0.08), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                powder_linear_rgb: ((0.34, 0.22, 0.12), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
-                sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
-            ),
-            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
-            friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
-            facts: None,
-            bulk: Some((
-                density: (900.0, Unknown("ASSUMED species transfer, no silver birch value read:
-                the MEASURED transcription in the fgr species parameters, row BI (birch, not
-                specifically Betula pendula), stem_density 900 kg/m3, green wood density (same
-                source as norway_spruce above; the same table states BI mor 6.3e7 Pa). Settled by a
-                green silver birch measurement of this quantity")),
-                tensile: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green silver birch measurement of this quantity"))),
-                fracture_energy: Some((327.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce's across-grain opening work, K_IC² / E_T, Wood Handbook FPL-GTR-282 Tables 5-10 and 5-1). Settled by a green silver birch measurement of this quantity"))),
-                blast: Some((
-                    compressive_strength: Some((5.6e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential quasi-static compression of dry spruce, Zulkifli et al. 2021). Settled by a green silver birch measurement of this quantity"))),
-                    compressive_dif: Some((5.960714285714286, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (dynamic over static tangential compression of dry spruce, Zulkifli et al. 2021). Settled by a green silver birch measurement of this quantity"))),
-                    solid_density: Some((1500.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (cell-wall density, Kamke 2006). Settled by a green silver birch measurement of this quantity"))),
-                    youngs_modulus: Some((118.23e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential compression modulus of dry spruce, Zulkifli et al. 2021). Settled by a green silver birch measurement of this quantity"))),
-                    tensile_dif: Some((1.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (no dynamic tensile ratio read for any spruce). Settled by a green silver birch measurement of this quantity"))),
-                )),
-                shear_modulus: Some((47292000.0, Unknown("StandIn isotropic G = E / (2 (1 + nu)), with ASSUMED nu = 0.25 and E from this row's bulk.blast.youngs_modulus. No matched shear-modulus measurement was read; settled by a shear-compliance measurement for this material and construction direction"))),
-                shear_cohesion: Some((8.9e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce shear parallel to grain at 12 % moisture, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green silver birch measurement of this quantity"))),
-                shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green silver birch measurement of this quantity"))),
-                along_grain_youngs_modulus: Some((8.91e9, Unknown("ASSUMED related-species value: paper birch's (Betula papyrifera) green modulus of elasticity, 8,100 MPa in centre-loaded static bending, raised 10 % for its shear deflection as the table's note c directs: 8,910 MPa (DERIVED) (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no silver birch value read. Settled by a green silver birch measurement of this quantity"))),
-                along_grain_tensile_strength: Some((63.0e6, Unknown("ASSUMED: no green pull along the grain read; this row's modulus of rupture carried, so a trunk's section bears pull and bending at one strength. Settled by a green silver birch measurement of tension parallel to grain"))),
-                along_grain_bending_strength: Some((63.0e6, Unknown("ASSUMED species transfer, no
-                silver birch value read: the MEASURED transcription in Merlin et al. (2025), Table
-                2, default birch MOR 63 MPa, the green-wood ForestGALES parameter, for birch and not
-                specifically Betula pendula. Same source and MOR unit correction as norway_spruce
-                above. Settled by a green silver birch measurement of its modulus of rupture"))),
-                along_grain_fracture_energy: Some((22340.0, Unknown("ASSUMED saturated clear-softwood
-                analogue for hardwood, not measured silver birch: Murray, FHWA-HRT-04-097 (2007),
-                section 1.7.3, Table 10, saturated parallel mode I 2.234 MPa cm = 22340 J/m2
-                (DERIVED conversion). Correlated southern yellow pine/Douglas fir model value;
-                neither species nor living-trunk transfer is verified. No suitable birch
-                longitudinal-opening measurement found. Same FHWA source as norway_spruce above.
-                Settled by a living silver-birch along-grain opening fracture-energy measurement"))),
             )),
         ),
         // The living wood of the broadleaved trees, one row for the soft kinds and one for the hard:

@@ -1,13 +1,11 @@
-"""A reader for the RON subset the tree assets are written in.
+"""A reader for the RON subset that scripts read the game's data in.
 
-`assets/trees/species.ron` and every `<id>.tree.ron` are generator source in the game's
-RON format. This reader covers their line and block comments, the `#![enable(..)]` attribute,
+It covers line and block comments, the `#![enable(..)]` attribute,
 strings, numbers, `true`/`false`, named structs `Name(a: 1)`, tuple structs `Name(1, "x")`, unit
 variants `Name`, anonymous tuples `(1, 2)`, anonymous structs `(a: 1)`, lists and maps. It is not
 a RON implementation and refuses anything else by name.
 
-Stdlib only, so the system interpreter (the build, the tests) and Blender's (the generator) both
-load it.
+Stdlib only, so any interpreter loads it.
 
 Values map to Python as: string -> str, number -> int or float, bool -> bool, list -> list,
 map -> dict, anonymous tuple -> tuple, anonymous or named struct -> dict (a named one under

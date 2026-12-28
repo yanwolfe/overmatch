@@ -56,9 +56,8 @@ sky it lists, and this one has none of them.
 |---|---|---|---|---|
 | `tools/constructions/{fir_1.pieces,house_1.house,hall_1.house,wall_*.wall}.ron`, and the form of a grown tree, `<id>.tree.ron` | hand-authored, tracked; a tree is grown by scripts in the repository overmatch-art, at the commit its head names | `bake-constructions` (`tools/src/bin/bake-constructions.rs`) | **B** | A stage reads `tools/`, writes `assets/`, in canonical bytes, and its tests bake twice (`tools/src/lib.rs:3-6`). |
 | `assets/constructions/<id>/<id>.construction.ron` | `bake-constructions` | `ConstructionLibrary::load`; the digest (`map.rs:500-501`) | **B**. Header: "Written by the construction bake … Do not edit." | The bake writes only what the game's gate admits (`bake-constructions.rs:4`). |
-| `assets/constructions/<id>/<id>.dressing.ron` | `bake-constructions` for a grown tree, with its construction; for the fir, `scripts/prop/build.py`, a tracked Blender pipeline that certifies its source, view and cutter input and re-exports to compare bytes (`build.py:1-8`) | the construction view | **B**: tracked inputs, reproducible output, a "Regenerate rather than edit" header (`fir_1.dressing.ron:1`). | |
+| `assets/constructions/<id>/<id>.dressing.ron` | `bake-constructions` for a grown tree, with its construction; the fir's is plain data | the construction view | **B**: tracked inputs, reproducible output, and a header that names its producer. | |
 | `assets/trees/<kind>/` (`bark_*.ktx2`, `twigs.ktx2`, a `.ron` beside each) | `scripts/encode-terrain-ktx2.sh` and `scripts/visuals/twig_picture.py`, from pictures kept in overmatch-art | a kind's own material (`src/construction_surface.rs`, `OwnSurface`) | **B** | `cc.txt` names each source. |
-| `assets/trees/fir_1/` (`.blend`, `.glb`, `.lod.json`, `.tree.ron`) | Blender source, its export, the LOD certificate | the prop and LOD pipelines (ADR-0033, ADR-0035) | **B** | Source and product both tracked (ADR-0036). |
 
 ### 1.3 Code
 
@@ -117,7 +116,7 @@ Where each kind lives follows from its toolchain:
 - (a) **In the game, at Startup**, when the product is a pure, cheap function of shipped data. It
   writes nothing to disk (`terrain_lod.rs:11-15`, `terrain_shadow`).
 - (b) **Offline**, when it is expensive, needs authoring tools, or certifies. Rust stages go in
-  `tools/` (`bake-constructions`); Blender pipelines go in `scripts/` (`scripts/prop/build.py:1-8`).
+  `tools/` (`bake-constructions`); Blender pipelines go in `scripts/` (`scripts/tank/build.py`).
 - (c) **Provisional**: an untracked or uncertified one-off (`extract_masks.py`, whose source is
   off-repo; the `map_ui.png` recipe). Each names its replacement.
 

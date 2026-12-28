@@ -228,8 +228,8 @@ struct Twigs {
     kites: Vec<Kite>,
 }
 
-/// Resolution: a card's corners lie within this distance (m) of their mean plane; the generator
-/// writes flat kites to `plan.CORNER_DECIMALS`.
+/// Resolution: a card's corners lie within this distance (m) of their mean plane: a
+/// dressing states flat kites, rounded.
 const CARD_PLANE_TOLERANCE_M: f32 = 1e-4;
 /// Resolution: least cosine between two directions read as one: an element plane and a face or
 /// joint read as lying on it, or a torn relief's grain and an edge it slides along ([`relief`]).

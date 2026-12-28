@@ -350,8 +350,7 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
     STALENESS IS THE RE-EXPORT COMPARE. The candidate is cut afresh from the stored source by the
     current pipeline under the pinned toolchain, so an input change that moves a byte of it — the
     source, the material library it links, the spec sheet's canon, the pipeline's own code, a pin —
-    leaves the tracked view glb differing from it, and `compare` refuses. The prop build's `verify`
-    is the same law for a tree: its re-export is compared with the tracked glb byte for byte.
+    leaves the tracked view glb differing from it, and `compare` refuses.
 
     Far shapes are part of the stored source, so they are held the same way: exported and measured
     again, their bytes must be the tracked ones, and their deviations to the measure's own width.

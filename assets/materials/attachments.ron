@@ -3,9 +3,8 @@
 // `materials.ron`: a construction's spec names a kind for each pair of parts it joins
 // (`tools/constructions/<id>.house.ron`, its `joins`), the bake writes those names into the construction
 // (`assets/constructions/<id>/<id>.construction.ron`, its `attachments`), and the game reads each name here
-// at load, refusing one this list does not hold. A tree species names the root plate its trunk
-// holds to the ground by (`assets/trees/species.ron`, its `trunk.anchor`). Inside one component
-// chunks hold by the material's own seam, never by a kind here.
+// at load, refusing one this list does not hold. Inside one component chunks hold by the material's
+// own seam, never by a kind here.
 //
 // No fastener is modelled: a kind is a seam spread over the joint's whole contact area, never a
 // count of nails or bolts (`.agents/docs/design/construction-destruction.md`, "Attachment kinds").
@@ -243,33 +242,6 @@
         shear_cohesion_pa: (1.0e6, Unknown("StandIn root-soil lateral cohesion per effective footprint area; no lateral pull test read. Settled by root-plate sliding force versus contact area")),
         shear_fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-soil sliding work per effective footprint area; no sliding force-displacement curve read. Settled by integrated lateral separation work")),
     ),
-    // A Scots pine's root plate on freely draining mineral soil, rooting depth 40-80 cm.
-    "scots_pine_root_plate": RootPlate(
-        overturning_nm_per_kg: (146.4, Measured("MEASURED transcription of a field-data
-            regression: Nicoll (2006), Table 2-6 (printed p. 38), row SP, soil A, root class 2:
-            Creg 146.4 N m/kg fresh stem mass; 71 trees at 5 sites, s.e. 9.6 N m/kg. Tables 2-3
-            and 2-1 bind Scots pine, freely draining mineral soil and rooting depth 40-80 cm. Rot
-            and snapped trees excluded. Total applied-plus-self-weight moment; mass in kg, no
-            extra g. Transferred site profile ASSUMED for the game. Same Nicoll thesis URL as
-            norway_spruce_root_plate above.")),
-        fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-plate separation work, not a measured near-zero energy; no uprooting force-displacement curve read. Settled by integrated root-plate work per effective footprint area")),
-        shear_cohesion_pa: (1.0e6, Unknown("StandIn root-soil lateral cohesion per effective footprint area; no lateral pull test read. Settled by root-plate sliding force versus contact area")),
-        shear_fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-soil sliding work per effective footprint area; no sliding force-displacement curve read. Settled by integrated lateral separation work")),
-    ),
-    // A silver birch's root plate on freely draining mineral soil, rooting depth 40-80 cm: the
-    // Scots pine's, transferred.
-    "silver_birch_root_plate": RootPlate(
-        overturning_nm_per_kg: (146.4, Unknown("ASSUMED Scots-pine analogue for silver birch: Nicoll
-            (2006), Table 2-6 SP/A2 coefficient 146.4 N m/kg fresh stem mass, on freely draining
-            mineral soil with rooting depth 40-80 cm. The table has no birch row; no matched
-            silver-birch fresh-stem-mass regression was read. This transfer is not a measured birch
-            anchorage or a bound on it. Site profile also ASSUMED for the game; kg fresh stem mass,
-            no extra g. Same Nicoll thesis URL as norway_spruce_root_plate above. Settled by a
-            matched silver-birch root-plate moment versus fresh-stem-mass regression")),
-        fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-plate separation work, not a measured near-zero energy; no uprooting force-displacement curve read. Settled by integrated root-plate work per effective footprint area")),
-        shear_cohesion_pa: (1.0e6, Unknown("StandIn root-soil lateral cohesion per effective footprint area; no lateral pull test read. Settled by root-plate sliding force versus contact area")),
-        shear_fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-soil sliding work per effective footprint area; no sliding force-displacement curve read. Settled by integrated lateral separation work")),
-    ),
     // A soft broadleaf's limb in its trunk, a fork's arm on its stem.
     "soft_broadleaf_union": Union(
         substance: "GreenSoftBroadleaf",
@@ -289,7 +261,7 @@
             value and source. Settled by a breaking test of limb unions of apple, pear or cherry
             15 cm thick or more")),
     ),
-    // A broadleaved tree's root plate on freely draining mineral soil, rooting depth 40-80 cm: the
+    // A broadleaved tree's root plate on freely draining mineral soil, rooting depth 40-80 cm: a
     // Scots pine's, transferred. Its mass is the trunk's alone, not its limbs'.
     "broadleaf_root_plate": RootPlate(
         overturning_nm_per_kg: (146.4, Unknown("ASSUMED Scots-pine analogue for a broadleaved tree:

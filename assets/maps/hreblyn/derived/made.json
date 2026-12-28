@@ -10,7 +10,7 @@
   "scripts/map/land/placing.py": "e53ae8ef39a50d94764a90aeea643ff5cb2e7b0031639b22bdee096e77e1df66",
   "scripts/map/land/plane.py": "fd6e5ed909daabc608401074564d21424c64e303905ca86844fec95b8ebaaf64",
   "scripts/map/land/straw.py": "ba032b2a5f4773ed53a9d9646f7e553d0253f178312fb6ccec3e1b28c3dee0b8",
-  "scripts/prop/ron.py": "3c6bb3793c4f96703535310bcb112a0d12e716cf2ff6036da3cfd00d95181eef"
+  "scripts/prop/ron.py": "a2c635603ea4e9b8f64da157e8af7916965205e96b9d0ed2d5a2436caea421be"
  },
  "footprints_m": {
   "house_1": [
