@@ -414,6 +414,13 @@ look_table! { pub(crate) ConstructionWood {
     fibre_run_m: f32 => positive,
     fibre_shade: f32 => nonnegative,
     fibre_relief: f32 => nonnegative,
+    finer_run: f32 => positive,
+    finer_wide: f32 => positive,
+    finer_counts: f32 => nonnegative,
+    stave_size: f32 => positive,
+    stave_relief: f32 => nonnegative,
+    groove_shade: f32 => nonnegative,
+    darkest: f32 => fraction,
 }}
 pub(crate) fn construction_wood() -> &'static ConstructionWood {
     &load().construction_wood
