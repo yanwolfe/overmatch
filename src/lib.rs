@@ -226,8 +226,8 @@ mod substances;
 mod tank;
 /// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
 mod tank_slot;
-/// A tank's drawn surface: each material's visual from the shared library, then the vehicle's
-/// livery (paint, camouflage), through one `ExtendedMaterial`. View-only. See the module doc.
+/// A tank's drawn surface: each material's visual from the shared library, then the paint, camouflage
+/// and number its tank wears, through one `ExtendedMaterial`. View-only. See the module doc.
 pub(crate) mod tank_surface;
 /// The ground's surface blend: four material packs mixed per fragment by the map's author-painted
 /// weight masks. Its CPU weights also select ground facts; rendering uses `ExtendedMaterial`.

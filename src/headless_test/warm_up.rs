@@ -12,6 +12,7 @@ use bevy::gltf::extensions::{
     ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
 };
 use bevy::gltf::{GltfLoaderSettings, gltf};
+use bevy::mesh::MeshTag;
 use bevy::window::PrimaryWindow;
 
 use super::*;
@@ -25,6 +26,7 @@ use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
+use crate::tank_surface::coat::Coats;
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
@@ -422,14 +424,18 @@ pub(crate) fn under(world: &World, root: Entity) -> Vec<Entity> {
     nodes
 }
 
-/// The paints of those surfaces of `nodes` that wear one.
+/// The paint each surface of `nodes` that wears one is drawn in.
 pub(crate) fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
     let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
+    let coats = world.resource::<Coats>();
     (nodes.iter())
-        .filter_map(|&node| world.get::<MeshMaterial3d<TankSurfaceMaterial>>(node))
-        .map(|worn| surfaces.get(&worn.0).expect("a drawn mesh's material"))
-        .map(|surface| surface.extension.params.paint)
-        .filter(|&paint| paint != Vec4::ZERO)
+        .filter_map(|&node| {
+            let worn = world.get::<MeshMaterial3d<TankSurfaceMaterial>>(node)?;
+            let surface = surfaces.get(&worn.0).expect("a drawn mesh's material");
+            let tag = world.get::<MeshTag>(node).expect("a surface has a tag");
+            let painted = surface.extension.painted();
+            painted.then(|| coats.paint(tank_slot::slot_of(tag)))
+        })
         .collect()
 }
 
@@ -440,7 +446,7 @@ fn view_file(tank: &str) -> String {
 
 /// Two shipped kinds that wear different paints.
 fn two_paints() -> Lineup {
-    let paint = |kind: &Kind| crate::tank_surface::Livery::load(&kind.id().tank).drawn_paint();
+    let paint = |kind: &Kind| kind.livery().paints()[0].coat;
     let first = (crate::kind::shipped_kinds().next()).expect("a tank folder ships");
     let second = crate::kind::shipped_kinds()
         .find(|kind| paint(kind) != paint(first))
@@ -554,7 +560,7 @@ fn each_is_drawn_as_its_own(lineup: Lineup) {
                 .get::<MeshMaterial3d<TankSurfaceMaterial>>(node)
                 .is_some()
             {
-                let tag = (world.get::<bevy::mesh::MeshTag>(node)).expect("a surface has a tag");
+                let tag = (world.get::<MeshTag>(node)).expect("a surface has a tag");
                 assert_eq!(tank_slot::slot_of(tag), slot, "{id}: whose part it is");
             }
             if let Some(level) = world.get::<GeometryLodLevel>(node) {
@@ -582,11 +588,11 @@ fn each_is_drawn_as_its_own(lineup: Lineup) {
         assert_eq!(belts, 2, "{id}: a belt a side");
         assert!(reduced > 0, "{id}: no level of detail stands");
 
-        let paint = crate::tank_surface::Livery::load(&id.tank).drawn_paint();
+        let paint = kind.livery().paints()[0].coat;
         let drawn = paints(world, &nodes);
         assert!(
             !drawn.is_empty() && drawn.iter().all(|&drawn| drawn == paint),
-            "{id}: its painted surfaces wear its own livery"
+            "{id}: its painted surfaces wear its own livery's first paint"
         );
     }
 }

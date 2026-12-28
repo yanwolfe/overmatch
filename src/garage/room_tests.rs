@@ -38,7 +38,7 @@ use crate::headless_test::warm_up::{name, paints, shown, under, warm};
 use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
 use crate::kind::{Kind, Look, Looks};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
-use crate::tank_surface::{Livery, TankSurfaceMaterial};
+use crate::tank_surface::TankSurfaceMaterial;
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
 use crate::track::gear_phase::fold;
 use crate::track::link_view::{BeltFrames, ShoeBelt};
@@ -453,10 +453,10 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
                 named(world, node).find(|name| crate::tank::proxy_of(kind, name).is_some());
             assert_eq!(stands_in, None, "{id}: a stand-in is drawn");
         }
-        let (paint, worn) = (Livery::load(&id.tank).drawn_paint(), paints(world, &nodes));
+        let (paint, worn) = (kind.livery().paints()[0].coat, paints(world, &nodes));
         assert!(
             !worn.is_empty() && worn.iter().all(|&worn| worn == paint),
-            "{id}: its painted surfaces wear its own livery"
+            "{id}: its painted surfaces wear its own livery's first paint"
         );
 
         let look = world.get::<Look>(tank).expect("a landed tank has its look");

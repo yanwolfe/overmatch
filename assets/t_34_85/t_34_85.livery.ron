@@ -1,10 +1,27 @@
-// This vehicle's default livery (`.agents/docs/design/tank-surfaces.md`): one plain green, no pattern.
+// What this vehicle's players may paint it, and the number on its turret
+// (`.agents/docs/design/tank-surfaces.md`; `assets/tiger_1/tiger_1.livery.ron` says what each field is).
 (
-    paint: (
-        colour: ("#4A5231", StandIn("a plain dark green picked by eye; no paint standard read. A sourced
-            sample of the factory green settles it")),
-        sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
-    ),
-    camouflage: None,
+    paints: [
+        (
+            name: "Factory green",
+            worn: "From the works, 1944 and 1945",
+            paint: (
+                colour: ("#4A5231", StandIn("a plain dark green picked by eye; no paint standard read. A
+                    sourced sample of the factory green settles it")),
+                sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
+            ),
+            camouflage: None,
+        ),
+    ],
     unpatterned: [],
+    number: (
+        hand: "soviet",
+        middle: (0.296, Taste("turret number: on the bare wall behind the vision slit, before the
+            handrail, as on a T-34-85 at Lvov, 1944")),
+        foot: (0.246, Taste("turret number: a hand over the turret's lower edge")),
+        height: (0.32, Taste("turret number: between the 27 cm and 40 cm a wartime list is quoted to
+            give for two brigades (CLAIMED)")),
+        ink: ("#D2CEBF", StandIn("a used white picked by eye: the photographs are black and white")),
+        line: None,
+    ),
 )

@@ -40,6 +40,7 @@ Exit is non-zero exactly when a stage refused.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -320,10 +321,13 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
                                     mesh_count, chains, rows)
 
     with timeline.stage("open sky"):
-        # The game reads a tank from its folder, so it is asked of this one before the tracked one.
+        # The game reads a tank from its folder, so it is asked of this one before the tracked one:
+        # the models made here beside what is written by hand.
         folder = os.path.join(work, os.path.splitext(os.path.basename(glb))[0])
         os.mkdir(folder)
-        staged_spec = shutil.copy(spec, folder)
+        for written in sorted(glob.glob(os.path.join(os.path.dirname(spec), "*.ron"))):
+            shutil.copy(written, folder)
+        staged_spec = os.path.join(folder, os.path.basename(spec))
         TRIO.publish(os.path.join(folder, os.path.basename(glb)), view_blob, sim_blob, {},
                      certificate({}))
         years = stances(staged_spec, root, work, asset_door.registry_of(blend))
