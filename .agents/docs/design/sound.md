@@ -105,14 +105,20 @@ Nothing simulates the air. These are the known tricks, and what fits this game:
 | Search for the cheapest way round the walls | [Rainbow Six Siege](https://www.gamedeveloper.com/design/game-design-deep-dive-dynamic-audio-in-destructible-levels-in-i-rainbow-six-siege-i-) | later, if at all: it is made for rooms |
 | Simulate the waves beforehand, keep four numbers per spot | [Gears of War](https://learn.microsoft.com/es-mx/gaming/acoustics/what-is-acoustics) | no: baked for a world that stands still |
 
-Proposal, all of it view only:
+Built:
+
+- **Distance** makes a gun quieter, duller and later.
+- **A hill** (`src/sfx/hill.rs`) makes the gun behind it quieter and, more so, duller: sound bends over a crest, low notes better than high ones. The loss goes by the extra way over the crest, by [Maekawa's law](https://www.stline.it/en/wiki/maekawa/): 5 dB where the gun just goes out of sight. The land's answer keeps its strength, so more of a hidden gun is echo.
+- On Kalinovo's ground, trees and houses left out, 32 % of the ways of 150 to 300 m are hidden and 58 % of those of 300 to 500 m; half of the latter lose more than 6 dB at 125 Hz and 10 at 1 kHz (MEASURED on the height map, a gun 2.2 m and an ear 2.6 m up, about a gunner's). The camera outside stands higher and sees over more.
+- Each shot of another's costs one ray through the ground's cells, and only where that hits, one walk over the heights of the whole way, one every 1.5 m and 1,450 at the most (DERIVED); not timed.
+- Not done: houses and woods in the way; engines behind a hill, which are heard over short ways, and of those of 50 to 150 m 3 % are hidden; the strike at the ear, where a hill would change what an 85 mm at 150 m does by about 1 dB (DERIVED).
+
+Proposed, once a map has woods and villages. On Kalinovo about 1 spot in 100 has six firs or more within 30 m, and 2 in 100 have three houses or more within 40 m (MEASURED on a grid of 20 m); the rest is the open field that the land's one answer was chosen for.
 
 1. A few times a second, about 16 flat rays go out from the ear. What they hit (wall, trunk, nothing) and how far off gives three shares: open, wood, built-up. The three echoes are mixed by those shares.
 2. The nearest three or four walls each send back an echo of their own, from their side, as late as their distance says. A house that falls stops answering, with no extra rule.
-3. One ray from each loud sound to the ear. If a house or a hill is in the way, the sound is duller and quieter.
-4. Distance makes a sound quieter, duller and later (340 m/s).
 
-Cost: about 20 rays a few times a second and three fixed echoes, whatever the map holds. Not measured.
+Its cost: about 16 rays a few times a second and three fixed echoes, whatever the map holds. Not measured.
 
 ## Inside the turret: loading
 

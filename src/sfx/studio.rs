@@ -24,8 +24,8 @@ pub(super) struct Studio {
 }
 
 impl Studio {
-    /// The layer as it ships, in a match with every shipped kind, at `volume` percent, heard from the
-    /// world's origin facing -Z. Nobody sits at a test: its recordings are silence.
+    /// The layer as it ships, in a match with every shipped kind on flat ground, at `volume` percent,
+    /// heard from the world's origin facing -Z. Nobody sits at a test: its recordings are silence.
     pub(super) fn new(volume: u16) -> Self {
         let mut app = App::new();
         app.add_plugins((
@@ -43,6 +43,7 @@ impl Studio {
         .init_resource::<crate::sight::SightMode>()
         .init_resource::<crate::WeaponClock>()
         .insert_resource(Lineup::of_every_shipped_kind())
+        .insert_resource(super::hill::tests::ground(&[]))
         .insert_resource(Settings {
             volume: VolumePercent(volume),
             ..default()
