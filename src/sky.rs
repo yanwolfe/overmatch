@@ -31,10 +31,12 @@ use bevy::shader::ShaderCacheError;
 use serde::Deserialize;
 
 use crate::assets::require_text;
-use crate::checked::{Finite, Positive, Share, Tint};
+use crate::checked::{Amount, Finite, Positive, Share, Tint};
 use crate::curve::{self, CURVE};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::render_policy::{CameraProfile, LightProfile};
+use crate::vfx::billboard::smoothstep;
+use crate::vfx::noise::{fbm, value_noise};
 
 pub(crate) mod listed;
 use listed::SkyTurn;
@@ -225,6 +227,11 @@ struct Lighting {
     ground_linear: Sourced<Tint>,
     glow_exponent: Sourced<NonZeroU8>,
     glow_strength: Sourced<Share>,
+    /// How the sky goes over from the haze's colour at the horizon to the zenith's: by the sine of the height to
+    /// this power. A half hugs the haze to the horizon, where a low sun's sky keeps its warmth; 1 is an overcast's
+    /// even climb.
+    climbs: Sourced<Positive>,
+    cloud: Cloud,
     /// How bright the battlefield's light is drawn: an exposure value at ISO 100, one stop darker for
     /// each one more.
     exposure_ev100: Sourced<Finite>,
@@ -237,6 +244,59 @@ struct Lighting {
     ground_wetness: Sourced<Share>,
     /// How much of the winter's snow is left, 0..=1.
     snow_left: Sourced<Share>,
+}
+
+/// A sky's cloud: a flat sheet of rolls that lie side by side, which crowd toward the horizon.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cloud {
+    /// How much brighter than the sky about it the clearest place is, and the darkest darker, as a share of it.
+    depth: Sourced<Share>,
+    /// How many rolls lie side by side over as much land as the sheet hangs high.
+    rolls: Sourced<Positive>,
+    /// How many times as long as it is wide a roll is.
+    long: Sourced<Positive>,
+    /// The way it lies, degrees from +X toward +Z.
+    lies_deg: Sourced<Finite>,
+    /// How far it bends to its sides, over its width.
+    bends: Sourced<Amount>,
+}
+
+impl Cloud {
+    /// How bright the sky is toward world direction `dir`, `up` its sine over the horizon, over what it is
+    /// without the cloud.
+    fn gain(&self, dir: Vec3, up: f32) -> f32 {
+        // Resolution: the sines of the height at which the cloud begins to show and shows whole. Lower, its
+        // rolls crowd finer than a texel of the bake, and haze hides them.
+        const SHOWS: [f32; 2] = [0.01, 0.18];
+        // Resolution: the land curves away under the sheet, so that it ends at the horizon, ten times as far off
+        // as it hangs high.
+        const FALLS: f32 = 0.1;
+        // Resolution: bends to a roll's width, under one, so that a roll bends whole and is not torn.
+        const BENDS: f32 = 0.6;
+        // Resolution: how far an octave of the noise is turned off the last one's lattice, and how many times
+        // finer it is: no whole number, so that no two lattices line up.
+        const TURN_RAD: f32 = 0.57;
+        const FINER: f32 = 2.03;
+        // Resolution: the noise all but never comes to its ends. So many times over, it reaches `depth` at one
+        // place in forty (DERIVED).
+        const REACHES: f32 = 1.86;
+        // Resolution: of the first dozen, the one whose cloud leaves level ground the light it has without:
+        // within 0.1 % for each shipped sky (DERIVED), so that a file's light is worked out from its colours.
+        const SEED: u32 = 2;
+
+        let shows = smoothstep(SHOWS[0], SHOWS[1], up);
+        if shows == 0.0 {
+            return 1.0;
+        }
+        let at = dir.xz() / (up + FALLS) * self.rolls.0.0;
+        let along = Vec2::from_angle(self.lies_deg.0.0.to_radians());
+        let p = Vec2::new(along.dot(at) / self.long.0.0, along.perp_dot(at));
+        let bent = [1, 2].map(|way| 2.0 * value_noise(p * BENDS, SEED + way) - 1.0);
+        let p = p + self.bends.0.0 * Vec2::from_array(bent);
+        let roll = 2.0 * fbm(p, SEED, TURN_RAD, FINER) - 1.0;
+        1.0 + self.depth.0.0 * shows * (REACHES * roll).clamp(-1.0, 1.0)
+    }
 }
 
 /// What a view lays its light on the screen with.
@@ -525,8 +585,8 @@ impl Bake {
 
 /// The analytic sky toward world direction `dir`, under a sun toward `toward_sun`: LINEAR radiance as a
 /// share of `Lighting::sky_intensity_cd_m2`, which may pass 1. The zenith's colour
-/// overhead, the haze's at the horizon, a broad glow on the sun's side, and the ground's dim bounce
-/// below — the ground half matters as much as the sky half, because it is what keeps the
+/// overhead, the haze's at the horizon, a broad glow on the sun's side, the cloud over all of it, and the
+/// ground's dim bounce below — the ground half matters as much as the sky half, because it is what keeps the
 /// underside of a hull and the lower run of track darker than their tops (a uniform environment
 /// would flatten them exactly the way ambient light does).
 fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec3 {
@@ -536,8 +596,7 @@ fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec
     let ground = look.ground_linear.0.0;
 
     let sky = |up: f32| {
-        // `sqrt` hugs the gradient to the horizon, where a real low-sun sky keeps its warmth.
-        let t = up.sqrt();
+        let t = up.powf(look.climbs.0.0);
         let base = haze.lerp(zenith, t);
         // The glow follows the KEY LIGHT's azimuth, so the reflection sliding along a track link
         // agrees with the shadow that link is casting.
@@ -550,7 +609,7 @@ fn sky_radiance(look: &Lighting, toward_sun: Vec3, dir: Vec3, bake: Bake) -> Vec
     };
     let up = dir.y.clamp(-1.0, 1.0);
     match bake {
-        _ if up >= 0.0 => sky(up),
+        _ if up >= 0.0 => sky(up) * look.cloud.gain(dir, up),
         Bake::Light => haze.lerp(ground, (-up).sqrt()),
         Bake::Drawn => sky(0.0),
     }
@@ -928,6 +987,7 @@ pub(crate) fn spawn_sun(commands: &mut Commands, sky: Sky) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checked::of;
     const FILE: &str = "fixture/view/sky/fixture.ron";
     /// A sky for the laws: its glow shows, and its ground is unlike its haze. One field a line,
     /// because the refusals below edit it by line.
@@ -944,6 +1004,8 @@ mod tests {
     ground_linear: ((0.1, 0.1, 0.1), Fixture("darker than the haze")),
     glow_exponent: (6, Fixture("a lobe with one peak")),
     glow_strength: (0.6, Fixture("a glow that shows")),
+    climbs: (0.5, Fixture("a low sun's")),
+    cloud: (depth: (0.0, Fixture("a clear sky")), rolls: (1.0, Fixture("any")), long: (2.0, Fixture("any")), lies_deg: (0.0, Fixture("any")), bends: (0.5, Fixture("any"))),
     exposure_ev100: (12.0, Fixture("not Bevy's default")),
     contrast: (1.5, Fixture("not Bevy's default")),
     visibility_m: (2000.0, Fixture("a hazy day")),
@@ -1091,10 +1153,11 @@ mod tests {
     /// Land far off fades into the sky behind it, or a band of another brightness lies round the whole
     /// map: haze has the colour the sky is drawn in at the horizon away from the sun, as the screen's
     /// curve gets both. At the visibility it leaves a twentieth of the contrast. Mutants: the exposure
-    /// forgotten, or laid on twice.
+    /// forgotten, or laid on twice; a cloud that comes down to the horizon.
     #[test]
     fn haze_ends_in_the_drawn_horizon() {
-        let (look, toward) = look();
+        let (mut look, toward) = look();
+        look.cloud.depth = Sourced(of(1.0));
         let away = Vec3::new(-toward.x, 0.0, -toward.z).normalize();
         // As Bevy draws a skybox: its brightness times the view's exposure.
         let horizon = sky_radiance(&look, toward, away, Bake::Drawn)
@@ -1199,7 +1262,7 @@ mod tests {
         let own = || {
             (
                 Exposure { ev100: 3.0 },
-                curve::contrast(crate::checked::of(0.5)),
+                curve::contrast(of(0.5)),
                 Tonemapping::Reinhard,
             )
         };
@@ -1237,31 +1300,57 @@ mod tests {
     }
 
     /// LEVEL GROUND IS LIT BY THE FILE'S SUN AND SKY, each in its colour: what lifted soil is drawn by, so a
-    /// cloud is as bright as the field it rose from, under a grey sky too. The sky's part is worked out by
-    /// hand. Mutants: the sky or the glow left out, its light counted without the sine of its height, the sun
+    /// cloud of dust is as bright as the field it rose from, under a grey sky too. The sky's part is worked out by
+    /// hand, as a sky's file does it (`skies.ron`), for a low sun's climb and an overcast's. Mutants: the sky or the
+    /// glow left out, the climb left at one power, its light counted without the sine of its height, the sun
     /// counted straight on or white.
     #[test]
     fn level_ground_is_lit_by_the_files_sun_and_sky() {
-        let (look, toward) = look();
-        let light = look.land(toward).on_level_ground();
+        // DERIVED: the integral of `sky_radiance` over the upper half, by the sine of its height. With t that sine
+        // to the power `climbs`, what the sine comes to by 1 - t, by t, by (1 - t)² and by t (1 - t); and the sun's
+        // half of a sixth power of the cosine to 5π/16.
+        for (climbs, [low, high, low_low, low_high]) in [
+            (0.5, [0.1, 0.4, 1.0 / 30.0, 1.0 / 15.0]),
+            (1.0, [1.0 / 6.0, 1.0 / 3.0, 1.0 / 12.0, 1.0 / 12.0]),
+        ] {
+            let (mut look, toward) = look();
+            look.climbs = Sourced(of(climbs));
+            let light = look.land(toward).on_level_ground();
 
-        let [zenith, haze, glow] = [
-            look.zenith_linear.0.0,
-            look.haze_linear.0.0,
-            look.glow_linear.0.0,
-        ];
-        // DERIVED: the integral of `sky_radiance` over the upper half, by the sine of its height. With t the
-        // root of that sine, the sine by 1 - t comes to 1/10, by t to 2/5, by (1 - t)² to 1/30 and by
-        // t (1 - t) to 1/15; the sun's half of a sixth power of the cosine to 5π/16.
-        let glow = (glow / 10.0 - haze / 30.0 - zenith / 15.0) * look.glow_strength.0.0;
-        let sky = TAU * (haze / 10.0 + zenith * 0.4) + glow * TAU * 5.0 / 32.0;
-        // DERIVED: half of sRGB is 0.2140 of the light.
-        let sun = Vec3::new(1.0, 0.2140, 0.0) * 17.0_f32.to_radians().sin();
-        let expected = sun * look.sun_illuminance_lux.0.0 + sky * look.sky_intensity_cd_m2.0.0;
+            let [zenith, haze, glow] = [
+                look.zenith_linear.0.0,
+                look.haze_linear.0.0,
+                look.glow_linear.0.0,
+            ];
+            let glow = (glow * low - haze * low_low - zenith * low_high) * look.glow_strength.0.0;
+            let sky = TAU * (haze * low + zenith * high) + glow * TAU * 5.0 / 32.0;
+            // DERIVED: half of sRGB is 0.2140 of the light.
+            let sun = Vec3::new(1.0, 0.2140, 0.0) * 17.0_f32.to_radians().sin();
+            let expected = sun * look.sun_illuminance_lux.0.0 + sky * look.sky_intensity_cd_m2.0.0;
 
-        let off = (light.colour * light.lux / expected - Vec3::ONE).abs();
-        assert!(off.max_element() < 1e-3, "{light:?}, not {expected} lux");
-        assert_eq!(light.colour.max_element(), 1.0, "a palette holds it");
+            let off = (light.colour * light.lux / expected - Vec3::ONE).abs();
+            assert!(off.max_element() < 1e-3, "{light:?}, not {expected} lux");
+            assert_eq!(light.colour.max_element(), 1.0, "a palette holds it");
+        }
+    }
+
+    /// A CLOUD GIVES AND TAKES NO LIGHT: level ground has within 1 % of what it has under the same sky without
+    /// it. Whoever sets a sky relies on it: its file works its light out from its colours alone. Mutant: a cloud
+    /// that is on the mean brighter than its sky.
+    #[test]
+    fn a_cloud_leaves_level_ground_its_light() {
+        for Admitted {
+            name,
+            mut look,
+            land,
+            ..
+        } in load(&crate::map::tests::shipped_assets())
+        {
+            look.cloud.depth = Sourced(of(0.0));
+            let [under, clear] = [land, look.land(land.toward_sun)].map(|land| land.sky);
+            let off = (under / clear - Vec3::ONE).abs().max_element();
+            assert!(off < 0.01, "{name}: {under}, and {clear} without its cloud");
+        }
     }
 
     /// Where the light bake's glow lies, which every lit surface relies on: on the side the
@@ -1466,7 +1555,7 @@ mod tests {
         assert!(settled(&mut world));
         world.entity_mut(view).insert(Tonemapping::Reinhard);
         assert!(!settled(&mut world), "another curve");
-        let twice = crate::checked::of(2.0 * look.contrast.0.0);
+        let twice = of(2.0 * look.contrast.0.0);
         world
             .entity_mut(view)
             .insert((CURVE, curve::contrast(twice)));

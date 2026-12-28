@@ -17,6 +17,7 @@ pub(crate) use look::{
     ConstructionCracks, construction_cracks, construction_twigs, construction_wood, diagram,
 };
 mod muzzle;
+pub(crate) mod noise;
 mod rubble_dust;
 pub(crate) use rubble_dust::RubbleDust;
 mod scatter_hit;
@@ -199,10 +200,10 @@ fn require_textures(
 }
 
 /// The splitmix64 finalizer's two multiply-xorshift rounds — the bit-mixing core shared by
-/// [`ViewRng::next_f32`] and the trail's value-noise lattice ([`trail::noise_texture`]). It is
-/// deliberately *just* the two rounds: `ViewRng` follows it with a final `z ^= z >> 31`, the noise
-/// lattice does not, so folding that step in here would change one output or the other. Cosmetic,
-/// view-side only (never the sim's determinism domain).
+/// [`ViewRng::next_f32`] and the lattices of value noise ([`noise`], [`trail::noise_texture`]). It is
+/// deliberately *just* the two rounds: `ViewRng` follows it with a final `z ^= z >> 31`, the lattices do
+/// not, so folding that step in here would change one output or the other. Cosmetic, view-side only (never
+/// the sim's determinism domain).
 pub(super) fn mix64(z: u64) -> u64 {
     let z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB)

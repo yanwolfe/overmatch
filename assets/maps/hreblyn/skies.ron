@@ -17,8 +17,10 @@
 //    luminance of `sun_srgb` made linear.
 //
 // 3. The sky's colours, each channel a share from 0 to 1. At an intensity of 1 they give level ground
-//      2 pi (haze / 10 + 2 zenith / 5) + W strength (glow / 10 - haze / 30 - zenith / 15)
-//    where W is 5 pi / 16 for a glow of exponent 6. The second formula over the luminance of that sum
+//      2 pi (haze / 10 + 2 zenith / 5) + W strength (glow / 10 - haze / 30 - zenith / 15)    `climbs` 0.5
+//      2 pi (haze / 6 + zenith / 3) + W strength (glow / 6 - haze / 12 - zenith / 12)        `climbs` 1
+//    where W is 5 pi / 16 for a glow of exponent 6. The cloud gives and takes nothing. The second formula over
+//    the luminance of that sum
 //    (0.2126 red + 0.7152 green + 0.0722 blue) is `sky_intensity_cd_m2`.
 //
 // 4. The exposure last, by eye, on a picture of the map.
