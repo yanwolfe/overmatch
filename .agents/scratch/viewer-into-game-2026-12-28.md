@@ -36,7 +36,7 @@ The owner, 28 December: "focus on the static half (armor inspection in the garag
 
 **Lands with it:** the eye's numbers in `room.ron` as `Taste`, taken from the page. Tests: a plate of known thickness reads it square on and more at a slant; no eye leaves its space, whatever the hand does.
 
-**Not known:** what the hull looks like without the rest (holes where wheels and drives sit); how the eye behaves very close, where on the page it can pass through a plate; the time of the casts, some 60 shapes a frame.
+**Not known:** what the hull looks like without the rest (holes where wheels and drives sit); how the eye behaves very close, where on the page it can pass through a plate; the time of the casts, some 60 shapes a frame. And two plates one behind the other (the mantlet before the turret front): the tip should say that more stands behind, and how thick, but a line goes on through the tank and meets its far wall too, so what counts as behind needs a rule that is no tuned distance. If it takes more than a second hit of the same cast and a line in the tip, it stays out of the slice.
 
 ## Later: the whole viewer
 
