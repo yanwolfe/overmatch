@@ -29,20 +29,20 @@ pub(super) struct Reading {
     pub(super) sight: Ray3d,
     /// How thick the plate is there.
     pub(super) plain: f32,
-    /// How much of it the line passes before it first comes out.
+    /// How much of it the line passes before it comes out into the open.
     pub(super) seen: f32,
 }
 
 impl Reading {
     /// `None` where `line` meets no steel.
     fn of(plates: &Plates, line: Ray3d) -> Option<Self> {
-        let stretches = plates.along(line);
-        let first = stretches.first()?;
+        let passages = plates.along(line);
+        let (plate, first) = passages.first()?;
         Some(Self {
-            plate: first.plate,
+            plate: *plate,
             sight: Ray3d::new(line.get_point(first.enters), line.direction),
-            plain: plates.thickness(line, first)?,
-            seen: first.leaves - first.enters,
+            plain: plates.0[*plate].thickness(line, first)?,
+            seen: first.matter,
         })
     }
 }
@@ -240,7 +240,7 @@ impl Hand<'_, '_> {
         let direction = Dir3::new(own.transform_vector3(*line.direction))
             .expect("a tank stands unscaled, so a direction keeps its length");
         let line = Ray3d::new(own.transform_point3(line.origin), direction);
-        Some((&self.armour.of(kind).plates, line))
+        Some((self.armour.of(kind), line))
     }
 }
 
@@ -269,15 +269,20 @@ pub(super) fn read(
     pointed.set_if_neq(Pointed(now));
 }
 
-/// Light the plate the label tells of, and no other.
+/// Light the piece the label names, and no other.
 pub(super) fn light(
     pointed: Res<Pointed>,
     armour: Res<Armour>,
+    tanks: Query<&Kind, With<OnStand>>,
     mut pieces: Query<(&Piece, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    let plate = pointed.0.map(|reading| reading.plate);
+    let read = pointed.0.as_ref().zip(tanks.iter().next());
+    let lit = read.map_or(&[][..], |(reading, kind)| {
+        let plate = &armour.of(kind).0[reading.plate];
+        kind.words().piece(&plate.node).1
+    });
     for (piece, mut worn) in &mut pieces {
-        let steel = if plate == Some(piece.0) {
+        let steel = if lit.contains(&piece.0) {
             &armour.pointed
         } else {
             &armour.steel
@@ -301,7 +306,7 @@ pub(super) fn tell(
     let (Some(reading), Some(kind)) = (&pointed.0, tanks.iter().next()) else {
         return; // The label is away.
     };
-    let plates = &armour.of(kind).plates;
+    let plates = armour.of(kind);
     let plate = &plates.0[reading.plate];
     let millimetres = |metres: f32| format!("{:.0}", metres * 1000.0);
     for (text, says) in &says {

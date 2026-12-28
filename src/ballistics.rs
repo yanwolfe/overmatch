@@ -65,6 +65,10 @@ mod wound;
 mod collect;
 pub(crate) use collect::convex_interval;
 
+/// A line through one body, outside any world.
+mod passage;
+pub(crate) use passage::{Body, Passage};
+
 /// A tank's armour volumes and crew boxes by the rigid frame that carries them.
 pub(crate) mod armour_set;
 mod motion;

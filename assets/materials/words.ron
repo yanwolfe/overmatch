@@ -1,0 +1,10 @@
+// What a player reads a plate is made of, by the plate's row in `materials.ron`. A steel that a main plate
+// wears has a word.
+(
+    steels: {
+        "RHA": "rolled steel",
+        "Cast": "cast steel",
+        "GunSteel": "gun steel",
+        "MildSteel": "mild steel",
+    },
+)

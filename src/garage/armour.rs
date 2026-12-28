@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use super::stand::{OnStand, set_down};
 use crate::battle_mode::Lineup;
@@ -12,6 +13,7 @@ use crate::flow::Flow;
 use crate::kind::{Kind, KindId};
 use crate::overlay::look as overlay;
 use crate::render_policy::VisualScope;
+use crate::spec::VolumeSpec;
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts, font};
 use crate::warm_up;
 
@@ -34,29 +36,34 @@ pub(crate) enum Shown {
     Armour,
 }
 
+impl Shown {
+    /// Of the plates, which hang in a tank that is hidden while they show.
+    fn plates(self) -> Visibility {
+        match self {
+            Self::Tank => Visibility::Hidden,
+            Self::Armour => Visibility::Visible,
+        }
+    }
+}
+
 /// The main plates of each tank of the lineup, by [`Kind::id`], and what they are drawn with.
 #[derive(Resource)]
 struct Armour {
-    of: HashMap<KindId, Bare>,
+    of: HashMap<KindId, Plates>,
     steel: Handle<StandardMaterial>,
     /// The plate at the mouse.
     pointed: Handle<StandardMaterial>,
 }
 
-struct Bare {
-    plates: Plates,
-    /// Of each plate, in their order.
-    meshes: Vec<Handle<Mesh>>,
-}
-
-/// A plate as it stands there, by its place in [`Plates`].
+/// A main plate as the tank's own file draws it, in bare steel, by its node there.
 #[derive(Component)]
-pub(super) struct Piece(usize);
+pub(super) struct Piece(String);
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Shown>()
         .init_resource::<label::Pointed>()
         .add_observer(show_specimens)
+        .add_observer(lay_bare)
         .add_systems(Startup, forge)
         .add_systems(OnEnter(Flow::Lobby), open)
         .add_systems(
@@ -75,37 +82,36 @@ pub(super) fn plugin(app: &mut App) {
 
 fn forge(
     lineup: Res<Lineup>,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
     let look = look::get();
-    let bare = |kind: &Kind| {
-        let plates = Plates::of(kind);
-        let meshes = (plates.0.iter())
-            .map(|plate| meshes.add(plate.mesh()))
-            .collect();
-        (kind.id().clone(), Bare { plates, meshes })
-    };
+    let plates = |kind: &Kind| (kind.id().clone(), Plates::of(kind));
     commands.insert_resource(Armour {
-        of: lineup.kinds().map(bare).collect(),
+        of: lineup.kinds().map(plates).collect(),
         steel: materials.add(look.steel.material()),
         pointed: materials.add(look.pointed.material()),
     });
 }
 
 impl Armour {
-    fn of(&self, kind: &Kind) -> &Bare {
+    fn of(&self, kind: &Kind) -> &Plates {
         (self.of.get(kind.id())).expect("a garage holds a tank of the lineup")
     }
 }
 
-/// The plates' specimen for the warm-up, which draws in the player's view: its pipelines are the Garage's
-/// (`camera::window_view`), and one plate's are every plate's.
-fn show_specimens(add: On<Add<warm_up::Rig>>, armour: Res<Armour>, mut commands: Commands) {
+/// The plates' specimens for the warm-up, which draws in the player's view: its pipelines are the Garage's
+/// (`camera::window_view`).
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
+    meshes: Res<Assets<Mesh>>,
+    armour: Res<Armour>,
+    mut commands: Commands,
+) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    if let Some(plate) = armour.of.values().flat_map(|bare| &bare.meshes).next() {
-        warm_up::show(&mut commands, group, plate, &armour.steel);
+    for mesh in glbs.tank_layouts(&meshes) {
+        warm_up::show(&mut commands, group, &mesh, &armour.steel);
     }
 }
 
@@ -120,43 +126,58 @@ fn back(keys: Res<ButtonInput<KeyCode>>, mut shown: ResMut<Shown>) {
     }
 }
 
-/// Stand the tank's plates in its place, or the tank in theirs. The tank stays, hidden, and its plates
-/// hang from it: they stand where it does, and go with it when another is picked.
-fn strip(
-    shown: Res<Shown>,
-    armour: Res<Armour>,
-    mut tanks: Query<(Entity, &Kind, &mut Visibility), With<OnStand>>,
-    pieces: Query<Entity, With<Piece>>,
+/// Each main plate of a tank that lands on the stand once more, in bare steel, where its own drawing hangs.
+fn lay_bare(
+    ready: On<WorldInstanceReady>,
+    scenes: Res<WorldInstanceSpawner>,
+    tanks: Query<&Kind, With<OnStand>>,
+    drawn: Query<(&ChildOf, &Mesh3d, &Transform)>,
+    names: Query<&Name>,
+    (shown, armour): (Res<Shown>, Res<Armour>),
     mut commands: Commands,
 ) {
-    let wanted = match *shown {
-        Shown::Tank => Visibility::Inherited,
-        Shown::Armour => Visibility::Hidden,
+    let Ok(kind) = tanks.get(ready.entity) else {
+        return; // A scene that stands elsewhere.
     };
-    for (tank, kind, mut visibility) in &mut tanks {
-        if !visibility.set_if_neq(wanted) {
+    let volumes = &kind.sheet().volumes;
+    let mut laid = 0;
+    for entity in scenes.iter_instance_entities(ready.instance_id) {
+        let Ok((node, mesh, place)) = drawn.get(entity) else {
+            continue; // A node.
+        };
+        let name = names.get(node.parent()).expect("a glb's node has a name");
+        if !matches!(volumes.get(name.as_str()), Some(VolumeSpec::MainArmour)) {
             continue;
         }
-        match *shown {
-            Shown::Tank => {
-                for piece in &pieces {
-                    commands.entity(piece).despawn();
-                }
-            }
-            Shown::Armour => {
-                for (nth, plate) in armour.of(kind).meshes.iter().enumerate() {
-                    commands.spawn((
-                        Name::new("Garage plate"),
-                        Piece(nth),
-                        Mesh3d(plate.clone()),
-                        MeshMaterial3d(armour.steel.clone()),
-                        // Its tank is hidden.
-                        Visibility::Visible,
-                        ChildOf(tank),
-                    ));
-                }
-            }
-        }
+        laid += 1;
+        commands.spawn((
+            Name::new("Garage plate"),
+            Piece(name.to_string()),
+            mesh.clone(),
+            MeshMaterial3d(armour.steel.clone()),
+            *place,
+            shown.plates(),
+            ChildOf(node.parent()),
+        ));
+    }
+    let plates = armour.of(kind).0.len();
+    assert_eq!(laid, plates, "{}: draws its main plates", kind.file());
+}
+
+/// Show the tank or its plates. Both stand there, one of them hidden.
+fn strip(
+    shown: Res<Shown>,
+    mut tanks: Query<&mut Visibility, (With<OnStand>, Without<Piece>)>,
+    mut pieces: Query<&mut Visibility, With<Piece>>,
+) {
+    for mut tank in &mut tanks {
+        tank.set_if_neq(match *shown {
+            Shown::Tank => Visibility::Inherited,
+            Shown::Armour => Visibility::Hidden,
+        });
+    }
+    for mut piece in &mut pieces {
+        piece.set_if_neq(shown.plates());
     }
 }
 

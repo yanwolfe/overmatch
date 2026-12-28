@@ -18,12 +18,12 @@ Escape goes back to the dressed tank. Nothing else: no firing, no colours, no in
 
 | Need | In the game | Work |
 |---|---|---|
-| Which part is main armour | `Tier::of` (`pen_cam/view.rs`), by the tank's data | Reuse: it moves out of the X-ray's folder |
+| Which part is main armour | The sheet's `VolumeSpec::MainArmour` | Reuse |
 | Pose of each plate on the stand | `NodeGeometry`'s root pose, as `Reach::of` reads it (`garage/stand.rs`) | Reuse |
 | What the mouse meets, and how thick | `trimesh_collider` (`bake.rs`): each plate's own closed shape, the one a round meets, cached with the `Kind` | Small |
 | The eye | The walk of today, until step 2 | None |
 | Names of plates | Nothing | New: a file of words per tank |
-| The steel's word | The material's data (`materials.ron`) | New: one word a material |
+| The steel's word | Nothing: `materials.ron` is in a digest client and server must share | New: `assets/materials/words.ron` |
 | The cut | The same closed shapes, those within 40 cm of the spot | New: a plane through triangles, painted into one small picture when the mouse or the eye has moved |
 
 **No second world.** The Garage holds the tank's `Kind`, and that holds every plate's shape. A line from the mouse is cast at each main plate; the nearest hit is the plate, and its name comes with it. Straight through: from that spot inward against the face's normal until the line leaves the same plate. Along the look: the same along the line. Geometric millimetres of that one plate, the glossary's line-of-sight thickness; no material factor and no second plate behind. `HardBodies::cast` would do the same sum, but it is all bodies in one mesh, engine and wheels included, and cannot say which one it met.
@@ -38,9 +38,9 @@ Escape goes back to the dressed tank. Nothing else: no firing, no colours, no in
 
 **Not known:** what the hull looks like without the rest (holes where wheels and drives sit); the time of the casts, some 60 shapes a frame, and of the cut (on the page under 1 ms as a rule, 7 ms at worst, MEASURED in the browser). At a rounded lip, as on the T-34's cast turret, straight in from the face runs along the steel and reads too thick at about one point in fifty (MEASURED on the page); the rule for the plain thickness has to hold there too.
 
-### The second column: all the way in (#558)
+### The second column: Total (#558)
 
-One cast yields the main plates on the line in order, each with where the line enters and leaves; the first is *this piece*. The second column reads the same list, so nothing is cast twice. It comes when the tanks have their compartments. PROPOSAL:
+One cast yields the main plates on the line in order, each with where the line enters and leaves; the first is the column *Plate*. The second, *Total*, reads the same list, so nothing is cast twice. It comes when the tanks have their compartments. PROPOSAL:
 
 1. **Name: compartment** (the crew's, the engine's). Not "room": that is the Garage's (`garage/room.rs`, `room.glb`).
 2. **In the model:** a closed mesh node of its own, under the turret or the hull, wearing no material; so it is never matter, and neither drawn nor met.
@@ -53,7 +53,7 @@ One cast yields the main plates on the line in order, each with where the line e
 
 The owner on the plain page, 28 December: "lets put this in the game. we'll iterate on it later, but this should be put in."
 
-**In:** drag turns, the wheel comes nearer, right-drag moves aside, one button puts the view back; eight layers, there or not, with All and None; a slice from five sides with its cut faces; turret, gun, hatches, breech, engine and recoil that move; a name on pointing, a card on clicking. **Not in:** anything that glides, hides or turns see-through by itself; firing, colours, the battle log.
+**In:** drag turns, the wheel comes nearer, right-drag moves aside, "Reset view" returns to the opening view; eight layers, there or not, with All and None; a slice from five sides with its cut faces; turret, gun, hatches, breech, engine and recoil that move; a name on pointing, a card on clicking. **Not in:** anything that glides, hides or turns see-through by itself; firing, colours, the battle log.
 
 **One viewer** (`src/tank_viewer/`), a module that knows neither the Garage nor any tank: it is given a root with its `Kind` and `Look`, and holds what is off, the slice and the part picked. Garage, battle log and X-ray show the same one. The layers, their names and their order are one list in `assets/ui/`; which part is in which is the tank's data.
 
@@ -82,7 +82,7 @@ Made from the model the page is made from, by the same lists (`show.py`, `cards.
 2. **`parts` in `<tank>.words.ron`:** one entry for each thing with words, left and right in one:
    `"Radiator": (name: "Radiator", line: "…", sure: 1, how: "…", layers: [Cooling], pieces: [["Radiator_L", "Radiator_Pipe_L"], ["Radiator_R", "Radiator_Pipe_R"]], card: (…), does: […])`
    - `pieces` names nodes of both files. What stands in one list lights up together.
-   - `years: [1944]` where the thing or its words are of some years only. In each year every drawn node is in one piece. A node of the inside that has none in a year is not drawn in it.
+   - `years: [1944]` where the thing or its words are of some years only. In each year every main plate is in one piece, and every other drawn node in one piece or in `replaced`, the list at the top of nodes of `<tank>.glb` that are not drawn while the inside is. A node of the inside that has none in a year is not drawn in it.
    - Letters: the game's font (`ui_font`): ASCII and `… — – ° × ±`.
    - A figure the sheet has is written as its name, and the game fills it in: `{mass}`, `{shells}`, `{belt}`, `{gun_up}`, `{gun_down}`, `{recoil}`, `{muzzle_speed 88mm_HE}`. Where the page's text says otherwise than the sheet, tell me.
 3. **`<tank>.inside.ron`:** the joints the game lacks, hatches among them: node, turn or slide, its axis, what drives it and by how much, as in `rig.py`; and which joints a shot moves, with their times. The place is the node's own in the glb.

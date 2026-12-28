@@ -393,7 +393,7 @@ impl Kinds {
         if !faulty.is_empty() {
             return Err(by_year(years, faulty));
         }
-        (words.fit(&kinds, substances)).map_err(|fault| refused(&WORDS, folders::WORDS, fault))?;
+        (words.fit(&kinds)).map_err(|fault| refused(&WORDS, folders::WORDS, fault))?;
         Ok(kinds)
     }
 
