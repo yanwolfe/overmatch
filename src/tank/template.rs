@@ -28,7 +28,7 @@ use super::servo::{OverDeck, ServoCommand, ServoIndex, ServoMechanism, ServoRest
 use super::shell_load::ShellLoad;
 use super::view::SimParts;
 use crate::Layer;
-use crate::bake::{MeshGeometry, TankBlueprint, TankGeometry};
+use crate::bake::{MeshGeometry, TankBlueprint, TankGeometry, hull_corners};
 use crate::ballistics::armour_set::{ArmourTemplate, Node, PartSource, Role};
 use crate::ballistics::{
     ArmorVolume, BallisticSurfaces, BallisticVolume, ComponentHealth, ComponentVolume,
@@ -80,8 +80,8 @@ pub(crate) struct Body {
     contact_radius: f32,
     /// DERIVED ([`Self::height`]).
     height: f32,
-    /// DERIVED: the root-local points [`Self::stance`] encloses.
-    stance_points: Vec<Vec3>,
+    /// DERIVED ([`Self::collision_solids`]).
+    collision_solids: Vec<Vec<Vec3>>,
 }
 
 /// The authority root's simulation state at spawn.
@@ -348,8 +348,8 @@ impl Body {
             },
         };
         let contact_radius = contact_radius(geometry, &track_colliders);
-        let stance_points = stance_points(geometry, &track_colliders);
-        let height = (stance_points.iter())
+        let collision_solids = collision_solids(geometry, &track_colliders);
+        let height = (collision_solids.iter().flatten())
             .map(|point| point.y)
             .fold(f32::NEG_INFINITY, f32::max);
         Self {
@@ -377,7 +377,7 @@ impl Body {
             root,
             contact_radius,
             height,
-            stance_points,
+            collision_solids,
         }
     }
 
@@ -415,18 +415,22 @@ impl Body {
     }
 
     /// DERIVED: how the tank stands over the ground it spawns on, posed by `rotation`: the stance
-    /// enclosing its collision construction, the declared proxies at their authored pose and the
-    /// bounds of the track shapes it stands on, the rest belt's ground face among them
-    /// (`TrackColliders::stance_corners`). Collision geometry alone: it is what meets the ground.
+    /// enclosing its collision construction ([`Self::collision_solids`]). Collision geometry alone: it
+    /// is what meets the ground.
     pub(crate) fn stance(&self, rotation: Quat) -> crate::terrain_grid::Stance {
         crate::terrain_grid::Stance::enclosing(self.collision_points(rotation))
     }
 
-    /// DERIVED: the root-local points [`Self::stance`] encloses, posed by `rotation`.
+    /// DERIVED: the root-local corners of each convex solid of the tank's collision construction: the
+    /// declared proxies' hulls at their authored pose, then the track shapes it stands on, the rest belt's
+    /// ground face among them (`TrackColliders::stands_on`).
+    pub(crate) fn collision_solids(&self) -> &[Vec<Vec3>] {
+        &self.collision_solids
+    }
+
+    /// The corners of every one of [`Self::collision_solids`], posed by `rotation`.
     pub(crate) fn collision_points(&self, rotation: Quat) -> impl Iterator<Item = Vec3> + '_ {
-        self.stance_points
-            .iter()
-            .map(move |&point| rotation * point)
+        (self.collision_solids.iter().flatten()).map(move |&point| rotation * point)
     }
 
     /// Spawn-time wire pose, from the same initial mechanism state as `authority_state`.
@@ -1126,23 +1130,19 @@ fn transformed_radius(radius: f32, transform: &Transform) -> f32 {
     transform.translation.length() + transform.scale.abs().max_element() * radius
 }
 
-/// [`Body::stance_points`]: every declared proxy point at its authored root-local pose,
-/// then the corners of the track shapes the tank stands on.
-fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> Vec<Vec3> {
-    geometry
-        .collision_proxies
-        .iter()
-        .flat_map(|&index| {
-            let node = &geometry.nodes[index];
-            node.primitives
-                .iter()
-                .flat_map(|primitive| &primitive.positions)
-                .map(|&point| {
-                    node.root_position + node.root_rotation * (node.root_scale * Vec3::from(point))
-                })
-        })
-        .chain(track_colliders.stance_corners())
-        .collect()
+/// [`Body::collision_solids`].
+fn collision_solids(geometry: &TankGeometry, track_colliders: &TrackColliders) -> Vec<Vec<Vec3>> {
+    let proxies = geometry.collision_proxies.iter().flat_map(|&index| {
+        let node = &geometry.nodes[index];
+        let posed = move |&corner: &Vec3| {
+            node.root_position + node.root_rotation * (node.root_scale * corner)
+        };
+        (node.primitives.iter())
+            .flat_map(move |primitive| proxy_hulls(&node.name, primitive))
+            .map(move |hull| hull_corners(&hull).iter().map(posed).collect::<Vec<_>>())
+    });
+    let tracks = (track_colliders.stands_on()).map(|hull| hull_corners(hull).to_vec());
+    proxies.chain(tracks).collect()
 }
 
 #[cfg(test)]

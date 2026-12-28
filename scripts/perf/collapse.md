@@ -71,11 +71,11 @@ A ram pass file (`ram*.json`) is one `kind` met on one line, at each of the name
   under it (`src/net/harness.rs`, `HOLD_BAND_M_S`), as a player holding a speed drives. Admitted
   within `within_m_s` of it. The driver settles a little under the held speed, so the measured
   contact speed is the row's fact, not the name.
-- `{"Rest": {"gap_m"}}`: the hull stands with its nearest point `gap_m` short of the face it
-  meets, settles for the harness's four seconds, then takes full throttle. Admitted up to the speed
-  the tank can gain over the gap in its lowest gear.
+- `{"Rest": {"gap_m"}}`: the tank stands `gap_m` short of touching what it meets, settles for the
+  harness's four seconds, then takes full throttle. Admitted up to the speed the tank can gain over the
+  gap in its lowest gear.
 
-The run-up is free distance: from the hull's nearest point to the face it meets along the line
+The run-up is free distance: how far the tank's collision solids move along the line until one touches
 (`plan.runup_m`), so a deep building costs no more of it than a thin wall. `runup_margin` scales
 the ideal distance to the contact's speed for terrain and rolling losses; below top gear the ideal
 overstates the distance, which only lengthens the approach. `--contact NAME` runs one contact

@@ -4,8 +4,9 @@
 //!
 //! CONTACT. A recipe states how the hull meets the instance ([`Contact`]): at full throttle from
 //! a run-up long enough for governed speed, at a speed the scripted driver holds, or from rest
-//! against it. The run-up is the free distance between the hull's nearest point and the face it
-//! meets, so a deep construction costs no more of it than a thin one.
+//! against it. The run-up is the free distance the tank's collision solids have along the line to the
+//! first solid of the instance, however it leans, so a deep construction costs no more of it than a thin
+//! one.
 //!
 //! HULL. Each row reads the ram's one tank after the tick's physics step, outside the tick clock
 //! ([`HullRow`]): its motion, and what moved it along its forward over that step, from the step's
@@ -409,13 +410,13 @@ fn gained_m_s(launch: f64, gap_m: f64) -> f64 {
 }
 
 impl Recipe {
-    /// The run's plan for a tank of the kind named `tank`, of `spec`, whose collision construction,
-    /// posed at a spawn turn about its root, has the points `points` gives.
+    /// The run's plan for a tank of the kind named `tank`, of `spec`, whose collision construction is
+    /// `solids`, each the root-local corners of a convex one.
     fn plan(
         &self,
         tank: &str,
         spec: &TankSpec,
-        points: impl Fn(Quat) -> Vec<Vec3>,
+        solids: &[Vec<Vec3>],
         radius_m: f32,
         manifest: &MapManifest,
         height: Option<&HeightGrid>,
@@ -452,8 +453,7 @@ impl Recipe {
         };
         let rotation = self.rotation();
         let direction = rotation * Vec3::NEG_Z;
-        let points = points(rotation);
-        let stance = Stance::enclosing(points.iter().copied());
+        let stance = Stance::enclosing(solids.iter().flatten().map(|&corner| rotation * corner));
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
         let (min, max) = kind.bounds();
         let corners = (0..8)
@@ -470,8 +470,9 @@ impl Recipe {
         let back = around + self.lateral_m.abs() as f32 + stance.reach_m;
         let turn = pose.rotation.inverse();
         let lift = Vec3::Y * (GRADE_M + stance.depth_m);
-        let clear: Vec<Vec3> = (points.iter())
-            .map(|&point| turn * (point + foot - direction * back) + lift)
+        let clear = |&corner: &Vec3| turn * (rotation * corner + foot - direction * back) + lift;
+        let clear: Vec<Vec<Vec3>> = (solids.iter())
+            .map(|solid| solid.iter().map(clear).collect())
             .collect();
         let (panel, ahead_m) =
             structure::Panel::met(kind, &clear, turn * direction).map_err(|why| {
@@ -515,7 +516,7 @@ pub(super) fn prepare(
             .plan(
                 &kind.id().to_string(),
                 kind.sheet(),
-                |turn| kind.body().collision_points(turn).collect(),
+                kind.body().collision_solids(),
                 lineup.contact_radius(),
                 &manifest,
                 height.as_deref(),
@@ -1062,17 +1063,15 @@ mod tests {
         );
     }
 
-    /// Fixture: a tank-sized box's corners about a root 0.6 m over its lowest point.
-    fn fixture_points(_: Quat) -> Vec<Vec3> {
-        (0..8)
-            .map(|k| {
-                let pick = |bit, low, high| if k & bit > 0 { high } else { low };
-                Vec3::new(pick(1, -1.7, 1.7), pick(2, -0.6, 2.0), pick(4, -3.5, 3.5))
-            })
-            .collect()
+    /// Fixture: a tank of one solid, a box about a root 0.6 m over its lowest point.
+    fn fixture_solids() -> [Vec<Vec3>; 1] {
+        [structure::tests::box_corners(
+            Vec3::new(-1.7, -0.6, -3.5),
+            Vec3::new(1.7, 2.0, 3.5),
+        )]
     }
 
-    /// Fixture: the room the area must have for a tank of [`fixture_points`].
+    /// Fixture: the room the area must have for a tank of [`fixture_solids`].
     const RADIUS_M: f32 = 4.5;
 
     /// Operators get an unusable route refusal before a join can reach the spawn path.
@@ -1085,7 +1084,14 @@ mod tests {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
             let error = recipe
-                .plan("fixture", &spec, fixture_points, RADIUS_M, &manifest, None)
+                .plan(
+                    "fixture",
+                    &spec,
+                    &fixture_solids(),
+                    RADIUS_M,
+                    &manifest,
+                    None,
+                )
                 .err()
                 .expect("unusable target refused")
                 .to_string();
@@ -1097,7 +1103,14 @@ mod tests {
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
         assert!(
             recipe
-                .plan("fixture", &spec, fixture_points, RADIUS_M, &manifest, None)
+                .plan(
+                    "fixture",
+                    &spec,
+                    &fixture_solids(),
+                    RADIUS_M,
+                    &manifest,
+                    None
+                )
                 .is_ok()
         );
         // Fixture: finite input whose derived run-up cannot fit.
@@ -1106,7 +1119,14 @@ mod tests {
             runup_margin: f64::MAX,
         };
         let error = recipe
-            .plan("fixture", &spec, fixture_points, RADIUS_M, &manifest, None)
+            .plan(
+                "fixture",
+                &spec,
+                &fixture_solids(),
+                RADIUS_M,
+                &manifest,
+                None,
+            )
             .err()
             .expect("unreachable route refused")
             .to_string();
@@ -1130,9 +1150,15 @@ mod tests {
         recipe.heading_deg = 20.0;
         recipe.lateral_m = lateral_m;
         recipe.contact = Contact::Rest { gap_m };
-        let turned = |turn: Quat| (fixture_points(turn).into_iter().map(|p| turn * p)).collect();
         let plan = recipe
-            .plan("fixture", &spec, turned, RADIUS_M, &manifest, None)
+            .plan(
+                "fixture",
+                &spec,
+                &fixture_solids(),
+                RADIUS_M,
+                &manifest,
+                None,
+            )
             .unwrap();
         let (instance, _) = recipe.construction(&manifest).unwrap();
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
@@ -1140,7 +1166,7 @@ mod tests {
         let spawn = Vec3::from_array(plan.spawn);
         let panel = serde_json::to_value(&plan.panel).unwrap();
         let at: Vec3 = serde_json::from_value(panel["at"].clone()).unwrap();
-        let nearest = (fixture_points(Quat::IDENTITY).iter())
+        let nearest = (fixture_solids().iter().flatten())
             .map(|&point| (spawn + recipe.rotation() * point).dot(direction))
             .fold(f32::NEG_INFINITY, f32::max);
         let free = pose.transform_point(at).dot(direction) - nearest;
@@ -1154,7 +1180,14 @@ mod tests {
             runup_margin: 1.0,
         };
         let error = recipe
-            .plan("fixture", &spec, turned, RADIUS_M, &manifest, None)
+            .plan(
+                "fixture",
+                &spec,
+                &fixture_solids(),
+                RADIUS_M,
+                &manifest,
+                None,
+            )
             .err();
         let error = error
             .expect("an unreachable held speed is refused")
