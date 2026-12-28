@@ -2,6 +2,54 @@
 
 28 December 2026. The game's damage model, its visual layer only; the simulation reads none of it. Code read at 3f5d45612, shapes tried in a copy of the surface mock-up page on both tanks. M = MEASURED, D = DERIVED, A = ASSUMED. Nothing was timed.
 
+**Settled by the owner on 28 December: "Yes, into the game"**, for marks by shell type, stuck shells and lost outside parts.
+
+## The landings
+
+Each stands alone. First the worn edges (#222), then #538.
+
+| | What lands | What goes | On the wire |
+|---|---|---|---|
+| **a** | Marks in the tank's shader, by cells, for the three outcomes | The flat pictures, their painter, their memory | Nothing |
+| **b** | Stuck shells; the shell's row in place of its calibre, with the traits our own shells have: core and carrier, a charge that bursts on the face | The calibre in the record | One change, below |
+| **c** | Outside parts: lost, cut, holed | | A record of its own, below |
+
+HEAT, HESH and APFSDS stay on the page until a tank brings them.
+
+**The wire, b:** a fourth kind, *stuck*, with one byte for how far the round stands out; one byte for the round's row in place of 4 for the calibre. A mark gets 2 bytes smaller. **The wire, c:** beside the marks, a bit for each loose thing, the cuts (4 bytes each) and the holes in sheet (12 each, at most 32). It can wait for its own release; b does not wait for it.
+
+**The margin for a stuck shell.** Named `stuck_margin` in `assets/vfx/hull_marks.ron`, a `Taste`: "the share of the armour's resistance a round may lack and still stay in its hole", 0.1 as on the page. The server reads it, since it alone knows how nearly the round failed, and says only the result. How far a round stands out is no number of ours: its own length less how deep it got; with more than 2.6 widths outside it breaks to a stub, as on the page. **To check on hosted fights:** period reports have 2 to 9 % of stopped rounds staying in the plate; far outside that, the margin is wrong.
+
+## The two points that could have broken it
+
+**Do two more tables fit one shader?** Yes. A tank's pixel binds 10 tables today (7 of the engine's, 1 of the material's, 2 of ours) and 12 after (D, counted in the bind groups).
+
+| | Limit for one stage | Used after |
+|---|---|---|
+| Windows, DirectX 12, the oldest class of card | 16 tables | 12 |
+| Windows and Linux, Vulkan; a GTX 1650 under either | Thousands | 12 |
+| Apple | 29 buffers of every kind | 22 |
+
+The engine asks each card for its own full limits, not for the web's 8 (`WgpuSettingsPriority::Functionality`), and the game leaves that as it is. A setting that asked for the web's limits would already refuse today's shader.
+
+**Do the cells follow merged parts (#158)?** They never knew parts. A cell is a place on the tank at rest, and merging moves no place. What must be told apart is what moves apart: at rest the turret's floor and the hull's roof share a cell. So a mark carries the number of the moving node it sits on, and a row of the rest table says the same for what is drawn. Merging changes which row a mesh has, not what a row says. **For #158:** a loose thing needs its number at each corner of its triangles (2 bytes, one number a thing over the whole tank), so that it can still be left out once it is one mesh with its neighbours.
+
+## Outside parts in the models
+
+**A thing is the closed shells of one part that touch**, found by the asset compiler and numbered there; no name is read. Tried on 50 parts of both tanks (M, by their boxes, within 3 mm): Jack 20 shells, one thing; Shovel 3, one; Shovel_Clips 2, two; Track_Cable_Clips 15, ten; Hull_Stern_Bolts 27, twenty-seven. **Wrong in one place:** the T-34-85's Spare_Shoes, 25 shells, come out as one thing.
+
+**Which parts are loose** is a list in the tank's own file: a part is wholly loose or wholly fixed. How a thing goes (lost, cut, holed) follows from its shape against what hit it.
+
+**A round meets none of them today:** skirts and fittings are only drawn. The server tests a round's path against the things' boxes, a table by kind that the compiler writes; nothing of the round changes.
+
+**What the models must hold to**, both tanks:
+
+1. A thing that can come off is closed shells of its own and shares no corner with what stays.
+2. What goes together touches; what goes apart stands at least 1 cm apart or is a part of its own. Each spare track shoe is a part of its own.
+3. No part holds both: not a weld seam or an armour plate with something loose.
+4. What lies under it is whole: no missing face behind a fitting.
+5. The holder is a part apart from what it holds, as `Shovel` and `Shovel_Clips` are.
+
 ## Today
 
 - **Recorded for each hit** (`src/hull_marks.rs`): part, place, the shot's direction, the face's normal, the calibre of what marked the face, what the round did, the bare material's colour, a seed. The server keeps up to 50 a tank, sent to everyone; when full, the oldest of the smallest goes.
@@ -74,14 +122,14 @@ Today each hit sends the whole record: **271 of the 457 kB/s** one client receiv
 1. **#538 first?** Yes, on its own: on a moving tank the server puts a mark up to 0.3 m off (D), and depth makes that easier to see. It goes with the next server release.
 2. **Does dust come back over a mark?** No. That needs a memory for each mark, which a late joiner lacks.
 3. **How many marks?** 50, dropped as now.
-4. **Does a deeper bowl say how nearly the round went in?** Not now. It would tell everyone how close the shot was, which is a rule of play, and needs a byte on the wire. A question for Yan, later; a stuck round (last section) asks the same in a coarser form.
+4. **Does a deeper bowl say how nearly the round went in?** Not now. It would tell everyone how close the shot was, which is a rule of play, and needs a byte on the wire. A question for Yan, later; settled: a stuck round (last section) says it in a coarser form.
 5. **Glowing when fresh, as on the page?** Left out: the record holds no time.
 6. **Seeing through a hole in thin sheet?** Yes, by the last section: a black hole in a fender reads as paint. It needs a second kind of drawing, in the shadows too.
 7. **Soot of a high-explosive burst, a round stuck in the plate:** by the last section. The belt has its own shader and gets no marks.
 
-**Not checked:** bowls on strongly curved parts in the game, where the struck shape and the drawn one differ a little; whether two more tables fit the weakest card's limit for one shader; how the cells follow merged parts (#158).
+**Not checked:** bowls on strongly curved parts in the game, where the struck shape and the drawn one differ a little.
 
-**Order:** the wear's price, its shared function, then this in one piece. Done when a hosted picture shows the three apart at ten metres on both tanks and the price of 0, 10 and 50 marks is read.
+**Landing a is done when a hosted picture shows the three apart at ten metres on both tanks and the price of 0, 10 and 50 marks is read.**
 
 ## Shell types, stuck shells and lost parts (added 28 December, tried on the page)
 
@@ -111,4 +159,4 @@ A mock-up of the game's visual layer; none of it is in the game. Penetration, sl
 
 Lost parts, cuts and holes live outside the 50 marks: a part must not come back when its mark is dropped.
 
-**Seen** at 1, 10 and 30 m: at ten the types can be told apart, APDS, APFSDS and 20 mm by size alone; at thirty only soot, a dish and a bright bowl still show. **Not checked:** what cutting pieces out costs, and the game's own models, where a loose piece may not be a part of its own.
+**Seen** at 1, 10 and 30 m: at ten the types can be told apart, APDS, APFSDS and 20 mm by size alone; at thirty only soot, a dish and a bright bowl still show. **Not checked:** what cutting pieces out costs.
