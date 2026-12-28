@@ -31,9 +31,9 @@ LOW, eye 4.5 m up, 25 cm tuft (DERIVED). "Closed" is the share of gaps hidden by
 |---|---|
 | Grass block in `ground_types.ron`, absent where none grows: density, height range, tuft width, tones (`Taste`) | Authored |
 | Where: the map's mask, 1.46 m a texel, so strips at least 3 m wide | With the map |
-| Tuft table: place, ground height and normal, height, tone, rank; 16 bytes, sorted by rank in each tile; 1.79 M tufts, 29 MB (MEASURED on the played map) | At load, see below |
+| Tuft table: place, ground height and normal, height, tone, rank; 16 bytes, sorted by rank in each tile; 1.9 M tufts, 30 MB (DERIVED from 1.79 M, MEASURED on the played map with 1.19 short ones a square metre of grass, for the 1.29 it has) | At load, see below |
 
-One pure function builds the table from `HeightGrid::height_at` and the map's picture of its straw, while the game starts. MEASURED on the M4 in three starts: the picture is read in 12 to 14 ms and the tufts are placed in 36, 25 and 32 ms. That is over the 20 ms under which work stays at startup, and it stays there all the same: shipped, the table would be a 29 MB file whose own reading and check take about as long as making it, and which can go stale.
+One pure function builds the table from `HeightGrid::height_at` and the map's picture of its straw, while the game starts. MEASURED on the M4 in three starts: the picture is read in 12 to 14 ms and the tufts are placed in 36, 25 and 32 ms. That is over the 20 ms under which work stays at startup, and it stays there all the same: shipped, the table would be a 30 MB file whose own reading and check take about as long as making it, and which can go stale.
 
 Reach, strip counts and pixel widths are `Resolution` constants. Both meshes get warm-up specimens. `track_prints::reconstruct` replaces the print images, so the grass material must take the new handle.
 

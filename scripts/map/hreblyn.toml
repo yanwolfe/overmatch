@@ -916,12 +916,13 @@ slope_deg = [4, 9]
 by = 2
 
 # Short tufts, the least of them and the tallest. A square metre has so many everywhere, and so many more
-# where they gather, in small clusters that are thick in some places and missing in others.
+# where they gather, in clusters a few metres wide: they stand to 42 m of the camera, and wider gaps than that
+# would leave whole views of open grass without.
 [straw.short]
 height_m = [0.13, 0.22]
-everywhere = 0.35
-clustered = 2.8
-clusters = [{ over_m = 1.1, by = 0.4, seed = 98 }, { over_m = 8, by = 0.45, seed = 99 }]
+everywhere = 0.8
+clustered = 2.2
+clusters = [{ over_m = 1.1, by = 0.4, seed = 98 }, { over_m = 3.5, by = 0.35, seed = 99 }]
 
 # A few old patches that nobody mowed or grazed, ovals on open meadow.
 [[straw.patch]]

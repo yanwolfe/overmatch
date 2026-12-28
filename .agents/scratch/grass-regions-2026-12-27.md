@@ -34,7 +34,7 @@ It does not copy the whole field: the open ground is calmer beyond 40 m, and a b
 | Old patches and old borders: drawn on the map by hand | Authored |
 | Where: a few plain rules over the map's roads, ploughed fields, slopes, water, poles and trees | Map build step |
 | Straw picture: tall tufts, their tone and height, short tufts, plus a half-size one holding the most and the tallest within 8 m; about 5 MB at the mask's 1.46 m (DERIVED; the page uses 1 m) | Map build step |
-| Tuft table: 1.79 M tufts, 29 MB (MEASURED) | At load; the design note says why |
+| Tuft table: 1.9 M tufts, 30 MB (DERIVED) | At load; the design note says why |
 
 Most a square metre on the page: 4 on the bank, 4.5 to 5.5 along edges, 6 round poles, 3.5 short tufts. Heights: 0.31 to 0.50 m in the middle of a region, short tufts 0.13 to 0.22.
 
