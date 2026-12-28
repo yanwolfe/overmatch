@@ -53,9 +53,9 @@ pub use servo::{
 #[cfg(test)]
 pub(crate) use servo::{drive_servos, restore_servo_truth};
 pub(crate) use spawn::{attach_replicated_tank_body, spawn_authority};
-pub(crate) use template::Body;
 #[cfg(any(feature = "dev_ui", test))]
 pub(crate) use template::proxy_friction;
+pub(crate) use template::{Body, CollisionSolid};
 #[cfg(feature = "dev_ui")]
 pub use view::ViewOf;
 pub(crate) use view::proxy_of;

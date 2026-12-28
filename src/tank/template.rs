@@ -81,7 +81,24 @@ pub(crate) struct Body {
     /// DERIVED ([`Self::height`]).
     height: f32,
     /// DERIVED ([`Self::collision_solids`]).
-    collision_solids: Vec<Vec<Vec3>>,
+    collision_solids: Vec<CollisionSolid>,
+}
+
+/// One convex solid of a tank's collision construction: the hull it collides with, and where that stands
+/// about the root at its authored pose. Moved by its pose, never built anew from moved corners: by their
+/// rounding alone the collision library leaves a hull of many nearly flat corners, a belt's side plate,
+/// open at one place and not at another 2 cm off, and refuses it.
+pub(crate) struct CollisionSolid {
+    pub(crate) hull: Collider,
+    pub(crate) pose: Isometry3d,
+}
+
+impl CollisionSolid {
+    /// Its corners about the root.
+    pub(crate) fn corners(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let scale = self.hull.scale();
+        (hull_corners(&self.hull).iter()).map(move |&corner| self.pose * (scale * corner))
+    }
 }
 
 /// The authority root's simulation state at spawn.
@@ -349,7 +366,7 @@ impl Body {
         };
         let contact_radius = contact_radius(geometry, &track_colliders);
         let collision_solids = collision_solids(geometry, &track_colliders);
-        let height = (collision_solids.iter().flatten())
+        let height = (collision_solids.iter().flat_map(CollisionSolid::corners))
             .map(|point| point.y)
             .fold(f32::NEG_INFINITY, f32::max);
         Self {
@@ -421,16 +438,17 @@ impl Body {
         crate::terrain_grid::Stance::enclosing(self.collision_points(rotation))
     }
 
-    /// DERIVED: the root-local corners of each convex solid of the tank's collision construction: the
-    /// declared proxies' hulls at their authored pose, then the track shapes it stands on, the rest belt's
-    /// ground face among them (`TrackColliders::stands_on`).
-    pub(crate) fn collision_solids(&self) -> &[Vec<Vec3>] {
+    /// DERIVED: the convex solids of the tank's collision construction: the declared proxies' hulls, then
+    /// the track shapes it stands on, the rest belt's ground face among them (`TrackColliders::stands_on`).
+    pub(crate) fn collision_solids(&self) -> &[CollisionSolid] {
         &self.collision_solids
     }
 
     /// The corners of every one of [`Self::collision_solids`], posed by `rotation`.
     pub(crate) fn collision_points(&self, rotation: Quat) -> impl Iterator<Item = Vec3> + '_ {
-        (self.collision_solids.iter().flatten()).map(move |&point| rotation * point)
+        (self.collision_solids.iter())
+            .flat_map(CollisionSolid::corners)
+            .map(move |point| rotation * point)
     }
 
     /// Spawn-time wire pose, from the same initial mechanism state as `authority_state`.
@@ -1131,17 +1149,27 @@ fn transformed_radius(radius: f32, transform: &Transform) -> f32 {
 }
 
 /// [`Body::collision_solids`].
-fn collision_solids(geometry: &TankGeometry, track_colliders: &TrackColliders) -> Vec<Vec<Vec3>> {
+fn collision_solids(
+    geometry: &TankGeometry,
+    track_colliders: &TrackColliders,
+) -> Vec<CollisionSolid> {
     let proxies = geometry.collision_proxies.iter().flat_map(|&index| {
         let node = &geometry.nodes[index];
-        let posed = move |&corner: &Vec3| {
-            node.root_position + node.root_rotation * (node.root_scale * corner)
-        };
         (node.primitives.iter())
             .flat_map(move |primitive| proxy_hulls(&node.name, primitive))
-            .map(move |hull| hull_corners(&hull).iter().map(posed).collect::<Vec<_>>())
+            .map(move |mut hull| {
+                // A convex hull has no curve to subdivide.
+                hull.set_scale(node.root_scale, 0);
+                CollisionSolid {
+                    hull,
+                    pose: Isometry3d::new(node.root_position, node.root_rotation),
+                }
+            })
     });
-    let tracks = (track_colliders.stands_on()).map(|hull| hull_corners(hull).to_vec());
+    let tracks = (track_colliders.stands_on()).map(|hull| CollisionSolid {
+        hull: hull.clone(),
+        pose: Isometry3d::IDENTITY,
+    });
     proxies.chain(tracks).collect()
 }
 

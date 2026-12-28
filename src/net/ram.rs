@@ -44,7 +44,7 @@ use crate::{
     scatter::MapInstance,
     sim_tick::SIM_STEP,
     spec::TankSpec,
-    tank::Tank,
+    tank::{CollisionSolid, Tank},
     terrain_grid::{HeightGrid, Stance, spawn_pos},
     track::{sim::TrackDrive, transmission::TransmissionParams},
 };
@@ -411,12 +411,12 @@ fn gained_m_s(launch: f64, gap_m: f64) -> f64 {
 
 impl Recipe {
     /// The run's plan for a tank of the kind named `tank`, of `spec`, whose collision construction is
-    /// `solids`, each the root-local corners of a convex one.
+    /// `solids`.
     fn plan(
         &self,
         tank: &str,
         spec: &TankSpec,
-        solids: &[Vec<Vec3>],
+        solids: &[CollisionSolid],
         radius_m: f32,
         manifest: &MapManifest,
         height: Option<&HeightGrid>,
@@ -453,7 +453,8 @@ impl Recipe {
         };
         let rotation = self.rotation();
         let direction = rotation * Vec3::NEG_Z;
-        let stance = Stance::enclosing(solids.iter().flatten().map(|&corner| rotation * corner));
+        let corners = solids.iter().flat_map(CollisionSolid::corners);
+        let stance = Stance::enclosing(corners.map(|corner| rotation * corner));
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
         let (min, max) = kind.bounds();
         let corners = (0..8)
@@ -470,12 +471,9 @@ impl Recipe {
         let back = around + self.lateral_m.abs() as f32 + stance.reach_m;
         let turn = pose.rotation.inverse();
         let lift = Vec3::Y * (GRADE_M + stance.depth_m);
-        let clear = |&corner: &Vec3| turn * (rotation * corner + foot - direction * back) + lift;
-        let clear: Vec<Vec<Vec3>> = (solids.iter())
-            .map(|solid| solid.iter().map(clear).collect())
-            .collect();
-        let (panel, ahead_m) =
-            structure::Panel::met(kind, &clear, turn * direction).map_err(|why| {
+        let clear = Isometry3d::new(turn * (foot - direction * back) + lift, turn * rotation);
+        let (panel, ahead_m) = structure::Panel::met(kind, solids, clear, turn * direction)
+            .map_err(|why| {
                 let value = format!(
                     "instance {} heading_deg {} lateral_m {}",
                     self.instance, self.heading_deg, self.lateral_m
@@ -1052,8 +1050,8 @@ mod tests {
     }
 
     /// Fixture: a tank of one solid, a box about a root 0.6 m over its lowest point.
-    fn fixture_solids() -> [Vec<Vec3>; 1] {
-        [structure::tests::box_corners(
+    fn fixture_solids() -> [CollisionSolid; 1] {
+        [structure::tests::box_solid(
             Vec3::new(-1.7, -0.6, -3.5),
             Vec3::new(1.7, 2.0, 3.5),
         )]
@@ -1154,8 +1152,8 @@ mod tests {
         let spawn = Vec3::from_array(plan.spawn);
         let panel = serde_json::to_value(&plan.panel).unwrap();
         let at: Vec3 = serde_json::from_value(panel["at"].clone()).unwrap();
-        let nearest = (fixture_solids().iter().flatten())
-            .map(|&point| (spawn + recipe.rotation() * point).dot(direction))
+        let nearest = (fixture_solids().iter().flat_map(CollisionSolid::corners))
+            .map(|point| (spawn + recipe.rotation() * point).dot(direction))
             .fold(f32::NEG_INFINITY, f32::max);
         let free = pose.transform_point(at).dot(direction) - nearest;
         assert!((free - gap_m as f32).abs() < 1e-3, "{free}");
@@ -1181,6 +1179,35 @@ mod tests {
             .expect("an unreachable held speed is refused")
             .to_string();
         assert!(error.contains("Held.speed_m_s"), "{error}");
+    }
+
+    /// A PASS IS PLANNED WHEREVER THE APPROACH LIES: a tank's solids are cast as they are, turned and moved
+    /// with it. The ram investigation samples passes a centimetre apart, and one it cannot plan stops its
+    /// server. A mutant that builds each solid anew from its moved corners is refused some of them by the
+    /// collision library's rounding (MEASURED: 3 of 12 passes, each 2 cm beside one it planned).
+    #[test]
+    fn a_pass_is_planned_wherever_the_approach_lies() {
+        let manifest = crate::map::tests::construction_fixture_manifest();
+        let kind = crate::kind::fixture();
+        let mut recipe = shipped_recipe("governed");
+        recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
+        recipe.contact = Contact::Rest { gap_m: 0.25 };
+        // Fixture: a full turn of headings, each a centimetre beside the last.
+        for k in 0..120_u32 {
+            recipe.heading_deg = f64::from(k) * 3.0;
+            recipe.lateral_m = f64::from(k % 5) * 0.01;
+            let plan = recipe.plan(
+                "fixture",
+                kind.sheet(),
+                kind.body().collision_solids(),
+                kind.body().contact_radius(),
+                &manifest,
+                None,
+            );
+            if let Err(why) = plan {
+                panic!("heading {}: {why}", recipe.heading_deg);
+            }
+        }
     }
 
     /// A contact from rest admits whatever speed a standing tank can reach over the gap, whichever tank it
