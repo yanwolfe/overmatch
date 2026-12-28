@@ -75,10 +75,10 @@ print(code, end='')
     def calls(self):
         return [json.loads(line) for line in self.calls_path.read_text().splitlines()] if self.calls_path.exists() else []
 
-    def test_logs_rate_limit_has_distinct_status_and_preserves_snapshot(self):
-        # Log consumers retry only HTTP 429; every refusal preserves the last good snapshot.
+    def test_a_refused_log_read_preserves_the_last_snapshot(self):
+        # A watcher reads a run's logs until its deployment stops; what it has must outlive the first refusal.
         dest = self.root / "server.log"
-        for http_status, expected in [(429, 75), (503, 1), (404, 1), (200, 0)]:
+        for http_status, expected in [(429, 1), (503, 1), (404, 1), (200, 0)]:
             with self.subTest(http_status=http_status):
                 dest.write_text("previous snapshot")
                 self.env["LOG_STATUS"] = str(http_status)
@@ -86,9 +86,8 @@ print(code, end='')
                                      env=self.env, text=True, capture_output=True, timeout=10)
                 self.assertEqual(run.returncode, expected, run.stderr)
                 self.assertEqual(dest.read_text(), "fixture server log\n\n" if http_status == 200 else "previous snapshot")
-                if http_status == 429:
-                    self.assertIn("rate limited", run.stderr)
-                    self.assertIn("HTTP 429", run.stderr)
+                if http_status != 200:
+                    self.assertIn(f"HTTP {http_status}", run.stderr)
                 self.assertFalse(dest.with_suffix(".log.tmp").exists())
 
     def test_stats_remains_a_non_hosted_lever(self):
