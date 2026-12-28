@@ -717,6 +717,10 @@ bend = { over_m = 40, by = 9, seed = 61 }
 widths_m = [11, 15, 21]
 fallow_share = 0.27
 fallow_seed = 8
+# The baulk, a strip of old turf that no plough comes to, wherever two ways of ploughing meet. Its width
+# wanders between these two. At the lesser it still hides the picture's stairs where the furrows turn.
+baulk_m = [1.6, 2.2]
+baulk_wander = { over_m = 5, by = 0.5, seed = 62 }
 
 [paint.grass]
 # Meadow: level ground low in its hollow and low on the map. High hollows are folds of the fields.

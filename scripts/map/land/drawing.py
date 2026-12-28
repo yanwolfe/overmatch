@@ -47,8 +47,9 @@ From0 = Annotated[float, lambda n: n >= 0, "a number of 0 or more"]
 Share = Annotated[float, lambda n: 0 <= n <= 1, "a share from 0 to 1"]
 Angle = Annotated[float, lambda n: 0 < n < 90, "an angle between 0 and 90 degrees"]
 Whole = Annotated[int, lambda n: n >= 0, "a whole number of 0 or more"]
-Some = Annotated[int, lambda n: n > 0, "a whole number above 0"]
 Several = Annotated[int, lambda n: n > 1, "a whole number above 1"]
+# Enough to meet at a corner.
+Blocks = Annotated[int, lambda n: n > 2, "a whole number above 2"]
 Range = Annotated[tuple[float, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
 Fade = Annotated[tuple[float, float], lambda f: f[0] != f[1], "[none, full], not the same"]
 Gaps = Annotated[tuple[Above0, float], lambda r: r[0] <= r[1], "[least, most], the least first"]
@@ -365,12 +366,14 @@ class Starts:
 
 @dataclass(frozen=True)
 class Strips:
-    blocks: Some
+    blocks: Blocks
     seed: Whole
     bend: Waves
     widths_m: Widths
     fallow_share: Share
     fallow_seed: Whole
+    baulk_m: Gaps
+    baulk_wander: Waves
 
 
 @dataclass(frozen=True)

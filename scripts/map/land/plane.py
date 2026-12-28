@@ -185,6 +185,12 @@ def clamp(value):
     return np.clip(value, 0, 1)
 
 
+def between(pair, waves):
+    """A width that wanders from the pair's first number to its second, half way where the waves are 0."""
+    least, most = pair
+    return least + (most - least) * smooth(0.5 + waves)
+
+
 def smooth(share):
     """Held to 0..1, without a crease at either end."""
     share = clamp(share)

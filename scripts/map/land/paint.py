@@ -11,7 +11,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from .drawing import GROUNDS, TEXELS
-from .plane import clamp, fade
+from .plane import between, clamp, fade
 
 # Resolution, in grid steps: what is evened out before the slope is read, before a place is compared
 # with its hollow, and before a block's one way of ploughing is read off the hill.
@@ -33,6 +33,8 @@ class Strips(NamedTuple):
     width: np.ndarray
     #: Whether the strip was left in old grass.
     fallow: np.ndarray
+    #: The share of the place that is the baulk between two blocks.
+    baulk: np.ndarray
 
 
 def paint(drawing, grid, ground, buildings):
@@ -50,14 +52,15 @@ def paint(drawing, grid, ground, buildings):
     strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))
     grass = grassy(rules, grid, ground, slope, hollow, strips.fallow)
     grass = np.minimum(grass, 1 - mud - pale)
+    strips = Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
     in_yard = to_picture((yard > 0).astype(float)) > 0.5
-    field, grass, pale, mud = shares(rules.least_share, grass, pale, mud, steep)
+    field, grass, pale, mud = shares(rules.least_share, grass, strips.baulk, pale, mud, steep)
     road, yard = pale * near_road, pale * (in_yard & ~near_road)
     painted = dict(zip(GROUNDS, (field, grass, road, yard, pale - road - yard, mud)))
     print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
-    return painted, Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
+    return painted, strips
 
 
 def to_picture(field):
@@ -66,13 +69,15 @@ def to_picture(field):
     return ndimage.zoom(field, TEXELS / len(field), order=1)
 
 
-def shares(least, grass, pale, mud, steep):
-    """The three grounds and the field under them at the picture's spots, traces left out."""
+def shares(least, grass, baulk, pale, mud, steep):
+    """The three grounds and the field under them at the picture's spots, traces left out. The `baulk`, which
+    is at these spots already, is turf wherever no other ground lies: too narrow to be softened."""
     over = np.stack(
         [to_picture(ndimage.gaussian_filter(one, EDGE_BLUR)) for one in (grass, pale, mud)]
     )
-    over[over < least] = 0
     over[2][steep] = 0
+    over[0] = np.maximum(over[0], baulk - over[1] - over[2])
+    over[over < least] = 0
     over /= np.maximum(over.sum(0), 1)
     field = 1 - over.sum(0)
     field[field < least] = 0
@@ -115,20 +120,31 @@ def trodden(drawing, grid, buildings):
 
 def blocks(rules, grid, heights):
     """The map falls into blocks, each the land nearest to one random point and ploughed level along its
-    hill, in strips of one width: the block of every place, and by block the line across its furrows,
-    radians from +X toward +Z, and its strips' width."""
+    hill, in strips of one width: the block of every place, by block the line across its furrows, radians
+    from +X toward +Z, and its strips' width, and the metres from every place to the next block, true near
+    it."""
     half = grid.side / 2
     rng = np.random.default_rng(rules.seed)
     centres = rng.uniform(-half, half, (rules.blocks, 2))
-    places = np.stack([grid.x + grid.waves(rules.bend), grid.z], axis=-1)
-    _, block = cKDTree(centres).query(places)
+    bend = grid.waves(rules.bend)
+    places = np.stack([grid.x + bend, grid.z], axis=-1)
+    # The two next points, not one: three blocks meet at a corner.
+    near = cKDTree(centres).query(places, k=3)
+    (away_m, *others_m), (block, *others) = (np.moveaxis(one, -1, 0) for one in near)
+    # A border runs half way between two points, in land that the bend draws wider or narrower.
+    east, south = np.moveaxis(centres[others] - centres[block], -1, 0)
+    by_south, by_east = np.gradient(bend, grid.spacing)
+    drawn = np.hypot(east * (1 + by_east), south + east * by_south)
+    border_m = ((np.square(others_m) - away_m**2) / (2 * drawn)).min(axis=0)
     rise = np.gradient(ndimage.gaussian_filter(heights, PLOUGH_BLUR), grid.spacing)
     south, east = (np.bincount(block.ravel(), one.ravel(), rules.blocks) for one in rise)
-    return block, np.arctan2(east, -south) + np.pi / 2, rng.choice(rules.widths_m, rules.blocks)
+    across, width = np.arctan2(east, -south) + np.pi / 2, rng.choice(rules.widths_m, rules.blocks)
+    return block, across, width, border_m
 
 
-def parted(rules, grid, block, across, width):
-    """The blocks cut into strips, some of them left in old grass. `across` and `width` are by block."""
+def parted(rules, grid, block, across, width, border_m):
+    """The blocks cut into strips, some of them left in old grass, with a baulk between block and block.
+    `across` and `width` are by block."""
     half = grid.side / 2
     metres = grid.x * np.cos(across[block]) + grid.z * np.sin(across[block])
     # Room for the strips to either side of the map's middle whichever way a block is ploughed, so
@@ -137,7 +153,9 @@ def parted(rules, grid, block, across, width):
     strip = np.floor(metres / width[block]).astype(int) + most
     lots = np.random.default_rng(rules.fallow_seed).random((rules.blocks, 2 * most + 1))
     fallow = lots[block, strip] < rules.fallow_share
-    return Strips(block, strip, across[block], metres, width[block], fallow)
+    baulk_m = between(rules.baulk_m, grid.waves(rules.baulk_wander))
+    baulk = clamp((baulk_m / 2 - border_m) / grid.spacing + 0.5)
+    return Strips(block, strip, across[block], metres, width[block], fallow, baulk)
 
 
 def bare_slope(rules, grid, road, slope):

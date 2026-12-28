@@ -11,7 +11,7 @@ from scipy import ndimage
 
 from .drawing import TEXELS
 from .paint import SLOPE_BLUR, to_picture
-from .plane import clamp, fade, smooth
+from .plane import between, clamp, fade, smooth
 
 # Resolution: evens out the land before its way down is read, metres, so that a rut turns no streak.
 WAY_DOWN_BLUR_M = 6
@@ -157,8 +157,7 @@ class Edge:
 
     def __init__(self, rules, grid):
         self.rules = rules
-        least, most = rules.width_m
-        self.width = least + (most - least) * smooth(0.5 + waves(grid, rules.wander))
+        self.width = between(rules.width_m, waves(grid, rules.wander))
         self.here = smooth(rules.stands + sum(waves(grid, one) for one in rules.gaps))
 
     def beside(self, metres):
