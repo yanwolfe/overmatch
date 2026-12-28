@@ -910,7 +910,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         weights[i] = biased[i] * max(1.0 - (leader - biased[i]) / blend.blend_law.y, 0.0);
         total += weights[i];
     }
-    // What shows of each pack: the look reads the ground by this, the prints' depth by the painted weights.
     let shows = vec4(weights[0], weights[1], weights[2], weights[3]) / total;
 
     var blended_albedo = vec3(0.0);

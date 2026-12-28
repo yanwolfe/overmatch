@@ -70,7 +70,7 @@ impl Ripple {
 }
 
 /// What the shader reads besides the pictures, lane for lane its `PondParams`.
-#[derive(ShaderType, Reflect, Clone, Copy, Debug, Default)]
+#[derive(ShaderType, Reflect, Clone, Copy, Debug)]
 pub(crate) struct PondUniform {
     /// World XZ to the bank's two level coordinates: `xz * xy + zw`.
     pub(super) to_bank: Vec4,
@@ -216,19 +216,14 @@ fn picture(bank: &Bank, of: impl Fn(&Land) -> Vec3) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+    use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 
     /// The shader reads the lanes the game writes, and as many waves. Nothing else holds the two
     /// declarations together: a lane added, dropped or moved on one side alone turns every later one into
     /// another. Mutants: two lanes swapped in the shader; a wave more in the game.
     #[test]
     fn the_shader_reads_the_lanes_the_game_writes() {
-        let source = shader("pond.wesl");
-        let read = wgsl_lanes(&source, "PondParams");
-        let (names, types): (Vec<String>, Vec<String>) = read.into_iter().unzip();
-        assert_eq!(rust_lanes(&PondUniform::default()), names);
-        let lane = "vec4<f32>";
-        assert_eq!(types, [lane, lane, lane, "array<vec4<f32>, WAVES>"]);
-        assert!(source.contains(&format!("const WAVES: u32 = {WAVES}u;")));
+        let read = wgsl_lanes(&shader("pond.wesl"), "PondParams");
+        assert_eq!(typed_lanes::<PondUniform>(), read);
     }
 }

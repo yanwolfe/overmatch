@@ -40,9 +40,7 @@
 //! ([`crate::track_prints`], cosmetic terrain marks): its softness and depth cap, and how its albedo
 //! and roughness change where a sole lay. The shader blends the four depths by the map's PAINTED
 //! weights ([`print_weights`]), so the CPU can reproduce the sole's sinkage it draws ([`sinkage_m`]):
-//! the drawn belt sinks by that depth (`track::view`), and nothing senses the ground per stamp. All
-//! else of the ground's look, a print's albedo and roughness included, goes by what shows of the packs
-//! once they have met by their height, which only a pixel knows.
+//! the drawn belt sinks by that depth (`track::view`), and nothing senses the ground per stamp.
 
 use std::path::Path;
 
@@ -274,106 +272,52 @@ fn cut_from(cut: &str, slices: &[String; 4]) -> Result<(), String> {
 const SKIP_WEIGHT: f32 = 0.5 / 255.0;
 
 /// The uniform block `terrain_blend.wesl` reads — the whole CPU→shader contract, and the single
-/// home of every number the blend law uses.
+/// home of every number the blend law uses. What each lane means is said in the shader, whose block has the same
+/// lanes in the same order.
 #[derive(ShaderType, Reflect, Debug, Clone, Default)]
 pub(crate) struct TerrainBlendParams {
-    /// Per slot (`x` the base pack, `yzw` the layers): the pack's
-    /// [`crate::terrain_surface::TerrainSurface::uv_scale`] over the mesh's own UV.
     pub pack_uv_scale: Vec4,
-    /// World XZ to mask UV: `uv = world.xz * xy + zw`. Carries the map's extent AND the row order
-    /// its mask image was exported in (a `-Z` image has a negative `y`), so the mask lands on the
-    /// terrain the author painted it for.
+    /// Carries the map's extent AND the row order its mask image was exported in (a `-Z` image has a
+    /// negative `y`), so the mask lands on the terrain the author painted it for.
     pub mask_map: Vec4,
-    /// `x`: [`crate::terrain_surface::BlendLook::ao_bias`], `y`: its `window`, `z`:
-    /// [`SKIP_WEIGHT`], `w`: the mesh's UV per world metre (1 / the base pack's authored metres),
-    /// which moves the UV with a parallax offset.
     pub blend_law: Vec4,
-    /// `x`: [`crate::terrain_surface::BlendLook::tufts_hold`], `y`: its `frays`, `z`: 1 over its `fray_m`, `w`:
-    /// unused.
     pub blend_tufts: Vec4,
-    /// Patches of noise per metre: `xyz` the wide, the narrow and the small ones ([`look::Patches`]), `w`:
-    /// unused. World-space, so they ride no UV set and no pack's authored size.
     pub patches: Vec4,
-    /// [`look::Patches`]: `xyz` `wide_gain`, `w` `narrow_gain`.
     pub wide_tint: Vec4,
-    /// Per slot, `xyz`: [`crate::terrain_surface::Pack::tint`]; `w`: unused.
     pub pack_tint: [Vec4; 4],
-    /// Per slot: [`Pack::occlusion`].
     pub pack_occlusion: Vec4,
-    /// Per slot (`x` the base pack, `yzw` the layers), from the ground type the pack names: the
-    /// sole's sinkage per kPa of ground pressure, m ([`PrintResponse::softness_mm_per_kpa`]); zero
-    /// is hard ground.
     pub print_softness: Vec4,
-    /// Per slot: the deepest the sole sinks, m ([`PrintResponse::depth_cap_mm`]).
     pub print_cap: Vec4,
-    /// Per slot: the albedo multiplier where a sole lay ([`PrintResponse::albedo_gain`]).
     pub print_albedo: Vec4,
-    /// Per slot: [`PrintResponse::roughness_gain`].
     pub print_roughness: Vec4,
-    /// The prints' near store: `xy` its window's low corner in world XZ (m), `z` its side (m), `w`
-    /// its texel (m) — [`crate::track_prints::near_params`], rewritten when the window moves.
+    /// [`crate::track_prints::near_params`], rewritten when the window moves.
     pub print_near: Vec4,
-    /// World XZ to the prints' world-layer UV: `uv = world.xz * xy + zw`.
     pub print_world: Vec4,
-    /// `x` the ground pressure (kPa) a full G channel of the near store stands for, `y` its window
-    /// fade (m), `zw` the pixels per texel at which its normal is gone and whole
-    /// ([`crate::track_prints::law_params`]).
     pub print_law: Vec4,
-    /// `x` the clearance over a sole (m) an empty R channel of the near store stands for, `yzw`
-    /// unused ([`crate::track_prints::store_params`]).
     pub print_store: Vec4,
-    /// How the prints' relief is drawn ([`crate::track_prints::relief_params`]): `x` the level
-    /// (0 lighting only, 1 parallax, 2 parallax with the sun's shadow), `y` the distance (m) relief
-    /// reaches, `z` the distance over which it fades to lighting only (m).
     pub print_relief: Vec4,
-    /// Per slot: [`GroundWeather::wetness`] times [`Pack::holds_water`].
     pub wetness: Vec4,
-    /// Per slot: [`Pack::damp_albedo`].
     pub damp_albedo: Vec4,
-    /// Per slot: 1 where the pack is ploughed ([`Pattern::Furrows`]), else 0.
     pub ploughed: Vec4,
-    /// Per slot: 1 where the pack is [`Pattern::Tufts`], else 0.
     pub tufted: Vec4,
-    /// Per slot: 1 where the pack is [`Pattern::Tufts`] or [`Pattern::Toned`], else 0.
     pub toned: Vec4,
-    /// Per slot: [`GroundWeather::snow_left`] times [`Pack::keeps_snow`].
     pub snow_left: Vec4,
-    /// `xy`: [`look::Patterns::share`], `z`: its `tone_crevices`, `w`: unused.
     pub pattern: Vec4,
-    /// [`look::Furrows`]: `x` furrows per metre, `y` `slope`, `z` `bend`, `w`: unused.
     pub furrow: Vec4,
-    /// [`crate::terrain_surface::Clods`], here and in the next three; 0 where nothing is ploughed. `xy` the
-    /// large and the small ones per metre, `zw` the share of each.
     pub clod_sizes: Vec4,
-    /// `x` `rounding`, `y` its [`mean_fold`], `z` `height_m`, `w`: unused.
     pub clod_shape: Vec4,
-    /// `xy` `gaps`, `z` `gaps_dark`, `w`: unused.
     pub clod_gaps: Vec4,
-    /// Its `light`: `x` `swing`, `y` `clods`, `z` `crevices`, `w` `furrows`.
     pub clod_light: Vec4,
-    /// [`look::Water`]: `x` `track_gain`, `y` `damp_roughness`, `zw`: unused.
     pub wet: Vec4,
-    /// `x` `narrow_gain`, `y` `small_gain`, `z` `crevice_gain`, `w`: unused.
     pub wet_low: Vec4,
-    /// The sines of `runs_off_deg` (`xy`) and of `pools_level_deg` (`zw`).
     pub runoff: Vec4,
-    /// `xyz`: `pool_albedo`, `w`: `pool_roughness`.
     pub pool: Vec4,
-    /// `xy`: `pools_from`, `z`: [`look::GroundLook::soil_reflectance`], `w`: `reflectance`.
     pub pool_fill: Vec4,
-    /// [`look::Snow`]: `xyz` `albedo`, `w` `roughness`.
     pub snow: Vec4,
-    /// `x` `north`, `y` `hollows`, `z` `troughs`, `w` `crevices`.
     pub snow_keeps: Vec4,
-    /// What each of [`Self::patches`] keeps: `x` `wide`, `y` `narrow`, `z` less `small`, `w`: unused.
     pub snow_patches: Vec4,
-    /// `xyz`: what each size of the fray keeps, coarsest first: `fray` in all, as the root of the sum of
-    /// their squares. `w`: the coarsest per metre.
     pub snow_fray: Vec4,
-    /// `x` `edge`, `y` `buries`, `z` [`look::FRAY_FINER`], `w` `furrow_north`.
     pub snow_edge: Vec4,
-    /// Per slot, of [`Pattern::Furrows`]: the variance that its `crevices` and the snow's make, and
-    /// `crevices_m`. Where nothing is ploughed, none and 1.
     pub crevices: Vec4,
     pub crevices_m: Vec4,
 }
@@ -731,20 +675,15 @@ pub(crate) mod relief_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+    use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 
     /// The shader reads the lanes the game writes. Nothing else holds the two declarations together: a
     /// lane added, dropped or moved on one side alone turns every later one into another. Mutant: two
     /// lanes swapped in the shader.
     #[test]
     fn the_shader_reads_the_lanes_the_game_writes() {
-        let written = rust_lanes(&TerrainBlendParams::default());
         let read = wgsl_lanes(&shader("terrain_blend.wesl"), "TerrainBlendParams");
-        for (lane, ty) in &read {
-            assert!(ty.contains("vec4<f32>"), "lane `{lane}` is a {ty}");
-        }
-        let read: Vec<String> = read.into_iter().map(|(lane, _)| lane).collect();
-        assert_eq!(written, read);
+        assert_eq!(typed_lanes::<TerrainBlendParams>(), read);
     }
 
     /// THE BINDING THE MATERIAL STANDS ON. This runs the shipped arrays through bevy's OWN loader and

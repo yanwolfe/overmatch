@@ -54,7 +54,7 @@ pub(crate) struct Tufts {
     pub(crate) terrain_shadow: TerrainShadowUniform,
 }
 
-#[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
+#[derive(ShaderType, Reflect, Debug, Clone, Copy)]
 pub(super) struct TuftLanes {
     pub(super) straw: StrawLanes,
     /// World XZ to the UV of [`Tufts::prints`].

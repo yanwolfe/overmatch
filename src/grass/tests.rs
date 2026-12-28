@@ -7,7 +7,7 @@ use crate::headless_test::{finish_plugins, headless_shell};
 use crate::render_policy::{self, CameraProfile};
 use crate::terrain_blend::{TerrainBlend, TerrainBlendParams, mask_map};
 use crate::terrain_grid::{RowOrder, TerrainExtent};
-use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 use crate::warm_up::Rig;
 
 /// FIXTURE DATA: a square of land, m, one slope to the east and the south: its height in the middle, m, and
@@ -378,10 +378,7 @@ fn the_shader_reads_the_records_the_table_writes() {
         fields(&source, "Pile"),
         ["first: u32", "count_and_sort: u32"]
     );
-    let lanes: Vec<String> = (wgsl_lanes(&source, "TuftLanes").into_iter())
-        .map(|(lane, _)| lane)
-        .collect();
-    assert_eq!(rust_lanes(&TuftLanes::default()), lanes);
+    assert_eq!(typed_lanes::<TuftLanes>(), wgsl_lanes(&source, "TuftLanes"));
 }
 
 /// THE SIGHT DRAWS NO TUFTS, and the ground is told, so that it paints them all; back outside they stand

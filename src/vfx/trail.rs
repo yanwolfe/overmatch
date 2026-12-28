@@ -123,7 +123,7 @@ pub(crate) struct VfxTrailMaterial {
 }
 
 /// The static uniform block `vfx_trail.wesl` reads (lane map in the shader).
-#[derive(ShaderType, Debug, Clone)]
+#[derive(ShaderType, Reflect, Debug, Clone)]
 pub(crate) struct TrailParams {
     /// x: noise scale along the trail (1/m), y: scroll speed, z: erosion sharpness, w: alpha.
     pub shape: Vec4,

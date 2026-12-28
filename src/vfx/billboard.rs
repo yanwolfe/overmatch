@@ -74,7 +74,7 @@ pub(super) fn plugin(app: &mut App) {
 /// The per-sprite lane block `vfx_billboard.wesl` reads, one lane-table entry per sprite. Three
 /// `Vec4`s, CPU-packed (see the shader for the lane map) — kept dumb so the WGSL and this struct
 /// can be compared at a glance.
-#[derive(ShaderType, Debug, Clone, Default)]
+#[derive(ShaderType, Reflect, Debug, Clone, Default)]
 pub(crate) struct VfxParams {
     /// x: current flipbook frame (resolved CPU-side by [`flipbook_frame`]), y: atlas cols,
     /// z: atlas rows, w: unused.

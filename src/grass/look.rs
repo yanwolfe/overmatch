@@ -299,38 +299,25 @@ impl Says {
     }
 }
 
-/// What `straw.wesl` draws straw by, for the tufts and for the ground.
+/// What `straw.wesl` draws straw by, for the tufts and for the ground. What each lane means is said there, in a block
+/// with the same lanes in the same order.
 #[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
 pub(crate) struct StrawLanes {
-    /// [`Thinning`]: `whole_m`, the first of `ends_m`, 1 over the metres to the second, `least`.
     pub(super) tall: Vec4,
     pub(super) short: Vec4,
-    /// [`Tones`]: `xyz` an albedo each, `w`: `foot`, `from`, `ground`.
     pub(super) grey: Vec4,
     pub(super) dry: Vec4,
     pub(super) bleached: Vec4,
-    /// `x` [`Tones::chance`], `y` [`Look::shrinks`], `zw` [`Look::pressed`].
     pub(super) chance: Vec4,
-    /// [`Strips`]: `xy` `lean`, `z` `lies`, `w` `strays`.
     pub(super) lean: Vec4,
-    /// `x` `upright_m`, `y` `round`, `z` `droop`, `w` `fan_deg` in radians.
     pub(super) bend: Vec4,
-    /// `x` `foot_m`, `y` `few_foot_m`, `zw` `uneven`.
     pub(super) foot: Vec4,
-    /// `x` `against`, `y` `foot_depth`, `z` `narrows`, `w` [`Tones::dark_to`].
     pub(super) shape: Vec4,
-    /// `x` `width_m`, `y` [`LEAST_WIDTH`], `z` [`Look::hides_m`], `w` 1 where the view draws tufts, else 0.
     pub(super) strip: Vec4,
-    /// [`BENT_M`] and [`FULL_M`].
     pub(super) detail: Vec4,
-    /// [`Says`]: `tall_per_m2`, the mean height that `tall_m` makes ([`Bunches::gain`]), `short_per_m2` and the
-    /// mean of `short_m`.
     pub(super) full: Vec4,
-    /// [`Mat`]: 1 over `wide_m`, over `again_m` and over `over_m`. `w`: unused.
     pub(super) mat: Vec4,
-    /// `x` `clump`, `y` `tone`, `z` `open`, `w` `crevice`.
     pub(super) mat_counts: Vec4,
-    /// `x` `dark`, `y` `pale`, `zw` `clears`.
     pub(super) mat_light: Vec4,
 }
 
@@ -344,7 +331,7 @@ impl StrawLanes {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+    use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 
     /// FIXTURE: what a map's picture stands for, where its tall straw is `tall_m` high on the mean and its
     /// tallest short tuft `short_m`.
@@ -397,11 +384,7 @@ pub(super) mod tests {
     #[test]
     fn the_shader_reads_the_straws_lanes() {
         let read = wgsl_lanes(&shader("straw.wesl"), "StrawLanes");
-        for (lane, ty) in &read {
-            assert_eq!(ty, "vec4<f32>", "lane `{lane}`");
-        }
-        let read: Vec<String> = read.into_iter().map(|(lane, _)| lane).collect();
-        assert_eq!(rust_lanes(&StrawLanes::default()), read);
+        assert_eq!(typed_lanes::<StrawLanes>(), read);
     }
 
     /// ONE LAW OF THINNING, TWO READERS, AND NO TUFT IN A RUT: the shader thins tufts out by the share this

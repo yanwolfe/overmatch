@@ -16,7 +16,7 @@ use crate::kind::livery::{Livery, PATTERN_COLOURS, TurretNumber, WornPaint};
 use crate::tank_slot::{SLOTS, Slot};
 
 /// A tank's paint and number (`Coat` in `assets/shaders/tank_surface.wesl`).
-#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+#[derive(ShaderType, Reflect, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Coat {
     /// As [`Paint::coat`](crate::kind::livery::Paint::coat).
     paint: Vec4,

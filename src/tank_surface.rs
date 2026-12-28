@@ -1033,17 +1033,13 @@ mod tests {
     /// other: a pair swapped on one side keeps the size and draws every tank wrong.
     #[test]
     fn the_shader_reads_the_fields_that_are_written() {
-        use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
+        use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
         let shader = shader("tank_surface.wesl");
-        for (rust, name) in [
-            (rust_lanes(&coat::Coat::BARE), "Coat"),
-            (
-                rust_lanes(&TankSurfaceParams::default()),
-                "TankSurfaceParams",
-            ),
+        for (written, name) in [
+            (typed_lanes::<coat::Coat>(), "Coat"),
+            (typed_lanes::<TankSurfaceParams>(), "TankSurfaceParams"),
         ] {
-            let read = wgsl_lanes(&shader, name).into_iter();
-            assert_eq!(read.map(|(field, _)| field).collect::<Vec<_>>(), rust);
+            assert_eq!(written, wgsl_lanes(&shader, name));
         }
     }
 

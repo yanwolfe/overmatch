@@ -248,11 +248,7 @@ impl ViewRng {
 
 #[cfg(test)]
 pub(crate) mod gpu_layout_tests {
-    use std::mem::size_of;
-
-    use bevy::math::Vec4;
     use bevy::reflect::{TypeInfo, Typed};
-    use bevy::render::render_resource::ShaderType;
 
     use super::{billboard::VfxParams, trail::TrailParams};
 
@@ -266,40 +262,7 @@ pub(crate) mod gpu_layout_tests {
         }
     }
 
-    /// A `Vec4` lane, both sides of the wire.
-    const LANE_BYTES: usize = 16;
     const LANE_WGSL: &str = "vec4<f32>";
-
-    /// The field names of a derived-`Debug` struct, in DECLARATION order. Neither uniform type is
-    /// `Reflect`, and `Debug` is generated from the same field list the uniform is packed from, so
-    /// it is the field order — reordering, adding or removing one moves this list.
-    pub(crate) fn rust_lanes<T: std::fmt::Debug>(value: &T) -> Vec<String> {
-        let text = format!("{value:?}");
-        let body = text
-            .split_once('{')
-            .and_then(|(_, rest)| rest.rsplit_once('}'))
-            .expect("a derived struct Debug")
-            .0;
-        let mut lanes = Vec::new();
-        let mut token = String::new();
-        let mut depth = 0usize;
-        for ch in body.chars() {
-            match ch {
-                '(' | '[' | '{' => {
-                    depth += 1;
-                    token.clear();
-                }
-                ')' | ']' | '}' => {
-                    depth = depth.saturating_sub(1);
-                    token.clear();
-                }
-                ':' if depth == 0 => lanes.push(std::mem::take(&mut token).trim().to_owned()),
-                ',' if depth == 0 => token.clear(),
-                _ => token.push(ch),
-            }
-        }
-        lanes
-    }
 
     /// The `(name, type)` of every field of a reflected struct, in declaration order, each type as WGSL
     /// writes it: what [`wgsl_lanes`] reads of the shader's half.
@@ -324,14 +287,17 @@ pub(crate) mod gpu_layout_tests {
         }
         match rust.type_path() {
             number @ ("f32" | "u32") => number,
+            "glam::Vec2" => "vec2<f32>",
             "glam::Vec3" => "vec3<f32>",
             "glam::Vec4" => LANE_WGSL,
-            other => panic!("say here how WGSL writes `{other}`"),
+            // A block of a block has one name on both sides. A type to be told here yet has none in WGSL.
+            _ => rust.type_path_table().short_path(),
         }
         .to_owned()
     }
 
-    /// The `(name, type)` of every field of `struct <name>` in a WGSL source, in declaration order.
+    /// The `(name, type)` of every field of `struct <name>` in a WGSL source, in declaration order, an array's
+    /// length as the number it is.
     pub(crate) fn wgsl_lanes(source: &str, name: &str) -> Vec<(String, String)> {
         let block = source
             .split_once(&format!("struct {name} {{"))
@@ -347,9 +313,22 @@ pub(crate) mod gpu_layout_tests {
                     .trim_end_matches(',')
                     .split_once(':')
                     .unwrap_or_else(|| panic!("`{line}` is not a `field: type` declaration"));
-                (field.trim().to_owned(), ty.trim().to_owned())
+                (field.trim().to_owned(), counted(source, ty.trim()))
             })
             .collect()
+    }
+
+    /// `ty`, and where it is an array as long as a constant of `source`, that constant's value for its name.
+    fn counted(source: &str, ty: &str) -> String {
+        let array = ty.strip_suffix('>').and_then(|ty| ty.rsplit_once(", "));
+        let length = array.and_then(|(_, name)| {
+            let (_, value) = source.split_once(&format!("const {name}: u32 = "))?;
+            value.split_once("u;")
+        });
+        match (array, length) {
+            (Some((item, _)), Some((length, _))) => format!("{item}, {length}>"),
+            _ => ty.to_owned(),
+        }
     }
 
     pub(crate) fn shader(file: &str) -> String {
@@ -360,50 +339,27 @@ pub(crate) mod gpu_layout_tests {
     }
 
     /// The uniform-layout LAW: each vfx uniform's WGSL block and its Rust struct declare the same
-    /// lanes, in the same order, all of them `vec4`, and the Rust size is that lane count. The two
-    /// halves are uploaded through Encase against a WGSL block nothing else validates, so a field
+    /// lanes, in the same order, all of them `vec4`, which the billboards' table takes its stride from.
+    /// The two halves are uploaded through Encase against a WGSL block nothing else validates, so a field
     /// added, dropped or reordered on one side alone silently reinterprets every lane after it.
     #[test]
     fn project_vfx_uniforms_agree_with_their_shaders() {
-        // Written as LITERALS, so a lane added to either struct is a compile error here before it
-        // is a mismatch below.
-        let billboard = VfxParams {
-            frame: Vec4::ZERO,
-            fade: Vec4::ZERO,
-            glow: Vec4::ZERO,
-        };
-        let trail = TrailParams {
-            shape: Vec4::ZERO,
-            glow: Vec4::ZERO,
-        };
-        for (rust, wgsl, file, size) in [
+        for (written, file, name) in [
             (
-                rust_lanes(&billboard),
-                wgsl_lanes(&shader("vfx_billboard.wesl"), "VfxParams"),
+                typed_lanes::<VfxParams>(),
                 "vfx_billboard.wesl",
-                (size_of::<VfxParams>(), VfxParams::min_size().get() as usize),
+                "VfxParams",
             ),
             (
-                rust_lanes(&trail),
-                wgsl_lanes(&shader("vfx_trail.wesl"), "TrailParams"),
+                typed_lanes::<TrailParams>(),
                 "vfx_trail.wesl",
-                (
-                    size_of::<TrailParams>(),
-                    TrailParams::min_size().get() as usize,
-                ),
+                "TrailParams",
             ),
         ] {
-            let names: Vec<String> = wgsl.iter().map(|(name, _)| name.clone()).collect();
-            assert_eq!(rust, names, "{file}: lane names/order must match Rust");
-            for (name, ty) in &wgsl {
-                assert_eq!(ty, LANE_WGSL, "{file}: lane `{name}` must stay a vec4");
+            assert_eq!(written, wgsl_lanes(&shader(file), name), "{file}");
+            for (lane, ty) in written {
+                assert_eq!(ty, LANE_WGSL, "{file}: lane `{lane}`");
             }
-            assert_eq!(
-                size,
-                (rust.len() * LANE_BYTES, rust.len() * LANE_BYTES),
-                "{file}: the Rust struct must be exactly its {} lanes",
-                rust.len()
-            );
         }
     }
 }
