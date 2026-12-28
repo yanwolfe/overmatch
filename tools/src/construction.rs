@@ -43,8 +43,9 @@ pub(crate) const PLANE_M: f64 = 1.0e-6;
 
 /// Resolution: what no player can tell from nothing, m. A piece that giving way leaves thinner than
 /// this is refused ([`building`]), since the solver would carry a body that looks like its neighbour;
-/// so are two parts nearer than this to each other ([`bake`]), since they look joined and no joint
-/// holds them.
+/// so are two parts whose parallel faces look at each other over less than this ([`bake`]), since they
+/// look joined and no joint holds them. A gap between faces at an angle passes unseen, as does one to
+/// the ground.
 const THIN_M: f64 = 0.05;
 
 /// `value` rounded to a millionth of its unit, with `-0.0` made `0.0`, as f32: the canonical

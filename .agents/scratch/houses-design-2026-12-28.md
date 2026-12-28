@@ -93,7 +93,7 @@ Three rows in `attachments.ron`, each per m² of contact:
 
 - **A joint has one slope for pull and press.** `pegged` takes the wood's bearing (1.3e9, DERIVED) and not the peg's 1.7e8, because it spends its life pressed. Error: it is stiff in pull; its force and work stay right.
 - **No post-in-soil row.** Posts of this region also stood on stones (READ, `region.md`). They stand on brick strips, `mortared`, as every building does. Error: a real loose post lifts sooner.
-- **No `resting` joint in any path that carries the roof**, until #575 is mended: today any blow opens a rest for good. Clay stops 3 cm short of the plate, so it touches nothing there and makes no joint.
+- **No `resting` joint in any path that carries the roof**, until #575 is mended: today any blow opens a rest for good. Clay stops 5 cm short of the plate, the least gap the bake takes, so it touches nothing there and makes no joint.
 - **Laws these three can do without:** a folding frame, a leaning joint, folding tin, a post weakened by its shell hole, a tenon that still guides. #453 (a rammed post snaps) would look better, and none of the trials below rests on it.
 
 ## 4. What a player should see
@@ -163,7 +163,7 @@ Side by side: **1 with 2** (1 was laid with the old `wall` recipe; the later of 
 **Subject:** the game's buildings, game state only. **Goal:** learn whether a pegged post frame with clay between its posts behaves under today's laws, before a hut is built on it. Nothing changes in `src/`. If a trial needs a law changed, stop and report; the report is then the lane's result.
 
 **Build** (the `building` recipe; every number labelled in the spec's comments):
-- `frame_high.building.ron`: two rows of six posts, 18 x 18 cm, 1.5 m apart, rows 4.0 m apart between centres. A brick strip under each row, 0.45 m deep, two courses proud. Sill 18 x 18 cm on the strip, posts on the sill, plate 18 x 18 cm on the posts (its underside at 3.2 m, above a tank's 3.0). Six ties 15 x 18 cm lie on top of both plates, over the posts. On the ties a flat deck of wood boards 0.20 m thick and 0.8 m wide along the rows (90 kg/m²; a dry hut roof is 97, DERIVED). Clay 0.18 m thick, flush with the posts, between neighbouring posts, from sill to 3 cm under the plate.
+- `frame_high.building.ron`: two rows of six posts, 18 x 18 cm, 1.5 m apart, rows 4.0 m apart between centres. A brick strip under each row, 0.45 m deep, two courses proud. Sill 18 x 18 cm on the strip, posts on the sill, plate 18 x 18 cm on the posts (its underside at 3.2 m, above a tank's 3.0). Six ties 15 x 18 cm lie on top of both plates, over the posts. On the ties a flat deck of wood boards 0.20 m thick and 0.8 m wide along the rows (90 kg/m²; a dry hut roof is 97, DERIVED). Clay 0.18 m thick, flush with the posts, between neighbouring posts, from sill to 5 cm under the plate.
 - `frame_low.building.ron`: the same with the plate's underside at 2.1 m, the hut's real height.
 - Cuts: posts and beams in `Lengths`, the deck in `Boards`, clay and brick in `Cells`, as the board wall.
 - Joins: strip to sill `mortared`; sill to post, post to plate, plate to tie `pegged`; tie to deck `plank_nailed`; clay to post and clay to sill `clay_on_frame`; board to board `plank_edge_nailed`. No `resting`. Clay to plate: no join, since they do not touch; the bake refuses the spec if they do.
