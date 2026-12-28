@@ -8,10 +8,9 @@ post it shuts against, which nothing joins to it. Both stand about the middle of
 
 writes them, as `drawn.py` says, which also says what `--check` does.
 
-A panel runs along z, and the street lies toward +x. Its solid is a thin web, which stops shot and hull where
-the drawn wood has gaps, parted half way between its stakes, where rods snap: each piece goes with the stakes
-in it, and the rods or rails that cross from one to the next hold them together (`attachments.ron`). What is
-drawn reaches a little way into the ground, so that no gap opens under a panel on a slope.
+A panel runs along z, and the street lies toward +x. Its solid is one thin web, uncut: a panel goes down
+whole and lies flat. The web stops shot and hull where the drawn wood has gaps. What is drawn reaches a
+little way into the ground, so that no gap opens under a panel on a slope.
 """
 
 import math
@@ -27,18 +26,16 @@ from drawn import Look, Prop, add, leaning, log, prism, round_as, strip, tube  #
 SCRIPT = "scripts/prop/fences.py"
 UP = (0.0, 1.0, 0.0)
 
-# A panel, m: a centimetre short of 2.5, so that two in a row do not touch. The web is as thick as a stake
-# panel's wood spread over it (DERIVED; a woven one's would be half that), and as deep as what is driven in.
+# A panel, m: a centimetre short of 2.5, so that two in a row do not touch. The web is as thick as a split
+# stake, and as deep as the stakes are driven.
 LONG_M, WEB_THICK_M, FOOT_M = 2.49, 0.03, -0.45
 # How far rods and rails reach past the web, m, so that no slit shows between two panels.
 PAST_M = 0.02
-PIECE_WHY = "a piece goes whole: a stake and the rods round it, or the stakes between two breaks of their rails"
-GATE_WHY = "a post and a gate's leaf go whole"
+WHOLE = "a panel goes down whole and lies flat under a track"
 
 # The woven fence, m: five stakes, one of them left long, thin sticks set between them, and rods as thick
 # as a thumb, half a dozen to a drawn band.
 STAKES_AT_M, STAKE_THICK_M = (-1.0, -0.5, 0.0, 0.5, 1.0), 0.05
-RODS_PART_AT_M = (-0.75, -0.25, 0.25, 0.75)
 STAKE_TOP_M, LONG_TOP_M = (1.24, 1.46), (1.6, 1.9)
 STICKS, STICK_THICK_M, STICK_TOP_M = 3, 0.024, (1.3, 1.75)
 WEAVE_FROM_M, WEAVE_TO_M, BANDS, BAND_M = -0.14, 1.2, 9, 0.165
@@ -53,23 +50,13 @@ BOW_M, STRAY_M = 0.034, 0.014
 END_BOWS = (0.1, 0.55)
 # A band is a bundle, not a board: its edges are lit as if they turned away by this much, degrees.
 ROUND_DEG = 22
-# Where a band parts, its rods snap at unlike lengths, m: how far off the middle between two stakes the band
-# does, how much further one rod reaches than another, and how many corners say so. A band that ends no further
-# past there than a rod can reach is not parted. At this share of the places a single rod reaches across from
-# either side, rooted so far back.
-PARTS_OFF_M, PARTS_BY_M, CORNERS = 0.07, 0.075, 6
-STUB_M = PARTS_OFF_M + PARTS_BY_M + 0.005
-CROSS, ROOTED_M = 0.25, 0.09
 # Where the broken one's bands end, and how high it still is there and at its far end.
 BROKEN_FROM_M, BROKEN_TO_M = 0.1, 0.62
 
-# The stake fence, m: split stakes, no two alike, on two rails and one post a panel, which alone is driven in.
-SPLITS, SPLIT_THICK_M, SPLIT_TOP_M, SPLIT_FOOT_M = 14, 0.1, (0.98, 1.18), -0.1
+# The stake fence, m: split stakes, no two alike, on two rails and one post a panel.
+SPLITS, SPLIT_THICK_M, SPLIT_TOP_M = 14, 0.1, (0.98, 1.18)
 RAILS_AT_M, RAIL_THICK_M, POST_TOP_M = (0.34, 0.84), 0.065, 1.02
 LEANS_DEG = 9.0
-# Its rails part between these stakes and the ones before them, along a slant so steep, off the middle by so
-# much, m.
-RAILS_PART_AT, RAIL_SLANT, RAIL_PARTS_OFF_M = (3, 7, 11), (1.4, 2.2), 0.05
 
 # The gate, m: the posts' thickness, six of which they stand deep, and what a cart needs between them.
 GATE_POST_M, GATE_POST_TOP_M, OPENING_M = 0.14, 1.45, 3.0
@@ -89,105 +76,32 @@ SPLIT = Look(
 )
 
 
-def web(near_top_m, far_top_m, parts_at_m, by, feet_m):
-    """The solids of a panel, its top running straight from one height to another along z, parted at each z of
-    `parts_at_m`; and their joins, each held as the attachment `by` holds. The ground holds those of `feet_m`,
-    where each begins, that begin at `FOOT_M`."""
-    x, ends = WEB_THICK_M / 2, (-LONG_M / 2, *parts_at_m, LONG_M / 2)
-    solids = []
-    for number, (near, far, foot_m) in enumerate(zip(ends, ends[1:], feet_m), 1):
-        around = ((-x, near), (-x, far), (x, far), (x, near))
-        foot = [(a, foot_m, z) for a, z in around]
-        top = [(a, near_top_m + (far_top_m - near_top_m) * (z / LONG_M + 0.5), z) for a, z in around]
-        solids.append(prism(f"web {number}", foot, top, far - near, (0.0, 0.0, 1.0)))
-    return solids, [(a.name, b.name, by) for a, b in zip(solids, solids[1:])]
-
-
-def held_at(z, parts_at_m):
-    """A point of the piece of the web at `z`, for what goes with it."""
-    ends = (-LONG_M / 2, *parts_at_m, LONG_M / 2)
-    near = max(end for end in ends[:-1] if end <= z or end == ends[0])
-    return 0.0, 0.3, (near + ends[ends.index(near) + 1]) / 2
+def web(near_top_m, far_top_m):
+    """The one solid of a panel, its top running straight from one height to another along z."""
+    x, z = WEB_THICK_M / 2, LONG_M / 2
+    around = ((-x, -z), (-x, z), (x, z), (x, -z))
+    foot = [(a, FOOT_M, b) for a, b in around]
+    top = [(a, near_top_m if b < 0 else far_top_m, b) for a, b in around]
+    return prism("web", foot, top, LONG_M, (0.0, 0.0, 1.0))
 
 
 # ---- Woven ----
 
 
-def band(k, spine, lay, dice, breaks):
-    """One bundle of rods along `spine`, as strips whose picture, the `lay`-th, shows them side by side: one for
-    each piece of the web it reaches. Two of them share the uneven edge at which `breaks` parts them; and the
-    middles of those edges."""
+#: A point of the web, which all that is woven goes with.
+HELD = (0.0, 0.3, 0.0)
+
+
+def band(k, spine, lay, dice):
+    """One bundle of rods along `spine`, as a strip whose picture, the `lay`-th, shows them side by side."""
     flat = strip(f"rods {k}", None, spine, UP, [BAND_M] * len(spine))
     lean, start = math.tan(math.radians(ROUND_DEG)), PICTURE_LONG_M * dice.random()
     corners = []
-    for number, (at, normal, (_, down)) in enumerate(flat.corners[: 2 * len(spine)]):
+    for number, (at, normal, (_, down)) in enumerate(flat.corners):
         side = number % 2
         turned = drawn.unit(add(normal, UP, (2 * side - 1) * lean))
         corners.append((at, turned, (BAND_M * (lay + side), down + start)))
-    pieces, edges = [], [corners[:2]]
-    for low in range(2, len(corners), 2):
-        near, far = corners[low - 2 : low], corners[low : low + 2]
-        for at in RODS_PART_AT_M:
-            if near[0][0][2] < at < far[0][0][2] - STUB_M:
-                parted = uneven(near, far, at, breaks)
-                pieces.append([*edges, parted])
-                edges = [parted]
-        edges.append(far)
-    pieces.append(edges)
-    # The second edge of each lies at its stake, or where the band ends before one.
-    helds = [held_at(edges[1][0][0][2], RODS_PART_AT_M) for edges in pieces]
-    patches = [
-        drawn.both_sides(f"rods {k}", held, *filled(edges), flat.thickness_m) for held, edges in zip(helds, pieces)
-    ]
-    return patches, [edges[-1][CORNERS // 2][0] for edges in pieces[:-1]]
-
-
-def uneven(near, far, at_m, breaks):
-    """Where the rods between two edges of a band part about z = `at_m`."""
-    at_m += breaks.uniform(-PARTS_OFF_M, PARTS_OFF_M)
-    from_m, to_m, edge = near[0][0][2], far[0][0][2], []
-    for k in range(CORNERS):
-        across = k / (CORNERS - 1)
-        if 0 < across < 1:
-            across += breaks.uniform(-0.3, 0.3) / (CORNERS - 1)
-        along = (at_m + breaks.uniform(-PARTS_BY_M, PARTS_BY_M) - from_m) / (to_m - from_m)
-        ends = [[drawn.between(*pair, across) for pair in zip(*side)] for side in (near, far)]
-        at, normal, uv = (drawn.between(*pair, along) for pair in zip(*ends))
-        edge.append((at, drawn.unit(normal), uv))
-    return edge
-
-
-def filled(edges):
-    """The corners of `edges` across a band, each from low to high, and the triangles between them."""
-    corners, triangles = [], []
-    for near, far in zip(edges, edges[1:]):
-        ring = [*near, *reversed(far)]
-        triangles += [tuple(len(corners) + k for k in face) for face in cut_up([uv for _, _, uv in ring])]
-        corners += ring
-    return corners, triangles
-
-
-def cut_up(ring):
-    """The triangles of an outline with no holes, by cutting off one corner after another."""
-
-    def turn(a, b, c):
-        (ax, ay), (bx, by), (cx, cy) = (ring[k] for k in (a, b, c))
-        return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-
-    left, triangles = list(range(len(ring))), []
-    way = math.copysign(1, sum(turn(0, k, k + 1) for k in range(1, len(ring) - 1)))
-
-    def comes_off(i):
-        a, b, c = left[i - 1], left[i], left[(i + 1) % len(left)]
-        rest = [k for k in left if k not in (a, b, c)]
-        inside = (min(way * turn(*side, k) for side in ((a, b), (b, c), (c, a))) >= 0 for k in rest)
-        return way * turn(a, b, c) > 0 and not any(inside)
-
-    while len(left) > 2:
-        i = next(i for i in range(len(left)) if comes_off(i))
-        triangles.append((left[i - 1], left[i], left[(i + 1) % len(left)]))
-        del left[i]
-    return triangles
+    return flat._replace(corners=corners, held=HELD)
 
 
 def barked(patch, dice):
@@ -202,9 +116,9 @@ def barked(patch, dice):
     return patch._replace(corners=corners)
 
 
-def rod_ends(broken, ends, dice):
-    """The single rods that stick out of a panel: at both its ends, where one fence of panels would else show a
-    ruled line, over its top, and where the broken one's bands end, `ends`."""
+def rod_ends(broken, breaks, dice):
+    """The single rods that stick out of a panel: at both its ends, where one fence of panels would else show
+    a ruled line, over its top, and where the broken one's bands end, `breaks`."""
     z, roots = LONG_M / 2, []
     for end in (-1, 1):
         for k in range(ENDS):
@@ -215,22 +129,19 @@ def rod_ends(broken, ends, dice):
         at = (k + dice.random()) * LONG_M / OVER - z
         if not (broken and at > BROKEN_FROM_M - 0.1):
             roots.append(((0.0, WEAVE_TO_M - 0.02, at), 0))
-    roots += [(at, 1) for at in ends]
-    return [rod(at, end, dice) for at, end in roots]
+    roots += [(at, 1) for at in breaks]
+    for at, end in roots:
+        long = dice.uniform(*ROD_M)
+        way = end or dice.choice((-1, 1))
+        rise = dice.uniform(0.25, 0.6) if end == 0 else dice.uniform(-0.3, 0.2)
+        out = drawn.unit((math.copysign(dice.uniform(0.15, 0.5), at[0] or dice.choice((-1, 1))), rise, way))
+        radii = [ROD_THICK_M / 2 * round_as(3), ROD_THICK_M / 3]
+        cut = drawn.unit(add(out, UP, dice.uniform(-0.8, 0.8)))
+        spine = [at, add(at, out, long + 0.03)]
+        yield barked(tube("rod ends", HELD, spine, radii, 3, dice.random() * 6, cut), dice)
 
 
-def rod(at, end, dice, aside=(0.15, 0.5)):
-    """A single rod that sticks out at `at`, `aside` and toward -z or +z as `end` says, or over the top at 0."""
-    long = dice.uniform(*ROD_M)
-    way = end or dice.choice((-1, 1))
-    rise = dice.uniform(0.25, 0.6) if end == 0 else dice.uniform(-0.3, 0.2)
-    out = drawn.unit((math.copysign(dice.uniform(*aside), at[0] or dice.choice((-1, 1))), rise, way))
-    radii = [ROD_THICK_M / 2 * round_as(3), ROD_THICK_M / 3]
-    cut = drawn.unit(add(out, UP, dice.uniform(-0.8, 0.8)))
-    return barked(tube("rod ends", None, [at, add(at, out, long + 0.03)], radii, 3, dice.random() * 6, cut), dice)
-
-
-def weave(broken, dice, breaks):
+def weave(broken, dice):
     pitch = (WEAVE_TO_M - WEAVE_FROM_M - BAND_M) / (BANDS - 1)
     ends = -LONG_M / 2 - PAST_M, LONG_M / 2 + PAST_M
     lay = dice.randrange(LAYS)
@@ -249,7 +160,7 @@ def weave(broken, dice, breaks):
             last = BROKEN_FROM_M + share * (ends[1] - BROKEN_FROM_M) + dice.uniform(-0.12, 0.12)
             if last < ends[1]:
                 spine = snapped(spine, last)
-        yield band(k, spine, lay, dice, breaks)
+        yield band(k, spine, lay, dice)
 
 
 def snapped(spine, last):
@@ -262,10 +173,9 @@ def snapped(spine, last):
 
 
 def woven(id_, broken):
-    # What parts it has dice of its own, so that a panel stands as it did whatever they say.
-    dice, breaks = random.Random(id_), random.Random(f"{id_} parts")
-    bands, parted = zip(*weave(broken, dice, breaks))
-    near, far = [patch for patches in bands for patch in patches], []
+    dice = random.Random(id_)
+    bands = list(weave(broken, dice))
+    near, far = list(bands), []
     left_m = BROKEN_TO_M if broken else WEAVE_TO_M
     long = dice.randrange(len(STAKES_AT_M) - 1)
     uprights = [(z, STAKE_THICK_M, LONG_TOP_M if i == long else STAKE_TOP_M) for i, z in enumerate(STAKES_AT_M)]
@@ -278,26 +188,14 @@ def woven(id_, broken):
         foot = (0.0, -0.3, z)
         cut = drawn.unit((dice.uniform(-1, 1), 1.0, dice.uniform(-1, 1)))
         radii = [thick / 2 * round_as(3), thick / 2]
-        held = held_at(z, RODS_PART_AT_M)
+        held = (0.0, 0.1, z)
         near.append(barked(tube(f"stake {i}", held, [foot, top], radii, 3, dice.random(), cut), dice))
         far.append(barked(strip(f"stake {i}", None, [(0.0, 0.5, z), top], (0.0, 0.0, 1.0), [thick] * 2), dice))
-    ends = [drawn.between(*(corner[0] for corner in patches[-1].corners[-2:]), 0.5) for patches in bands]
-    rods = rod_ends(broken, [at for at in ends if at[2] < LONG_M / 2 - 0.05], dice)
-    for at in (at for places in parted for at in places):
-        for way in (-1, 1):
-            if breaks.random() < CROSS:
-                one = rod(add(at, (0.0, 0.0, -way * ROOTED_M)), way, breaks, (0.05, 0.2))
-                # The edge strays: its rod goes with the piece on the root's side of where the web parts.
-                parts_at = min(RODS_PART_AT_M, key=lambda z: abs(z - at[2]))
-                rods.append(one._replace(held=held_at(parts_at - way * ROOTED_M, RODS_PART_AT_M)))
-    by_piece = {}
-    for one in rods:
-        held = one.held or held_at(one.corners[0][0][2], RODS_PART_AT_M)
-        by_piece.setdefault(held, []).append(one._replace(held=None))
-    near += [drawn.joined("rod ends", held, rods) for held, rods in sorted(by_piece.items())]
+    breaks = [drawn.between(*(corner[0] for corner in one.corners[-2:]), 0.5) for one in bands]
+    breaks = [at for at in breaks if at[2] < LONG_M / 2 - 0.05]
+    near.append(drawn.joined("rod ends", HELD, list(rod_ends(broken, breaks, dice))))
     far.append(sheet(left_m if broken else None))
-    solids, joins = web(WEAVE_TO_M, left_m, RODS_PART_AT_M, "woven_rods", [FOOT_M] * len(STAKES_AT_M))
-    return Prop(id_, FOOT_M, "staked_in_mud", solids, joins, PIECE_WHY, WOVEN, near, far)
+    return Prop(id_, FOOT_M, "staked_in_mud", [web(WEAVE_TO_M, left_m)], [], WHOLE, WOVEN, near, far)
 
 
 def sheet(left_m):
@@ -326,7 +224,7 @@ def split(k, z, dice):
     cut = drawn.unit((dice.uniform(-0.5, 0.5), 1.0, dice.choice((-1, 1)) * dice.uniform(0.3, 1.4)))
     thick = SPLIT_THICK_M * dice.uniform(0.85, 1.2)
     radii = [thick / 2, thick * 0.42]
-    return tube(f"stake {k}", (0.0, 0.3, z), [(x, SPLIT_FOOT_M, z), top], radii, 3, dice.random() * 6, cut)
+    return tube(f"stake {k}", (0.0, 0.3, z), [(x, -0.1, z), top], radii, 3, dice.random() * 6, cut)
 
 
 def flat(patch, across=(0.0, 0.0, 1.0)):
@@ -344,55 +242,23 @@ def flat(patch, across=(0.0, 0.0, 1.0)):
 def rails(from_z, to_z, at_m, x, dice):
     for k, y in enumerate(at_m):
         ends = [(x, y + dice.gauss(0, 0.02), z) for z in (from_z, to_z)]
-        yield tube(f"rail {k}", None, ends, [RAIL_THICK_M / 2] * 2, 3, 0.4)
-
-
-def broken_rail(k, rail, parts_at_m, breaks):
-    """The lengths of a rail between the places where it parts, each on a slant that two of them share."""
-    # A tube's rings are as long as its sides and one more, and its picture runs down from 0.
-    first, last = (
-        tuple(sum(one[0][i] for one in ring[:3]) / 3 for i in range(3))
-        for ring in (rail.corners[:4], rail.corners[4:8])
-    )
-    lengths, near, foot_cut = [], first, None
-    for z in (*parts_at_m, None):
-        far, cut = last, None
-        if z is not None:
-            z += breaks.uniform(-RAIL_PARTS_OFF_M, RAIL_PARTS_OFF_M)
-            far = drawn.between(first, last, (z - first[2]) / (last[2] - first[2]))
-            steep = breaks.choice((-1, 1)) * breaks.uniform(*RAIL_SLANT)
-            cut = drawn.unit((breaks.uniform(-0.6, 0.6), steep, 1.0))
-        held = held_at((near[2] + far[2]) / 2, parts_at_m)
-        one = tube(f"rail {k}", held, [near, far], [RAIL_THICK_M / 2] * 2, 3, 0.4, cut, foot_cut)
-        down = math.dist(first, near)
-        lengths.append(one._replace(corners=[(at, n, (u, v - down)) for at, n, (u, v) in one.corners]))
-        near, foot_cut = far, cut and tuple(-n for n in cut)
-    return lengths
+        yield tube(f"rail {k}", (0.0, y, 0.0), ends, [RAIL_THICK_M / 2] * 2, 3, 0.4)
 
 
 def staked(id_, gone, deg):
     """A panel of the stake fence, without the stakes `gone`, leaning so far to the street."""
-    dice, breaks = random.Random(id_), random.Random(f"{id_} parts")
+    dice = random.Random(id_)
     pitch, z = LONG_M / SPLITS, LONG_M / 2
-    parts_at_m = [k * pitch - z for k in RAILS_PART_AT]
     stakes = [split(k, (k + 0.5) * pitch - z, dice) for k in range(SPLITS)]
-    stakes = [one._replace(held=held_at(one.held[2], parts_at_m)) for k, one in enumerate(stakes) if k not in gone]
-    whole = list(rails(-z - PAST_M, z + PAST_M, RAILS_AT_M, -0.045, dice))
+    stakes = [one for k, one in enumerate(stakes) if k not in gone]
+    held = list(rails(-z - PAST_M, z + PAST_M, RAILS_AT_M, -0.045, dice))
     top = (-0.1, POST_TOP_M, 0.09)
     cut = drawn.unit((-0.4, 1.0, 0.0))
-    post = tube("post", held_at(top[2], parts_at_m), [(-0.1, -0.3, top[2]), top], [0.055, 0.05], 4, 0.3, cut)
-    # Only the piece with the post stands in the ground; the others hang on the rails.
-    posted = sum(at < top[2] for at in parts_at_m)
-    feet_m = [FOOT_M if piece == posted else SPLIT_FOOT_M for piece in range(len(parts_at_m) + 1)]
-    near = [
-        *stakes,
-        *(length for k, rail in enumerate(whole) for length in broken_rail(k, rail, parts_at_m, breaks)),
-        post,
-    ]
-    far = [*(flat(one) for one in (*stakes, post)), *(flat(rail, UP) for rail in whole)]
+    post = tube("post", (0.0, 0.1, 0.0), [(-0.1, -0.3, 0.09), top], [0.055, 0.05], 4, 0.3, cut)
+    near = [*stakes, *held, post]
+    far = [*(flat(one) for one in (*stakes, post)), *(flat(rail, UP) for rail in held)]
     height = sum(SPLIT_TOP_M) / 2
-    solids, joins = web(height, height, parts_at_m, "fence_rails", feet_m)
-    prop = Prop(id_, FOOT_M, "fence_post_in_mud", solids, joins, PIECE_WHY, SPLIT, near, far)
+    prop = Prop(id_, FOOT_M, "staked_in_mud", [web(height, height)], [], WHOLE, SPLIT, near, far)
     return leaning(prop, math.tan(math.radians(deg)), 0.0)
 
 
@@ -416,7 +282,7 @@ def shut_post(id_):
     """The post that the gate shuts against."""
     solid, skin = gate_post(-GATE_POST_AT_M)
     far = [skin._replace(held=None)]
-    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [solid], [], GATE_WHY, SPLIT, [skin], far)
+    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [solid], [], WHOLE, SPLIT, [skin], far)
 
 
 def gate(id_):
@@ -454,14 +320,10 @@ def gate(id_):
         thick = SPLIT_THICK_M * dice.uniform(0.8, 1.05)
         stakes.append(tube(f"stake {k}", hung, [low, high], [thick / 2] * 2, 3, dice.random() * 6, cut))
     near = [skin, *bars, *stakes]
-    far = [
-        *(flat(bar, UP) for bar in bars),
-        *(flat(stake, way) for stake in stakes),
-        skin._replace(held=None),
-    ]
+    far = [*(flat(bar, UP) for bar in bars), *(flat(stake, way) for stake in stakes), skin._replace(held=None)]
     # StandIn for two hinges: `attachments.ron` has no row for one, so they hold as a post's nailed foot does.
     joins = [("leaf", "post", "post_foot_nailed")]
-    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [post, leaf], joins, GATE_WHY, SPLIT, near, far)
+    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [post, leaf], joins, WHOLE, SPLIT, near, far)
 
 
 def fences():
