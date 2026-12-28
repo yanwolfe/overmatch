@@ -48,7 +48,6 @@ impl Detents {
     }
 
     /// A travel that holds the wide detent, half way along its band.
-    #[cfg(test)]
     pub(crate) fn wide_travel(&self) -> f32 {
         0.5 * (self.wide_on.value + self.tight_on.value)
     }

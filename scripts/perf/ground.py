@@ -43,18 +43,6 @@ SLOPE_OVER_M = 6.0
 # Resolution: the steepest ground a run stands on. A tank climbs far more; under this a held 15 km/h
 # stays held, so a price is of the work and not of the hill.
 STEEPEST = 0.12
-# MEASURED: nobody steers a scripted tank, and a slope across its way turns its course downhill, by this many
-# radians a metre for each unit of slope: 0.033 and 0.017 for the two of ten village rams with 7 to 8 % across
-# 50 m of way (8.0 and 1.7 m off), none to be seen under 2 %. The greater is taken.
-TURNS = 0.033
-# MEASURED: on ground steeper than this a tank slides as it settles and sets out off its course, by this many
-# radians: 0.16 m and 0.10 for the one of nine village rams that stood on 0.10. The others stood on at most
-# 0.078 and were within 0.02 of their course after 5 m.
-STANDS = 0.08
-SETS_OUT = 0.1
-# Resolution: the share of the room beside a construction that slopes may take; the rest is for bumps, which
-# carried a tank up to 2.1 m off in 50 m of level ground.
-SLOPES_SHARE = 0.5
 # DERIVED: the most that rolling and climb may take together, as a share of a tank's weight, over a
 # run's way. A tank that climbed 4 to 7 m over 198 m of turf (0.063 to 0.078 in all) reached 91 % of
 # governed speed under a margin of 2; at 0.059 it reaches the 95 % a governed contact wants.
@@ -220,12 +208,6 @@ class Map:
         corners = [span.start for span in cells] + [side - 1]
         self.corner_m = [[rows[r][c] * scale_m / 65535 for c in corners] for r in corners]
 
-    def height_m(self, x: float, z: float) -> float:
-        """Between the cells' corners: a tank's length and more, as its course answers to the ground."""
-        (c, a), (r, b) = (divmod((at + self.half) / self.cell_m, 1) for at in (x, z))
-        near, far = self.corner_m[int(r)], self.corner_m[int(r) + 1]
-        return (1 - b) * ((1 - a) * near[int(c)] + a * near[int(c) + 1]) + b * ((1 - a) * far[int(c)] + a * far[int(c) + 1])
-
     def _read_paint(self, paint: tuple[int, array], down: bool):
         """The ground types blended by the painted weights (`terrain_blend::print_weights`)."""
         side, samples = paint
@@ -295,46 +277,16 @@ class Stage:
         self.taken = [list(row) for row in land.taken]
         self.houses: list[tuple[str, str, float, float, float]] = []  # id, kind, x, z, turn in degrees
 
-    def _drift_m(self, at, run_up_m: float, side_m: float) -> float:
-        """How far to the right of its line, `side_m` right of the strip's middle, slopes carry a tank that
-        nobody steers over the run-up of the strip `at`."""
-        def slope(along: float, ahead: float, right: float) -> float:
-            behind, before = (self.land.height_m(*at(along + way * ahead, side_m + way * right)) for way in (-TANK_M / 2, TANK_M / 2))
-            return (before - behind) / TANK_M
-
-        across = slope(ENDS_M, 0, 1)
-        course, off = -math.copysign(SETS_OUT, across) if math.hypot(across, slope(ENDS_M, 1, 0)) > STANDS else 0.0, 0.0
-        step = run_up_m / math.ceil(run_up_m / TANK_M)
-        for n in range(round(run_up_m / step)):
-            course -= TURNS * slope(ENDS_M + (n + 0.5) * step, 0, 1) * step
-            off += course * step
-        return off
-
-    def _strips(self, count: int, length_m: float, width_m: float, what: str, past_m=None) -> list:
+    def _strips(self, count: int, length_m: float, width_m: float, what: str) -> list:
         """The most level free ground for `count` strips side by side, in rows of `ABREAST`: for each, the
         function from metres along and to the right of its middle line to the world, and its heading in
-        quarter turns. `past_m`, of such a function, is how far slopes carry the strip's tank past the room
-        its construction leaves it, m: at most 0 on every strip. The ground is taken from here on."""
+        quarter turns. The ground is taken from here on."""
         land, cell = self.land, self.land.cell_m
         abreast = min(count, ABREAST)
         rows = -(-count // abreast)
         long, wide = (math.ceil(size / cell) for size in (rows * length_m, abreast * width_m))
 
-        def lanes(quarter: int, top: int, left: int, tall: int, broad: int) -> list:
-            ahead, right = AHEAD[quarter], RIGHT[quarter]
-            middle = [(start + size / 2) * cell - land.half for start, size in ((left, broad), (top, tall))]
-
-            def lane(n: int):
-                row, column = divmod(n, abreast)
-
-                def at(along: float, aside: float = 0.0) -> tuple[float, float]:
-                    along += row * length_m - rows * length_m / 2
-                    aside += (column - (abreast - 1) / 2) * width_m
-                    return tuple(m + a * along + r * aside for m, a, r in zip(middle, ahead, right))
-                return at
-            return [lane(n) for n in range(count)]
-
-        best, least_past = None, math.inf
+        best = None
         for quarter in range(4):
             tall, broad = (long, wide) if quarter % 2 == 0 else (wide, long)
             for top in range(1, CELLS - tall):
@@ -355,27 +307,29 @@ class Stage:
                         rise = (sum(far[span]) - sum(near[span])) / len(near[span])
                         climbs = -rise if quarter in (0, 1) else rise
                         rolls = sum(sum(land.rolling[r][left:left + broad]) for r in range(top, top + tall)) / (tall * broad)
-                        if rolls + climbs / (long * cell) > RESISTANCE:
-                            continue
-                        if past_m:
-                            past = max(map(past_m, lanes(quarter, top, left, tall, broad)))
-                            least_past = min(least_past, past)
-                            if past > 0:
-                                continue
-                        best = steepest, quarter, top, left, tall, broad
+                        if rolls + climbs / (long * cell) <= RESISTANCE:
+                            best = steepest, quarter, top, left, tall, broad
         if best is None:
-            sloped = "" if least_past == math.inf else (
-                f". Where all that is so, slopes across its way carry a tank that nobody steers at best {least_past:.1f} m "
-                "further off its line than its construction leaves room for")
             raise NoGround(f"the map {land.name} has no free ground for {what}: {count} strips {length_m:.0f} m long and "
                            f"{width_m:.0f} m wide, {abreast} side by side, no slope over {STEEPEST:g}, and rolling and climb "
-                           f"taking at most {RESISTANCE:g} of a tank's weight{sloped}")
+                           f"taking at most {RESISTANCE:g} of a tank's weight")
         _, quarter, top, left, tall, broad = best
         # A cell is kept free about it, so two groups of one run stand apart.
         for r in range(top - 1, top + tall + 1):
             for c in range(left - 1, left + broad + 1):
                 self.taken[r][c] = True
-        return [(at, quarter) for at in lanes(quarter, top, left, tall, broad)]
+        ahead, right = AHEAD[quarter], RIGHT[quarter]
+        middle = [(start + size / 2) * cell - land.half for start, size in ((left, broad), (top, tall))]
+
+        def lane(n: int):
+            row, column = divmod(n, abreast)
+
+            def at(along: float, aside: float = 0.0) -> tuple[float, float]:
+                along += row * length_m - rows * length_m / 2
+                aside += (column - (abreast - 1) / 2) * width_m
+                return tuple(m + a * along + r * aside for m, a, r in zip(middle, ahead, right))
+            return at
+        return [(lane(n), quarter) for n in range(count)]
 
     def _bring(self, kind: str, x: float, z: float, turn_deg: float) -> str:
         name = f"brought_{kind}_{len(self.houses) + 1:02d}"
@@ -392,18 +346,11 @@ class Stage:
         # Where the tank's line crosses in to the bounds, along it from abreast of the middle.
         enters = max(((low if a > 0 else high) - side_m * r) / a
                      for low, high, a, r in zip(least, most, ahead, right) if abs(a) > 1e-9)
-        sides = [x * right[0] + z * right[1] - side_m for x in (least[0], most[0]) for z in (least[1], most[1])]
-
-        def past_m(at) -> float:
-            # Off its line by more than the bounds' edge and half its own width, a hull goes by.
-            off = self._drift_m(at, run_up_m, side_m)
-            return max(off - SLOPES_SHARE * (max(sides) + TANK_M / 2), -off + SLOPES_SHARE * (min(sides) - TANK_M / 2))
-
         room = reach(least, most)
         length = 2 * ENDS_M + max(drives_m, run_up_m - enters + room)
         starts = []
         for at, quarter in self._strips(count, length, 2 * max(room, abs(side_m) + TANK_M / 2) + APART_M,
-                                        f"{count} tanks that each drive {drives_m:.0f} m, into a {kind} after {run_up_m:.0f} m", past_m):
+                                        f"{count} tanks that each drive {drives_m:.0f} m, into a {kind} after {run_up_m:.0f} m"):
             name = self._bring(kind, *at(ENDS_M + run_up_m - enters), 90 * quarter - heading_deg)
             starts.append(Start(*rounded(at(ENDS_M, side_m)), 90.0 * quarter, name))
         return starts

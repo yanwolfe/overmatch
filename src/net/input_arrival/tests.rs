@@ -1145,6 +1145,8 @@ fn combat_release_sends_the_first_scripted_click_over_udp() {
             ticks: Some(2),
             ..default()
         }))
+        .insert_resource(crate::battle_mode::Lineup::of_every_shipped_kind())
+        .init_resource::<crate::world::SpawnObstacles>()
         .add_systems(FixedPreUpdate, buffer_input);
     // A one-weapon fixture tank whose primary is ready.
     let bore = pair

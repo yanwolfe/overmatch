@@ -191,7 +191,7 @@ class Reading(unittest.TestCase):
             drive_price.analyse(log(quiet(), workload=workload), workload)
 
     def test_a_tank_that_passed_its_construction_by_is_named_and_a_touch_without_a_break_is_told_apart(self):
-        """Nobody steers a scripted tank. One that missed says nothing about the construction, so the report
+        """The driver lets go of its line at a construction. A tank that missed says nothing about the construction, so the report
         names the tank and never blames the construction; one that touched it and broke nothing is a
         result about the construction. Fixture: the first tank touches from tick 300 or never."""
         for touches_from, falls, invalid in ((300, 3, []), (math.inf, 0, ["the tank from spawn pose 0 never touched a"]),
@@ -250,7 +250,7 @@ class Reading(unittest.TestCase):
         `still_ticks`) for `HOLD_S` is held by what it stands in; a shorter stillness is a leg's
         turn, and a hull that moves visibly in place, as one turning back does, works, never held.
         Legs are runs of one throttle sign, a turn-back's zero throttle inside a leg splitting none;
-        turn-backs are runs of steer. `spread` gives each spawn pose's least and most across drives,
+        turn-backs are runs of full steer, and the less that keeps a hull on its line is none. `spread` gives each spawn pose's least and most across drives,
         never another pose's. Fixture stillnesses either side of `HOLD_S`; the second tank reverses
         while still, then is turned back 100 ticks inside its return leg."""
         hold = round(drive_price.HOLD_S / DT_S)
@@ -262,7 +262,7 @@ class Reading(unittest.TestCase):
                 out = 0.04 * max(0, n - LEAD - still) if n < 700 else 0.04 * (700 - LEAD - still) - 0.04 * (n - 700)
                 moving = n > LEAD + still
                 first = (out, (4.0 if n < 700 else -4.0) if moving else 0.0, moving,
-                         0.0 if n <= LEAD else 1.0 if n < 700 else -1.0, 0.0)
+                         0.0 if n <= LEAD else 1.0 if n < 700 else -1.0, 0.5 * (600 < n <= 620))
                 turning = short < n <= short + 100
                 throttle = 0.0 if n <= LEAD or turning else 1.0 if n <= LEAD + 50 else -1.0
                 second = (1.0, 0.0, n > short, throttle, float(turning))

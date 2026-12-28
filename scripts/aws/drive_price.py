@@ -52,7 +52,7 @@ and the process CPU per period. `GROUPS` sorts the stage names into the report's
 it does not name is listed under its own name, never dropped.
 
 ITS CONSTRUCTION, for a tank sent into one: the first tick on which its hull or belts touched it
-standing (the tank row's `touches`). Nobody steers a scripted tank, so one may pass its construction by;
+standing (the tank row's `touches`). The driver lets go of its line at a construction, so a tank may still pass one by;
 that is a miss, and says nothing about the construction.
 
 AFTER THE LAST FALL: the mean tick from the first stats line after which no construction the workload
@@ -72,8 +72,8 @@ the leg counting none, over what the shuttle's `hold_m_s` covers in the drive's 
 the first command, turn-backs included; a hull spinning its belts in place reads 0. Pace compares
 tanks and trajectories on one workload, not a hull against 1: a reverse gear may not reach the
 held speed. A reach turn's overrun and a heap's push back advance nothing; a turn back is time a
-heap took from the legs. Also its legs (runs of one throttle sign), turn-backs (runs of
-steer, which a shuttle demands only to turn a hull back onto its line), path and deepest distance
+heap took from the legs. Also its legs (runs of one throttle sign), turn-backs (runs of full
+steer, which a shuttle demands only to turn a hull back in place; it keeps its line with less), path and deepest distance
 from its origin. Only a shuttle asks its tanks to move throughout, so other drives get no states.
 
 VALID means the run measured the workload it names: every tick holds the clients' and the scripted
@@ -394,7 +394,7 @@ def shuttle_tanks(driven: list[list[tuple[int, dict]]], dt: float, hold: float) 
             **{f"{state}_pct": 100 * states.count(state) / len(states) for state in ("held", "working", "away")},
             "pace": sum(max(0.0, leg * row["forward_m_s"]) for leg, row in zip(legs, span)) / (hold * len(span)),
             "legs": len(runs([leg for leg in legs if leg])),
-            "turn_backs": sum(1 for steering, _ in runs([row["drive"][1] != 0 for row in span]) if steering),
+            "turn_backs": sum(1 for steering, _ in runs([abs(row["drive"][1]) == 1 for row in span]) if steering),
             "driven_m": sum(math.dist(a, b) for a, b in zip(places, places[1:])),
             "deepest_m": max(math.dist(place, places[0]) for place in places),
             "away_at": None if left == len(span) else {"tick": rows[first + left][0], "after_first_command_s": left * dt},
