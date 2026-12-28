@@ -130,6 +130,7 @@ TankSheet(
                         max_step: (1, Unknown("no page read allows skipping a gear; the manual's driving rules would settle it")),
                         shift_secs: (1.0, Unknown("the US analysis calls shifting difficult, a sliding-gear box without synchronisers; no time read. A timed shift would settle it")),
                     ),
+                    sings: (WithSprocket(57), Unknown("the driven wheel of the final drive, 57 teeth to the pinion's 10 (1944 manual; US analysis). A recording from inside a T-34 howls by the road, jumping with the gears (MEASURED), but which wheel it is was not told apart; a recording with the belt's speed beside it would settle it")),
                     steering: ClutchBrake(
                         clutch_capacity: (187_000.0, Unknown("newtons at one belt; no rating read. The peak torque through first gear on one side, so the engine alone does not slip it; friction, spring load and radius would settle it")),
                     ),

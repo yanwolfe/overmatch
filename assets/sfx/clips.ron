@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "f9f5a20c2dc01d398360817f8bb912a412e2d4b4",
-    sha256: "d4cf2081eab7bd8e3fef8c0e99cc967874aa35ce02d805d987915e7529d547d6",
+    commit: "e6a29afb66d331ca0e3cc5ff55467b40c6d1a841",
+    sha256: "afbe48afd8a59100a3a091e704215399bcc8c86481851589af1e2cc940660ecb",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -113,6 +113,17 @@
         ]),
         diesel_inside: (file: "dieselIn", takes: 3, from: [
             Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
+        ]),
+        // What sounds along with an engine: a wheel that goes round with the crank, one that goes round with the road, and the
+        // cooling fans, deep half left, high half right.
+        gear_whine: (file: "whine", takes: 1, from: [
+            Sonniss("tiger_ii_t12_onbrd_start_drive_gearshifts_stop_off_engine_RE20"),
+        ]),
+        gear_howl: (file: "howl", takes: 1, from: [
+            Sonniss("T-34_t2_onboard_startup_driving_idle_int"),
+        ]),
+        fans: (file: "fans", takes: 1, from: [
+            Sonniss("FAN_Outdoor_AC_Unit,_Constant_Blow_Drone_Noise,_LOOP"),
         ]),
         // The gearbox taking up the load.
         gear_change: (file: "gear", takes: 3, from: [

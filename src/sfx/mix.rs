@@ -52,6 +52,8 @@ pub(super) struct EngineMix {
     pub pipes_ring: Sourced<[(Positive, Positive); 3]>,
     pub torn: Sourced<Torn>,
     pub spits: Sourced<Spits>,
+    pub sings: Sourced<Singing>,
+    pub fans: Sourced<Blowing>,
     pub weight_drives: Sourced<Positive>,
     pub near_m: Sourced<Positive>,
     pub far_falls: Sourced<Positive>,
@@ -110,6 +112,37 @@ pub(super) struct Spits {
     pub chance: Share,
     pub level: Amount,
     pub for_s: Positive,
+}
+
+/// The gears of [`crate::spec::Sings`]: louder as their teeth mesh faster, by that to the power
+/// `grows`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Singing {
+    pub with_crank: Gear,
+    pub with_sprocket: Gear,
+    pub grows: Positive,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Gear {
+    /// From outside, and from inside.
+    pub level: (Amount, Amount),
+    /// The teeth a second from which on it is as loud as that.
+    pub whole_hz: Positive,
+    /// What is left of it with no load on its teeth.
+    pub unloaded: Share,
+}
+
+/// The cooling fans, whose level is that at the governed revs, from outside and from inside. The
+/// pair of `grows` is of their deep half and of the high one, which is `high` as loud.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Blowing {
+    pub level: (Amount, Amount),
+    pub high: Amount,
+    pub grows: (Positive, Positive),
 }
 
 impl EngineMix {

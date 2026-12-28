@@ -9,6 +9,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 use crate::checked::{Amount, Positive};
 use crate::damage::{
@@ -1214,6 +1215,7 @@ pub struct PowertrainSpec {
 pub struct TransmissionSpec {
     pub engine: EngineSpec,
     pub gearbox: GearboxSpec,
+    pub(crate) sings: Sourced<Sings>,
     pub(crate) steering: SteeringSpec,
     pub(crate) brakes: BrakesSpec,
 }
@@ -1312,6 +1314,16 @@ pub struct ExhaustSpec {
     pub(crate) silenced: Sourced<bool>,
     /// The parts of the model its gas leaves by, one for each exhaust: where the engine is heard.
     pub(crate) nodes: Vec<String>,
+}
+
+/// The wheel of the drive that is heard to sing ([`crate::sfx`]), by the teeth that mesh in one turn
+/// of what it goes round with.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sings {
+    /// Ahead of the gears: it whines as the engine turns, whatever gear is in.
+    WithCrank(NonZeroU32),
+    /// Behind them: it howls as the tank goes, and holds its note through a change of gear.
+    WithSprocket(NonZeroU32),
 }
 
 /// The gear ladders as authored per-gear top belt speeds (km/h) at `rated_rpm`.
@@ -2532,6 +2544,7 @@ TankSpec(
                     max_step: (3, Fixture("fixture shift reach")),
                     shift_secs: (0.3, Fixture("fixture shift interruption")),
                 ),
+                sings: (WithCrank(20), Fixture("fixture gear")),
                 steering: Geared(
                     radii: ([(4.0, 12.0), (6.4, 19.2), (9.6, 28.8), (14.4, 43.2)], Fixture("fixture radii")),
                     reverse_radii: ([(4.0, 12.0), (6.4, 19.2)], Fixture("fixture radii")),

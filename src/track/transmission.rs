@@ -245,6 +245,8 @@ impl TransmissionParams {
             gearbox,
             steering,
             brakes,
+            // Heard, and nothing drives by it.
+            sings: _,
         } = spec;
         let DriveMount {
             sprocket_radius_m,
