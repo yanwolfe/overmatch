@@ -2,6 +2,8 @@
 
 The game's damage model, game state only. The second law `shell-pools-2026-12-28.md` names as missing: what the powder of a burning shell does to the crew, the hatches and the turret. On paper, not built. It answers #394 and is built with #499.
 
+**After an independent reading** (`inside-build-order-2026-12-28.md`, which holds where they differ): 5 HP a burst to every crew pool gives the same result as this law on 91 to 99.8 % of hits, so that is what is built, and the lids open by a sum of the powder burnt. The rest stays here as the working behind it. The turret after minutes waits until wrecks outlast their player's return. The rows of 60 hits carry no decision.
+
 **In short.** Two numbers a tank, its gas and that gas's heat. The heat reduces every crew pool at once, about a fifth of a pool a shell. The pressure throws the hatches open and is then spent: burning powder hardly ever moves a turret, because the ring holds more than the lids. What throws a turret is the filler of explosive shells that have lain in the fire for some minutes. Whether a hatch stood open beforehand changes nothing a player would feel.
 
 **Labels** as in the first paper. SIMULATED: this law in a script (`tmp/art/reloading/chain/`, not in the repository), fed with that paper's chains.
@@ -16,7 +18,7 @@ A tank's crew compartment is one volume of gas with a mass `m` and an internal e
 4. **Heat into the crew:** the same flux on every station, summed. That is the dose.
 5. **Lids.** A lid opens when pressure × its area passes its hold, and stays open.
 6. **The turret.** The pressure pushes on the opening of the ring. Past the turret's weight and the ring's hold, the ring breaks and the turret is a body of its own. It is pushed on until the gap under it is as large as the ring (half a radius up), and the hull is pushed down by the same force. Today's detachment stays; its speeds go.
-7. **An explosive shell in the fire,** in a tank whose crew no longer fights it. Its case and powder are gone, the shell itself lies on. After some minutes its filler goes off, at once and whole, and takes the explosive shells beside it along. That is the same source as an explosive round bursting inside, times their number.
+7. **An explosive shell in the fire,** in a tank whose crew no longer fights it. Its case and powder are gone, the shell itself lies on. After some minutes its filler may go off, at once and whole (the chance is in `fire-2026-12-28.md`, § 4), and takes the explosive shells beside it along. That is the same source as an explosive round bursting inside, times their number.
 
 A tank carries this state only while its gas is hot. There is no launch rule, no cook-off rule, and nothing per tank.
 

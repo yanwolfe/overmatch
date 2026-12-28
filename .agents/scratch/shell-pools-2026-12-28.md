@@ -2,6 +2,8 @@
 
 The game's damage model, game state only. A design for #499, not built. It comes after the push law and the inside in battle (#556).
 
+**After an independent reading** (`inside-build-order-2026-12-28.md`, which holds where they differ): the chain is built first, with 5 HP of heat a burst and without a thrown turret. The shares below are of hits that meet a shell. Counted over all rounds through the crew armour, a full rack is about twice as dangerous as today.
+
 **In short.** A shell whose pool is emptied bursts by chance, about one in three, or is lost quietly. A burst is small: it takes the crew member beside it and the pools of the shells around it, and each of those takes its own chance. A full rack then mostly goes, the last quarter hardly ever does. Two laws are missing: the powder's burst and the pressure in the compartment.
 
 **Reading the numbers.** MEASURED names its run. DERIVED is worked by hand from today's data. SIMULATED is a small script on the 92 and 55 real places (`tmp/art/reloading/chain/`, not in the repository): shells, crew boxes, engine, gearbox, breech and bulkhead, no other armour. It shows how chains behave; the game's own figures will differ. A tick is 1/32 s.
@@ -47,7 +49,7 @@ The game's damage model, game state only. A design for #499, not built. It comes
 | The chance that it bursts | 0.3 | `Unit`: this is the balance. It stands where a law of how powder answers a blow would | `assets/damage/cookoff.ron` |
 | Energy of its burst | 0.5 % of its powder's energy, 48 kJ | `StandIn` for missing law 1 | same |
 | Delay | 0.15 to 0.45 s, drawn per shell | `StandIn` for how fast powder burns in an opened case | same |
-| Lines a burst throws | 128 | `Resolution`, see below | `spall_cone.ron` |
+| Pieces a case breaks into, one line each | 128 | `StandIn`: their number moves the result, see below | `spall_cone.ron` |
 | Places: shape, group, turn | 92 and 55 | `Derived` from the drawings | tank file |
 
 **The energy is the number that matters, not the chance.** A lone burst with nothing in its way, SIMULATED:
@@ -61,7 +63,7 @@ The game's damage model, game state only. A design for #499, not built. It comes
 
 At 230 kJ one shell knocks the tank out, which is today's shortcut again. At 50 kJ it takes the nearest crew member (knockout radius about 1 m, DERIVED), which is the owner's "just damage from it's own explosion". 50 kJ is also about what a case holds before it pushes its shell out: 34 bar in 3.65 l, 21 kN on the shell's base (DERIVED; the grip of the case mouth is ASSUMED).
 
-The lines are part of this. At 230 kJ, 64 lines empty 2.4 Tiger pools, 256 lines 4.5 and 1,024 lines 4.0: with few lines the count decides the result. At 50 kJ it is 0.7, 1.0 and 1.1, so 128 is about enough.
+The lines are part of this. At 230 kJ, 64 lines empty 2.4 Tiger pools, 256 lines 4.5 and 1,024 lines 4.0: with few lines the count decides the result. At 50 kJ it is 0.7, 1.0 and 1.1, so 128 is about enough for the crew. For a chain it is not a resolution: one line empties a shell, and 512 lines give 55 % where 128 give 70.
 
 ### Missing laws
 
@@ -69,7 +71,7 @@ The lines are part of this. At 230 kJ, 64 lines empty 2.4 Tiger pools, 256 lines
 2. **Pressure in the fighting compartment.** The other 99.5 % burns too: 9.5 MJ a shell, about 2.4 bar in 10 m³ if none of it left (DERIVED, volume ASSUMED). That doses the crew, blows out through the hatches and lifts the turret: 0.4 bar on the ring carries 11 t (DERIVED). #394 waits for it.
 3. **Fire (#526).** A spent shell and a burnt one leave nothing burning.
 
-Law 2 should be designed before this is built, since the launch hangs on it. Without it the launch keeps today's speeds and a new trigger: the shells burst within the last second held 100 MJ, about ten shells (`StandIn`). What throws the turret also empties every crew pool, so today's shortcut would live on there alone, and the chain ends with it. One shell never throws a turret.
+Law 2 is `compartment-gas-2026-12-28.md`. Of it, the chain needs one number, 5 HP a burst (`inside-build-order-2026-12-28.md`).
 
 ## 3. Worked cases
 
@@ -130,11 +132,11 @@ What we would find believable, and what absurd:
 
 **New tests, one invariant each:** an empty place meets no round; a shell takes its chance once; shells lying, in the gun and in the loader's hands add up to those left; a knockout by a chain goes to the round that began it.
 
-**Order.** Law 2 on paper. Then places, pool, chance and burst on both tanks in one landing, with the boxes going. Then the message and its look.
+**Order:** `inside-build-order-2026-12-28.md`.
 
 ## 6. For the owner
 
-1. **How dangerous is a full rack?** Today a hit that empties a rack always knocks the tank out. Proposed: about three times in four with a full Tiger and six in ten with a full T-34-85, one in three when half the Tiger's load is gone, almost never with its last quarter. With the heat of `compartment-gas-2026-12-28.md` added it is two in three, one in two and one in four, on both tanks. It is one number, easy to move once felt.
+1. **How dangerous is a full rack?** Of the rounds that come through the crew armour, a rack loses the tank about one time in four today, whatever it still holds. Proposed: about one in two with a full rack, one in four (Tiger) or two in five (T-34-85) with half, one in seven with a quarter. It is one number, easy to move once felt.
 2. **What does one shell do on its own?** Proposed: it puts the nearest crew member out of action, and the tank fights on. The other way, one shell is the end of the tank, and carrying less no longer helps.
 3. **Are explosive shells more dangerous to carry than solid ones?** Proposed: no, every shell burns the same, so what you load is a choice about your targets. Yes would make the T-34-85, with 36 explosive shells of 50, clearly the worse tank to be hit in.
 4. **Do you want to watch it happen?** Proposed: flashes at the hatches for a second or two, and only a big chain throws the turret. The other way is one bang, as today.

@@ -2,17 +2,17 @@
 
 The game's damage model, game state only. #510, on paper, not built. Fire (#526), shells with their own pools (#499) and the gas law wait for it.
 
-**In short.** No new law is needed. The round's side is right already: `PlateCapacity` charges a thin plate little. The debris side is wrong in one place: a field's direction stops at the first hard body, however thin. Give debris a size, let the same force law decide what it keeps, and today's rule becomes the case above 5 to 10 mm. What is new in the data is the owner's figure: a hollow part carries its wall's thickness and names what stands in it.
+**In short.** One law and one correction. The correction: `ResistanceCharge` puts the thin-plate share on the whole force, and it belongs on the strength alone, since the piece cut out of a sheet must still be thrown forward (`inside-build-order-2026-12-28.md`, § 3). Every figure below is worked with that. The debris side is wrong in one place: a field's direction stops at the first hard body, however thin. Give debris a size, let the same force law decide what it keeps, and today's rule becomes the case above 5 to 10 mm. What is new in the data is the owner's figure: a hollow part carries its wall's thickness and names what stands in it.
 
 **Labels** as in the papers before. The figures come from `sheet.py`, `sheet2.py`, `boxes.mjs` and `cross.mjs` in `tmp/art/reloading/chain/`, not in the repository.
 
 ## 1. The law
 
-**Debris is a bundle of small rounds.** Every direction of a cone or a burst stands for equal pieces of one mass, flying at the speed its source already knows: the round's exit speed for a cone, carried and sideways speed together for a ring. A sheet takes from a piece what `RoundBody` and `PlateCapacity` take from a round of that mass and width. The direction flies on with the share of its energy the piece keeps, and ends when that is zero. A part with an HP pool gets what was lost in it, not the whole.
+**Debris is a bundle of small rounds.** Every direction of a cone or a burst stands for equal pieces of one mass, flying at the speed its source already knows: the round's exit speed for a cone, carried and sideways speed together for a ring. A sheet takes from a piece what the corrected law takes from a round of that mass and width. By today's code a 10 g piece at 530 m/s would keep 91 % after 1.5 mm instead of 78, and 42 % after 4 mm instead of 25. The direction flies on with the share of its energy the piece keeps, and ends when that is zero. A part with an HP pool gets what was lost in it, not the whole.
 
 **A hollow part is its shape and one number.** The line enters the shape and leaves it. The first `wall` of the way (longer when met at a slant) is sheet, the last again, and between them lies what the part holds: air, a liquid by name, or nothing said because other parts stand in it, such as shells. No inner surface is modelled. A flat sheet needs no such number: a slab of its true thickness, as today.
 
-**Fuel** counts by its density alone. A tank holds it until its HP pool is empty, then air.
+**Fuel** counts by its density alone. Matter has a density and a resistance, and the second may be nothing. A tank holds it until its HP pool is empty, then air.
 
 | Number | Start | Job |
 |---|---|---|
@@ -38,7 +38,7 @@ DERIVED, share of its energy, met square:
 
 - **One law does for sheet, tanks, floors and the boards of a shed.** Brick, hull plate and bulkheads stop debris as they do today.
 - **Size matters most.** At 530 m/s the 1.5 mm sheet lets 43 % of a 1 g piece's energy through and 86 % of a 30 g one's.
-- **Checked against an outside formula:** THOR for mild steel stops the 10 g piece at 530 m/s near 5 mm, as ours does, but leaves it less on the way there: 49 against 78 % after 1.5 mm. Its constants are recalled, not read, so this is a hint, not a proof.
+- **Checked against an outside formula:** THOR for mild steel stops the 10 g piece at 530 m/s near 5 mm, as ours does, but leaves it less on the way there: 49 against 78 % after 1.5 mm. Its constants are READ in excerpts (Felix, Colwill and Harris 2022, doi 10.1177/1548512921995560; units from Greenspon, AD0728868), its range of validity is not.
 
 ## 3. Worked cases
 
@@ -51,7 +51,7 @@ DERIVED, share of its energy, met square:
 
 Harmless while every part is thick. Each needs its change first.
 
-1. **The fuze.** Any body a round leaves restarts a running delay. With sheets inside, the burst lies 0.6 m behind the last one (at 400 m/s), perhaps out of the tank. Proposal: only a body that could have armed the fuze restarts it.
+1. **The fuze.** Any body a round leaves restarts a running delay. With sheets inside, the burst lies 0.6 m behind the last one (at 400 m/s), perhaps out of the tank. The fuze should read the speed lost across a body (`inside-build-order-2026-12-28.md`, § 4).
 2. **Debris from fuel.** A cone counts all the energy lost in its body by the strength of the last layer. Diesel before a sheet would throw a 50 HP cone off that sheet (DERIVED). Each layer's loss should count by its own strength; fuel has none.
 3. **Own density.** The march scales a material's inertia by its strength, so a liquid costs nothing. The design ("Kinetic rounds" in `construction-destruction.md`) already says own density, not built; `shells-on-walls-2026-12-28.md` asks for it too. It moves results in brick and clay, so it is a change of its own.
 4. **Cones nobody notices.** Every sheet left behind throws one: 1.5 HP in all for 1.5 mm at 770 m/s, over 32 directions. Proposal: a body whose cone would emit under 2 HP throws none, and the line keeps that energy (`Resolution`, for cost). The design refuses to drop fields because small ones add up; here four sheets add up to 8 HP at most.
@@ -64,7 +64,7 @@ A part is worth it when it has a job to lose, or when what stands behind it noti
 |---|---|
 | Fuel tanks, 4 and 8 | Real: hollow, filled |
 | Radiators, 2 and 2 | Real: a light solid block, no wall figure; its core's weight is not known |
-| Tiger's turret floor | Real: a plate between racks and crew |
+| Tiger's turret floor | Real once a drawing gives its thickness: a plate between racks and crew |
 | Engine bulkheads | Real today. The T-34-85's 10 mm is a stand-in for sheets of unknown thickness (the manual only calls some removable); at 3 mm half would go through |
 | Shell boxes, floor bins | Drawn: they change no odds |
 | Oil tanks, engine room's inner walls | Drawn until their loss means something |
@@ -89,9 +89,9 @@ A part is worth it when it has a job to lose, or when what stands behind it noti
 - **Directions.** Of a burst's lines from the racks 12 to 15 % meet one of these parts (DERIVED), so a throw should cost 15 to 20 % more (ESTIMATED). A throw of 32 directions takes about 0.37 ms (DERIVED between two MEASURED figures of October). Thirty tanks firing every 7 s throw some 13 a second: about 1 ms more in a second. To be measured in the bay.
 - **Wire.** None. The record gains no field; an emptied fuel tank is its HP pool.
 - **The penetration camera** draws fields from a depth picture that knows only the first face. Leave parts under 5 mm out of that picture: it then shows the field a little too bright behind them, instead of black.
-- **Order.** Fuze and layer strength; debris through sheets, with the turret floor; the wall figure and what it holds; own density; then fuel tanks, for #526.
+- **Order:** `inside-build-order-2026-12-28.md`.
 - **What goes.** "The first hard body entered stops the direction" in the design's § 5 and in `first_solid`; the note that thin skins stay decoration because debris stops at them.
 
 **Soft bullets (#605).** The same equation with a width that grows as the core spreads; it needs a law for the spreading, not another one for the sheet.
 
-**Missing:** the size and spread of debris behind armour (searched, no figure for full-calibre shot found), every sheet thickness inside both tanks, the radiators' weight, THOR's constants from a page.
+**Missing:** the size and spread of debris behind armour (searched, no figure for full-calibre shot found), every sheet thickness inside both tanks, the radiators' weight.
