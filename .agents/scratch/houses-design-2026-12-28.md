@@ -214,4 +214,9 @@ The town house and the hut were rebuilt with solid pieces, repeating pictures an
 - **A broken edge shows its matter:** brick courses stand out by up to 6 cm and the plaster stops short of the edge. With today's 1.6 cm and plaster to the very edge a fallen piece looks like cut foam. It belongs to the drawing of a break, by material, and changes nothing a round or a hull meets.
 - **Wear by position on the wall** (rain under eaves, damp at the foot, bare corners) is as good as a small picture for each house, costs no memory and differs from house to house.
 - **Layers, 1024 squared, metres to a repeat:** plaster 2.4, brick 2.0, boards 1.5, shingle 3.0, tin 2.0, stone 1.7, clay 2.1, thatch 2.2, woven brushwood 2.4. Glass needs none.
-- **Still wrong:** fallen thatch lies like boards. A broken house draws about 30,000 triangles, nearly all in fallen pieces.
+- **Thatch, second version** (the owner found the first one odd; counts MEASURED on the hut, middle weight): 3,658 triangles against 3,646, one straw layer as before, and 45 cut-out cards of loose ends instead of 224, at eaves, corners and ridge only. The straw layer shows short cut ends, not long stalks, and is pale grey.
+  - **Two kinds of roof:** stepped on the hut, smooth on the barn (steps only at eaves, ridge and corners; 1,204 triangles of straw for the whole barn). Both stand in one photograph of 1915.
+  - **The shadow under a step ends raggedly by position,** worked out like the wear on the walls. That hides the straight edges of long triangles for no triangles at all. Stains and moss come the same way.
+  - **Corners are bundles of straw bent round the hip,** 12 triangles each. A folded edge reads as board.
+  - **A break in straw needs its own drawing:** torn outline, loose ends and the laths below, and a fallen piece that sags at its edges.
+- **Still wrong:** a broken house draws 26,000 to 32,000 triangles, two thirds of them in fallen pieces.
