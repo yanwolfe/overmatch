@@ -1,5 +1,5 @@
 {
-  "what": "E3, settling with tanks on the pile: house-and-hall-park's two tanks, braked after 14 s of driving so each hull stops in its breach on the rubble, and parked there for 600 s",
+  "what": "E3, settling with tanks on the pile: each hull stops in its breach",
   "clients": 2,
   "tanks": [
     {"kind": "house_1", "count": 1, "run_up_m": 46, "heading_deg": 90},

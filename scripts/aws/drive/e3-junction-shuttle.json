@@ -1,5 +1,5 @@
 {
-  "what": "E3, settling under working tanks for 600 s: two tanks from 14 m run-ups shuttle 22 m out and back at a held 15 km/h, one through a hall's long wall 3 m aside of its middle, where a cross wall joins it, one through a village house's",
+  "what": "E3, settling under working tanks, one of them where a cross wall joins a long wall",
   "clients": 2,
   "tanks": [
     {"kind": "hall_1", "count": 1, "run_up_m": 14, "heading_deg": -90, "side_m": 3},

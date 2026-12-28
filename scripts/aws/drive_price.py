@@ -21,10 +21,9 @@ clients', the rest the server's own bots, and its script drives them all. `fells
 fall by themselves, `at_s` on the recorder's tick clock (src/net/loadtest.rs). Then its trajectories
 (`nudges_m`) and the wall seconds observed.
 
-A workload names no place and no map: it brings its houses, and `load` works out where they and the
-tanks stand on the played map. The server and its clients run on a copy of the map with those houses
-added. So a PRICE HOLDS FOR ITS MAP ALONE: each result carries that copy's name and digest, as the
-server's log states it, and `spread` and `session-read` refuse to lay drives of different maps side by side.
+A workload brings its own houses (`scripts/perf/ground.py`). So a PRICE HOLDS FOR ITS MAP ALONE: each result
+carries the name and digest of the copy they stand on, as the server's log states it, and `spread` and
+`session-read` refuse to lay drives of different maps side by side.
 
 One drive reads one trajectory of its workload (a server-driven script steps one world,
 `harness::Script::server_drives`). `nudges_m` names the workload's trajectories, each an offset

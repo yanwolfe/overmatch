@@ -55,19 +55,13 @@ grade still in place (every corner within the recipe's `in_place_m`, a labelled 
 volume-weighted displacement of what still stands on a body, the opening in `plan.panel` (the
 component the approaching tank meets first, chosen before play), and the largest loose piece.
 
-A run brings its own houses. A schedule or a pass names a kind of construction
-(`assets/constructions/`), how many, and for a pass the line that meets it; the runner finds the
-ground in the played map's data (`scripts/perf/ground.py`: free, firm, level, never uphill), stands
-them there in a copy of the map under `--out/game`, adding them and taking nothing away, and starts the
-server and its clients on that copy. A map without such ground is refused, naming the length, width
-and count it lacks, or how many metres slopes would carry a tank, which nobody steers, past its
-construction. A price holds only for the map it was taken on: each result carries the copy's
-name and digest, and numbers of two digests are not compared.
+A run brings its own houses, by their kind (`assets/constructions/`): `scripts/perf/ground.py` owns where
+they stand, what a heading and a side offset mean, and what is refused. The server and its clients play a
+copy of the map, under `--out/game`. Each result carries the copy's name and digest, and numbers of two
+digests are not compared.
 
-A ram pass file (`ram*.json`) is one `kind` met on one line, at each of its named `contacts`.
-`heading_deg` is in the construction's own frame: 0 drives along its `-Z`, and a positive one turns
-toward `-X`; `side_m` moves the line to the heading's right of the construction's origin.
-A contact is one of three (`src/net/ram.rs`, `Contact`):
+A ram pass file (`ram*.json`) is one `kind` met on one line, at each of its named `contacts`. A contact is
+one of three (`src/net/ram.rs`, `Contact`):
 
 - `{"Governed": {"minimum_fraction", "runup_margin"}}`: full throttle to governed speed, admitted
   at that fraction of it or over.
@@ -100,16 +94,14 @@ The passes:
 | `ram-wall-boards` | boards on posts over a brick plinth, 8 m, meeting the posts' side |
 | `ram-tree` | a tree's trunk |
 
-The plain walls are constructions of their own (`tools/constructions/wall_*.wall.ron`). Three passes
+The plain walls are constructions of their own (`tools/constructions/wall_*.wall.ron`). Two passes
 state a fact of the run beside the route:
 
 - `ram-tree.json` lays its line 1.035 m off the trunk. The planner finds the met face by rays from
   the hull's collision points, none of which leads on the centre line, so a trunk is laid on the
-  line of the point that does (MEASURED: the reference wall's `plan.panel.at`; backlog net-12). The
-  scripted driver does not steer: over a 137 m run-up the hull drifted 1.2 m to its left (MEASURED,
-  one run).
-- `ram-tree.json` admits its contact from rest up to 1.0 m/s: the trunk's round face stands
-  further from the hull's point than the ray's entry, and the hull met it at 0.54 m/s.
+  line of the point that does (MEASURED: the reference wall's `plan.panel.at`; backlog net-12). Its
+  contact from rest is admitted up to 1.0 m/s: the trunk's round face stands further from the hull's
+  point than the ray's entry, and the hull met it at 0.54 m/s.
 - `ram-wall-boards.json` stands the hull 0.1 m short for its contact from rest and admits it up
   to 1.0 m/s: at the others' 0.02 m its lowest point met the plinth as it settled, before the
   capture's first row.

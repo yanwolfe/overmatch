@@ -7,9 +7,8 @@ allocation by scripts/aws/harness.py's drives (scripts/aws/drive_price.py).
 
 Real match: --schedule scripts/perf/match-collapse.json --tanks 30 --duration 60.
 
-A schedule and a ram pass name kinds of construction, never a place or one of the map's own: each run
-brings its houses in a copy of the played map, on ground found in the map's data (scripts/perf/ground.py),
-and refuses a map without such ground. counts.json and result.json carry that copy's name and digest.
+Each run brings its own houses (scripts/perf/ground.py). counts.json and result.json carry the name and
+digest of the copy of the map they stand on.
 
 Schedule times are seconds on the recorder's tick clock (src/net/loadtest.rs) from the server's
 admission of the requested tank count into combat; one event breaks its houses together. Targets must remain

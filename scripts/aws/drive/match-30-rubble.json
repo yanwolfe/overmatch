@@ -1,5 +1,5 @@
 {
-  "what": "the 30-tank match with rubble: eight tanks each shuttle 22 m out and back through their own village house's long wall, 22 more on open ground, all at a held 15 km/h for 600 s",
+  "what": "the target match, 15 against 15, with tanks working in rubble",
   "clients": 2,
   "tanks": [
     {"kind": "house_1", "count": 8, "run_up_m": 14, "heading_deg": 90},

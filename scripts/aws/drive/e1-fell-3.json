@@ -1,5 +1,5 @@
 {
-  "what": "E1, tick against awake pieces and their settling without tanks: three village houses felled at once at 10 s; two tanks shuttle 20 m out and back at 15 km/h on open ground",
+  "what": "E1, tick against awake pieces and their settling, no tank near them",
   "clients": 2,
   "tanks": [
     {"open": 2}

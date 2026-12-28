@@ -762,10 +762,6 @@ does not refuse it.
 `p7-farplane.ron` are the one home of frames 1–7, and `hull-closeup.ron` of the hull close-up.
 Each header records its start pose and a hidden, muted command under the machine lock. Outputs go
 to `tmp/capture/sky/`.
-Frames: 1 third person toward the south edge; 2 the same spot in the optic; 3 a hill toward
-the east edge; 4 that hill in the optic; 5 outside the east edge looking back; 6 the diagonal toward the sun;
-7 the diagonal away from the sun, beyond the camera far plane; the hull close-up from the
-north-east, square to the sun's bearing, so the faces in view take their fill from the sky.
 
 **Ratchet.** The backlog rows naming files these lanes edit:
 - view-13 (`terrain_shadow.rs`) goes to L4a.

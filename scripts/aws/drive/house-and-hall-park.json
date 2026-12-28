@@ -1,5 +1,5 @@
 {
-  "what": "two tanks at a held 15 km/h, one through a village house's long wall, one through a hall's, from equal 46 m run-ups, on over open ground until 28 s of driving, then braked to a stop and parked with no demand to the end",
+  "what": "a village house and a hall driven through, then the tanks at rest on open ground",
   "clients": 2,
   "tanks": [
     {"kind": "house_1", "count": 1, "run_up_m": 46, "heading_deg": 90},

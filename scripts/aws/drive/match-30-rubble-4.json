@@ -1,5 +1,5 @@
 {
-  "what": "match-30-rubble with four tanks in rubble and 26 on open ground",
+  "what": "the target match, 15 against 15, with few tanks working in rubble",
   "clients": 2,
   "tanks": [
     {"kind": "house_1", "count": 4, "run_up_m": 14, "heading_deg": 90},

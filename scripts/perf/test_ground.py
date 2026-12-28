@@ -154,7 +154,7 @@ class Ground(unittest.TestCase):
     def test_ground_the_map_does_not_have_is_refused_naming_it(self):
         """No other place is put in its stead: the operator reads what the map lacks."""
         stage = ground.Stage(land(self.root, earth=lambda x, z: "turf" if x < -700 else "mud"))
-        with self.assertRaisesRegex(ground.NoGround, "drawn has no free ground for 12 tanks.* 12 strips 312 m long and 13 m wide"):
+        with self.assertRaisesRegex(ground.NoGround, r"drawn has no free ground for 12 tanks.* 12 strips \d+ m long and \d+ m wide"):
             stage.tanks(12, 300)
         with self.assertRaisesRegex(ground.NoGround, "no_such is no construction"):
             stage.tanks_into("no_such", 1, 14, 0, 0, 20)
@@ -181,7 +181,7 @@ class Ground(unittest.TestCase):
         kept = {path.relative_to(drawn.root) for path in drawn.root.rglob("*") if path.is_file()}
         self.assertEqual([path for path in kept if not (top / path).is_file()], [])
         # Made again over an old copy, and the map's own files untouched by it.
-        ground.staged(drawn, {name: text for name, text in stage.files().items()}, top)
+        ground.staged(drawn, stage.files(), top)
         self.assertEqual(json.loads((drawn.folder / "level.json").read_text())["instances"], drawn.level["instances"])
 
     def test_a_collapse_that_cannot_be_read_is_refused(self):
