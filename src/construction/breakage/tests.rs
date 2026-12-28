@@ -3717,21 +3717,6 @@ fn set_back_at_joints<'a>(
         }
         expected.insert(face);
     }
-    let points = hull.shape().as_convex_polyhedron().unwrap().points();
-    let set_back: BTreeSet<_> = block
-        .planes
-        .iter()
-        .enumerate()
-        .filter(|(_, (normal, offset))| {
-            let reach = points
-                .iter()
-                .map(|&p| normal.dot(p + centroid) - offset)
-                .fold(f32::NEG_INFINITY, f32::max);
-            reach < -LOOSE_GAP_M / 2.0
-        })
-        .map(|(face, _)| face)
-        .collect();
-    assert_eq!(set_back, expected, "chunk {c}'s set-back faces");
     let planes: Vec<_> = block
         .planes
         .iter()
@@ -3745,10 +3730,11 @@ fn set_back_at_joints<'a>(
             (normal, offset - gap)
         })
         .collect();
-    // The hull is the set-back half-spaces' intersection: no corner passes one of their planes,
-    // and every corner lies on three. A face its neighbours' setbacks consume (a bake sliver
-    // narrower than the gap) leaves no corner on its plane.
-    for &corner in points {
+    // The hull is the set-back half-spaces' intersection: no corner passes one of their planes, so a
+    // joint's face left flush fails, and every corner lies on three, so a face moved without a joint
+    // fails: its corners lie on two. A face its neighbours' setbacks consume (a bake sliver narrower
+    // than the gap) leaves no corner on its plane, and how far the hull ends behind it says nothing.
+    for &corner in hull.shape().as_convex_polyhedron().unwrap().points() {
         let at = corner + centroid;
         let mut on = 0;
         for &(normal, offset) in &planes {
