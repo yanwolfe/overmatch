@@ -1118,6 +1118,8 @@ mod tests {
         let row = step(&mut app, 4);
         let json = serde_json::to_value(row.kinds).unwrap();
         assert_eq!(json.as_object().unwrap().len(), Kind::ALL.len());
+        // The name that `unit_prices` in scripts/aws/drive_price.py reads.
+        assert_eq!(json["piece_standing"]["pairs"], 1);
         for (kind, pairs, bodies) in [
             (Kind::PieceGround, 3, 2),
             (Kind::PiecePiece, 1, 1),

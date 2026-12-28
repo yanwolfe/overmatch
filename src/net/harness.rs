@@ -1029,19 +1029,16 @@ pub(crate) fn buffer_input(
             .chambered(weapon_clock.0)
             .is_some()
     });
-    sim.write(t, ready, &mut state.command);
-    if let Some((_, position, rotation)) = motion {
-        let pose = (position.0, rotation.0);
+    let pose = motion.map(|(_, position, rotation)| (position.0, rotation.0));
+    if let Some(pose) = pose {
         sim.lay_line(t, pose, |origin, heading| run_up.metres(origin, heading));
-        sim.keep_line(pose, &mut state.command);
     }
+    let velocity = motion.map(|(velocity, ..)| velocity.0);
+    sim.command(t, ready, pose, velocity, &mut state.command);
     // A tank not yet assembled has no gun to aim.
     state.command.aim = (state.command.aim)
         .filter(|_| primary.is_some())
         .map(|aim| lay.raised(tank, aim, sim.range));
-    let motion = motion.map(|(velocity, _, rotation)| (velocity.0, rotation.0));
-    sim.hold(motion, &mut state.command);
-    sim.stop(t, motion, &mut state.command);
     if (state.command.fire_primary || state.command.fire_secondary)
         && let ScriptClock::Released {
             first_fire_logged, ..
@@ -1066,6 +1063,26 @@ pub(crate) fn buffer_input(
 }
 
 impl SimulateInput {
+    /// Tick `t`'s command, on the client and on the server alike: the script's demand, kept on the line, held
+    /// to the speed, then braked to a stop. `pose` is the hull's place and turn, none before its tank is
+    /// assembled; `velocity` is none until one has replicated.
+    fn command(
+        &mut self,
+        t: u32,
+        primary_ready: bool,
+        pose: Option<(Vec3, Quat)>,
+        velocity: Option<Vec3>,
+        command: &mut TankCommand,
+    ) {
+        self.write(t, primary_ready, command);
+        if let Some(pose) = pose {
+            self.keep_line(pose, command);
+        }
+        let motion = velocity.zip(pose.map(|(_, rotation)| rotation));
+        self.hold(motion, command);
+        self.stop(t, motion, command);
+    }
+
     /// Tick `t`'s scripted drive, aim and triggers into `command`; `primary_ready` is whether the
     /// own tank's primary reads ready. The caller raises the aim for the script's range.
     fn write(&mut self, t: u32, primary_ready: bool, command: &mut TankCommand) {
@@ -1083,8 +1100,8 @@ impl SimulateInput {
                     leg: Leg::Back { .. },
                     ..
                 }) => (-1.0, 0.0),
-                // Outward; or no line yet, on a client's copy of a server-driven script, whose
-                // command the server replaces with its own ([`drive_from_server`]).
+                // Outward; or no leg, on a client's copy of a server-driven script, whose command the
+                // server replaces with its own ([`drive_from_server`]).
                 Some(Shuttle { leg: Leg::Out, .. }) | None => (1.0, 0.0),
             },
             _ if driving => (1.0, self.steer),
@@ -1107,8 +1124,7 @@ impl SimulateInput {
         };
     }
 
-    /// Authority command order: lay the line, turn the leg, write its demand, keep the line, hold
-    /// speed, then brake to a stop; `run_up_m` is [`RunUp::metres`]. `None` for a shuttle that has
+    /// The authority's [`Self::command`]; `run_up_m` is [`RunUp::metres`]. `None` for a shuttle that has
     /// lost its hull, which the caller holds ([`ParsedTankCommand::hold`]): the run is no longer its
     /// workload, and any demand would drive the hull over ground the workload does not name. The
     /// brakes, not a zero demand, which leaves a hull above first gear's idle speed rolling in gear
@@ -1126,11 +1142,7 @@ impl SimulateInput {
             return None;
         }
         let mut command = TankCommand::default();
-        self.write(tick, false, &mut command);
-        self.keep_line((at, rotation), &mut command);
-        let motion = velocity.map(|velocity| (velocity, rotation));
-        self.hold(motion, &mut command);
-        self.stop(tick, motion, &mut command);
+        self.command(tick, false, Some((at, rotation)), velocity, &mut command);
         Some(command)
     }
 
@@ -1277,8 +1289,10 @@ impl SimulateInput {
 /// script moves a tank while another still connects.
 ///
 /// Serial: [`ServerDrive::driver`] hands each tank the next driver in first-seen order, a shared
-/// counter. The loop is bounded by the script's poses (`scripts/aws/drive/`) at a few arithmetic
-/// steps per tank, on a harness-only system; a pooled dispatch is unpriced against it.
+/// counter. The loop is bounded by the script's poses (`scripts/aws/drive/`), on a harness-only system, at
+/// a few arithmetic steps per tank; but on the tick at which the lead ends, each tank that keeps a line
+/// looks for it through every standing construction ([`RunUp::metres`]), some 21,600 box casts for 30
+/// tanks on a map of 720 constructions (DERIVED; not timed). A pooled dispatch is unpriced against it.
 fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
@@ -2208,6 +2222,8 @@ mod tests {
                     assert_eq!(command.steer, 0.0, "{drive}: {place}");
                 } else {
                     assert!(place.x.abs() < 1.7, "{drive}: {place}");
+                    // `shuttle_tanks` in scripts/aws/drive_price.py takes full steering for a turn back.
+                    assert!(command.steer.abs() < 1.0, "{drive}: {place}");
                     steered += u32::from(command.steer != 0.0);
                     back += u32::from(command.throttle < 0.0);
                 }

@@ -58,14 +58,14 @@ const MATERIALS: [Known; 8] = [
     known::<MarkMaterial>(),
 ];
 
-/// The Garage's own, which its test must show (`garage::room_tests`).
-const GARAGE: [Known; 2] = [known::<YardMaterial>(), known::<RainMaterial>()];
-
-/// The ponds' own, which their test must show (`ponds::tests`): not every map has one.
-const PONDS: [Known; 1] = [known::<PondMaterial>()];
-
-/// The straw's own, which its test must show (`grass::tests`): not every map has any.
-const STRAW: [Known; 1] = [known::<TuftMaterial>()];
+/// What it does not draw, each of which its own test must show: the Garage's (`garage::room_tests`), and the
+/// ponds' and the straw's (`ponds::tests`, `grass::tests`), which not every map has.
+const ELSEWHERE: [Known; 4] = [
+    known::<YardMaterial>(),
+    known::<RainMaterial>(),
+    known::<PondMaterial>(),
+    known::<TuftMaterial>(),
+];
 
 /// What a mesh asks a view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -80,11 +80,9 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// `None` for a material that is none of [`MATERIALS`], [`GARAGE`], [`PONDS`] and [`STRAW`].
+    /// `None` for a material that is none of [`MATERIALS`] and [`ELSEWHERE`].
     fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
-        let mut known = (MATERIALS.iter().chain(&GARAGE))
-            .chain(&PONDS)
-            .chain(&STRAW);
+        let mut known = MATERIALS.iter().chain(&ELSEWHERE);
         let pipeline = known.find_map(|(_, of)| of(world, mesh))?;
         let range = world.get::<VisibilityRange>(mesh);
         Some(Self {
