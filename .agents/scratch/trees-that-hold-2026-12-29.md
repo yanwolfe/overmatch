@@ -9,6 +9,8 @@ How the game's trees break, for the one design for everything that breaks. Code 
 - **New truths:** earth held by roots is a substance with weight, and lets go over a long opening, not at once; fine brush is a substance with mass, reach and a small strength.
 - **Decision.** Every section of the stem, and the edge of the root plate, is asked what it bears against turning; the weakest gives. The tree goes over as **one body** with its earth on it, and its fine limbs are a few **brush tufts** on that body.
 
+- **Drawn as a hand model** on the breaking page (one upright plane, tank and plate as bodies; DERIVED). Three things came out otherwise than by hand below, and the drawing wins: the bow meets the stem at 0.8 m, not 1.2; a 57 t tank **stops on the root plate** of a 74 cm lime from 10, 20 and 30 km/h (25 of 27 variations), because it stands on what it must lift; it drives on only over a stem under about 60 cm. A 45 cm lime costs it 4 of 20 km/h.
+
 ## Today
 
 MEASURED from the recordings: Tiger, 57 t, about 20 km/h.
@@ -38,7 +40,7 @@ Every foot lets go within 0.1 s. In the first three, the furthest piece is still
 - **Tanks:** planning limits for stands are 15 to 25 cm (FM 5-33). The US Army's model gives a mean push of 2.62·d³ N (d in cm); the test plot I saw ends at 18 cm.
 - **Crown on the ground:** a full tree drags 8 to 49 % harder than a limbed one (Bennett 1962).
 
-**By hand (DERIVED).** Push height 1.2 m is assumed and the engine is left out. The game's thinnest fruit trunk I measured is 41 cm, so the 20 cm tree is invented: 5 m, 120 kg.
+**By hand (DERIVED), before the drawing.** Push height 1.2 m is assumed, the engine and the tank's weight on the plate are left out, so the speeds after the blow are too high for the lime. The game's thinnest fruit trunk I measured is 41 cm, so the 20 cm tree is invented: 5 m, 120 kg.
 
 | | 20 cm fruit | 70 cm lime (`linden_1`, 11.7 m) |
 |---|---|---|
@@ -113,7 +115,7 @@ On the breaking page, beside today's lime: a planned take at 10 and 30 km/h with
 
 ## Weakest points
 
-1. **The tank stands on the plate it must lift.** A lime's plate reaches 2 m from the stem, under the front of the tracks. That may hold the tree down, or throw the tank up when it lets go. Unsolved.
+1. **The tank stands on the plate it must lift.** In the drawing that holds: the plate lifts the bow 0.3 to 0.4 m, the belly comes to rest on the root block, and at 10 km/h the tree stays leaning at 67°. Whether a player accepts that a thick tree ends a drive is the owner's call. **At 30 km/h the drawing is wrong:** the foot ploughs 11 m through the ground (4 to 15 with varied inputs), past the absurd end of 10 m. What holds a root block against sliding in wet loam (150 kPa here, ASSUMED) is the missing number.
 2. **This lime does not fall by itself.** It is squat: its weight turns with at most 53 kNm against 85 to 140 still held by the roots, so it goes down only as far as the tank pushes it. That may look odd.
 3. **70 cm rests on spruce.** The army model stretched to 70 cm gives 1.6 MJ; a formula from 9 broken firs gives 0.7 MJ (Dorren & Berger 2006, EXCERPT), near the 0.8 MJ the tank loses in the 30 km/h blow here.
 4. **The lever arm changes how every house breaks**; it cannot land as a tree feature.
