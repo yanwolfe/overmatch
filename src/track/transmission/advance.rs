@@ -126,10 +126,10 @@ impl DriveTick {
         #[cfg(test)]
         {
             let start = (self.last).map_or(self.initial.speeds, |last| last.next_speeds);
-            for i in 0..2 {
+            for (side, start) in start.into_iter().enumerate() {
                 // The belt's speed ramps over the interval, so its mean carries the work.
-                let mean = 0.5 * (f64::from(start[i]) + f64::from(report.next_speeds[i]));
-                self.belt_work_j += f64::from(report.forces[i]) * mean * dt;
+                let mean = 0.5 * (f64::from(start) + f64::from(report.next_speeds[side]));
+                self.belt_work_j += f64::from(report.forces[side]) * mean * dt;
             }
         }
         self.last = Some(report);
