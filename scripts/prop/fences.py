@@ -27,8 +27,8 @@ from drawn import Look, Prop, add, leaning, log, prism, round_as, strip, tube  #
 SCRIPT = "scripts/prop/fences.py"
 UP = (0.0, 1.0, 0.0)
 
-# A panel, m: a centimetre short of 2.5, so that two in a row do not touch. The web is as thick as a split
-# stake, and as deep as the stakes are driven.
+# A panel, m: a centimetre short of 2.5, so that two in a row do not touch. The web is as thick as a stake
+# panel's wood spread over it (DERIVED; a woven one's would be half that), and as deep as what is driven in.
 LONG_M, WEB_THICK_M, FOOT_M = 2.49, 0.03, -0.45
 # How far rods and rails reach past the web, m, so that no slit shows between two panels.
 PAST_M = 0.02
@@ -54,16 +54,17 @@ END_BOWS = (0.1, 0.55)
 # A band is a bundle, not a board: its edges are lit as if they turned away by this much, degrees.
 ROUND_DEG = 22
 # Where a band parts, its rods snap at unlike lengths, m: how far off the middle between two stakes the band
-# does, how much further one rod reaches than another, and how many corners say so. A band that ends so little
-# past there is not parted. At this share of the places a single rod reaches across from either side, rooted so
-# far back.
-PARTS_OFF_M, PARTS_BY_M, CORNERS, STUB_M = 0.07, 0.075, 6, 0.12
+# does, how much further one rod reaches than another, and how many corners say so. A band that ends no further
+# past there than a rod can reach is not parted. At this share of the places a single rod reaches across from
+# either side, rooted so far back.
+PARTS_OFF_M, PARTS_BY_M, CORNERS = 0.07, 0.075, 6
+STUB_M = PARTS_OFF_M + PARTS_BY_M + 0.005
 CROSS, ROOTED_M = 0.25, 0.09
 # Where the broken one's bands end, and how high it still is there and at its far end.
 BROKEN_FROM_M, BROKEN_TO_M = 0.1, 0.62
 
-# The stake fence, m: split stakes, no two alike, on two rails and one post a panel.
-SPLITS, SPLIT_THICK_M, SPLIT_TOP_M = 14, 0.1, (0.98, 1.18)
+# The stake fence, m: split stakes, no two alike, on two rails and one post a panel, which alone is driven in.
+SPLITS, SPLIT_THICK_M, SPLIT_TOP_M, SPLIT_FOOT_M = 14, 0.1, (0.98, 1.18), -0.1
 RAILS_AT_M, RAIL_THICK_M, POST_TOP_M = (0.34, 0.84), 0.065, 1.02
 LEANS_DEG = 9.0
 # Its rails part between these stakes and the ones before them, along a slant so steep, off the middle by so
@@ -88,14 +89,15 @@ SPLIT = Look(
 )
 
 
-def web(near_top_m, far_top_m, parts_at_m, by):
+def web(near_top_m, far_top_m, parts_at_m, by, feet_m):
     """The solids of a panel, its top running straight from one height to another along z, parted at each z of
-    `parts_at_m`; and their joins, each held as the attachment `by` holds."""
+    `parts_at_m`; and their joins, each held as the attachment `by` holds. The ground holds those of `feet_m`,
+    where each begins, that begin at `FOOT_M`."""
     x, ends = WEB_THICK_M / 2, (-LONG_M / 2, *parts_at_m, LONG_M / 2)
     solids = []
-    for number, (near, far) in enumerate(zip(ends, ends[1:]), 1):
+    for number, (near, far, foot_m) in enumerate(zip(ends, ends[1:], feet_m), 1):
         around = ((-x, near), (-x, far), (x, far), (x, near))
-        foot = [(a, FOOT_M, z) for a, z in around]
+        foot = [(a, foot_m, z) for a, z in around]
         top = [(a, near_top_m + (far_top_m - near_top_m) * (z / LONG_M + 0.5), z) for a, z in around]
         solids.append(prism(f"web {number}", foot, top, far - near, (0.0, 0.0, 1.0)))
     return solids, [(a.name, b.name, by) for a, b in zip(solids, solids[1:])]
@@ -284,13 +286,17 @@ def woven(id_, broken):
     for at in (at for places in parted for at in places):
         for way in (-1, 1):
             if breaks.random() < CROSS:
-                rods.append(rod(add(at, (0.0, 0.0, -way * ROOTED_M)), way, breaks, (0.05, 0.2)))
+                one = rod(add(at, (0.0, 0.0, -way * ROOTED_M)), way, breaks, (0.05, 0.2))
+                # The edge strays: its rod goes with the piece on the root's side of where the web parts.
+                parts_at = min(RODS_PART_AT_M, key=lambda z: abs(z - at[2]))
+                rods.append(one._replace(held=held_at(parts_at - way * ROOTED_M, RODS_PART_AT_M)))
     by_piece = {}
     for one in rods:
-        by_piece.setdefault(held_at(one.corners[0][0][2], RODS_PART_AT_M), []).append(one)
+        held = one.held or held_at(one.corners[0][0][2], RODS_PART_AT_M)
+        by_piece.setdefault(held, []).append(one._replace(held=None))
     near += [drawn.joined("rod ends", held, rods) for held, rods in sorted(by_piece.items())]
     far.append(sheet(left_m if broken else None))
-    solids, joins = web(WEAVE_TO_M, left_m, RODS_PART_AT_M, "woven_rods")
+    solids, joins = web(WEAVE_TO_M, left_m, RODS_PART_AT_M, "woven_rods", [FOOT_M] * len(STAKES_AT_M))
     return Prop(id_, FOOT_M, "staked_in_mud", solids, joins, PIECE_WHY, WOVEN, near, far)
 
 
@@ -320,7 +326,7 @@ def split(k, z, dice):
     cut = drawn.unit((dice.uniform(-0.5, 0.5), 1.0, dice.choice((-1, 1)) * dice.uniform(0.3, 1.4)))
     thick = SPLIT_THICK_M * dice.uniform(0.85, 1.2)
     radii = [thick / 2, thick * 0.42]
-    return tube(f"stake {k}", (0.0, 0.3, z), [(x, -0.1, z), top], radii, 3, dice.random() * 6, cut)
+    return tube(f"stake {k}", (0.0, 0.3, z), [(x, SPLIT_FOOT_M, z), top], radii, 3, dice.random() * 6, cut)
 
 
 def flat(patch, across=(0.0, 0.0, 1.0)):
@@ -375,6 +381,9 @@ def staked(id_, gone, deg):
     top = (-0.1, POST_TOP_M, 0.09)
     cut = drawn.unit((-0.4, 1.0, 0.0))
     post = tube("post", held_at(top[2], parts_at_m), [(-0.1, -0.3, top[2]), top], [0.055, 0.05], 4, 0.3, cut)
+    # Only the piece with the post stands in the ground; the others hang on the rails.
+    posted = sum(at < top[2] for at in parts_at_m)
+    feet_m = [FOOT_M if piece == posted else SPLIT_FOOT_M for piece in range(len(parts_at_m) + 1)]
     near = [
         *stakes,
         *(length for k, rail in enumerate(whole) for length in broken_rail(k, rail, parts_at_m, breaks)),
@@ -382,8 +391,8 @@ def staked(id_, gone, deg):
     ]
     far = [*(flat(one) for one in (*stakes, post)), *(flat(rail, UP) for rail in whole)]
     height = sum(SPLIT_TOP_M) / 2
-    solids, joins = web(height, height, parts_at_m, "fence_rails")
-    prop = Prop(id_, FOOT_M, "staked_in_mud", solids, joins, PIECE_WHY, SPLIT, near, far)
+    solids, joins = web(height, height, parts_at_m, "fence_rails", feet_m)
+    prop = Prop(id_, FOOT_M, "fence_post_in_mud", solids, joins, PIECE_WHY, SPLIT, near, far)
     return leaning(prop, math.tan(math.radians(deg)), 0.0)
 
 

@@ -42,6 +42,7 @@ HOLDS = {
     "mortared": "laid",
     "dug_in_mud": "dug",
     "staked_in_mud": "dug",
+    "fence_post_in_mud": "dug",
     "norway_spruce_root_plate": "grown",
     "broadleaf_root_plate": "grown",
 }
