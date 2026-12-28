@@ -202,3 +202,16 @@ The two rounds use the headless instrument in commit 8a52a0a91 (branch `park/boa
 **Report:** each trial against its row; pieces, let-go tick and landing tick of the deck (counts here, prices from a hosted run); what `frame_low` does when the turret meets the plate, since today the whole plate leaves with it; whether any peg opened under no load. **The lane is done** when each trial has a verdict, whether or not the frame passed.
 
 **Rules:** one bay, `scripts/serial-cargo` only, clippy with `--features dev_ui,bitprobe`, commit to `lane/post-frame`, never push. No windows, no sound.
+
+## What the look asks for (28 December, from the page that draws the houses under the game's limits)
+
+The town house and the hut were rebuilt with solid pieces, repeating pictures and nothing painted for one house, and photographed beside the rich ones (Blender, not the game). From 40 m on the two are hard to tell apart. Counts are MEASURED on those models, costs are guesses.
+
+- **The weight to build is the middle one:** town house about 3,400 triangles, hut about 3,600. Lighter loses the steps of shingles and straw, and the roof reads as cloth even at 150 m. Lane 3 and lanes 5 and 6 hold to it.
+- **Board courses under shingles 0.75 m** (three rows of shingles).
+- **Not drawn while hidden:** faces between two standing parts (a quarter of the town house) and timber under a closed roof (another quarter). Both appear when their neighbour goes.
+- **Window reveals are faces of their own,** with their own surface.
+- **A broken edge shows its matter:** brick courses stand out by up to 6 cm and the plaster stops short of the edge. With today's 1.6 cm and plaster to the very edge a fallen piece looks like cut foam. It belongs to the drawing of a break, by material, and changes nothing a round or a hull meets.
+- **Wear by position on the wall** (rain under eaves, damp at the foot, bare corners) is as good as a small picture for each house, costs no memory and differs from house to house.
+- **Layers, 1024 squared, metres to a repeat:** plaster 2.4, brick 2.0, boards 1.5, shingle 3.0, tin 2.0, stone 1.7, clay 2.1, thatch 2.2, woven brushwood 2.4. Glass needs none.
+- **Still wrong:** fallen thatch lies like boards. A broken house draws about 30,000 triangles, nearly all in fallen pieces.
