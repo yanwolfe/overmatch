@@ -1117,12 +1117,16 @@ mod tests {
 
     /// The game's damage-model view consumes the ground's own soil and strike share, never its
     /// muzzle share. FIXTURE: every ground's strike share replaced, with no sparks stated so the powder
-    /// read stands alone; the map painted all over with its base pack, then with its second layer, of
-    /// another soil.
+    /// read stands alone; the map painted all over with its base pack, then with a layer of another soil.
     #[test]
     fn ground_powder_density_and_colour_follow_the_authored_response() {
-        let [base, _, layer, _] = crate::terrain_surface::surface().packs();
-        for (amount, mask, pack) in [(0.25, Vec3::ZERO, base), (1.0, Vec3::Y, layer)] {
+        let [base, layers @ ..] = crate::terrain_surface::surface().packs();
+        let (channel, layer) = (layers.into_iter().enumerate())
+            .find(|(_, layer)| layer.soil() != base.soil())
+            .expect("the map has a layer whose soil is not the base's");
+        let mut whole_layer = Vec3::ZERO;
+        whole_layer[channel] = 1.0;
+        for (amount, mask, pack) in [(0.25, Vec3::ZERO, base), (1.0, whole_layer, layer)] {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();
             for ground in table.types.values_mut() {

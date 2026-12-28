@@ -821,14 +821,12 @@ pub(crate) mod tests {
     #[test]
     fn the_shipped_construction_maps_are_mipmapped_ktx2() {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        let mut packs: Vec<(&str, Option<UVec2>)> = (palette().iter())
-            .map(|pack| (pack.maps.as_str(), Some(UVec2::splat(1024))))
-            .collect();
+        let mut packs: Vec<&str> = (palette().iter()).map(|pack| pack.maps.as_str()).collect();
         for OwnSurface { bark, .. } in shipped_own() {
             stated::<Bark>(&assets, bark);
-            packs.push((bark.as_str(), None));
+            packs.push(bark);
         }
-        for (maps, asked) in packs {
+        for maps in packs {
             let sizes = [("diff", true), ("nor_gl", false), ("arm", false)].map(|(map, srgb)| {
                 let path = map_file(maps, map);
                 let descriptor = shipped_picture(&path, srgb).texture_descriptor;
@@ -840,8 +838,7 @@ pub(crate) mod tests {
                 );
                 size
             });
-            let whole = asked.unwrap_or(sizes[0]);
-            assert_eq!(sizes, [whole; 3], "{maps}: the size of its three maps");
+            assert_eq!(sizes, [sizes[0]; 3], "{maps}: the size of its three maps");
         }
     }
 

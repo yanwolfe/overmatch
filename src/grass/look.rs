@@ -27,6 +27,9 @@ const LEAST_WIDTH: f32 = 0.0025;
 /// Resolution: metres that a full height stands for in a tuft's record, 8 mm a step.
 pub(super) const TALLEST_M: u8 = 2;
 
+const FILE: &str = "assets/terrain/tufts.ron";
+const TEXT: &str = include_str!("../../assets/terrain/tufts.ron");
+
 /// The look of straw, one for every map. What a number means stands beside it in the file.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,8 +166,23 @@ struct Mat {
 
 impl Look {
     pub(super) fn shipped() -> Self {
-        let text = include_str!("../../assets/terrain/tufts.ron");
-        from_shipped_str("assets/terrain/tufts.ron", text).unwrap_or_else(|error| panic!("{error}"))
+        Self::parse(FILE, TEXT).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn parse(file: &str, text: &str) -> Result<Self, String> {
+        let look: Self = from_shipped_str(file, text)?;
+        let Strips { uneven, lean, .. } = &look.strips;
+        if uneven.0.low <= 0.0 {
+            return Err(format!(
+                "{file}: strips.uneven: gives a strip no height or less: write a first number above 0"
+            ));
+        }
+        if lean.0.low < 0.0 {
+            return Err(format!(
+                "{file}: strips.lean: leans a strip out of its tuft's bounds: write a first number of 0 or more"
+            ));
+        }
+        Ok(look)
     }
 
     pub(super) fn thinning(&self, sort: Sort) -> &Thinning {
@@ -376,6 +394,28 @@ pub(super) mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("{field} is let through"));
             assert!(refused.starts_with(field), "{refused}");
+        }
+    }
+
+    /// STRIPS THAT VANISH OR LEAVE THEIR TUFT are refused by the file and the field. Whoever tunes the straw relies
+    /// on it: a strip of no height is not drawn, and one that leans back past the bounds a pile is culled by goes
+    /// out at the view's edge. Mutant: either refusal left out.
+    #[test]
+    fn strips_that_vanish_or_leave_their_tuft_are_refused_by_name() {
+        for (field, value) in [("uneven", "(0.0, 1.3)"), ("lean", "(-0.1, 1.3)")] {
+            let row = format!("        {field}: ({value}, Taste(\"fixture\")),");
+            let asked = format!("{field}:");
+            let lines = TEXT.lines().map(|line| {
+                let asked = line.trim_start().starts_with(&asked);
+                if asked { row.as_str() } else { line }
+            });
+            let text = lines.collect::<Vec<_>>().join("\n");
+            let refused = Look::parse("tufts.ron", &text).err();
+            let refused = refused.unwrap_or_else(|| panic!("{field} is let through"));
+            assert!(
+                refused.starts_with(&format!("tufts.ron: strips.{field}:")),
+                "{refused}"
+            );
         }
     }
 

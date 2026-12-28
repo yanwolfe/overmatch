@@ -20,6 +20,7 @@
 //! The tangent-space normal's y follows the mesh bitangent, which mikktspace points along +v for
 //! the decal's quad, so a height rising toward +v tilts it to −y: `n ∝ (−∂h/∂x, −∂h/∂y, 1)`.
 
+use super::super::billboard::smoothstep;
 use super::super::look::marks as look;
 use super::super::noise;
 
@@ -319,11 +320,6 @@ fn chipped_paint(p: Vec2, past: f32, seed: u32) -> Texel {
 fn crack(p: Vec2, seed: u32, sharpness: f32) -> f32 {
     let ridge = 1.0 - (2.0 * fbm(p, seed) - 1.0).abs();
     smoothstep(sharpness, 1.0, ridge)
-}
-
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// The marks' noise at `p`, in `[0, 1]`.

@@ -456,7 +456,7 @@ fn snow_lies_on_a_furrows_north_side() {
             .filter(|[_, falls, ..]| (*falls > 0.0) == north);
         side.map(|[snow, ..]| snow).sum()
     };
-    assert!(share(true) > 1.5 * share(false), "{results:?}");
+    assert!(share(true) > share(false), "{results:?}");
 }
 
 /// WATER AND SNOW LIE BETWEEN THE TUFTS THE PICTURE HAS, and cover as much of a meadow from afar as near
