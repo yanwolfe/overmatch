@@ -1,90 +1,73 @@
 # Single shells: the builder's list
 
-**Decided by the owner on 29 December: there is no chain.** "once one shell has exploded, it's basically over"; countermeasures such as wet stowage or fireproof bins "limit the risk of explosion of each shell", and fewer shells aboard are fewer that can be hit. The law is now:
+The game's damage model, game state only. One landing, after #614. READ against `main` at bf79bf522; nothing here has been compiled.
 
-- A stowed shell whose pool is emptied takes one chance. It bursts, and the tank is knocked out by its rack at once; or it is spent, cannot be fired, and stays in its place.
-- The chance is a `Unit` and starts at 0.1. A tank whose racks were wet or stood in bins carries that as a fact of its data, and the fact lowers the chance; neither tank of today had it.
-- What goes from this list: the bursts without a round (§ 1), `Burning` and the due ticks, the chain's cause (§ 3, the round that emptied the shell decides), the 5 HP a burst, the message to everybody. What stays: the places, the pool, `Spent`, the seed's own module, the counts, the turret staying on.
-- The shells left in a lost tank burning off one after another are a picture, by their number, and belong to how a wreck looks.
+**Decided by the owner on 29 December: there is no chain.** "once one shell has exploded, it's basically over"; countermeasures such as wet stowage or fireproof bins "limit the risk of explosion of each shell", and fewer shells aboard are fewer that can be hit.
 
-SIMULATED, 6,000 rounds a load through the crew armour (`one-is-over.mjs`, not in the repository), share that loses the tank by its rack:
+## 1. The law
 
-| Chance a shell | Tiger full / half / quarter | T-34-85 full / half / quarter |
+- Every place for a shell is a volume. While a shell lies there it stops rounds and debris and has an HP pool of its own.
+- When a round empties that pool, the shell is lost and its place is empty from the end of the tick. It takes one chance: it bursts, and the tank is knocked out by its rack in that tick, or it is just gone. A lost shell that stayed as a dead weight in its place would need a third state, block the place and hold up debris; no player could tell the difference.
+- The shell in the gun and the one in the loader's hands have no volume and cannot be hit, as today.
+
+| Number | Start | Job | Where |
+|---|---|---|---|
+| A shell's pool | 10 HP, every tank and kind | `Unit` | `box_classes.ron`, beside `crew_hp` |
+| The chance that it bursts | 0.1 | `Unit`: the balance | `cookoff.ron` |
+| Places: shape, group, turn to be emptied | 92 Tiger, 55 T-34-85 | `Derived` from the drawings (`racks.json`, not in the repository) | Tank file; a group's `count` is then the number of its places |
+
+A tank with wet racks or bins will state that at its places, and it lowers the chance. Neither tank had them, so the field comes with the first that did.
+
+SIMULATED on the real places: rounds through the crew armour, half from the side, half from the front; share that loses the tank by its rack.
+
+| | Today, any load | Full / half / quarter at 0.1 |
 |---|---|---|
-| 0.05 | 15 / 9 / 4 % | 15 / 10 / 6 % |
-| **0.1** | **26 / 16 / 8 %** | **26 / 19 / 11 %** |
-| 0.3 | 51 / 34 / 19 % | 53 / 43 / 25 % |
-| The chain at 0.3 | 49 / 27 / 13 % | 48 / 36 / 17 % |
-| Today, any load | 25 % | 29 % |
+| Solid round, Tiger | 25 % | 26 / 16 / 8 % |
+| Solid round, T-34-85 | 29 % | 26 / 19 / 11 % |
+| Round that bursts inside, Tiger | 69 to 77 % | 46 to 50 / 26 to 31 / 15 to 17 % |
+| Round that bursts inside, T-34-85 | 70 to 86 % | 41 to 52 / 30 to 37 / 15 to 17 % |
 
-The chain changed little about who is lost; it moved the middle and low loads by 6 to 8 points. What is lost with it is a shell that puts one crew member out of action while the tank fights on. Fire (#526) can give such a middle later. Sections 1 to 6 are to be rewritten to this before the building starts.
-
-The game's damage model, game state only. Step 1 of `inside-build-order-2026-12-28.md`, for the lane that builds it. Nothing starts before the owner has answered how dangerous a full rack may be. READ against `main` at ffd3a11d6, `park/rest-lodges` (34d617a9b) and `park/round-cost` (7270250d5); nothing here has been compiled. The law and its numbers are in `shell-pools-2026-12-28.md` § 2; where the two differ, this page holds.
-
-**Land both parks first.** Neither changes what is below, but `round-cost` edits `walk_field` and raises `PROTOCOL_REV` to 125.
-
-## 1. A burst without a round
-
-- `walk_field` (`ballistics.rs`) needs no round already: a `FieldThrow`, a spread, a tally. `throw_burst` stays the round's. The shell's burst is a second caller, `burst_shells`, a system after the march and before `DamageConsequences`.
-- The throw: origin the middle of the place, any axis, `FieldDescriptor::ball(0.0)` in 128 directions of its own, strength `field_strength(48 kJ)`, the burst's unit, `inside` the tank's box. The place turns `Empty` before the throw, so its own shell is not in the way.
-- Poses: the end of the tick. That is what the world reads with no moment set, as the march leaves it.
-- The tally is a fresh `ShotDose` for each burst, a plain value, settled at once; then 5 HP from every crew pool of the tank. No armour mark, no `ShellMarched`: a burst inside a tank's box loads no construction (`breakage.rs`, `read_shell`).
-- Order within a tick: by due tick, then place. The delay is at least one tick, refused at load otherwise, so a tick never feeds itself.
-- **Side by side by tank.** A burst reads and doses its own tank alone. What prevents it today is `ProjectileMarchWorld`: three `Cell`s (`moment`, `sweep`, `contact_motion`, about 30 uses) make it unfit to share. They are the march's scratch; move them to the march. Pools and events commit in tank order.
+The ranges are two speeds behind the plate, 450 and 600 m/s (ASSUMED). At 0.2 a full rack costs about 42 % with a solid round, at 0.3 about 52 %. The number of lines in a debris cone, 16 to 128, moves a full rack between 17 and 26 %.
 
 ## 2. The state
 
-| What | Where | Who sees it |
-|---|---|---|
-| Each place: `Empty`, `Live`, `Burning`, `Spent` | `ShellSupply`, in place of `lying` | The owner |
-| Due ticks, and the round that began the chain | One component on the tank, from spawn | The server |
-| A shell's HP pool | `ComponentHealth` on the place's volume | The server |
-| "Not there" | One flag a part in `ArmourSet`, set where a place changes | Every reader of the set |
+- **`ShellSupply` holds one bit a place,** in place of `lying`: a shell lies there or not. A group's count is a count of its places, so nothing is stored twice. Loading takes from a group in its turn; a shell put back or carried forward goes to the free place whose turn is last.
+- **The pool** is `ComponentHealth` on the place's volume, from spawn. It belongs to the shell: laying one in a place fills it.
+- **"Not there"** is one flag a part in `ArmourSet`, written where a place changes, so every reader of the set skips an empty place. Nothing is spawned or removed in play (ADR-0014).
+- **`Ammo` names its place.** `health_bearing_volumes` leaves these volumes out: 92 rows would go out with every change of any pool. The owner's X-ray then reads the places, not `NetCrew`.
+- **`ShellSupply::lose(place)`** clears the bit and takes one shell off `left`. Its kind is drawn from the kinds left by their share, without the shell in the gun or in hand, whose kind is known. Then `pass_over_what_ran_out`. A refill that has nothing left to carry ends: today `refilled` returns early there, and the loader would seem to carry until the next shot.
 
-- `Ammo` becomes the marker that names its place. `health_bearing_volumes` leaves those volumes out, so `NetCrew` keeps its rows and its order.
-- A lost shell's kind is drawn from the kinds left without the one in the gun or in hand, whose kind is known. Then `pass_over_what_ran_out`. A refill whose shell is hit starts over with the next.
-- `put_back` keeps its promise of room: a spent shell stays in its own place.
-- **One seed, one owner.** The chance must not follow from what a player can know. One such seed exists: `SpawnPlacement` takes it from the system's own randomness at server start and never sends it, for the one thing the server draws today, where a tank appears on an empty field. It moves out into a module of its own beside the simulation (offline play and the sandbox have shells but no net server), and both users ask there. A shell's draw is a hash of the seed, the tank's life and the place, not the next number of a stream: a stream would depend on the order in which tanks are worked.
+## 3. What stays, what changes
 
-## 3. Who gets the credit
+`process_cookoffs` stays, with a new head. For each place whose pool was emptied, by tank and place: `lose` it, then draw. A shell that bursts gets `CookedOff` and joins `cooked`. From there the system stays word for word, and its credit comes out right: `volumes` holds only shells that burst, so it finds the round that emptied the first of them. It must not scan 92 places a tank each tick; `Changed<ComponentHealth>` is enough.
 
-- **One cause a tank, not one a shell:** the round that lit the first shell while nothing burned. It is cleared when nothing burns. It holds the `ShotId` and the encounter, both plain values, so the round may be long gone.
-- **The deciding pool names both, reason and round.** Today `mark_dead_tanks` picks the reason and `attribute_kills` the round, each by its own search. Instead every emptied pool goes into one log of the tick, in order, with what emptied it (a round, or a burst with the chain's cause). `knockout_from_counts` finds the emptying that left fewer than two crew members in action; reason, round and `TankKnockout` come from it.
-- **A record no longer says who was knocked out.** It goes out when its round ends, as now; a chain decides 0.7 s later or more. Waiting would hold up the shooter's picture of every hit on a shell. So `killed` and `Audience::KilledVictim` leave the record, and the knockout names its record (§ 5). The kill cam is their only reader, and it already takes the two in either order.
-
-## 4. What goes
-
-| Goes | With it |
+| Stays as it is | Changes |
 |---|---|
-| `process_cookoffs`, `CookedOff`, `ammo: true` with its `hp`, the seven boxes in both tank files and shapes, each group's `count` | The cook-off rows of `the_crew_rule_decides_every_knockout`; in `recording_tests.rs` the second half of `the_killing_shot_alone_is_attributed`, `a_later_cookoff_on_a_crew_loss_husk…`, the last part of `a_round_that_strikes_a_tank_again…` and of `an_emptying_is_timed…`. Records s5 and s13 are made again |
-| `launch_turrets_on_cookoff`, `LaunchedTurret`, `TurretDetached`, `LaunchedTurretPose`, `cookoff.ron`'s two speeds, `armour_set::rebase`, `tank/integrity.rs`, the turret's fate in the score line, the branches in `aim`, `camera`, `sfx/turret`, `tank/view`, `sandbox`, `net/rig`, `net/server` | Their tests: four in `damage.rs` (1500, 1776, 1803, 1918), and those in `integrity.rs`, `tank/view.rs`, `net/protocol.rs` (1050), `recorder.rs` (`an_open_encounter_keeps_its_pose…`). `collider_rehome` stays: debris uses it |
+| `kill_crew`, `mark_dead_tanks`, `announce_knockouts`, the log and the named record of the ground work | `record.rs`: an emptied shell reads `Cookoff` only where `CookedOff` stands, else `Lost`. Records close after the consequences, so it stands by then |
+| `KnockoutReason::Cookoff`, `NetTankStatus`, the kill cam | `ShellSupply::admit`: the places are as many as the tank's; the sum holds as before |
+| `launch_turrets_on_cookoff` and all that follows a launch: it hangs on `CookedOff`. Whether a turret flies is a question of how a lost tank looks, and that has its own thread | Glossary, **Cookoff**: a stowed shell bursts, no longer an emptied volume |
 
-**What must hold instead,** one test each, with the mutant it catches:
+**What goes:** the seven boxes in both tank files and shapes, `ammo: true` with its `hp`, each group's `count`, `lying`. Dev records s5 and s13 are made again.
 
-1. An empty place meets no round and no line; a spent one stops both. (Reading the pool, not the state.)
-2. Whatever is played and hit, shells lying ready, in the gun and in hand add up to those left, and each is fired, lost or left once. (`every_shell_is_fired_once…`, with hits added.)
-3. A shell takes its chance once and bursts at most once, never in the tick that emptied it.
-4. A knockout by a chain goes to the round that began it, though it has ended and a second round has hit since; once nothing burns, the next hit begins its own.
-5. A round that empties the deciding crew pool while shells burn is named with its own reason, crew loss.
-6. The kill cam plays the named record when the name comes after it.
-7. An observer is sent no place.
+**The draw needs no module for the seed.** One resource beside `process_cookoffs`, with its own start from the system's randomness, never sent. A stream is enough: the system is serial and draws in order of tank and place. What it shares with `SpawnPlacement` is the generator, some ten lines of SplitMix64, and those move to one home. A test sets the chance to 0 or 1, not the seed.
+
+## 4. What must hold
+
+One test each, with the mutant it catches.
+
+1. An empty place meets no round and no line. (A reader of the set that skips the flag.)
+2. Whatever is played and hit, shells lying ready, in the gun and in hand add up to those left, and each is fired, lost or left once. (`every_shell_is_fired_once…`, with hits.)
+3. At chance 1 an emptied shell knocks the tank out, and the knockout names the round that emptied it. At chance 0 the tank fights on with one shell fewer. (`the_crew_rule_decides_every_knockout`, its cook-off rows.)
+4. A round that empties the crew's pools and a shell that does not burst is crew loss, and its record says `Lost`. (Every emptied shell read as a cook-off.)
+5. A shell laid where another was reduced has a full pool.
+6. A refill whose last shell is lost ends, and the loader rests.
 
 ## 5. The wire
 
-Sizes are DERIVED from the fields, not measured.
+The places go to the owner alone, one bit each, inside `WeaponGate`: 12 bytes for the Tiger, 7 for the T-34-85 (DERIVED). No new message. `PROTOCOL_REV`: the next free number at the landing, and the pins of `net::protocol`.
 
-| To | What | Size |
-|---|---|---|
-| Owner | The places, two bits each, inside `WeaponGate`, which `admit` checks as one | 23 bytes Tiger, 14 T-34-85, with every change of the gate |
-| Everybody | A burst: tank and tick, **not the place**. The paper sent it, but ammunition is the owner's alone (`disclosure.rs`). The view puts the flash at the hatches | about 7 bytes |
-| Struck player | A knockout's record: life, shot, encounter | about 20 bytes, once a life |
-| Both | The record: a row for each shell the round itself dosed, not for all 92 | as any component |
+## 6. To measure, hosted, once
 
-`NetTankStatus` stays as it is. `PROTOCOL_REV`: the next free number at the landing, and the wire pins of `net::protocol`.
-
-## 6. Order and price
-
-1. **First, alone, nothing changes in play:** the cells out of the shared world, the tick's log of emptied pools (today's shortcut writes what it empties into it, with its round), the knockout that names its record.
-2. **Then in one landing:** places, chain, wire, the seed's own module with its second user, and all of § 4. Boxes and places side by side would be two models of one rack.
-
-MEASURE hosted, in this order: a burst in a Tiger with its 92 more parts (the 0.85 ms is DERIVED from tanks without them, and each line now has more to test); 30 tanks at rest with the places; the worst tick of the longest chain. If a burst is too dear, look at the parts a line tests, not at the 128: their number moves the result.
+- 30 tanks at rest, before and after: 92 more parts a tank.
+- A round through a full rack: up to 10 shells in a row, each exit with a cone of its own, about 3.5 ms (DERIVED, 0.35 ms a cone). If that is too much, the answer is how much debris a material makes, never a rule for shells.
+- The table above in the game's own march, before the chance is judged in play.

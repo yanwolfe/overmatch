@@ -1,8 +1,8 @@
 # Hot gas in the fighting compartment
 
-The game's damage model, game state only. The second law `shell-pools-2026-12-28.md` names as missing: what the powder of a burning shell does to the crew, the hatches and the turret. On paper, not built. It answers #394 and is built with #499.
+The game's damage model, game state only. The second law `shell-pools-2026-12-28.md` names as missing: what the powder of a burning shell does to the crew, the hatches and the turret. On paper, not built. It answers #394.
 
-**After an independent reading** (`inside-build-order-2026-12-28.md`, which holds where they differ): 5 HP a burst to every crew pool gives the same result as this law on 91 to 99.8 % of hits, so that is what is built, and the lids open by a sum of the powder burnt. The rest stays here as the working behind it. The turret after minutes waits until wrecks outlast their player's return. The rows of 60 hits carry no decision.
+**Overtaken on 29 December: there is no chain.** What is built stands in `single-shells-list-2026-12-28.md`; one burst ends the tank, so no gas is needed for who is lost. This law stays as working for how a lost tank looks: its lids, and its turret after minutes. The rows of 60 hits carry no decision.
 
 **In short.** Two numbers a tank, its gas and that gas's heat. The heat reduces every crew pool at once, about a fifth of a pool a shell. The pressure throws the hatches open and is then spent: burning powder hardly ever moves a turret, because the ring holds more than the lids. What throws a turret is the filler of explosive shells that have lain in the fire for some minutes. Whether a hatch stood open beforehand changes nothing a player would feel.
 
