@@ -12,7 +12,7 @@ import constants::MATERIAL_BIND_GROUP;
 // none — the only kinds of read its loops may make.
 //
 // TRACK PRINTS (`src/track_prints.rs`, cosmetic terrain marks). Each pack names a ground type
-// (`src/ground_types.rs`), and the prints read the ground by the map's PAINTED weights
+// (`src/ground_types.rs`), and the prints' depth reads the ground by the map's PAINTED weights
 // (`print_weights`), which the CPU reproduces for the belt sink. A near-store texel holds the shoe's
 // reach there (R: one less its clearance over the sole, over the clearance an empty R stands for)
 // and the pressure its link bore (G: the laying tank's, times how far into its press the link is,
@@ -27,8 +27,9 @@ import constants::MATERIAL_BIND_GROUP;
 //
 // THE GROUND'S LOOK is laid over the blended packs in this order: the patches and the straw, the furrows,
 // the prints, the water (`wet_ground`), the last snow (`snowy_ground`), and over them the straw that no tuft
-// stands for (`far_straw.wesl`). Each reads the ground by the
-// painted weights, as the prints do. All of it is looks: no grip reads it. A pattern finer than the
+// stands for (`far_straw.wesl`). Each reads the ground by what SHOWS of the packs there, once they have met by
+// their height. The painted weights run from one ground to the next over metres, and a look laid by them
+// would lie past the edge that the packs make. All of it is looks: no grip reads it. A pattern finer than the
 // pixels fades to its own mean (`shown`), so a field keeps its colour from near to far, and a pack's
 // picture fades to its mean before its repeat reads as a grid (`coarseness`). The relief a pack's
 // picture has of its own, its crevices, breaks the edges of the straw and the snow; it counts from the
@@ -412,7 +413,7 @@ struct Look {
 
 // Where that ground lies.
 struct Place {
-    // The painted weights, slot order.
+    // What shows of each pack once they have met by their height, slot order. It adds up to 1.
     ground: vec4<f32>,
     // The normal of the ground's own plane, no relief in it.
     plane: vec3<f32>,
@@ -433,13 +434,13 @@ struct Place {
     pixel: f32,
 }
 
-// How wet ground of print weights `ground` is today, 0..1, before any slope or track.
+// How wet ground is today that shows `ground` of each pack, 0..1, before any slope or track.
 // `terrain_blend::wetness_of` is this law, for whoever asks on the CPU.
 fn wetness_of(ground: vec4<f32>) -> f32 {
     return dot(ground, blend.wetness);
 }
 
-// What damp leaves of the albedo of ground of print weights `ground`, `damp` 0 dry and 1 soaked.
+// What damp leaves of the albedo of ground that shows `ground` of each pack, `damp` 0 dry and 1 soaked.
 // `terrain_blend::damp_gain`.
 fn damp_gain(ground: vec4<f32>, damp: f32) -> f32 {
     return 1.0 - damp * (1.0 - dot(ground, blend.damp_albedo));
@@ -860,6 +861,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         weights[i] = biased[i] * max(1.0 - (leader - biased[i]) / blend.blend_law.y, 0.0);
         total += weights[i];
     }
+    // What shows of each pack: the look reads the ground by this, the prints' depth by the painted weights.
+    let shows = vec4(weights[0], weights[1], weights[2], weights[3]) / total;
 
     var blended_albedo = vec3(0.0);
     var blended_normal = vec3(0.0);
@@ -868,7 +871,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var crevice = 0.0;
     var lump = 0.0;
     for (var i = 0u; i < SLOTS; i++) {
-        let weight = weights[i] / total;
+        let weight = shows[i];
         blended_albedo += albedo[i] * weight;
         // Normals blend as VECTORS, in world space, and are renormalized below.
         blended_normal += normal[i] * weight;
@@ -890,9 +893,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The map's picture of its straw here.
     var straw_spot = vec4(0.0);
 @if(!TERRAIN_NO_PATCHES) {
-    let grown = pattern_share(dot(ground, blend.tufted));
+    let grown = pattern_share(dot(shows, blend.tufted));
     // A pack that grows straw is toned too, so nothing grows where nothing is toned.
-    let toned = pattern_share(dot(ground, blend.toned));
+    let toned = pattern_share(dot(shows, blend.toned));
     if toned > 0.0 {
         straw_spot = textureSampleGrad(straw_texture, masks_sampler, mask_uv,
             ddx_xz * blend.mask_map.xy, ddy_xz * blend.mask_map.xy);
@@ -900,7 +903,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let tone = picture_tone(straw_spot.b);
         var gain = tone_gain(tone, crevice);
         // A sole presses it flat.
-        let lies = pattern_share(dot(ground, matted)) * (1.0 - footprint);
+        let lies = pattern_share(dot(shows, matted)) * (1.0 - footprint);
         if lies > 0.0 {
             let open = patch_noise(world_xz * straw_lanes.mat.z) * shown(pixel * straw_lanes.mat.z);
             gain = mix(gain, mat_gain(
@@ -916,7 +919,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // that from afar it is told from the field beside it by the track's own look.
     var furrows = Furrows();
 @if(!TERRAIN_NO_FURROWS) {
-    let ploughed = pattern_share(dot(ground, blend.ploughed));
+    let ploughed = pattern_share(dot(shows, blend.ploughed));
     if ploughed > 0.0 {
         let texel = vec2<i32>(mask_uv * vec2<f32>(textureDimensions(ploughing_texture)));
         let angle = textureLoad(ploughing_texture, texel, 0).r * PI;
@@ -928,9 +931,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 }
 
-    // The trodden ground's look, by the same painted weights as its depth.
-    blended_albedo *= mix(1.0, dot(ground, blend.print_albedo), footprint);
-    blended_roughness *= mix(1.0, dot(ground, blend.print_roughness), footprint);
+    // The trodden ground's look.
+    blended_albedo *= mix(1.0, dot(shows, blend.print_albedo), footprint);
+    blended_roughness *= mix(1.0, dot(shows, blend.print_roughness), footprint);
     // Mikkelsen's surface gradient: the ground's height is `−depth`, so its normal leans along
     // the depth's gradient, projected into the surface's own plane.
     let surface_normal = normalize(blended_normal);
@@ -943,7 +946,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blended_occlusion,
         blend.pool_fill.z,
     );
-    let place = Place(ground, geometric_normal, hollow_of(mask.a), trodden, footprint, patches, straw,
+    let place = Place(shows, geometric_normal, hollow_of(mask.a), trodden, footprint, patches, straw,
         furrows, crevice, world_xz, pixel);
 @if(!TERRAIN_NO_WET) {
     look = wet_ground(look, place);

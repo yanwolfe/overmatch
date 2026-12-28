@@ -75,7 +75,7 @@
     ],
     blend: (
         ao_bias: (0.5, Taste("terrain blend edge: how far a layer's own ambient occlusion raises its weight, as a fraction of it, so a pack boundary follows the material's detail rather than the mask's texels")),
-        window: (0.2, Taste("terrain blend edge: the biased-weight gap behind the leading layer at which a layer stops contributing; the transition width")),
+        window: (0.1, Taste("terrain blend edge: the biased-weight gap behind the leading layer at which a layer stops contributing; the transition width")),
         tufts_hold: (2.2, Taste("terrain blend edge: how much more a pack that grows straw weighs on one of the tufts that lie flat in it, per unit of their picture, and how much less in a hole between them, so it ends where its last tufts lie")),
         frays: (0.35, Taste("terrain blend edge: how much more, or less, such a pack weighs by a noise, so that no edge of it runs even")),
         fray_m: (0.77, Taste("terrain blend edge: metres a patch of that noise")),

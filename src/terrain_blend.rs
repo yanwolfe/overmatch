@@ -38,10 +38,11 @@
 //! Each pack names its ground type ([`crate::terrain_surface::Pack::ground`]), and the ground-type
 //! table ([`crate::ground_types`]) says how that ground takes a track print
 //! ([`crate::track_prints`], cosmetic terrain marks): its softness and depth cap, and how its albedo
-//! and roughness change where a sole lay. The shader blends the four responses by the map's PAINTED
-//! weights ([`print_weights`]), not by the AO-biased weights it blends the packs' looks by, so the
-//! CPU can reproduce the sole's sinkage it draws ([`sinkage_m`]): the drawn belt sinks by that
-//! depth (`track::view`), and nothing senses the ground per stamp.
+//! and roughness change where a sole lay. The shader blends the four depths by the map's PAINTED
+//! weights ([`print_weights`]), so the CPU can reproduce the sole's sinkage it draws ([`sinkage_m`]):
+//! the drawn belt sinks by that depth (`track::view`), and nothing senses the ground per stamp. All
+//! else of the ground's look, a print's albedo and roughness included, goes by what shows of the packs
+//! once they have met by their height, which only a pixel knows.
 
 use std::path::Path;
 
@@ -168,7 +169,7 @@ impl GroundFromAfar {
 }
 
 /// How much of ground of print weights `weights` grows straw, 0..=1, from the material's own lanes.
-/// `terrain_blend.wesl`'s `pattern_share` is this law.
+/// `terrain_blend.wesl`'s `pattern_share` is this law, on what shows of the packs.
 pub(crate) fn grown(params: &TerrainBlendParams, weights: Vec4) -> f32 {
     let [start, whole] = params.pattern.xy().to_array();
     let along = ((weights.dot(params.tufted) - start) / (whole - start)).clamp(0.0, 1.0);

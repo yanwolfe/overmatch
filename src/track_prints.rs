@@ -290,9 +290,10 @@ impl PrintDepths {
     }
 
     /// The ground at world XZ `xz` and how wet it is, by the sums the shader draws it with and from
-    /// one read of the mask. It leaves out what the shader adds a pixel: the slope that drains a place,
-    /// the track that presses it lower, the narrow patches and the crevices that gather its water into
-    /// pools, and the snow over it. Looks only; the same on every client, all match.
+    /// one read of the mask. It leaves out what the shader adds a pixel: which of two grounds that meet
+    /// shows there, the slope that drains a place, the track that presses it lower, the narrow patches and
+    /// the crevices that gather its water into pools, and the snow over it. Looks only; the same on every
+    /// client, all match.
     pub(crate) fn wetness_at(&self, xz: Vec2) -> WetGround {
         let weights = self.ground_weights(xz);
         let wetness = crate::terrain_blend::wetness_of(&self.params, weights);

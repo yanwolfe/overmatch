@@ -12,8 +12,8 @@ fn helpers() -> String {
     source[start..end].replace("@group(MATERIAL_BIND_GROUP)", "@group(0)")
 }
 
-/// Ground of print weights `ground` in the plane of the normal `plane`, with nothing on it: every other
-/// field of its `Place` is 0, for a test to set by name.
+/// Ground that shows `ground` of each pack, in the plane of the normal `plane`, with nothing on it: every
+/// other field of its `Place` is 0, for a test to set by name.
 const BARE: &str = "
 fn bare(ground: vec4<f32>, plane: vec3<f32>) -> Place {
     var place = Place();
@@ -255,9 +255,9 @@ fn a_pools_share_of_the_ground_is_what_it_fades_to() {
     assert!(shares.count() > 5, "pools lie in some places: {results:?}");
 }
 
-/// ONE LAW OF DAMP, TWO READERS: lifted soil is as wet and as dark as the ground it came from, so what
-/// the CPU works out for a spot is what the shader draws there where no water stands, on each pack and on
-/// a mix.
+/// ONE LAW OF DAMP, TWO READERS: lifted soil is as wet and as dark as the ground it came from, so for the
+/// same shares of the packs the CPU works out what the shader draws where no water stands, on each pack and
+/// on a mix. Where two grounds meet the CPU knows their painted shares, and a pixel which of them shows.
 #[test]
 fn the_cpu_reads_the_wetness_the_shader_draws() {
     let mut params = look(0.85, 0.0);

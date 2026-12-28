@@ -30,8 +30,8 @@ TEXELS = 1024
 TUFT_M, STRAYS_M = 2.0, 4.0
 # Resolution: the least that a baulk measures, in spots. The game reads which way a furrow runs from one
 # spot of the picture, so that where two ways meet they meet in stairs; with so much turf between them the
-# furrows on both sides keep 0.14 of their strength at the most (DERIVED from `pattern_share` in
-# `assets/shaders/terrain_blend.wesl`).
+# plough has under half of the painted weight wherever they meet (0.48 at the most, MEASURED on the shipped
+# map), so the turf hides the stairs but where a hole of its mat lets the soil through.
 BAULK_SPOTS = 1.09
 
 # Resolution: metres of a road's and a stream's line in one piece.
