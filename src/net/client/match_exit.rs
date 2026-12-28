@@ -360,7 +360,7 @@ fn a_stall_past_the_give_up_over_a_live_server_reconnects_into_the_match() {
     let _udp = lock_real_udp_test();
     let (mut server, mut client) = in_match();
     let garage = client.world().resource::<Garage>();
-    let brought = JoinBattle::bringing(garage.tank(), garage.shells());
+    let brought = JoinBattle::bringing(garage.tank(), garage.shells(), garage.paint());
     await_joins(&mut server, &mut client, 1);
     let link = links(&mut client)[0];
     client.insert_resource(TimeUpdateStrategy::ManualDuration(SLOW_FRAME));

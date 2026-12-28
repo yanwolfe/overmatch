@@ -30,7 +30,7 @@ use super::room::{self, Room};
 use super::shade::Shade;
 use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
-use super::{Garage, REST, ShellStep};
+use super::{Garage, REST, ShellStep, Step};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::flow::Flow;
@@ -512,6 +512,32 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
         coarser,
         "every shipped shoe has one level, so no belt was held to its finest"
     );
+}
+
+/// The paint a player steps to is on the tank before them in that frame, on all of it: the arrow has
+/// no other answer. Mutant: a pick that only the next tank set down wears.
+#[test]
+fn the_tank_on_the_stand_is_repainted_as_the_player_steps_through_its_paints() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    let lineup = app.world().resource::<Lineup>();
+    let kind = (lineup.kinds())
+        .find(|kind| kind.livery().paints().len() > 1)
+        .expect("the fixture needs a tank of two paints")
+        .share();
+    app.world_mut().resource_mut::<Garage>().pick(&kind);
+    app.update();
+    let before = single::<With<OnStand>>(app.world_mut());
+    for paint in kind.livery().paints().iter().cycle().skip(1).take(2) {
+        (app.world_mut().resource_mut::<Garage>()).step_paint(Step::Next);
+        app.update();
+        let world = app.world_mut();
+        let tank = single::<With<OnStand>>(world);
+        assert_eq!(tank, before, "it stays where it stands");
+        let worn = paints(world, &drawn(world, tank));
+        assert!(!worn.is_empty() && worn.iter().all(|&worn| worn == paint.coat));
+    }
 }
 
 /// A drag that begins on the bare room walks the eye round the tank, the player's only way to see it
