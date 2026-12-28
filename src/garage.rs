@@ -27,6 +27,7 @@ use crate::tank::shell_load::{LoadFault, ShellLoad};
 mod building;
 mod curve;
 mod eye;
+mod inside_probe;
 mod room;
 #[cfg(test)]
 mod room_tests;
@@ -67,6 +68,7 @@ pub(crate) fn plugin(app: &mut App) {
         eye::plugin,
         stand::plugin,
         shade::plugin,
+        inside_probe::plugin,
     ))
     .add_systems(Update, keep.run_if(in_state(Flow::Lobby)))
     .add_systems(OnExit(Flow::Lobby), leave)

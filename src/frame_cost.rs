@@ -101,7 +101,7 @@
 //! # Offscreen mode (`OVERMATCH_WINDOW=offscreen`)
 //!
 //! The root hides the window (`crate::run_window`); from its first frame, each window camera targets
-//! one image: [`SURFACE_LOGICAL`] × [`OFFSCREEN_SCALE_FACTOR`] = 2560x1440 physical, matching the
+//! one image: [`SURFACE_LOGICAL`] × `offscreen_scale_factor` = 2560x1440 physical, matching the
 //! visible harness. No presentation means no parking, pinning, raising or monitor queries.
 //! Surface rows use the 3D camera's target size and `offscreen: true`; analysis skips display and
 //! occlusion gates, retaining surface and drawn gates. MEASURED using the reused `OVERMATCH_CAPTURE`
@@ -151,7 +151,11 @@ const SURFACE_LOGICAL: Vec2 = Vec2::new(1280.0, 720.0);
 
 /// The offscreen image's scale factor: the built-in panel's, so [`SURFACE_LOGICAL`] becomes the same
 /// 2560x1440 physical surface the visible harness gates on, and the UI lays out at the same size.
-const OFFSCREEN_SCALE_FACTOR: f32 = 2.0;
+/// THROWAWAY: 1.5 is 1920x1080; `OVERMATCH_OFFSCREEN_SCALE` says another.
+fn offscreen_scale_factor() -> f32 {
+    std::env::var("OVERMATCH_OFFSCREEN_SCALE")
+        .map_or(1.5, |scale| scale.parse().expect("OVERMATCH_OFFSCREEN_SCALE: a number"))
+}
 
 #[derive(Resource, Clone, Default)]
 struct DrawnFrames(Arc<AtomicU64>);
@@ -215,10 +219,11 @@ pub fn client_plugin(app: &mut App) {
         );
     }
     if offscreen {
-        let size = SURFACE_LOGICAL * OFFSCREEN_SCALE_FACTOR;
+        let scale = offscreen_scale_factor();
+        let size = SURFACE_LOGICAL * scale;
         info!(
             "frame_cost: offscreen: hidden window, cameras render into a {}x{} image at scale \
-             {OFFSCREEN_SCALE_FACTOR}",
+             {scale}",
             size.x, size.y,
         );
         app.insert_resource(Offscreen { target: None });
@@ -275,8 +280,8 @@ fn hold_offscreen_target(
     let target = offscreen.target.get_or_insert_with(|| {
         crate::dev_capture::offscreen_target(
             &mut images,
-            (SURFACE_LOGICAL * OFFSCREEN_SCALE_FACTOR).as_uvec2(),
-            OFFSCREEN_SCALE_FACTOR,
+            (SURFACE_LOGICAL * offscreen_scale_factor()).as_uvec2(),
+            offscreen_scale_factor(),
         )
     });
     let moved = crate::dev_capture::retarget_to(&mut commands, &mut cameras, target);
