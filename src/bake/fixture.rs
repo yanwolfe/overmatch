@@ -82,6 +82,20 @@ fn box_at(material: &str, origin: [f32; 3], sixth: [f32; 3]) -> Primitive {
     }
 }
 
+/// The compartment of the crew that every sheet here declares and every model here has.
+pub(crate) const AIR: &str = "Fixture_Air";
+
+/// Its bound: round every seat a test places.
+fn air() -> Primitive {
+    Primitive {
+        material: "Fixture_Art".into(),
+        positions: (BOX_CORNERS.iter())
+            .map(|corner| corner.map(|side| (side - 0.5) * 60.0))
+            .collect(),
+        indices: BOX.to_vec(),
+    }
+}
+
 /// The unit box at `origin`: a second passing solid, and the control [`pierced`] is one corner away
 /// from.
 pub(super) fn boxed(material: &str, origin: [f32; 3]) -> Primitive {
@@ -155,7 +169,7 @@ impl Drop for Asset {
 ///
 /// `id` names the directory and both files, so the door's mechanical `<id>.glb` →
 /// `<id>.tank.ron` sibling rule is what the tests exercise. The shoe [`spec_with`] lists, the arms
-/// of its two roadwheels and its exhaust are in every model, so a test states only the nodes its own law is about.
+/// of its two roadwheels, its exhaust and its [`AIR`] are in every model, so a test states only the nodes its own law is about.
 pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
     static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
@@ -174,6 +188,7 @@ pub(crate) fn write(id: &str, nodes: &[Node], spec: &str) -> Asset {
         Node::new("Shoe"),
         Node::new("Shoe_Start").child_of("Shoe"),
         Node::new("Shoe_End").child_of("Shoe"),
+        Node::new(AIR).holding(air()),
     ];
     let nodes: Vec<&Node> = nodes.iter().chain(&shared).collect();
     std::fs::write(&glb, glb_bytes(&nodes)).expect("the model is writable");
@@ -302,6 +317,7 @@ TankSheet(versions: [1], varies: {{}}, shared: (
     ),
     {declarations}
     volumes: {{{volumes}}},
+    compartments: {{\"{AIR}\": Crew}},
     colliders: [{colliders}],
     shadow_proxies: [],
     flexible: [],

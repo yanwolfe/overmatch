@@ -7,7 +7,8 @@ use bevy::prelude::*;
 use super::canvas::{Canvas, Line, bar};
 use super::label::Reading;
 use super::look::CutLook;
-use super::plates::{Plate, Plates};
+use super::plates::Plates;
+use crate::ballistics::Shape;
 use crate::painting::Ink;
 
 /// The cut through `plates` where `reading` was taken, for a screen of `scale` pixels to a UI pixel.
@@ -18,12 +19,15 @@ pub(super) fn picture(plates: &Plates, reading: &Reading, look: &CutLook, scale:
     let size = (look.size_px.0.0 * scale).round().as_uvec2();
     let ground = look.ground.0.channels();
     let mut canvas = Canvas::new(size, Ink::CLEAR.under(ground, 1.0));
-    let others = (0..plates.0.len()).filter(|&nth| nth != reading.plate);
+    let edges =
+        |shape: &Shape| -> Vec<Line> { (cut.edges(shape).map(|edge| edge.map(place))).collect() };
+    for air in &plates.air {
+        canvas.fill(&edges(air), look.air.0.channels(), 1.0);
+    }
+    let others = (0..plates.steel.len()).filter(|&nth| nth != reading.plate);
     // The one pointed at goes over what it touches.
     for nth in others.chain([reading.plate]) {
-        let edges: Vec<Line> = (cut.edges(&plates.0[nth]))
-            .map(|edge| edge.map(place))
-            .collect();
+        let edges = edges(plates.steel[nth].shape());
         let steel = if nth == reading.plate {
             look.pointed.0
         } else {
@@ -37,10 +41,16 @@ pub(super) fn picture(plates: &Plates, reading: &Reading, look: &CutLook, scale:
     let past = size.as_vec2().length() / metre;
     let whole = bar([along(-past), along(past)], look.sight_px.0.0 * scale);
     canvas.fill(&whole, sight, look.sight_share.0.0);
-    let steel = [along(0.0), along(reading.seen)];
     let (wide, rim) = (look.in_steel_px.0.0, look.rim_px.0.0);
-    canvas.fill(&bar(steel, (wide + 2.0 * rim) * scale), ground, 1.0);
-    canvas.fill(&bar(steel, wide * scale), sight, 1.0);
+    let mut in_steel = |(enters, leaves): (f32, f32), colour: Vec3| {
+        let steel = [along(enters), along(leaves)];
+        canvas.fill(&bar(steel, (wide + 2.0 * rim) * scale), ground, 1.0);
+        canvas.fill(&bar(steel, wide * scale), colour, 1.0);
+    };
+    for &piece in reading.way.iter().flat_map(|way| &way.steel) {
+        in_steel(piece, look.sight_further.0.channels());
+    }
+    in_steel((0.0, reading.seen), sight);
     canvas.image()
 }
 
@@ -72,10 +82,10 @@ impl Cut {
         vec2(off.dot(self.across), off.y)
     }
 
-    /// What the plane cuts of a plate's surface, a line for each triangle it passes, all the same way
-    /// round the steel.
-    fn edges(&self, plate: &Plate) -> impl Iterator<Item = Line> {
-        plate.triangles().filter_map(|corners| {
+    /// What the plane cuts of a shape's surface, a line for each triangle it passes, all the same way
+    /// round what is in it.
+    fn edges(&self, shape: &Shape) -> impl Iterator<Item = Line> {
+        shape.triangles().filter_map(|corners| {
             let off = corners.map(|corner| (corner - self.at).dot(self.aside));
             // Two triangles find the same place on the edge they share, since both go by it from its end
             // on this side.
@@ -110,10 +120,13 @@ mod tests {
     #[test]
     fn the_cut_shows_each_plate_as_thick_as_a_round_finds_it() {
         let look = &look::get().cut;
-        let plates = Plates(vec![
-            slab(vec3(4.0, 4.0, 0.1), Vec3::ZERO),
-            slab(vec3(4.0, 4.0, 0.1), vec3(0.0, 0.0, -0.2)),
-        ]);
+        let plates = Plates {
+            steel: vec![
+                slab(vec3(4.0, 4.0, 0.1), Vec3::ZERO),
+                slab(vec3(4.0, 4.0, 0.1), vec3(0.0, 0.0, -0.2)),
+            ],
+            air: Vec::new(),
+        };
         let on_the_face = vec3(0.1, 0.1, 0.05);
         for (from, seen) in [
             (vec3(0.1, 0.1, 3.0), 0.1),
@@ -125,6 +138,7 @@ mod tests {
                 ahead: Vec3::NEG_Z,
                 plain: 0.1,
                 seen,
+                way: None,
             };
             for scale in [1.0, 2.0] {
                 let image = picture(&plates, &reading, look, scale);

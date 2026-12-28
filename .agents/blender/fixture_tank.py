@@ -169,6 +169,7 @@ TankSheet(versions: [1], varies: {}, shared: (
         "Engine": (hp: 80, function: Engine, supply: Whole),
         "Transmission": (hp: 80, function: Transmission, supply: Held),
     },
+    compartments: {"Crew_Compartment": Crew},
     colliders: [(node: "Hull_Collider", substance: "RHA")],
     shadow_proxies: [],
     flexible: [],
@@ -334,7 +335,7 @@ SHOE = (0.5, 0.2, 0.1)
 
 
 def build(directory, library, defect):
-    """The tank blend: an art hull, a collision proxy, a turret and gun on their servo frames, two
+    """The tank blend: an art hull, a collision proxy, a compartment round the crew, a turret and gun on their servo frames, two
     ballistic roadwheels a side on their arms between a sprocket's axle and an idler's, and the shoe,
     the one drawn part that keeps a material and textures of its own. It faces +Y, and its parts stand
     in a row along it."""
@@ -343,6 +344,8 @@ def build(directory, library, defect):
     hull = place(scene, "Hull", cube("Hull"), (0.0, 0.0, 1.0), link(library, "MildSteel"))
     place(scene, "Hull_Collider", cube("Hull_Collider"), (0.0, 0.0, 1.0),
           bpy.data.materials.new("Mat_Collider"))
+    place(scene, "Crew_Compartment", cube("Crew_Compartment", size=(1.5, 4.5, 1.5)), (0.0, 0.0, 1.0),
+          bpy.data.materials.new("Mat_Compartment"))
     place(scene, "Center_Of_Mass", None, (0.0, 0.0, 1.0))
     # An explicit actuator frame exercises the same Powered schema as shipped construction.
     yaw = place(scene, "Turret_Yaw", None, (0.0, 0.0, 1.6))

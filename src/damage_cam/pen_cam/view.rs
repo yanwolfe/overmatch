@@ -357,14 +357,16 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     /// What the sheet says only stands in for a part is not a part to look at, whether for a
-    /// collision or for a shadow: drawn, a barrel would show the plain tube inside it that casts its
-    /// shadow. The hull node, of the same tank, is one.
+    /// collision, for a compartment's air or for a shadow: drawn, a barrel would show the plain tube
+    /// inside it that casts its shadow. The hull node, of the same tank, is one.
     #[test]
     fn a_mesh_that_stands_in_for_a_part_is_no_part_to_look_at() {
         for kind in crate::kind::shipped_kinds() {
             let sheet = kind.sheet();
             let colliders = sheet.colliders.iter().map(|collider| &collider.node);
-            let stand_ins = (colliders.chain(&sheet.shadow_proxies)).map(|node| (&**node, true));
+            let stand_ins = (colliders.chain(sheet.compartments.keys()))
+                .chain(&sheet.shadow_proxies)
+                .map(|node| (&**node, true));
             for (name, stands_in) in stand_ins.chain([(HULL_NODE, false)]) {
                 let mut world = World::new();
                 let root = world.spawn_empty().id();
