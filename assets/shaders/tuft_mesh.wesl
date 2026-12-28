@@ -14,7 +14,7 @@ import bevy_pbr::render::{
 import super::placed_mesh::placed_vertex;
 import super::straw::{
     StrawLanes, TURN, Tuft, chance, clear_at, hidden, light_at, metres_along, pressed, standing, strip_albedo,
-    toward, unpacked,
+    strip_width, toward, unpacked,
 };
 
 // The tufts of one sort on one tile, as `table::Pile` packs them: they follow each other in `tufts`.
@@ -111,7 +111,7 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
 
     let picture_m = 2.0 * off / view.clip_from_view[1][1];
     // The tip of either is one point; a bent strip keeps most of its width up to its joint.
-    let width = max(straw.strip.x, straw.strip.y * picture_m) * mix(1.0 - t, 1.0 - straw.shape.z * t, bent);
+    let width = strip_width(straw, picture_m) * mix(1.0 - t, 1.0 - straw.shape.z * t, bent);
     let sideways = cross(falls + (1.0 - lost) * up, view.world_position - middle);
     let at = middle + 0.5 * width * corner.x * sideways / max(length(sideways), 1e-4);
 

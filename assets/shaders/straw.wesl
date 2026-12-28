@@ -74,6 +74,16 @@ struct Growing {
     rank: f32,
 }
 
+// The tone of the ground that the picture's blue, `stored`, says: 1 is its mean ground's, 128 of its 255 steps.
+fn picture_tone(stored: f32) -> f32 {
+    return stored * 255.0 / 128.0;
+}
+
+// How wide a strip is drawn (m) where the picture is `picture_m` high: never too narrow to hold together.
+fn strip_width(straw: StrawLanes, picture_m: f32) -> f32 {
+    return max(straw.strip.x, straw.strip.y * picture_m);
+}
+
 // `tuft` read by the scales it is packed by: the metres of a tile, the tallest tuft's and the steepest climb.
 fn unpacked(tuft: Tuft, tile_m: f32, tallest_m: f32, steepest: f32) -> Growing {
     let place = (2.0 * unpack2x16unorm(tuft.place) - 0.5) * tile_m;
@@ -82,7 +92,7 @@ fn unpacked(tuft: Tuft, tile_m: f32, tallest_m: f32, steepest: f32) -> Growing {
     return Growing(
         vec3(place.x, tuft.ground_m, place.y),
         unpack4x8snorm(tuft.lie).xy * steepest,
-        lie.z * 255.0 / 128.0,
+        picture_tone(lie.z),
         toward(TURN * lie.w),
         grows.x * tallest_m,
         grows.y,

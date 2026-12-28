@@ -2,8 +2,8 @@
 // draws none, as the sight's. `terrain_blend.wesl` lays both of this file's laws over its ground.
 
 import super::straw::{
-    StrawLanes, chance, clear_at, ending, hidden, light_at, mean_light, metres_along, pressed, standing,
-    strip_albedo,
+    StrawLanes, chance, clear_at, ending, hidden, light_at, mean_light, metres_along, picture_tone, pressed,
+    standing, strip_albedo, strip_width,
 };
 
 // What a view meets on its way down to a place of the ground.
@@ -27,7 +27,7 @@ fn closing(straw: StrawLanes, spot: vec4<f32>, seen: Sighting) -> vec4<f32> {
     let short = 1.0 - straw.strip.w * standing(straw.short, seen.off);
     let open = (1.0 - hidden(straw, straw.full.x * spot.r * tall, straw.full.y * spot.g, along))
         * (1.0 - hidden(straw, straw.full.z * spot.a * short, straw.full.w, along));
-    let albedo = strip_albedo(straw, spot.b * 255.0 / 128.0, 0.5) * mean_light(straw, 1.0 - open);
+    let albedo = strip_albedo(straw, picture_tone(spot.b), 0.5) * mean_light(straw, 1.0 - open);
     return vec4(albedo, 1.0 - open);
 }
 
@@ -84,7 +84,7 @@ fn painted_straw(
         return vec4(0.0);
     }
 
-    let width = max(straw.strip.x, straw.strip.y * seen.picture_m);
+    let width = strip_width(straw, seen.picture_m);
     let strewn = STREWN * ROW_M;
     // From the eye's side, so that what is nearer hides what is farther. A row reaches `strewn` past its square.
     let far = way + 0.5 * strewn;
@@ -125,7 +125,7 @@ fn painted_straw(
                 let cover = (1.0 - smoothstep(SOFT_FROM.x, 1.0, up))
                     * (1.0 - smoothstep(SOFT_FROM.y, 1.0, off_middle));
                 let light = light_at(straw, clear_at(straw, up), hidden(straw, thick, place_m, along));
-                let albedo = strip_albedo(straw, spot.b * 255.0 / 128.0, chance(own + 5u)) * light;
+                let albedo = strip_albedo(straw, picture_tone(spot.b), chance(own + 5u)) * light;
                 painted += (1.0 - painted.a) * cover * vec4(albedo, 1.0);
                 if painted.a > ENOUGH {
                     break;

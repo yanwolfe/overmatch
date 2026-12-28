@@ -43,7 +43,7 @@ import bevy_pbr::render::{
     mesh_view_bindings as view_bindings,
 };
 import super::far_straw::{Sighting, closing, painted_straw};
-import super::straw::StrawLanes;
+import super::straw::{StrawLanes, picture_tone};
 import super::terrain_shadow::visibility;
 
 @group(MATERIAL_BIND_GROUP) @binding(113) var<uniform> straw_lanes: StrawLanes;
@@ -853,7 +853,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             mat = lies * straw_lanes.mat.w;
         }
 }
-        blended_albedo *= mix(1.0, tone_gain(straw_spot.b * 255.0 / 128.0, deep, mat), toned);
+        blended_albedo *= mix(1.0, tone_gain(picture_tone(straw_spot.b), deep, mat), toned);
     }
     patches = patches_at(world_xz, pixel, grown);
     blended_albedo *= patch_gain(patches.value.xy, grown);
