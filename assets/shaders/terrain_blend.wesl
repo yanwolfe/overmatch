@@ -210,6 +210,19 @@ fn patch_noise(p: vec2<f32>) -> f32 {
     return mix(sides.x, sides.y, w.y);
 }
 
+// The cells of that noise stand in rows along its axes, which a low view through the sight draws together
+// into lines. So where three sizes of it are laid over one another, each is turned by an angle of its own:
+// the cosines and sines of 0, 37 and 71 degrees, the coarsest size first. Resolution: no two are within
+// 19 degrees, a quarter turn counting as none, so the rows of two sizes never run together.
+const TURN_COS: vec3<f32> = vec3(1.0, 0.798636, 0.325568);
+const TURN_SIN: vec3<f32> = vec3(0.0, 0.601815, 0.945519);
+
+// Where world XZ `p` lies on the axes of the noise of `size`, 0 the coarsest to 2.
+fn turned(p: vec2<f32>, size: u32) -> vec2<f32> {
+    let along = vec2(TURN_COS[size], TURN_SIN[size]);
+    return vec2(p.x * along.x - p.y * along.y, p.x * along.y + p.y * along.x);
+}
+
 // How much of a pattern is drawn where a pixel spans `periods` of it: the whole to a quarter, none
 // from a half on, where the pixels could no longer follow it and it would crawl. What is not drawn is
 // the pattern's mean.
@@ -247,9 +260,10 @@ fn patches_at(p: vec2<f32>, pixel_m: f32, straw: f32) -> Patches {
     let spanned = pixel_m * blend.patches.xyz;
     let left = vec3(1.0, 1.0, 1.0 - straw);
     let drawn = left * vec3(shown(spanned.x), shown(spanned.y), shown(spanned.z));
-    var value = vec3(patch_noise(p * blend.patches.x), patch_noise(p * blend.patches.y), 0.0);
+    var value = vec3(patch_noise(turned(p, 0u) * blend.patches.x),
+        patch_noise(turned(p, 1u) * blend.patches.y), 0.0);
     if drawn.z > 0.0 {
-        value.z = patch_noise(p * blend.patches.z);
+        value.z = patch_noise(turned(p, 2u) * blend.patches.z);
     }
     return Patches(value * drawn, PATCH_VARIANCE * (left * left - drawn * drawn));
 }
@@ -479,7 +493,7 @@ fn snowy_ground(look: Look, place: Place) -> Look {
         if rest[i] <= 0.0 || abs(lies - bar) >= half + abs(kept) + rest[i] {
             break;
         }
-        lies += fray[i] * patch_noise(place.at * per_metre[i]);
+        lies += fray[i] * patch_noise(turned(place.at, i) * per_metre[i]);
     }
 
     let snows = smoothstep(vec2(bar - half), vec2(bar + half), lies + vec2(kept, -kept));
