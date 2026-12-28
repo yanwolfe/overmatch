@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "0464f69d2d7a46275f337ad700c512602596d32d",
-    sha256: "503e5cdc1a0ba97c3dac2cc320db93e8ed3c01417f287f447996bf595285d06d",
+    commit: "d21ec8cda55aaa4edd12bc2aa861e818433e4aff",
+    sha256: "9051b7765114dbd30bec6ca0bdc2cdb87ad85e50b31574f2d742716efc787d4b",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -222,6 +222,49 @@
             CC0(407325),
             CC0(432429),
             Own,
+        ]),
+        // One round of a machine gun, with the land behind it.
+        burst_shot: (file: "mg_shot", takes: 8, from: [
+            Sonniss("M1918_Browning_Automatic_Rifle_.30cal_300m_in_front_Double_shots_x_1"),
+            Sonniss("M1919A4_Browning_Machine_Gun_.30cal_5m_behind_ORTF_blanks_Triple_shots_x_1"),
+            Sonniss("Remington_700_7.62x51mm_1m_right_MKH8040_1_clean_Single_shots_x_14"),
+            Sonniss("TAJ_-_Tank_Battle_Machine_Guns_(7.62_50_cal),_Walkie_Talkie_Chatter_XY_Stereo_"),
+            Sonniss("warfare_t2_mg_firing_close_projectile_tail_large_field_Telinga_w_MKH8020_or_MKH8060"),
+            Own,
+        ]),
+        // What that round moves in its gun: the bolt thrown back and slammed home, a belt or a drum on by one, the empty case into
+        // its bag and onto the cases in it.
+        bolt_back: (file: "mg_back", takes: 6, from: [
+            Sonniss("Bluezone_BC0251_heavy_metal_impact_large_tank_01_03"),
+            Sonniss("MG_42,_Handling,_Top_Cover_Up,_1m,_Right,_MKH8060"),
+            Sonniss("MP_40,_Handling,_Cocking,_MKH416"),
+        ]),
+        bolt_home: (file: "mg_home", takes: 6, from: [
+            Sonniss("Bluezone_BC0251_heavy_metal_impact_large_tank_01_03"),
+            Sonniss("MG_42,_Handling,_Top_Cover_Up,_1m,_Right,_MKH8060"),
+            Sonniss("MP_40,_Handling,_Cocking,_MKH416"),
+        ]),
+        belt_on_by_one: (file: "mg_links", takes: 6, from: [
+            Sonniss("MG_42,_Handling,_Top_Cover_Up,_1m,_Right,_MKH8060"),
+            Sonniss("M1919A4_Browning_Machine_Gun_.30cal_on_turret_1m_left_blanks_Triple_shots_x_2"),
+        ]),
+        drum_on_by_one: (file: "mg_pan", takes: 3, from: [
+            Sonniss("MG_42,_Handling,_Top_Cover_Up,_1m,_Right,_MKH8060"),
+            Sonniss("MP_40,_Handling,_Cocking,_MKH416"),
+        ]),
+        case_in_bag: (file: "mg_bag", takes: 6, from: [
+            Sonniss("263801_-_Lift_Coin_Bag_01"),
+            Sonniss("264604_-_Stack_Coin_Bag_04"),
+            Sonniss("7_62_x_39_PPU_-_Casings_Shell_Cartdridges_-_Impact_and_Roll_on_Tile_Floor_-_Inside"),
+            Sonniss("Cartridges_and_Casings_Shell_-_drop_on_Carpeted_Floor_-_Internal_-"),
+            Sonniss("Coins_In_Sack_Held_By_Drawstring_06"),
+        ]),
+        case_on_cases: (file: "mg_heap", takes: 6, from: [
+            Sonniss("263801_-_Lift_Coin_Bag_01"),
+            Sonniss("264604_-_Stack_Coin_Bag_04"),
+            Sonniss("7_62_x_39_PPU_-_Casings_Shell_Cartdridges_-_Impact_and_Roll_on_Tile_Floor_-_Inside"),
+            Sonniss("Cartridges_and_Casings_Shell_-_drop_on_Carpeted_Floor_-_Internal_-"),
+            Sonniss("Coins_In_Sack_Held_By_Drawstring_06"),
         ]),
         // A machine gun's drum or bag taken off, the next put on, its belt laid in, the cover, the bolt drawn.
         belt_off: (file: "mg_off", takes: 2, from: [

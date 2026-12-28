@@ -1758,7 +1758,7 @@ impl TankSpec {
         (self.belts.as_ref()).map_or(0, |belts| belts.unit() * u32::from(belts.spare.0))
     }
 
-    fn belts_of_its_guns(&self) -> &BeltSpec {
+    pub(crate) fn belts_of_its_guns(&self) -> &BeltSpec {
         (self.belts.as_ref()).expect("TankSpec::validate refuses a belt-fed gun without belts")
     }
 

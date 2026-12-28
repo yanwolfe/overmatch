@@ -98,6 +98,22 @@
         far_falls: (0.45, Taste("guns: the level falls as distance to this power. The 1.0 of the open air would leave most of a battle unheard")),
         sound_speed_mps: (340.0, Measured("dry air at 15 °C, ISO 2533")),
     ),
+    // Every machine gun, one round at a time. Pieces, size and bore as in `gun`.
+    burst: (
+        blast_j: (6.98e3, Unit("the blast of a machine gun of size 1: 7.92 mm, 2.9 g of powder behind 11.8 g at 755 m/s")),
+        bore_m: (0.00792, Unit("the bore of the same gun")),
+        round: ((level: 0.40, grows: 1.4, deepens: 0.7, wanders: 0.015), StandIn("a land's answer of its own, which these recordings have in them: so a hill dulls both, and a deeper gun's lasts longer. The level is one round's with it")),
+        bolt_back: ((level: 0.354, grows: 0.5, deepens: 0.33, wanders: 0.03), Taste("the bolt thrown back")),
+        bolt_home: ((level: 0.283, grows: 0.5, deepens: 0.33, wanders: 0.03), Taste("the bolt slammed home as it fires")),
+        belt: ((level: 0.24, grows: 0.5, deepens: 0.33, wanders: 0.03), Taste("a belt dragged on by one round")),
+        drum: ((level: 0.283, grows: 0.5, deepens: 0.33, wanders: 0.03), Taste("a drum's pan stepping on by one round")),
+        case: ((level: 0.495, grows: 0.0, deepens: 1.0, wanders: 0.08), Taste("an empty case falling into the gun's bag: a longer one rings lower")),
+        when: ((bolt_back: 0.40, belt: 0.55, drum: 0.60), StandIn("the weight and the spring of a bolt, which no gun's sheet has: when it is back, and when the feed moves, as shares of the time between two rounds")),
+        case_lands_after_s: ((0.07, 0.09), StandIn("how deep a gun's bag hangs, which no sheet has: from the bolt's way back until its case lands, the least and the most")),
+        bag_full_by: (40.0, StandIn("the size of a gun's bag, which no sheet has: from this many cases on, one falls on others alone. Each belt is taken to have an empty bag")),
+        strays_db: ((round: 1.0, action: 1.5, case: 3.0), Taste("how far a sound's level strays from its piece's, up or down")),
+        walk: ((within_s: 0.015, turns_s: (0.5, 0.8)), StandIn("every gun's own rate, for no two are alike and the game fires all of a kind at one: how late a shot is heard after its round, wandering slowly. Each further gun of a tank walks in as much again behind the last")),
+    ),
     // Loud shots are rounded off, the edge on its own and the body on its own, as an ear or a microphone does it, so that a
     // sharp edge never pushes the boom under it down. Each is the level nothing gets past.
     edge_rounds_at: (0.36, Taste("loud shots: the ceiling of their edges")),
@@ -114,6 +130,7 @@
             links: (-13.0, 16000.0), ground: (-11.0, 13000.0), bumps: (-19.0, 900.0), shake: (-25.0, 130.0),
             traverse: (-44.0, 3000.0), ring: (-43.0, 300.0), knock: (-40.0, 2500.0),
             loader: (-26.0, 7000.0),
+            round: (0.0, 20000.0), own_round: (0.0, 20000.0), action: (-24.0, 6000.0), cases: (-40.0, 6000.0),
         ), Taste("at the camera, behind the tank: the gun and the land are everything, the work in the turret a murmur, the engine is its exhausts, and the tracks are close by")),
         inside: ((
             edge: (-5.0, 420.0), shot: (-8.0, 420.0), land: (-18.0, 320.0),
@@ -123,6 +140,7 @@
             links: (-20.0, 1500.0), ground: (-22.0, 420.0), bumps: (-11.0, 4200.0), shake: (-16.0, 230.0),
             traverse: (-21.0, 9000.0), ring: (-20.0, 400.0), knock: (-16.0, 9000.0),
             loader: (-9.0, 9000.0),
+            round: (-6.0, 420.0), own_round: (0.0, 1500.0), action: (-7.0, 14000.0), cases: (-5.0, 15000.0),
         ), Taste("hatch shut: the own gun, the hull, the breech, the case, the loader and the engine come close, the turret's drive whirrs around them, the tracks shake it, and the world is a thud through steel")),
     ),
     filters_ring: (1.06, Taste("every filter but the hurt ear's: how much of an edge its cutoff has, as its Q")),
@@ -132,6 +150,8 @@
         peak_blast_j: (1.37e7, Unknown("that gun's blast, by the law of `MuzzleBlast`, with some 5.6 kg of powder behind a 5.8 kg shot at 1,478 m/s, for which no source was read; the round fired in the measurement would settle it")),
         peak_at_m: (5.5, Unknown("from that gun's muzzle to its crew's ears; the measurement's own drawing would settle it")),
         brake_db: (4.5, Unknown("what a muzzle brake adds beside its gun and behind it; the same gun measured with and without one would settle it")),
+        harms_from_db: (140.0, Measured("US Department of Defense MIL-STD-1474E, read in a search excerpt: an unprotected ear may take any number of peaks up to this one")),
+        harms_whole_over_db: (4.0, Taste("how far over that a peak does all it does to the ear. Up to there it does a growing part of it, so that a step of the camera never switches the ear")),
         shuts_at_db: (171.5, Taste("a gun this loud at the ear shuts it all the way; every 10 dB less, half as far")),
         world_drops_db: (34.0, Taste("a shut ear: what the world loses")),
         gun_drops_db: (13.6, Taste("a shut ear: what the guns lose, less than the world, for a hurt ear loses less of what is loud")),

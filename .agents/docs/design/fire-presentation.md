@@ -46,14 +46,14 @@ and tracer phase call for it. Reliable paths join independently of announcement 
 
 | Own-gun case | Machine gun: sees / hears | Main gun: sees / hears |
 |---|---|---|
-| Announcement on time | Keyed round and path, muzzle flash; recoil if the weapon has it. | Keyed round and path, muzzle flash, report and barrel recoil. |
-| Late within the cue window | Round catches up along its path; flash, recoil if configured. | Round catches up along its path; flash, report and barrel recoil. |
-| Late past the cue window, within the catch-up horizon | Round catches up along its path; no flash; recoil if configured. | Round catches up along its path; no flash or report; late barrel recoil. |
+| Announcement on time | Keyed round and path, muzzle flash, report; recoil if the weapon has it. | Keyed round and path, muzzle flash, report and barrel recoil. |
+| Late within the cue window | Round catches up along its path; flash, report (from as far into it), recoil if configured. | Round catches up along its path; flash, report and barrel recoil. |
+| Late past the cue window, within the catch-up horizon | Round catches up along its path; no flash or report; recoil if configured. | Round catches up along its path; no flash or report; late barrel recoil. |
 | Late past the catch-up horizon | No round, flash, report or recoil; warned of, and traced as `stale_release`. | Same omission and diagnostic. |
 | Announcement lost | A live connection sends it again until it arrives: the case is one of those above. A disconnected connection promises no further presentation. | Same. |
 
-The machine gun is silent in every row until its recordings land (`sfx::gun`). Its bar follows the
-replicated belt in every row, independently of the announcement;
+A machine gun's report comes a little after its flash, to keep the gun's own beat (`sfx::gun`). Its bar
+follows the replicated belt in every row, independently of the announcement;
 it can drop before the round appears. So can the main gun's count and arc.
 For either gun, a reliable damage confirmation is independent of presentation: a hit marker can
 appear before its round, or without one when the announcement came past the horizon.

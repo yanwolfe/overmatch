@@ -21,7 +21,7 @@ A gun's next round is due at a time, not a tick, so a burst keeps the sheet's ra
 `FireEvent::into_step` says how far into its tick the round left, and its origin and birth stand where
 the hull has carried the muzzle by then. The authority flies it from the tick's start; a client draws
 its whole flight, contacts included, from the moment it left, so tracer and flash are as evenly spaced
-as the gun fires and stay on it. (The machine gun is silent until its recordings land.) A hit is therefore drawn less than a tick
+as the gun fires and stay on it. A hit is therefore drawn less than a tick
 after the authority resolved it. Flying the authority's round only the rest of its first tick was the
 alternative: a special step in the march, for a difference no player can see.
 

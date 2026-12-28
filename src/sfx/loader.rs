@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use super::clips::{Clips, Takes};
+use super::clips::Which;
 use super::graph::Layer;
 use super::gun::Hands;
 use super::mix::{Piece, mix};
@@ -74,7 +74,7 @@ enum Does {
 }
 
 impl Does {
-    fn recorded(self) -> (Layer, fn(&mut Clips) -> &mut Takes) {
+    fn recorded(self) -> (Layer, Which) {
         match self {
             Self::Cloth => (Layer::Loader, |clips| &mut clips.cloth),
             Self::Nose => (Layer::Loader, |clips| &mut clips.nose),
