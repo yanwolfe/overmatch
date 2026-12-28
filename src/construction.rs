@@ -402,7 +402,8 @@ pub(crate) fn stand(
     root
 }
 
-/// Site one construction ([`sited`]) and [`stand`] it: for one that stands in a single Battle.
+/// Site one construction ([`sited`]) and [`stand`] it at once: for tests and the dev capture's wall. A map's
+/// are sited while it loads ([`crate::scatter`]).
 pub(crate) fn spawn(
     commands: &mut Commands,
     kind: &Arc<ConstructionKind>,

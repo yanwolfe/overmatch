@@ -195,7 +195,8 @@ mod run_window;
 pub mod sandbox;
 /// The map's object scatter (`level.json` resolved through `prototypes.ron`): shared placement
 /// data, with stable map identities on both peers. Graybox blocks enter `world::TerrainMap`;
-/// `construction::spawn` builds complete bodies for the game's environment destruction model.
+/// `construction::sited` works out each construction of the game's environment destruction model while the
+/// map loads, and `construction::stand` puts it up, whole, at every Battle.
 mod scatter;
 /// Copy the player's main-pass depth into Bevy's prepass texture after opaque rendering for
 /// soft sprites/hull marks, avoiding a second scene draw. `camera` mounts it and spawns its marker.

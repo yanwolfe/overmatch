@@ -403,7 +403,8 @@ footprint's tensile hold is `C m / S₀ − m g / A₀`, so the Navier law opens
 under its own weight. Zero separation work is a StandIn for a rigid-plastic release until a
 source supplies that work fact; a blow still pays the lift over its hinge.
 
-`construction::spawn` builds complete state synchronously from admitted data. Common wear,
+`construction::sited` builds complete state from admitted data while the map loads, and
+`construction::stand` puts it up at every Battle. Common wear,
 cracking, contacts, connectivity and launch govern the trunk's chunks and every later split.
 No HP pool, segment grid, tree schedule or cut-range ownership supplements those laws.
 Wood exterior and foliage belong to the common dressing and follow their owning chunks.

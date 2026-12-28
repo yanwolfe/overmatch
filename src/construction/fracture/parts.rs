@@ -1175,8 +1175,8 @@ pub(crate) struct Assessment {
     /// Every push-only joint sliding at Coulomb friction. It slips until its face lifts or tips,
     /// or its part is released.
     pub(crate) slipping: BTreeMap<usize, Slip>,
-    /// An instance sited on uneven ground factors its own at every spawn, Battle boundaries
-    /// included.
+    /// An instance sited on uneven ground holds its own, factored once, as it is sited: for a map's,
+    /// while the map loads.
     pub(crate) designs: Designs,
     /// Chunks removed since the last hole solve: their neighbours' sets await it.
     removed: Vec<usize>,
