@@ -25,19 +25,41 @@ The depths, widths and the 5 mm are taste: one short table in data, in place of 
 
 **The mock-up had one crater for every outcome and found it in 26 steps along the view.** The copy has three shapes, each met with one square root: a bowl is a paraboloid, a hole is a tube. Where marks overlap the deepest wins, so they cut each other. Seen: the three can be told apart at ten metres in a 900-line picture; sizes from 8 to 122 mm follow one rule; a mark runs on across a weld.
 
-**Finding the marks near a pixel.** A table by tank and part says in 8 bytes which of the tank's 50 marks reach that part, written when a mark arrives. A pixel knows its tank and part (`MeshTag`), so an unmarked part costs one read. Only parts that move together share a mark. Once parts are merged (#158), the part comes from the triangle's row, as for the wear.
+**Finding the marks near a pixel.** The tank is cut into cells of 25 cm, in the frame of whatever moves together (hull, turret, gun). A table of 1,024 slots a tank says in 8 bytes which of its 50 marks reach a cell, written when a mark arrives. A pixel works out its cell, reads one slot and looks at those marks alone. Two cells that share a slot cost a look too many, never a wrong picture. A mark runs on across a weld by itself. A table by part, as first planned here, fails on a big part: the T-34-85's cast turret is one part, so every pixel of it would look at every mark on it.
 
-## The cost
+## The price
 
-| | Today | New |
+M = measured, D = derived, A = assumed. Drawing: the smallest card, GTX 1650, on LOW (1440 x 810 drawn for a 1080p screen), at a quarter of its rated speed (A). **Nothing here was timed.**
+
+**How many a tank keeps: 50, as now.** When full, the oldest of the smallest goes, so machine-gun marks push each other out and the big ones stay. One machine gun at 640 a minute fills the record in about five seconds (D). With the cells, the number hardly touches the price of drawing.
+
+**To send** (D from the code, unless marked)
+
+| | Bytes |
+|---|---|
+| One mark | 30, and about 10 round it |
+| Until a client confirms it, it goes out again each step: at 50 ms there and back, two or three times | 80 to 120 a client |
+| A full record, sent once to who joins late | 1,500 a tank, 45,000 for 30 tanks |
+
+Today each hit sends the whole record: **271 of the 457 kB/s** one client received with 30 tanks firing (M). Sending only the new marks (`park/round-cost`) already gives this design all it needs on the wire: **7 to 30 kB/s** in the same fight (D; its load run is on its way). Two things can shrink a mark to about 19 bytes when shell types come: the round's row for its calibre, and the material's row for its nine bytes of colour and gloss. The handshake already compares the materials file, so both ends hold the same rows.
+
+**To draw, on top of the wear** (D)
+
+| One side or the turret fills the picture | By part, as first planned | By cell |
 |---|---|---|
-| Memory | 10.2 MB (D) | 0.34 MB: 64 bytes a mark, 8 a part, 64 tanks (D) |
-| Each tank pixel | Nothing | One read |
-| A pixel at a mark | Lit a second time, 4 pictures, up to 12 depth steps | About 200 operations and 2 reads of the noise a mark (D) |
+| No marks there | One read | 0.08 ms |
+| Ten 88 mm marks | 0.8 ms | **0.14 ms** |
+| A machine gun's 50 in one place | 3.4 ms | **0.15 ms** |
+| Fifty 88 mm marks | 3.4 ms | 0.36 ms |
+| The eye half a metre from that machine-gun burst | 3.4 ms | 1.1 ms |
 
-Ten 88 mm marks cover 4 % of a tank's side (D). With that side filling the picture on LOW: **about 0.1 ms on a GTX 1650 with ten marks, under 0.2 with fifty** (D, from A: a quarter of the card's rated speed), and the squares' price goes. The mock-up's 5 to 8 ms close up (M) came from asking all 47 marks at every pixel and from the 26 steps; both are gone. **To measure:** a third arm in the wear's price test on the rented card, with 0, 10 and 50 marks on every tank.
+- **Correction.** This note said 0.1 ms with ten marks and under 0.2 with fifty. That left out reading the marks, and the case that they all sit on one part.
+- **The wear adds nothing to a mark's price, nor a mark to the wear's.** The function that turns "how far gone" into colour and gloss runs once a pixel either way; a mark only gives it a larger number.
+- **Memory:** 0.7 MB for 64 tanks (64 bytes a mark, 8 KB of cells a tank), against 10.2 MB of pictures today.
+- **What goes:** the squares, each of which lights its pixels a second time.
+- A mark fades into its pixel's average as it nears a pixel's size: no preset, no distance of its own.
 
-A mark fades into its pixel's average as it nears a pixel's size: no preset, no distance of its own.
+**To measure**, in the wear's price test on the rented card: 0, 10 and 50 marks on every tank, and the last row of the table. If that row is too dear, a cap on the marks in one cell bounds it.
 
 ## Beside the wear and the ground
 
@@ -57,9 +79,9 @@ A mark fades into its pixel's average as it nears a pixel's size: no preset, no 
 6. **Seeing through a hole in thin sheet?** Yes, by the last section: a black hole in a fender reads as paint. It needs a second kind of drawing, in the shadows too.
 7. **Soot of a high-explosive burst, a round stuck in the plate:** by the last section. The belt has its own shader and gets no marks.
 
-**Not checked:** bowls on strongly curved parts in the game, where the struck shape and the drawn one differ a little; whether two more tables fit the weakest card's limit for one shader.
+**Not checked:** bowls on strongly curved parts in the game, where the struck shape and the drawn one differ a little; whether two more tables fit the weakest card's limit for one shader; how the cells follow merged parts (#158).
 
-**Order:** the wear's price, its shared function, then this in one piece. Done when a hosted picture shows the three apart at ten metres on both tanks and the third arm is read.
+**Order:** the wear's price, its shared function, then this in one piece. Done when a hosted picture shows the three apart at ten metres on both tanks and the price of 0, 10 and 50 marks is read.
 
 ## Shell types, stuck shells and lost parts (added 28 December, tried on the page)
 
@@ -77,11 +99,11 @@ A mock-up of the game's visual layer; none of it is in the game. Penetration, sl
 
 **Stuck** takes no chance: a round that fails by less than a margin (a tenth on the page, a taste) stays in its hole. **Parts outside** go by size against what hits: small ones are lost, long ones lose the length that was hit, sheet is holed. A rod whose clamp is lost falls, a cable sags from the next one. A cable is cut in every run that lies in the way.
 
-**What the record would need** (D; a mark is about 24 bytes today):
+**What the record would need** (D; a mark is 30 bytes today):
 
 | | Bytes |
 |---|---|
-| The round's row, in place of the calibre | 1 for 5 |
+| The round's row, in place of the calibre | 1 for 4 |
 | Stuck: a fourth kind, and how far it stands out | +1 |
 | A lost part: a bit each, apart from the marks | about 80 a tank on the Tiger, 68 on the T-34-85 (640 and 540 loose pieces, M) |
 | A length cut from a long part | 4 |
