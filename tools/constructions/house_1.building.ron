@@ -1,0 +1,65 @@
+// `house_1`, the village house: one storey of solid brick, hollow inside, under a gable roof of
+// boards. `bake-constructions` turns it into `assets/constructions/house_1/house_1.construction.ron`.
+// Metres in the construction frame (`+Y` up, the origin on the ground point, the ridge along `Z`);
+// what each field means: `tools/src/construction/building.rs`.
+//
+// The footprint is `prototypes.ron`'s former `house_proxy` box, 4 m by 6 m, and its 0.45 m skirt
+// below the ground point is the foundation. Walls are one brick thick and heights fall on courses:
+// a GOST 530 single-format brick, 250 x 120 x 65 mm, in 10 mm joints makes a course 0.075 m.
+//
+// ASSUMED construction, Unknown (settled by a period village house's roof section): plates 0.10 m high
+// at the eaves, boards 0.05 m thick. Taste: the openings, the 3 : 4 pitch, a 3-4-5 triangle, and how
+// far the roof runs past the walls.
+Building(
+    id: "house_1",
+    foundation_y_m: -0.45,
+    // ASSUMED construction: the foundation is bedded with the same mortar as the walls.
+    foundation_attachment: "mortared",
+    piece_m: (0.8, Resolution("larger pieces bring more of a house down: with five falling at once the worst tick took 20.7 ms at this size and 34.9 ms at 1.6 m, and a breach stays a tank and a half wide (MEASURED, hosted, two cores, three cuts a size, 2026-12-28)")),
+    timber: (
+        pitch_m: (3.2, Resolution("the server pays per piece, half as many to a member as at 1.6 m, and a length never snaps again (playtest fork F24)")),
+        wander: (1.0, Taste("timber break look: a cut wanders over its length's whole share, so neighbouring members never part on one line")),
+    ),
+    parts: [
+        (name: "plate", material: "Wood", cut: Lengths),
+        (name: "board", material: "Wood", cut: Boards(width_m: (0.4, Resolution("the server pays per piece, so each stands for two or three real ones")))),
+        (name: "wall", material: "Brick", cut: Cells(keep_share: (0.82, Taste("masonry break look: most sites kept for many medium lumps, a few dropped for a few large ones")), lean: ((0.3, 0.6), Taste("masonry break look: a crack from a window's corner leans, so no straight edge runs on up a breached wall beside it, though next to a narrow pier it leans little")))),
+    ],
+    laid: [
+        // The long walls run the whole length, a plate on each; the gable walls stand between them.
+        // Windows 1.0 m wide from 0.9 m to 2.025 m; the door 0.9 m wide from the ground point up.
+        Wall(name: "east", part: "wall", from: (1.875, -3.0), to: (1.875, 3.0), thick_m: 0.25, foot_m: -0.45, top: At(2.475), openings: [
+            (along_m: (1.0, 2.0), up_m: (0.9, 2.025)),
+            (along_m: (2.55, 3.45), up_m: (0.0, 2.025)),
+            (along_m: (4.0, 5.0), up_m: (0.9, 2.025)),
+        ]),
+        Wall(name: "west", part: "wall", from: (-1.875, -3.0), to: (-1.875, 3.0), thick_m: 0.25, foot_m: -0.45, top: At(2.475), openings: [
+            (along_m: (1.5, 2.5), up_m: (0.9, 2.025)),
+            (along_m: (3.5, 4.5), up_m: (0.9, 2.025)),
+        ]),
+        Wall(name: "north", part: "wall", from: (-1.75, 2.875), to: (1.75, 2.875), thick_m: 0.25, foot_m: -0.45, top: At(2.475), openings: [(along_m: (1.25, 2.25), up_m: (0.9, 2.025))]),
+        Wall(name: "south", part: "wall", from: (-1.75, -2.875), to: (1.75, -2.875), thick_m: 0.25, foot_m: -0.45, top: At(2.475), openings: [(along_m: (1.25, 2.25), up_m: (0.9, 2.025))]),
+        // Each gable is a wall of its own on the one below: as one wall up to the roof, with a window in
+        // it, three of the boards' rests open under the house's own weight (MEASURED, #429), which the
+        // bake refuses.
+        Wall(name: "north/gable", part: "wall", from: (-1.75, 2.875), to: (1.75, 2.875), thick_m: 0.25, foot_m: 2.475, top: Under("roof")),
+        Wall(name: "south/gable", part: "wall", from: (-1.75, -2.875), to: (1.75, -2.875), thick_m: 0.25, foot_m: 2.475, top: Under("roof")),
+        Wall(name: "east/plate", part: "plate", from: (1.875, -3.0), to: (1.875, 3.0), thick_m: 0.25, foot_m: 2.475, top: Under("roof")),
+        Wall(name: "west/plate", part: "plate", from: (-1.875, -3.0), to: (-1.875, 3.0), thick_m: 0.25, foot_m: 2.475, top: Under("roof")),
+        // No rafters: every board bears on a plate or the gables, since one laid wholly past the
+        // plate would hang by its neighbour's edge nails alone.
+        Roof(
+            name: "roof", from: (0.0, -3.0), to: (0.0, 3.0), across_m: 4.0, eaves_m: 2.575, pitch: (3, 4),
+            ends: (Gable, Gable), past_m: (0.08, 0.3), layers: [(part: "board", thick_m: 0.05)],
+        ),
+    ],
+    joins: [
+        (parts: ("wall", "wall"), by: "mortared"),
+        // Each plate bedded on its long wall, the gable walls laid up against its ends.
+        (parts: ("wall", "plate"), by: "mortared"),
+        (parts: ("board", "plate"), by: "plank_nailed_along"),
+        (parts: ("board", "board"), by: "plank_edge_nailed"),
+        // The roof laid on the gables' rakes, nothing fixing it there.
+        (parts: ("board", "wall"), by: "resting"),
+    ],
+)

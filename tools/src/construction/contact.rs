@@ -8,7 +8,7 @@
 
 use glam::{DVec2, DVec3};
 
-use super::geom::{Face, Polyhedron, area, centroid, clip, plane_basis};
+use super::geom::{Face, Frame, Polyhedron, Prism, area, centroid, clip, plane_basis};
 
 /// Two faces oppose when their normals' dot product is within this of −1.
 const OPPOSED: f64 = 1.0e-9;
@@ -46,8 +46,9 @@ fn flat(face: &Face, (e1, e2): (DVec3, DVec3)) -> Vec<DVec2> {
         .collect()
 }
 
-/// The overlap of `a`'s face and `b`'s opposed coplanar face, as `(area, centroid)`.
-fn overlap(fa: &Face, fb: &Face) -> Option<(f64, DVec3)> {
+/// What `a`'s face and `b`'s opposed face share seen along their normals, in the basis of `a`'s
+/// plane; `None` where it is no joint's size.
+fn shared(fa: &Face, fb: &Face) -> Option<Vec<DVec2>> {
     let basis = plane_basis(fa.normal);
     let mut shared = flat(fa, basis);
     // `b`'s corners run counter-clockwise about its own normal, `−n`: clockwise here.
@@ -64,11 +65,63 @@ fn overlap(fa: &Face, fb: &Face) -> Option<(f64, DVec3)> {
             return None;
         }
     }
-    let size = area(&shared);
-    (size > MIN_AREA_M2).then(|| {
-        let c = centroid(&shared);
-        (size, basis.0 * c.x + basis.1 * c.y + fa.normal * fa.offset)
-    })
+    (area(&shared) > MIN_AREA_M2).then_some(shared)
+}
+
+/// The overlap of `a`'s face and `b`'s opposed coplanar face, as `(area, centroid)`.
+fn overlap(fa: &Face, fb: &Face) -> Option<(f64, DVec3)> {
+    let shared = shared(fa, fb)?;
+    let (basis, c) = (plane_basis(fa.normal), centroid(&shared));
+    let at = basis.0 * c.x + basis.1 * c.y + fa.normal * fa.offset;
+    Some((area(&shared), at))
+}
+
+/// The first two of `solids`, of those `apart` names, that miss each other by less than `within` (m),
+/// and by how much: a face of one looks at a face of the other over a gap that is no joint, some of
+/// it held by no third solid.
+pub fn near_miss(
+    solids: &[&Polyhedron],
+    apart: impl Fn(usize, usize) -> bool,
+    within: f64,
+) -> Option<(usize, usize, f64)> {
+    let faces: Vec<Vec<Face>> = solids.iter().map(|solid| solid.faces()).collect();
+    let bounds: Vec<(DVec3, DVec3)> = solids.iter().map(|solid| solid.bounds()).collect();
+    let near = |a: usize, b: usize| {
+        let (lo, hi) = (bounds[a].0.max(bounds[b].0), bounds[a].1.min(bounds[b].1));
+        (lo - hi).max_element() < within
+    };
+    // What two faces' overlap spans up to the other face, less what the other solids hold of it.
+    let open = |(a, fa): (usize, &Face), b: usize, gap: f64, profile: Vec<DVec2>| {
+        let (u, v) = plane_basis(fa.normal);
+        let origin = fa.normal * fa.offset;
+        let room = Prism {
+            frame: Frame { origin, u, v },
+            profile,
+            near: 0.0,
+            far: gap,
+        };
+        let others = (0..solids.len()).filter(|&c| c != a && c != b);
+        let left = others.fold(vec![room.solid()], |left, c| {
+            (left.iter())
+                .flat_map(|part| part.around(solids[c], [fa.normal; 2]))
+                .collect()
+        });
+        left.iter().map(Polyhedron::volume).sum::<f64>() > MIN_AREA_M2 * gap
+    };
+    let pairs = (0..solids.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
+    pairs
+        .filter(|&(a, b)| apart(a, b) && near(a, b))
+        .find_map(|(a, b)| {
+            (faces[a].iter())
+                .flat_map(|fa| faces[b].iter().map(move |fb| (fa, fb)))
+                .filter(|(fa, fb)| fa.normal.dot(fb.normal) <= -1.0 + OPPOSED)
+                .map(|(fa, fb)| (fa, fb, -(fa.offset + fb.offset)))
+                .filter(|(.., gap)| (COPLANAR_M..within).contains(gap))
+                .find(|&(fa, fb, gap)| {
+                    shared(fa, fb).is_some_and(|profile| open((a, fa), b, gap, profile))
+                })
+                .map(|(.., gap)| (a, b, gap))
+        })
 }
 
 /// Every joint between `chunks`, ordered by `(a, b)`. Pairs whose bounds overlap are swept along
@@ -175,6 +228,36 @@ mod tests {
         assert_eq!(feet[0].chunk, 0);
         assert!((feet[0].area - 2.0).abs() < 1e-14);
         assert!((feet[0].centroid - DVec3::new(1.0, 0.0, 0.5)).length() < 1e-14);
+    }
+
+    /// A NEAR MISS IS A GAP THE TWO FACES SEE EACH OTHER OVER: a box 20 mm over another is one, until
+    /// a board fills all of the gap; a board over half of it leaves the rest, a box farther off than
+    /// the limit is apart, one that touches is joined, and one that leans away has no gap to
+    /// measure. The bake relies on it to tell a plate that stops short of its wall from a layer
+    /// between two others, and a wall from the slope over it. Mutants: a slanted face measured as one
+    /// that looks straight on, a gap filled in part or whole read as the other, a joint read as a
+    /// gap. Expectations DERIVED by hand.
+    #[test]
+    fn a_near_miss_is_a_gap_two_faces_see_each_other_over() {
+        let slab = |lo: f64, hi: f64, wide: f64| {
+            cuboid(DVec3::new(0.0, lo, 0.0), DVec3::new(wide, hi, 1.0))
+        };
+        let (under, over) = (slab(0.0, 1.0, 1.0), slab(1.02, 2.0, 1.0));
+        let missed = |solids: &[&Polyhedron]| near_miss(solids, |_, _| true, 0.05);
+        let (a, b, gap) = missed(&[&under, &over]).expect("they face each other");
+        assert_eq!((a, b), (0, 1));
+        assert!((gap - 0.02).abs() < 1e-12);
+        assert_eq!(near_miss(&[&under, &over], |_, _| false, 0.05), None);
+        assert_eq!(missed(&[&under, &over, &slab(1.0, 1.02, 1.0)]), None);
+        assert!(missed(&[&under, &over, &slab(1.0, 1.02, 0.5)]).is_some());
+        assert_eq!(missed(&[&under, &slab(1.05, 2.0, 1.0)]), None);
+        let touching = slab(1.0 + COPLANAR_M / 2.0, 2.0, 1.0);
+        assert_eq!(missed(&[&under, &touching]), None);
+        // Its slope stands 0.44 m or more over the box, though the two planes' offsets differ by 20 mm.
+        let leaning = cuboid(DVec3::new(-0.5, 1.0, 0.0), DVec3::new(1.0, 2.0, 1.0))
+            .clip(DVec3::new(1.0, -1.0, 0.0).normalize(), -1.02)
+            .unwrap();
+        assert_eq!(missed(&[&under, &leaning]), None);
     }
 
     /// CELLS CUT FROM ONE SOLID ACCOUNT FOR ALL OF IT: a box split by oblique planes into cells,

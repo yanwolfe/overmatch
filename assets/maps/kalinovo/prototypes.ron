@@ -18,7 +18,7 @@
     // that block for its keys only.
     "village_hall": Construction(asset: "hall_1"),
     // The proving ground: plain test walls in a row on the level ground about (80, -50), each a
-    // construction of its own (`tools/constructions/wall_*.wall.ron`), placed by hand as the hall is
+    // construction of its own (`tools/constructions/wall_*.building.ron`), placed by hand as the hall is
     // and driven through by `scripts/perf/proving/`'s passes.
     "wall_brick_double": Construction(asset: "wall_brick_double"),
     "wall_brick": Construction(asset: "wall_brick"),

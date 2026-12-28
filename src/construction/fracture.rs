@@ -922,8 +922,8 @@ impl Block {
     /// (`ConvexPolyhedron::from_convex_hull`, what `Collider::convex_hull` builds and the view
     /// draws), each bounded by its supporting plane, through the corner farthest along its normal.
     /// A face is the library's topology, never a comparison of plane offsets, so the verdict and
-    /// the faces move with the corners. `None` unless the corners are finite and bound a closed
-    /// solid ([`Self::is_solid`]).
+    /// the faces move with the corners; its normal is fitted to all its corners ([`fitted`]).
+    /// `None` unless the corners are finite and bound a closed solid ([`Self::is_solid`]).
     pub fn hull(points: Vec<Vec3>) -> Option<Self> {
         if !points.iter().all(|p| p.is_finite()) {
             return None;
@@ -940,13 +940,14 @@ impl Block {
                     .iter()
                     .map(|&index| index as usize)
                     .collect();
+                let normal = fitted(&points, &ring)?;
                 let offset = points
                     .iter()
-                    .map(|p| face.normal.dot(*p))
+                    .map(|p| normal.dot(*p))
                     .fold(f32::NEG_INFINITY, f32::max);
-                ((face.normal, offset), ring)
+                Some(((normal, offset), ring))
             })
-            .unzip();
+            .collect::<Option<_>>()?;
         let min = points.iter().fold(Vec3::INFINITY, |a, b| a.min(*b));
         let max = points.iter().fold(Vec3::NEG_INFINITY, |a, b| a.max(*b));
         let block = Self {
@@ -1285,6 +1286,23 @@ impl Matter {
         let trace = about.x_axis.x + about.y_axis.y + about.z_axis.z;
         DMat3::from_diagonal(DVec3::splat(trace)) - about
     }
+}
+
+/// The unit normal of the face whose corners are `ring` of `points`, counter-clockwise about it: the
+/// face's area vector, all its corners weighed. The collision library's own is one triangle's of the
+/// face, and where a cut passes 0.3 mm from a corner that triangle's, of corners rounded to a
+/// micrometre, puts the plane of a face half a metre wide 1.5 mm off at its far end (DERIVED), past
+/// [`ON_PLANE`]. `None` for a face of no area.
+fn fitted(points: &[Vec3], ring: &[usize]) -> Option<Vec3> {
+    let first = points[*ring.first()?].as_dvec3();
+    let area: DVec3 = ring
+        .windows(2)
+        .map(|side| {
+            let [from, to] = [side[0], side[1]].map(|k| points[k].as_dvec3() - first);
+            from.cross(to)
+        })
+        .sum();
+    Some(area.try_normalize()?.as_vec3())
 }
 
 /// What the ground leaves of a block ([`Block::above`]).
@@ -2731,6 +2749,50 @@ mod tests {
         block.planes.pop();
         block.rings.pop();
         assert!(!block.is_solid());
+    }
+
+    /// The game's environment destruction: A FACE'S PLANE HOLDS ALL ITS CORNERS, however near two of
+    /// them lie. Each joint finds its chunk's face by that plane, and a kind is refused where one does
+    /// not. Mutant: the plane of one triangle of the face, which two corners close together tilt.
+    /// Fixture: a chunk cut from the end of a tree's trunk, two corners 0.3 mm apart, in every
+    /// order that starts elsewhere, since the order decides which triangle the library takes.
+    #[test]
+    fn a_face_s_plane_holds_all_its_corners() {
+        let mut points = [
+            [-0.248456, 4.379919, -0.277409],
+            [-0.350425, 4.37029, -0.319236],
+            [-0.521345, 4.358137, -0.240014],
+            [-0.536907, 4.358981, -0.159728],
+            [-0.470976, 4.365544, -0.120043],
+            [-0.29935, 3.979344, -0.329352],
+            [-0.27782, 3.32547, -0.114446],
+            [-0.38359, 3.158944, -0.262323],
+            [-0.442342, 3.430034, -0.244549],
+            [-0.452769, 3.460547, -0.20382],
+            [-0.364849, 3.038704, -0.195885],
+            [-0.238146, 4.229369, -0.285074],
+            [-0.270791, 3.394518, -0.120198],
+            [-0.248041, 4.376831, -0.277484],
+            [-0.248354, 4.379934, -0.277165],
+            [-0.240802, 4.284015, -0.281854],
+            [-0.293014, 4.379092, -0.169022],
+            [-0.276774, 3.972908, -0.150796],
+        ]
+        .map(Vec3::from_array)
+        .to_vec();
+        for _ in 0..points.len() {
+            points.rotate_left(1);
+            let block = Block::hull(points.clone()).expect("a solid chunk");
+            for ((normal, offset), ring) in block.planes.iter().zip(&block.rings) {
+                for &k in ring {
+                    let off = normal.dot(block.points[k]) - offset;
+                    assert!(
+                        off.abs() < ON_PLANE / 10.0,
+                        "{normal}: a corner {off} m off"
+                    );
+                }
+            }
+        }
     }
 
     /// The game's construction destruction law reads the same solid with redundant points: face

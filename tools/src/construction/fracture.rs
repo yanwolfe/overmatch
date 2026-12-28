@@ -87,19 +87,12 @@ pub enum Pattern {
     Lengths(Lengths),
 }
 
-/// Cells through the depth (module doc).
+/// Cells through the depth (module doc): appearance and resolution, never strength.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Planar {
     /// The axis every cut runs along: a wall's thickness, unit.
     pub depth: DVec3,
-    pub rule: PlanarRule,
-}
-
-/// Where planar cuts fall (module doc): appearance and resolution, never strength.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlanarRule {
     /// The site grid's square, m.
     pub pitch_m: Choice<f64>,
     /// The share of squares that keep their site, in `(0, 1]`.
@@ -139,7 +132,8 @@ pub fn grain(frame: SurfaceFrame) -> DVec3 {
 /// rounding, far below any visible skew of the cut).
 const UNIT: f64 = 1.0e-9;
 
-fn positive(name: &str, value: f64) -> Result<(), String> {
+/// Refuses a value of that name that is not finite and above zero.
+pub(super) fn positive(name: &str, value: f64) -> Result<(), String> {
     (value.is_finite() && value > 0.0)
         .then_some(())
         .ok_or_else(|| format!("{name} {value} is not finite and positive"))
@@ -150,13 +144,7 @@ impl Pattern {
     /// field.
     pub fn check(&self) -> Result<(), String> {
         match self {
-            Self::Planar(planar) => {
-                let depth = planar.depth;
-                if !(depth.is_finite() && (depth.length() - 1.0).abs() <= UNIT) {
-                    return Err(format!("Planar depth {depth} is not a unit axis"));
-                }
-                planar.rule.check()
-            }
+            Self::Planar(planar) => planar.check(),
             Self::Cells(cells) => cells.check(),
             Self::Lengths(lengths) => lengths.check(),
         }
@@ -188,10 +176,14 @@ impl Cells {
     }
 }
 
-impl PlanarRule {
-    /// Refuses a pitch that is not finite and positive, a share outside `(0, 1]` or a value with
-    /// no reason, naming the field.
+impl Planar {
+    /// Refuses a depth that is no unit axis, a pitch that is not finite and positive, a share outside
+    /// `(0, 1]` or a value with no reason, naming the field.
     pub fn check(&self) -> Result<(), String> {
+        let depth = self.depth;
+        if !(depth.is_finite() && (depth.length() - 1.0).abs() <= UNIT) {
+            return Err(format!("Planar depth {depth} is not a unit axis"));
+        }
         self.pitch_m.check("Planar pitch_m")?;
         self.keep_share.check("Planar keep_share")?;
         positive("Planar pitch_m", self.pitch_m.0)?;
@@ -275,10 +267,10 @@ pub(super) fn stretched(piece: &Piece, sites: &[DVec3], rule: &Cells) -> Vec<Pol
 /// `pitch_m` across the depth, a point drawn in it on the solid's mid-depth plane, kept at
 /// `keep_share` where it lies inside; `asset` and the piece's name seed every draw.
 pub(super) fn planar_sites(piece: &Piece, asset: &str, planar: &Planar) -> Vec<DVec3> {
-    let (solid, Planar { depth, rule }) = (&piece.solid, planar);
-    let (pitch, keep) = (rule.pitch_m.0, rule.keep_share.0);
-    let (e1, e2) = plane_basis(*depth);
-    let (near, far) = solid.extent(*depth);
+    let (solid, depth) = (&piece.solid, planar.depth);
+    let (pitch, keep) = (planar.pitch_m.0, planar.keep_share.0);
+    let (e1, e2) = plane_basis(depth);
+    let (near, far) = solid.extent(depth);
     let mut sites = Vec::new();
     for i in squares(solid, e1, pitch) {
         for j in squares(solid, e2, pitch) {
@@ -286,7 +278,7 @@ pub(super) fn planar_sites(piece: &Piece, asset: &str, planar: &Planar) -> Vec<D
             let mut stream = Stream::new(&[asset, &piece.name, "planar", &square[0], &square[1]]);
             let site = e1 * ((i as f64 + stream.unit()) * pitch)
                 + e2 * ((j as f64 + stream.unit()) * pitch)
-                + *depth * (0.5 * (near + far));
+                + depth * (0.5 * (near + far));
             if stream.unit() < keep && inside(solid, site) {
                 sites.push(site);
             }
