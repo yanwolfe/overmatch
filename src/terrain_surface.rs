@@ -21,7 +21,7 @@ use bevy::math::Vec3;
 use serde::Deserialize;
 
 use crate::assets::require_text;
-use crate::checked::{Albedo, Amount, Positive, Share};
+use crate::checked::{Albedo, Amount, Part, Positive, Share, Span};
 use crate::provenance::{Sourced, from_shipped_str};
 
 static SURFACE: LazyLock<TerrainSurface> = LazyLock::new(|| read(&crate::assets::asset_root()).1);
@@ -90,8 +90,8 @@ pub(crate) struct Pack {
 }
 
 impl Pack {
-    /// The mean albedo when dry, linear, of the earth that a strike or a muzzle blast lifts from this
-    /// ground.
+    /// The mean albedo, linear, of the earth that a strike or a muzzle blast lifts from this ground in a
+    /// dry match.
     pub(crate) fn soil(&self) -> Vec3 {
         match self.pattern {
             Pattern::Tufts { soil } => soil.0.0,
@@ -105,22 +105,78 @@ impl Pack {
 #[serde(deny_unknown_fields)]
 pub(crate) enum Pattern {
     Plain,
-    /// Ploughed, the way the map's ploughing picture says. Its clods break up the snow's edge near by; from
-    /// afar their spread stands in for them.
+    /// Ploughed, the way the map's ploughing picture says; one pack at most is. The crevices in its picture
+    /// break up the snow's edge near by; from afar their spread stands in for them.
     Furrows {
         /// How far the picture of ambient occlusion spreads about [`Pack::occlusion`].
-        clods: Sourced<Amount>,
+        crevices: Sourced<Amount>,
         /// The width of a pixel, m, that leaves half of that spread's square to see.
-        clods_m: Sourced<Positive>,
+        crevices_m: Sourced<Positive>,
+        clods: Clods,
     },
     /// Grown over: last year's grass stands in tufts and lies light or dark, where the map's picture of its
     /// straw says.
     Tufts {
-        /// The mean albedo of the earth under the grass when dry.
+        /// The mean albedo of the earth under the grass in a dry match.
         soil: Sourced<Albedo>,
     },
     /// Bare, but dry or damp as the grass beside it is: light or dark where the same picture says.
     Toned,
+}
+
+/// What the plough turned up, drawn from two sizes of noise that never repeats: high in the middle of a clod
+/// and low in the gaps round it. A place STANDS as high as the two say by their shares, on the noise's scale of 0
+/// to 1, less the mean.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Clods {
+    pub(crate) wide_m: Sourced<Positive>,
+    /// Under `wide_m`.
+    pub(crate) small_m: Sourced<Positive>,
+    pub(crate) small_share: Sourced<Share>,
+    /// At most [`MAX_ROUNDING`]. Above 0, for a sharp fold has no slope at its bottom.
+    pub(crate) rounding: Sourced<Positive>,
+    /// Metres of height to 1 of the noise's scale: the slope the light falls on. The ground itself is level.
+    pub(crate) height_m: Sourced<Amount>,
+    /// How low a place stands that is wholly dark, and one that is clear, within -1..=1.
+    pub(crate) gaps: Sourced<Span>,
+    pub(crate) gaps_dark: Sourced<Share>,
+    pub(crate) light: FieldLight,
+}
+
+/// How light and dark the places of a ploughed field are, whose mean is [`Pack::albedo`].
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FieldLight {
+    /// Under 1, so no place is black.
+    pub(crate) swing: Sourced<Part>,
+    pub(crate) clods: Sourced<Amount>,
+    pub(crate) crevices: Sourced<Amount>,
+    pub(crate) furrows: Sourced<Amount>,
+}
+
+/// Resolution: the most a clod's gap may be rounded. Rounder than half of the noise's scale there is no gap left
+/// to see, and the mean height that the ground's look works out is fitted no further.
+const MAX_ROUNDING: f32 = 0.5;
+
+impl Clods {
+    /// Refuse, in `file` under the field `at`, what no number's own type can.
+    fn admit(&self, file: &str, at: &str) -> Result<(), String> {
+        let (wide_m, small_m, rounding) = (self.wide_m.0.0, self.small_m.0.0, self.rounding.0.0);
+        let Span { low, high, .. } = self.gaps.0;
+        if small_m >= wide_m {
+            let domain = "0 to `wide_m`, neither included";
+            return Err(outside(file, &format!("{at}.small_m"), &small_m, domain));
+        }
+        if rounding > MAX_ROUNDING {
+            let domain = format!("0 (not included) to {MAX_ROUNDING}");
+            return Err(outside(file, &format!("{at}.rounding"), &rounding, &domain));
+        }
+        if low < -1.0 || high > 1.0 {
+            return Err(outside(file, &format!("{at}.gaps"), &[low, high], "-1..1"));
+        }
+        Ok(())
+    }
 }
 
 /// The blend's tastes, which `terrain_blend.wesl` reads through `TerrainBlendParams`.
@@ -157,6 +213,16 @@ impl TerrainSurface {
         [&self.base, red, green, blue]
     }
 
+    /// The clods of the pack that is ploughed; none on a map that ploughs nothing.
+    pub(crate) fn clods(&self) -> Option<Clods> {
+        self.packs()
+            .into_iter()
+            .find_map(|pack| match pack.pattern {
+                Pattern::Furrows { clods, .. } => Some(clods),
+                Pattern::Plain | Pattern::Tufts { .. } | Pattern::Toned => None,
+            })
+    }
+
     /// Every pack's ground, in slot order.
     pub(crate) fn grounds(&self) -> [&str; 4] {
         self.packs().map(|pack| pack.ground.as_str())
@@ -170,7 +236,7 @@ impl TerrainSurface {
 
     /// The surface `text` holds, or why `file` is refused: a malformed file, a field missing or unknown,
     /// a number outside its domain, a pack that is not a plain folder name, a picture that would be
-    /// lightened too far, or a layer count other than the mask's three channels.
+    /// lightened too far, a layer count other than the mask's three channels, or a second ploughed pack.
     pub(crate) fn parse(file: &str, text: &str) -> Result<Self, String> {
         let raw: RawSurface = from_shipped_str(file, text)?;
         let base = raw.base.admit(file, "base")?;
@@ -188,11 +254,21 @@ impl TerrainSurface {
                     layers.len()
                 )
             })?;
-        Ok(Self {
+        let surface = Self {
             base,
             layers,
             blend: raw.blend,
-        })
+        };
+        let ploughed = (surface.packs().iter())
+            .filter(|pack| matches!(pack.pattern, Pattern::Furrows { .. }))
+            .count();
+        if ploughed > 1 {
+            return Err(format!(
+                "{file}: pattern: {ploughed} packs have `Furrows`, and the ground is drawn with the clods of \
+                 one; leave it to one"
+            ));
+        }
+        Ok(surface)
     }
 }
 
@@ -263,6 +339,9 @@ impl RawPack {
                 ),
             ));
         }
+        if let Pattern::Furrows { clods, .. } = &self.pattern.0 {
+            clods.admit(file, &format!("{at}.pattern.clods"))?;
+        }
         Ok(Pack {
             pack: self.pack,
             authored_m: self.authored_m.0.0,
@@ -302,6 +381,33 @@ pub(crate) mod tests {
     ),
 "#;
         format!("(base: {base}, layers: [{red}, {green}, {blue}],{look})")
+    }
+
+    /// FIXTURE DATA: a pattern of [`ploughed_text`].
+    const PLOUGHED: &str = r#"Furrows(
+        crevices: (0.15, Measured("fixture")),
+        crevices_m: (0.005, Measured("fixture")),
+        clods: (
+            wide_m: (0.4, Taste("fixture")),
+            small_m: (0.2, Taste("fixture")),
+            small_share: (0.4, Taste("fixture")),
+            rounding: (0.15, Taste("fixture")),
+            height_m: (0.1, Taste("fixture")),
+            gaps: ((-0.5, 0.1), Taste("fixture")),
+            gaps_dark: (0.6, Taste("fixture")),
+            light: (
+                swing: (0.5, Taste("fixture")),
+                clods: (2.4, Taste("fixture")),
+                crevices: (2.0, Taste("fixture")),
+                furrows: (0.4, Taste("fixture")),
+            ),
+        ),
+    )"#;
+
+    /// FIXTURE DATA: [`fixture_text`], its red layer ploughed.
+    pub(crate) fn ploughed_text() -> String {
+        let red = fixture_pack("red");
+        fixture_text().replacen(&red, &red.replacen("Plain", PLOUGHED, 1), 1)
     }
 
     /// FIXTURE DATA: [`fixture_text`], its base grown over on soil of albedo (0.1, 0.2, 0.3).
@@ -346,13 +452,16 @@ pub(crate) mod tests {
         assert_eq!(base.tint, Vec3::new(2.0, 0.5, 1.0));
     }
 
-    /// Each refusal names the field and the fix. Each case breaks one field of [`fixture_text`],
+    /// Each refusal names the field and the fix. Each case breaks one field of [`ploughed_text`],
     /// the first it finds, so a pack's field is the base's. What a number's own type refuses is
     /// [`crate::checked`]'s.
     #[test]
     fn a_surface_outside_its_domain_is_refused_naming_the_field() {
-        let valid = fixture_text();
+        let valid = ploughed_text();
         TerrainSurface::parse("f.ron", &valid).expect("the fixture is admitted");
+        let clods = "layers[0].pattern.clods";
+        let [small, rounding, gaps] =
+            ["small_m", "rounding", "gaps"].map(|field| format!("{clods}.{field}: "));
         let blue = format!(", {}", fixture_pack("blue"));
         for (field, from, to) in [
             ("base.pack: ", r#"pack: "base""#, r#"pack: "../x""#),
@@ -361,6 +470,10 @@ pub(crate) mod tests {
             ("base.albedo: ", "mean: ((0.5,", "mean: ((0.2,"),
             ("base.albedo: ", "mean: ((0.5,", "mean: ((0.0,"),
             ("layers: 2 declared", blue.as_str(), ""),
+            ("pattern: 2 packs", "Plain", PLOUGHED),
+            (small.as_str(), "small_m: (0.2,", "small_m: (0.4,"),
+            (rounding.as_str(), "rounding: (0.15,", "rounding: (0.6,"),
+            (gaps.as_str(), "gaps: ((-0.5,", "gaps: ((-1.5,"),
         ] {
             let text = valid.replacen(from, to, 1);
             assert_ne!(text, valid, "{field}: the fixture holds {from}");

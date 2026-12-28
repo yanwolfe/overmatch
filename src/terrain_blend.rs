@@ -30,8 +30,8 @@
 //!
 //! Every pack repeats at its authored size, a few metres, and that grid is visible across a map. Over
 //! the BLENDED packs the shader therefore lays patches of noise and, by what a pack is, straw ([`straw`]) or
-//! furrows; then what the weather left there: damp, pools and the last snow ([`look`]); and over it the straw
-//! that no tuft stands for ([`crate::grass`]). Its laws are the shader's.
+//! furrows and clods; then what the weather left there: damp, pools and the last snow ([`look`]); and over it
+//! the straw that no tuft stands for ([`crate::grass`]). Its laws are the shader's.
 //!
 //! # Track prints
 //!
@@ -83,7 +83,7 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
 
 /// What `ground` gives a muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the
 /// slot's painted weight times its [`crate::ground_types::DustResponse::erodibility`], less the share
-/// that water binds) and its soil when dry ([`Pack::soil`]). The shares sum to 0..=1, and to 0 on soaked
+/// that water binds) and its soil ([`Pack::soil`]). The shares sum to 0..=1, and to 0 on soaked
 /// ground.
 pub(crate) fn dust_sources(
     table: &GroundTypes,
@@ -340,8 +340,17 @@ pub(crate) struct TerrainBlendParams {
     pub snow_left: Vec4,
     /// `xy`: [`look::Patterns::share`], `z`: its `tone_crevices`, `w`: unused.
     pub pattern: Vec4,
-    /// [`look::Furrows`]: `x` furrows per metre, `y` `dark`, `z` `slope`, `w` `bend`.
+    /// [`look::Furrows`]: `x` furrows per metre, `y` `slope`, `z` `bend`, `w`: unused.
     pub furrow: Vec4,
+    /// [`crate::terrain_surface::Clods`], here and in the next three; 0 where nothing is ploughed. `xy` the
+    /// large and the small ones per metre, `zw` the share of each.
+    pub clod_sizes: Vec4,
+    /// `x` `rounding`, `y` its [`mean_fold`], `z` `height_m`, `w`: unused.
+    pub clod_shape: Vec4,
+    /// `xy` `gaps`, `z` `gaps_dark`, `w`: unused.
+    pub clod_gaps: Vec4,
+    /// Its `light`: `x` `swing`, `y` `clods`, `z` `crevices`, `w` `furrows`.
+    pub clod_light: Vec4,
     /// [`look::Water`]: `x` `track_gain`, `y` `damp_roughness`, `zw`: unused.
     pub wet: Vec4,
     /// `x` `narrow_gain`, `y` `small_gain`, `z` `crevice_gain`, `w`: unused.
@@ -363,10 +372,10 @@ pub(crate) struct TerrainBlendParams {
     pub snow_fray: Vec4,
     /// `x` `edge`, `y` `buries`, `z` [`look::FRAY_FINER`], `w` `furrow_north`.
     pub snow_edge: Vec4,
-    /// Per slot, of [`Pattern::Furrows`]: the variance that `clods` and the snow's `crevices` make, and
-    /// `clods_m`. Where nothing is ploughed, none and 1.
-    pub clods: Vec4,
-    pub clods_m: Vec4,
+    /// Per slot, of [`Pattern::Furrows`]: the variance that its `crevices` and the snow's make, and
+    /// `crevices_m`. Where nothing is ploughed, none and 1.
+    pub crevices: Vec4,
+    pub crevices_m: Vec4,
 }
 
 /// The terrain blend's half of [`TerrainMaterial`]: the packs' three arrays ([`PackMap`]), the map's
@@ -452,7 +461,7 @@ impl TerrainBlend {
 pub(crate) struct TerrainAblate {
     /// Defines `TERRAIN_NO_PATCHES`: no patches and no straw, which the other laws then read as none.
     pub patches: bool,
-    /// Defines `TERRAIN_NO_FURROWS`.
+    /// Defines `TERRAIN_NO_FURROWS`: no furrows and no clods.
     pub furrows: bool,
     /// Defines `TERRAIN_NO_WET`: no damp and no pools.
     pub wet: bool,
@@ -533,14 +542,25 @@ pub(crate) fn set_weather(
     params.snow_left = Vec4::from_array(packs.map(|pack| weather.snow_left * pack.keeps_snow));
 }
 
+/// How high the shader's clods stand on the mean, on their noise's scale: the mean of `sqrt(n² + rounding²)`
+/// over its noise `n` of -1 to 1. DERIVED: a fit to sums of that noise, within 0.002 for a `rounding` of 0.3 or
+/// less and 0.005 for the most a surface may state.
+fn mean_fold(rounding: f32) -> f32 {
+    rounding.hypot(0.357 + 0.11 * rounding)
+}
+
 /// Write the ground's `look` into `params`: laid over what `surface` says of its packs.
 fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &GroundLook) {
     let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
     let wearing =
         |worn: &dyn Fn(Pattern) -> bool| lane(&|pack| f32::from(u8::from(worn(pack.pattern))));
-    // How ploughed a pack is, the spread of its clods and the pixel that leaves half of it.
+    // How ploughed a pack is, the spread of its crevices and the pixel that leaves half of it.
     let ploughed = surface.packs().map(|pack| match pack.pattern {
-        Pattern::Furrows { clods, clods_m } => [1.0, clods.0.0, clods_m.0.0],
+        Pattern::Furrows {
+            crevices,
+            crevices_m,
+            ..
+        } => [1.0, crevices.0.0, crevices_m.0.0],
         Pattern::Plain | Pattern::Tufts { .. } | Pattern::Toned => [0.0, 0.0, 1.0],
     });
     let pair = |Span { low, high, .. }: Span, [z, w]: [f32; 2]| Vec4::new(low, high, z, w);
@@ -561,10 +581,28 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
     params.toned = params.tufted + wearing(&|pattern| pattern == Pattern::Toned);
     params.furrow = Vec4::new(
         1.0 / furrows.every_m.0.0,
-        furrows.dark.0.0,
         furrows.slope.0.0,
         furrows.bend.0.0,
+        0.0,
     );
+    if let Some(clods) = surface.clods() {
+        let (small, rounding) = (clods.small_share.0.0, clods.rounding.0.0);
+        params.clod_sizes = Vec4::new(
+            1.0 / clods.wide_m.0.0,
+            1.0 / clods.small_m.0.0,
+            1.0 - small,
+            small,
+        );
+        params.clod_shape = Vec4::new(rounding, mean_fold(rounding), clods.height_m.0.0, 0.0);
+        params.clod_gaps = pair(clods.gaps.0, [clods.gaps_dark.0.0, 0.0]);
+        let light = &clods.light;
+        params.clod_light = Vec4::new(
+            light.swing.0.0,
+            light.clods.0.0,
+            light.crevices.0.0,
+            light.furrows.0.0,
+        );
+    }
 
     let water = &look.water;
     params.damp_albedo = lane(&|pack| pack.damp_albedo);
@@ -602,9 +640,9 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         look::FRAY_FINER,
         snow.furrow_north.0.0,
     );
-    let clods = snow.crevices.0.0 * Vec4::from_array(ploughed.map(|[_, spread, _]| spread));
-    params.clods = clods * clods;
-    params.clods_m = Vec4::from_array(ploughed.map(|[.., pixel_m]| pixel_m));
+    let crevices = snow.crevices.0.0 * Vec4::from_array(ploughed.map(|[_, spread, _]| spread));
+    params.crevices = crevices * crevices;
+    params.crevices_m = Vec4::from_array(ploughed.map(|[.., pixel_m]| pixel_m));
 }
 
 /// What loose soil and what grows on it mirror, as a `StandardMaterial` takes it

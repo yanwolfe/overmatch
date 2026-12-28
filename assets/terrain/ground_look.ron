@@ -13,7 +13,6 @@
         ),
         furrows: (
             every_m: (0.95, Taste("furrows: metres from one to the next, wide enough to read from a tank")),
-            dark: (0.42, Taste("furrows: the share of the albedo a trough takes")),
             slope: (0.5, Taste("furrows: the slope of a furrow's side, as rise over run")),
             bend: (0.1, Taste("furrows: how far the narrow patches bend the line, in furrows, so it is not a ruler's")),
         ),

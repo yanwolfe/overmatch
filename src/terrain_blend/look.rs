@@ -111,7 +111,6 @@ pub(super) struct Patches {
 #[serde(deny_unknown_fields)]
 pub(super) struct Furrows {
     pub(super) every_m: Sourced<Positive>,
-    pub(super) dark: Sourced<Share>,
     pub(super) slope: Sourced<Amount>,
     pub(super) bend: Sourced<Amount>,
 }
@@ -177,7 +176,6 @@ pub(super) mod tests {
         ),
         furrows: (
             every_m: (1.0, Taste("fixture")),
-            dark: (0.4, Taste("fixture")),
             slope: (0.5, Taste("fixture")),
             bend: (0.1, Taste("fixture")),
         ),

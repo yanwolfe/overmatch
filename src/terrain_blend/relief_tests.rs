@@ -2,8 +2,6 @@
 //! WGSL rather than a Rust copy.
 
 use super::*;
-use crate::checked::of;
-use crate::provenance::Sourced;
 
 fn helpers() -> String {
     let source = include_str!("../../assets/shaders/terrain_blend.wesl");
@@ -128,14 +126,10 @@ fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
 /// and keeps no snow.
 fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
     let mut surface =
-        TerrainSurface::parse("surface", &crate::terrain_surface::tests::fixture_text())
+        TerrainSurface::parse("surface", &crate::terrain_surface::tests::ploughed_text())
             .expect("the fixture surface");
     surface.base.holds_water = 0.0;
     let [ploughed, _, mud] = &mut surface.layers;
-    ploughed.pattern = Pattern::Furrows {
-        clods: Sourced(of(0.15)),
-        clods_m: Sourced(of(0.005)),
-    };
     ploughed.keeps_snow = 1.0;
     mud.holds_water = 1.0;
     mud.keeps_snow = 0.0;
@@ -383,16 +377,16 @@ fn the_last_snows_share_of_the_ground_is_what_it_fades_to() {
     }
 }
 
-/// A PLOUGHED FIELD KEEPS ITS SHARE OF SNOW TOO, from where each clod is seen to where a furrow no longer is:
-/// what breaks up the snow there is its furrows, its clods and the fray, and each fades at a distance of its
+/// A PLOUGHED FIELD KEEPS ITS SHARE OF SNOW TOO, from where each crevice is seen to where a furrow no longer is:
+/// what breaks up the snow there is its furrows, its crevices and the fray, and each fades at a distance of its
 /// own. To within 0.03 of the field, for ground from bare to all its snow left, whose furrows run north and south,
-/// so that no side of them is in the shade, and nearly east and west. Mutants: the clods left out of what is lost,
+/// so that no side of them is in the shade, and nearly east and west. Mutants: the crevices left out of what is lost,
 /// which moves the share by 0.08; the furrows' troughs, by 0.06; their shaded sides, by 0.06.
 #[test]
 fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
     let params = look(0.0, 1.0);
-    let spread = params.clods.y.sqrt();
-    assert!(spread > 0.1, "the fixture has clods: {spread}");
+    let spread = params.crevices.y.sqrt();
+    assert!(spread > 0.1, "the fixture has crevices: {spread}");
     // Per way the furrows run and tenth of the snow left: the share under it with all three drawn whole, the
     // furrows half and none. The places stand on 64 phases of a furrow, 64 along each, and the crevices spread
     // evenly about their mean, by what a pixel of each width leaves to see of them.
@@ -407,8 +401,8 @@ fn a_ploughed_fields_share_of_snow_is_what_it_fades_to() {
         let across = vec2(cos(angle), sin(angle));
         for (var seen = 0u; seen < 3u; seen++) {
             let pixel = widths[seen];
-            let left = blend.clods_m.y / (pixel + blend.clods_m.y);
-            let deepest = sqrt(3.0 * blend.clods.y * left) / blend.snow_keeps.w;
+            let left = blend.crevices_m.y / (pixel + blend.crevices_m.y);
+            let deepest = sqrt(3.0 * blend.crevices.y * left) / blend.snow_keeps.w;
             var share = 0.0;
             for (var i = 0u; i < 4096u; i++) {
                 let along = i / 64u;
@@ -611,30 +605,80 @@ fn straw_holds_its_ground_on_its_tufts() {
     }
 }
 
-/// A FIELD KEEPS ITS COLOUR FROM NEAR TO FAR. Furrows too fine for the pixels are drawn as their mean,
-/// so that mean, over one furrow, must be what a near field averages to, its albedo and its slope: otherwise
-/// a ring of another colour walks ahead of the player.
+/// A PLOUGHED FIELD IS ITS PACK'S COLOUR FROM NEAR TO FAR: what its furrows, clods and crevices give the light
+/// of one place they take from another, and its gaps take as much of the sky's light on the mean where they are
+/// too fine to draw, or pressed flat; else a ring of another colour walks ahead of the player, and a pond
+/// mirrors another field than the one beside it. For gaps from sharp to as round as a surface may state.
+/// Mutants: the clods' mean height that of another rounding; the edge of the gaps' dark not widened by what is
+/// lost, which moves it by 0.05.
 #[test]
-fn a_furrows_mean_is_what_it_fades_to() {
-    // The mean over one furrow, drawn whole, half and not at all.
-    let body = "var widths = array(0.0, 0.375, 1.0); // Of a pixel, in furrows.
-    for (var drawn = 0u; drawn < 3u; drawn++) {
-        let pixel = vec2(widths[drawn] / blend.furrow.x, 0.0);
-        var mean = vec4(0.0);
-        for (var i = 0u; i < 256u; i++) {
-            let p = vec2((f32(i) + 0.5) / 256.0 / blend.furrow.x, 7.0);
-            let furrows = furrows_at(p, 0.0, 1.0, pixel, vec2(0.0), 0.0);
-            mean += vec4(furrow_gain(furrows), furrows.slope.x, abs(furrows.slope.x), 0.0) / 256.0;
+fn a_ploughed_field_is_its_packs_colour_from_near_to_far() {
+    for rounding in [0.05, 0.15, 0.5] {
+        let mut params = look(0.0, 0.0);
+        params.clod_shape.x = rounding;
+        params.clod_shape.y = mean_fold(rounding);
+        // The means over 64 places a side, with all drawn whole, the small clods half, the large ones half,
+        // none, and under a track: the gain of the albedo and of the occlusion, how far the ground leans, and
+        // how steep the clods are.
+        let means = evaluate_look(
+            "var widths = array( // Of a pixel, m.
+        0.0, 0.375 / blend.clod_sizes.y, 0.375 / blend.clod_sizes.x, 1.0 / blend.furrow.x, 0.0);
+    for (var seen = 0u; seen < 5u; seen++) {
+        let pixel = widths[seen];
+        let whole = select(1.0, 0.0, seen == 4u);
+        var gains = vec2(0.0);
+        var leans = vec2(0.0);
+        var steep = 0.0;
+        for (var i = 0u; i < 4096u; i++) {
+            let p = (vec2(f32(i % 64u), f32(i / 64u)) + 0.5) * 0.618;
+            let furrows = furrows_at(p, 0.3, 1.0, vec2(pixel, 0.0), vec2(0.0), 0.0);
+            let clods = clods_at(p, pixel, whole);
+            // Spread evenly about their mean, and too fine for any pixel but the first.
+            let crevice = select(0.0, (f32((i * 37u) % 64u) + 0.5) / 128.0 - 0.25, seen == 0u);
+            gains += vec2(field_gain(whole * furrows.wave, clods.stands, crevice), gaps_gain(clods)) / 4096.0;
+            let climbs = blend.clod_shape.z * clods.climbs;
+            leans += (whole * furrows.slope.xz - climbs) / 4096.0;
+            steep += length(climbs) / 4096.0;
         }
-        result[drawn] = mean;
-    }";
-    let means = evaluate_look(body, &look(0.0, 0.0), 3);
-    let (near, far) = (means[0], means[2]);
-    assert!(near[2] > 0.1 && far[2] == 0.0, "{near:?} fades to {far:?}");
-    for mean in &means {
-        assert!((mean[0] - far[0]).abs() < 1e-4, "albedo: {means:?}");
-        assert!(mean[1].abs() < 1e-4, "slope: {means:?}");
+        result[seen] = vec4(gains, length(leans), steep);
+    }",
+            &params,
+            5,
+        );
+        let (near, far) = (means[0], means[3]);
+        assert!(near[3] > 0.05 && far[3] == 0.0, "{near:?} fades to {far:?}");
+        assert!(far[1] < 0.98, "the gaps are dark: {means:?}");
+        for [albedo, occlusion, leans, _] in &means {
+            assert!((albedo - 1.0).abs() < 0.02, "{rounding}: {means:?}");
+            assert!((occlusion - far[1]).abs() < 0.02, "{rounding}: {means:?}");
+            assert!(*leans < 0.02, "{rounding}: {means:?}");
+        }
     }
+}
+
+/// THE SUN LIGHTS THE SIDE OF A CLOD THAT LOOKS AT IT: the slope that leans the ground's normal is how fast the
+/// height that lightens and darkens it climbs, along X and along Z. Mutants: the small clods' lattice turned and
+/// their slope not turned back; a slope that is the noise's and not its fold's, wrong on every other clod.
+#[test]
+fn a_clods_slope_is_how_fast_its_height_climbs() {
+    // Per place: the slope, then how far the height climbs over a millimetre along each axis.
+    let results = evaluate_look(
+        "let step = 0.0005;
+    for (var i = 0u; i < 64u; i++) {
+        let p = vec2(0.137, 0.061) * f32(i);
+        let x = clods_at(p + vec2(step, 0.0), 0.0, 1.0).stands - clods_at(p - vec2(step, 0.0), 0.0, 1.0).stands;
+        let z = clods_at(p + vec2(0.0, step), 0.0, 1.0).stands - clods_at(p - vec2(0.0, step), 0.0, 1.0).stands;
+        result[i] = vec4(clods_at(p, 0.0, 1.0).climbs, vec2(x, z) / (2.0 * step));
+    }",
+        &look(0.0, 0.0),
+        64,
+    );
+    for [x, z, climbs_x, climbs_z] in &results {
+        let near = (x - climbs_x).abs() < 0.1 && (z - climbs_z).abs() < 0.1;
+        assert!(near, "{results:?}");
+    }
+    let steep = results.iter().filter(|[x, z, ..]| x.hypot(*z) > 1.0);
+    assert!(steep.count() > 16, "{results:?}");
 }
 
 /// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers and

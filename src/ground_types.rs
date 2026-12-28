@@ -97,7 +97,7 @@ pub(crate) struct StrikeResponse {
 /// One painted ground's part in a strike, per [`GroundTypes::strike_sources`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StrikeSource {
-    /// Its soil's, when dry ([`crate::terrain_surface::Pack::soil`]).
+    /// Its soil's, in a dry match ([`crate::terrain_surface::Pack::soil`]).
     pub(crate) albedo: Vec3,
     pub(crate) sparks: bool,
 }

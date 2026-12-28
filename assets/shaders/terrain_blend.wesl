@@ -97,8 +97,17 @@ struct TerrainBlendParams {
     snow_left: vec4<f32>,
     // xy: `share`, z: `tone_crevices`. w: unused.
     pattern: vec4<f32>,
-    // x: furrows per metre, y: `dark`, z: `slope`, w: `bend`.
+    // x: furrows per metre, y: `slope`, z: `bend`. w: unused.
     furrow: vec4<f32>,
+    // The ploughed pack's clods (`terrain_surface::Clods`). xy: the large and the small ones per metre, zw: the
+    // share of each in how high a place stands.
+    clod_sizes: vec4<f32>,
+    // x: `rounding`, y: the mean height that makes, z: `height_m`. w: unused.
+    clod_shape: vec4<f32>,
+    // xy: `gaps`, z: `gaps_dark`. w: unused.
+    clod_gaps: vec4<f32>,
+    // The light and dark of that ground. x: `swing`, y: `clods`, z: `crevices`, w: `furrows`.
+    clod_light: vec4<f32>,
     // x: `track_gain`, y: `damp_roughness`. zw: unused.
     wet: vec4<f32>,
     // x: `narrow_gain`, y: `small_gain`, z: `crevice_gain`. w: unused.
@@ -122,10 +131,11 @@ struct TerrainBlendParams {
     // x: `edge`, y: `buries`, z: how many times finer each size of the fray is than the one before it,
     // w: `furrow_north`.
     snow_edge: vec4<f32>,
-    // The clods of ploughed ground, per slot: the variance they add to what keeps snow, and the width of a
-    // pixel (m) that leaves half of it to see. Where nothing is ploughed, no variance and a width above 0.
-    clods: vec4<f32>,
-    clods_m: vec4<f32>,
+    // The crevices in a ploughed pack's picture, per slot: the variance they add to what keeps snow, and the
+    // width of a pixel (m) that leaves half of it to see. Where nothing is ploughed, no variance and a width
+    // above 0.
+    crevices: vec4<f32>,
+    crevices_m: vec4<f32>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> blend: TerrainBlendParams;
@@ -198,19 +208,27 @@ const HASH_X: u32 = 0x9E3779B1u;
 const HASH_Z: u32 = 0x85EBCA77u;
 const HASH_MIX: u32 = 0xC2B2AE3Du;
 
-// Smooth value noise in -1..1, its mean 0: a lattice cell's four corners hashed, then interpolated on
-// a smoothstep so the field is continuous across cells. The hash is of whole numbers: a float one may
-// be rounded another way for the same corner in the next cell, which draws the cell's edge.
-fn patch_noise(p: vec2<f32>) -> f32 {
+// Smooth value noise at `p`. x: the noise, in -1..1, its mean 0, yz: how fast it climbs along each axis of `p`.
+// A lattice cell's four corners hashed, then interpolated on a smoothstep so the field is continuous across
+// cells. The hash is of whole numbers: a float one may be rounded another way for the same corner in the next
+// cell, which draws the cell's edge.
+fn noise_at(p: vec2<f32>) -> vec3<f32> {
     let cell = floor(p);
     let f = p - cell;
     let w = f * f * (3.0 - 2.0 * f);
+    let climbs = 6.0 * f * (1.0 - f);
     let at = vec2<u32>(vec2<i32>(cell)) * vec2(HASH_X, HASH_Z);
     var corners = (at.x + vec4(0u, HASH_X, 0u, HASH_X)) ^ (at.y + vec4(0u, 0u, HASH_Z, HASH_Z));
     corners = (corners ^ (corners >> vec4(15u))) * HASH_MIX;
     let values = vec4<f32>(corners >> vec4(16u)) / 32767.5 - 1.0;
     let sides = mix(values.xz, values.yw, w.x);
-    return mix(sides.x, sides.y, w.y);
+    let along_x = mix(values.y - values.x, values.w - values.z, w.y);
+    return vec3(mix(sides.x, sides.y, w.y), climbs * vec2(along_x, sides.y - sides.x));
+}
+
+// That noise alone.
+fn patch_noise(p: vec2<f32>) -> f32 {
+    return noise_at(p).x;
 }
 
 // How much of a pattern is drawn where a pixel spans `periods` of it: the whole to a quarter, none
@@ -387,18 +405,71 @@ fn furrows_at(
 ) -> Furrows {
     let across = vec2(cos(angle), sin(angle)) * blend.furrow.x;
     let drawn = shown(abs(dot(ddx, across)) + abs(dot(ddy, across)));
-    let counted = dot(p, across) + blend.furrow.w * bend;
+    let counted = dot(p, across) + blend.furrow.z * bend;
     let turn = fract(counted) * 2.0 * PI;
-    let fall = cos(turn) * blend.furrow.z * ploughed * drawn / blend.furrow.x;
+    let fall = cos(turn) * blend.furrow.y * ploughed * drawn / blend.furrow.x;
     let at = vec2(counted + 0.25, dot(p, vec2(-sin(angle), cos(angle))));
     return Furrows(
         ploughed, sin(turn) * drawn, drawn, vec3(across.x * fall, 0.0, across.y * fall), at,
-        sin(angle) * blend.furrow.z * ploughed);
+        sin(angle) * blend.furrow.y * ploughed);
 }
 
-// A furrow's albedo gain: linear in the wave, so its mean over a furrow is what it fades to.
-fn furrow_gain(furrows: Furrows) -> f32 {
-    return 1.0 - blend.furrow.y * furrows.ploughed * (0.5 + 0.5 * furrows.wave);
+// The clods between those furrows at one place.
+struct Clods {
+    // How high the place stands, on the noise's scale: above 0, the mean, on a clod and below it in a gap.
+    stands: f32,
+    // The variance of that which is not drawn.
+    lost: f32,
+    // How fast it climbs along world X and Z, per metre.
+    climbs: vec2<f32>,
+}
+
+// Resolution: the cosine and the sine by which the small clods' lattice is turned against the large ones', so
+// that no line of the one lies along the other.
+const CLODS_TURN: vec2<f32> = vec2(0.8, 0.6);
+
+// One size of clods, `per_m` of them to a metre, `drawn` of it, 0..1. x: how high world XZ `p` stands on it, yz:
+// how fast that climbs along `p`. A gap runs where the noise passes 0, so no two are alike and none comes again.
+fn clod_at(p: vec2<f32>, per_m: f32, drawn: f32) -> vec3<f32> {
+    if drawn <= 0.0 {
+        return vec3(0.0);
+    }
+    let noise = noise_at(p * per_m);
+    let high = length(vec2(noise.x, blend.clod_shape.x));
+    return drawn * vec3(high - blend.clod_shape.y, noise.yz * (noise.x / high * per_m));
+}
+
+// The clods at world XZ `p`, where a pixel is `pixel_m` wide, as far as they still lie there as the plough left
+// them, `whole` 0..1.
+fn clods_at(p: vec2<f32>, pixel_m: f32, whole: f32) -> Clods {
+    let per_m = blend.clod_sizes.xy;
+    let shares = blend.clod_sizes.zw;
+    let drawn = whole * vec2(shown(pixel_m * per_m.x), shown(pixel_m * per_m.y));
+    let turn = mat2x2<f32>(CLODS_TURN, vec2(-CLODS_TURN.y, CLODS_TURN.x));
+    let large = shares.x * clod_at(p, per_m.x, drawn.x);
+    let small = shares.y * clod_at(turn * p, per_m.y, drawn.y);
+    let rounding = blend.clod_shape.x;
+    let spread = PATCH_VARIANCE + rounding * rounding - blend.clod_shape.y * blend.clod_shape.y;
+    return Clods(large.x + small.x, spread * dot(shares * shares, 1.0 - drawn * drawn),
+        large.yz + small.yz * turn);
+}
+
+// A PLOUGHED FIELD IS ITS PACK'S ALBEDO FROM AFAR. This is the gain of one place of it: on a crest or a trough of
+// the furrows by their `wave`, as high as it `stands` among the clods and in a `crevice` of the picture. All
+// three are 0 on the mean and where they are too fine to draw, and the gain is 1 there and goes as far up as
+// down, so it is 1 on the mean too (DERIVED: within 0.01 for the shipped look).
+fn field_gain(wave: f32, stands: f32, crevice: f32) -> f32 {
+    let sways = dot(blend.clod_light.yzw, vec3(stands, -crevice, -wave));
+    return 1.0 + blend.clod_light.x * (2.0 * smoothstep(-1.0, 1.0, sways) - 1.0);
+}
+
+// What the gaps between the `clods` leave of the light of the sky. Where they are not drawn, as much as on the
+// mean.
+fn gaps_gain(clods: Clods) -> f32 {
+    let gaps = blend.clod_gaps;
+    let edge = widened(0.5 * (gaps.y - gaps.x), clods.lost);
+    let middle = 0.5 * (gaps.x + gaps.y);
+    return 1.0 - gaps.z * (1.0 - smoothstep(middle - edge, middle + edge, clods.stands));
 }
 
 // The ground as the light meets it.
@@ -522,7 +593,7 @@ fn snowy_ground(look: Look, place: Place) -> Look {
 
     // `lost` holds the spread of every patch, furrow and size of the fray too fine to draw, so a field keeps
     // its share of snow from near to far. The straw needs no part in it: what lies in its gaps and on its
-    // tufts is mixed by the share of each, whose mean the mips keep. Of the crevices it holds the clods of
+    // tufts is mixed by the share of each, whose mean the mips keep. Of the crevices it holds those of
     // ploughed ground alone: they break up the snow's edge on a ridge near by, and without them the ridges
     // stand out of it from afar as rows of black dashes. In the straw the same term would draw every patch
     // from some metres on as mist. Their part of the share is small, 0.005 of a field at most on any slope
@@ -530,12 +601,12 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     // either, which is left out: 0.02 of a field at most.
     let kept_by_patches = blend.snow_patches.xyz * blend.snow_patches.xyz;
     // Of the ploughed packs here, each by its share of them.
-    let clods = dot(place.ground, blend.clods * place.pixel / (place.pixel + blend.clods_m))
+    let crevices = dot(place.ground, blend.crevices * place.pixel / (place.pixel + blend.crevices_m))
         / max(dot(place.ground, blend.ploughed), 1e-6);
     let lost = dot(kept_by_patches, place.patches.lost)
         + PATCH_VARIANCE * (dot(blend.snow_fray.xyz, blend.snow_fray.xyz) - dot(fray, fray))
         + 0.5 * (trough * trough + shade * shade) * (1.0 - place.furrows.shown * place.furrows.shown)
-        + place.furrows.ploughed * clods;
+        + place.furrows.ploughed * crevices;
     let edge = blend.snow_edge.x;
     let half = widened(edge, lost);
     let bar = 1.0 - left + edge;
@@ -915,8 +986,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     blended_albedo *= patch_gain(patches.value.xy, grown);
 }
 
-    // The furrows. A track flattens their shape and leaves the soil as dark as they are on the mean, so
-    // that from afar it is told from the field beside it by the track's own look.
+    // The furrows and their clods. A track flattens both and leaves the soil as light and dark as they are on the
+    // mean, so that from afar it is told from the field beside it by the track's own look.
     var furrows = Furrows();
 @if(!TERRAIN_NO_FURROWS) {
     let ploughed = pattern_share(dot(shows, blend.ploughed));
@@ -924,10 +995,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let texel = vec2<i32>(mask_uv * vec2<f32>(textureDimensions(ploughing_texture)));
         let angle = textureLoad(ploughing_texture, texel, 0).r * PI;
         furrows = furrows_at(world_xz, angle, ploughed, ddx_xz, ddy_xz, patches.value.y);
-        furrows.wave *= 1.0 - footprint;
-        furrows.slope *= 1.0 - footprint;
-        blended_albedo *= furrow_gain(furrows);
-        depth_slope += furrows.slope;
+        let whole = 1.0 - footprint;
+        furrows.wave *= whole;
+        furrows.slope *= whole;
+        let clods = clods_at(world_xz, pixel, whole);
+        blended_albedo *= mix(1.0, field_gain(furrows.wave, clods.stands, crevice), ploughed);
+        blended_occlusion *= mix(1.0, gaps_gain(clods), ploughed);
+        // The prints' slope is of a depth, so what climbs is taken from it.
+        depth_slope += furrows.slope
+            - ploughed * blend.clod_shape.z * vec3(clods.climbs.x, 0.0, clods.climbs.y);
     }
 }
 
