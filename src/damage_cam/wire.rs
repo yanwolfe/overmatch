@@ -53,12 +53,11 @@
 //! The shooter's projection holds no component this shot's doses do not name: an unreached
 //! component draws as neutral layout from tank data, so no HP of it, and nothing that depends on
 //! it, leaves the authority toward the shooter. A reached component carries what its pool held at
-//! the shot and what it lost, the record of what the shot found. The kill and its reason are
-//! public (every client reads them in the tank status), so the attribution rides every projection.
-//! The victim gets its own tank's full record; a killed victim also gets the kill cam's lesson
-//! ([`Audience`]). A combatant in both roles gets one message, the victim's: its own round struck
+//! the shot and what it lost, the record of what the shot found. The victim gets its own tank's
+//! full record. A combatant in both roles gets one message, the victim's: its own round struck
 //! it, once that round has cleared its source's box, or a round fired by one life struck its next.
-//! Nobody else gets anything.
+//! Nobody else gets anything. No record says that its shot knocked the tank out: the tank's own
+//! player reads that from [`crate::damage::KnockoutHit`], which names the record.
 //!
 //! # Encoded sizes
 //!
@@ -111,7 +110,7 @@ use crate::bake::TankGeometry;
 use crate::ballistics::spall_cone::{
     BALL_EXPONENT, BurstFields, ConeShape, FieldDescriptor, FieldLaw, Spread,
 };
-use crate::damage::{FunctionRole, KnockoutReason};
+use crate::damage::FunctionRole;
 use crate::fingerprint::{FNV_OFFSET_BASIS, fingerprint_field, fnv1a_64};
 use crate::rounds::RoundRegistry;
 use crate::spec::{TankSpec, VolumeSpec};
@@ -652,9 +651,6 @@ pub(crate) enum Audience {
     Shooter,
     /// The struck tank's own player: its full record.
     Victim,
-    /// The struck tank's own player, killed by this shot: its full record and the kill cam's
-    /// lesson.
-    KilledVictim,
 }
 
 /// The pen cam's explanation of one shot's encounter with one tank, as one recipient receives it.
@@ -711,7 +707,6 @@ struct Record {
     end: WireEnd,
     doses: Vec<WireDose>,
     components: Vec<WireComponent>,
-    killed: Option<KnockoutReason>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -907,23 +902,13 @@ impl BuiltExplanation {
         })
     }
 
-    /// Who gets what: the struck tank's combatant its full record (with the kill cam's lesson when
-    /// this shot killed it), the shooter this shot's outcome without an unreached component, one
-    /// message per combatant, the victim's where the two are one. Nobody else is listed.
+    /// Who gets what: the struck tank's combatant its full record, the shooter this shot's outcome
+    /// without an unreached component, one message per combatant, the victim's where the two are
+    /// one. Nobody else is listed.
     pub(crate) fn projections(&self) -> Vec<(CombatantId, ShotExplanation)> {
         let victim = self.full.struck.combatant;
         let shooter = self.full.shot.combatant;
-        let mut out = vec![(
-            victim,
-            ShotExplanation {
-                audience: if self.full.record.killed.is_some() {
-                    Audience::KilledVictim
-                } else {
-                    Audience::Victim
-                },
-                ..self.full.clone()
-            },
-        )];
+        let mut out = vec![(victim, self.full.clone())];
         if shooter != victim {
             out.push((
                 shooter,
@@ -957,11 +942,6 @@ impl ShotExplanation {
         self.hull
             .map(|pose| Ok((Vec3::from(pose.at.point()), pose.turn.rotation()?)))
             .transpose()
-    }
-
-    /// The kill cam's lesson is this recipient's.
-    pub(crate) fn lesson(&self) -> bool {
-        self.audience == Audience::KilledVictim
     }
 
     /// The report this explanation carries, read against `vocabulary`; refused when the vocabulary
@@ -1145,7 +1125,6 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
         end,
         doses,
         components,
-        killed: report.killed,
     })
 }
 
@@ -1489,7 +1468,6 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
         doses,
         consequences,
         components,
-        killed: record.killed,
     };
     super::validation::check(&report).map_err(CodecError::Semantic)?;
     Ok(report)

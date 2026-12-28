@@ -53,7 +53,9 @@ use bevy::time::TimeUpdateStrategy;
 
 use super::resolve::{self, Decision, Flight, ResolveContext};
 use super::walk::{self, DiscFrame, DiscWalk, FaceHit, RayCorridor, Span, VolumeTable, WalkError};
-use super::{Ahead, ProjectileMarchWorld, RoundBody, capability, next_surface, speed_for, wound};
+use super::{
+    Ahead, MarchScene, ProjectileMarchWorld, RoundBody, capability, next_surface, speed_for, wound,
+};
 use crate::damage::{Ammo, CrewStation};
 use crate::kind::{Kind, Kinds};
 use crate::substances::SubstanceId;
@@ -1103,12 +1105,13 @@ fn run_fuzz(
     mut output: ResMut<FuzzOutput>,
     tank: Res<ProbeTank>,
     spares: Res<Spares>,
-    world: ProjectileMarchWorld,
+    scene: MarchScene,
     facets: Query<(Entity, &Name, Option<&CrewStation>, Has<Ammo>)>,
     names: Query<(Entity, &Name)>,
     roots: Query<&GlobalTransform>,
     mut commands: Commands,
 ) {
+    let world = ProjectileMarchWorld::new(&scene);
     let config = job.0.clone();
     let started = Instant::now();
     let root = roots
@@ -1490,12 +1493,13 @@ fn run_replay(
     mut output: ResMut<ReplayOutput>,
     tank: Res<ProbeTank>,
     spares: Res<Spares>,
-    world: ProjectileMarchWorld,
+    scene: MarchScene,
     names: Query<(Entity, &Name)>,
     roots: Query<&GlobalTransform>,
     mut commands: Commands,
 ) {
     use std::fmt::Write as _;
+    let world = ProjectileMarchWorld::new(&scene);
     let root = roots
         .get(tank.0)
         .expect("the probe tank has a global transform");

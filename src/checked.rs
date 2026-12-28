@@ -60,6 +60,12 @@ pub(crate) struct Span {
     _checked: (),
 }
 
+impl Span {
+    pub(crate) fn holds(self, number: f32) -> bool {
+        (self.low..=self.high).contains(&number)
+    }
+}
+
 impl TryFrom<(f32, f32)> for Span {
     type Error = &'static str;
 

@@ -36,10 +36,11 @@ pub(crate) struct YardMaterial {
 #[derive(ShaderType, Reflect, Clone, Debug)]
 struct YardParams {
     card: Vec4,
+    doorway: Vec3,
+    far: f32,
     smear: Vec2,
     ring_cells: Vec2,
     ring_rates: Vec2,
-    far: f32,
     yard_white: f32,
     night_white: f32,
     sky: f32,
@@ -66,6 +67,7 @@ impl YardParams {
         let (yard, puddles) = (room::get().yard(), &room::get().puddles);
         let white = &room::files().white;
         let (across, up) = (yard.card_x.0, yard.card_z.0);
+        let (left, right, top) = yard.doorway.0;
         Self {
             card: Vec4::new(
                 across.low,
@@ -73,10 +75,11 @@ impl YardParams {
                 up.low,
                 up.high - up.low,
             ),
+            doorway: Vec3::new(left, right, top.0),
+            far: yard.far.0.0,
             smear: puddles.smear.0.0,
             ring_cells: puddles.ring_cells.0.0,
             ring_rates: puddles.ring_rates.0.0,
-            far: yard.far.0.0,
             yard_white: white.yard.0,
             night_white: white.night.0,
             sky: puddles.sky.0.0,
@@ -93,8 +96,8 @@ impl Material for YardMaterial {
         "shaders/garage_yard.wesl".into()
     }
 
-    /// Nothing of it is cut away: cut-outs are drawn after what is solid, so the walls and the tank
-    /// spare it every pixel they cover.
+    /// Its shader cuts it by the doorway. Cut-outs are drawn after what is solid too, so the walls and the
+    /// tank spare it every pixel they cover.
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Mask(0.0)
     }

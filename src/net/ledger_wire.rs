@@ -47,8 +47,8 @@ use bevy_replicon::test_app::ServerTestAppExt;
 use super::construction::{Appended, Ledger};
 use crate::construction::breakage::{Entry, Event};
 
-/// An authority and one client, each a bare replicon app ticking every update.
-fn link() -> (App, App) {
+/// An authority and one client, each a bare replicon app ticking every update, `C` sent by diff.
+pub(super) fn link<C: Diffable>() -> (App, App) {
     let mut server = App::new();
     let mut client = App::new();
     for app in [&mut server, &mut client] {
@@ -57,7 +57,7 @@ fn link() -> (App, App) {
             StatesPlugin,
             RepliconPlugins.set(ServerPlugin::new(PostUpdate)),
         ))
-        .replicate_diff::<Ledger>();
+        .replicate_diff::<C>();
         app.finish();
     }
     (server, client)
@@ -85,14 +85,14 @@ fn append(server: &mut App, ledger: Entity, diffs: impl IntoIterator<Item = Appe
 }
 
 /// One authority tick whose packets all arrive.
-fn deliver(server: &mut App, client: &mut App) {
+pub(super) fn deliver(server: &mut App, client: &mut App) {
     server.update();
     server.exchange_with_client(client);
     client.update();
 }
 
 /// One authority tick whose unreliable mutation messages are lost.
-fn lose(server: &mut App, client: &mut App) {
+pub(super) fn lose(server: &mut App, client: &mut App) {
     server.update();
     server
         .world_mut()
@@ -103,7 +103,7 @@ fn lose(server: &mut App, client: &mut App) {
 }
 
 /// The bytes of this tick's mutation messages, left queued for delivery.
-fn mutation_bytes(server: &App) -> usize {
+pub(super) fn mutation_bytes(server: &App) -> usize {
     server
         .world()
         .resource::<ServerMessages>()
@@ -129,16 +129,17 @@ fn take_mutations(server: &mut App) -> Vec<Bytes> {
     taken
 }
 
-fn held(app: &mut App) -> Ledger {
+/// The one `C` an endpoint holds.
+pub(super) fn held<C: Component + Clone>(app: &mut App) -> C {
     app.world_mut()
-        .query::<&Ledger>()
+        .query::<&C>()
         .single(app.world())
-        .expect("one replicated ledger on each endpoint")
+        .expect("one replicated entity on each endpoint")
         .clone()
 }
 
 fn assert_same(server: &mut App, client: &mut App, when: &str) {
-    assert_eq!(held(client), held(server), "{when}");
+    assert_eq!(held::<Ledger>(client), held(server), "{when}");
 }
 
 /// A CAUGHT-UP CLIENT IS SENT ONLY WHAT IT LACKS: after a client holds the ledger, one more entry
@@ -148,7 +149,7 @@ fn assert_same(server: &mut App, client: &mut App, when: &str) {
 /// entries.
 #[test]
 fn a_caught_up_client_is_sent_only_what_it_lacks() {
-    let (mut server, mut client) = link();
+    let (mut server, mut client) = link::<Ledger>();
     server.connect_client(&mut client);
     let ledger = server
         .world_mut()
@@ -164,7 +165,7 @@ fn a_caught_up_client_is_sent_only_what_it_lacks() {
     append(&mut server, ledger, [entry(200)]);
     server.update();
     let sent = mutation_bytes(&server);
-    let whole = postcard::to_allocvec(&held(&mut server))
+    let whole = postcard::to_allocvec(&held::<Ledger>(&mut server))
         .expect("the ledger serializes")
         .len();
     assert!(
@@ -179,7 +180,7 @@ fn a_caught_up_client_is_sent_only_what_it_lacks() {
 /// before the join, five after.
 #[test]
 fn a_late_joiner_ends_with_the_authoritys_ledger() {
-    let (mut server, mut client) = link();
+    let (mut server, mut client) = link::<Ledger>();
     let ledger = server
         .world_mut()
         .spawn((Replicated, Ledger::default()))
@@ -212,7 +213,7 @@ fn a_late_joiner_ends_with_the_authoritys_ledger() {
 /// tick, ten ticks lost, then one late, out-of-order message.
 #[test]
 fn a_client_that_misses_packets_ends_with_the_authoritys_ledger() {
-    let (mut server, mut client) = link();
+    let (mut server, mut client) = link::<Ledger>();
     server.connect_client(&mut client);
     let ledger = server
         .world_mut()
@@ -228,7 +229,11 @@ fn a_client_that_misses_packets_ends_with_the_authoritys_ledger() {
         );
         lose(&mut server, &mut client);
     }
-    assert_eq!(held(&mut client).entries.len(), 20, "nothing lost arrived");
+    assert_eq!(
+        held::<Ledger>(&mut client).entries.len(),
+        20,
+        "nothing lost arrived"
+    );
     deliver(&mut server, &mut client);
     assert_same(
         &mut server,
@@ -265,7 +270,7 @@ fn a_client_that_misses_packets_ends_with_the_authoritys_ledger() {
 /// entries a tick, the delayed message delivered at 40960 entries, the ledger run to 69632.
 #[test]
 fn a_delayed_packet_after_the_index_wraps_places_no_old_entry() {
-    let (mut server, mut client) = link();
+    let (mut server, mut client) = link::<Ledger>();
     server.connect_client(&mut client);
     let ledger = server
         .world_mut()
@@ -297,8 +302,8 @@ fn a_delayed_packet_after_the_index_wraps_places_no_old_entry() {
     client.update();
     run_to(17 * batch, &mut server, &mut client);
     deliver(&mut server, &mut client);
-    let authority = held(&mut server);
-    let replica = held(&mut client);
+    let authority: Ledger = held(&mut server);
+    let replica: Ledger = held(&mut client);
     assert!(
         replica.misplaced().is_some(),
         "the replica refused the stale entry"
@@ -317,7 +322,7 @@ fn a_delayed_packet_after_the_index_wraps_places_no_old_entry() {
 /// over two lost ticks; `HISTORY_LEN` is read from its owner.
 #[test]
 fn a_client_further_behind_than_the_history_gets_one_whole_copy() {
-    let (mut server, mut client) = link();
+    let (mut server, mut client) = link::<Ledger>();
     server.connect_client(&mut client);
     let ledger = server
         .world_mut()
@@ -332,9 +337,12 @@ fn a_client_further_behind_than_the_history_gets_one_whole_copy() {
         lose(&mut server, &mut client);
         from = to;
     }
-    assert_eq!(held(&mut server).entries.len(), 10 + behind as usize);
+    assert_eq!(
+        held::<Ledger>(&mut server).entries.len(),
+        10 + behind as usize
+    );
     server.update();
-    let whole = postcard::to_allocvec(&held(&mut server))
+    let whole = postcard::to_allocvec(&held::<Ledger>(&mut server))
         .expect("the ledger serializes")
         .len();
     let sent = mutation_bytes(&server);

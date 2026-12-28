@@ -186,7 +186,42 @@ impl SpawnPoints {
     }
 }
 
+/// The box round everything a flight can meet, world metres, but for what overhangs the terrain
+/// square's edge (a gun, which no collider holds back, or the face of a wall on that edge): a flight
+/// already outside and heading out does not meet it. It has no top: gravity brings a climbing flight
+/// back down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SolidBounds {
+    half_m: f32,
+    floor_m: f32,
+}
+
+impl SolidBounds {
+    /// Whether a free flight may still come to something solid: it is within the sides or heads back
+    /// to them, and has not fallen under them. Drag only shortens a velocity and gravity only pulls
+    /// it down, so a flight with nothing ahead has nothing ahead for good.
+    pub(crate) fn ahead_of(&self, at: Vec3, velocity: Vec3) -> bool {
+        let reaches = |at: f32, speed: f32| at.abs() <= self.half_m || at * speed < 0.0;
+        reaches(at.x, velocity.x) && reaches(at.z, velocity.z) && !self.above(at, velocity)
+    }
+
+    /// Whether everything solid lies above a flight that no longer climbs.
+    pub(crate) fn above(&self, at: Vec3, velocity: Vec3) -> bool {
+        at.y < self.floor_m && velocity.y <= 0.0
+    }
+}
+
 impl MapManifest {
+    /// The terrain square down to the floor under its lowest height. The load gate holds the play
+    /// area inside that square and every construction inside the play area, whose wall holds the
+    /// bodies: land beyond the play area is inside the bounds.
+    pub(crate) fn solid_bounds(&self) -> SolidBounds {
+        SolidBounds {
+            half_m: self.extent.half_extent(),
+            floor_m: self.play_area.floor_m(),
+        }
+    }
+
     /// The manifest file itself, for refusals that name it.
     pub(crate) fn level_path(&self) -> PathBuf {
         self.dir.join(LEVEL_FILE)
@@ -896,6 +931,56 @@ pub(crate) mod tests {
     /// image as written.
     pub(crate) fn fixture_manifest(half_m: f32, offset_m: f32, scale_m: f32) -> MapManifest {
         fixture_manifest_with_rows(half_m, offset_m, scale_m, "+Z")
+    }
+
+    /// The fixture's terrain, flat from 0 to 10 m of height, round a square play area `play_half_m`
+    /// from its centre.
+    pub(crate) fn fixture_manifest_with_land_beyond(half_m: f32, play_half_m: f32) -> MapManifest {
+        let mut manifest = fixture_manifest(half_m, 0.0, 10.0);
+        let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(x, z)| {
+            format!(
+                "({:?}, {:?})",
+                x as f32 * play_half_m,
+                z as f32 * play_half_m
+            )
+        });
+        manifest.play_area = PlayArea::checked(
+            &play_area::tests::polygon_text(manifest.extent, &format!("[{}]", corners.join(", "))),
+            manifest.extent,
+            &manifest.boundary_path(),
+        );
+        manifest
+    }
+
+    /// A flight ends for the authority where this says nothing solid is ahead
+    /// (`ballistics::integrate_projectiles`): a wrong no loses a landing, a wrong yes pays for a
+    /// flight down to the floor. Mutants: a side read without the heading; one side alone; an end by
+    /// height above; the floor read on a climb.
+    #[test]
+    fn something_solid_is_ahead_until_a_side_is_passed_for_good_or_the_floor() {
+        let bounds = SolidBounds {
+            half_m: 100.0,
+            floor_m: -10.0,
+        };
+        for (at, velocity, ahead) in [
+            ([0.0, 0.0, 0.0], Vec3::X, true),
+            ([0.0, 1.0e4, 0.0], Vec3::Y, true),
+            ([100.0, 0.0, 0.0], Vec3::X, true),
+            ([101.0, 0.0, 0.0], Vec3::X, false),
+            ([101.0, 0.0, 0.0], Vec3::NEG_X, true),
+            ([101.0, 0.0, 0.0], Vec3::Z, false),
+            ([0.0, 0.0, -101.0], Vec3::NEG_Z, false),
+            ([0.0, 0.0, -101.0], Vec3::Z, true),
+            ([101.0, 0.0, 101.0], Vec3::new(-1.0, 0.0, 1.0), false),
+            ([0.0, -11.0, 0.0], Vec3::X, false),
+            ([0.0, -11.0, 0.0], Vec3::Y, true),
+        ] {
+            assert_eq!(
+                bounds.ahead_of(at.into(), velocity),
+                ahead,
+                "{at:?} {velocity}"
+            );
+        }
     }
 
     /// The same fixture at a declared row direction — the orientation law's one input.

@@ -36,15 +36,15 @@
             t: 0.0,
             entry: (-1.2049026, 2.1494322, 0.05000019),
             exit: Some((-1.1229601, 2.149416, 0.05000019)),
-            chord_mm: 73.31035,
-            steel_equiv_mm: 73.31034,
-            cost_mm: 73.31034,
+            chord_mm: 73.31038,
+            steel_equiv_mm: 73.31038,
+            cost_mm: 73.31038,
             class: Main,
-            factor: 999.99994,
+            factor: 1000.00006,
         ),
         (
             name: "Turret_Side",
-            t: 0.0075729834,
+            t: 0.007572986,
             entry: (0.33703232, 2.1529765, 1.1504183),
             exit: None,
             chord_mm: 0.0,
@@ -56,7 +56,7 @@
     ],
     ricochets: [
         (
-            t: 0.002008508,
+            t: 0.0020085084,
             point: (-0.2463808, 2.1492376, 0.05000019),
             normal: (-0.8660097, 0.0019284259, 0.5000235),
             incoming: (1.0, -0.00020305306, 0.0),
@@ -78,11 +78,11 @@
             point: (-1.1229601, 2.149416, 0.05000019),
         ),
         (
-            t: 0.002008508,
+            t: 0.0020085084,
             point: (-0.29834366, 2.1492481, 0.05000019),
         ),
         (
-            t: 0.0075729834,
+            t: 0.007572986,
             point: (0.31408215, 2.1528416, 1.110671),
         ),
     ],
@@ -96,425 +96,425 @@
                 ratio: 2.2649755,
             ),
             half_angle_deg: 26.2,
-            strength: 246124.81,
+            strength: 246124.9,
             fragments: [
                 (
                     end: (-0.2721491, 2.1493292, 0.0053658485),
-                    strength: 204696.22,
+                    strength: 204696.3,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 6396.757,
+                            damage: 6396.7593,
                         ),
                         (
                             volume: "Breech",
-                            damage: 6396.757,
+                            damage: 6396.7593,
                         ),
                     ],
                 ),
                 (
                     end: (-0.3305273, 2.0958686, -0.09549761),
-                    strength: 199630.9,
+                    strength: 199630.98,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 6238.466,
+                            damage: 6238.4683,
                         ),
                         (
                             volume: "Breech",
-                            damage: 6238.466,
+                            damage: 6238.4683,
                         ),
                     ],
                 ),
                 (
                     end: (-0.29322147, 2.2551928, -0.03152466),
-                    strength: 194578.33,
+                    strength: 194578.4,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 6080.5728,
+                            damage: 6080.575,
                         ),
                         (
                             volume: "Breech",
-                            damage: 6080.5728,
+                            damage: 6080.575,
                         ),
                     ],
                 ),
                 (
                     end: (-0.2553196, 2.0456429, 0.03494644),
-                    strength: 189536.78,
+                    strength: 189536.86,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 5923.0244,
+                            damage: 5923.027,
                         ),
                         (
                             volume: "Breech",
-                            damage: 5923.0244,
+                            damage: 5923.027,
                         ),
                     ],
                 ),
                 (
                     end: (-0.3698368, 2.1724443, -0.16389465),
-                    strength: 184504.45,
+                    strength: 184504.53,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 5765.764,
+                            damage: 5765.7666,
                         ),
                         (
                             volume: "Breech",
-                            damage: 5765.764,
+                            damage: 5765.7666,
                         ),
                     ],
                 ),
                 (
                     end: (-0.21996117, 2.2405796, 0.09541893),
-                    strength: 179479.36,
+                    strength: 179479.44,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 5608.73,
+                            damage: 5608.7324,
                         ),
                         (
                             volume: "Breech",
-                            damage: 5608.73,
+                            damage: 5608.7324,
                         ),
                     ],
                 ),
                 (
                     end: (0.89035225, 1.7408133, -0.2809348),
-                    strength: 174459.33,
+                    strength: 174459.39,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 5451.854,
+                            damage: 5451.856,
                         ),
                         (
                             volume: "Loader",
-                            damage: 5451.854,
+                            damage: 5451.856,
                         ),
                         (
                             volume: "Ammo_R_0",
-                            damage: 5451.854,
+                            damage: 5451.856,
                         ),
                     ],
                 ),
                 (
                     end: (-0.34285736, 2.3067703, -0.11768961),
-                    strength: 169441.92,
+                    strength: 169441.98,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 5295.06,
+                            damage: 5295.062,
                         ),
                         (
                             volume: "Breech",
-                            damage: 5295.06,
+                            damage: 5295.062,
                         ),
                     ],
                 ),
                 (
                     end: (-0.18606472, 2.0740466, 0.15474844),
-                    strength: 164424.48,
+                    strength: 164424.55,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 5138.265,
+                            damage: 5138.267,
                         ),
                         (
                             volume: "Breech",
-                            damage: 5138.265,
+                            damage: 5138.267,
                         ),
                     ],
                 ),
                 (
                     end: (-0.39468575, 2.0768127, -0.20650959),
-                    strength: 159404.05,
+                    strength: 159404.11,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4981.3765,
+                            damage: 4981.3784,
                         ),
                         (
                             volume: "Breech",
-                            damage: 4981.3765,
+                            damage: 4981.3784,
                         ),
                     ],
                 ),
                 (
                     end: (-0.24421787, 2.3600497, 0.05296135),
-                    strength: 154377.28,
+                    strength: 154377.33,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4824.29,
+                            damage: 4824.2915,
                         ),
                         (
                             volume: "Breech",
-                            damage: 4824.29,
+                            damage: 4824.2915,
                         ),
                     ],
                 ),
                 (
                     end: (1.0118475, 1.5815544, -0.0046868324),
-                    strength: 149340.44,
+                    strength: 149340.5,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4666.8887,
+                            damage: 4666.8906,
                         ),
                         (
                             volume: "Loader",
-                            damage: 4666.8887,
+                            damage: 4666.8906,
                         ),
                         (
                             volume: "Ammo_R_0",
-                            damage: 4666.8887,
+                            damage: 4666.8906,
                         ),
                     ],
                 ),
                 (
                     end: (-0.40138435, 2.2587113, -0.2188816),
-                    strength: 144289.36,
+                    strength: 144289.4,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4509.0425,
+                            damage: 4509.044,
                         ),
                         (
                             volume: "Breech",
-                            damage: 4509.0425,
+                            damage: 4509.044,
                         ),
                     ],
                 ),
                 (
                     end: (-0.14338589, 2.2116985, 0.22815847),
-                    strength: 139219.2,
+                    strength: 139219.27,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4350.6,
+                            damage: 4350.602,
                         ),
                         (
                             volume: "Breech",
-                            damage: 4350.6,
+                            damage: 4350.602,
                         ),
                     ],
                 ),
                 (
                     end: (0.89035225, 1.6144867, -0.5486684),
-                    strength: 134124.52,
+                    strength: 134124.56,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4191.391,
+                            damage: 4191.3926,
                         ),
                         (
                             volume: "Ammo_R_0",
-                            damage: 4191.391,
+                            damage: 4191.3926,
                         ),
                     ],
                 ),
                 (
                     end: (0.25790405, 2.6030002, -0.16037703),
-                    strength: 128998.98,
+                    strength: 128999.02,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4031.218,
+                            damage: 4031.2195,
                         ),
                     ],
                 ),
                 (
                     end: (0.8903513, 1.7187877, 0.34327078),
-                    strength: 123835.25,
+                    strength: 123835.3,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3869.8516,
+                            damage: 3869.853,
                         ),
                         (
                             volume: "Ammo_R_1",
-                            damage: 3869.8516,
+                            damage: 3869.853,
                         ),
                     ],
                 ),
                 (
                     end: (-0.43592167, 2.138945, -0.27818108),
-                    strength: 118624.71,
+                    strength: 118624.76,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3707.0222,
+                            damage: 3707.0237,
                         ),
                         (
                             volume: "Breech",
-                            damage: 3707.0222,
+                            damage: 3707.0237,
                         ),
                     ],
                 ),
                 (
                     end: (-0.16733646, 2.3874059, 0.18602228),
-                    strength: 113357.2,
+                    strength: 113357.24,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3542.4126,
+                            damage: 3542.4138,
                         ),
                         (
                             volume: "Breech",
-                            damage: 3542.4126,
+                            damage: 3542.4138,
                         ),
                     ],
                 ),
                 (
                     end: (0.89035225, 1.3960733, -0.2055273),
-                    strength: 108020.484,
+                    strength: 108020.52,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3375.6401,
+                            damage: 3375.6414,
                         ),
                         (
                             volume: "Ammo_R_0",
-                            damage: 3375.6401,
+                            damage: 3375.6414,
                         ),
                     ],
                 ),
                 (
                     end: (-0.39820862, 2.3690214, -0.21379185),
-                    strength: 102599.74,
+                    strength: 102599.78,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3206.242,
+                            damage: 3206.2432,
                         ),
                         (
                             volume: "Breech",
-                            damage: 3206.242,
+                            damage: 3206.2432,
                         ),
                     ],
                 ),
                 (
                     end: (-0.08622837, 2.097001, 0.3275857),
-                    strength: 97076.68,
+                    strength: 97076.72,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3033.6462,
+                            damage: 3033.6475,
                         ),
                         (
                             volume: "Breech",
-                            damage: 3033.6462,
+                            damage: 3033.6475,
                         ),
                     ],
                 ),
                 (
                     end: (0.8903513, 1.666451, -0.868474),
-                    strength: 91428.32,
+                    strength: 91428.36,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 2857.135,
+                            damage: 2857.1362,
                         ),
                         (
                             volume: "Ammo_R_0",
-                            damage: 2857.135,
+                            damage: 2857.1362,
                         ),
                     ],
                 ),
                 (
                     end: (0.009785652, 2.6030002, 0.02862215),
-                    strength: 85625.2,
+                    strength: 85625.234,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 2675.7876,
+                            damage: 2675.7886,
                         ),
                     ],
                 ),
                 (
                     end: (0.8903513, 1.4243479, 0.2473545),
-                    strength: 79628.484,
+                    strength: 79628.516,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 2488.3901,
+                            damage: 2488.391,
                         ),
                         (
                             volume: "Ammo_R_1",
-                            damage: 2488.3901,
+                            damage: 2488.391,
                         ),
                     ],
                 ),
                 (
                     end: (-0.4561243, 2.2414947, -0.31360626),
-                    strength: 73385.31,
+                    strength: 73385.336,
                     hits: [
                         (
                             volume: "Breech",
-                            damage: 2293.291,
+                            damage: 2293.2917,
                         ),
                     ],
                 ),
                 (
                     end: (0.95446014, 2.519661, 0.6290741),
-                    strength: 66820.63,
+                    strength: 66820.66,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 2088.1448,
+                            damage: 2088.1455,
                         ),
                     ],
                 ),
                 (
                     end: (1.0345345, 1.2294059, -0.5735216),
-                    strength: 59821.785,
+                    strength: 59821.81,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 1869.4308,
+                            damage: 1869.4315,
                         ),
                     ],
                 ),
                 (
                     end: (-0.1107111, 2.5976949, -0.22309828),
-                    strength: 52205.793,
+                    strength: 52205.813,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 1631.431,
+                            damage: 1631.4316,
                         ),
                     ],
                 ),
                 (
                     end: (0.89035225, 1.726295, 0.639009),
-                    strength: 43637.47,
+                    strength: 43637.484,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 1363.6709,
+                            damage: 1363.6714,
                         ),
                         (
                             volume: "Ammo_R_1",
-                            damage: 1363.6709,
+                            damage: 1363.6714,
                         ),
                     ],
                 ),
                 (
                     end: (-0.47285366, 2.0653353, -0.34181166),
-                    strength: 33356.09,
+                    strength: 33356.1,
                     hits: [
                         (
                             volume: "Breech",
-                            damage: 1042.3778,
+                            damage: 1042.3782,
                         ),
                     ],
                 ),
                 (
                     end: (0.00863266, 2.6030002, 0.21953869),
-                    strength: 18068.215,
+                    strength: 18068.22,
                     hits: [],
                 ),
             ],
@@ -527,35 +527,35 @@
         (
             volume: "Ammo_R_0",
             line: 0.0,
-            field: 50.216,
+            field: 50.21602,
             taken: 50216,
             entered: None,
         ),
         (
             volume: "Ammo_R_1",
             line: 0.0,
-            field: 18.875786,
+            field: 18.875793,
             taken: 18876,
             entered: None,
         ),
         (
             volume: "Breech",
-            line: 247.04778,
-            field: 200.2903,
+            line: 247.04756,
+            field: 200.29037,
             taken: 142000,
             entered: Some((-0.2463808, 2.1492376, 0.05000019)),
         ),
         (
             volume: "Gunner",
             line: 109.61278,
-            field: 291.28516,
+            field: 291.28528,
             taken: 30000,
             entered: Some((-0.8191967, 2.149354, 0.05000019)),
         ),
         (
             volume: "Loader",
             line: 0.0,
-            field: 24.734705,
+            field: 24.734715,
             taken: 24735,
             entered: None,
         ),

@@ -253,6 +253,13 @@ impl VisualScope {
         shadow: ShadowRole::ReceiveOnly,
     };
 
+    /// Light added over the mesh that is its parent, whose channel it KEEPS INHERITING. The mesh itself
+    /// casts and receives.
+    pub(crate) const GLOW: Self = Self {
+        channel: None,
+        shadow: ShadowRole::Neither,
+    };
+
     /// World geometry whose sun shadow is BAKED (`terrain_shadow`): drawn everywhere and lit, but
     /// cast into no shadow pass, because every receiver already samples its baked shadow.
     pub(crate) const BAKED_CASTER: Self = Self {

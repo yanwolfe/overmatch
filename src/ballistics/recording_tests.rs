@@ -15,7 +15,7 @@ use bevy::time::TimeUpdateStrategy;
 
 use super::march_tests::FIXTURE_88;
 use super::*;
-use crate::damage::{Ammo, CrewStation, KnockoutReason, TankKnockedOut};
+use crate::damage::{Ammo, CrewStation, EmptiedPools, KnockoutHit, KnockoutReason, TankKnockedOut};
 use crate::damage_cam::recorder::{RecordedShot, ShotRecorder, ShotRecording};
 use crate::damage_cam::{ConsequenceState, PenetrationReport, ShotVerdict};
 use crate::spec::FireMechanism;
@@ -209,7 +209,7 @@ fn tank(
         })
         .collect();
     crate::ballistics::armour_set::fixture(app.world_mut(), root);
-    // The one knockout rule wants two crew members in action (`damage::knockout_from_counts`).
+    // The one knockout rule wants two crew members in action (`damage::mark_dead_tanks`).
     // Seats no round reaches make up the count: one beside listed crew boxes, two with none, so a
     // fixture tank is knocked out exactly when every crew box it lists has its HP pool emptied, or
     // a cook-off empties every pool, seats included.
@@ -330,6 +330,37 @@ fn fixture_fire(
         ago_s: 0.0,
         shot,
     }
+}
+
+/// Nothing recorded is left open, and the tick's log of emptied pools is closed: either would
+/// otherwise grow all match.
+fn is_idle(app: &App) -> bool {
+    let world = app.world();
+    world.resource::<ShotRecorder>().is_idle() && world.resource::<EmptiedPools>().is_closed()
+}
+
+/// A fixture round's identity: combatant 7's shot of `fire_tick`.
+fn shot_of(fire_tick: u32) -> crate::ShotId {
+    crate::ShotId {
+        combatant: crate::CombatantId(7),
+        weapon: 0,
+        fire_tick,
+    }
+}
+
+/// Which of `records` the knockout of `tank` names, with its reason; `None` for a tank not knocked
+/// out, or a knockout that names none of them.
+fn knocked_out_by(
+    app: &App,
+    tank: Entity,
+    records: &[RecordedShot],
+) -> Option<(usize, KnockoutReason)> {
+    let hit = app.world().get::<KnockoutHit>(tank)?;
+    let reason = app.world().get::<TankKnockedOut>(tank)?.reason;
+    let at = records
+        .iter()
+        .position(|record| record.shot == Some(hit.shot) && record.encounter == hit.encounter)?;
+    Some((at, reason))
 }
 
 /// Run `ticks` fixed ticks and collect every record emitted.
@@ -645,7 +676,7 @@ fn a_shell_despawned_after_the_shot_keeps_its_record() {
         assert_eq!(recorded.len(), 1, "one record");
         let report = recorded.pop().unwrap().report;
         assert_eq!(lost(&report, "crew"), DEEP_UNITS - hp(&app, volumes[1]));
-        assert!(app.world().resource::<ShotRecorder>().is_idle());
+        assert!(is_idle(&app));
         report
     };
     assert_eq!(record(true), record(false));
@@ -711,9 +742,20 @@ fn a_round_into_a_husk_records_nothing_with_or_without_its_turret() {
             });
         }
         settle(&mut app);
-        fire(&mut app, Vec3::new(0.0, 0.0, 30.0), FireMechanism::Single);
+        fire_along(
+            &mut app,
+            Vec3::new(0.0, 0.0, 30.0),
+            Dir3::NEG_Z,
+            FireMechanism::Single,
+            Some(shot_of(1)),
+        );
         let recorded = run(&mut app, 8);
-        assert!(app.world().resource::<ShotRecorder>().is_idle());
+        assert!(is_idle(&app));
+        assert_eq!(
+            knocked_out_by(&app, root, &recorded),
+            (!husk).then_some((0, KnockoutReason::CrewLoss)),
+            "the knockout names its record"
+        );
         assert!(
             hp(&app, volumes[2]) < DEEP_UNITS,
             "the husk's remaining pool still takes dose"
@@ -728,7 +770,6 @@ fn a_round_into_a_husk_records_nothing_with_or_without_its_turret() {
     };
     let knockout = record(false, true);
     assert_eq!(knockout.len(), 1, "the knockout shot records");
-    assert_eq!(knockout[0].report.killed, Some(KnockoutReason::CrewLoss));
     let posed: Vec<&str> = knockout[0]
         .report
         .servo_deg
@@ -793,7 +834,7 @@ fn an_armed_round_keeps_its_record_open_until_it_bursts() {
         held.point
     );
     assert!(held.field.is_some(), "with its field");
-    assert!(app.world().resource::<ShotRecorder>().is_idle());
+    assert!(is_idle(&app));
 }
 
 /// A round that bursts in the open inside a tank and whose nose piece meets the far plate in the
@@ -849,11 +890,11 @@ fn a_burst_between_two_plates_of_one_step_keeps_its_record() {
     );
 }
 
-/// Two rounds in one tick into a tank with one crewman: the round whose own deposition emptied the
-/// crew station is the kill; the other is not. A round that empties the ammunition is a cookoff
-/// kill.
+/// Two rounds in one tick into a tank with one crewman: the knockout names the record of the round
+/// whose own deposition emptied the crew station, not the other's. A round that empties the
+/// ammunition decides a cook-off.
 #[test]
-fn the_killing_shot_alone_is_attributed() {
+fn the_knockout_names_the_deciding_round() {
     let mut app = recording_world(false);
     let (root, volumes) = tank(
         &mut app,
@@ -867,22 +908,20 @@ fn the_killing_shot_alone_is_attributed() {
         .entity_mut(volumes[2])
         .remove::<CrewStation>();
     settle(&mut app);
-    fire(&mut app, Vec3::new(-0.3, 0.0, 30.0), FireMechanism::Single);
-    fire(&mut app, Vec3::new(0.3, 0.0, 30.0), FireMechanism::Single);
+    for (x, tick) in [(-0.3, 1), (0.3, 2)] {
+        fire_along(
+            &mut app,
+            Vec3::new(x, 0.0, 30.0),
+            Dir3::NEG_Z,
+            FireMechanism::Single,
+            Some(shot_of(tick)),
+        );
+    }
     let recorded = run(&mut app, 8);
     assert_eq!(recorded.len(), 2);
-    assert_eq!(
-        app.world()
-            .get::<TankKnockedOut>(root)
-            .map(|label| label.reason),
-        Some(KnockoutReason::CrewLoss)
-    );
-    let (killer, other): (Vec<_>, Vec<_>) = recorded
-        .iter()
-        .partition(|shot| shot.report.killed.is_some());
-    assert_eq!(killer.len(), 1, "exactly one killing shot");
-    let (killer, other) = (&killer[0].report, &other[0].report);
-    assert_eq!(killer.killed, Some(KnockoutReason::CrewLoss));
+    let (killer, reason) = knocked_out_by(&app, root, &recorded).expect("the knockout is named");
+    assert_eq!(reason, KnockoutReason::CrewLoss);
+    let (killer, other) = (&recorded[killer].report, &recorded[1 - killer].report);
     assert_eq!(
         lost(killer, "crew"),
         ONE_UNITS,
@@ -913,11 +952,19 @@ fn the_killing_shot_alone_is_attributed() {
         &plated(DEEP, Kind::Ammo(ONE)),
     );
     settle(&mut app);
-    fire(&mut app, Vec3::new(0.0, 0.0, 30.0), FireMechanism::Single);
+    fire_along(
+        &mut app,
+        Vec3::new(0.0, 0.0, 30.0),
+        Dir3::NEG_Z,
+        FireMechanism::Single,
+        Some(shot_of(1)),
+    );
     let recorded = run(&mut app, 8);
     assert_eq!(recorded.len(), 1);
-    assert!(app.world().get::<TankKnockedOut>(root).is_some());
-    assert_eq!(recorded[0].report.killed, Some(KnockoutReason::Cookoff));
+    assert_eq!(
+        knocked_out_by(&app, root, &recorded),
+        Some((0, KnockoutReason::Cookoff))
+    );
 }
 
 /// The game's match score from a real round: a keyed round whose own deposition empties the one
@@ -1222,12 +1269,11 @@ fn a_later_cookoff_on_a_crew_loss_husk_cannot_credit_a_second_knockout() {
         Some(shot),
     );
     let records = run(&mut app, 8);
-    assert_eq!(
-        app.world().get::<TankKnockedOut>(root).unwrap().reason,
-        KnockoutReason::CrewLoss
-    );
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].report.killed, Some(KnockoutReason::CrewLoss));
+    assert_eq!(
+        knocked_out_by(&app, root, &records),
+        Some((0, KnockoutReason::CrewLoss))
+    );
     assert!(
         hp(&app, boxes[2]) > 0,
         "the first shot leaves ammunition in action"
@@ -1397,7 +1443,7 @@ fn a_client_records_nothing() {
         );
     }
     assert!(recorded.is_empty());
-    assert!(app.world().resource::<ShotRecorder>().is_idle());
+    assert!(is_idle(&app));
 }
 
 /// A record is stated in the hull frame the march resolved the shot against: a round fired at a
@@ -1760,8 +1806,12 @@ fn a_round_that_strikes_a_tank_again_records_each_encounter() {
     assert!(lost(second, "rear") > 0);
     assert_eq!((lost(first, "ammo"), lost(second, "ammo")), (0, ONE_UNITS));
 
-    assert_eq!(first.killed, None);
-    assert_eq!(second.killed, Some(KnockoutReason::Cookoff));
+    assert_eq!(
+        knocked_out_by(&app, struck, &recorded)
+            .map(|(at, reason)| (recorded[at].encounter, reason)),
+        Some((1, KnockoutReason::Cookoff)),
+        "the knockout names the return, not the first encounter"
+    );
     assert!(first.consequences.is_empty());
     assert!(
         second
@@ -1770,7 +1820,7 @@ fn a_round_that_strikes_a_tank_again_records_each_encounter() {
             .any(|consequence| consequence.volume == "ammo"
                 && consequence.state == ConsequenceState::Cookoff)
     );
-    assert!(app.world().resource::<ShotRecorder>().is_idle());
+    assert!(is_idle(&app));
 }
 
 /// An emptying is timed at the deposit that took the pool's last point, though another round
@@ -2453,7 +2503,8 @@ fn a_zero_world_speed_waits_or_meets_a_moving_body_on_its_clock() {
         app.world_mut().flush();
         let playing = app
             .world_mut()
-            .run_system_once(move |world: ProjectileMarchWorld| {
+            .run_system_once(move |scene: MarchScene| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let context = resolve::ResolveContext {
                     world: &world,
                     laws: walk::WalkLaws::default(),
@@ -2786,56 +2837,52 @@ fn a_moving_body_born_around_an_in_flight_round_crosses_it_in_its_frame() {
     );
 }
 
-/// The game's damage model: material born around a round at relative rest holds it with no
-/// relative motion, so no crossing clock can be built from it (travel over zero speed). The
-/// authority must neither panic nor skip the material: the round rests in the material's frame
-/// to the tick boundary and its next step reads that membership again. Both a resisting and a
-/// load-admitted zero-resistance plate; the zeroed velocity and plates are fixture data.
+/// The game's damage model: a round at rest against the body that holds it has lodged, and ends in
+/// the tick that finds it so, whether the body holds all of it or its rim alone. A round's end in a
+/// body that comes to be around it, or that moves with it, relies on it. FIXTURE DATA: the plate's
+/// face runs 30 mm beside the axis of the rim's case, and the round drifts towards it by one step
+/// of f32 a tick in the last case of each. Mutants: rest that waits out the tick; rest read as an
+/// exact zero, which flies the drifting round's 30 mm to the face for minutes (DERIVED).
 #[test]
-fn a_round_at_relative_rest_inside_new_material_builds_no_zero_clock() {
-    for factor in [0.0, STEEL] {
-        let mut app = recording_world(false);
-        app.insert_resource(RetainSpentShells(true));
-        settle(&mut app);
-        fire(&mut app, Vec3::new(0.0, 20.0, 30.0), FireMechanism::Single);
-        app.update();
-        let mut shells = app
-            .world_mut()
-            .query_filtered::<(&Transform, &mut Projectile), With<Projectile>>();
-        let (pose, mut projectile) = shells.single_mut(app.world_mut()).unwrap();
-        let at = pose.translation;
-        // Fixture: the next free-flight step integrates exactly zero world velocity.
-        projectile.velocity = -gravity() * TICK.as_secs_f32();
-        let root = app
-            .world_mut()
-            .spawn((Transform::from_translation(at), RigidBody::Static))
-            .id();
-        let plate = app
-            .world_mut()
-            .spawn((
-                Transform::IDENTITY,
-                ChildOf(root),
-                Collider::cuboid(2.0, 2.0, 0.1),
-                CollisionLayers::new([Layer::Armor], LayerMask::ALL),
-                BallisticVolume {
-                    material: walk::VolumeMaterial::fixture(factor),
-                    substance: "fixture".to_owned(),
-                },
-                VolumeOf(root),
-            ))
-            .id();
-        run(&mut app, 4);
-        if factor == 0.0 {
-            continue; // Unresisting material admits the round's flight; the authority ran on.
+fn a_round_at_rest_against_the_body_holding_it_lodges() {
+    let at = Vec3::new(0.0, 20.0, 32.0);
+    let drift = Vec3::X * (at.z.next_up() - at.z) / TICK.as_secs_f32();
+    let with_the_body = [0.0, 256.0, 320.0, 640.0].map(|speed| (Vec3::NEG_Z * speed, Vec3::ZERO));
+    for (held, beside) in [("whole", 0.0), ("rim", 1.03)] {
+        for (drive, drift) in with_the_body.into_iter().chain([(Vec3::ZERO, drift)]) {
+            let mut app = recording_world(false);
+            app.insert_resource(RetainSpentShells(true));
+            settle(&mut app);
+            fire(&mut app, Vec3::new(0.0, 20.0, 30.0), FireMechanism::Single);
+            app.update();
+            let mut shells = app.world_mut().query::<(&mut Transform, &mut Projectile)>();
+            let (mut pose, mut projectile) = shells.single_mut(app.world_mut()).unwrap();
+            pose.translation = at;
+            projectile.starts = Some(resolve::Interior::laid(
+                at,
+                resolve::layout(
+                    &projectile.disc,
+                    resolve::disc_radius(projectile.flying.caliber),
+                ),
+            ));
+            projectile.flying.drag_k = 0.0;
+            // The next free-flight step integrates exactly the body's velocity and the drift.
+            projectile.velocity = drive + drift - gravity() * TICK.as_secs_f32();
+            tank(
+                &mut app,
+                at,
+                0.0,
+                drive,
+                &[("holding", Vec3::splat(2.0), Vec3::X * beside, Kind::Plate)],
+            );
+            app.update();
+            let mut flying = app.world_mut().query::<&Projectile>();
+            assert_eq!(
+                flying.iter(app.world()).count(),
+                0,
+                "{held}, driving at {drive}, drifting at {drift}: the round has ended"
+            );
         }
-        let mut logs = app.world_mut().query::<&PenetrationMarks>();
-        assert!(
-            logs.iter(app.world())
-                .flat_map(|marks| &marks.log)
-                .any(|mark| matches!(mark,
-                ArmourMark::Crossing { volumes, .. } if volumes.iter().any(|v| v.volume == plate))),
-            "the held material is crossed once relative motion resumes"
-        );
     }
 }
 
@@ -2874,73 +2921,6 @@ fn a_slowing_shared_crossing_in_a_moving_frame_is_admitted() {
         crate::damage_cam::PenetrationReport::from_ron(&text)
             .expect("a slowing moving crossing is a legitimate record");
     }
-}
-
-/// The game's damage model: resting relative to one material cannot hide a different body's
-/// plate later in the same tick; collision discovery still owns the remaining seconds. Stated in
-/// the carrier's rest frame, where rest is exact by construction: the round's step integrates
-/// exactly zero velocity and the carrier does not move, so the separate plate comes to the round.
-/// A round moving with a moving carrier rests against it only where f32 rounding of the
-/// carrier's sampled motion happens to cancel (backlog sim-step-33). Mutant: relative rest ends
-/// the round's tick. All dimensions and velocities below are fixture data.
-#[test]
-fn relative_rest_still_discovers_a_separate_plate_in_the_same_tick() {
-    // Fixture: the plate's half thickness, and its centre's distance from the round.
-    const HALF: f32 = 0.25;
-    const AWAY: f32 = 5.0;
-    // The plate's near face reaches the round a quarter of the way into the tick.
-    let closing = (AWAY - HALF) / (0.25 * TICK.as_secs_f32());
-    let mut app = recording_world(false);
-    app.insert_resource(RetainSpentShells(true));
-    settle(&mut app);
-    fire(&mut app, Vec3::new(0.0, 20.0, 30.0), FireMechanism::Single);
-    app.update();
-    let mut shells = app.world_mut().query::<(&mut Transform, &mut Projectile)>();
-    let (mut pose, mut projectile) = shells.single_mut(app.world_mut()).unwrap();
-    let at = Vec3::new(0.0, 20.0, 32.0);
-    pose.translation = at;
-    projectile.starts = Some(resolve::Interior::laid(
-        at,
-        resolve::layout(
-            &projectile.disc,
-            resolve::disc_radius(projectile.flying.caliber),
-        ),
-    ));
-    projectile.flying.drag_k = 0.0;
-    // The next free-flight step integrates exactly zero world velocity.
-    projectile.velocity = -gravity() * TICK.as_secs_f32();
-    let (_, carrier) = tank(
-        &mut app,
-        at,
-        0.0,
-        Vec3::ZERO,
-        &[("carrier", Vec3::splat(2.0), Vec3::ZERO, Kind::Plate)],
-    );
-    let (_, separate) = tank(
-        &mut app,
-        at + Vec3::NEG_Z * AWAY,
-        0.0,
-        Vec3::Z * closing,
-        &[(
-            "separate",
-            Vec3::new(4.0, 4.0, 2.0 * HALF),
-            Vec3::ZERO,
-            Kind::Plate,
-        )],
-    );
-    // The containing material has no relative traversal, regardless of its resistance.
-    assert_ne!(carrier[0], separate[0]);
-    app.update();
-    let mut logs = app.world_mut().query::<&PenetrationMarks>();
-    let marks: Vec<_> = logs
-        .iter(app.world())
-        .flat_map(|marks| &marks.log)
-        .collect();
-    assert!(
-        marks.iter().any(|mark| matches!(mark,
-        ArmourMark::Crossing { volumes, .. } if volumes.iter().any(|v| v.volume == separate[0]))),
-        "the separate plate must resolve before this tick ends: {marks:?}"
-    );
 }
 
 /// The game's damage model: a barrel through foreign armour or a wall cannot skip it. The

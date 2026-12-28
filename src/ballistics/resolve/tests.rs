@@ -153,7 +153,8 @@ fn handed_off(
     direction: Vec3,
 ) -> Result<Option<DiscCorridor>, WalkError> {
     app.world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -304,7 +305,8 @@ fn try_driven_with_contact(
 ) -> Result<Drive, fuzz::DriveFailure> {
     let (speed, budget) = first_tick(body, speed);
     app.world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -1027,7 +1029,8 @@ fn certified_then_resumed(
     radius: f32,
 ) -> Result<(Interior, Result<DiscWalk, WalkError>), WalkError> {
     app.world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -1282,7 +1285,8 @@ fn a_ring_sample_along_a_long_face_restarts_on_its_own_line() {
             let sample = turn * Vec3::new(ALONG, 0.5 * LONG_PLATE.y - rise * ahead, 0.0);
             let decisions = app
                 .world_mut()
-                .run_system_once(move |world: ProjectileMarchWorld| {
+                .run_system_once(move |scene: MarchScene| {
+                    let world = ProjectileMarchWorld::new(&scene);
                     world.moment.set(Some(0.0));
                     let context = ResolveContext {
                         world: &world,
@@ -1338,7 +1342,8 @@ fn a_ring_sample_along_a_long_face_restarts_on_its_own_line() {
 /// [`certified`] for a disc of `radius` laid at `at` along `axis`, on the frame anchored there.
 fn certify(app: &mut App, at: Vec3, axis: Vec3, radius: f32) -> Result<Interior, WalkError> {
     app.world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -1452,7 +1457,8 @@ fn a_probe_reads_every_samples_finite_faces() {
     let (mut app, _) = settled(|app| vec![mesh_volume(app, stack, Transform::IDENTITY)]);
     let face_count = app
         .world_mut()
-        .run_system_once(|world: ProjectileMarchWorld| {
+        .run_system_once(|scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -1486,8 +1492,8 @@ fn a_probe_reads_every_samples_finite_faces() {
 // The spall cone's field law (design doc §5): class invariants on fixture worlds
 // ---------------------------------------------------------------------------------------------
 
-use crate::ballistics::ProjectileMarchWorld;
 use crate::ballistics::spall_cone::{AxisRule, ConeShape, FieldDescriptor};
+use crate::ballistics::{MarchScene, ProjectileMarchWorld};
 
 /// Walk every `(origin, direction, strength)` of `rays` with weight `weight` through every volume
 /// of the world (volumes of no tank: one tank), each throw leaving `exited`, each walk failing the
@@ -1500,7 +1506,8 @@ fn field_rays(
 ) -> Vec<FieldRay> {
     app.world_mut()
         .run_system_once(
-            move |world: ProjectileMarchWorld, health: Query<&mut ComponentHealth>| {
+            move |scene: MarchScene, health: Query<&mut ComponentHealth>| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let context = ResolveContext {
                     world: &world,
                     laws: WalkLaws::default(),
@@ -1882,7 +1889,8 @@ fn two_subquantum_fields_reach_one_pool_unit_together() {
     let lost = app
         .world_mut()
         .run_system_once(
-            move |world: ProjectileMarchWorld, mut health: Query<&mut ComponentHealth>| {
+            move |scene: MarchScene, mut health: Query<&mut ComponentHealth>| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let context = ResolveContext {
                     world: &world,
                     laws: WalkLaws::default(),
@@ -2081,7 +2089,8 @@ fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
     };
     app.world_mut()
         .run_system_once(
-            move |world: ProjectileMarchWorld, health: Query<&mut ComponentHealth>| {
+            move |scene: MarchScene, health: Query<&mut ComponentHealth>| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let context = ResolveContext {
                     world: &world,
                     laws: WalkLaws::default(),
@@ -2140,7 +2149,8 @@ fn a_tank_box_bounds_its_armour_turret_included() {
     let body = tank.body;
     let bounds = app
         .world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             world.tank_box(body).expect("the fixture tank has armour")
         })
         .expect("the box system runs");
@@ -2170,7 +2180,8 @@ fn a_point_on_a_tank_outer_face_is_in_its_box_far_from_the_origin() {
     let body = tank.body;
     let bounds = app
         .world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             world.tank_box(body).expect("the fixture tank has armour")
         })
         .expect("the box system runs");
@@ -3139,7 +3150,8 @@ type Stop = (f64, Option<(f64, Option<Entity>)>);
 fn stops(app: &mut App, origin: Vec3, dirs: Vec<Dir3>, exited: Vec<Entity>) -> Vec<(Stop, Stop)> {
     app.world_mut()
         .run_system_once(
-            move |world: ProjectileMarchWorld, health: Query<&mut ComponentHealth>| {
+            move |scene: MarchScene, health: Query<&mut ComponentHealth>| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let context = ResolveContext {
                     world: &world,
                     laws: WalkLaws::default(),
@@ -3413,7 +3425,8 @@ fn a_convex_solid_is_crossed_with_a_chord_at_any_offset_and_incidence() {
             let origin = Vec3::new(x, CONVEX_SHOT_HEIGHT, standoff);
             let chord = app
                 .world_mut()
-                .run_system_once(move |world: ProjectileMarchWorld| {
+                .run_system_once(move |scene: MarchScene| {
+                    let world = ProjectileMarchWorld::new(&scene);
                     let context = ResolveContext {
                         world: &world,
                         laws: WalkLaws::default(),
@@ -3570,7 +3583,8 @@ fn a_round_on_an_edge_crosses_the_run_its_entrance_read_or_misses() {
             app.update();
         }
         app.world_mut()
-            .run_system_once(move |world: ProjectileMarchWorld| {
+            .run_system_once(move |scene: MarchScene| {
+                let world = ProjectileMarchWorld::new(&scene);
                 let context = ResolveContext {
                     world: &world,
                     laws: WalkLaws::default(),
@@ -3894,7 +3908,8 @@ fn witness_lines_reuse_the_resolved_hard_presence() {
     let leg = Leg::new(Vec3::ZERO, Dir3::Z, 2.0, &[Vec3::ZERO]).with_presence(&walked);
     let crossed = app
         .world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -3925,7 +3940,8 @@ fn a_finite_material_crossing_longer_than_fifty_metres_closes() {
     });
     let walked = app
         .world_mut()
-        .run_system_once(|world: ProjectileMarchWorld| {
+        .run_system_once(|scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -4035,7 +4051,8 @@ fn a_kept_carrier_skid_reads_one_body_for_work_and_impulse() {
     let mass = ROUND.mass * 4.0;
     let decision = app
         .world_mut()
-        .run_system_once(move |world: ProjectileMarchWorld| {
+        .run_system_once(move |scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),
@@ -4101,7 +4118,8 @@ fn impact_fuze_reads_the_charged_entry_force() {
     }
     let (force, uncharged) = app
         .world_mut()
-        .run_system_once(|world: ProjectileMarchWorld| {
+        .run_system_once(|scene: MarchScene| {
+            let world = ProjectileMarchWorld::new(&scene);
             let context = ResolveContext {
                 world: &world,
                 laws: WalkLaws::default(),

@@ -552,7 +552,9 @@ Depth refinement must permit a rear layer to separate while the front survives.
 Choose refinement from convergence of aperture, residual speed, rear breakout and seam loading.
 Baked chunk width is not the minimum hole diameter.
 
-**A hole is a negative volume, drawn only (owner decision).**
+**A hole is a negative volume, and it is real (owner decision, 2026-12-29).**
+A later round flies through it, and the wall stands on the section that is left.
+The code does not do this yet (#602): until it does, a hole is drawn only, as the rest of this section describes.
 A round's channel and a scab's dish are stored as shapes in a per-chunk hole list, carried in the record.
 The chunk's geometry and collider never change.
 The wall's shader skips the surface inside a hole and draws the hole's inner wall, shadow pass included, so sight passes through it.
@@ -1343,7 +1345,7 @@ A quoted spring force alone supplies none of the missing acceleration coupling.
 
 | Decision | Recommendation |
 |---|---|
-| Small-hole fidelity | **Decided:** a hole is a negative volume, drawn only; rounds, mass and strength ignore it (see Local response and holes). |
+| Small-hole fidelity | **Decided:** a hole is a negative volume that rounds, mass and strength read; built with #602, drawn only until then (see Local response and holes). |
 | Rubble persistence and mobility | **Provisional (2026-10-31):** retain gameplay-relevant occupied geometry throughout the match; let mass, friction and track contact determine climbing or pushing. Fine presentation debris may fade. |
 | Collision loads | **Decided:** standing matter answers a body through the solver, bounded by its bonds' force and work; the structural check hears no contact (see Bodies in contact). |
 | Contact-damage scope | **Decided (2026-10-31):** wall material never doses a tank, whether it falls, is pushed or is thrown off a hit; walls still fracture on landing and under pushing loads. |

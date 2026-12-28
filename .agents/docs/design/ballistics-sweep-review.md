@@ -662,9 +662,11 @@ an already flying round; another body can also move over a path while its previo
 crossing plays. Discovery now reads initial membership from the same certified crossing stream
 as later entries, contacts held material immediately, and seeds the ordinary material walk in
 that contact scene. No body is excluded and no round is dropped. Material holding a round at
-relative rest gives the crossing no motion and no clock: the round keeps its world velocity to
-the tick boundary (or an armed delay's end) and its next step reads that membership again. An
-exhausted discovery interval still gives a finite immediate contact.
+relative rest gives the crossing no motion and no clock: the round has lodged there and ends, at
+exact rest and within the steps of f32 that sampled poses cannot tell from it
+(`ContactMotion::at_rest`). As first fixed, and as the two reviews below record it, it kept its
+world velocity to the tick boundary and by #247 still met other bodies until then; that held for
+exact rest alone. An exhausted discovery interval still gives a finite immediate contact.
 
 MEASURED: `a_body_born_around_an_in_flight_round_resolves_its_material` failed before the fix
 with the capture's "discovery starts outside every collider" panic. It now requires the new
@@ -814,7 +816,7 @@ where one can be written.
   discovery membership".
 
 The crew sweep's F2 rule comparison is gone with F2's losing arm: the sweep measures the one
-knockout rule (`damage::knockout_from_counts`, #227).
+knockout rule (`damage::mark_dead_tanks`, #227).
 
 MEASURED: the three new P2 tests failed on main and pass with their fixes; 333 targeted
 recording, damage-cam, pen-cam, field-cast, headless, sandbox, score, stats and citation tests

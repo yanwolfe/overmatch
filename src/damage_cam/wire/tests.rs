@@ -236,7 +236,6 @@ fn assert_round_trip(name: &str, decoded: &PenetrationReport, recorded: &Penetra
     }
 
     assert_eq!(decoded.components, recorded.components, "{name}");
-    assert_eq!(decoded.killed, recorded.killed, "{name}");
 }
 
 /// One field, a spall cone or a burst's: as decoded against as recorded.
@@ -632,47 +631,31 @@ fn the_shooter_learns_nothing_of_an_unreached_component() {
     assert!(perturbed_any, "some scenario leaves a component unreached");
 }
 
-/// The struck tank's combatant gets its full record, with the kill cam's lesson when the shot
-/// killed it; the shooter gets the shooter's projection; one message each; nobody else.
+/// The struck tank's combatant gets its full record, the shooter the shooter's projection; one
+/// message each; nobody else.
 #[test]
 fn each_party_gets_its_own_projection_once() {
     let records = records();
     let vocabulary = vocabulary(&records);
-    let (_, report) = &records[0];
-    for killed in [None, Some(KnockoutReason::CrewLoss)] {
-        let mut report = report.clone();
-        report.killed = killed;
-        let shot = recorded(&report);
-        let built = BuiltExplanation::build(&vocabulary, &shot).unwrap();
-        let projections = built.projections();
-        assert_eq!(projections.len(), 2);
-        let victim = shot.life.unwrap().combatant;
-        let shooter = shot.shot.unwrap().combatant;
-        let (to_victim, to_shooter) = (&projections[0], &projections[1]);
-        assert_eq!(to_victim.0, victim);
-        assert_eq!(to_shooter.0, shooter);
-        let expected = if killed.is_some() {
-            Audience::KilledVictim
-        } else {
-            Audience::Victim
-        };
-        assert_eq!(to_victim.1.audience, expected);
-        assert_eq!(to_victim.1.lesson(), killed.is_some());
-        assert_eq!(to_victim.1.decode(&vocabulary).unwrap().killed, killed);
-        assert_eq!(to_victim.1.record, built.full.record);
-        assert_eq!(to_shooter.1.audience, Audience::Shooter);
-        assert!(!to_shooter.1.lesson());
-        assert_eq!(to_shooter.1.decode(&vocabulary).unwrap().killed, killed);
-        for (_, explanation) in &projections {
-            assert_eq!(
-                (explanation.shot, explanation.encounter, explanation.struck),
-                (built.full.shot, built.full.encounter, built.full.struck)
-            );
-            assert_eq!(
-                (explanation.contact_tick, explanation.completion_tick),
-                (1201, 1203)
-            );
-        }
+    let shot = recorded(&records[0].1);
+    let built = BuiltExplanation::build(&vocabulary, &shot).unwrap();
+    let projections = built.projections();
+    assert_eq!(projections.len(), 2);
+    let (to_victim, to_shooter) = (&projections[0], &projections[1]);
+    assert_eq!(to_victim.0, shot.life.unwrap().combatant);
+    assert_eq!(to_shooter.0, shot.shot.unwrap().combatant);
+    assert_eq!(to_victim.1.audience, Audience::Victim);
+    assert_eq!(to_victim.1.record, built.full.record);
+    assert_eq!(to_shooter.1.audience, Audience::Shooter);
+    for (_, explanation) in &projections {
+        assert_eq!(
+            (explanation.shot, explanation.encounter, explanation.struck),
+            (built.full.shot, built.full.encounter, built.full.struck)
+        );
+        assert_eq!(
+            (explanation.contact_tick, explanation.completion_tick),
+            (1201, 1203)
+        );
     }
 }
 

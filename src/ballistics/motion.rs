@@ -461,6 +461,18 @@ pub(super) struct ContactMotion {
     pub contained: bool,
 }
 
+impl ContactMotion {
+    /// The game's damage model: whether a round flying at `velocity` has no motion left against the
+    /// body it touches. Resolution: on each axis, one step of f32 at that place for every solver
+    /// substep of the tick `dt`. Each substep rounds the pose it advances, so sampled poses cannot
+    /// tell less from rest (DERIVED: 6 mm/s at 300 m from the origin).
+    pub(super) fn at_rest(&self, velocity: Vec3, dt: f32) -> bool {
+        let far = self.point.abs().max_element();
+        let steps = crate::sim_tick::SIM_STEP.substeps.get() as f32;
+        ((velocity - self.velocity) * dt).abs().max_element() <= steps * (far.next_up() - far)
+    }
+}
+
 /// The game's damage model: one collider's local endpoint chord. The collector keeps a unit
 /// local axis; its distance is converted back to a shared tick fraction before candidates compete.
 /// `tested` accumulates the triangles the collector tested, a cost count.
@@ -634,7 +646,8 @@ mod tests {
             Vec3::new(0.0, 2.0, 0.0),
         )]);
         app.world_mut()
-            .run_system_once(|world: super::super::ProjectileMarchWorld| {
+            .run_system_once(|scene: super::super::MarchScene| {
+                let world = super::super::ProjectileMarchWorld::new(&scene);
                 world.sweep.set(Some(Sweep {
                     from: 1.0,
                     to: 1.0,
@@ -672,7 +685,8 @@ mod tests {
         app.init_resource::<ColliderMotion>();
         app.world_mut().run_system_once(snapshot).unwrap();
         app.world_mut()
-            .run_system_once(|world: super::super::ProjectileMarchWorld| {
+            .run_system_once(|scene: super::super::MarchScene| {
+                let world = super::super::ProjectileMarchWorld::new(&scene);
                 for x in [0.0, 0.99, 1.99, 2.02] {
                     let origin = Vec3::new(x, 2.0, 5.0);
                     let offsets = super::super::resolve::layout(

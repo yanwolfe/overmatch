@@ -4,7 +4,7 @@ Subject: the game's start screen and its look. Status: steps 1 to 3 of its list 
 
 ## For the owner
 
-**What you will see.** The game opens at night in the brick workshop, your tank inside under two work lamps. The big doors stand open on a dark yard: rain, puddles, a few houses. At first the doorway is behind you. Drag to walk round; from the tank's rear you look out past it.
+**What you will see.** The game opens at night in the brick workshop, your tank inside under two work lamps. The big doors stand open on a dark yard: rain, puddles, a few houses. At first the doorway is behind you. Drag to turn the tank; from its rear you look out past it.
 
 The arrows beside its name swap the tank. JOIN looks for a Battle; if you leave, or cannot join, you are back in the room and read why.
 
@@ -34,13 +34,13 @@ New in `render_policy`: `Channel::Garage` with camera and lamp profiles, solid a
 
 - A named list: no tank, Tiger fittings or door leaves (0.15% of a picture at most [D]).
 - Roof and beams wear the shipped `dark_planks`. `scripts/encode-terrain-ktx2.sh` adds `whitewashed_brick` at 1k, `concrete_floor_damaged_01` at 2k; add their LFS line.
-- Handwritten `room.ron`, for exporter and game, holds lamps, exposure, night, rain, stand, walk, all labelled.
+- Handwritten `room.ron`, for exporter and game, holds lamps, exposure, night, rain, stand, hall, view, all labelled.
 - The export copies its sources first and works from the copies. `baked.ron` says what they were: the block of `room.ron`, and digests of the packs' colours, of `parts.py` and of the scene, beside those of the files made. The load refuses a mismatch in what ships, a test one in `parts.py`, each naming the command; the scene, in the private repository, is only recorded. It also holds the numbers only a bake can tell.
-- The export stops on an uncredited download, an object within 0.4 m of the walk, or a sightline through the doorway missing the yard.
+- The export stops on an uncredited download, a look out of the hall by any way but the doorway, or one through the doorway that misses the yard.
 
 ### Yard
 
-The doorway shows from the rear 40% of the walk, not the opening view: at most 11% of the picture past the Tiger [M], 16% past an empty stand [D], nearest ground 10 m off. A metre walked shifts things 5, 15 and 40 m out by 89, 56 and 29 pixels at 1080p [D], so ground is real; houses, 44-52 m out, are painted at 50 m, slipping under 3.
+From beside the tank the doorway shows from the hall's rear, not from the opening view: at most 11% of the picture past the Tiger [M], 16% past an empty stand [D], nearest ground 10 m off. A metre walked shifts things 5, 15 and 40 m out by 89, 56 and 29 pixels at 1080p [D], so ground is real; houses, 44-52 m out, are painted at 50 m, slipping under 3.
 
 - **Ground:** a fan to 50 m, 9k triangles, dropped onto br2's yard mesh; one texture (`GROUND` in `yard_bake.py`), light baked in, water in alpha. It needs relief: a 10 cm ridge hides 0.6-1.3 m of water [D]. Baked straight down, or slopes bend the rails; its shine as seen from (0.4, 11.9, 1.8), the middle of the places that see the doorway; without a tank, so every kind shares it.
 - **Houses 5-7, sky:** one 2048x512 Blender picture on a flat card (`card_x`, `card_z` in `room.ron`), part of the ground's mesh; its alpha says what is sky.
@@ -51,7 +51,7 @@ The doorway shows from the rear 40% of the walk, not the opening view: at most 1
 
 ### Light
 
-- **Live, with shadows:** both work lamps [br2:1442-1443], cones cut to 120°. Only their bounce is baked; other lamps and the doorway's night are baked whole.
+- **Live, with shadows:** both work lamps [br2:1442-1443], cones cut to 120°. Only their bounce is baked; other lamps and the doorway's night are baked whole. The hall lamp, baked too, also lights the tank alone, live, without shadows and at a fifth: without it the roof is all but black from above [M], and at its full light brighter than the sides [M].
 - **The doorway gets no live lamp:** in the opening view it adds 6% to the hull front, 26% to the near track's, at most 4% elsewhere on the tank [M].
 - **Exposure** is `exposure_ev100` in `assets/garage/room.ron`, with its sum: br2 takes 180 lumens a watt, times 1.6 [br2:1384]; Blender's exporter 683 [`exp/lights.py:173`].
 - **Colour:** the picture is balanced to 4,000 K [br2:2092], the game to daylight. Lamps start near 4,100 K; the night's grey (.23,.23,.26) becomes (.14,.25,.47) [D]. The pictures went through Blender's AgX. Bevy's `Tonemapping::AgX` is another curve, 6 steps of 255 off on the average [M], so `curve.ktx2` puts Blender's into its table: 0.3 off [M].
@@ -68,8 +68,8 @@ Holds (unsourced: chosen here):
 
 ### View and tank
 
-- The eye walks a rectangle (`walk` in `assets/garage/room.ron`), always looking at the tank. Sideways drag walks, vertical raises. It opens near br2's Seat, 4° off [D].
-- The tank is a root with `Kind`, `looks.view(kind)` and the Garage scope, never `Tank`, at its `hull_rest_y` (`src/track/rig_geom.rs:85`). A swap respawns; looks exist by then [`src/warm_up.rs:263-266`]. It stands by the middle of its length, muzzle to stern: by its hull's origin a long gun would come into the eye while the room behind it stands empty. The load refuses, by name, one larger than the stand and the walk leave room for.
+- The eye turns about a point of the tank, up to 15 m off, inside the hall or out of it (`view` and `eye` in `assets/garage/room.ron`); a wall it is past, and then the roof, are not drawn. It opens near br2's Seat, 4° off [D].
+- The tank is a root with `Kind`, `looks.view(kind)` and the Garage scope, never `Tank`, at its `hull_rest_y` (`src/track/rig_geom.rs:85`). A swap respawns; looks exist by then [`src/warm_up.rs:263-266`]. It stands by the middle of its length, muzzle to stern: by its hull's origin a long gun would come into the eye while the room behind it stands empty. The load refuses, by name, one larger than the stand has room for.
 - Paint: drop the `Tank` filter at `src/tank_surface.rs:781`. Proxies: `src/tank/view.rs:69-71` becomes one function, two callers; shadow proxies hide too.
 - Belts: `wrap::step` once over `FlatRest` (`src/track/wrap.rs:145`, `src/track/contact/envelope.rs:60`), then `spawn_belt`; `sprocket_angle` seats the sprocket.
 
@@ -94,4 +94,4 @@ A warm-up rig falls only when the game's camera draws it, so without a link the 
 
 ### Lost
 
-Borrowing the game's camera: too much to hand back. Screen-space reflections: deferred only [`pbr/ssr/mod.rs:59`]. Mirror camera: draws the yard twice. Hall lamp live: cannot light the tank's flank. Probe, fog: unmissed.
+Borrowing the game's camera: too much to hand back. Screen-space reflections: deferred only [`pbr/ssr/mod.rs:59`]. Mirror camera: draws the yard twice. Hall lamp in place of a work lamp: cannot light the tank's flank. Probe, fog: unmissed.

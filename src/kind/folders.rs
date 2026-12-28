@@ -16,9 +16,17 @@ pub(crate) const WORDS: &str = ".words.ron";
 /// The files every tank's folder holds, which the build embeds.
 const TEXTS: [&str; 3] = [SHEET, LIVERY, WORDS];
 
-/// The files only a tank's folder holds: its [`TEXTS`], the model the simulation reads and the
-/// certificate that pairs the two models.
-const MEMBERS: [&str; 5] = [SHEET, LIVERY, WORDS, ".sim.glb", ".lod.json"];
+/// The files only a tank's folder holds: its [`TEXTS`], the model the simulation reads, the
+/// certificate that pairs the two models, and the drawing of its inside with what belongs to it.
+const MEMBERS: [&str; 7] = [
+    SHEET,
+    LIVERY,
+    WORDS,
+    ".sim.glb",
+    ".lod.json",
+    ".inside.glb",
+    ".inside.ron",
+];
 
 /// The file of tank `id` with `suffix`, under the asset root.
 pub(crate) fn file(id: &str, suffix: &str) -> String {

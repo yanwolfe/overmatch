@@ -25,7 +25,7 @@ use super::VolumeCrossing;
 use super::collect::{self, Corridor};
 use super::resolve::{FieldReach, Leg, PROBE_MARGIN, ResolveContext, field_presence};
 use super::walk::{self, WalkError, WitnessSpans};
-use crate::cost::stages::{Stage, Stages, Work};
+use crate::cost::stages::Work;
 
 /// The crew box parts `admit` keeps whose bounds meet the stretch from `from` along `axis` for
 /// `length` m, grown by `radius`: `(witness, part)` pairs in entity order.
@@ -239,7 +239,6 @@ pub(crate) fn line(
     legs: &[Leg],
     wound: f32,
 ) -> Result<(Vec<VolumeCrossing>, Option<Dir3>), WalkError> {
-    let _leaf = Stages::start(context.world.stages.as_deref(), Stage::LinePass);
     let mut out: Vec<VolumeCrossing> = Vec::new();
     let mut incoming = None;
     for leg in legs {

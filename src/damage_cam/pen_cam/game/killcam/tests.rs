@@ -86,12 +86,11 @@ fn player_life(life: u32) -> TankLife {
     }
 }
 
-/// [`RECORD`] fired by `shooter` at `struck`, naming a knockout where `killed`: the struck
-/// player's projection, the shooter's, the vocabulary and the report.
+/// [`RECORD`] fired by `shooter` at `struck`: the struck player's projection, the shooter's, the
+/// vocabulary and the report.
 fn shot(
     shooter: CombatantId,
     struck: TankLife,
-    killed: bool,
 ) -> (
     ShotExplanation,
     ShotExplanation,
@@ -99,7 +98,6 @@ fn shot(
     PenetrationReport,
 ) {
     let mut report = report(RECORD);
-    report.killed = killed.then_some(KnockoutReason::CrewLoss);
     report.muzzle = Some(MUZZLE_M);
     let vocabulary = vocabulary(&report);
     let mut recorded = recorded(&report, shooter, 1200, struck);
@@ -171,10 +169,23 @@ fn app_with(
     )
 }
 
-fn knock_out(app: &mut App, player: Entity) {
-    app.world_mut().entity_mut(player).insert(TankKnockedOut {
+/// `explanation`'s name, as the authority gives a knockout its record.
+fn named(explanation: &ShotExplanation) -> KnockoutHit {
+    KnockoutHit {
+        shot: explanation.shot,
+        encounter: explanation.encounter,
+    }
+}
+
+/// Knock `player` out by the hit `by`, or by none that has a record.
+fn knock_out(app: &mut App, player: Entity, by: Option<KnockoutHit>) {
+    let mut player = app.world_mut().entity_mut(player);
+    player.insert(TankKnockedOut {
         reason: KnockoutReason::CrewLoss,
     });
+    if let Some(by) = by {
+        player.insert(by);
+    }
 }
 
 fn victim(app: &App) -> &Victim {
@@ -241,11 +252,11 @@ fn killed_in(
     (mut app, player, camera): (App, Entity, Entity),
     record_after_s: f32,
 ) -> (App, Entity, Entity) {
-    let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0), true);
+    let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0));
     if record_after_s < 0.0 {
         receive(&mut app, explanation.clone(), &vocabulary);
     }
-    knock_out(&mut app, player);
+    knock_out(&mut app, player, Some(named(&explanation)));
     step(&mut app);
     stage_of(&mut app, report.vehicle.as_deref().unwrap());
     if record_after_s >= 0.0 {
@@ -329,38 +340,60 @@ fn either_arrival_order_plays_the_four_beats() {
     }
 }
 
-/// Nothing plays for a knockout whose life has no killing record: none at all, a victim record
-/// that names no knockout, a killing record of the player's previous life, or the shooter's copy
-/// of the player's own kill. The death screen comes within the window and respawn is live from
-/// the dead-zone's end.
+/// Nothing plays for a knockout whose record is not in hand: the named one never came, the
+/// knockout names none, or it names another round or another encounter of the round; nor for a
+/// record of the player's previous life, or the shooter's copy of the player's own hit. The death
+/// screen comes within the window and respawn is live from the dead-zone's end.
 #[test]
-fn a_knockout_without_its_killing_record_goes_to_the_death_screen_in_the_window() {
-    let cases: [(&str, fn(&mut App)); 4] = [
-        ("no record", |_| {}),
-        ("no knockout named", |app| {
-            let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0), false);
-            receive(app, explanation, &vocabulary);
+fn a_knockout_without_its_record_goes_to_the_death_screen_in_the_window() {
+    type Case = fn(&mut App) -> Option<KnockoutHit>;
+    /// Receive a record of the player's first life and name it.
+    fn struck(app: &mut App) -> KnockoutHit {
+        let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0));
+        let hit = named(&explanation);
+        receive(app, explanation, &vocabulary);
+        hit
+    }
+    let cases: [(&str, Case); 6] = [
+        ("no record", |_| {
+            Some(named(&shot(STRUCK, player_life(0)).0))
+        }),
+        ("no record named", |app| {
+            struck(app);
+            None
+        }),
+        ("another round named", |app| {
+            let mut hit = struck(app);
+            hit.shot.fire_tick += 1;
+            Some(hit)
+        }),
+        ("another encounter named", |app| {
+            let mut hit = struck(app);
+            hit.encounter += 1;
+            Some(hit)
         }),
         ("a previous life", |app| {
-            let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0), true);
-            receive(app, explanation, &vocabulary);
+            let hit = struck(app);
             let world = app.world_mut();
             let mut player = world.query_filtered::<&mut CombatantLife, With<Controlled>>();
             *player.single_mut(world).unwrap() = CombatantLife(1);
+            Some(hit)
         }),
         ("the shooter's copy", |app| {
             let struck = TankLife {
                 combatant: STRUCK,
                 life: CombatantLife(0),
             };
-            let (_, shooter, vocabulary, _) = shot(SHOOTER, struck, true);
+            let (_, shooter, vocabulary, _) = shot(SHOOTER, struck);
+            let hit = named(&shooter);
             receive(app, shooter, &vocabulary);
+            Some(hit)
         }),
     ];
     for (case, setup) in cases {
         let (mut app, player, _) = app(replay_settings());
-        setup(&mut app);
-        knock_out(&mut app, player);
+        let by = setup(&mut app);
+        knock_out(&mut app, player, by);
         step(&mut app);
         assert!(gate(&app).holds_death_screen, "{case}: the window opens");
         assert!(gate(&app).settling, "{case}");
@@ -437,9 +470,9 @@ fn the_setting_off_goes_straight_to_the_death_screen() {
         ..replay_settings()
     };
     let (mut app, player, _) = app(settings);
-    let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0), true);
+    let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0));
+    knock_out(&mut app, player, Some(named(&explanation)));
     receive(&mut app, explanation, &vocabulary);
-    knock_out(&mut app, player);
     step(&mut app);
     assert!(!gate(&app).holds_death_screen);
     assert!(victim(&app).run().is_none());
@@ -467,9 +500,9 @@ fn respawn_or_disconnect_mid_beat_leaves_nothing() {
     ] {
         let (mut app, player, camera) = app(replay_settings());
         let baseline = census(&mut app);
-        let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0), true);
+        let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0));
+        knock_out(&mut app, player, Some(named(&explanation)));
         receive(&mut app, explanation, &vocabulary);
-        knock_out(&mut app, player);
         step(&mut app);
         stage_of(&mut app, report.vehicle.as_deref().unwrap());
         reach(&mut app, at);
@@ -534,7 +567,7 @@ fn the_slot_stays_closed_under_the_kill_cam() {
         combatant: STRUCK,
         life: CombatantLife(0),
     };
-    let (_, shooter, vocabulary, _) = shot(SHOOTER, struck, false);
+    let (_, shooter, vocabulary, _) = shot(SHOOTER, struck);
     receive(&mut app, shooter, &vocabulary);
     reach(&mut app, Beat::Death);
     assert!(app.world().resource::<Corner>().showing.is_none());
@@ -580,9 +613,9 @@ fn composed() -> (App, Entity, Entity) {
 fn the_gate_is_read_on_the_frame_it_is_written() {
     for key in [KeyCode::KeyR, KeyCode::KeyM] {
         let (mut app, player, _) = composed();
-        let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0), true);
+        let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0));
+        knock_out(&mut app, player, Some(named(&explanation)));
         receive(&mut app, explanation, &vocabulary);
-        knock_out(&mut app, player);
         let mut staged = false;
         loop {
             press(&mut app, key);
@@ -900,9 +933,9 @@ fn the_death_flow_owns_the_device() {
 #[test]
 fn esc_on_the_frame_a_run_starts_is_the_runs() {
     let (mut app, player, _) = composed();
-    let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0), true);
+    let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0));
+    knock_out(&mut app, player, Some(named(&explanation)));
     receive(&mut app, explanation, &vocabulary);
-    knock_out(&mut app, player);
     press(&mut app, KeyCode::Escape);
     assert!(
         victim(&app).run().is_some(),
@@ -944,9 +977,9 @@ fn esc_on_the_frame_a_run_starts_does_not_pause() {
         .resource_mut::<NextState<AppState>>()
         .set(AppState::Playing);
     step(&mut app);
-    let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0), true);
+    let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0));
+    knock_out(&mut app, player, Some(named(&explanation)));
     receive(&mut app, explanation, &vocabulary);
-    knock_out(&mut app, player);
     press(&mut app, KeyCode::Escape);
     assert!(
         victim(&app).run().is_some(),
@@ -974,9 +1007,9 @@ fn a_free_shooters_held_tank_knocked_out_is_no_death() {
         combatant: STRUCK,
         life: CombatantLife(0),
     };
-    let (victim_projection, shooter, vocabulary, report) = shot(SHOOTER, struck, true);
+    let (victim_projection, shooter, vocabulary, report) = shot(SHOOTER, struck);
     stage_of(&mut app, report.vehicle.as_deref().unwrap());
-    knock_out(&mut app, held);
+    knock_out(&mut app, held, Some(named(&victim_projection)));
     receive(&mut app, victim_projection, &vocabulary);
     receive(&mut app, shooter, &vocabulary);
     let mut cornered = false;

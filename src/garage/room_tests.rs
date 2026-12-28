@@ -14,6 +14,8 @@ use bevy::core_pipeline::prepass::{
 };
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::ecs::system::RunSystemOnce;
+use bevy::input::mouse::MouseScrollUnit;
+use bevy::input::touch::TouchPhase;
 use bevy::light::ShadowFilteringMethod;
 use bevy::math::Affine3A;
 use bevy::pbr::{DistanceFog, ScreenSpaceAmbientOcclusion};
@@ -26,9 +28,9 @@ use bevy::ui::DefaultUiCamera;
 use bevy::window::{ExitSystems, PrimaryWindow, WindowCloseRequested, exit_on_all_closed};
 
 use super::armour::{Piece, Says, Shown};
-use super::building::{Building, Standing};
+use super::building::{Building, Side};
 use super::eye::{Eye, EyeCamera};
-use super::room::{self, Room};
+use super::room::{self, Room, in_file};
 use super::shade::Shade;
 use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
@@ -38,7 +40,8 @@ use crate::checked::Span;
 use crate::flow::Flow;
 use crate::headless_test::warm_up::{name, paints, shown, under, warm};
 use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
-use crate::kind::{Kind, Look, Looks};
+use crate::kind::words::Layer;
+use crate::kind::{Kind, Look, Looks, folder_file};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
@@ -75,6 +78,7 @@ fn garage_app() -> App {
             crate::vfx::plugin,
             crate::kind::look::plugin,
             warm_up::glbs::plugin,
+            crate::ui_font::plugin,
             super::plugin,
         ))
         .insert_resource(lineup)
@@ -300,6 +304,45 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         }
     };
     for_each_tank(&mut app, &mut check);
+    // Opened, and with one thing in each of its kinds of mesh at the mouse in turn.
+    let lineup = app.world().resource::<Lineup>();
+    let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    for kind in &kinds {
+        open_up(&mut app, kind);
+        let world = app.world_mut();
+        let (tank, eye) = (
+            single::<With<OnStand>>(world),
+            single::<With<EyeCamera>>(world),
+        );
+        let mut kinds_of_mesh = HashSet::new();
+        let mut meshes = shown(world, eye);
+        meshes.retain(|(_, asked)| asked.seen && kinds_of_mesh.insert(asked.clone()));
+        let mut lit = 0;
+        for (mesh, _) in meshes {
+            if !crate::tank_viewer::point_at(app.world_mut(), mesh) {
+                continue;
+            }
+            app.update();
+            let world = app.world_mut();
+            // It is lit by a mesh hung on it. How many show in all says nothing: the thing at the mouse as the
+            // last year went stays lit in this one until the first is pointed at.
+            let now = shown(world, eye);
+            let on_it = |one: Entity| {
+                world
+                    .get::<ChildOf>(one)
+                    .is_some_and(|of| of.parent() == mesh)
+            };
+            assert!(
+                now.iter().any(|&(one, _)| on_it(one)),
+                "{}: {:?} does not light up",
+                kind.id(),
+                name(world, mesh)
+            );
+            check(world, tank, kind);
+            lit += 1;
+        }
+        assert!(lit > 1, "{}: {lit} of its things lit up", kind.id());
+    }
     *app.world_mut().resource_mut::<Shown>() = Shown::Armour;
     for_each_tank(&mut app, &mut check);
     for material in [
@@ -356,7 +399,7 @@ fn skipped(world: &World, view: Entity) -> bool {
 
 /// Every tank a player can pick stands on the Garage's floor by the middle of its length, belts and
 /// all, its nose the way the room's file says, and what is drawn of it stays in the room there is: the
-/// walk's eye and the furniture keep clear of that and no more. A swap puts the next one there within
+/// furniture keeps clear of that and no more. A swap puts the next one there within
 /// its frame, so no frame shows the stand empty. An aerial's rod alone may pass the height, through
 /// nothing of the room. Mutants: a tank set down by its hull's origin, turned from the doorway, or hung
 /// with no belts, an aerial that ends in a beam or the lamp.
@@ -545,95 +588,319 @@ fn the_tank_on_the_stand_is_repainted_as_the_player_steps_through_its_paints() {
     }
 }
 
-/// A drag that begins on the bare room walks the eye round the tank, the player's only way to see it
-/// from another side: drawn right, the eye goes to its own left by the file's share of the window's
-/// height; drawn up or down it stops at the walk's heights; all the way round, it keeps to the
-/// rectangle and comes back. One that begins on a panel is the panel's. Mutants: a flipped sign, a
-/// missing clamp, two corners exchanged, a drag that asks not where it began.
+/// The hand takes hold of the tank by the bare room, the player's only way to see it from another side: drawn
+/// right, the eye goes to its own left round the point it looks at, as far as the file says; drawn up it
+/// comes down as far as the floor and no farther; the wheel brings it nearer and off again between the
+/// file's ends; the right button, and Shift, move the tank along with the hand, no farther than its own ends,
+/// which are another tank's once that one is picked; RESET VIEW puts it all back. What begins on a panel is
+/// the panel's. Mutants: a flipped sign, a missing clamp, a picture that slides under the hand at another
+/// speed, a hand that asks not where it began, a point held to the tank before, a button that does nothing.
 #[test]
-fn a_drag_on_the_bare_room_walks_the_eye_round_the_tank() {
-    /// Resolution: metres of rounding over one round of the walk.
-    const ROUNDING: f32 = 1e-2;
-    /// Fixture: how many drags go once round; each is shorter than any edge.
-    const DRAGS: u32 = 40;
+fn the_hand_turns_the_tank_draws_it_near_and_moves_it_along() {
+    /// Resolution: metres of rounding.
+    const ROUNDING: f32 = 1e-3;
+    /// A believable error, metres: what hangs on a tank past its armour and its belts.
+    const HUNG: f32 = 0.4;
 
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    app.update();
     let room = room::get();
-    let walk = room.walk();
-    let mut world = World::new();
-    world.insert_resource(Eye::opening());
-    world.spawn((Window::default(), PrimaryWindow));
-    let bare = world.spawn_empty().observe(super::drag).id();
+    let (look, view) = (&room.eye, room.view());
+    let world = app.world_mut();
+    let fonts = world.resource::<crate::ui_font::UiFonts>().clone();
+    (world.commands().spawn(Node::default()))
+        .with_children(|screen| super::spawn_switch(screen, &fonts));
+    world.flush();
+    let bare = world.spawn(super::BareRoom).id();
     let panel = world.spawn(ChildOf(bare)).id();
+    let window = single::<With<PrimaryWindow>>(world);
+    let height = world.get::<Window>(window).expect("a window").height();
+    let pointer = Pointer::new(
+        PointerId::Mouse,
+        Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        },
+    );
+    let pose = |world: &World| world.resource::<Eye>().pose();
     // By shares of the window's height.
-    let mut draw = |entity: Entity, share: Vec2| {
-        let from = world.resource::<Eye>().pose();
-        let window = single::<With<PrimaryWindow>>(&mut world);
-        let height = world.get::<Window>(window).expect("a window").height();
+    let draw = |world: &mut World, entity: Entity, button: PointerButton, share: Vec2| {
+        let from = pose(world);
         world.trigger(PointerDrag {
             entity,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target: NormalizedRenderTarget::None {
-                        width: 1,
-                        height: 1,
-                    },
-                    position: Vec2::ZERO,
-                },
-            ),
-            button: PointerButton::Primary,
+            pointer: pointer.clone(),
+            button,
             distance: share * height,
             delta: share * height,
         });
-        (from, world.resource::<Eye>().pose())
+        (from, pose(world))
     };
+    let turn = |world: &mut World, share: Vec2| draw(world, bare, PointerButton::Primary, share);
+    let spin = |world: &mut World, entity: Entity, notches: f32| {
+        let hit = bevy::picking::backend::HitData::new(bare, 0.0, None, None);
+        for _ in 0..notches.abs() as u32 {
+            world.trigger(PointerScroll {
+                entity,
+                pointer: pointer.clone(),
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: notches.signum(),
+                hit: hit.clone(),
+                phase: TouchPhase::Moved,
+            });
+        }
+        pose(world)
+    };
+    let point = view.looks_at.0.0;
 
-    let share = 0.01; // Fixture: it leaves the eye on the edge it opens at.
-    let (from, to) = draw(bare, Vec2::X * share);
+    let opening = pose(world);
+    let share = 0.01; // Fixture: a small part of a turn.
+    let (from, to) = turn(world, Vec2::X * share);
     let moved = to.translation - from.translation;
     assert!(
         moved.dot(*from.left()) > 0.0,
-        "the room turns against the hand"
+        "the tank turns against the hand"
     );
-    let asked = room.drag.0.0.0 * share;
+    let level = |eye: Transform| (eye.translation - point).with_y(0.0);
+    let asked = (look.turn.0.0.x * share).to_radians();
+    let round = level(from).angle_between(level(to));
+    assert!((round - asked).abs() < ROUNDING, "{round} for {asked}");
+    let off = |eye: Transform| eye.translation.distance(point);
     assert!(
-        (moved.length() - asked).abs() < ROUNDING,
-        "{moved} for {asked} m"
+        (off(from) - off(to)).abs() < ROUNDING,
+        "it keeps its distance"
     );
-    let (from, to) = draw(panel, Vec2::splat(share));
-    assert_eq!(from, to, "a panel's own drag turns the room");
+    turn(world, Vec2::X * -share);
 
-    let heights = walk.height.0;
-    for (share, end) in [(100.0, heights.high), (-100.0, heights.low)] {
-        let (_, to) = draw(bare, Vec2::Y * share);
+    for (share, over) in [(100.0, look.steepest.0.0), (-100.0, f32::NEG_INFINITY)] {
+        let (_, to) = turn(world, Vec2::Y * share);
+        assert!(to.up().y > 0.0, "it stands on its head");
+        if over.is_finite() {
+            let over = over.to_radians().sin() * off(to);
+            assert!((to.translation.y - point.y - over).abs() < ROUNDING);
+        } else {
+            assert!((to.translation.y - view.lowest.0.0).abs() < ROUNDING);
+        }
+    }
+
+    for (notches, end) in [(100.0, look.nearest.0.0), (-100.0, view.farthest.0.0)] {
+        let to = spin(world, bare, notches);
+        assert!((off(to) - end).abs() < ROUNDING, "{} m off", off(to));
+        assert!(
+            to.translation.y > view.lowest.0.0 - ROUNDING,
+            "in the floor"
+        );
+    }
+
+    let before = pose(world);
+    draw(world, panel, PointerButton::Primary, Vec2::splat(share));
+    draw(world, panel, PointerButton::Secondary, Vec2::splat(share));
+    assert_eq!(spin(world, panel, 1.0), before, "a panel's own hand");
+
+    // What the eye looks at follows the hand over the picture.
+    *world.resource_mut::<Eye>() = Eye::opening();
+    let shift = |world: &mut World, held: bool| {
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        if held {
+            keys.press(KeyCode::ShiftLeft);
+        } else {
+            keys.release(KeyCode::ShiftLeft);
+        }
+    };
+    let share = vec2(0.05, 0.03); // Fixture: it leaves the point in the tank's box.
+    for (button, held) in [
+        (PointerButton::Secondary, false),
+        (PointerButton::Primary, true),
+    ] {
+        shift(world, held);
+        let (from, to) = draw(world, bare, button, share);
+        shift(world, false);
+        assert_eq!(from.rotation, to.rotation, "it turns");
+        // The point that was amid the picture, in shares of the picture's height from its middle.
+        let seen = to.compute_affine().inverse().transform_point3(
+            from.translation + *from.forward() * off(from), // The first time, the point itself.
+        );
+        let tall = 2.0 * (look.lens.0.0 / 2.0).to_radians().tan() * -seen.z;
+        let slid = vec2(seen.x, -seen.y) / tall;
+        assert!(slid.abs_diff_eq(share, 1e-2), "{slid} for {share}");
+        *world.resource_mut::<Eye>() = Eye::opening();
+    }
+
+    // There and back again, so each smaller tank follows a larger one.
+    let lineup = app.world().resource::<Lineup>();
+    let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    for kind in kinds.iter().chain(kinds.iter().rev()) {
+        app.world_mut().resource_mut::<Garage>().pick(kind);
+        app.update();
+        let world = app.world_mut();
+        let id = kind.id();
+        // The tank before was drawn along to its ends: a hand that does not move leaves the eye alone.
+        let (from, to) = draw(world, bare, PointerButton::Secondary, Vec2::ZERO);
+        let moved = from.translation.distance(to.translation);
+        assert!(moved < ROUNDING, "{id}: the eye is on the tank before");
+
+        let (from, eye) = draw(world, bare, PointerButton::Secondary, Vec2::splat(100.0));
+        let about = eye.translation + *eye.forward() * off(opening);
+        let tank = single::<With<OnStand>>(world);
+        let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        for node in drawn(world, tank) {
+            for point in points(world, node) {
+                (low, high) = (low.min(point), high.max(point));
+            }
+        }
+        let past = (about - high).max(low - about).max_element();
+        assert!(past < 0.05, "{id}: {about} is {past} m off the tank");
+        let toward = *from.up() - *from.right();
+        for (end, about) in [
+            (if toward.x > 0.0 { high.x } else { low.x }, about.x),
+            (if toward.z > 0.0 { high.z } else { low.z }, about.z),
+        ] {
+            let short = (end - about).abs();
+            assert!(
+                short < HUNG,
+                "{id}: the hand stops {short} m short of its end"
+            );
+        }
+    }
+
+    let world = app.world_mut();
+    let word = |world: &mut World, word: &str| {
+        let mut words = world.query::<(Entity, &Text)>();
+        let found = words.iter(world).find(|(_, text)| text.0 == word);
+        found.expect("the switch has the word").0
+    };
+    let click = |world: &mut World, entity: Entity, button: PointerButton| {
+        world.trigger(PointerClick {
+            entity,
+            pointer: pointer.clone(),
+            button,
+            hit: bevy::picking::backend::HitData::new(bare, 0.0, None, None),
+            duration: std::time::Duration::ZERO,
+            count: 1,
+        });
+    };
+    let reset = word(world, "RESET VIEW");
+    let moved = pose(world);
+    click(world, reset, PointerButton::Secondary);
+    assert_eq!(pose(world), moved, "the right button presses nothing");
+    click(world, reset, PointerButton::Primary);
+    assert_eq!(pose(world), opening, "RESET VIEW");
+}
+
+/// Wherever the player looks from, the tank is there to see: nothing that is built of the room is drawn
+/// between, no wall with its piers, no lintel, no roof, and what is drawn of the room is all of it as long as
+/// the eye stands in it. A lamp may hang before the eye, as it would. Fixture: eyes all round, from the floor to
+/// nearly overhead, near and as far as they go, and all along the walls, a centimetre off. Mutants: a wall that
+/// stays, one that ends at its face between two piers, a roof that stays for an eye past a wall, a room that is
+/// always open.
+#[test]
+fn the_room_opens_on_the_side_the_player_looks_from() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    app.update();
+    let room = room::get();
+    let world = app.world_mut();
+    let tank = single::<With<OnStand>>(world);
+    let mut places = Vec::new();
+    for node in drawn(world, tank) {
+        places.extend(points(world, node).step_by(4999));
+    }
+    let hung: Vec<(Entity, Side)> = (world.query::<(Entity, &Side)>().iter(world))
+        .map(|(piece, side)| (piece, *side))
+        .collect();
+    for side in [
+        Side::Left,
+        Side::Right,
+        Side::Back,
+        Side::Front,
+        Side::Roof,
+        Side::Floor,
+    ] {
+        assert!(
+            hung.iter().any(|(_, of)| *of == side),
+            "nothing is {side:?}"
+        );
+    }
+    // What wears a surface pack is built; the lamps are painted.
+    let packs = &room::files().packs;
+    let solids: Vec<(Entity, Collider)> = (hung.iter())
+        .filter(|(_, side)| *side != Side::Floor)
+        .filter(|&&(piece, _)| {
+            let name = world.get::<Name>(piece).expect("a piece has its name");
+            packs.keys().any(|pack| name.ends_with(pack.as_str()))
+        })
+        .map(|&(piece, _)| {
+            let mesh = &world.get::<Mesh3d>(piece).expect("a drawn piece").0;
+            let mesh = world.resource::<Assets<Mesh>>().get(mesh);
+            let solid = Collider::trimesh_from_mesh(mesh.expect("a landed mesh"));
+            (piece, solid.expect("a drawn mesh has triangles"))
+        })
+        .collect();
+    let drawn = |world: &World, piece: Entity| {
+        (world.get::<InheritedVisibility>(piece).expect("a piece")).get()
+    };
+    let looks_at = in_file(room.view().looks_at.0.0);
+    let mut eyes = Vec::new();
+    for round in (0..360_u16).step_by(30) {
+        for over in [-3.0_f32, 8.0, 30.0, 60.0, 85.0] {
+            let (round, over) = (f32::from(round).to_radians(), over.to_radians());
+            let out = vec3(
+                over.cos() * round.sin(),
+                over.cos() * round.cos(),
+                over.sin(),
+            );
+            eyes.extend([3.0, 6.5, 14.9].map(|off| looks_at + out * off));
+        }
+    }
+    let hall = room.hall();
+    let ends = |span: Span| [span.low + 0.01, span.high - 0.01];
+    // Closer than a pier is wide, 50 cm.
+    let along = |span: Span| {
+        let steps = ((span.high - span.low) / 0.4) as u16;
+        (1..steps).map(move |step| span.low + 0.4 * f32::from(step))
+    };
+    // Amid the wall, and as high as the lintel.
+    for z in [1.4, 3.8] {
+        for x in ends(hall.x.0) {
+            eyes.extend(along(hall.y.0).map(|y| vec3(x, y, z)));
+        }
+        for y in ends(hall.y.0) {
+            eyes.extend(along(hall.x.0).map(|x| vec3(x, y, z)));
+        }
+    }
+    for place in eyes {
+        let eye = Eye::at(place.into()).expect("fixture: a player can look from there");
+        *app.world_mut().resource_mut::<Eye>() = eye;
+        app.update();
+        let world = app.world();
+        let from = eye.pose().translation;
+        let inside = hall.holds(place.truncate()) && place.z < hall.eaves.0.0;
         assert_eq!(
-            to.translation.y, end,
-            "the eye rises with a drag down, and stops"
+            hung.iter().all(|&(piece, _)| drawn(world, piece)),
+            inside,
+            "from {place}: the whole room"
         );
+        for &point in &places {
+            let (way, far) = (point - from).normalize_and_length();
+            let way = Dir3::new(way).expect("the eye stands off the tank's points");
+            let before = solids.iter().find(|(piece, solid)| {
+                drawn(world, *piece)
+                    && (solid.cast_ray(Vec3::ZERO, Quat::IDENTITY, from, *way, far, false))
+                        .is_some()
+            });
+            assert!(
+                before.is_none(),
+                "from {place}: {:?} is before the tank's {point}",
+                before.and_then(|&(piece, _)| world.get::<Name>(piece))
+            );
+        }
     }
-
-    let step = walk.length() / DRAGS as f32;
-    let start = draw(panel, Vec2::ZERO).1;
-    let mut end = start;
-    for _ in 0..DRAGS {
-        let (from, to) = draw(bare, Vec2::X * (step / room.drag.0.0.0));
-        let at = to.translation;
-        assert!(
-            from.translation.distance(at) < step + ROUNDING,
-            "the eye jumps to {at}"
-        );
-        // The file's plan.
-        let edge = |at: f32, span: Span| (at - span.low).abs().min((at - span.high).abs());
-        assert!(
-            edge(at.x, walk.x.0).min(edge(-at.z, walk.y.0)) < ROUNDING,
-            "{at} is off the walk's rectangle"
-        );
-        end = to;
-    }
-    assert!(
-        end.translation.distance(start.translation) < ROUNDING,
-        "{end:?} is not {start:?}"
-    );
 }
 
 /// Under ARMOUR the player sees the picked tank's main plates, every one, where they are on the tank, with
@@ -645,10 +912,7 @@ fn a_drag_on_the_bare_room_walks_the_eye_round_the_tank() {
 fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mouse() {
     let _lease = lease();
     let mut app = garage_app();
-    let fonts = crate::ui_font::UiFonts {
-        hud: Handle::default(),
-        body: Handle::default(),
-    };
+    let fonts = app.world().resource::<crate::ui_font::UiFonts>().clone();
     open_garage(&mut app);
     app.update();
     // Fixture: a start screen of nothing but the bare room and the label.
@@ -712,7 +976,8 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
                     let (from, along) = (line.origin, *line.direction);
                     let hit = (part.trimesh_collider())
                         .cast_ray(at, turned, from, along, 100.0, false)?;
-                    Some((hit.0, kind.words().piece(&node.name).0))
+                    let (spot, _) = kind.words().plate(kind.id().year, &node.name);
+                    Some((hit.0, &*kind.words().part(&spot.part).name))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, name)| name)
@@ -747,6 +1012,109 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
     let (plates, shade, rest) = seen(world, tank);
     assert_eq!((plates, shade), (0, 1), "the armour is put away");
     assert!(rest > 1, "the tank is back");
+}
+
+/// The inside of one tank is held at a time, and none once the player leaves for a battle: a card short of
+/// memory has the battlefield to hold then. Mutants: a handle that outlives the tank, a piece hung elsewhere
+/// than in it.
+#[test]
+fn the_inside_shown_last_is_held_no_longer_than_its_tank_stands() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    let lineup = app.world().resource::<Lineup>();
+    let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    for kind in &kinds {
+        open_up(&mut app, kind);
+    }
+    let mut flow = app.world_mut().resource_mut::<NextState<Flow>>();
+    flow.set(Flow::Joining);
+    until_there(&mut app, &HashSet::new());
+}
+
+/// A tank stays open as the player steps to another of its years, from the first frame that shows it, so
+/// that they can compare the two; and another tank stands whole. Mutants: an inside hung, or layers taken
+/// away, a frame after the tank has landed; layers that go on to the next tank.
+#[test]
+fn a_tank_stays_open_through_its_years_and_the_next_one_is_whole() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    let lineup = app.world().resource::<Lineup>();
+    let years = (lineup.tanks().find(|years| years.len() > 1))
+        .expect("the fixture needs a tank of two years");
+    let other = (lineup
+        .kinds()
+        .find(|kind| kind.id().tank != years[0].id().tank))
+    .expect("and another tank");
+    let steps = [(&years[0], true), (&years[1], true), (other, false)];
+    let steps = steps.map(|(kind, open)| (kind.share(), open));
+    open_up(&mut app, &steps[0].0);
+    for (kind, open) in &steps {
+        app.world_mut().resource_mut::<Garage>().pick(kind);
+        app.update();
+        let world = app.world_mut();
+        let eye = single::<With<EyeCamera>>(world);
+        let (mut plates, mut inside) = (0, 0);
+        for (mesh, _) in shown(world, eye) {
+            let worn = world.get::<Mesh3d>(mesh).map(|mesh| mesh.id());
+            inside += usize::from(worn.and_then(|mesh| inside_file(world, mesh)).is_some());
+            // A mesh is a child of the glb's node.
+            let node = (world.get::<ChildOf>(mesh)).and_then(|of| world.get::<Name>(of.parent()));
+            let mut pieces = kind.words().pieces(kind.id().year);
+            let spot = pieces.find(|(_, nodes)| {
+                node.is_some_and(|node| nodes.iter().any(|of| of == node.as_str()))
+            });
+            let layers = spot.map(|(spot, _)| &kind.words().part(&spot.part).layers);
+            plates += usize::from(layers.is_some_and(|layers| *layers == [Layer::Armour]));
+        }
+        let (id, opened) = (kind.id(), (plates == 0, inside > 0));
+        assert_eq!(
+            opened,
+            (*open, *open),
+            "{id}: {plates} plates, {inside} inside"
+        );
+    }
+}
+
+/// Set `kind` down, take a layer off and wait until its inside hangs in it.
+fn open_up(app: &mut App, kind: &Kind) {
+    app.world_mut().resource_mut::<Garage>().pick(kind);
+    app.update();
+    crate::tank_viewer::open(app.world_mut());
+    until_there(app, &HashSet::from([folder_file(&kind.id().tank, INSIDE)]));
+    app.update();
+}
+
+const INSIDE: &str = ".inside.glb";
+
+/// The inside `mesh` is of.
+fn inside_file(world: &World, mesh: AssetId<Mesh>) -> Option<String> {
+    let path = world.resource::<AssetServer>().get_path(mesh)?;
+    let file = path.path().to_str()?;
+    file.ends_with(INSIDE).then(|| file.to_owned())
+}
+
+/// Update until the meshes of `insides`, and of no other, are held and hang somewhere.
+fn until_there(app: &mut App, insides: &HashSet<String>) {
+    let started = Instant::now();
+    loop {
+        let world = app.world_mut();
+        let mut meshes = world.query::<&Mesh3d>();
+        let hung = meshes.iter(world).map(|mesh| mesh.id());
+        let hung: HashSet<_> = hung.filter_map(|mesh| inside_file(world, mesh)).collect();
+        let held = world.resource::<Assets<Mesh>>().ids();
+        let held: HashSet<_> = held.filter_map(|mesh| inside_file(world, mesh)).collect();
+        if (&held, &hung) == (insides, insides) {
+            return;
+        }
+        assert!(
+            started.elapsed() < BOOT_DEADLINE,
+            "{held:?} held and {hung:?} hung, not {insides:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        app.update();
+    }
 }
 
 /// The player's mouse goes to `place` in the window.
@@ -794,7 +1162,7 @@ fn drawn(world: &World, tank: Entity) -> Vec<Entity> {
 /// Every piece of the room that stands, by name, as its triangles lie in the world: a piece hangs at
 /// the world's origin.
 fn solids(world: &mut World) -> Vec<(String, Collider)> {
-    let mut pieces = world.query_filtered::<(&Name, &Mesh3d), With<Standing>>();
+    let mut pieces = world.query_filtered::<(&Name, &Mesh3d), With<Side>>();
     let world = &*world;
     let meshes = world.resource::<Assets<Mesh>>();
     let solids: Vec<_> = (pieces.iter(world))
@@ -828,8 +1196,8 @@ fn points(world: &World, node: Entity) -> impl Iterator<Item = Vec3> {
 
 /// What of `room` a point of the tank lies past.
 fn past(room: &Room, point: Vec3, on_gun: bool, a_rod: bool) -> Option<&'static str> {
-    if room.crowds_the_walk(Vec2::new(point.x, -point.z)) {
-        return Some("baked.walk.clear");
+    if !room.hall().holds(in_file(point).truncate()) {
+        return Some("baked.hall");
     }
     let stand = &room.stand;
     let nose = stand.turned() * Vec3::NEG_Z;

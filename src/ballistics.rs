@@ -2,6 +2,7 @@
 //! [`sim_plugin`] mounts authority resolution; [`view_plugin`] mounts client presentation.
 //! Design narrative: `.agents/docs/design/armor-penetration-and-damage.md`.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -954,7 +955,8 @@ pub(crate) fn mount_march_probe(app: &mut App) {
 /// Casts every [`MarchProbe`] ray through the march's query against the world as a march in the
 /// same fixed tick reads it.
 #[cfg(test)]
-fn probe_march(world: ProjectileMarchWorld, mut probe: ResMut<MarchProbe>) {
+fn probe_march(scene: MarchScene, mut probe: ResMut<MarchProbe>) {
+    let world = ProjectileMarchWorld::new(&scene);
     let reached = probe
         .rays
         .iter()
@@ -1325,6 +1327,11 @@ impl Projectile {
     /// flight (the tracer streak's nominal length).
     pub(crate) fn speed(&self) -> f32 {
         self.velocity.length()
+    }
+
+    /// Whether only open air is under way: no decided crossing still plays and no fuze runs.
+    fn flies_free(&self) -> bool {
+        self.playback.is_empty() && self.fuze.armed().is_none()
     }
 
     /// Whether this tank armed the fuze; its recorder keeps that attribution encounter open.
@@ -2143,31 +2150,30 @@ struct ProjectileMarchNet<'w> {
     shot_clock: Option<Res<'w, ShotClock>>,
 }
 
-/// Armour geometry, hit ownership and deterministic ground shared by march phases as one
-/// [`SystemParam`].
+/// Armour geometry, hit ownership and deterministic ground: what every round of the march reads and
+/// none writes, so threads may share it. When a round reads it is the round's own
+/// ([`ProjectileMarchWorld`]).
 #[derive(SystemParam)]
-struct ProjectileMarchWorld<'w, 's> {
+struct MarchScene<'w, 's> {
     motion: Option<Res<'w, motion::ColliderMotion>>,
     collider_bodies: Query<'w, 's, &'static avian3d::prelude::ColliderOf>,
     body_colliders: Query<'w, 's, &'static avian3d::prelude::RigidBodyColliders>,
-    // Which owners are rigid bodies, each of which the history poses ([`Self::struck_place`]).
+    // Which owners are rigid bodies, each of which the history poses
+    // ([`ProjectileMarchWorld::struck_place`]).
     rigid: Query<'w, 's, (), With<avian3d::prelude::RigidBody>>,
     // A body's or collider's live pose, where no interval history poses it (static fixtures, or
-    // no moment): [`Self::placed`], [`Self::tank_box`].
+    // no moment): [`ProjectileMarchWorld::placed`], [`ProjectileMarchWorld::tank_box`].
     live: Query<'w, 's, (&'static Position, &'static Rotation)>,
     // Each tank's armour volumes and crew boxes by rigid frame, and each part's place in its set.
     sets: Query<'w, 's, &'static armour_set::ArmourSet>,
     parts: Query<'w, 's, &'static armour_set::ArmourPart>,
     // The layers, shapes and surfaces of colliders; a set's parts are none, and carry theirs in the
-    // set ([`Self::role`], [`Self::geometry`]).
+    // set ([`ProjectileMarchWorld::role`], [`ProjectileMarchWorld::geometry`]).
     layers: Query<'w, 's, &'static avian3d::prelude::CollisionLayers>,
     rigs: Query<'w, 's, (Entity, &'static crate::tank::Rig)>,
     locals: Query<'w, 's, &'static Transform, Without<Projectile>>,
-    moment: Local<'s, std::cell::Cell<Option<f32>>>,
-    sweep: Local<'s, std::cell::Cell<Option<motion::Sweep>>>,
-    contact_motion: Local<'s, std::cell::Cell<Option<motion::ContactMotion>>>,
     shapes: Query<'w, 's, (&'static Collider, Option<&'static BallisticSurfaces>)>,
-    // Avian's tree: every collider, none of them a set's part ([`Self::near`]).
+    // Avian's tree: every collider, none of them a set's part ([`ProjectileMarchWorld::near`]).
     spatial: SpatialQuery<'w, 's>,
     // Each collider's broad-phase bounds, the ones `spatial`'s AABB queries test a reached leaf
     // against.
@@ -2188,7 +2194,38 @@ struct ProjectileMarchWorld<'w, 's> {
     stages: Option<Res<'w, crate::cost::stages::Stages>>,
 }
 
-impl ProjectileMarchWorld<'_, '_> {
+const _: () = {
+    const fn shared_by_threads<T: Sync>() {}
+    shared_by_threads::<MarchScene<'static, 'static>>();
+};
+
+/// One round's step through the [`MarchScene`]: the scene, and the moment this round reads it at.
+/// A fresh one reads live poses.
+struct ProjectileMarchWorld<'a, 'w, 's> {
+    scene: &'a MarchScene<'w, 's>,
+    moment: Cell<Option<f32>>,
+    sweep: Cell<Option<motion::Sweep>>,
+    contact_motion: Cell<Option<motion::ContactMotion>>,
+}
+
+impl<'w, 's> std::ops::Deref for ProjectileMarchWorld<'_, 'w, 's> {
+    type Target = MarchScene<'w, 's>;
+
+    fn deref(&self) -> &Self::Target {
+        self.scene
+    }
+}
+
+impl<'a, 'w, 's> ProjectileMarchWorld<'a, 'w, 's> {
+    fn new(scene: &'a MarchScene<'w, 's>) -> Self {
+        Self {
+            scene,
+            moment: Cell::new(None),
+            sweep: Cell::new(None),
+            contact_motion: Cell::new(None),
+        }
+    }
+
     fn count(&self, work: crate::cost::stages::Work, count: usize) {
         if let Some(stages) = &self.stages {
             stages.add(work, count as u64);
@@ -2828,7 +2865,7 @@ fn integrate_projectiles(
         // The pen cam recording of a recorded round (authority main-gun rounds only).
         Option<&mut ShotRecording>,
     )>,
-    world: ProjectileMarchWorld,
+    scene: MarchScene,
     map: Res<crate::map::MapManifest>,
     mut recorder: MarchRecorder,
     mut bodies: Query<Forces>,
@@ -2857,6 +2894,7 @@ fn integrate_projectiles(
     let present = shot_clock.map(|clock| clock.0.raw());
     // Publication tick; clockless fixtures use zero.
     let now = present.unwrap_or(0);
+    let solids = map.solid_bounds();
 
     // The game's damage model: shared HP, impulses and attribution commit by stable source,
     // weapon and fire tick, retaining each shot's internal order. Tank-less unkeyed instruments
@@ -2879,9 +2917,10 @@ fn integrate_projectiles(
         mut dose,
         shot,
         source,
-        recording,
+        mut recording,
     ) in ordered
     {
+        let world = ProjectileMarchWorld::new(&scene);
         let mut shell = MarchingShell {
             transform: &mut transform,
             projectile: &mut projectile,
@@ -2906,16 +2945,19 @@ fn integrate_projectiles(
         let owned_before = owned_losses(shell.dose, &world.owners, shooter);
         let step = march_shell_step(&mut shell, &world, &mut health, &mut bodies, &mut tick);
         recorder.note(
-            entity,
             &mut shell.projectile.contacted,
-            shot.map(|shot| shot.0),
-            recording,
+            recording.as_mut(),
             shell.marks,
             (marks_from, reached_from),
+            &world.owners,
+            &health,
+        );
+        recorder.log_emptied(
+            shot.map(|shot| shot.0),
+            recording.as_deref(),
             shell.dose,
             emptied_from,
             &world.owners,
-            &health,
         );
         // A fuze holds its burst until it bursts, and only bursting leaves it inert.
         let burst = burst_before.filter(|_| shell.projectile.fuze.burst().is_none());
@@ -2961,29 +3003,16 @@ fn integrate_projectiles(
             } else {
                 commands.entity(entity).despawn();
             }
-        } else if step.position.y < map.play_area.floor_m() {
-            // Below the world floor: bound a shell that never hits terrain. No impact to inspect,
-            // so even the sandbox despawns it.
-            if let Some(shot) = shot {
-                commands.trigger(FlightOutcome {
-                    shot: shot.0,
-                    sequence: shell.projectile.path_sequence,
-                    tick: now.wrapping_add(1),
-                    fraction: 0.0,
-                    spans: Vec::new(),
-                    carrier: Vec3::ZERO,
-                    resume: step.position,
-                    velocity: Vec3::ZERO,
-                    stopped: true,
-                    impact: None,
-                    burst: false,
-                    body: shell.projectile.body(),
-                    drag_k: shell.projectile.flying.drag_k,
-                });
-            }
-            commands.entity(entity).despawn();
         } else {
             shell.projectile.velocity = Vec3::from(step.direction) * step.speed;
+            if shell.projectile.flies_free()
+                && !solids.ahead_of(step.position, shell.projectile.velocity)
+            {
+                // Nothing more can come of this flight, so nobody is told: a client's copy flies
+                // on and ends by itself (`path::present`), and even the sandbox has nothing to
+                // inspect.
+                commands.entity(entity).despawn();
+            }
         }
     }
 
@@ -3050,8 +3079,6 @@ fn march_shell_step(
 ) -> MarchStep {
     let dt = tick.dt;
     world.moment.set(Some(0.0));
-    world.sweep.set(None);
-    world.contact_motion.set(None);
     // Accumulate the authority's actual HP decrease across every direct crossing and spall fragment
     // this step. The caller's per-shell latch turns the aggregate into at most one discrete confirm.
     let mut damage_dealt = 0;
@@ -3076,12 +3103,10 @@ fn march_shell_step(
                 !shell.projectile.playback.is_empty() || bounds.holds_any(&laid, 0.0)
             })
     }));
-    let resting = std::cell::RefCell::new(Vec::new());
     let not_own = |entity: Entity| {
-        !resting.borrow().contains(&entity)
-            && ignored_source
-                .get()
-                .is_none_or(|source| world.owner(entity) != Some(source))
+        ignored_source
+            .get()
+            .is_none_or(|source| world.owner(entity) != Some(source))
     };
     // Gravity and drag on the velocity through the free-flight kernel the FireEvent catch-up folds
     // ([`fast_forward_shell`]). An unbent open-air step flies exactly `stepped × dt`. The march may
@@ -3182,7 +3207,6 @@ fn march_shell_step(
             damage_dealt += removed;
             budget.fly(spent);
             flight = playing.flight();
-            resting.borrow_mut().clear();
             bent = true;
             if !complete {
                 playback.push_front(playing);
@@ -3372,7 +3396,7 @@ fn march_shell_step(
             // a moving body can still enter a stationary round's position.
             let seconds = (moving.fraction - from) * dt;
             // No relative traversal: there is no frame to decide a crossing in.
-            let opened = (flight.direction * flight.speed != moving.velocity).then(|| {
+            let opened = (!moving.at_rest(flight.direction * flight.speed, dt)).then(|| {
                 resolve::at_first_touch(
                     &context,
                     &not_own,
@@ -3395,17 +3419,16 @@ fn march_shell_step(
             budget.fly(f64::from((seconds - short).max(0.0)));
             shell.projectile.fuze.flown(flown);
             let Some((opened, stand_off)) = opened else {
-                // The game's damage model: other bodies can still meet the world path during the
-                // remaining seconds. Rediscover without this resting material until another
-                // crossing changes the velocity; the next tick reads all membership again.
-                resting.borrow_mut().push(
-                    hit.expect("relative-rest contact was discovered on an addressed collider")
-                        .entity,
-                );
+                // The game's damage model: hard matter resists and this round has nothing left to
+                // overcome it with, so it has lodged, however little of it the body holds.
+                let holding = hit.expect("a contact in motion is a contact with a collider");
+                shell.projectile.met = world.owner(holding.entity);
                 flight.position = moving.point;
-                flight.continuation = None;
-                bent = true;
-                continue;
+                let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands);
+                damage_dealt += burst.as_ref().map_or(0, |burst| burst.removed);
+                publish_path_state(shell, tick, &budget, &flight, true, None, burst.is_some());
+                stopped = true;
+                break;
             };
             carrier = moving.velocity;
             flight = opened;
@@ -3495,8 +3518,6 @@ fn march_shell_step(
     shell.projectile.starts = flight.continuation.clone();
     shell.projectile.playback = playback;
 
-    world.moment.set(None);
-    world.sweep.set(None);
     MarchStep {
         position: flight.position,
         direction: flight.direction,
@@ -4163,18 +4184,14 @@ fn walk_field(
     context: &resolve::ResolveContext<'_, '_, '_>,
     is_box: &dyn Fn(Entity) -> bool,
 ) -> Vec<SpallRay> {
-    use crate::cost::stages::{Stage, Stages, Work};
+    use crate::cost::stages::Work;
     let world = context.world;
     let weight = 1.0 / spread.directions_count() as f32;
     let within = |collider: Entity| world.volume_of(collider).is_some();
-    let reach = {
-        let _leaf = Stages::start(world.stages.as_deref(), Stage::FieldReach);
-        match throw.inside {
-            Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
-            None => resolve::FieldReach::of_throw(context, &within, throw.origin),
-        }
+    let reach = match throw.inside {
+        Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
+        None => resolve::FieldReach::of_throw(context, &within, throw.origin),
     };
-    let _leaf = Stages::start(world.stages.as_deref(), Stage::FieldWalk);
     world.count(Work::FieldThrows, 1);
     world.count(Work::FieldReached, reach.hard_count());
     let mut rays = Vec::with_capacity(spread.directions_count());
@@ -5355,7 +5372,8 @@ pub(crate) mod march_tests {
             .entity_mut(plate)
             .insert(CollisionLayers::new([Layer::Debris], LayerMask::ALL));
         app.world_mut()
-            .run_system_once(move |world: ProjectileMarchWorld| {
+            .run_system_once(move |scene: MarchScene| {
+                let world = ProjectileMarchWorld::new(&scene);
                 world.armour(plate);
             })
             .unwrap();
@@ -8132,72 +8150,65 @@ pub(crate) mod march_tests {
         use avian3d::prelude::SimpleCollider;
         use bevy::ecs::system::RunSystemOnce;
         app.world_mut()
-            .run_system_once(
-                move |world: ProjectileMarchWorld, armour: armour_set::LiveArmour| {
-                    let (pose, collider, _) = world.geometry(volume);
-                    let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
-                    let centre = (bounds.min + bounds.max) * 0.5;
-                    // Fixture query margin, m: start outside the convex solid and finish beyond it.
-                    let margin = 1.0;
-                    let origin = centre + Vec3::Z * ((bounds.max.z - bounds.min.z) * 0.5 + margin);
-                    let length = bounds.max.z - bounds.min.z + 2.0 * margin;
-                    let admits = |entity| entity == volume;
-                    let hit = cast_disc_segment(
-                        &world,
-                        &[Vec3::ZERO],
-                        origin,
-                        Dir3::NEG_Z,
-                        length,
-                        &admits,
-                    );
-                    assert!(
-                        matches!(hit, Some(SegmentHit::Armor(hit)) if hit.entity == volume),
-                        "flight must meet occupied matter"
-                    );
-                    let context = resolve::ResolveContext {
-                        world: &world,
-                        laws: walk::WalkLaws::default(),
-                    };
-                    let corridor = resolve::build_corridor(
-                        &context,
-                        &admits,
-                        origin,
-                        Vec3::ZERO,
-                        Vec3::NEG_Z,
-                        length,
-                        walk::DiscFrame::anchored(Vec3::NEG_Z).unwrap(),
-                        0.0,
-                        &[],
-                    )
+            .run_system_once(move |scene: MarchScene, armour: armour_set::LiveArmour| {
+                let world = ProjectileMarchWorld::new(&scene);
+                let (pose, collider, _) = world.geometry(volume);
+                let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
+                let centre = (bounds.min + bounds.max) * 0.5;
+                // Fixture query margin, m: start outside the convex solid and finish beyond it.
+                let margin = 1.0;
+                let origin = centre + Vec3::Z * ((bounds.max.z - bounds.min.z) * 0.5 + margin);
+                let length = bounds.max.z - bounds.min.z + 2.0 * margin;
+                let admits = |entity| entity == volume;
+                let hit =
+                    cast_disc_segment(&world, &[Vec3::ZERO], origin, Dir3::NEG_Z, length, &admits);
+                assert!(
+                    matches!(hit, Some(SegmentHit::Armor(hit)) if hit.entity == volume),
+                    "flight must meet occupied matter"
+                );
+                let context = resolve::ResolveContext {
+                    world: &world,
+                    laws: walk::WalkLaws::default(),
+                };
+                let corridor = resolve::build_corridor(
+                    &context,
+                    &admits,
+                    origin,
+                    Vec3::ZERO,
+                    Vec3::NEG_Z,
+                    length,
+                    walk::DiscFrame::anchored(Vec3::NEG_Z).unwrap(),
+                    0.0,
+                    &[],
+                )
+                .unwrap();
+                assert!(
+                    corridor.samples[0]
+                        .hits
+                        .iter()
+                        .any(|hit| hit.volume == volume),
+                    "corridor must meet occupied matter"
+                );
+                let reach = resolve::FieldReach::of_throw(&context, &admits, origin);
+                let (_, field) = resolve::field_presence(&context, &reach, origin, Dir3::NEG_Z)
+                    .unwrap()
                     .unwrap();
-                    assert!(
-                        corridor.samples[0]
-                            .hits
-                            .iter()
-                            .any(|hit| hit.volume == volume),
-                        "corridor must meet occupied matter"
-                    );
-                    let reach = resolve::FieldReach::of_throw(&context, &admits, origin);
-                    let (_, field) = resolve::field_presence(&context, &reach, origin, Dir3::NEG_Z)
-                        .unwrap()
-                        .unwrap();
-                    assert!(
-                        field.layers.iter().any(|layer| layer
-                            .present
-                            .iter()
-                            .any(|present| present.volume == volume)),
-                        "field must meet occupied matter"
-                    );
-                    let aimed = crate::aim::aim_distance(
-                        &world.spatial,
-                        &armour,
-                        Ray3d::new(origin, Dir3::NEG_Z),
-                        length,
-                        Entity::PLACEHOLDER,
-                    );
-                    assert!(aimed < length, "aim must meet occupied matter");
-                },
-            )
+                assert!(
+                    field
+                        .layers
+                        .iter()
+                        .any(|layer| layer.present.iter().any(|present| present.volume == volume)),
+                    "field must meet occupied matter"
+                );
+                let aimed = crate::aim::aim_distance(
+                    &world.spatial,
+                    &armour,
+                    Ray3d::new(origin, Dir3::NEG_Z),
+                    length,
+                    Entity::PLACEHOLDER,
+                );
+                assert!(aimed < length, "aim must meet occupied matter");
+            })
             .unwrap();
     }
 

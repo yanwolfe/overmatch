@@ -234,6 +234,8 @@ mod tank_slot;
 /// A tank's drawn surface: each material's visual from the shared library, then the paint, camouflage
 /// and number its tank wears, through one `ExtendedMaterial`. View-only. See the module doc.
 pub(crate) mod tank_surface;
+/// Looking at a tank: its layers, its inside and what its parts are.
+mod tank_viewer;
 /// The ground's surface blend: four material packs mixed per fragment by the map's author-painted
 /// weight masks. Its CPU weights also select ground facts; rendering uses `ExtendedMaterial`.
 pub(crate) mod terrain_blend;

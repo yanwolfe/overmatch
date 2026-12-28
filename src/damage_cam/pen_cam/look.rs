@@ -2486,14 +2486,21 @@ mod tests {
     /// ([`Casters::reach`], the pictures' CPU mirror), and the volume's box leaves it out
     /// ([`field_bounds`]). A picture drawn from the casters alone fills the hull about such a
     /// field's origin with field the record never threw, and an origin lit at any front draws a
-    /// point of it. Fixture: every such field of every shipped record (one at least), read at its
-    /// origin and at 200 directions 2 cm to 1 m out, its front past them.
+    /// point of it. Fixture: every shipped record that throws a field, its first field's fragments
+    /// ended at its origin, read there and at 200 directions 2 cm to 1 m out, its front past them.
     #[test]
     fn a_field_the_record_stops_at_its_origin_draws_nothing() {
         let potency = Potency::of_fixture_kind();
         let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
         let mut stopped = 0;
-        for (name, report) in super::super::plan::tests::records() {
+        for (name, mut report) in super::super::plan::tests::records() {
+            let Some(first) = report.spall.first_mut() else {
+                continue;
+            };
+            for fragment in &mut first.fragments {
+                fragment.end = first.origin;
+                fragment.hits.clear();
+            }
             let shapes = super::super::plan::tests::shapes(&report);
             let plan = super::super::plan::Plan::new(&report, &shapes);
             let pictures = plan.lay()(&[DETAIL]);
@@ -2535,7 +2542,7 @@ mod tests {
                 stopped += 1;
             }
         }
-        assert!(stopped > 0, "no shipped record stops a field at its origin");
+        assert!(stopped > 0, "no shipped record throws a field");
     }
 
     /// A field's stretch along an eye ray holds every point the field gives an intensity: the peak

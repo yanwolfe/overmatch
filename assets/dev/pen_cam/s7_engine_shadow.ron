@@ -36,11 +36,11 @@
             t: 0.0,
             entry: (0.3000002, 1.4989519, 2.8373957),
             exit: Some((0.3000002, 1.4989352, 2.7563958)),
-            chord_mm: 71.810104,
+            chord_mm: 71.81011,
             steel_equiv_mm: 71.810104,
             cost_mm: 71.810104,
             class: Main,
-            factor: 1000.0,
+            factor: 999.9999,
         ),
     ],
     ricochets: [],
@@ -76,45 +76,45 @@
                 ratio: 2.2649755,
             ),
             half_angle_deg: 26.2,
-            strength: 241566.03,
+            strength: 241566.05,
             fragments: [
                 (
                     end: (0.31801605, 1.5238194, 2.4398003),
-                    strength: 200904.78,
+                    strength: 200904.8,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 6278.2744,
+                            damage: 6278.275,
                         ),
                     ],
                 ),
                 (
                     end: (0.2770548, 1.5027347, 2.4398003),
-                    strength: 195933.3,
+                    strength: 195933.31,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 6122.9155,
+                            damage: 6122.916,
                         ),
                     ],
                 ),
                 (
                     end: (0.30357456, 1.5646777, 2.4398003),
-                    strength: 190974.3,
+                    strength: 190974.31,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 5967.947,
+                            damage: 5967.9473,
                         ),
                     ],
                 ),
                 (
                     end: (0.32894135, 1.4859548, 2.4398003),
-                    strength: 186026.14,
+                    strength: 186026.16,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 5813.317,
+                            damage: 5813.3174,
                         ),
                     ],
                 ),
@@ -130,21 +130,21 @@
                 ),
                 (
                     end: (0.35144806, 1.5566473, 2.4398003),
-                    strength: 176155.0,
+                    strength: 176155.02,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 5504.8438,
+                            damage: 5504.844,
                         ),
                     ],
                 ),
                 (
                     end: (0.28315353, 1.460957, 2.4398003),
-                    strength: 171227.95,
+                    strength: 171227.97,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 5350.8735,
+                            damage: 5350.874,
                         ),
                     ],
                 ),
@@ -165,21 +165,21 @@
                 ),
                 (
                     end: (0.22634792, 1.4933228, 2.4398003),
-                    strength: 156451.52,
+                    strength: 156451.53,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 4889.11,
+                            damage: 4889.1104,
                         ),
                     ],
                 ),
                 (
                     end: (0.3365574, 1.6021819, 2.4398003),
-                    strength: 151517.86,
+                    strength: 151517.88,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 4734.933,
+                            damage: 4734.9336,
                         ),
                     ],
                 ),
@@ -220,66 +220,66 @@
                 ),
                 (
                     end: (0.2862692, 1.6301069, 2.4398003),
-                    strength: 126609.625,
+                    strength: 126609.63,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 3956.5508,
+                            damage: 3956.551,
                         ),
                     ],
                 ),
                 (
                     end: (0.7182064, 1.2739248, 1.1209998),
-                    strength: 121541.54,
+                    strength: 121541.55,
                     hits: [],
                 ),
                 (
                     end: (0.18902206, 1.5192161, 2.4398003),
-                    strength: 116427.516,
+                    strength: 116427.52,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 3638.3599,
+                            damage: 3638.36,
                         ),
                     ],
                 ),
                 (
                     end: (0.494915, 1.7520003, 2.0121093),
-                    strength: 111257.57,
+                    strength: 111257.58,
                     hits: [],
                 ),
                 (
                     end: (0.29470444, 1.4089432, 2.4398003),
-                    strength: 106019.7,
+                    strength: 106019.71,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 3313.1157,
+                            damage: 3313.116,
                         ),
                     ],
                 ),
                 (
                     end: (0.22045326, 1.6194372, 2.4398003),
-                    strength: 100699.36,
+                    strength: 100699.37,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 3146.855,
+                            damage: 3146.8552,
                         ),
                     ],
                 ),
                 (
                     end: (0.93496895, 1.541779, 1.1209998),
-                    strength: 95278.6,
+                    strength: 95278.61,
                     hits: [],
                 ),
                 (
                     end: (0.19700432, 1.4519367, 2.4398003),
-                    strength: 89734.87,
+                    strength: 89734.875,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 2804.2146,
+                            damage: 2804.2148,
                         ),
                     ],
                 ),
@@ -295,7 +295,7 @@
                 ),
                 (
                     end: (0.63758564, 1.0377073, 1.106),
-                    strength: 78153.586,
+                    strength: 78153.59,
                     hits: [],
                 ),
                 (
@@ -315,21 +315,21 @@
                 ),
                 (
                     end: (0.24650002, 1.3955894, 2.4398003),
-                    strength: 58713.754,
+                    strength: 58713.758,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 1834.8048,
+                            damage: 1834.8049,
                         ),
                     ],
                 ),
                 (
                     end: (0.2488184, 1.6665564, 2.4398003),
-                    strength: 51238.824,
+                    strength: 51238.83,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 1601.2133,
+                            damage: 1601.2134,
                         ),
                     ],
                 ),
@@ -340,11 +340,11 @@
                 ),
                 (
                     end: (0.15447712, 1.4853415, 2.4398003),
-                    strength: 32738.258,
+                    strength: 32738.262,
                     hits: [
                         (
                             volume: "Engine",
-                            damage: 1023.07056,
+                            damage: 1023.0707,
                         ),
                     ],
                 ),
@@ -362,8 +362,8 @@
     doses: [
         (
             volume: "Engine",
-            line: 342.07193,
-            field: 231.8143,
+            line: 342.07187,
+            field: 231.81432,
             taken: 336000,
             entered: Some((0.3000002, 1.4988708, 2.4398003)),
         ),
