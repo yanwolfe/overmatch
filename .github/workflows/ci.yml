@@ -163,6 +163,11 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check numpy
           python3 scripts/lod/test_refusals.py
 
+      # A prop's solids and what is drawn of it are written by one script, and changed there alone.
+      - name: Scripted props
+        if: matrix.task == 'tests'
+        run: python3 scripts/prop/poles.py --check
+
       # The same feature set as clippy and lane tests: compiles the sandbox panels and their
       # required-feature bin targets. Every codegen workflow (`assets.yml`, `field-casts.yml`) builds
       # this one feature set and shares the one `codegen-dev-tools` family above, so whichever job

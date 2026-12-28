@@ -94,6 +94,8 @@ The passes:
 | `ram-wall-fine` | the reference at a 0.15 m cell |
 | `ram-wall-boards` | boards on posts over a brick plinth, 8 m, meeting the posts' side |
 | `ram-tree` | a tree's trunk |
+| `ram-pole` | a telegraph pole dug into the ground |
+| `ram-pole-leg` | one with a leg, from the leg's side |
 
 The plain walls are constructions of their own (`tools/constructions/wall_*.wall.ron`).
 

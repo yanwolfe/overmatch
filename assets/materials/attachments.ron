@@ -1,5 +1,5 @@
-// The attachment kinds: how two parts of a structure hold together where they touch, or a trunk to
-// the ground, in the game's environment destruction (game state only). One shared list, beside
+// The attachment kinds: how two parts of a structure hold together where they touch, or a trunk
+// or a post to the ground, in the game's environment destruction (game state only). One shared list, beside
 // `materials.ron`: a construction's spec names a kind for each pair of parts it joins
 // (`tools/constructions/<id>.house.ron`, its `joins`), the bake writes those names into the construction
 // (`assets/constructions/<id>/<id>.construction.ron`, its `attachments`), and the game reads each name here
@@ -181,6 +181,53 @@
     ),
     // Laid on the other part, nothing fixing it: a roof plane on a gable's rake.
     "resting": Resting,
+    // WHAT IS DUG IN, held by the soil beside it and not by what its foot stands on: a pole, a post.
+    // Its solid reaches down to the bottom of its hole, and its seam there carries what the whole hole does.
+    //
+    // The soil: undrained strength c = 20 kPa, a loam in a wet spring. DERIVED from SNiP 2.02.01-83
+    // (the Soviet code for foundations), appendix 1, table 2, normative cohesion and friction angle of a
+    // soft loam (liquidity index 0.5 to 0.75), at the middle of a 1.5 m hole under 18 kN/m³: 16 kPa +
+    // 13.5 kPa tan 16° = 19.9 kPa at a void ratio of 0.85; 30 kPa at 0.65 and 15 at 1.05. The table is of
+    // loams that are NOT loess: no strength was read of wet black earth or of loess in spring. A vane test
+    // in either would settle it.
+    //
+    // The hole: Broms (1964), Lateral Resistance of Piles in Cohesive Soils, a short stiff pile with a free
+    // head: 9 c d of soil pushes back on each metre of it, d its thickness, but for the uppermost 1.5 d. For
+    // one as deep as six thicknesses:
+    // - pushed at the ground: 11.2 c d², over a round pole's section 14.3 c;
+    // - turned with no push: 45.6 c d³, over that section's modulus 464 c.
+    // A push higher up does both. Asked at the bottom of the hole, the two together hold a push at the
+    // ground to two thirds of what Broms' pile holds, and one 4 m up to nine tenths (DERIVED). Shallower or
+    // deeper than six thicknesses asks for a kind of its own.
+    //
+    // How it gives: Matlock (1970), a pile in soft clay: half its strength at 0.05 d, all of it at 0.4 d,
+    // by the cube root between, so 0.3 d of its strength in work. Taken at d = 0.25 m; what is thinner gives
+    // sooner in proportion.
+    "dug_in_mud": Stated(
+        normal_stiffness_n_per_m3: (3.71e8, Derived("half the strength below over 0.05 x 0.25 m")),
+        shear_stiffness_n_per_m3: (1.14e7, Derived("half the cohesion below over 0.05 x 0.25 m")),
+        // One number for turning and for a pull straight up, which no hole holds so well: the sides of the
+        // hole hold a pull by 24 c at the most.
+        tensile_pa: (9.28e6, Derived("464 x 20 kPa: a hole's hold on what turns in it")),
+        fracture_energy_j_per_m2: (6.96e5, Unknown("0.3 x 0.25 m of the strength above, a low bound: no work past the maximum read. Settled by pulling a dug-in post over, load against slip, until it is out")),
+        shear_cohesion_pa: (286000.0, Derived("14.3 x 20 kPa: a hole's hold on what is pushed at the ground")),
+        shear_fracture_energy_j_per_m2: (21400.0, Unknown("0.3 x 0.25 m of the cohesion above, a low bound: no work past the maximum read. Settled by the same test")),
+    ),
+    // A fence's foot: in each 2.5 m of a web 3 cm thick, five stakes 5 cm thick, driven 0.45 m deep. The
+    // same two laws. The soil at the middle of that depth holds 16 kPa + 4 kPa tan 16° = 17 kPa, c.
+    // - Pushed at the ground: 0.270 m² x c for the five, over the web's foot 3.62 c.
+    // - Turned with no push: 0.0791 m³ x c, over that foot's modulus 212 c.
+    // One post 10 cm thick and 0.6 m deep, on which the fences of split stakes stand, holds 0.41 of the
+    // first and 0.58 of the second (DERIVED): one row serves both, since each gives way to a hull at a
+    // twentieth of its push and less.
+    "staked_in_mud": Stated(
+        normal_stiffness_n_per_m3: (7.20e8, Derived("half the strength below over 0.05 x 0.05 m")),
+        shear_stiffness_n_per_m3: (1.23e7, Derived("half the cohesion below over 0.05 x 0.05 m")),
+        tensile_pa: (3.60e6, Derived("212 x 17 kPa: the stakes' hold on a web that turns over them")),
+        fracture_energy_j_per_m2: (54000.0, Unknown("0.3 x 0.05 m of the strength above, a low bound: no work past the maximum read. Settled by pulling a staked fence over, load against slip, until it is out")),
+        shear_cohesion_pa: (61500.0, Derived("3.62 x 17 kPa: the stakes' hold on a web pushed at the ground")),
+        shear_fracture_energy_j_per_m2: (922.0, Unknown("0.3 x 0.05 m of the cohesion above, a low bound: no work past the maximum read. Settled by the same test")),
+    ),
     // A Norway spruce's root plate on freely draining mineral soil, rooting depth 40-80 cm.
     "norway_spruce_root_plate": RootPlate(
         overturning_nm_per_kg: (154.6, Measured("MEASURED transcription of a field-data

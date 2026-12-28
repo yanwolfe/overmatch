@@ -33,12 +33,14 @@
 #   each of the ground's four           2048  4k  one slice of the ground's arrays
 #   brick_wall_006                      1024  2k  the primary construction lane (visuals.ron "brick")
 #   dark_planks                         1024  2k  the secondary construction lane (visuals.ron "dark_planks")
+#   wood_planks_grey                    1024  2k  the wood of poles and fences (their dressings' `bark`)
 #   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #
-# Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but one kind: a ground
-# pack that grows straw (`Tufts`). How light and dark such ground lies is the map's own picture
+# Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but two kinds. One is
+# the wood that is too dark for its place (`LIFTED`). The other is a ground pack that grows straw
+# (`Tufts`). How light and dark such ground lies is the map's own picture
 # (`derived/terrain_straw.png`), so the scan's marks come off it first (`scripts/visuals/even_scan.py`):
 # nothing else covers them, and they would stand in rows, one a repeat.
 #
@@ -80,8 +82,13 @@ GROUND_RES=2048
 
 # The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
 # `assets/constructions/<pack>/`, the Garage's into `assets/garage/<pack>/`.
-BUILDING_PACKS="brick_wall_006:1024 dark_planks:1024"
+BUILDING_PACKS="brick_wall_006:1024 dark_planks:1024 wood_planks_grey:1024"
 GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
+
+# The packs whose colour is brightened, each as `pack:times as much light`. Weathered pine that has stood
+# grey in the sun for years is ASSUMED 0.35 to 0.45 in sRGB when dry, and darker in a wet spring; the boards
+# of `wood_planks_grey` were scanned at a mean of 0.27 (MEASURED), and 1.7 brings them to 0.35.
+LIFTED="wood_planks_grey:1.7"
 
 # The trees' barks, each as `kind:texels across the limb x texels along it`.
 BARKS="willow:512x1024 poplar:512x256 fruit:256x512 linden:256x256"
@@ -147,6 +154,18 @@ stage_sources() {
     to_8bit "$(source_of "$1" arm png)"
 }
 
+# The picture a pack's albedo is cut from: its master, or that brightened. $1 = pack.
+albedo_source() {
+    master="$(source_of "$1" diff jpg)"
+    if times="$(size_in "$1" "$LIFTED")"; then
+        magick "$master" -colorspace RGB -evaluate multiply "$times" -colorspace sRGB -depth 8 \
+            "$SRC/$1_albedo_lifted.png" || exit 1
+        echo "$SRC/$1_albedo_lifted.png"
+    else
+        echo "$master"
+    fi
+}
+
 # The picture a ground slice is cut from. $1 = slice, $2 = map kind (albedo | nor_gl | arm), $3 = its master.
 ground_source() {
     pack="${1%:*}"
@@ -205,7 +224,8 @@ encode_pack() {
     fi
     mkdir -p "$out"
     stage_sources "$pack"
-    encode albedo "$res" "$out/${pack}_diff.ktx2" "$(source_of "$pack" diff jpg)"
+    albedo="$(albedo_source "$pack")"
+    encode albedo "$res" "$out/${pack}_diff.ktx2" "$albedo"
     encode nor_gl "$res" "$out/${pack}_nor_gl.ktx2" "$(source_of "$pack" nor_gl png)"
     encode arm "$res" "$out/${pack}_arm.ktx2" "$(source_of "$pack" arm png)"
     echo "ktx2  ▸ $pack at ${res}² — $(du -ch "$out"/*.ktx2 | tail -1 | cut -f1)"

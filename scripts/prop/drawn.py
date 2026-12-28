@@ -1,0 +1,419 @@
+"""Writes a prop the game draws as wood: its solids for the bake, and what is drawn on them.
+
+A prop is a `Prop`: convex `Solid`s, which the laws hold and nothing draws, and `Patch`es, the wood a
+player sees, in a near shape and a far one. `files` gives its two texts:
+`tools/constructions/<id>.pieces.ron`, which the construction bake cuts, and
+`assets/constructions/<id>/<id>.dressing.ron`, which `src/construction/view/wood.rs` draws. Metres of the
+construction frame: +y up, the origin on the ground. Stdlib only.
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+from typing import NamedTuple
+
+REPO = Path(__file__).resolve().parents[2]
+
+#: Decimals of a solid's corner: far under the cutter's micrometre, so a face's corners stay on one plane.
+SOLID_DECIMALS = 9
+#: Decimals of what is drawn, a tenth of a millimetre, and of its normals, which the game wants unit.
+DRAWN_DECIMALS, NORMAL_DECIMALS = 4, 5
+
+
+def add(a, b, by=1.0):
+    return tuple(p + by * q for p, q in zip(a, b))
+
+
+def dot(a, b):
+    return sum(p * q for p, q in zip(a, b))
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def unit(a):
+    size = math.sqrt(dot(a, a))
+    return tuple(p / size for p in a)
+
+
+def between(a, b, share):
+    return tuple(p + (q - p) * share for p, q in zip(a, b))
+
+
+# ---- Solids ----
+
+
+class Solid(NamedTuple):
+    """One convex piece of plain wood, a component of its own, cut across its grain into lengths of
+    about `length_m`."""
+
+    name: str
+    grain: tuple
+    corners: list
+    #: Corner numbers, counter-clockwise seen from outside.
+    faces: list
+    length_m: float
+
+    def planes(self):
+        """Each face's outward normal and how far out it lies."""
+        for face in self.faces:
+            a, b, c = (self.corners[k] for k in face[:3])
+            normal = unit(cross(add(b, a, -1), add(c, a, -1)))
+            yield normal, dot(normal, a)
+
+    def volume_and_centre(self):
+        volume, sum_ = 0.0, (0.0, 0.0, 0.0)
+        for face in self.faces:
+            a = self.corners[face[0]]
+            for k in range(1, len(face) - 1):
+                b, c = self.corners[face[k]], self.corners[face[k + 1]]
+                part = dot(a, cross(b, c)) / 6
+                volume += part
+                sum_ = add(sum_, add(add(a, b), c), part / 4)
+        return volume, tuple(p / volume for p in sum_)
+
+    def sites(self):
+        """The middle of each length, foot first: what `Lengths` cuts about where nothing wanders."""
+        _, centre = self.volume_and_centre()
+        near, far = -math.inf, math.inf
+        for normal, out in self.planes():
+            lean = dot(normal, self.grain)
+            if abs(lean) > 1e-12:
+                at = (out - dot(normal, centre)) / lean
+                near, far = (max(near, at), far) if lean < 0 else (near, min(far, at))
+        count = max(1, round((far - near) / self.length_m))
+        share = (far - near) / count
+        return [add(centre, self.grain, near + (k + 0.5) * share) for k in range(count)]
+
+
+def round_as(sides):
+    """How far out the corners of a flat-sided pole lie, for each metre of a round one's radius of the
+    same area."""
+    return math.sqrt(2 * math.pi / (sides * math.sin(2 * math.pi / sides)))
+
+
+def prism(name, foot, top, length_m, grain):
+    """The solid between two outlines of as many corners, both counter-clockwise seen from above, whose
+    sides are plane."""
+    count = len(foot)
+    around = range(count)
+    faces = [list(reversed(around)), [count + k for k in around]]
+    faces += [[k, (k + 1) % count, count + (k + 1) % count, count + k] for k in around]
+    return Solid(name, unit(grain), [*foot, *top], faces, length_m)
+
+
+def log(name, foot, top, foot_thick_m, top_thick_m, length_m, foot_cut=None, top_cut=None):
+    """An eight-sided solid from one point to another, of the same area as a round limb so thick; a flat
+    side lies level under it, or toward +x where it stands upright. Its ends are square to it, or lie in
+    the planes `foot_cut` and `top_cut`, each (normal, how far out)."""
+    way = unit(add(top, foot, -1))
+    level = cross((0.0, 1.0, 0.0), way)
+    right = unit(level) if dot(level, level) > 1e-12 else (1.0, 0.0, 0.0)
+    up = cross(way, right)
+    rings = []
+    for at, thick in ((foot, foot_thick_m), (top, top_thick_m)):
+        out = round_as(8) * thick / 2
+        turns = [2 * math.pi * (k + 0.5) / 8 for k in range(8)]
+        rings.append([add(add(at, right, out * math.cos(a)), up, out * math.sin(a)) for a in turns])
+    edges = [(a, add(b, a, -1)) for a, b in zip(*rings)]
+    for ring, cut in enumerate((foot_cut, top_cut)):
+        if cut:
+            normal, out = cut
+            rings[ring] = [
+                add(at, along, (out - dot(normal, at)) / dot(normal, along)) for at, along in edges
+            ]
+    return prism(name, *rings, length_m, way)
+
+
+# ---- What is drawn ----
+
+
+class Patch(NamedTuple):
+    """One limb's drawn wood. `held`: None in the far shape; the solid it is the skin of, by name; or the
+    point of a solid it hangs from and goes whole with."""
+
+    limb: str
+    held: object
+    #: (place, normal, place in the picture: metres of wood, down the picture with the grain).
+    corners: list
+    triangles: list
+    #: All the eye misses of it where the other shape leaves it out, m.
+    thickness_m: float
+
+
+def tube(limb, held, spine, radii, sides, turned=0.0, cut=None, foot_cut=None):
+    """A round limb of `sides` flats along the points `spine`; `turned` turns its corners round it,
+    radians. `cut` closes its end with a face of that normal, through the last point, and `foot_cut` its
+    beginning; without them the ends stay open."""
+    corners, triangles, down = [], [], 0.0
+    ahead = [unit(add(b, a, -1)) for a, b in zip(spine, spine[1:])]
+    ahead = [ahead[0], *(unit(add(a, b)) for a, b in zip(ahead, ahead[1:])), ahead[-1]]
+    # One way across the whole limb, so that no band of it is twisted.
+    first = (1.0, 0.0, 0.0) if abs(ahead[0][0]) < 0.9 else (0.0, 0.0, 1.0)
+    round_m = 2 * math.pi * sum(radii) / len(radii)
+    for i, (at, way, radius) in enumerate(zip(spine, ahead, radii)):
+        right = unit(add(first, way, -dot(first, way)))
+        up = cross(way, right)
+        down -= math.dist(spine[i - 1], at) if i else 0.0
+        for k in range(sides + 1):
+            angle = turned + 2 * math.pi * k / sides
+            out = add(tuple(math.cos(angle) * p for p in right), up, math.sin(angle))
+            rim = add(at, out, radius)
+            face = {0: foot_cut, len(spine) - 1: cut}.get(i)
+            if face:
+                rim = add(rim, way, dot(face, add(at, rim, -1)) / dot(face, way))
+            corners.append((rim, out, (round_m * k / sides, down)))
+    for i in range(len(spine) - 1):
+        low, high = i * (sides + 1), (i + 1) * (sides + 1)
+        for k in range(sides):
+            triangles += [(low + k, low + k + 1, high + k + 1), (low + k, high + k + 1, high + k)]
+    for end, face, way in ((-1, cut, 1), (0, foot_cut, -1)):
+        if not face:
+            continue
+        rim, base = (len(spine) - 1) * (sides + 1) if end else 0, len(corners)
+        right = unit(add(first, ahead[end], -dot(first, ahead[end])))
+        up = cross(ahead[end], right)
+        for k in range(sides)[::way]:
+            at = corners[rim + k][0]
+            inside = add(at, spine[end], -1)
+            corners.append((at, face, (dot(inside, right), -way * dot(inside, up))))
+        triangles += [(base, base + k, base + k + 1) for k in range(1, sides - 1)]
+    return Patch(limb, held, corners, triangles, 2 * max(radii))
+
+
+def strip(limb, held, spine, across, widths):
+    """A flat band along `spine`, as wide along `across` as `widths` says at each point; the game draws
+    both its sides."""
+    corners, triangles, down = [], [], 0.0
+    for i, at in enumerate(spine):
+        low, high = spine[max(i - 1, 0)], spine[min(i + 1, len(spine) - 1)]
+        normal = unit(cross(across, add(high, low, -1)))
+        down -= math.dist(spine[i - 1], at) if i else 0.0
+        for side in (-0.5, 0.5):
+            corners.append((add(at, across, side * widths[i]), normal, (side * widths[i], down)))
+    for i in range(len(spine) - 1):
+        a = 2 * i
+        triangles += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
+    return Patch(limb, held, corners, triangles, max(widths))
+
+
+def joined(limb, held, patches):
+    """Several patches as one, which goes whole."""
+    corners, triangles = [], []
+    for patch in patches:
+        triangles += [tuple(len(corners) + k for k in face) for face in patch.triangles]
+        corners += patch.corners
+    return Patch(limb, held, corners, triangles, max(patch.thickness_m for patch in patches))
+
+
+def leaning(prop, x, z):
+    """The prop with everything `x` and `z` to a side for each metre up: its foot stays where it is, and
+    level, so the ground holds it as it holds an upright one."""
+
+    def moved(at):
+        return at[0] + x * at[1], at[1], at[2] + z * at[1]
+
+    def solid(one):
+        return one._replace(
+            grain=unit(moved(one.grain)), corners=[moved(corner) for corner in one.corners]
+        )
+
+    def patch(one):
+        corners = [
+            (moved(at), unit((n[0], n[1] - x * n[0] - z * n[2], n[2])), uv) for at, n, uv in one.corners
+        ]
+        held = moved(one.held) if isinstance(one.held, tuple) else one.held
+        return one._replace(corners=corners, held=held)
+
+    return prop._replace(
+        solids=[solid(one) for one in prop.solids],
+        near=[patch(one) for one in prop.near],
+        far=[patch(one) for one in prop.far],
+    )
+
+
+def gap_m(near, far):
+    """How far apart the two shapes are to the eye: the most any patch of either strays from the other
+    shape, but no more than its own thickness."""
+
+    def faces(patches):
+        return [[patch.corners[k][0] for k in face] for patch in patches for face in patch.triangles]
+
+    worst = 0.0
+    for patches, others in ((near, faces(far)), (far, faces(near))):
+        for patch in patches:
+            strayed = 0.0
+            for a, b, c in faces([patch]):
+                middle = between(between(a, b, 0.5), c, 1 / 3)
+                for point in (a, b, c, middle):
+                    strayed = max(strayed, min(from_face(point, face) for face in others))
+            worst = max(worst, min(strayed, patch.thickness_m))
+    return worst
+
+
+def from_face(point, face):
+    """The distance of a point from a triangle."""
+    a, b, c = face
+    normal = cross(add(b, a, -1), add(c, a, -1))
+    normal = unit(normal)
+    sides = [
+        dot(cross(normal, add(q, p, -1)), add(point, p, -1)) for p, q in ((a, b), (b, c), (c, a))
+    ]
+    if min(sides) >= 0:
+        return abs(dot(normal, add(point, a, -1)))
+    best = math.inf
+    for p, q in ((a, b), (b, c), (c, a)):
+        side = add(q, p, -1)
+        share = min(1.0, max(0.0, dot(add(point, p, -1), side) / dot(side, side)))
+        best = min(best, math.dist(point, between(p, q, share)))
+    return best
+
+
+# ---- The files ----
+
+
+class Look(NamedTuple):
+    #: The wood's pack, a path under the asset root, and its tints, each `(value, "Label", "reason")`.
+    pack: str
+    foot_srgb: tuple
+    top_srgb: tuple
+
+
+class Prop(NamedTuple):
+    id: str
+    foundation_y_m: float
+    attachment: str
+    solids: list
+    #: (one solid, another, the kind that holds them).
+    joins: list
+    #: Why the solids are cut where they are.
+    lengths_why: str
+    look: Look
+    near: list
+    far: list
+
+
+def number(value, decimals):
+    text = f"{value:.{decimals}f}".rstrip("0")
+    text += "0" if text.endswith(".") else ""
+    return "0.0" if float(text) == 0 else text
+
+
+def point(values, decimals=DRAWN_DECIMALS):
+    return "(" + ", ".join(number(v, decimals) for v in values) + ")"
+
+
+def labelled(value, label, reason):
+    return f'({value}, {label}("{reason}"))'
+
+
+def pieces_text(prop, script):
+    lines = [
+        f"// Written by {script}, with this prop's dressing. Change that script and run it again.",
+        "Construction(",
+        f'    id: "{prop.id}",',
+        f"    foundation_y_m: {number(prop.foundation_y_m, 3)},",
+        f'    foundation_attachment: "{prop.attachment}",',
+        "    pieces: [",
+    ]
+    for solid in prop.solids:
+        pitch = labelled(number(solid.length_m, 3), "Resolution", prop.lengths_why)
+        wander = labelled("0.0", "Resolution", "the lowest length ends clear of the ground")
+        lines += [
+            "        (",
+            f'            name: "{solid.name}",',
+            f'            part: "{solid.name}",',
+            f'            component: "{solid.name}",',
+            '            material: "Wood",',
+            f"            surface_frame: Grain({point(solid.grain, SOLID_DECIMALS)}),",
+            "            run: (1.0, 0.0),",
+            "            corners: [",
+            *(f"                {point(at, SOLID_DECIMALS)}," for at in solid.corners),
+            "            ],",
+            "            faces: [",
+            *(f"                {list(face)}," for face in solid.faces),
+            "            ],",
+            f"            pattern: Lengths((pitch_m: {pitch}, wander: {wander})),",
+            "        ),",
+        ]
+    lines += ["    ],", "    joins: ["]
+    lines += [f'        (parts: ("{a}", "{b}"), by: "{kind}"),' for a, b, kind in prop.joins]
+    return "\n".join([*lines, "    ],", ")", ""])
+
+
+def patch_text(patch):
+    corners = ", ".join(
+        f"({point(at)}, {point(normal, NORMAL_DECIMALS)}, {point(uv)})"
+        for at, normal, uv in patch.corners
+    )
+    triangles = ", ".join("({}, {}, {})".format(*face) for face in patch.triangles)
+    return f'(limb: "{patch.limb}", corners: [{corners}], triangles: [{triangles}])'
+
+
+def dressing_text(prop, script):
+    solids = {solid.name: solid for solid in prop.solids}
+
+    def held(patch):
+        if isinstance(patch.held, str):
+            sites = ", ".join(point(site, 6) for site in solids[patch.held].sites())
+            return f"Cut([[{sites}]])"
+        return f"Hung({point(patch.held)})"
+
+    look = prop.look
+    foot, top = (
+        labelled(point(value), label, reason) for value, label, reason in (look.foot_srgb, look.top_srgb)
+    )
+    return "\n".join(
+        [
+            f"// Written by {script}, with this prop's solids. Change that script and run it again.",
+            "(",
+            "    skin: None,",
+            "    crown: Limbs(",
+            f'        bark: "{look.pack}",',
+            f"        bark_foot_srgb: {foot},",
+            f"        bark_top_srgb: {top},",
+            f"        gap_m: {number(gap_m(prop.near, prop.far), DRAWN_DECIMALS)},",
+            "        stretch: 1.0,",
+            "        near: [",
+            *(f"            (held: {held(p)}, wood: {patch_text(p)})," for p in prop.near),
+            "        ],",
+            "        far: [",
+            *(f"            {patch_text(p)}," for p in prop.far),
+            "        ],",
+            "        twigs: None,",
+            "    ),",
+            ")",
+            "",
+        ]
+    )
+
+
+def files(prop, script):
+    """Each file's place under the repository root, and its text."""
+    return {
+        f"tools/constructions/{prop.id}.pieces.ron": pieces_text(prop, script),
+        f"assets/constructions/{prop.id}/{prop.id}.dressing.ron": dressing_text(prop, script),
+    }
+
+
+def main(props, script):
+    """Writes the props' files, or with `--check` compares them; returns how many are not what the script
+    writes."""
+    check, stale = "--check" in sys.argv[1:], 0
+    for prop in props:
+        for place, text in files(prop, script).items():
+            file = REPO / place
+            if check:
+                if not file.is_file() or file.read_text() != text:
+                    stale += 1
+                    print(f"{place}: not what {script} writes; run it and bake again")
+            else:
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text)
+        count = [sum(len(patch.triangles) for patch in shape) for shape in (prop.near, prop.far)]
+        gap = gap_m(prop.near, prop.far)
+        print(f"{prop.id}: {count[0]} triangles near, {count[1]} far, {gap * 100:.1f} cm apart")
+    return stale
