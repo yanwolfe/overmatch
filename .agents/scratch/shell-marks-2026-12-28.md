@@ -52,11 +52,41 @@ A mark fades into its pixel's average as it nears a pixel's size: no preset, no 
 1. **#538 first?** Yes, on its own: on a moving tank the server puts a mark up to 0.3 m off (D), and depth makes that easier to see. It goes with the next server release.
 2. **Does dust come back over a mark?** No. That needs a memory for each mark, which a late joiner lacks.
 3. **How many marks?** 50, dropped as now.
-4. **Does a deeper bowl say how nearly the round went in?** Not now. It would tell everyone how close the shot was, which is a rule of play, and needs a byte on the wire. A question for Yan, later.
+4. **Does a deeper bowl say how nearly the round went in?** Not now. It would tell everyone how close the shot was, which is a rule of play, and needs a byte on the wire. A question for Yan, later; a stuck round (last section) asks the same in a coarser form.
 5. **Glowing when fresh, as on the page?** Left out: the record holds no time.
-6. **Seeing through a hole in a thin skirt?** No, it is black. Seeing through needs a second kind of drawing, in the shadows too.
-7. **Soot of a high-explosive burst, a round stuck in the plate:** stay with #144. The belt has its own shader and gets no marks.
+6. **Seeing through a hole in thin sheet?** Yes, by the last section: a black hole in a fender reads as paint. It needs a second kind of drawing, in the shadows too.
+7. **Soot of a high-explosive burst, a round stuck in the plate:** by the last section. The belt has its own shader and gets no marks.
 
 **Not checked:** bowls on strongly curved parts in the game, where the struck shape and the drawn one differ a little; whether two more tables fit the weakest card's limit for one shader.
 
 **Order:** the wear's price, its shared function, then this in one piece. Done when a hosted picture shows the three apart at ten metres on both tanks and the third arm is read.
+
+## Shell types, stuck shells and lost parts (added 28 December, tried on the page)
+
+A mock-up of the game's visual layer; none of it is in the game. Penetration, slip angles and two lengths in its table are stand-ins.
+
+**A type is a row**: calibre; what meets the steel (width, length); the soft carrier round it; the charge that bursts on the face, how far off it goes, and whether it spreads flat first; fins. No type is named in the code. Five traits, each read from the row, need a line there:
+
+| Trait | What it changes | Who has it |
+|---|---|---|
+| No body, only a jet | It cannot glance or stay; the hole is far smaller than the shell | HEAT |
+| Longer than 8 widths | It wears away: a hole wider than itself, narrow and deep even when stopped; what sticks out breaks to a stub | APFSDS |
+| A carrier over 3 mm wider than the core | A shallow bowl of its own round the core's hole | APCR, APDS |
+| The charge spreads flat | A wide shallow dish, bare steel, a ring of soot, no hole | HESH |
+| Fins | Their print, where the rod goes in within about 50° | APFSDS |
+
+**Stuck** takes no chance: a round that fails by less than a margin (a tenth on the page, a taste) stays in its hole. **Parts outside** go by size against what hits: small ones are lost, long ones lose the length that was hit, sheet is holed. A rod whose clamp is lost falls, a cable sags from the next one. A cable is cut in every run that lies in the way.
+
+**What the record would need** (D; a mark is about 24 bytes today):
+
+| | Bytes |
+|---|---|
+| The round's row, in place of the calibre | 1 for 5 |
+| Stuck: a fourth kind, and how far it stands out | +1 |
+| A lost part: a bit each, apart from the marks | about 80 a tank on the Tiger, 68 on the T-34-85 (640 and 540 loose pieces, M) |
+| A length cut from a long part | 4 |
+| A hole in sheet, apart from the marks, at most 32 a tank | 12 |
+
+Lost parts, cuts and holes live outside the 50 marks: a part must not come back when its mark is dropped.
+
+**Seen** at 1, 10 and 30 m: at ten the types can be told apart, APDS, APFSDS and 20 mm by size alone; at thirty only soot, a dish and a bright bowl still show. **Not checked:** what cutting pieces out costs, and the game's own models, where a loose piece may not be a part of its own.
