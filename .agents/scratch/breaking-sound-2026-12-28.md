@@ -88,7 +88,7 @@ If a roof ever stands as sheet on open battens, the row is that layer, 50 mm thi
 | A third of what the tank loses goes into the wall | **It was wrong.** In the town wall's first two ticks the tank loses 190 kJ; the pieces carry off about 20, the mortar takes 0.1 (MEASURED). The belts still drive forward, so they take none. The blow is all the tank loses, less what the pieces carry off. Its level drops by 4.4 dB in the taste table, so it sounds as it does now |
 | 300 kJ a wall for an 88 mm shot | The hole (section 3): 277 kJ |
 | 3.7 MJ for its explosive shell | `ShellBurst.blast_j`, already on every player's machine |
-| 7 kg of small rubble off each m² of torn brick | The drawn bricks' own landings. In the game a torn face sheds dust and no brick (`crumbs.rs:13`), so a break without crushed chunks will have less debris than the page. #602's thrown brick fills part of it |
+| 7 kg of small rubble off each m² of torn brick | The drawn bricks' own landings. In the game a torn face sheds dust and no brick (`crumbs.rs:13`), because both chunks are still drawn whole. So a break without crushed chunks will have less debris than the page. Whether that changes is open on #602; the bed is right either way |
 | Leaves: weight x speed³ | The air's drag on the drawn twigs, ½ ρ A v³. The chunk that carries each card is known (`Card::resolve`, `view.rs`) |
 | Rubble under the belts: 2 % of the weight on it | **Stays, as `StandIn`.** The game has no law for what rolling over loose brick costs |
 
@@ -104,7 +104,21 @@ Both hang on `ShellBurst` and its tick; neither starts from the other. From the 
 | Blast, heard | distance / 340 m/s later: 44 ms at 15 m, 1.5 s at 500 m |
 | Earth lands | from 0.7 to 4.2 s; half its landing energy after 3.1 s |
 
-My blast recordings have fallen by 20 dB after 0.6 to 1.8 s (MEASURED), so the falling earth needs a bed of its own. `effects` draws each clod by one formula from its start: the bed reads the landing times from that same formula, and no second list exists. I have no recording of clods raining down for three seconds; to be looked for.
+My blast recordings have fallen by 20 dB after 0.6 to 1.8 s (MEASURED), so the falling earth needs sounds of its own.
+
+- **`effects` owns the formula of the falling earth.** From place, energy and seed it gives every clod: size, way, moment and speed of landing. A function without state; the picture and the sound both call it.
+- **The sound only reads it**, once, as the burst is shown. It treats each landing like any other (section 2) and keeps no clod, time or count of its own.
+
+On the page's burst that gives 737 clods (DERIVED; at 1,800 kg/m³, my assumption):
+
+| | Clods | What is heard |
+|---|---|---|
+| Landing with 3 J or more | 269, with 99.5 % of the energy | Single clods, in 61 slots of 55 ms, grouped as in section 2 |
+| Below 3 J | 468, thickest around 1.8 s | The bed. Its level follows what lands a second |
+
+The heaviest come last: half the energy lands after 3.1 s. One thing `effects` has to add: the clod's mass, or the earth's density, which its page does not state.
+
+**Recordings:** two loops of small stones and dirt falling, and 12 single falls of soil. All are CC0, so they may lie in any repository. They are cut and wait in `tmp/art/sound/break/earth/`; nobody has listened to them yet.
 
 ## Against this paper
 
