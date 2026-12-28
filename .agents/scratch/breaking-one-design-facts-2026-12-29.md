@@ -19,7 +19,9 @@ The game's model of how buildings, trees and outside parts break; game state onl
 | Wall and gable are one body of masonry, asked again when their load changes; a cracked seat bears at its edge | The gable's check asks 14 to 21 times too much | #413 |
 | Lime mortar, a joint kind of its own | A house like the town house was probably laid in it | #413; needs the row above first, and the owner's word: it reverses "village bricks use cement-lime" |
 | A hole is real: rounds pass, the section left bears | Shells through walls | #602; shells-on-walls paper, laws C and E first |
-| Roots hold with a plate of earth, and it costs work to tear one out; twigs catch | Trees break loose for free once tipped | `assets/materials/attachments.ron`: a root plate has a measured overturning moment, and 1 J/m2 of separation work, a stand-in |
+| A push has a lever arm: it is asked what it takes to turn a piece, not only to shift it | Trees go at the foot for nothing; walls slide where they should tip | `trees-that-hold-2026-12-29.md`; it changes how every house breaks |
+| A bond can be part-way open and still hold | Roots hold half their peak while a tree lies down; nails draw out of timber | same paper |
+| Rooted earth is a substance with weight; fine brush is one with mass, reach and a small strength | A tree sits on the ground, its limbs spin and slide like sticks | same paper; today 1 J/m2 to tear a foot open, 2 to 15 kJ/m2 in the field |
 | Roof, ceiling and floor boards are separate, not one stiff sheet | The ceiling stays up over the lost corner | #413 |
 | An outside part comes off by its own fastening | Marks paper, landing c, on hold | #593 |
 
