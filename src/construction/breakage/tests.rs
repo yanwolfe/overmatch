@@ -5427,6 +5427,34 @@ fn a_site_level_within_the_ground_line_shares_its_kinds_rest_state() {
     }
 }
 
+/// NO BODY STARTS DEEPER THAN THE GROUND LINE (the game's environment destruction model). The part a
+/// kind shares on level ground keeps a corner up to the line under grade; ground higher by less than
+/// the line may still cover that corner by more, and is then not level. A chunk that breaks free there
+/// would start deeper than a contact lets it rise unseen. Fixture: a prism the ground crosses, one of
+/// its edges half the line under grade. A mutant that asks the difference from grade alone shares it.
+#[test]
+fn ground_that_buries_a_kept_corner_past_the_line_is_not_level() {
+    let line = crate::avian_ext::narrow_phase::touching_distance();
+    let profile = [
+        (0.0, -0.5),
+        (1.0, -0.5),
+        (1.5, -0.5 * line),
+        (1.0, 0.5),
+        (0.0, 0.5),
+    ];
+    let corners = [0.0, 1.0].map(|z| profile.map(|(x, y)| Vec3::new(x, y, z)));
+    let prism = [Block::hull(corners.concat()).expect("the prism is a closed solid")];
+    let grid = crate::construction::tests::planar_ground(0.0);
+    for (over_grade, level) in [(0.4 * line, true), (0.9 * line, false), (-0.9 * line, true)] {
+        let pose = Isometry3d::from_translation(Vec3::new(13.0, -over_grade, -7.0));
+        assert_eq!(
+            Site::Terrain(&grid, pose).is_level(&prism),
+            level,
+            "ground {over_grade} m over grade"
+        );
+    }
+}
+
 /// Whether `piece` is asleep or frozen ([`crate::debris::freeze::Frozen`]).
 fn asleep(world: &World, piece: Entity) -> bool {
     world.get::<Sleeping>(piece).is_some()

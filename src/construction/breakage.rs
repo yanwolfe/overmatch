@@ -160,15 +160,17 @@ impl Site<'_> {
     }
 
     /// Whether this ground is level ground at the frame's grade as far as [`footings`] can tell, for
-    /// a kind of whole shapes `blocks`: it holds the same chunks clear and whole, and lies within the
-    /// ground line of grade at every corner of the chunks it crosses. Only those corners are asked:
-    /// ground under a chunk clear of it enters no law.
+    /// a kind of whole shapes `blocks`: it holds the same chunks clear and whole, lies within the
+    /// ground line of grade at every corner of the chunks it crosses, and covers none that the level
+    /// part keeps by more than that line, the deepest a body may start ([`footings`]). Only those
+    /// corners are asked: ground under a chunk clear of it enters no law.
     fn is_level(self, blocks: &[Block]) -> bool {
         let line = crate::avian_ext::narrow_phase::touching_distance();
         blocks.iter().all(|block| {
             let (here, level) = (self.depths(block), Site::Level.depths(block));
             match (uncrossed(&here, line), uncrossed(&level, line)) {
-                (None, None) => (here.iter().zip(&level)).all(|(a, b)| (a - b).abs() <= line),
+                (None, None) => (here.iter().zip(&level))
+                    .all(|(&a, &b)| (a - b).abs() <= line && (a <= line || b > line)),
                 (here, level) => here == level,
             }
         })
