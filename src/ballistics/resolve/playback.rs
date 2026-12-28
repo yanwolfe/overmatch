@@ -765,4 +765,17 @@ impl Playback {
     pub(crate) fn into_decision(self) -> Decision {
         self.world_decision()
     }
+
+    /// The speed (m/s) the round leaves the crossing at, in the crossing's own frame: none where it
+    /// embeds.
+    pub(crate) fn speed_left(&self) -> f32 {
+        match &self.crossing.decision {
+            Decision::Clear { .. } => self.crossing.flight.speed,
+            Decision::Bounce(bounce) => bounce.speed,
+            Decision::Bite(bite) => match bite.end {
+                BiteEnd::Embedded { .. } => 0.0,
+                BiteEnd::Perforated { speed, .. } => speed,
+            },
+        }
+    }
 }

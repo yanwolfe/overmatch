@@ -118,18 +118,27 @@ fn burst_mark(app: &App, shell: Entity) -> (Vec3, f32, f32) {
 }
 
 /// The game's damage model: an `Impact` fuze in its instant mode bursts at the struck face, in
-/// flight, on a body as weak as the shipped wood and as strong as the shipped armour alike: its
-/// resisting force at contact exceeds any sensitivity of newtons. The high-explosive round's
-/// instant mode relies on it. A trigger read at the exit, or a force that never reaches the fuze,
-/// moves the burst off the face or loses it.
+/// flight, on a body as weak as the shipped wood, on a house's brick wall and on the shipped armour
+/// alike: its resisting force at contact exceeds any sensitivity of newtons. The burst is told
+/// there, which is where its flash is drawn. The high-explosive round's instant mode relies on it.
+/// A trigger read at the exit, or a force that never reaches the fuze, moves the burst off the face
+/// or loses it.
 #[test]
 fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
-    for substance in ["Wood", "RHA"] {
-        let mut app = slab_of(substance);
-        let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, impact(0.0));
+    // Fixture data: a wall one brick thick, 0.25 m.
+    for (substance, thickness) in [("Wood", THICKNESS), ("Brick", 0.25), ("RHA", THICKNESS)] {
+        let mut app = slab(Vec3::new(3.0, 3.0, thickness), PLATE, substance);
+        listen(&mut app);
+        let burst = impact(0.0);
+        let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, burst);
         advance(&mut app);
         let (at, speed, after) = burst_mark(&app, shell);
-        let face = PLATE.z + 0.5 * THICKNESS;
+        assert_eq!(
+            app.world().resource::<Heard>().bursts,
+            [(at, burst.blast)],
+            "{substance}: told once, where it bursts"
+        );
+        let face = PLATE.z + 0.5 * thickness;
         assert!(
             (at.z - face).abs() < 1e-4,
             "{substance}: at the face, not {at}"

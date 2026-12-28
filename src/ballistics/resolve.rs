@@ -1601,6 +1601,10 @@ impl Flight {
             }
             Decision::Bite(bite) => match bite.end {
                 BiteEnd::Embedded { at } => {
+                    // It lies as it went in, in the body's own frame: a driving body gives a round
+                    // at rest in it a velocity, never a heading.
+                    self.frame = self.frame.transport(*self.direction, *bite.incoming);
+                    self.direction = bite.incoming;
                     self.position = at;
                     self.continuation = None;
                     true

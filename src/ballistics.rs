@@ -3188,14 +3188,8 @@ fn march_shell_step(
                 playback.push_front(playing);
                 break;
             }
-            let (rests, burst) = follow_crossing(
-                shell,
-                &context,
-                &mut flight,
-                playing.into_decision(),
-                health,
-                tick.commands,
-            );
+            let (rests, burst) =
+                follow_crossing(shell, &context, &mut flight, playing, health, tick.commands);
             let mut ended = rests;
             if let Some(burst) = burst {
                 damage_dealt += burst.removed;
@@ -3209,6 +3203,10 @@ fn march_shell_step(
                 stopped = true;
                 playback.clear();
                 break;
+            }
+            if playback.is_empty() {
+                // Out of the crossings' frame, an `Impact` count goes on at the speed over the ground.
+                shell.projectile.fuze.at_speed(flight.speed);
             }
             continue;
         }
@@ -3745,6 +3743,7 @@ fn decide_playback(
             playing.on_entry(force, owner, speed, approach);
         }
         flying = playing.outgoing_body();
+        let speed_left = playing.speed_left();
         out.push_back(playing);
         let reached_barrier = barrier.is_some_and(|distance| {
             matches!(&decision,
@@ -3759,7 +3758,7 @@ fn decide_playback(
         // The game's damage model: a skid finishes this immutable contact. Playback
         // spends its approach before discovery can reach another face.
         let bounced = matches!(decision, resolve::Decision::Bounce(_));
-        let stopped = follow_fuzed(&mut fuze, &mut flight, decision);
+        let stopped = follow_fuzed(&mut fuze, &mut flight, decision, speed_left);
         if stopped && fuze.armed().is_some() {
             out.back_mut()
                 .expect("the crossing that stopped the round was just decided")
@@ -3860,25 +3859,28 @@ fn stop_at(shell: &mut MarchingShell, flight: &mut resolve::Flight, entry: Vec3,
 
 /// AUTHORITY: the one step that carries a fuze and a flight over a decided crossing, shared by
 /// playback ([`follow_crossing`]) and discovery ([`decide_playback`]): advance the fuze along the
-/// crossing's path ([`advance_fuze`]), follow it, and rescale an armed `Impact` count to the speed
-/// the crossing hands back ([`burst::Fuze::at_speed`]). Discovery relies on the rescale to end its
-/// immutable chain where playback's fuze runs out: without it a round slowed hard inside a body
-/// keeps its entry-speed metres, and the next frozen span carries the burst past its point.
-/// Returns whether the round came to rest.
+/// crossing's path ([`advance_fuze`]), follow it, and rescale an armed `Impact` count to
+/// `speed_left`, the speed the round leaves at in the crossing's own frame
+/// ([`resolve::Playback::speed_left`], [`burst::Fuze::at_speed`]). Discovery relies on the rescale
+/// to end its immutable chain where playback's fuze runs out: without it a round slowed hard inside
+/// a body keeps its entry-speed metres, and the next frozen span carries the burst past its point.
+/// On a driving tank the chain's metres are the tank's, so playback keeps the count in that frame
+/// too, or it runs out a crossing early or late. Returns whether the round came to rest.
 fn follow_fuzed(
     fuze: &mut burst::Fuze,
     flight: &mut resolve::Flight,
     decision: resolve::Decision,
+    speed_left: f32,
 ) -> bool {
     advance_fuze(fuze, &decision);
     if flight.follow(decision) {
         return true;
     }
-    fuze.at_speed(flight.speed);
+    fuze.at_speed(speed_left);
     false
 }
 
-/// AUTHORITY: advance the fuze ([`advance_fuze`]) and the flight over a decided crossing. A delay
+/// AUTHORITY: advance the fuze ([`advance_fuze`]) and the flight over a played crossing. A delay
 /// that ran out inside the crossing bursts where the crossing hands the flight back, at the speed it
 /// hands back, whatever is left of the step's budget ([`burst_here`]); an armed round that came to
 /// rest bursts where it lies. Returns whether the round came to rest, and its burst.
@@ -3886,16 +3888,18 @@ fn follow_crossing(
     shell: &mut MarchingShell,
     context: &resolve::ResolveContext<'_, '_, '_>,
     flight: &mut resolve::Flight,
-    decision: resolve::Decision,
+    played: resolve::Playback,
     health: &mut Query<&mut ComponentHealth>,
     commands: &mut Commands,
 ) -> (bool, Option<BurstStep>) {
+    let speed_left = played.speed_left();
+    let decision = played.into_decision();
     match &decision {
         resolve::Decision::Bite(bite) => shell.projectile.met = bite.owner,
         resolve::Decision::Bounce(bounce) => shell.projectile.met = bounce.owner,
         resolve::Decision::Clear { .. } => {}
     }
-    let rests = follow_fuzed(&mut shell.projectile.fuze, flight, decision);
+    let rests = follow_fuzed(&mut shell.projectile.fuze, flight, decision, speed_left);
     let burst = if rests {
         burst_here(shell, context, flight, 0.0, health, commands)
     } else if shell.projectile.fuze.due_within(0.0).is_some() {
