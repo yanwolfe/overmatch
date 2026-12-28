@@ -1,8 +1,8 @@
 # Each shell in the rack has its own HP pool
 
-The game's damage model, game state only. A design for #499, not built. It comes after the push law and the inside in battle (#556).
+The game's damage model, game state only. A design for #499, not built.
 
-**After an independent reading** (`inside-build-order-2026-12-28.md`, which holds where they differ): the chain is built first, with 5 HP of heat a burst and without a thrown turret. The shares below are of hits that meet a shell. Counted over all rounds through the crew armour, a full rack is about twice as dangerous as today.
+**Overtaken on 29 December: there is no chain.** What is built stands in `single-shells-list-2026-12-28.md`; this paper stays as the working behind that decision.
 
 **In short.** A shell whose pool is emptied bursts by chance, about one in three, or is lost quietly. A burst is small: it takes the crew member beside it and the pools of the shells around it, and each of those takes its own chance. A full rack then mostly goes, the last quarter hardly ever does. Two laws are missing: the powder's burst and the pressure in the compartment.
 
