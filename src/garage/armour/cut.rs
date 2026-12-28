@@ -12,7 +12,7 @@ use crate::painting::Ink;
 
 /// The cut through `plates` where `reading` was taken, for a screen of `scale` pixels to a UI pixel.
 pub(super) fn picture(plates: &Plates, reading: &Reading, look: &CutLook, scale: f32) -> Image {
-    let cut = Cut::along(reading.sight);
+    let cut = Cut::along(reading);
     let (at, metre) = (look.at_px.0.0 * scale, look.px_per_metre.0.0 * scale);
     let place = |off: Vec2| at + vec2(off.x, -off.y) * metre;
     let size = (look.size_px.0.0 * scale).round().as_uvec2();
@@ -56,9 +56,10 @@ struct Cut {
 
 impl Cut {
     /// The stand turns a tank and never tips it, so up is the tank's own.
-    fn along(sight: Ray3d) -> Self {
+    fn along(reading: &Reading) -> Self {
+        let sight = reading.sight;
         let level = sight.direction.with_y(0.0).try_normalize();
-        let across = level.expect("the Garage's eye stands beside the tank, never over it");
+        let across = level.unwrap_or(reading.ahead);
         Self {
             at: sight.origin,
             across,
@@ -121,6 +122,7 @@ mod tests {
             let reading = Reading {
                 plate: 0,
                 sight: Ray3d::new(on_the_face, Dir3::new(on_the_face - from).unwrap()),
+                ahead: Vec3::NEG_Z,
                 plain: 0.1,
                 seen,
             };

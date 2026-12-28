@@ -1,4 +1,4 @@
-// The Garage room: what its exporter (`scripts/garage/export.sh`) bakes, and what the game lights, places and walks
+// The Garage room: what its exporter (`scripts/garage/export.sh`) bakes, and what the game lights, places and looks at
 // (`src/garage/room.rs`). Every number carries its job (`src/provenance.rs`). br2 is overmatch-art's
 // `garage/build_room_2.py`, the script of the room's Blender scene; the design is
 // `.agents/scratch/garage-room-2026-12-26.md`.
@@ -13,8 +13,8 @@
 // LIGHT. Photometric: a lamp of `lumens` shines lumens / 4 pi candela along its axis, as Bevy counts it.
 // `Live(full)` is lit by the game, shadowed, at full strength inside `full` degrees and falling to nothing
 // at `cone`, squared, as Bevy falls; the lightmap holds only its bounce. `Baked` is whole in the lightmap,
-// fades from its axis on, and gives the tank only what comes back off the room (`bounce` in baked.ron). The
-// yard's picture holds every lamp whole. Angles are across the cone.
+// fades from its axis on, and gives the tank what comes back off the room (`bounce` in baked.ron), its own light only
+// as far as `over_tank` says. The yard's picture holds every lamp whole. Angles are across the cone.
 (
     // What the files beside this one were made from, all the exporter reads of this one. Change a number here and the game refuses
     // them until `scripts/garage/export.sh` has made them anew.
@@ -23,7 +23,7 @@
             (
                 name: "Work lamp left",
                 how: Live(full: (92.0, Derived("closest squared falloff to br2's 160 degree lamp inside the cut cone; 0.99 of its light there"))),
-                place: ((-3.75, 0.75, 2.02), Taste("room light: br2's work lamp by the doorway, 1.4 m back from the tank into the corner: out of the walk and of the view across it")),
+                place: ((-3.75, 0.75, 2.02), Taste("room light: br2's work lamp by the doorway, 1.4 m back from the tank into the corner")),
                 aim: ((-1.5, 5.4, 1.4), Taste("room light: the tank's left front, br2")),
                 lumens: (9500.0, Derived("br2's 5,000 at 3.78 m from the tank's left front, the same light there from 5.20 m")),
                 kelvin: (4100.0, Derived("br2's 2,950 K after the 4,000 K balance: nearest black body 4,080 K; the design's 4,100")),
@@ -33,7 +33,7 @@
             (
                 name: "Work lamp right",
                 how: Live(full: (92.0, Derived("closest squared falloff to br2's 160 degree lamp inside the cut cone; 0.99 of its light there"))),
-                place: ((4.48, 8.64, 2.02), Taste("room light: br2's work lamp by the right wall, .11 m nearer it to clear the walk")),
+                place: ((4.48, 8.64, 2.02), Taste("room light: br2's work lamp by the right wall, .11 m nearer it")),
                 aim: ((1.6, 6.9, 1.5), Taste("room light: the tank's right flank, br2")),
                 lumens: (4600.0, Taste("room light: br2")),
                 kelvin: (4100.0, Derived("br2's 2,950 K after the 4,000 K balance: nearest black body 4,080 K; the design's 4,100")),
@@ -53,7 +53,7 @@
             (
                 name: "Bench lamp",
                 how: Baked,
-                place: ((-3.65, 7.90, 2.64), Taste("room light: br2, over the workbench, .41 m higher and .10 nearer the wall to clear the walk")),
+                place: ((-3.65, 7.90, 2.64), Taste("room light: br2, over the workbench, .41 m higher and .10 nearer the wall")),
                 aim: ((-3.65, 7.90, 1.66), Taste("room light: straight down, br2")),
                 lumens: (1500.0, Taste("room light: br2")),
                 kelvin: (4100.0, Derived("br2's 2,950 K after the 4,000 K balance: nearest black body 4,080 K; the design's 4,100")),
@@ -111,28 +111,31 @@
             indoors: (0.30, Taste("night: share of `high` that falls on every face in the room but one that looks down, over what comes through the doorway: the approved pictures' blue shadows, which br2's renderer lets in through walls. None for the tank")),
         ),
         place: ((0.0, 6.1), Taste("stand: where on the floor the middle of a tank's length stands, muzzle to stern; br2's Tiger, which the lamps are aimed at, has its own there")),
-        // Where the eye goes: round a rectangle of the plan, between two heights over the floor. All it can see from there
-        // is in the files, and no more.
-        walk: (
-            x: ((-3.2, 4.0), Taste("view: the rectangle the eye walks")),
-            y: ((1.2, 12.6), Taste("view: the rectangle the eye walks")),
-            height: ((1.15, 2.4), Taste("view: from a crouch to a step up")),
-            looks_at: ((0.0, 7.1, 1.4), Taste("view: the point the eye always looks at, amid the hull of br2's Tiger: its gun reaches a metre farther out than its stern")),
-            clear: (0.4, Taste("view: nothing of the room or the tank comes nearer to the eye than this, metres, or it fills the picture")),
-            lens: (39.4, Taste("view: vertical degrees")),
-            widest: (2.4, Measured("width over height of 3840 x 1600, the widest screen sold as 21:9: the yard is cut for it, and a wider window sees no more")),
+        // Between what of its walls stands nearest to the tank, which the exporter checks, and under its roof. An eye past a wall looks in
+        // over it: that wall and the roof are not drawn (`Side` in src/garage/building.rs), and neither is the roof for an eye as high as it.
+        hall: (
+            x: ((-4.16, 5.06), Measured("br2: the side walls' brick piers, 14 cm proud")),
+            y: ((0.45, 13.90), Measured("br2: the lintel, 5 cm proud of the front wall, and the back wall's inner face")),
+            eaves: (4.19, Measured("br2: the roof's lowest edge, over the side walls")),
         ),
-        // The yard: a fan of ground from the doorway to `far`, and a painted card standing there. One mesh in
-        // room.glb, `yard`.
+        // The eye turns about a point of the tank, anywhere round it and over the floor. All it can see from there is in the files.
+        view: (
+            looks_at: ((0.0, 7.1, 1.4), Taste("view: the point as the Garage opens, amid the hull of br2's Tiger: its gun reaches a metre farther out than its stern")),
+            farthest: (15.0, Taste("view: a whole tank, with room round it")),
+            lowest: (0.20, Resolution("over the floor: twice as far as the picture's near corners reach in the widest window, so the floor is never cut open")),
+        ),
+        // The yard: a fan of ground from the doorway to `far`, and a painted card standing there, both run on by `skirt`. One mesh in
+        // room.glb, seen through the doorway alone.
         yard: (
             doorway: ((-2.2, 2.2, 3.68), Measured("br2: 4.4 m between the jambs, lintel's lower edge 3.68 m up")),
             near: (-0.9, Taste("yard: the ground begins this far inside, where mud runs over the slab")),
-            far: (50.0, Resolution("the painted card stands here: houses 44-52 m out slip under 3 pixels a metre walked")),
-            left: ((-2.35, -0.80), Derived("the ground's left edge, x = a + b x metres out: all the walk can see at `widest`")),
-            right: ((2.35, 0.69), Derived("the ground's right edge, x = a + b x metres out: all the walk can see at `widest`")),
-            card_x: ((-42.1, 36.6), Derived("the card's sides: all that eyes on the walk see through the doorway at `widest`, and .15")),
-            card_z: ((-0.75, 19.95), Derived("the card's foot, under the ground's far edge; its top as the sides, highest from (4.0, 7.85, 1.15)")),
-            seen_from: ((0.4, 11.9, 1.8), Derived("the middle of the places on the walk that see the doorway: the mud's shine is baked for it")),
+            far: (50.0, Resolution("the painted card stands here: houses 44-52 m out slip under 3 pixels for a metre of the eye's")),
+            left: ((-2.35, -0.80), Derived("the painted ground's left edge, x = a + b x metres out: all that shows from beside the tank")),
+            right: ((2.35, 0.69), Derived("the painted ground's right edge, x = a + b x metres out: all that shows from beside the tank")),
+            card_x: ((-42.1, 36.6), Derived("the painting's sides: all that shows through the doorway from beside the tank")),
+            card_z: ((-0.75, 19.95), Derived("the card's foot, under the ground's far edge; its top as the sides")),
+            skirt: (2500.0, Resolution("the ground and the card run on this far to each side and up in the colours of their edges: past all that shows through the doorway from any eye")),
+            seen_from: ((0.4, 11.9, 1.8), Derived("from the hall's rear, amid the doorway: the mud's shine is baked for it")),
             glint: (1.25, Taste("yard: the mud's shine stays under this many times its surroundings; let go, it glitters at the doorway")),
             rim: (0.65, Taste("puddles: light their half-wet rim gives up, or the mirror and the baked shine add to a bright line")),
         ),
@@ -151,6 +154,11 @@
             ),
         ),
     ),
+    // Lamps whose light the room's files hold, and the share of it the tank gets from the game, or it stands dark under them. No shadow:
+    // what hangs over a tank lights its upper faces, and hardly one of those lies under another.
+    over_tank: {
+        "Hall lamp": (0.20, Taste("room light: hatches and roof plates can be read from above, and stay darker than the sides the work lamps light")),
+    },
     exposure_ev100: (2.30, Derived("matches the pictures the owner approved: log2(180 / (1.6 x 1.2 x 2^4.25)), br2's lumens a watt, spot factor and exposure, Bevy's 1.2")),
     // What glows in room.glb, by material: its colour, and the luminance of that colour's brightest channel, cd/m2.
     glow: {
@@ -194,13 +202,19 @@
     ),
     stand: (
         faces: (180.0, Taste("stand: the tank's nose to the doorway, br2; degrees about up, from facing into the building")),
-        // The largest tank the furniture leaves room for, from `baked.place`, its height from the floor. The walk limits its
+        // The largest tank the furniture leaves room for, from `baked.place`, its height from the floor. The hall limits its
         // length. An aerial's rod alone may go higher, wherever it meets nothing of the room.
         half_width: (2.2, Measured("a box grown 5 cm at a time in the room with br2's furniture in it: then the boots")),
         ahead: (3.4, Measured("the same box, before the nose, the gun aside: then the table crate")),
         height: (4.2, Measured("the same box: then the hall lamp")),
     ),
-    opening: ((4.0, 1.9, 1.2), Derived("on the walk beside br2's Seat (4.42, 1.22, 1.18): .8 m from it, view turned 4 degrees")),
-    // The player's hand, whatever the room: how far a drag across the window's height takes the eye, in metres.
-    drag: ((12.0, 2.5), Taste("view: along the walk, a third of the way round this one, and up or down, past both ends")),
+    // How the eye looks, and what the player's hand does with it, whatever the room.
+    eye: (
+        opening: ((4.0, 1.9, 1.2), Derived("beside br2's Seat (4.42, 1.22, 1.18): .8 m from it, view turned 4 degrees")),
+        lens: (39.4, Taste("view: vertical degrees")),
+        nearest: (0.5, Taste("view: metres from the point it turns about: a hatch fills the picture")),
+        steepest: (86.0, Resolution("degrees over and under level: straight up and down no way round is ahead")),
+        turn: ((275.0, 230.0), Taste("view: degrees round and over for a drag across the window's height")),
+        zoom: (0.13, Taste("view: how much nearer a notch of the wheel brings it, as a power of e")),
+    ),
 )

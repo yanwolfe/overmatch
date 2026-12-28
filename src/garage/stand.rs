@@ -60,7 +60,7 @@ pub(super) fn set_down(
         looks.view(picked),
         VisualScope::GARAGE_SOLID,
         SourceDetail,
-        *(places.0.get(picked.id())).expect("a garage holds a tank of the lineup"),
+        places.of(picked).stands,
         Visibility::default(),
     ));
     tank.with_child(shades.under(picked));
@@ -90,7 +90,33 @@ fn settle(
 
 /// Where each tank of the lineup stands, by [`Kind::id`].
 #[derive(Resource)]
-pub(super) struct Places(HashMap<KindId, Transform>);
+pub(super) struct Places(HashMap<KindId, Place>);
+
+struct Place {
+    stands: Transform,
+    /// The box round the tank there, in its own axes: half its size, and its middle.
+    half: Vec3,
+    middle: Vec3,
+}
+
+impl Places {
+    fn of(&self, kind: &Kind) -> &Place {
+        (self.0.get(kind.id())).expect("a garage holds a tank of the lineup")
+    }
+
+    /// `point`, or the place nearest to it in the box round `kind` on the stand.
+    pub(super) fn nearest(&self, kind: &Kind, point: Vec3) -> Vec3 {
+        let place = self.of(kind);
+        let turned = place.stands.rotation;
+        let off = turned.inverse() * (point - place.middle);
+        let held = off.clamp(-place.half, place.half);
+        if held == off {
+            point
+        } else {
+            place.middle + turned * held
+        }
+    }
+}
 
 /// Give each tank of the lineup its place, or refuse one the stand cannot take.
 fn admit(lineup: Res<Lineup>, mut commands: Commands) {
@@ -98,11 +124,11 @@ fn admit(lineup: Res<Lineup>, mut commands: Commands) {
     let place = |kind: &Kind| {
         let reach = Reach::of(kind);
         let (half_length, half_width) = (reach.half_length, reach.half_width);
-        if let Some(corner) = room.crowding_corner(half_length, half_length, half_width) {
+        if let Some(corner) = room.corner_outside(half_length, half_length, half_width) {
             panic!(
                 "{}: stands by the middle of its length and reaches {half_length:.2} m each way from \
-                 there, {half_width:.2} m to each side: {corner:.2} of the plan is nearer the walk \
-                 than baked.walk.clear in {}; move the tank's place or the walk",
+                 there, {half_width:.2} m to each side: {corner:.2} of the plan is outside baked.hall \
+                 in {}; move the tank's place",
                 kind.file(),
                 room::FILE
             );
@@ -121,7 +147,13 @@ fn admit(lineup: Res<Lineup>, mut commands: Commands) {
         // The hull's origin stands off the place by as much as the middle of the tank does off it.
         let hull = room.over(rest) - turned * (Vec3::NEG_Z * reach.middle);
         let stands = Transform::from_translation(hull).with_rotation(turned);
-        (kind.id().clone(), stands)
+        let lowest = room.view().lowest.0.0;
+        let place = Place {
+            stands,
+            half: Vec3::new(half_width, (reach.height - lowest) / 2.0, half_length),
+            middle: room.over((reach.height + lowest) / 2.0),
+        };
+        (kind.id().clone(), place)
     };
     commands.insert_resource(Places(lineup.kinds().map(place).collect()));
 }

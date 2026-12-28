@@ -58,9 +58,11 @@ pub(crate) fn steel(name: &str) -> Option<&'static str> {
     MATERIALS.steels.0.get(name).map(String::as_str)
 }
 
-/// Refuses a word the game's font cannot draw.
+/// Refuses a word that shows nothing, and one the game's font cannot draw.
 fn legible(word: &str) -> Result<(), String> {
-    if crate::ui_font::drawable(word).as_deref() == Some(word) {
+    if word.trim().is_empty() {
+        Err("the word is empty".to_owned())
+    } else if crate::ui_font::drawable(word).as_deref() == Some(word) {
         Ok(())
     } else {
         Err(format!("{word:?} has letters the game's font lacks"))
@@ -172,6 +174,7 @@ mod tests {
         }
         for (name, pieces) in [
             ("\u{888}", "[[\"Node\"]]"),
+            (" ", "[[\"Node\"]]"),
             ("Plate", "[]"),
             ("Plate", "[[]]"),
         ] {
@@ -181,9 +184,10 @@ mod tests {
     }
 
     /// A steel's word stands for a row of `materials.ron`: a row renamed there leaves no word behind that
-    /// nobody reads. Mutant: `Materials::parse` without the look into the registry.
+    /// nobody reads, and an empty word would show a blank label. Mutant: `Materials::parse` without the look
+    /// into the registry, or into the word.
     #[test]
-    fn a_word_for_no_steel_is_refused() {
+    fn a_word_for_no_steel_and_an_empty_one_are_refused() {
         let substances = SubstanceRegistry::shipped_static();
         let word = |name: &str| format!("(steels: {{{name:?}: \"steel\"}})");
         let worn = MATERIALS
@@ -194,5 +198,7 @@ mod tests {
             .expect("the shipped steels have words");
         assert!(Materials::parse(&word(worn), substances).is_ok());
         assert!(Materials::parse(&word("No_Such_Steel"), substances).is_err());
+        let blank = word(worn).replace("\"steel\"", "\"\"");
+        assert!(Materials::parse(&blank, substances).is_err(), "{blank}");
     }
 }

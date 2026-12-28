@@ -5,7 +5,7 @@
 //! whoever changes it leaves the saving to [`plugin`]. The room is the view of it on a client with a
 //! window: [`building`] stands the walls and the yard before the doors, [`room`] lights the lamps,
 //! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`armour`] shows its
-//! plates in its place, [`eye`] looks at it and walks, and [`curve`] makes the screen's colours of what
+//! plates in its place, [`eye`] looks at it from where the player likes, and [`curve`] makes the screen's colours of what
 //! it sees. The screen's other controls are the matchmaker's (`net::matchmaking`) and `shell_choice`'s.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
@@ -37,7 +37,7 @@ mod stand;
 mod yard;
 
 pub(crate) use armour::{spawn_label, spawn_switch};
-pub(crate) use eye::{BareRoom, Eye, drag};
+pub(crate) use eye::{BareRoom, Eye};
 #[cfg(test)]
 pub(crate) use yard::{RainMaterial, YardMaterial};
 

@@ -1,10 +1,11 @@
-//! What stands in the Garage besides its tank: every mesh of `assets/garage/room.glb`, in the material
-//! its name there asks for. The yard's ground and the rain in the doorway are two of them ([`yard`]).
+//! What stands in the Garage besides its tank: every mesh of `assets/garage/room.glb`, in the material it
+//! wears there, drawn while the [`Side`] it belongs to does not stand between the eye and the tank. The
+//! yard's ground and the rain in the doorway are two of them ([`yard`]).
 //!
 //! The file is asked for at startup, whole, and read in the frame it lands, before the warm-up stands
 //! its rig (`crate::warm_up`). `scripts/garage/export.sh` writes it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::asset::AssetTrackingSystems;
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
@@ -12,7 +13,8 @@ use bevy::pbr::Lightmap;
 use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
 
-use super::room::{self, Pack};
+use super::eye::Eye;
+use super::room::{self, Hall, Pack, in_file};
 use super::yard::{self, RainMaterial, YardMaterial};
 use crate::assets::{PresentationLoads, asset_root, required_loaded};
 use crate::flow::{Flow, FlowScoped};
@@ -54,10 +56,12 @@ pub(super) struct Building {
 
 struct Piece {
     name: String,
+    side: Side,
     mesh: Handle<Mesh>,
     worn: Worn,
 }
 
+#[derive(Clone)]
 enum Worn {
     Solid(Handle<StandardMaterial>),
     /// It shines, and stands round a lamp it must not shade.
@@ -66,9 +70,47 @@ enum Worn {
     Rain(Handle<RainMaterial>),
 }
 
-/// A piece that stands.
-#[derive(Component)]
-pub(super) struct Standing;
+/// Where a piece of the room hangs or stands.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub(super) enum Side {
+    Left,
+    Right,
+    Back,
+    /// With the yard that shows through its doorway.
+    Front,
+    /// With the lamps that hang from it.
+    Roof,
+    Floor,
+}
+
+impl Side {
+    /// By the first word of a mesh's name in the room's file, as `scripts/garage/parts.py` lists them.
+    fn of(mesh: &str) -> Option<Self> {
+        Some(match mesh.split_once(' ')?.0 {
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "back" => Self::Back,
+            "front" => Self::Front,
+            "roof" => Self::Roof,
+            "floor" => Self::Floor,
+            _ => return None,
+        })
+    }
+
+    /// Whether it is drawn for an eye at `place`: a wall for one on the hall's side of it, the roof for one in
+    /// the hall. `sides_drawn` of `scripts/garage/export_room.py` says the same, for what the file holds.
+    pub(super) fn drawn(self, hall: &Hall, place: Vec3) -> bool {
+        let at = in_file(place);
+        match self {
+            Self::Left => at.x > hall.x.0.low,
+            Self::Right => at.x < hall.x.0.high,
+            Self::Front => at.y > hall.y.0.low,
+            Self::Back => at.y < hall.y.0.high,
+            Self::Roof => at.z < hall.eaves.0.0 && hall.holds(at.truncate()),
+            Self::Floor => true,
+        }
+    }
+}
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<PresentationLoads>()
@@ -85,8 +127,9 @@ pub(super) fn plugin(app: &mut App) {
             build
                 .run_if(in_state(Flow::Lobby))
                 .run_if(resource_exists::<Building>)
-                .run_if(not(any_with_component::<Standing>)),
-        );
+                .run_if(not(any_with_component::<Side>)),
+        )
+        .add_systems(Update, open_up.after(build).run_if(in_state(Flow::Lobby)));
 }
 
 fn ask(
@@ -163,18 +206,29 @@ fn read(
         return;
     }
     let glb = gltfs.get(&asked.glb).expect(LOADED);
+    let worn: HashMap<_, _> = (glb.named_materials.iter())
+        .map(|(name, material)| {
+            let bare = gltf_materials.get(material).expect(LOADED);
+            (material, asked.worn(name, bare, &mut materials))
+        })
+        .collect();
     let pieces = (glb.meshes.iter())
-        .flat_map(|mesh| &gltf_meshes.get(mesh).expect(LOADED).primitives)
-        .map(|primitive| {
-            let (material, bare) = (glb.named_materials.iter())
-                .find(|(_, named)| Some(*named) == primitive.material.as_ref())
-                .unwrap_or_else(|| panic!("{GLB}: {}: wears no named material", primitive.name));
-            let bare = gltf_materials.get(bare).expect(LOADED);
-            Piece {
-                name: format!("Garage {}", primitive.name),
-                mesh: primitive.mesh.clone(),
-                worn: asked.worn(material, bare, &mut materials),
-            }
+        .map(|mesh| gltf_meshes.get(mesh).expect(LOADED))
+        .flat_map(|mesh| {
+            mesh.primitives
+                .iter()
+                .map(move |primitive| (&mesh.name, primitive))
+        })
+        .map(|(mesh, primitive)| Piece {
+            name: format!("Garage {mesh}"),
+            side: Side::of(mesh).unwrap_or_else(|| {
+                panic!("{GLB}: {mesh}: its first word names no side of the room")
+            }),
+            mesh: primitive.mesh.clone(),
+            worn: (primitive.material.as_ref())
+                .and_then(|material| worn.get(material))
+                .unwrap_or_else(|| panic!("{GLB}: {mesh}: wears no named material"))
+                .clone(),
         });
     commands.insert_resource(Building {
         pieces: pieces.collect(),
@@ -245,12 +299,24 @@ fn build(building: Res<Building>, mut commands: Commands) {
         };
         let mut standing = commands.spawn((
             Name::new(piece.name.clone()),
-            Standing,
+            piece.side,
             FlowScoped(Flow::Lobby),
             scope,
             Transform::IDENTITY,
         ));
         building.draw(piece, &mut standing);
+    }
+}
+
+/// Open the room on the side the eye looks from.
+fn open_up(eye: Res<Eye>, mut pieces: Query<(&Side, &mut Visibility)>) {
+    let (hall, place) = (room::get().hall(), eye.pose().translation);
+    for (side, mut visibility) in &mut pieces {
+        visibility.set_if_neq(if side.drawn(hall, place) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

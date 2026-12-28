@@ -58,8 +58,8 @@ pub(crate) struct CapturePlan {
 }
 
 /// From second `at` after the Garage opens, the tank `tank` ([`crate::kind::KindId`]) stands in it,
-/// seen from `eye`: a place on the room's walk, `(x, y, z)` in the axes of `assets/garage/room.ron`. Absent, the place
-/// a player's Garage opens at.
+/// seen from `eye`: a place `(x, y, z)` in the axes of `assets/garage/room.ron` that a player can look from. Absent, the
+/// place their Garage opens at.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GarageStop {
@@ -85,6 +85,8 @@ pub(crate) enum Hand {
     Move(f32, f32),
     Press,
     Release,
+    /// A notch of the wheel, up at 1 and down at -1, or a part of one.
+    Wheel(f32),
 }
 
 /// The game's damage-model shader evidence: a recorded report, replayed at anchored second `at`.
@@ -807,10 +809,17 @@ impl CapturePlan {
         }
         for cue in &self.hand {
             finite_at("hand.at", cue.at)?;
-            if let Hand::Move(right, below) = cue.does
-                && !(right.is_finite() && below.is_finite())
-            {
-                return Err(format!("hand.does: ({right}, {below}) is no place"));
+            match cue.does {
+                Hand::Move(right, below) if !(right.is_finite() && below.is_finite()) => {
+                    return Err(format!("hand.does: ({right}, {below}) is no place"));
+                }
+                // The room takes no more than one from a cue.
+                Hand::Wheel(notch) if !(-1.0..=1.0).contains(&notch) => {
+                    return Err(format!(
+                        "hand.does: {notch} is no notch of the wheel, from -1 to 1"
+                    ));
+                }
+                Hand::Move(..) | Hand::Wheel(_) | Hand::Press | Hand::Release => {}
             }
         }
         if !self.hand.is_sorted_by(|before, after| before.at < after.at) {
@@ -1429,6 +1438,11 @@ mod tests {
                  hand: [(at: 2.0, does: Press), (at: 1.0, does: Release)])"
                     .to_owned(),
                 "hand.at",
+            ),
+            (
+                "(garage: [(at: 0.0, tank: \"a\")], hand: [(at: 1.0, does: Wheel(2.0))])"
+                    .to_owned(),
+                "hand.does",
             ),
             ("(hand: [(at: 0.0, does: Press)])".to_owned(), "hand"),
             ("(scene: (demo: Spin))".to_owned(), "Spin"),
