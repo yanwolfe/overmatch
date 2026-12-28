@@ -136,7 +136,7 @@ impl Glbs<'_> {
             }
             let node = scene.get::<Name>(node).expect(NAMED);
             let surface = look.surfaces().of(node, authored.material.id());
-            let surface = surface.map(|(surface, _)| surface.0.clone());
+            let surface = surface.map(|surface| surface.material.clone());
             let chain = look.chains().of_mesh(authored.mesh.id());
             for rung in chain.into_iter().flat_map(|chain| chain.rungs()) {
                 let level = Authored {

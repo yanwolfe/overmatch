@@ -673,6 +673,12 @@ fn spawn_probe_tanks(
         return;
     };
     // The frame sweep, ablation, night battery, shadow and terrain pricing scripts set this lever.
+    if total >= crate::tank_slot::SLOTS {
+        let most = crate::tank_slot::SLOTS - 1;
+        crate::refuse_start::<()>(format!(
+            "OVERMATCH_PROBE_TANKS={total}: a client shows at most {most} tanks at once"
+        ));
+    }
     let extra = total.saturating_sub(DUEL_SPAWN_XZ.len());
     if extra == 0 {
         return;

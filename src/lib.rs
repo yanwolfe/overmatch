@@ -224,6 +224,8 @@ mod state;
 /// gives it its factor. Which nodes are armour is the tank sheet's declaration, never this lookup.
 mod substances;
 mod tank;
+/// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
+mod tank_slot;
 /// A tank's drawn surface: each material's visual from the shared library, then the vehicle's
 /// livery (paint, camouflage), through one `ExtendedMaterial`. View-only. See the module doc.
 pub(crate) mod tank_surface;

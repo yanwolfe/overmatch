@@ -23,6 +23,7 @@ use crate::geometry_lod::certificate;
 use crate::kind::{Look, Looks};
 use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
+use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
@@ -482,10 +483,10 @@ fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) 
 /// EACH TANK IS DRAWN AS ITS OWN KIND, with two kinds in one client's world, of two tanks or of one
 /// tank's two years: the parts of its own year and no other's, the meshes of its own file, the shoes
 /// its belts repeat, its levels of detail and its paint, and its wheels on the arms its own sheet
-/// gives them. The player tells one tank from another by them. Each surface has its row of the rest
-/// table with it, or the paint would break at every node. Mutant: a view resource that holds one
-/// tank's, a cache keyed by what two kinds share, a scene handed on with every year's parts, or a
-/// dress that drops the row. What two tanks of one link count would share is held by
+/// gives them. The player tells one tank from another by them. Each surface's tag names its own tank,
+/// or it would show what another's record says. Mutant: a view resource that holds one tank's, a cache
+/// keyed by what two kinds share, a scene handed on with every year's parts, or a dress that drops the
+/// tag. What two tanks of one link count would share is held by
 /// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
 /// shipped counts differ.
 #[test]
@@ -538,6 +539,8 @@ fn each_is_drawn_as_its_own(lineup: Lineup) {
         }
         each_wheel_is_drawn_on_its_own_arm(world, *tank, kind);
         let look = world.get::<Look>(*tank).expect("a shown tank has its look");
+        let slot = (world.get::<tank_slot::Slot>(*tank)).expect("a shown tank holds a slot");
+        let slot = slot.index();
         let levels = certificate::load(&crate::assets::asset_root(), &id.tank).chains;
 
         let (mut belts, mut reduced) = (0, 0);
@@ -551,8 +554,8 @@ fn each_is_drawn_as_its_own(lineup: Lineup) {
                 .get::<MeshMaterial3d<TankSurfaceMaterial>>(node)
                 .is_some()
             {
-                let row = world.get::<bevy::mesh::MeshTag>(node);
-                assert!(row.is_some(), "{id}: a surface with no row");
+                let tag = (world.get::<bevy::mesh::MeshTag>(node)).expect("a surface has a tag");
+                assert_eq!(tank_slot::slot_of(tag), slot, "{id}: whose part it is");
             }
             if let Some(level) = world.get::<GeometryLodLevel>(node) {
                 let chain = level.chain();

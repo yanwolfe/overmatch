@@ -15,10 +15,10 @@
 //!   file before the first frame, refuses what cannot be drawn and asks for every map;
 //!   [`SurfacePlan::make`] makes the materials when the glb has landed, for the kind's [`Look`].
 //! - [`dress`]: on a tank's `WorldInstanceReady`, every primitive in the look's [`Surfaces`] swaps its
-//!   `StandardMaterial` for its surface and takes a [`MeshTag`] naming its rest frame. A primitive
-//!   whose material names no visual (a proxy, a crew witness), or that glTF leaves unnamed, keeps the
-//!   glb's own, and so does a bare track shoe with all that hangs under it
-//!   (`track::link_view::TrackShoes`): the belt draws the shoe.
+//!   `StandardMaterial` for its surface and takes the tag that names its tank's slot and its rest
+//!   frame ([`tank_slot`]). A primitive whose material names no visual (a proxy, a crew witness), or
+//!   that glTF leaves unnamed, keeps the glb's own, and so does a bare track shoe with all that hangs
+//!   under it (`track::link_view::TrackShoes`): the belt draws the shoe.
 //!
 //! # Invariants
 //!
@@ -55,7 +55,6 @@ use bevy::asset::RenderAssetUsages;
 use bevy::gltf::GltfMaterialName;
 use bevy::image::ImageSampler;
 use bevy::math::Affine3A;
-use bevy::mesh::MeshTag;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -74,6 +73,7 @@ use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::spec::{TankSpec, versions};
 use crate::substances::SubstanceRegistry;
+use crate::tank_slot::{self, Frame, Slot};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
 use crate::world::{MapEncoding, MapTiling, required_map, surface_sampler};
@@ -124,7 +124,13 @@ struct Part {
     /// Whether it wears the livery's pattern: it is painted, and neither it nor what it hangs from is
     /// left alone.
     patterned: bool,
-    /// Its row of the rest table.
+    place: Place,
+}
+
+/// Where a part rests: whose frame, and its row of the rest table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    frame: Frame,
     row: u32,
 }
 
@@ -185,17 +191,23 @@ impl Parts {
         };
         let mut grained = 0;
         let mut stack: Vec<_> = (scene.nodes())
-            .map(|node| (node, Affine3A::IDENTITY, livery.camouflage.is_some()))
+            .map(|node| {
+                let patterned = livery.camouflage.is_some();
+                (node, Affine3A::IDENTITY, Frame::Hull, patterned)
+            })
             .collect();
-        while let Some((node, above, patterned)) = stack.pop() {
+        while let Some((node, above, frame, patterned)) = stack.pop() {
             let name = node.name().expect("checked above");
             if shoes.contains(name) || year.lacks.contains(name) {
                 continue;
             }
-            let rest = if articulated.contains(name) {
-                Affine3A::IDENTITY
+            let (rest, frame) = if name == sheet.turret.node {
+                (Affine3A::IDENTITY, Frame::Turret)
+            } else if articulated.contains(name) {
+                (Affine3A::IDENTITY, frame.of_its_own())
             } else {
-                above * Affine3A::from_mat4(crate::track::marker_model::node_matrix(&node))
+                let own = crate::track::marker_model::node_matrix(&node);
+                (above * Affine3A::from_mat4(own), frame)
             };
             let patterned = patterned && !unpatterned.contains(name);
             let mut shared = None;
@@ -216,18 +228,22 @@ impl Parts {
                     )
                 });
                 require_uniform_frame(rest, file, name);
-                let row = if visual.runs_along() {
+                let place = if visual.runs_along() {
                     let gltf::mesh::Bounds { min, max } = primitive.bounding_box();
                     let lies = along([min, max].map(Vec3::from), rest, grained);
                     grained += 1;
-                    row(lies)
+                    Place {
+                        frame: frame.of_its_own(),
+                        row: row(lies),
+                    }
                 } else {
-                    *shared.get_or_insert_with(|| row(rest))
+                    let row = *shared.get_or_insert_with(|| row(rest));
+                    Place { frame, row }
                 };
                 let part = Part {
                     visual: key,
                     patterned: patterned && visual.takes_paint(),
-                    row,
+                    place,
                 };
                 let other = worn.insert((name.to_owned(), material.to_owned()), part);
                 assert!(
@@ -236,7 +252,7 @@ impl Parts {
                      slots in the source scene and re-export"
                 );
             }
-            stack.extend(node.children().map(|child| (child, rest, patterned)));
+            stack.extend(node.children().map(|child| (child, rest, frame, patterned)));
         }
         Self { worn, rows }
     }
@@ -560,7 +576,7 @@ pub(crate) struct TankSurface {
     pub visual_arm: Option<Handle<Image>>,
     #[texture(105)]
     pub camo_pattern: Option<Handle<Image>>,
-    /// The kind's rest table ([`RestRow`]), indexed by the primitive's [`MeshTag`].
+    /// The kind's rest table ([`RestRow`]), indexed by the row of the primitive's tag.
     #[storage(106, read_only)]
     pub rest_frames: Handle<ShaderBuffer>,
     /// The noise every grain reads ([`NOISE_PATH`]).
@@ -869,7 +885,10 @@ impl SurfacePlan {
                         terrain_shadow,
                     ))
                 });
-            let surface = (MeshMaterial3d(surface.clone()), MeshTag::new(part.row));
+            let surface = Surface {
+                material: surface.clone(),
+                place: part.place,
+            };
             worn.insert((node.to_string(), original.id()), surface);
         }
         assert_eq!(
@@ -911,8 +930,11 @@ pub(crate) const NAMED: &str = "bevy's glTF loader names every node";
 #[derive(Default)]
 pub(crate) struct Surfaces(HashMap<(String, AssetId<StandardMaterial>), Surface>);
 
-/// A primitive's surface, and its row of the rest table.
-type Surface = (MeshMaterial3d<TankSurfaceMaterial>, MeshTag);
+/// A primitive's surface, and where the primitive rests.
+pub(crate) struct Surface {
+    pub(crate) material: Handle<TankSurfaceMaterial>,
+    place: Place,
+}
 
 impl Surfaces {
     /// What the primitive in `original` under the node `node` takes; `None` for one that keeps it.
@@ -1013,25 +1035,27 @@ fn coat(livery: &Livery, server: &AssetServer, loads: &mut PresentationLoads) ->
 fn dress(
     landed: On<WorldInstanceReady>,
     scenes: Res<WorldInstanceSpawner>,
-    tanks: Query<Option<&Look>, With<Kind>>,
+    tanks: Query<Option<(&Look, &Slot)>, With<Kind>>,
     primitives: Query<(&ChildOf, &MeshMaterial3d<StandardMaterial>)>,
     nodes: Query<&Name>,
     mut commands: Commands,
 ) {
-    let Ok(look) = tanks.get(landed.entity) else {
+    let Ok(shown) = tanks.get(landed.entity) else {
         return; // No tank: a round, a prop, or a model an instrument shows bare.
     };
-    let look = look.expect("a tank takes its look with its scene, in one batch (`kind::look`)");
+    let (look, slot) =
+        shown.expect("a tank takes look and slot with its scene, in one batch (`kind::look`)");
     for entity in scenes.iter_instance_entities(landed.instance_id) {
         let Ok((node, original)) = primitives.get(entity) else {
             continue; // A node.
         };
         let node = nodes.get(node.parent()).expect(NAMED);
-        if let Some(surface) = look.surfaces().of(node, original.id()) {
+        if let Some(Surface { material, place }) = look.surfaces().of(node, original.id()) {
+            let tag = tank_slot::tag(slot, place.frame, place.row);
             commands
                 .entity(entity)
                 .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert(surface.clone());
+                .insert((MeshMaterial3d(material.clone()), tag));
         }
     }
 }
@@ -1147,7 +1171,8 @@ mod tests {
     }
 
     /// EVERY WORN PART HAS ITS FRAME AND ITS PATTERN. The frame runs up to the first node the sheet
-    /// moves and no further, so a pattern on a turning turret does not swim; the pattern leaves the
+    /// moves and no further, so a pattern on a turning turret does not swim, and it says whose it is:
+    /// what lies at a place on the turret must not lie at the gun's same numbers; the pattern leaves the
     /// running gear, where it would flicker, and the livery's parts alone, with what hangs from them;
     /// a piece of wood has a frame of its own. What wears no visual and all that hangs under a shoe
     /// keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
@@ -1158,11 +1183,14 @@ mod tests {
         let sheet = crate::kind::fixture().sheet();
         let (paint, wood) = (material(Visual::takes_paint), material(Visual::runs_along));
         let turret = sheet.turret.node.as_str();
+        let gun = (sheet.gunner.as_ref().expect("a tank has a gunner"))
+            .pitch
+            .as_str();
         let wheel = (sheet.running_gear_nodes().next()).expect("a tank has wheels");
         let shoe = sheet.track.shoes[0].node.as_str();
         let nodes = json!([
             {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6, 10]},
-            {"name": turret, "translation": [9, 9, 9], "children": [7]},
+            {"name": turret, "translation": [9, 9, 9], "children": [7, 12]},
             {"name": wheel, "mesh": 0},
             {"name": shoe, "mesh": 0, "children": [8]},
             {"name": "Clips", "children": [9]},
@@ -1173,24 +1201,31 @@ mod tests {
             {"name": "Clip", "mesh": 0},
             {"name": "Canisters", "children": [11]},
             {"name": "Canister", "mesh": 0},
+            {"name": gun, "mesh": 0, "translation": [0, 0, 5]},
         ]);
         let meshes: [&[&str]; 3] = [&[paint], &["not a material"], &[paint, wood]];
         let parts = read(&view(nodes, &meshes), "Clips", &["Canisters"]);
         let found = |node: &str, material: &str| {
             let part = parts.worn.get(&(node.to_owned(), material.to_owned()))?;
-            Some((parts.rows[part.row as usize], part.patterned))
+            let Place { frame, row } = part.place;
+            Some((parts.rows[row as usize], frame, part.patterned))
         };
         let at = |y, z| RestRow::of(Affine3A::from_translation(Vec3::new(0.0, y, z)));
-        assert_eq!(found("Outer", paint), Some((at(1.0, 0.0), true)));
-        assert_eq!(found("Cupola", paint), Some((at(0.0, 3.0), true)));
-        assert_eq!(found("Shovel", paint), Some((at(1.0, 2.0), true)));
-        assert_eq!(found("Clip", paint), Some((at(1.0, 0.0), false)));
-        assert!(!found(wheel, paint).expect("a wheel is painted").1);
-        let (lies, patterned) = found("Shovel", wood).expect("wood wears a surface");
-        assert!(lies != at(1.0, 2.0) && !patterned);
+        let (hull, turret) = (Frame::Hull, Frame::Turret);
+        assert_eq!(found("Outer", paint), Some((at(1.0, 0.0), hull, true)));
+        assert_eq!(found("Cupola", paint), Some((at(0.0, 3.0), turret, true)));
+        assert_eq!(found("Shovel", paint), Some((at(1.0, 2.0), hull, true)));
+        assert_eq!(found("Clip", paint), Some((at(1.0, 0.0), hull, false)));
+        for (node, on) in [(wheel, Frame::OnHull), (gun, Frame::OnTurret)] {
+            let (rest, frame, _) = found(node, paint).expect("it is painted");
+            assert_eq!((rest, frame), (at(0.0, 0.0), on), "{node}");
+        }
+        assert!(!found(wheel, paint).expect("a wheel is painted").2);
+        let (lies, frame, patterned) = found("Shovel", wood).expect("wood wears a surface");
+        assert!(lies != at(1.0, 2.0) && frame == Frame::OnHull && !patterned);
         assert_eq!(
             parts.worn.len(),
-            6,
+            7,
             "no witness, no shoe, no lacking part and nothing under one"
         );
     }
@@ -1483,7 +1518,10 @@ mod tests {
             let part = Part {
                 visual: "fixture",
                 patterned,
-                row,
+                place: Place {
+                    frame: Frame::Hull,
+                    row,
+                },
             };
             ((node.to_owned(), "paint".to_owned()), part)
         };
@@ -1523,13 +1561,13 @@ mod tests {
         let [hull, deck, wheel] =
             ["Hull", "Deck", "Wheel"].map(|node| taken(node).expect("a worn part takes a surface"));
         assert!(taken("Witness").is_none(), "it keeps the glb's own");
-        assert_eq!(
-            [hull, deck, wheel].map(|(_, row)| row.clone()),
-            [1, 2, 3].map(MeshTag::new)
-        );
-        assert_eq!(hull.0.id(), deck.0.id());
+        assert_eq!([hull, deck, wheel].map(|part| part.place.row), [1, 2, 3]);
+        assert_eq!(hull.material.id(), deck.material.id());
         for (surface, patterned) in [(hull, true), (wheel, false)] {
-            let extension = &made.get(surface.0.id()).expect("in its store").extension;
+            let extension = &made
+                .get(surface.material.id())
+                .expect("in its store")
+                .extension;
             assert_eq!(extension.params.flags & FLAG_CAMO != 0, patterned);
             assert_eq!(extension.terrain_shadow_field, shadow.field);
         }

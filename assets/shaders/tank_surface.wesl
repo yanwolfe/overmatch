@@ -6,7 +6,7 @@ import constants::MATERIAL_BIND_GROUP;
 //
 // TRIPLANAR IN THE REST FRAME, NEVER THROUGH UVS. A position is projected from the fragment's
 // mesh-local position carried into its part's REST FRAME by the primitive's row of `rest_frames`
-// (the row its `MeshTag` names): the mesh-local frame through every node up to, and not including,
+// (the row its tag names): the mesh-local frame through every node up to, and not including,
 // the first one the tank file moves. Plates of one rigid part share that frame, so a pattern runs on
 // across them; a moving part carries the frame with it, so nothing swims. The row is rigid (rotation
 // and translation): the rest frame is in metres.
@@ -30,6 +30,7 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
+import super::tank_tag::tank_tag;
 import super::terrain_shadow::visibility;
 
 struct TankSurfaceParams {
@@ -214,7 +215,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let local_from_world = mesh_functions::get_local_from_world(in.instance_index);
-    let row = rest_frames[mesh_functions::get_tag(in.instance_index)];
+    let row = rest_frames[tank_tag(in.instance_index).row];
     let local = (local_from_world * in.world_position).xyz;
     let p = vec3(
         dot(row.x, vec4(local, 1.0)),

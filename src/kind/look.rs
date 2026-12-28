@@ -25,6 +25,7 @@ use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
 use crate::spec::versions;
 use crate::tank::Tank;
+use crate::tank_slot::{self, Slots};
 use crate::tank_surface::{self, Livery, SurfacePlan, Surfaces, TankSurfaceMaterial};
 use crate::terrain_shadow::TerrainShadow;
 use crate::track::link_view::{self, TrackShoes};
@@ -182,7 +183,7 @@ impl Asked {
 
 /// Mounted by every composition that shows tanks, offline and online. The server mounts none of it.
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(tank_surface::plugin)
+    app.add_plugins((tank_slot::plugin, tank_surface::plugin))
         .init_resource::<Looks>()
         .init_resource::<PresentationLoads>()
         .add_observer(show_tank)
@@ -296,10 +297,12 @@ fn of_year(file: &WorldAsset, parts: &versions::Parts, types: &AppTypeRegistry) 
     scene
 }
 
-/// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look on its root with it.
+/// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look and a slot on its root
+/// with it.
 fn show_scenes(
     waiting: Query<(Entity, &ViewGlb), Without<WorldAssetRoot>>,
     looks: Res<Looks>,
+    mut slots: ResMut<Slots>,
     mut commands: Commands,
 ) {
     for (root, glb) in &waiting {
@@ -307,7 +310,8 @@ fn show_scenes(
             continue; // Still loading.
         };
         let scene = WorldAssetRoot(look.scene().clone());
-        commands.entity(root).insert((look.share(), scene));
+        let shown = (look.share(), slots.take(), scene);
+        commands.entity(root).insert(shown);
     }
 }
 
