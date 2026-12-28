@@ -46,7 +46,6 @@ So: a closed tank draws nothing of its inside. The inside shows once a layer ope
 **Goes when it lands:** the Garage's walk (`Walk` and its data), and the page's `march.js`, `aim.js` and `hit.js`. The page itself stays as the place to try ideas until the game's viewer does all it does.
 
 **Open**
-- Whether a part may stand in two layers (the fan): with the owner.
 - The game's glass is one layer deep and grey; the page's keeps every layer faintly. Which reads better in the room is for the eye, at step 2.
 
 ## Can the client fire at the tank in the Garage, beside no match?
