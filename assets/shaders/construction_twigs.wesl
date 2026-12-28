@@ -21,8 +21,16 @@
 // share, but not in the same places: where a pixel spans 8 texels, its cover at 4 samples is off by
 // 0.46 of the mean cover on the level of the whole side and by 0.29 on that of the step (MEASURED on
 // the picture).
+//
+// FROM THE PICTURE'S FAR LEVEL ON A SAMPLE IS KEPT BY CHANCE. Dozens of twigs cross a texel there, and one
+// yes or no for all of them makes black blots of a crown. So a texel holds the share of it that they cover,
+// and of a pixel's samples that share is kept: what each asks for is spread evenly over 0 to 1, and turned at
+// random from pixel to pixel, so that kites one behind the other do not hide the same samples. The turn goes
+// by the place in the picture and stays on the twigs as the eye moves. With anti-aliasing off a pixel has one
+// sample to keep or lose, and a far crown is grainy.
 
 import super::construction_bindings::{surface, secondary_sampler, twig_picture};
+import super::construction_wood::chance;
 import constants::MULTISAMPLE_COUNT;
 
 // A twig's palette lane in UV1.x: `construction::view::TWIG_LANE` (a test pins the two equal).
@@ -49,16 +57,23 @@ fn kept_samples(lane: f32, uv: vec2<f32>) -> u32 {
     if !is_twig(lane) {
         return ~0u;
     }
-    let footprint = max(length(across), length(down)) * f32(textureDimensions(twig_picture).x);
+    let size = f32(textureDimensions(twig_picture).x);
+    let footprint = max(length(across), length(down)) * size;
     let texels = footprint / sqrt(f32(MULTISAMPLE_COUNT));
     // Past the last level the read stays on it: the picture ends where a spray's share would.
     let level = round(log2(max(texels, 1.0)));
+    let far = level >= f32(surface.twig_far_level);
+    // One for each cell of the picture, a pixel wide at most.
+    let turn = chance(vec2<i32>(floor(uv * size / exp2(floor(log2(max(footprint, 1.0)))))));
     var places = SAMPLE_PLACES;
     var kept = 0u;
     for (var k = 0u; k < MULTISAMPLE_COUNT; k++) {
         let place = places[MULTISAMPLE_COUNT - 1u + k];
         let at = uv + place.x * across + place.y * down;
-        if textureSampleLevel(twig_picture, secondary_sampler, at, level).r >= surface.twig_cutoff {
+        // Above 0, so a texel without a twig keeps none.
+        let chosen = 1.0 - fract((f32(k) + 0.5) / f32(MULTISAMPLE_COUNT) + turn);
+        let least = select(surface.twig_cutoff, chosen, far);
+        if textureSampleLevel(twig_picture, secondary_sampler, at, level).r >= least {
             kept |= 1u << k;
         }
     }

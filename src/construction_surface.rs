@@ -152,9 +152,11 @@ struct Bark {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TwigPicture {
-    /// The coverage from which a fragment is kept, at which each level keeps its sprays' shares. Never 0:
-    /// a kite would be a solid leaf.
+    /// The coverage from which a sample is kept, at which each level before the far one keeps its sprays'
+    /// shares. Never 0: a kite would be a solid leaf.
     cutoff: Sourced<Fraction>,
+    /// The mip level from which on a texel holds the share of it that is kept.
+    far_level: Sourced<u32>,
 }
 
 /// What `<path>.ron` states of the pictures beside it. Panics on a file that does not load: a picture
@@ -171,8 +173,9 @@ fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
 pub(crate) struct SurfaceParams {
     /// The secondary pack's repeats per metre.
     pub secondary_per_m: f32,
-    /// [`TwigPicture::cutoff`]; 0 on a material no twig wears.
+    /// [`TwigPicture::cutoff`] and [`TwigPicture::far_level`]; 0 on a material no twig wears.
     pub twig_cutoff: f32,
+    pub twig_far_level: u32,
     /// How a twig is lit ([`crate::vfx::construction_twigs`]).
     pub twig_lean: f32,
     pub twig_roughness: f32,
@@ -309,7 +312,9 @@ pub(crate) fn own(
     let Some(twigs) = &brings.twigs else {
         return worn; // Solid wood, opaque as the shared material is.
     };
-    worn.extension.params.twig_cutoff = stated::<TwigPicture>(assets, twigs).cutoff.0.0;
+    let picture: TwigPicture = stated(assets, twigs);
+    worn.extension.params.twig_cutoff = picture.cutoff.0.0;
+    worn.extension.params.twig_far_level = picture.far_level.0;
     worn.extension.twigs = Some(required_map(
         server,
         loads,
@@ -385,6 +390,7 @@ pub(crate) fn material(
             params: SurfaceParams {
                 secondary_per_m: secondary.uv_per_m(),
                 twig_cutoff: 0.0,
+                twig_far_level: 0,
                 barked: 0,
                 wood_roughness: wood_look.wood_roughness,
                 fibre_m: wood_look.fibre_m,
@@ -492,7 +498,8 @@ pub(crate) mod tests {
 
     /// Fixture: a kind's own bark and twigs, their files written under `root`: the metres one repeat of
     /// the bark spans across its limb and along it, the first also a quarter as the red of its wood, and
-    /// the coverage a twig is kept from, `None` for a kind without twigs.
+    /// the coverage a twig is kept from, eight times that its picture's far level, `None` for a kind
+    /// without twigs.
     pub(crate) fn brought(
         root: &Path,
         name: &str,
@@ -518,7 +525,11 @@ pub(crate) mod tests {
         if let (Some(twigs), Some(cutoff)) = (&own.twigs, cutoff) {
             write(
                 twigs,
-                format!("(cutoff: ({cutoff:?}, Resolution(\"a test's\")))"),
+                format!(
+                    "(cutoff: ({cutoff:?}, Resolution(\"a test's\")), \
+                     far_level: ({}, Resolution(\"a test's\")))",
+                    8.0 * cutoff
+                ),
             );
         }
         own
@@ -564,6 +575,8 @@ pub(crate) mod tests {
             let wood = Vec3::new(across / 4.0, 0.5, 0.25);
             assert_eq!(extension.params.wood, wood, "{name}");
             assert_eq!(extension.params.twig_cutoff, cutoff.unwrap_or(0.0));
+            let far_level = 8.0 * extension.params.twig_cutoff;
+            assert_eq!(extension.params.twig_far_level as f32, far_level, "{name}");
             let cut = matches!(base.alpha_mode, AlphaMode::Mask(_));
             assert_eq!(cut, cutoff.is_some(), "{name}");
             assert_eq!(base.cull_mode.is_none(), cutoff.is_some(), "{name}");
@@ -815,10 +828,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// The share of the kite `corners` (foot, right, tip, left; v down) at or above `cutoff` on one
-    /// level of `side` × `side` texels, read as `construction_twigs.wesl` reads it: that level alone,
-    /// blended between its texels, repeating.
-    fn share_kept(coverage: &[u8], side: usize, corners: &[Vec2; 4], cutoff: f32) -> f32 {
+    /// The share of the kite `corners` (foot, right, tip, left; v down) that one level of `side` × `side`
+    /// texels keeps, read as `construction_twigs.wesl` reads it: that level alone, blended between its
+    /// texels, repeating. What is at or above `cutoff` is kept, or on a far level, `None`, the share it holds.
+    fn share_kept(coverage: &[u8], side: usize, corners: &[Vec2; 4], cutoff: Option<f32>) -> f32 {
         // Resolution: points over the box round the kite, spread by the golden ratio's two-dimensional
         // step, as `scripts/visuals/twig_picture.py` spreads its own. A lattice beats against the
         // texels and finds a thin spray's share up to 6 % off (MEASURED).
@@ -828,7 +841,7 @@ pub(crate) mod tests {
         let low = corners.iter().copied().fold(Vec2::MAX, Vec2::min);
         let high = corners.iter().copied().fold(Vec2::MIN, Vec2::max);
         let texel = |x: usize, y: usize| f32::from(coverage[(y % side) * side + x % side]) / 255.0;
-        let (mut inside, mut kept) = (0_u32, 0_u32);
+        let (mut inside, mut kept) = (0_u32, 0.0_f64);
         for k in 0..POINTS {
             let across = (STEP * (f64::from(k) + 0.5)).fract().as_vec2();
             let point = low + across * (high - low);
@@ -846,9 +859,10 @@ pub(crate) mod tests {
             let column = |x| Vec2::new(texel(x, y), texel(x, y + 1));
             let read = column(x).lerp(column(x + 1), part.x);
             inside += 1;
-            kept += u32::from(read.x + (read.y - read.x) * part.y >= cutoff);
+            let held = read.x + (read.y - read.x) * part.y;
+            kept += f64::from(cutoff.map_or(held, |cutoff| f32::from(held >= cutoff)));
         }
-        kept as f32 / inside as f32
+        (kept / f64::from(inside)) as f32
     }
 
     /// THE SHADER READS THE PARAMETERS THE CPU WRITES: same fields, same order. Nothing else holds the
@@ -863,6 +877,7 @@ pub(crate) mod tests {
         let numbers = [
             "f32",
             "f32",
+            "u32",
             "f32",
             "f32",
             "u32",
@@ -878,9 +893,10 @@ pub(crate) mod tests {
 
     /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. A shipped twig picture is one linear channel
     /// whose levels run down to [`LAST_LEVEL`], and each spray a shipped kite wears of it keeps on every
-    /// one the share it keeps on level 0. Plainly averaged levels keep a sixth of it at most at 64 texels
-    /// and nothing from 32 down, so a far crown would turn to glass (MEASURED). A picture's chain ends
-    /// where on a smaller level some spray could not hold its share.
+    /// one the share it keeps on level 0: of its samples at or above the cutoff, and from its far level on
+    /// the mean of what its texels hold. Plainly averaged levels lose it (MEASURED): cut at the cutoff they
+    /// keep a sixth of it at most at 64 texels, so a far crown would turn to glass, and as shares they lose
+    /// up to 30 % at 32. A picture's chain ends where on a smaller level some spray could not hold its share.
     #[test]
     fn each_spray_of_a_twig_picture_keeps_its_share_at_every_level() {
         use bevy::render::render_resource::TextureFormat;
@@ -906,13 +922,15 @@ pub(crate) mod tests {
                 descriptor.mip_level_count,
             );
             let texels = image.data.as_deref().expect("a loaded picture's texels");
-            let cutoff = stated::<TwigPicture>(&assets, twigs).cutoff.0.0;
+            let picture: TwigPicture = stated(&assets, twigs);
+            let cutoff = Some(picture.cutoff.0.0);
             for spray in crate::construction::view::tests::sprays(twigs) {
                 let mut levels = texels;
                 let whole = share_kept(levels, descriptor.size.width as usize, &spray, cutoff);
                 for level in 0..descriptor.mip_level_count {
                     let side = (descriptor.size.width >> level) as usize;
-                    let share = share_kept(levels, side, &spray, cutoff);
+                    let near = level < picture.far_level.0;
+                    let share = share_kept(levels, side, &spray, cutoff.filter(|_| near));
                     assert!(
                         (share / whole - 1.0).abs() <= TOLERANCE,
                         "{twigs}: the spray {spray:?} keeps {share:.4} of its kite on the level of \

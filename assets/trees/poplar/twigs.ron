@@ -1,3 +1,6 @@
-// Written by scripts/visuals/twig_picture.py beside twigs.ktx2. `cutoff`: the coverage
-// from which a fragment is kept.
-(cutoff: (0.5, Resolution("half, where a drawn edge lies; every level keeps each spray's share at it")))
+// Written by scripts/visuals/twig_picture.py beside twigs.ktx2. `cutoff`: the coverage from which a
+// sample is kept. `far_level`: the mip level from which on a texel holds the share of it that is kept.
+(
+    cutoff: (0.5, Resolution("half, where a drawn edge lies")),
+    far_level: (4, Resolution("one yes or no for the dozens of twigs in a texel this coarse makes black blots of a crown 200 m off; shares from level 1 on make one grainy at 60 to 120 m")),
+)

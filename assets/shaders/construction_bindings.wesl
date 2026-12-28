@@ -8,8 +8,10 @@ import constants::MATERIAL_BIND_GROUP;
 struct SurfaceParams {
     // The secondary pack's repeats per metre.
     secondary_per_m: f32,
-    // The coverage from which a fragment of a twig is kept, 0 on a material no twig wears.
+    // The coverage from which a sample of a twig is kept, and the level of its picture from which on that
+    // holds a share instead; 0 on a material no twig wears.
     twig_cutoff: f32,
+    twig_far_level: u32,
     // How far a twig's lit normal leans from the eye to the sky, to one unit towards the eye.
     twig_lean: f32,
     twig_roughness: f32,

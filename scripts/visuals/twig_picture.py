@@ -6,17 +6,19 @@
 
     uv run scripts/visuals/twig_picture.py <drawing.png> <texels a side> <out folder> <tree.ron> ...
 
-Writes `twigs.ktx2`, one channel of coverage with its mip levels, and `twigs.ron`, the CUTOFF. A spray's
-outline is stated by the kites of the kind's trees (`tools/constructions/<id>.tree.ron`), and by nothing
-else: a bare crown is kites wearing these sprays, each fragment kept where the coverage read there is at
-least CUTOFF.
+Writes `twigs.ktx2`, one channel of coverage with its mip levels, and `twigs.ron`, the CUTOFF and the
+FAR_LEVEL. A spray's outline is stated by the kites of the kind's trees
+(`tools/constructions/<id>.tree.ron`), and by nothing else: a bare crown is kites wearing these sprays, each
+sample of a fragment kept where the coverage read there is at least CUTOFF. From FAR_LEVEL on a texel holds
+the share of it that level 0 keeps, and the shader keeps that share of the samples.
 
 THE INVARIANT: at every level each spray's kite keeps the share it keeps at level 0, read as
 `assets/shaders/construction_twigs.wesl` reads it: on one whole level, blended between its texels.
 What a crown hides then does not depend on distance, on render scale or on which sprays it wears.
-Plain averaging loses the thin twigs: far crowns would turn to glass. One factor for the whole
-picture would hold the picture's share, and still thin the narrow sprays while it fills the broad
-ones. The chain ends at the last level on which every spray can hold its share.
+Plain averaging loses it: cut at CUTOFF the thin twigs go and far crowns would turn to glass, and as shares
+a spray runs out over its kite's edge, up to 30 % of it where the picture has 32 texels a side (MEASURED). One
+factor for the whole picture would hold the picture's share, and still thin the narrow sprays while it fills
+the broad ones. The chain ends at the last level on which every spray can hold its share.
 
 A kite stays inside the picture (`Kite::resolve` in `src/construction/view.rs` says why).
 """
@@ -41,8 +43,12 @@ POINTS = 1 << 18
 #: texel wide it finds a share up to 6 % off, and at the texels' middles alone a quarter too large
 #: (MEASURED).
 STEP = (0.7548776662466927, 0.5698402909980532)
-#: The coverage from which a fragment is kept. Resolution: half, where a drawn edge lies.
+#: The coverage from which a sample is kept. Resolution: half, where a drawn edge lies.
 CUTOFF = 0.5
+#: The level from which on a texel holds a share. Resolution: dozens of twigs cross a texel of it, 16 of level
+#: 0's a side, and one yes or no for all of them makes black blots of a crown 200 m off; shares from level 1
+#: on make one grainy at 60 to 120 m (both judged on pictures).
+FAR_LEVEL = 4
 #: How far a spray's share may lie off level 0's, as a share of it. Resolution: half of what the test
 #: of the shipped pictures lets pass.
 OFF = 0.01
@@ -92,26 +98,37 @@ def owners(kites, side):
     return owner
 
 
-def shares(level, read):
-    """The share of each kite's points `read` at or above CUTOFF on one level, bilinear and repeating."""
+def coverage(level, u, v):
+    """What one level holds at each point (u, v), bilinear and repeating."""
     n = len(level)
+    x, y = u * n - 0.5, v * n - 0.5
+    left, top = np.floor(x).astype(int), np.floor(y).astype(int)
+    over, down = x - left, y - top
 
-    def share(u, v):
-        x, y = u * n - 0.5, v * n - 0.5
-        left, top = np.floor(x).astype(int), np.floor(y).astype(int)
-        over, down = x - left, y - top
+    def row(y):
+        return level[y % n, left % n] * (1 - over) + level[y % n, (left + 1) % n] * over
 
-        def row(y):
-            return level[y % n, left % n] * (1 - over) + level[y % n, (left + 1) % n] * over
+    return row(top) * (1 - down) + row(top + 1) * down
 
-        return (row(top) * (1 - down) + row(top + 1) * down >= CUTOFF).mean()
 
-    return np.array([share(*at) for at in read])
+def shares(level, read, far=False):
+    """The share of each kite's points `read` that one level keeps: those at or above CUTOFF, or on a `far`
+    level the mean of the shares it holds there."""
+    found = (coverage(level, *at) for at in read)
+    return np.array([(held if far else held >= CUTOFF).mean() for held in found])
+
+
+def covered(level):
+    """The share of each texel that a level kept from CUTOFF on keeps. Resolution: read at 4 x 4 places of it."""
+    n = len(level)
+    places = [(np.arange(n) + (k + 0.5) / 4) / n for k in range(4)]
+    return sum((coverage(level, u[None, :], v[:, None]) >= CUTOFF) / 16 for u in places for v in places)
 
 
 def levels(cover, side, kites):
-    """The mip levels from `side` texels down, as bytes: the plain average of the drawing, each spray's
-    texels scaled by the factor that brings its kite's share to the drawing's."""
+    """The mip levels from `side` texels down, as bytes: the plain average of the drawing, or on a far level
+    of what level 0 keeps, each spray's texels scaled by the factor that brings its kite's share to the
+    drawing's."""
     read = [points(corners) for corners in kites]
     goal = shares(cover, read)
     # Every texel is of the spray nearest to it.
@@ -122,6 +139,9 @@ def levels(cover, side, kites):
     while True:
         n = len(plain)
         if n <= side:
+            far = len(out) >= FAR_LEVEL
+            if len(out) == FAR_LEVEL:
+                plain = covered(out[0] / 255).reshape(n, side // n, n, side // n).mean((1, 3))
             middles = ((np.arange(n) + 0.5) / n * side).astype(int)
             of = spray[np.ix_(middles, middles)]
 
@@ -136,10 +156,10 @@ def levels(cover, side, kites):
             else:
                 for _ in range(24):
                     factor = (low + high) / 2
-                    short = shares(scaled(factor) / 255, read) < goal
+                    short = shares(scaled(factor) / 255, read, far) < goal
                     low, high = np.where(short, factor, low), np.where(short, high, factor)
             level = scaled(low).astype(np.uint8)
-            kept = shares(level / 255, read)
+            kept = shares(level / 255, read, far)
             if (abs(kept / goal - 1) > OFF).any():
                 break
             print(f"  {n:4d} " + " ".join(f"{100 * share:6.2f}" for share in kept))
@@ -185,10 +205,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / "twigs.ktx2").write_bytes(ktx2(mips))
     (out / "twigs.ron").write_text(
-        "// Written by scripts/visuals/twig_picture.py beside twigs.ktx2. `cutoff`: the coverage\n"
-        "// from which a fragment is kept.\n"
-        f'(cutoff: ({CUTOFF}, Resolution("half, where a drawn edge lies; every level keeps each '
-        'spray\'s share at it")))\n'
+        "// Written by scripts/visuals/twig_picture.py beside twigs.ktx2. `cutoff`: the coverage from which a\n"
+        "// sample is kept. `far_level`: the mip level from which on a texel holds the share of it that is kept.\n"
+        "(\n"
+        f'    cutoff: ({CUTOFF}, Resolution("half, where a drawn edge lies")),\n'
+        f'    far_level: ({FAR_LEVEL}, Resolution("one yes or no for the dozens of twigs in a texel this coarse makes '
+        'black blots of a crown 200 m off; shares from level 1 on make one grainy at 60 to 120 m")),\n'
+        ")\n"
     )
     return 0
 
