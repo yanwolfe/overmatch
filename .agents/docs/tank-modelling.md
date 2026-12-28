@@ -140,6 +140,8 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 
 **Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb`, `<id>.<year>.open.ktx2` for each year and `<id>.lod.json`; never edit those. Run it again after an edit of the sheet's belts, turret node or `varies`: the game refuses a picture of the open sky made before it. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the build refuses. The Tiger's upper side plate did, by 2 mm (MEASURED).
 
+**The inside**, for the Garage alone: `python3 tools/tank-modelling/inside_file.py <id> <racks.json> <its id there> <year>=<pack> … <out>` makes `<id>.inside.glb`, `<id>.inside.ron` and `<id>.words.ron` from the tank viewer's packs, one for each year, so page and game cannot differ. It needs numpy and no Blender, and runs in seconds. It stops, naming every fault, where a joint is not where the game has it, a node the game draws is in no piece or in two, a body is open without a reason, a figure in the words is not the sheet's, the shells' places are not the sheet's, or the model passes 16 MB. Run it again after any change to the model, the sheet or the words.
+
 ## Replacing a tank that is already in the game
 
 Done once, with the Tiger. The present model is one more source to measure, and usually the weakest: the Tiger's track stood 117 mm too far out on each side (MEASURED), and its turret's weight was a placeholder.
