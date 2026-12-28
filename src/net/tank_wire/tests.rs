@@ -30,6 +30,7 @@ fn sound_tank(kind: &Kind) -> impl Bundle + use<> {
     (
         NetTank,
         kind.share(),
+        WornPaint::default(),
         ServoAngles(kind.body().initial_servo_angles()),
         TankTransmission(TransmissionState::from_spec(kind.drivetrain().trans())),
         kind.body()
@@ -155,6 +156,11 @@ fn foreign_tank_state_ends_the_match_with_its_cause() {
         state.0.steer = another_mechanism(state.0.steer);
     });
     assert_eq!(refusal, TankRefusal::Transmission(ForeignState::Steering));
+    let past = kind.livery().paints().len() as u8;
+    let refusal = refusal_of(|server, _, tank| {
+        (server.world_mut().entity_mut(tank)).insert(WornPaint(past));
+    });
+    assert_eq!(refusal, TankRefusal::Paint { place: past });
     let held = kind.body().weapons().len();
     let missing = TankRefusal::Weapons(ForeignGate::Weapons {
         sent: held - 1,

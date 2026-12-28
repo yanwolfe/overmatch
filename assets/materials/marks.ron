@@ -1,0 +1,31 @@
+// What a brush or a spray gun puts on a tank's paint: camouflage patterns and the hands that write
+// turret numbers. VIEW ONLY. Each is one layer of `marks.ktx2`, the patterns first, in the order they
+// stand here; `scripts/encode-visuals-ktx2.sh marks` reads the order from this file.
+// Design: `.agents/docs/design/tank-surfaces.md`.
+(
+    // `scripts/visuals/camo_<pattern>.py` draws each, and says what its channels mean. `colours` = how
+    // many of them it draws, and so how many a paint that wears it names.
+    patterns: [
+        (name: "patches", colours: (1, Derived("camo_patches.py draws one channel"))),
+        (name: "stripes", colours: (2, Derived("camo_stripes.py draws two channels"))),
+    ],
+    // `scripts/visuals/turret_digits.py` draws each hand's ten digits, and says after which photographs.
+    // `line` = whether the hand draws a line of a second colour over the first, which a livery then names.
+    // `pitch` = from one digit's middle to the next, and `uneven` = how far a digit may stand off its
+    // place, both in heights of a digit; `uneven` is also the most it may lean, in radians.
+    hands: [
+        (
+            name: "german",
+            line: true,
+            pitch: (0.62, Measured("Tiger 123, June 1943 (Bundesarchiv, Bild 101I-022-2949-05), on the
+                picture")),
+            uneven: (0.012, Taste("turret number: an even row, as on that picture")),
+        ),
+        (
+            name: "soviet",
+            line: false,
+            pitch: (0.50, Taste("turret number: close together, as on a T-34-85 at Lvov, 1944")),
+            uneven: (0.035, Taste("turret number: an uneven row, as on that picture")),
+        ),
+    ],
+)

@@ -93,12 +93,22 @@ _Avoid_: an override (a sheet states every value once)
 The tanks a Battle may field, in order, each with the years it fields. The game mode names them; players pick from them, bots are dealt a tank in turn and then one of its years, and a client takes no tank of another **kind**.
 
 **Loadout**:
-What a player brings to a match: today, the kind of their tank. The server admits it against the lineup once for each connection, and every tank it gives that player is of it.
+What a player brings to a match: the kind of their tank, its shells and its paint. The server admits it against the lineup and the tank's files once for each connection, and every tank it gives that player is of it.
 _Avoid_: garage (that is where the player chooses it)
 
 **Look**:
-What a client draws a kind with: its model, shoe, levels of detail and livery. The simulation reads none of it.
+What a client draws a kind with: its model, shoe, levels of detail and surfaces. The simulation reads none of it.
 _Avoid_: for one material of a model (that is a **Material look**)
+
+**Livery**:
+The paints a tank's player picks from, and where and how its number is written, one for all its years. The server counts the paints, to refuse one the list has not, and reads nothing else of it.
+_Avoid_: for the one paint a tank wears (that is its **Paint**)
+
+**Paint**:
+One entry of a **livery**: a colour with a sheen and an optional pattern over it. A tank wears one for the whole match.
+
+**Turret number**:
+The three digits on both sides of a tank's turret, one number to a combatant in every life, shared by no two tanks of a Battle.
 
 **Material look**:
 A material that differs from another only to the eye. It names the substance it is made of, or none, and rounds read that.

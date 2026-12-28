@@ -13,6 +13,7 @@ use super::matchmaking::ServerGone;
 use super::protocol::{NetTank, ServoAngles, ServoAnglesError, ServoAnglesWire};
 use crate::battle_mode::Lineup;
 use crate::kind::Kind;
+use crate::kind::livery::WornPaint;
 use crate::tank::WeaponFuzes;
 use crate::tank::loading::{ForeignGate, WeaponGate};
 use crate::track::sim::TankTransmission;
@@ -47,6 +48,10 @@ pub(super) enum TankRefusal {
     Servos(ServoAnglesError),
     Transmission(ForeignState),
     Weapons(ForeignGate),
+    /// The tank's livery has no paint at `place`.
+    Paint {
+        place: u8,
+    },
 }
 
 impl std::fmt::Display for TankRefusal {
@@ -72,6 +77,11 @@ impl std::fmt::Display for TankRefusal {
             Self::Servos(refusal) => refusal.fmt(f),
             Self::Transmission(foreign) => write!(f, "Server sent a tank {foreign}"),
             Self::Weapons(foreign) => write!(f, "Server sent a tank {foreign}"),
+            Self::Paint { place } => write!(
+                f,
+                "Server sent a tank in paint {}, which its livery does not have",
+                u16::from(*place) + 1
+            ),
         }
     }
 }
@@ -135,6 +145,17 @@ pub(super) fn identity() -> RuleFns<NetTank> {
     RuleFns::new(default_serialize, |ctx, message| {
         let tank = kind_of(ctx, "identity").and_then(|_| part(message, "identity"));
         keep_refusal(ctx, tank)
+    })
+}
+
+pub(super) fn paint() -> RuleFns<WornPaint> {
+    RuleFns::new(default_serialize, |ctx, message| {
+        let paint = kind_of(ctx, "paint").and_then(|kind| {
+            let worn: WornPaint = part(message, "paint")?;
+            (kind.livery().paint(worn)).ok_or(TankRefusal::Paint { place: worn.0 })?;
+            Ok(worn)
+        });
+        keep_refusal(ctx, paint)
     })
 }
 

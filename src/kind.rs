@@ -29,21 +29,25 @@ use crate::spec::versions::Version;
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
 use crate::tank::shell_load::ShellLoad;
+use crate::tank_surface::marks::Marks;
 use crate::track::contact::bump_stop::TrackColliders;
 use crate::track::rig_geom::RigGeom;
 use crate::track::running_gear::{Drivetrain, RunningGear};
 
 mod aim_chain;
 mod folders;
+pub(crate) mod livery;
 pub(crate) mod look;
 pub(crate) mod stance;
-/// Every tank folder's sheet as `(id, text)`, in byte order of the id. Written by `build.rs`.
+/// Every tank folder's sheet and livery as `(id, text)`, both lists in byte order of the id. Written by
+/// `build.rs`.
 mod index {
-    include!(concat!(env!("OUT_DIR"), "/tank_sheets.rs"));
+    include!(concat!(env!("OUT_DIR"), "/tank_files.rs"));
 }
 
 pub(crate) use folders::file as folder_file;
-use index::TANK_SHEETS;
+use index::{TANK_LIVERIES, TANK_SHEETS};
+use livery::Livery;
 pub(crate) use look::{Look, Looks};
 pub use stance::stances;
 
@@ -51,8 +55,14 @@ static FOLDER: Check = Check {
     id: "KIND.FOLDER",
     stage: Stage::Consumer,
     severity: Severity::Error,
-    law: "a tank's id is its folder's name, each of its files is `<id><suffix>`, its sheet is among \
-          them, and this build embeds that sheet",
+    law: "a tank's id is its folder's name, each of its files is `<id><suffix>`, its sheet and its \
+          livery are among them, and this build embeds both",
+};
+static LIVERY: Check = Check {
+    id: "KIND.LIVERY",
+    stage: Stage::Consumer,
+    severity: Severity::Error,
+    law: "a tank has paints to pick from and a number to wear, each of them drawable",
 };
 static RUNNING_GEAR: Check = Check {
     id: "KIND.RUNNING_GEAR",
@@ -97,6 +107,8 @@ struct KindData {
     body: Body,
     running_gear: RunningGear,
     drivetrain: Drivetrain,
+    /// Its tank's, whatever the year.
+    livery: Arc<Livery>,
 }
 
 impl Kind {
@@ -127,6 +139,11 @@ impl Kind {
     /// The model's geometry, what a spawn assembles from it, and how it stands on the ground.
     pub(crate) fn body(&self) -> &Body {
         &self.0.body
+    }
+
+    /// The paints its player picks from, and its number's place.
+    pub(crate) fn livery(&self) -> &Livery {
+        &self.0.livery
     }
 
     pub(crate) fn drivetrain(&self) -> &Drivetrain {
@@ -170,7 +187,8 @@ impl Kind {
             TrioMember::Sim,
         );
         let asset = read_asset(&model, version, &SubstanceRegistry::shipped())?;
-        Self::build(self.id().clone(), self.place(), &model, asset)
+        let livery = Arc::clone(&self.0.livery);
+        Self::build(self.id().clone(), self.place(), livery, &model, asset)
     }
 
     /// The year of its tank's sheet it was read from.
@@ -192,6 +210,7 @@ impl Kind {
             blueprint,
             running_gear,
             drivetrain,
+            livery,
             ..
         } = &*self.0;
         let (mut running_gear, mut drivetrain) = (running_gear.clone(), drivetrain.clone());
@@ -205,6 +224,7 @@ impl Kind {
             body: Body::new(blueprint, colliders),
             running_gear,
             drivetrain,
+            livery: Arc::clone(livery),
         }))
     }
 
@@ -213,6 +233,7 @@ impl Kind {
     fn build(
         id: KindId,
         place: u8,
+        livery: Arc<Livery>,
         model: &CertifiedModel,
         asset: TankAsset,
     ) -> Result<Self, Vec<Finding>> {
@@ -248,6 +269,7 @@ impl Kind {
             body,
             running_gear,
             drivetrain,
+            livery,
         })))
     }
 }
@@ -285,17 +307,17 @@ impl Kinds {
                 Finding::new(
                     &FOLDER,
                     Subject::folder(&root.join(id)),
-                    "this build embeds no sheet for the folder",
-                    "touch build.rs and build again: cargo watches the sheets it knows, not \
+                    "this build embeds no sheet and no livery for the folder",
+                    "touch build.rs and build again: cargo watches the files it knows, not \
                      assets/ for a new folder",
                 )
             })
             .collect();
         let substances = SubstanceRegistry::shipped();
         let mut kinds = Vec::new();
-        for (tank, sheet) in TANK_SHEETS {
+        for ((tank, sheet), (_, livery)) in TANK_SHEETS.iter().zip(TANK_LIVERIES) {
             let place = kinds.len();
-            match Self::read(root, tank, sheet, place, &substances) {
+            match Self::read(root, tank, [sheet, livery], place, &substances) {
                 Ok(years) => kinds.extend(years),
                 Err(refused) => findings.extend(refused),
             }
@@ -307,19 +329,32 @@ impl Kinds {
         }
     }
 
-    /// Every year of `tank`, from its folder under `root` and its embedded `sheet`, the first of them
-    /// at `place`. The model is the sim artifact (ADR-0035), the one file the server and the clients
-    /// all open, so every peer walks and drives on the same accessor bytes.
+    /// Every year of `tank`, from its folder under `root` and its embedded sheet and livery, the
+    /// first of them at `place`. The model is the sim artifact (ADR-0035), the one file the server
+    /// and the clients all open, so every peer walks and drives on the same accessor bytes.
     fn read(
         root: &Path,
         tank: &str,
-        sheet: &str,
+        [sheet, livery]: [&str; 2],
         place: usize,
         substances: &SubstanceRegistry,
     ) -> Result<Vec<Kind>, Vec<Finding>> {
         let subject = Subject::spec(Path::new(&folder_file(tank, folders::SHEET)));
         let versions = crate::provenance::with_shipped_policy(|| read_sheet(subject, sheet))?;
         let years = versions.len();
+        let livery =
+            crate::provenance::with_shipped_policy(|| Livery::parse(livery, Marks::shipped()))
+                .map_err(|fault| {
+                    let file = folder_file(tank, folders::LIVERY);
+                    let subject = Subject::folder(Path::new(&file));
+                    vec![Finding::new(
+                        &LIVERY,
+                        subject,
+                        fault,
+                        "correct what it names",
+                    )]
+                })?;
+        let livery = Arc::new(livery);
         let model = certified(root, tank, TrioMember::Sim);
         let (mut kinds, mut refused) = (Vec::new(), Vec::new());
         for (nth, version) in versions.into_iter().enumerate() {
@@ -327,8 +362,10 @@ impl Kinds {
             let place = u8::try_from(place + nth)
                 .expect("a kind rides the wire as one byte: widen Kind::place for this year");
             let tank = tank.to_owned();
-            let kind = read_asset(&model, version, substances)
-                .and_then(|asset| Kind::build(KindId { tank, year }, place, &model, asset));
+            let kind = read_asset(&model, version, substances).and_then(|asset| {
+                let id = KindId { tank, year };
+                Kind::build(id, place, Arc::clone(&livery), &model, asset)
+            });
             match kind {
                 Ok(kind) => kinds.push(kind),
                 Err(findings) => refused.push((year, findings)),
@@ -409,8 +446,9 @@ pub(crate) fn shot_vocabulary<'a>(kinds: impl IntoIterator<Item = &'a Kind>) -> 
     )
 }
 
-/// What two peers must hold alike to share a match's tanks: every folder's name, sheet and sim model,
-/// which say every kind and its place on the wire. The handshake states it before any app exists.
+/// What two peers must hold alike to share a match's tanks: every folder's name, sheet, livery and sim
+/// model, which say every kind and every paint, and the place of each on the wire. The handshake states
+/// it before any app exists.
 pub(crate) fn content_digest(root: &Path) -> u64 {
     let models: Vec<Vec<u8>> = TANK_SHEETS
         .iter()
@@ -420,19 +458,24 @@ pub(crate) fn content_digest(root: &Path) -> u64 {
                 .unwrap_or_else(|error| panic!("{} cannot be read: {error}", path.display()))
         })
         .collect();
-    digest(
-        TANK_SHEETS
-            .iter()
-            .zip(&models)
-            .map(|((id, sheet), model)| [id.as_bytes(), sheet.as_bytes(), model.as_slice()]),
-    )
+    digest(TANK_SHEETS.iter().zip(TANK_LIVERIES).zip(&models).map(
+        |(((id, sheet), (_, livery)), model)| {
+            [
+                id.as_bytes(),
+                sheet.as_bytes(),
+                livery.as_bytes(),
+                model.as_slice(),
+            ]
+        },
+    ))
 }
 
-/// Fold each folder's name, sheet and model, each led by its length so no byte can move between them.
-fn digest<'a>(folders: impl Iterator<Item = [&'a [u8]; 3]>) -> u64 {
+/// Fold each folder's name, sheet, livery and model, each led by its length so no byte can move
+/// between them.
+fn digest<'a>(folders: impl Iterator<Item = [&'a [u8]; 4]>) -> u64 {
     use crate::fingerprint::{FNV_OFFSET_BASIS, fnv1a_64};
     folders.flatten().fold(
-        fnv1a_64(FNV_OFFSET_BASIS, b"overmatch-kinds-v1"),
+        fnv1a_64(FNV_OFFSET_BASIS, b"overmatch-kinds-v2"),
         |hash, part| fnv1a_64(fnv1a_64(hash, &(part.len() as u64).to_le_bytes()), part),
     )
 }
@@ -650,7 +693,8 @@ mod tests {
         let yaw = asset.geometry.by_name[&gunner.yaw];
         let wheel = asset.geometry.roadwheels[0].0;
         asset.geometry.nodes[yaw].parent = Some(wheel);
-        let refused = Kind::build(kind.id().clone(), kind.place(), &model, asset)
+        let livery = Arc::clone(&kind.0.livery);
+        let refused = Kind::build(kind.id().clone(), kind.place(), livery, &model, asset)
             .err()
             .expect("no peer is sent a road wheel's travel");
         assert_eq!(refused[0].check.id, AIM_CHAIN.id);
@@ -687,23 +731,26 @@ mod tests {
         }
     }
 
-    /// Peers whose copies of any one folder differ, in its name, its sheet or its model, state different
-    /// digests and refuse each other at the handshake; so do peers holding the same bytes split
+    /// Peers whose copies of any one folder differ, in its name, its sheet, its livery or its model, state
+    /// different digests and refuse each other at the handshake; so do peers holding the same bytes split
     /// otherwise. A mutant folding only one folder, or no lengths, connects them.
     #[test]
     fn the_digest_covers_every_part_of_every_kind() {
         // FIXTURE DATA.
-        let kinds: [[&[u8]; 3]; 2] = [[b"a", b"sheet", b"model"], [b"b", b"sheet", b"model"]];
+        let kinds: [[&[u8]; 4]; 2] = [
+            [b"a", b"sheet", b"livery", b"model"],
+            [b"b", b"sheet", b"livery", b"model"],
+        ];
         let same = digest(kinds.into_iter());
         for kind in 0..kinds.len() {
-            for part in 0..3 {
+            for part in 0..4 {
                 let mut other = kinds;
                 other[kind][part] = b"changed";
                 assert_ne!(digest(other.into_iter()), same, "kind {kind}, part {part}");
             }
         }
         let mut shifted = kinds;
-        shifted[0] = [b"a", b"sheetm", b"odel"];
+        shifted[0] = [b"a", b"sheetl", b"ivery", b"model"];
         assert_ne!(digest(shifted.into_iter()), same);
     }
 }

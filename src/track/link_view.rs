@@ -2646,15 +2646,17 @@ mod tests {
     #[test]
     fn every_shipped_view_file_passes_its_gate() {
         use crate::geometry_lod::certificate::TrioMember;
-        use crate::tank_surface::{Livery, Parts, VisualLibrary};
+        use crate::tank_surface::{Parts, VisualLibrary};
         let library = VisualLibrary::shipped();
         for kind in crate::kind::shipped_kinds() {
             let tank = &kind.id().tank;
             let file = crate::kind::folder_file(tank, TrioMember::View.suffix());
             let document = view_document(&file);
             verify_shoes(&document, &file, &kind.sheet().track.shoes);
-            let (sheet, year, livery) = (kind.sheet(), kind.parts(), Livery::load(tank));
-            Parts::read(&document, &file, sheet, year, &livery, &library);
+            let livery = kind.livery();
+            let (sheet, year) = (kind.sheet(), kind.parts());
+            let parts = Parts::read(&document, &file, sheet, year, livery, &library);
+            parts.admit(&livery.number, &file);
         }
     }
 }

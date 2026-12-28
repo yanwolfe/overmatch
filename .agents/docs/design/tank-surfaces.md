@@ -1,7 +1,8 @@
 # Tank surfaces: materials, visuals and the livery
 
 **Status:** built: the shared visual library, the material table's visual column, the livery data, one
-generic tank surface material (epic #177), and what each part wears (#525). Later stages are listed at
+generic tank surface material (epic #177), what each part wears (#525), and paints to pick from with a
+number on every turret (#562, #553). Later stages are listed at
 the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behind this doc:
 `.agents/scratch/tank-texturing/scout-2026-10-30.md` (survey, pipeline constraints) and
 `.agents/scratch/tank-texturing/tiger-materials-2026-10-30.md` (what the fixture tank's parts were).
@@ -26,7 +27,7 @@ the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research b
   2. Zimmerit, an optional coating layer;
   3. paint: one colour and a sheen;
   4. camouflage: one shared pattern plus a palette;
-  5. markings;
+  5. markings: the number on the turret;
   6. wear and dirt.
 
   Everything above the visual is data. Blender sets only the materials and, later, an unwrap.
@@ -112,8 +113,8 @@ ambientCG publishes no real-world size, so those repeats are ASSUMED. Memory, DE
 transcodes to 1 B/texel (BC7 or ASTC 4×4), +⅓ for mips ≈ 1.33 MiB, paid once per map in use,
 whatever the number of tanks. A visual that takes paint loads its normal and ARM maps (≈ 2.7 MiB):
 paint covers its albedo, which never loads (§6). One that does not loads all three (≈ 4 MiB). The
-fixture tank wears three painted visuals (rolled, cast, machined): ≈ 8 MiB, plus the 1024² camouflage
-pattern ≈ 1.3 MiB. The noise is ≈ 9.1 MiB, once for every tank and finish.
+fixture tank wears three painted visuals (rolled, cast, machined): ≈ 8 MiB. The marks (§5) are four
+layers, ≈ 5.3 MiB, and the noise ≈ 9.1 MiB, each once for every tank.
 
 ## 4. Worked example: the Tiger I
 
@@ -142,22 +143,63 @@ JSON, 2026-12-27).
 
 The early drum cupola was rolled, the later one cast (B); the model's cupola wears `RHA`.
 
-The default livery (`assets/tiger_1/tiger_1.livery.ron`): the factory's two-colour coat of 1942,
-Gelbbraun (RAL 8000) matte with patches of Graugrün (RAL 7008), about two parts to one. Each colour is
-CLAIMED with its source in the file: today's RAL Classic approximations, not wartime samples.
+Its paints (`assets/tiger_1/tiger_1.livery.ron`): the factory's two-colour coat of 1942, Gelbbraun
+(RAL 8000) matte with patches of Graugrün (RAL 7008), about two parts to one; and the stripes the units
+sprayed from February 1943, Olivgrün and Rotbraun over Dunkelgelb. Each colour is CLAIMED with its
+source in the file: published approximations, not wartime samples.
 
-## 5. The livery
+## 5. What a tank wears: its paint and its number
 
-`assets/<tank>/<tank>.livery.ron`, view-only: `paint` (an sRGB colour and a sheen; perceptual
-roughness is 1 − sheen), an optional `camouflage` (a pattern key, the metres one repeat spans and up
-to three colours), and `unpatterned`, the parts of this tank no pattern is sprayed on, whatever the
-paint. They stay out of the tank's sheet, which every peer hashes and the server reads. A second
-livery is a data edit: no code and no asset change.
+`assets/<tank>/<tank>.livery.ron`, one for all the years of a tank and part of its kind. It is built
+into the program beside the sheet and folded into the kinds' digest, since two peers must hold one
+list: a pick rides the wire as a place in it. The server counts the paints and reads nothing else of
+the file, so no paint and no number reaches the simulation.
 
-Patterns are shared: `assets/materials/camouflage/<pattern>.ktx2`, a linear RGB mask whose channels
-are the livery's colours' coverage, 0 where the paint shows. `stripes` and `patches` are generated
-in-project (`scripts/visuals/camo_<pattern>.py`, fixed seed, tiling by construction); their look is
-ASSUMED, not a reconstruction of a documented scheme.
+- `paints`, the player's choice in the Garage's order; the first is worn where nobody picked. Each has
+  a name, a line that says when it was worn, a colour and a sheen (perceptual roughness is 1 − sheen),
+  and an optional camouflage: a pattern, the metres one repeat spans and up to three colours. Any year
+  of a tank may wear any of them. Another paint is a data edit: no code and no asset change.
+- `unpatterned`, the parts of this tank no pattern is sprayed on, whatever the paint.
+- `number`, where the number stands on both sides of the turret, in whose hand and which colours.
+
+**The marks** (`assets/materials/marks.ktx2`, one 1024² layer each, in the order `marks.ron` lists
+them) are shared by every tank. The file says how many colours each lays, and a livery that names more
+or fewer is refused. A **pattern** is a linear RGB mask whose channels are its paint's
+colours' coverage, 0 where the paint shows. `stripes` and `patches` are generated in-project
+(`scripts/visuals/camo_<pattern>.py`, fixed seed, tiling by construction); their look is ASSUMED, not a
+reconstruction of a documented scheme. A **hand** is ten digits in four by four cells, red what the
+hand painted and green the line it drew over that (`scripts/visuals/turret_digits.py`, which names the
+photographs it was drawn after). Each digit is drawn over 224 of its cell's 256 texels, and the empty
+rim keeps the smaller mip levels from mixing neighbours until a digit is a few pixels high.
+
+**Which number.** The combatant's identity stepped by a fixed stride over 100 to 999, so it costs nothing
+on the wire, holds for every life, and no two tanks of a Battle share one. The range is the game's: with
+a range for each tank, two tanks could wear one number.
+
+**The way of a pick.** The Garage keeps it by the tank's folder and the paint's *name*, since a place
+moves when a paint is added; a name this version lacks gives the first paint and a line on the screen.
+A join states the place, and the server refuses one the list has not. It puts `WornPaint` on every life
+of the tank, and a client admits that against the tank's kind (`net::tank_wire`). Bots wear the first
+paint. A tank in the Garage is no combatant and wears no number.
+
+**One record a tank.** Every shown tank holds one of 64 slots (`src/tank_slot.rs`; a server that would
+field more than its clients have slots for refuses to start), and the `MeshTag` of
+each of its parts says the slot, the part's row in the rest table and whose frame that row is: the
+hull's, the turret's, or one of its own on either. The shader finds the tank's record by the slot
+(`src/tank_surface/coat.rs`): paint, pattern, colours, and the number's three digits, each with its place
+and lean already worked out. So tanks of a kind share their materials whatever they wear, a pick writes
+one record, and the shader decides nothing. A material per paint was the alternative: up to twice the
+materials for each paint worn, tanks of one kind no longer drawn together, and a second dress for a
+repaint. DERIVED: 160 bytes a tank, 10 KB for all slots, written only when a tank appears or its paint
+changes.
+
+**The number is thrown on straight from the side**, on what stands in the turret's own frame and faces
+the side it lies on: the mantlet and the inside of the wall get none. A livery whose number no one
+painted part of the turret can hold is refused as the view file is read. MEASURED on both shipped models,
+both sides: the whole row lies on the bare wall, with no hatch, port, hook or handle under it.
+
+**What eyes must find equal.** A paint only ever works on eyes, so it has to look alike to everyone: no
+setting and no level of detail may change the marks' filtering or their contrast.
 
 ## 6. The tank surface material
 
@@ -174,7 +216,7 @@ ASSUMED, not a reconstruction of a documented scheme.
   on every surface; the crew boxes, inside a closed hull, go without. LOD rungs wear their source primitive's
   material (`geometry_lod`), and the pen cam's x-ray dresses and restores the surface material like
   the standard one.
-- **Loading.** The maps and the patterns of every kind a client can show are asked for at startup and
+- **Loading.** The marks and the maps of every kind a client can show are asked for at startup and
   are among what the loading screen waits for: bevy draws nothing of a material whose images are not
   yet on the GPU, and the swap happens the frame the view lands. A painted visual never loads its
   pack's albedo: paint covers it whole.
@@ -183,24 +225,26 @@ ASSUMED, not a reconstruction of a documented scheme.
   part**: each primitive's mesh-local position through its node chain, stopping below the first node
   the tank file articulates (servo, recoiling barrel, road wheel, swing arm). Plates of one rigid part
   share one frame, so a stripe runs on across a weld; a part that moves carries its pattern with it,
-  so nothing swims. The per-primitive transforms ride a storage table indexed by `MeshTag`, made once
-  per kind from its view file. A wooden piece has a row of its own, its longest side along Z.
+  so nothing swims. The per-primitive transforms ride a storage table, made once per kind from its view
+  file, and the `MeshTag` names the row. A wooden piece has a row of its own, its longest side along Z.
 - **One face.** Every part is a closed solid, so its back faces are never drawn; the exporter refuses
   a part whose material draws them (`L1.BACK_FACES`).
-- **Layers.** A visual that takes paint: the livery's colour, matte by its sheen, metallic 0, the
-  camouflage mixed over it by the pattern's coverage; the visual's normal and AO still show through.
+- **Layers.** A visual that takes paint: the colour of the paint the tank wears, matte by its sheen,
+  metallic 0, the camouflage mixed over it by the pattern's coverage, and the number over both, as matte
+  as the paint; the visual's normal and AO still show through.
   A visual that does not: its own albedo, roughness and metallic. The camouflage leaves alone what
   turns with the running gear and the parts the livery names (`unpatterned`), each with what hangs
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.
-- **Cost.** Not measured in the lane (other bays compile in parallel); the orchestrator prices it.
-  Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 2 maps under
-  paint (normal, ARM) plus 1 pattern, or 3 maps without paint; an edge blending two projections reads
-  twice that. A finish reads no projection: 2 of the noise under patches, 3 on bare wood.
+- **Cost.** Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 2 maps
+  under paint (normal, ARM) plus 1 pattern, or 3 maps without paint; an edge blending two projections
+  reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under patches, 3 on bare wood.
 
 ## 7. Not built yet
 
-- **Zimmerit, markings, wear and dirt.** The stack's layers 2, 5 and 6. Wear needs a per-tank mask,
-  which needs an unwrap.
+- **Zimmerit, wear and dirt.** The stack's layers 2 and 6. Wear needs a per-tank mask, which needs an
+  unwrap.
+- **Other markings:** crosses, stars, unit signs. And the Garage's icon of a tank, which shows its first
+  paint.
 - **The unwrap and baked masks** (scout's stage 2): a unique UV1 per tank with AO and curvature bakes,
   camouflage coverage per pixel, edge wear.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene

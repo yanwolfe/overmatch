@@ -1,36 +1,69 @@
-// This vehicle's default livery: the paint and camouflage the tank surface material lays over every
-// visual that takes paint (`assets/materials/visuals.ron`). VIEW ONLY — the dedicated server never
-// reads it. Design: `.agents/docs/design/tank-surfaces.md`.
+// What this vehicle's players may paint it, and the number on its turret. VIEW ONLY: the server reads
+// how many paints there are and nothing else of it. Design: `.agents/docs/design/tank-surfaces.md`.
 //
-// `paint` = one colour (sRGB) and a sheen (0 dead flat .. 1 mirror gloss; the surface's perceptual
-// roughness is 1 − sheen). `camouflage` = optional: one shared pattern
-// (`assets/materials/camouflage/<pattern>.ktx2`), the metres one repeat of it spans on the vehicle,
-// and up to three colours (sRGB), the pattern's R, G and B coverage in that order. `None` leaves the
-// paint alone. `unpatterned` = the painted parts of this vehicle no pattern is sprayed on, beside the
-// running gear (node names).
+// `paints` = the choice, in the Garage's order; the first is what the tank wears unpicked. `name` and
+// `worn` are the Garage's two lines. `paint` = one colour (sRGB) and a sheen (0 dead flat .. 1 mirror
+// gloss; the surface's perceptual roughness is 1 − sheen). `camouflage` = optional: one shared pattern
+// (`assets/materials/marks.ron`), the metres one repeat of it spans on the vehicle, and up to three
+// colours (sRGB), the pattern's R, G and B coverage in that order. `None` leaves the paint alone.
 //
-// The default here: the two-colour "tropical" coat the factory laid on most Tigers until February
-// 1943, yellow-brown with patches of grey-green, about two parts to one
-// (`.agents/scratch/factory-and-field-paint-2026-12-26.md`). Every colour is a published
-// approximation of a paint standard, not a measurement of a vehicle; the traces found on Tiger 131
-// are of these two.
+// `unpatterned` = the painted parts of this vehicle no pattern is sprayed on, beside the running gear
+// (node names). `number` = where the turret's number stands on both its sides, in the turret node's
+// frame (metres), in whose hand (`marks.ron`) and which colours; `line: None` where the hand draws none.
+//
+// Every colour is a published approximation of a paint standard, not a measurement of a vehicle.
 (
-    paint: (
-        colour: ("#887142", Measured("CLAIMED: RAL 8000, 'green brown', the wartime Gelbbraun, as
-            encycolorpedia.com/paints/ral gives it (read 2026-12-27); other charts have #89693F. The
-            modern swatch, not a wartime sample")),
-        sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
-    ),
-    camouflage: Some((
-        pattern: "patches",
-        metres_per_repeat: (3.0, Taste("livery surface appearance: ASSUMED: sprayed patches of half a
-            metre to three metres, so that every face of a tank carries some")),
-        colours: [
-            ("#746643", Measured("CLAIMED: RAL 7008, 'khaki grey', the wartime Graugruen, as
-                encycolorpedia.com/paints/ral gives it (read 2026-12-27); other charts have #745F3D.
-                The modern swatch, not a wartime sample")),
-        ],
-    )),
+    paints: [
+        // The two-colour "tropical" coat the factory laid on most Tigers, yellow-brown with patches of
+        // grey-green, about two parts to one (`.agents/scratch/factory-and-field-paint-2026-12-26.md`);
+        // the traces found on Tiger 131 are of these two.
+        (
+            name: "Factory 1942",
+            worn: "From the works until February 1943",
+            paint: (
+                colour: ("#887142", Measured("CLAIMED: RAL 8000, 'green brown', the wartime Gelbbraun,
+                    as encycolorpedia.com/paints/ral gives it (read 2026-12-27); other charts have
+                    #89693F. The modern swatch, not a wartime sample")),
+                sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
+            ),
+            camouflage: Some((
+                pattern: "patches",
+                metres_per_repeat: (3.0, Taste("livery surface appearance: ASSUMED: sprayed patches of
+                    half a metre to three metres, so that every face of a tank carries some")),
+                colours: [
+                    ("#746643", Measured("CLAIMED: RAL 7008, 'khaki grey', the wartime Graugruen, as
+                        encycolorpedia.com/paints/ral gives it (read 2026-12-27); other charts have
+                        #745F3D. The modern swatch, not a wartime sample")),
+                ],
+            )),
+        ),
+        // Dunkelgelb overall with Olivgrün and Rotbraun over it, the scheme the order of 18 February
+        // 1943 let field units apply (`.agents/scratch/tank-texturing/tiger-materials-2026-10-30.md`).
+        (
+            name: "Stripes",
+            worn: "Sprayed by the units from February 1943",
+            paint: (
+                colour: ("#9A8952", Measured("CLAIMED: RAL 7028 Dunkelgelb, the initial 1943 shade, as
+                    AK Interactive's matched paint AK11318 is published (encycolorpedia.com/9a8952,
+                    read 2026-10-31). Its 'variant' AK11320 is #B59A58 and its 'Ausgabe 1944' AK11319
+                    #B7A277; no RAL-published sRGB for 7028 was found")),
+                sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
+            ),
+            camouflage: Some((
+                pattern: "stripes",
+                metres_per_repeat: (4.0, Taste("livery surface appearance: ASSUMED: field-sprayed bands
+                    a few tens of centimetres wide")),
+                colours: [
+                    ("#4B573E", Measured("CLAIMED: RAL 6003 Olivgrün, RAL Classic sRGB approximation
+                        as Wikipedia's 'List of RAL colours' gives it (read 2026-10-31); the modern
+                        swatch, not a wartime sample")),
+                    ("#44322D", Measured("CLAIMED: RAL 8017, RAL Classic 'Chocolate brown' (the wartime
+                        Rotbraun's number), sRGB approximation as Wikipedia's 'List of RAL colours'
+                        gives it (read 2026-10-31); the modern swatch, not a wartime sample")),
+                ],
+            )),
+        ),
+    ],
     // Nobody sprays a pattern under a hull or on a clip.
     unpatterned: [
         "Hull_Bottom", "Belly_Covers", "Hull_Rear_Lower",
@@ -39,4 +72,15 @@
         "Shovel_Clips", "Track_Cable_Clips", "Tow_Cable_Clips_L", "Tow_Cable_Clips_R",
         "Antenna_Base",
     ],
+    number: (
+        hand: "german",
+        middle: (0.095, Taste("turret number: on the bare wall behind the vision slit, as on Tiger 123
+            (Bundesarchiv, Bild 101I-022-2949-05, June 1943)")),
+        foot: (0.21, Taste("turret number: a hand over the turret's lower edge, as on Tiger 123")),
+        height: (0.385, Derived("0.47 of the turret's wall, as on the picture of Tiger 123, times the
+            model's wall of 0.82 m")),
+        ink: ("#1D1B19", StandIn("a dark ink picked by eye: the photographs are black and white. A
+            colour photograph or a unit's order settles it")),
+        line: Some(("#D2CCBB", StandIn("a pale line picked by eye, as the ink"))),
+    ),
 )

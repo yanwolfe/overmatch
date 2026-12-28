@@ -24,7 +24,8 @@
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)
 #   <id>/<id>.lod.json               geometry_lod::certificate::load, which panics without it
-#   <id>/<id>.tank.ron               the spec sheet, read with both by kind::Kinds::load
+#   <id>/<id>.{tank,livery}.ron      kind::Kinds::load refuses a tank's folder without either; their
+#                                    text is the binary's own
 #   terrain/ground_types.ron         crate::ground_types::GroundTypes::load_shipped, the friction
 #                                    the terrain collider carries (world::spawn_environment);
 #                                    it panics without it
@@ -65,7 +66,8 @@ stems=()
 while IFS= read -r stem; do stems+=("$stem"); done <<< "$trios"
 paths=()
 for stem in "${stems[@]}"; do
-  paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron")
+  paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron"
+    "${stem}.livery.ron")
 done
 # Each listing is checked before its output is consumed; process substitutions hide failures.
 maps=$(find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \

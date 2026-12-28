@@ -17,6 +17,7 @@ use bevy::gltf::{Gltf, GltfMesh, GltfNode};
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
+use super::livery::WornPaint;
 use super::{Kind, stance};
 use crate::assets::{PresentationLoads, required_loaded};
 use crate::battle_mode::Lineup;
@@ -25,7 +26,9 @@ use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
 use crate::spec::versions;
 use crate::tank::Tank;
-use crate::tank_surface::{self, Livery, SurfacePlan, Surfaces, TankSurfaceMaterial};
+use crate::tank_slot::{self, Slots};
+use crate::tank_surface::coat::Coats;
+use crate::tank_surface::{self, SurfacePlan, Surfaces, TankSurfaceMaterial};
 use crate::terrain_shadow::TerrainShadow;
 use crate::track::link_view::{self, TrackShoes};
 
@@ -82,8 +85,10 @@ impl Look {
 /// The kind a root shows, by its view glb, from the frame that has landed. [`Looks::view`] alone makes
 /// one, so nobody asks for a file, or for a label of it, on its own: Bevy loads the whole file again
 /// for a label asked for before the file has landed, and the load that lands second replaces every
-/// asset of the first, which tears down and respawns each scene that stands.
+/// asset of the first, which tears down and respawns each scene that stands. It is drawn in its worn
+/// paint, the first of its livery where nobody picked one.
 #[derive(Component)]
+#[require(WornPaint)]
 pub(crate) struct ViewGlb(Kind);
 
 /// Every kind this client can show, each asked for once.
@@ -104,11 +109,17 @@ struct Asked {
 impl Looks {
     /// Check `kind`'s view files, stopping the game on one that cannot be shown, ask for its glb and
     /// hold the loading screen for it. For `PreStartup` alone.
-    pub(crate) fn ask(&mut self, kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) {
+    pub(crate) fn ask(
+        &mut self,
+        kind: &Kind,
+        coats: &Coats,
+        server: &AssetServer,
+        loads: &mut PresentationLoads,
+    ) {
         if self.0.iter().any(|asked| asked.kind.id() == kind.id()) {
             return;
         }
-        let asked = Asked::new(kind, server, loads);
+        let asked = Asked::new(kind, coats, server, loads);
         (loads.0).push((asked.file.clone(), asked.glb.clone().untyped()));
         self.0.push(asked);
     }
@@ -156,9 +167,14 @@ impl Looks {
 }
 
 impl Asked {
-    /// Check `kind`'s certificate, view glb, picture of the open sky and livery, then ask for the glb
-    /// and its surfaces' maps.
-    fn new(kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) -> Self {
+    /// Check `kind`'s certificate, view glb and picture of the open sky, then ask for the glb and its
+    /// surfaces' maps.
+    fn new(
+        kind: &Kind,
+        coats: &Coats,
+        server: &AssetServer,
+        loads: &mut PresentationLoads,
+    ) -> Self {
         let (root, tank) = (crate::assets::asset_root(), &kind.id().tank);
         let certificate = certificate::load(&root, tank);
         certificate::verify_member(&certificate, &root, tank, TrioMember::View);
@@ -167,8 +183,7 @@ impl Asked {
         let file = super::folder_file(tank, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
-        let livery = Livery::load(tank);
-        let surfaces = SurfacePlan::of(&document, &file, kind, &livery, server, loads);
+        let surfaces = SurfacePlan::of(&document, &file, kind, coats, server, loads);
         Self {
             kind: kind.share(),
             glb: server.load(&file),
@@ -182,7 +197,7 @@ impl Asked {
 
 /// Mounted by every composition that shows tanks, offline and online. The server mounts none of it.
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(tank_surface::plugin)
+    app.add_plugins((tank_slot::plugin, tank_surface::plugin))
         .init_resource::<Looks>()
         .init_resource::<PresentationLoads>()
         .add_observer(show_tank)
@@ -202,12 +217,13 @@ pub(crate) fn plugin(app: &mut App) {
 /// Ask for every kind the lineup fields.
 fn ask_for_the_lineup(
     lineup: Res<Lineup>,
+    coats: Res<Coats>,
     server: Res<AssetServer>,
     mut looks: ResMut<Looks>,
     mut loads: ResMut<PresentationLoads>,
 ) {
     for kind in lineup.kinds() {
-        looks.ask(kind, &server, &mut loads);
+        looks.ask(kind, &coats, &server, &mut loads);
     }
 }
 
@@ -296,7 +312,8 @@ fn of_year(file: &WorldAsset, parts: &versions::Parts, types: &AppTypeRegistry) 
     scene
 }
 
-/// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look on its root with it.
+/// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look and a slot on its root
+/// with it.
 fn show_scenes(
     waiting: Query<(Entity, &ViewGlb), Without<WorldAssetRoot>>,
     looks: Res<Looks>,
@@ -306,8 +323,14 @@ fn show_scenes(
         let Some(look) = looks.of(&glb.0) else {
             continue; // Still loading.
         };
-        let scene = WorldAssetRoot(look.scene().clone());
-        commands.entity(root).insert((look.share(), scene));
+        let shown = (look.share(), WorldAssetRoot(look.scene().clone()));
+        // The slot is taken as it is put on the root, so none is lost with a root that goes first.
+        commands
+            .entity(root)
+            .queue(move |mut root: EntityWorldMut| {
+                let slot = root.resource_mut::<Slots>().take();
+                root.insert((shown, slot));
+            });
     }
 }
 

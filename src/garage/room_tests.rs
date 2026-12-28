@@ -30,7 +30,7 @@ use super::room::{self, Room};
 use super::shade::Shade;
 use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
-use super::{Garage, REST, ShellStep};
+use super::{Garage, REST, ShellStep, Step};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::flow::Flow;
@@ -38,7 +38,7 @@ use crate::headless_test::warm_up::{name, paints, shown, under, warm};
 use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
 use crate::kind::{Kind, Look, Looks};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
-use crate::tank_surface::{Livery, TankSurfaceMaterial};
+use crate::tank_surface::TankSurfaceMaterial;
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
 use crate::track::gear_phase::fold;
 use crate::track::link_view::{BeltFrames, ShoeBelt};
@@ -453,10 +453,10 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
                 named(world, node).find(|name| crate::tank::proxy_of(kind, name).is_some());
             assert_eq!(stands_in, None, "{id}: a stand-in is drawn");
         }
-        let (paint, worn) = (Livery::load(&id.tank).drawn_paint(), paints(world, &nodes));
+        let (paint, worn) = (kind.livery().paints()[0].coat, paints(world, &nodes));
         assert!(
             !worn.is_empty() && worn.iter().all(|&worn| worn == paint),
-            "{id}: its painted surfaces wear its own livery"
+            "{id}: its painted surfaces wear its own livery's first paint"
         );
 
         let look = world.get::<Look>(tank).expect("a landed tank has its look");
@@ -512,6 +512,32 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
         coarser,
         "every shipped shoe has one level, so no belt was held to its finest"
     );
+}
+
+/// The paint a player steps to is on the tank before them in that frame, on all of it: the arrow has
+/// no other answer. Mutant: a pick that only the next tank set down wears.
+#[test]
+fn the_tank_on_the_stand_is_repainted_as_the_player_steps_through_its_paints() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    let lineup = app.world().resource::<Lineup>();
+    let kind = (lineup.kinds())
+        .find(|kind| kind.livery().paints().len() > 1)
+        .expect("the fixture needs a tank of two paints")
+        .share();
+    app.world_mut().resource_mut::<Garage>().pick(&kind);
+    app.update();
+    let before = single::<With<OnStand>>(app.world_mut());
+    for paint in kind.livery().paints().iter().cycle().skip(1).take(2) {
+        (app.world_mut().resource_mut::<Garage>()).step_paint(Step::Next);
+        app.update();
+        let world = app.world_mut();
+        let tank = single::<With<OnStand>>(world);
+        assert_eq!(tank, before, "it stays where it stands");
+        let worn = paints(world, &drawn(world, tank));
+        assert!(!worn.is_empty() && worn.iter().all(|&worn| worn == paint.coat));
+    }
 }
 
 /// A drag that begins on the bare room walks the eye round the tank, the player's only way to see it
