@@ -908,11 +908,11 @@ belongs to the next ceiling law.
 μ and pressure drag. Its figures are observations of those laws, not acceptance conditions
 for the current coefficients. New measurements belong to the lane report below.
 
-MEASURED by `headless_test::drive_load` after one-rack fueling and `ClutchState` launch slip.
-The instrument waits for the post-tick crank to settle within one rpm of its Slip target or In
-shaft, then averages delivery over up to one interruption's coupled ticks (a new cut ends a
-partial sample). The forecast belongs to the same landing gear; the raw first coupled force and
-forecast speed error remain diagnostic fields. This replaces the first-tick 327,846 N bound,
+MEASURED after one-rack fueling and `ClutchState` launch slip, by an instrument no longer in the
+tree (#570). It waited for the post-tick crank to settle within one rpm of its Slip target or In
+shaft, then averaged delivery over up to one interruption's coupled ticks (a new cut ended a
+partial sample). The forecast belonged to the same landing gear; the raw first coupled force and
+forecast speed error were diagnostic fields. This replaced the first-tick 327,846 N bound,
 which priced clutch lock-up impulses and even a still-spooling zero-force tick as steady work.
 The following table records the scheduler before the accepted gear law.
 

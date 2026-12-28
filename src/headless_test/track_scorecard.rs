@@ -2768,7 +2768,8 @@ impl Straddle {
 /// the work of gravity, of the sampled support and of the solver's normal rows, and the most its
 /// engine can do (its greatest torque at its crank limit). The support's work is its forces on the
 /// hull over the hull's mean motion less what each belt paid it: the reaction the drivetrain landed
-/// the belt against (what drove the belt, `TransmissionReport::belt_work_j`, less its kinetic gain).
+/// the belt against (what drove the belt, `TransmissionReport::belt_work_j`, less its kinetic gain up
+/// to the speeds that report gives: a belt published faster than it was solved shows as a gain).
 /// Brakes, clutch and finite-surface friction move energy among hull, belts and crank or spend
 /// it. Normal-row work is booked as the solver applied it; the vacated-band witness owns
 /// whether it was owed. The belt side trusts the surface adapter's work tally. Fixture: `Straddle`, eight seconds at full pedal across the sills.
@@ -2784,24 +2785,25 @@ fn the_drivetrains_books_close_over_standing_matter() {
     let engine =
         torque * trans.engine.crank_limit_rpm * crate::track::transmission::RPM_TO_RAD * DT;
     let (belt, crank) = (drivetrain.belt_inertia(), trans.engine_inertia);
-    let belts = |bed: &Bed| {
-        let sides = (bed.app.world().get::<TrackDrive>(tank))
+    let published = |bed: &Bed| {
+        (bed.app.world().get::<TrackDrive>(tank))
             .expect("a driving tank")
-            .sides;
-        0.5 * belt * sides.iter().map(|s| s.speed * s.speed).sum::<f32>()
+            .sides
+            .map(|side| side.speed)
     };
+    let rolling = |speeds: [f32; 2]| 0.5 * belt * speeds.iter().map(|v| v * v).sum::<f32>();
     let energy = |bed: &Bed| {
         let omega = (bed.app.world().get::<TankTransmission>(tank))
             .expect("a driving tank")
             .0
             .omega_e;
-        bed.kinetic_energy() + belts(bed) + 0.5 * crank * omega * omega
+        bed.kinetic_energy() + rolling(published(bed)) + 0.5 * crank * omega * omega
     };
     let (mut carried, mut most) = (false, f32::MIN);
     for tick in 0..8 * TICKS {
         let bed = &mut straddle.bed;
         let (before, com, held) = (bed.hull(), bed.center_of_mass(), energy(bed));
-        let rolling = belts(bed);
+        let started = rolling(published(bed));
         bed.tick(1.0, 0.0);
         let after = bed.hull();
         let mean = |point: Vec3| {
@@ -2815,7 +2817,8 @@ fn the_drivetrains_books_close_over_standing_matter() {
             .map(|(f, normal)| f.force.dot(*normal) * normal.dot(mean(f.point)))
             .sum();
         let gravity = -bed.weight() * (before.velocity.y + after.velocity.y) / 2.0;
-        let paid = bed.report().belt_work_j as f32 - (belts(bed) - rolling);
+        let report = bed.report();
+        let paid = report.belt_work_j as f32 - (rolling(report.next_speeds) - started);
         let excess = energy(bed) - held - (gravity + support + rows) * DT + paid;
         most = most.max(excess);
         carried |= straddle.carried();

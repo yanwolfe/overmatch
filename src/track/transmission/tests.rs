@@ -844,9 +844,14 @@ fn drag_release_and_driver_read_the_command() {
     let speed = st.omega_e * tp.sprocket_radius / ratio;
     let mut inp = input(1.0, 0.0, [speed; 2], [0.0; 2]);
     inp.supply.task_rate = 0.25;
-    let rep = step(&fp, &tp, &mut st, &inp);
+    let omega = st.omega_e;
+    let mut burned = None;
+    let rep = step_each(&fp, &tp, &mut st, &inp, |_, _, report, _| {
+        burned.get_or_insert(report.burn);
+    });
     let modeled = price_driver_force(&tp, inp.supply, speed, ratio, 1.0, ClutchState::In);
-    let [induced, idle, drag] = engine_torques(&tp, inp.supply, 1550.0 * RPM_TO_RAD, 1.0);
+    let torques = engine_torques(&tp, inp.supply, omega, 1.0);
+    let [induced, idle, drag] = torques;
     let actual =
         (induced + idle - drag).min(tp.clutch_capacity * inp.supply.transmission_condition) * ratio
             / tp.sprocket_radius;
@@ -855,11 +860,17 @@ fn drag_release_and_driver_read_the_command() {
         "Driver price {modeled}, crank {actual}"
     );
     assert!(rep.forces[0].is_finite());
-    let h = crate::sim_tick::SIM_STEP.solver_dt();
-    let (k, omega) = (ratio / tp.sprocket_radius, 1550.0 * RPM_TO_RAD);
-    let (impulse, _) = crank_free(&tp, inp.supply, None, true, false, 1.0, speed, k, omega, h);
-    let free = impulse / f64::from(h);
-    assert!((free - f64::from(induced + idle - drag)).abs() < 1e-3);
+    assert_eq!(
+        drag,
+        engine_drag(&tp, omega),
+        "the rate leaves the drag whole"
+    );
+    // Only the first interval starts at the fixture's crank speed.
+    assert_eq!(
+        burned,
+        Some(burn_share(&tp, omega, torques)),
+        "the crank burns on the pedal and the task rate the tick was given"
+    );
 }
 
 /// Players tell a tank that climbs from one that coasts by how hard its engine is heard to work: all

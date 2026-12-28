@@ -321,7 +321,7 @@ pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
 /// physics steps.
 pub fn sim_plugin(app: &mut App) {
     super::contact::mount_rest(app);
-    app.insert_resource(super::transmission::DriverResolution::load());
+    super::transmission::DriverResolution::load(); // Refuses a bad `driver.ron` before play.
     app.add_systems(
         FixedUpdate,
         wake_driven_tanks

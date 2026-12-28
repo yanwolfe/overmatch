@@ -1924,8 +1924,9 @@ mod tests {
     }
 
     /// A link's depths keep the uncached oracle's exact bits, and a neighbour in line with it casts
-    /// their shared pin once. Driving relies on unchanged support arithmetic; another direction or
-    /// reach at the pin must cast it again. Fixture: links end to end, rising off flat ground.
+    /// their shared pin once, in a whole pass too. Driving relies on unchanged support arithmetic;
+    /// another direction or reach at the pin must cast it again. Fixture: links end to end, rising off
+    /// flat ground, then the spring pad's loop on it.
     #[test]
     fn a_shared_pin_is_cast_once_without_changing_any_depth_bits() {
         struct CountedGround {
@@ -1964,6 +1965,29 @@ mod tests {
                 assert_eq!(depth.to_bits(), alone.to_bits());
             }
         }
+        oracle.calls.set(0);
+        let reading = read(
+            &SideInput {
+                loop_pts: &spring_pad(0.02),
+                count: 25,
+                plane_x: 0.0,
+                columns: TEST_COLUMNS.into(),
+                travel: TravelField { knots: &PAD_TRAVEL },
+            },
+            SideState::default(),
+            Affine3A::IDENTITY,
+            &rig_params(),
+            &oracle,
+            &RubbleBodies::default(),
+        );
+        let (casts, links) = (
+            oracle.calls.get(),
+            reading.rise.iter().filter(|link| link.sprung).count(),
+        );
+        assert!(
+            casts < 3 * TEST_COLUMNS.len() * links,
+            "{casts} casts for {links} links: the pass forgets a pin before its neighbour asks for it"
+        );
     }
 
     fn strain_sum(elems: &GripElements) -> f32 {

@@ -971,9 +971,8 @@ pub struct TransmissionInput {
     pub sensed: Option<super::driver::Sensed>,
 }
 
-/// What the joint solve produced: the integrated next belt speeds, the per-side sprocket
-/// forces actually applied (telemetry — the `engine` slot of the harness rows), and the
-/// operating point for HUD/legend display.
+/// What the joint solve produced: the integrated next belt speeds and the per-side sprocket
+/// forces actually applied (telemetry — the `engine` slot of the harness rows).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TransmissionReport {
     pub next_speeds: [f32; 2],
@@ -1183,17 +1182,12 @@ pub(crate) fn coupled_mass(fp: &DriveConstruction) -> f32 {
 
 /// The Driver's force comparison resolution: cancellation in the crank acceleration follows
 /// `J·ω/h` over the solver interval, reflected through the gearbox, independently of weight.
-#[derive(bevy::prelude::Resource, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct DriverResolution {
-    pub(crate) crank_roundoff_share: f32,
+    crank_roundoff_share: f32,
 }
 
 impl DriverResolution {
-    /// The margin `M` a gear's spare must exceed (N).
-    pub(crate) fn margin_n(&self, tp: &TransmissionParams) -> f32 {
-        self.crank_roundoff_share * tp.roundoff_force_scale()
-    }
-
     pub(crate) fn load() -> Self {
         static DATA: std::sync::LazyLock<DriverResolution> = std::sync::LazyLock::new(|| {
             #[derive(serde::Deserialize)]
@@ -1222,8 +1216,9 @@ impl DriverResolution {
     }
 }
 
+/// The margin `M` a gear's spare must exceed (N).
 pub(super) fn force_margin(tp: &TransmissionParams) -> f32 {
-    DriverResolution::load().margin_n(tp)
+    DriverResolution::load().crank_roundoff_share * tp.roundoff_force_scale()
 }
 
 /// Candidate acceleration price with the hull carried in the belt inertia, over one solver
