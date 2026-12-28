@@ -82,7 +82,8 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
 
 /// What `ground` gives a muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the
 /// slot's painted weight times its [`crate::ground_types::DustResponse::erodibility`], less the share
-/// that water binds) and its soil's albedo when dry. The shares sum to 0..=1, and to 0 on soaked ground.
+/// that water binds) and its soil when dry ([`Pack::soil`]). The shares sum to 0..=1, and to 0 on soaked
+/// ground.
 pub(crate) fn dust_sources(
     table: &GroundTypes,
     ground: &crate::track_prints::WetGround,
@@ -90,7 +91,7 @@ pub(crate) fn dust_sources(
     let (packs, grounds) = (surface().packs(), slot_grounds(table));
     std::array::from_fn(|slot| {
         let dry = ground.weights[slot] * grounds[slot].dust.erodibility.value;
-        (dry * ground.loose(), packs[slot].albedo)
+        (dry * ground.loose(), packs[slot].soil())
     })
 }
 
@@ -229,7 +230,7 @@ const CUT_PACKS: &str = "ground_packs.txt";
 /// grows straw, as its scan is evened out over them first.
 fn slices(surface: &TerrainSurface) -> [String; 4] {
     surface.packs().map(|pack| {
-        if pack.pattern == Pattern::Tufts {
+        if matches!(pack.pattern, Pattern::Tufts { .. }) {
             format!("{}:{:?}", pack.pack, pack.authored_m)
         } else {
             pack.pack.clone()
@@ -529,11 +530,12 @@ pub(crate) fn set_weather(
 /// Write the ground's `look` into `params`: laid over what `surface` says of its packs.
 fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &GroundLook) {
     let lane = |of: &dyn Fn(&Pack) -> f32| Vec4::from_array(surface.packs().map(of));
-    let wearing = |pattern: Pattern| lane(&|pack| f32::from(u8::from(pack.pattern == pattern)));
+    let wearing =
+        |worn: &dyn Fn(Pattern) -> bool| lane(&|pack| f32::from(u8::from(worn(pack.pattern))));
     // How ploughed a pack is, the spread of its clods and the pixel that leaves half of it.
     let ploughed = surface.packs().map(|pack| match pack.pattern {
         Pattern::Furrows { clods, clods_m } => [1.0, clods.0.0, clods_m.0.0],
-        Pattern::Plain | Pattern::Tufts | Pattern::Toned => [0.0, 0.0, 1.0],
+        Pattern::Plain | Pattern::Tufts { .. } | Pattern::Toned => [0.0, 0.0, 1.0],
     });
     let pair = |Span { low, high, .. }: Span, [z, w]: [f32; 2]| Vec4::new(low, high, z, w);
 
@@ -549,8 +551,8 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         Vec3::from_array(patches.wide_gain.0.map(|gain| gain.0)).extend(patches.narrow_gain.0.0);
     params.pattern = pair(patterns.share.0, [patterns.tone_crevices.0.0, 0.0]);
     params.ploughed = Vec4::from_array(ploughed.map(|[ploughed, ..]| ploughed));
-    params.tufted = wearing(Pattern::Tufts);
-    params.toned = params.tufted + wearing(Pattern::Toned);
+    params.tufted = wearing(&|pattern| matches!(pattern, Pattern::Tufts { .. }));
+    params.toned = params.tufted + wearing(&|pattern| pattern == Pattern::Toned);
     params.furrow = Vec4::new(
         1.0 / furrows.every_m.0.0,
         furrows.dark.0.0,
@@ -751,9 +753,8 @@ mod tests {
     fn pictures_cut_from_other_packs_are_refused() {
         check_cut(&crate::map::tests::shipped_assets());
 
-        let text = crate::terrain_surface::tests::fixture_text();
-        let mut surface = TerrainSurface::parse("surface", &text).expect("the fixture surface");
-        surface.base.pattern = Pattern::Tufts;
+        let text = crate::terrain_surface::tests::grown_over_text();
+        let surface = TerrainSurface::parse("surface", &text).expect("the fixture surface");
         let slices = slices(&surface);
         assert_eq!(cut_from("base:10.0\nred\ngreen\nblue\n", &slices), Ok(()));
         for cut in [

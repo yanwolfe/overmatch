@@ -251,7 +251,7 @@ pub(super) fn setup_muzzle_assets(
     });
 }
 
-/// One palette per soil's albedo ([`crate::terrain_surface::Pack::albedo`]), made the first time a ground
+/// One palette per soil's albedo ([`crate::terrain_surface::Pack::soil`]), made the first time a ground
 /// of it gives up dust and kept while its sky lasts.
 #[derive(Resource)]
 pub(super) struct DustPalettes {
@@ -1470,7 +1470,7 @@ mod tests {
     }
 
     /// Lifted soil is the ground's own, lit like the ground it rose from: every puff's sunlit texel is the
-    /// lifting pack's albedo in the colour of the light on level ground, and its material carries that
+    /// lifting pack's soil in the colour of the light on level ground, and its material carries that
     /// light's strength as luminance per unit albedo. A mutant that keeps one shared earth palette, takes
     /// another slot's soil, drops the light's colour, or draws the dust unlit, fails. FIXTURE DATA: the
     /// map painted all over with each of its packs in turn.
@@ -1491,7 +1491,7 @@ mod tests {
                 let (texel, lit) = puff_soil(&mut app, puff);
                 assert_eq!(
                     texel,
-                    stored_linear(pack.albedo),
+                    stored_linear(pack.soil()),
                     "the puff is the ground's soil"
                 );
                 assert!(

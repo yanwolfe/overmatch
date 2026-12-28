@@ -70,7 +70,7 @@ impl PrintResponse {
 }
 
 /// How readily one ground type gives up dust to a muzzle blast (view only, `vfx::muzzle`). What colour the
-/// dust is stands with the pack ([`crate::terrain_surface::Pack::albedo`]). The domain is
+/// dust is stands with the pack ([`crate::terrain_surface::Pack::soil`]). The domain is
 /// [`GroundTypes::parse`]'s.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,7 +97,7 @@ pub(crate) struct StrikeResponse {
 /// One painted ground's part in a strike, per [`GroundTypes::strike_sources`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StrikeSource {
-    /// Its soil's, when dry.
+    /// Its soil's, when dry ([`crate::terrain_surface::Pack::soil`]).
     pub(crate) albedo: Vec3,
     pub(crate) sparks: bool,
 }
@@ -362,7 +362,7 @@ impl GroundTypes {
             (
                 weights[slot] * ground.strike.lifted.value,
                 StrikeSource {
-                    albedo: packs[slot].albedo,
+                    albedo: packs[slot].soil(),
                     sparks: ground.strike.sparks.value,
                 },
             )
@@ -738,7 +738,7 @@ mod tests {
         for (slot, (share, soil)) in table.strike_sources(weights).into_iter().enumerate() {
             let (lifted, sparks) = given[packs[slot].ground.as_str()];
             assert_eq!(share, weights[slot] * lifted, "slot {slot}");
-            assert_eq!(soil.albedo, packs[slot].albedo, "slot {slot}");
+            assert_eq!(soil.albedo, packs[slot].soil(), "slot {slot}");
             assert_eq!(soil.sparks, sparks, "slot {slot}");
         }
     }

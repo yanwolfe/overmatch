@@ -33,7 +33,7 @@
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
 #
 # Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but one kind: a ground
-# pack that grows straw (`pattern: Tufts`). How light and dark such ground lies is the map's own picture
+# pack that grows straw (`Tufts`). How light and dark such ground lies is the map's own picture
 # (`derived/terrain_straw.png`), so the scan's marks come off it first (`scripts/visuals/even_scan.py`):
 # nothing else covers them, and they would stand in rows, one a repeat.
 #
@@ -62,7 +62,8 @@ sys.path.insert(0, "scripts/prop")
 import ron
 surface = ron.load(sys.argv[1])
 def cut(pack):
-    straw = pack["pattern"][0] == ron.Call("Tufts", ())
+    pattern = pack["pattern"][0]
+    straw = isinstance(pattern, dict) and pattern["__struct__"] == "Tufts"
     return "{}:{}".format(pack["pack"], float(pack["authored_m"][0])) if straw else pack["pack"]
 print(*map(cut, [surface["base"], *surface["layers"]]))
 PY

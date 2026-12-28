@@ -72,8 +72,8 @@ pub(crate) struct Pack {
     /// The ground type the pack is: a key into `assets/terrain/ground_types.ron`, whose
     /// `GroundTypes::parse` refuses a table lacking it.
     pub(crate) ground: String,
-    /// The ground's mean albedo when dry, linear: on the ground, in the dust and the soil it gives up and
-    /// in a pond that mirrors it.
+    /// The mean albedo of what lies on top when dry, linear: on the ground, in its straw and in a pond that
+    /// mirrors it. What it gives up is [`Self::soil`].
     pub(crate) albedo: Vec3,
     /// What the picture's linear albedo is multiplied by, so that its mean is [`Self::albedo`]: a scan
     /// brings its detail, the map says what colour its earth is.
@@ -82,11 +82,22 @@ pub(crate) struct Pack {
     /// slow a ground is stands in its ground type.
     pub(crate) holds_water: f32,
     /// What is left of the pack's albedo when it is soaked, 0..=1: the one statement of how far damp
-    /// darkens this soil, on the ground and off it ([`crate::terrain_blend::damp_gain`]).
+    /// darkens this ground and what it gives up ([`crate::terrain_blend::damp_gain`]).
     pub(crate) damp_albedo: f32,
     pub(crate) pattern: Pattern,
     /// The share of the match's snow (`view/sky/`) that is left on this ground, 0..=1.
     pub(crate) keeps_snow: f32,
+}
+
+impl Pack {
+    /// The mean albedo when dry, linear, of the earth that a strike or a muzzle blast lifts from this
+    /// ground.
+    pub(crate) fn soil(&self) -> Vec3 {
+        match self.pattern {
+            Pattern::Tufts { soil } => soil.0.0,
+            Pattern::Plain | Pattern::Furrows { .. } | Pattern::Toned => self.albedo,
+        }
+    }
 }
 
 /// What a scan a few metres wide cannot show of a ground.
@@ -104,7 +115,10 @@ pub(crate) enum Pattern {
     },
     /// Grown over: last year's grass stands in tufts and lies light or dark, where the map's picture of its
     /// straw says.
-    Tufts,
+    Tufts {
+        /// The mean albedo of the earth under the grass when dry.
+        soil: Sourced<Albedo>,
+    },
     /// Bare, but dry or damp as the grass beside it is: light or dark where the same picture says.
     Toned,
 }
@@ -277,6 +291,12 @@ pub(crate) mod tests {
         format!("(base: {base}, layers: [{red}, {green}, {blue}],{look})")
     }
 
+    /// FIXTURE DATA: [`fixture_text`], its base grown over on soil of albedo (0.1, 0.2, 0.3).
+    pub(crate) fn grown_over_text() -> String {
+        let grass = r#"(Tufts(soil: ((0.1, 0.2, 0.3), Taste("fixture"))),"#;
+        fixture_text().replacen("(Plain,", grass, 1)
+    }
+
     /// THE SHIPPED SURFACE IS ADMITTED, and every pack it names has the folder whose `cc.txt`
     /// carries the pack's attribution and authored size.
     #[test]
@@ -291,6 +311,15 @@ pub(crate) mod tests {
                 pack.pack
             );
         }
+    }
+
+    /// GRASS COVERS EARTH: a grown-over ground gives up what lies under it, any other its own colour. The
+    /// dust and the thrown soil read this; a mutant that hands them the grass throws straw. FIXTURE DATA.
+    #[test]
+    fn a_grown_over_ground_gives_up_the_earth_under_it() {
+        let surface = TerrainSurface::parse("f.ron", &grown_over_text()).expect("the fixture");
+        assert_eq!(surface.base.soil(), Vec3::new(0.1, 0.2, 0.3));
+        assert_eq!(surface.layers[0].soil(), surface.layers[0].albedo);
     }
 
     /// A PICTURE COMES OUT AT ITS GROUND'S COLOUR, whatever the scan's own: dust and thrown soil wear that

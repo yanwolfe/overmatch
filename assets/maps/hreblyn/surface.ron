@@ -15,7 +15,12 @@
         mean: ((0.4300, 0.3086, 0.2054), Measured("the mean of the scan's `diff` picture, linear")),
         holds_water: (0.22, Taste("wet ground: the share of the match's wetness this ground takes up")),
         damp_albedo: (0.59, Taste("wet ground: what is left of dead grass's albedo when it is soaked")),
-        pattern: (Tufts, Taste("ground pattern: last year's grass stands in tufts")),
+        pattern: (
+            Tufts(
+                soil: ((0.040, 0.032, 0.026), Derived("the black earth's `albedo` below: grass grows here on the soil the fields beside it are ploughed from")),
+            ),
+            Taste("ground pattern: last year's grass stands in tufts"),
+        ),
         keeps_snow: (0.75, Taste("last snow: what lies between the tufts, less than on open soil")),
     ),
     // In the mask's channel order: layer i is mask channel i. The base and then these are the slices of

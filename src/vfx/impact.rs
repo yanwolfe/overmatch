@@ -1108,13 +1108,14 @@ mod tests {
         assert_eq!(billboards(&mut app), 0, "no ground material was lifted");
     }
 
-    /// The game's damage-model view consumes the ground's own colour and strike share, never its
+    /// The game's damage-model view consumes the ground's own soil and strike share, never its
     /// muzzle share. FIXTURE: every ground's strike share replaced, with no sparks stated so the powder
-    /// read stands alone; the map painted all over with its base pack, then with its first layer.
+    /// read stands alone; the map painted all over with its base pack, then with its second layer, of
+    /// another soil.
     #[test]
     fn ground_powder_density_and_colour_follow_the_authored_response() {
-        let [base, layer, ..] = crate::terrain_surface::surface().packs();
-        for (amount, mask, pack) in [(0.25, Vec3::ZERO, base), (1.0, Vec3::X, layer)] {
+        let [base, _, layer, _] = crate::terrain_surface::surface().packs();
+        for (amount, mask, pack) in [(0.25, Vec3::ZERO, base), (1.0, Vec3::Y, layer)] {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();
             for ground in table.types.values_mut() {
@@ -1138,7 +1139,7 @@ mod tests {
             let image = world.resource::<Assets<Image>>().get(&family.lut).unwrap();
             let data = image.data.as_ref().unwrap();
             let texel = (image.texture_descriptor.size.width as usize - 1) * 4;
-            let lit = pack.albedo * Sky::default().level_ground_light().colour;
+            let lit = pack.soil() * Sky::default().level_ground_light().colour;
             let expected = lit
                 .to_array()
                 .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -1422,8 +1423,8 @@ mod tests {
         let lifts = [0.4, 0.8];
         let [base, layers @ ..] = crate::terrain_surface::surface().packs();
         let (channel, layer) = (layers.into_iter().enumerate())
-            .find(|(_, layer)| layer.ground != base.ground && layer.albedo != base.albedo)
-            .expect("the map has a layer whose ground and colour are not the base's");
+            .find(|(_, layer)| layer.ground != base.ground && layer.soil() != base.soil())
+            .expect("the map has a layer whose ground and soil are not the base's");
         let mut half_layer = Vec3::ZERO;
         half_layer[channel] = 0.5;
         for (pack, lifted) in [(base, lifts[0]), (layer, lifts[1])] {
@@ -1442,7 +1443,7 @@ mod tests {
         let palettes = [base, layer].map(|pack| {
             app.world_mut()
                 .resource_scope(|world, mut palettes: Mut<DustPalettes>| {
-                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), pack.albedo)
+                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), pack.soil())
                 })
         });
         let mut seen = [false; 2];
@@ -1632,7 +1633,7 @@ mod tests {
     /// earth palette or a constant opacity fails here. FIXTURE: a map all of its base pack.
     #[test]
     fn the_ground_scar_takes_the_grounds_resolved_colour_and_share() {
-        let struck = crate::terrain_surface::surface().base.albedo;
+        let struck = crate::terrain_surface::surface().base.soil();
         for amount in [0.25, 1.0] {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();

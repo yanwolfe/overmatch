@@ -1,6 +1,6 @@
 // The ground-type table: physical traction and motion resistance, and cosmetic prints and dust.
 // `src/ground_types.rs` says what each field is, its unit and its domain. A map's `surface.ron` names the
-// type each of its packs is and the colour of its soil (`albedo`). Every value stands with its label and
+// type each of its packs is and the colour of its soil. Every value stands with its label and
 // its reason.
 //
 // terrain_solver_friction is the explicit Avian solid-body stand-in, not track grip.
