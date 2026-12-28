@@ -1,6 +1,7 @@
 // The yard before the Garage's doors (`src/garage/yard.rs`): one mesh, the ground and the painted card
-// that stands where it ends. The ground's light is painted too, for an eye at the room's rear; what this
-// adds is the night mirrored in the puddles, which moves with the eye and the rain.
+// that stands where it ends, seen through the doorway alone. The ground's light is painted too, for an eye
+// at the room's rear; what this adds is the night mirrored in the puddles, which moves with the eye and the
+// rain.
 //
 // `uv` is the ground's place on its picture; a `uv.y` of 2 marks the card, whose own place on the night's
 // picture is where it stands. Light is cd/m2 until the last line.
@@ -12,13 +13,14 @@ import super::garage_outside::{across_a_pixel, in_room, random};
 struct YardParams {
     // The card, metres: its left edge, width, foot and height.
     card: vec4<f32>,
+    // The doorway's left and right jamb and its top, and from there to the card, metres.
+    doorway: vec3<f32>,
+    far: f32,
     // Metres on the card, across and up, over which rough water runs the mirrored night together.
     smear: vec2<f32>,
     // Metres between falling drops, for two sizes of ring, and drops a second in each such square.
     ring_cells: vec2<f32>,
     ring_rates: vec2<f32>,
-    // Metres from the doorway to the card.
-    far: f32,
     // cd/m2 of full white in the ground's picture and in the night's.
     yard_white: f32,
     night_white: f32,
@@ -83,7 +85,8 @@ fn ripples(at: vec2<f32>, far: f32, dip: f32) -> vec2<f32> {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let at = in_room(in.world_position.xyz);
-    let ray = at - in_room(view.world_position);
+    let eye = in_room(view.world_position);
+    let ray = at - eye;
     let look = normalize(ray);
     // What the pictures' mips are chosen by comes first, since what follows branches: `level` is where
     // still water would mirror the card, for a rough one's own places jitter.
@@ -93,6 +96,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let level_down = dpdy(level);
     let night = textureSample(night_texture, picture_sampler, kept_on(on_the_card(at.xz))).rgb;
     let ground = textureSample(yard_texture, picture_sampler, in.uv);
+    // An eye that looks in past a wall would see it beside the room and over it.
+    if at.y < 0.0 {
+        let through = eye + ray * (eye.y / (eye.y - at.y));
+        if through.x < params.doorway.x || through.x > params.doorway.y || through.z > params.doorway.z {
+            discard;
+        }
+    }
     if in.uv.y > 1.5 {
         return vec4(night * params.night_white * view.exposure, 1.0);
     }

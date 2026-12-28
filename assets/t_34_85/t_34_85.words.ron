@@ -23,8 +23,9 @@
         "Engine_Deck": (
             name: "Engine deck",
             pieces: [
-                ["Deck_Louvres", "Hull_Deck_Centre", "Hull_Deck_Fan_Cover", "Hull_Deck_Inner", "Hull_Deck_Side_L",
-                 "Hull_Deck_Side_R"],
+                ["Deck_Louvres", "Hull_Deck_Centre", "Hull_Deck_Fan_Cover", "Hull_Deck_Inner"],
+                ["Hull_Deck_Side_L"],
+                ["Hull_Deck_Side_R"],
             ],
         ),
         "Engine_Hatch": (name: "Engine hatch", pieces: [["Engine_Hatch"]]),
@@ -76,7 +77,9 @@
         "Turret_Fans": (
             name: "Turret ventilators",
             pieces: [
-                ["Turret_Fan_Cover_L", "Turret_Fan_Cover_R", "Turret_Fan_Mounts"],
+                ["Turret_Fan_Cover_L"],
+                ["Turret_Fan_Cover_R"],
+                ["Turret_Fan_Mounts"],
             ],
         ),
         "Turret_Front": (

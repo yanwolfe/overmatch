@@ -2,7 +2,7 @@
 
 bl.sh yard_bake.py <work folder> <out> <stage>, from the copies export.sh leaves in the work folder
 
-  ground   the fan of ground the walk can see, and the light on it. Leaves ground.npz
+  ground   the fan of ground seen from beside the tank, and the light on it. Leaves ground.npz
   night    the painted card: houses, the land past the fan, the sky. Leaves night.npz
   files    the three pictures, and yard.json for export_room.py's `write`; reads no scene
 Places are the room's; light is in cd/m2. In both light pictures row 0 is v 0: the doorway, and the card's foot. The scene is never saved.
@@ -25,9 +25,9 @@ EYE = YARD["seen_from"]
 # Resolution: 9,000 triangles; a 10 cm ridge keeps its shape and hides the water behind it.
 COLUMNS, ROWS = 90, 50
 # Resolution: as many rows as columns, for the eye looks along the mud: across, a texel is at most a pixel at 1080p from
-# the walk's rear; along, a pixel spans three or four, and with half the rows the tread marks run together.
+# the hall's rear; along, a pixel spans three or four, and with half the rows the tread marks run together.
 GROUND = (1024, 1024)
-# Resolution: a texel is at most a pixel at 1080p from the walk's rear.
+# Resolution: a texel is at most a pixel at 1080p from the hall's rear.
 NIGHT = (2048, 512)
 RAIN = (512, 1024)
 # Resolution: rays a texel; nothing takes the grain out, so the ground's light needs more than the lightmap's.

@@ -1,5 +1,5 @@
 // A capture plan (`dev_capture::plan::CapturePlan`): every tank of the lineup in each of its years in
-// the Garage, from the place it opens at (a stop with no `eye`) and from the walk's two rear corners,
+// the Garage, from the place it opens at (a stop with no `eye`) and from the hall's two rear corners,
 // then five swaps for `SPIKE_FRAME_COST` to time, one of them to another year, and a last frame that
 // ends the run. One new to the lineup needs stops and frames of its own here. Hidden and silent, with
 // no matchmaker to ask:

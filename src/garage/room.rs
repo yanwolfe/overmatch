@@ -1,11 +1,11 @@
-//! The Garage's room: the numbers it is made, lit, laid out and walked by ([`FILE`], which says what
+//! The Garage's room: the numbers it is made, lit, laid out and looked at by ([`FILE`], which says what
 //! each means), and its lamps. It stands at the world's origin, in `render_policy`'s Garage channel.
 //!
 //! The files beside it were made from its `baked` block and a few files more ([`Files`]), and are refused
 //! when one of those is another now.
 //!
 //! The file is written in the axes of the room's Blender scene, which its header explains. Places
-//! become the game's as they are read ([`Place`]); the tank's place, the walk and the yard are kept in the
+//! become the game's as they are read ([`Place`]); the tank's place, the hall and the yard are kept in the
 //! file's axes and turned by their readers ([`in_game`], `assets/shaders/garage_outside.wesl`).
 
 use std::collections::BTreeMap;
@@ -26,20 +26,21 @@ const FILES: &str = "assets/garage/baked.ron";
 /// What makes [`FILES`] and all it names.
 const EXPORT: &str = "scripts/garage/export.sh";
 /// Resolution: Bevy ends a lamp's light at this distance, metres. Far enough past the room to take
-/// at most a fiftieth of it anywhere on the walk.
+/// at most a fiftieth of it anywhere in the hall.
 const LAMP_RANGE: f32 = 45.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Room {
     baked: Baked,
+    /// How much of a [`How::Baked`] lamp's own light the tank gets as well, by the lamp's name.
+    over_tank: BTreeMap<String, Sourced<Part>>,
     pub(super) exposure_ev100: Sourced<Finite>,
     pub(super) glow: BTreeMap<String, Glow>,
     pub(super) rain: Rain,
     pub(super) puddles: Puddles,
     pub(super) stand: Stand,
-    pub(super) opening: Sourced<(f32, f32, f32)>,
-    pub(super) drag: Sourced<(Positive, Positive)>,
+    pub(super) eye: Sight,
 }
 
 /// All that `scripts/garage/export.sh` reads of the file. What the game has no use for is held to
@@ -50,7 +51,8 @@ struct Baked {
     lamps: Vec<Lamp>,
     night: Night,
     place: Sourced<Spot>,
-    walk: Walk,
+    hall: Hall,
+    view: View,
     yard: Yard,
     rain: RainPicture,
 }
@@ -75,7 +77,8 @@ struct Lamp {
 enum How {
     /// Lit by the game, shadowed, at full strength inside `full` degrees across.
     Live { full: Sourced<Positive> },
-    /// Whole in the room's files. The tank gets only what comes back off the room ([`Bounce`]).
+    /// Whole in the room's files. The tank gets what comes back off the room ([`Bounce`]), and the lamp's
+    /// own light as far as `over_tank` says.
     Baked,
 }
 
@@ -89,17 +92,22 @@ struct Night {
     indoors: Sourced<Part>,
 }
 
-/// In metres and degrees.
+/// In metres.
 #[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Walk {
+pub(super) struct Hall {
     pub(super) x: Sourced<Span>,
     pub(super) y: Sourced<Span>,
-    pub(super) height: Sourced<Span>,
+    pub(super) eaves: Sourced<Positive>,
+}
+
+/// In metres.
+#[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct View {
     pub(super) looks_at: Sourced<Place>,
-    clear: Sourced<Positive>,
-    pub(super) lens: Sourced<Positive>,
-    pub(super) widest: Sourced<Positive>,
+    pub(super) farthest: Sourced<Positive>,
+    pub(super) lowest: Sourced<Positive>,
 }
 
 /// In metres.
@@ -113,6 +121,7 @@ pub(super) struct Yard {
     right: Sourced<(f32, f32)>,
     pub(super) card_x: Sourced<Span>,
     pub(super) card_z: Sourced<Span>,
+    skirt: Sourced<Positive>,
     seen_from: Sourced<Place>,
     glint: Sourced<Positive>,
     rim: Sourced<Part>,
@@ -180,6 +189,19 @@ pub(super) struct Stand {
     pub(super) half_width: Sourced<Positive>,
     pub(super) ahead: Sourced<Positive>,
     pub(super) height: Sourced<Positive>,
+}
+
+/// In metres and degrees.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Sight {
+    pub(super) opening: Sourced<(f32, f32, f32)>,
+    pub(super) lens: Sourced<Positive>,
+    pub(super) nearest: Sourced<Positive>,
+    pub(super) steepest: Sourced<Positive>,
+    /// Round and over.
+    pub(super) turn: Sourced<Positives>,
+    pub(super) zoom: Sourced<Positive>,
 }
 
 /// What `scripts/garage/export.sh` wrote with its files: what they were made from, and what only it
@@ -321,7 +343,8 @@ impl Baked {
             lamps,
             night,
             place,
-            walk,
+            hall,
+            view,
             yard,
             rain,
         } = self;
@@ -329,7 +352,8 @@ impl Baked {
             ("lamps", *lamps == then.lamps),
             ("night", *night == then.night),
             ("place", *place == then.place),
-            ("walk", *walk == then.walk),
+            ("hall", *hall == then.hall),
+            ("view", *view == then.view),
             ("yard", *yard == then.yard),
             ("rain", *rain == then.rain),
         ]
@@ -369,16 +393,23 @@ impl Stand {
     }
 }
 
+impl Hall {
+    /// Whether a point over `at`, in the file's plan, is between the walls.
+    pub(super) fn holds(&self, at: Vec2) -> bool {
+        self.x.0.holds(at.x) && self.y.0.holds(at.y)
+    }
+}
+
 impl Room {
     /// The point `height` metres over the tank's place, in the game's axes.
     pub(super) fn over(&self, height: f32) -> Vec3 {
         in_game(self.baked.place.0.0.x, self.baked.place.0.0.y, height)
     }
 
-    /// The corner of a box round a tank on the stand that crowds the walk, in the file's plan. From the
-    /// stand's place the box reaches `ahead` the way the tank faces, `astern` behind it and
+    /// The corner of a box round a tank on the stand that is in a wall or past it, in the file's plan. From
+    /// the stand's place the box reaches `ahead` the way the tank faces, `astern` behind it and
     /// `half_width` to each side, metres.
-    pub(super) fn crowding_corner(&self, ahead: f32, astern: f32, half_width: f32) -> Option<Vec2> {
+    pub(super) fn corner_outside(&self, ahead: f32, astern: f32, half_width: f32) -> Option<Vec2> {
         let nose = self.stand.turned() * Vec3::NEG_Z;
         let nose = Vec2::new(nose.x, -nose.z);
         let side = nose.perp() * half_width;
@@ -386,17 +417,15 @@ impl Room {
             .into_iter()
             .flat_map(|end| [end + side, end - side])
             .map(|corner| self.baked.place.0.0 + corner)
-            .find(|&corner| self.crowds_the_walk(corner))
+            .find(|&corner| !self.hall().holds(corner))
     }
 
-    /// Whether a tank with a point over `at`, in the file's plan, ends nearer the walk than
-    /// `baked.walk.clear`.
-    pub(super) fn crowds_the_walk(&self, at: Vec2) -> bool {
-        self.walk().inside(at) < self.walk().clear.0.0
+    pub(super) fn hall(&self) -> &Hall {
+        &self.baked.hall
     }
 
-    pub(super) fn walk(&self) -> &Walk {
-        &self.baked.walk
+    pub(super) fn view(&self) -> &View {
+        &self.baked.view
     }
 
     pub(super) fn yard(&self) -> &Yard {
@@ -441,24 +470,38 @@ impl Room {
                 return Err(format!("{name}: aims at its own place"));
             }
         }
+        let is_baked = |lamp: &Lamp| matches!(lamp.how, How::Baked);
+        for name in self.over_tank.keys() {
+            if !(self.baked.lamps.iter()).any(|lamp| lamp.name == *name && is_baked(lamp)) {
+                return Err(format!(
+                    "over_tank: {name:?} is no Baked lamp of baked.lamps"
+                ));
+            }
+        }
         let lit_by = &self.rain.lit_by;
-        let walk = self.walk();
+        let (eye, view) = (&self.eye, self.view());
+        let looks_at = in_file(view.looks_at.0.0);
         for (holds, fault) in [
             (
                 (self.baked.lamps.iter()).any(|lamp| lamp.name == *lit_by),
                 "rain.lit_by must name one of baked.lamps",
             ),
             (
-                walk.lens.0.0 < 180.0,
-                "baked.walk.lens must be under 180 degrees",
+                eye.lens.0.0 < 180.0 && eye.steepest.0.0 < 90.0,
+                "eye.lens must be under 180 degrees, eye.steepest under 90",
             ),
             (
-                walk.inside(in_file(walk.looks_at.0.0).truncate()) > 0.0,
-                "baked.walk.looks_at must lie inside the walk",
+                eye.nearest.0.0 < view.farthest.0.0,
+                "eye.nearest must be under baked.view.farthest",
             ),
             (
-                super::eye::Eye::on(walk, self.opening.0).is_some(),
-                "opening must lie on the walk: on an edge of its x and y, between its heights",
+                self.hall().holds(looks_at.truncate()) && looks_at.z > view.lowest.0.0,
+                "baked.view.looks_at must lie in the hall, over baked.view.lowest",
+            ),
+            (
+                super::eye::Eye::within(self, eye.opening.0).is_some(),
+                "eye.opening must lie from eye.nearest to baked.view.farthest off \
+                 baked.view.looks_at, over baked.view.lowest",
             ),
         ] {
             if !holds {
@@ -466,10 +509,10 @@ impl Room {
             }
         }
         let (ahead, half_width) = (self.stand.ahead.0.0, self.stand.half_width.0.0);
-        if let Some(corner) = self.crowding_corner(ahead, 0.0, half_width) {
+        if let Some(corner) = self.corner_outside(ahead, 0.0, half_width) {
             return Err(format!(
-                "stand.ahead and stand.half_width reach {corner:.2} of the plan, nearer the walk than \
-                 baked.walk.clear; move the walk or the tank's place"
+                "stand.ahead and stand.half_width reach {corner:.2} of the plan, outside baked.hall; \
+                 move the tank's place"
             ));
         }
         Ok(())
@@ -508,10 +551,15 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Flow::Lobby), light_lamps);
 }
 
+/// A lamp of the room's files is there for the tank. The room has its light already and gets only its gleam, which
+/// a lightmap cannot hold. It throws no shadow: see `over_tank` in the file.
 fn light_lamps(mut commands: Commands) {
-    for lamp in &get().baked.lamps {
-        let How::Live { full } = &lamp.how else {
-            continue; // It shines from the room's files.
+    let room = get();
+    for lamp in &room.baked.lamps {
+        let (live, full, share) = match (&lamp.how, room.over_tank.get(&lamp.name)) {
+            (How::Live { full }, _) => (true, full.0.0, 1.0),
+            (How::Baked, Some(share)) => (false, 0.0, share.0.0),
+            (How::Baked, None) => continue,
         };
         commands.spawn((
             Name::new(lamp.name.clone()),
@@ -519,13 +567,14 @@ fn light_lamps(mut commands: Commands) {
             LightProfile::GarageLamp,
             SpotLight {
                 color: color(black_body(lamp.kelvin.0)).into(),
-                intensity: lamp.lumens.0.0,
+                intensity: lamp.lumens.0.0 * share,
                 range: LAMP_RANGE,
                 radius: lamp.radius.0.0,
-                inner_angle: full.0.0.to_radians() / 2.0,
+                inner_angle: full.to_radians() / 2.0,
                 outer_angle: lamp.cone.0.0.to_radians() / 2.0,
                 // Whatever the player's Shadow distance: it is the sun's alone, OFF included.
-                shadow_maps_enabled: true,
+                shadow_maps_enabled: live,
+                affects_lightmapped_mesh_diffuse: live,
                 ..default()
             },
             Transform::from_translation(lamp.place.0.0).looking_at(lamp.aim.0.0, Vec3::Y),
@@ -564,6 +613,51 @@ mod tests {
         }
     }
 
+    /// The tank gets the light of a lamp that is there and is not the game's already: whoever renames a lamp or
+    /// makes it `Live` reads it here, and not from a tank gone dark or lit twice. Mutant: `check` without it.
+    #[test]
+    fn a_lamp_over_the_tank_is_one_the_files_hold() {
+        let file = include_str!("../../assets/garage/room.ron");
+        let shipped: Room = from_shipped_str(FILE, file).unwrap_or_else(|error| panic!("{error}"));
+        let named = |live: bool| {
+            let mut lamps = shipped.baked.lamps.iter();
+            let lamp = lamps.find(|lamp| matches!(lamp.how, How::Live { .. }) == live);
+            lamp.expect("the room has both kinds").name.as_str()
+        };
+        for (name, stands) in [
+            (named(false), true),
+            (named(true), false),
+            ("No lamp", false),
+        ] {
+            let mut room: Room = from_shipped_str(FILE, file).expect("read above");
+            let share = *(shipped.over_tank.values().next()).expect("the shipped lamp");
+            room.over_tank = [(name.to_owned(), share)].into();
+            assert_eq!(room.check().is_ok(), stands, "{name}: {:?}", room.check());
+        }
+    }
+
+    /// The room is lit once by each lamp: one that its files hold whole adds no light to the floor beside the
+    /// tank, which would show as a patch, and draws no shadow map, which a weak graphics card would pay for. The
+    /// work lamps, of which the files hold only the bounce, do both. Mutants: either flag the same for all.
+    #[test]
+    fn a_lamp_the_files_hold_lights_the_room_no_second_time() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world
+            .run_system_once(light_lamps)
+            .expect("it needs nothing");
+        let mut lamps = world.query::<(&Name, &SpotLight)>();
+        let mut held = 0;
+        for (name, light) in lamps.iter(&world) {
+            let live = !get().over_tank.contains_key(name.as_str());
+            assert_eq!(light.affects_lightmapped_mesh_diffuse, live, "{name}");
+            assert_eq!(light.shadow_maps_enabled, live, "{name}");
+            held += usize::from(!live);
+        }
+        assert_eq!(held, get().over_tank.len(), "a lamp over the tank is dark");
+    }
+
     /// The room's files were made from the exporter's lists as they are. Whoever edits the lists relies on
     /// it: the game carries none of them, so a wall left out or a surface changed without an export would
     /// go unseen. Mutant: a list edited alone.
@@ -575,23 +669,23 @@ mod tests {
         assert_eq!(unchanged(sources, repository), Ok(()));
     }
 
-    /// A tank turned on the stand is kept off the walk by the corners of its box, which come nearer an
-    /// edge than its ends and sides do. The player relies on it: a hull that crowds the walk comes into
-    /// the eye. Mutant: a box measured along the tank's two centre lines.
+    /// A tank turned on the stand is kept off the walls by the corners of its box, which come nearer to one
+    /// than its ends and sides do: the player sees no hull in a wall. Mutant: a box measured along the
+    /// tank's two centre lines.
     #[test]
-    fn a_turned_tank_is_kept_off_the_walk_by_its_corners() {
+    fn a_turned_tank_is_kept_off_the_walls_by_its_corners() {
         let file = include_str!("../../assets/garage/room.ron");
         let square = "faces: (180.0";
         assert!(file.contains(square), "fixture: {square}");
-        // FIXTURE: 4 m before the place, 5 m behind and 2.2 m to each side stand square in the
-        // shipped room. Turned by 20 degrees a stern corner lies 5 sin 20 + 2.2 cos 20 = 3.78 m
-        // aside of the place, where the walk's edge is 3.2 m off, while the middles of that side
-        // and end lie 2.07 m and 1.71 m aside.
-        for (faces, crowds) in [(square, false), ("faces: (200.0", true)] {
+        // FIXTURE: 4 m before the place, 7 m behind and 2.2 m to each side stand square in the
+        // shipped room. Turned by 20 degrees a stern corner lies 7 sin 20 + 2.2 cos 20 = 4.46 m
+        // aside of the place, where the wall is 4.16 m off, while the middles of that side and end
+        // lie 2.07 m and 2.39 m aside.
+        for (faces, outside) in [(square, false), ("faces: (200.0", true)] {
             let room: Room = from_shipped_str(FILE, &file.replacen(square, faces, 1))
                 .unwrap_or_else(|error| panic!("{error}"));
-            let corner = room.crowding_corner(4.0, 5.0, 2.2);
-            assert_eq!(corner.is_some(), crowds, "{faces}: {corner:?}");
+            let corner = room.corner_outside(4.0, 7.0, 2.2);
+            assert_eq!(corner.is_some(), outside, "{faces}: {corner:?}");
         }
     }
 }

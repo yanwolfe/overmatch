@@ -122,8 +122,8 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
-/// The root spans the window and lets the room show through: what of it no panel covers, a drag takes
-/// the room by ([`garage::drag`]).
+/// The root spans the window and lets the room show through: what of it no panel covers is the hand's to
+/// look round by ([`garage::BareRoom`]).
 pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
     commands
         .spawn((
@@ -136,7 +136,6 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
                 ..default()
             },
         ))
-        .observe(garage::drag)
         .with_children(|screen| {
             spawn_upper(screen, &fonts);
             garage::spawn_switch(screen, &fonts);

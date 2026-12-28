@@ -7,6 +7,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
+use super::eye::Eye;
 use super::stand::{OnStand, set_down};
 use crate::battle_mode::Lineup;
 use crate::flow::Flow;
@@ -181,76 +182,107 @@ fn strip(
     }
 }
 
-/// The switch between the tank and its armour.
+/// The row of the switch between the tank and its armour, and the button that resets the view.
 #[derive(Component)]
 struct Switch;
 
-/// A side of it: a click there shows this.
+/// What a click there does.
 #[derive(Component, Clone, Copy)]
-struct Side(Shown);
+enum Press {
+    Show(Shown),
+    ResetView,
+}
 
 pub(crate) fn spawn_switch(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     let (look, button) = (&look::get().switch, &overlay::get().action_button);
     let padding = look.side_padding_px.0.0;
     let round = BorderRadius::all(Val::Px(button.radius_px.0));
-    screen
-        .spawn((
-            Switch,
+    let pill = |row: &mut ChildSpawnerCommands, presses: &[(Press, &str)]| {
+        row.spawn((
             Node {
-                align_self: AlignSelf::Center,
-                margin: UiRect::bottom(Val::Px(look.above_strip_px.0.0)),
                 padding: UiRect::all(Val::Px(look.padding_px.0.0)),
                 border_radius: round,
                 ..default()
             },
             BackgroundColor(MODAL_BG),
         ))
-        .with_children(|switch| {
-            for (shows, label) in [(Shown::Tank, "TANK"), (Shown::Armour, "ARMOUR")] {
-                switch
-                    .spawn((
-                        Side(shows),
-                        Hovered::default(),
-                        Node {
-                            padding: UiRect::axes(Val::Px(padding.x), Val::Px(padding.y)),
-                            border_radius: round,
-                            ..default()
-                        },
-                        BackgroundColor(Color::NONE),
-                    ))
-                    .observe(press)
-                    .with_child((
-                        Text::new(label),
-                        font(&fonts.hud, button.label_px.0),
-                        TextColor(TEXT_DIM),
-                    ));
+        .with_children(|pill| {
+            for &(does, label) in presses {
+                pill.spawn((
+                    does,
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(Val::Px(padding.x), Val::Px(padding.y)),
+                        border_radius: round,
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                ))
+                .observe(press)
+                .with_child((
+                    Text::new(label),
+                    font(&fonts.hud, button.label_px.0),
+                    TextColor(TEXT_DIM),
+                ));
             }
+        });
+    };
+    screen
+        .spawn((
+            Switch,
+            Pickable::IGNORE,
+            Node {
+                align_self: AlignSelf::Center,
+                margin: UiRect::bottom(Val::Px(look.above_strip_px.0.0)),
+                column_gap: Val::Px(look.gap_px.0.0),
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            pill(
+                row,
+                &[
+                    (Press::Show(Shown::Tank), "TANK"),
+                    (Press::Show(Shown::Armour), "ARMOUR"),
+                ],
+            );
+            pill(row, &[(Press::ResetView, "RESET VIEW")]);
         });
 }
 
-fn press(click: On<PointerClick>, sides: Query<&Side>, mut shown: ResMut<Shown>) {
-    if click.button == PointerButton::Primary
-        && let Ok(side) = sides.get(click.entity)
-    {
-        shown.set_if_neq(side.0);
+fn press(
+    click: On<PointerClick>,
+    presses: Query<&Press>,
+    mut shown: ResMut<Shown>,
+    mut eye: ResMut<Eye>,
+) {
+    if click.button != PointerButton::Primary {
+        return;
+    }
+    match *(presses.get(click.entity)).expect("each button is observed by itself") {
+        Press::Show(what) => {
+            shown.set_if_neq(what);
+        }
+        Press::ResetView => *eye = Eye::opening(),
     }
 }
 
 fn refresh_switch(
     shown: Res<Shown>,
-    mut sides: Query<(&Side, &Hovered, &Children, &mut BackgroundColor)>,
+    mut presses: Query<(&Press, &Hovered, &Children, &mut BackgroundColor)>,
     mut words: Query<&mut TextColor>,
 ) {
     let on = overlay::color(overlay::get().lobby.button_srgba);
-    for (side, hovered, children, mut ground) in &mut sides {
-        let (fill, ink) = match (side.0 == *shown, hovered.get()) {
+    for (press, hovered, children, mut ground) in &mut presses {
+        let is_on = matches!(press, Press::Show(what) if what == &*shown);
+        let (fill, ink) = match (is_on, hovered.get()) {
             (true, _) => (on, TEXT),
             (false, true) => (Color::NONE, TEXT),
             (false, false) => (Color::NONE, TEXT_DIM),
         };
         ground.set_if_neq(BackgroundColor(fill));
         for &word in children {
-            let mut word = words.get_mut(word).expect("a side holds its word alone");
+            let mut word = words.get_mut(word).expect("a button holds its word alone");
             word.set_if_neq(TextColor(ink));
         }
     }

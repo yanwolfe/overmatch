@@ -27,6 +27,8 @@ pub(super) struct Reading {
     pub(super) plate: usize,
     /// The line, from where it goes into that plate.
     pub(super) sight: Ray3d,
+    /// Level, the way the eye faces: a line straight down has no way of its own.
+    pub(super) ahead: Vec3,
     /// How thick the plate is there.
     pub(super) plain: f32,
     /// How much of it the line passes before it comes out into the open.
@@ -35,12 +37,13 @@ pub(super) struct Reading {
 
 impl Reading {
     /// `None` where `line` meets no steel.
-    fn of(plates: &Plates, line: Ray3d) -> Option<Self> {
+    fn of(plates: &Plates, line: Ray3d, ahead: Vec3) -> Option<Self> {
         let passages = plates.along(line);
         let (plate, first) = passages.first()?;
         Some(Self {
             plate: *plate,
             sight: Ray3d::new(line.get_point(first.enters), line.direction),
+            ahead,
             plain: plates.0[*plate].thickness(line, first)?,
             seen: first.matter,
         })
@@ -225,10 +228,10 @@ pub(super) struct Hand<'w, 's> {
 }
 
 impl Hand<'_, '_> {
-    /// The plates that stand there and the line of sight through the mouse, in the tank's own frame. `None`
-    /// while the mouse is no pointer at the armour: the tank is shown, a panel lies under it, it is out of
-    /// the window or it turns the room.
-    fn points(&self) -> Option<(&Plates, Ray3d)> {
+    /// The plates that stand there, the line of sight through the mouse and [`Reading::ahead`], in the
+    /// tank's own frame. `None` while the mouse is no pointer at the armour: the tank is shown, a panel lies
+    /// under it, it is out of the window or it moves the eye.
+    fn points(&self) -> Option<(&Plates, Ray3d, Vec3)> {
         if *self.shown == Shown::Tank || !self.rooms.iter().any(DirectlyHovered::get) {
             return None;
         }
@@ -240,7 +243,8 @@ impl Hand<'_, '_> {
         let direction = Dir3::new(own.transform_vector3(*line.direction))
             .expect("a tank stands unscaled, so a direction keeps its length");
         let line = Ray3d::new(own.transform_point3(line.origin), direction);
-        Some((self.armour.of(kind), line))
+        let ahead = own.transform_vector3(Vec3::Y.cross(*eye.right()));
+        Some((self.armour.of(kind), line, ahead))
     }
 }
 
@@ -253,7 +257,7 @@ pub(super) fn read(
 ) {
     let reading = hand
         .points()
-        .map(|(plates, line)| Reading::of(plates, line));
+        .map(|(plates, line, ahead)| Reading::of(plates, line, ahead));
     let now = match reading {
         Some(Some(reading)) => Some(reading),
         Some(None) => {

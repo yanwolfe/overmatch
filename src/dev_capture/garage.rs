@@ -13,6 +13,8 @@
 use std::collections::VecDeque;
 
 use bevy::camera::RenderTarget;
+use bevy::input::mouse::MouseScrollUnit;
+use bevy::input::touch::TouchPhase;
 use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
@@ -87,7 +89,8 @@ fn admit(stop: &plan::GarageStop, lineup: &Lineup) -> Result<Stop, String> {
         None => Eye::opening(),
         Some(place) => Eye::at(place).ok_or_else(|| {
             format!(
-                "garage at {} s: eye {place:?} is off the room's walk; name a place on it",
+                "garage at {} s: no player looks from eye {place:?}; `eye` and `baked.view` in \
+                 assets/garage/room.ron say how near, far, high and low they can",
                 stop.at
             )
         })?,
@@ -164,6 +167,12 @@ fn move_hand(
         }
         plan::Hand::Press => PointerAction::Press(PointerButton::Primary),
         plan::Hand::Release => PointerAction::Release(PointerButton::Primary),
+        plan::Hand::Wheel(notch) => PointerAction::Scroll {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: notch,
+            phase: TouchPhase::Moved,
+        },
     };
     let location = Location {
         target,

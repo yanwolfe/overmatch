@@ -71,6 +71,7 @@ pub(super) fn colour(srgb: Srgb, share: f32) -> Color {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SwitchLook {
+    pub(super) gap_px: Sourced<Positive>,
     pub(super) above_strip_px: Sourced<Positive>,
     pub(super) padding_px: Sourced<Positive>,
     pub(super) side_padding_px: Sourced<Positives>,

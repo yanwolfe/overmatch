@@ -26,9 +26,25 @@ FURNITURE = [
 ]
 GROUPS = {"building": BUILDING, "furniture": FURNITURE}
 SHIPS = ["building"]        # the furniture stays behind: the room is built without it first
+# ---- where each thing that goes out hangs or stands: the game does not draw a side the eye is past. The floor is always there
+SIDES = {
+    "left": ["Side wall left", "Window 1", "Window 2", "Crew door", "Blind behind the crew door", "Crew door lamp", "Crew door lamp head"],
+    "right": ["Side wall right", "Window 3", "Window 4"],
+    "back": ["Back wall", "Back gable", "Back door", "Blind behind the back door"],
+    "front": ["Front wall left", "Front wall right", "Front wall above door", "Front gable", "Door lintel"],
+    "roof": ["Roof left", "Roof right", *run("Roof truss", 4), "Roof purlins", "Hall lamp", "Hall lamp flex", "Bench lamp", "Bench lamp flex",
+             "Seat lamp", "Seat lamp head"],
+    "floor": ["Workshop floor", "Rails", "Work lamp left", "Work lamp left head", "Work lamp right", "Work lamp right head"],
+}
+
+
+def side(name):
+    return next(s for s, names in SIDES.items() if name in names)
+
+
 # ---- what stays behind, and why
 LEFT_OUT = {
-    "Door leaf left": "seen in 0.15 % of a picture at most", "Door leaf right": "seen in 0.15 % of a picture at most",
+    "Door leaf left": "outside, all but unseen", "Door leaf right": "outside, all but unseen",
     "Door stop left": "outside", "Door stop right": "outside",
     "Door lamp": "outside, never seen", "Door lamp head": "outside, never seen",
     "Yard work lamp": "outside, never seen", "Yard work lamp head": "outside, never seen",
@@ -38,14 +54,6 @@ LEFT_OUT = {
 }
 LEFT_OUT_COLLECTIONS = {"Yard": "yard_bake.py paints it", "Tank": "the game brings the tank"}
 
-# ---- places that differ from the scene's, so nothing stands in the walk; a lamp and its body follow room.ron instead
-ON_THE_BENCH = ["Oil can", "Oil tin", "Hammer", "Spanner", "Pipe wrench", "Toolbox", "Crowbar", "Tray of bolts"]
-MOVED = {           # metres; each just clears 0.4 m, but for the drum: against the front wall it cannot, so it takes the corner
-    "Oil drum 1": (1.23, -.05, 0), "Oil drum 2": (-.06, 0, 0), "Oil drum 3": (-.11, 0, 0), "Coals": (0, 0, -.06),
-    "Chain hoist": (.12, 0, 0), "Pillar drill": (-.04, 0, 0), "Vice": (-.12, 0, 0),
-    "Workbench": (-.03, 0, 0), **{n: (-.03, 0, 0) for n in ON_THE_BENCH},
-}
-
 # ---- dark boards the exporter adds on the walls' outer faces, so no slit round a side door looks out: corners
 BLINDS = {
     "Blind behind the crew door": [(-4.71, 3.4, 0), (-4.71, 4.6, 0), (-4.71, 4.6, 2.15), (-4.71, 3.4, 2.15)],
@@ -54,7 +62,8 @@ BLINDS = {
 
 # ---- what is cut away before anything else: (axis, keep from, keep to)
 HALL = [(0, -4.70, 5.60), (1, 0.30, 14.0)]       # out to the side walls' outer faces, where the roof meets them
-CUT_AWAY = {"Roof left": HALL, "Roof right": HALL, "Rails": [(1, 0.0, 99)]}
+CUT_AWAY = {"Roof left": HALL, "Roof right": HALL, "Rails": [(1, 0.0, 99)],
+            "Work lamp left": [(0, -4.30, 99)], "Work lamp right": [(0, -99, 5.20)]}      # their cables, at the wall
 
 # ---- the scene's materials -> what the game sees.
 # A pack's name: the game binds that pack; the UV counts its repeats and the vertex colour tints it.

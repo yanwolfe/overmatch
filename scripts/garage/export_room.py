@@ -11,7 +11,7 @@ Five stages, each a few minutes and one after the other, so Blender's queue is n
   write    the files, with the yard's ground and numbers from yard_bake.py
 The scene is never saved.
 """
-import bmesh, bpy, hashlib, json, math, os, random, subprocess, sys, time
+import bmesh, bpy, hashlib, itertools, json, math, os, random, subprocess, sys, time
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
@@ -65,7 +65,10 @@ def sort_objects():
     gone = [n for n in [*listed, *lamps, *parts.LEFT_OUT] if n not in D.objects]
     if gone:
         stop("listed, but not in the scene: " + ", ".join(gone), "take the name out of parts.py or room.ron, or rename it there")
-    return [(n, g) for g, names in GROUPS.items() for n in names]
+    out = [(n, g) for g, names in GROUPS.items() for n in names]
+    if lost := [n for n, _ in out if sum(n in names for names in parts.SIDES.values()) != 1]:
+        stop("on no side of the hall, or on two: " + ", ".join(lost), "name each once in parts.SIDES: where it hangs or stands")
+    return out
 
 
 def blinds():
@@ -83,8 +86,8 @@ def blinds():
 
 
 def moves():
-    """How far each object goes from its place in the scene: a lamp's body follows its lamp."""
-    out = {n: Vector(v) for n, v in parts.MOVED.items()}
+    """How far each lamp's body goes from its place in the scene: it follows its lamp."""
+    out = {}
     for l in SPEC["lamps"]:
         far = Vector(l["place"]) - D.objects[l["name"] + " light"].matrix_world.translation
         for n in (l["name"], l["name"] + " head", l["name"] + " flex"):
@@ -298,59 +301,79 @@ def gather(todo, known):
     return heap, models
 
 
-# ---------------------------------------------------------------- what the walk sees
-def path(step):
-    """The rectangle the eye walks, one point every `step` metres."""
-    (x0, x1), (y0, y1) = SPEC["walk"]["x"], SPEC["walk"]["y"]
-    out = []
-    for a, b in (((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0)), ((x0, y0), (x1, y0))):
-        n = max(1, round(math.dist(a, b) / step))
-        out += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(n)]
+# ---------------------------------------------------------------- what the eye sees
+def sides_drawn(eye):
+    """The sides of the hall the game draws for an eye there: `Side::drawn` in src/garage/building.rs."""
+    (x0, x1), (y0, y1) = SPEC["hall"]["x"], SPEC["hall"]["y"]
+    x, y, z = eye
+    walls = {"left": x > x0, "right": x < x1, "front": y > y0, "back": y < y1}
+    return frozenset(["floor", *(s for s, on in walls.items() if on), *(["roof"] if all(walls.values()) and z < SPEC["hall"]["eaves"] else [])])
+
+
+def hall_eyes(step):
+    """Places all through the hall, up to `step` metres apart."""
+    low, high = SPEC["view"]["lowest"], SPEC["hall"]["eaves"]
+    axis = lambda a, b: np.linspace(a, b, math.ceil((b - a) / step) + 1)
+    clear = .05     # of the walls: the game draws nothing nearer to the eye
+    (x0, x1), (y0, y1) = SPEC["hall"]["x"], SPEC["hall"]["y"]
+    return [Vector(p) for p in itertools.product(axis(x0 + clear, x1 - clear), axis(y0 + clear, y1 - clear), axis(low, high - clear))]
+
+
+def eyes():
+    """Places the player can look from: in the hall, and round it as far as the eye goes."""
+    about, far, low = Vector(SPEC["view"]["looks_at"]), SPEC["view"]["farthest"], SPEC["view"]["lowest"]
+    out = hall_eyes(1.8)
+    for off in (far * .6, far):
+        for over in (0, .35, .8, 1.3):
+            for k in range(16):
+                a = math.tau * k / 16
+                e = about + off * Vector((math.cos(a) * math.cos(over), math.sin(a) * math.cos(over), math.sin(over)))
+                e.z = max(e.z, low)
+                out.append(e)
     return out
 
 
-def eyes(step, heights):
-    lo, hi = SPEC["walk"]["height"]
-    return [Vector((x, y, lo + (hi - lo) * k / (heights - 1))) for x, y in path(step) for k in range(heights)]
-
-
-def tree_of(heap):
-    return BVHTree.FromPolygons(heap.co.tolist(), heap.tri.tolist(), all_triangles=True)
+def tree_of(heap, rows=slice(None)):
+    return BVHTree.FromPolygons(heap.co.tolist(), heap.tri[rows].tolist(), all_triangles=True)
 
 
 def seen(heap):
-    """Which triangles any eye on the walk, or a live lamp, can see. One seen only from behind was wound the wrong way
+    """Which triangles any eye, or a live lamp, can see. One seen only from behind was wound the wrong way
     and is turned, so its light is baked on the side that shows. What nothing sees stays in the bake, only not in the
     file."""
     a, b, c = (heap.co[heap.tri[:, k]] for k in range(3))
     n = np.cross(b - a, c - a)
     area = np.linalg.norm(n, axis=1) / 2
     n /= np.maximum(area[:, None] * 2, 1e-12)
-    (x0, x1), (y0, y1), (z0, z1) = (SPEC["walk"][k] for k in ("x", "y", "height"))
-    lights = [Vector(l["place"]) for l in SPEC["lamps"] if l["live"]]
-    corners = np.array([(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)] + [tuple(p) for p in lights])
-    toward = np.stack([((p - a) * n).sum(1) for p in corners], 1)
-    tree = tree_of(heap)
-    look = eyes(1.6, 3) + lights
-    random.Random(5).shuffle(look)
+    side = np.array([parts.side(o) for o in heap.names])[heap.obj]
+    by = {}
+    for e in eyes():
+        by.setdefault(sides_drawn(e), []).append(e)
+    by[frozenset(parts.SIDES)] += [Vector(l["place"]) for l in SPEC["lamps"] if l["live"]]
     few = [(1 / 3, 1 / 3, 1 / 3), (.9, .05, .05), (.05, .9, .05), (.05, .05, .9)]
     many = few + [(.5, .5, 0), (0, .5, .5), (.5, 0, .5), (.6, .2, .2), (.2, .6, .2), (.2, .2, .6)]
-
-    def meets(t, side):
-        nt = Vector(n[t]) * side
-        for e in look:
-            if (e - Vector(a[t])).dot(nt) <= 1e-4:
-                continue
-            for u, v, w in many if area[t] > .004 else few:
-                d = Vector(a[t] * u + b[t] * v + c[t] * w) - e
-                far = d.length
-                hit = tree.ray_cast(e, d / far, far + .01)
-                if hit[2] in (None, t) or hit[3] > far - 2e-4:
-                    return True
-        return False
-    real = area > 1e-9
-    front = np.array([bool(real[t]) and toward[t].max() > 1e-4 and meets(t, 1) for t in range(len(a))])
-    back = np.array([bool(real[t]) and toward[t].min() < -1e-4 and meets(t, -1) for t in range(len(a))])
+    front, back = np.zeros(len(a), bool), np.zeros(len(a), bool)
+    for drawn, look in by.items():
+        rows = np.nonzero(np.isin(side, list(drawn)) & (area > 1e-9))[0]
+        tree = tree_of(heap, rows)
+        random.Random(5).shuffle(look)
+        places = np.array([tuple(e) for e in look])
+        for k, t in enumerate(rows):
+            off = (places - a[t]) @ n[t]
+            for found, facing in ((front, off > 1e-4), (back, off < -1e-4)):
+                if found[t]:
+                    continue
+                for i in np.nonzero(facing)[0]:
+                    for u, v, w in many if area[t] > .004 else few:
+                        d = Vector(a[t] * u + b[t] * v + c[t] * w) - look[i]
+                        far = d.length
+                        hit = tree.ray_cast(look[i], d / far, far + .01)
+                        if hit[2] in (None, k) or hit[3] > far - 2e-4:
+                            found[t] = True
+                            break
+                    if found[t]:
+                        break
+        say(f"{len(look)} eyes that see {', '.join(sorted(drawn))}: {int((front | back).sum())} triangles so far")
     turned = back & ~front
     for k in ("tri", "nor", "uv", "local"):
         v = getattr(heap, k)
@@ -359,64 +382,50 @@ def seen(heap):
     return front | back
 
 
-def check_clear(heap):
-    """Nothing within `clear` of the eye, anywhere on its walk."""
-    tree, near = tree_of(heap), {}
-    lo, hi = SPEC["walk"]["height"]
-    limit = SPEC["walk"]["clear"]
-    for x, y in path(.05):
-        for k in range(27):
-            e = Vector((x, y, lo + (hi - lo) * k / 26))
-            for p, _, i, d in tree.find_nearest_range(e, limit):
-                name = heap.names[heap.obj[i]]
-                if d < near.get(name, (9,))[0]:
-                    near[name] = (d, e, p)
-    if near:
-        TROUBLE.extend((f"nearer than {limit} m to the walk:",
-             *(f"  {n}: {d:.2f} m, at {tuple(round(c, 2) for c in p)} from an eye at {tuple(round(c, 2) for c in e)}"
-               for n, (d, e, p) in sorted(near.items(), key=lambda q: q[1][0])),
-             "move it: a lamp by its `place` in room.ron, anything else by parts.MOVED"))
+OPENINGS = ("Window ", "Crew door", "Back door", "Blind ")       # what stands in a wall's holes, with the crew door's lamp
+
+
+def check_hall(heap):
+    """`hall` in room.ron ends where a wall, with its piers and lintel, stands nearest to the tank. An eye nearer to the wall than
+    that would be behind a pier the game still draws."""
+    for side, axis, end, nearest in (("left", 0, 0, max), ("right", 0, 1, min), ("front", 1, 0, max), ("back", 1, 1, min)):
+        walls = [i for i, n in enumerate(heap.names) if n in parts.SIDES[side] and not n.startswith(OPENINGS)]
+        face, told = nearest(heap.co[heap.tri[np.isin(heap.obj, walls)], axis].ravel()), SPEC["hall"]["xy"[axis]][end]
+        if abs(face - told) > .002:
+            TROUBLE.append(f"hall.{'xy'[axis]} in room.ron says {told} for the {side} wall, whose nearest face is at {face:.3f}")
 
 
 def check_sightlines(heap):
-    """Each look that leaves the room leaves by the doorway and lands on the yard the bake covers."""
-    tree, yard, walk = tree_of(heap), SPEC["yard"], SPEC["walk"]
-    centre = Vector(SPEC["walk"]["looks_at"])
-    up = math.tan(math.radians(walk["lens"] / 2))
-    (x0, x1, top), wide = yard["doorway"], walk["widest"]
-    holes, short, out_of = {}, {}, 0
-    for e in eyes(.4, 3):
-        f = (centre - e).normalized()
-        r = f.cross(Vector((0, 0, 1))).normalized()
-        u = r.cross(f)
-        for i in range(96):
-            for j in range(54):
-                d = f + r * (((i + .5) / 48 - 1) * up * wide) + u * (((j + .5) / 27 - 1) * up)
-                if tree.ray_cast(e, d)[0] is not None:
-                    continue
-                t = -e.y / d.y if d.y < 0 else -1
-                p = e + d * t
-                if t < 0 or not (x0 <= p.x <= x1 and -.03 <= p.z <= top + .02):
-                    holes.setdefault(tuple(round(c, 1) for c in e), d)
-                    continue
-                out_of += 1
-                g = e + d * (-e.z / d.z) if d.z < 0 else None
-                far = -g.y if g is not None and g.y < 0 else (0 if g is not None and g.y >= 0 else 9e9)
-                if yard["near"] <= -(g.y if g is not None else -9e9) < yard["far"]:
-                    ok = yard["left"][0] + yard["left"][1] * max(far, 0) <= g.x <= yard["right"][0] + yard["right"][1] * max(far, 0)
-                    q = g
-                else:
-                    q = e + d * (-(yard["far"] + e.y) / d.y)
-                    ok = yard["card_x"][0] <= q.x <= yard["card_x"][1] and yard["card_z"][0] <= q.z <= yard["card_z"][1]
-                if not ok:
-                    short.setdefault(tuple(round(c, 1) for c in q), e)
-    show = lambda found: [f"  {k} and {v}" for k, v in [(k, tuple(round(c, 2) for c in v)) for k, v in found.items()][:6]]
+    """Each look that leaves the hall leaves by the doorway and lands on the yard."""
+    tree, yard = tree_of(heap), SPEC["yard"]
+    (x0, x1, top), skirt = yard["doorway"], yard["skirt"]
+    looks = 3000
+    level = 1 - 2 * (np.arange(looks) + .5) / looks         # a spiral from straight up to straight down
+    turn, out = np.arange(looks) * math.pi * (3 - math.sqrt(5)), np.sqrt(1 - level ** 2)
+    ways = [Vector(w) for w in np.stack([out * np.cos(turn), out * np.sin(turn), level], 1)]
+    holes, short, out_of, eyes_there = {}, {}, 0, hall_eyes(1.2)
+    for e in eyes_there:
+        for d in ways:
+            if tree.ray_cast(e, d)[0] is not None:
+                continue
+            g = e + d * (-e.z / d.z) if d.z < 0 else None
+            if g is not None and 0 <= g.y <= -yard["near"] and yard["left"][0] <= g.x <= yard["right"][0]:
+                continue        # the mud on the sill
+            p = e + d * (-e.y / d.y) if d.y < 0 else None
+            if p is None or not (x0 <= p.x <= x1 and -.03 <= p.z <= top + .02):
+                holes.setdefault(tuple(round(c, 1) for c in e), d)
+                continue
+            out_of += 1
+            q = e + d * (-(yard["far"] + e.y) / d.y)
+            if q.z > skirt or abs(q.x) > skirt:
+                short.setdefault(tuple(round(c, 1) for c in q), e)
+    show = lambda found: [f"  {k} and {v}" for k, v in [(k, tuple(round(c, 2) for c in v)) for k, v in found.items()][:12]]
     if holes:
-        TROUBLE.extend((f"{len(holes)} places on the walk look out through a hole; the eye and its look:", *show(holes),
+        TROUBLE.extend((f"{len(holes)} of {len(eyes_there)} places in the hall look out through a hole; the eye and its look:", *show(holes),
              "a wall, pane or roof is missing: put it on parts.BUILDING, or narrow parts.CUT_AWAY"))
     if short:
-        TROUBLE.extend((f"{len(short)} looks through the doorway miss the yard; where, and the eye:", *show(short),
-             "widen `yard` in room.ron and bake the yard again, or narrow `walk`"))
+        TROUBLE.extend((f"{len(short)} looks through the doorway go over or beside the yard; where, and the eye:", *show(short),
+             "widen `yard.skirt` in room.ron"))
     say("sightlines:", out_of, "looks leave by the doorway,", len(short), "of them miss the yard")
 
 
@@ -926,7 +935,7 @@ def stand():
         room.shine(l).visible_camera = False
     room.night_sky({**SPEC["night"], "seen": 1}, scene)     # the camera stands for the tank's faces, which get the whole sky
     c = put_camera()
-    scene.camera, c.location, c.rotation_euler = c, (*SPEC["place"], SPEC["walk"]["looks_at"][2]), (math.pi / 2, 0, 0)
+    scene.camera, c.location, c.rotation_euler = c, (*SPEC["place"], SPEC["view"]["looks_at"][2]), (math.pi / 2, 0, 0)
     c.data.type, c.data.panorama_type, c.data.clip_start = "PANO", "EQUIRECTANGULAR", .02
     a = rendered(size, os.path.join(WORK, "around.exr"))
     up, turn = ((np.arange(n) + .5) / n - .5 for n in size[::-1])
@@ -966,51 +975,54 @@ def ron_text(v, deep=0):
 
 
 def outside():
-    """The yard's ground with the card behind it, whose corners carry v = 2, and the quad in the doorway that rain is drawn
-    on. The game gives each its material, by its name. v runs as the pictures' rows do."""
+    """The yard's ground with its skirts and the card behind it, whose corners carry v = 2, and the quad in the doorway that
+    rain is drawn on. The game gives each its material, by its name. v runs as the pictures' rows do."""
     z, y = np.load(os.path.join(WORK, "ground.npz")), SPEC["yard"]
     at, uv, tri = z["at"], z["uv"], z["tri"]
+    for u, to in ((0, -y["skirt"]), (1, y["skirt"])):       # past the doorway, each edge goes on to the side
+        edge = np.nonzero((uv[:, 0] == u) & (at[:, 1] <= 0))[0]
+        end = len(at) + np.arange(len(edge))
+        at, uv = np.concatenate([at, np.column_stack([np.full(len(edge), to), at[edge, 1:]])]), np.concatenate([uv, uv[edge]])
+        a, b = (end, edge) if u == 0 else (edge, end)
+        a, b, c, d = a[:-1], b[:-1], b[1:], a[1:]
+        tri = np.concatenate([tri, np.stack([a, c, b], -1), np.stack([a, d, c], -1)])
     quad = lambda xs, zs, out: [(xs[a], -out, zs[b]) for a, b in ((0, 0), (0, 1), (1, 1), (1, 0))]       # faces the room
     first, (x0, x1, top) = len(at), y["doorway"]        # the quad goes a little into the sill and the lintel
+    card = quad((-y["skirt"], y["skirt"]), (y["card_z"][0], y["skirt"]), y["far"])
     return {
-        "yard": (np.concatenate([at, quad(y["card_x"], y["card_z"], y["far"])]), np.concatenate([uv, np.full((4, 2), 2)]),
+        "yard": (np.concatenate([at, card]), np.concatenate([uv, np.full((4, 2), 2)]),
                  np.concatenate([tri, [(first, first + 1, first + 2), (first, first + 2, first + 3)]])),
         "rain": (np.array(quad((x0, x1), (-.05, top + .02), 0)), np.array([(0, 0), (0, 1), (1, 1), (1, 0)]), np.array([(0, 1, 2), (0, 2, 3)])),
     }
 
 
 def write_glb(heap, names, colour, light, gains, pictures):
-    """One mesh a material in each group, under the group's own node; the yard's two beside them."""
+    """One mesh a material in each side of the hall, by whose name the game knows the side; the yard's two are the front's."""
     for o in list(bpy.context.scene.collection.all_objects):
         o.select_set(False)
     out, draws = [], []
-    group = np.array([next(g for g, l in GROUPS.items() if n in l) for n in heap.names])[heap.obj]
+    side = np.array([parts.side(n) for n in heap.names])[heap.obj]
     made = {}
-    for g in GROUPS:
-        root = D.objects.new(g, None)
-        bpy.context.scene.collection.objects.link(root)
-        out.append(root)
-        for n in sorted(set(names[group == g])):
+    for g in parts.SIDES:
+        for n in sorted(set(names[side == g])):
             if n not in made:
                 made[n] = game_material(n, gains, pictures)
-            on = np.nonzero((group == g) & (names == n))[0]
+            on = np.nonzero((side == g) & (names == n))[0]
             me = mesh_of(heap, on, f"{g} {n}", [made[n]], np.zeros(len(on)))
             uv_layer(me, "UVMap", heap.uv[on])
             uv_layer(me, "light", light[on])
             me.uv_layers.active = me.uv_layers["UVMap"]
             paint(me, colour[on])
-            o = put(me)
-            o.parent = root
-            out.append(o)
+            out.append(put(me))
             draws.append((g, n, len(on)))
     for n, (at, uv, tri) in outside().items():
-        me = D.meshes.new(n)
+        me = D.meshes.new(f"front {n}")
         me.from_pydata(at.tolist(), [], tri.tolist())
         me.polygons.foreach_set("use_smooth", [True] * len(tri))
         me.materials.append(D.materials.new(n))
         uv_layer(me, "UVMap", np.column_stack([uv[:, 0], 1 - uv[:, 1]])[tri.ravel()])      # the file's v runs down
         out.append(put(me))
-        draws.append(("outside", n, len(tri)))
+        draws.append(("front", n, len(tri)))
     for o in out:
         o.select_set(True)
     raw = os.path.join(WORK, "room-raw.glb")
@@ -1076,13 +1088,13 @@ def shape():
     used = check_credits([D.objects[n] for n, _ in todo], known)
     heap, models = gather(todo, known)
     say(len(todo), "objects,", len(heap.tri), "triangles")
-    check_clear(heap)
+    check_hall(heap)
     check_sightlines(heap)
     free_room(heap)
     if TROUBLE:
         stop(*TROUBLE)
     keep = seen(heap)
-    say("seen from the walk:", int(keep.sum()), "triangles")
+    say("seen by an eye:", int(keep.sum()), "triangles")
     pictures = paint_picture()
     colour = stains(heap)
     names, colour, gains = worn(heap, known, colour)
@@ -1134,7 +1146,7 @@ def write():
     write_credits(known, set(z["used"].tolist()), {owner(n, known) for n in yard["used"]})
     for g, n, t in draws:
         print(f"  {g:10s} {n:28s} {t:6d}")
-    print("DRAWS", len(draws), "TRIANGLES", sum(d[2] for d in draws), {g: sum(d[2] for d in draws if d[0] == g) for g in (*GROUPS, "outside")})
+    print("DRAWS", len(draws), "TRIANGLES", sum(d[2] for d in draws), {g: sum(d[2] for d in draws if d[0] == g) for g in parts.SIDES})
     for f in (*MADE, "baked.ron", "cc.txt"):
         print("FILE", f, os.path.getsize(os.path.join(OUT, f)))
 

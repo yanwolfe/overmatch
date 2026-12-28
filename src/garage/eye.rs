@@ -1,5 +1,6 @@
-//! The Garage's eye: a camera of its own that fills the window while the start screen shows, and the
-//! walk a drag takes it on. It looks at the tank from wherever it stands.
+//! The Garage's eye: a camera of its own that fills the window while the start screen shows, and what the
+//! player's hand does with it. It turns about a point of the tank, as near or far as they like, and never
+//! under the floor. It may leave the room, which opens for it (`super::building`).
 //!
 //! The player's camera is not borrowed: its writers, its captors and its listener stay as they are,
 //! and it goes dark for as long as the Garage shows ([`hand_over`]). It stays the declared
@@ -7,116 +8,112 @@
 //! out of them.
 
 use bevy::camera::Exposure;
-use bevy::math::vec2;
+use bevy::input::mouse::MouseScrollPixelsPerLine;
 use bevy::picking::hover::DirectlyHovered;
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
+use super::Garage;
 use super::curve::CURVE;
-use super::room::{self, Walk, in_game};
+use super::room::{self, Room, in_game};
+use super::stand::Places;
 use crate::camera::window_view;
 use crate::flow::{Flow, FlowScoped};
 use crate::render_policy::CameraProfile;
 use crate::settings::Settings;
 use crate::view::PlayerView;
 
-/// Resolution: how far off an edge of the walk a place still counts as on it, metres.
-const ON_THE_WALK: f32 = 1e-3;
+/// Resolution: metres before the eye from which things are drawn, close enough to look at a bolt.
+const NEAR: f32 = 0.05;
 
-/// Where the eye stands on the walk, kept from one visit to the next.
+/// Where the eye is, kept from one visit to the next.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Eye {
-    /// Metres round the rectangle, growing to the eye's own right.
-    along: f32,
-    height: f32,
+    /// The point it turns about and looks at, in the game's axes.
+    about: Vec3,
+    /// Radians round that point, growing to the eye's own right, and over it.
+    round: f32,
+    over: f32,
+    /// Metres from it.
+    off: f32,
+}
+
+impl Eye {
+    /// The place the Garage first opens at.
+    pub(crate) fn opening() -> Self {
+        Self::at(room::get().eye.opening.0).expect("`Room::check` refuses an opening out of reach")
+    }
+
+    /// The eye at a place `(x, y, z)` of the room's file, turned to the point it looks at as the Garage opens;
+    /// `None` where no hand can bring it.
+    pub(crate) fn at(place: (f32, f32, f32)) -> Option<Self> {
+        Self::within(room::get(), place)
+    }
+
+    pub(super) fn within(room: &Room, (x, y, z): (f32, f32, f32)) -> Option<Self> {
+        let about = room.view().looks_at.0.0;
+        let (out, off) = (in_game(x, y, z) - about).normalize_and_length();
+        let eye = Self {
+            about,
+            round: out.x.atan2(out.z),
+            over: out.y.asin(),
+            off,
+        };
+        let reach = room.eye.nearest.0.0..=room.view().farthest.0.0;
+        (reach.contains(&off) && eye.held(room) == eye).then_some(eye)
+    }
+
+    /// Kept from standing on its head and off the floor, by rising round its point.
+    fn held(self, room: &Room) -> Self {
+        let steepest = room.eye.steepest.0.0.to_radians();
+        let to_the_floor = (self.about.y - room.view().lowest.0.0) / self.off;
+        let lowest = -to_the_floor.min(1.0).asin();
+        Self {
+            over: self.over.clamp(lowest.max(-steepest), steepest),
+            ..self
+        }
+    }
+
+    pub(super) fn pose(self) -> Transform {
+        let eye = self.held(room::get());
+        let turned = Quat::from_euler(EulerRot::YXZ, eye.round, -eye.over, 0.0);
+        Transform::from_translation(eye.about + turned * Vec3::Z * eye.off).with_rotation(turned)
+    }
+
+    /// As a hand turns the tank that draws by `drawn`, in shares of the window's height.
+    fn turned(self, drawn: Vec2) -> Self {
+        let room = room::get();
+        let turn = drawn * room.eye.turn.0.0 * f32::to_radians(1.0);
+        let eye = self.held(room);
+        Self {
+            round: eye.round - turn.x,
+            over: eye.over + turn.y,
+            ..eye
+        }
+        .held(room)
+    }
+
+    /// The point it would turn about once a hand has drawn the tank along with it by `drawn`.
+    fn drawn_along(self, drawn: Vec2) -> Vec3 {
+        let pose = self.pose();
+        let half = (room::get().eye.lens.0.0 / 2.0).to_radians().tan();
+        self.about + (pose.up() * drawn.y - pose.right() * drawn.x) * (2.0 * half * self.off)
+    }
+
+    fn nearer(self, notches: f32) -> Self {
+        let room = room::get();
+        let off = self.off * (-notches * room.eye.zoom.0.0).exp();
+        Self {
+            off: off.clamp(room.eye.nearest.0.0, room.view().farthest.0.0),
+            ..self
+        }
+    }
 }
 
 /// The eye's camera.
 #[derive(Component)]
 pub(super) struct EyeCamera;
-
-impl Eye {
-    /// The place the Garage first opens at.
-    pub(crate) fn opening() -> Self {
-        Self::at(room::get().opening.0).expect("the room's data refuses an opening off the walk")
-    }
-
-    /// The eye at a place `(x, y, z)` of the room's file; `None` off its walk.
-    pub(crate) fn at(place: (f32, f32, f32)) -> Option<Self> {
-        Self::on(room::get().walk(), place)
-    }
-
-    pub(super) fn on(walk: &Walk, (x, y, z): (f32, f32, f32)) -> Option<Self> {
-        let heights = walk.height.0;
-        let height = (heights.low..=heights.high).contains(&z).then_some(z)?;
-        let along = walk.along(vec2(x, y))?;
-        Some(Self { along, height })
-    }
-
-    pub(super) fn pose(self) -> Transform {
-        let room = room::get();
-        let at = room.walk().place(self.along);
-        Transform::from_translation(in_game(at.x, at.y, self.height))
-            .looking_at(room.walk().looks_at.0.0, Vec3::Y)
-    }
-}
-
-impl Walk {
-    /// The rectangle's edges, in the order an eye that steps to its own right meets them.
-    fn edges(&self) -> [(Vec2, Vec2); 4] {
-        let (x, y) = (self.x.0, self.y.0);
-        let corners = [
-            vec2(x.high, y.low),
-            vec2(x.high, y.high),
-            vec2(x.low, y.high),
-            vec2(x.low, y.low),
-        ];
-        std::array::from_fn(|edge| (corners[edge], corners[(edge + 1) % 4]))
-    }
-
-    pub(super) fn length(&self) -> f32 {
-        self.edges()
-            .iter()
-            .map(|(from, to)| from.distance(*to))
-            .sum()
-    }
-
-    fn place(&self, along: f32) -> Vec2 {
-        let mut left = along.rem_euclid(self.length());
-        let edges = self.edges();
-        for (from, to) in edges {
-            let edge = from.distance(to);
-            if left <= edge {
-                return from.lerp(to, left / edge);
-            }
-            left -= edge;
-        }
-        // Rounding alone gets here: the edges sum to the length.
-        edges[0].0
-    }
-
-    fn along(&self, at: Vec2) -> Option<f32> {
-        let mut walked = 0.0;
-        for (from, to) in self.edges() {
-            let (edge, done) = (from.distance(to), from.distance(at));
-            if (done + at.distance(to) - edge).abs() <= ON_THE_WALK {
-                return Some(walked + done);
-            }
-            walked += edge;
-        }
-        None
-    }
-
-    /// How far inside the rectangle `at` lies, metres; below zero outside it.
-    pub(super) fn inside(&self, at: Vec2) -> f32 {
-        let (low, high) = (
-            vec2(self.x.0.low, self.y.0.low),
-            vec2(self.x.0.high, self.y.0.high),
-        );
-        (at - low).min(high - at).min_element()
-    }
-}
 
 /// What the lit room gives the tank and all that shines. Bevy draws a view without its maps until
 /// they are on the GPU, by other pipelines than the warm-up built, so they are made while the game
@@ -132,10 +129,13 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
+                stay_on.run_if(resource_changed::<Garage>),
                 look.run_if(resource_changed::<Eye>),
-                fit.run_if(in_state(Flow::Lobby)),
-            ),
-        );
+            )
+                .chain(),
+        )
+        .add_observer(drag)
+        .add_observer(wheel);
 }
 
 fn bounce(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
@@ -163,7 +163,11 @@ fn open(eye: Res<Eye>, settings: Res<Settings>, bounced: Res<Bounced>, mut comma
             ev100: room.exposure_ev100.0.0,
         },
         CURVE,
-        Projection::Perspective(PerspectiveProjection::default()), // `fit` sets its field.
+        Projection::Perspective(PerspectiveProjection {
+            fov: room.eye.lens.0.0.to_radians(),
+            near: NEAR,
+            ..default()
+        }),
         bounced.0.clone(),
         // The bounce is all the indirect light there is: Bevy's global 80 cd/m2 would drown a night's
         // lamps.
@@ -195,85 +199,66 @@ fn hand_over(
 }
 
 /// The start screen's root, which covers the window behind its panels: where the mouse is on no panel, it
-/// is on the room.
+/// is on the room. A drag that begins there, and the wheel there, move the eye; elsewhere they are the
+/// panel's.
 #[derive(Component)]
 #[require(DirectlyHovered)]
 pub(crate) struct BareRoom;
 
-/// A drag that begins on the [`BareRoom`] takes hold of it: drawn
-/// right, it turns right and the eye goes left; drawn down, the eye rises. One that begins on a
-/// panel is the panel's.
-pub(crate) fn drag(
+/// The hand takes hold of the tank. With the left button it turns it: drawn right, the eye goes left; drawn
+/// down, the eye rises. With the right one, or Shift held, it draws it along.
+fn drag(
     drag: On<PointerDrag>,
+    rooms: Query<(), With<BareRoom>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    (garage, places): (Res<Garage>, Res<Places>),
     mut eye: ResMut<Eye>,
 ) {
-    if drag.original_event_target() != drag.entity || drag.button != PointerButton::Primary {
+    if drag.original_event_target() != drag.entity || !rooms.contains(drag.entity) {
         return;
     }
     let Some(window) = crate::state::primary_window(windows.single()) else {
         return; // The window is closing.
     };
-    let (room, drawn) = (room::get(), drag.delta / window.height());
-    let (walk, (along, up)) = (room.walk(), room.drag.0);
-    eye.along = (eye.along - drawn.x * along.0).rem_euclid(walk.length());
-    let heights = walk.height.0;
-    eye.height = (eye.height + drawn.y * up.0).clamp(heights.low, heights.high);
+    let height = window.height();
+    if height == 0.0 {
+        return; // The window is minimised.
+    }
+    let drawn = drag.delta / height;
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    match drag.button {
+        PointerButton::Primary if !shift => *eye = eye.turned(drawn),
+        PointerButton::Primary | PointerButton::Secondary => {
+            eye.about = places.nearest(garage.tank(), eye.drawn_along(drawn));
+        }
+        PointerButton::Middle => {}
+    }
 }
 
-fn look(eye: Res<Eye>, mut cameras: Query<&mut Transform, With<EyeCamera>>) {
+/// The wheel brings the tank nearer, drawn up.
+fn wheel(
+    scroll: On<PointerScroll>,
+    rooms: Query<(), With<BareRoom>>,
+    line: Res<MouseScrollPixelsPerLine>,
+    mut eye: ResMut<Eye>,
+) {
+    if scroll.original_event_target() != scroll.entity || !rooms.contains(scroll.entity) {
+        return;
+    }
+    // A wheel that is spun tells of several notches at once.
+    let notches = scroll.to_lines(&line).y.clamp(-1.0, 1.0);
+    *eye = eye.nearer(notches);
+}
+
+/// Another tank is picked, perhaps a smaller one: the eye turns about a point of that one.
+fn stay_on(garage: Res<Garage>, places: Res<Places>, eye: ResMut<Eye>) {
+    let about = places.nearest(garage.tank(), eye.about);
+    eye.map_unchanged(|eye| &mut eye.about).set_if_neq(about);
+}
+
+pub(super) fn look(eye: Res<Eye>, mut cameras: Query<&mut Transform, With<EyeCamera>>) {
     for mut transform in &mut cameras {
         *transform = eye.pose();
-    }
-}
-
-/// Fit the eye's field to the window.
-fn fit(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mut eyes: Query<&mut Projection, With<EyeCamera>>,
-) {
-    let Some(window) = crate::state::primary_window(windows.single()) else {
-        return; // The window is closing.
-    };
-    if window.physical_height() == 0 {
-        return; // Minimised, it shows nothing.
-    }
-    let field = field(room::get().walk(), window.width() / window.height());
-    for mut lens in &mut eyes {
-        if let Projection::Perspective(now) = lens.as_ref()
-            && now.fov != field
-        {
-            *lens = Projection::Perspective(PerspectiveProjection {
-                fov: field,
-                ..now.clone()
-            });
-        }
-    }
-}
-
-/// The vertical field, radians, of a picture `aspect` times as wide as high: the file's lens, and
-/// less of it in a picture wider than the yard is cut for, whose sides would show the yard's end.
-fn field(walk: &Walk, aspect: f32) -> f32 {
-    let half = (walk.lens.0.0 / 2.0).to_radians().tan();
-    2.0 * (half * (walk.widest.0.0 / aspect).min(1.0)).atan()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// No window sees past the yard's sides, however wide, and every one the yard is cut for sees by
-    /// the file's lens. Mutant: a field that forgets the window's width.
-    #[test]
-    fn a_window_wider_than_the_yard_is_cut_for_sees_no_wider() {
-        let walk = room::get().walk();
-        let (lens, widest) = (walk.lens.0.0.to_radians(), walk.widest.0.0);
-        let across = |aspect: f32| (field(walk, aspect) / 2.0).tan() * aspect;
-        for aspect in [4.0 / 3.0, 16.0 / 9.0, widest] {
-            assert!((field(walk, aspect) - lens).abs() < 1e-5, "{aspect}");
-        }
-        for aspect in [widest * 1.01, 32.0 / 9.0, 48.0 / 9.0] {
-            assert!((across(aspect) - across(widest)).abs() < 1e-5, "{aspect}");
-        }
     }
 }

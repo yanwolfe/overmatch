@@ -105,14 +105,15 @@
             indoors: (0.3, Derived("room.ron")),
         ),
         place: ((0.0, 6.1), Derived("room.ron")),
-        walk: (
-            x: ((-3.2, 4.0), Derived("room.ron")),
-            y: ((1.2, 12.6), Derived("room.ron")),
-            height: ((1.15, 2.4), Derived("room.ron")),
+        hall: (
+            x: ((-4.16, 5.06), Derived("room.ron")),
+            y: ((0.45, 13.9), Derived("room.ron")),
+            eaves: (4.19, Derived("room.ron")),
+        ),
+        view: (
             looks_at: ((0.0, 7.1, 1.4), Derived("room.ron")),
-            clear: (0.4, Derived("room.ron")),
-            lens: (39.4, Derived("room.ron")),
-            widest: (2.4, Derived("room.ron")),
+            farthest: (15.0, Derived("room.ron")),
+            lowest: (0.2, Derived("room.ron")),
         ),
         yard: (
             doorway: ((-2.2, 2.2, 3.68), Derived("room.ron")),
@@ -122,6 +123,7 @@
             right: ((2.35, 0.69), Derived("room.ron")),
             card_x: ((-42.1, 36.6), Derived("room.ron")),
             card_z: ((-0.75, 19.95), Derived("room.ron")),
+            skirt: (2500.0, Derived("room.ron")),
             seen_from: ((0.4, 11.9, 1.8), Derived("room.ron")),
             glint: (1.25, Derived("room.ron")),
             rim: (0.65, Derived("room.ron")),
@@ -141,10 +143,10 @@
         ),
     ),
     shipped: {
-        "garage/room.glb": "f9da834803581d9094973fca3c29de4f65d4a8231ac5be3616270cd60b561755",
-        "garage/light.ktx2": "2a4636026b689c1448522ed373aa6d0a6ac1633a17a33acbce25601a737f11d1",
+        "garage/room.glb": "a007b90813cb9938a0d13a1f39bfb09fa5e0d17c255d9a89a5eacb4c875574da",
+        "garage/light.ktx2": "f3b022f13684ef2321c0edc79bc324b94243fdde78366c4a78727ffaca135bde",
         "garage/curve.ktx2": "c8ecde64f04dfc90569043bd101f14c187ecdff5f4ad69fe48b02ad98c3f8c63",
-        "garage/yard.ktx2": "654dbf733fe6eee3f221b5c7a49bc583cded167854c85ce4d6bf6bbd03a68c0b",
+        "garage/yard.ktx2": "8e9024e79d0fa3fe31fe787cdf2649acbbac56b9f2a0a6d2ee610d34dd8c9e09",
         "garage/night.ktx2": "5a4249aee8d18bf0f944b1411dc2617c32e363fb3eb8b298cc8a3b1adaa21615",
         "garage/rain.ktx2": "b86d651072cc4303580ead4f099bb2f0ac171c90b5911496b5184986d44841d6",
         "garage/whitewashed_brick/whitewashed_brick_diff.ktx2": "04c846c1590fe090b791b39bebcd4c9b2a52dc7dae46ccae33a65812c5100b54",
@@ -152,12 +154,12 @@
         "constructions/dark_planks/dark_planks_diff.ktx2": "51b385ba7d1fdf9704b6ba93782a6e8241af4ade49024ec5b1895522922aa58f",
     },
     sources: {
-        "scripts/garage/parts.py": "fbdaa67671ab8425ba577aba95c6ea45dde988290ae805d3917acc4452b703d1",
+        "scripts/garage/parts.py": "13a563155cc7968e048eb8b89bdcfff549a79125adbe98e4eff7ef5be678d7c8",
     },
     packs: {
         "whitewashed_brick": (
             maps: "garage/whitewashed_brick/whitewashed_brick",
-            gain: 0.720671,
+            gain: 0.720068,
         ),
         "concrete_floor_damaged_01": (
             maps: "garage/concrete_floor_damaged_01/concrete_floor_damaged_01",
@@ -165,16 +167,16 @@
         ),
         "dark_planks": (
             maps: "constructions/dark_planks/dark_planks",
-            gain: 1.20184,
+            gain: 1.202225,
         ),
     },
     white: (
-        yard: 10.821552,
+        yard: 10.821553,
         night: 0.263672,
     ),
     bounce: (
-        up: (0.213306, 0.107871, 0.066941),
-        level: (0.75308, 0.406638, 0.225426),
-        down: (1.308859, 0.681348, 0.299042),
+        up: (0.213274, 0.107838, 0.066928),
+        level: (0.75296, 0.406496, 0.225346),
+        down: (1.308972, 0.681237, 0.298917),
     ),
 )
