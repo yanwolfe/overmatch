@@ -129,15 +129,21 @@ fn strip_albedo(straw: StrawLanes, tone: f32, lot: f32) -> vec3<f32> {
     return mix(rotted, straw.bleached.rgb, saturate(2.0 * paleness - 1.0));
 }
 
-// The light that reaches a strip at `up` of its height, 0 its foot, over that at its tip, where straw this
-// thick hides `closed` of the ground: what stands before a tuft hides its dark foot.
-fn light_at(straw: StrawLanes, up: f32, closed: f32) -> f32 {
-    return mix(mix(straw.grey.w, 1.0, closed), 1.0, smoothstep(0.0, straw.shape.w, up));
+// How clear of the dark at its foot a strip stands at `up` of its height, 0 to 1.
+fn clear_at(straw: StrawLanes, up: f32) -> f32 {
+    return smoothstep(0.0, straw.shape.w, up);
 }
 
-// The mean of `light_at` over a strip (DERIVED: the smoothstep's mean over 0..1 is 0.6).
+// The light that reaches a strip where it stands so `clear` of the dark at its foot, over that at its tip,
+// where straw this thick hides `closed` of the ground: what stands before a tuft hides its dark foot.
+fn light_at(straw: StrawLanes, clear: f32, closed: f32) -> f32 {
+    return mix(mix(straw.grey.w, 1.0, closed), 1.0, clear);
+}
+
+// The mean of `light_at` over a straight strip, which has no joint, so that it clears evenly from foot to tip.
+// DERIVED by area: its width falls to nothing at the tip, so its middle is a third of the way up.
 fn mean_light(straw: StrawLanes, closed: f32) -> f32 {
-    return mix(mix(straw.grey.w, 1.0, closed), 1.0, 0.6);
+    return light_at(straw, 1.0 / 3.0, closed);
 }
 
 // Whether what `lot`, 0..1, stands for is pressed flat where soles have covered `trodden` of the ground.

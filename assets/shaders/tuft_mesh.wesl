@@ -13,8 +13,8 @@ import bevy_pbr::render::{
 };
 import super::placed_mesh::placed_vertex;
 import super::straw::{
-    StrawLanes, TURN, Tuft, chance, hidden, light_at, metres_along, pressed, standing, strip_albedo, toward,
-    unpacked,
+    StrawLanes, TURN, Tuft, chance, clear_at, hidden, light_at, metres_along, pressed, standing, strip_albedo,
+    toward, unpacked,
 };
 
 // The tufts of one sort on one tile, as `table::Pile` packs them: they follow each other in `tufts`.
@@ -120,8 +120,10 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let closed = hidden(straw, thick, tuft.height, metres_along(eye, up));
     // A strip always turns to the eye, so chance and not the sun says which edge is the dark one.
     let round = 1.0 + select(-straw.bend.y, straw.bend.y, lot.x < 0.5) * corner.x;
+    // As its shape straightens, so does its light: a straight strip is lit at its foot and its tip alone.
+    let clear = mix(t, clear_at(straw, t), bent);
     let albedo = strip_albedo(straw, tuft.tone, chance(own + 4u))
-        * light_at(straw, t, closed) * round;
+        * light_at(straw, clear, closed) * round;
     return Corner(at, up, albedo);
 }
 

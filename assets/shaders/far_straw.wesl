@@ -2,7 +2,8 @@
 // draws none, as the sight's. `terrain_blend.wesl` lays both of this file's laws over its ground.
 
 import super::straw::{
-    StrawLanes, chance, ending, hidden, light_at, mean_light, metres_along, pressed, standing, strip_albedo,
+    StrawLanes, chance, clear_at, ending, hidden, light_at, mean_light, metres_along, pressed, standing,
+    strip_albedo,
 };
 
 // What a view meets on its way down to a place of the ground.
@@ -123,7 +124,7 @@ fn painted_straw(
                 let off_middle = abs(beside - strip - 0.5 - lean) / mix(HALF_WIDTHS.x, HALF_WIDTHS.y, up);
                 let cover = (1.0 - smoothstep(SOFT_FROM.x, 1.0, up))
                     * (1.0 - smoothstep(SOFT_FROM.y, 1.0, off_middle));
-                let light = light_at(straw, up, hidden(straw, thick, place_m, along));
+                let light = light_at(straw, clear_at(straw, up), hidden(straw, thick, place_m, along));
                 let albedo = strip_albedo(straw, spot.b * 255.0 / 128.0, chance(own + 5u)) * light;
                 painted += (1.0 - painted.a) * cover * vec4(albedo, 1.0);
                 if painted.a > ENOUGH {
