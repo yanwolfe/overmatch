@@ -221,7 +221,7 @@ LIVERY = """\
 """
 
 WORDS = """\
-(plates: {"Turret": "Turret"})
+(parts: {"Turret": (name: "Turret", pieces: [["Turret"]])})
 """
 
 
