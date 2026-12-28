@@ -19,9 +19,9 @@ struct StrawLanes {
     // xy: the least and the most a strip leans, over its height, z: how far a tuft as a whole leans with the
     // lay, w: how far it may lean a way of its own.
     lean: vec4<f32>,
-    // x: the height from which a tuft leans less (m), y: how much faster than a straight strip a bent one
-    // rises at its foot, z: how much of its height a leaning one may lose at its tip, w: the angle over which
-    // a tuft's strips part.
+    // x: the height from which a tuft leans less (m), y: how much paler than its middle one edge of a strip is,
+    // and how much darker the other, z: how much of its height a leaning one may lose at its tip, w: the angle
+    // over which a tuft's strips part.
     bend: vec4<f32>,
     // xy: how wide a tuft's strips stand side by side, near by and where few make a tuft (m), zw: the least
     // and the tallest strip, over the tuft's height.

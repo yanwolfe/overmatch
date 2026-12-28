@@ -131,8 +131,8 @@ struct Strips {
     /// How far the tuft as a whole leans with the lay, and may lean a way of its own.
     lies: Sourced<Amount>,
     strays: Sourced<Amount>,
-    arch: Sourced<Amount>,
     droop: Sourced<Share>,
+    round: Sourced<Share>,
 }
 
 /// Strips are rotted, dry or bleached, and all between: gains over the mean albedo of the ground they grow on.
@@ -184,7 +184,7 @@ impl Look {
             lean: Vec4::new(upright, leaning, strips.lies.0.0, strips.strays.0.0),
             bend: Vec4::new(
                 strips.upright_m.0.0,
-                strips.arch.0.0,
+                strips.round.0.0,
                 strips.droop.0.0,
                 strips.fan_deg.0.0.to_radians(),
             ),
@@ -279,7 +279,7 @@ pub(crate) struct StrawLanes {
     pub(super) chance: Vec4,
     /// [`Strips`]: `xy` `lean`, `z` `lies`, `w` `strays`.
     pub(super) lean: Vec4,
-    /// `x` `upright_m`, `y` `arch`, `z` `droop`, `w` `fan_deg` in radians.
+    /// `x` `upright_m`, `y` `round`, `z` `droop`, `w` `fan_deg` in radians.
     pub(super) bend: Vec4,
     /// `xy` `foot_m`, `zw` `uneven`.
     pub(super) foot: Vec4,

@@ -34,8 +34,8 @@
         upright_m: (0.3, Taste("straw: the height from which a tuft leans less, by as much as it is taller")),
         lies: (0.16, Taste("straw: how far a tuft as a whole leans with the lay, over its height")),
         strays: (0.55, Taste("straw: how far a tuft as a whole may lean a way of its own, over its height")),
-        arch: (0.3, Taste("straw: how much faster than a straight one a bent strip rises at its foot")),
-        droop: (0.4, Taste("straw: how much of its height a strip that leans as far as it is tall may lose at its tip")),
+        droop: (0.2, Taste("straw: how much of its height a strip that leans as far as it is tall may lose at its tip")),
+        round: (0.4, Taste("straw: how much paler than its middle one edge of a strip is, and how much darker the other, so that it is no flat paper")),
     ),
     // A strip's tone runs from grey over dry to bleached, 0 to 1: `from`, more where the ground's own tone is
     // lighter, and a part by chance.

@@ -105,7 +105,7 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let t = corner.y;
     let lost = straw.bend.z * min(length(falls), 1.0) * lot.w;
     let run = t * mix(1.0, sqrt(t), bent);
-    let rise = t * (1.0 + bent * straw.bend.y * (1.0 - t) - lost * mix(1.0, t, bent));
+    let rise = t * (1.0 - lost * mix(1.0, t, bent));
     let middle = foot + height * (run * falls + rise * up);
 
     let picture_m = 2.0 * off / view.clip_from_view[1][1];
@@ -117,8 +117,10 @@ fn stood(id: u32, short: bool, corner: vec3<f32>, tile: vec2<f32>) -> Corner {
     let thick = tuft.share * select(straw.full.x, straw.full.z, short);
     let eye = (view.world_position - ground) / max(off, 1e-4);
     let closed = hidden(straw, thick, tuft.height, metres_along(eye, up));
+    // A strip always turns to the eye, so chance and not the sun says which edge is the dark one.
+    let round = 1.0 + select(-straw.bend.y, straw.bend.y, lot.x < 0.5) * corner.x;
     let albedo = strip_albedo(straw, tuft.tone, chance(own + 4u))
-        * light_at(straw, t, closed);
+        * light_at(straw, t, closed) * round;
     return Corner(at, up, albedo);
 }
 
