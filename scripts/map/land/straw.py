@@ -65,13 +65,15 @@ class Spots(NamedTuple):
     trodden: np.ndarray
     #: 1 round every prop, where no scythe comes, to 0 a step away.
     props: np.ndarray
+    #: The share of it that old grass keeps of the mud.
+    sedge: np.ndarray
 
 
-def grow(drawing, grid, ground, standing, sizes, painted, strips):
-    """The straw of the whole map. `painted` and `strips` are what `paint` returns; `sizes` holds the
+def grow(drawing, grid, ground, standing, sizes, painted, strips, sedge):
+    """The straw of the whole map. `painted`, `strips` and `sedge` are what `paint` returns; `sizes` holds the
     `Bounds` of each kind of building and prop."""
     rules = drawing.straw
-    spots = look(drawing, grid, ground, standing.props, sizes, painted, strips)
+    spots = look(drawing, grid, ground, standing.props, sizes, painted, strips, sedge)
     trail = Trail(grid, way(rules.mat, grid, spots, strips))
     tall, height_m = still_standing(drawing, grid, spots, standing, sizes, strips, trail)
     tone, earth = mat(rules.mat, grid, spots, strips, trail)
@@ -94,7 +96,7 @@ def grow(drawing, grid, ground, standing, sizes, painted, strips):
     return Straw(tall, height_m, tone, short)
 
 
-def look(drawing, grid, ground, props, sizes, painted, strips):
+def look(drawing, grid, ground, props, sizes, painted, strips, sedge):
     rules, over_deg = drawing.straw.trodden, drawing.paint.grass.over_deg
     heights = to_picture(ground.heights)
     water = to_picture((ground.water > ground.heights).astype(float))
@@ -113,7 +115,9 @@ def look(drawing, grid, ground, props, sizes, painted, strips):
     arable = clamp(fade(slope, (over_deg + within, over_deg - within)))
     fallow = arable * strips.fallow
     grass = painted["grass"]
-    return Spots(x, z, grass, heights, slope, arable, fallow, road, field, wet, pressed, beside)
+    return Spots(
+        x, z, grass, heights, slope, arable, fallow, road, field, wet, pressed, beside, sedge
+    )
 
 
 def waves(grid, shape):
@@ -146,6 +150,8 @@ def places(drawing, grid, spots, standing, sizes, strips, trail):
     yield edge.beside(spots.road_m), stands.road
     yield edge.beside(spots.field_m), stands.field
     yield edge.beside(spots.wet_m), stands.water
+    # An island in the mud is there because its grass stands: no stretch of its edge is missing.
+    yield edge.strip(spots.wet_m) * spots.sedge, stands.water
     level = spots.slope < drawing.paint.grass.over_deg
     yield edge.beside(old_border(rules.border, strips)) * level, stands.border
     steep = smooth(fade(spots.slope, rules.bank.slope_deg))
@@ -167,9 +173,13 @@ class Edge:
 
     def beside(self, metres):
         """Its share at so many metres from the edge."""
+        return self.here * self.strip(metres)
+
+    def strip(self, metres):
+        """The same if no stretch were missing."""
         inward = metres / self.width
         rises, thins = (smooth(fade(inward, pair)) for pair in (self.rules.rises, self.rules.thins))
-        return self.here * rises * thins
+        return rises * thins
 
 
 def old_border(rules, strips):

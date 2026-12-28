@@ -515,6 +515,14 @@ class Yards:
 
 
 @dataclass(frozen=True)
+class Islands:
+    from_water_m: Fade
+    hollow_m: Fade
+    stands: Range
+    ragged: list[Waves]
+
+
+@dataclass(frozen=True)
 class Mud:
     from_water_m: Fade
     water_ragged: Waves
@@ -528,6 +536,7 @@ class Mud:
     road_hollow_m: Fade
     road_ragged: Waves
     road_share: Share
+    islands: Islands
 
 
 @dataclass(frozen=True)

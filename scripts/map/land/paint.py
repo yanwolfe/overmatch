@@ -41,14 +41,15 @@ class Strips(NamedTuple):
 
 
 def paint(drawing, grid, ground, standing, sizes):
-    """Each ground's share, by its name, and the strips: TEXELS x TEXELS, row 0 in the north; at every
-    spot the shares add up to 1. `ground` holds the final heights, `sizes` the `Bounds` of each kind of prop."""
+    """Each ground's share, by its name, the strips, and what old grass keeps of the mud, which is grass among
+    the shares: TEXELS x TEXELS, row 0 in the north; at every spot the shares add up to 1. `ground` holds the
+    final heights, `sizes` the `Bounds` of each kind of prop."""
     rules = drawing.paint
     slope = grid.slope_deg(ground.heights, SLOPE_BLUR)
     hollow = over_hollow(rules, grid, ground.heights)
     wet = ground.water > ground.heights
     bed = clamp(fade(ground.road, rules.pale.bed))
-    mud = muddy(rules.mud, grid, ground, slope, hollow, wet, bed)
+    mud, sedge = muddy(rules.mud, grid, ground, slope, hollow, wet, bed)
     props = round_props((grid.x, grid.z), grid.spacing, standing.props, sizes, rules.grass.round_props_m)
     yards = lay_out(drawing, grid, standing, sizes)
     yard = yards.bare * (1 - props)
@@ -59,7 +60,7 @@ def paint(drawing, grid, ground, standing, sizes):
     strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))
     strips = strips._replace(turf=np.maximum(strips.turf, props))
     grass = grassy(rules, grid, ground, slope, hollow, strips.fallow)
-    grass = np.minimum(np.maximum(grass, yards.plots), 1 - mud - pale)
+    grass = np.minimum(np.maximum.reduce((grass, yards.plots, sedge)), 1 - mud - pale)
     strips = Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
@@ -68,7 +69,7 @@ def paint(drawing, grid, ground, standing, sizes):
     road, yard = pale * near_road, pale * (in_yard & ~near_road)
     painted = dict(zip(GROUNDS, (field, grass, road, yard, pale - road - yard, mud)))
     print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
-    return painted, strips
+    return painted, strips, to_picture(sedge)
 
 
 def to_picture(field):
@@ -162,7 +163,8 @@ def bare_slope(rules, grid, road, slope):
 
 
 def muddy(rules, grid, ground, slope, hollow, wet, bed):
-    """Mud under and round the water, in hollows, and on a road's bed only where it crosses one."""
+    """Mud under and round the water, in hollows, and on a road's bed only where it crosses one; and the old
+    grass that stands in it, on no bed."""
     water_m = grid.distance_to(wet)
     level = slope < rules.hollow_slope_deg
     shore = clamp(fade(water_m, rules.from_water_m) + grid.waves(rules.water_ragged))
@@ -170,6 +172,17 @@ def muddy(rules, grid, ground, slope, hollow, wet, bed):
     sump = clamp(fade(hollow, rules.hollow_m) + grid.waves(rules.hollow_ragged))
     sump *= level & (ground.heights < rules.hollow_under_m)
     mud = np.where(wet, 1, clamp(shore + sump)) * clamp(fade(slope, rules.slope_deg))
+    sedge = mud * islands(rules.islands, grid, water_m, hollow) * (1 - bed)
     churned = clamp(fade(hollow, rules.road_hollow_m) + grid.waves(rules.road_ragged))
     churned *= bed * level * rules.road_share
-    return np.where((bed > 0.5) & ~wet, churned, mud)
+    driven = (bed > 0.5) & ~wet
+    return np.where(driven, churned, mud - sedge), np.where(driven, 0, sedge)
+
+
+def islands(rules, grid, water_m, hollow):
+    """The share of a muddy place that old grass keeps: more of it the shallower the hollow is, and none at
+    the water."""
+    few, many = rules.stands
+    stands = few + (many - few) * clamp(fade(hollow, rules.hollow_m))
+    stands += sum(grid.waves(one) for one in rules.ragged)
+    return clamp(stands) * clamp(fade(water_m, rules.from_water_m))
