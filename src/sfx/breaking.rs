@@ -1025,7 +1025,7 @@ impl Heard {
 
 #[cfg(test)]
 mod tests {
-    use avian3d::prelude::{ColliderOf, LayerMask};
+    use avian3d::prelude::{ColliderOf, LayerMask, RigidBody};
     use bevy::ecs::system::RunSystemOnce;
 
     use super::super::studio::{Studio, peak, peaks};
@@ -1078,7 +1078,8 @@ mod tests {
                 .unwrap()
                 .share();
             let at = GlobalTransform::from_translation(at);
-            let tank = self.world.spawn((Tank, Controlled, kind, at)).id();
+            let tank = (Tank, Controlled, kind, at, RigidBody::Static);
+            let tank = self.world.spawn(tank).id();
             self.world.spawn((
                 Collider::cuboid(3.0, 2.0, 6.0),
                 CollisionLayers::new([Collides::Vehicle], LayerMask::ALL),
