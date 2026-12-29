@@ -7,8 +7,9 @@
 //! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`armour`] shows its
 //! plates in its place, [`eye`] looks at it from where the player likes, [`hand`] points and clicks at it for
 //! `tank_viewer`, which takes its layers off and tells what its parts are, and [`curve`] makes the screen's
-//! colours of what it sees. The screen's other controls are the matchmaker's (`net::matchmaking`) and
-//! `shell_choice`'s.
+//! colours of what it sees. Of the screen's controls, [`choices`] picks the tank, its variant and its paint,
+//! and [`about`] tells what is known of them; the others are the matchmaker's (`net::matchmaking`) and
+//! `shell_choice`'s. [`filled`] draws their buttons and [`popover`] closes what they open.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::borrow::Cow;
@@ -27,12 +28,15 @@ use crate::kind::{Kind, KindId};
 use crate::spec::TankSpec;
 use crate::tank::shell_load::{LoadFault, ShellLoad};
 
+mod about;
 mod armour;
 mod building;
+pub(crate) mod choices;
 mod curve;
 mod eye;
 pub(crate) mod filled;
 mod hand;
+pub(crate) mod popover;
 mod room;
 #[cfg(test)]
 mod room_tests;
@@ -82,6 +86,8 @@ pub(crate) fn plugin(app: &mut App) {
         shade::plugin,
         armour::plugin,
         filled::plugin,
+        choices::plugin,
+        popover::plugin,
         crate::tank_viewer::plugin,
     ))
     .add_systems(Update, keep.run_if(in_state(Flow::Lobby)))
@@ -150,7 +156,15 @@ pub(crate) struct Garage {
     notice: Option<Cow<'static, str>>,
 }
 
-/// To the one before or after in the lineup, or among a tank's years or paints.
+/// What a player picks of a tank: which, in which of its years, and in which of its paints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Tank,
+    Variant,
+    Paint,
+}
+
+/// To the one before or after of a [`Choice`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
     Previous,
@@ -257,30 +271,42 @@ impl Garage {
         (tanks.find(|years| years[0].id().tank == self.tank.id().tank)).expect(HELD)
     }
 
-    /// Bring the next tank `step`'s way, in the year the player last had it in.
-    pub(crate) fn step(&mut self, step: Step, lineup: &Lineup) {
-        let mut tanks = lineup.tanks();
-        let count = tanks.len();
-        let held = tanks.position(|years| years[0].id().tank == self.tank.id().tank);
-        let next = step.place(held.expect(HELD), count);
-        self.open(lineup.tanks().nth(next).expect(HELD));
-        self.unsaved = true;
+    /// The place of the picked one, and how many there are.
+    pub(crate) fn place(&self, choice: Choice, lineup: &Lineup) -> (usize, usize) {
+        let (held, count) = match choice {
+            Choice::Tank => {
+                let mut tanks = lineup.tanks();
+                let count = tanks.len();
+                let held = tanks.position(|years| years[0].id().tank == self.tank.id().tank);
+                (held, count)
+            }
+            Choice::Variant => {
+                let years = self.years_of_tank(lineup);
+                let held = years.iter().position(|kind| kind.id() == self.tank.id());
+                (held, years.len())
+            }
+            Choice::Paint => {
+                let paints = self.tank.livery().paints().len();
+                (Some(usize::from(self.paint.0)), paints)
+            }
+        };
+        (held.expect(HELD), count)
     }
 
-    /// Bring the tank in its next year `step`'s way.
-    pub(crate) fn step_year(&mut self, step: Step, lineup: &Lineup) {
-        let years = self.years_of_tank(lineup);
-        let held = years.iter().position(|kind| kind.id() == self.tank.id());
-        self.pick(&years[step.place(held.expect(HELD), years.len())]);
-    }
-
-    /// Paint the tank in the next of its paints `step`'s way.
-    pub(crate) fn step_paint(&mut self, step: Step) {
-        let paints = self.tank.livery().paints();
-        let next = step.place(usize::from(self.paint.0), paints.len());
-        let folder = self.tank.id().tank.clone();
-        self.paints.insert(folder, paints[next].name.clone());
-        self.equip();
+    /// Pick the next `step`'s way: a tank as the player last had it, or another year or paint of the one
+    /// they have.
+    pub(crate) fn step(&mut self, choice: Choice, step: Step, lineup: &Lineup) {
+        let (held, count) = self.place(choice, lineup);
+        let next = step.place(held, count);
+        match choice {
+            Choice::Tank => self.open(lineup.tanks().nth(next).expect(HELD)),
+            Choice::Variant => self.pick(&self.years_of_tank(lineup)[next]),
+            Choice::Paint => {
+                let name = self.tank.livery().paints()[next].name.clone();
+                self.paints.insert(self.tank.id().tank.clone(), name);
+                self.equip();
+            }
+        }
         self.unsaved = true;
     }
 
@@ -464,18 +490,18 @@ mod tests {
                 holds(&garage, kind);
                 garage.save();
                 holds(&Garage::kept(file.clone(), &lineup), kind);
-                garage.step_year(Step::Next, &lineup);
+                garage.step(Choice::Variant, Step::Next, &lineup);
             }
             holds(&garage, &years[0]);
             // To the last, which a tank of several years does not open on by itself.
-            garage.step_year(Step::Previous, &lineup);
-            garage.step(Step::Next, &lineup);
+            garage.step(Choice::Variant, Step::Previous, &lineup);
+            garage.step(Choice::Tank, Step::Next, &lineup);
         }
         for years in lineup.tanks() {
             holds(&garage, years.last().expect("a tank has a year"));
-            garage.step(Step::Next, &lineup);
+            garage.step(Choice::Tank, Step::Next, &lineup);
         }
-        garage.step(Step::Previous, &lineup);
+        garage.step(Choice::Tank, Step::Previous, &lineup);
         let last = lineup.tanks().last().expect("a lineup has a tank");
         holds(&garage, last.last().expect("a tank has a year"));
     }
@@ -508,7 +534,7 @@ mod tests {
             assert_eq!(garage.tank().id(), lineup.deal(0).id(), "{written}");
             assert_eq!(garage.notice(), Some(notice), "{written}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
-            garage.step(Step::Next, &lineup);
+            garage.step(Choice::Tank, Step::Next, &lineup);
             garage.save();
             assert_eq!(garage.notice(), None, "{written}");
             let next_start = Garage::kept(Some(file), &lineup);
@@ -571,7 +597,7 @@ mod tests {
             garage.load_shells(0, 0);
             assert_ne!(garage.shells(), &usual);
             chosen.push((garage.tank().id().clone(), garage.shells().clone(), usual));
-            garage.step(Step::Next, &lineup);
+            garage.step(Choice::Tank, Step::Next, &lineup);
         }
         garage.save();
         let mut next_start = Garage::kept(file.clone(), &lineup);
@@ -586,7 +612,7 @@ mod tests {
                 !kept.chosen.contains_key(&id.tank),
                 "{id}: the usual load is no choice"
             );
-            next_start.step(Step::Next, &lineup);
+            next_start.step(Choice::Tank, Step::Next, &lineup);
         }
     }
 
@@ -605,15 +631,15 @@ mod tests {
         garage.pick(tank);
         let paints = tank.livery().paints();
         for nth in (1..paints.len()).chain([0]) {
-            garage.step_paint(Step::Next);
+            garage.step(Choice::Paint, Step::Next, &lineup);
             assert_eq!(usize::from(garage.paint().0), nth);
         }
-        garage.step_paint(Step::Previous);
+        garage.step(Choice::Paint, Step::Previous, &lineup);
         let last = garage.paint();
         assert_eq!(usize::from(last.0), paints.len() - 1);
-        garage.step(Step::Next, &lineup);
+        garage.step(Choice::Tank, Step::Next, &lineup);
         assert_eq!(garage.paint(), WornPaint::default(), "another tank's own");
-        garage.step(Step::Previous, &lineup);
+        garage.step(Choice::Tank, Step::Previous, &lineup);
         garage.save();
         let mut kept = Garage::kept(file.clone(), &lineup);
         assert_eq!((kept.paint(), kept.notice()), (last, None));
@@ -628,7 +654,7 @@ mod tests {
             (gone.paint(), gone.notice()),
             (WornPaint::default(), Some(PAINT_GONE))
         );
-        gone.step_paint(Step::Next);
+        gone.step(Choice::Paint, Step::Next, &lineup);
         assert_eq!((gone.paint(), gone.notice()), (WornPaint(1), None));
     }
 
