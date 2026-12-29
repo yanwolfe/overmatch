@@ -34,7 +34,7 @@ use super::room::{self, Room, in_file};
 use super::shade::{Shade, ShadeMaterial};
 use super::stand::{Belts, OnStand};
 use super::yard::{RainMaterial, YardMaterial};
-use super::{Garage, REST, ShellStep, Step};
+use super::{Garage, REST, Step};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::contact_shade::{self, TurretNode};
@@ -196,7 +196,8 @@ fn a_choice_is_kept_when_the_hand_rests_and_when_the_player_leaves() {
     };
     let fewer = |app: &mut App| {
         let mut garage = app.world_mut().resource_mut::<Garage>();
-        garage.change_shells(0, ShellStep::Fewer).unwrap();
+        let loaded = garage.shells().counts()[0];
+        garage.load_shells(0, loaded - 1);
     };
     let kept = |app: &App| {
         let next_start = Garage::kept(Some(file.clone()), app.world().resource::<Lineup>());

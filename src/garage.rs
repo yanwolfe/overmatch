@@ -31,6 +31,7 @@ mod armour;
 mod building;
 mod curve;
 mod eye;
+pub(crate) mod filled;
 mod hand;
 mod room;
 #[cfg(test)]
@@ -80,6 +81,7 @@ pub(crate) fn plugin(app: &mut App) {
         stand::plugin,
         shade::plugin,
         armour::plugin,
+        filled::plugin,
         crate::tank_viewer::plugin,
     ))
     .add_systems(Update, keep.run_if(in_state(Flow::Lobby)))
@@ -146,13 +148,6 @@ pub(crate) struct Garage {
     /// Where the choice is kept; `None` for a scripted client and without a settings directory.
     file: Option<PathBuf>,
     notice: Option<Cow<'static, str>>,
-}
-
-/// One shell of a kind more, or one fewer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellStep {
-    Fewer,
-    More,
 }
 
 /// To the one before or after in the lineup, or among a tank's years or paints.
@@ -342,32 +337,22 @@ impl Garage {
         };
     }
 
-    /// Take one shell more or fewer of the kind `kind`, by its place in the load. One fewer than none
-    /// is none.
-    pub(crate) fn change_shells(&mut self, kind: usize, step: ShellStep) -> Result<(), LoadFault> {
-        let count = self.shells.counts()[kind];
-        let count = match step {
-            ShellStep::Fewer => count.saturating_sub(1),
-            ShellStep::More => count.saturating_add(1),
-        };
+    /// Take `count` shells of the kind `kind`, by its place in the load, or as many as there is room for.
+    pub(crate) fn load_shells(&mut self, kind: usize, count: u16) {
         let sheet = self.tank.sheet();
-        let shells = self.shells.with(kind, count, sheet)?;
+        let count = count.min(self.shells.room(kind, sheet));
+        if count == self.shells.counts()[kind] {
+            return;
+        }
+        let shells = (self.shells.with(kind, count, sheet)).expect("there is room for as many");
+        let folder = self.tank.id().tank.clone();
         if shells == ShellLoad::usual(sheet) {
             // No choice to outlive a change of the sheet.
-            self.usual_shells();
-            return Ok(());
+            self.chosen.remove(&folder);
+        } else {
+            self.chosen.insert(folder, names(&shells, sheet));
         }
-        let named = names(&shells, sheet);
-        self.chosen.insert(self.tank.id().tank.clone(), named);
         (self.shells, self.unsaved, self.notice) = (shells, true, None);
-        Ok(())
-    }
-
-    /// Forget the choice of shells for the tank.
-    pub(crate) fn usual_shells(&mut self) {
-        self.chosen.remove(&self.tank.id().tank);
-        self.equip();
-        self.unsaved = true;
     }
 
     /// Write the choice to the player's file, if it has changed. A failed write is said once, not
@@ -564,7 +549,7 @@ mod tests {
                 (garage.tank().id(), garage.notice()),
                 (first, notice.as_deref())
             );
-            garage.change_shells(0, ShellStep::Fewer).unwrap();
+            garage.load_shells(0, 0);
             garage.save();
             assert_eq!(Garage::kept(Some(file), &lineup).notice(), None);
         }
@@ -583,7 +568,7 @@ mod tests {
         for _ in lineup.tanks() {
             let usual = garage.shells().clone();
             assert_eq!(usual, ShellLoad::usual(garage.tank().sheet()));
-            garage.change_shells(0, ShellStep::Fewer).unwrap();
+            garage.load_shells(0, 0);
             assert_ne!(garage.shells(), &usual);
             chosen.push((garage.tank().id().clone(), garage.shells().clone(), usual));
             garage.step(Step::Next, &lineup);
@@ -593,7 +578,7 @@ mod tests {
         for (id, shells, usual) in &chosen {
             assert_eq!(next_start.tank().id(), id);
             assert_eq!((next_start.shells(), next_start.notice()), (shells, None));
-            next_start.change_shells(0, ShellStep::More).unwrap();
+            next_start.load_shells(0, usual.counts()[0]);
             next_start.save();
             let kept = Garage::kept(file.clone(), &lineup);
             assert_eq!(kept.shells(), usual, "{id}");
@@ -653,7 +638,7 @@ mod tests {
     fn a_choice_that_cannot_be_saved_is_said() {
         // It has no file, as without a settings directory.
         let mut garage = Garage::of(crate::kind::fixture().share());
-        garage.change_shells(0, ShellStep::Fewer).unwrap();
+        garage.load_shells(0, 0);
         garage.save();
         assert_eq!(garage.notice(), Some(NOT_KEPT));
     }
@@ -695,7 +680,7 @@ mod tests {
                 assert_eq!((garage.shells().counts()[0], garage.notice()), (1, None));
                 garage.pick(&first);
             }
-            garage.change_shells(0, ShellStep::Fewer).unwrap();
+            garage.load_shells(0, 0);
             garage.save();
             assert_eq!(garage.notice(), None);
             assert_eq!(Garage::kept(Some(file), &lineup).shells(), garage.shells());
