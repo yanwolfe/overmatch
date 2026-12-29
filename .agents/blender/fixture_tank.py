@@ -229,6 +229,7 @@ LIVERY = """\
         colour: ("#808080", Taste("tank dirt: a plain grey")),
         dust: (0.0, Taste("tank dirt: none")),
         mud: (0.0, Taste("tank dirt: none")),
+        damp_albedo: (1.0, Taste("tank dirt: none to be wet")),
     ),
 )
 """
