@@ -4,10 +4,16 @@
 //! The impulses `J ≥ 0` (N·s) are those that take the most energy, `E = v·J − ½ J·W J`, `W` what
 //! the bodies yield at the points together: at that most each point either stops (`W J = v`) or
 //! gives nothing and parts (DERIVED, a frictionless rigid stop of a body its contacts only push).
+//!
+//! That most names one motion of the bodies, the least that leaves no point closing, and its energy
+//! is `E` (DERIVED, the problem's dual). Where points can share it in many ways it names no sharing;
+//! the stop's is the nearest to what the solver handed out. So a stop is two solves of one form in
+//! the bodies' freedoms ([`Lot::meet`]): that motion, then the pushes that give it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::math::{DMat3, DVec3};
+use smallvec::SmallVec;
 
 use super::root;
 use crate::construction::fracture::bondsolve::Wrench;
@@ -30,7 +36,7 @@ pub(super) struct Row {
     pub(super) closing: f64,
 }
 
-/// Per row its impulse, N·s; the energy they take together, J, never below zero; and the scalar
+/// Per row its impulse, N·s; the energy those take together, J, never below zero; and the scalar
 /// operations it cost, a DERIVED count.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Stop {
@@ -44,239 +50,436 @@ pub(super) struct Stop {
 /// least a rest speed near 0.1 m/s: ten times that noise.
 const STOPPED: f64 = 1e-4;
 
-/// Resolution: a direction yielding less than this share of the freest point is one no body yields
-/// in (two immovable bodies closing on one another). Between `f64`'s rounding, 1e-16, and the
-/// slightest real one, two points 1 cm apart on a 16 m piece, 4e-7 (DERIVED, `d² / L²`).
-const YIELDS: f64 = 1e-9;
+/// Resolution: what every point gives way by, as a share of the freest one's yield, so that two
+/// immovable bodies closing on one another end too. It leaves a point closing by more than
+/// [`STOPPED`], the harder it is pressed and the freer that one is, which a light piece, or one struck
+/// far off its long axis, can be for its whole lot: by up to 7e-3 of the fastest in 2,072 recorded
+/// landings, one of which takes 39 J of the law's 50 (MEASURED on a port), and by up to 5e-2 beside a
+/// 50 g body in a million random ones (MEASURED).
+const GIVES: f64 = 1e-9;
 
-/// Resolution: rounds of parting and returning, per point, after which the stop keeps the best it
-/// has (each round takes more energy than the last): a stop needs about one a point that parts.
-const ROUNDS: usize = 3;
+/// Resolution: how far above [`GIVES`] the first solve starts and comes down, each time from the
+/// motion it has, so that few rows turn at a time: lots of 160 points and more take 42 steps in the
+/// mean for 85 without (MEASURED on a port, hosted drives). The answer is the last give's alone.
+const EASED: [f64; 3] = [1e6, 1e3, 1.0];
+
+/// Resolution: a solve has its answer once its pushes give the motion they should to within this
+/// share of what counts as stopped, at every point: they are then exactly those of points closing by
+/// that much more or less (DERIVED). Rounding alone leaves under a millionth of it (MEASURED on a
+/// port, recorded landings and dead-level panels to 9,540 points).
+const SETTLED: f64 = 0.5;
+
+/// Resolution: steps no solve needs: the longest took 86 in 2,072 recorded landings (MEASURED on a
+/// port) and 75 in a million random ones (MEASURED). Past this many it is broken, as rounding alone
+/// can leave it from some 95,000 like points on (MEASURED on a port).
+const STEPS: usize = 1000;
+
+/// A body's freedoms.
+const SIX: usize = 6;
+/// One body's motion or push, scaled so that half a motion's square is its energy, J ([`felt`]).
+type Six = [f64; SIX];
+/// By rows.
+type Block = [Six; SIX];
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn along(a: Wrench, b: Wrench) -> f64 {
-    a.linear.dot(b.linear) + a.angular.dot(b.angular)
+/// Takes `by` times `of` from `x`.
+fn less(x: &mut [f64], of: &[f64], by: f64) {
+    x.iter_mut().zip(of).for_each(|(x, of)| *x -= by * of);
 }
 
 fn moves(body: &Mobility) -> bool {
     body.linear != DVec3::ZERO || body.angular != DMat3::ZERO
 }
 
-/// How `body` moves for the wrench `moved` about its centre.
-fn yields(body: &Mobility, moved: Wrench) -> Wrench {
-    Wrench {
-        linear: moved.linear * body.linear,
-        angular: body.angular * moved.angular,
-    }
-}
-
-/// The most any one of `rows` yields to a unit impulse of its own, 1/kg.
-fn freest(bodies: &[Mobility], rows: &[Row]) -> f64 {
-    (rows.iter())
-        .map(|row| {
-            (row.sides.iter())
-                .map(|&(body, wrench)| along(wrench, yields(&bodies[body], wrench)))
-                .sum()
-        })
-        .fold(0.0, f64::max)
-}
-
-/// `W J` per row: how much slower each point closes for `impulses`.
-fn slowed(bodies: &[Mobility], rows: &[Row], impulses: &[f64]) -> Vec<f64> {
-    let mut moved = vec![Wrench::default(); bodies.len()];
-    for (row, &impulse) in rows.iter().zip(impulses) {
-        for (body, wrench) in row.sides {
-            moved[body].add(wrench, impulse);
+/// The lower `L` of `m = L Lᵀ` in place of `m`'s lower half. `m` is `least` along its diagonal and
+/// squares, so no pivot is under `least` (DERIVED), though rounding over tens of thousands of like
+/// rows would take one there. At a `least` of zero a direction `m` has nothing in is zero in `L`.
+fn factor<const N: usize>(m: &mut [[f64; N]; N], least: f64) {
+    for j in 0..N {
+        let (above, below) = m.split_at_mut(j + 1);
+        let own = &mut above[j];
+        let root = (own[j] - dot(&own[..j], &own[..j])).max(least).sqrt();
+        own[j] = root;
+        for row in below {
+            let left = row[j] - dot(&row[..j], &own[..j]);
+            row[j] = if root > 0.0 { left / root } else { 0.0 };
         }
     }
-    for (wrench, body) in moved.iter_mut().zip(bodies) {
-        *wrench = yields(body, *wrench);
-    }
-    (rows.iter())
-        .map(|row| {
-            (row.sides.iter())
-                .map(|&(body, wrench)| along(wrench, moved[body]))
-                .sum()
-        })
-        .collect()
 }
 
-/// The impulses nearest `from` that stop every `pressing` row, whatever their sign: conjugate
-/// gradients, which never leave `from` along a direction `W` does not read, so points that share
-/// one stop in many ways keep the sharing they came with. `stopped` is the speed that counts as
-/// none, m/s, and `freest` the rows' own. With the operations it took.
-fn balance(
-    (bodies, rows): (&[Mobility], &[Row]),
-    pressing: &[bool],
-    from: &[f64],
-    (stopped, freest): (f64, f64),
-) -> (Vec<f64>, u64) {
-    let held = |mut x: Vec<f64>| {
-        for (x, &pressing) in x.iter_mut().zip(pressing) {
-            if !pressing {
-                *x = 0.0;
+/// `L⁻¹ x`.
+fn forward(l: &Block, mut x: Six) -> Six {
+    for i in 0..SIX {
+        x[i] = (x[i] - dot(&l[i][..i], &x[..i])) / l[i][i];
+    }
+    x
+}
+
+/// `L⁻ᵀ x`.
+fn back(l: &Block, mut x: Six) -> Six {
+    for i in (0..SIX).rev() {
+        let (before, own) = x.split_at_mut(i);
+        own[0] /= l[i][i];
+        less(before, &l[i], own[0]);
+    }
+    x
+}
+
+/// `L` of the body's yield `L Lᵀ`: a motion `L x` has the energy `½ |x|²`. The linear part, and the
+/// angular one transposed.
+fn scale(body: &Mobility) -> (DVec3, DMat3) {
+    let mut turn = body.angular.transpose().to_cols_array_2d();
+    factor(&mut turn, 0.0);
+    let kept = |i: usize| {
+        DVec3::from_array(std::array::from_fn(
+            |j| if j <= i { turn[i][j] } else { 0.0 },
+        ))
+    };
+    (
+        DVec3::from_array(body.linear.to_array().map(f64::sqrt)),
+        DMat3::from_cols(kept(0), kept(1), kept(2)),
+    )
+}
+
+/// The motion a unit of `wrench` gives a body of this [`scale`].
+fn felt((linear, turn): (DVec3, DMat3), wrench: Wrench) -> Six {
+    let (push, turn) = (wrench.linear * linear, turn * wrench.angular);
+    [push.x, push.y, push.z, turn.x, turn.y, turn.z]
+}
+
+/// A row of a [`Lot`]: what its unit push is to each body it moves, the one taken out first in
+/// front, and the join of two.
+#[derive(Clone)]
+struct Push {
+    on: SmallVec<[(usize, Six); 2]>,
+    join: Option<usize>,
+}
+
+impl Push {
+    /// How fast its point parts by `motion`.
+    fn along(&self, motion: &[Six]) -> f64 {
+        self.on.iter().map(|(body, q)| dot(q, &motion[*body])).sum()
+    }
+}
+
+/// What [`Lot::meet`] solves: the motion `y` that makes least
+/// `½ stiff |y|² + toward·y + Σ max(0, from − q·y)² / (2 give)` over the rows, `q` a row's unit push.
+/// A row presses by `J = max(0, from − q·y) / give`, and `stiff y = Σ J q − toward`, at each point to
+/// `within`, m/s.
+struct Meeting<'a> {
+    give: f64,
+    from: &'a [f64],
+    stiff: f64,
+    toward: &'a [Six],
+    within: f64,
+}
+
+/// Rows that share moving bodies, and those bodies in the order they are taken out of the solve: the
+/// one joined to the fewest others left goes first, and leaves those joined to each other.
+struct Lot {
+    pushes: Vec<Push>,
+    /// Per body, those after it that it is joined to as it goes, ascending, and each join's index.
+    later: Vec<Vec<(usize, usize)>>,
+    joins: usize,
+    /// The most any row's bodies yield to its push, 1/kg.
+    freest: f64,
+}
+
+/// The join to the body `to` among a body's `later`.
+fn join(later: &[(usize, usize)], to: usize) -> usize {
+    let at = later.binary_search_by_key(&to, |&(body, _)| body);
+    later[at.expect("two bodies of a row, or that one before them joined, are joined")].1
+}
+
+impl Lot {
+    /// The rows `own` of `rows` between `bodies`.
+    fn of(bodies: &[Mobility], rows: &[Row], own: &[usize]) -> Self {
+        let on =
+            |r: usize| (rows[r].sides.into_iter()).filter(move |&(body, _)| moves(&bodies[body]));
+        let mut left: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        for &r in own {
+            for (body, _) in on(r) {
+                let others = on(r).map(|(other, _)| other).filter(|&other| other != body);
+                left.entry(body).or_default().extend(others);
             }
         }
+        let mut places = BTreeMap::new();
+        let mut met = Vec::new();
+        while let Some((&body, _)) = left.iter().min_by_key(|(_, others)| others.len()) {
+            let others = left.remove(&body).expect("it was found there");
+            for other in &others {
+                let joined = left.get_mut(other).expect("a join holds both its bodies");
+                joined.extend(others.iter().filter(|&another| another != other));
+                joined.remove(&body);
+            }
+            places.insert(body, met.len());
+            met.push(others);
+        }
+        let mut joins = 0;
+        let later: Vec<Vec<(usize, usize)>> = (met.iter())
+            .map(|others| {
+                let mut later: Vec<usize> = others.iter().map(|other| places[other]).collect();
+                later.sort_unstable();
+                let from = joins;
+                joins += later.len();
+                later.into_iter().zip(from..).collect()
+            })
+            .collect();
+        let scales: BTreeMap<usize, _> = (places.keys())
+            .map(|&body| (body, scale(&bodies[body])))
+            .collect();
+        let pushes: Vec<Push> = (own.iter())
+            .map(|&r| {
+                let mut on: SmallVec<[(usize, Six); 2]> = on(r)
+                    .map(|(body, wrench)| (places[&body], felt(scales[&body], wrench)))
+                    .collect();
+                on.sort_unstable_by_key(|&(body, _)| body);
+                let join = match on[..] {
+                    [(first, _), (second, _)] => Some(join(&later[first], second)),
+                    _ => None,
+                };
+                Push { on, join }
+            })
+            .collect();
+        let yields = |push: &Push| push.on.iter().map(|(_, q)| dot(q, q)).sum::<f64>();
+        Self {
+            freest: pushes.iter().map(yields).fold(0.0, f64::max),
+            pushes,
+            later,
+            joins,
+        }
+    }
+
+    /// The motion `impulses` give together.
+    fn moved(&self, impulses: &[f64]) -> Vec<Six> {
+        let mut motion = vec![[0.0; SIX]; self.later.len()];
+        for (push, impulse) in self.pushes.iter().zip(impulses) {
+            for (body, q) in &push.on {
+                less(&mut motion[*body], q, -impulse);
+            }
+        }
+        motion
+    }
+
+    /// `stiff + Σ q qᵀ / give` over the rows that press, with each body taken out of those it is
+    /// joined to: its own `L`, and per join what is left of it, by the later body's freedoms.
+    fn take_out(&self, law: &Meeting, short: &[f64]) -> [Vec<Block>; 2] {
+        let still =
+            std::array::from_fn(|i| std::array::from_fn(|j| if i == j { law.stiff } else { 0.0 }));
+        let mut own: Vec<Block> = vec![still; self.later.len()];
+        let mut joins: Vec<Block> = vec![[[0.0; SIX]; SIX]; self.joins];
+        let gather = |block: &mut Block, a: &Six, b: &Six| {
+            (block.iter_mut().zip(a)).for_each(|(row, a)| less(row, b, -a / law.give));
+        };
+        for (push, _) in (self.pushes.iter().zip(short)).filter(|&(_, &short)| short > 0.0) {
+            for (body, q) in &push.on {
+                gather(&mut own[*body], q, q);
+            }
+            if let Some(join) = push.join {
+                gather(&mut joins[join], &push.on[1].1, &push.on[0].1);
+            }
+        }
+        for (body, later) in self.later.iter().enumerate() {
+            factor(&mut own[body], law.stiff);
+            for &(_, join) in later {
+                joins[join] = joins[join].map(|row| forward(&own[body], row));
+            }
+            for (k, &(a, on_a)) in later.iter().enumerate() {
+                let on_a = joins[on_a];
+                for &(b, on_b) in &later[k..] {
+                    let on_b = joins[on_b];
+                    let left = if a == b {
+                        &mut own[a]
+                    } else {
+                        &mut joins[join(&self.later[a], b)]
+                    };
+                    for (left, b) in left.iter_mut().zip(&on_b) {
+                        (left.iter_mut().zip(&on_a)).for_each(|(left, a)| *left -= dot(b, a));
+                    }
+                }
+            }
+        }
+        [own, joins]
+    }
+
+    /// The motion that `x` is the push of, by what [`Self::take_out`] left.
+    fn put_back(&self, [own, joins]: &[Vec<Block>; 2], mut x: Vec<Six>) -> Vec<Six> {
+        for (body, later) in self.later.iter().enumerate() {
+            let pushed = forward(&own[body], x[body]);
+            x[body] = pushed;
+            for &(other, join) in later {
+                (x[other].iter_mut().zip(&joins[join]))
+                    .for_each(|(x, row)| *x -= dot(row, &pushed));
+            }
+        }
+        for (body, later) in self.later.iter().enumerate().rev() {
+            let mut own_x = x[body];
+            for &(other, join) in later {
+                (joins[join].iter().zip(x[other])).for_each(|(row, by)| less(&mut own_x, row, by));
+            }
+            x[body] = back(&own[body], own_x);
+        }
         x
-    };
-    let mut impulses = from.to_vec();
-    let mut left = held(
-        (rows.iter().zip(slowed(bodies, rows, from)))
-            .map(|(row, slowed)| row.closing - slowed)
-            .collect(),
-    );
-    let round = reading_ops(bodies.len(), rows.len()) + 10 * rows.len() as u64;
-    let mut work = round;
-    let mut along = left.clone();
-    let mut size = dot(&left, &left);
-    // In exact arithmetic one step a freedom ends it; as many again take up the rounding.
-    for _ in 0..2 * rows.len().min(6 * bodies.len()) {
-        if left.iter().all(|left| left.abs() <= stopped) {
-            break;
-        }
-        work += round;
-        let slowed = held(slowed(bodies, rows, &along));
-        let yielding = dot(&along, &slowed);
-        if yielding <= YIELDS * freest * dot(&along, &along) {
-            break; // No body yields to what is left.
-        }
-        let step = size / yielding;
-        for i in 0..rows.len() {
-            impulses[i] += step * along[i];
-            left[i] -= step * slowed[i];
-        }
-        let next = dot(&left, &left);
-        for (along, left) in along.iter_mut().zip(&left) {
-            *along = left + *along * (next / size);
-        }
-        size = next;
     }
-    (impulses, work)
+
+    /// The operations of one step of [`Self::meet`]: its rows read and gathered, its bodies taken
+    /// out and put back.
+    fn step_ops(&self) -> u64 {
+        let sides: usize = self.pushes.iter().map(|push| push.on.len()).sum();
+        let left: usize = (self.later.iter())
+            .map(|later| later.len() * (later.len() + 1) / 2)
+            .sum();
+        let bodies = 220 * self.later.len() + 400 * self.joins + 430 * left;
+        (20 * self.pushes.len() + 150 * sides + bodies) as u64
+    }
+
+    /// `law`'s pushes and motion, from a `motion` near it, and the operations they took.
+    ///
+    /// Newton's method with the least along each step found exactly, which comes to the answer in
+    /// finitely many steps (DERIVED): what it lowers curves upward everywhere and is quadratic
+    /// between the motions at which a row turns, from pressing to not or back. A step goes to the
+    /// least of the quadratic it stands on, or as far that way as lowers the whole most, so it closes
+    /// on the one least there is; near that, every quadratic has its least there too, and the next
+    /// step is there.
+    ///
+    /// `f64` keeps that end. A row's shortfall is stepped along with the motion: rounding then shifts
+    /// its `from` by a last place, once, and its push errs by its own last place alone. Read off the
+    /// motion at every step it would err by a last place of a whole closing speed over `give`, alike
+    /// in like rows, which over some 3,000 of them comes to more than `within`. A row rounding turns
+    /// back and forth presses by about nothing either way, and the end reads the pushes, not which
+    /// rows press.
+    fn meet(&self, law: &Meeting, mut motion: Vec<Six>) -> (Vec<f64>, Vec<Six>, u64) {
+        // Per row what the motion leaves of `from`; it presses where that is above nothing.
+        let mut short: Vec<f64> = (self.pushes.iter().zip(law.from))
+            .map(|(push, from)| from - push.along(&motion))
+            .collect();
+        for step in 0..STEPS {
+            let pushes: Vec<f64> = short.iter().map(|s| s.max(0.0) / law.give).collect();
+            let mut owed = self.moved(&pushes);
+            less(owed.as_flattened_mut(), law.toward.as_flattened(), 1.0);
+            less(owed.as_flattened_mut(), motion.as_flattened(), law.stiff);
+            if (self.pushes.iter()).all(|push| push.along(&owed).abs() <= law.within) {
+                return (pushes, motion, step as u64 * self.step_ops());
+            }
+            let way = self.put_back(&self.take_out(law, &short), owed.clone());
+            // Along the way the slope of what it lowers starts at `-rise` and grows by `rise` a step.
+            let mut rise = dot(way.as_flattened(), owed.as_flattened());
+            let mut slope = -rise;
+            let by: Vec<f64> = self.pushes.iter().map(|push| push.along(&way)).collect();
+            let mut turns: Vec<(f64, f64, f64)> = (short.iter().copied().zip(by.iter().copied()))
+                .filter(|&(short, by)| by != 0.0 && (short > 0.0) == (by > 0.0))
+                .map(|(short, by)| (short / by, short, by))
+                .collect();
+            turns.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            for (at, short, by) in turns {
+                if slope + rise * at >= 0.0 {
+                    break;
+                }
+                let sign = if short > 0.0 { 1.0 } else { -1.0 };
+                slope += sign * short * by / law.give;
+                rise -= sign * by * by / law.give;
+            }
+            let far = -slope / rise;
+            less(motion.as_flattened_mut(), way.as_flattened(), -far);
+            less(&mut short, &by, far);
+        }
+        panic!(
+            "a stop's solve comes to its answer: {} points between {} bodies have not in {STEPS} \
+             steps",
+            self.pushes.len(),
+            self.later.len()
+        );
+    }
+
+    /// The stop of its rows, `closing` as [`Row::closing`], from the impulses `from`; a point closing
+    /// at no more than `stopped` has. Along `from`, `s v·f − ½ s² f·W f` peaks at `s = v·f / f·W f`
+    /// (DERIVED), and `from` is cut to that where it is past it, so it takes no less than none. Where
+    /// it takes more than the stop found it is the stop: what it leaves closing is then worth less than
+    /// what [`STOPPED`] and [`GIVES`] leave.
+    fn stop(mut self, closing: &[f64], from: &[f64], stopped: f64) -> Stop {
+        let square = |motion: &[Six]| dot(motion.as_flattened(), motion.as_flattened());
+        let taking = square(&self.moved(from));
+        let share = if taking > 0.0 {
+            (dot(closing, from) / taking).clamp(0.0, 1.0)
+        } else {
+            1.0 // No body yields to it.
+        };
+        let kept = Stop {
+            impulses: from.iter().map(|impulse| share * impulse).collect(),
+            energy: share * dot(closing, from) - 0.5 * share * share * taking,
+            work: 40 * closing.len() as u64,
+        };
+        if closing.iter().all(|&closing| closing <= stopped) || self.freest == 0.0 {
+            return kept; // Nothing closes, or no body yields.
+        }
+        let over: Vec<f64> = closing.iter().map(|closing| closing - stopped).collect();
+        let still = vec![[0.0; SIX]; self.later.len()];
+        let within = SETTLED * stopped;
+        let (mut motion, mut work) = (still.clone(), kept.work);
+        for eased in EASED {
+            let law = Meeting {
+                give: eased * GIVES * self.freest,
+                from: &over,
+                stiff: 1.0,
+                toward: &still,
+                within,
+            };
+            let (_, nearer, ops) = self.meet(&law, motion);
+            motion = nearer;
+            work += ops;
+        }
+        // The other rows part, and give nothing.
+        let rests: Vec<usize> = (0..closing.len())
+            .filter(|&r| closing[r] - self.pushes[r].along(&motion) >= -stopped)
+            .collect();
+        let resting = |of: &[f64]| rests.iter().map(|&r| of[r]).collect::<Vec<f64>>();
+        let handed = resting(&kept.impulses);
+        self.pushes = rests.iter().map(|&r| self.pushes[r].clone()).collect();
+        let law = Meeting {
+            give: 1.0,
+            from: &handed,
+            stiff: GIVES * self.freest,
+            toward: &motion,
+            within,
+        };
+        let (shared, _, ops) = self.meet(&law, still);
+        work += ops;
+        let energy = dot(&resting(closing), &shared) - 0.5 * square(&self.moved(&shared));
+        if kept.energy > energy {
+            return Stop { work, ..kept };
+        }
+        let mut impulses = vec![0.0; closing.len()];
+        (rests.iter().zip(shared)).for_each(|(&r, impulse)| impulses[r] = impulse);
+        Stop {
+            impulses,
+            energy,
+            work,
+        }
+    }
 }
 
-/// The operations of one [`slowed`]: 24 a side of each row out and back, 21 a body.
-fn reading_ops(bodies: usize, rows: usize) -> u64 {
-    (48 * rows + 21 * bodies) as u64
-}
-
-/// [`balance`] where `body` alone moves, `pushes` the wrench of each row's unit impulse on it: the
-/// same steps, each direction kept as its part of the first misfit and a motion of the body, so a
-/// step costs the body's six freedoms and not the rows.
-fn balance_one(
-    body: &Mobility,
-    (pushes, closing): (&[Wrench], &[f64]),
-    pressing: &[bool],
-    from: &[f64],
-    (stopped, freest): (f64, f64),
-) -> (Vec<f64>, u64) {
-    let held = || {
-        (0..pushes.len())
-            .filter(move |&i| pressing[i])
-            .map(move |i| (i, pushes[i]))
-    };
-    let mut moved = Wrench::default();
-    for (&push, &impulse) in pushes.iter().zip(from) {
-        moved.add(push, impulse);
-    }
-    let slowing = yields(body, moved);
-    let mut misfit = vec![0.0; pushes.len()];
-    // Of the pressing rows: their pushes' squares, by block; the misfit's wrench and square.
-    let (mut lines, mut mixed, mut turns) = (DMat3::ZERO, DMat3::ZERO, DMat3::ZERO);
-    let (mut pull, mut first) = (Wrench::default(), 0.0);
-    let outer = |a: DVec3, b: DVec3| DMat3::from_cols(a * b.x, a * b.y, a * b.z);
-    for (i, push) in held() {
-        misfit[i] = closing[i] - along(push, slowing);
-        pull.add(push, misfit[i]);
-        first += misfit[i] * misfit[i];
-        lines += outer(push.linear, push.linear);
-        mixed += outer(push.linear, push.angular);
-        turns += outer(push.angular, push.angular);
-    }
-    let gathered = |motion: Wrench| Wrench {
-        linear: lines * motion.linear + mixed * motion.angular,
-        angular: mixed.transpose() * motion.linear + turns * motion.angular,
-    };
-    let plus = |mut a: Wrench, b: Wrench, scale: f64| {
-        a.add(b, scale);
-        a
-    };
-    // The rows' misfit is `misfit − push·slowed`, the direction `share misfit + push·turn`, and the
-    // impulses so far `from + given misfit + push·given_turn`.
-    let (mut slowed, mut share, mut turn) = (Wrench::default(), 1.0, Wrench::default());
-    let (mut given, mut given_turn) = (0.0, Wrench::default());
-    let mut size = first;
-    let count = held().count() as f64;
-    let mut work = 97 * pushes.len() as u64;
-    for _ in 0..2 * pushes.len().min(6) {
-        // The largest misfit is within the root of their square sum.
-        if size <= count * stopped * stopped
-            && held().all(|(i, push)| (misfit[i] - along(push, slowed)).abs() <= stopped)
-        {
-            break;
-        }
-        work += 200;
-        let turned = gathered(turn);
-        let wrench = plus(turned, pull, share);
-        let yielded = yields(body, wrench);
-        let yielding = along(wrench, yielded);
-        let square = share * share * first + 2.0 * share * along(pull, turn) + along(turn, turned);
-        if yielding <= YIELDS * freest * square {
-            break; // No motion of the body yields to what is left.
-        }
-        let step = size / yielding;
-        given += step * share;
-        given_turn.add(turn, step);
-        slowed.add(yielded, step);
-        // Rounding may take a stop's last square below zero.
-        let next = (first - 2.0 * along(pull, slowed) + along(slowed, gathered(slowed))).max(0.0);
-        let keep = next / size;
-        share = 1.0 + keep * share;
-        turn = plus(Wrench::default(), turn, keep);
-        turn.add(slowed, -1.0);
-        size = next;
-    }
-    let mut impulses = from.to_vec();
-    for (i, push) in held() {
-        impulses[i] += given * misfit[i] + along(push, given_turn);
-    }
-    (impulses, work)
-}
-
-/// The stop of `rows` between `bodies`, sharing the blow as nearly as it can to `from`, impulses
-/// that press (`≥ 0`). Rows no moving body joins stop apart ([`joined`]): what an immovable body
-/// takes from one reaches no other. No stop takes less energy than `from` does, nor less than none
-/// (`E ≥ 0`), even where immovable bodies closing on one another leave none: each part starts from
-/// the share of `from` that takes the most.
+/// The stop of `rows` between `bodies`, sharing the blow as nearly as it can to `from`, impulses that
+/// press (`≥ 0`). Rows no moving body joins stop apart ([`joined`]): what an immovable body takes from
+/// one reaches no other. No stop takes less energy than `from` does, nor less than none (`E ≥ 0`),
+/// even where immovable bodies closing on one another leave none.
 pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
+    assert!(
+        rows.iter().all(|row| row.closing.is_finite()),
+        "the solver's contacts close at speeds that are numbers"
+    );
     let mut whole = Stop {
         impulses: vec![0.0; rows.len()],
         ..Stop::default()
     };
     let stopped = STOPPED * rows.iter().map(|row| row.closing).fold(0.0, f64::max);
-    for part in joined(bodies, rows) {
-        let mut met: Vec<usize> = (part.iter())
-            .flat_map(|&r| rows[r].sides.map(|(body, _)| body))
-            .collect();
-        met.sort_unstable();
-        met.dedup();
-        let own: Vec<Mobility> = met.iter().map(|&body| bodies[body]).collect();
-        let own_rows: Vec<Row> = (part.iter())
-            .map(|&r| Row {
-                sides: rows[r].sides.map(|(body, wrench)| {
-                    let at = met.binary_search(&body).expect("its rows' bodies were met");
-                    (at, wrench)
-                }),
-                ..rows[r]
-            })
-            .collect();
-        let own_from: Vec<f64> = part.iter().map(|&r| from[r]).collect();
-        let stop = settle(&own, &own_rows, &own_from, stopped);
-        for (i, &r) in part.iter().enumerate() {
-            whole.impulses[r] = stop.impulses[i];
-        }
+    for own in joined(bodies, rows) {
+        let closing: Vec<f64> = own.iter().map(|&r| rows[r].closing).collect();
+        let handed: Vec<f64> = own.iter().map(|&r| from[r]).collect();
+        let stop = Lot::of(bodies, rows, &own).stop(&closing, &handed, stopped);
+        (own.iter().zip(&stop.impulses)).for_each(|(&r, impulse)| whole.impulses[r] = *impulse);
         whole.energy += stop.energy;
         whole.work += stop.work;
     }
@@ -301,93 +504,6 @@ fn joined(bodies: &[Mobility], rows: &[Row]) -> Vec<Vec<usize>> {
         parts.entry(root(&mut parent, mover)).or_default().push(r);
     }
     parts.into_values().collect()
-}
-
-/// [`stop`] of rows moving bodies join: each round goes toward the balance of the rows still
-/// pressing ([`balance`]) until one would pull, which parts; once they balance, the parted row
-/// closing fastest presses again (Lawson and Hanson's active set, *Solving Least
-/// Squares Problems*, 1974, ch. 23). Each round takes at least the energy the last did, and the
-/// first starts at or above none: along `from`, `s v·f − ½ s² f·W f` peaks at
-/// `s = v·f / f·W f` (DERIVED), and `from` is cut to that where it is past it.
-fn settle(bodies: &[Mobility], rows: &[Row], from: &[f64], stopped: f64) -> Stop {
-    let closing: Vec<f64> = rows.iter().map(|row| row.closing).collect();
-    let reading = reading_ops(bodies.len(), rows.len());
-    let taking = dot(from, &slowed(bodies, rows, from));
-    let start = if taking > 0.0 {
-        (dot(&closing, from) / taking).clamp(0.0, 1.0)
-    } else {
-        1.0 // No body yields to it.
-    };
-    let mut impulses: Vec<f64> = from.iter().map(|impulse| impulse * start).collect();
-    let mut pressing = vec![true; rows.len()];
-    let bounds = (stopped, freest(bodies, rows));
-    let mut movers = (0..bodies.len()).filter(|&b| moves(&bodies[b]));
-    let alone = match (movers.next(), movers.next()) {
-        (Some(body), None) => {
-            let pushes: Vec<Wrench> = (rows.iter())
-                .map(|row| {
-                    let [(a, on_a), (_, on_b)] = row.sides;
-                    if a == body { on_a } else { on_b }
-                })
-                .collect();
-            Some((body, pushes))
-        }
-        _ => None,
-    };
-    let mut work = 2 * reading;
-    for _ in 0..ROUNDS * rows.len() {
-        let (balanced, ops) = match &alone {
-            Some((body, pushes)) => balance_one(
-                &bodies[*body],
-                (pushes, &closing),
-                &pressing,
-                &impulses,
-                bounds,
-            ),
-            None => balance((bodies, rows), &pressing, &impulses, bounds),
-        };
-        work += ops;
-        // Per pulling row: how far along the way it gives nothing.
-        let ends: Vec<f64> = (impulses.iter().zip(&balanced))
-            .map(|(&now, &then)| {
-                if then < 0.0 {
-                    now / (now - then)
-                } else {
-                    f64::INFINITY
-                }
-            })
-            .collect();
-        let reach = ends.iter().copied().fold(1.0, f64::min);
-        for i in 0..rows.len() {
-            if ends[i] <= reach {
-                impulses[i] = 0.0;
-                pressing[i] = false;
-            } else {
-                impulses[i] += reach * (balanced[i] - impulses[i]);
-            }
-        }
-        if reach < 1.0 {
-            continue; // A row parted: the rest balance without it.
-        }
-        work += reading;
-        let slowed = slowed(bodies, rows, &impulses);
-        let closing = |i: &usize| closing[*i] - slowed[*i];
-        let Some(back) = (0..rows.len())
-            .filter(|i| !pressing[*i] && closing(i) > stopped)
-            .max_by(|a, b| closing(a).total_cmp(&closing(b)))
-        else {
-            break; // Every row has stopped or parts.
-        };
-        pressing[back] = true;
-    }
-    let slowed = slowed(bodies, rows, &impulses);
-    Stop {
-        energy: (0..rows.len())
-            .map(|i| impulses[i] * (closing[i] - 0.5 * slowed[i]))
-            .sum(),
-        impulses,
-        work,
-    }
 }
 
 #[cfg(test)]
@@ -418,6 +534,48 @@ mod tests {
             })
             .collect();
         (bodies, rows)
+    }
+
+    /// Fixture: a spread of places over ±½.
+    fn spread(i: usize, by: f64) -> f64 {
+        (i as f64 * by).fract() - 0.5
+    }
+
+    /// What `stop` leaves each of `rows` closing at, m/s, by the bodies' own motions.
+    fn left(bodies: &[Mobility], rows: &[Row], stop: &Stop) -> Vec<f64> {
+        let mut pushed = vec![Wrench::default(); bodies.len()];
+        for (row, &impulse) in rows.iter().zip(&stop.impulses) {
+            for (body, wrench) in row.sides {
+                pushed[body].add(wrench, impulse);
+            }
+        }
+        let slowed = |(body, wrench): (usize, Wrench)| {
+            wrench.linear.dot(pushed[body].linear * bodies[body].linear)
+                + wrench
+                    .angular
+                    .dot(bodies[body].angular * pushed[body].angular)
+        };
+        (rows.iter())
+            .map(|row| row.closing - row.sides.map(slowed).iter().sum::<f64>())
+            .collect()
+    }
+
+    /// Under this share of the fastest a fixture's point has stopped: both solves may each miss by
+    /// [`SETTLED`], and what [`GIVES`] leaves the fixtures' lightest bodies stays within that.
+    const STILL: f64 = STOPPED * (1.0 + 2.0 * SETTLED);
+
+    /// Every point of `stop` that gives has stopped, every one that gives nothing parts, none pulls.
+    fn assert_stopped(bodies: &[Mobility], rows: &[Row], stop: &Stop) {
+        let fastest = rows.iter().map(|row| row.closing).fold(0.0, f64::max);
+        for (i, left) in left(bodies, rows, stop).into_iter().enumerate() {
+            let impulse = stop.impulses[i];
+            assert!(
+                impulse >= 0.0
+                    && left <= STILL * fastest
+                    && (impulse == 0.0 || left >= -STILL * fastest),
+                "row {i} of {fastest} m/s gives {impulse} N s and closes at {left} m/s"
+            );
+        }
     }
 
     /// TWO ENDS SHARE ONE STOP: a level rod caught at both ends stops whole, `½ M v²`, each end
@@ -462,20 +620,19 @@ mod tests {
         let stop = stop(&bodies, &rows, &[10.0, 10.0]);
         let alone = speed / (1.0 / mass + 0.25 / (mass * length * length / 12.0));
         assert_eq!(stop.impulses[1], 0.0, "the outer point parts");
-        assert!((stop.impulses[0] - alone).abs() <= 1e-3 * alone);
+        assert!((stop.impulses[0] - alone).abs() <= STILL * alone);
     }
 
     /// POINTS THAT CAN SHARE A STOP IN MANY WAYS KEEP THE SOLVER'S SHARING: three points under a
-    /// level rod, handed the momentum unevenly but in balance, give back what they were handed.
-    /// The knocks' places rely on it: a mutant that starts from nothing shares evenly.
+    /// level rod, handed half its momentum unevenly, each give 6 N s more: the nearest that stops it.
+    /// The knocks' places rely on it: a mutant that starts from nothing shares evenly, 12 each.
     #[test]
     fn a_stop_keeps_the_sharing_it_was_handed() {
         let (mass, speed) = (12.0, 3.0);
         let (bodies, rows) = rod(mass, 4.0, &[-2.0, 0.0, 2.0], &[speed; 3]);
-        let handed = [6.0, 24.0, 6.0];
-        let stop = stop(&bodies, &rows, &handed);
-        for (impulse, handed) in stop.impulses.iter().zip(handed) {
-            assert!((impulse - handed).abs() <= 1e-3 * handed);
+        let stop = stop(&bodies, &rows, &[3.0, 12.0, 3.0]);
+        for (impulse, nearest) in stop.impulses.iter().zip([9.0, 18.0, 9.0]) {
+            assert!((impulse - nearest).abs() <= 1e-3 * nearest);
         }
     }
 
@@ -506,64 +663,167 @@ mod tests {
         assert!(together.energy > 0.9 * kinetic(light) && together.energy < kinetic(light));
     }
 
-    /// A POINT THAT PARTED PRESSES AGAIN ONCE THE OTHERS NO LONGER HOLD IT CLEAR: at the end every
-    /// point that gives has stopped, every one that gives nothing parts, and none pulls. A mutant
-    /// that never returns a parted row leaves one closing. Fixture: a level rod on four points, two
-    /// a side of its middle, handed an uneven sharing.
+    /// A SOLVE COMES TO ITS ANSWER WHERE ITS STEPS TURN ROWS BACK AND FORTH: every point that gives has
+    /// stopped, every one that gives nothing parts, and none pulls. A mutant that takes each step
+    /// whole goes round between two sets of rows on the first, one whose search reads only the rows a
+    /// step lets go on the second, and neither ends. Fixtures: a level rod on three points.
     #[test]
-    fn a_parted_point_presses_again() {
-        let (mass, xs) = (12.0, [-1.0, -2.0, 0.5, 1.5]);
-        let mut returned = false;
-        // Fixture: closing speeds of a turning rod, from still to turning past its fall.
-        for turn in [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0] {
-            let speeds = xs.map(|x| 3.0 + turn * x);
-            let (bodies, rows) = rod(mass, 4.0, &xs, &speeds);
-            for heavy in 0..4 {
-                let from: [f64; 4] = std::array::from_fn(|i| if i == heavy { 60.0 } else { 1.0 });
-                let stop = stop(&bodies, &rows, &from);
-                let slowed = slowed(&bodies, &rows, &stop.impulses);
-                for i in 0..4 {
-                    let left = speeds[i] - slowed[i];
-                    assert!(stop.impulses[i] >= 0.0 && left <= 2e-3, "row {i}: {stop:?}");
-                    assert!(stop.impulses[i] == 0.0 || left.abs() <= 2e-3);
-                }
-                // A row the first balance parts and the stop needs.
-                let bounds = (1e-3, freest(&bodies, &rows));
-                let (first, _) = balance((&bodies, &rows), &[true; 4], &from, bounds);
-                returned |= (0..4).any(|i| first[i] < 0.0 && stop.impulses[i] > 0.0);
-            }
+    fn a_solve_whose_rows_turn_back_ends() {
+        for (xs, closing, from) in [
+            ([1.9, -2.0, 1.8], [-2.0, 5.0, 0.0], [0.0; 3]),
+            ([1.4, 1.5, 0.5], [1.0, 1.0, 2.0], [0.0, 3.0, 24.0]),
+        ] {
+            let (bodies, rows) = rod(12.0, 4.0, &xs, &closing);
+            assert_stopped(&bodies, &rows, &stop(&bodies, &rows, &from));
         }
-        assert!(returned, "fixture: some row parts and presses again");
     }
 
-    /// ONE MOVING BODY'S STOP IS SOLVED IN ITS OWN FREEDOMS TO THE SAME BALANCE as row by row:
-    /// a landing's cost relies on the short way, its sharing on the long one's. A mutant that
-    /// drops the misfit's own part of a direction shares otherwise. Fixture: a rod on five points
-    /// handed an uneven sharing, one of them parted.
+    /// A HEAVY PIECE ON GROUND AND LIGHT LOOSE ONES STOP WHOLE, however unlike their masses: all the
+    /// energy they move with goes (DERIVED, every point ends still), and nothing is left closing.
+    /// What cracks a falling wall relies on it: a mutant that ends before the last of [`EASED`] leaves
+    /// the heavy piece closing on what it presses. Fixture: a falling, turning rod on ground, with
+    /// light rods level under it on both their ends, some rising.
     #[test]
-    fn one_body_balances_alike_either_way() {
-        let xs = [-2.0, -1.0, 0.25, 1.0, 1.75];
-        let speeds = xs.map(|x| 3.0 + 0.5 * x);
-        let (bodies, rows) = rod(12.0, 4.0, &xs, &speeds);
-        let pressing = [true, true, false, true, true];
-        let from = [9.0, 1.0, 0.0, 2.0, 5.0];
-        let bounds = (1e-9, freest(&bodies, &rows));
-        let (long, _) = balance((&bodies, &rows), &pressing, &from, bounds);
-        let pushes: Vec<Wrench> = rows.iter().map(|row| row.sides[0].1).collect();
-        let (short, _) = balance_one(&bodies[0], (&pushes, &speeds), &pressing, &from, bounds);
-        for (long, short) in long.iter().zip(&short) {
-            assert!(
-                (long - short).abs() <= 1e-6 * 36.0,
-                "{long} against {short} N s"
-            );
+    fn a_heavy_piece_on_light_ones_stops_whole() {
+        type Light = (f64, f64, f64, f64); // kg, m long, m along the heavy one, m/s up
+        let cases: [(f64, f64, &[f64], [f64; 2], &[Light]); 2] = [
+            (
+                3_000.0,
+                4.0,
+                &[-0.5, 0.5],
+                [5.0, 0.5],
+                &[(10.0, 0.3, 0.0, 0.0)],
+            ),
+            (
+                20_000.0,
+                8.0,
+                &[-3.5, -1.0, 3.0],
+                [4.0, 0.3],
+                &[
+                    (0.5, 0.1, -2.0, 1.0),
+                    (2.0, 0.2, 3.5, 0.5),
+                    (8.0, 0.3, 0.5, 0.0),
+                    (300.0, 0.8, 1.5, 0.0),
+                ],
+            ),
+        ];
+        for (mass, length, ground, [fall, turn], lights) in cases {
+            let closing: Vec<f64> = ground.iter().map(|x| fall - turn * x).collect();
+            let (heavy, mut rows) = rod(mass, length, ground, &closing);
+            let mut bodies = heavy.to_vec();
+            let mut moving = 0.5 * mass * fall * fall + mass * length * length / 24.0 * turn * turn;
+            for &(kg, long, at, up) in lights {
+                let (light, _) = rod(kg, long, &[], &[]);
+                for x in [-long / 2.0, long / 2.0] {
+                    let push = Wrench::at(DVec3::NEG_Y, DVec3::X * x);
+                    let on = Wrench::at(DVec3::Y, DVec3::X * (at + x));
+                    rows.push(Row {
+                        sides: [(0, on), (bodies.len(), push)],
+                        closing: fall - turn * (at + x) + up,
+                    });
+                }
+                bodies.push(light[0]);
+                moving += 0.5 * kg * up * up;
+            }
+            let stop = stop(&bodies, &rows, &vec![0.0; rows.len()]);
+            assert_stopped(&bodies, &rows, &stop);
+            assert!((stop.energy - moving).abs() <= 1e-3 * moving, "{stop:?}");
         }
+    }
+
+    /// A DEAD-LEVEL PANEL STOPS WHOLE HOWEVER MANY POINTS IT LANDS ON: three thousand, three times that
+    /// and ten times that, at one speed, on a slope. A falling wall's landing relies on it: a mutant
+    /// that reads each row's shortfall off the motion at every step never ends on the second, one that
+    /// lets rounding take a pivot under the stiffness never on the third. Fixture: a brick panel, 5.3 m
+    /// by 1.5 m by 0.12 m.
+    #[test]
+    fn a_dead_level_panel_stops_on_any_number_of_points() {
+        let turned = DMat3::from_rotation_x(1.0) * DMat3::from_rotation_z(0.4);
+        let (sides, mass) = (DVec3::new(5.3, 0.12, 1.5), 1_717.0);
+        let squares = sides * sides;
+        let inertia = (DVec3::splat(squares.element_sum()) - squares) * mass / 12.0;
+        let panel = Mobility {
+            linear: DVec3::splat(1.0 / mass),
+            angular: turned * DMat3::from_diagonal(inertia.recip()) * turned.transpose(),
+        };
+        let ground = Mobility {
+            linear: DVec3::ZERO,
+            angular: DMat3::ZERO,
+        };
+        let up = turned * DVec3::Y;
+        for count in [3_181, 9_543, 31_810] {
+            for speed in [1.5, 3.0, 4.5, 6.0] {
+                let rows: Vec<Row> = (0..count)
+                    .map(|i| {
+                        let at = DVec3::new(spread(i, 0.618), -0.5, spread(i, 0.414)) * sides;
+                        Row {
+                            sides: [(0, Wrench::at(up, turned * at)), (1, Wrench::default())],
+                            closing: speed,
+                        }
+                    })
+                    .collect();
+                let bodies = [panel, ground];
+                assert_stopped(&bodies, &rows, &stop(&bodies, &rows, &vec![0.0; count]));
+            }
+        }
+    }
+
+    /// A CLOSING SPEED THAT IS NO NUMBER IS A BUG, NEVER A STOP: a mutant that reads it as a point at
+    /// rest hands the landing no blow at all, and the piece never cracks.
+    #[test]
+    #[should_panic(expected = "speeds that are numbers")]
+    fn a_closing_speed_that_is_no_number_is_refused() {
+        let (bodies, rows) = rod(12.0, 4.0, &[-2.0, 2.0], &[3.0, f64::NAN]);
+        stop(&bodies, &rows, &[1.0; 2]);
+    }
+
+    /// BODIES THAT MEET THROUGH ONE ANOTHER STOP TOGETHER: three slabs on a heavy body, a light one
+    /// and a still one, the light one on a fourth slab too. A landing on moving bodies relies on it: a
+    /// mutant that drops what a body taken out of the solve leaves between two others never ends.
+    /// Fixture: masses 5,000 to 1 apart, a tensor off its axes, twelve points a pair, at the
+    /// speeds a falling, turning lot has.
+    #[test]
+    fn bodies_that_meet_through_others_stop_together() {
+        let turned = DMat3::from_rotation_x(0.4) * DMat3::from_rotation_z(0.7);
+        let body = |kg: f64| Mobility {
+            linear: DVec3::splat(kg.recip()),
+            angular: turned
+                * DMat3::from_diagonal(DVec3::new(12.0, 5.0, 8.0) / kg)
+                * turned.transpose(),
+        };
+        let still = Mobility {
+            linear: DVec3::ZERO,
+            angular: DMat3::ZERO,
+        };
+        let bodies = [11.0, 14.0, 9.0, 13.0, 55_000.0, 20.0].map(body);
+        let bodies = [&bodies[..], &[still]].concat();
+        let pairs = (0..3).flat_map(|slab| (4..7).map(move |other| (slab, other)));
+        let rows: Vec<Row> = (pairs.chain([(3, 5)]))
+            .flat_map(|pair| [pair; 12])
+            .enumerate()
+            .map(|(i, (slab, other))| {
+                let at = DVec3::new(spread(i, 0.618), 0.0, spread(i, 0.414));
+                let up = DVec3::new(0.1 * spread(i, 0.732), 1.0, 0.1 * spread(i, 0.236));
+                let up = up.normalize();
+                let fall = DVec3::NEG_Y * 2.0 + DVec3::new(0.6, 0.0, 0.9).cross(at);
+                Row {
+                    sides: [
+                        (slab, Wrench::at(up, at)),
+                        (other, Wrench::at(-up, at - DVec3::X * slab as f64)),
+                    ],
+                    closing: -up.dot(fall),
+                }
+            })
+            .collect();
+        let from: Vec<f64> = (0..rows.len()).map(|i| 1.0 + spread(i, 0.302)).collect();
+        assert_stopped(&bodies, &rows, &stop(&bodies, &rows, &from));
     }
 
     /// A STOP NEVER TAKES LESS THAN NOTHING: a slab the solver pushed far harder than its light
-    /// body needed, pinched against the ground, starts from the part of that push that takes the
-    /// most. The landing's energy relies on it: a mutant that starts from the whole push keeps an
-    /// energy below zero where the pinch leaves no stop. Fixture: a rod on the ground and on a
-    /// body of a hundredth of its mass, pressed from both sides.
+    /// body needed keeps no more of that push than takes the most. The landing's energy relies on it:
+    /// a mutant that keeps the whole push has an energy below zero where nothing closes any more.
+    /// Fixture: a rod on a body of a hundredth of its mass, on the ground, handed forty times its
+    /// momentum, closing and at rest.
     #[test]
     fn a_pinched_light_body_takes_no_less_than_nothing() {
         let (mass, speed) = (12.0, 3.0);
@@ -589,17 +849,14 @@ mod tests {
         let bodies = [one, still, light];
         let rows = [on(2), pinch];
         let from = [40.0 * mass * speed, 0.0];
-        let pushed = dot(&from, &slowed(&bodies, &rows, &from));
-        assert!(
-            from[0] * speed - 0.5 * pushed < 0.0,
-            "fixture: past its stop"
-        );
-        for rounds in [&rows[..], &rows[..1]] {
-            let stop = stop(&bodies, rounds, &from[..rounds.len()]);
+        let still = rows.map(|row| Row {
+            closing: 0.0,
+            ..row
+        });
+        for rows in [&rows[..], &rows[..1], &still[..]] {
+            let stop = stop(&bodies, rows, &from[..rows.len()]);
             assert!(stop.energy >= 0.0, "{stop:?}");
         }
-        let taken = settle(&bodies, &rows, &from, f64::INFINITY);
-        assert!(taken.energy >= 0.0, "stopped at its start: {taken:?}");
     }
 
     /// TWO IMMOVABLE BODIES CLOSING ON ONE PIECE HAVE NO STOP: the solve keeps the finite impulses
@@ -610,6 +867,6 @@ mod tests {
         let (bodies, mut rows) = rod(12.0, 4.0, &[0.0, 0.0], &[1.0; 2]);
         rows[1].sides[0].1 = Wrench::at(DVec3::NEG_Y, DVec3::ZERO);
         let stop = stop(&bodies, &rows, &[5.0, 5.0]);
-        assert_eq!(stop.impulses, vec![5.0, 5.0]);
+        assert!((stop.impulses.iter()).all(|impulse| (impulse - 5.0).abs() <= 1e-3));
     }
 }

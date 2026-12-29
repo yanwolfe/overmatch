@@ -716,6 +716,76 @@ fn a_stop_below_its_chunks_own_starts_from_theirs() {
     assert!((again.energy - whole.energy).abs() <= 1e-3 * whole.energy);
 }
 
+/// A STOP'S ENERGY IS THAT OF THE IMPULSES IT RETURNS: what a landing hands its joints is the group's
+/// over its chunks' own, each started from the other's impulses, and its assertion relies on it. A
+/// mutant that returns the larger of two energies beside the other's impulses stops the server here.
+/// Fixture: two joined 200 kg boxes settling on ground at 0.01 m/s, and a loose 0.1 kg cube that
+/// meets the first at 9 m/s, 0.2 m off its middle.
+#[test]
+fn a_stops_energy_is_that_of_its_impulses() {
+    let boxed = |kg: f64, sides: DVec3| {
+        let squares = sides * sides;
+        DMat3::from_diagonal((DVec3::splat(squares.element_sum()) - squares) * kg / 12.0)
+    };
+    let (kg, sides) = (200.0, DVec3::new(0.5, 0.2, 0.5));
+    let (loose, side) = (0.1, 0.1);
+    let mut strikes = Strikes {
+        chunks: ([-0.25, 0.25].iter())
+            .map(|&x| Mass {
+                kg,
+                centre: DVec3::X * x,
+                tensor: boxed(kg, sides),
+            })
+            .collect(),
+        others: vec![
+            Mobility {
+                linear: DVec3::ZERO,
+                angular: DMat3::ZERO,
+            },
+            Mobility {
+                linear: DVec3::splat(1.0 / loose),
+                angular: boxed(loose, DVec3::splat(side)).inverse(),
+            },
+        ],
+        points: Vec::new(),
+    };
+    for chunk in 0..2 {
+        for corner in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let from_centre = DVec3::new(corner.0, -1.0, corner.1) * sides / 2.0;
+            strikes.points.push(Strike {
+                chunk,
+                at: strikes.chunks[chunk].centre + from_centre,
+                normal: DVec3::NEG_Y,
+                other: (0, Wrench::default()),
+                closing: 0.01,
+            });
+        }
+    }
+    strikes.points.push(Strike {
+        chunk: 0,
+        at: strikes.chunks[0].centre + DVec3::new(0.2, 0.1, 0.0),
+        normal: DVec3::Y,
+        other: (1, Wrench::at(DVec3::Y, DVec3::NEG_Y * side / 2.0)),
+        closing: 9.0,
+    });
+    let (_, apart) = strikes.whole(&vec![0.0; strikes.points.len()]);
+
+    let mut taken = 0.0;
+    let mut pushed = vec![Wrench::default(); strikes.chunks.len() + strikes.others.len()];
+    for (strike, &impulse) in strikes.points.iter().zip(&apart.impulses) {
+        let from_centre = strike.at - strikes.chunks[strike.chunk].centre;
+        pushed[strike.chunk].add(Wrench::at(-strike.normal, from_centre), impulse);
+        pushed[strikes.chunks.len() + strike.other.0].add(strike.other.1, impulse);
+        taken += impulse * strike.closing;
+    }
+    let bodies = (strikes.chunks.iter().map(Mass::mobility)).chain(strikes.others.iter().copied());
+    for (body, push) in bodies.zip(pushed) {
+        let moved = push.linear.dot(body.linear * push.linear);
+        taken -= 0.5 * (moved + push.angular.dot(body.angular * push.angular));
+    }
+    assert!((taken - apart.energy).abs() <= 1e-9 * apart.energy);
+}
+
 /// LENGTHS THAT STRIKE ONE LIGHT BODY SHARE ITS ONE STOP: a member falling across a body far
 /// lighter than a length hands its joints no less than nothing. A mutant that stops each struck
 /// length against that body alone counts its one momentum once a length, and takes more than the
