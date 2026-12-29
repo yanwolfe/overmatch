@@ -172,6 +172,11 @@ impl RunningGear {
         (running, drivetrain)
     }
 
+    /// `side`'s closed line of pins at rest, `(z, y)` in the hull's frame, m.
+    pub(crate) fn rest_line(&self, side: Side) -> &[Vec2] {
+        &self.loop_pts[side.index()]
+    }
+
     /// The measured geometry the gear is built on.
     pub(crate) fn geometry(&self) -> &RigGeom {
         &self.geometry

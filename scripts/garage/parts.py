@@ -11,7 +11,7 @@ BUILDING = [
     "Front gable", "Back gable", "Roof left", "Roof right", *run("Roof truss", 4), "Roof purlins", "Door lintel",
     "Workshop floor", "Rails", *run("Window", 4), "Crew door", "Back door",
     "Hall lamp", "Hall lamp flex", "Bench lamp", "Bench lamp flex", "Seat lamp", "Seat lamp head",
-    "Blind behind the crew door", "Blind behind the back door",
+    "Blind behind the crew door", "Blind behind the back door", "Blind over the left wall", "Blind over the right wall",
     "Crew door lamp", "Crew door lamp head", "Work lamp left", "Work lamp left head", "Work lamp right", "Work lamp right head",
 ]
 FURNITURE = [
@@ -26,14 +26,17 @@ FURNITURE = [
 ]
 GROUPS = {"building": BUILDING, "furniture": FURNITURE}
 SHIPS = ["building"]        # the furniture stays behind: the room is built without it first
-# ---- where each thing that goes out hangs or stands: the game does not draw a side the eye is past. The floor is always there
+# ---- where each thing that goes out hangs or stands: the game does not draw a side the eye is past. The floor is always there.
+# A loose piece of TIMBER that lies on a slope of the roof goes with that slope: a rafter, a purlin
+TIMBER = [*run("Roof truss", 4), "Roof purlins"]
 SIDES = {
     "left": ["Side wall left", "Window 1", "Window 2", "Crew door", "Blind behind the crew door", "Crew door lamp", "Crew door lamp head"],
     "right": ["Side wall right", "Window 3", "Window 4"],
     "back": ["Back wall", "Back gable", "Back door", "Blind behind the back door"],
     "front": ["Front wall left", "Front wall right", "Front wall above door", "Front gable", "Door lintel"],
-    "roof": ["Roof left", "Roof right", *run("Roof truss", 4), "Roof purlins", "Hall lamp", "Hall lamp flex", "Bench lamp", "Bench lamp flex",
-             "Seat lamp", "Seat lamp head"],
+    "left-slope": ["Roof left", "Blind over the left wall"],
+    "right-slope": ["Roof right", "Blind over the right wall"],
+    "ties": [*TIMBER, "Hall lamp", "Hall lamp flex", "Bench lamp", "Bench lamp flex", "Seat lamp", "Seat lamp head"],
     "floor": ["Workshop floor", "Rails", "Work lamp left", "Work lamp left head", "Work lamp right", "Work lamp right head"],
 }
 
@@ -54,9 +57,11 @@ LEFT_OUT = {
 }
 LEFT_OUT_COLLECTIONS = {"Yard": "yard_bake.py paints it", "Tank": "the game brings the tank"}
 
-# ---- dark boards the exporter adds on the walls' outer faces, so no slit round a side door looks out: corners
+# ---- dark boards the exporter adds on the walls' outer faces, so no slit round a side door or under the roof looks out: corners
 BLINDS = {
     "Blind behind the crew door": [(-4.71, 3.4, 0), (-4.71, 4.6, 0), (-4.71, 4.6, 2.15), (-4.71, 3.4, 2.15)],
+    "Blind over the left wall": [(-4.71, .3, 4.36), (-4.71, 14, 4.36), (-4.71, 14, 4.46), (-4.71, .3, 4.46)],
+    "Blind over the right wall": [(5.61, 14, 4.36), (5.61, .3, 4.36), (5.61, .3, 4.46), (5.61, 14, 4.46)],
     "Blind behind the back door": [(4.05, 14.31, 0), (2.85, 14.31, 0), (2.85, 14.31, 2.15), (4.05, 14.31, 2.15)],
 }
 

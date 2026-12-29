@@ -376,6 +376,9 @@ fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
     }
     crate::grass::tests::assert_follows(world, sky.ground_weather());
     assert_eq!(crate::vfx::lit_at(world), [sky.level_ground_light().lux; 3]);
+    let sun = sky.sun_light();
+    let sun = sun.color.to_linear().to_vec3().max_element() * sun.illuminance;
+    assert!((crate::vfx::sunned_at(world) / sun - 1.0).abs() < 1e-5);
 }
 
 /// Startup and reset install the same common stream, and a composition without it stays without it.

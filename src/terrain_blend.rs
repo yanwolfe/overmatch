@@ -57,12 +57,13 @@ use bevy::shader::ShaderRef;
 
 use crate::checked::Span;
 use crate::grass::StrawLanes;
-use crate::ground_types::{GroundTypes, PrintResponse};
+use crate::ground_types::{GroundTypes, LyingSoil, PrintResponse};
 use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
 use crate::sky::GroundWeather;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::terrain_surface::{Pack, Pattern, Scan, TerrainSurface, surface};
+use crate::track_prints::{PrintDepths, WetGround};
 use crate::warm_up;
 
 pub(crate) mod hollows;
@@ -83,17 +84,44 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
 
 /// What `ground` gives a muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the
 /// slot's painted weight times its [`crate::ground_types::DustResponse::erodibility`], less the share
-/// that water binds) and its soil ([`Pack::soil`]). The shares sum to 0..=1, and to 0 on soaked
-/// ground.
-pub(crate) fn dust_sources(
-    table: &GroundTypes,
-    ground: &crate::track_prints::WetGround,
-) -> [(f32, Vec3); 4] {
-    let (packs, grounds) = (surface().packs(), slot_grounds(table));
+/// that water binds) and its soil as it lies. The shares sum to 0..=1, and to 0 on soaked ground.
+pub(crate) fn dust_sources(table: &GroundTypes, ground: &WetGround) -> [(f32, LyingSoil); 4] {
+    let grounds = slot_grounds(table);
     std::array::from_fn(|slot| {
-        let dry = ground.weights[slot] * grounds[slot].dust.erodibility.value;
-        (dry * ground.loose(), packs[slot].soil())
+        let dust = &grounds[slot].dust;
+        let soil = LyingSoil {
+            bare: dust.soil(),
+            wet: ground.wetness[slot],
+        };
+        let share = ground.weights[slot] * dust.erodibility.value * soil.loose();
+        (share, soil)
     })
+}
+
+/// What a tank that drives on a ground takes up of it once it carries as much as it will: rgb the
+/// colour of the dry soil, linear, times w, how much of it there is, in 0..=1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Soil {
+    pub(crate) dust: Vec4,
+    pub(crate) mud: Vec4,
+}
+
+/// The soil at world XZ `at`, the one answer to its colour, how wet it is and how much sticks: the dry share
+/// of each ground there gives its dust as readily as a blast lifts it, the wet share its mud as well as it
+/// sticks.
+pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil {
+    let ground = painted.wetness_at(at);
+    let mut soil = Soil {
+        dust: Vec4::ZERO,
+        mud: Vec4::ZERO,
+    };
+    for (slot, (share, lies)) in dust_sources(table, &ground).into_iter().enumerate() {
+        let colour = lies.bare.albedo.extend(1.0);
+        let sticks = slot_grounds(table)[slot].sticks.value;
+        soil.dust += colour * share;
+        soil.mud += colour * (ground.weights[slot] * lies.wet * sticks);
+    }
+    soil
 }
 
 /// The material's print lanes for `table`, per slot (`x` the base pack, `yzw` the layers):
@@ -705,6 +733,33 @@ mod tests {
     use super::*;
     use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 
+    /// A PLACE IS A MIX OF GROUNDS, and a tank takes up of each by its share, in its own colour, never
+    /// more than it can carry: the shader reads the amount as a share. Mutant: the strongest ground alone,
+    /// which turns a tank's colour at once as it crosses a border. FIXTURE DATA: every ground half wet.
+    #[test]
+    fn a_tank_takes_up_each_ground_by_its_share() {
+        let table = GroundTypes::load_shipped();
+        let on = |mask| {
+            soil(
+                &table,
+                &PrintDepths::painted_everywhere(mask).damp(0.5),
+                Vec2::ZERO,
+            )
+        };
+        let whole = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(on);
+        for one in whole {
+            for much in [one.dust.w, one.mud.w] {
+                assert!(much > 0.0 && much <= 1.0, "{one:?}");
+            }
+        }
+        // Fixture: a share an 8-bit mask holds whole.
+        let mixed = on(Vec3::X * 0.6);
+        for lies in [|soil: Soil| soil.dust, |soil: Soil| soil.mud] {
+            let shares = lies(whole[0]) * 0.4 + lies(whole[1]) * 0.6;
+            assert!(lies(mixed).distance(shares) < 1e-6, "{mixed:?}");
+        }
+    }
+
     /// The shader reads the lanes the game writes. Nothing else holds the two declarations together: a
     /// lane added, dropped or moved on one side alone turns every later one into another. Mutant: two
     /// lanes swapped in the shader.
@@ -779,7 +834,7 @@ mod tests {
             r#"(Evened(over_m: (0.1, Taste("fixture")), within: (0.5, Taste("fixture"))),"#;
         let text =
             crate::terrain_surface::tests::grown_over_text().replacen("(AsTaken,", evened, 1);
-        let surface = TerrainSurface::parse("surface", &text).expect("the fixture surface");
+        let surface = crate::terrain_surface::tests::parsed(&text).expect("the fixture surface");
         let slices = slices(&surface);
         let base = "base:evened:10.0:0.1:0.5:tufts";
         let cut = |base: &str, layers: &str| cut_from(&format!("{base}\n{layers}"), &slices);

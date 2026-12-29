@@ -542,26 +542,26 @@ fn recorded(
 /// [`ShellTerminal::after_bounces`]: crate::ballistics::ShellTerminal
 fn sanctioned_outcome(marks: &[ArmourMark], from: usize) -> Option<u32> {
     let before = marks.get(..from)?;
-    if !before
+    if before
         .iter()
-        .all(|mark| matches!(mark, ArmourMark::Bounce { .. } | ArmourMark::Wound { .. }))
+        .any(|mark| matches!(mark, ArmourMark::Crossing { .. }))
     {
         return None;
     }
-    // A witness mark is no outcome the authority sends: the ordinal counts bounces, and the outcome
-    // drawn is the encounter's first hard mark.
+    // Neither a witness mark nor a burst is an outcome the authority numbers: the ordinal counts
+    // bounces, and the outcome drawn is the encounter's first contact with a face, which for a shell
+    // that burst on it is its nose piece's.
     let ordinal = before
         .iter()
         .filter(|mark| matches!(mark, ArmourMark::Bounce { .. }))
         .count();
-    match marks
-        .get(from..)?
-        .iter()
-        .find(|mark| !matches!(mark, ArmourMark::Wound { .. }))?
-    {
-        ArmourMark::Bounce { .. } | ArmourMark::Crossing { .. } => u32::try_from(ordinal).ok(),
-        ArmourMark::Wound { .. } | ArmourMark::Burst { .. } => None,
-    }
+    marks.get(from..)?.iter().find(|mark| {
+        matches!(
+            mark,
+            ArmourMark::Bounce { .. } | ArmourMark::Crossing { .. }
+        )
+    })?;
+    u32::try_from(ordinal).ok()
 }
 
 /// Whether `shell` still flies inside `tank`'s bounds or holds a fuze armed by it: the state that holds an encounter open

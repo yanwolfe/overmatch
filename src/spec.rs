@@ -83,11 +83,11 @@ struct VolumeEntry {
     supply: Option<ModuleSupply>,
 }
 
-/// `volumes`, refusing a node declared twice: a node has exactly one role.
-fn unique_volumes<'de, D: serde::Deserializer<'de>>(
+/// A map keyed by node, refusing one declared twice: a node has exactly one role.
+fn unique_nodes<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<HashMap<String, VolumeSpec>, D::Error> {
-    KeyedMap::<VolumeSpec>::deserialize(deserializer).map(|volumes| volumes.0.into_iter().collect())
+) -> Result<HashMap<String, T>, D::Error> {
+    KeyedMap::<T>::deserialize(deserializer).map(|nodes| nodes.0.into_iter().collect())
 }
 
 /// A field authored as a bare value, absent when not authored.
@@ -1528,8 +1528,14 @@ pub struct TankSpec {
     /// not keyed here may wear a decor substance alone ([`crate::substances::HardSubstance::decor`]);
     /// a node keyed here wears registry substances only, and bind refuses a key naming no ballistic
     /// volume, since an entry the march never meets is an authoring error.
-    #[serde(deserialize_with = "unique_volumes")]
+    #[serde(deserialize_with = "unique_nodes")]
     pub volumes: HashMap<String, VolumeSpec>,
+    /// The air the crew and the engine sit in, by the nodes whose closed shapes bound it: the inner faces
+    /// of the plates or a little into their steel, and across an opening the plane of its lid shut. Never
+    /// drawn, and no round meets it: it says whether a place is inside the tank. Shapes may overlap, and
+    /// every crew box's middle lies in one of the crew's.
+    #[serde(deserialize_with = "unique_nodes")]
+    pub compartments: HashMap<String, Compartment>,
     /// Collision-proxy nodes (convex hull, Vehicle layer), by node name, each with its substance.
     /// Explicit, replacing the `*_Collider` suffix scan. A proxy is a physics stand-in: its node is
     /// never also a key of `volumes`, since declared armour is charged by the march and a hull
@@ -1565,6 +1571,13 @@ pub struct TankSpec {
     pub drive_controls: ControlStaffing,
 }
 
+/// Whose air a compartment is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum Compartment {
+    Crew,
+    Engine,
+}
+
 /// What the sim does with a node the spec names — the role half of a typed node reference.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum NodeRole {
@@ -1574,6 +1587,8 @@ pub enum NodeRole {
     Volume,
     /// A collision proxy — a convex-hull source, never armour.
     Collider,
+    /// The bound of a compartment's air.
+    Compartment,
     /// A shadow proxy — a caster standing in for its parent's drawn geometry at range, never
     /// armour.
     ShadowProxy,
@@ -1620,6 +1635,7 @@ impl NodeRole {
             | Self::Shoe
             | Self::Weapon
             | Self::Assembly
+            | Self::Compartment
             | Self::Exhaust => true,
             Self::Volume | Self::Collider | Self::ShadowProxy | Self::Flexible => false,
         }
@@ -1965,8 +1981,8 @@ impl TankSpec {
         fn at(role: NodeRole, node: &str, field: String) -> NodeReference<'_> {
             NodeReference { role, node, field }
         }
-        // `servos` and `volumes` are keyed BY the node name and `colliders`, `shadow_proxies` and
-        // `flexible` are lists of them, so the field alone names the entry; the rest hold the name
+        // `servos`, `volumes` and `compartments` are keyed BY the node name and `colliders`,
+        // `shadow_proxies` and `flexible` are lists of them, so the field alone names the entry; the rest hold the name
         // inside a keyed or indexed one.
         references.extend(
             self.servos
@@ -1982,6 +1998,11 @@ impl TankSpec {
             self.colliders
                 .iter()
                 .map(|collider| at(NodeRole::Collider, &collider.node, "colliders".to_owned())),
+        );
+        references.extend(
+            self.compartments
+                .keys()
+                .map(|node| at(NodeRole::Compartment, node, "compartments".to_owned())),
         );
         references.extend(
             self.shadow_proxies
@@ -2059,10 +2080,12 @@ impl TankSpec {
     }
 
     /// Every node drawn, if at all, with the model's own material rather than one the registry
-    /// names: collision and shadow proxies, the track shoes, which the belt draws, and their box.
+    /// names: collision and shadow proxies, compartments, the track shoes, which the belt draws, and
+    /// their box.
     pub fn own_material_nodes(&self) -> impl Iterator<Item = &str> {
         (self.colliders.iter().map(|collider| &*collider.node))
             .chain(self.shadow_proxies.iter().map(String::as_str))
+            .chain(self.compartments.keys().map(String::as_str))
             .chain(self.track.shoes.iter().map(|shoe| &*shoe.node))
             .chain([crate::track::marker_model::LINK_BOX])
     }
@@ -2574,6 +2597,7 @@ TankSpec(
         "Wheel_L_0": (external: true),
         "Wheel_R_0": (external: true),
     },
+    compartments: {"Crew_Compartment": Crew},
     colliders: [(node: "Hull_Collider", substance: "RHA")],
     shadow_proxies: [],
     flexible: [],
@@ -3778,6 +3802,11 @@ TankSpec(
                 "",
             ),
             ("neutral_hold", "neutral_hold: None,", ""),
+            (
+                "compartments",
+                "compartments: {\"Crew_Compartment\": Crew},",
+                "",
+            ),
             ("shadow_proxies", "shadow_proxies: [],", ""),
             ("flexible", "flexible: [],", ""),
             (

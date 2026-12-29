@@ -1,6 +1,7 @@
 //! A tank's livery (`assets/<tank>/<tank>.livery.ron`), one for all its years: the paints its player
-//! picks from, the number on its turret and the parts no pattern is sprayed on. The server counts the
-//! paints and reads nothing else of it. Drawn by `tank_surface`; design:
+//! picks from, the number on its turret, the parts no pattern is sprayed on, how worn it is and the dirt it
+//! comes with.
+//! The server counts the paints and reads nothing else of it. Drawn by `tank_surface`; design:
 //! `.agents/docs/design/tank-surfaces.md`.
 
 use bevy::prelude::*;
@@ -8,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::provenance::Sourced;
 use crate::tank_surface::marks::Marks;
-use crate::tank_surface::{Srgb, positive};
+use crate::tank_surface::{Srgb, positive, share};
+use crate::terrain_blend::Soil;
 
 /// The most colours a pattern carries: its R, G and B coverage.
 pub(crate) const PATTERN_COLOURS: usize = 3;
@@ -26,6 +28,12 @@ pub(crate) struct Livery {
     /// gear ([`crate::spec::TankSpec::running_gear_nodes`]).
     pub(crate) unpatterned: Vec<String>,
     pub(crate) number: Number,
+    /// How worn it is, 0 new .. 1 years in the field.
+    pub(crate) worn: f32,
+    /// The colour under its paint, linear.
+    pub(crate) primer: Vec3,
+    /// What it carries before it has driven anywhere, all of it dry (`crate::tank_dirt`).
+    pub(crate) dirt: Soil,
 }
 
 /// One paint, its colours linear.
@@ -71,7 +79,8 @@ impl Paint {
 
 impl Livery {
     /// Refuses a list without a paint, two paints of one name, words the game's font lacks, a mark
-    /// `marks` lacks or draws in more or fewer colours, and a colour, sheen or size that cannot be drawn.
+    /// `marks` lacks or draws in more or fewer colours, and a colour, sheen, size or amount of dirt that
+    /// cannot be drawn.
     pub(crate) fn parse(text: &str, marks: &Marks) -> Result<Self, String> {
         let file: File = ron::de::from_str(text).map_err(|err| err.to_string())?;
         let paints = (file.paints.into_iter())
@@ -96,6 +105,9 @@ impl Livery {
             paints,
             unpatterned: file.unpatterned,
             number: (file.number.read(marks)).map_err(|err| format!("number: {err}"))?,
+            worn: share("worn", file.worn.0)?,
+            primer: file.primer.0.linear(),
+            dirt: file.dirt.read().map_err(|err| format!("dirt: {err}"))?,
         })
     }
 
@@ -196,6 +208,19 @@ struct File {
     paints: Vec<PaintEntry>,
     unpatterned: Vec<String>,
     number: NumberEntry,
+    worn: Sourced<f32>,
+    primer: Sourced<Srgb>,
+    dirt: DirtEntry,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirtEntry {
+    /// Of the dry soil.
+    colour: Sourced<Srgb>,
+    /// How much of each, 0 none .. 1 all a tank carries.
+    dust: Sourced<f32>,
+    mud: Sourced<f32>,
 }
 
 #[derive(Deserialize)]
@@ -247,10 +272,7 @@ impl PaintEntry {
                 ));
             }
         }
-        let sheen = self.paint.sheen.0;
-        if !(0.0..=1.0).contains(&sheen) {
-            return Err(format!("sheen must be in 0..=1 (got {sheen})"));
-        }
+        let sheen = share("sheen", self.paint.sheen.0)?;
         let mut paint = Paint {
             name: self.name,
             worn: self.worn,
@@ -310,6 +332,16 @@ impl NumberEntry {
     }
 }
 
+impl DirtEntry {
+    fn read(self) -> Result<Soil, String> {
+        let coat = self.colour.0.linear().extend(1.0);
+        Ok(Soil {
+            dust: coat * share("dust", self.dust.0)?,
+            mud: coat * share("mud", self.mud.0)?,
+        })
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -322,9 +354,14 @@ pub(crate) mod tests {
                     (name: "Plain", worn: "Then", {ground}, camouflage: None),
                     (name: "Patched", worn: "Later", {ground}, camouflage: Some((pattern: "patches",
                         metres_per_repeat: (4.0, Fixture("fixture")), colours: [("#808080", Fixture("fixture"))]))),
-                ], unpatterned: [{unpatterned}], number: ({number}))"##
+                ], unpatterned: [{unpatterned}], number: ({number}), {WORN}, {DIRT})"##
         )
     }
+
+    const WORN: &str =
+        r##"worn: (0.7, Fixture("fixture")), primer: ("#602020", Fixture("fixture"))"##;
+    const DIRT: &str = r##"dirt: (colour: ("#808080", Fixture("fixture")),
+        dust: (0.3, Fixture("fixture")), mud: (0.6, Fixture("fixture")))"##;
 
     pub(crate) const NUMBER: &str = r##"hand: "german", middle: (0.1, Fixture("fixture")),
         foot: (0.2, Fixture("fixture")), height: (0.4, Fixture("fixture")),
@@ -365,13 +402,17 @@ pub(crate) mod tests {
                 "sheen",
             ),
             ("height: (0.4", "height: (-0.4", "height"),
+            ("worn: (0.7", "worn: (1.7", "worn"),
+            ("dust: (0.3", "dust: (1.3", "dust"),
+            ("mud: (0.6", "mud: (-0.6", "mud"),
         ] {
             let text = whole.replacen(from, to, 1);
             assert_ne!(text, whole, "{from}");
             let refused = Livery::parse(&text, Marks::shipped()).expect_err(named);
             assert!(refused.contains(named), "{refused}");
         }
-        let none = r#"(paints: [], unpatterned: [], "#.to_owned() + &format!("number: ({NUMBER}))");
+        let none = r#"(paints: [], unpatterned: [], "#.to_owned()
+            + &format!("number: ({NUMBER}), {WORN}, {DIRT})");
         assert!(
             Livery::parse(&none, Marks::shipped())
                 .unwrap_err()

@@ -1433,6 +1433,10 @@ pub(crate) mod tests {
                 crate::terrain_surface::tests::fixture_text(),
             )
             .unwrap();
+            // The shipped grounds: the fixture's surface names four of them.
+            let grounds = root.join(crate::ground_types::GROUND_TYPES_PATH);
+            std::fs::create_dir_all(grounds.parent().unwrap()).unwrap();
+            std::fs::copy(crate::ground_types::GroundTypes::shipped_path(), grounds).unwrap();
             std::fs::write(crate::sky::listed::path(&root), r#"["noon", "dusk"]"#).unwrap();
             image::GrayImage::new(4, 4).save(dir.join("h.png")).unwrap();
             image::RgbImage::new(4, 4).save(dir.join("m.png")).unwrap();
@@ -1690,10 +1694,10 @@ pub(crate) mod tests {
         std::fs::write(&path, boundary).unwrap();
         let path = crate::terrain_surface::surface_path(root);
         let surface = std::fs::read_to_string(&path).unwrap();
-        let another_ground = surface.replace(r#"ground: "blue""#, r#"ground: "base""#);
+        let another_ground = surface.replace(r#"ground: "mud""#, r#"ground: "turf""#);
         assert_ne!(
             another_ground, surface,
-            "the fixture's third layer is ground \"blue\""
+            "the fixture's third layer is ground \"mud\""
         );
         std::fs::write(&path, another_ground).unwrap();
         assert_ne!(

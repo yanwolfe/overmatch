@@ -1,7 +1,6 @@
 // The ground-type table: physical traction and motion resistance, and cosmetic prints and dust.
 // `src/ground_types.rs` says what each field is, its unit and its domain. A map's `surface.ron` names the
-// type each of its packs is and the colour of its soil. Every value stands with its label and
-// its reason.
+// type each of its packs is. Every value stands with its label and its reason.
 //
 // terrain_solver_friction is the explicit Avian solid-body stand-in, not track grip.
 // Track laws and row derivations: .agents/docs/design/track-model/architecture.md section 5a.
@@ -23,11 +22,14 @@
             rolling_resistance: (0.062346369, Unknown("stands in: DERIVED 0.04 + (0.06 - 0.04)*100/89.5 = 0.062346369 at Unit 100 kPa, from the CLAIMED 0.06 seed at 89.5 kPa of a firm soil (.agents/docs/design/track-model/architecture.md section 5a); no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: (0.8, Taste("muzzle dust: ASSUMED by order among the grounds, ploughed soil, most of the cloud")),
+                colour_srgb: ((0.258, 0.229, 0.203), Taste("soil colour: black earth, dry")),
+                damp_albedo: (0.57, Unknown("stands in: DERIVED from the luminances of Munsell values 2.3, moist, and 3.1, dry, the dark ends of the ranges of cultivated prairie topsoils of Iowa (Konen et al. 2003, Soil Sci. Soc. Am. J. 67:1823), CLAIMED: read in an excerpt of the paper, and the ends of two ranges are not one soil's pair; settle with one black earth measured dry and wet")),
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: ploughed soil lies loose and gives the whole read")),
                 sparks: (false, Taste("impact effects: ASSUMED: ploughed black earth holds no stone to spark")),
             ),
+            sticks: (1.0, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: the most clay")),
         ),
         "concrete": (
             grip: (0.600, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED sqrt(0.6*0.6) = 0.600; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -41,11 +43,14 @@
             rolling_resistance: (0.040000000, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.04 - 0.04)*100/89.5 = 0.040000000 at Unit 100 kPa, from the CLAIMED 0.04 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: (0.1, Taste("muzzle dust: ASSUMED by order among the grounds, intact paving gives up little")),
+                colour_srgb: ((0.62, 0.61, 0.58), Taste("soil colour: ASSUMED, the light grey dust of paving")),
+                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: broken paving is as dry as its dust")),
             ),
             strike: (
                 lifted: (0.1, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: intact paving gives up little")),
                 sparks: (true, Taste("impact effects: ASSUMED: hard aggregate throws contact sparks under a strike")),
             ),
+            sticks: (0.0, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: nothing loose lies on it")),
         ),
         "gravel": (
             grip: (0.712, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(35 deg) + 1040/89500, rounded to .712; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -59,11 +64,14 @@
             rolling_resistance: (0.051173184, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.05 - 0.04)*100/89.5 = 0.051173184 at Unit 100 kPa, from the CLAIMED 0.05 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: (0.8, Taste("muzzle dust: ASSUMED by order among the grounds, most of the cloud, its stones stay")),
+                colour_srgb: ((0.33, 0.28, 0.21), Taste("soil colour: ASSUMED, the brown fines between the stones")),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035). ASSUMED to hold for the fines between the stones")),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a stony ground gives most of the read")),
                 sparks: (true, Taste("impact effects: ASSUMED: the stones in this ground throw contact sparks under a strike")),
             ),
+            sticks: (0.15, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: its stones fall off and a little fine earth stays")),
         ),
         "loess": (
             grip: (0.574, Unknown("stands in: DERIVED tan(29 deg) + 1720/89500, rounded to .574, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to bare loess (.agents/docs/design/track-model/architecture.md section 5a); no strength read for this ground; settle with a track-pull and holding-limit test on it")),
@@ -77,11 +85,14 @@
             rolling_resistance: (0.043340820, Unknown("stands in: DERIVED 0.04 + 0.0204458/(1.7*3.60) = 0.043340820 at Unit 100 kPa, compaction alone in NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to bare loess (.agents/docs/design/track-model/architecture.md section 5a); no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: (1.0, Taste("muzzle dust: ASSUMED by order among the grounds, loose silt gives the whole cloud")),
+                colour_srgb: ((0.443, 0.393, 0.325), Taste("soil colour: pale loess, dry")),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035), the nearest sourced soil to loess")),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a firm silt gives most of the read")),
                 sparks: (false, Taste("impact effects: ASSUMED: loess is silt, with no stone to spark")),
             ),
+            sticks: (0.7, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: silt with some clay")),
         ),
         "mud": (
             grip: (0.277, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(13 deg) + 4140/89500, rounded to .277; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -95,11 +106,14 @@
             rolling_resistance: (0.162905028, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.15 - 0.04)*100/89.5 = 0.162905028 at Unit 100 kPa, from the CLAIMED 0.15 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: (0.8, Taste("muzzle dust: ASSUMED by order among the grounds, dried mud gives most of the cloud")),
+                colour_srgb: ((0.289, 0.258, 0.221), Taste("soil colour: mud, dry")),
+                damp_albedo: (0.37, Derived("damp soil against dry in visible light: the luminances of Munsell values 3.3, wet, and 5.2, dry, of a clay loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035), the nearest sourced soil to mud's clay and silt")),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws when dry: the crust of dried mud breaks into fines and gives most of the read")),
                 sparks: (false, Taste("impact effects: ASSUMED: mud holds no stone to spark")),
             ),
+            sticks: (0.9, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: clay and silt")),
         ),
         "turf": (
             grip: (0.574, Unknown("stands in: DERIVED tan(29 deg) + 1720/89500, rounded to .574, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to black earth bound by dead grass (.agents/docs/design/track-model/architecture.md section 5a); no strength read for this ground; settle with a track-pull and holding-limit test on it")),
@@ -113,11 +127,14 @@
             rolling_resistance: (0.043340820, Unknown("stands in: DERIVED 0.04 + 0.0204458/(1.7*3.60) = 0.043340820 at Unit 100 kPa, compaction alone in NASA TM-20250006958 Table 1's sandy loam at 15% moisture, the nearest sourced soil to black earth bound by dead grass (.agents/docs/design/track-model/architecture.md section 5a); no coast-down measured on this ground; settle with pressure-varied coast-down tests on it")),
             dust: (
                 erodibility: (0.4, Taste("muzzle dust: ASSUMED by order among the grounds, roots and matted straw hold back more than half of the cloud")),
+                colour_srgb: ((0.221, 0.196, 0.176), Derived("the black earth's colour above, its linear albedo times 0.74: grass grows here on the soil the fields beside it are ploughed from, and under its litter that soil stays moist, about half way to soaked")),
+                damp_albedo: (0.77, Derived("what soaking leaves of black earth, 0.57 above, over the 0.74 of it that this moist colour has already")),
             ),
             strike: (
                 lifted: (0.6, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: roots and matted straw hold part of the soil back")),
                 sparks: (false, Taste("impact effects: ASSUMED: soil under grass holds no stone to spark")),
             ),
+            sticks: (0.35, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: black earth, but roots and straw hold it")),
         ),
     },
 )

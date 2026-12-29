@@ -250,7 +250,7 @@ pub(super) fn setup_muzzle_assets(
     });
 }
 
-/// One palette per soil's albedo ([`crate::terrain_surface::Pack::soil`]), made the first time a ground
+/// One palette per soil's albedo ([`crate::ground_types::BareSoil::albedo`]), made the first time a ground
 /// of it gives up dust and kept while its sky lasts.
 #[derive(Resource)]
 pub(super) struct DustPalettes {
@@ -645,17 +645,7 @@ fn dress_fire(fire: On<FireShell>, mut kit: MuzzleKit) {
     {
         let ground = painted.wetness_at(origin.xz());
         let sources = crate::terrain_blend::dust_sources(table, &ground);
-        // A palette holds a dry soil's albedo; what damp leaves of it rides the material instead, so the
-        // many shades of damp share one.
-        spawn_ground_dust(
-            origin,
-            dir,
-            ground_y,
-            sources,
-            ground.albedo_gain,
-            &blast,
-            &mut kit,
-        );
+        spawn_ground_dust(origin, dir, ground_y, sources, &blast, &mut kit);
     }
 
     // --- Muzzle light: transient, first frame hottest. Its lifetime and refire cadence decide
@@ -745,13 +735,13 @@ fn dust_ground_y(
 /// pushed outward, each along an azimuth pulled toward the bore's by the emission's `bore_bias`.
 /// The painted grounds under the muzzle are the cloud's `sources` (`terrain_blend::dust_sources`):
 /// their shares sum to the share of the shot's rolled puff count the ground lifts, and each puff
-/// is one source's soil, drawn by share, keeping `albedo_gain` of its dry albedo.
+/// is one source's soil as it lies, drawn by share. A palette holds a dry soil's albedo; what damp leaves
+/// of it rides the material instead, so the many shades of damp share one.
 fn spawn_ground_dust(
     muzzle: Vec3,
     dir: Vec3,
     ground_y: f32,
-    sources: [(f32, Vec3); 4],
-    albedo_gain: f32,
+    sources: [(f32, LyingSoil); 4],
     blast: &GroundBlast,
     kit: &mut MuzzleKit,
 ) {
@@ -786,10 +776,10 @@ fn spawn_ground_dust(
         let spin = kit
             .rng
             .range(-look().ground_dust_spin_max, look().ground_dust_spin_max);
-        let palette = kit.palettes.palette(&mut kit.images, soil);
+        let palette = kit.palettes.palette(&mut kit.images, soil.bare.albedo);
         let material = kit
             .assets
-            .dust_material(blast.opacity, palette, albedo_gain);
+            .dust_material(blast.opacity, palette, soil.albedo_gain());
         kit.billboard(BillboardSpec {
             material,
             lifetime,

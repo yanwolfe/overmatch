@@ -111,12 +111,13 @@
             indoors: (0.30, Taste("night: share of `high` that falls on every face in the room but one that looks down, over what comes through the doorway: the approved pictures' blue shadows, which br2's renderer lets in through walls. None for the tank")),
         ),
         place: ((0.0, 6.1), Taste("stand: where on the floor the middle of a tank's length stands, muzzle to stern; br2's Tiger, which the lamps are aimed at, has its own there")),
-        // Between what of its walls stands nearest to the tank, which the exporter checks, and under its roof. An eye past a wall looks in
-        // over it: that wall and the roof are not drawn (`Side` in src/garage/building.rs), and neither is the roof for an eye as high as it.
+        // Between what of its walls and its roof stands nearest to the tank, which the exporter checks. An eye past a wall looks in over it:
+        // that wall is not drawn (`Side` in src/garage/building.rs); so with each slope of the roof, and with the tie beams.
         hall: (
             x: ((-4.16, 5.06), Measured("br2: the side walls' brick piers, 14 cm proud")),
             y: ((0.45, 13.90), Measured("br2: the lintel, 5 cm proud of the front wall, and the back wall's inner face")),
-            eaves: (4.19, Measured("br2: the roof's lowest edge, over the side walls")),
+            slopes: ((4.397, 6.297), Measured("br2: the rafters' undersides, over `x`'s ends and over its middle")),
+            ties: (4.53, Measured("br2: the tie beams' lowest, the straps round them")),
         ),
         // The eye turns about a point of the tank, anywhere round it and over the floor. All it can see from there is in the files.
         view: (

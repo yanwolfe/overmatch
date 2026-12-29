@@ -68,7 +68,7 @@ pub(crate) use collect::convex_interval;
 
 /// A line through one body, outside any world.
 mod passage;
-pub(crate) use passage::{Body, Passage};
+pub(crate) use passage::{Body, Passage, Shape, passages};
 
 /// A tank's armour volumes and crew boxes by the rigid frame that carries them.
 pub(crate) mod armour_set;
@@ -1760,9 +1760,16 @@ pub(crate) const STALE_FIRE_S: f32 = authored_constants::STALE_FIRE_DURATION.as_
 pub(crate) struct TracerRound;
 
 /// The resolved surface: terrain, or the struck substance's complete presentation response.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ImpactSurface {
-    Terrain,
+    /// The ground stops a round dead, and sets off a fuze that is armed or arms on contact: all of
+    /// its energy, and of its burst, is spent on this spot.
+    Terrain {
+        /// The round's velocity as it arrives, m/s; never zero.
+        arriving: Vec3,
+        /// The blast energy (J) of the burst it sets off here; 0 for none.
+        blast_j: f32,
+    },
     Material(crate::substances::SurfaceFeedback),
 }
 
@@ -3364,7 +3371,7 @@ fn march_shell_step(
                     .projectile
                     .fuze
                     .entered(f64::INFINITY, speed, None, distance);
-                strike_ground(shell, entry, normal, tick);
+                strike_ground(shell, entry, normal, dir * flight.speed, tick);
                 budget.fly(f64::from(distance / flight.speed));
                 stop_at(shell, &mut flight, entry, distance);
                 let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands);
@@ -4037,12 +4044,22 @@ fn burst_here(
 
 /// The ground stops the authority's shell at `entry`, publishing the struck terrain impact.
 /// Client lifecycle recording belongs to public-path presentation. The caller stops the flight.
-fn strike_ground(shell: &MarchingShell, entry: Vec3, normal: Vec3, tick: &mut MarchTick) {
+fn strike_ground(
+    shell: &MarchingShell,
+    entry: Vec3,
+    normal: Vec3,
+    arriving: Vec3,
+    tick: &mut MarchTick,
+) {
+    let burst = shell.projectile.fuze.armed();
     tick.commands.trigger(Impact {
         position: entry,
         normal,
         style: shell.projectile.impact_style(),
-        surface: ImpactSurface::Terrain,
+        surface: ImpactSurface::Terrain {
+            arriving,
+            blast_j: burst.map_or(0.0, |(burst, _)| burst.blast),
+        },
         outcome: ImpactOutcome::Struck,
     });
 }
@@ -5687,7 +5704,10 @@ pub(crate) mod march_tests {
             through[0].position.z
         );
         assert!(replica.is_empty(), "a replica never tests the plate");
-        assert_eq!(read(&ground), [(ImpactSurface::Terrain, Verdict::Struck)]);
+        assert!(matches!(
+            read(&ground)[..],
+            [(ImpactSurface::Terrain { .. }, Verdict::Struck)]
+        ));
         for hit in [bounce, stopped, through, replica, ground].iter().flatten() {
             assert_eq!(
                 hit.verdict == Verdict::Ricochet,
@@ -6022,7 +6042,7 @@ pub(crate) mod march_tests {
             800.0,
         );
         assert_eq!(hits.len(), 1, "one ground read");
-        assert_eq!(hits[0].surface, ImpactSurface::Terrain);
+        assert!(matches!(hits[0].surface, ImpactSurface::Terrain { .. }));
         assert_eq!(opened(&mut ground), None);
     }
 
@@ -6262,7 +6282,7 @@ pub(crate) mod march_tests {
         let impacts = fire_and_capture(&mut app, Vec3::new(10.0, 80.0, -20.0), Vec3::NEG_Y, 800.0);
         assert_eq!(impacts.len(), 1, "one terrain stop");
         let hit = impacts[0];
-        assert_eq!(hit.surface, ImpactSurface::Terrain);
+        assert!(matches!(hit.surface, ImpactSurface::Terrain { .. }));
         assert!(
             !hit.verdict.entered(),
             "terrain never reads as a penetration"
@@ -6302,7 +6322,7 @@ pub(crate) mod march_tests {
         assert!(armor.verdict.entered(), "an 88 perforates 50 mm flat");
         assert!((armor.position.y - 50.0).abs() < 0.2, "at the plate face");
         let last = *impacts.last().unwrap();
-        assert_eq!(last.surface, ImpactSurface::Terrain);
+        assert!(matches!(last.surface, ImpactSurface::Terrain { .. }));
         assert!(
             (last.position.y - 30.0).abs() < 1e-2,
             "the round ends on the grid ground, got {:?}",

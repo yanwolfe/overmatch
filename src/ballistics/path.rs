@@ -105,6 +105,7 @@ pub struct FlightOutcome {
     pub(crate) spans: Vec<Span>,
     pub(crate) carrier: Vec3,
     pub(crate) resume: Vec3,
+    /// What the round flies on with; at the ground, which stops it, what it arrives with.
     pub(crate) velocity: Vec3,
     pub(crate) stopped: bool,
     pub(crate) impact: Option<PathImpact>,
@@ -213,6 +214,9 @@ impl FlightOutcome {
             if !at.is_finite() || Dir3::new(*normal).is_err() {
                 return Err(OutcomeError::Geometry);
             }
+            if matches!(impact, PathImpact::Ground { .. }) && Dir3::new(self.velocity).is_err() {
+                return Err(OutcomeError::Speed); // Only a round that moves meets the ground.
+            }
         }
         Ok(())
     }
@@ -236,7 +240,13 @@ impl FlightOutcome {
         (self.resume, self.velocity)
     }
 
-    fn impact(&self, style: crate::rounds::ImpactStyle, commands: &mut Commands) {
+    /// `burst` is the round's own, where this stretch ends in it.
+    fn impact(
+        &self,
+        style: crate::rounds::ImpactStyle,
+        burst: Option<super::burst::Burst>,
+        commands: &mut Commands,
+    ) {
         let Some(impact) = &self.impact else { return }; // A clear span changes no surface effect.
         let (position, normal, surface, outcome, ordinal) = match *impact {
             PathImpact::Bounce {
@@ -279,7 +289,10 @@ impl FlightOutcome {
             PathImpact::Ground { at, normal } => (
                 at,
                 normal,
-                ImpactSurface::Terrain,
+                ImpactSurface::Terrain {
+                    arriving: self.velocity,
+                    blast_j: burst.map_or(0.0, |burst| burst.blast),
+                },
                 ImpactOutcome::Struck,
                 None,
             ),
@@ -550,9 +563,10 @@ pub(crate) fn present(
                 outcome.shot,
                 || serde_json::json!({ "seq": outcome.sequence }),
             );
-            outcome.impact(projectile.impact_style, &mut commands);
+            let burst = outcome.burst.then(|| projectile.fuze.burst()).flatten();
+            outcome.impact(projectile.impact_style, burst, &mut commands);
             if outcome.burst {
-                let Some(burst) = projectile.fuze.burst() else {
+                let Some(burst) = burst else {
                     warn!(shot = ?outcome.shot, "client: refused a burst this round does not carry");
                     continue;
                 };

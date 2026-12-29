@@ -16,7 +16,7 @@
 //! prepass vertex shader, which is also what makes bevy bind the material in its depth-only
 //! prepass and shadow paths (`prepass_reads_material`); without it those paths would draw the
 //! undeformed stack. Its fragment is bevy's own under the terrain shadow
-//! (`terrain_shadow::SHADOWED_STANDARD_SHADER`).
+//! (`terrain_shadow::SHADOWED_STANDARD_SHADER`), with the tank's dirt over the shoe (`crate::tank_dirt`).
 //!
 //! # One material per look, one block per belt
 //!
@@ -44,9 +44,9 @@
 //!
 //! # What the repeated meshes cost, and when they are built
 //!
-//! A rung's repeated mesh holds, for every link, the vertices (52 bytes: position, normal, UV,
-//! tangent and record) and the indices (4 bytes) of the shoe that link wears. DERIVED from the
-//! shipped shoes' MEASURED counts: about 26 MB for every rung of both sides of a 97-link belt, 10 MB
+//! A rung's repeated mesh holds, for every link, the vertices (60 bytes: position, normal, two
+//! UVs, tangent and record) and the indices (4 bytes) of the shoe that link wears. DERIVED from the
+//! shipped shoes' MEASURED counts: about 12 MB for every rung of both sides of a 97-link belt, 11 MB
 //! of it rung 0. Every belt of one track and count shares them ([`BeltMeshes`]). They are built on
 //! the main thread, one rung and side at a time, on the first frame such a belt draws that rung, and
 //! dropped with the last such belt.
@@ -102,6 +102,7 @@ use crate::contact_shade;
 use crate::render_policy::VisualScope;
 use crate::tank_cut::{self, Cuts, IsCut, TankCut};
 use crate::tank_slot::Slot;
+use crate::tank_surface;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
 
@@ -139,6 +140,10 @@ pub(crate) struct BeltShoes {
     /// placement constants, then one span `(a.z, a.y, b.z, b.y)` per material link.
     #[storage(100, read_only)]
     pub(crate) table: Handle<ShaderBuffer>,
+    /// The noise the dirt breaks up by ([`tank_surface::NOISE`]), and its own sampler.
+    #[texture(107, dimension = "3d")]
+    #[sampler(102)]
+    pub(crate) noise: Handle<Image>,
     /// The plane that takes a part of the tank away; none on the material a belt is spawned in.
     #[uniform(120)]
     pub(crate) cut: TankCut,
@@ -147,7 +152,7 @@ pub(crate) struct BeltShoes {
     pub(crate) terrain_shadow_field: Option<Handle<Image>>,
     #[uniform(151)]
     pub(crate) terrain_shadow: TerrainShadowUniform,
-    /// What the belt's own tank leaves of the sky's light ([`contact_shade`]).
+    /// What the belt's own tank leaves of the sky's light ([`contact_shade`]), and its dirt.
     #[storage(152, read_only)]
     pub(crate) contact_table: Handle<ShaderBuffer>,
     #[texture(153, dimension = "3d")]
@@ -366,6 +371,7 @@ pub(crate) fn belt_material(
         base: base.clone(),
         extension: BeltShoes {
             table,
+            noise: tank_surface::NOISE,
             cut: TankCut::default(),
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
@@ -653,7 +659,8 @@ fn canonical_reach(shoes: &[&Mesh], origin: Vec3) -> Result<f32, String> {
 }
 
 /// `count` links wearing `shoes` in turn ([`worn_by`]), each tagged with its link in
-/// [`ATTRIBUTE_RECORD`]: every attribute and index of the sources, link after link, nothing
+/// [`ATTRIBUTE_RECORD`] and, for the fragment stage, which bevy hands no attribute of ours, in the
+/// second UV set: every other attribute and index of the sources, link after link, nothing
 /// transformed. Render-world only: no CPU reader needs the stack.
 fn repeated_shoes(shoes: &[&Mesh], count: usize) -> Result<Mesh, String> {
     repeatable(shoes, count)?;
@@ -682,6 +689,8 @@ fn repeated_shoes(shoes: &[&Mesh], count: usize) -> Result<Mesh, String> {
     let links: Vec<u32> = (0..count)
         .flat_map(|link| std::iter::repeat_n(link as u32, worn(link).count_vertices()))
         .collect();
+    let read_by_fragments: Vec<[f32; 2]> = links.iter().map(|&link| [link as f32, 0.0]).collect();
+    belt.insert_attribute(Mesh::ATTRIBUTE_UV_1, read_by_fragments);
     belt.insert_attribute(ATTRIBUTE_RECORD, links);
     belt.asset_usage = RenderAssetUsages::RENDER_WORLD;
     Ok(belt)
@@ -1360,6 +1369,16 @@ mod tests {
                 let Some(Indices::U32(indices)) = belt.indices() else {
                     panic!("the repeat indexes in u32");
                 };
+                let Some(VertexAttributeValues::Float32x2(read)) =
+                    belt.attribute(Mesh::ATTRIBUTE_UV_1)
+                else {
+                    panic!("the fragment's copy is an f32x2 per vertex");
+                };
+                assert!(
+                    read.iter()
+                        .zip(links)
+                        .all(|(uv, &link)| uv[0] == link as f32)
+                );
                 let (mut vertex, mut corner) = (0, 0);
                 for (link, shoe) in listed.iter().chain(listed).enumerate() {
                     let what = format!("rung {rung} {side:?} link {link}");

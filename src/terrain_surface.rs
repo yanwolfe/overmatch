@@ -1,11 +1,12 @@
 //! The ground's SURFACE as the map's data (`surface.ron` in its folder): which pack the base and
-//! each blended layer is, the metres each was authored at, the ground type each is, its colour, how it
-//! takes water and snow, and how the four blend. [`read`] admits the file, for [`surface`] on first use
+//! each blended layer is, the metres each was authored at, the ground type each is, how it takes water and
+//! snow, and how the four blend. [`read`] admits the file, for [`surface`] on first use
 //! and for the map's digest, so a bad one is refused before play naming the field and the fix. Every
 //! build reads it, the server for the grounds.
 //!
 //! What else the ground is made of. `assets/terrain/ground_types.ron` ([`crate::ground_types`]): how each
-//! type of ground bears a track and gives up prints, dust and thrown soil. `assets/terrain/ground_look.ron`
+//! type of ground bears a track and gives up prints, dust and thrown soil, and the colour of its bare soil,
+//! which a pack is drawn in unless straw covers it. `assets/terrain/ground_look.ron`
 //! (`terrain_blend::look`): how patterns, water and snow look on every map, the client's alone. The match's
 //! sky ([`crate::sky::GroundWeather`]): how wet it is and how much snow is left.
 //!
@@ -22,6 +23,7 @@ use serde::Deserialize;
 
 use crate::assets::require_text;
 use crate::checked::{Albedo, Amount, Part, Positive, Share, Span};
+use crate::ground_types::{BareSoil, GROUND_TYPES_PATH, GroundTypes};
 use crate::provenance::{Sourced, from_shipped_str};
 
 static SURFACE: LazyLock<TerrainSurface> = LazyLock::new(|| read(&crate::assets::asset_root()).1);
@@ -42,7 +44,9 @@ pub(crate) fn surface_path(root: &Path) -> PathBuf {
 pub(crate) fn read(root: &Path) -> (String, TerrainSurface) {
     let path = surface_path(root);
     let text = require_text(&path, "restore the map's surface");
-    let surface = TerrainSurface::parse(&path.display().to_string(), &text)
+    let grounds = GroundTypes::load_from(root);
+    let soil = |ground: &str| Some(grounds.types.get(ground)?.dust.soil());
+    let surface = TerrainSurface::parse(&path.display().to_string(), &text, soil)
         .unwrap_or_else(|error| panic!("map: {error}"));
     (text, surface)
 }
@@ -70,11 +74,10 @@ pub(crate) struct Pack {
     /// The mean of its picture of ambient occlusion, 0..=1. View only: the soil's crevices are what is
     /// darker than this, so on the mean, and from afar, there is none.
     pub(crate) occlusion: f32,
-    /// The ground type the pack is: a key into `assets/terrain/ground_types.ron`, whose
-    /// `GroundTypes::parse` refuses a table lacking it.
+    /// The ground type the pack is: a key into `assets/terrain/ground_types.ron`.
     pub(crate) ground: String,
     /// The mean albedo of what lies on top when dry, linear: on the ground, in its straw and in a pond that
-    /// mirrors it. What it gives up is [`Self::soil`].
+    /// mirrors it. Its ground's bare soil, or the straw over it.
     pub(crate) albedo: Vec3,
     /// What the picture's linear albedo is multiplied by, so that its mean is [`Self::albedo`]: a scan
     /// brings its detail, the map says what colour its earth is.
@@ -82,23 +85,11 @@ pub(crate) struct Pack {
     /// The share of the match's wetness (`view/sky/`) this ground takes up, 0..=1. Looks only: how
     /// slow a ground is stands in its ground type.
     pub(crate) holds_water: f32,
-    /// What is left of the pack's albedo when it is soaked, 0..=1: the one statement of how far damp
-    /// darkens this ground and what it gives up ([`crate::terrain_blend::damp_gain`]).
+    /// What is left of [`Self::albedo`] when it is soaked, 0..=1 ([`crate::terrain_blend::damp_gain`]).
     pub(crate) damp_albedo: f32,
     pub(crate) pattern: Pattern,
     /// The share of the match's snow (`view/sky/`) that is left on this ground, 0..=1.
     pub(crate) keeps_snow: f32,
-}
-
-impl Pack {
-    /// The mean albedo, linear, of the earth that a strike or a muzzle blast lifts from this ground in a
-    /// dry match.
-    pub(crate) fn soil(&self) -> Vec3 {
-        match self.pattern {
-            Pattern::Tufts { soil } => soil.0.0,
-            Pattern::Plain | Pattern::Furrows { .. } | Pattern::Toned => self.albedo,
-        }
-    }
 }
 
 /// What is done to a pack's scan before the ground's pictures are cut from it
@@ -134,8 +125,9 @@ pub(crate) enum Pattern {
     /// Grown over: last year's grass stands in tufts and lies light or dark, where the map's picture of its
     /// straw says.
     Tufts {
-        /// The mean albedo of the earth under the grass in a dry match.
-        soil: Sourced<Albedo>,
+        /// The straw's, as [`Pack::albedo`] and [`Pack::damp_albedo`]: the soil under it is not seen.
+        albedo: Sourced<Albedo>,
+        damp_albedo: Sourced<Share>,
     },
     /// Bare, but dry or damp as the grass beside it is: light or dark where the same picture says.
     Toned,
@@ -252,16 +244,21 @@ impl TerrainSurface {
     }
 
     /// The surface `text` holds, or why `file` is refused: a malformed file, a field missing or unknown,
-    /// a number outside its domain, a pack that is not a plain folder name, a picture that would be
-    /// lightened too far, a layer count other than the mask's three channels, or a second ploughed pack.
-    pub(crate) fn parse(file: &str, text: &str) -> Result<Self, String> {
+    /// a number outside its domain, a pack that is not a plain folder name or whose ground has no `soil`, a
+    /// picture that would be lightened too far, a layer count other than the mask's three channels, or a
+    /// second ploughed pack.
+    pub(crate) fn parse(
+        file: &str,
+        text: &str,
+        soil: impl Fn(&str) -> Option<BareSoil>,
+    ) -> Result<Self, String> {
         let raw: RawSurface = from_shipped_str(file, text)?;
-        let base = raw.base.admit(file, "base")?;
+        let base = raw.base.admit(file, "base", &soil)?;
         let layers: [Pack; 3] = raw
             .layers
             .into_iter()
             .enumerate()
-            .map(|(index, layer)| layer.admit(file, &format!("layers[{index}]")))
+            .map(|(index, layer)| layer.admit(file, &format!("layers[{index}]"), &soil))
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
             .map_err(|layers: Vec<Pack>| {
@@ -315,17 +312,20 @@ struct RawPack {
     scan: Sourced<Scan>,
     occlusion: Sourced<Share>,
     ground: String,
-    albedo: Sourced<Albedo>,
     /// The mean of the pack's picture of albedo, linear.
     mean: Sourced<Albedo>,
     holds_water: Sourced<Share>,
-    damp_albedo: Sourced<Share>,
     pattern: Sourced<Pattern>,
     keeps_snow: Sourced<Share>,
 }
 
 impl RawPack {
-    fn admit(self, file: &str, at: &str) -> Result<Pack, String> {
+    fn admit(
+        self,
+        file: &str,
+        at: &str,
+        soil: &impl Fn(&str) -> Option<BareSoil>,
+    ) -> Result<Pack, String> {
         if self.pack.is_empty()
             || !self
                 .pack
@@ -338,22 +338,36 @@ impl RawPack {
                 self.pack
             ));
         }
-        if self.ground.is_empty() {
-            return Err(format!(
-                "{file}: {at}.ground: name the pack's ground type from assets/terrain/ground_types.ron"
-            ));
-        }
-        let albedo = self.albedo.0.0;
+        let bare = soil(&self.ground).ok_or_else(|| {
+            format!(
+                "{file}: {at}.ground: {:?} is no ground type; name one of assets/{GROUND_TYPES_PATH}, or \
+                 add it there",
+                self.ground
+            )
+        })?;
+        let BareSoil {
+            albedo,
+            damp_albedo,
+        } = match &self.pattern.0 {
+            Pattern::Tufts {
+                albedo,
+                damp_albedo,
+            } => BareSoil {
+                albedo: albedo.0.0,
+                damp_albedo: damp_albedo.0.0,
+            },
+            Pattern::Plain | Pattern::Furrows { .. } | Pattern::Toned => bare,
+        };
         let tint = albedo / self.mean.0.0;
         // No NaN passes: a black channel of a picture has no tint.
         if !(tint.to_array().iter()).all(|gain| *gain > 0.0 && *gain <= MAX_TINT) {
             return Err(outside(
                 file,
-                &format!("{at}.albedo"),
-                &albedo,
+                &format!("{at}.mean"),
+                &self.mean.0.0,
                 &format!(
-                    "0 (not included) to {MAX_TINT} times the picture's `mean`, past which a lighter \
-                     scan is the answer"
+                    "what {albedo}, the colour it is drawn in, is 0 (not included) to {MAX_TINT} times of, past \
+                     which a lighter scan is the answer"
                 ),
             ));
         }
@@ -369,7 +383,7 @@ impl RawPack {
             albedo,
             tint,
             holds_water: self.holds_water.0.0,
-            damp_albedo: self.damp_albedo.0.0,
+            damp_albedo,
             pattern: self.pattern.0,
             keeps_snow: self.keeps_snow.0.0,
         })
@@ -380,16 +394,32 @@ impl RawPack {
 pub(crate) mod tests {
     use super::*;
 
-    /// One pack of [`fixture_text`], its folder and its ground both named `name`.
-    fn fixture_pack(name: &str) -> String {
+    /// FIXTURE DATA: every ground's soil in a surface that a test parses itself.
+    pub(crate) const SOIL: BareSoil = BareSoil {
+        albedo: Vec3::splat(0.5),
+        damp_albedo: 0.6,
+    };
+
+    /// FIXTURE DATA: `text` on grounds that are all of [`SOIL`].
+    pub(crate) fn parsed(text: &str) -> Result<TerrainSurface, String> {
+        TerrainSurface::parse("f.ron", text, |_| Some(SOIL))
+    }
+
+    /// One pack of [`fixture_text`], its folder named `name`, of a `ground` the shipped table has.
+    fn fixture_pack([name, ground]: [&str; 2]) -> String {
         format!(
-            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), scan: (AsTaken, Taste("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{name}", albedo: ((0.5, 0.5, 0.5), Taste("fixture")), mean: ((0.5, 0.5, 0.5), Measured("fixture")), holds_water: (0.5, Taste("fixture")), damp_albedo: (0.6, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
+            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), scan: (AsTaken, Taste("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{ground}", mean: ((0.5, 0.5, 0.5), Measured("fixture")), holds_water: (0.5, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
         )
     }
 
+    const BASE: [&str; 2] = ["base", "turf"];
+    const RED: [&str; 2] = ["red", "black earth"];
+    const GREEN: [&str; 2] = ["green", "loess"];
+    const BLUE: [&str; 2] = ["blue", "mud"];
+
     /// FIXTURE DATA: a surface the shipped policy admits, for maps written by tests.
     pub(crate) fn fixture_text() -> String {
-        let [base, red, green, blue] = ["base", "red", "green", "blue"].map(fixture_pack);
+        let [base, red, green, blue] = [BASE, RED, GREEN, BLUE].map(fixture_pack);
         let look = r#"
     blend: (
         ao_bias: (0.5, Taste("fixture")),
@@ -425,13 +455,14 @@ pub(crate) mod tests {
 
     /// FIXTURE DATA: [`fixture_text`], its red layer ploughed.
     pub(crate) fn ploughed_text() -> String {
-        let red = fixture_pack("red");
+        let red = fixture_pack(RED);
         fixture_text().replacen(&red, &red.replacen("Plain", PLOUGHED, 1), 1)
     }
 
-    /// FIXTURE DATA: [`fixture_text`], its base grown over on soil of albedo (0.1, 0.2, 0.3).
+    /// FIXTURE DATA: [`fixture_text`], its base grown over with straw of albedo (0.1, 0.2, 0.3) that keeps 0.4
+    /// of it when soaked.
     pub(crate) fn grown_over_text() -> String {
-        let grass = r#"(Tufts(soil: ((0.1, 0.2, 0.3), Taste("fixture"))),"#;
+        let grass = r#"(Tufts(albedo: ((0.1, 0.2, 0.3), Taste("fixture")), damp_albedo: (0.4, Taste("fixture"))),"#;
         fixture_text().replacen("(Plain,", grass, 1)
     }
 
@@ -451,13 +482,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// GRASS COVERS EARTH: a grown-over ground gives up what lies under it, any other its own colour. The
-    /// dust and the thrown soil read this; a mutant that hands them the grass throws straw. FIXTURE DATA.
+    /// GRASS COVERS EARTH: a grown-over ground is drawn in its straw, any other in its bare soil, which is what
+    /// a shot throws from both. Mutant: straw the colour of the soil. FIXTURE DATA.
     #[test]
-    fn a_grown_over_ground_gives_up_the_earth_under_it() {
-        let surface = TerrainSurface::parse("f.ron", &grown_over_text()).expect("the fixture");
-        assert_eq!(surface.base.soil(), Vec3::new(0.1, 0.2, 0.3));
-        assert_eq!(surface.layers[0].soil(), surface.layers[0].albedo);
+    fn a_ground_is_drawn_in_its_soil_or_in_the_straw_over_it() {
+        let surface = parsed(&grown_over_text()).expect("the fixture");
+        let drawn = |pack: &Pack| (pack.albedo, pack.damp_albedo);
+        assert_eq!(drawn(&surface.base), (Vec3::new(0.1, 0.2, 0.3), 0.4));
+        assert_eq!(drawn(&surface.layers[0]), (SOIL.albedo, SOIL.damp_albedo));
     }
 
     /// A PICTURE COMES OUT AT ITS GROUND'S COLOUR, whatever the scan's own: dust and thrown soil wear that
@@ -465,9 +497,7 @@ pub(crate) mod tests {
     #[test]
     fn a_picture_is_drawn_at_its_grounds_albedo() {
         let text = fixture_text().replacen("mean: ((0.5, 0.5, 0.5)", "mean: ((0.25, 1.0, 0.5)", 1);
-        let base = TerrainSurface::parse("f.ron", &text)
-            .expect("the fixture")
-            .base;
+        let base = parsed(&text).expect("the fixture").base;
         assert_eq!(base.tint, Vec3::new(2.0, 0.5, 1.0));
     }
 
@@ -477,17 +507,28 @@ pub(crate) mod tests {
     #[test]
     fn a_surface_outside_its_domain_is_refused_naming_the_field() {
         let valid = ploughed_text();
-        TerrainSurface::parse("f.ron", &valid).expect("the fixture is admitted");
+        // FIXTURE DATA: one name no ground has, and one whose soil is black.
+        let admit = |text: &str| {
+            TerrainSurface::parse("f.ron", text, |ground| {
+                let albedo = if ground == "soot" {
+                    Vec3::ZERO
+                } else {
+                    SOIL.albedo
+                };
+                (ground != "nowhere").then_some(BareSoil { albedo, ..SOIL })
+            })
+        };
+        admit(&valid).expect("the fixture is admitted");
         let clods = "layers[0].pattern.clods";
         let [small, rounding, gaps] =
             ["small_m", "rounding", "gaps"].map(|field| format!("{clods}.{field}: "));
-        let blue = format!(", {}", fixture_pack("blue"));
+        let blue = format!(", {}", fixture_pack(BLUE));
         for (field, from, to) in [
             ("base.pack: ", r#"pack: "base""#, r#"pack: "../x""#),
-            ("base.ground: ", r#"ground: "base""#, r#"ground: """#),
-            ("base.albedo: ", "albedo: ((0.5,", "albedo: ((0.0,"),
-            ("base.albedo: ", "mean: ((0.5,", "mean: ((0.2,"),
-            ("base.albedo: ", "mean: ((0.5,", "mean: ((0.0,"),
+            ("base.ground: ", r#"ground: "turf""#, r#"ground: "nowhere""#),
+            ("base.mean: ", r#"ground: "turf""#, r#"ground: "soot""#),
+            ("base.mean: ", "mean: ((0.5,", "mean: ((0.2,"),
+            ("base.mean: ", "mean: ((0.5,", "mean: ((0.0,"),
             ("layers: 2 declared", blue.as_str(), ""),
             ("pattern: 2 packs", "Plain", PLOUGHED),
             (small.as_str(), "small_m: (0.2,", "small_m: (0.4,"),
@@ -496,7 +537,7 @@ pub(crate) mod tests {
         ] {
             let text = valid.replacen(from, to, 1);
             assert_ne!(text, valid, "{field}: the fixture holds {from}");
-            let refusal = TerrainSurface::parse("f.ron", &text).expect_err(field);
+            let refusal = admit(&text).expect_err(field);
             assert!(
                 refusal.starts_with(&format!("f.ron: {field}")),
                 "{field}: {refusal}"

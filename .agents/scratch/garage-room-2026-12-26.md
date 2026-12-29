@@ -68,7 +68,7 @@ Holds (unsourced: chosen here):
 
 ### View and tank
 
-- The eye turns about a point of the tank, up to 15 m off, inside the hall or out of it (`view` and `eye` in `assets/garage/room.ron`); a wall it is past, and then the roof, are not drawn. It opens near br2's Seat, 4° off [D].
+- The eye turns about a point of the tank, up to 15 m off, inside the hall or out of it (`view` and `eye` in `assets/garage/room.ron`); a wall it is past, a slope of the roof it is over, and the tie beams once it is over them, are not drawn. It opens near br2's Seat, 4° off [D].
 - The tank is a root with `Kind`, `looks.view(kind)` and the Garage scope, never `Tank`, at its `hull_rest_y` (`src/track/rig_geom.rs:85`). A swap respawns; looks exist by then [`src/warm_up.rs:263-266`]. It stands by the middle of its length, muzzle to stern: by its hull's origin a long gun would come into the eye while the room behind it stands empty. The load refuses, by name, one larger than the stand has room for.
 - Paint: drop the `Tank` filter at `src/tank_surface.rs:781`. Proxies: `src/tank/view.rs:69-71` becomes one function, two callers; shadow proxies hide too.
 - Belts: `wrap::step` once over `FlatRest` (`src/track/wrap.rs:145`, `src/track/contact/envelope.rs:60`), then `spawn_belt`; `sprocket_angle` seats the sprocket.

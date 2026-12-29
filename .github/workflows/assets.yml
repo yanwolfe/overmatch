@@ -261,6 +261,7 @@ jobs:
           sh scripts/tank/test_ktx2_cache.sh
           python3 scripts/tank/test_build.py
           python3 scripts/tank/test_openness.py
+          python3 scripts/tank/test_edges.py
           python3 scripts/tank/test_asset_door.py
           sh scripts/hooks/test_pushed_assets.sh
 

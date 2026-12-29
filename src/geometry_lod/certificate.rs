@@ -15,9 +15,9 @@
 //! repeat it (ADR-0035): [`CertifiedModel`], which only the check makes, is all a tank is read from.
 //!
 //! EACH SIDE FINGERPRINTS WHAT IT READS. The dedicated server opens only `<id>.sim.glb`, so it
-//! verifies `sim_glb_sha`; a client opens both models and its years' pictures of the open sky, and
-//! verifies them all. [`TrioMember`] is that choice between the models, made by the composition root
-//! rather than probed for.
+//! verifies `sim_glb_sha`; a client opens both models, their sharp edges and its years' pictures of the
+//! open sky, and verifies them all. [`TrioMember`] is that choice, made by the composition root rather
+//! than probed for.
 //!
 //! A CHAIN ABSENT FROM THE CERTIFICATE IS NOT A FAILURE — that primitive renders at source detail.
 //! Coverage is the build's own (`mesh_count` is its tripwire), and a runtime refusal there would
@@ -48,6 +48,8 @@ pub(crate) struct Certificate {
     pub(crate) view_glb_sha: String,
     /// sha256 of `<id>.sim.glb`.
     pub(crate) sim_glb_sha: String,
+    /// sha256 of `<id>.edges.bin`.
+    pub(crate) edges_sha: String,
     /// Where rung mesh records begin in the view glb: mesh indices `[0, mesh_count)` are the
     /// scene's own meshes, `[mesh_count, ..)` are the rungs.
     pub(crate) mesh_count: usize,
@@ -121,6 +123,9 @@ pub(crate) enum TrioMember {
     /// `<id>.sim.glb` — the near triangles, welded by position, and material names. The ballistic
     /// walk's file, on the server and on the client alike.
     Sim,
+    /// `<id>.edges.bin` — the sharp edges near each triangle of the view artifact
+    /// (`scripts/tank/edges.py`), a client's alone.
+    Edges,
 }
 
 impl TrioMember {
@@ -129,6 +134,7 @@ impl TrioMember {
         match self {
             Self::View => ".glb",
             Self::Sim => ".sim.glb",
+            Self::Edges => ".edges.bin",
         }
     }
 
@@ -137,6 +143,7 @@ impl TrioMember {
         match self {
             Self::View => &certificate.view_glb_sha,
             Self::Sim => &certificate.sim_glb_sha,
+            Self::Edges => &certificate.edges_sha,
         }
     }
 }
@@ -175,7 +182,7 @@ pub(crate) fn parse(text: &str, path: &Path) -> Certificate {
     let certificate: Certificate = serde_json::from_str(text).unwrap_or_else(|err| {
         panic!(
             "geometry_lod: the certificate {} is malformed ({err}). It carries exactly \
-             view_glb_sha, sim_glb_sha, mesh_count, chains and open — rebuild the trio rather \
+             view_glb_sha, sim_glb_sha, edges_sha, mesh_count, chains and open — rebuild the trio rather \
              than editing it",
             path.display(),
         )
@@ -437,6 +444,7 @@ mod tests {
             let trio = Self { root };
             trio.write(TrioMember::View, b"view bytes");
             trio.write(TrioMember::Sim, b"sim bytes");
+            trio.write(TrioMember::Edges, b"edges");
             std::fs::write(trio.picture(), b"open sky").unwrap();
             trio.write_certificate(&trio.certificate_text());
             trio
@@ -464,7 +472,7 @@ mod tests {
         /// only the semantics are under test.
         fn certificate_with(&self, chain: &str) -> String {
             format!(
-                r#"{{"view_glb_sha": "{}", "sim_glb_sha": "{}",
+                r#"{{"view_glb_sha": "{}", "sim_glb_sha": "{}", "edges_sha": "{}",
                     "mesh_count": 1, "chains": {{"M#0": {chain}}},
                     "open": {{"1944": {{"sha": "{}", "sources": "today's",
                         "hull": {{"low_m": [-2, 0, -3], "cell_m": 0.05, "cells": [80, 40, 120],
@@ -475,6 +483,7 @@ mod tests {
                                     "first_layer": 70}}}}}}}}"#,
                 sha256_file(&member_path(&self.root, "t", TrioMember::View)).unwrap(),
                 sha256_file(&member_path(&self.root, "t", TrioMember::Sim)).unwrap(),
+                sha256_file(&member_path(&self.root, "t", TrioMember::Edges)).unwrap(),
                 sha256_file(&self.picture()).unwrap(),
             )
         }

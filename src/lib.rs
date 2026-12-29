@@ -234,6 +234,8 @@ mod substances;
 mod tank;
 /// A plane that takes a part of a drawn tank away. View-only. See the module doc.
 mod tank_cut;
+/// The dust and mud a shown tank takes up from the ground it drives on. View-only. See the module doc.
+mod tank_dirt;
 /// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
 mod tank_slot;
 /// A tank's drawn surface: each material's visual from the shared library, then the paint, camouflage
@@ -360,6 +362,16 @@ fn install_windowed_runtime(
     app.add_plugins(unattended::plugin);
 }
 
+/// What a GPU-less root that opens pictures says its card reads: ASTC against the transcoder's panic
+/// (`headless_test::headless_shell` has the mechanism), and BC, which every card we ship to reads and
+/// the films of the clouds are stored in (`vfx::blast`).
+pub(crate) const GPU_LESS_FORMATS: bevy::image::CompressedImageFormatSupport = {
+    use bevy::image::CompressedImageFormats;
+    bevy::image::CompressedImageFormatSupport(
+        CompressedImageFormats::ASTC_LDR.union(CompressedImageFormats::BC),
+    )
+};
+
 /// Configure [`default_plugins`] for a GPU-less composition root.
 ///
 /// This owns only the shared render-backend, primary-window, and winit-runner edits. Callers keep
@@ -436,8 +448,9 @@ pub(crate) fn server_plugin_floor() -> bevy::app::PluginGroupBuilder {
         .disable::<world_serialization::WorldSerializationPlugin>()
 }
 
-/// Windowed render settings, stock except macOS GPU-query features. [`default_plugins`]
-/// mounts it; [`gpu_less_default_plugins`] replaces its backend settings for GPU-less roots.
+/// Windowed render settings, stock except macOS GPU-query features and the one feature a tank cannot be
+/// drawn without. [`default_plugins`] mounts it; [`gpu_less_default_plugins`] replaces its backend
+/// settings for GPU-less roots.
 ///
 /// DERIVED from Bevy 0.20.1: `WgpuSettingsPriority::Functionality` copies adapter features before applying
 /// `disabled_features` (`bevy_render/src/renderer/mod.rs`). `TIMESTAMP_QUERY` allocates a
@@ -457,10 +470,14 @@ fn client_render_plugin() -> bevy::render::RenderPlugin {
     );
     #[cfg(not(target_os = "macos"))]
     let disabled_features = None;
+    let stock = bevy::render::settings::WgpuSettings::default();
     bevy::render::RenderPlugin {
         render_creation: bevy::render::settings::WgpuSettings {
             disabled_features,
-            ..default()
+            // `tank_surface.wesl` asks which triangle it draws. A card that cannot say stops the start
+            // here; unasked, its tanks would be missing.
+            features: stock.features | bevy::render::settings::WgpuFeatures::PRIMITIVE_INDEX,
+            ..stock
         }
         .into(),
         ..default()

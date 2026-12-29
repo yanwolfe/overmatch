@@ -12,7 +12,8 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
-use crate::ballistics::{Impact, ImpactOutcome, ImpactSurface, ShellBurst};
+use crate::ballistics::{Impact, ImpactOutcome, ImpactSurface};
+use crate::ground_types::StrikeSource;
 use crate::rounds::{ImpactPreset, ImpactStyle};
 use crate::sky::{GroundLight, Sky};
 use crate::view::PlayerView;
@@ -23,6 +24,7 @@ use super::billboard::{
     Flipbook, POWDER_CELLS, VfxParams, gradient_lut, lit, mass_luminance, powder_flipbook,
     soft_particle_depth, spawn_ballistic_billboard, spawn_billboard, unit_quad,
 };
+use super::blast::{Blaster, Contact};
 use super::ground::{PaintedGround, soil_of};
 use super::muzzle::DustPalettes;
 
@@ -48,8 +50,7 @@ pub(super) fn plugin(app: &mut App) {
         // The ship impact read: a view-side subscriber to `ballistics`' sim `Impact` event
         // (ADR-0014) — the same seam the debug marker and the sandbox subscribe to. Dust/ping/sparks
         // ride the shared billboard ring + ager, so no impact-local ring or aging system is needed.
-        .add_observer(spawn_impact_read)
-        .add_observer(spawn_burst_flash);
+        .add_observer(spawn_impact_read);
 }
 
 /// Shared geometry, atlases and material palettes.
@@ -132,9 +133,8 @@ impl ImpactAssets {
         }
     }
 
-    /// A dirt-mass material for the layered splash's plume/ring/cloud: the dust atlas recolored through
-    /// the resolved powder palette, alpha-blend occluding mass (glow.y = 0 — never additive), overall
-    /// `alpha` per layer. Shares the already-warmed Blend billboard pipeline.
+    /// A mass: the dust atlas recoloured through `palette`, alpha-blended (glow.y = 0, never additive), lit
+    /// as the ground is. Shares the already-warmed Blend billboard pipeline.
     fn dirt_material(&self, alpha: f32, sharpness: f32, palette: Handle<Image>) -> BillboardLook {
         BillboardLook {
             params: VfxParams {
@@ -148,18 +148,6 @@ impl ImpactAssets {
         }
     }
 
-    /// The surface-aligned powder front has no soft-particle depth fade: its whole quad lies
-    /// along the surface, so a volume-intersection fade would erase the entire front.
-    fn shock_ring_material(&self, palette: Handle<Image>) -> BillboardLook {
-        let mut material = self.dirt_material(
-            look().splash_ring_alpha,
-            look().splash_ring_sharpness,
-            palette,
-        );
-        material.params.glow.z = 0.0;
-        material
-    }
-
     /// The flat ground scar: the struck ground's own soil palette lying on the surface, with no
     /// soft-particle depth because its whole quad lies inside that fade band.
     fn ground_mark_material(&self, palette: Handle<Image>) -> BillboardLook {
@@ -170,21 +158,6 @@ impl ImpactAssets {
                 glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance(self.light)),
             },
             atlas: self.dust_atlas.clone(),
-            lut: palette,
-            alpha_mode: AlphaMode::Blend,
-        }
-    }
-
-    /// The dirt-ejecta material: the spark-streak geometry recolored to dirt (Blend, no glow — soil
-    /// clods are lit mass, not hot metal). Same Blend pipeline as the dust masses.
-    fn ejecta_material(&self, palette: Handle<Image>) -> BillboardLook {
-        BillboardLook {
-            params: VfxParams {
-                frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
-                fade: Vec4::new(0.0, look().ejecta_sharpness, 0.0, 1.0),
-                glow: Vec4::new(0.0, 0.0, 0.0, mass_luminance(self.light)),
-            },
-            atlas: self.spark_atlas.clone(),
             lut: palette,
             alpha_mode: AlphaMode::Blend,
         }
@@ -311,6 +284,7 @@ pub(super) struct ImpactKit<'w, 's> {
     ground: PaintedGround<'w>,
     palettes: ResMut<'w, DustPalettes>,
     images: ResMut<'w, Assets<Image>>,
+    blaster: Blaster<'w>,
     pub(super) commands: Commands<'w, 's>,
 }
 
@@ -325,8 +299,8 @@ fn spawn_impact_read(
         .expect("the resolved impact carries a finite nonzero surface normal");
     let to_camera = to_viewer(&camera, impact.position);
     match impact.surface {
-        ImpactSurface::Terrain => {
-            spawn_ground_read(impact.position, normal, to_camera, impact.style, &mut kit)
+        ImpactSurface::Terrain { arriving, blast_j } => {
+            spawn_ground_read(&impact, normal, (arriving, blast_j), to_camera, &mut kit)
         }
         ImpactSurface::Material(feedback) => spawn_material_read(
             impact.position,
@@ -351,54 +325,11 @@ fn to_viewer(camera: &Query<&GlobalTransform, With<PlayerView>>, at: Vec3) -> Ve
     eye.translation() - at
 }
 
-/// The hot layer of a burst: its blast energy, never what stands there or the viewer, sets its size
-/// (ADR-0023). It stands off towards the eye, clear of whatever face it burst on.
-fn spawn_burst_flash(
-    burst: On<ShellBurst>,
-    mut kit: ImpactKit,
-    camera: Query<&GlobalTransform, With<PlayerView>>,
-) {
-    let to_camera = to_viewer(&camera, burst.position);
-    let ImpactKit {
-        assets,
-        materials,
-        ring,
-        rng,
-        commands,
-        ..
-    } = &mut kit;
-    let size = look().burst_flash_scale * burst.blast_j.cbrt();
-    spawn_billboard(
-        commands,
-        materials,
-        ring,
-        assets.quad.clone(),
-        BillboardSpec {
-            material: assets.ping_material(),
-            lifetime: look().burst_flash_lifetime,
-            origin: burst.position + to_camera.clamp_length_max(look().wide_quad_clearance_m),
-            drift: Vec3::ZERO,
-            frames: 1,
-            flipbook: Flipbook::Loop {
-                start: 0.0,
-                rate: 0.0,
-            },
-            start_size: size,
-            end_size: size * look().burst_flash_end_scale,
-            aspect: Vec3::ONE,
-            roll: rng.range(0.0, std::f32::consts::TAU),
-            spin: 0.0,
-            erosion_end: 0.0,
-            rotation: None,
-        },
-    );
-}
-
 struct PowderRead {
     palette: Handle<Image>,
     /// Fraction of the recipe's lifted mass supplied by this material, in [0,1].
     amount: f32,
-    /// Fraction of its powder that no water binds, in [0,1]; clods and the scar are thrown whole.
+    /// Fraction of its powder that no water binds, in [0,1]; the scar is as opaque on any day.
     loose: f32,
     /// What damp leaves of its dry albedo, in [0,1].
     albedo_gain: f32,
@@ -407,49 +338,59 @@ struct PowderRead {
 impl PowderRead {
     fn material(&self, mut material: BillboardLook) -> BillboardLook {
         material.params.fade.w *= self.amount * self.loose;
-        self.dampen(material)
-    }
-
-    fn dampen(&self, mut material: BillboardLook) -> BillboardLook {
         material.params.glow.w *= self.albedo_gain;
         material
     }
 }
 
 /// One contact's read of the painted ground: one roll picks the soil by each ground's lift share, as
-/// a muzzle puff's does, and the blended lift sets how much of the recipe it throws, as dark as damp
-/// leaves it. Water binds a part of the powder alone: the clods and the scar show where a round landed on
-/// any ground. Sparks are the struck ground's own fact, independent of its lift: one roll by painted
-/// weight picks that ground, under every style.
+/// a muzzle puff's does, and the blended lift sets how much of the recipe it throws. What lay on top is as
+/// dark as its damp leaves it, what flies out from below is damp on any day. Water binds a part of the
+/// powder alone: the thrown earth and the scar show where a round landed on any ground. Sparks are the
+/// struck ground's own fact, independent of its lift: one roll by painted weight picks that ground, under
+/// every style.
 fn spawn_ground_read(
-    position: Vec3,
+    impact: &Impact,
     normal: Vec3,
+    (arriving, blast_j): (Vec3, f32),
     to_camera: Vec3,
-    style: ImpactStyle,
     kit: &mut ImpactKit,
 ) {
+    let (position, style) = (impact.position, impact.style);
     let Some((table, painted)) = kit.ground.resolved() else {
         return; // A world with no painted terrain has no ground to throw.
     };
     let ground = painted.wetness_at(position.xz());
     let weights = ground.weights;
-    let sources = table.strike_sources(weights);
+    let sources = table.strike_sources(&ground);
     let struck: [(f32, bool); 4] =
         std::array::from_fn(|slot| (weights[slot], sources[slot].1.sparks));
     let sparks = soil_of(&struck, kit.rng.next_f32() * weights.element_sum());
     let lifted: f32 = sources.iter().map(|(share, _)| share).sum();
     if lifted > 0.0 {
-        let soil = soil_of(&sources, kit.rng.next_f32() * lifted);
+        let StrikeSource { soil, .. } = soil_of(&sources, kit.rng.next_f32() * lifted);
         let powder = PowderRead {
-            palette: kit.palettes.palette(&mut kit.images, soil.albedo),
+            palette: kit.palettes.palette(&mut kit.images, soil.bare.albedo),
             amount: lifted,
-            loose: ground.loose(),
-            albedo_gain: ground.albedo_gain,
+            loose: soil.loose(),
+            albedo_gain: soil.albedo_gain(),
         };
         if style.preset == ImpactPreset::Compact {
             spawn_small_impact(position, normal, style, powder, kit);
         } else {
-            spawn_big_splash(position, normal, to_camera, style, powder, kit);
+            kit.blaster.throw(
+                &Contact {
+                    at: position,
+                    normal,
+                    arriving,
+                    arriving_j: style.arriving_j(arriving),
+                    blast_j,
+                    soil: soil.bare.below(),
+                    lifted,
+                },
+                &mut kit.rng,
+            );
+            spawn_scar(position, normal, style, powder, kit);
         }
     } // A ground lifting nothing throws no powder; what it states of sparks still holds.
     if sparks {
@@ -458,8 +399,7 @@ fn spawn_ground_read(
 }
 
 /// The resolved substance chooses its emission response. Non-sparking matter produces its own small
-/// powder read under every style: ADR-0023 keeps the plume, the shock ring and the brown cloud off
-/// everything but soil.
+/// powder read under every style: ADR-0023 keeps thrown earth off everything but soil.
 pub(super) fn spawn_material_read(
     position: Vec3,
     normal: Vec3,
@@ -611,13 +551,11 @@ fn spawn_contact_sparks(position: Vec3, normal: Vec3, to_camera: Vec3, kit: &mut
     }
 }
 
-/// The layered soil strike from one resolved ground contribution: ejecta, a tall plume, a shock
-/// ring and a lingering cloud on the shared ring, plus one flat scar in its own ring. Physical
-/// scale, never screen-relative: its round's energy sets the sizes.
-fn spawn_big_splash(
+/// The flat patch of turned-up soil a heavy strike leaves, in a ring of its own; its round's energy
+/// sets the size, never the screen.
+fn spawn_scar(
     position: Vec3,
     normal: Vec3,
-    to_camera: Vec3,
     style: ImpactStyle,
     powder: PowderRead,
     kit: &mut ImpactKit,
@@ -625,150 +563,15 @@ fn spawn_big_splash(
     let ImpactKit {
         assets,
         materials,
-        ring,
         ground_ring,
         rng,
         commands,
         ..
     } = kit;
-    let (tan_a, tan_b) = normal.any_orthonormal_pair();
     let scale = read_scale(style);
 
-    // --- Ejecta streaks: soil clods thrown in an up-biased cone (blend the normal toward straight up
-    // by look().ejecta_up_bias, then spread), each a dirt-recolored stretched streak launched at speed and
-    // falling under look().debris_gravity. The streak's ORIENTATION is baked at spawn from the launch
-    // direction, so it holds the ballistic-initial heading for its ~0.3 s life.
-    // DERIVED: bias > 1/2 bounds the length below by 2*bias - 1, even for opposite unit inputs.
-    let up_axis =
-        *Dir3::new(normal * (1.0 - look().ejecta_up_bias) + Vec3::Y * look().ejecta_up_bias)
-            .expect("the upward bias of unit directions defines a finite nonzero ejecta axis");
-    let count = look().ejecta_count.0
-        + (rng.next_f32() * (look().ejecta_count.1 - look().ejecta_count.0 + 1) as f32) as u32;
-    for _ in 0..((count.min(look().ejecta_count.1) as f32 * powder.amount).round() as u32) {
-        let theta = rng.range(0.0, std::f32::consts::TAU);
-        let spread = rng.range(look().ejecta_spread.0, look().ejecta_spread.1);
-        let dir = (up_axis + (tan_a * theta.cos() + tan_b * theta.sin()) * spread).normalize();
-        let speed = rng.range(look().ejecta_speed.0, look().ejecta_speed.1);
-        let length = speed * rng.range(look().ejecta_stretch.0, look().ejecta_stretch.1);
-        spawn_ballistic_billboard(
-            commands,
-            materials,
-            ring,
-            assets.quad.clone(),
-            BillboardSpec {
-                material: powder.dampen(assets.ejecta_material(powder.palette.clone())),
-                lifetime: rng.range(look().ejecta_lifetime.0, look().ejecta_lifetime.1),
-                origin: position + dir * (length * 0.5),
-                drift: dir * speed,
-                frames: 4,
-                flipbook: Flipbook::Loop {
-                    start: rng.range(0.0, 4.0),
-                    rate: 0.0,
-                },
-                start_size: length,
-                end_size: length * look().ejecta_end_scale,
-                aspect: Vec3::new(look().ejecta_width_ratio, 1.0, 1.0),
-                roll: 0.0,
-                spin: 0.0,
-                erosion_end: look().streak_erosion_end,
-                rotation: Some(spark_orientation(dir, to_camera)),
-            },
-            look().debris_gravity,
-        );
-    }
-
-    // --- Dirt plume: 1–2 tall camera-facing dirt columns rising off the strike, blooming to full
-    // height over their life then eroding out.
-    let plumes = look().splash_plume_count.0
-        + (rng.next_f32() * (look().splash_plume_count.1 - look().splash_plume_count.0 + 1) as f32)
-            as u32;
-    for _ in 0..plumes.min(look().splash_plume_count.1) {
-        spawn_billboard(
-            commands,
-            materials,
-            ring,
-            assets.quad.clone(),
-            BillboardSpec {
-                material: powder.material(assets.dirt_material(
-                    look().plume_alpha,
-                    look().splash_plume_sharpness,
-                    powder.palette.clone(),
-                )),
-                lifetime: look().splash_plume_lifetime,
-                origin: position + normal * (look().splash_plume_size.0 * scale * 0.5),
-                drift: Vec3::Y * look().splash_plume_rise,
-                frames: POWDER_CELLS,
-                flipbook: powder_flipbook(rng, 0.0),
-                start_size: look().splash_plume_size.0 * scale,
-                end_size: look().splash_plume_size.1 * scale,
-                aspect: look().splash_plume_aspect,
-                roll: rng.range(-look().plume_roll_rad, look().plume_roll_rad),
-                spin: 0.0,
-                erosion_end: look().powder_erosion_end,
-                rotation: None,
-            },
-        );
-    }
-
-    // --- Ground shock ring: a hard-edged, ground-oriented front racing outward flat off the strike
-    // and gone well before the fountain lands — the powder front, distinct from the lingering haze below.
-    spawn_billboard(
-        commands,
-        materials,
-        ring,
-        assets.quad.clone(),
-        BillboardSpec {
-            material: powder.material(assets.shock_ring_material(powder.palette.clone())),
-            lifetime: look().splash_ring_lifetime,
-            origin: position + normal * look().wide_quad_clearance_m,
-            drift: Vec3::ZERO,
-            frames: POWDER_CELLS,
-            flipbook: powder_flipbook(rng, 0.0),
-            start_size: look().splash_ring_size.0 * scale,
-            end_size: look().splash_ring_size.1 * scale,
-            aspect: Vec3::ONE,
-            roll: 0.0,
-            spin: 0.0,
-            erosion_end: look().powder_erosion_end,
-            rotation: Some(ground_orientation(
-                normal,
-                rng.range(0.0, std::f32::consts::TAU),
-            )),
-        },
-    );
-
-    // --- Lingering cloud: the large, low-alpha brown haze that hangs after the fountain falls,
-    // spreading and thinning for seconds after every other layer has ended.
-    spawn_billboard(
-        commands,
-        materials,
-        ring,
-        assets.quad.clone(),
-        BillboardSpec {
-            material: powder.material(assets.dirt_material(
-                look().splash_cloud_alpha,
-                look().splash_cloud_sharpness,
-                powder.palette.clone(),
-            )),
-            lifetime: look().splash_cloud_lifetime,
-            origin: position
-                + normal * (look().splash_cloud_size.0 * scale * 0.5)
-                + Vec3::Y * look().cloud_lift_m,
-            drift: Vec3::Y * look().splash_cloud_rise,
-            frames: POWDER_CELLS,
-            flipbook: powder_flipbook(rng, 0.0),
-            start_size: look().splash_cloud_size.0 * scale,
-            end_size: look().splash_cloud_size.1 * scale,
-            aspect: Vec3::ONE,
-            roll: rng.range(0.0, std::f32::consts::TAU),
-            spin: 0.0,
-            erosion_end: look().powder_erosion_end,
-            rotation: None,
-        },
-    );
-
-    // --- Ground scar: one flat patch of the turned-up soil, its opacity the lifted share and its
-    // colour the ground's own, darker by `scar_shade` than the soil in the air.
+    // Its opacity is the lifted share and its colour the ground's own, darker by `scar_shade` than the
+    // soil in the air.
     let mut scar = assets.ground_mark_material(powder.palette.clone());
     scar.params.fade.w *= powder.amount;
     scar.params.glow.w *= powder.albedo_gain * look().scar_shade;
@@ -992,11 +795,18 @@ mod tests {
     use crate::vfx::billboard::{
         BILLBOARD_SLOTS, Billboard, BillboardFamilies, VfxBillboardMaterial, flipbook_frame,
     };
+    use crate::vfx::blast::Blasts;
 
     /// FIXTURE DATA: the compact contact recipe.
     const COMPACT: ImpactStyle = ImpactStyle::fixture(ImpactPreset::Compact);
     /// FIXTURE DATA: the layered contact recipe.
     const LAYERED: ImpactStyle = ImpactStyle::fixture(ImpactPreset::Layered);
+
+    /// FIXTURE DATA: a heavy inert round falls straight on the ground.
+    const GROUND: ImpactSurface = ImpactSurface::Terrain {
+        arriving: Vec3::new(0.0, -800.0, 0.0),
+        blast_j: 0.0,
+    };
 
     /// Minimal app carrying what the impact observer reads. Real `Assets` stores (initialized bare,
     /// no asset plugins) so the family materials and the lane table are made for real; fixed-seed
@@ -1013,8 +823,9 @@ mod tests {
             .init_resource::<BillboardFamilies>()
             .init_resource::<Time>()
             .insert_resource(ViewRng::seeded(42))
-            .add_observer(spawn_impact_read)
-            .add_observer(spawn_burst_flash);
+            .init_resource::<Blasts>()
+            .init_resource::<Time<Virtual>>()
+            .add_observer(spawn_impact_read);
         app.insert_resource(ImpactAssets::test_stub())
             .insert_resource(crate::ground_types::GroundTypes::load_shipped())
             .insert_resource(crate::track_prints::PrintDepths::unpainted());
@@ -1023,13 +834,7 @@ mod tests {
 
     /// Fixture terrain contact, using the painted ground installed by the harness.
     fn trigger_impact(app: &mut App, normal: Vec3, style: ImpactStyle) {
-        trigger_surface(
-            app,
-            normal,
-            style,
-            ImpactSurface::Terrain,
-            ImpactOutcome::Struck,
-        );
+        trigger_surface(app, normal, style, GROUND, ImpactOutcome::Struck);
     }
 
     /// Fire an impact on an explicit surface (with verdict + deflection) — the armor tests.
@@ -1071,9 +876,7 @@ mod tests {
         for look in [
             assets.dust_material(Handle::default()),
             assets.dirt_material(1.0, 1.0, Handle::default()),
-            assets.shock_ring_material(Handle::default()),
             assets.ground_mark_material(Handle::default()),
-            assets.ejecta_material(Handle::default()),
             assets.spall_material(1.0, SurfaceFeedback::fixture()),
             assets.ping_material(),
             assets.spark_material(),
@@ -1113,6 +916,19 @@ mod tests {
             .insert_resource(crate::track_prints::PrintDepths::unpainted());
         trigger_impact(&mut app, Vec3::Y, LAYERED);
         assert_eq!(billboards(&mut app), 0, "no ground material was lifted");
+        assert_eq!(app.world().resource::<Blasts>().count(), 0, "nor thrown");
+    }
+
+    /// A heavy round throws the ground's earth, once, and a light one raises its powder alone: the drawn
+    /// burst relies on it. Mutants: a read that never throws; one that throws under every style.
+    #[test]
+    fn a_heavy_round_throws_the_earth_once() {
+        for (style, thrown) in [(LAYERED, 1), (COMPACT, 0)] {
+            let mut app = harness();
+            trigger_impact(&mut app, Vec3::Y, style);
+            let blasts = app.world().resource::<Blasts>();
+            assert_eq!(blasts.count(), thrown, "{style:?}");
+        }
     }
 
     /// The game's damage-model view consumes the ground's own soil and strike share, never its
@@ -1120,13 +936,16 @@ mod tests {
     /// read stands alone; the map painted all over with its base pack, then with a layer of another soil.
     #[test]
     fn ground_powder_density_and_colour_follow_the_authored_response() {
-        let [base, layers @ ..] = crate::terrain_surface::surface().packs();
+        let shipped = crate::ground_types::GroundTypes::load_shipped();
+        let soils = (crate::terrain_surface::surface().grounds())
+            .map(|ground| shipped.get(ground).dust.soil().albedo);
+        let [base, layers @ ..] = soils;
         let (channel, layer) = (layers.into_iter().enumerate())
-            .find(|(_, layer)| layer.soil() != base.soil())
+            .find(|(_, layer)| *layer != base)
             .expect("the map has a layer whose soil is not the base's");
         let mut whole_layer = Vec3::ZERO;
         whole_layer[channel] = 1.0;
-        for (amount, mask, pack) in [(0.25, Vec3::ZERO, base), (1.0, whole_layer, layer)] {
+        for (amount, mask, soil) in [(0.25, Vec3::ZERO, base), (1.0, whole_layer, layer)] {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();
             for ground in table.types.values_mut() {
@@ -1150,7 +969,7 @@ mod tests {
             let image = world.resource::<Assets<Image>>().get(&family.lut).unwrap();
             let data = image.data.as_ref().unwrap();
             let texel = (image.texture_descriptor.size.width as usize - 1) * 4;
-            let lit = pack.soil() * Sky::default().level_ground_light().colour;
+            let lit = soil * Sky::default().level_ground_light().colour;
             let expected = lit
                 .to_array()
                 .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -1161,16 +980,17 @@ mod tests {
     }
 
     /// FIXTURE: a strike on ground of wetness `wetness`. Every ground throws the share `lifted` of the read
-    /// and no sparks, and keeps 0.4 of its albedo when soaked, so 0.7 of it half-soaked.
-    fn strike_on(lifted: f32, wetness: f32, style: ImpactStyle) -> App {
+    /// and no sparks, and keeps `damp_albedo` of its albedo when soaked.
+    fn strike_on(lifted: f32, damp_albedo: f32, wetness: f32, style: ImpactStyle) -> App {
         let mut app = harness();
         let mut table = crate::ground_types::GroundTypes::load_shipped();
         for ground in table.types.values_mut() {
             ground.strike.lifted.value = lifted;
             ground.strike.sparks.value = false;
+            ground.dust.damp_albedo.value = damp_albedo;
         }
         app.insert_resource(table)
-            .insert_resource(crate::track_prints::PrintDepths::damp(wetness, 0.4));
+            .insert_resource(crate::track_prints::PrintDepths::unpainted().damp(wetness));
         trigger_impact(&mut app, Vec3::Y, style);
         app
     }
@@ -1178,11 +998,11 @@ mod tests {
     /// WET GROUND THROWS LESS POWDER, AND DARKER, as the ground under the strike is drawn
     /// ([`crate::track_prints::PrintDepths::wetness_at`]): half-soaked ground throws half its powder, as
     /// bright as the albedo that damp leaves, and soaked ground none. Pale powder over dark wet soil would
-    /// read as another ground's.
+    /// read as another ground's. FIXTURE DATA: a soil that keeps 0.4 when soaked, so 0.7 half-soaked.
     #[test]
     fn wet_ground_throws_less_powder_and_darker() {
         let strike = |wetness: f32| {
-            let mut app = strike_on(1.0, wetness, COMPACT);
+            let mut app = strike_on(1.0, 0.4, wetness, COMPACT);
             let world = app.world_mut();
             (world.query::<&Billboard>().iter(world))
                 .map(|puff| (puff.lanes.fade.w, puff.lanes.glow.w))
@@ -1201,30 +1021,28 @@ mod tests {
         );
     }
 
-    /// WATER BINDS A STRIKE'S POWDER, NOT ITS CLODS OR ITS SCAR: on wet ground a player still sees where a
-    /// round landed. Mutant: the ground's whole lift taken down by its wetness. FIXTURE DATA: dry and
-    /// half-soaked, from one view seed.
+    /// WATER BINDS A STRIKE'S POWDER, NOT ITS EARTH OR ITS SCAR: on wet ground a player still sees where a
+    /// round landed. What flies out from below is damp soil on any day. Mutants: the ground's whole lift
+    /// taken down by its wetness; earth as pale as the dry dust over it. FIXTURE DATA: dry and half-soaked.
     #[test]
-    fn a_strike_on_wet_ground_keeps_its_clods_and_its_scar() {
-        // Of each part, whether it is a clod or the scar, and its opacity.
-        let strike = |wetness: f32| {
-            let mut app = strike_on(0.8, wetness, LAYERED);
-            let scars = app.world().resource::<GroundMarkRing>().0.live.clone();
+    fn a_strike_on_wet_ground_keeps_its_earth_and_its_scar() {
+        // How opaque its scar is, and the earth it throws.
+        let strike = |damp_albedo: f32, wetness: f32| {
+            let mut app = strike_on(0.8, damp_albedo, wetness, LAYERED);
             let world = app.world_mut();
-            (world.query::<(Entity, &Billboard)>().iter(world))
-                .map(|(part, billboard)| {
-                    let solid = scars.contains(&part) || billboard.accel != Vec3::ZERO;
-                    (solid, billboard.lanes.fade.w)
-                })
-                .collect::<Vec<_>>()
+            let scar = (world.query::<&Billboard>().iter(world))
+                .map(|scar| scar.lanes.fade.w)
+                .collect::<Vec<_>>();
+            assert_eq!(scar.len(), 1, "the scar alone lies flat");
+            (scar[0], world.resource::<Blasts>().thrown_earth())
         };
-        let (dry, damp) = (strike(0.0), strike(0.5));
-        assert_eq!(dry.len(), damp.len(), "as many clods");
-        for (&(solid, opacity), &damp) in dry.iter().zip(&damp) {
-            let kept = if solid { 1.0 } else { 0.5 };
-            assert_eq!(damp, (solid, opacity * kept));
-        }
-        assert!(dry.iter().any(|part| part.0) && dry.iter().any(|part| !part.0));
+        let (dry, pale) = (strike(0.4, 0.0), strike(1.0, 0.0));
+        assert_eq!(strike(0.4, 0.5), dry);
+        let ([(lifted, soil)], [(_, pale)]) = (dry.1.as_slice(), pale.1.as_slice()) else {
+            panic!("a heavy round throws the ground once: {dry:?}");
+        };
+        assert_eq!(*lifted, 0.8);
+        assert!((*soil / *pale - 0.4).abs().max_element() < 1e-5, "{soil}");
     }
 
     /// The game's damage-model view never inflates a contact for a distant observer.
@@ -1238,6 +1056,7 @@ mod tests {
                 PlayerView,
                 GlobalTransform::from_translation(Vec3::Z * distance),
             ));
+            trigger_impact(&mut app, Vec3::Y, COMPACT);
             trigger_impact(&mut app, Vec3::Y, LAYERED);
             let world = app.world_mut();
             reads.push(
@@ -1249,38 +1068,6 @@ mod tests {
             );
         }
         assert_eq!(reads[0], reads[1]);
-    }
-
-    /// The game's damage-model view spends a lifted share once: fewer solid pieces, while each
-    /// piece keeps its opacity. FIXTURE: two erodibilities with identical material and view seed.
-    #[test]
-    fn lifted_solid_count_changes_without_fading_each_piece() {
-        let mut reads = Vec::new();
-        for amount in [0.25, 1.0] {
-            let mut app = harness();
-            let mut table = crate::ground_types::GroundTypes::load_shipped();
-            for ground in table.types.values_mut() {
-                ground.strike.lifted.value = amount;
-            }
-            app.insert_resource(table);
-            trigger_impact(&mut app, Vec3::Y, LAYERED);
-            let world = app.world_mut();
-            let opacities = world
-                .query::<&Billboard>()
-                .iter(world)
-                .filter(|b| b.accel != Vec3::ZERO)
-                .map(|b| b.lanes.fade.w)
-                .collect::<Vec<_>>();
-            assert!(!opacities.is_empty());
-            reads.push(opacities);
-        }
-        assert!(reads[0].len() < reads[1].len());
-        assert!(
-            reads
-                .iter()
-                .flatten()
-                .all(|opacity| *opacity == reads[1][0])
-        );
     }
 
     /// A strike's hot contact is the struck ground's own fact, under either style, whatever the
@@ -1414,6 +1201,8 @@ mod tests {
             .init_resource::<Assets<VfxBillboardMaterial>>()
             .init_resource::<Assets<ShaderBuffer>>()
             .init_resource::<BillboardFamilies>()
+            .init_resource::<Blasts>()
+            .init_resource::<Time<Virtual>>()
             .init_resource::<Time>()
             .insert_resource(ViewRng::seeded(42))
             .insert_resource(ImpactAssets::test_stub())
@@ -1425,22 +1214,26 @@ mod tests {
 
     /// The game's damage-model view: one contact is one soil read. Its shares sum into one lift.
     /// FIXTURE approximately half base pack and half a layer of another soil in the 8-bit mask, with distinct
-    /// lifts. Across contacts both soils appear, while every contact leaves one scar at the blended opacity,
-    /// and the layers of a contact share one palette. A mutant looping the sources stacks two reads, each
+    /// lifts. Across contacts both soils appear, while every contact leaves one scar at the blended opacity.
+    /// A mutant looping the sources stacks two reads, each
     /// fainter, and fails here. ADR-0023's surface evidence relies on it.
     #[test]
     fn a_blended_ground_reads_as_one_rolled_soil_per_contact() {
         let mut app = harness();
         let mut table = crate::ground_types::GroundTypes::load_shipped();
         let lifts = [0.4, 0.8];
-        let [base, layers @ ..] = crate::terrain_surface::surface().packs();
+        let soil = |table: &crate::ground_types::GroundTypes, ground: &str| {
+            table.get(ground).dust.soil().albedo
+        };
+        let [base, layers @ ..] = crate::terrain_surface::surface().grounds();
         let (channel, layer) = (layers.into_iter().enumerate())
-            .find(|(_, layer)| layer.ground != base.ground && layer.soil() != base.soil())
-            .expect("the map has a layer whose ground and soil are not the base's");
+            .find(|(_, layer)| soil(&table, layer) != soil(&table, base))
+            .expect("the map has a layer whose soil is not the base's");
+        let soils = [base, layer].map(|ground| soil(&table, ground));
         let mut half_layer = Vec3::ZERO;
         half_layer[channel] = 0.5;
-        for (pack, lifted) in [(base, lifts[0]), (layer, lifts[1])] {
-            let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
+        for (ground, lifted) in [(base, lifts[0]), (layer, lifts[1])] {
+            let ground = table.types.get_mut(ground).expect("a pack's ground");
             ground.strike.lifted.value = lifted;
             ground.strike.sparks.value = false;
         }
@@ -1452,10 +1245,10 @@ mod tests {
             .resource::<crate::track_prints::PrintDepths>()
             .ground_weights(Vec2::ZERO);
         let lifted = weights.x * lifts[0] + weights[channel + 1] * lifts[1];
-        let palettes = [base, layer].map(|pack| {
+        let palettes = soils.map(|soil| {
             app.world_mut()
                 .resource_scope(|world, mut palettes: Mut<DustPalettes>| {
-                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), pack.soil())
+                    palettes.palette(&mut world.resource_mut::<Assets<Image>>(), soil)
                 })
         });
         let mut seen = [false; 2];
@@ -1487,72 +1280,32 @@ mod tests {
             [true, true],
             "both painted soils are rolled over contacts"
         );
-
-        let mut app = harness();
-        let mut table = crate::ground_types::GroundTypes::load_shipped();
-        for pack in [base, layer] {
-            let ground = table.types.get_mut(&pack.ground).expect("a pack's ground");
-            ground.strike.sparks.value = false;
-        }
-        app.insert_resource(table).insert_resource(
-            crate::track_prints::PrintDepths::painted_everywhere(half_layer),
-        );
-        trigger_impact(&mut app, Vec3::Y, LAYERED);
-        let world = app.world_mut();
-        let entities: Vec<Entity> = world
-            .query_filtered::<Entity, With<Billboard>>()
-            .iter(world)
-            .collect();
-        let luts: std::collections::BTreeSet<_> = entities
-            .iter()
-            .map(|&entity| lut_of(&app, entity).id())
-            .collect();
-        assert_eq!(luts.len(), 1, "one contact, one soil's palette");
     }
 
-    /// The hot layer follows what is hot: a burst flashes by the cube root of its own blast energy,
-    /// and a contact on a surface stating no sparks has none, whatever the round's style. ADR-0023
-    /// relies on it. FIXTURE energies and a sparkless ground and substance; a mutant with a flash on
-    /// every layered contact, or a flash of a fixed size, fails here.
+    /// The hot layer follows what is hot: a contact on a surface stating no sparks has none, whatever
+    /// the round's style. ADR-0023 relies on it. FIXTURE a sparkless ground and substance; a mutant
+    /// with a flash on every layered contact fails here.
     #[test]
-    fn a_burst_flashes_by_its_energy_and_a_contact_does_not() {
-        let hot_sizes = |raise: &dyn Fn(&mut App)| {
-            let mut app = harness();
-            let mut table = crate::ground_types::GroundTypes::load_shipped();
-            for ground in table.types.values_mut() {
-                ground.strike.sparks.value = false;
-            }
-            app.insert_resource(table);
-            raise(&mut app);
-            let world = app.world_mut();
-            world
-                .query::<&Billboard>()
-                .iter(world)
-                .filter(|billboard| billboard.lanes.glow.y > 0.0)
-                .map(|billboard| billboard.start_size)
-                .collect::<Vec<_>>()
-        };
+    fn a_contact_without_sparks_has_no_hot_layer() {
         let sparkless = ImpactSurface::Material(SurfaceFeedback {
             sparks: false,
             ..SurfaceFeedback::fixture()
         });
-        for surface in [ImpactSurface::Terrain, sparkless] {
+        for surface in [GROUND, sparkless] {
             for style in [LAYERED, COMPACT] {
-                let contact = hot_sizes(&|app| {
-                    trigger_surface(app, Vec3::Y, style, surface, ImpactOutcome::Struck);
-                });
-                assert_eq!(contact, Vec::<f32>::new());
+                let mut app = harness();
+                let mut table = crate::ground_types::GroundTypes::load_shipped();
+                for ground in table.types.values_mut() {
+                    ground.strike.sparks.value = false;
+                }
+                app.insert_resource(table);
+                trigger_surface(&mut app, Vec3::Y, style, surface, ImpactOutcome::Struck);
+                let world = app.world_mut();
+                let hot = (world.query::<&Billboard>().iter(world))
+                    .filter(|billboard| billboard.lanes.glow.y > 0.0)
+                    .count();
+                assert_eq!(hot, 0, "{style:?} on {surface:?}");
             }
-        }
-        for blast_j in [1.0e6_f32, 8.0e6] {
-            let flash = hot_sizes(&|app| {
-                app.world_mut().trigger(ShellBurst {
-                    position: Vec3::ZERO,
-                    blast_j,
-                });
-                app.world_mut().flush();
-            });
-            assert_eq!(flash, [look().burst_flash_scale * blast_j.cbrt()]);
         }
     }
 
@@ -1569,6 +1322,7 @@ mod tests {
             .expect("the fixture starts with a ground table");
         trigger_impact(&mut app, Vec3::Y, LAYERED);
         assert_eq!(billboards(&mut app), 0);
+        assert_eq!(app.world().resource::<Blasts>().count(), 0);
     }
 
     /// The game's damage-model view cannot read a partially removed ground as an undrawn world.
@@ -1596,7 +1350,7 @@ mod tests {
     }
 
     /// A non-sparking substance produces one small powder read under a Layered round. A class-based
-    /// metal recipe would add a flash and sparks, the soil recipe a plume, a ring and a cloud; the
+    /// metal recipe would add a flash and sparks, the soil recipe a scar and thrown earth; the
     /// resolved material states none of them, and ADR-0023 relies on it.
     #[test]
     fn non_sparking_matter_never_gets_the_metal_read() {
@@ -1615,8 +1369,9 @@ mod tests {
         assert_eq!(
             billboards(&mut app),
             1,
-            "one powder mass: no metal flash, spark fan, plume, shock ring or cloud"
+            "one powder mass: no metal flash, spark fan or scar"
         );
+        assert_eq!(app.world().resource::<Blasts>().count(), 0);
     }
 
     /// The ground scars ride their OWN eviction ring, bounded by GROUND_MARK_CAP, so a storm cannot
@@ -1650,7 +1405,9 @@ mod tests {
     /// earth palette or a constant opacity fails here. FIXTURE: a map all of its base pack.
     #[test]
     fn the_ground_scar_takes_the_grounds_resolved_colour_and_share() {
-        let struck = crate::terrain_surface::surface().base.soil();
+        let base = crate::terrain_surface::surface().base.ground.as_str();
+        let table = crate::ground_types::GroundTypes::load_shipped();
+        let struck = table.get(base).dust.soil().albedo;
         for amount in [0.25, 1.0] {
             let mut app = harness();
             let mut table = crate::ground_types::GroundTypes::load_shipped();

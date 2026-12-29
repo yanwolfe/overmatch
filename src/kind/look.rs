@@ -27,6 +27,7 @@ use crate::geometry_lod::certificate::{self, Certificate, TrioMember};
 use crate::render_policy::VisualScope;
 use crate::spec::versions;
 use crate::tank::Tank;
+use crate::tank_dirt::{self, Dirt};
 use crate::tank_slot::{self, Slots};
 use crate::tank_surface::coat::Coats;
 use crate::tank_surface::{self, SurfacePlan, Surfaces, TankSurfaceMaterial};
@@ -152,9 +153,9 @@ impl Looks {
         (self.0.iter()).map(|asked| (&asked.kind, &asked.certificate))
     }
 
-    /// Every look made so far, with the glb it was read from.
-    pub(crate) fn made(&self) -> impl Iterator<Item = (&Handle<Gltf>, &Look)> {
-        (self.0.iter()).filter_map(|asked| Some((&asked.glb, asked.look.as_ref()?)))
+    /// Every look made so far, with the kind it is of.
+    pub(crate) fn made(&self) -> impl Iterator<Item = (&Kind, &Look)> {
+        (self.0.iter()).filter_map(|asked| Some((&asked.kind, asked.look.as_ref()?)))
     }
 
     /// Every shipped kind asked for, their glbs ones that never land.
@@ -192,7 +193,7 @@ impl Asked {
         let file = super::folder_file(tank, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
-        let surfaces = SurfacePlan::of(&document, &file, kind, coats, server, loads);
+        let surfaces = SurfacePlan::of(&document, &file, &certificate, kind, coats, server, loads);
         Self {
             kind: kind.share(),
             glb: server.load(&file),
@@ -210,6 +211,7 @@ pub(crate) fn plugin(app: &mut App) {
         tank_slot::plugin,
         tank_surface::plugin,
         contact_shade::plugin,
+        tank_dirt::plugin,
     ))
     .init_resource::<Looks>()
     .init_resource::<PresentationLoads>()
@@ -328,8 +330,8 @@ fn of_year(file: &WorldAsset, parts: &versions::Parts, types: &AppTypeRegistry) 
 /// Why a tank whose scene has landed has both ([`show_scenes`]).
 pub(crate) const WITH_ITS_SCENE: &str = "a tank takes look and slot with its scene, in one batch";
 
-/// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look and a slot on its root
-/// with it.
+/// Spawn the scene of every [`ViewGlb`] whose look is made, and put the look, a slot and the dirt its
+/// livery starts it with on its root with it.
 fn show_scenes(
     waiting: Query<(Entity, &ViewGlb), Without<WorldAssetRoot>>,
     looks: Res<Looks>,
@@ -339,7 +341,8 @@ fn show_scenes(
         let Some(look) = looks.of(&glb.0) else {
             continue; // Still loading.
         };
-        let shown = (look.share(), WorldAssetRoot(look.scene().clone()));
+        let dirt = Dirt::of(&glb.0);
+        let shown = (look.share(), WorldAssetRoot(look.scene().clone()), dirt);
         // The slot is taken as it is put on the root, so none is lost with a root that goes first.
         commands
             .entity(root)

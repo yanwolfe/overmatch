@@ -1,5 +1,6 @@
 //! The label at the mouse: what the plate is that the mouse is on, of what steel, how thick it is and how
-//! much of it a round would pass on the line of sight, and the cut there ([`cut`]).
+//! much of it a round would pass on the line of sight; the same of all the plates until the line is in the
+//! tank; and the cut there ([`cut`]).
 
 use std::time::Duration;
 
@@ -11,15 +12,15 @@ use super::super::eye::EyeCamera;
 use super::super::stand::OnStand;
 use super::canvas::{Canvas, Line, closed};
 use super::look::{self, Icon, IconsLook, colour};
-use super::plates::Plates;
+use super::plates::{Plates, Way};
 use super::{Armour, Piece, Shown, Switch, cut};
-use crate::kind::Kind;
+use crate::kind::{Kind, KindId};
 use crate::painting::Ink;
 use crate::tank_viewer::{Beside, Sight};
 use crate::ui_font::{TEXT, UiFonts, font};
 
 /// What stands on the line of sight through the mouse, in the tank's own frame, metres.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub(super) struct Reading {
     /// The first plate it meets, by its place in [`Plates`].
     pub(super) plate: usize,
@@ -31,6 +32,8 @@ pub(super) struct Reading {
     pub(super) plain: f32,
     /// How much of it the line passes before it comes out into the open.
     pub(super) seen: f32,
+    /// All the plates on the line until it is in the tank, measured from where [`Self::sight`] starts.
+    pub(super) way: Option<Way>,
 }
 
 impl Reading {
@@ -38,12 +41,20 @@ impl Reading {
     fn of(plates: &Plates, line: Ray3d, ahead: Vec3) -> Option<Self> {
         let passages = plates.along(line);
         let (plate, first) = passages.first()?;
+        let way = plates.way(line, &passages).map(|mut way| {
+            for (enters, leaves) in &mut way.steel {
+                *enters -= first.enters;
+                *leaves -= first.enters;
+            }
+            way
+        });
         Some(Self {
             plate: *plate,
             sight: Ray3d::new(line.get_point(first.enters), line.direction),
             ahead,
-            plain: plates.0[*plate].thickness(line, first)?,
+            plain: plates.steel[*plate].thickness(line, first)?,
             seen: first.matter,
+            way,
         })
     }
 }
@@ -64,7 +75,14 @@ pub(crate) enum Says {
     Plain,
     /// [`Reading::seen`] and its unit.
     Seen,
+    /// [`Way::plain`] and [`Way::seen`] of [`Reading::way`], each and its unit.
+    TotalPlain,
+    TotalSeen,
 }
+
+/// What stands in the label's second column: [`Reading::way`], out of sight where there is none.
+#[derive(Component)]
+pub(super) struct Total;
 
 #[derive(Component)]
 pub(super) struct CutPicture;
@@ -125,24 +143,51 @@ pub(crate) fn spawn_label(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                         ));
                 };
             text(label, Says::Name, look.name_px.0.0, "", look.name_px.0.0);
-            let rows: [(Says, fn(&IconsLook) -> &Icon); 2] = [
-                (Says::Plain, |icons| &icons.straight.0),
-                (Says::Seen, |icons| &icons.passed.0),
+            let row = || Node {
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(look.icon_gap_px.0.0),
+                ..default()
+            };
+            let column = || Node {
+                width: Val::Px(look.column_px.0.0),
+                flex_shrink: 0.0,
+                ..default()
+            };
+            label
+                .spawn((Pickable::IGNORE, row()))
+                .with_children(|heads| {
+                    heads.spawn((Pickable::IGNORE, sized(icons.size_px.0.0.with_y(0.0))));
+                    let head = |says: &str| {
+                        (
+                            Pickable::IGNORE,
+                            Text::new(says),
+                            font(&fonts.body, look.head_px.0.0),
+                            quiet,
+                            column(),
+                        )
+                    };
+                    heads.spawn(head("Plate"));
+                    heads.spawn((Total, head("Total")));
+                });
+            let rows: [(fn(&IconsLook) -> &Icon, Says, Says); 2] = [
+                (|icons| &icons.straight.0, Says::Plain, Says::TotalPlain),
+                (|icons| &icons.passed.0, Says::Seen, Says::TotalSeen),
             ];
-            for (says, drawing) in rows {
-                let row = Node {
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(look.icon_gap_px.0.0),
-                    ..default()
-                };
-                label.spawn((Pickable::IGNORE, row)).with_children(|row| {
+            for (drawing, plate, total) in rows {
+                label.spawn((Pickable::IGNORE, row())).with_children(|row| {
                     row.spawn((
                         Drawing(drawing),
                         Pickable::IGNORE,
                         ImageNode::default(),
                         sized(icons.size_px.0.0),
                     ));
-                    text(row, says, look.number_px.0.0, " mm", look.unit_px.0.0);
+                    let number = |cell: &mut ChildSpawnerCommands, says| {
+                        text(cell, says, look.number_px.0.0, " mm", look.unit_px.0.0);
+                    };
+                    (row.spawn((Pickable::IGNORE, column())))
+                        .with_children(|cell| number(cell, plate));
+                    (row.spawn((Total, Pickable::IGNORE, column())))
+                        .with_children(|cell| number(cell, total));
                 });
             }
             label.spawn((
@@ -193,9 +238,9 @@ pub(super) struct Hand<'w, 's> {
 }
 
 impl Hand<'_, '_> {
-    /// The plates that stand there, the line of sight through the mouse and [`Reading::ahead`], in the
+    /// The tank that stands there, the line of sight through the mouse and [`Reading::ahead`], in the
     /// tank's own frame. `None` while the tank is shown or there is no line.
-    fn points(&self) -> Option<(&Plates, Ray3d, Vec3)> {
+    fn points(&self) -> Option<(&Kind, Ray3d, Vec3)> {
         let line = (self.sight.0.as_ref())
             .filter(|_| *self.shown == Shown::Armour)?
             .line;
@@ -205,33 +250,38 @@ impl Hand<'_, '_> {
             .expect("a tank stands unscaled, so a direction keeps its length");
         let line = Ray3d::new(own.transform_point3(line.origin), direction);
         let ahead = own.transform_vector3(Vec3::Y.cross(*eye.right()));
-        Some((self.armour.of(kind), line, ahead))
+        Some((kind, line, ahead))
     }
 }
 
-/// Read the steel at the mouse. Over a gap between two plates the last reading stays a moment.
+/// Read the steel at the mouse, once for each line through a tank. Over a gap between two plates the last
+/// reading stays a moment.
 pub(super) fn read(
     hand: Hand,
     time: Res<Time<Real>>,
     mut pointed: ResMut<Pointed>,
+    mut last: Local<Option<(KindId, Ray3d, Option<Reading>)>>,
     mut gone: Local<Duration>,
 ) {
-    let reading = hand
-        .points()
-        .map(|(plates, line, ahead)| Reading::of(plates, line, ahead));
-    let now = match reading {
-        Some(Some(reading)) => Some(reading),
-        Some(None) => {
-            *gone += time.delta();
-            if gone.as_secs_f32() < look::get().label.stays_secs.0.0 {
-                return;
-            }
-            None
-        }
-        None => None,
+    let Some((kind, line, ahead)) = hand.points() else {
+        *gone = Duration::ZERO;
+        pointed.set_if_neq(Pointed(None));
+        return;
     };
-    *gone = Duration::ZERO;
-    pointed.set_if_neq(Pointed(now));
+    let same = (last.take()).filter(|(of, through, _)| of == kind.id() && *through == line);
+    let (.., reading) = last.insert(same.unwrap_or_else(|| {
+        let reading = Reading::of(hand.armour.of(kind), line, ahead);
+        (kind.id().clone(), line, reading)
+    }));
+    if reading.is_some() {
+        *gone = Duration::ZERO;
+    } else {
+        *gone += time.delta();
+        if gone.as_secs_f32() < look::get().label.stays_secs.0.0 {
+            return;
+        }
+    }
+    pointed.set_if_neq(Pointed(reading.clone()));
 }
 
 /// Light the piece the label names, and no other.
@@ -243,7 +293,7 @@ pub(super) fn light(
 ) {
     let read = pointed.0.as_ref().zip(tanks.iter().next());
     let lit = read.map_or(&[][..], |(reading, kind)| {
-        let plate = &armour.of(kind).0[reading.plate];
+        let plate = &armour.of(kind).steel[reading.plate];
         kind.words().plate(kind.id().year, &plate.node).1
     });
     for (piece, mut worn) in &mut pieces {
@@ -260,11 +310,11 @@ pub(super) fn light(
 
 /// Say what was read, and paint its cut.
 pub(super) fn tell(
-    pointed: Res<Pointed>,
-    armour: Res<Armour>,
+    (pointed, armour): (Res<Pointed>, Res<Armour>),
     tanks: Query<&Kind, With<OnStand>>,
     says: Query<(Entity, &Says)>,
     mut texts: TextUiWriter,
+    mut totals: Query<&mut Visibility, With<Total>>,
     mut cuts: Query<(&mut ImageNode, &ComputedUiRenderTargetInfo), With<CutPicture>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -272,18 +322,27 @@ pub(super) fn tell(
         return; // The label is away.
     };
     let plates = armour.of(kind);
-    let plate = &plates.0[reading.plate];
+    let plate = &plates.steel[reading.plate];
     let millimetres = |metres: f32| format!("{:.0}", metres * 1000.0);
     for (text, says) in &says {
-        let said = match says {
-            Says::Name => {
+        let said = match (says, &reading.way) {
+            (Says::Name, _) => {
                 *texts.text(text, 1) = format!(", {}", plate.steel);
                 plate.name.clone()
             }
-            Says::Plain => millimetres(reading.plain),
-            Says::Seen => millimetres(reading.seen),
+            (Says::Plain, _) => millimetres(reading.plain),
+            (Says::Seen, _) => millimetres(reading.seen),
+            (Says::TotalPlain, Some(way)) => millimetres(way.plain),
+            (Says::TotalSeen, Some(way)) => millimetres(way.seen),
+            (Says::TotalPlain | Says::TotalSeen, None) => continue, // Out of sight.
         };
         *texts.text(text, 0) = said;
+    }
+    for mut total in &mut totals {
+        total.set_if_neq(match reading.way {
+            Some(_) => Visibility::Inherited,
+            None => Visibility::Hidden,
+        });
     }
     for (mut picture, screen) in &mut cuts {
         let painted = cut::picture(plates, reading, &look::get().cut, screen.scale_factor());

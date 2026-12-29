@@ -296,9 +296,42 @@ def gather(todo, known):
         heap.add(name, me, np.array(shift, np.float32), o.matrix_world)
         D.meshes.remove(me)
     heap.close()
+    heap.side = sides(heap)
     for n, v in far.items():
         say(f"moved {n} by", tuple(round(c, 2) for c in v))
     return heap, models
+
+
+SLOPES = ("left-slope", "right-slope")
+
+
+def over_slope(at, slope):
+    """How far each place is over the slope's underside, straight up, in metres."""
+    (x0, x1), (low, high), at = SPEC["hall"]["x"], SPEC["hall"]["slopes"], np.asarray(at)
+    inward = at[..., 0] - x0 if slope == "left-slope" else x1 - at[..., 0]
+    return at[..., 2] - low - (high - low) * inward / ((x1 - x0) / 2)
+
+
+def loose(tri):
+    """For each triangle a number shared by all it hangs together with."""
+    low = np.arange(tri.max() + 1)
+    while True:
+        was = low.copy()
+        np.minimum.at(low, tri.ravel(), np.repeat(low[tri].min(1), 3))
+        if (low == was).all():
+            return low[tri[:, 0]]
+
+
+def sides(heap):
+    """The side of parts.SIDES each triangle hangs or stands on."""
+    out = np.array([parts.side(n) for n in heap.names], object)[heap.obj]
+    for i in [i for i, n in enumerate(heap.names) if n in parts.TIMBER]:
+        rows = np.nonzero(heap.obj == i)[0]
+        piece = loose(heap.tri[rows])
+        for p in np.unique(piece):
+            on = rows[piece == p]
+            out[on] = next((s for s in SLOPES if over_slope(heap.co[heap.tri[on]], s).min() > -.002), out[on[0]])
+    return out
 
 
 # ---------------------------------------------------------------- what the eye sees
@@ -306,17 +339,19 @@ def sides_drawn(eye):
     """The sides of the hall the game draws for an eye there: `Side::drawn` in src/garage/building.rs."""
     (x0, x1), (y0, y1) = SPEC["hall"]["x"], SPEC["hall"]["y"]
     x, y, z = eye
-    walls = {"left": x > x0, "right": x < x1, "front": y > y0, "back": y < y1}
-    return frozenset(["floor", *(s for s, on in walls.items() if on), *(["roof"] if all(walls.values()) and z < SPEC["hall"]["eaves"] else [])])
+    drawn = {"floor": True, "left": x > x0, "right": x < x1, "front": y > y0, "back": y < y1, "ties": z < SPEC["hall"]["ties"],
+             **{s: over_slope(eye, s) < 0 for s in SLOPES}}
+    return frozenset(s for s, on in drawn.items() if on)
 
 
 def hall_eyes(step):
     """Places all through the hall, up to `step` metres apart."""
-    low, high = SPEC["view"]["lowest"], SPEC["hall"]["eaves"]
+    low, high = SPEC["view"]["lowest"], SPEC["hall"]["slopes"][1]
     axis = lambda a, b: np.linspace(a, b, math.ceil((b - a) / step) + 1)
     clear = .05     # of the walls: the game draws nothing nearer to the eye
     (x0, x1), (y0, y1) = SPEC["hall"]["x"], SPEC["hall"]["y"]
-    return [Vector(p) for p in itertools.product(axis(x0 + clear, x1 - clear), axis(y0 + clear, y1 - clear), axis(low, high - clear))]
+    all_of = itertools.product(axis(x0 + clear, x1 - clear), axis(y0 + clear, y1 - clear), axis(low, high - clear))
+    return [Vector(p) for p in all_of if max(over_slope(p, s) for s in SLOPES) < -clear]
 
 
 def eyes():
@@ -345,7 +380,6 @@ def seen(heap):
     n = np.cross(b - a, c - a)
     area = np.linalg.norm(n, axis=1) / 2
     n /= np.maximum(area[:, None] * 2, 1e-12)
-    side = np.array([parts.side(o) for o in heap.names])[heap.obj]
     by = {}
     for e in eyes():
         by.setdefault(sides_drawn(e), []).append(e)
@@ -354,7 +388,7 @@ def seen(heap):
     many = few + [(.5, .5, 0), (0, .5, .5), (.5, 0, .5), (.6, .2, .2), (.2, .6, .2), (.2, .2, .6)]
     front, back = np.zeros(len(a), bool), np.zeros(len(a), bool)
     for drawn, look in by.items():
-        rows = np.nonzero(np.isin(side, list(drawn)) & (area > 1e-9))[0]
+        rows = np.nonzero(np.isin(heap.side, list(drawn)) & (area > 1e-9))[0]
         tree = tree_of(heap, rows)
         random.Random(5).shuffle(look)
         places = np.array([tuple(e) for e in look])
@@ -386,18 +420,29 @@ OPENINGS = ("Window ", "Crew door", "Back door", "Blind ")       # what stands i
 
 
 def check_hall(heap):
-    """`hall` in room.ron ends where a wall, with its piers and lintel, stands nearest to the tank. An eye nearer to the wall than
-    that would be behind a pier the game still draws."""
+    """`hall` in room.ron ends where a wall, with its piers and lintel, a slope of the roof and the tie beams stand nearest to the
+    tank. An eye nearer to the wall than that would be behind a pier the game still draws."""
     for side, axis, end, nearest in (("left", 0, 0, max), ("right", 0, 1, min), ("front", 1, 0, max), ("back", 1, 1, min)):
         walls = [i for i, n in enumerate(heap.names) if n in parts.SIDES[side] and not n.startswith(OPENINGS)]
         face, told = nearest(heap.co[heap.tri[np.isin(heap.obj, walls)], axis].ravel()), SPEC["hall"]["xy"[axis]][end]
         if abs(face - told) > .002:
             TROUBLE.append(f"hall.{'xy'[axis]} in room.ron says {told} for the {side} wall, whose nearest face is at {face:.3f}")
+    x0, x1 = SPEC["hall"]["x"]
+    for side in SLOPES:     # by the wall and by the ridge: a slope of another pitch may still touch it at one end
+        at = heap.co[heap.tri[heap.side == side]].reshape(-1, 3)
+        by_wall = np.abs(at[:, 0] - (x0 + x1) / 2) > (x1 - x0) / 4
+        for half, on in (("wall", by_wall), ("ridge", ~by_wall)):
+            if abs(off := over_slope(at[on], side).min()) > .002:
+                TROUBLE.append(f"hall.slopes in room.ron is {off:.3f} m under the {side}'s nearest face by the {half}")
+    timber = np.isin(heap.obj, [i for i, n in enumerate(heap.names) if n in parts.TIMBER]) & (heap.side == "ties")
+    face, told = heap.co[heap.tri[timber], 2].min(), SPEC["hall"]["ties"]
+    if abs(face - told) > .002:
+        TROUBLE.append(f"hall.ties in room.ron says {told}, and the lowest timber on no slope is at {face:.3f}")
 
 
 def check_sightlines(heap):
     """Each look that leaves the hall leaves by the doorway and lands on the yard."""
-    tree, yard = tree_of(heap), SPEC["yard"]
+    trees, yard = {}, SPEC["yard"]
     (x0, x1, top), skirt = yard["doorway"], yard["skirt"]
     looks = 3000
     level = 1 - 2 * (np.arange(looks) + .5) / looks         # a spiral from straight up to straight down
@@ -405,6 +450,10 @@ def check_sightlines(heap):
     ways = [Vector(w) for w in np.stack([out * np.cos(turn), out * np.sin(turn), level], 1)]
     holes, short, out_of, eyes_there = {}, {}, 0, hall_eyes(1.2)
     for e in eyes_there:
+        drawn = sides_drawn(e)
+        if drawn not in trees:
+            trees[drawn] = tree_of(heap, np.isin(heap.side, list(drawn)))
+        tree = trees[drawn]
         for d in ways:
             if tree.ray_cast(e, d)[0] is not None:
                 continue
@@ -1001,13 +1050,12 @@ def write_glb(heap, names, colour, light, gains, pictures):
     for o in list(bpy.context.scene.collection.all_objects):
         o.select_set(False)
     out, draws = [], []
-    side = np.array([parts.side(n) for n in heap.names])[heap.obj]
     made = {}
     for g in parts.SIDES:
-        for n in sorted(set(names[side == g])):
+        for n in sorted(set(names[heap.side == g])):
             if n not in made:
                 made[n] = game_material(n, gains, pictures)
-            on = np.nonzero((side == g) & (names == n))[0]
+            on = np.nonzero((heap.side == g) & (names == n))[0]
             me = mesh_of(heap, on, f"{g} {n}", [made[n]], np.zeros(len(on)))
             uv_layer(me, "UVMap", heap.uv[on])
             uv_layer(me, "light", light[on])
@@ -1120,13 +1168,14 @@ def shape():
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, "bake.blend"), copy=True)
     np.savez(os.path.join(WORK, "shape.npz"), co=heap.co, tri=heap.tri[rows], nor=heap.nor[rows], uv=heap.uv[rows], obj=heap.obj[rows],
-             names=np.array(heap.names), worn=names[rows], colour=colour[rows], light=light, used=np.array(sorted(used)), gains=json.dumps(gains))
+             side=heap.side[rows].astype(str), names=np.array(heap.names), worn=names[rows], colour=colour[rows], light=light,
+             used=np.array(sorted(used)), gains=json.dumps(gains))
 
 
 def write():
     z = np.load(os.path.join(WORK, "shape.npz"))
     heap = Heap()
-    for k in ("co", "tri", "nor", "uv", "obj"):
+    for k in ("co", "tri", "nor", "uv", "obj", "side"):
         setattr(heap, k, z[k])
     heap.names, gains = z["names"].tolist(), json.loads(str(z["gains"]))
     bpy.ops.wm.read_factory_settings(use_empty=True)

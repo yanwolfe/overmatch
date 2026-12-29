@@ -58,7 +58,7 @@ pub(crate) use template::proxy_friction;
 pub(crate) use template::{Body, CollisionSolid};
 #[cfg(feature = "dev_ui")]
 pub use view::ViewOf;
-pub(crate) use view::proxy_of;
+pub(crate) use view::{Proxy, proxy_of};
 pub use view::{SimParts, TankViewReady, ViewNode, view_attach_plugin};
 
 /// Shared simulation composition and schedule. This stays at the facade so module ownership

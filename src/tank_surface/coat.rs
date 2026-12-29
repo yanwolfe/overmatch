@@ -15,7 +15,7 @@ use crate::kind::Kind;
 use crate::kind::livery::{Livery, PATTERN_COLOURS, TurretNumber, WornPaint};
 use crate::tank_slot::{SLOTS, Slot};
 
-/// A tank's paint and number (`Coat` in `assets/shaders/tank_surface.wesl`).
+/// A tank's paint, its number and how worn both are (`Coat` in `assets/shaders/tank_surface.wesl`).
 #[derive(ShaderType, Reflect, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Coat {
     /// As [`Paint::coat`](crate::kind::livery::Paint::coat).
@@ -36,6 +36,10 @@ pub(crate) struct Coat {
     pattern: u32,
     /// The layer of the hand that writes the number.
     hand: u32,
+    /// As [`Livery::worn`].
+    worn: f32,
+    /// As [`Livery::primer`].
+    primer: Vec3,
 }
 
 impl Coat {
@@ -51,6 +55,8 @@ impl Coat {
         repeats_per_metre: 0.0,
         pattern: 0,
         hand: 0,
+        worn: 0.0,
+        primer: Vec3::ZERO,
     };
 
     fn of(livery: &Livery, worn: WornPaint, number: Option<TurretNumber>) -> Self {
@@ -61,6 +67,8 @@ impl Coat {
             pattern_colours: paint.pattern_colours,
             repeats_per_metre: paint.repeats_per_metre,
             pattern: paint.pattern,
+            worn: livery.worn,
+            primer: livery.primer,
             ..Self::BARE
         };
         let Some(number) = number else {

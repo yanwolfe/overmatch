@@ -62,6 +62,14 @@
                 ring: None,
             )),
         ),
+        // Under every tank's paint, where it is worn or struck off.
+        "worn_steel": Finish(
+            colour: ("#3B342E", Taste("material surface appearance: ASSUMED: steel gone dark under hands and
+                rain, not a fresh cut")),
+            roughness: (0.52, Taste("material surface appearance: ASSUMED: rubbed smooth by hands")),
+            metallic: (0.45, Taste("material surface appearance: ASSUMED: a thin film of rust and grease")),
+            grain: None,
+        ),
         "blued_steel": Finish(
             colour: ("#4C4E56", Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),
             roughness: (0.36, Taste("material surface appearance: ASSUMED: gun-blued steel, wiped with oil")),

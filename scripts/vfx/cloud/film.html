@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The film of a cloud, for make.py</title>
+<script type="module">
+// Runs the pour of `?pour=<name>` twice: once in the box at its largest, to learn how much of it the cloud
+// fills at each moment, then filmed in a box no wider than that. Posts the blocks and what `make.py`
+// must know of them.
+import { card, box, film, bytes } from "./fluid.js";
+
+const send = (name, body) => fetch(`/film/${name}`, { method: "POST", body });
+const fail = (error) => send("fault", `${error?.stack ?? error}`);
+addEventListener("unhandledrejection", ({ reason }) => fail(reason));
+addEventListener("error", ({ message }) => fail(message));
+
+const { CELLS, CELL_M, FILM, SEEN, step, air, clods } =
+    await import(`./${new URLSearchParams(location.search).get("pour")}.js`);
+const { device, name } = await card();
+const { voxels, across, times, size, foot, at, thickest, brightest } = FILM;
+const down = Math.ceil(times.length / across);
+const thrown = clods();
+
+// `now` holds a frame's thickness and glow at its moment, `next` those of the moment after, in the same
+// box: the game blends the two, so both must lie in one place.
+async function run(sizes) {
+    const gas = box(device, CELLS, CELL_M, thrown);
+    const now = film(device, voxels, across, down), next = film(device, voxels, across, down);
+    const frame = (share) => ({
+        size: size.map((side) => side * share),
+        low: at.map((place, axis) => place - foot[axis] * size[axis] * share),
+        thickest: thickest / share,
+        brightest: brightest / share,
+    });
+    let steps = 0;
+    for (let i = 0; i < times.length; i++) {
+        while (gas.t < times[i] - 1e-7) {
+            gas.step(air(gas.t), Math.min(times[i] - gas.t, step(gas.t)));
+            if (++steps % 24 === 0) await gas.rest();
+            if (device.fault) throw Error(device.fault);
+        }
+        if (i) gas.develop(next, i - 1, frame(sizes[i - 1]), SEEN);
+        gas.develop(now, i, frame(sizes[i]), SEEN);
+    }
+    await gas.rest();
+    if (device.fault) throw Error(device.fault);
+    return { now, next };
+}
+
+// The share of the whole box that holds all but a two-thousandth of the cloud and of its fire at each
+// moment, growing about the still place. It never shrinks, and has two voxels and a twentieth to spare.
+function filled(fine) {
+    const [x, y, z] = voxels, row = x * across, far = new Float32Array(x * y * z);
+    const reach = (i, count, still) => {
+        const from = (i + 0.5) / count - still;
+        return from > 0 ? from / (1 - still) : still > 0 ? -from / still : 0;
+    };
+    for (let c = 0, i = 0; c < z; c++) for (let b = 0; b < y; b++) for (let a = 0; a < x; a++)
+        far[i++] = Math.max(reach(a, x, foot[0]), reach(b, y, foot[1]), reach(c, z, foot[2]));
+    const order = Uint32Array.from(far.keys()).sort((a, b) => far[a] - far[b]);
+    let widest = 0;
+    return times.map((_, frame) => {
+        const corner = (frame % across) * x + Math.floor(frame / across) * y * row;
+        const value = (i, channel) => {
+            const [a, b, c] = [i % x, Math.floor(i / x) % y, Math.floor(i / x / y)];
+            const full = (fine[(corner + a + row * (b + y * down * c)) * 4 + channel] / 255) ** 2;
+            const real = full * (channel ? brightest : thickest);
+            return real < 0.02 ? 0 : real;
+        };
+        for (const channel of [0, 1]) {
+            let whole = 0, sum = 0;
+            for (const i of order) whole += value(i, channel);
+            if (whole) widest = Math.max(widest, far[order.find((i) => (sum += value(i, channel)) >= 0.9995 * whole)]);
+        }
+        return Math.min(1, Math.max(0.1, widest) * 1.05 + 2 / Math.min(...voxels));
+    });
+}
+
+const whole = await run(times.map(() => 1));
+const sizes = filled(await bytes(device, whole.now.fine, whole.now.fine));
+// A frame is blended with the moment after it, so its box is as large as that one needs.
+const grown = sizes.map((_, i) => sizes[Math.min(i + 1, sizes.length - 1)]);
+const { now, next } = await run(grown);
+await send("now", await bytes(device, now.fine, now.fine));
+await send("next", await bytes(device, next.fine, next.fine));
+await send("high", await bytes(device, now.high, now.high));
+await send("low", await bytes(device, now.low, now.low));
+await send("about", JSON.stringify({ card: name, voxels, across, down, times, size, foot, thickest, brightest, grown }));
+</script>

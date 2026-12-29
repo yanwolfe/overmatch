@@ -105,8 +105,12 @@ What a client draws a kind with: its model, shoe, levels of detail and surfaces.
 _Avoid_: for one material of a model (that is a **Material look**)
 
 **Livery**:
-The paints a tank's player picks from, and where and how its number is written, one for all its years. The server counts the paints, to refuse one the list has not, and reads nothing else of it.
+The paints a tank's player picks from, and where and how its number is written, one for all its years, and the dirt the tank comes with. The server counts the paints, to refuse one the list has not, and reads nothing else of it.
 _Avoid_: for the one paint a tank wears (that is its **Paint**)
+
+**Dirt**:
+The dust and mud a client draws on a tank, taken up from the ground it drives on (`src/tank_dirt.rs`). The simulation reads none of it.
+_Avoid_: for the ground type of that name (`"dirt"` in `ground_types.ron`)
 
 **Paint**:
 One entry of a **livery**: a colour with a sheen and an optional pattern over it. A tank wears one for the whole match.
@@ -122,6 +126,10 @@ The set of nodes the model must provide for code to bind behaviour to. Only `Hul
 
 **Hull**:
 The tank body — the chassis the turret sits on, and the frame all aim math is computed relative to.
+
+**Compartment**:
+The air the crew or the engine sits in, bounded by the inner faces of the plates and by the planes of the openings, each as if its hatch were shut. No round reads it and nothing draws it: it says whether a place is inside the tank.
+_Avoid_: room (the Garage's)
 
 **Turret**:
 The rotating top; yaws to bear on the aim point.
@@ -190,16 +198,21 @@ What happens closer than a shape's band, including closer than the source's own 
 The guarantee is positional only. Silhouette IS covered (silhouette error is surface deviation). Light is not: normals, UVs and a defaulted tangent can be wrong over a whole triangle while its surface lies within the budget.
 
 **Build** (the one command):
-`scripts/tank/build.py` — one command per tank, a `.blend` in and its shipped artifacts out (view glb, sim artifact, a picture of the open sky per year, certificate); the asset door is its certification step.
+`scripts/tank/build.py` — one command per tank, a `.blend` in and its shipped artifacts out (view glb, sim artifact, edge table, a picture of the open sky per year, certificate); the asset door is its certification step.
 _Avoid_: export, generate (those are stages inside it, not the command)
 
 **Certificate** (`<id>.lod.json`):
-The per-tank record of what was measured — `view_glb_sha` + `sim_glb_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`, and per year where its picture of the open sky lies. Carries no metre distances for a rung: the runtime derives those from certified deviation and the active view profile. Only a picture's row says what it was made from (`sources`), which a client compares with its sheet; whether the models are stale is `build.py verify`'s re-export compare.
+The per-tank record of what was measured — `view_glb_sha`, `sim_glb_sha` and `edges_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`, and per year where its picture of the open sky lies. Carries no metre distances for a rung: the runtime derives those from certified deviation and the active view profile. Only a picture's row says what it was made from (`sources`), which a client compares with its sheet; whether the models are stale is `build.py verify`'s re-export compare.
 _Avoid_: manifest (the retired global `lod_manifest.json` was one; a certificate is per tank)
 
 **Picture of the open sky** (`<id>.<year>.open.ktx2`):
 How much of the sky each spot on and round one year of a tank sees, worked out once by the build with the tank at rest: a 3D picture of three blocks of cells, the hull's, the turret's and the ground's.
 _Avoid_: ambient occlusion map (that is a texture over a surface), contact shade (the look drawn from it)
+
+**Edge table** (`<id>.edges.bin`):
+For each triangle of a tank's view artifact, the sharp edges near it, from which the shader takes how far a
+point is from the nearest. Made by the build.
+_Avoid_: curvature map (a baked picture, turned down), wear map (how worn a part is stands in `<id>.wear.ron`)
 
 **Contact shade**:
 What a tank takes of the sky's light from its own nooks and from the ground under and beside it, read from the picture of the open sky (`src/contact_shade.rs`). It dims the sky's light and its reflections, never the sun's.

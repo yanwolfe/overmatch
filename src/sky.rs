@@ -66,6 +66,8 @@ struct Admitted {
     land: LandLight,
     /// What level land sends up, LINEAR radiance as a share of `Lighting::sky_intensity_cd_m2`.
     sent_up: Vec3,
+    /// [`Sky::on_faces`].
+    on_faces: [Vec3; 6],
 }
 
 /// The sky the world is drawn under, one of its map's.
@@ -122,6 +124,13 @@ impl Sky {
     /// The light on level ground, which a lit view-only mass shares with the ground it rose from.
     pub(crate) fn level_ground_light(self) -> GroundLight {
         self.0.land.on_level_ground()
+    }
+
+    /// The luminance a white matt face shows by the light of the sky and the land alone, cd/m², for faces
+    /// that look toward +X, −X, +Y, −Y, +Z and −Z: what a mass lit in its own shader takes in place of the
+    /// environment map.
+    pub(crate) fn on_faces(self) -> [Vec3; 6] {
+        self.0.on_faces
     }
 
     /// The sun as ONE definition, so the armor sandbox's overlay-layer copy
@@ -361,11 +370,15 @@ impl Lighting {
             .unwrap_or(self.sun_elevation_deg.0.0);
         let toward_sun = toward_light(elevation_deg, self.sun_azimuth_deg.0.0);
         let land = self.land(toward_sun);
+        let sent_up = land.seen(ground, Vec3::Y, 0.0) / self.sky_intensity_cd_m2.0.0;
+        let on_faces = (self.under(toward_sun).on_faces(sent_up))
+            .map(|share| share * self.sky_intensity_cd_m2.0.0);
         Admitted {
             name,
             toward_sun,
             land,
-            sent_up: land.seen(ground, Vec3::Y, 0.0) / self.sky_intensity_cd_m2.0.0,
+            sent_up,
+            on_faces,
             look: self,
         }
     }
@@ -677,6 +690,38 @@ impl Dome<'_> {
         let cloud = &self.look.cloud;
         let clears = (cloud.clears(dir, up) - self.cloud_mean) / (1.0 + self.cloud_mean.abs());
         1.0 + cloud.depth.0.0 * shows * clears
+    }
+
+    /// The mean of what [`Bake::Light`] holds over the half of the world that each face of [`Sky::on_faces`]
+    /// sees, counted by how straight it falls on the face.
+    fn on_faces(&self, sent_up: Vec3) -> [Vec3; 6] {
+        /// Resolution: directions over a face's half; this smooth sky's mean then holds to a percent.
+        const LOOKS: u32 = 256;
+        [
+            Vec3::X,
+            Vec3::NEG_X,
+            Vec3::Y,
+            Vec3::NEG_Y,
+            Vec3::Z,
+            Vec3::NEG_Z,
+        ]
+        .map(|face| {
+            let turned = Quat::from_rotation_arc(Vec3::Z, face);
+            let sum: Vec3 = (0..LOOKS)
+                .map(|k| {
+                    // A spiral whose looks lie as thick as the cosine asks for: their plain mean is the face's.
+                    let off = ((k as f32 + 0.5) / LOOKS as f32).sqrt();
+                    let round = k as f32 * PI * (3.0 - 5f32.sqrt());
+                    let look = Vec3::new(
+                        off * round.cos(),
+                        off * round.sin(),
+                        (1.0 - off * off).sqrt(),
+                    );
+                    self.radiance(turned * look, Bake::Light { sent_up })
+                })
+                .sum();
+            sum / LOOKS as f32
+        })
     }
 }
 
@@ -1420,7 +1465,7 @@ mod tests {
     /// underside gets the sky's light times the ground's albedo, each channel its own; under a black sky it gets the
     /// sun's, by the sine of its height. What a tank or a wall turns away from the sun relies on it: lit by a sky
     /// below the horizon it shines at dusk. Mutants: the haze left in below the horizon; the light taken over 2 pi or
-    /// counted straight on; the land lit by its sky alone.
+    /// counted straight on; the land lit by its sky alone; a burst's faces in another order than its shader's.
     #[test]
     fn an_underside_gets_the_light_on_the_land_times_its_albedo() {
         let ground = Vec3::new(0.5, 0.25, 0.1);
@@ -1450,10 +1495,15 @@ mod tests {
         };
 
         let furnace = sky(1.0, 1e-3, 17.0);
-        near(
-            under(&furnace),
-            ground * PI * furnace.look.sky_intensity_cd_m2.0.0,
-        );
+        let sent = furnace.look.sky_intensity_cd_m2.0.0;
+        near(under(&furnace), ground * PI * sent);
+        // A face lit in a mass's own shader gets the same: the sky, the land, and half of each on a side.
+        let side = (Vec3::ONE + ground) / 2.0;
+        let faces = [side, side, Vec3::ONE, ground, side, side];
+        for (face, expected) in furnace.on_faces.into_iter().zip(faces) {
+            let off = (face / sent - expected).abs().max_element();
+            assert!(off < 0.01, "{face}, not {expected}");
+        }
         for elevation_deg in [5.0_f32, 40.0] {
             let sunlit = sky(0.0, 20_000.0, elevation_deg);
             let sun = sunlit.look.sun_colour().to_linear().to_vec3() * 20_000.0;

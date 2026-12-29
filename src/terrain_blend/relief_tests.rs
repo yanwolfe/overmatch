@@ -126,9 +126,8 @@ fn terrain_blend_relief_landings_ridges_fade_and_window_are_correct() {
 /// DATA: slot 0 holds no water, slot 1 is ploughed and keeps the most snow, slot 3 holds the most water
 /// and keeps no snow.
 fn look(wetness: f32, snow_left: f32) -> TerrainBlendParams {
-    let mut surface =
-        TerrainSurface::parse("surface", &crate::terrain_surface::tests::ploughed_text())
-            .expect("the fixture surface");
+    use crate::terrain_surface::tests::{parsed, ploughed_text};
+    let mut surface = parsed(&ploughed_text()).expect("the fixture surface");
     surface.base.holds_water = 0.0;
     let [ploughed, _, mud] = &mut surface.layers;
     ploughed.keeps_snow = 1.0;

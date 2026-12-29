@@ -38,8 +38,8 @@ pub struct ViewServo;
 /// What a view node stands in for, where it is not a part to look at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Proxy {
-    /// A collision shape.
-    Collision,
+    /// The shape of something no one sees: what the tank collides by, a compartment's air.
+    Unseen,
     /// A cheap caster of the shadow of the assembly it hangs in.
     Shadow,
 }
@@ -50,15 +50,17 @@ pub(crate) enum Proxy {
 pub(crate) fn proxy_of(kind: &Kind, name: &str) -> Option<Proxy> {
     if kind.sheet().shadow_proxies.iter().any(|node| node == name) {
         Some(Proxy::Shadow)
-    } else if kind.body().geometry().is_collision_proxy(name) {
-        Some(Proxy::Collision)
+    } else if kind.body().geometry().is_collision_proxy(name)
+        || kind.sheet().compartments.contains_key(name)
+    {
+        Some(Proxy::Unseen)
     } else {
         None
     }
 }
 
 /// Join a tank's instantiated GLB view to its already-complete sim skeleton by node name. This
-/// hides its kind's declared collision proxies, binds declared shadow proxies to the assemblies
+/// hides its kind's declared collision proxies and compartments, binds declared shadow proxies to the assemblies
 /// they stand in for, seeds moving parts from current sim pose, and repairs a turret view whose sim
 /// part detached before presentation arrived. It never creates simulation state.
 #[expect(
@@ -93,7 +95,7 @@ fn bind_tank_view(
         let name = name.as_str();
         let proxy = proxy_of(kind, name);
         // A shadow proxy is bound as a caster below, and its scope keeps it out of every camera.
-        if proxy == Some(Proxy::Collision) {
+        if proxy == Some(Proxy::Unseen) {
             commands.entity(entity).insert(Visibility::Hidden);
         }
         // Mesh leaves may share object names but are not part anchors.

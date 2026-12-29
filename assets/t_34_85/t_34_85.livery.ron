@@ -24,4 +24,12 @@
         ink: ("#D2CEBF", StandIn("a used white picked by eye: the photographs are black and white")),
         line: None,
     ),
+    worn: (0.55, Taste("tank wear: ASSUMED: as on the Tiger")),
+    primer: ("#472A21", StandIn("a red-brown picked by eye; the primer was red iron oxide, READ
+        (`.agents/scratch/factory-and-field-paint-2026-12-26.md`), its shade not. A sourced sample settles it")),
+    dirt: (
+        colour: ("#8C7B62", Taste("tank dirt: a pale loam, as on the Tiger")),
+        dust: (0.2, Taste("tank dirt: ASSUMED: as on the Tiger")),
+        mud: (0.12, Taste("tank dirt: ASSUMED: as on the Tiger")),
+    ),
 )

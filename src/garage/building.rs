@@ -78,8 +78,11 @@ pub(super) enum Side {
     Back,
     /// With the yard that shows through its doorway.
     Front,
-    /// With the lamps that hang from it.
-    Roof,
+    /// The boards over the left of the hall, on their purlins and rafters.
+    LeftSlope,
+    RightSlope,
+    /// The rest of the trusses, with the lamps that hang from them.
+    Ties,
     Floor,
 }
 
@@ -91,14 +94,16 @@ impl Side {
             "right" => Self::Right,
             "back" => Self::Back,
             "front" => Self::Front,
-            "roof" => Self::Roof,
+            "left-slope" => Self::LeftSlope,
+            "right-slope" => Self::RightSlope,
+            "ties" => Self::Ties,
             "floor" => Self::Floor,
             _ => return None,
         })
     }
 
-    /// Whether it is drawn for an eye at `place`: a wall for one on the hall's side of it, the roof for one in
-    /// the hall. `sides_drawn` of `scripts/garage/export_room.py` says the same, for what the file holds.
+    /// Whether it is drawn for an eye at `place`: each for one on the hall's side of its inner face.
+    /// `sides_drawn` of `scripts/garage/export_room.py` says the same, for what the file holds.
     pub(super) fn drawn(self, hall: &Hall, place: Vec3) -> bool {
         let at = in_file(place);
         match self {
@@ -106,7 +111,9 @@ impl Side {
             Self::Right => at.x < hall.x.0.high,
             Self::Front => at.y > hall.y.0.low,
             Self::Back => at.y < hall.y.0.high,
-            Self::Roof => at.z < hall.eaves.0.0 && hall.holds(at.truncate()),
+            Self::LeftSlope => at.z < hall.slope(at.x - hall.x.0.low),
+            Self::RightSlope => at.z < hall.slope(hall.x.0.high - at.x),
+            Self::Ties => at.z < hall.ties.0.0,
             Self::Floor => true,
         }
     }

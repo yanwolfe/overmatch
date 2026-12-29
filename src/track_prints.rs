@@ -270,18 +270,8 @@ pub(crate) struct PrintDepths {
 pub(crate) struct WetGround {
     /// The painted weights, slot order.
     pub(crate) weights: Vec4,
-    /// 0 dry to 1 soaked ([`crate::terrain_blend::wetness_of`]).
-    pub(crate) wetness: f32,
-    /// What that damp leaves of the soil's albedo ([`crate::terrain_blend::damp_gain`]): the ground
-    /// table's colours are dry ones.
-    pub(crate) albedo_gain: f32,
-}
-
-impl WetGround {
-    /// The share of this ground's dry powder that still flies: its water binds the rest.
-    pub(crate) fn loose(&self) -> f32 {
-        1.0 - self.wetness
-    }
+    /// How wet each of them lies, 0 dry to 1 soaked.
+    pub(crate) wetness: Vec4,
 }
 
 impl PrintDepths {
@@ -290,18 +280,15 @@ impl PrintDepths {
         self.ground.weights_at(xz)
     }
 
-    /// The ground at world XZ `xz` and how wet it is, by the sums the shader draws it with and from
+    /// The ground at world XZ `xz` and how wet it is, by the lanes the shader draws it with and from
     /// one read of the mask. It leaves out what the shader adds a pixel: which of two grounds that meet
     /// shows there, the slope that drains a place, the track that presses it lower, the narrow patches and
     /// the crevices that gather its water into pools, and the snow over it. Looks only; the same on every
     /// client, all match.
     pub(crate) fn wetness_at(&self, xz: Vec2) -> WetGround {
-        let weights = self.ground_weights(xz);
-        let wetness = crate::terrain_blend::wetness_of(&self.params, weights);
         WetGround {
-            weights,
-            wetness,
-            albedo_gain: crate::terrain_blend::damp_gain(&self.params, weights, wetness),
+            weights: self.ground_weights(xz),
+            wetness: self.params.wetness,
         }
     }
 
@@ -314,14 +301,11 @@ impl PrintDepths {
         }
     }
 
-    /// FIXTURE: [`Self::unpainted`], every ground `wetness` wet and keeping `damp_albedo` of its
-    /// albedo when soaked.
+    /// FIXTURE: this ground, every pack of it `wetness` wet.
     #[cfg(test)]
-    pub(crate) fn damp(wetness: f32, damp_albedo: f32) -> Self {
-        let mut depths = Self::unpainted();
-        depths.params.wetness = Vec4::splat(wetness);
-        depths.params.damp_albedo = Vec4::splat(damp_albedo);
-        depths
+    pub(crate) fn damp(mut self, wetness: f32) -> Self {
+        self.params.wetness = Vec4::splat(wetness);
+        self
     }
 
     /// FIXTURE: a loaded one-texel mask painting `mask` everywhere, a weight for each layer.

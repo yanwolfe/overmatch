@@ -1,8 +1,8 @@
 # Tank surfaces: materials, visuals and the livery
 
 **Status:** built: the shared visual library, the material table's visual column, the livery data, one
-generic tank surface material (epic #177), what each part wears (#525), and paints to pick from with a
-number on every turret (#562, #553). Later stages are listed at
+generic tank surface material (epic #177), what each part wears (#525), paints to pick from with a
+number on every turret (#562, #553), and dust and mud from driving and paint worn at the edges (#222). Later stages are listed at
 the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behind this doc:
 `.agents/scratch/tank-texturing/scout-2026-10-30.md` (survey, pipeline constraints) and
 `.agents/scratch/tank-texturing/tiger-materials-2026-10-30.md` (what the fixture tank's parts were).
@@ -112,7 +112,7 @@ instead of patches, round a pith beside the piece, its fibres along the piece's 
 ambientCG publishes no real-world size, so those repeats are ASSUMED. Memory, DERIVED: a 1024² map
 transcodes to 1 B/texel (BC7 or ASTC 4×4), +⅓ for mips ≈ 1.33 MiB, paid once per map in use,
 whatever the number of tanks. A visual that takes paint loads its normal and ARM maps (≈ 2.7 MiB):
-paint covers its albedo, which never loads (§6). One that does not loads all three (≈ 4 MiB). The
+paint covers its albedo, which never loads (§7). One that does not loads all three (≈ 4 MiB). The
 fixture tank wears three painted visuals (rolled, cast, machined): ≈ 8 MiB. The marks (§5) are four
 layers, ≈ 5.3 MiB, and the noise ≈ 9.1 MiB, each once for every tank.
 
@@ -161,6 +161,10 @@ the file, so no paint and no number reaches the simulation.
   of a tank may wear any of them. Another paint is a data edit: no code and no asset change.
 - `unpatterned`, the parts of this tank no pattern is sprayed on, whatever the paint.
 - `number`, where the number stands on both sides of the turret, in whose hand and which colours.
+- `worn`, how worn its paint is where hands and boots go, 0 new to 1 years in the field, and `primer`, the
+  colour under it.
+- `dirt`, what the tank carries before it has driven anywhere: the soil's colour and how much dust and
+  mud, all dry. The Garage shows it so.
 
 **The marks** (`assets/materials/marks.ktx2`, one 1024² layer each, in the order `marks.ron` lists
 them) are shared by every tank. The file says how many colours each lays, and a livery that names more
@@ -198,10 +202,55 @@ the side it lies on: the mantlet and the inside of the wall get none. A livery w
 painted part of the turret can hold is refused as the view file is read. MEASURED on both shipped models,
 both sides: the whole row lies on the bare wall, with no hatch, port, hook or handle under it.
 
+**Where the paint is worn.** `assets/<tank>/<tank>.wear.ron` says how often each part is handled, a lid's
+grip at every mounting and a side plate hardly ever; the livery says how worn the tank is; the shader
+multiplies the two. Paint goes smooth and dark first, then comes off in flakes, most of them within a
+centimetre of a sharp edge, down to the primer, and in the middle of a large flake to steel (`worn_steel` in
+the visual library). Two pieces do it, so that whatever else takes paint off looks the same:
+`assets/shaders/tank_wear.wesl` says how far gone the paint is, `tank_stripped.wesl` what that looks like.
+
+- **How near the edge is** comes from the model. The build lists, for each triangle of each shape, the sharp
+  edges nearest somewhere on it (`<tank>.edges.bin`, `scripts/tank/edges.py`): outward ones of 28 degrees and
+  more, within 25 mm, as ends on a grid of their own mesh. The shader knows its triangle by number and takes
+  the least of their distances. MEASURED: 1.8 and 1.9 MB for the two tanks; half the lists hold two edges
+  or fewer.
+  Far shapes have lists of their own, since their edges lie elsewhere by up to 46 mm.
+- **Turned down:** curvature baked to a picture, which needs an unwrap and is blurred at the 5 mm a rubbed edge
+  is wide; and distances written into the corners of the mesh, which cost 81 % more corners.
+- **Far away** the wear melts into the paint as a pixel grows to the size of a flake: whole up to 8 mm a
+  pixel, nothing from 20 mm.
+
 **What eyes must find equal.** A paint only ever works on eyes, so it has to look alike to everyone: no
 setting and no level of detail may change the marks' filtering or their contrast.
 
-## 6. The tank surface material
+## 6. Dust and mud
+
+A tank takes up the ground it drives on (`src/tank_dirt.rs`; the look, `assets/shaders/tank_dirt.wesl`).
+View only, and each client does it alone for every tank it shows: nothing is on the wire.
+
+- **What there is:** so much dust and so much mud, each 0 to 1 in the colour of its own soil, and the
+  share of the mud that is wet. Every metre of belt moves them toward what the ground under the tank
+  gives, quickly up and slowly down, and the mud dries as time goes by (`assets/materials/dirt.ron`). So
+  the ground alone says where a tank ends, and two clients that disagreed agree again after about a
+  kilometre.
+- **What a ground gives** is asked in one place, `terrain_blend::soil`, by the painted weights: its dry
+  share its dust, as readily as a blast lifts it (`dust.erodibility`), and its wet share its mud, as well
+  as it `sticks`. Nothing else in the dirt knows where the colour, the wetness or the sticking come from.
+  How wet it lies is the match's weather, by the share its map's `surface.ron` lets it hold. How much darker
+  its wet mud is drawn is still the shader's taste, not the ground's own `dust.damp_albedo`.
+- **Where it lies** follows from the place, with nothing baked for it: how near the belts are, how high it
+  stands, how far it looks up, and how open its sky is (the contact shade's own pictures). The belt is
+  its line at rest, cut to its few corners that say most (`tank_dirt::CORNERS`).
+- **What turns has no up and no down.** A wheel's dirt goes by the distance from its hub, muddy at the rim
+  and cleaner inside, a raised wheel's like the others, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
+  something runs on them, they are rubbed clean again.
+- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it; where it lies
+  thin it dries first and turns pale. On what turns the flecks are finer and weigh less, so that the
+  distance from the hub says more than they do. Without the film a half-dirty wheel looks like camouflage.
+- **Where it is kept:** in the tank's record of the contact table, which its surfaces and its belts bind
+  already, so no new texture and no material a tank. A cut tank's copies read the same record.
+
+## 7. The tank surface material
 
 `src/tank_surface.rs` and `assets/shaders/tank_surface.wesl`: one generic
 `ExtendedMaterial<StandardMaterial, TankSurface>` (the terrain blend's pattern).
@@ -227,26 +276,28 @@ setting and no level of detail may change the marks' filtering or their contrast
   the tank file articulates (servo, recoiling barrel, road wheel, swing arm). Plates of one rigid part
   share one frame, so a stripe runs on across a weld; a part that moves carries its pattern with it,
   so nothing swims. The per-primitive transforms ride a storage table, made once per kind from its view
-  file, and the `MeshTag` names the row. A wooden piece has a row of its own, its longest side along Z.
+  file, a row for each shape of each primitive, and the `MeshTag` names the row. A wooden piece's frame is its
+  own, its longest side along Z.
 - **One face.** Every part is a closed solid, so its back faces are never drawn; the exporter refuses
   a part whose material draws them (`L1.BACK_FACES`).
 - **Layers.** A visual that takes paint: the colour of the paint the tank wears, matte by its sheen,
   metallic 0, the camouflage mixed over it by the pattern's coverage, and the number over both, as matte
   as the paint; the visual's normal and AO still show through.
-  A visual that does not: its own albedo, roughness and metallic. The camouflage leaves alone what
+  A visual that does not: its own albedo, roughness and metallic. The tank's dirt (§6) lies over either.
+  The camouflage leaves alone what
   turns with the running gear and the parts the livery names (`unpatterned`), each with what hangs
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.
 - **Cost.** Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 2 maps
   under paint (normal, ARM) plus 1 pattern, or 3 maps without paint; an edge blending two projections
-  reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under patches, 3 on bare wood.
+  reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under
+  patches, 3 on bare wood. Dirt adds 2 of the noise, and 1 of the open sky on the body; a tank without any
+  asks for none. Worn paint adds 2 of the noise and, from buffers, the edges a triangle lists.
 
-## 7. Not built yet
+## 8. Not built yet
 
-- **Zimmerit, wear and dirt.** The stack's layers 2 and 6. Wear needs a per-tank mask, which needs an
-  unwrap.
+- **Zimmerit,** the stack's layer 2, **and wear at a place** (soot and fuel where they come out, a sill or a
+  step inside a part): layer 6 has what is worn along edges.
 - **Other markings:** crosses, stars, unit signs. And the Garage's icon of a tank, which shows its first
   paint.
-- **The unwrap and baked masks** (scout's stage 2): a unique UV1 per tank with AO and curvature bakes,
-  camouflage coverage per pixel, edge wear.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene
   instances and keep the glb's flat colours.
