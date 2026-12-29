@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::checked::{Positive, Positives, Share};
+use crate::checked::{Positive, Positives, Share, Toward};
 use crate::kind::words::{Layer, legible};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::substances::SubstanceRegistry;
@@ -126,6 +126,7 @@ pub(super) struct DamageLook {
     pub(super) armour: Sourced<Srgb>,
     /// Of what is no steel, by its row in `materials.ron`.
     pub(super) others: Vec<(String, Sourced<Srgb>)>,
+    pub(super) behind: Sourced<Share>,
     pub(super) square_on: Sourced<Share>,
     pub(super) edges: Sourced<Share>,
     pub(super) edges_narrow: Sourced<Positive>,
@@ -133,8 +134,16 @@ pub(super) struct DamageLook {
     pub(super) module: Sourced<Srgb>,
     pub(super) crew: Sourced<Srgb>,
     pub(super) shell: Sourced<Srgb>,
-    pub(super) metal: Sourced<Share>,
-    pub(super) rough: Sourced<Share>,
+    pub(super) light_from: Sourced<Toward>,
+    pub(super) gone: Sourced<Srgb>,
+    pub(super) gone_line: Sourced<Srgb>,
+    pub(super) line_px: Sourced<Positive>,
+    pub(super) out: Sourced<Srgb>,
+    pub(super) hatch_px: Sourced<Positive>,
+    pub(super) hatch_share: Sourced<Share>,
+    pub(super) crew_pale: Sourced<Srgb>,
+    pub(super) crew_pale_from: Sourced<Share>,
+    pub(super) crew_out: Sourced<Srgb>,
 }
 
 #[derive(Deserialize)]

@@ -199,8 +199,8 @@ fn the_range_fires_one_round_per_tick() {
 
 /// A shot met a tank when its log bounced off, crossed or ran a line through a volume of a tank,
 /// or burst with a field that walks one; a plate's crossing, a burst over no tank and a failed walk
-/// did not. The range draws the march of a shot that met no tank and leaves the rest to the look:
-/// a miss here draws a tank shot's march over the look, or hides a plate shot's.
+/// did not. The range draws the march of a shot that met no tank and leaves the rest to the
+/// x-ray: a miss here draws a tank shot's march over the x-ray, or hides a plate shot's.
 #[test]
 fn a_shot_met_a_tank_by_its_log() {
     let mut world = World::new();
@@ -312,8 +312,8 @@ fn a_spent_tank_shot_goes_and_a_plate_shot_stays() {
 /// The armour overlay draws a root copy of each render primitive of an armour volume's view, at its
 /// world pose, on the overlay layer, and nothing of another part's view; a copy shows only once its
 /// layer reads the overlay's (`render_policy` puts a new mesh on the battlefield channel, which the
-/// main pass draws); every copy goes with the overlay off. A copy under the target would be dressed
-/// by the look; a component in the overlay would read as armour.
+/// main pass draws); every copy goes with the overlay off. A copy under the target would go
+/// with the target's own model; a component in the overlay would read as armour.
 #[test]
 fn the_armour_overlay_copies_the_armour_alone() {
     let mut app = App::new();
@@ -396,7 +396,7 @@ fn the_armour_overlay_copies_the_armour_alone() {
     assert!(copies(&mut app).is_empty(), "off");
 }
 
-/// The free-fly camera is the range's one player view: the look's masks, the LOD ladders and the
+/// The free-fly camera is the range's one player view: the x-ray's fields, the LOD ladders and the
 /// HUD read the single `PlayerView`, and the overlay and UI cameras carry none.
 #[test]
 fn the_free_fly_camera_is_the_one_player_view() {

@@ -3,8 +3,10 @@
 //! state scale, and the record's fields (its spall cones and a burst's) as one translucent volume
 //! in their potency bands, painted in the same bands on the components alone, each by its role's
 //! rule ([`Footprint`]): a hard component where a field meets it, a crew station, a witness,
-//! wherever the volume holds the field. It is the tank rendering of every x-ray view: the corner,
-//! the kill cam's lesson and the x-ray. The band law, the fields' drawing and the draw order are
+//! wherever the volume holds the field. It is the tank rendering of the corner and the kill cam's
+//! lesson; the x-ray takes the volume alone, over the tank as the tank viewer draws its damage model
+//! (`crate::tank_viewer::DrawnAsMet`), and ends its eye rays at the view's own depth, no mask's
+//! ([`volume`]). The band law, the fields' drawing and the draw order are
 //! design doc §5, "Potency colour" and "Draw order"
 //! (`.agents/docs/design/armor-penetration-and-damage.md`; [`super::potency`], [`super::picture`]).
 //! A field lights a point by its law times its depth picture: the strength its law gives the
@@ -50,9 +52,6 @@ use std::f32::consts::PI;
 
 use bevy::camera::{Hdr, ImageRenderTarget, RenderTarget};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
-use bevy::pbr::{
-    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
-};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, CompareFunction, Face, ShaderType, TextureFormat,
@@ -69,12 +68,13 @@ use super::plan::{BoxPlan, Cone};
 use super::potency::soft_step;
 use super::potency::{Band, Potency};
 use super::stage::{Stage, StageCamera};
-use super::timeline::{self, Condition, CornerKind};
+use super::timeline::{self, CornerKind};
 use super::view::Tier;
 use super::{Corner, Surface, WorldViewer};
 use crate::ballistics::spall_cone::{FieldDescriptor, Terms};
 use crate::damage_cam::Role;
 use crate::render_policy::CameraProfile;
+use crate::tank_viewer::Standing;
 
 /// The volume's colour (`pen_cam_look.wesl`, `strongest`): each band's opacity, the knockout
 /// band's dense so its core reads solid, the reduced band's faint so the wide shell about it reads
@@ -103,8 +103,8 @@ const VOLUME_STEPS: usize = 64;
 const VOLUME_REFINE: usize = 8;
 #[cfg(test)]
 const GOLDEN: f32 = 0.618_034;
-/// A volume sorts this far (m) nearer the eye than its mesh's centre, so it draws after every
-/// other translucent surface, the glass and the outlines included
+/// A volume against the masks sorts this far (m) nearer the eye than its mesh's centre, so it draws
+/// after every other translucent surface, the glass and the outlines included
 /// ([`super::material::OUTLINE_SORT_BIAS`]), and its colour reads unwashed by them.
 pub const VOLUME_SORT_BIAS: f32 = 1.0e4;
 /// A struck component's red outline (physical px, an inverted hull), so a sliver of fill still
@@ -217,8 +217,8 @@ impl From<&LookMaterial> for LookKey {
 
 impl LookKey {
     /// The depth test and depth write its pipeline takes, `None` where it keeps the pass's own: a
-    /// volume is drawn whatever stands in front and writes no depth, its eye rays bounded by the
-    /// part mask instead.
+    /// volume is drawn whatever stands in front and writes no depth, its eye rays bounded in the
+    /// shader instead.
     fn depth(self) -> Option<(CompareFunction, bool)> {
         self.volume.then_some((CompareFunction::Always, false))
     }
@@ -228,6 +228,11 @@ const MODE_MASK: f32 = 0.0;
 const MODE_BASE: f32 = 2.0;
 const MODE_STATE: f32 = 3.0;
 const MODE_VOLUME: f32 = 4.0;
+
+/// What ends a volume's eye rays, in its `volume.w` lane: nothing, the part mask, the view's own depth.
+const ENDS_NOWHERE: f32 = 0.0;
+const ENDS_AT_MASK: f32 = 1.0;
+const ENDS_IN_VIEW: f32 = 2.0;
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 #[bind_group_data(LookKey)]
@@ -298,14 +303,16 @@ impl LookMaterial {
         }
     }
 
-    /// A state fill at `condition`: reduced, red from the bottom of `stand` up to its share over
+    /// A state fill at `standing`: reduced, red from the bottom of `stand` up to its share over
     /// the untouched grey, a crisp lighter line between them; out of action, the whole mesh
     /// charcoal under a red hatch, whatever its `stand`: no height bounds it. `stand` is `None`
     /// where none of the component's meshes is drawn.
-    pub fn set_condition(&mut self, condition: Condition, stand: Option<Stand>) {
-        let (color, line, hatch, stand) = match condition {
-            Condition::Damaged(_) => (timeline::STATE_RED, timeline::STATE_LINE, false, stand),
-            Condition::Dead => (timeline::STATE_DEAD, timeline::STATE_RED, true, None),
+    pub fn set_standing(&mut self, standing: Standing, stand: Option<Stand>) {
+        let (color, line, hatch, stand) = match standing {
+            Standing::Whole | Standing::Reduced(_) => {
+                (timeline::STATE_RED, timeline::STATE_LINE, false, stand)
+            }
+            Standing::Out => (timeline::STATE_DEAD, timeline::STATE_RED, true, None),
         };
         let (color, line) = (LinearRgba::from(color), LinearRgba::from(line));
         self.params.color = Vec4::new(color.red, color.green, color.blue, 1.0);
@@ -314,7 +321,7 @@ impl LookMaterial {
         let (up, span) = stand.map_or((Vec3::ZERO, Vec3::ZERO), |stand| {
             (stand.up, Vec3::new(stand.low, stand.high, 1.0))
         });
-        self.params.state = up.extend(condition.fill());
+        self.params.state = up.extend(standing.fill());
         self.params.span = span.extend(self.params.span.w);
     }
 
@@ -352,7 +359,7 @@ impl Material for LookMaterial {
     }
 
     fn depth_bias(&self) -> f32 {
-        if self.is_volume() {
+        if self.is_volume() && self.params.volume.w != ENDS_IN_VIEW {
             VOLUME_SORT_BIAS
         } else {
             0.0
@@ -392,53 +399,6 @@ impl Material for LookMaterial {
     }
 }
 
-/// A belt's placement under the look (`pen_cam_look_belt.wesl`): the same table page as the belt's
-/// own material ([`crate::track::belt_draw::BeltShoes`]), each belt's block found by the drawing
-/// entity's `MeshTag`, so the look draws every shoe where the belt does. A live track belt is one
-/// mesh whose shoes the vertex stage places; a plain [`LookMaterial`] would draw the undeformed
-/// stack.
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-pub struct BeltLook {
-    #[storage(100, read_only)]
-    pub(super) table: Handle<bevy::render::storage::ShaderBuffer>,
-}
-
-impl BeltLook {
-    /// The look's placement of the belts `shoes` places.
-    pub(crate) fn of(shoes: &crate::track::belt_draw::BeltShoes) -> Self {
-        Self {
-            table: shoes.table.clone(),
-        }
-    }
-}
-
-impl MaterialExtension for BeltLook {
-    fn vertex_shader() -> ShaderRef {
-        "shaders/pen_cam_look_belt.wesl".into()
-    }
-
-    // The look is drawn in no prepass and casts no shadow, as `LookMaterial` itself.
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-
-    fn specialize(
-        _pipeline: &MaterialExtensionPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        crate::track::belt_draw::bind_record_attribute(descriptor, layout)
-    }
-}
-
-/// The look on a live track belt: its tier's [`LookMaterial`], its shoes placed by [`BeltLook`].
-pub type BeltLookMaterial = ExtendedMaterial<LookMaterial, BeltLook>;
-
 /// The two mask images one viewer's base look is drawn against. Without a set the handles are
 /// `Handle::default()`, the id bevy keeps its shared white image at, whose every pixel reads as a
 /// surface 1 m from the eye: a material built on that set draws against no real mask, and a frame
@@ -449,18 +409,16 @@ pub struct MaskSet {
     pub part: Handle<Image>,
 }
 
-/// The mask sets, one per viewer whose frame draws the body behind this frame: the corner's
+/// The mask set of the viewer whose frame draws the body behind this frame: the corner's
 /// inset camera or, for the kill cam's lesson, the main camera ([`Corner::showing`],
-/// [`body_behind`]); and the x-ray's camera, stated by that presentation ([`MaskNeed`]). The
-/// corner and the x-ray show at once, each against its own set; the lesson and the x-ray never
-/// do (a kill run suspends the x-ray). Every mask camera names its viewer ([`MaskCamera`]);
-/// [`own`] makes and unmakes each set, and nothing else despawns its cameras.
+/// [`body_behind`]). Its cameras name their viewer ([`MaskCamera`]);
+/// [`own`] makes and unmakes the set, and nothing else despawns its cameras.
 #[derive(Resource, Default)]
 pub struct Masks {
-    sets: Vec<(MaskOwner, MaskSet)>,
+    set: Option<(MaskOwner, MaskSet)>,
 }
 
-/// The camera a mask set is drawn for, at that camera's physical viewport size and scale factor,
+/// The camera the mask set is drawn for, at that camera's physical viewport size and scale factor,
 /// and the set's two cameras.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MaskOwner {
@@ -473,15 +431,18 @@ struct MaskOwner {
 impl Masks {
     /// The set drawn for `viewer`, if one exists.
     pub fn of(&self, viewer: Entity) -> Option<&MaskSet> {
-        self.sets
-            .iter()
-            .find(|(owner, _)| owner.viewer == viewer)
-            .map(|(_, set)| set)
+        let set = self
+            .set
+            .as_ref()
+            .filter(|(owner, _)| owner.viewer == viewer);
+        set.map(|(_, set)| set)
     }
 
-    /// Take `index`'s set away: its cameras despawned and its images removed.
-    fn release(&mut self, index: usize, commands: &mut Commands, images: &mut Assets<Image>) {
-        let (owner, set) = self.sets.remove(index);
+    /// Take the set away: its cameras despawned and its images removed.
+    fn release(&mut self, commands: &mut Commands, images: &mut Assets<Image>) {
+        let Some((owner, set)) = self.set.take() else {
+            return; // No frame draws the body behind.
+        };
         for camera in owner.cameras {
             commands.entity(camera).despawn();
         }
@@ -489,18 +450,12 @@ impl Masks {
         images.remove(set.part.id());
     }
 
-    /// The cameras the sets are drawn for.
+    /// The camera the set is drawn for.
     #[cfg(test)]
-    pub(super) fn viewers(&self) -> Vec<Entity> {
-        self.sets.iter().map(|(owner, _)| owner.viewer).collect()
+    pub(super) fn viewer(&self) -> Option<Entity> {
+        self.set.as_ref().map(|(owner, _)| owner.viewer)
     }
 }
-
-/// A viewer whose frame draws the body behind outside the corner this frame — the x-ray's
-/// camera — stated by that presentation before [`own`] runs, which reads it beside
-/// [`Corner`].
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct MaskNeed(pub Option<Entity>);
 
 /// A mask camera, drawing its mask from `viewer`'s pose and lens.
 #[derive(Component)]
@@ -512,10 +467,7 @@ pub(super) struct MaskCamera {
 /// masks: the glass frames and the slice. The outside views draw the tank as built, the body in
 /// front.
 pub fn body_behind(kind: CornerKind) -> bool {
-    matches!(
-        kind,
-        CornerKind::Glass | CornerKind::Victim | CornerKind::Slice
-    )
+    matches!(kind, CornerKind::Glass | CornerKind::Slice)
 }
 
 /// An image of `size` (physical px) for a mask camera to render into.
@@ -554,21 +506,20 @@ pub(super) fn mask_camera(
     )
 }
 
-/// Give a mask set to each camera whose frame draws the body behind this frame ([`body_behind`],
-/// [`MaskNeed`]), at the physical viewport size and scale factor it renders at this frame
+/// Give a mask set to the camera whose frame draws the body behind this frame ([`body_behind`]),
+/// at the physical viewport size and scale factor it renders at this frame
 /// ([`viewport_now`]), and take a set away when its viewer's need ends: the set's cameras are
 /// despawned and its images removed. A new viewer, size or scale makes a new set and rebuilds the
-/// stage, whose materials hold the images; the x-ray compares its set's images itself. The set's
-/// cameras draw just before their viewer. Runs after every system that retargets or resizes a
-/// viewer this frame. A viewer whose target cannot be resolved gets no set until it is.
+/// stage, whose materials hold the images. The set's cameras draw just before their viewer. Runs
+/// after every system that retargets or resizes a viewer this frame. A viewer whose target cannot
+/// be resolved gets no set until it is.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a system spanning the corner, the x-ray's need, three camera roles, the window, the masks and their images, and the stage"
+    reason = "a system spanning the corner, three camera roles, the window, the masks and their images, and the stage"
 )]
 pub fn own(
     mut commands: Commands,
     corner: Res<Corner>,
-    need: Res<MaskNeed>,
     inset: Query<Entity, With<StageCamera>>,
     main: Query<Entity, With<WorldViewer>>,
     cameras: Query<(&Camera, &RenderTarget), Without<MaskCamera>>,
@@ -582,7 +533,7 @@ pub fn own(
 ) {
     // `SPIKE_ABLATE=inset_masks`: the inset draws against no mask set.
     let no_inset_masks = ablate.is_some_and(|ablate| ablate.inset_masks);
-    let corners = corner
+    let viewer = corner
         .showing
         .filter(|showing| body_behind(showing.kind))
         .and_then(|showing| match showing.surface {
@@ -595,44 +546,22 @@ pub fn own(
             Surface::Corner => super::pending_viewer(inset.single()),
             Surface::World => super::pending_viewer(main.single()),
         });
-    let mut wanted: Vec<(Entity, UVec2, f32, isize)> = Vec::new();
-    for viewer in corners.into_iter().chain(need.0) {
-        if wanted.iter().any(|(have, ..)| *have == viewer) {
-            continue;
-        }
+    let wanted = viewer.and_then(|viewer| {
         let (camera, target) = cameras.get(viewer).expect(
             "the game's damage-model declared mask viewer carries its camera and render target",
         );
-        let Some((size, scale)) = viewport_now(
-            camera,
-            target,
-            &windows,
-            crate::state::primary_window(primary.single()),
-            &images,
-        ) else {
-            continue;
-        };
-        wanted.push((viewer, size.max(UVec2::ONE), scale, camera.order));
+        let primary = crate::state::primary_window(primary.single());
+        let (size, scale) = viewport_now(camera, target, &windows, primary, &images)?;
+        Some((viewer, size.max(UVec2::ONE), scale, camera.order))
+    });
+    let stands = (masks.set.as_ref()).map(|(owner, _)| (owner.viewer, owner.size, owner.scale));
+    if stands == wanted.map(|(viewer, size, scale, _)| (viewer, size, scale)) {
+        return;
     }
-    // A set whose viewer no longer needs one, or needs one at another size or scale, goes.
-    let mut index = 0;
-    while index < masks.sets.len() {
-        let owner = masks.sets[index].0;
-        let kept = wanted.iter().any(|&(viewer, size, scale, _)| {
-            (viewer, size, scale) == (owner.viewer, owner.size, owner.scale)
-        });
-        if kept {
-            index += 1;
-        } else {
-            masks.release(index, &mut commands, &mut images);
-            stage.invalidate();
-        }
-    }
-    for (viewer, size, scale, order) in wanted {
-        if masks.of(viewer).is_some() {
-            continue;
-        }
-        stage.invalidate();
+    // Another camera needs one, the same at another size or scale, or none does.
+    masks.release(&mut commands, &mut images);
+    stage.invalidate();
+    if let Some((viewer, size, scale, order)) = wanted {
         let set = MaskSet {
             hull: mask_image(&mut images, size),
             part: mask_image(&mut images, size),
@@ -651,7 +580,7 @@ pub fn own(
             let camera = mask_camera(target, profile, order, lens);
             commands.spawn((camera, MaskCamera { viewer })).id()
         });
-        masks.sets.push((
+        masks.set = Some((
             MaskOwner {
                 viewer,
                 size,
@@ -1397,7 +1326,7 @@ pub(super) fn surfaces(masks: &MaskSet) -> [LookMaterial; 3] {
     [
         base(masks),
         component_base(masks, None),
-        state(Condition::Dead, masks),
+        state(Standing::Out, masks),
     ]
 }
 
@@ -1412,15 +1341,19 @@ pub fn hull_mask(masks: &MaskSet) -> LookMaterial {
 /// (untouched, or red to [`BoxPlan::pool_lost_before`]) to its state after it
 /// ([`BoxPlan::pool_lost`]); one whose HP pool the shot emptied rises red to the top and is out
 /// of action once the rise completes. One the shot took no HP from holds its state throughout:
-/// out of action from the start when lost before the shot. `None` while untouched.
-pub fn condition(b: &BoxPlan, rise: f32) -> Option<Condition> {
-    let after = Condition::of(b.lost, b.pool_lost());
+/// out of action from the start when lost before the shot.
+pub fn standing(b: &BoxPlan, rise: f32) -> Standing {
+    let after = Standing::of(b.lost, b.pool_lost());
     if !b.struck() || rise >= 1.0 {
         return after;
     }
     let before = b.pool_lost_before();
     let share = before + (b.pool_lost() - before) * rise;
-    (share > 0.0).then_some(Condition::Damaged(share))
+    if share > 0.0 {
+        Standing::Reduced(share)
+    } else {
+        Standing::Whole
+    }
 }
 
 /// How high (world m, along `state.xyz`) a state fill of `params` is coloured:
@@ -1437,10 +1370,10 @@ pub fn fill_level(params: &LookParams) -> f32 {
     }
 }
 
-/// The state scale's opaque fill at `condition`, set again each frame with the component's stand
-/// ([`LookMaterial::set_condition`]); its fade multiplies the level, and is whole wherever it is
+/// The state scale's opaque fill at `standing`, set again each frame with the component's stand
+/// ([`LookMaterial::set_standing`]); its fade multiplies the level, and is whole wherever it is
 /// shown.
-fn state(condition: Condition, masks: &MaskSet) -> LookMaterial {
+fn state(standing: Standing, masks: &MaskSet) -> LookMaterial {
     let mut m = LookMaterial::new(MODE_STATE, LinearRgba::BLACK, 1.0, Blend::Opaque, masks);
     m.bias = true;
     let rest = LinearRgba::from(timeline::STATE_UNTOUCHED);
@@ -1449,7 +1382,7 @@ fn state(condition: Condition, masks: &MaskSet) -> LookMaterial {
     m.params.span.w = STATE_LINE_PX;
     m.params.hatch.x = STATE_HATCH_PX;
     m.params.hatch.y = STATE_HATCH_SHARE;
-    m.set_condition(condition, None);
+    m.set_standing(standing, None);
     m
 }
 
@@ -1457,24 +1390,17 @@ fn state(condition: Condition, masks: &MaskSet) -> LookMaterial {
 /// once the shot has dosed it, painted by its role's rule ([`Footprint::of`]) in the bands of
 /// `potency`, the plan's (with none, unpainted), drawn under a
 /// [`timeline::STATE_RED`] outline [`STATE_OUTLINE_PX`] wide; `None` where it is not drawn. The
-/// shooter's frames (the glass frame and the outside view) draw a component this shot took a
-/// shown HP point from ([`BoxPlan::struck`]), and no other, so no earlier damage reaches the
-/// shooter; the victim's x-ray draws every component showing a point gone, a pool kept short of a
-/// whole point showing full.
+/// glass frame and the outside view draw a component this shot took a shown HP point from
+/// ([`BoxPlan::struck`]), and no other, so no earlier damage reaches the shooter.
 pub fn component(
     b: &BoxPlan,
     kind: CornerKind,
     masks: &MaskSet,
     potency: Option<&Potency>,
 ) -> Option<LookMaterial> {
-    let settled = condition(b, 1.0)?;
-    let drawn = match kind {
-        CornerKind::Glass | CornerKind::Damaged => b.struck(),
-        CornerKind::Victim => true,
-        CornerKind::Slice | CornerKind::Ricochet => false,
-    };
-    drawn.then(|| {
-        let mut fill = state(settled, masks);
+    let draws_them = matches!(kind, CornerKind::Glass | CornerKind::Damaged);
+    (draws_them && b.struck()).then(|| {
+        let mut fill = state(standing(b, 1.0), masks);
         if let Some(potency) = potency {
             fill.paint(Footprint::of(b.role), potency);
         }
@@ -1491,23 +1417,36 @@ pub fn component(
 /// ([`LookMaterial::set_fields`]), and with them the atlas of the pictures they read. Straight
 /// alpha, sorted after every other translucent surface, drawn whatever stands in front and writing
 /// no depth ([`LookKey::depth`]). In a frame that draws the body behind ([`body_behind`]) the eye
-/// ray ends at its pixel's nearest scene surface in `masks`' part mask (`volume.w = 1`), so a
+/// ray ends at its pixel's nearest scene surface in `masks`' part mask, so a
 /// component or the round in front of a field hides it; in the outside view it is drawn over the
-/// tank whole. `cut` by the slice plane (unit normal toward the discarded side, a point on it) it
+/// tank whole. With no `masks` it is the battlefield's: the ray ends at whatever is solid in the
+/// depth the view itself keeps (`scene_depth::MainPassDepth`), the world with it, and the volume
+/// sorts where it stands. `cut` by the slice plane (unit normal toward the discarded side, a point on it) it
 /// stops at the plane.
 pub fn volume(
     potency: &Potency,
-    masks: &MaskSet,
+    masks: Option<&MaskSet>,
     kind: CornerKind,
     cut: Option<(Vec3, Vec3)>,
 ) -> LookMaterial {
-    let mut m = LookMaterial::new(MODE_VOLUME, LinearRgba::BLACK, 0.0, Blend::Blended, masks);
+    let unread = MaskSet::default();
+    let mut m = LookMaterial::new(
+        MODE_VOLUME,
+        LinearRgba::BLACK,
+        0.0,
+        Blend::Blended,
+        masks.unwrap_or(&unread),
+    );
     let [bands, knockout, reduced] = band_lanes(potency);
     m.params.bands = bands;
     m.params.knockout = knockout.truncate().extend(KNOCKOUT_OPACITY);
     m.params.reduced = reduced.truncate().extend(REDUCED_OPACITY);
     m.params.volume.x = BAND_WINDOW_OCTAVES;
-    m.params.volume.w = body_behind(kind) as u8 as f32;
+    m.params.volume.w = match masks {
+        Some(_) if body_behind(kind) => ENDS_AT_MASK,
+        Some(_) => ENDS_NOWHERE,
+        None => ENDS_IN_VIEW,
+    };
     m.set_cut(cut);
     m
 }
@@ -1632,7 +1571,7 @@ mod tests {
         let masks = MaskSet::default();
         let atlas = Handle::<Image>::default();
         let print = fixture_print();
-        let mut field = volume(&potency, &masks, CornerKind::Glass, None);
+        let mut field = volume(&potency, Some(&masks), CornerKind::Glass, None);
         field.pictures = Some(atlas.clone());
         field.set_fields(std::slice::from_ref(&print), &potency);
         let params = field.params;
@@ -1728,21 +1667,23 @@ mod tests {
     fn the_body_draws_behind_the_scene() {
         let potency = Potency::of_fixture_kind();
         let masks = MaskSet::default();
-        for kind in [
-            CornerKind::Glass,
-            CornerKind::Victim,
-            CornerKind::Slice,
-            CornerKind::Damaged,
-        ] {
-            let m = volume(&potency, &masks, kind, None);
+        for kind in [CornerKind::Glass, CornerKind::Slice, CornerKind::Damaged] {
+            let m = volume(&potency, Some(&masks), kind, None);
             assert_eq!(
                 LookKey::from(&m).depth(),
                 Some((CompareFunction::Always, false)),
                 "{kind:?}"
             );
-            let bounded = if body_behind(kind) { 1.0 } else { 0.0 };
+            let bounded = if body_behind(kind) {
+                ENDS_AT_MASK
+            } else {
+                ENDS_NOWHERE
+            };
             assert_eq!(m.params.volume.w, bounded, "{kind:?}");
         }
+        let on_the_field = volume(&potency, None, CornerKind::Glass, None);
+        assert_eq!(on_the_field.params.volume.w, ENDS_IN_VIEW);
+        assert_eq!(on_the_field.depth_bias(), 0.0, "smoke before it covers it");
         assert!(body_behind(CornerKind::Glass) && body_behind(CornerKind::Slice));
         assert!(!body_behind(CornerKind::Damaged) && !body_behind(CornerKind::Ricochet));
         for m in [
@@ -1750,7 +1691,7 @@ mod tests {
             component_base(&masks, None),
             component_base(&masks, Some((Footprint::Hard, &potency))),
             hull_mask(&masks),
-            state(Condition::Dead, &masks),
+            state(Standing::Out, &masks),
         ] {
             assert_eq!(LookKey::from(&m).depth(), None);
         }
@@ -1805,7 +1746,7 @@ mod tests {
             floor: k / (1.6 * 1.6),
             mid: k,
         };
-        let params = volume(&potency, &MaskSet::default(), CornerKind::Glass, None).params;
+        let params = volume(&potency, Some(&MaskSet::default()), CornerKind::Glass, None).params;
         let print = print_of(&cone, &picture, origin, front, scale);
         (print, picture, potency, params)
     }
@@ -1985,7 +1926,7 @@ mod tests {
             floor: k / (1.2 * 1.2),
             mid: k / (0.35 * 0.35),
         };
-        let params = volume(&potency, &MaskSet::default(), CornerKind::Glass, None).params;
+        let params = volume(&potency, Some(&MaskSet::default()), CornerKind::Glass, None).params;
         let centre = Vec3::new(0.5, -1.0, 2.0);
         let apart = Vec3::new(1.0, 0.8, 0.3).normalize() * 0.3;
         let prints = [
@@ -2258,7 +2199,7 @@ mod tests {
                 assert!(!body.is_painted(), "{role:?} {tier:?}");
             }
             let b = struck_box(role);
-            for kind in [CornerKind::Glass, CornerKind::Victim, CornerKind::Damaged] {
+            for kind in [CornerKind::Glass, CornerKind::Damaged] {
                 let fill = component(&b, kind, &masks, tank).expect("a struck component is drawn");
                 assert_eq!(fill.params.foot, rule.lane(), "{role:?} {kind:?}");
                 assert_eq!(fill.params.bands, potency.lanes(), "{role:?} {kind:?}");
@@ -2628,10 +2569,11 @@ mod tests {
     /// Every top-level item of the look's and the slice's shaders, `(file, item, digest)`: the
     /// FNV-1a fold of the item's text with comments and whitespace removed. MEASURED from the
     /// reviewed WESL interfaces and the algorithms their CPU mirrors implement.
-    const SHADER_PINS: [(&str, &str, u64); 33] = [
+    const SHADER_PINS: [(&str, &str, u64); 34] = [
         ("pen_cam_look.wesl", "mode", 0xd884_58c8_42c2_833e),
         ("pen_cam_look.wesl", "vertex", 0x1118_5abc_fdb3_7653),
         ("pen_cam_look.wesl", "mask_at", 0x1d10_776f_dc3c_0e87),
+        ("pen_cam_look.wesl", "view_surface", 0x81f9_0d77_6d28_a262),
         ("pen_cam_look.wesl", "orthographic", 0xd848_4040_5cc7_bf5b),
         ("pen_cam_look.wesl", "eye_depth", 0x959c_ebcc_5e07_ea9e),
         ("pen_cam_look.wesl", "eye_ray", 0x8fbf_c6b6_664e_ae7b),
@@ -2649,12 +2591,12 @@ mod tests {
         ("pen_cam_look.wesl", "printed", 0xa3ef_69a5_13f1_8034),
         ("pen_cam_look.wesl", "stretch", 0xe48e_21f1_fcad_489a),
         ("pen_cam_look.wesl", "kept", 0x84fb_64e5_5d35_095e),
-        ("pen_cam_look.wesl", "visible", 0xcbaa_89dc_4d54_dc8b),
-        ("pen_cam_look.wesl", "peak", 0x26f9_3c04_5a5a_a711),
+        ("pen_cam_look.wesl", "visible", 0xc800_44d4_1f45_2a66),
+        ("pen_cam_look.wesl", "peak", 0x963e_825a_d273_c836),
         ("pen_cam_look.wesl", "strongest", 0x79dc_6f4b_becf_2453),
         ("pen_cam_look.wesl", "lines", 0x5560_efe8_d460_738c),
-        ("pen_cam_look.wesl", "fragment", 0x9d55_ef6b_1f16_a82f),
-        ("pen_cam_look.wesl", MODULE_SCOPE, 0x5ef7_4cdb_7de2_8020),
+        ("pen_cam_look.wesl", "fragment", 0x27bd_c679_f695_cf19),
+        ("pen_cam_look.wesl", MODULE_SCOPE, 0xc967_5112_64ed_2e98),
         (
             "pen_cam_slice.wesl",
             "behind_the_scene",
@@ -2823,7 +2765,8 @@ mod tests {
              `a_short_stretch_is_searched_in_full` for `peak`, \
              `the_search_starts_at_the_near_plane`, \
              `the_near_plane_is_the_eye_ray_s_one_front_bound` and \
-             `the_visible_stretch_ends_at_the_surface_and_the_cut` for `visible` and `kept`, \
+             `the_visible_stretch_ends_at_the_surface_and_the_cut` for `visible` and `kept` \
+             (`view_surface` has no mirror: an X frame with a field behind a component shows it), \
              `the_stretch_holds_every_point_of_its_field` and \
              `the_near_plane_is_the_eye_ray_s_one_front_bound` for `stretch`, \
              `the_pen_cam_intensity_times_a_face_is_its_dose` for the intensity's law, \
@@ -3187,7 +3130,7 @@ mod tests {
                 "λ = {ratio}: a face is not finite"
             );
             let print = print_of(&cone, &picture, cone.origin, cone.max_reach(), 2.0);
-            let mut field = volume(&potency, &masks, CornerKind::Glass, None);
+            let mut field = volume(&potency, Some(&masks), CornerKind::Glass, None);
             field.set_fields(std::slice::from_ref(&print), &potency);
             let params = field.params;
             let lanes = params.prints[..PRINT_LANES].iter().chain([

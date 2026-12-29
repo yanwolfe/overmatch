@@ -25,12 +25,12 @@ import constants::MATERIAL_BIND_GROUP;
 //                 the fields' summed intensity (`intensity`) reaches on the visible part of its eye
 //                 ray: the greatest sum the search finds (`peak`) over each field's stretch
 //                 (`stretch`: its ball out to its front or its longest reach, the nearer, and a
-//                 cap's cone), clipped to past the camera's near plane, the cut's kept side and,
-//                 with `volume.w = 1`, short of the pixel's nearest scene surface in the part mask
-//                 (`visible`), in that band's colour (`knockout`, `reduced`: rgb) at that band's
-//                 opacity (w), each band's edge fading over one pixel's change in `log2` of the
-//                 peak held to `volume.x` octaves about its threshold (`strongest`), times the
-//                 fade. How far the ray runs in a band never counts.
+//                 cap's cone), clipped to past the camera's near plane, the cut's kept side and
+//                 short of the pixel's nearest scene surface, in the part mask with `volume.w = 1`,
+//                 in the view's own depth with 2 (`visible`), in that band's colour (`knockout`,
+//                 `reduced`: rgb) at that band's opacity (w), each band's edge fading over one
+//                 pixel's change in `log2` of the peak held to `volume.x` octaves about its
+//                 threshold (`strongest`), times the fade. How far the ray runs in a band never counts.
 //
 // The fields are painted on the components alone (`footprint`, `foot.x > 0`), in the bands of
 // their summed intensity at opacity `foot.x`, each band's edge a pixel wide; never on the body's
@@ -75,6 +75,9 @@ import constants::MATERIAL_BIND_GROUP;
 // Output: straight `rgb, a`.
 
 import bevy_pbr::render::{forward_io::{Vertex, decompress_vertex}, mesh_functions, mesh_view_bindings::view};
+import bevy_pbr::render::mesh_view_bindings as view_bindings;
+import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
+import bevy_pbr::prepass::utils::prepass_depth;
 
 struct LookParams {
     color: vec4<f32>,
@@ -106,8 +109,8 @@ struct LookParams {
     knockout: vec4<f32>,
     // rgb: the reduced band's colour; w: its opacity in the volume.
     reduced: vec4<f32>,
-    // The volume: x how far (octaves) about its threshold a band's edge can fade, w bounded by the
-    // part mask's nearest scene surface (1).
+    // The volume: x how far (octaves) about its threshold a band's edge can fade, w bounded by
+    // nothing (0), by the part mask's nearest scene surface (1) or by the view's own depth (2).
     volume: vec4<f32>,
     // x: the fields drawn.
     fields: vec4<f32>,
@@ -172,6 +175,27 @@ fn vertex(vertex_in: Vertex) -> LookVertexOutput {
 fn mask_at(tex: texture_2d<f32>, p: vec2<i32>) -> vec4<f32> {
     let size = vec2<i32>(textureDimensions(tex));
     return textureLoad(tex, clamp(p, vec2(0), size - 1), 0);
+}
+
+// The eye depth of the nearest solid surface the view itself has drawn at a pixel (m;
+// `src/scene_depth.rs`), 0 where none is or the view keeps no depth.
+fn view_surface(position: vec4<f32>) -> f32 {
+    // Reversed: the nearest is the greatest, and nothing is 0.
+    var nearest = 0.0;
+@if(DEPTH_PREPASS) {
+    nearest = prepass_depth(position, 0u);
+@if(MULTISAMPLED) {
+    let samples = textureNumSamples(view_bindings::depth_prepass_texture);
+    for (var sample = 1u; sample < samples; sample += 1u) {
+        nearest = max(nearest, prepass_depth(position, sample));
+    }
+}
+}
+    if nearest <= 0.0 {
+        return 0.0;
+    }
+    let ndc = vec3(frag_coord_to_ndc(position).xy, nearest);
+    return eye_depth(position_ndc_to_world(ndc));
 }
 
 fn orthographic() -> bool {
@@ -519,23 +543,27 @@ fn kept(seen: vec2<f32>, g0: f32, gd: f32) -> vec2<f32> {
 }
 
 // The stretch of the eye ray `eye + dir t` (`dir` unit, `t` the eye depth) a volume fragment at
-// mask pixel `p` can show, empty (x ≥ y) where none: past the camera's near plane, where clip
+// `position` (its builtin) can show, empty (x ≥ y) where none: past the camera's near plane, where clip
 // `z ≤ w` (Bevy's reversed depth, in a perspective view and an orthographic one alike: clip `z`
 // is `w` on the near plane and exceeds it on the plane's eye side), the ray's one front bound, so
 // an orthographic view with a negative near keeps depths behind its camera's plane; on the cut's
-// kept side (`mode.y = 1`: `plane · x ≤ w`); and, with `volume.w = 1`, short of the pixel's
-// nearest scene surface in the part mask, whose 0 holds none (its write floors a surface's depth
-// at 10⁻⁴ m, so one at or behind an orthographic camera's plane ends the ray there). Both planes'
+// kept side (`mode.y = 1`: `plane · x ≤ w`); and short of the pixel's nearest scene surface: with
+// `volume.w = 1` in the part mask, whose 0 holds none (its write floors a surface's depth
+// at 10⁻⁴ m, so one at or behind an orthographic camera's plane ends the ray there), with 2 in the
+// view's own depth (`view_surface`). Both planes'
 // sides are affine in `t`. `look::visible`.
-fn visible(eye: vec3<f32>, dir: vec3<f32>, p: vec2<i32>) -> vec2<f32> {
+fn visible(eye: vec3<f32>, dir: vec3<f32>, position: vec4<f32>) -> vec2<f32> {
     let clip_eye = view.clip_from_world * vec4(eye, 1.0);
     let clip_dir = view.clip_from_world * vec4(dir, 0.0);
     var seen = kept(vec2(-1e30, 1e30), clip_eye.z - clip_eye.w, clip_dir.z - clip_dir.w);
-    if look.volume.w > 0.5 {
-        let surface = mask_at(part_mask, p).a;
-        if surface > 0.0 {
-            seen.y = min(seen.y, surface);
-        }
+    var surface = 0.0;
+    if look.volume.w > 1.5 {
+        surface = view_surface(position);
+    } else if look.volume.w > 0.5 {
+        surface = mask_at(part_mask, vec2<i32>(position.xy - view.viewport.xy)).a;
+    }
+    if surface > 0.0 {
+        seen.y = min(seen.y, surface);
     }
     if look.mode.y > 0.5 {
         seen = kept(seen, dot(look.plane.xyz, eye) - look.plane.w, dot(look.plane.xyz, dir));
@@ -544,7 +572,7 @@ fn visible(eye: vec3<f32>, dir: vec3<f32>, p: vec2<i32>) -> vec2<f32> {
 }
 
 // The greatest summed intensity (`intensity`) the search finds on the eye ray through `exit`, a
-// point where it leaves the box about the fields, at mask pixel `p`: over each field's stretch
+// point where it leaves the box about the fields, at the fragment's `position`: over each field's stretch
 // (`stretch`) within the ray's visible stretch (`visible`). Each field's point nearest its origin
 // first, then its stretch in `VOLUME_STEPS` equal steps however short the clips leave it, ends
 // included, then `VOLUME_REFINE` golden-section steps about the best sample, one of its stretch's
@@ -552,11 +580,11 @@ fn visible(eye: vec3<f32>, dir: vec3<f32>, p: vec2<i32>) -> vec2<f32> {
 // changes. A sample reads the sum where it lies, so the search never overstates the sum; a lit or
 // supported interval narrower than a step can fall between samples (design doc §5, "Potency
 // colour"). `look::peak`.
-fn peak(exit: vec3<f32>, p: vec2<i32>) -> f32 {
+fn peak(exit: vec3<f32>, position: vec4<f32>) -> f32 {
     // Depths along the ray are eye depths: `eye + dir t` lies at eye depth `t`.
     let dir = eye_ray(exit);
     let eye = exit - dir * eye_depth(exit);
-    let seen = visible(eye, dir, p);
+    let seen = visible(eye, dir, position);
     let done = look.bands.y * exp2(look.volume.x);
     var best = 0.0;
     var at = 0.0;
@@ -713,7 +741,7 @@ fn fragment(in: LookVertexOutput) -> @location(0) vec4<f32> {
     let depth = eye_depth(in.world_position.xyz);
 
     if m == 4 {
-        let colour = strongest(peak(in.world_position.xyz, vec2<i32>(pix)));
+        let colour = strongest(peak(in.world_position.xyz, in.position));
         if colour.a <= 0.0 {
             discard;
         }

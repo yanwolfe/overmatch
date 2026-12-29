@@ -244,7 +244,7 @@ fn ask_for_the_lineup(
 
 /// Show a tank from the batch that creates it. Its scope is the root of its body's rendering policy
 /// and has to be there before the first mesh lands: ordinary world geometry, until
-/// `sight::mark_view_subject_body` makes it the player's own.
+/// `sight::mark_drawn_bodies` makes it the player's own.
 fn show_tank(add: On<Add<Tank>>, kinds: Query<&Kind>, looks: Res<Looks>, mut commands: Commands) {
     let kind = (kinds.get(add.entity)).expect("a tank comes with its Kind, in one batch");
     let shown = (looks.view(kind), VisualScope::WORLD_SOLID);

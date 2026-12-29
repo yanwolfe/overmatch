@@ -16,7 +16,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::ui::DefaultUiCamera;
 use bevy::window::PrimaryWindow;
 
-use super::look::{self, MaskNeed};
+use super::look;
 use super::picture::{PictureDetail, detail_of};
 use super::stage::StageCamera;
 use super::timeline;
@@ -24,6 +24,7 @@ use super::{CornerRig, WorldViewer};
 use crate::damage_cam::ShotVerdict;
 use crate::overlay::Overlay;
 use crate::render_scale::{NativeResolution, RenderScale};
+use crate::view::PlayerView;
 
 const INSET_PX: f32 = 16.0;
 const WIDTH_FRACTION: f32 = 0.30;
@@ -209,14 +210,14 @@ fn expanded(window: Vec2) -> Vec2 {
 /// The detail each view asks of the pictures ([`PictureDetail`]), from the camera that draws it,
 /// its target read as it stands this frame ([`look::target_now`]): the expanded corner's image in
 /// the default UI camera's target, sized as [`layout`] sizes it; the main pass of the camera a
-/// world-surface record is drawn on ([`WorldViewer`]) and of the x-ray's ([`MaskNeed`], so after
-/// the x-ray states it), each its viewport's physical size, at the render scale where its main
+/// world-surface record is drawn on ([`WorldViewer`]) and of the x-ray's, the player's
+/// ([`PlayerView`]), each its viewport's physical size, at the render scale where its main
 /// pass runs at it ([`RenderScale`]: no viewport, not [`NativeResolution`]). A camera not resolved
 /// leaves its view's detail as it stands.
 pub fn detail(
     ui: DefaultUiCamera,
     world: Query<Entity, With<WorldViewer>>,
-    xray: Res<MaskNeed>,
+    xray: Query<Entity, With<PlayerView>>,
     cameras: Query<(&Camera, &RenderTarget, Has<NativeResolution>)>,
     (windows, primary, images): (
         Query<&Window>,
@@ -246,7 +247,9 @@ pub fn detail(
     next.world = super::pending_viewer(world.single())
         .and_then(main_pass)
         .or(next.world);
-    next.xray = xray.0.and_then(main_pass).or(next.xray);
+    next.xray = super::pending_viewer(xray.single())
+        .and_then(main_pass)
+        .or(next.xray);
     detail.set_if_neq(next);
 }
 

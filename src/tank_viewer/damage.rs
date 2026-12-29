@@ -3,7 +3,7 @@
 //! aboard, each told at the mouse with its HP and what needs it ([`needs`]).
 //!
 //! A component is a volume of the sheet as the tank's own model draws it; a shell is the body a round meets in
-//! its place (`crate::tank::stowed`). A tank on view is whole, so nothing here shows less than a full HP pool.
+//! its place (`crate::tank::stowed`). A tank on view is whole; one in a battle is drawn as it stands ([`live`]).
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -12,7 +12,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 
-use super::landing::Landing;
+use super::landing::{Landing, VolumeMesh};
 use super::section::Faceless;
 use super::{Drawn, Thing, Viewed, When, armour, look};
 use crate::bake::MeshGeometry;
@@ -26,9 +26,13 @@ use crate::tank::loading::Racks;
 use crate::warm_up;
 
 mod glass;
+mod live;
 mod needs;
+mod part;
 
 pub(crate) use glass::Glass;
+pub(crate) use live::DrawnAsMet;
+pub(crate) use part::{PartLook, Standing};
 
 /// What a piece is to the player, who can take each away by itself.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -88,14 +92,23 @@ struct Model {
 #[derive(Resource)]
 pub(super) struct Models {
     of: HashMap<KindId, Model>,
-    /// Drawn first, it leaves of all the glass the layer next to the eye.
+    backing: Handle<Glass>,
     veil: Handle<Glass>,
     glass: Handle<Glass>,
     /// Of what is no steel, by its row in `materials.ron`.
     others: HashMap<&'static str, Handle<Glass>>,
-    module: Handle<StandardMaterial>,
-    crew: Handle<StandardMaterial>,
-    shell: Handle<StandardMaterial>,
+    /// Whole components.
+    module: Handle<PartLook>,
+    crew: Handle<PartLook>,
+    shell: Handle<PartLook>,
+}
+
+/// What a piece is drawn in.
+enum Worn {
+    Backing(Handle<Glass>),
+    Veil(Handle<Glass>),
+    Glass(Handle<Glass>),
+    Component(Handle<PartLook>),
 }
 
 impl Models {
@@ -133,45 +146,101 @@ impl Models {
             MeshMaterial3d(self.shell.clone()),
         )
     }
+
+    /// What a component of `block` wears while it is whole.
+    fn whole(&self, block: Block) -> &Handle<PartLook> {
+        match block {
+            Block::Crew => &self.crew,
+            Block::Module => &self.module,
+            Block::Shell => &self.shell,
+            Block::Armour | Block::Gear => unreachable!("armour is glass"),
+        }
+    }
+
+    /// Spawn the pieces that draw `volume` of `block` beside it, `more` on each: of armour its backing, its veil and its
+    /// glass, of a component itself, whole.
+    fn draw<B: Bundle>(
+        &self,
+        commands: &mut Commands,
+        block: Block,
+        volume: &VolumeMesh,
+        more: impl Fn() -> B,
+    ) -> Vec<Entity> {
+        let worn = if block.is_glass() {
+            let glass = (self.others.get(&*volume.matter)).unwrap_or(&self.glass);
+            vec![
+                Worn::Backing(self.backing.clone()),
+                Worn::Veil(self.veil.clone()),
+                Worn::Glass(glass.clone()),
+            ]
+        } else {
+            vec![Worn::Component(self.whole(block).clone())]
+        };
+        let mut spawn = |worn: Worn| {
+            let mut piece = commands.spawn((
+                volume.mesh.clone(),
+                GltfMaterialName(volume.matter.clone()),
+                volume.place,
+                ChildOf(volume.on),
+                more(),
+            ));
+            match worn {
+                Worn::Backing(backing) => {
+                    piece.insert((Name::new("Backing"), MeshMaterial3d(backing)))
+                }
+                Worn::Veil(veil) => piece.insert((Name::new("Veil"), MeshMaterial3d(veil))),
+                Worn::Glass(glass) => piece.insert((Name::new("Glass"), MeshMaterial3d(glass))),
+                Worn::Component(part) => {
+                    piece.insert((Name::new("Component"), MeshMaterial3d(part)))
+                }
+            };
+            piece.id()
+        };
+        worn.into_iter().map(&mut spawn).collect()
+    }
 }
 
+/// The damage model of each tank of the lineup and what it is drawn in, for the tank on view and for those in a battle.
+/// Whoever draws a battle mounts it (`crate::damage_cam::pen_cam::materials`).
+pub(crate) fn damage_model(app: &mut App) {
+    app.add_plugins((
+        MaterialPlugin::<Glass>::default(),
+        MaterialPlugin::<PartLook>::default(),
+        live::plugin,
+    ))
+    .add_systems(Startup, forge)
+    .add_observer(show_specimens);
+}
+
+/// The damage model of the tank on view. It needs [`damage_model`].
 pub(super) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<Glass>::default())
-        .add_systems(Startup, forge)
-        .add_observer(show_specimens)
-        .add_observer(lay);
+    app.add_observer(lay);
 }
 
 fn forge(
     lineup: Res<Lineup>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut glasses: ResMut<Assets<Glass>>,
-    mut solids: ResMut<Assets<StandardMaterial>>,
+    mut parts: ResMut<Assets<PartLook>>,
     mut commands: Commands,
 ) {
     let look = &look::get().damage;
     let of = (lineup.kinds())
         .map(|kind| (kind.id().clone(), model(kind, &mut meshes)))
         .collect();
-    let mut solid = |tint| {
-        solids.add(StandardMaterial {
-            base_color: look::colour(tint, 1.0),
-            metallic: look.metal.0.0,
-            perceptual_roughness: look.rough.0.0,
-            ..default()
-        })
-    };
+    let mut whole = |block| parts.add(PartLook::whole(block));
     let others = look.others.iter();
     commands.insert_resource(Models {
         of,
+        backing: glasses.add(Glass::backing()),
         veil: glasses.add(Glass::veil()),
         glass: glasses.add(Glass::of(look.armour.0)),
         others: others
             .map(|(name, tint)| (&**name, glasses.add(Glass::of(tint.0))))
             .collect(),
-        module: solid(look.module.0),
-        crew: solid(look.crew.0),
-        shell: solid(look.shell.0),
+        module: whole(Block::Module),
+        crew: whole(Block::Crew),
+        shell: whole(Block::Shell),
     });
 }
 
@@ -226,62 +295,51 @@ fn lay(
     let Ok(kind) = tanks.get(ready.entity) else {
         return; // A scene that stands elsewhere.
     };
-    for volume in landing.volumes(&ready, kind) {
+    for volume in landing.volumes(ready.instance_id, kind) {
         let block = Block::of(kind, &volume.node);
-        let piece = |of: Option<Thing>| {
-            (
-                Drawn {
-                    of,
-                    when: When::Met(block),
-                },
-                volume.mesh.clone(),
-                GltfMaterialName(volume.matter.clone()),
-                volume.place,
-                Visibility::Hidden,
-                ChildOf(volume.on),
-            )
-        };
-        let worn = match block {
-            Block::Armour | Block::Gear => {
-                let glass = (models.others.get(&*volume.matter)).unwrap_or(&models.glass);
-                // Light falls on what stands in it.
-                let scope = VisualScope::GLOW;
-                let veil = MeshMaterial3d(models.veil.clone());
-                commands.spawn((Name::new("Veil"), piece(None), veil, scope, Faceless));
-                let glass = MeshMaterial3d(glass.clone());
-                commands.spawn((Name::new("Glass"), piece(None), glass, scope));
-                continue;
+        let of = (!block.is_glass()).then(|| {
+            let spot = (kind.words().volume(kind.id().year, &volume.node))
+                .expect("`Words::fit` refuses a volume without a name");
+            Thing {
+                volume: Some(volume.node.clone()),
+                ..Thing::from(spot)
             }
-            Block::Crew => &models.crew,
-            Block::Module => &models.module,
-            Block::Shell => unreachable!("a shell is no volume of the sheet"),
-        };
-        let spot = (kind.words().volume(kind.id().year, &volume.node))
-            .expect("`Words::fit` refuses a volume without a name");
-        let thing = Thing {
-            volume: Some(volume.node.clone()),
-            ..Thing::from(spot)
-        };
-        commands.spawn((
-            Name::new("Component"),
-            piece(Some(thing)),
-            MeshMaterial3d(worn.clone()),
-        ));
+        });
+        let pieces = models.draw(&mut commands, block, &volume, || {
+            let (of, when) = (of.clone(), When::Met(block));
+            (Drawn { of, when }, Visibility::Hidden)
+        });
+        if let [backing, veil, glass] = pieces[..] {
+            // Light falls on what stands in it.
+            for under in [backing, veil] {
+                commands.entity(under).insert((VisualScope::GLOW, Faceless));
+            }
+            commands.entity(glass).insert(VisualScope::GLOW);
+        }
     }
 }
 
-/// The glass' specimens for the warm-up. The components' are the armour view's steel's.
+/// The specimens for the warm-up: the glass over each layout of a tank's meshes, a component over those, a shell's and what
+/// a section leaves of them.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
-    meshes: Res<Assets<Mesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     models: Res<Models>,
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
-    for mesh in glbs.tank_layouts(&meshes) {
-        for glass in [&models.veil, &models.glass] {
-            warm_up::show(&mut commands, group, &mesh, glass);
+    let whole = glbs.tank_layouts(&meshes);
+    for mesh in &whole {
+        for glass in [&models.backing, &models.veil, &models.glass] {
+            warm_up::show(&mut commands, group, mesh, glass);
         }
+    }
+    // On the Garage's stand a component casts.
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    let shell = meshes.add(super::inside::layout());
+    let cut = super::section::layouts(&glbs, &mut meshes);
+    for mesh in whole.iter().chain([&shell]).chain(&cut) {
+        warm_up::show(&mut commands, group, mesh, &models.module);
     }
 }

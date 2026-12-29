@@ -175,7 +175,6 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_systems(
         PostUpdate,
         select_belt_rungs
-            .in_set(ShoeRungSelected)
             // Before a view is declared and measured there is no selection, and a belt draws the
             // authored shoe it was spawned with. `view::plugin` refuses a composition that never
             // declares one; contradictions inside the selector are bugs.
@@ -985,11 +984,6 @@ fn shoe_primitive<'a>(
 // ---------------------------------------------------------------------------------------------
 // The belt
 // ---------------------------------------------------------------------------------------------
-
-/// Where the belt writes its rung mesh handle, in `PostUpdate`: anything that copies a belt's
-/// handle for the same frame (the x-ray's mask copies) orders after it.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct ShoeRungSelected;
 
 /// Spawn one side's BELT of `look`'s shoes under `parent` (a hull-local frame in both consumers):
 /// its table, and the GPU draw that reads it (`draw`, [`super::belt_draw::BeltAssets::draw`]), at

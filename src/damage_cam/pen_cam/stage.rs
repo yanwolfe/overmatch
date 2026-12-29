@@ -31,14 +31,13 @@
 //! [`spawn_glass`] is the entry point that draws a record over a tank: it takes the tank's hull
 //! entity (whose frame is the record's) and the tank's own meshes of the components the record
 //! names ([`component_meshes`]), and spawns every record element under them, tagged for their
-//! owner. [`Playing`] plays them from a clock: the corner's here ([`animate`]), the x-ray's
-//! in the game.
+//! owner; [`spawn_record`] alone draws it over a tank that another draws. [`Playing`] plays them
+//! from a clock: the corner's here ([`animate`]), the x-ray's in the game.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::camera::ScalingMode;
-use bevy::camera::visibility::VisibilityRange;
 use bevy::camera::{Hdr, RenderTarget};
 use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::SystemParam;
@@ -52,13 +51,13 @@ use super::material::{GlowMaterial, OutlineMaterial, SliceCut, SliceMaterial, Sl
 use super::picture::{PictureDetail, PictureJobs, Pictures, ViewPictures};
 use super::plan::{BoxPlan, BurstPlan, Plan, Reach};
 use super::potency::Potency;
-use super::timeline::{self, Condition, CornerKind};
+use super::timeline::{self, CornerKind};
 use super::view::{Proxy, StageView, StowedMesh, ViewMesh};
 use super::{Corner, CornerRig, Exhibits, Knobs, WorldViewer};
 use crate::damage_cam::Role;
-use crate::geometry_lod::LodBand;
 use crate::render_policy::{CameraProfile, LightProfile, VisualScope};
 use crate::rounds::BodyModel;
+use crate::tank_viewer::Standing;
 
 /// The corner's clear colour.
 const BACKGROUND: Color = Color::srgb_u8(0x0F, 0x13, 0x18);
@@ -158,14 +157,12 @@ pub(super) struct BoxTint {
     index: usize,
 }
 
-/// A [`BoxTint`] as [`Playing::fills`] plays it: the mesh it covers and is a child of, the distances
-/// both draw at ([`LodBand`]), the one material it is drawn in, its outline's or its fill's, and
-/// whether it shows.
-pub(super) type Tint = (
+/// A [`BoxTint`] as [`Playing::fills`] plays it: the mesh it covers and is a child of, the one
+/// material it is drawn in, its outline's or its fill's, and whether it shows.
+type Tint = (
     &'static BoxTint,
     &'static Mesh3d,
     &'static ChildOf,
-    Option<&'static VisibilityRange>,
     Option<&'static MeshMaterial3d<OutlineMaterial>>,
     Option<&'static MeshMaterial3d<LookMaterial>>,
     &'static mut Visibility,
@@ -577,7 +574,7 @@ pub fn rebuild(
             continue;
         }
         match kind {
-            CornerKind::Glass | CornerKind::Victim => {
+            CornerKind::Glass => {
                 let role = roles.get(&entity).copied();
                 let rule = Footprint::of_mesh(mesh.tier, role);
                 let entry = tier_materials.entry((mesh.tier, rule)).or_insert_with(|| {
@@ -676,11 +673,7 @@ pub(super) fn slice_material(original: &StandardMaterial, params: SliceParams) -
 /// A copy of the mesh `mesh` for the mask camera of `layer` alone (the body's the hull mask, the
 /// scene's the part mask), drawn with `material` (the masks' [`look::hull_mask`]), at its source's
 /// own pose: spawned as the source's child.
-pub(super) fn mask_copy(
-    mesh: Handle<Mesh>,
-    material: Handle<LookMaterial>,
-    layer: Layer,
-) -> impl Bundle {
+fn mask_copy(mesh: Handle<Mesh>, material: Handle<LookMaterial>, layer: Layer) -> impl Bundle {
     (
         Mesh3d(mesh),
         MeshMaterial3d(material),
@@ -691,7 +684,7 @@ pub(super) fn mask_copy(
 
 /// The mask camera a copy of a mesh of `layer` is drawn for: the body's the hull mask, the scene's
 /// the part mask.
-pub(super) fn mask_scope(layer: Layer) -> VisualScope {
+fn mask_scope(layer: Layer) -> VisualScope {
     match layer {
         Layer::Body => VisualScope::PEN_CAM_HULL_MASK,
         Layer::Scene => VisualScope::PEN_CAM_PART_MASK,
@@ -702,7 +695,7 @@ pub(super) fn mask_scope(layer: Layer) -> VisualScope {
 /// [`Layer::ROUND`]'s side, each carrying `tag`. `material` is the viewer's masks' material
 /// uncut: the round is drawn whole in every frame, the slice's included. A copy takes its mesh's
 /// pose and visibility, so a hidden round bounds no field.
-pub(super) fn round_copies(
+fn round_copies(
     commands: &mut Commands,
     meshes: impl IntoIterator<Item = (Entity, Handle<Mesh>)>,
     material: &Handle<LookMaterial>,
@@ -718,7 +711,7 @@ pub(super) fn round_copies(
 }
 
 /// What drawing a record in the base look needs: the material store and the viewer's masks.
-pub struct LookCtx<'a> {
+struct LookCtx<'a> {
     pub looks: &'a mut Assets<LookMaterial>,
     pub masks: &'a MaskSet,
 }
@@ -732,20 +725,14 @@ pub(super) fn field_box(plan: &Plan, kind: CornerKind) -> Option<(Vec3, Vec3)> {
         .filter(|_| kind != CornerKind::Ricochet && plan.potency.is_some())
 }
 
-/// Draw `plan`'s record over a tank in frame `kind`: the trail, the rings, the fields, a burst's
-/// pieces and the components on the state scale. Every element but the tints is spawned under
-/// `hull`, an entity whose frame is the record's (the struck hull's); each tint is a copy of one of
-/// `components`, the tank's own meshes of the components the record names, spawned under that
-/// mesh. `clip` is the slice plane (unit normal toward the eye, a point on it) the fields and the
-/// pieces are cut by. The pieces wear `round_material`, the round's own ([`shell_material`]).
-/// Everything spawned carries `tag` — its owner's marker and the channel it draws on — and is
-/// hidden until [`Playing`] places it; the volume and the state fills read the record's depth
-/// pictures as the view draws them, set each frame ([`Playing::drawing`]).
+/// Draw `plan`'s record over a tank in frame `kind` ([`spawn_record`]) and `components`, the tank's
+/// own meshes of the components the record names, on the state scale: each tint a copy of one,
+/// spawned under it. The state fills read the record's depth pictures as the volume does.
 #[expect(
     clippy::too_many_arguments,
     reason = "draws one plan: the spawn sinks, the plan and its frame, the parent and clip, the components, the look, the round's material and the owner's tag are separate inputs"
 )]
-pub fn spawn_glass(
+fn spawn_glass(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     glows: &mut Assets<GlowMaterial>,
@@ -756,6 +743,74 @@ pub fn spawn_glass(
     clip: Option<(Vec3, Vec3)>,
     components: &[ComponentMesh],
     look_ctx: LookCtx,
+    round_material: &Handle<StandardMaterial>,
+    tag: impl Bundle + Clone,
+) {
+    spawn_record(
+        commands,
+        meshes,
+        glows,
+        look_ctx.looks,
+        plan,
+        kind,
+        hull,
+        clip,
+        Some(look_ctx.masks),
+        round_material,
+        tag.clone(),
+    );
+    for component in components {
+        let index = component.index;
+        let b = &plan.boxes[index];
+        let Some(mut fill) = look::component(b, kind, look_ctx.masks, plan.potency.as_ref()) else {
+            continue;
+        };
+        use bevy::camera::primitives::MeshAabb;
+        let center = meshes
+            .get(&component.mesh)
+            .and_then(|mesh| mesh.get_aabb())
+            .map_or(Vec3::ZERO, |aabb| Vec3::from(aabb.center));
+        let mut outline =
+            OutlineMaterial::new(timeline::STATE_RED.into(), look::STATE_OUTLINE_PX, center);
+        fill.set_fade(0.0);
+        outline.set_fade(0.0);
+        let tint = || {
+            (
+                Mesh3d(component.mesh.clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                BoxTint { index },
+                tag.clone(),
+                ChildOf(component.entity),
+            )
+        };
+        commands.spawn((tint(), MeshMaterial3d(look_ctx.looks.add(fill))));
+        commands.spawn((tint(), MeshMaterial3d(outlines.add(outline))));
+    }
+}
+
+/// Draw `plan`'s record in frame `kind`: the trail, the rings, the fields and a burst's pieces,
+/// under `hull`, an entity whose frame is the record's (the struck hull's). `clip` is the slice
+/// plane (unit normal toward the eye, a point on it) the fields and the pieces are cut by. The
+/// fields end at `masks`' surfaces, and with none at the view's own ([`look::volume`]). The pieces
+/// wear `round_material`, the round's own ([`shell_material`]). Everything spawned carries `tag`,
+/// its owner's marker and the channel it draws on, and is hidden until [`Playing`] places it; the
+/// volume reads the record's depth pictures as the view draws them, set each frame
+/// ([`Playing::drawing`]).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "draws one plan: the spawn sinks, the plan and its frame, the parent and clip, what ends the fields, the round's material and the owner's tag are separate inputs"
+)]
+pub(super) fn spawn_record(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    glows: &mut Assets<GlowMaterial>,
+    looks: &mut Assets<LookMaterial>,
+    plan: &Plan,
+    kind: CornerKind,
+    hull: Entity,
+    clip: Option<(Vec3, Vec3)>,
+    masks: Option<&MaskSet>,
     round_material: &Handle<StandardMaterial>,
     tag: impl Bundle + Clone,
 ) {
@@ -810,10 +865,7 @@ pub fn spawn_glass(
         ));
     };
     let radius = plan.calibre * 0.5;
-    if matches!(
-        kind,
-        CornerKind::Glass | CornerKind::Victim | CornerKind::Damaged
-    ) {
+    if matches!(kind, CornerKind::Glass | CornerKind::Damaged) {
         for crossing in &plan.crossings {
             let travel = line.direction_at(crossing.entry_arc + 1e-3);
             let first = (crossing.entry_arc - plan.contact_arc).abs() < 1e-3;
@@ -848,11 +900,11 @@ pub fn spawn_glass(
 
     // The fields: one volume on the box about their reach, cut by the slice plane in the slice.
     if let (Some((lo, hi)), Some(potency)) = (field_box(plan, kind), &plan.potency) {
-        let mut material = look::volume(potency, look_ctx.masks, kind, clip);
+        let mut material = look::volume(potency, masks, kind, clip);
         material.set_fade(0.0);
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::from_corners(lo, hi))),
-            MeshMaterial3d(look_ctx.looks.add(material)),
+            MeshMaterial3d(looks.add(material)),
             Transform::from_translation(0.5 * (lo + hi)),
             Visibility::Hidden,
             FieldVolume,
@@ -868,8 +920,8 @@ pub fn spawn_glass(
         && kind != CornerKind::Ricochet
     {
         let shard = meshes.add(Tetrahedron::default());
-        let mask =
-            look::body_behind(kind).then(|| look_ctx.looks.add(look::hull_mask(look_ctx.masks)));
+        let masks = masks.filter(|_| look::body_behind(kind));
+        let mask = masks.map(|masks| looks.add(look::hull_mask(masks)));
         for ray in piece_rays(plan.cones[index].rays.len()) {
             let mut piece = commands.spawn((
                 Mesh3d(shard.clone()),
@@ -887,46 +939,6 @@ pub fn spawn_glass(
             if let Some(mask) = &mask {
                 piece.with_child(mask_copy(shard.clone(), mask.clone(), Layer::ROUND));
             }
-        }
-    }
-
-    // Components, in their own meshes, on the state scale.
-    for component in components {
-        let index = component.index;
-        let b = &plan.boxes[index];
-        let Some(mut fill) = look::component(b, kind, look_ctx.masks, plan.potency.as_ref()) else {
-            continue;
-        };
-        use bevy::camera::primitives::MeshAabb;
-        let center = meshes
-            .get(&component.mesh)
-            .and_then(|mesh| mesh.get_aabb())
-            .map_or(Vec3::ZERO, |aabb| Vec3::from(aabb.center));
-        let mut outline =
-            OutlineMaterial::new(timeline::STATE_RED.into(), look::STATE_OUTLINE_PX, center);
-        fill.set_fade(0.0);
-        outline.set_fade(0.0);
-        let tint = || {
-            (
-                Mesh3d(component.mesh.clone()),
-                Transform::IDENTITY,
-                Visibility::Hidden,
-                BoxTint { index },
-                tag.clone(),
-                ChildOf(component.entity),
-            )
-        };
-        for tint in [
-            commands
-                .spawn((tint(), MeshMaterial3d(look_ctx.looks.add(fill))))
-                .id(),
-            commands
-                .spawn((tint(), MeshMaterial3d(outlines.add(outline))))
-                .id(),
-        ] {
-            commands
-                .entity(component.entity)
-                .clone_components::<LodBand>(tint);
         }
     }
 }
@@ -1539,7 +1551,7 @@ impl<'a> Playing<'a> {
 
     /// How far component `b`'s fill has risen from its state before the shot to its state after
     /// it: nothing until the picture reaches it, whole [`timeline::BOX_FILL_S`] later.
-    fn rise(&self, b: &BoxPlan) -> f32 {
+    pub(super) fn rise(&self, b: &BoxPlan) -> f32 {
         let start = box_start(self.plan, self.kind, b, self.reduce);
         let run = if self.reduce {
             self.fade_from(start)
@@ -1556,31 +1568,27 @@ impl<'a> Playing<'a> {
 
     /// Every component's state fill and outline ([`Self::fill`]), a reduced one's level measured
     /// up the record frame `hull` (the tank's) on the component's own `meshes` at the `poses` they
-    /// were last drawn at, each at the level of detail `eye` (world) sees. The plan's shapes give no
-    /// height: they hold the pose of the shot, or of rest without one, and the servos move on.
+    /// were last drawn at. The plan's shapes give no height: they hold the pose of the shot, or of
+    /// rest without one, and the servos move on.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the tints, where their meshes stand, the frame they rise in, the eye, the fields they are painted by and the two stores"
+        reason = "the tints, where their meshes stand, the frame they rise in, the fields they are painted by and the two stores"
     )]
-    pub(super) fn fills<F: QueryFilter>(
+    fn fills<F: QueryFilter>(
         &self,
         tints: &mut Query<Tint, F>,
         poses: &Query<&GlobalTransform>,
         meshes: &Assets<Mesh>,
         hull: &GlobalTransform,
-        eye: Vec3,
         prints: &[FieldPrint],
         outlines: &mut Assets<OutlineMaterial>,
         looks: &mut Assets<LookMaterial>,
     ) {
         let mut stands = HashMap::<usize, Stand>::new();
         let up = *hull.up();
-        for (tint, mesh, part, band, _, look, _) in tints.iter() {
+        for (tint, mesh, part, _, look, _) in tints.iter() {
             let b = &self.plan.boxes[tint.index];
-            let reduced = matches!(
-                look::condition(b, self.rise(b)),
-                Some(Condition::Damaged(_))
-            );
+            let reduced = matches!(look::standing(b, self.rise(b)), Standing::Reduced(_));
             // One of the two tints on each mesh measures it.
             if look.is_none() || !reduced {
                 continue;
@@ -1596,13 +1604,8 @@ impl<'a> Playing<'a> {
             // The part's pose, not the tint's: a tint just spawned under it has none yet.
             let pose = poses
                 .get(part.parent())
-                .expect("a tint hangs on the drawn mesh it covers, which has a pose");
-            // Another level of detail is drawn in its place.
-            let distance = pose.translation().distance(eye);
-            if band.is_some_and(|band| !band.is_visible_at_all(distance)) {
-                continue;
-            }
-            let pose = pose.affine();
+                .expect("a tint hangs on the drawn mesh it covers, which has a pose")
+                .affine();
             // A vertex's height is linear in the mesh's own frame: `base + along.v`.
             let along = pose.matrix3.transpose() * Vec3A::from(up);
             let base = pose.translation.dot(Vec3A::from(up));
@@ -1617,7 +1620,7 @@ impl<'a> Playing<'a> {
                 stand.high = stand.high.max(height);
             }
         }
-        for (tint, _, _, _, outline, look, mut visibility) in tints {
+        for (tint, _, _, outline, look, mut visibility) in tints {
             let stand = stands.get(&tint.index).copied();
             self.fill(
                 tint,
@@ -1632,11 +1635,11 @@ impl<'a> Playing<'a> {
         }
     }
 
-    /// A component's state fill and its outline, at its condition of the moment
-    /// ([`look::condition`]): its state before the shot until the picture reaches it, then rising
+    /// A component's state fill and its outline, as it stands at the moment
+    /// ([`look::standing`]): its state before the shot until the picture reaches it, then rising
     /// over [`timeline::BOX_FILL_S`] to its state after it, within its `stand`
-    /// ([`LookMaterial::set_condition`]). Shown while it has a condition; the outline whole
-    /// wherever the component had one before the shot, else fading in with the rise. The fill is
+    /// ([`LookMaterial::set_standing`]). Shown while it is not whole; the outline whole
+    /// wherever the component was not before the shot, else fading in with the rise. The fill is
     /// painted by the fields `prints` ([`Self::prints`], none without the frame).
     #[expect(
         clippy::too_many_arguments,
@@ -1655,24 +1658,22 @@ impl<'a> Playing<'a> {
     ) {
         let b = &self.plan.boxes[tint.index];
         let rise = self.rise(b);
-        let (before, condition) = (look::condition(b, 0.0), look::condition(b, rise));
+        let (before, now) = (look::standing(b, 0.0), look::standing(b, rise));
         if let Some(mut m) = outline.and_then(|m| outlines.get_mut(&m.0)) {
-            m.set_fade(if before.is_some() { 1.0 } else { rise });
+            m.set_fade(if before == Standing::Whole { rise } else { 1.0 });
         }
         if let Some(mut m) = look.and_then(|m| looks.get_mut(&m.0)) {
-            m.set_fade(condition.is_some() as u8 as f32);
-            if let Some(condition) = condition {
-                m.set_condition(condition, stand);
-            }
+            m.set_fade((now != Standing::Whole) as u8 as f32);
+            m.set_standing(now, stand);
             m.pictures = self.atlas().cloned();
             if let Some(potency) = &self.plan.potency {
                 m.set_fields(prints, potency);
             }
         }
-        visibility.set_if_neq(if condition.is_some() {
-            Visibility::Inherited
-        } else {
+        visibility.set_if_neq(if now == Standing::Whole {
             Visibility::Hidden
+        } else {
+            Visibility::Inherited
         });
     }
 }
@@ -1822,15 +1823,13 @@ pub fn animate(
             playing.potency(),
         );
     }
-    // With no hull the tank's stage view has not landed, and every tint hangs in that view. The view
-    // draws at source detail, in no band, so the corner's eye serves the lesson too.
+    // With no hull the tank's stage view has not landed, and every tint hangs in that view.
     if let Some(hull) = hull {
         playing.fills(
             &mut boxes,
             &hulls,
             &meshes,
             hull,
-            eye.translation,
             prints.as_deref().unwrap_or_default(),
             &mut outlines,
             &mut looks,
@@ -1858,8 +1857,8 @@ pub fn animate(
 }
 
 /// The views the corner draws `plan`'s fields from, each a camera's pose and lens in the record
-/// frame: the along-shot eye at every one of [`ORBIT_SAMPLES`] spins of a full turn (the glass,
-/// victim and damaged frames, the kill cam's lesson among them), and in a record its verdict
+/// frame: the along-shot eye at every one of [`ORBIT_SAMPLES`] spins of a full turn (the glass and
+/// damaged frames, the kill cam's lesson among them), and in a record its verdict
 /// opens in the slice ([`Plan::verdict`], whichever frame a view draws it in) the slice's
 /// orthographic eye. The fields' pictures take their pitch from these, at the detail of each
 /// view that shows them ([`super::picture::pitch_of`]); the x-ray and the gunner's sight see the
@@ -1927,9 +1926,7 @@ fn framing(
         )
     };
     match kind {
-        CornerKind::Glass | CornerKind::Victim => {
-            along_shot(plan, motion(timeline::ORBIT_DEG_S, 0.0), far())
-        }
+        CornerKind::Glass => along_shot(plan, motion(timeline::ORBIT_DEG_S, 0.0), far()),
         CornerKind::Damaged => along_shot(plan, motion(timeline::DRIFT_DEG_S, hold_from), far()),
         CornerKind::Slice => {
             let (normal, _) = stage.plane.unwrap_or((Vec3::X, Vec3::ZERO));
@@ -3210,8 +3207,7 @@ mod tests {
     }
 
     /// The frames that look along the shot.
-    const ALONG_SHOT: [CornerKind; 3] =
-        [CornerKind::Glass, CornerKind::Victim, CornerKind::Damaged];
+    const ALONG_SHOT: [CornerKind; 2] = [CornerKind::Glass, CornerKind::Damaged];
     /// A square field, stricter than any landscape corner, for the points every corner shape holds.
     const SQUARE: f32 = 1.0;
     /// Angle tolerance (deg) on the sightline's nudge: DERIVED, f32 rounding of a unit direction
@@ -3302,7 +3298,6 @@ mod tests {
             let center = 0.5 * (bounds.0 + bounds.1);
             for (kind, rate, from) in [
                 (CornerKind::Glass, timeline::ORBIT_DEG_S, 0.0),
-                (CornerKind::Victim, timeline::ORBIT_DEG_S, 0.0),
                 (
                     CornerKind::Damaged,
                     timeline::DRIFT_DEG_S,
@@ -3806,12 +3801,12 @@ mod tests {
 
     /// The fields are painted on the components alone, each by its role's rule: once the real
     /// [`animate`] has played a record to its hold, every look material on a component's surface
-    /// (its mesh's in the glass and the victim's frame, its state fill there and in the outside
-    /// view) carries its role's painting lane ([`Footprint::of`]: a crew station a witness, every
+    /// (its mesh's in the glass, its state fill there and in the outside view) carries its role's
+    /// painting lane ([`Footprint::of`]: a crew station a witness, every
     /// other component hard) and the fields' lanes, read from the volume's own pictures; every other
     /// look material on the stage (the hull glass, a mesh no component claims, the masks')
     /// carries no painting, no field lane and no picture. Every record that throws a field, in each
-    /// frame that paints, with a body mesh of each body tier beside the components. The x-ray
+    /// frame that paints, with a body mesh of each body tier beside the components. The corner
     /// relies on it: painted hull glass covers the tank in the bands; a crew station painted hard
     /// shows bare faces inside the field; a painted surface off the volume's pictures draws a field
     /// the volume does not.
@@ -3824,7 +3819,7 @@ mod tests {
             if plan.cones.is_empty() || plan.kind == CornerKind::Ricochet {
                 continue;
             }
-            for kind in [CornerKind::Glass, CornerKind::Victim, CornerKind::Damaged] {
+            for kind in [CornerKind::Glass, CornerKind::Damaged] {
                 let at = format!("{} {kind:?}", record.stem);
                 let (mut app, placed) = staged(&library, index, kind, Vec3::ZERO);
                 let body = with_body(&mut app);
@@ -4017,14 +4012,14 @@ mod tests {
     }
 
     /// Every frame that draws the body behind puts each of the tank's meshes on its tier's side of
-    /// the draw order as the real [`rebuild`] dresses it, in the corner's glass, the victim's, the
-    /// kill cam's lesson on the world and the slice: a body mesh (main armour, external armour,
+    /// the draw order as the real [`rebuild`] dresses it, in the corner's glass, the kill
+    /// cam's lesson on the world and the slice: a body mesh (main armour, external armour,
     /// detail) wears the body's glass, discarded where the part mask holds a component, and is
     /// copied into the hull mask alone, or in the slice wears the tank's own material, discarded
     /// likewise on the cut's kept side, and is copied into no mask; a component wears the opaque
     /// grey tested against the part mask, or in the slice the tank's own material, and is copied
     /// into the part mask alone, in the slice with the cut. Every volume is bounded by its viewer's
-    /// part mask, and every outline sorts after the body's glass and before the volumes. The x-ray
+    /// part mask, and every outline sorts after the body's glass and before the volumes. The corner
     /// relies on it: a body mesh on the scene's side covers the components with glass, a component
     /// on the body's side bounds no field and hides behind the glass, and a volume without the
     /// bound draws over a component in front of it.
@@ -4034,7 +4029,7 @@ mod tests {
         let library = Library::load();
         // Records checked, and outlines checked, per frame; the order is per mesh, never per
         // record, so a few records cover it.
-        let (mut checked, mut outlined) = ([0; 4], 0);
+        let (mut checked, mut outlined) = ([0; 3], 0);
         for (index, record) in library.records.iter().enumerate() {
             if record.plan.cones.is_empty() || !record.plan.boxes.iter().any(|b| b.struck()) {
                 continue;
@@ -4044,7 +4039,6 @@ mod tests {
             }
             for (frame, (kind, surface)) in [
                 (CornerKind::Glass, Surface::Corner),
-                (CornerKind::Victim, Surface::Corner),
                 (CornerKind::Glass, Surface::World),
                 (CornerKind::Slice, Surface::Corner),
             ]
@@ -4193,7 +4187,7 @@ mod tests {
 
     /// The round's model is on the scene side of the draw order in every frame that draws the body
     /// behind, as the real [`rebuild`] dresses it, built twice: in the corner's glass, the
-    /// victim's, the kill cam's lesson on the world and the slice, each of its meshes keeps its own
+    /// kill cam's lesson on the world and the slice, each of its meshes keeps its own
     /// material and carries exactly one mask copy of its own mesh, in the part mask, drawn with its
     /// viewer's masks' material uncut, the slice's included, where the round is drawn whole. The
     /// outside frames copy it into no mask. The corner, the lesson and the slice rely on it:
@@ -4211,7 +4205,6 @@ mod tests {
             .expect("a record with a spall cone");
         for (kind, surface) in [
             (CornerKind::Glass, Surface::Corner),
-            (CornerKind::Victim, Surface::Corner),
             (CornerKind::Glass, Surface::World),
             (CornerKind::Slice, Surface::Corner),
             (CornerKind::Damaged, Surface::Corner),
@@ -4439,11 +4432,11 @@ mod tests {
 
     /// A state fill's lanes, read back as the place on the state scale they draw: out of action
     /// where the hatch is on, else reduced to the level.
-    fn read_condition(params: &look::LookParams) -> Condition {
+    fn read_standing(params: &look::LookParams) -> Standing {
         if params.mode.w > 0.5 {
-            Condition::Dead
+            Standing::Out
         } else {
-            Condition::Damaged(params.state.w)
+            Standing::Reduced(params.state.w)
         }
     }
 
@@ -4453,25 +4446,22 @@ mod tests {
         Vec4::new(c.red, c.green, c.blue, 1.0)
     }
 
-    /// Every component the real [`rebuild`] draws, in the shooter's glass and outside view and in
-    /// the victim's glass, played by the real [`Playing::fill`] to the record's settle, is on the
-    /// one state scale under a red outline: a reduced one opaque red to the share of its whole pool
-    /// gone, prior damage included, over the untouched grey; one out of action charcoal and
-    /// hatched. The shooter's frames draw exactly the components the shot took HP from, the
-    /// victim's every one with any of its pool gone. Over the records with damage before the shot
-    /// (fixture data), at least one of each in each view. The shooter relies on the frame never
-    /// showing earlier damage of a component the shot missed, and every viewer on the fill reading
-    /// the whole pool: this shot's share of what remained reads a component that had lost half its
+    /// Every component the real [`rebuild`] draws, in the glass and in the outside view, played by
+    /// the real [`Playing::fill`] to the record's settle, is on the one state scale under a red
+    /// outline: a reduced one opaque red to the share of its whole pool gone, prior damage included,
+    /// over the untouched grey; one out of action charcoal and hatched. Both draw exactly the components the shot took HP from. Over the records with
+    /// damage before the shot (fixture data), at least one of each. The shooter relies on the frame
+    /// never showing earlier damage of a component the shot missed, and every viewer on the fill
+    /// reading the whole pool: this shot's share of what remained reads a component that had lost half its
     /// pool and lost a quarter more as half gone.
     #[test]
     fn a_component_reads_the_share_of_its_pool_gone() {
         use bevy::ecs::system::RunSystemOnce;
         let library = with_prior_damage();
-        let (mut reduced, mut out) = ([0; 2], [0; 2]);
+        let (mut reduced, mut out) = (0, 0);
         for (index, record) in library.records.iter().enumerate() {
             let shapes = TankShapes::met(library.tank, &record.report);
-            for kind in [CornerKind::Glass, CornerKind::Damaged, CornerKind::Victim] {
-                let victim = (kind == CornerKind::Victim) as usize;
+            for kind in [CornerKind::Glass, CornerKind::Damaged] {
                 let (mut app, _) = staged(&library, index, kind, Vec3::X);
                 let plan = record.plan.clone();
                 let settle = pace(&plan, kind).settle;
@@ -4535,33 +4525,28 @@ mod tests {
                             "{name}: an out-of-action fill is whole"
                         );
                         assert!(m.params.mode.w > 0.5, "{name}: out of action and unhatched");
-                        out[victim] += 1;
+                        out += 1;
                         continue;
                     }
                     assert_eq!(m.params.color, lanes(timeline::STATE_RED), "{name}");
                     assert_eq!(m.params.state.w, share, "{name}");
                     assert!(m.params.mode.w < 0.5, "{name}: reduced and hatched");
-                    reduced[victim] += 1;
+                    reduced += 1;
                 }
                 drawn.sort_unstable();
                 drawn.dedup();
                 let want: Vec<usize> = (0..record.plan.boxes.len())
                     .filter(|&i| {
                         let b = &record.plan.boxes[i];
-                        let shown = if victim == 1 {
-                            b.lost || b.pool_lost() > 0.0
-                        } else {
-                            b.struck()
-                        };
-                        shown && shapes.get(&b.name).is_some()
+                        b.struck() && shapes.get(&b.name).is_some()
                     })
                     .collect();
                 assert_eq!(drawn, want, "{} {kind:?}", record.stem);
             }
         }
         assert!(
-            reduced.iter().all(|n| *n > 0) && out.iter().all(|n| *n > 0),
-            "{reduced:?} reduced, {out:?} out of action"
+            reduced > 0 && out > 0,
+            "{reduced} reduced, {out} out of action"
         );
     }
 
@@ -4569,13 +4554,13 @@ mod tests {
     /// plan was made: with the tank on a slope and every part lifted and turned in it (fixture
     /// poses), the real [`animate`] colours every vertex of a component out of action, and stands a
     /// reduced one's level the share of its pool gone from its lowest vertex to its highest along
-    /// the tank's up. The x-ray
-    /// relies on it: it plays one plan while the gun moves, so heights taken from the plan's shapes
+    /// the tank's up. The kill cam's lesson
+    /// relies on it: it plays on the tank where it was hit, so heights taken from the plan's shapes
     /// leave a raised barrel hatched at its breech end alone.
     #[test]
     fn a_fill_is_measured_on_the_part_as_it_stands() {
         let library = with_prior_damage();
-        let kind = CornerKind::Victim;
+        let kind = CornerKind::Glass;
         let slope = Quat::from_euler(EulerRot::XYZ, 0.3, 0.7, -0.2);
         let tank = GlobalTransform::from(Transform::from_xyz(4.0, 2.0, -3.0).with_rotation(slope));
         let part =
@@ -4641,20 +4626,20 @@ mod tests {
         let mut rose = 0;
         for record in &library.records {
             let plan = &*record.plan;
-            for kind in [CornerKind::Glass, CornerKind::Damaged, CornerKind::Victim] {
+            for kind in [CornerKind::Glass, CornerKind::Damaged] {
                 let settle = pace(plan, kind).settle;
                 for (index, b) in plan.boxes.iter().enumerate() {
                     if !b.struck() {
                         continue;
                     }
                     let name = format!("{} {kind:?} {}", record.stem, b.name);
-                    let before = Condition::Damaged(b.pool_lost_before());
+                    let before = Standing::Reduced(b.pool_lost_before());
                     let start = box_start(plan, kind, b, false);
                     let at = |c: f32| {
                         let (params, outline) = fill_at(plan, kind, index, c)
                             .unwrap_or_else(|| panic!("{name}: hidden at {c}"));
                         assert_eq!(outline, 1.0, "{name}: a faded outline at {c}");
-                        read_condition(&params)
+                        read_standing(&params)
                     };
                     for c in [0.0, 0.5 * start, start] {
                         assert_eq!(at(c), before, "{name} at {c}, reached at {start}");
@@ -4667,52 +4652,13 @@ mod tests {
                             "{name} at {c}: {now:?} below {before:?}"
                         );
                     }
-                    let after = Condition::of(b.lost, b.pool_lost()).expect("struck");
+                    let after = Standing::of(b.lost, b.pool_lost());
                     assert_eq!(at(settle), after, "{name} settled");
                     rose += 1;
                 }
             }
         }
         assert!(rose > 0, "a struck component");
-    }
-
-    /// In the victim's glass, a component this shot took no HP from shows its state from the
-    /// first frame and holds it, outline whole, through the settle: red to its share of the pool
-    /// gone, or out of action when it was lost before the shot (damage before the shot: fixture
-    /// data). The victim relies on it: a fill that rises at the open reads as this shot's work.
-    #[test]
-    fn a_component_the_shot_missed_holds_its_state() {
-        let library = with_prior_damage();
-        let kind = CornerKind::Victim;
-        let (mut reduced, mut out) = (0, 0);
-        for record in &library.records {
-            let plan = &*record.plan;
-            let settle = pace(plan, kind).settle;
-            for (index, b) in plan.boxes.iter().enumerate() {
-                if b.struck() {
-                    continue;
-                }
-                let Some(state) = Condition::of(b.lost, b.pool_lost()) else {
-                    continue;
-                };
-                let name = format!("{} {}", record.stem, b.name);
-                for k in 0..=16 {
-                    let c = settle * k as f32 / 16.0;
-                    let (params, outline) = fill_at(plan, kind, index, c)
-                        .unwrap_or_else(|| panic!("{name}: hidden at {c}"));
-                    assert_eq!(read_condition(&params), state, "{name} at {c}");
-                    assert_eq!(outline, 1.0, "{name}: a faded outline at {c}");
-                }
-                match state {
-                    Condition::Damaged(_) => reduced += 1,
-                    Condition::Dead => out += 1,
-                }
-            }
-        }
-        assert!(
-            reduced > 0 && out > 0,
-            "{reduced} reduced, {out} out of action"
-        );
     }
 
     /// A component this shot empties reads red and unhatched, its level never falling, until its
@@ -4725,7 +4671,7 @@ mod tests {
         let mut emptied = 0;
         for record in &library.records {
             let plan = &*record.plan;
-            for kind in [CornerKind::Glass, CornerKind::Damaged, CornerKind::Victim] {
+            for kind in [CornerKind::Glass, CornerKind::Damaged] {
                 for (index, b) in plan.boxes.iter().enumerate() {
                     if !(b.struck() && b.lost) {
                         continue;
@@ -4931,7 +4877,7 @@ mod tests {
                 .map(|r| (r.stem.as_str(), r.plan.as_ref(), &r.report)),
         );
         for (name, plan, report) in cases {
-            for kind in [CornerKind::Glass, plan.kind, CornerKind::Victim] {
+            for kind in [CornerKind::Glass, plan.kind] {
                 for b in &plan.boxes {
                     let Some(dose) = report.doses.iter().find(|d| d.volume == b.name) else {
                         continue;
@@ -5085,7 +5031,6 @@ mod tests {
                 CornerKind::Slice,
                 CornerKind::Ricochet,
                 CornerKind::Damaged,
-                CornerKind::Victim,
             ] {
                 let pace = pace(plan, kind);
                 let eps = 1e-5;

@@ -350,7 +350,7 @@ fn make_room(
     let Ok(kind) = tanks.get(ready.entity) else {
         return; // A scene that stands elsewhere.
     };
-    let nodes = landing.nodes(&ready);
+    let nodes = landing.nodes(ready.instance_id);
     for (nth, place) in racks(kind).iter().enumerate() {
         let carrier = ChildOf(nodes[&*place.on]);
         commands.spawn((Room(nth), place.stands, Visibility::default(), carrier));

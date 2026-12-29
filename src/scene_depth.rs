@@ -1,8 +1,9 @@
 //! The scene depth a camera's translucent draws read, copied from that camera's own main pass
-//! instead of drawn a second time by a depth prepass. Three readers sample it: the VFX billboards'
+//! instead of drawn a second time by a depth prepass. Four readers sample it: the VFX billboards'
 //! soft-particle fade (`assets/shaders/vfx_billboard.wesl`), the hull marks' `ForwardDecal`
-//! (`vfx/hull_marks.rs`), whose fade is also what hides a mark behind a nearer surface, and the clouds of
-//! a blast (`vfx/blast/draw.rs`), looked through as far as the solid scene. All draw in `Transparent3d`.
+//! (`vfx/hull_marks.rs`), whose fade is also what hides a mark behind a nearer surface, the clouds of
+//! a blast (`vfx/blast/draw.rs`) and the fields of a hit in the x-ray (`assets/shaders/pen_cam_look.wesl`),
+//! both looked through as far as the solid scene. All draw in `Transparent3d`.
 //!
 //! # Mechanism (bevy 0.20.1, `bevy_core_pipeline` 0.20.1 and the vendored `bevy_pbr`)
 //!
@@ -44,9 +45,9 @@
 //! # What differs from the prepass depth
 //!
 //! The copy holds everything the main opaque pass drew, which includes opaque materials that opt out
-//! of the prepass. The one such material here is the pen cam's `LookMaterial` with an opaque blend,
-//! drawn by the main camera in the kill cam's lesson: the billboards and hull marks now fade against
-//! it, where the prepass depth left it out.
+//! of the prepass: the components of a tank drawn as its damage model (`tank_viewer::PartLook`) and the
+//! pen cam's `LookMaterial` with an opaque blend, in the kill cam's lesson. The readers end at them,
+//! where the prepass depth leaves them out.
 
 use bevy::core_pipeline::core_3d::{
     CORE_3D_DEPTH_FORMAT, main_opaque_pass_3d, main_transparent_pass_3d, prepare_prepass_textures,
@@ -89,7 +90,7 @@ type Served = (
     Without<DepthPrepassDoubleBuffer>,
 );
 
-/// Mounted by `camera::plugin`, which spawns the marker. Without a render app (headless tests) the
+/// Mounted by `view::plugin`, whose [`PlayerView`](crate::view::PlayerView) carries the marker. Without a render app (headless tests) the
 /// marker stays a plain component and nothing is registered.
 pub(crate) fn plugin(app: &mut App) {
     if app.get_sub_app(RenderApp).is_none() {

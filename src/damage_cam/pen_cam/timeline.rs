@@ -18,7 +18,7 @@ use crate::damage_cam::ShotVerdict;
 /// The corner's look while it plays one record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CornerKind {
-    /// Penetration: the see-through hull.
+    /// Penetration: the see-through hull. The x-ray plays every record so.
     Glass,
     /// Non-pen: the plate slice.
     Slice,
@@ -26,8 +26,6 @@ pub enum CornerKind {
     Ricochet,
     /// Damaged: the tank from outside, the dosed components tinted.
     Damaged,
-    /// The struck player's own tank: live state under the latest record.
-    Victim,
 }
 
 impl CornerKind {
@@ -47,7 +45,6 @@ impl CornerKind {
             Self::Ricochet => 2.18,
             Self::Slice | Self::Damaged => 2.90,
             Self::Glass => 4.30,
-            Self::Victim => 3.00,
         }
     }
 
@@ -57,7 +54,7 @@ impl CornerKind {
             Self::Ricochet => 0.78,
             Self::Slice => 1.28,
             Self::Damaged => 1.03,
-            Self::Glass | Self::Victim => 0.88,
+            Self::Glass => 0.88,
         }
     }
 
@@ -69,7 +66,6 @@ impl CornerKind {
             Self::Slice => 1.42,
             Self::Glass => 1.50,
             Self::Damaged => 1.67,
-            Self::Victim => 1.92,
         }
     }
 
@@ -78,7 +74,7 @@ impl CornerKind {
     pub fn travel_start(self) -> f32 {
         match self {
             Self::Slice => SLICE_REVEAL.1,
-            Self::Ricochet | Self::Damaged | Self::Glass | Self::Victim => OPEN_S,
+            Self::Ricochet | Self::Damaged | Self::Glass => OPEN_S,
         }
     }
 }
@@ -320,36 +316,6 @@ pub const STATE_DEAD: Color = Color::srgb_u8(0x26, 0x28, 0x2C);
 /// The line a damaged component's fill ends in: lighter than the red and the grey either side.
 pub const STATE_LINE: Color = Color::srgb_u8(0xFF, 0xC8, 0xB8);
 
-/// A component's place on the state scale.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Condition {
-    /// Working, the share of its whole pool gone, above 0.
-    Damaged(f32),
-    Dead,
-}
-
-impl Condition {
-    /// The condition of a component lost or not, `share` of its hit points gone; `None` when it is
-    /// untouched.
-    pub fn of(lost: bool, share: f32) -> Option<Self> {
-        if lost || share >= 1.0 {
-            Some(Self::Dead)
-        } else if share > 0.0 {
-            Some(Self::Damaged(share))
-        } else {
-            None
-        }
-    }
-
-    /// The share of the component's height its fill reaches.
-    pub fn fill(self) -> f32 {
-        match self {
-            Self::Damaged(share) => share,
-            Self::Dead => 1.0,
-        }
-    }
-}
-
 /// The field's hue: a cool teal apart from the state scale and the glass hull's grey, so a field
 /// never reads as damage or as hull. Its two potency bands ([`super::potency::Band`]) are two steps
 /// of one luminance ladder in it: this teal for knockout, the deep teal for reduced, apart in
@@ -473,24 +439,11 @@ mod tests {
         assert!(!held.pending());
     }
 
-    /// A component is untouched with no share lost, damaged below the whole of it, dead at the
-    /// whole or when lost, and its fill reaches exactly its share.
+    /// An untouched component carries no hue: damage does, and nothing else.
     #[test]
-    fn the_state_scale_fills_by_the_share_lost() {
-        assert_eq!(Condition::of(false, 0.0), None);
-        assert_eq!(Condition::of(false, 0.05), Some(Condition::Damaged(0.05)));
-        assert_eq!(Condition::of(false, 1.0), Some(Condition::Dead));
-        assert_eq!(Condition::of(true, 0.0), Some(Condition::Dead));
-        assert_eq!(Condition::Damaged(0.3).fill(), 0.3);
-        assert_eq!(Condition::Dead.fill(), 1.0);
-        let hue = |c: Color| {
-            let c = c.to_srgba();
-            c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue)
-        };
-        assert_eq!(
-            hue(STATE_UNTOUCHED),
-            0.0,
-            "an untouched component carries no hue"
-        );
+    fn an_untouched_component_carries_no_hue() {
+        let c = STATE_UNTOUCHED.to_srgba();
+        let hue = c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue);
+        assert_eq!(hue, 0.0);
     }
 }

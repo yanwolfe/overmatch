@@ -2,8 +2,8 @@
 //!
 //! The corner slot in play: the shooter's corner, each explanation of the local player's own hit
 //! on another tank in the frame for its verdict ([`CornerKind::of`]). One owner, one slot. The
-//! player's own tank is never a turn here: the x-ray ([`xray`]) dresses the live tank in the
-//! look on the battlefield, its own presentation beside the slot, and the two show at once.
+//! player's own tank is never a turn here: the x-ray ([`xray`]) draws the live tank as its damage
+//! model on the battlefield, its own presentation beside the slot, and the two show at once.
 //!
 //! * **What opens the corner.** An explanation in the player's store ([`ShotExplanations`]) whose
 //!   audience is [`Audience::Shooter`], fired by the player's combatant (its tank, or the
@@ -43,8 +43,6 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 pub(crate) use self::killcam::{GameDeathScreen, KillCamGate, KillCamGateSet};
-#[cfg(any(feature = "dev_ui", test))]
-pub(crate) use self::xray::XRayRelease;
 pub(crate) use self::xray::scripted_xray_plugin;
 pub(crate) use self::xray::{XRay, XRaySubject};
 use super::hud::{self, CornerImages, Glyphs};
@@ -80,7 +78,7 @@ pub(crate) struct CloseCorner;
 pub(crate) struct NewMatch;
 
 /// The pen cam's chained `Update` systems — the slot's, the kill cam's drive and the x-ray's: a
-/// system that despawns a tank they may be drawing runs after them, so nothing they queue in a
+/// system that despawns a tank they may be drawing on runs after them, so nothing they queue in a
 /// frame lands on a despawned entity.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PenCamSet;
@@ -96,7 +94,6 @@ fn wire(app: &mut App) {
         .init_resource::<xray::XRayState>()
         .add_observer(close)
         .add_observer(xray::forget_shown)
-        .add_observer(xray::round_landed)
         .add_systems(
             Update,
             (
@@ -106,27 +103,20 @@ fn wire(app: &mut App) {
                 killcam::give_way
                     .after(crate::state::PlayerInputSet)
                     .after(crate::overlay::OverlaySet::Toggle),
-                // The x-ray reads this frame's kill cam run, so after its drive; it states its
-                // mask need before the masks are owned.
-                xray::drive,
                 (view::prepare_stage, view::pose_stage, hud::layout)
                     .chain()
                     .run_if(resource_exists::<StageView>),
                 look::own,
                 hud::detail,
                 super::present().run_if(resource_exists::<StageView>),
-                xray::build,
+                // The x-ray reads this frame's kill cam run, so after its drive.
+                xray::drive,
                 xray::animate,
                 log_presence,
                 xray::log_presence,
             )
                 .chain()
                 .in_set(PenCamSet),
-        )
-        // A mask copy takes its shoe's rung in the frame the belt writes it.
-        .add_systems(
-            PostUpdate,
-            xray::follow_mesh.after(crate::track::link_view::ShoeRungSelected),
         );
     killcam::wire(app);
 }
@@ -550,8 +540,6 @@ fn drive(
 mod tests {
     use std::time::Duration;
 
-    use bevy::world_serialization::WorldAsset;
-
     use super::*;
     use crate::command::Bindings;
     use crate::damage_cam::PenetrationReport;
@@ -559,6 +547,7 @@ mod tests {
     use crate::damage_cam::pen_cam::look::{LookMaterial, Masks};
     use crate::damage_cam::pen_cam::stage::StageCamera;
     use crate::damage_cam::wire::{BuiltExplanation, ShotVocabulary};
+    use crate::tank_viewer::{DrawnAsMet, Standing};
 
     /// The test's frame step (s), a 30 Hz frame: fixture data.
     pub(super) const STEP_S: f32 = 1.0 / 30.0;
@@ -601,7 +590,6 @@ mod tests {
             .init_asset::<super::super::material::OutlineMaterial>()
             .init_asset::<super::super::material::SliceMaterial>()
             .init_asset::<super::super::look::LookMaterial>()
-            .init_asset::<super::super::look::BeltLookMaterial>()
             .init_resource::<Time>()
             .init_resource::<Time<Real>>()
             .init_resource::<ShotExplanations>()
@@ -1238,7 +1226,7 @@ mod tests {
     /// x-ray then draws the bounce and no crossing.
     #[test]
     fn a_later_ricochet_replaces_an_earlier_penetration() {
-        let (mut app, _, _, _) = world_xray_app();
+        let (mut app, ..) = world_xray_app();
         let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
         let (_, ricochet, ricochet_vocabulary, _) = incoming("s3_ricochet", 1300);
         assert!(ricochet.contact_tick > crossing.contact_tick);
@@ -1260,15 +1248,15 @@ mod tests {
         };
         assert_eq!(
             plan(&app),
-            (CornerKind::Victim, true, false),
+            (CornerKind::Glass, true, false),
             "the crossing's path"
         );
         receive(&mut app, ricochet.clone(), &ricochet_vocabulary);
         assert_eq!(latest(&app), Some(ExplanationKey::of(&ricochet)));
         run(&mut app, 0.2);
-        assert_eq!(plan(&app), (CornerKind::Victim, false, true), "the bounce");
+        assert_eq!(plan(&app), (CornerKind::Glass, false, true), "the bounce");
 
-        let (mut app, _, _, _) = world_xray_app();
+        let (mut app, ..) = world_xray_app();
         receive(&mut app, ricochet.clone(), &ricochet_vocabulary);
         receive(&mut app, crossing, &vocabulary);
         assert_eq!(
@@ -1280,61 +1268,17 @@ mod tests {
 
     // --- The x-ray -------------------------------------------------------------------------
 
-    /// The nodes a fixture tank's racks are on, by the names the sheet has for them.
-    fn racked_on(hull: Entity, turret: Entity) -> crate::tank::SimParts {
-        let parts = [(view::HULL_NODE, hull), ("Turret", turret)];
-        crate::tank::SimParts(parts.map(|(name, node)| (name.to_owned(), node)).into())
-    }
-
-    /// [`xray_app`] with the player's tank as a live body — a rig whose hull and turret nodes
-    /// carry one mesh each in a standard material, the turret's mesh node named after the
-    /// fixture's first component — the player's camera drawing an image, and the keys. The app,
-    /// the tank, its hull and turret meshes, and the camera.
-    fn world_xray_app() -> (App, Entity, [Entity; 2], Entity) {
-        use bevy::camera::{ImageRenderTarget, RenderTarget};
-        use bevy::render::render_resource::TextureFormat;
-
-        let (mut app, player) = xray_app(Settings::default());
-        app.insert_resource(Bindings::default());
-        let component = report("s9_breech_and_loader").components[0].name.clone();
-        let world = app.world_mut();
-        let standard = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
-        let hull = world
-            .spawn((
-                Name::new(view::HULL_NODE),
-                Transform::IDENTITY,
-                Visibility::default(),
-                ChildOf(player),
-            ))
-            .id();
-        let turret = world
-            .spawn((
-                Name::new("Turret"),
-                Transform::IDENTITY,
-                Visibility::default(),
-                ChildOf(hull),
-            ))
-            .id();
-        let gun = world.spawn((Transform::IDENTITY, ChildOf(turret))).id();
-        let muzzle = world.spawn((Transform::IDENTITY, ChildOf(gun))).id();
-        let mesh = |world: &mut World, parent: Entity, name: Option<String>| {
-            let mut mesh = world.spawn((
-                Mesh3d(Handle::default()),
-                MeshMaterial3d(standard.clone()),
-                Transform::IDENTITY,
-                Visibility::default(),
-                ChildOf(parent),
-            ));
-            if let Some(name) = name {
-                mesh.insert(Name::new(name));
-            }
-            mesh.id()
+    /// A body of `tank`'s: a rig of bare nodes. Its hull.
+    fn give_body(world: &mut World, tank: Entity) -> Entity {
+        let mut node = |parent: Entity| {
+            let place = (Transform::IDENTITY, Visibility::default());
+            world.spawn((place, ChildOf(parent))).id()
         };
-        let hull_mesh = mesh(world, hull, None);
-        let turret_mesh = mesh(world, turret, Some(component));
-        world.entity_mut(player).insert((
+        let hull = node(tank);
+        let turret = node(hull);
+        let gun = node(turret);
+        let muzzle = node(gun);
+        world.entity_mut(tank).insert((
             crate::tank::Rig {
                 hull,
                 turret,
@@ -1342,10 +1286,22 @@ mod tests {
                 gun,
                 muzzle,
             },
-            racked_on(hull, turret),
             Transform::IDENTITY,
             Visibility::default(),
         ));
+        hull
+    }
+
+    /// [`xray_app`] with the player's tank as a live body ([`give_body`]), the player's camera
+    /// drawing an image, and the keys. The app, the tank and its hull.
+    fn world_xray_app() -> (App, Entity, Entity) {
+        use bevy::camera::{ImageRenderTarget, RenderTarget};
+        use bevy::render::render_resource::TextureFormat;
+
+        let (mut app, player) = xray_app(Settings::default());
+        app.insert_resource(Bindings::default());
+        let world = app.world_mut();
+        let hull = give_body(world, player);
         let image = world
             .resource_mut::<Assets<Image>>()
             .add(Image::new_target_texture(
@@ -1354,31 +1310,31 @@ mod tests {
                 TextureFormat::Rgba8UnormSrgb,
                 None,
             ));
-        let camera = world
-            .spawn((
-                crate::view::PlayerView,
-                crate::render_policy::CameraProfile::Battlefield,
-                RenderTarget::Image(ImageRenderTarget {
-                    handle: image,
-                    scale_factor: 1.0,
-                }),
-                Transform::from_xyz(0.0, 3.0, 10.0),
-            ))
-            .id();
+        world.spawn((
+            crate::view::PlayerView,
+            crate::render_policy::CameraProfile::Battlefield,
+            RenderTarget::Image(ImageRenderTarget {
+                handle: image,
+                scale_factor: 1.0,
+            }),
+            Transform::from_xyz(0.0, 3.0, 10.0),
+        ));
         app.update();
-        (app, player, [hull_mesh, turret_mesh], camera)
+        (app, player, hull)
     }
 
-    /// Take one HP from the component [`world_xray_app`]'s turret mesh is named after.
-    fn reduce_turret_component(app: &mut App) {
+    /// Take one HP from a component with more than one to lose, `named` or any: its name.
+    fn reduce(app: &mut App, named: Option<&str>) -> String {
         let world = app.world_mut();
-        let named = report("s9_breech_and_loader").components[0].name.clone();
         let mut pools = world.query::<(&Name, &mut crate::ballistics::ComponentHealth)>();
-        let (_, mut pool) = pools
+        let (name, mut pool) = pools
             .iter_mut(world)
-            .find(|(name, _)| name.as_str() == named)
-            .expect("the turret mesh's component");
+            .find(|(name, pool)| {
+                pool.points() > 1 && named.is_none_or(|named| name.as_str() == named)
+            })
+            .expect("fixture data: a component with a pool to lose points of");
         pool.take(crate::ballistics::POOL_UNITS_PER_HP);
+        name.to_string()
     }
 
     /// Press the x-ray key for one frame.
@@ -1392,17 +1348,26 @@ mod tests {
         keys.clear();
     }
 
-    /// The x-ray's footprint: dressed meshes, its items, mask-set viewers, images and look
-    /// materials stored, and every entity but the resources'.
-    fn xray_census(app: &mut App) -> (usize, usize, Vec<Entity>, usize, usize, usize) {
-        let viewers = app.world().resource::<Masks>().viewers();
+    /// The tanks drawn as their damage model.
+    fn drawn_as_met(app: &mut App) -> Vec<Entity> {
+        let world = app.world_mut();
+        let mut tanks = world.query_filtered::<Entity, With<DrawnAsMet>>();
+        tanks.iter(world).collect()
+    }
+
+    /// How `component` of `tank` is drawn.
+    fn stands(app: &App, tank: Entity, component: &str) -> Option<Standing> {
+        let DrawnAsMet(standings) = app.world().get(tank).expect("the x-ray draws it");
+        standings.get(component).copied()
+    }
+
+    /// The x-ray's footprint: its elements, the viewer with a mask set, images and look materials
+    /// stored, and every entity but the resources'.
+    fn xray_census(app: &mut App) -> (usize, Option<Entity>, usize, usize, usize) {
+        let viewer = app.world().resource::<Masks>().viewer();
         let images = app.world().resource::<Assets<Image>>().len();
         let looks = app.world().resource::<Assets<LookMaterial>>().len();
         let world = app.world_mut();
-        let dressed = world
-            .query_filtered::<(), With<xray::Dressed>>()
-            .iter(world)
-            .count();
         let items = world
             .query_filtered::<(), With<xray::XRayItem>>()
             .iter(world)
@@ -1411,131 +1376,50 @@ mod tests {
             .query_filtered::<(), Without<bevy::ecs::resource::IsResource>>()
             .iter(world)
             .count();
-        (dressed, items, viewers, images, looks, all)
+        (items, viewer, images, looks, all)
     }
 
-    /// Whether `mesh` wears the look: its look material on, its standard material off, and the
-    /// x-ray's mask copy under it.
-    fn wears_the_look(app: &mut App, mesh: Entity) -> bool {
-        let copies: Vec<Entity> = {
-            let world = app.world_mut();
-            let mut query = world.query::<(&xray::MaskCopy, &ChildOf)>();
-            query
-                .iter(world)
-                .filter(|(copy, parent)| copy.of() == mesh && parent.parent() == mesh)
-                .map(|(_, parent)| parent.parent())
-                .collect()
-        };
-        let entity = app.world().entity(mesh);
-        entity.contains::<xray::Dressed>()
-            && entity.contains::<MeshMaterial3d<LookMaterial>>()
-            && !entity.contains::<MeshMaterial3d<StandardMaterial>>()
-            && copies.len() == 1
-    }
-
-    /// X dresses the player's live tank — every one of its meshes wears the look, the turret's
-    /// under the live servo node — and owns one mask set, the player's camera's; another tank's
-    /// meshes are untouched, and the record's elements hang under the live hull.
+    /// X draws the player's live tank as its damage model and no other tank, the record's elements
+    /// under the live hull, and gives no camera a mask set. The player relies on it: X on another's
+    /// tank shows them what they may not see. Mutant: every tank, or one that is nobody's.
     #[test]
-    fn x_dresses_the_live_tank_for_the_players_camera() {
-        let (mut app, player, meshes, camera) = world_xray_app();
-        let other = app
-            .world_mut()
-            .spawn((
-                STRUCK,
-                CombatantLife(0),
-                Transform::IDENTITY,
-                Visibility::default(),
-            ))
-            .id();
-        let standard = app
-            .world()
-            .get::<MeshMaterial3d<StandardMaterial>>(meshes[0])
-            .unwrap()
-            .0
-            .clone();
-        let other_mesh = app
-            .world_mut()
-            .spawn((
-                Mesh3d(Handle::default()),
-                MeshMaterial3d(standard),
-                Transform::IDENTITY,
-                Visibility::default(),
-                ChildOf(other),
-            ))
-            .id();
+    fn x_draws_the_players_own_tank_alone_as_its_damage_model() {
+        let (mut app, player, hull) = world_xray_app();
+        let world = app.world_mut();
+        let kind = crate::kind::fixture().share();
+        let other = (STRUCK, CombatantLife(0), crate::tank::Tank, kind);
+        let other = world.spawn(other).id();
+        give_body(world, other);
         let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
         receive(&mut app, crossing, &vocabulary);
-        assert_eq!(xray_census(&mut app).0, 0, "off until the key");
+        assert!(drawn_as_met(&mut app).is_empty(), "off until the key");
         press_x(&mut app);
         run(&mut app, 0.2);
         assert!(app.world().resource::<XRay>().on);
-        for mesh in meshes {
-            assert!(wears_the_look(&mut app, mesh), "{mesh:?}");
-        }
-        let turret = app.world().get::<crate::tank::Rig>(player).unwrap().turret;
-        assert_eq!(
-            app.world().get::<ChildOf>(meshes[1]).map(ChildOf::parent),
-            Some(turret),
-            "the dressed turret mesh is the one under the live servo node"
-        );
-        assert!(!wears_the_look(&mut app, other_mesh));
-        assert!(
-            app.world()
-                .get::<MeshMaterial3d<StandardMaterial>>(other_mesh)
-                .is_some()
-        );
-        let (dressed, items, viewers, ..) = xray_census(&mut app);
-        assert_eq!(dressed, 2);
-        assert!(
-            items > 2,
-            "the record's elements beyond the two mask copies"
-        );
-        assert_eq!(viewers, vec![camera], "the player's camera owns the masks");
-        let hull = app.world().get::<crate::tank::Rig>(player).unwrap().hull;
+        assert_eq!(drawn_as_met(&mut app), [player]);
+        assert_eq!(xray_census(&mut app).1, None, "no mask set");
         let world = app.world_mut();
-        let under_hull = world
-            .query_filtered::<&ChildOf, With<xray::XRayItem>>()
-            .iter(world)
-            .filter(|parent| parent.parent() == hull)
-            .count();
-        assert!(under_hull > 0, "the record hangs under the live hull");
+        let mut items = world.query_filtered::<&ChildOf, With<xray::XRayItem>>();
+        assert!(items.iter(world).len() > 0, "the record's elements");
+        assert!(items.iter(world).all(|on| on.parent() == hull));
     }
 
-    /// Every deactivation — the key, a knockout, the gunner's optic, the tank gone — puts every
-    /// mesh back in exactly the material it wore and leaves nothing of the x-ray: no tag, no
-    /// item, no mask set, no image and no look material beyond what stood before.
+    /// Every deactivation — the key, a knockout, the gunner's optic, the tank gone — ends the damage
+    /// model and leaves nothing of the x-ray: no element, no image and no look material beyond what
+    /// stood before.
     #[test]
-    fn every_deactivation_restores_the_tank_exactly() {
+    fn every_deactivation_leaves_nothing_of_the_xray() {
         for ending in ["key", "knockout", "sight", "gone"] {
-            let (mut app, player, meshes, _) = world_xray_app();
+            let (mut app, player, _) = world_xray_app();
             let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
             receive(&mut app, crossing, &vocabulary);
-            // A struck component, so a tint hangs under a dressed mesh.
-            {
-                let world = app.world_mut();
-                let mut volumes = world.query::<&mut crate::ballistics::ComponentHealth>();
-                let mut health = volumes
-                    .iter_mut(world)
-                    .find(|health| health.points() > 1)
-                    .expect("fixture data: a component with a pool to lose points of");
-                health.take(crate::ballistics::POOL_UNITS_PER_HP);
-            }
-            let originals: Vec<AssetId<StandardMaterial>> = meshes
-                .iter()
-                .map(|mesh| {
-                    app.world()
-                        .get::<MeshMaterial3d<StandardMaterial>>(*mesh)
-                        .unwrap()
-                        .id()
-                })
-                .collect();
+            reduce(&mut app, None);
             let before = xray_census(&mut app);
             press_x(&mut app);
             run(&mut app, 0.2);
-            let (dressed, items, ..) = xray_census(&mut app);
-            assert_eq!(dressed, 2, "{ending}");
-            assert!(items > 2, "{ending}");
+            assert_eq!(drawn_as_met(&mut app), [player], "{ending}");
+            let items = xray_census(&mut app).0;
+            assert!(items > 0, "{ending}");
             let mut gone = 0;
             match ending {
                 "key" => press_x(&mut app),
@@ -1548,105 +1432,37 @@ mod tests {
                     app.insert_resource(crate::sight::SightMode::Gunner);
                 }
                 _ => {
-                    let world = app.world_mut();
-                    gone = world
-                        .query_filtered::<(), Without<bevy::ecs::resource::IsResource>>()
-                        .iter(world)
-                        .count();
-                    world.despawn(player);
-                    gone -= world
-                        .query_filtered::<(), Without<bevy::ecs::resource::IsResource>>()
-                        .iter(world)
-                        .count();
+                    let stood = xray_census(&mut app).4;
+                    app.world_mut().despawn(player);
                     // The x-ray's own went with the tank; the rest is the tank's.
-                    gone -= items;
+                    gone = stood - xray_census(&mut app).4 - items;
                 }
             }
             run(&mut app, 0.2);
-            let after = xray_census(&mut app);
-            assert_eq!((after.0, after.1), (0, 0), "{ending}: nothing of the x-ray");
-            assert!(after.2.is_empty(), "{ending}: no mask set");
-            assert_eq!(after.3, before.3, "{ending}: images");
-            assert_eq!(after.4, before.4, "{ending}: look materials");
-            assert_eq!(after.5, before.5 - gone, "{ending}: entities");
-            if ending != "gone" {
-                for (mesh, original) in meshes.iter().zip(&originals) {
-                    let entity = app.world().entity(*mesh);
-                    assert_eq!(
-                        entity
-                            .get::<MeshMaterial3d<StandardMaterial>>()
-                            .map(|m| m.id()),
-                        Some(*original),
-                        "{ending}: the same handle"
-                    );
-                    assert!(!entity.contains::<MeshMaterial3d<LookMaterial>>());
-                }
-            }
+            assert!(drawn_as_met(&mut app).is_empty(), "{ending}");
+            let mut left = before;
+            left.4 -= gone;
+            assert_eq!(xray_census(&mut app), left, "{ending}");
             assert!(app.world().resource::<XRay>().on == (ending != "key"));
         }
     }
 
     /// [`world_xray_app`] with the x-ray's subject the [`STRUCK`] combatant's tank and the corner
     /// closed, as the armour sandbox mounts it: a second body like the player's — the player's
-    /// kind, the fixture's components at their full pools, a hull and a turret mesh — standing
-    /// as `STRUCK`'s first life. The app, the player's meshes, the struck tank and its meshes.
-    fn struck_xray_app() -> (App, [Entity; 2], Entity, [Entity; 2]) {
-        let (mut app, player, own, _) = world_xray_app();
+    /// kind, the fixture's components at their full pools — standing
+    /// as `STRUCK`'s first life. The app and the struck tank.
+    fn struck_xray_app() -> (App, Entity) {
+        let (mut app, player, _) = world_xray_app();
         app.insert_resource(XRaySubject::Struck(STRUCK))
             .insert_resource(Settings {
                 pen_cam_corner: PenCamCorner::Off,
                 ..default()
             });
         let kind = app.world().get::<Kind>(player).unwrap().share();
-        let standard = app
-            .world()
-            .get::<MeshMaterial3d<StandardMaterial>>(own[0])
-            .unwrap()
-            .0
-            .clone();
-        let fixture = report("s9_breech_and_loader");
         let world = app.world_mut();
-        let target = world
-            .spawn((
-                STRUCK,
-                CombatantLife(0),
-                crate::tank::Tank,
-                kind,
-                Transform::from_xyz(0.0, 0.0, -12.0),
-                Visibility::default(),
-            ))
-            .id();
-        let node = |world: &mut World, name: Option<&str>, parent: Entity| {
-            let mut node =
-                world.spawn((Transform::IDENTITY, Visibility::default(), ChildOf(parent)));
-            if let Some(name) = name {
-                node.insert(Name::new(name.to_owned()));
-            }
-            node.id()
-        };
-        let hull = node(world, Some(view::HULL_NODE), target);
-        let turret = node(world, Some("Turret"), hull);
-        let gun = node(world, None, turret);
-        let muzzle = node(world, None, gun);
-        let mesh = |world: &mut World, name: Option<&str>, parent: Entity| {
-            let mesh = node(world, name, parent);
-            world
-                .entity_mut(mesh)
-                .insert((Mesh3d(Handle::default()), MeshMaterial3d(standard.clone())));
-            mesh
-        };
-        let hull_mesh = mesh(world, None, hull);
-        let turret_mesh = mesh(world, Some(&fixture.components[0].name), turret);
-        world.entity_mut(target).insert((
-            crate::tank::Rig {
-                hull,
-                turret,
-                gunner_yaw: gun,
-                gun,
-                muzzle,
-            },
-            racked_on(hull, turret),
-        ));
+        let target = (STRUCK, CombatantLife(0), crate::tank::Tank, kind);
+        let target = world.spawn(target).id();
+        give_body(world, target);
         for component in modelled() {
             world.spawn((
                 Name::new(component.name),
@@ -1655,29 +1471,24 @@ mod tests {
             ));
         }
         app.update();
-        (app, own, target, [hull_mesh, turret_mesh])
+        (app, target)
     }
 
-    /// With the subject a struck combatant's tank, X dresses that tank and leaves the player's own
-    /// untouched; over it the x-ray draws the player's shooter record of the hit on it, never a
-    /// victim projection of a hit on it however new; knocked out, the struck tank stays dressed,
-    /// where the player's own would be let go. The armour sandbox's look explains the free
+    /// With the subject a struck combatant's tank, X draws that tank as its damage model and leaves
+    /// the player's own as it is; over it the x-ray draws the player's shooter record of the hit on
+    /// it, never a victim projection of a hit on it however new; knocked out, the struck tank stays
+    /// so, where the player's own would be let go. The armour sandbox explains the free
     /// shooter's shots on its target with exactly this, the target knocked out included.
     #[test]
-    fn a_struck_subject_wears_the_look_under_the_players_shot() {
-        let (mut app, own, target, meshes) = struck_xray_app();
+    fn a_struck_subject_is_drawn_under_the_players_shot() {
+        let (mut app, target) = struck_xray_app();
         let (shot, _, vocabulary, _) = explained("s1_through_crew", 1200);
         let (_, newer, newer_vocabulary, _) = explained("s3_ricochet", 1300);
         receive(&mut app, shot.clone(), &vocabulary);
         receive(&mut app, newer, &newer_vocabulary);
         press_x(&mut app);
         run(&mut app, 0.2);
-        for mesh in meshes {
-            assert!(wears_the_look(&mut app, mesh), "{mesh:?}");
-        }
-        for mesh in own {
-            assert!(!wears_the_look(&mut app, mesh), "the player's own {mesh:?}");
-        }
+        assert_eq!(drawn_as_met(&mut app), [target]);
         assert_eq!(
             app.world().resource::<xray::XRayState>().record(),
             Some(ExplanationKey::of(&shot)),
@@ -1687,9 +1498,25 @@ mod tests {
             reason: crate::damage::KnockoutReason::CrewLoss,
         });
         run(&mut app, 0.2);
-        for mesh in meshes {
-            assert!(wears_the_look(&mut app, mesh), "knocked out: {mesh:?}");
-        }
+        assert_eq!(drawn_as_met(&mut app), [target], "knocked out");
+    }
+
+    /// While a record plays, the tank stands as it did at that moment: a component the shot took HP
+    /// from is whole as the record opens and as it is now at its end. The player relies on it to see
+    /// what the shot did. Mutant: its live state from the first frame.
+    #[test]
+    fn the_tank_stands_as_the_record_plays() {
+        let (mut app, player, _) = world_xray_app();
+        let (_, crossing, vocabulary, record) = incoming("s1_through_crew", 1200);
+        let struck = reduce(&mut app, Some(&record.doses[0].volume));
+        receive(&mut app, crossing, &vocabulary);
+        press_x(&mut app);
+        assert_eq!(stands(&app, player, &struck), Some(Standing::Whole));
+        let xray = app.world().resource::<xray::XRayState>();
+        let plays = stage::pace(xray.plan().expect("built"), CornerKind::Glass).hold_from;
+        run(&mut app, plays);
+        let end = stands(&app, player, &struck);
+        assert!(matches!(end, Some(Standing::Reduced(_))), "{end:?}");
     }
 
     /// The corner and the x-ray showing one record share its pictures: once both draw it, every
@@ -1740,123 +1567,6 @@ mod tests {
         );
     }
 
-    /// A new mask set within the x-ray camera's detail step keeps the record's pictures: a resize
-    /// of the player's camera within one step of [`DETAIL_STEP_PX`], then a change of its scale
-    /// factor that leaves its pixels as they are, each rebuild the x-ray on a new set, its fields
-    /// drawn from the atlas they were drawn from before and no job queued. An x-ray that let its
-    /// plan and pictures go with its masks lays the record out and renders it again at every
-    /// frame of a window's drag. Fixture: the struck subject under the player's shot, the corner
-    /// closed, every job submitted at the end of the frame that queued it, its 64×32 camera
-    /// resized to 60×30, then at a scale factor of 2.
-    ///
-    /// [`DETAIL_STEP_PX`]: super::super::picture::DETAIL_STEP_PX
-    #[test]
-    fn a_new_mask_set_within_a_step_keeps_the_xrays_pictures() {
-        use bevy::camera::{ImageRenderTarget, RenderTarget};
-        use bevy::render::render_resource::TextureFormat;
-
-        let (mut app, ..) = struck_xray_app();
-        let (shot, _, vocabulary, _) = explained("s1_through_crew", 1200);
-        receive(&mut app, shot, &vocabulary);
-        press_x(&mut app);
-        let frame = |app: &mut App| {
-            step(app);
-            let jobs = app.world().resource::<super::super::picture::PictureJobs>();
-            let queued = jobs.queued();
-            jobs.submit_all();
-            queued
-        };
-        for _ in 0..10 {
-            frame(&mut app);
-        }
-        let atlas = app.world().resource::<xray::XRayState>().atlas();
-        assert!(atlas.is_some(), "the x-ray draws no fields");
-        let mut cameras = app
-            .world_mut()
-            .query_filtered::<Entity, With<crate::view::PlayerView>>();
-        let camera = cameras
-            .iter(app.world())
-            .next()
-            .expect("the player's camera");
-        let image = app
-            .world_mut()
-            .resource_mut::<Assets<Image>>()
-            .add(Image::new_target_texture(
-                60,
-                30,
-                TextureFormat::Rgba8UnormSrgb,
-                None,
-            ));
-        let set = |app: &App| {
-            let masks = app.world().resource::<Masks>();
-            masks.of(camera).map(|set| set.hull.clone())
-        };
-        for scale_factor in [1.0, 2.0] {
-            let before = set(&app);
-            app.world_mut()
-                .entity_mut(camera)
-                .insert(RenderTarget::Image(ImageRenderTarget {
-                    handle: image.clone(),
-                    scale_factor,
-                }));
-            for k in 0..5 {
-                let queued = frame(&mut app);
-                assert_eq!(queued, 0, "{scale_factor}x, frame {k}: rendered anew");
-            }
-            assert_ne!(set(&app), before, "{scale_factor}x: no new mask set");
-            assert_eq!(
-                app.world().resource::<xray::XRayState>().atlas(),
-                atlas,
-                "{scale_factor}x: the fields drawn from another atlas"
-            );
-        }
-    }
-
-    /// A composition about to despawn the subject lets go of it: every dressed mesh back in exactly
-    /// the material it wore, nothing of the x-ray left and no record on show; the subject still
-    /// standing, the next frame dresses it afresh. The armour sandbox's rebuild releases ahead of
-    /// despawning its target.
-    #[test]
-    fn a_release_restores_the_subject_exactly() {
-        use bevy::ecs::system::RunSystemOnce;
-
-        let (mut app, _, _, meshes) = struck_xray_app();
-        let original = app
-            .world()
-            .get::<MeshMaterial3d<StandardMaterial>>(meshes[0])
-            .unwrap()
-            .id();
-        let (shot, _, vocabulary, _) = explained("s1_through_crew", 1200);
-        receive(&mut app, shot, &vocabulary);
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        let since = |app: &App| app.world().resource::<xray::XRayState>().since();
-        assert!(since(&app).is_some());
-        app.world_mut()
-            .run_system_once(|mut release: XRayRelease, mut commands: Commands| {
-                release.release(&mut commands);
-            })
-            .unwrap();
-        let (dressed, items, ..) = xray_census(&mut app);
-        assert_eq!((dressed, items), (0, 0), "nothing of the x-ray");
-        for mesh in meshes {
-            let entity = app.world().entity(mesh);
-            assert_eq!(
-                entity
-                    .get::<MeshMaterial3d<StandardMaterial>>()
-                    .map(|m| m.id()),
-                Some(original),
-                "{mesh:?}: the same handle"
-            );
-            assert!(!entity.contains::<MeshMaterial3d<LookMaterial>>());
-        }
-        assert_eq!(since(&app), None);
-        run(&mut app, 0.2);
-        for mesh in meshes {
-            assert!(wears_the_look(&mut app, mesh), "dressed afresh: {mesh:?}");
-        }
-    }
-
     /// The game's damage-model view reads mask depths directly; a tone-mapping pass
     /// would transform those values before the look shader samples them.
     #[test]
@@ -1864,83 +1574,18 @@ mod tests {
         use super::super::look::MaskCamera;
         use bevy::core_pipeline::tonemapping::Tonemapping;
 
-        let (mut app, _, _, _) = world_xray_app();
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        let world = app.world_mut();
-        let mut cameras = world.query_filtered::<&Tonemapping, With<MaskCamera>>();
-        let modes: Vec<_> = cameras.iter(world).copied().collect();
-        assert_eq!(modes.len(), 2, "the viewer owns both depth masks");
-        assert!(modes.iter().all(|mode| *mode == Tonemapping::None));
-    }
-
-    /// A corner that needs masks opening while the x-ray is on: two mask sets, each on its own
-    /// viewer, their images distinct, and every mesh the x-ray dresses masked by the player's
-    /// camera's set and no other; the corner's close releases its own and the x-ray keeps the
-    /// other, dressed throughout.
-    #[test]
-    fn the_corner_and_the_xray_each_own_their_viewers_masks() {
-        let (mut app, _, meshes, camera) = world_xray_app();
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        assert_eq!(xray_census(&mut app).2, vec![camera]);
+        let (mut app, ..) = world_xray_app();
         let (shooter, _, vocabulary, report) = explained("s1_through_crew", 1200);
         stage_ready(&mut app, &report);
         let kind = CornerKind::of(report.impact.verdict);
-        assert_eq!(
-            kind,
-            CornerKind::Glass,
-            "fixture data: a frame that needs masks"
-        );
+        assert!(look::body_behind(kind), "fixture data: it needs masks");
         receive(&mut app, shooter, &vocabulary);
-        let (mut both, mut masked) = (false, false);
-        for _ in 0..(1.0 / STEP_S) as usize {
-            step(&mut app);
-            let mut viewers = xray_census(&mut app).2;
-            viewers.sort();
-            let inset = app
-                .world_mut()
-                .query_filtered::<Entity, With<StageCamera>>()
-                .iter(app.world())
-                .next();
-            if let Some(inset) = inset {
-                let mut want = vec![camera, inset];
-                want.sort();
-                both |= viewers == want;
-                let masks = app.world().resource::<Masks>();
-                if let (Some(inset), Some(own)) = (masks.of(inset), masks.of(camera)) {
-                    assert_ne!(inset.hull, own.hull, "two sets, two images");
-                    for mesh in meshes {
-                        let handle = app
-                            .world()
-                            .get::<MeshMaterial3d<LookMaterial>>(mesh)
-                            .expect("dressed")
-                            .0
-                            .clone();
-                        let material = app
-                            .world()
-                            .resource::<Assets<LookMaterial>>()
-                            .get(&handle)
-                            .expect("stored");
-                        assert_eq!(
-                            material.hull_mask.as_ref(),
-                            Some(&own.hull),
-                            "the camera's set"
-                        );
-                        assert_eq!(material.part_mask.as_ref(), Some(&own.part));
-                    }
-                    masked = true;
-                }
-            }
-            assert!(viewers.contains(&camera), "the x-ray keeps its set");
-            assert_eq!(xray_census(&mut app).0, 2, "and stays dressed");
-        }
-        assert!(both, "two sets, each on its own viewer");
-        assert!(masked, "both sets existed at once");
-        run(&mut app, corner_length(&report) + 1.0);
-        assert_eq!(census(&mut app).0, 0, "the corner closed");
-        assert_eq!(xray_census(&mut app).2, vec![camera], "its set alone went");
-        assert_eq!(xray_census(&mut app).0, 2);
+        run(&mut app, 0.5 * corner_length(&report));
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<&Tonemapping, With<MaskCamera>>();
+        let modes: Vec<_> = cameras.iter(world).copied().collect();
+        assert_eq!(modes.len(), 2, "the corner owns both depth masks");
+        assert!(modes.iter().all(|mode| *mode == Tonemapping::None));
     }
 
     /// `name`'s record of another tank's round striking the player's first life: the player's
@@ -1983,123 +1628,51 @@ mod tests {
     /// fails.
     #[test]
     fn the_xray_draws_the_shells_that_lie_there() {
-        let (mut app, player, ..) = world_xray_app();
+        let (mut app, player, _) = world_xray_app();
         rack(&mut app, player);
         press_x(&mut app);
-        run(&mut app, 0.2);
-        let (dressed, items, ..) = xray_census(&mut app);
-        assert_eq!((dressed, items), (2, 3), "two mask copies and a shell");
+        let shell = |place| stands(&app, player, &crate::tank::stowed::shell_name(place));
+        assert_eq!([0, 1].map(shell), [Some(Standing::Whole), None]);
     }
 
-    /// With no record of the player's life the x-ray is the live tint alone: the base look on the
-    /// tank, no path, no cone, no shell; the tint follows the live state in the same showing.
+    /// With no record of the player's life the x-ray is the tank as it stands: no path, no cone, no
+    /// element; and it follows the live state while it is on.
     #[test]
-    fn with_no_record_the_xray_is_the_live_tint_alone() {
-        let (mut app, _, meshes, _) = world_xray_app();
+    fn with_no_record_the_xray_is_the_live_state_alone() {
+        let (mut app, player, _) = world_xray_app();
         press_x(&mut app);
-        run(&mut app, 0.2);
-        for mesh in meshes {
-            assert!(wears_the_look(&mut app, mesh));
-        }
-        let (dressed, items, ..) = xray_census(&mut app);
-        assert_eq!((dressed, items), (2, 2), "the mask copies and nothing else");
-        let pools = |app: &App| -> Vec<(String, u32, u32, bool)> {
-            let xray = app.world().resource::<xray::XRayState>();
-            let plan = xray.plan().expect("built");
-            assert!(plan.line.points.len() < 2, "no path");
-            assert!(plan.cones.is_empty(), "no cone");
-            plan.boxes
-                .iter()
-                .map(|b| (b.name.clone(), b.count, b.hp, b.lost))
-                .collect()
-        };
-        let before = pools(&app);
-        assert!(!before.is_empty());
-        assert!(
-            before
-                .iter()
-                .all(|(_, count, hp, lost)| hp == count && !lost)
-        );
-        let since = app.world().resource::<xray::XRayState>().since();
-        {
-            let world = app.world_mut();
-            let mut volumes = world.query::<&mut crate::ballistics::ComponentHealth>();
-            let mut health = volumes
-                .iter_mut(world)
-                .find(|health| health.points() > 1)
-                .expect("fixture data: a component with a pool to lose points of");
-            health.take(crate::ballistics::POOL_UNITS_PER_HP);
-        }
-        run(&mut app, 0.1);
-        assert_ne!(pools(&app), before, "the live loss reaches the x-ray");
-        assert_eq!(
-            app.world().resource::<xray::XRayState>().since(),
-            since,
-            "in the same showing"
-        );
-        assert!(xray_census(&mut app).1 > 2, "the struck component's tint");
+        assert_eq!(xray_census(&mut app).0, 0, "no element");
+        let plan = app.world().resource::<xray::XRayState>().plan();
+        let plan = plan.expect("built");
+        assert!(plan.line.points.len() < 2 && plan.cones.is_empty());
+        let DrawnAsMet(standings) = app.world().get(player).unwrap();
+        assert_eq!(standings.len(), modelled().count());
+        let mut all = standings.values();
+        assert!(all.all(|standing| *standing == Standing::Whole));
+        let reduced = reduce(&mut app, None);
+        step(&mut app);
+        let now = stands(&app, player, &reduced);
+        assert!(matches!(now, Some(Standing::Reduced(_))), "{now:?}");
     }
 
-    /// Everything the x-ray draws, the dressed tank and its track belt, a reduced component's tint
-    /// and a record's elements, is among what the startup warm-up's `draw` makes of the same meshes:
+    /// Everything of a record that the x-ray draws is among what the startup warm-up's `draw` makes:
     /// the same view and kind of lens, vertex layout, material, blend and key. The player relies on
-    /// it ([`super::super::warm`]). Fixture: a cuboid stands in for every mesh of the tank's glb, its
-    /// shoe among them, and the belt is the one the game draws of it. The round's model is not
-    /// loaded, and which meshes `draw` is given of the real glbs is not held here.
+    /// it ([`super::super::warm`]). The round's model is not loaded. The tank itself is held in
+    /// `headless_test::warm_up`.
     #[test]
     fn everything_the_xray_draws_is_in_the_warm_up() {
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::render::storage::ShaderBuffer;
-
         use super::super::warm::{self, View};
-        use crate::tank_slot::Slots;
-        use crate::track::belt_draw::{BeltAssets, BeltMaterial, BeltMeshes, BeltTable};
-        use crate::track::link_view::{BeltFrames, LinkFrame, TrackShoes};
-        use crate::track::side::{PerSide, Side};
 
-        /// Fixture: a belt's links, more than the one the warm-up's has.
-        const LINKS: usize = 3;
-
-        let (mut app, player, [hull_mesh, _], _) = world_xray_app();
-        rack(&mut app, player);
-        app.init_asset::<BeltMaterial>()
-            .init_asset::<ShaderBuffer>()
-            .init_resource::<BeltMeshes>()
-            .init_resource::<BeltTable>()
-            .init_resource::<crate::terrain_shadow::TerrainShadow>();
-        let part = Mesh::from(Cuboid::default());
-        let world = app.world_mut();
-        let mut meshes = world.resource_mut::<Assets<Mesh>>();
-        meshes
-            .insert(&Handle::<Mesh>::default(), part.clone())
-            .unwrap();
-        let shoe = meshes.add(part.clone());
-        let worn = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
-        let levels = vec![PerSide::new(shoe.clone(), shoe)];
-        let shoes = TrackShoes::fixture(vec![("Shoe", levels)], worn);
-        let hull = world.get::<ChildOf>(hull_mesh).unwrap().parent();
-        let belt = app
-            .world_mut()
-            .run_system_once(move |mut belts: BeltAssets, mut commands: Commands| {
-                let frames = BeltFrames::new(LinkFrame::default(), 0.0, LINKS);
-                let slot = Slots::default().take();
-                let belt = belts.draw(&shoes, Side::Right, &frames, &slot);
-                let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(hull));
-                commands.spawn((belt, pose)).id()
-            })
-            .unwrap();
-        reduce_turret_component(&mut app);
+        let (mut app, ..) = world_xray_app();
         let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
         receive(&mut app, crossing, &vocabulary);
         press_x(&mut app);
         run(&mut app, 0.2);
 
         let world = app.world_mut();
-        assert!(world.entity(belt).contains::<xray::Dressed>(), "the belt");
-        type XRays = Or<(With<xray::Dressed>, With<xray::XRayItem>)>;
-        let drawn = warm::tests::drawn::<XRays>(world, View::Player, &Projection::default());
+        let drawn =
+            warm::tests::drawn::<With<xray::XRayItem>>(world, View::Player, &Projection::default());
+        let part = Mesh::from(Cuboid::default());
         let warm = warm::tests::warmed(&part, &part);
         let cold: Vec<_> = drawn.difference(&warm).collect();
         assert!(cold.is_empty(), "cold: {cold:?}");
@@ -2107,81 +1680,7 @@ mod tests {
             .iter()
             .map(|(_, _, pipeline)| pipeline.material)
             .collect();
-        assert_eq!(
-            materials.len(),
-            4,
-            "the look, a belt's, the outline and the glow: {materials:?}"
-        );
-    }
-
-    /// The x-ray marks a component at the level of detail drawn and at no other: the tints and the
-    /// mask copy over each of its meshes take that mesh's level and range, and a reduced one's fill
-    /// is measured on the level the player's camera sees. The player relies on it: a mark that
-    /// ignores the level draws over the one on show, or fills to another's height. Fixture: the
-    /// turret mesh's second level is four times its height, and takes over a metre past the
-    /// camera or a metre before it.
-    #[test]
-    fn the_xray_marks_a_component_at_the_level_of_detail_drawn() {
-        use bevy::camera::visibility::VisibilityRange;
-
-        use crate::geometry_lod::GeometryLodLevel;
-
-        const HALF_HEIGHTS: [f32; 2] = [0.5, 2.0];
-
-        for (seen, past) in [1.0, -1.0].into_iter().enumerate() {
-            let (mut app, _, [_, source], camera) = world_xray_app();
-            reduce_turret_component(&mut app);
-            let world = app.world_mut();
-            // The tank stands at the origin.
-            let camera = world.get::<Transform>(camera).unwrap().translation;
-            let switch = camera.length() + past;
-            let material = world.get::<MeshMaterial3d<StandardMaterial>>(source);
-            let material = material.unwrap().clone();
-            let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(source));
-            let rung = world.spawn((material, pose)).id();
-            let levels = [source, rung];
-            let bands = [(0.0, switch), (switch, f32::INFINITY)];
-            let worn = GeometryLodLevel::fixture();
-            for (level, (from, to)) in bands.into_iter().enumerate() {
-                let cuboid = Cuboid::new(1.0, 2.0 * HALF_HEIGHTS[level], 1.0);
-                let mesh = world.resource_mut::<Assets<Mesh>>().add(cuboid);
-                world.entity_mut(levels[level]).insert((
-                    Mesh3d(mesh),
-                    worn[level].clone(),
-                    VisibilityRange::abrupt(from, to),
-                ));
-            }
-            press_x(&mut app);
-            run(&mut app, 0.2);
-
-            let world = app.world_mut();
-            let mut items = world.query_filtered::<(
-                &ChildOf,
-                Option<&GeometryLodLevel>,
-                Option<&VisibilityRange>,
-            ), With<xray::XRayItem>>();
-            let mut marks = 0;
-            for (part, level, band) in items.iter(world) {
-                let part = part.parent();
-                if !levels.contains(&part) {
-                    continue;
-                }
-                assert!(level.is_some() && level == world.get::<GeometryLodLevel>(part));
-                assert!(band.is_some() && band == world.get::<VisibilityRange>(part));
-                marks += 1;
-            }
-            assert_eq!(marks, 6, "a fill, an outline and a mask copy on each level");
-            let mut fills =
-                world.query_filtered::<&MeshMaterial3d<LookMaterial>, With<stage::BoxTint>>();
-            let looks = world.resource::<Assets<LookMaterial>>();
-            let spans: Vec<_> = fills
-                .iter(world)
-                .map(|fill| looks.get(&fill.0).unwrap().params.span)
-                .map(|span| (span.x, span.y))
-                .collect();
-            let drawn = HALF_HEIGHTS[seen];
-            assert_eq!(spans, [(-drawn, drawn); 2], "level {seen} is drawn");
-        }
+        assert_eq!(materials.len(), 2, "the look and the glow: {materials:?}");
     }
 
     /// A record plays once, from the moment it first shows: a record that lands while the x-ray is
@@ -2189,7 +1688,7 @@ mod tests {
     /// plays from its own first showing.
     #[test]
     fn a_record_plays_once_from_its_first_showing() {
-        let (mut app, _, _, _) = world_xray_app();
+        let (mut app, ..) = world_xray_app();
         let since = |app: &App| app.world().resource::<xray::XRayState>().since();
         let now = |app: &App| app.world().resource::<Time>().elapsed_secs_f64();
         let (first, first_vocabulary) = incoming_at("s1_through_crew", 1299, 1300, 1302);
@@ -2233,7 +1732,7 @@ mod tests {
     /// every clock with the store: the same key in the next match plays afresh.
     #[test]
     fn an_older_record_back_as_the_latest_continues_its_clock() {
-        let (mut app, _, _, _) = world_xray_app();
+        let (mut app, ..) = world_xray_app();
         let since = |app: &App| app.world().resource::<xray::XRayState>().since();
         let latest = |app: &App| {
             xray::latest(app.world().resource::<ShotExplanations>(), me()).map(|(key, _)| key)
@@ -2287,10 +1786,10 @@ mod tests {
     /// returns on the respawn, the preference untouched.
     #[test]
     fn x_during_a_run_is_a_no_op_and_the_xray_returns_after_respawn() {
-        let (mut app, player, _, _) = world_xray_app();
+        let (mut app, player, _) = world_xray_app();
         press_x(&mut app);
         run(&mut app, 0.2);
-        assert_eq!(xray_census(&mut app).0, 2);
+        assert_eq!(drawn_as_met(&mut app), [player]);
         let (explanation, vocabulary) = killing("s1_through_crew");
         let hit = crate::damage::KnockoutHit {
             shot: explanation.shot,
@@ -2304,7 +1803,10 @@ mod tests {
             hit,
         ));
         step(&mut app);
-        assert_eq!(xray_census(&mut app).0, 0, "suspended at the knockout");
+        assert!(
+            drawn_as_met(&mut app).is_empty(),
+            "suspended at the knockout"
+        );
         let running = |app: &App| app.world().resource::<killcam::Victim>().running();
         for _ in 0..(1.0 / STEP_S) as usize {
             if running(&app) {
@@ -2318,277 +1820,14 @@ mod tests {
             app.world().resource::<XRay>().on,
             "the press changed nothing"
         );
-        assert_eq!(xray_census(&mut app).0, 0);
+        assert!(drawn_as_met(&mut app).is_empty());
         let mut tank = app.world_mut().entity_mut(player);
         tank.remove::<TankKnockedOut>();
         tank.insert(CombatantLife(1));
         run(&mut app, 0.2);
         assert!(!running(&app));
-        assert_eq!(xray_census(&mut app).0, 2, "back on the new life");
+        assert_eq!(drawn_as_met(&mut app), [player], "back on the new life");
     }
-    /// A new mask set for the player's camera (a resize) rebuilds the whole x-ray: every mesh is
-    /// dressed again, in materials holding the new set's images, and the old set's are gone.
-    #[test]
-    fn a_new_mask_set_dresses_the_tank_afresh() {
-        use bevy::camera::{ImageRenderTarget, RenderTarget};
-        use bevy::render::render_resource::TextureFormat;
-
-        let (mut app, _, meshes, camera) = world_xray_app();
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        let hull_mask = |app: &App, mesh: Entity| {
-            let handle = app
-                .world()
-                .get::<MeshMaterial3d<LookMaterial>>(mesh)
-                .expect("dressed")
-                .0
-                .clone();
-            app.world()
-                .resource::<Assets<LookMaterial>>()
-                .get(&handle)
-                .expect("stored")
-                .hull_mask
-                .clone()
-        };
-        let set_hull = |app: &App| {
-            app.world()
-                .resource::<Masks>()
-                .of(camera)
-                .unwrap()
-                .hull
-                .clone()
-        };
-        let old = set_hull(&app);
-        assert_eq!(hull_mask(&app, meshes[0]), Some(old.clone()));
-
-        let image = app
-            .world_mut()
-            .resource_mut::<Assets<Image>>()
-            .add(Image::new_target_texture(
-                128,
-                64,
-                TextureFormat::Rgba8UnormSrgb,
-                None,
-            ));
-        app.world_mut()
-            .entity_mut(camera)
-            .insert(RenderTarget::Image(ImageRenderTarget {
-                handle: image,
-                scale_factor: 1.0,
-            }));
-        run(&mut app, 0.2);
-        let new = set_hull(&app);
-        assert_ne!(new, old, "a new set");
-        let (dressed, items, viewers, ..) = xray_census(&mut app);
-        assert_eq!((dressed, items), (2, 2), "dressed afresh");
-        assert_eq!(viewers, vec![camera]);
-        for mesh in meshes {
-            assert!(wears_the_look(&mut app, mesh));
-            assert_eq!(
-                hull_mask(&app, mesh),
-                Some(new.clone()),
-                "the new set's images"
-            );
-        }
-        assert!(
-            !app.world().resource::<Assets<Image>>().contains(&old),
-            "the old set's images are gone"
-        );
-    }
-
-    /// The x-ray's round is on the scene side of the draw order: once its model lands under the
-    /// real spawner, each of its meshes keeps its own material and carries exactly one mask copy of
-    /// its own mesh, in the part mask, drawn with the material every mask copy of the tank wears
-    /// (the masks' material, uncut); a new mask set (a resize) draws it again on the new set. The
-    /// x-ray relies on it: without the copy a field behind the round draws over it and the body's
-    /// glass covers it, a copy in the hull mask bounds no field, and a copy on the old set reads
-    /// images that are gone. Fixture cuboids stand in for the model: the order reads that a mesh
-    /// is the round's, never its shape.
-    #[test]
-    fn the_xray_round_is_on_the_scene_side() {
-        use bevy::camera::{ImageRenderTarget, RenderTarget};
-        use bevy::render::render_resource::TextureFormat;
-
-        use crate::render_policy::VisualScope;
-
-        let (mut app, _, meshes, camera) = world_xray_app();
-        app.register_type::<MeshMaterial3d<StandardMaterial>>();
-        let world = app.world_mut();
-        let cuboid = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Cuboid::new(0.1, 0.1, 0.3));
-        let material = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
-        let mut model = World::new();
-        let node = model.spawn(Transform::IDENTITY).id();
-        let first = model
-            .spawn((
-                Mesh3d(cuboid.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::IDENTITY,
-                ChildOf(node),
-            ))
-            .id();
-        model.spawn((
-            Mesh3d(cuboid.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_xyz(0.0, 0.0, 0.2),
-            ChildOf(first),
-        ));
-        let model = world
-            .resource_mut::<Assets<WorldAsset>>()
-            .add(WorldAsset::new(model));
-        let (_, crossing, vocabulary, report) = incoming("s1_through_crew", 1200);
-        let body = crate::rounds::RoundRegistry::shipped()
-            .body_model(&report.round)
-            .unwrap()
-            .expect("this fixture record draws an authored body");
-        world
-            .resource_mut::<xray::XRayState>()
-            .stand_in_shell(body.scene, model);
-        receive(&mut app, crossing, &vocabulary);
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        let check = |app: &mut App, when: &str| {
-            let tank_copy = {
-                let world = app.world_mut();
-                world
-                    .query::<(&xray::MaskCopy, &MeshMaterial3d<LookMaterial>)>()
-                    .iter(world)
-                    .find(|(copy, _)| copy.of() == meshes[0])
-                    .map(|(_, material)| material.0.clone())
-                    .expect("the hull mesh's mask copy")
-            };
-            let world = app.world_mut();
-            type Own = Option<&'static MeshMaterial3d<StandardMaterial>>;
-            let round: Vec<(Entity, Option<AssetId<StandardMaterial>>)> = world
-                .query_filtered::<(Entity, &Mesh3d, Own), Without<MeshMaterial3d<LookMaterial>>>()
-                .iter(world)
-                .filter(|(_, mesh, _)| mesh.0 == cuboid)
-                .map(|(entity, _, own)| (entity, own.map(|m| m.id())))
-                .collect();
-            assert_eq!(round.len(), 2, "{when}: the model landed");
-            let copies: Vec<(Entity, VisualScope, Handle<LookMaterial>)> = world
-                .query::<(
-                    &Mesh3d,
-                    &ChildOf,
-                    &VisualScope,
-                    &MeshMaterial3d<LookMaterial>,
-                )>()
-                .iter(world)
-                .filter(|(mesh, ..)| mesh.0 == cuboid)
-                .map(|(_, parent, scope, material)| (parent.parent(), *scope, material.0.clone()))
-                .collect();
-            assert_eq!(copies.len(), round.len(), "{when}: one copy a mesh");
-            for (mesh, own) in round {
-                assert_eq!(own, Some(material.id()), "{when}: its own material");
-                let mine: Vec<_> = copies.iter().filter(|copy| copy.0 == mesh).collect();
-                assert_eq!(mine.len(), 1, "{when}");
-                assert_eq!(mine[0].1, VisualScope::PEN_CAM_PART_MASK, "{when}");
-                assert_eq!(mine[0].2, tank_copy, "{when}: the tank's copies' material");
-            }
-            let looks = world.resource::<Assets<LookMaterial>>();
-            let set = world
-                .resource::<Masks>()
-                .of(camera)
-                .cloned()
-                .expect("the camera's set");
-            assert_eq!(
-                looks.get(&tank_copy).unwrap().params.mode,
-                look::hull_mask(&set).params.mode
-            );
-            tank_copy
-        };
-        let old = check(&mut app, "built");
-
-        let image = app
-            .world_mut()
-            .resource_mut::<Assets<Image>>()
-            .add(Image::new_target_texture(
-                128,
-                64,
-                TextureFormat::Rgba8UnormSrgb,
-                None,
-            ));
-        app.world_mut()
-            .entity_mut(camera)
-            .insert(RenderTarget::Image(ImageRenderTarget {
-                handle: image,
-                scale_factor: 1.0,
-            }));
-        run(&mut app, 0.2);
-        let new = check(&mut app, "a new set");
-        assert_ne!(new, old, "the new set's material");
-    }
-
-    /// A glTF primitive landing under a dressed tank is dressed once the LOD ladder has scanned
-    /// it, and not before: the ladder binds the primitive's rungs off the handle the look takes.
-    #[test]
-    fn a_late_primitive_is_dressed_once_the_ladder_scanned_it() {
-        let (mut app, player, meshes, _) = world_xray_app();
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        assert!(wears_the_look(&mut app, meshes[0]));
-        let standard = app
-            .world_mut()
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
-        let hull = app.world().get::<crate::tank::Rig>(player).unwrap().hull;
-        let late = app
-            .world_mut()
-            .spawn((
-                bevy::gltf::GltfMeshName("Late".into()),
-                Mesh3d(Handle::default()),
-                MeshMaterial3d(standard),
-                Transform::IDENTITY,
-                Visibility::default(),
-                ChildOf(hull),
-            ))
-            .id();
-        run(&mut app, 0.2);
-        assert!(
-            !wears_the_look(&mut app, late),
-            "left for the ladder's scan"
-        );
-        assert_eq!(xray_census(&mut app).0, 2);
-        app.world_mut()
-            .entity_mut(late)
-            .insert(crate::geometry_lod::GeometryLodScanned);
-        run(&mut app, 0.2);
-        assert!(wears_the_look(&mut app, late), "dressed once scanned");
-        assert_eq!(xray_census(&mut app).0, 3);
-    }
-
-    /// Under [`SourceDetailOnly`](crate::geometry_lod::SourceDetailOnly) no ladder scans, so a glTF
-    /// primitive is dressed as it lands: waiting for a scan that never comes would leave the armour
-    /// sandbox's tank, which mounts it, undressed.
-    #[test]
-    fn under_source_detail_a_primitive_is_dressed_unscanned() {
-        let (mut app, player, _, _) = world_xray_app();
-        app.insert_resource(crate::geometry_lod::SourceDetailOnly);
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        let standard = app
-            .world_mut()
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
-        let hull = app.world().get::<crate::tank::Rig>(player).unwrap().hull;
-        let late = app
-            .world_mut()
-            .spawn((
-                bevy::gltf::GltfMeshName("Late".into()),
-                Mesh3d(Handle::default()),
-                MeshMaterial3d(standard),
-                Transform::IDENTITY,
-                Visibility::default(),
-                ChildOf(hull),
-            ))
-            .id();
-        run(&mut app, 0.2);
-        assert!(wears_the_look(&mut app, late));
-    }
-
     /// `name`'s record of another tank's round fired on `fire_tick` striking the player's first
     /// life, its encounter opened on `contact_tick` and completed on `completion_tick`: the
     /// player's projection and the vocabulary. The fire tick is the explanation's identity.
@@ -2642,7 +1881,7 @@ mod tests {
     /// however new.
     #[test]
     fn the_latest_record_is_the_newest_completed_whose_impact_is_drawn() {
-        let (mut app, _, _, _) = world_xray_app();
+        let (mut app, ..) = world_xray_app();
         let latest = |app: &App| {
             xray::latest(app.world().resource::<ShotExplanations>(), me()).map(|(key, _)| key)
         };
@@ -2685,58 +1924,6 @@ mod tests {
             latest(&app),
             Some(ExplanationKey::of(&pending)),
             "drawn, it is"
-        );
-    }
-
-    /// A shoe's mask copy draws the rung the belt writes in the same frame: the copy follows the
-    /// source's handle after the belt's write in `PostUpdate`, so a frame never renders the source
-    /// on one rung and its mask on another. A swapper standing in for the belt is registered after
-    /// the follower, on one thread, so only the ordering edge puts it first.
-    #[test]
-    fn a_shoes_mask_copy_takes_the_rung_the_belt_writes_in_the_frame() {
-        #[derive(Resource)]
-        struct Swap(Entity, Handle<Mesh>);
-
-        fn swap(swap: Res<Swap>, mut meshes: Query<&mut Mesh3d>) {
-            if let Ok(mut mesh) = meshes.get_mut(swap.0) {
-                mesh.set_if_neq(Mesh3d(swap.1.clone()));
-            }
-        }
-
-        let (mut app, _, meshes, _) = world_xray_app();
-        press_x(&mut app);
-        run(&mut app, 0.2);
-        let source = meshes[0];
-        let copy = {
-            let world = app.world_mut();
-            let mut query = world.query::<(Entity, &xray::MaskCopy)>();
-            query
-                .iter(world)
-                .find(|(_, copy)| copy.of() == source)
-                .map(|(entity, _)| entity)
-                .expect("the source's mask copy")
-        };
-        let rung = app
-            .world_mut()
-            .resource_mut::<Assets<Mesh>>()
-            .add(Mesh::new(
-                bevy::mesh::PrimitiveTopology::TriangleList,
-                bevy::asset::RenderAssetUsages::default(),
-            ));
-        app.insert_resource(Swap(source, rung.clone()));
-        app.add_systems(
-            PostUpdate,
-            swap.in_set(crate::track::link_view::ShoeRungSelected),
-        );
-        app.edit_schedule(PostUpdate, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-        });
-        step(&mut app);
-        assert_eq!(app.world().get::<Mesh3d>(source).unwrap().0, rung);
-        assert_eq!(
-            app.world().get::<Mesh3d>(copy).unwrap().0,
-            rung,
-            "the copy took the rung in the frame it was written"
         );
     }
 

@@ -11,7 +11,7 @@
 //!
 //! The panel NEVER hands egui `&mut resource.field`: it copies each mutable resource into a local,
 //! draws every widget against the local, and writes the resource back only when the local actually
-//! differs (`!=`-guarded). Every resource it edits — [`ArmourOverlay`], [`ShotParams`], the look's
+//! differs (`!=`-guarded). Every resource it edits — [`ArmourOverlay`], [`ShotParams`], the x-ray's
 //! [`XRay`] flag — is `Copy + PartialEq` for exactly that. The armour sandbox has NO `run_if(resource_changed::<...>)`
 //! reactor on any resource this panel touches (unlike the track sandbox's `sync_collider_gizmos`),
 //! so a spurious change-tick could not retrigger heavy work even if we leaked one; the write-on-change

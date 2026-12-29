@@ -151,7 +151,7 @@ fn lay_bare(
     };
     let plates = armour.of(kind);
     let mut laid = 0;
-    for volume in landing.volumes(&ready, kind) {
+    for volume in landing.volumes(ready.instance_id, kind) {
         let is_it =
             |plate: &&plates::Plate| plate.node == volume.node && plate.substance == volume.matter;
         let Some(plate) = plates.steel.iter().find(is_it) else {
@@ -175,7 +175,7 @@ fn lay_bare(
     }
     let file = kind.file();
     assert_eq!(laid, plates.steel.len(), "{file}: each plate is drawn once");
-    let nodes = landing.nodes(&ready);
+    let nodes = landing.nodes(ready.instance_id);
     let carrier =
         |node: &str| *(nodes.get(node)).expect("a volume is a node of the tank's own model");
     let steel = plates.steel.iter().map(|plate| carrier(&plate.node));

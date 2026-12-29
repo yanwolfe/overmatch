@@ -1,8 +1,7 @@
 // A capture plan (`dev_capture::plan::CapturePlan`), the game's damage-model view (game state
 // only): `surroundings/hull-closeup.ron`'s frame with the x-ray held on, so the player's own live
-// tank wears the glass look (`pen_cam_look.wgsl`) and its belts the belt look
-// (`pen_cam_look_belt.wgsl`). With no shot recorded on the tank the look carries the live tint
-// alone (`pen_cam::game::xray`). The x-ray window is the scripted preference `OVERMATCH_XRAY`, an
+// tank is drawn as its damage model (`tank_viewer::DrawnAsMet`), each part as it stands. With no
+// shot recorded on the tank it shows no more than that (`pen_cam::game::xray`). The x-ray window is the scripted preference `OVERMATCH_XRAY`, an
 // offline-only lever, never the plan. From the checkout root, hidden and silent under the
 // machine's build lock:
 //

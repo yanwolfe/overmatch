@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
-use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
+use bevy::world_serialization::{InstanceId, WorldInstanceSpawner};
 
 use crate::kind::Kind;
 use crate::substances::SubstanceRegistry;
@@ -28,8 +28,9 @@ pub(super) struct Landing<'w, 's> {
 
 /// A mesh that draws a volume, or one substance of it.
 pub(super) struct VolumeMesh {
-    /// The node it is on.
+    /// The node it is on, and that node's name.
     pub(super) on: Entity,
+    pub(super) carrier: String,
     /// The volume's name, the component's for a mesh that is more of one.
     pub(super) node: String,
     /// Its substance, by its row in `materials.ron`.
@@ -39,26 +40,31 @@ pub(super) struct VolumeMesh {
 }
 
 impl Landing<'_, '_> {
-    /// The model's nodes, by name.
-    pub(super) fn nodes(&self, ready: &WorldInstanceReady) -> HashMap<&str, Entity> {
+    pub(super) fn has(&self, model: InstanceId) -> bool {
+        self.scenes.instance_is_ready(model)
+    }
+
+    /// The nodes of `model`, which has landed, by name.
+    pub(super) fn nodes(&self, model: InstanceId) -> HashMap<&str, Entity> {
         // A mesh may have its node's name.
-        (self.scenes.iter_instance_entities(ready.instance_id))
+        (self.scenes.iter_instance_entities(model))
             .filter(|&node| !self.drawn.contains(node))
             .filter_map(|node| Some((self.names.get(node).ok()?.as_str(), node)))
             .collect()
     }
 
-    /// The meshes that draw the volumes of `kind`, whose model has landed.
-    pub(super) fn volumes(&self, ready: &WorldInstanceReady, kind: &Kind) -> Vec<VolumeMesh> {
+    /// The meshes that draw the volumes of `kind`, whose `model` has landed.
+    pub(super) fn volumes(&self, model: InstanceId, kind: &Kind) -> Vec<VolumeMesh> {
         let substances = SubstanceRegistry::shipped_static();
-        let volumes: Vec<_> = (self.scenes.iter_instance_entities(ready.instance_id))
+        let volumes: Vec<_> = (self.scenes.iter_instance_entities(model))
             .filter_map(|entity| {
                 let (node, mesh, place, worn) = self.drawn.get(entity).ok()?;
-                let name = self.names.get(node.parent()).ok()?.as_str();
-                let (name, _) = kind.sheet().volume_on(name)?;
+                let carrier = self.names.get(node.parent()).ok()?.as_str();
+                let (name, _) = kind.sheet().volume_on(carrier)?;
                 let (matter, _) = substances.matter_of(&worn?.0)?;
                 Some(VolumeMesh {
                     on: node.parent(),
+                    carrier: carrier.to_owned(),
                     node: name.to_owned(),
                     matter: matter.to_owned(),
                     mesh: mesh.clone(),

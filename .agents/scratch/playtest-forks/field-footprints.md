@@ -1,7 +1,8 @@
 # Pen cam: field footprints on the surfaces a field meets
 
 **Status:** open · trial chosen by Yan 2026-10-25 · settles by Yan's eyes on the pen cam's glass
-frames, the outside view and the victim's x-ray
+frames and the outside view · over for the x-ray, which paints nothing since it draws the tank
+viewer's damage model (#619): its parts wear their state in colours of their own
 
 Subject: Overmatch's damage model, a video game. A field (a spall cone's or a burst's dose
 distribution) is game state, drawn by the pen cam as a translucent volume in its potency bands;
@@ -22,7 +23,7 @@ pixel-wide smoothstep in `log2` of the sum, by the rule the component's role giv
   slack, so a crew station's far faces read the field it stands in.
 
 The hull glass and every surface no component claims are never painted. The frames that paint:
-the glass frames, the victim's x-ray and the outside view (its state fills); never the slice.
+the glass frames and the outside view (its state fills); never the slice or the x-ray.
 
 **Alternative kept — none** (`5afeae8`'s state). A field is drawn as its volume alone; a surface
 it meets keeps its own look. The base and state surfaces read no field lane and no field map.
@@ -39,7 +40,7 @@ still read clearly under it, and whether the hull glass is missed.
 
 **Revert cost.** Low — `git revert` of the commit `damage model: the pen cam paints a field on
 the components by role, and a texel's reach holds a slope-scaled tolerance`, view layer only (the
-look's shader, its uniform lanes, the stage and the x-ray), no sim, wire or record change. A
+look's shader, its uniform lanes and the stage), no sim, wire or record change. A
 revert to none should keep that commit's reach tolerance (`REACH_TOLERANCE_DIAGONALS`, `map_at`,
 `Map::lit`), which the volume reads too; the map's second support-margin diagonal serves the
 painting alone. The all-surface alternative is `63ff121`'s painting with the hard rule on every

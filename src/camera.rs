@@ -162,8 +162,8 @@ pub(crate) fn orbit_pivot(tank_transform: &Transform, turret_local: Vec3) -> Vec
 }
 
 pub fn plugin(app: &mut App) {
-    // The camera's `MainPassDepth` and `Pupil`, mounted by the module that spawns it.
-    app.add_plugins((crate::scene_depth::plugin, crate::near_blur::plugin));
+    // The camera's `Pupil`, mounted by the module that spawns it.
+    app.add_plugins(crate::near_blur::plugin);
     app.init_resource::<CameraCaptive>()
         .configure_sets(
             PostUpdate,
@@ -251,10 +251,8 @@ pub(crate) fn window_view(settings: Settings) -> impl Bundle {
             max_mip_dimension: settings.bloom.max_mip_dimension(),
             ..Bloom::NATURAL
         },
-        // The scene depth the VFX billboards' soft-particle fade and the hull marks' decals read,
-        // copied from this camera's main pass rather than drawn by a prepass (`scene_depth`). It
-        // requires `DepthPrepass`, without which the DEPTH_PREPASS shader def is absent: every
-        // sprite is hard-edged and no hull mark draws.
+        // Copied from this camera's main pass rather than drawn by a prepass, for the readers that
+        // `scene_depth` names: without it every sprite is hard-edged and no hull mark draws.
         crate::scene_depth::MainPassDepth,
     )
 }
