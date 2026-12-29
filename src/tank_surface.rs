@@ -266,7 +266,7 @@ impl Parts {
             }
             let (rest, frame) = if name == sheet.turret.node {
                 (Affine3A::IDENTITY, Frame::Turret)
-            } else if articulated.contains(name) {
+            } else if articulated.contains(name) || about.wheels.contains_key(name) {
                 (Affine3A::IDENTITY, frame.of_its_own())
             } else {
                 let own = crate::track::marker_model::node_matrix(&node);
@@ -1197,11 +1197,11 @@ mod tests {
     /// moves and no further, so a pattern on a turning turret does not swim, and it says whose it is:
     /// what lies at a place on the turret must not lie at the gun's same numbers; the pattern leaves the
     /// running gear, where it would flicker, and the livery's parts alone, with what hangs from them;
-    /// a piece of wood has a frame of its own, and a wheel and all it carries know the wheel, whose dirt
-    /// goes round its hub. What wears no visual and all that hangs under a shoe
-    /// keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
+    /// a piece of wood has a frame of its own, and a wheel, the belt's end wheels too, rests at its hub,
+    /// round which its dirt goes, and all it carries know it. What wears no visual and all that hangs under
+    /// a shoe keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
     /// The dress and the shader rely on each. Mutants: a frame read through the turret, one of the two
-    /// lists dropped, a shoe's or a lacking part's child dressed.
+    /// lists dropped, a shoe's or a lacking part's child dressed, a sprocket left in the hull's frame.
     #[test]
     fn a_view_file_tells_each_worn_part_its_frame_and_whether_it_is_patterned() {
         let sheet = crate::kind::fixture().sheet();
@@ -1211,9 +1211,10 @@ mod tests {
             .pitch
             .as_str();
         let wheel = (sheet.running_gear_nodes().next()).expect("a tank has wheels");
+        let sprocket = sheet.track.sprocket.nodes.left.as_str();
         let shoe = sheet.track.shoes[0].node.as_str();
         let nodes = json!([
-            {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6, 10]},
+            {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6, 10, 14]},
             {"name": turret, "translation": [9, 9, 9], "children": [7, 12]},
             {"name": wheel, "mesh": 0, "children": [13]},
             {"name": shoe, "mesh": 0, "children": [8]},
@@ -1227,6 +1228,7 @@ mod tests {
             {"name": "Canister", "mesh": 0},
             {"name": gun, "mesh": 0, "translation": [0, 0, 5]},
             {"name": "Cap", "mesh": 0},
+            {"name": sprocket, "mesh": 0, "translation": [0, 0, 4]},
         ]);
         let meshes: [&[&str]; 3] = [&[paint], &["not a material"], &[paint, wood]];
         let parts = read(&view(nodes, &meshes), "Clips", &["Canisters"]);
@@ -1240,15 +1242,16 @@ mod tests {
             RestRow::of(rest, wheel, Edges::default())
         };
         let at = |y, z| on(y, z, Vec4::ZERO);
-        let turns = tank_dirt::wheels(crate::kind::fixture())[wheel];
+        let wheels = tank_dirt::wheels(crate::kind::fixture());
         let (hull, turret) = (Frame::Hull, Frame::Turret);
         assert_eq!(found("Outer", paint), Some((at(1.0, 0.0), hull, true)));
         assert_eq!(found("Cupola", paint), Some((at(0.0, 3.0), turret, true)));
         assert_eq!(found("Shovel", paint), Some((at(1.0, 2.0), hull, true)));
         assert_eq!(found("Clip", paint), Some((at(1.0, 0.0), hull, false)));
         for (node, rests, frame) in [
-            (wheel, on(0.0, 0.0, turns), Frame::OnHull),
-            ("Cap", on(0.0, 0.0, turns), Frame::OnHull),
+            (wheel, on(0.0, 0.0, wheels[wheel]), Frame::OnHull),
+            ("Cap", on(0.0, 0.0, wheels[wheel]), Frame::OnHull),
+            (sprocket, on(0.0, 0.0, wheels[sprocket]), Frame::OnHull),
             (gun, at(0.0, 0.0), Frame::OnTurret),
         ] {
             let (rest, its, _) = found(node, paint).expect("it is painted");
@@ -1259,7 +1262,7 @@ mod tests {
         assert!(lies != at(1.0, 2.0) && frame == Frame::OnHull && !patterned);
         assert_eq!(
             parts.worn.len(),
-            8,
+            9,
             "no witness, no shoe, no lacking part and nothing under one"
         );
     }

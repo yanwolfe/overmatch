@@ -2260,9 +2260,9 @@ impl TankSpec {
         self.weapons.values().filter_map(WeaponSpec::block)
     }
 
-    /// Every node the sheet moves relative to its parent: servo frames, recoiling barrels, breech
-    /// blocks, roadwheel stations and their arms. A rigid stand-in parented above one of them cannot
-    /// follow it.
+    /// Every node the sheet moves relative to its parent, but the sprockets and idlers, which the belt
+    /// turns: servo frames, recoiling barrels, breech blocks, roadwheel stations and their arms. A rigid
+    /// stand-in parented above one of them cannot follow it.
     pub fn articulated_nodes(&self) -> impl Iterator<Item = &str> {
         self.servos
             .keys()
