@@ -851,11 +851,12 @@ fn the_hand_turns_the_tank_draws_it_near_and_moves_it_along() {
 }
 
 /// Wherever the player looks from, the tank is there to see: nothing that is built of the room is drawn
-/// between, no wall with its piers, no lintel, no roof, and what is drawn of the room is all of it as long as
-/// the eye stands in it. Over one slope of the roof the player still sees the other from below. A lamp may hang
-/// before the eye, as it would. Fixture: eyes all round, from the floor to nearly overhead, near and as far as
-/// they go, and all along the walls, a centimetre off. Mutants: a wall that stays, one that ends at its face
-/// between two piers, tie beams that stay for an eye over them, a room that is always open, a roof that goes whole.
+/// between, no wall with its piers, no lintel, no roof, and all of the room is drawn for an eye between the walls
+/// and under the tie beams. Over one slope of the roof the player still sees the other from below, and over the
+/// tie beams, under the ridge, both. A lamp may hang before the eye, as it would. Fixture: eyes all round, from the
+/// floor to nearly overhead, near and as far as they go, and all along the walls, a centimetre off. Mutants: a wall
+/// that stays, one that ends at its face between two piers, tie beams that stay for an eye over them, a room that
+/// is always open, a roof that goes whole, a slope that rises to the far wall instead of the ridge.
 #[test]
 fn the_room_opens_on_the_side_the_player_looks_from() {
     let _lease = lease();
@@ -940,10 +941,7 @@ fn the_room_opens_on_the_side_the_player_looks_from() {
         app.update();
         let world = app.world();
         let from = eye.pose().translation;
-        let slopes = [place.x - hall.x.0.low, hall.x.0.high - place.x];
-        let inside = hall.holds(place.truncate())
-            && place.z < hall.ties.0.0
-            && slopes.iter().all(|&inward| place.z < hall.slope(inward));
+        let inside = hall.holds(place.truncate()) && place.z < hall.ties.0.0;
         assert_eq!(
             hung.iter().all(|&(piece, _)| drawn(world, piece)),
             inside,
@@ -964,19 +962,24 @@ fn the_room_opens_on_the_side_the_player_looks_from() {
             );
         }
     }
-    for (aside, gone, stays) in [
-        (-8.0, Side::LeftSlope, Side::RightSlope),
-        (8.0, Side::RightSlope, Side::LeftSlope),
+    for (off, left, right) in [
+        (vec3(-8.0, 0.0, 4.5), false, true),
+        (vec3(8.0, 0.0, 4.5), true, false),
+        (vec3(0.0, 3.0, 4.5), true, true),
     ] {
-        let place = looks_at + vec3(aside, 0.0, 4.5);
+        let place = looks_at + off;
         *app.world_mut().resource_mut::<Eye>() =
             Eye::at(place.into()).expect("fixture: a player can look from there");
         app.update();
         for &(piece, side) in &hung {
-            if side == gone || side == stays {
-                let seen = drawn(app.world(), piece);
-                assert_eq!(seen, side == stays, "from {place}: {side:?}");
-            }
+            let expected = match side {
+                Side::LeftSlope => left,
+                Side::RightSlope => right,
+                Side::Ties => false,
+                _ => continue,
+            };
+            let seen = drawn(app.world(), piece);
+            assert_eq!(seen, expected, "from {place}: {side:?}");
         }
     }
 }

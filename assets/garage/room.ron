@@ -117,7 +117,7 @@
             x: ((-4.16, 5.06), Measured("br2: the side walls' brick piers, 14 cm proud")),
             y: ((0.45, 13.90), Measured("br2: the lintel, 5 cm proud of the front wall, and the back wall's inner face")),
             slopes: ((4.397, 6.297), Measured("br2: the rafters' undersides, over `x`'s ends and over its middle")),
-            ties: (4.53, Measured("br2: the trusses' lowest, the straps round their tie beams")),
+            ties: (4.53, Measured("br2: the tie beams' lowest, the straps round them")),
         ),
         // The eye turns about a point of the tank, anywhere round it and over the floor. All it can see from there is in the files.
         view: (

@@ -100,7 +100,7 @@ pub(super) struct Hall {
     pub(super) y: Sourced<Span>,
     /// The undersides of the roof's two slopes: at the side walls, and where they meet, over the middle of `x`.
     slopes: Sourced<Span>,
-    /// The undersides of the trusses.
+    /// The undersides of the tie beams, with the straps round them.
     pub(super) ties: Sourced<Positive>,
 }
 

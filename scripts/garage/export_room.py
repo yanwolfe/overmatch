@@ -427,18 +427,22 @@ def check_hall(heap):
         face, told = nearest(heap.co[heap.tri[np.isin(heap.obj, walls)], axis].ravel()), SPEC["hall"]["xy"[axis]][end]
         if abs(face - told) > .002:
             TROUBLE.append(f"hall.{'xy'[axis]} in room.ron says {told} for the {side} wall, whose nearest face is at {face:.3f}")
-    for side in SLOPES:
-        if abs(off := over_slope(heap.co[heap.tri[heap.side == side]], side).min()) > .002:
-            TROUBLE.append(f"hall.slopes in room.ron is {off:.3f} m under the {side}'s nearest face")
+    x0, x1 = SPEC["hall"]["x"]
+    for side in SLOPES:     # by the wall and by the ridge: a slope of another pitch may still touch it at one end
+        at = heap.co[heap.tri[heap.side == side]].reshape(-1, 3)
+        by_wall = np.abs(at[:, 0] - (x0 + x1) / 2) > (x1 - x0) / 4
+        for half, on in (("wall", by_wall), ("ridge", ~by_wall)):
+            if abs(off := over_slope(at[on], side).min()) > .002:
+                TROUBLE.append(f"hall.slopes in room.ron is {off:.3f} m under the {side}'s nearest face by the {half}")
     timber = np.isin(heap.obj, [i for i, n in enumerate(heap.names) if n in parts.TIMBER]) & (heap.side == "ties")
     face, told = heap.co[heap.tri[timber], 2].min(), SPEC["hall"]["ties"]
     if abs(face - told) > .002:
-        TROUBLE.append(f"hall.ties in room.ron says {told}, and the lowest of the trusses on no slope is at {face:.3f}")
+        TROUBLE.append(f"hall.ties in room.ron says {told}, and the lowest timber on no slope is at {face:.3f}")
 
 
 def check_sightlines(heap):
     """Each look that leaves the hall leaves by the doorway and lands on the yard."""
-    tree, yard = tree_of(heap), SPEC["yard"]
+    trees, yard = {}, SPEC["yard"]
     (x0, x1, top), skirt = yard["doorway"], yard["skirt"]
     looks = 3000
     level = 1 - 2 * (np.arange(looks) + .5) / looks         # a spiral from straight up to straight down
@@ -446,6 +450,10 @@ def check_sightlines(heap):
     ways = [Vector(w) for w in np.stack([out * np.cos(turn), out * np.sin(turn), level], 1)]
     holes, short, out_of, eyes_there = {}, {}, 0, hall_eyes(1.2)
     for e in eyes_there:
+        drawn = sides_drawn(e)
+        if drawn not in trees:
+            trees[drawn] = tree_of(heap, np.isin(heap.side, list(drawn)))
+        tree = trees[drawn]
         for d in ways:
             if tree.ray_cast(e, d)[0] is not None:
                 continue

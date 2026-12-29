@@ -28,6 +28,7 @@ GROUPS = {"building": BUILDING, "furniture": FURNITURE}
 SHIPS = ["building"]        # the furniture stays behind: the room is built without it first
 # ---- where each thing that goes out hangs or stands: the game does not draw a side the eye is past. The floor is always there.
 # A loose piece of TIMBER that lies on a slope of the roof goes with that slope: a rafter, a purlin
+TIMBER = [*run("Roof truss", 4), "Roof purlins"]
 SIDES = {
     "left": ["Side wall left", "Window 1", "Window 2", "Crew door", "Blind behind the crew door", "Crew door lamp", "Crew door lamp head"],
     "right": ["Side wall right", "Window 3", "Window 4"],
@@ -35,10 +36,9 @@ SIDES = {
     "front": ["Front wall left", "Front wall right", "Front wall above door", "Front gable", "Door lintel"],
     "left-slope": ["Roof left", "Blind over the left wall"],
     "right-slope": ["Roof right", "Blind over the right wall"],
-    "ties": [*run("Roof truss", 4), "Roof purlins", "Hall lamp", "Hall lamp flex", "Bench lamp", "Bench lamp flex", "Seat lamp", "Seat lamp head"],
+    "ties": [*TIMBER, "Hall lamp", "Hall lamp flex", "Bench lamp", "Bench lamp flex", "Seat lamp", "Seat lamp head"],
     "floor": ["Workshop floor", "Rails", "Work lamp left", "Work lamp left head", "Work lamp right", "Work lamp right head"],
 }
-TIMBER = [*run("Roof truss", 4), "Roof purlins"]
 
 
 def side(name):
