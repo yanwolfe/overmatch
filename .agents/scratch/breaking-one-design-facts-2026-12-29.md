@@ -15,7 +15,7 @@ The game's model of how buildings, trees and outside parts break; game state onl
 |---|---|---|
 | A wall carries what has come to rest on it, with its true weight, not the solver's squeeze | The town house's gable hangs over a lost corner | #413, #575; push-law paper, section 10 |
 | Timber snaps along its length | A 16 m wall plate sweeps the rafters off | Push-law paper, section 11 |
-| A piece leaves only when the push reaches what it takes to move it with all it carries | Rafters leave at 5 kN where the law reckons hundreds | Push-law paper, section 11 |
+| A piece leaves only when the push reaches what it takes to move it with all it carries | Rafters leave at 5 kN where the law reckons hundreds. With doors and lintels in the town house a whole roof slope slides off in 4 of 6 corner drives, without them in 0 of 6: rafters part 12 m from the tank, and 202 joints open in the next tick | Push-law paper, section 11; the drives are hosted, 29 December. The lintels also redraw the walls' cracks, so timber or cracks is open: lintels with today's cracks would tell |
 | Wall and gable are one body of masonry, asked again when their load changes; a cracked seat bears at its edge | The gable's check asks 14 to 21 times too much | #413 |
 | Lime mortar, a joint kind of its own | A house like the town house was probably laid in it | #413; needs the row above first, and the owner's word: it reverses "village bricks use cement-lime" |
 | A hole is real: rounds pass, the section left bears | Shells through walls | #602; shells-on-walls paper, laws C and E first |
