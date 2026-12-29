@@ -1,7 +1,7 @@
 //! The game's damage-model feedback for network clients.
 //!
-//! The player's own replicated [`NetCrew`] drives the damage flash. An owner-private, deduplicated
-//! [`DamageReceipt`] drives the outgoing hit marker. Neither path writes simulation state or feeds
+//! The player's own replicated [`NetCrew`], and the shells their gate loses, drive the damage flash.
+//! An owner-private, deduplicated [`DamageReceipt`] drives the outgoing hit marker. Neither path writes simulation state or feeds
 //! aim. Being-hit presents at ARRIVAL (reaction time). Cue retention is per 1/60-second frame.
 
 use bevy::prelude::*;
@@ -9,13 +9,12 @@ use bevy::prelude::*;
 use lightyear::prelude::client::Remote;
 
 use crate::ShotId;
-use crate::ballistics::ComponentHealth;
 use crate::damage::{CrewStation, TankVolumes};
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
-use crate::tank::Controlled;
+use crate::tank::{Controlled, WeaponGate};
 use crate::ui_font::{CUE_RETAIN, CUE_ZERO_EPS, UiFonts};
 
-use super::protocol::{DamageReceipt, NetCrew, health_bearing_volumes};
+use super::protocol::{CarriedVolume, DamageReceipt, NetCrew, health_bearing_volumes};
 
 /// Damage-flash intensity ∈ [0, 1]: 1.0 the instant the player's own tank takes a hit, decaying to 0.
 /// Drives the screen-edge red frame's alpha.
@@ -87,6 +86,7 @@ pub fn plugin(app: &mut App) {
             (
                 arm_health_memory,
                 detect_health_drops.after(arm_health_memory),
+                detect_lost_shells,
                 drive_damage_flash,
                 drive_hit_confirm.after(super::client::receive_damage_confirms),
             )
@@ -117,7 +117,7 @@ fn detect_health_drops(
         (&TankVolumes, &NetCrew, &mut HealthMemory, Has<Controlled>),
         (With<Remote>, Changed<NetCrew>),
     >,
-    health: Query<&ComponentHealth>,
+    carried: Query<(), CarriedVolume>,
     mut flash: ResMut<DamageFlash>,
 ) {
     for (volumes, net, mut memory, is_own) in &mut tanks {
@@ -127,7 +127,7 @@ fn detect_health_drops(
         // whose occupant changed, so a completing swap raises no false cue on the owner. Opponent
         // state deltas never own hit-confirm event count.
         let slots = slot_memory(net);
-        let bearers = health_bearing_volumes(volumes, |v| health.contains(v)).count();
+        let bearers = health_bearing_volumes(volumes, |v| carried.contains(v)).count();
         // A transient length skew while the rig is still spawning: resync memory, diff nothing.
         if bearers != slots.len() || memory.0.len() != slots.len() {
             memory.0 = slots;
@@ -146,6 +146,25 @@ fn detect_health_drops(
         if is_own {
             flash.0 = 1.0;
         }
+    }
+}
+
+/// Raise the being-hit cue when a hit takes shells out of the player's racks, which [`NetCrew`] does
+/// not carry.
+fn detect_lost_shells(
+    own: Query<(Entity, &WeaponGate), (With<Remote>, With<Controlled>, Changed<WeaponGate>)>,
+    mut seen: Local<Option<(Entity, WeaponGate)>>,
+    mut flash: ResMut<DamageFlash>,
+) {
+    for (tank, gate) in &own {
+        if let Some((of, before)) = &*seen
+            && *of == tank
+            && let (Some(now), Some(before)) = (gate.shells(), before.shells())
+            && now.lost_since(before)
+        {
+            flash.0 = 1.0;
+        }
+        *seen = Some((tank, gate.clone()));
     }
 }
 
@@ -318,6 +337,24 @@ mod tests {
             1.0,
             "the discrete authoritative fact, not a NetCrew delta, owns the marker pulse"
         );
+    }
+
+    /// The player feels a hit that only takes a shell out of the racks. A mutant that flashes at a
+    /// tank's first gate, or at none, fails.
+    #[test]
+    fn a_shell_lost_from_the_racks_flashes() {
+        let mut app = App::new();
+        app.init_resource::<DamageFlash>()
+            .add_systems(Update, detect_lost_shells);
+        let gate = WeaponGate::with_shells(2);
+        let tank = app.world_mut().spawn((Remote, Controlled, gate.clone()));
+        let tank = tank.id();
+        app.update();
+        assert_eq!(app.world().resource::<DamageFlash>().0, 0.0);
+        let gate = gate.lost(0, |_| 0).expect("one lies there");
+        app.world_mut().entity_mut(tank).insert(gate);
+        app.update();
+        assert_eq!(app.world().resource::<DamageFlash>().0, 1.0);
     }
 
     #[test]

@@ -24,7 +24,7 @@ use crate::kind::livery::WornPaint;
 use crate::kind::words::{Layer, Spot};
 use crate::kind::{Kind, folder_file};
 use crate::render_policy::VisualScope;
-use crate::spec::Feed;
+use crate::spec::{Feed, ShellPlace};
 use crate::track::link_view::view_document;
 use crate::warm_up;
 
@@ -52,8 +52,7 @@ pub(super) fn plugin(app: &mut App) {
 struct InsideFile {
     /// Nodes of the tank's own model.
     replaced: BTreeSet<String>,
-    /// For each group of the sheet, in the order they fill. The place `nn` of the group `g` is the node
-    /// `Place_g_nn`, its X from a shell's base to its nose.
+    /// For each group of the sheet, in the order its places fill, the kinds the drawings show there.
     places: Vec<Vec<Run>>,
     moving: MovingFile,
 }
@@ -63,9 +62,8 @@ pub(super) struct Inside {
     /// The drawing's path under the asset root.
     glb: String,
     replaced: BTreeSet<String>,
+    /// By the sheet's numbers.
     places: Vec<Place>,
-    /// Of `places`, by node.
-    at: HashMap<String, usize>,
     pub(super) moving: Moving,
 }
 
@@ -238,30 +236,32 @@ impl Inside {
         }
         // One text for all the years, as the words are: so is what a tank carries.
         let places = match &years[0].sheet().main_gun().feed {
-            Feed::Shells { stowage, racks } => {
+            Feed::Shells { stowage, racks, .. } => {
                 stowage::room(&written.places, stowage, racks).unwrap_or_else(|fault| refuse(fault))
             }
             Feed::Belts { .. } => Vec::new(),
         };
-        let named = (written.places.iter().enumerate()).flat_map(|(group, runs)| {
-            let count = runs.iter().map(|run| run.count).sum::<u16>();
-            (0..count).map(move |nth| format!("Place_{group}_{nth:02}"))
-        });
-        let at: HashMap<String, usize> = named.zip(0..).collect();
-        let nodes: HashSet<&str> = document.nodes().filter_map(|node| node.name()).collect();
-        if let Some(place) = at.keys().find(|place| !nodes.contains(&***place)) {
-            refuse(format!("{glb} has no node {place:?}"));
+        let nodes: HashSet<&str> = model.nodes().filter_map(|node| node.name()).collect();
+        let mut carriers = (racks(&years[0]).iter()).map(|place| &*place.on);
+        if let Some(node) = carriers.find(|node| !nodes.contains(node)) {
+            refuse(format!(
+                "the sheet's racks are on {node:?}, which the tank's model has not"
+            ));
         }
-        let moving = Moving::read(written.moving, &model, &document, &at)
-            .unwrap_or_else(|fault| refuse(fault));
+        let moving =
+            Moving::read(written.moving, &model, &document).unwrap_or_else(|fault| refuse(fault));
         Self {
             glb,
             replaced: written.replaced,
             places,
-            at,
             moving,
         }
     }
+}
+
+/// Where a shell can lie in `kind`, by the sheet's numbers.
+fn racks(kind: &Kind) -> &[ShellPlace] {
+    kind.sheet().racks().map_or(&[], |(_, places)| places)
 }
 
 /// With no tank on view its drawing is let go, and the next one opens whole.
@@ -288,11 +288,11 @@ pub(super) struct Hung {
     coat: Handle<StandardMaterial>,
 }
 
-/// On a node a shell can lie in: which of [`Inside`]'s places it is.
+/// Where a shell can lie, from its base along X: which of [`Inside`]'s places it is.
 #[derive(Component)]
 struct Room(usize);
 
-/// On a node a shell lies in: its kind.
+/// On a [`Room`] a shell lies in: its kind.
 #[derive(Component)]
 struct Holds(usize);
 
@@ -381,6 +381,10 @@ fn hang(
                 graft.hang(node, root, &mut commands);
             }
         }
+        for (nth, place) in racks(kind).iter().enumerate() {
+            let carrier = ChildOf(graft.joints[&place.on]);
+            commands.spawn((Room(nth), place.stands, Visibility::default(), carrier));
+        }
         let coat = graft.worn(&glb.named_materials[COAT]);
         commands.entity(root).insert(Hung { shells, coat });
     }
@@ -427,9 +431,6 @@ impl Graft<'_> {
             );
             commands.spawn(hung).id()
         });
-        if let Some(&place) = self.inside.at.get(&node.name) {
-            commands.entity(entity).insert(Room(place));
-        }
         let moving = &self.inside.moving;
         if let Some(joint) = moving.joint(&node.name, node.transform) {
             commands.entity(entity).insert(joint);

@@ -255,9 +255,6 @@ TankSheet(
             "Main_Gun_Barrel":                (hp: 250, function: GunBarrel, supply: Held),
             "Coax_MG_Barrel":                 (hp:   4, function: CoaxMgBarrel, supply: Held),
             "Hull_MG_Barrel":                 (hp:   4, function: BowMgBarrel, supply: Held),
-            "Ammo_Floor_L":                   (hp:  72, ammo: true),
-            "Ammo_Floor_R":                   (hp:  72, ammo: true),
-            "Ammo_Bustle":                    (hp:  72, ammo: true),
             "Commander":                      (crew: Commander),
             "Gunner":                         (crew: Gunner),
             "Loader":                         (crew: Loader),
@@ -336,13 +333,101 @@ TankSheet(
                         (round: "85mm_HE", count: (36, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 36 high-explosive of 55")),
                             most: (50, Unknown("the 55 places less the five laid out for the shorter sub-calibre round: 857 mm whole against 947, from an excerpt of one ordnance handbook; a second source for the lengths and the room at those five places would settle it"))),
                     ],
+                    shell: (radius: (0.046, Derived("from a side a line meets the straight body as often as the shell: the mean radius of the drawn shells' outlines over their length, 45 to 47 mm")), substance: "Ammunition"),
                     places: [
                         // The turret's rear rack, 12, and its right wall, 4: both turn with it.
-                        (count: (16, Derived("the page's 55 shells laid out after the 1949 manual's drawing; the manual gives most tanks 16 in the rear rack alone")),
+                        (racks: ([
+                            // The turret's rear rack.
+                            (on: "Turret_Yaw", places: [
+                                ((-0.43, 0.331, 1.3405), (0.517, 0.331, 1.3405)),
+                                ((-0.43, 0.331, 1.2205), (0.517, 0.331, 1.2205)),
+                                ((-0.43, 0.331, 1.1005), (0.517, 0.331, 1.1005)),
+                                ((-0.43, 0.451, 1.3055), (0.517, 0.451, 1.3055)),
+                                ((-0.43, 0.451, 1.1855), (0.517, 0.451, 1.1855)),
+                                ((-0.43, 0.451, 1.0655), (0.517, 0.451, 1.0655)),
+                                ((-0.43, 0.571, 1.2705), (0.517, 0.571, 1.2705)),
+                                ((-0.43, 0.571, 1.1505), (0.517, 0.571, 1.1505)),
+                                ((-0.43, 0.571, 1.0305), (0.517, 0.571, 1.0305)),
+                                ((-0.43, 0.691, 1.2355), (0.517, 0.691, 1.2355)),
+                                ((-0.43, 0.691, 1.1155), (0.517, 0.691, 1.1155)),
+                                ((-0.43, 0.691, 0.9955), (0.517, 0.691, 0.9955)),
+                            ]),
+                            // The turret's right wall.
+                            (on: "Turret_Yaw", places: [
+                                ((0.825, 0.316, -0.0245), (0.805, 0.316, 0.7913)),
+                                ((0.785, 0.433, -0.0245), (0.76, 0.433, 0.7911)),
+                                ((0.74, 0.55, -0.0245), (0.72, 0.55, 0.7913)),
+                                ((0.69, 0.664, -0.0245), (0.68, 0.664, 0.7914)),
+                            ]),
+                        ], Derived("the page's 55 shells laid out after the 1949 manual's drawing; the manual gives most tanks 16 in the rear rack alone")),
                             load_secs: (3.0, StandIn("the game's pace: a trained crew with this gun in the smaller T-34 turret made 5 to 6 shots a minute, laying included, 10 to 12 s each (tankarchives.com/2022/08/big-guns-for-t-34.html)"))),
                         // Five boxes of 6 across the hull floor, 5 low on its right side, 2 upright in the bow and
                         // 2 in the rear corner.
-                        (count: (39, Derived("the rest of the 55, laid out the same way")),
+                        (racks: ([
+                            // The fifth box on the hull floor.
+                            (on: "Hull", places: [
+                                ((0.35, 0.556, -1.015), (-0.597, 0.556, -1.015)),
+                                ((-0.63, 0.556, -0.902), (0.317, 0.556, -0.902)),
+                                ((0.35, 0.669, -1.015), (-0.597, 0.669, -1.015)),
+                                ((-0.63, 0.669, -0.902), (0.317, 0.669, -0.902)),
+                                ((0.35, 0.782, -1.015), (-0.597, 0.782, -1.015)),
+                                ((-0.63, 0.782, -0.902), (0.317, 0.782, -0.902)),
+                            ]),
+                            // The fourth box on the hull floor.
+                            (on: "Hull", places: [
+                                ((0.35, 0.556, -0.773), (-0.597, 0.556, -0.773)),
+                                ((-0.63, 0.556, -0.66), (0.317, 0.556, -0.66)),
+                                ((0.35, 0.669, -0.773), (-0.597, 0.669, -0.773)),
+                                ((-0.63, 0.669, -0.66), (0.317, 0.669, -0.66)),
+                                ((0.35, 0.782, -0.773), (-0.597, 0.782, -0.773)),
+                                ((-0.63, 0.782, -0.66), (0.317, 0.782, -0.66)),
+                            ]),
+                            // The first box on the hull floor.
+                            (on: "Hull", places: [
+                                ((0.47, 0.556, 0.021), (-0.346, 0.556, 0.021)),
+                                ((-0.51, 0.556, 0.134), (0.306, 0.556, 0.134)),
+                                ((0.47, 0.669, 0.021), (-0.346, 0.669, 0.021)),
+                                ((-0.51, 0.669, 0.134), (0.306, 0.669, 0.134)),
+                                ((0.47, 0.782, 0.021), (-0.346, 0.782, 0.021)),
+                                ((-0.51, 0.782, 0.134), (0.306, 0.782, 0.134)),
+                            ]),
+                            // The third box on the hull floor.
+                            (on: "Hull", places: [
+                                ((0.35, 0.556, -0.531), (-0.597, 0.556, -0.531)),
+                                ((-0.63, 0.556, -0.418), (0.317, 0.556, -0.418)),
+                                ((0.35, 0.669, -0.531), (-0.597, 0.669, -0.531)),
+                                ((-0.63, 0.669, -0.418), (0.317, 0.669, -0.418)),
+                                ((0.35, 0.782, -0.531), (-0.597, 0.782, -0.531)),
+                                ((-0.63, 0.782, -0.418), (0.317, 0.782, -0.418)),
+                            ]),
+                            // The second box on the hull floor.
+                            (on: "Hull", places: [
+                                ((0.35, 0.556, -0.205), (-0.597, 0.556, -0.205)),
+                                ((-0.63, 0.556, -0.092), (0.317, 0.556, -0.092)),
+                                ((0.35, 0.669, -0.205), (-0.597, 0.669, -0.205)),
+                                ((-0.63, 0.669, -0.092), (0.317, 0.669, -0.092)),
+                                ((0.35, 0.782, -0.205), (-0.597, 0.782, -0.205)),
+                                ((-0.63, 0.782, -0.092), (0.317, 0.782, -0.092)),
+                            ]),
+                            // Low on the hull's right side.
+                            (on: "Hull", places: [
+                                ((0.611, 0.669, -1.115), (0.611, 0.669, -0.299)),
+                                ((0.494, 0.669, -1.115), (0.494, 0.669, -0.299)),
+                                ((0.611, 0.782, -1.115), (0.611, 0.782, -0.299)),
+                                ((0.494, 0.782, -1.115), (0.494, 0.782, -0.299)),
+                                ((0.494, 0.556, -1.222), (0.494, 0.556, -0.365)),
+                            ]),
+                            // Upright in the rear corner.
+                            (on: "Hull", places: [
+                                ((0.592, 0.492, -0.071), (0.592, 1.349, -0.071)),
+                                ((0.592, 0.492, 0.062), (0.592, 1.349, 0.062)),
+                            ]),
+                            // Upright in the bow.
+                            (on: "Hull", places: [
+                                ((0.766, 0.43, -1.667), (0.766, 1.287, -1.667)),
+                                ((0.766, 0.43, -1.493), (0.766, 1.287, -1.493)),
+                            ]),
+                        ], Derived("the rest of the 55, laid out the same way")),
                             load_secs: (5.5, StandIn("the ready load's pace, slower as 4.6 is to 2.5: the shots a minute, laying included, a 100 mm gun in this turret made from its rear rack and from the others (the same page)"))),
                     ],
                     refill: (secs: (5.5, StandIn("no source: as long as loading from there")), by: [Loader]),

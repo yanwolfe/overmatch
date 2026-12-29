@@ -624,7 +624,7 @@ pub(super) fn drive(
         let report = &record.stored.report;
         // The lesson's record, for the stage the slot keeps.
         let plan = report.vehicle.as_deref().map(|vehicle| {
-            let shapes = TankShapes::of(rig.kind(vehicle), &report.servo_deg);
+            let shapes = TankShapes::met(rig.kind(vehicle), report);
             let mut plan = Plan::new(report, &shapes);
             let key = ExplanationKey::of(&record.stored.explanation);
             rig.pictures.share(key, &mut plan);

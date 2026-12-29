@@ -17,6 +17,8 @@
 //!   or the tank of a combatant the player fires at under the player's shooter records of hits on
 //!   it (the armour sandbox's). Everything below holds for either; [`Subject`] is the only reader
 //!   of the choice.
+//! * **The shells.** A component of the tank's model is dressed where it stands; a shell in the
+//!   racks is in no model, so the x-ray draws one in each place where a shell lies.
 //! * **When it draws.** The preference on, the subject drawable (the player's own tank: a life,
 //!   not knocked out; a struck tank: its current life, knocked out too; either with its rig
 //!   bound), the third-person view and no kill cam run ([`drive`]). Every deactivation — the key,
@@ -64,8 +66,8 @@ use super::super::picture::{PictureDetail, PictureJobs, ViewPictures};
 use super::super::plan::{BoxPlan, Plan};
 use super::super::potency::Potency;
 use super::super::stage::{
-    self, BoxTint, FieldVolume, LineSeg, LookCtx, MarkItem, Piece, Playing, Tint, component_meshes,
-    mask_copy, round_copies, spawn_glass,
+    self, BoxTint, ComponentMesh, FieldVolume, LineSeg, LookCtx, MarkItem, Piece, Playing, Tint,
+    component_meshes, mask_copy, round_copies, spawn_glass,
 };
 use super::super::timeline::CornerKind;
 use super::super::view::{self, Tier};
@@ -78,7 +80,7 @@ use crate::damage::{Ammo, CrewStation, Dead, FunctionRole, TankKnockedOut, TankV
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
-use crate::damage_cam::shapes::{TankShapes, crew_face};
+use crate::damage_cam::shapes::{TankShapes, crew_face, shell_meshes};
 use crate::damage_cam::wire::{Audience, TankLife};
 use crate::damage_cam::{PenetrationReport, Role};
 use crate::geometry_lod::{GeometryLodScanned, LodBand, SourceDetailOnly};
@@ -87,7 +89,7 @@ use crate::render_policy::VisualScope;
 use crate::sight::SightMode;
 #[cfg(any(feature = "dev_ui", test))]
 use crate::tank::Tank;
-use crate::tank::{Controlled, Rig as TankRig, ViewNode};
+use crate::tank::{Controlled, Rig as TankRig, SimParts, ViewNode, WeaponGate};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::view::PlayerView;
@@ -114,7 +116,8 @@ pub(crate) enum XRaySubject {
     Struck(CombatantId),
 }
 
-/// A candidate subject tank: who it is, its components, its kind, its rig and its knockout.
+/// A candidate subject tank: who it is, its components, its kind, its rig, its knockout and its
+/// guns' gate, which reaches its owner alone.
 type SubjectRow = (
     Entity,
     &'static CombatantId,
@@ -123,6 +126,7 @@ type SubjectRow = (
     &'static Kind,
     Option<&'static TankRig>,
     Has<TankKnockedOut>,
+    Option<&'static WeaponGate>,
 );
 
 /// The x-ray's subject as [`XRaySubject`] chooses it: the tank, its life, its kind, its live state
@@ -149,6 +153,7 @@ impl Subject<'_, '_> {
         &Kind,
         Option<&TankRig>,
         bool,
+        Option<&WeaponGate>,
     )> {
         match *self.choice {
             XRaySubject::OwnTank => {
@@ -181,20 +186,20 @@ impl Subject<'_, '_> {
 
     /// The subject's body — its entity and rig — once its rig is bound.
     fn body(&self) -> Option<(Entity, &TankRig)> {
-        let (entity, _, _, _, _, rig, _) = self.tank()?;
+        let (entity, _, _, _, _, rig, ..) = self.tank()?;
         Some((entity, rig?))
     }
 
     fn kind(&self) -> Option<&Kind> {
-        let (_, _, _, _, kind, _, _) = self.tank()?;
+        let (_, _, _, _, kind, ..) = self.tank()?;
         Some(kind)
     }
 
     /// The subject's components as they stand.
     fn live(&self) -> LiveState {
         self.tank()
-            .and_then(|(_, _, _, volumes, _, _, _)| volumes)
-            .map(|volumes| LiveState::read(volumes, &self.volumes))
+            .and_then(|(_, _, _, volumes, .., gate)| Some((volumes?, gate)))
+            .map(|(volumes, gate)| LiveState::read(volumes, gate, &self.volumes))
             .unwrap_or_default()
     }
 
@@ -351,6 +356,8 @@ struct Built {
     pictures: ViewPictures,
     /// The masks' material, on every mask copy.
     mask: Handle<LookMaterial>,
+    /// A mesh for each of the kind's places for shells.
+    shells: Vec<Handle<Mesh>>,
     /// Meshes were dressed this frame: the record's elements are built again next frame, once
     /// their tints can hang under them.
     settle: bool,
@@ -527,7 +534,7 @@ pub(super) fn drive(
 /// rebuilds the whole x-ray, the record shown on from the plan and pictures it held.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the x-ray's builder: the need and the masks, the clock, the record store, the subject, its own state, the asset server, the stores, the hierarchy and what it holds"
+    reason = "the x-ray's builder: the need and the masks, the clock, the record store, the subject, its own state, the asset server, the stores, the hierarchy, what it holds and the sim's parts"
 )]
 pub(super) fn build(
     mut commands: Commands,
@@ -541,6 +548,7 @@ pub(super) fn build(
     mut stores: Stores,
     scene: Hierarchy,
     held: Held,
+    parts: Query<&SimParts>,
 ) {
     let Some(viewer) = need.0 else {
         return;
@@ -584,6 +592,9 @@ pub(super) fn build(
             tiers: HashMap::new(),
             pictures,
             mask: stores.looks.add(look::hull_mask(set)),
+            shells: shell_meshes(kind.body().stowed())
+                .map(|(_, mesh)| stores.meshes.add(mesh))
+                .collect(),
             settle: false,
             rescan: false,
         }
@@ -635,10 +646,11 @@ pub(super) fn build(
         commands.entity(element).despawn();
     }
     let report = latest.map(|(_, stored)| &stored.report);
-    let servo_deg = report
-        .map(|report| report.servo_deg.clone())
-        .unwrap_or_default();
-    let mut plan = plan(report, &built.live, &TankShapes::of(kind, &servo_deg));
+    let shapes = match report {
+        Some(report) => TankShapes::met(kind, report),
+        None => TankShapes::of(kind, &BTreeMap::new()),
+    };
+    let mut plan = plan(report, &built.live, &shapes);
     if let Some(key) = record {
         stores.pictures.share(key, &mut plan);
     }
@@ -654,12 +666,47 @@ pub(super) fn build(
     } else {
         Handle::default()
     };
-    let components = component_meshes(
+    let mut components = component_meshes(
         &plan,
         held.dressed
             .iter()
             .map(|(entity, dressed, mesh)| (entity, dressed.names.as_slice(), mesh.0.clone())),
     );
+    let role = Some(Role::Ammo);
+    for (shell, mesh) in kind.body().stowed().shells().iter().zip(&built.shells) {
+        let Some(index) = plan.boxes.iter().position(|b| b.name == shell.name) else {
+            continue; // None lies there.
+        };
+        let sim = parts
+            .get(tank)
+            .ok()
+            .and_then(|parts| parts.0.get(&shell.on));
+        let sim = *sim.expect("a tank is assembled with every node its racks are on");
+        let node = ViewNode::resolve(scene.view_nodes.get(sim).ok(), sim);
+        let (material, layer) = (built.tiers)
+            .entry((Tier::Component, Footprint::of_mesh(Tier::Component, role)))
+            .or_insert_with(|| {
+                let potency = crew_face(kind).map(Potency::of_crew_face);
+                let draw = look::hull(Tier::Component, role, set, potency.as_ref());
+                (stores.looks.add(draw.material), draw.layer)
+            })
+            .clone();
+        commands
+            .spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+                VisualScope::WORLD_EFFECT,
+                XRayItem,
+                ChildOf(node),
+            ))
+            .with_child(mask_copy(mesh.clone(), built.mask.clone(), layer));
+        components.push(ComponentMesh {
+            index,
+            entity: node,
+            mesh: mesh.clone(),
+        });
+    }
     spawn_glass(
         &mut commands,
         &mut stores.meshes,
@@ -1170,9 +1217,10 @@ struct LiveBox {
     dead: bool,
 }
 
-/// Every health-bearing volume of the subject tank, in the tank's volume order: the HP points it
-/// shows (`ComponentHealth::shown`, of the pool `NetCrew` writes on a network client), its pool's
-/// size, and whether its crew member is knocked out (`Dead`).
+/// Every health-bearing volume of the subject tank, of its places for shells those where one lies,
+/// in the tank's volume order: the HP points it shows (`ComponentHealth::shown`), its pool's size,
+/// and whether its crew member is knocked out (`Dead`). On a network client `NetCrew` writes every
+/// pool but a shell's, which is drawn full until it is lost.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct LiveState(Vec<LiveBox>);
 
@@ -1182,21 +1230,28 @@ pub(super) struct LiveVolume {
     health: &'static ComponentHealth,
     dead: Has<Dead>,
     crew: Has<CrewStation>,
-    ammo: Has<Ammo>,
+    ammo: Option<&'static Ammo>,
     function: Option<&'static FunctionRole>,
 }
 
 impl LiveState {
-    pub(super) fn read(volumes: &TankVolumes, query: &Query<LiveVolume>) -> Self {
+    pub(super) fn read(
+        volumes: &TankVolumes,
+        gate: Option<&WeaponGate>,
+        query: &Query<LiveVolume>,
+    ) -> Self {
+        let supply = gate.and_then(WeaponGate::shells);
+        let lies = |ammo: &Ammo| supply.is_some_and(|supply| supply.lies_in(ammo.0));
         Self(
             volumes
                 .iter()
                 .filter_map(|volume| query.get(volume).ok())
+                .filter(|volume| volume.ammo.is_none_or(lies))
                 .map(|volume| LiveBox {
                     name: volume.name.as_str().to_owned(),
                     role: if volume.crew {
                         Role::Crew
-                    } else if volume.ammo {
+                    } else if volume.ammo.is_some() {
                         Role::Ammo
                     } else if volume.function == Some(&FunctionRole::Engine) {
                         Role::Engine

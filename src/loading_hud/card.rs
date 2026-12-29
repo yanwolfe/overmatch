@@ -671,7 +671,7 @@ fn shown_kind<'a>(
 
 fn shown_pile<'a>(part: PilePart, gun: &MainGun, pictures: &'a Pictures) -> Option<Shown<'a>> {
     let pile = Pile::of(gun.racks.groups()[0].places);
-    let ready = gun.supply.ready();
+    let ready = gun.supply.ready(gun.racks);
     let hidden = pile.hidden(ready, gun.supply.refilling());
     match part {
         PilePart::Place(at) => {

@@ -28,7 +28,7 @@
 //!
 //! A shot that pays for the armour and empties a station's HP pool is the game working. A finding
 //! is a ray along which the FLOOR PROBE — the probe round of least capability, at the speed where
-//! its capability is the gate floor — puts a positive chord into a crew or ammunition volume before
+//! its capability is the gate floor — puts a positive chord into a crew box or a stowed shell before
 //! it stops: an effectively unarmoured route. Each one is measured against the whole gun list, each
 //! round driven through the same mechanism (§13.5's caliber gate: a big disc engages the rim of a
 //! small opening and pays for it, a small one flies through), reported with its admitting caliber,
@@ -48,6 +48,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use avian3d::prelude::RigidBody;
+use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
@@ -365,7 +366,7 @@ pub struct Report {
     /// How many walk errors each volume was blamed for.
     pub walk_error_volumes: BTreeMap<String, u64>,
     /// How many rays crossed each volume. The anti-vacuity evidence: a gate that never reached the
-    /// ammunition racks has not cleared them, it has ignored them.
+    /// stowed shells has not cleared them, it has ignored them.
     pub presence_census: BTreeMap<String, u64>,
     /// [`FuzzConfig::max_region_sweeps`] was reached — the region list is not exhaustive.
     pub sweeps_truncated: bool,
@@ -486,8 +487,9 @@ struct Spares {
     primitive: Entity,
 }
 
-/// An Avian world holding nothing but one tank of `kind` — the target the fuzzer and the fixture
-/// shots fire at.
+/// An Avian world holding nothing but one tank of `kind`, its usual shells in their racks — the
+/// target the fuzzer and the fixture shots fire at. A corridor to a crew box that a shell would close
+/// is a finding at the shell.
 ///
 /// Deliberately NOT `SimPlugin`: the fuzzer wants the tank's GEOMETRY at spawn pose, and every
 /// system that could move it (tracks, servos, gravity) is a source of nondeterminism the gate has no
@@ -538,6 +540,7 @@ pub(super) fn probe_world_posed(kind: &Kind, pose: Transform) -> Result<App, Str
         ),
     );
     world.flush();
+    (world.run_system_once(crate::tank::stowed::lay)).map_err(|error| error.to_string())?;
     let volume = world.spawn(Name::new("fuzz duplicate volume")).id();
     let primitive = world.spawn(Name::new("fuzz duplicate primitive")).id();
     world.insert_resource(ProbeTank(tank));
@@ -559,7 +562,7 @@ struct FuzzJob(FuzzConfig);
 #[derive(Resource, Default)]
 struct FuzzOutput(Report);
 
-/// A crew or ammunition volume — the things a corridor is a finding for.
+/// A crew box or a stowed shell — the things a corridor is a finding for.
 struct Target {
     name: String,
     kind: TargetKind,
@@ -1146,7 +1149,7 @@ fn run_fuzz(
         .collect();
     assert!(
         !targets.is_empty(),
-        "the tank declared no crew or ammunition volume — the fuzzer would be vacuous"
+        "the tank has no crew box and no shell — the fuzzer would be vacuous"
     );
 
     let pass = Pass {
@@ -1706,7 +1709,7 @@ pub fn render(report: &Report) -> String {
 
     let _ = writeln!(
         out,
-        "\n## Thinnest route to each crew / ammunition volume\n"
+        "\n## Thinnest route to each crew box and stowed shell\n"
     );
     let _ = writeln!(out, "| volume | cheapest axis cost (ref-mm) |");
     let _ = writeln!(out, "|---|---|");

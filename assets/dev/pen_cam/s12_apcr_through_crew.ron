@@ -1,4 +1,4 @@
-// s12_apcr_through_crew: s1's line with the sub-calibre round: it flies whole, meets the plate as its core and goes on through the driver station into the engine; the driver is knocked out while the gunner, the commander, one ammunition rack and the engine remain reduced
+// s12_apcr_through_crew: s1's line with the sub-calibre round: it flies whole, meets the plate as its core and goes on through the driver station into the engine; the driver is knocked out while the gunner, the commander, six stowed shells and the engine remain reduced
 // Recorded by the real march from `scenarios.ron` (`ballistics::pen_cam`); do not edit.
 // Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
 (
@@ -98,9 +98,14 @@
             strength: 66301.195,
             fragments: [
                 (
-                    end: (-0.7021246, 0.92294574, 1.0900002),
+                    end: (-0.778492, 1.1455412, -0.20650291),
                     strength: 55141.145,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_79",
+                            damage: 1723.1608,
+                        ),
+                    ],
                 ),
                 (
                     end: (-0.27708054, 0.6915631, 1.0900002),
@@ -118,9 +123,14 @@
                     hits: [],
                 ),
                 (
-                    end: (-0.82116604, 0.52752376, 1.0900002),
+                    end: (-0.85496235, 0.99751925, -0.4950328),
                     strength: 51057.492,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_78",
+                            damage: 1595.5466,
+                        ),
+                    ],
                 ),
                 (
                     end: (0.041143417, 1.007904, 1.0900002),
@@ -133,14 +143,9 @@
                     ],
                 ),
                 (
-                    end: (-0.9294338, 1.4022813, -1.1212368),
+                    end: (-1.0235968, 1.2531261, 1.0900002),
                     strength: 48348.22,
-                    hits: [
-                        (
-                            volume: "Ammo_L_1",
-                            damage: 1510.8818,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.45421028, 0.49500012, 0.41036844),
@@ -178,9 +183,14 @@
                     hits: [],
                 ),
                 (
-                    end: (-0.83009624, 0.49500012, 0.045042515),
+                    end: (-0.8536587, 0.8856678, -0.8082881),
                     strength: 40229.387,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_77",
+                            damage: 1257.1683,
+                        ),
+                    ],
                 ),
                 (
                     end: (0.30904484, 1.3861241, 1.0900002),
@@ -188,11 +198,11 @@
                     hits: [],
                 ),
                 (
-                    end: (-1.056406, 1.3689718, -1.1212368),
+                    end: (-1.1195154, 1.3321586, -0.76131725),
                     strength: 37502.92,
                     hits: [
                         (
-                            volume: "Ammo_L_1",
+                            volume: "Shell_17",
                             damage: 1171.9663,
                         ),
                     ],
@@ -237,11 +247,11 @@
                     ],
                 ),
                 (
-                    end: (-1.0112581, 1.541143, -1.1212368),
+                    end: (-1.0397348, 1.5584192, -0.89900017),
                     strength: 30536.205,
                     hits: [
                         (
-                            volume: "Ammo_L_1",
+                            volume: "Shell_24",
                             damage: 954.2564,
                         ),
                     ],
@@ -297,14 +307,9 @@
                     ],
                 ),
                 (
-                    end: (-1.1419592, 1.4787173, -1.1212368),
+                    end: (-1.4899998, 1.4951043, 0.19312286),
                     strength: 18000.168,
-                    hits: [
-                        (
-                            volume: "Ammo_L_1",
-                            damage: 562.50525,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.42030716, 0.49500012, -0.58550406),
@@ -327,24 +332,23 @@
                     hits: [],
                 ),
                 (
-                    end: (0.9000006, 0.56105447, 0.7540102),
+                    end: (0.48957157, 0.7688813, 0.10427427),
                     strength: 8985.476,
                     hits: [
                         (
                             volume: "Driver",
                             damage: 280.7961,
                         ),
+                        (
+                            volume: "Shell_71",
+                            damage: 280.7961,
+                        ),
                     ],
                 ),
                 (
-                    end: (-1.012372, 1.6751695, -1.1212368),
+                    end: (-1.0716181, 1.7750001, -0.6630373),
                     strength: 4867.2227,
-                    hits: [
-                        (
-                            volume: "Ammo_L_1",
-                            damage: 152.10071,
-                        ),
-                    ],
+                    hits: [],
                 ),
             ],
         ),
@@ -687,13 +691,6 @@
     ),
     doses: [
         (
-            volume: "Ammo_L_1",
-            line: 0.0,
-            field: 10.637515,
-            taken: 10638,
-            entered: None,
-        ),
-        (
             volume: "Commander",
             line: 0.0,
             field: 2.654498,
@@ -721,6 +718,48 @@
             taken: 4766,
             entered: None,
         ),
+        (
+            volume: "Shell_17",
+            line: 0.0,
+            field: 2.8648067,
+            taken: 2865,
+            entered: None,
+        ),
+        (
+            volume: "Shell_24",
+            line: 0.0,
+            field: 2.3326268,
+            taken: 2333,
+            entered: None,
+        ),
+        (
+            volume: "Shell_71",
+            line: 0.0,
+            field: 0.6863905,
+            taken: 686,
+            entered: None,
+        ),
+        (
+            volume: "Shell_77",
+            line: 0.0,
+            field: 3.0730782,
+            taken: 3073,
+            entered: None,
+        ),
+        (
+            volume: "Shell_78",
+            line: 0.0,
+            field: 3.9002252,
+            taken: 3900,
+            entered: None,
+        ),
+        (
+            volume: "Shell_79",
+            line: 0.0,
+            field: 4.212171,
+            taken: 4212,
+            entered: None,
+        ),
     ],
     consequences: [
         (
@@ -731,30 +770,6 @@
         ),
     ],
     components: [
-        (
-            name: "Ammo_L_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_L_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
         (
             name: "BowGunner",
             role: Crew,
@@ -814,6 +829,42 @@
             role: Module,
             count: 250,
             held: 250000,
+        ),
+        (
+            name: "Shell_17",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_24",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_71",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_77",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_78",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_79",
+            role: Ammo,
+            count: 10,
+            held: 10000,
         ),
         (
             name: "Smoke_Launcher_0",

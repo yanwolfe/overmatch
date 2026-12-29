@@ -187,7 +187,11 @@ TankSheet(versions: [1], varies: {}, shared: (
             gun: "kwk36_l56",
             fire_mode: Single(
                 stowage: [(round: "88mm_AP", count: (1, Derived("nominal gun design: one shell")))],
-                places: [(count: (1, Derived("nominal gun design: one place")), load_secs: (3.0, Unknown("nominal; nobody loads this gun")))],
+                shell: (radius: (0.05, Derived("nominal gun design: a shell a tenth of a metre through")), substance: "Ammunition"),
+                places: [(
+                    racks: ([(on: "Turret", places: [((-0.4, 0.0, 0.0), (0.4, 0.0, 0.0))])], Derived("nominal gun design: one place, across the turret")),
+                    load_secs: (3.0, Unknown("nominal; nobody loads this gun")),
+                )],
             ),
             fire: [],
             load: [],

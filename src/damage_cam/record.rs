@@ -47,7 +47,7 @@ use crate::ballistics::{
     PenetrationMarks, ShellPath, ShotDose, SpallMarks, SpallRay, VolumeCrossing, dose_units,
     energy_units, field_units, hp_before_rounding, pool_units_of,
 };
-use crate::damage::{Ammo, CrewStation, FunctionRole, TankKnockedOut, VolumeOf};
+use crate::damage::{Ammo, CookedOff, CrewStation, FunctionRole, TankKnockedOut, VolumeOf};
 #[cfg(test)]
 use crate::tank::{Muzzle, Weapon, rig_world_pose};
 use crate::tank::{Rig, ServoIndex, StreamedServoPose, TankRoot, TankServos, selected};
@@ -834,7 +834,7 @@ pub(crate) fn report_from(
         end,
         ..
     } = ledger;
-    let components = components(world, struck, log.dose);
+    let mut components = components(world, struck, log.dose);
     let (doses, mut consequences) = outcomes(
         world,
         struck,
@@ -845,6 +845,9 @@ pub(crate) fn report_from(
         &entered,
     );
     consequences.sort_by(|a, b| a.t.total_cmp(&b.t));
+    components.retain(|(entity, state)| {
+        world.get::<Ammo>(*entity).is_none() || doses.iter().any(|dose| dose.volume == state.name)
+    });
     // A crossing lists its volumes by identity; the record lists them in path order.
     plates.sort_by(|a, b| a.t.total_cmp(&b.t));
 
@@ -1233,12 +1236,12 @@ fn components(
 }
 
 /// Each component's dose from the encounter and, for one it emptied, its consequence, timed at the
-/// deposit that emptied it. `line` and `field` list the encounter's deposits, `entered` the
-/// `(volume, t, point, mark)` where the line reached a component (WORLD). The pool units lost and
-/// the emptying are the shot's own settles from the encounter's first mark on
-/// ([`ShotDose::settles`]). A mark's deposits, its line and its cones, all land before its one
-/// settle, so within a mark the pool has no order; the emptying deposit is the first, in path time,
-/// whose running total reaches what the box held at the mark.
+/// deposit that emptied it: a shell that burst cooked off, any other is lost. `line` and `field`
+/// list the encounter's deposits, `entered` the `(volume, t, point, mark)` where the line reached a
+/// component (WORLD). The pool units lost and the emptying are the shot's own settles from the
+/// encounter's first mark on ([`ShotDose::settles`]). A mark's deposits, its line and its cones,
+/// all land before its one settle, so within a mark the pool has no order; the emptying deposit is
+/// the first, in path time, whose running total reaches what the box held at the mark.
 fn outcomes(
     world: &World,
     struck: &StruckTank,
@@ -1305,7 +1308,7 @@ fn outcomes(
             consequences.push(Consequence {
                 t,
                 volume: state.name.clone(),
-                state: if world.get::<Ammo>(*entity).is_some() {
+                state: if world.get::<CookedOff>(*entity).is_some() {
                     ConsequenceState::Cookoff
                 } else {
                     ConsequenceState::Lost
@@ -1388,7 +1391,7 @@ fn name_of(world: &World, volume: Entity) -> String {
     format!("{node}/{}#{place}", found.substance)
 }
 
-/// A box's role, from its facets: crew, ammunition, the engine function, or a module.
+/// A box's role, from its facets: crew, a stowed shell, the engine function, or a module.
 fn role_of(world: &World, volume: Entity) -> Role {
     if world.get::<CrewStation>(volume).is_some() {
         Role::Crew

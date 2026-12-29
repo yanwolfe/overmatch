@@ -323,8 +323,8 @@ impl VolumeTable {
 /// The interval is HALF-OPEN, `[0, length)`. Parry reports a hit exactly at its maximum TOI, so two
 /// adjacent closed corridors would both claim a boundary sitting on their shared end; half-open
 /// gives that boundary exactly one owner. Hits at or past `length` are therefore not this
-/// corridor's, and a primitive left open at the end is [`WalkError::IncompleteCorridor`] — never a
-/// synthesized exit.
+/// corridor's, and a primitive left open at the end is [`WalkError::IncompleteCorridor`], never a
+/// synthesized exit; only [`walk_cut_disc`] reads on, and it names what the end cuts.
 #[derive(Clone, Debug, Default)]
 pub struct RayCorridor {
     /// WORLD position this corridor's local frame hangs off. Every other position here — including
@@ -1049,13 +1049,25 @@ struct Transition {
 }
 
 /// Walk one sample ray: reduce topology, build presence, integrate the union field, ε-weld the runs
-/// and emit the boundary events.
+/// and emit the boundary events. Every shell it opens closes inside the corridor, or the walk fails.
 pub fn walk_ray(
     sample: usize,
     corridor: &RayCorridor,
     volumes: &VolumeTable,
     laws: &WalkLaws,
 ) -> Result<RayWalk, WalkError> {
+    let (walked, unfinished) = walk_cut_ray(sample, corridor, volumes, laws)?;
+    unfinished.map_or(Ok(walked), Err)
+}
+
+/// [`walk_ray`] of a corridor whose end may cut material: a shell open there is present up to the
+/// end, and the [`WalkError::IncompleteCorridor`] beside the walk names it.
+fn walk_cut_ray(
+    sample: usize,
+    corridor: &RayCorridor,
+    volumes: &VolumeTable,
+    laws: &WalkLaws,
+) -> Result<(RayWalk, Option<WalkError>), WalkError> {
     if !corridor.length.is_finite() || corridor.length < 0.0 {
         return Err(WalkError::BadCorridor {
             sample,
@@ -1112,7 +1124,8 @@ pub fn walk_ray(
             .then(a.contact.cmp(&b.contact))
     });
 
-    let (intervals, transitions) = integrate_field(sample, corridor, &crossings, volumes)?;
+    let (intervals, transitions, unfinished) =
+        integrate_field(sample, corridor, &crossings, volumes)?;
     let (spans, cost) = canonical_spans(corridor, volumes, &transitions)?;
     let raw_runs = raw_runs(&spans);
 
@@ -1167,7 +1180,7 @@ pub fn walk_ray(
         })
         .collect();
 
-    Ok(RayWalk {
+    let walked = RayWalk {
         spans,
         runs,
         cost,
@@ -1175,19 +1188,27 @@ pub fn walk_ray(
         shells,
         events,
         layers,
-    })
+    };
+    Ok((walked, unfinished))
 }
 
+/// What [`integrate_field`] gives.
+type Integrated = (
+    Vec<(ShellKey, f64, f64)>,
+    Vec<Transition>,
+    Option<WalkError>,
+);
+
 /// Integrate the union field along `crossings` (sorted by exact `t`), opened on the corridor's
-/// declared initial presence: the per-shell presence intervals, in close order, and the
-/// transitions where the field's maximum factor steps. Every shell the field opens closes inside
-/// the corridor, or the walk fails.
+/// declared initial presence: the per-shell presence intervals, in close order, the transitions
+/// where the field's maximum factor steps, and the shells the corridor's end cuts, whose intervals
+/// end there without a transition ([`walk_cut_ray`]).
 fn integrate_field(
     sample: usize,
     corridor: &RayCorridor,
     crossings: &[Crossing],
     volumes: &VolumeTable,
-) -> Result<(Vec<(ShellKey, f64, f64)>, Vec<Transition>), WalkError> {
+) -> Result<Integrated, WalkError> {
     let mut field = Field {
         open: BTreeMap::new(),
         per_entity: BTreeMap::new(),
@@ -1291,15 +1312,19 @@ fn integrate_field(
         }
     }
 
-    if !field.open.is_empty() {
-        return Err(WalkError::IncompleteCorridor {
-            sample,
-            open: field.open.keys().copied().collect(),
-            length: corridor.length,
-        });
-    }
-
-    Ok((intervals, transitions))
+    let end = f64::from(corridor.length);
+    intervals.extend(
+        field
+            .open
+            .iter()
+            .map(|(&key, &open_at)| (key, open_at, end)),
+    );
+    let unfinished = (!field.open.is_empty()).then(|| WalkError::IncompleteCorridor {
+        sample,
+        open: field.open.keys().copied().collect(),
+        length: corridor.length,
+    });
+    Ok((intervals, transitions, unfinished))
 }
 
 /// The canonical spans over `[0, length)`, and their summed cost. Cut ONLY at factor changes, so
@@ -2302,12 +2327,27 @@ pub struct HandOff<'w> {
     pub at: Vec<f64>,
 }
 
-/// Walk every sample and associate their runs into crossing events.
+/// Walk every sample and associate their runs into crossing events. Every shell a sample opens
+/// closes inside the corridor, or the walk fails.
 pub fn walk_disc(
     corridor: &DiscCorridor,
     volumes: &VolumeTable,
     laws: &WalkLaws,
 ) -> Result<DiscWalk, WalkError> {
+    let (walked, unfinished) = walk_cut_disc(corridor, volumes, laws)?;
+    unfinished.map_or(Ok(walked), Err)
+}
+
+/// [`walk_disc`] of a corridor whose end may cut material: a shell open there is present up to the
+/// end, and the first sample's [`WalkError::IncompleteCorridor`] stands beside the walk.
+///
+/// An event clear of the cut is the one a longer corridor gives, but for what lies past the end: a
+/// run that starts there, or a primitive that a cut run meets only there.
+pub(super) fn walk_cut_disc(
+    corridor: &DiscCorridor,
+    volumes: &VolumeTable,
+    laws: &WalkLaws,
+) -> Result<(DiscWalk, Option<WalkError>), WalkError> {
     let k = corridor.samples.len();
     if k == 0 {
         return Err(WalkError::BadCorridor {
@@ -2326,8 +2366,9 @@ pub fn walk_disc(
     }
 
     let mut walks: Vec<RayWalk> = Vec::with_capacity(k);
+    let mut unfinished = None;
     for (index, sample) in corridor.samples.iter().enumerate() {
-        walks.push(walk_ray(
+        let (walked, cut) = walk_cut_ray(
             index,
             &RayCorridor {
                 anchor: corridor.anchor,
@@ -2339,7 +2380,9 @@ pub fn walk_disc(
             },
             volumes,
             laws,
-        )?);
+        )?;
+        walks.push(walked);
+        unfinished = unfinished.or(cut);
     }
 
     // Association: union-find over (sample, run). Longitudinal overlap alone is NOT the relation
@@ -2458,7 +2501,7 @@ pub fn walk_disc(
     }
     events.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.end.total_cmp(&b.end)));
 
-    Ok(DiscWalk {
+    let walked = DiscWalk {
         axis: corridor.axis,
         anchor: corridor.anchor,
         origin: corridor.origin,
@@ -2468,7 +2511,8 @@ pub fn walk_disc(
         length: corridor.length,
         walks,
         events,
-    })
+    };
+    Ok((walked, unfinished))
 }
 
 /// Where a disc's sample rays start and run: the corridor geometry an event's positions are read

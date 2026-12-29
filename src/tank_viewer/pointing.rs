@@ -331,7 +331,7 @@ fn name(
     };
     let shell = thing.shell.and_then(|place| racks.shell(kind, place));
     let (said, line) = match (shell, &kind.sheet().main_gun().feed) {
-        (Some((shell, group)), Feed::Shells { stowage, racks }) => {
+        (Some((shell, group)), Feed::Shells { stowage, racks, .. }) => {
             let name = (RoundRegistry::shipped().name(&stowage[shell].round))
                 .expect("the sheet's gate resolves every stowed round");
             let secs = racks.groups()[group].load.secs();
