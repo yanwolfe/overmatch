@@ -142,7 +142,7 @@ fn on_wheel(slot: u32, hub: vec3<f32>, rim: f32, at: vec3<f32>, normal: vec3<f32
     let sole = rim + contact_table.tanks[slot].gear.inner + contact_table.tanks[slot].gear.outer;
     let mud = contact_table.tanks[slot].mud.a;
     let far = thrown(slot, hub.y, hub.z);
-    // The tread, which the belt keeps wiping.
+    // The tread, which the belt keeps wiping down to a smear.
     let tread = smoothstep(rim - 0.05, rim - 0.01, from_hub)
         * smoothstep(0.6, 0.95, dot(normal.yz, at.yz) / max(from_hub, 1e-3));
     var lies: Lies;
@@ -162,7 +162,7 @@ fn on_wheel(slot: u32, hub: vec3<f32>, rim: f32, at: vec3<f32>, normal: vec3<f32
         (deep(mud) - sole) / sqrt(from_hub * from_hub + 0.0144), -1.0, 1.0)) / 3.14159265;
     lies.above = far.x;
     lies.ends = far.y;
-    lies.rubbed = tread;
+    lies.rubbed = 0.7 * tread;
     return lies;
 }
 
