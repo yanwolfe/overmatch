@@ -54,8 +54,8 @@ const STOPPED: f64 = 1e-4;
 /// immovable bodies closing on one another end too. It leaves a point closing by more than
 /// [`STOPPED`], the harder it is pressed and the freer that one is, which a light piece, or one struck
 /// far off its long axis, can be for its whole lot: by up to 7e-3 of the fastest in 2,072 recorded
-/// landings, one of which takes 39 J of the law's 50 (MEASURED on a port), and by up to 5e-2 beside a
-/// 50 g body in a million random ones (MEASURED).
+/// landings, one of which takes 39 J of the law's 50 (MEASURED on a port). Beside a body of a few kilograms
+/// or less in a tight gap it is more, up to 0.17, worth under 0.3 J (MEASURED on a port).
 const GIVES: f64 = 1e-9;
 
 /// Resolution: how far above [`GIVES`] the first solve starts and comes down, each time from the
