@@ -1,4 +1,4 @@
-// Looking at a tank: its layers, the section through it, what moves, the card of a part and the name at the mouse (`src/tank_viewer.rs`).
+// Looking at a tank: the buttons for the ways to, its layers, the section through it, what moves, the card of a part and the name at the mouse (`src/tank_viewer.rs`).
 // Lengths are UI pixels.
 (
     pointed: ("#3F3F3F", Taste("tank viewer: light added to what the mouse is on, enough to see its outline")),
@@ -6,6 +6,12 @@
     ground: ("#03080E", Taste("tank viewer: panels dark, like the strip")),
     quiet: ("#A9BAC4", Taste("tank viewer: what is second to read")),
     line: ("#46535C", Taste("tank viewer: the lines between a card's rows")),
+    views: (
+        gap_px: (12.0, Taste("views: to the button that resets the view")),
+        under_px: (16.0, Taste("views: clear of the strip")),
+        padding_px: (4.0, Taste("views: the ground round the buttons")),
+        side_padding_px: ((22.0, 8.0), Taste("views: room beside and over a button's word")),
+    ),
     tip: (
         ground_share: (0.86, Taste("name at the mouse: the tank behind it only just shows")),
         padding_px: ((10.0, 6.0), Taste("name at the mouse: room round it")),

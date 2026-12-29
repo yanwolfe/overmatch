@@ -1,5 +1,6 @@
 //! The section view: a plane that comes in from one side of the tank and takes away what closes it in, its
-//! armour, fittings, running gear and ammunition stowage. All else stands whole behind it.
+//! armour, fittings, running gear and ammunition stowage, and every piece of the armour view. All else stands
+//! whole behind it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -157,7 +158,8 @@ fn lay(
     };
     let reach = (drawn.iter())
         .filter(|(_, drawn, _)| {
-            let part = drawn.part(kind).filter(|_| drawn.when != When::Opened);
+            let own = matches!(drawn.when, When::Always | When::Closed);
+            let part = drawn.part(kind).filter(|_| own);
             part.is_some_and(|part| part.is_in(&[Layer::Armour, Layer::Gear]))
         })
         .map(|(mesh, _, bounds)| span(*out, at_rest(mesh), bounds))
@@ -191,6 +193,9 @@ struct Copies<M: Cuts>(HashMap<AssetId<M>, (Handle<M::Copy>, Vec4)>);
 
 /// Whether a mesh closes the tank in. A shell does not: it lies in what does.
 fn closes_in(drawn: &Drawn, kind: &Kind) -> bool {
+    if let When::Bare(_) = drawn.when {
+        return true;
+    }
     let closing = [Layer::Armour, Layer::Fittings, Layer::Gear, Layer::Shells];
     let shell = drawn.of.as_ref().and_then(|thing| thing.shell);
     shell.is_none() && drawn.part(kind).is_some_and(|part| part.is_in(&closing))

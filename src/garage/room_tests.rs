@@ -27,7 +27,6 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::ui::DefaultUiCamera;
 use bevy::window::{ExitSystems, PrimaryWindow, WindowCloseRequested, exit_on_all_closed};
 
-use super::armour::{Piece, Says, Shown};
 use super::building::{Building, Side};
 use super::eye::{Eye, EyeCamera};
 use super::room::{self, Room, in_file};
@@ -44,9 +43,11 @@ use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_s
 use crate::kind::words::Layer;
 use crate::kind::{Kind, Look, Looks, folder_file};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
+use crate::spec::VolumeSpec;
 use crate::tank_cut::{CutMaterial, TankCut};
 use crate::tank_slot::{self, Slot};
 use crate::tank_surface::TankSurfaceMaterial;
+use crate::tank_viewer::{Says, View, is_bare};
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
 use crate::track::gear_phase::fold;
 use crate::track::link_view::{BeltFrames, ShoeBelt};
@@ -353,8 +354,13 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         }
         assert!(lit > 1, "{}: {lit} of its things lit up", kind.id());
     }
-    *app.world_mut().resource_mut::<Shown>() = Shown::Armour;
+    *app.world_mut().resource_mut::<View>() = View::Armour;
     for_each_tank(&mut app, &mut check);
+    crate::tank_viewer::cut_to(app.world_mut(), THIRD);
+    app.update();
+    let tank = single::<With<OnStand>>(app.world_mut());
+    let last = kinds.last().expect("the lineup has tanks");
+    check(app.world_mut(), tank, last);
     for material in [
         std::any::type_name::<StandardMaterial>(),
         std::any::type_name::<TankSurfaceMaterial>(),
@@ -674,7 +680,7 @@ fn the_hand_turns_the_tank_draws_it_near_and_moves_it_along() {
     let world = app.world_mut();
     let fonts = world.resource::<crate::ui_font::UiFonts>().clone();
     (world.commands().spawn(Node::default()))
-        .with_children(|screen| super::spawn_switch(screen, &fonts));
+        .with_children(|screen| crate::tank_viewer::views(screen, &fonts));
     world.flush();
     let bare = world.spawn(super::BareRoom).id();
     let panel = world.spawn(ChildOf(bare)).id();
@@ -846,6 +852,7 @@ fn the_hand_turns_the_tank_draws_it_near_and_moves_it_along() {
             duration: std::time::Duration::ZERO,
             count: 1,
         });
+        world.flush();
     };
     let reset = word(world, "RESET VIEW");
     let moved = pose(world);
@@ -989,12 +996,13 @@ fn the_room_opens_on_the_side_the_player_looks_from() {
     }
 }
 
-/// Under ARMOUR the player sees the picked tank's main plates, every one, where they are on the tank, with
-/// the shade under them, and nothing else of it; the next tank they pick shows its own; under TANK the
-/// tank is back, whole. The label names the plate the mouse is on, and Total beside its figures is no less than
-/// they are, and there only where the line comes into the tank. Mutants: a tank left standing in its armour,
-/// plates of the tank before, a shade hidden with the tank, a line of sight read in the room's frame, the two
-/// figures of Total for each other, one of the line before.
+/// Under ARMOUR the player sees all the picked tank has outside for a round to meet, where it is on the tank as
+/// they left its turret, with the shade under it, and nothing else of it; the next tank they pick shows its own;
+/// under TANK the tank is back, whole. The label names the plate the mouse is on, and Total beside its figures is no
+/// less than they are, and there only where the line comes into the tank. Mutants: a tank left standing in its
+/// armour, plates of the tank before, running gear left out, a crew station that shows, a shade hidden with the tank,
+/// a line of sight read in the room's frame or past a turret at rest, the two figures of Total for each other, one
+/// of the line before.
 #[test]
 fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mouse() {
     let _lease = lease();
@@ -1010,7 +1018,7 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
     };
     (app.world_mut().commands())
         .spawn((super::BareRoom, window_wide))
-        .with_children(|screen| super::spawn_label(screen, &fonts));
+        .with_children(|screen| crate::tank_viewer::tip(screen, &fonts));
     let seen = |world: &mut World, tank: Entity| -> (usize, usize, usize) {
         let mut seen = (0, 0, 0);
         for node in under(world, tank) {
@@ -1018,7 +1026,7 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
             if !node.contains::<Mesh3d>() || !node.get::<InheritedVisibility>().unwrap().get() {
                 continue;
             }
-            if node.contains::<Piece>() {
+            if is_bare(node) {
                 seen.0 += 1;
             } else if node.contains::<Shade>() {
                 seen.1 += 1;
@@ -1028,61 +1036,59 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
         }
         seen
     };
-    *app.world_mut().resource_mut::<Shown>() = Shown::Armour;
+    *app.world_mut().resource_mut::<View>() = View::Armour;
     let lineup = app.world().resource::<Lineup>();
     let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
     for kind in &kinds {
-        app.world_mut().resource_mut::<Garage>().pick(kind);
-        app.update();
-        let main = (kind.sheet().volumes.values())
-            .filter(|volume| matches!(volume, crate::spec::VolumeSpec::MainArmour))
-            .count();
+        bring(&mut app, kind);
+        let geometry = kind.body().geometry();
+        let outside: Vec<_> = (geometry.ballistic_volumes.iter())
+            .map(|&node| &geometry.nodes[node])
+            .filter(|node| kind.words().piece(kind.id().year, &node.name).is_some())
+            .flat_map(|node| node.primitives.iter().map(move |part| (node, part)))
+            .collect();
         let world = app.world_mut();
         let tank = single::<With<OnStand>>(world);
         let (plates, shade, rest) = seen(world, tank);
-        assert!(plates >= main, "{}: {plates} of {main} plates", kind.id());
+        assert_eq!(plates, outside.len(), "{}: its plates", kind.id());
         assert_eq!((shade, rest), (1, 0), "{}: its shade alone", kind.id());
 
         let eye = single::<With<EyeCamera>>(world);
         let (camera, from) = (world.get::<Camera>(eye), world.get::<GlobalTransform>(eye));
         let (camera, from) = (camera.unwrap().clone(), *from.unwrap());
-        let stands = *world.get::<GlobalTransform>(tank).unwrap();
-        // What a line of sight meets first, by the colliders a round is marched against.
+        // Where each node of the tank stands now.
+        let mut stands = HashMap::new();
+        for node in under(world, tank) {
+            let node = world.entity(node);
+            if let Some(name) = node.get::<Name>()
+                && !node.contains::<Mesh3d>()
+            {
+                stands.insert(name.to_string(), *node.get::<GlobalTransform>().unwrap());
+            }
+        }
+        // How far along a line of sight it meets a part of `node`, by the collider a round is marched against.
+        let meets = |node: &str, part: &crate::bake::MeshGeometry, line: Ray3d| {
+            let (_, turned, at) = stands[node].to_scale_rotation_translation();
+            let (from, along) = (line.origin, *line.direction);
+            let hit = (part.trimesh_collider()).cast_ray(at, turned, from, along, 100.0, false);
+            hit.map(|(far, _)| far)
+        };
         let first = |line: Ray3d| {
-            let geometry = kind.body().geometry();
-            (geometry.ballistic_volumes.iter())
-                .map(|&node| &geometry.nodes[node])
-                .filter(|node| {
-                    let volume = &kind.sheet().volumes[&node.name];
-                    matches!(volume, crate::spec::VolumeSpec::MainArmour)
-                })
-                .flat_map(|node| node.primitives.iter().map(move |part| (node, part)))
+            (outside.iter())
                 .filter_map(|(node, part)| {
-                    let at = stands.transform_point(node.root_position);
-                    let turned = stands.rotation() * node.root_rotation;
-                    let (from, along) = (line.origin, *line.direction);
-                    let hit = (part.trimesh_collider())
-                        .cast_ray(at, turned, from, along, 100.0, false)?;
-                    let (spot, _) = kind.words().plate(kind.id().year, &node.name);
-                    Some((hit.0, &*kind.words().part(&spot.part).name))
+                    let far = meets(&node.name, part, line)?;
+                    let (spot, _) = kind.words().piece(kind.id().year, &node.name)?;
+                    Some((far, &*kind.words().part(&spot.part).name))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, name)| name)
         };
         // Whether it meets a compartment.
         let comes_in = |line: Ray3d| {
-            let geometry = kind.body().geometry();
             let mut air = (kind.sheet().compartments.keys())
                 .map(|name| &geometry.nodes[geometry.by_name[name]])
                 .flat_map(|node| node.primitives.iter().map(move |part| (node, part)));
-            air.any(|(node, part)| {
-                let at = stands.transform_point(node.root_position);
-                let turned = stands.rotation() * node.root_rotation;
-                let (from, along) = (line.origin, *line.direction);
-                (part.trimesh_collider())
-                    .cast_ray(at, turned, from, along, 100.0, false)
-                    .is_some()
-            })
+            air.any(|(node, part)| meets(&node.name, part, line).is_some())
         };
         // The mouse on a grid over the window.
         let size = camera
@@ -1132,13 +1138,26 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
         assert!(read.len() > 2, "{}: the mouse met {read:?}", kind.id());
         assert!(totals > 2, "{}: no line comes in", kind.id());
     }
-    *app.world_mut().resource_mut::<Shown>() = Shown::Tank;
+    *app.world_mut().resource_mut::<View>() = View::Tank;
     app.update();
     let world = app.world_mut();
     let tank = single::<With<OnStand>>(world);
     let (plates, shade, rest) = seen(world, tank);
     assert_eq!((plates, shade), (0, 1), "the armour is put away");
     assert!(rest > 1, "the tank is back");
+}
+
+/// Set `kind` down with its turret off the hull's own way, and take the mouse out of the window: what it is on has
+/// a light over it, one more mesh.
+fn bring(app: &mut App, kind: &Kind) {
+    app.world_mut().resource_mut::<Garage>().pick(kind);
+    app.update();
+    let world = app.world_mut();
+    crate::tank_viewer::lay(world, 40.0, 0.0); // Fixture.
+    let window = single::<With<PrimaryWindow>>(world);
+    (world.get_mut::<Window>(window).expect("a window")).set_cursor_position(None);
+    app.update();
+    app.update();
 }
 
 /// The inside of one tank is held at a time, and none once the player leaves for a battle: a card short of
@@ -1349,14 +1368,12 @@ fn until_there(app: &mut App, insides: &HashSet<String>) {
     }
 }
 
-/// The label measures a tank at rest, so the plates it lights up stand at rest too, those on a joint of the
-/// inside with them, however the player left the turret; under TANK the turret stands as they left it, its gun
-/// held up where the hull is in its way. The section stays where they put it as the turret turns, and the next
-/// tank comes straight. Mutants: plates that turn with the turret, a plate put elsewhere on the joint it rides
-/// on, a turret put back for good, a gun in the hull, a plane that goes by the turned turret, a stance that goes
-/// on to the next tank.
+/// The player lays the turret, and under ARMOUR it stands as they left it, its gun held up where the hull is in its
+/// way, with what rides on a joint of the inside. The section stays where they put it as the turret turns, and the
+/// next tank comes straight. Mutants: plates that stay at rest, a plate put elsewhere on the joint it rides on, a gun
+/// in the hull, a plane that goes by the turned turret, a stance that goes on to the next tank.
 #[test]
-fn the_armour_stands_at_rest_however_the_turret_was_left() {
+fn the_armour_stands_as_the_turret_was_left() {
     let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
@@ -1365,8 +1382,8 @@ fn the_armour_stands_at_rest_however_the_turret_was_left() {
         app.update();
         app.update();
     };
-    let show = |app: &mut App, what: Shown| {
-        *app.world_mut().resource_mut::<Shown>() = what;
+    let show = |app: &mut App, what: View| {
+        *app.world_mut().resource_mut::<View>() = what;
         settle(app);
     };
     let lay = |app: &mut App, traverse: f32, elevation: f32| {
@@ -1375,9 +1392,9 @@ fn the_armour_stands_at_rest_however_the_turret_was_left() {
     };
     let plates = |app: &mut App| -> HashMap<Entity, Affine3A> {
         let world = app.world_mut();
-        let mut plates = world.query_filtered::<(Entity, &GlobalTransform), With<Piece>>();
-        let stand = |(plate, stands): (Entity, &GlobalTransform)| (plate, stands.affine());
-        plates.iter(world).map(stand).collect()
+        let mut meshes = world.query_filtered::<(EntityRef, &GlobalTransform), With<Mesh3d>>();
+        let plates = (meshes.iter(world)).filter(|(mesh, _)| is_bare(*mesh));
+        (plates.map(|(plate, stands)| (plate.id(), stands.affine()))).collect()
     };
     let lie_as = |now: &HashMap<Entity, Affine3A>, before: &HashMap<Entity, Affine3A>| {
         let mut plates = now.iter();
@@ -1388,11 +1405,32 @@ fn the_armour_stands_at_rest_however_the_turret_was_left() {
     for kind in &tanks {
         let id = kind.id();
         app.world_mut().resource_mut::<Garage>().pick(kind);
-        show(&mut app, Shown::Armour);
+        show(&mut app, View::Tank);
+        let geometry = kind.body().geometry();
         let rest = plates(&mut app);
         assert!(!rest.is_empty(), "{id}: no plates");
-        show(&mut app, Shown::Tank);
-        assert!(lie_as(&plates(&mut app), &rest), "{id} comes straight");
+        let tank = single::<With<OnStand>>(app.world_mut());
+        let world = app.world();
+        let stands = world
+            .get::<GlobalTransform>(tank)
+            .expect("it stands")
+            .affine();
+        for (&plate, stood) in &rest {
+            let node = world
+                .get::<ChildOf>(plate)
+                .expect("it hangs in the tank")
+                .parent();
+            let node = world
+                .get::<Name>(node)
+                .expect("a node has its name")
+                .as_str();
+            if !matches!(kind.sheet().volumes[node], VolumeSpec::MainArmour) {
+                continue; // A sprocket is turned to its belt.
+            }
+            let node = &geometry.nodes[geometry.by_name[node]];
+            let at = Affine3A::from_rotation_translation(node.root_rotation, node.root_position);
+            assert!(stood.abs_diff_eq(stands * at, 1e-3), "{id} comes straight");
+        }
         open_up(&mut app, kind);
         settle(&mut app);
         assert!(lie_as(&plates(&mut app), &rest), "{id}: a plate moved");
@@ -1404,17 +1442,13 @@ fn the_armour_stands_at_rest_however_the_turret_was_left() {
             cuts.into_values().next().expect("it is cut").plane
         };
         let laid = plane(&mut app);
+        show(&mut app, View::Armour);
         lay(&mut app, 90.0, 5.0);
         let turned = plates(&mut app);
         assert!(!lie_as(&turned, &rest), "{id}: the turret turns");
+        show(&mut app, View::Tank);
         assert_eq!(plane(&mut app), laid, "{id}: the plane stays");
-        show(&mut app, Shown::Armour);
-        assert!(lie_as(&plates(&mut app), &rest), "{id}: it is at rest");
-        show(&mut app, Shown::Tank);
-        assert!(
-            lie_as(&plates(&mut app), &turned),
-            "{id}: the turret is as left"
-        );
+        assert!(lie_as(&plates(&mut app), &turned), "{id}: it stays as left");
 
         let points_up = |app: &mut App| {
             let gun = gun(kind).expect("a tank of the lineup has a gun");

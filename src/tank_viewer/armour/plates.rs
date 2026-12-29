@@ -1,14 +1,15 @@
-//! A tank's main plates as bodies a line can pass, and the air they close in, in the tank's own frame, as
-//! it stands at rest. The plates are the shapes the game's damage model reads, and a line meets them as a
-//! round's march does ([`Body::passages`]), so what a player measures is what a round meets.
+//! What a tank has outside as bodies a line can pass, and the air it closes in, in the tank's own frame. The
+//! bodies are the shapes the game's damage model reads, and a line meets them as a round's march does
+//! ([`Body::passages`]), so what a player measures is what a round meets.
 
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
 
+use super::Class;
 use crate::ballistics::{Body, Passage, Shape, VolumeMaterial, passages};
+use crate::kind::words::Spot;
 use crate::kind::{Kind, words};
-use crate::spec::VolumeSpec;
 use crate::substances::SubstanceRegistry;
 
 /// Resolution: metres under which a line that starts on a face starts in the steel behind it: far over
@@ -18,20 +19,31 @@ const APART: f32 = 1e-5;
 /// in the room.
 const REACH: f32 = 60.0;
 
-/// One piece of steel: a closed shell, or several that may overlap (the bake's manifold gate).
+/// One piece of armour, or of what else a round meets outside: a closed shell, or several that may overlap
+/// (the bake's manifold gate).
 pub(super) struct Plate {
-    /// Of the tank's model.
+    pub(super) class: Class,
+    /// Of the tank's model, and its part there.
     pub(super) node: String,
+    pub(super) spot: Spot,
+    /// Its row in `materials.ron`.
+    pub(super) substance: String,
     /// What a player reads it is called, and what it is made of.
     pub(super) name: String,
     pub(super) steel: String,
     body: Body,
 }
 
+/// A compartment.
+pub(super) struct Air {
+    pub(super) node: String,
+    shape: Shape,
+}
+
+/// As they stand at rest until [`Self::stand`] tells otherwise.
 pub(super) struct Plates {
     pub(super) steel: Vec<Plate>,
-    /// The tank's compartments.
-    pub(super) air: Vec<Shape>,
+    pub(super) air: Vec<Air>,
 }
 
 /// What a line passes until it is in the tank.
@@ -48,22 +60,23 @@ impl Plates {
     pub(super) fn of(kind: &Kind) -> Self {
         let (geometry, sheet) = (kind.body().geometry(), kind.sheet());
         let substances = SubstanceRegistry::shipped_static();
-        let nodes = geometry
-            .ballistic_volumes
-            .iter()
-            .map(|&at| &geometry.nodes[at]);
-        let main = nodes.filter(|node| matches!(sheet.volumes[&node.name], VolumeSpec::MainArmour));
-        let plates = main.flat_map(|node| {
+        let nodes = (geometry.ballistic_volumes.iter()).map(|&at| &geometry.nodes[at]);
+        let outside = nodes.filter_map(|node| Some((node, Class::of(kind, &node.name)?)));
+        let plates = outside.flat_map(|(node, class)| {
             node.primitives.iter().map(move |part| {
                 let substance = (part.substance.as_ref())
                     .expect("a volume of the sheet wears the registry's substances alone");
-                let steel = words::steel(&substance.name)
-                    .expect("`Words::fit` refuses a main plate of a steel without a word");
-                let (words, year) = (kind.words(), kind.id().year);
-                let (spot, _) = words.plate(year, &node.name);
+                let steel = words::matter(&substance.name)
+                    .expect("`Words::fit` refuses a volume outside of a matter without a word");
+                let words = kind.words();
+                let (spot, _) = (words.piece(kind.id().year, &node.name))
+                    .expect("what is outside is a part of the tank");
                 Plate {
+                    class,
                     node: node.name.clone(),
                     name: words.part(&spot.part).name.clone(),
+                    spot,
+                    substance: substance.name.clone(),
                     steel: steel.into(),
                     body: Body {
                         shape: Shape::of(part, node),
@@ -73,18 +86,43 @@ impl Plates {
                 }
             })
         });
-        let air = (sheet.compartments.keys())
-            .flat_map(|name| Shape::all(&geometry.nodes[geometry.by_name[name]]));
+        let air = (sheet.compartments.keys()).flat_map(|name| {
+            let shapes = Shape::all(&geometry.nodes[geometry.by_name[name]]);
+            shapes.map(move |shape| Air {
+                node: name.clone(),
+                shape,
+            })
+        });
         Self {
             steel: plates.collect(),
             air: air.collect(),
         }
     }
 
+    /// Stand each piece and each compartment where its node is, in the tank's own frame; whether one has moved.
+    pub(super) fn stand(
+        &mut self,
+        steel: impl IntoIterator<Item = Transform>,
+        air: impl IntoIterator<Item = Transform>,
+    ) -> bool {
+        let steel = (self.steel.iter_mut().map(|plate| &mut plate.body.shape)).zip(steel);
+        let air = (self.air.iter_mut().map(|air| &mut air.shape)).zip(air);
+        steel.chain(air).fold(false, |moved, (shape, at)| {
+            let stood = (shape.position, shape.rotation);
+            (shape.position, shape.rotation) = (at.translation, at.rotation);
+            moved || stood != (at.translation, at.rotation)
+        })
+    }
+
     /// Every passage of `line` ahead of its origin, each with its plate's place here, in the order it goes
-    /// into them.
-    pub(super) fn along(&self, line: Ray3d) -> Vec<(usize, Passage)> {
+    /// into them; of the plates that are `there` alone.
+    pub(super) fn along(
+        &self,
+        line: Ray3d,
+        there: impl Fn(&Plate) -> bool,
+    ) -> Vec<(usize, Passage)> {
         let mut passages: Vec<_> = (self.steel.iter().enumerate())
+            .filter(|(_, plate)| there(plate))
             .flat_map(|(nth, plate)| {
                 let through = plate.body.passages(line, REACH).into_iter();
                 through.map(move |passage| (nth, passage))
@@ -136,7 +174,7 @@ impl Plates {
     /// it. So a compartment's bound may lie anywhere in the plate that closes it in and changes no number.
     fn inside(&self, line: Ray3d, steel: &[Passage]) -> Option<f32> {
         let air: Vec<_> = (self.air.iter())
-            .flat_map(|air| air.spans(line, REACH))
+            .flat_map(|air| air.shape.spans(line, REACH))
             .collect();
         let holds = |at: f32, (from, to): (f32, f32)| from <= at + APART && at + APART < to;
         let mut at = 0.0;
@@ -180,9 +218,15 @@ impl Plate {
     }
 }
 
+impl Air {
+    pub(super) fn shape(&self) -> &Shape {
+        &self.shape
+    }
+}
+
 /// Fixture: blocks, each `size` metres wide, high and deep, its middle at `at`, as one shape.
 #[cfg(test)]
-pub(super) fn blocks(blocks: &[(Vec3, Vec3)]) -> Shape {
+fn blocks(blocks: &[(Vec3, Vec3)]) -> Shape {
     let (mut positions, mut indices) = (Vec::new(), Vec::new());
     for &(size, at) in blocks {
         let (corners, triangles) = avian3d::parry::shape::Cuboid::new(size / 2.0).to_trimesh();
@@ -201,15 +245,30 @@ pub(super) fn blocks(blocks: &[(Vec3, Vec3)]) -> Shape {
 
 /// Fixture: one plate of [`blocks`].
 #[cfg(test)]
-pub(super) fn slabs(of: &[(Vec3, Vec3)]) -> Plate {
+fn slabs(of: &[(Vec3, Vec3)]) -> Plate {
     Plate {
+        class: Class::Main,
         node: "Fixture".into(),
+        spot: Spot {
+            part: "Fixture".into(),
+            piece: 0,
+        },
+        substance: "Fixture".into(),
         name: "Fixture".into(),
         steel: "steel".into(),
         body: Body {
             shape: blocks(of),
             material: VolumeMaterial::fixture(1000.0),
         },
+    }
+}
+
+/// Fixture: a compartment of one block.
+#[cfg(test)]
+pub(super) fn room(size: Vec3, at: Vec3) -> Air {
+    Air {
+        node: "Fixture".into(),
+        shape: blocks(&[(size, at)]),
     }
 }
 
@@ -296,7 +355,7 @@ mod tests {
             ],
             air: Vec::new(),
         };
-        let passed = plates.along(line(vec3(0.3, 0.2, 3.0), vec3(0.3, 0.2, 0.0)));
+        let passed = plates.along(line(vec3(0.3, 0.2, 3.0), vec3(0.3, 0.2, 0.0)), |_| true);
         let order: Vec<usize> = passed.iter().map(|(plate, _)| *plate).collect();
         assert_eq!(order, [1, 0]);
         assert!(passed[0].1.leaves < passed[1].1.enters);
@@ -319,9 +378,12 @@ mod tests {
             let (far, wall) = (-1.0, slabs(&[wide(0.1, 0.0)]));
             let mut plates = Plates {
                 steel: vec![slabs(&[wide(0.05, -0.5)]), wall, slabs(&[wide(0.02, 0.5)])],
-                air: vec![blocks(&[wide(bound - far, bound.midpoint(far))])],
+                air: vec![{
+                    let (size, at) = wide(bound - far, bound.midpoint(far));
+                    room(size, at)
+                }],
             };
-            let way = |plates: &Plates, line| plates.way(line, &plates.along(line));
+            let way = |plates: &Plates, line| plates.way(line, &plates.along(line, |_| true));
             let near = |plates: &Plates, line, plain: f32, seen: f32| {
                 let way = way(plates, line).expect("the line comes in");
                 let off = (way.plain - plain).abs().max((way.seen - seen).abs());
@@ -354,17 +416,17 @@ mod tests {
                 slab(vec3(20.0, 20.0, 0.1), Vec3::ZERO),
                 slab(vec3(0.4, 0.4, 0.4), vec3(0.0, 0.0, -1.0)),
             ],
-            air: vec![blocks(&[(vec3(20.0, 20.0, 4.0), vec3(0.0, 0.0, -4.0))])],
+            air: vec![room(vec3(20.0, 20.0, 4.0), vec3(0.0, 0.0, -4.0))],
         };
         // Down at 45 degrees, into the block's front 0.05 m over its lower edge and out below.
         let clips = vec3(0.0, -0.15, -0.8);
         let line = line(clips + vec3(0.0, 2.8, 2.8), clips);
-        let way = (plates.way(line, &plates.along(line))).expect("the line comes in");
+        let way = (plates.way(line, &plates.along(line, |_| true))).expect("the line comes in");
         let grazed = 0.05 * 2.0_f32.sqrt();
         assert!((way.plain - (0.1 + grazed)).abs() < 1e-4, "{way:?}");
     }
 
-    /// Every main plate of every tank a player can pick reads a thickness from a line drawn at it from
+    /// Every piece of every tank a player can pick reads a thickness from a line drawn at it from
     /// outside, never more than the steel straight in: a plate whose shape a line could not pass would
     /// leave a hole in the armour view. Mutant: a plate built with its faces turned inwards.
     #[test]
@@ -383,7 +445,7 @@ mod tests {
                     let outwards = (b - a).cross(c - a).normalize();
                     let on_it = (a + b + c) / 3.0;
                     let line = line(on_it + outwards * 0.001, on_it);
-                    let mut passed = plates.along(line).into_iter();
+                    let mut passed = plates.along(line, |_| true).into_iter();
                     let (_, own) = passed.find(|(plate, _)| *plate == nth)?;
                     (own.enters < 0.002).then_some((line, own))
                 });

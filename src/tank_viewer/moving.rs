@@ -2,7 +2,7 @@
 //! engine at a button, and one shot.
 //!
 //! Where the turret, the gun and its barrel turn and slide is the sheet's. All else rides on the joints that
-//! `<tank>.inside.ron` writes ([`Moving`]). A hidden tank stands at rest, as what shows in its place does.
+//! `<tank>.inside.ron` writes ([`Moving`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -456,17 +456,14 @@ fn bind(
 
 fn pass(
     time: Res<Time>,
-    tanks: Query<(&Kind, &Visibility, Has<Hung>), With<Viewed>>,
+    tanks: Query<(&Kind, Has<Hung>), With<Viewed>>,
     insides: Res<Insides>,
     mut motion: ResMut<Motion>,
     mut opening: ResMut<Opening>,
 ) {
-    let Some((kind, visibility, is_hung)) = tanks.iter().next() else {
+    let Some((kind, is_hung)) = tanks.iter().next() else {
         return; // It has just gone.
     };
-    if *visibility == Visibility::Hidden {
-        return;
-    }
     let moving = &insides.of(kind).moving;
     motion.pass(time.delta_secs(), kind, moving, is_hung);
     let ajar = motion.hatches || motion.stance.lids.values().any(|&lid| lid > 0.0);
@@ -475,14 +472,8 @@ fn pass(
     }
 }
 
-fn stand(
-    motion: Res<Motion>,
-    tanks: Query<&Visibility, (With<Viewed>, Without<Joint>)>,
-    mut joints: Query<(&Joint, &mut Transform, &mut Visibility)>,
-) {
-    let rest = Stance::default();
-    let hidden = tanks.iter().any(|tank| *tank == Visibility::Hidden);
-    let stance = if hidden { &rest } else { &motion.stance };
+fn stand(motion: Res<Motion>, mut joints: Query<(&Joint, &mut Transform, &mut Visibility)>) {
+    let stance = &motion.stance;
     for (joint, mut stands, mut visibility) in &mut joints {
         stands.set_if_neq(joint.at(stance));
         if let Some(lid) = &joint.follows.off {

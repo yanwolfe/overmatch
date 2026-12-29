@@ -13,7 +13,7 @@ use bevy::ui::{ComputedUiRenderTargetInfo, UiScale, UiTransform, Val2};
 use super::inside::Racks;
 use super::look::{self, colour};
 use super::section::{Cut, Plane, Sectioned};
-use super::{Drawn, Thing, Viewed, card};
+use super::{Drawn, Thing, View, Viewed, armour, card};
 use crate::kind::Kind;
 use crate::render_policy::VisualScope;
 use crate::rounds::RoundRegistry;
@@ -33,6 +33,8 @@ pub(crate) struct Sight(pub(crate) Option<Look>);
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Look {
     pub(crate) line: Ray3d,
+    /// Level, the way the eye faces: a line straight down has no way of its own.
+    pub(crate) ahead: Vec3,
     /// Where the mouse is, the window's logical pixels.
     pub(crate) mouse: Vec2,
 }
@@ -66,7 +68,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                point.run_if(resource_changed::<Sight>),
+                point.run_if(resource_changed::<Sight>.or_else(resource_changed::<View>)),
                 name.run_if(resource_changed::<Pointed>),
                 follow,
             )
@@ -86,7 +88,7 @@ pub(super) fn plugin(app: &mut App) {
 
 /// Finds what of the tank on view a line meets first.
 #[derive(SystemParam)]
-struct Cast<'w, 's> {
+pub(super) struct Cast<'w, 's> {
     meshes: MeshRayCast<'w, 's>,
     tanks: Query<'w, 's, &'static Kind, With<Viewed>>,
     plane: Res<'w, Plane>,
@@ -156,13 +158,23 @@ fn on_belt(kind: &Kind, frames: &BeltFrames, stands: Affine3A, line: Ray3d) -> O
     met.min_by(f32::total_cmp)
 }
 
-fn point(sight: Res<Sight>, mut cast: Cast, mut pointed: ResMut<Pointed>) {
-    let thing = sight.0.and_then(|look| cast.first(look.line));
-    pointed.set_if_neq(Pointed(thing));
+/// What the mouse is on in the tank as it is drawn. In the armour view the label reads it off the steel.
+pub(super) fn point(
+    (sight, view): (Res<Sight>, Res<View>),
+    mut cast: Cast,
+    mut pointed: ResMut<Pointed>,
+) {
+    if *view == View::Tank {
+        let thing = sight.0.and_then(|look| cast.first(look.line));
+        pointed.set_if_neq(Pointed(thing));
+    }
 }
 
-/// Open the card of what is clicked. A click past the tank leaves the open one.
-fn pick(pick: On<Pick>, mut cast: Cast, mut open: ResMut<card::Open>) {
+/// Open the card of what is clicked in the tank as it is drawn. A click past the tank leaves the open one.
+fn pick(pick: On<Pick>, view: Res<View>, mut cast: Cast, mut open: ResMut<card::Open>) {
+    if *view != View::Tank {
+        return;
+    }
     if let Some(thing) = cast.first(pick.0) {
         open.set_if_neq(card::Open::at(thing.spot.part));
     }
@@ -285,8 +297,10 @@ struct Tip;
 #[derive(Component)]
 struct TipLine;
 
-/// The name of what the mouse is on, beside it. The last child of the screen, so that it lies over the rest.
+/// The name of what the mouse is on, beside it, and the armour's label. The last of the screen's children, so
+/// that they lie over the rest.
 pub(crate) fn tip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    armour::label(screen, fonts);
     let look = &look::get().tip;
     let padding = look.padding_px.0.0;
     screen
@@ -353,9 +367,9 @@ fn name(
     }
 }
 
-/// Keep the name beside the mouse.
+/// Keep the name beside the mouse. Armour has its label there.
 fn follow(
-    (sight, pointed): (Res<Sight>, Res<Pointed>),
+    (sight, pointed, view): (Res<Sight>, Res<Pointed>, Res<View>),
     ui_scale: Res<UiScale>,
     mut tips: Query<
         (
@@ -371,7 +385,7 @@ fn follow(
     let look = &look::get().tip;
     let mouse = sight
         .0
-        .filter(|_| pointed.0.is_some())
+        .filter(|_| pointed.0.is_some() && *view == View::Tank)
         .map(|look| look.mouse);
     for (tip, screen, mut place, mut visibility) in &mut tips {
         let Some(mouse) = mouse else {
@@ -395,25 +409,25 @@ fn follow(
 }
 
 /// Where a label at the mouse finds its place, UI pixels.
-pub(crate) struct Beside {
-    pub(crate) mouse: Vec2,
+pub(super) struct Beside {
+    pub(super) mouse: Vec2,
     /// The label's own.
-    pub(crate) size: Vec2,
+    pub(super) size: Vec2,
     /// The window's lower right corner, less what lies over it there.
-    pub(crate) free: Vec2,
+    pub(super) free: Vec2,
     /// Between the mouse and the label.
-    pub(crate) off: Vec2,
+    pub(super) off: Vec2,
     /// Kept from the window's edges.
-    pub(crate) edge: f32,
+    pub(super) edge: f32,
     /// How much room to spare on the right it wants, once on the left, before it goes back.
-    pub(crate) steady: f32,
+    pub(super) steady: f32,
 }
 
 impl Beside {
     /// The label's upper left corner: right of the mouse and under it; on the left where there is no room
     /// on the right, until there is some to spare, so that it does not jump back and forth; and over the
     /// mouse where there is none under it.
-    pub(crate) fn stands(&self, on_the_left: &mut bool) -> Vec2 {
+    pub(super) fn stands(&self, on_the_left: &mut bool) -> Vec2 {
         let (after, before) = (self.mouse + self.off, self.mouse - self.off - self.size);
         let spare = self.free - self.edge - self.size - after;
         if spare.x < 0.0 {

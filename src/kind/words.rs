@@ -1,5 +1,5 @@
 //! What a player reads of a tank's parts (`assets/<tank>/<tank>.words.ron`, one text for all its years) and
-//! of steels (`assets/materials/words.ron`). The client shows them; the server reads them as the first gate
+//! of what they are made of (`assets/materials/words.ron`). The client shows them; the server reads them as the first gate
 //! that can refuse a fault. Neither is in a digest of `net::compatibility`: no word is part of the game's
 //! rules.
 
@@ -175,8 +175,8 @@ fn figure(name: &str, sheet: &TankSpec) -> Option<String> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Materials {
-    /// What a player reads a plate is made of, by its row in `materials.ron`.
-    steels: KeyedMap<String>,
+    /// What a player reads a piece is made of, by its row in `materials.ron`.
+    matters: KeyedMap<String>,
 }
 
 static MATERIALS: LazyLock<Materials> = LazyLock::new(|| {
@@ -189,17 +189,17 @@ impl Materials {
     /// Refuses a word the font cannot draw, and one for no hard row of `substances`.
     fn parse(text: &str, substances: &SubstanceRegistry) -> Result<Self, String> {
         let materials: Self = ron::de::from_str(text).map_err(|err| err.to_string())?;
-        for (name, word) in &materials.steels.0 {
+        for (name, word) in &materials.matters.0 {
             legible(word)?;
-            (substances.hard(name)).map_err(|fault| format!("steels[{name:?}]: {fault}"))?;
+            (substances.hard(name)).map_err(|fault| format!("matters[{name:?}]: {fault}"))?;
         }
         Ok(materials)
     }
 }
 
-/// What a player reads a plate of the substance `name` is made of; `None` where the file has no word.
-pub(crate) fn steel(name: &str) -> Option<&'static str> {
-    MATERIALS.steels.0.get(name).map(String::as_str)
+/// What a player reads a piece of the substance `name` is made of; `None` where the file has no word.
+pub(crate) fn matter(name: &str) -> Option<&'static str> {
+    MATERIALS.matters.0.get(name).map(String::as_str)
 }
 
 /// Refuses a word that shows nothing, and one the game's font cannot draw.
@@ -287,15 +287,14 @@ impl Words {
         })
     }
 
-    /// Where the main plate `node` belongs, and the nodes of its piece, itself among them.
-    pub(crate) fn plate(&self, year: u16, node: &str) -> (Spot, &[String]) {
-        (self.pieces(year))
-            .find(|(_, piece)| piece.iter().any(|of| of == node))
-            .expect("`fit` refuses a tank with a main plate in no piece")
+    /// Where `node` belongs, and the nodes of its piece, itself among them. `None` for a volume no one sees from
+    /// outside: main and external armour is a part of the tank ([`Self::fit`]).
+    pub(crate) fn piece(&self, year: u16, node: &str) -> Option<(Spot, &[String])> {
+        (self.pieces(year)).find(|(_, piece)| piece.iter().any(|of| of == node))
     }
 
-    /// Refuses, in one of `years`, all of one tank: a node in two pieces, a main plate that is in none or is
-    /// of a steel without a word, and a figure the sheet lacks. What is no main plate is held against the
+    /// Refuses, in one of `years`, all of one tank: a node in two pieces, armour that is in none, a volume in one
+    /// that is of a matter without a word, and a figure the sheet lacks. What is no volume is held against the
     /// models a client draws (`crate::tank_viewer`).
     pub(super) fn fit(&self, years: &[Kind]) -> Result<(), String> {
         for kind in years {
@@ -316,19 +315,20 @@ impl Words {
                 }
             }
             let geometry = kind.body().geometry();
-            let main = (sheet.volumes.iter())
-                .filter(|(_, volume)| matches!(volume, VolumeSpec::MainArmour));
-            for (node, _) in main {
+            for (node, volume) in &sheet.volumes {
                 if !named.contains(node.as_str()) {
+                    if let VolumeSpec::Component(_) = volume {
+                        continue;
+                    }
                     return Err(format!(
-                        "parts: the main plate {node:?} is in no piece in {year}"
+                        "parts: the plate {node:?} is in no piece in {year}"
                     ));
                 }
                 let worn = &geometry.nodes[geometry.by_name[node]].primitives;
                 for substance in worn.iter().filter_map(|part| part.substance.as_ref()) {
-                    if steel(&substance.name).is_none() {
+                    if matter(&substance.name).is_none() {
                         return Err(format!(
-                            "the main plate {node:?} is of {}, which has no word in \
+                            "the volume {node:?} is of {}, which has no word in \
                              assets/materials/words.ron",
                             substance.name
                         ));
@@ -415,21 +415,21 @@ mod tests {
         assert!(part(r#"card: "Card""#, &["Node"]).is_err());
     }
 
-    /// A steel's word stands for a row of `materials.ron`: a row renamed there leaves no word behind that
+    /// A matter's word stands for a row of `materials.ron`: a row renamed there leaves no word behind that
     /// nobody reads, and an empty word would show a blank label. Mutant: `Materials::parse` without the look
     /// into the registry, or into the word.
     #[test]
-    fn a_word_for_no_steel_and_an_empty_one_are_refused() {
+    fn a_word_for_no_matter_and_an_empty_one_are_refused() {
         let substances = SubstanceRegistry::shipped_static();
-        let word = |name: &str| format!("(steels: {{{name:?}: \"steel\"}})");
+        let word = |name: &str| format!("(matters: {{{name:?}: \"steel\"}})");
         let worn = MATERIALS
-            .steels
+            .matters
             .0
             .keys()
             .next()
-            .expect("the shipped steels have words");
+            .expect("the shipped matters have words");
         assert!(Materials::parse(&word(worn), substances).is_ok());
-        assert!(Materials::parse(&word("No_Such_Steel"), substances).is_err());
+        assert!(Materials::parse(&word("No_Such_Matter"), substances).is_err());
         let blank = word(worn).replace("\"steel\"", "\"\"");
         assert!(Materials::parse(&blank, substances).is_err(), "{blank}");
     }

@@ -4,10 +4,9 @@
 //! The choice ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]:
 //! whoever changes it leaves the saving to [`plugin`]. The room is the view of it on a client with a
 //! window: [`building`] stands the walls and the yard before the doors, [`room`] lights the lamps,
-//! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`armour`] shows its
-//! plates in its place, [`eye`] looks at it from where the player likes, [`hand`] points and clicks at it for
-//! `tank_viewer`, which takes its layers off and tells what its parts are, and [`curve`] makes the screen's
-//! colours of what it sees. Of the screen's controls, [`choices`] picks the tank, its variant and its paint,
+//! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`eye`] looks at it from where
+//! the player likes, [`hand`] points and clicks at it for `tank_viewer`, which shows its armour, takes its
+//! layers off and tells what its parts are, and [`curve`] makes the screen's colours of what it sees. Of the screen's controls, [`choices`] picks the tank, its variant and its paint,
 //! and [`about`] tells what is known of them; the others are the matchmaker's (`net::matchmaking`) and
 //! `shell_choice`'s. [`filled`] draws their buttons and [`popover`] closes what they open.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
@@ -29,7 +28,6 @@ use crate::spec::TankSpec;
 use crate::tank::shell_load::{LoadFault, ShellLoad};
 
 mod about;
-mod armour;
 mod building;
 pub(crate) mod choices;
 mod curve;
@@ -44,7 +42,6 @@ mod shade;
 mod stand;
 mod yard;
 
-pub(crate) use armour::{spawn_label, spawn_switch};
 pub(crate) use eye::{BareRoom, Eye};
 #[cfg(test)]
 pub(crate) use shade::ShadeMaterial;
@@ -84,7 +81,6 @@ pub(crate) fn plugin(app: &mut App) {
         hand::plugin,
         stand::plugin,
         shade::plugin,
-        armour::plugin,
         filled::plugin,
         choices::plugin,
         popover::plugin,

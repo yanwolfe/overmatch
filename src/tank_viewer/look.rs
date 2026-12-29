@@ -33,6 +33,7 @@ pub(super) struct ViewerLook {
     pub(super) ground: Sourced<Srgb>,
     pub(super) quiet: Sourced<Srgb>,
     pub(super) line: Sourced<Srgb>,
+    pub(super) views: ViewsLook,
     pub(super) tip: TipLook,
     pub(super) panel: PanelLook,
     pub(super) section: SectionLook,
@@ -62,6 +63,15 @@ impl ViewerLook {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ViewsLook {
+    pub(super) gap_px: Sourced<Positive>,
+    pub(super) under_px: Sourced<Positive>,
+    pub(super) padding_px: Sourced<Positive>,
+    pub(super) side_padding_px: Sourced<Positives>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct TipLook {
     pub(super) ground_share: Sourced<Share>,
     pub(super) padding_px: Sourced<Positives>,
@@ -74,7 +84,7 @@ pub(super) struct TipLook {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PanelLook {
-    /// From the outside in.
+    /// Of the tank as it is drawn, from the outside in.
     pub(super) layers: Vec<(Layer, String)>,
     pub(super) ground_share: Sourced<Share>,
     pub(super) width_px: Sourced<Positive>,
