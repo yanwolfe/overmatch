@@ -84,7 +84,7 @@ A bottom strip: `<` name `>`, its notice, status, JOIN or CANCEL; the region lis
 2. **Walls and open doorway:** walls, roof, panes, yard, rain. The yard's bake tries the exporter; lamp changes are reruns. *Proof:* both rear corners beside `doors/walk-open.png`; timed at (-3.2,11.2,2.4) with and without yard.
 3. **The room's light:** lightmap, stains, patch. *Proof:* a grey board under one lamp matches, baked and live; a changed lamp is refused; timed. Once walls, light and yard look right to the owner, **the room is released**; #490 closes.
 4. **Furniture:** seats, bench, drums. *Proof:* the holds.
-5. **Direct servers:** a player connects on JOIN, a scripted client at once. It replaces `install_direct_connect_screen` (@pick `src/net/client.rs:1055`). *Proof:* both paths over UDP.
+5. **Direct servers (done, #542):** a player connects on JOIN, a scripted client at once.
 
 Pictures: hidden client on hosted Mac, `OVERMATCH_API` pointing nowhere. Timing: `SPIKE_FRAME_COST`, hosted build, the M4 when free. Over budget, one lamp loses its shadow, then props go.
 
