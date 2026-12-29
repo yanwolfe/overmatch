@@ -19,11 +19,12 @@ database.
   side.jpg: Bundesarchiv, Bild 101I-698-0038-04 / Schmidt-Scheeder, Georg: https://commons.wikimedia.org/wiki/File:Bundesarchiv_Bild_101I-698-0038-04,_Russland-Nord,_Panzer_VI_(Tiger_I).jpg
   turret.jpg: Bundesarchiv, Bild 101I-464-0384I-34 / Kleiner: https://commons.wikimedia.org/wiki/File:Bundesarchiv_Bild_101I-464-0384I-34,_Nemmersdorf_(Ostpreu%C3%9Fen),_russischer_Panzer_T34.jpg
 
-Free to publish and use for whoever names SA-kuva as the source. These are the archive's terms as others give them:
-its own page (http://sa-kuva.fi) did not open on 29 December 2026. The Finnish Wikipedia, citing it: "Kuvia saa
-julkaista ja käyttää vapaasti. Julkaistessa kuvien yhteydessä on mainittava lähteeksi SA-kuva."
-(https://fi.wikipedia.org/wiki/SA-kuva-arkisto). The picture's page at Wikimedia Commons says CC BY 2.5, the word of
-whoever put it there, and gives no number of the archive's.
+Free to use for whoever names SA-kuva as the source when publishing, not to mislead people and not for unlawful or
+inappropriate purposes: the archive's own terms (http://sa-kuva.fi/webneologineng.html), read on 29 December 2026 in
+the Internet Archive's copy of 23 May 2026, since the page itself did not open. The Military Museum of Finland, which
+keeps the archive, says the same: "The photos are free to use privately or for publications."
+(https://sotamuseo.fi/en/finnish-defence-forces-photograph-archive). The picture's page at Wikimedia Commons says
+CC BY 2.5, the word of whoever put it there, and gives no number of the archive's.
   vuosalmi.jpg: SA-kuva (Finnish Defence Forces): https://commons.wikimedia.org/wiki/File:Tarkastetaan_panssarinyrkin_tuhoja_1.jpg
 
 In the public domain, as a work of the US Army. Read on 29 December 2026 at Wikimedia Commons and at the Signal Corps
