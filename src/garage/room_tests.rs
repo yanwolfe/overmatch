@@ -34,6 +34,7 @@ use super::shade::{Shade, ShadeMaterial};
 use super::stand::{Belts, OnStand};
 use super::yard::{RainMaterial, YardMaterial};
 use super::{Choice, Garage, REST, Step};
+use crate::ballistics::box_classes::BoxClasses;
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::contact_shade::{self, TurretNode};
@@ -47,7 +48,7 @@ use crate::spec::VolumeSpec;
 use crate::tank_cut::{CutMaterial, TankCut};
 use crate::tank_slot::{self, Slot};
 use crate::tank_surface::TankSurfaceMaterial;
-use crate::tank_viewer::{Says, View, is_bare};
+use crate::tank_viewer::{Carried, Glass, Says, View, is_bare, is_met};
 use crate::track::belt_draw::{BeltMaterial, BeltMeshes};
 use crate::track::gear_phase::fold;
 use crate::track::link_view::{BeltFrames, ShoeBelt};
@@ -354,13 +355,16 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         }
         assert!(lit > 1, "{}: {lit} of its things lit up", kind.id());
     }
-    *app.world_mut().resource_mut::<View>() = View::Armour;
-    for_each_tank(&mut app, &mut check);
-    crate::tank_viewer::cut_to(app.world_mut(), THIRD);
-    app.update();
-    let tank = single::<With<OnStand>>(app.world_mut());
     let last = kinds.last().expect("the lineup has tanks");
-    check(app.world_mut(), tank, last);
+    for view in [View::Armour, View::Damage] {
+        *app.world_mut().resource_mut::<View>() = view;
+        crate::tank_viewer::cut_to(app.world_mut(), 0.0);
+        for_each_tank(&mut app, &mut check);
+        crate::tank_viewer::cut_to(app.world_mut(), THIRD);
+        app.update();
+        let tank = single::<With<OnStand>>(app.world_mut());
+        check(app.world_mut(), tank, last);
+    }
     for material in [
         std::any::type_name::<StandardMaterial>(),
         std::any::type_name::<TankSurfaceMaterial>(),
@@ -369,6 +373,7 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         std::any::type_name::<RainMaterial>(),
         std::any::type_name::<CutMaterial>(),
         std::any::type_name::<ShadeMaterial>(),
+        std::any::type_name::<Glass>(),
     ] {
         assert!(drawn.contains(&material), "the Garage drew no {material}");
     }
@@ -1007,35 +1012,8 @@ fn the_room_opens_on_the_side_the_player_looks_from() {
 fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mouse() {
     let _lease = lease();
     let mut app = garage_app();
-    let fonts = app.world().resource::<crate::ui_font::UiFonts>().clone();
     open_garage(&mut app);
-    app.update();
-    // Fixture: a start screen of nothing but the bare room and the label.
-    let window_wide = Node {
-        width: Val::Percent(100.0),
-        height: Val::Percent(100.0),
-        ..default()
-    };
-    (app.world_mut().commands())
-        .spawn((super::BareRoom, window_wide))
-        .with_children(|screen| crate::tank_viewer::tip(screen, &fonts));
-    let seen = |world: &mut World, tank: Entity| -> (usize, usize, usize) {
-        let mut seen = (0, 0, 0);
-        for node in under(world, tank) {
-            let node = world.entity(node);
-            if !node.contains::<Mesh3d>() || !node.get::<InheritedVisibility>().unwrap().get() {
-                continue;
-            }
-            if is_bare(node) {
-                seen.0 += 1;
-            } else if node.contains::<Shade>() {
-                seen.1 += 1;
-            } else {
-                seen.2 += 1;
-            }
-        }
-        seen
-    };
+    spawn_label(&mut app);
     *app.world_mut().resource_mut::<View>() = View::Armour;
     let lineup = app.world().resource::<Lineup>();
     let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
@@ -1049,29 +1027,16 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
             .collect();
         let world = app.world_mut();
         let tank = single::<With<OnStand>>(world);
-        let (plates, shade, rest) = seen(world, tank);
+        let (plates, shade, rest) = seen(world, tank, is_bare);
         assert_eq!(plates, outside.len(), "{}: its plates", kind.id());
         assert_eq!((shade, rest), (1, 0), "{}: its shade alone", kind.id());
 
         let eye = single::<With<EyeCamera>>(world);
         let (camera, from) = (world.get::<Camera>(eye), world.get::<GlobalTransform>(eye));
         let (camera, from) = (camera.unwrap().clone(), *from.unwrap());
-        // Where each node of the tank stands now.
-        let mut stands = HashMap::new();
-        for node in under(world, tank) {
-            let node = world.entity(node);
-            if let Some(name) = node.get::<Name>()
-                && !node.contains::<Mesh3d>()
-            {
-                stands.insert(name.to_string(), *node.get::<GlobalTransform>().unwrap());
-            }
-        }
-        // How far along a line of sight it meets a part of `node`, by the collider a round is marched against.
+        let stands = stands(world, tank);
         let meets = |node: &str, part: &crate::bake::MeshGeometry, line: Ray3d| {
-            let (_, turned, at) = stands[node].to_scale_rotation_translation();
-            let (from, along) = (line.origin, *line.direction);
-            let hit = (part.trimesh_collider()).cast_ray(at, turned, from, along, 100.0, false);
-            hit.map(|(far, _)| far)
+            meets(stands[node], &part.trimesh_collider(), line)
         };
         let first = |line: Ray3d| {
             (outside.iter())
@@ -1142,9 +1107,111 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
     app.update();
     let world = app.world_mut();
     let tank = single::<With<OnStand>>(world);
-    let (plates, shade, rest) = seen(world, tank);
+    let (plates, shade, rest) = seen(world, tank, is_bare);
     assert_eq!((plates, shade), (0, 1), "the armour is put away");
     assert!(rest > 1, "the tank is back");
+}
+
+/// Under DAMAGE MODEL the player sees all a round meets in the picked tank, where it is on the tank as they left its
+/// turret: each volume of its sheet and each shell aboard, with the shade under it, and nothing else of it. The mouse
+/// goes through its armour, and names the crew station, the module or the shell behind it with its HP. Mutants:
+/// a volume left out, a shell drawn where none lies or only once the inside has loaded, the tank's own drawing left
+/// standing, a mouse that stops at the armour, one that tells the drawn part.
+#[test]
+fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it() {
+    let _lease = lease();
+    let mut app = garage_app();
+    open_garage(&mut app);
+    spawn_label(&mut app);
+    *app.world_mut().resource_mut::<View>() = View::Damage;
+    let lineup = app.world().resource::<Lineup>();
+    let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    for kind in &kinds {
+        bring(&mut app, kind);
+        let world = app.world_mut();
+        let tank = single::<With<OnStand>>(world);
+        let stands = stands(world, tank);
+        let supply = &world.get::<Carried>(tank).expect("it has its load").0;
+
+        // The colliders a round is marched against, by the name and the HP a player reads; armour has none.
+        let (geometry, sheet) = (kind.body().geometry(), kind.sheet());
+        let mut inside: Vec<(GlobalTransform, Collider, Option<&str>, u32)> = Vec::new();
+        let mut pieces = 0;
+        for &node in &geometry.ballistic_volumes {
+            let node = &geometry.nodes[node];
+            let Some(component) = sheet.volumes[&node.name].component() else {
+                pieces += 2 * node.primitives.len(); // The glass, and the veil before it.
+                continue;
+            };
+            pieces += node.primitives.len();
+            let spot = (kind.words().volume(kind.id().year, &node.name)).expect("it has a name");
+            let name = &*kind.words().part(&spot.part).name;
+            for part in &node.primitives {
+                let body = part.trimesh_collider();
+                inside.push((stands[&node.name], body, Some(name), component.hp));
+            }
+        }
+        let stowed = kind.body().stowed();
+        for (nth, shell) in stowed.shells().iter().enumerate() {
+            if supply.lies_in(nth) {
+                pieces += 1;
+                let body = stowed.mesh(shell).trimesh_collider();
+                let hp = BoxClasses::shipped().shell_hp();
+                inside.push((stands[&shell.on] * shell.stands, body, None, hp));
+            }
+        }
+        let (met, shade, rest) = seen(world, tank, is_met);
+        assert_eq!(met, pieces, "{}: its volumes and shells", kind.id());
+        assert_eq!((shade, rest), (1, 0), "{}: its shade alone", kind.id());
+
+        let eye = single::<With<EyeCamera>>(world);
+        let (camera, from) = (world.get::<Camera>(eye), world.get::<GlobalTransform>(eye));
+        let (camera, from) = (camera.unwrap().clone(), *from.unwrap());
+        let size = camera
+            .logical_viewport_size()
+            .expect("the eye has its window");
+        let (mut read, mut shells) = (HashSet::new(), 0);
+        for (row, column) in (1..12_u8).flat_map(|row| (1..18_u8).map(move |column| (row, column)))
+        {
+            let mouse = size * vec2(f32::from(column) / 18.0, f32::from(row) / 12.0);
+            let sight = camera.viewport_to_world(&from, mouse).unwrap();
+            move_mouse(app.world_mut(), mouse);
+            app.update();
+            let met = (inside.iter())
+                .filter_map(|(at, body, name, hp)| Some((meets(*at, body, sight)?, *name, *hp)))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let told = crate::tank_viewer::told(app.world_mut());
+            let Some((_, name, hp)) = met else {
+                assert_eq!(told, None, "{}: nothing at {mouse}", kind.id());
+                continue;
+            };
+            let (said, line) = told.unwrap_or_else(|| panic!("{}: no name at {mouse}", kind.id()));
+            let first = line.lines().next();
+            assert_eq!(first, Some(&*format!("{hp} HP")), "{}: {mouse}", kind.id());
+            if let Some(name) = name {
+                assert_eq!(said, name, "{}: at {mouse}", kind.id());
+                read.insert(name);
+            } else {
+                shells += 1;
+            }
+        }
+        assert!(read.len() > 2, "{}: the mouse met {read:?}", kind.id());
+        assert!(shells > 0, "{}: the mouse met no shell", kind.id());
+    }
+}
+
+/// A start screen of nothing but the bare room and the names at the mouse.
+fn spawn_label(app: &mut App) {
+    let fonts = app.world().resource::<crate::ui_font::UiFonts>().clone();
+    app.update();
+    let window_wide = Node {
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    (app.world_mut().commands())
+        .spawn((super::BareRoom, window_wide))
+        .with_children(|screen| crate::tank_viewer::tip(screen, &fonts));
 }
 
 /// Set `kind` down with its turret off the hull's own way, and take the mouse out of the window: what it is on has
@@ -1158,6 +1225,46 @@ fn bring(app: &mut App, kind: &Kind) {
     (world.get_mut::<Window>(window).expect("a window")).set_cursor_position(None);
     app.update();
     app.update();
+}
+
+/// How many meshes of `tank` the player sees: those that are `its`, its shade, and all others.
+fn seen(world: &mut World, tank: Entity, its: fn(EntityRef) -> bool) -> (usize, usize, usize) {
+    let mut seen = (0, 0, 0);
+    for node in under(world, tank) {
+        let node = world.entity(node);
+        if !node.contains::<Mesh3d>() || !node.get::<InheritedVisibility>().unwrap().get() {
+            continue;
+        }
+        if its(node) {
+            seen.0 += 1;
+        } else if node.contains::<Shade>() {
+            seen.1 += 1;
+        } else {
+            seen.2 += 1;
+        }
+    }
+    seen
+}
+
+/// Where each node of `tank` stands now.
+fn stands(world: &World, tank: Entity) -> HashMap<String, GlobalTransform> {
+    let mut stands = HashMap::new();
+    for node in under(world, tank) {
+        let node = world.entity(node);
+        if let Some(name) = node.get::<Name>()
+            && !node.contains::<Mesh3d>()
+        {
+            stands.insert(name.to_string(), *node.get::<GlobalTransform>().unwrap());
+        }
+    }
+    stands
+}
+
+/// How far along `line` it meets `body`, the collider a round is marched against, that stands `at`.
+fn meets(at: GlobalTransform, body: &Collider, line: Ray3d) -> Option<f32> {
+    let (_, turned, at) = at.to_scale_rotation_translation();
+    let hit = body.cast_ray(at, turned, line.origin, *line.direction, 100.0, false);
+    hit.map(|(far, _)| far)
 }
 
 /// The inside of one tank is held at a time, and none once the player leaves for a battle: a card short of

@@ -144,7 +144,7 @@ pub(in crate::tank_viewer) fn label(screen: &mut ChildSpawnerCommands, fonts: &U
                 row_gap: Val::Px(look.row_gap_px.0.0),
                 ..default()
             },
-            BackgroundColor(colour(look.ground.0, look.ground_share.0.0)),
+            BackgroundColor(colour(look.ground.0, 1.0)),
         ))
         .with_children(|label| {
             let text =

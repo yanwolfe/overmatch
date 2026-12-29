@@ -1,5 +1,5 @@
-//! Looking at a tank: as it is drawn or as the armour a round meets ([`View`]), its layers there or not, a
-//! section through it, what lies inside it, what moves, and what each part of it is.
+//! Looking at a tank: as it is drawn, as the armour a round meets or as the game's damage model ([`View`]), its
+//! layers there or not, a section through it, what lies inside it, what moves, and what each part of it is.
 //!
 //! It knows no tank and no screen. Whoever shows a tank puts [`Viewed`] and [`Carried`] on its root beside
 //! its `Kind`, lays out [`views`], [`panel`], [`card`] and [`tip`], writes the player's line of sight to
@@ -27,7 +27,9 @@ use crate::track::link_view::ShoeBelt;
 
 mod armour;
 mod card;
+mod damage;
 mod inside;
+mod landing;
 mod look;
 mod moving;
 mod panel;
@@ -40,9 +42,14 @@ use armour::Class;
 #[cfg(test)]
 pub(crate) use armour::Says;
 pub(crate) use card::{card, cross, fact};
+use damage::Block;
+#[cfg(test)]
+pub(crate) use damage::Glass;
 use inside::Insides;
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;
+#[cfg(test)]
+pub(crate) use pointing::told;
 pub(crate) use pointing::{Look, Pick, Sight, Sighted, tip};
 pub(crate) use view::{ResetView, View, views};
 
@@ -64,6 +71,7 @@ struct Landed;
 enum Row {
     Layer(Layer),
     Armour(Class),
+    Damage(Block),
 }
 
 impl Row {
@@ -71,6 +79,7 @@ impl Row {
         match self {
             Self::Layer(_) => View::Tank,
             Self::Armour(_) => View::Armour,
+            Self::Damage(_) => View::Damage,
         }
     }
 }
@@ -124,24 +133,32 @@ impl Bared<'_, '_> {
     }
 }
 
-/// What the player points at and what lights up as one: a piece of a part, or one shell.
+/// What the player points at and what lights up as one: a piece of a part, one shell, or one volume of the damage
+/// model.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Thing {
     spot: Spot,
     /// The place the shell lies in.
     shell: Option<Entity>,
+    /// The component of the sheet, by its node.
+    volume: Option<String>,
 }
 
 impl From<Spot> for Thing {
     fn from(spot: Spot) -> Self {
-        Self { spot, shell: None }
+        Self {
+            spot,
+            shell: None,
+            volume: None,
+        }
     }
 }
 
 /// A drawn mesh of the tank on view.
 #[derive(Component)]
 struct Drawn {
-    /// `None` for a stand-in in the closed hull, which has no words.
+    /// `None` for what the player reads nothing of: a stand-in in the closed hull, and what the damage model view
+    /// lets them look through.
     of: Option<Thing>,
     when: When,
 }
@@ -150,6 +167,11 @@ impl Drawn {
     fn part<'a>(&self, kind: &'a Kind) -> Option<&'a Part> {
         let thing = self.of.as_ref()?;
         Some(kind.words().part(&thing.spot.part))
+    }
+
+    /// Whether the player looks through it, and the mouse with them.
+    fn is_clear(&self) -> bool {
+        matches!(self.when, When::Met(block) if block.is_glass())
     }
 }
 
@@ -164,6 +186,8 @@ enum When {
     Opened,
     /// As [`View::Armour`].
     Bare(Class),
+    /// As [`View::Damage`].
+    Met(Block),
 }
 
 pub(crate) fn plugin(app: &mut App) {
@@ -171,6 +195,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_plugins((
             view::plugin,
             armour::plugin,
+            damage::plugin,
             inside::plugin,
             moving::plugin,
             panel::plugin,
@@ -208,6 +233,12 @@ pub(crate) fn open(world: &mut World) {
 #[cfg(test)]
 pub(crate) fn is_bare(mesh: EntityRef) -> bool {
     (mesh.get::<Drawn>()).is_some_and(|drawn| matches!(drawn.when, When::Bare(_)))
+}
+
+/// Whether `mesh` is a piece of the damage model view.
+#[cfg(test)]
+pub(crate) fn is_met(mesh: EntityRef) -> bool {
+    (mesh.get::<Drawn>()).is_some_and(|drawn| matches!(drawn.when, When::Met(_)))
 }
 
 /// The mouse goes on what `mesh` is of; whether that is a thing with words.
@@ -313,7 +344,7 @@ fn take_up_belt(
     commands.entity(add.entity).insert(Drawn { of, when });
 }
 
-/// The armour's pieces show in a tank that is hidden: it draws more than what a player can point at.
+/// The pieces of the other views show in a tank that is hidden: it draws more than what a player can point at.
 fn show(
     (view, opening): (Res<View>, Res<Opening>),
     mut tanks: Query<(&Kind, &mut Visibility), (With<Viewed>, Without<Drawn>)>,
@@ -324,29 +355,20 @@ fn show(
     };
     tank.set_if_neq(match *view {
         View::Tank => Visibility::Inherited,
-        View::Armour => Visibility::Hidden,
+        View::Armour | View::Damage => Visibility::Hidden,
     });
     for (drawn, mut visibility) in &mut drawn {
-        let its_time = match drawn.when {
-            When::Always => true,
-            When::Closed => !opening.is_open(),
-            When::Opened => opening.is_open(),
-            When::Bare(class) => {
-                let there = *view == View::Armour && opening.has(Row::Armour(class));
-                visibility.set_if_neq(if there {
-                    Visibility::Visible
-                } else {
-                    Visibility::Hidden
-                });
-                continue;
-            }
+        let in_layers =
+            |its_time: bool| its_time && (drawn.part(kind)).is_none_or(|part| opening.shows(part));
+        let in_row = |row: Row| *view == row.view() && opening.has(row);
+        let (there, shown) = match drawn.when {
+            When::Always => (in_layers(true), Visibility::Inherited),
+            When::Closed => (in_layers(!opening.is_open()), Visibility::Inherited),
+            When::Opened => (in_layers(opening.is_open()), Visibility::Inherited),
+            When::Bare(class) => (in_row(Row::Armour(class)), Visibility::Visible),
+            When::Met(block) => (in_row(Row::Damage(block)), Visibility::Visible),
         };
-        let there = its_time && (drawn.part(kind)).is_none_or(|part| opening.shows(part));
-        visibility.set_if_neq(if there {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        visibility.set_if_neq(if there { shown } else { Visibility::Hidden });
     }
 }
 

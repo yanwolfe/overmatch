@@ -76,7 +76,6 @@ pub(super) struct LabelLook {
     pub(super) padding_px: Sourced<Positives>,
     pub(super) radius_px: Sourced<Positive>,
     pub(super) ground: Sourced<Srgb>,
-    pub(super) ground_share: Sourced<Share>,
     pub(super) name_px: Sourced<Positive>,
     pub(super) head_px: Sourced<Positive>,
     pub(super) column_px: Sourced<Positive>,

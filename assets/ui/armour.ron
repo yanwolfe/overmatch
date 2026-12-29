@@ -19,7 +19,6 @@
         padding_px: ((14.0, 10.0), Taste("armour label: beside its texts and over them")),
         radius_px: (4.0, Taste("armour label: corners like the buttons'")),
         ground: ("#03080E", Taste("armour label: dark, like the strip")),
-        ground_share: (0.88, Taste("armour label: the armour behind it only just shows")),
         name_px: (20.0, Taste("armour label: the plate's name and steel")),
         head_px: (17.0, Taste("armour label: the columns' heads, smaller than all else")),
         column_px: (78.0, Taste("armour label: a number of four digits and its unit")),
