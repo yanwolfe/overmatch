@@ -136,6 +136,7 @@ COVERAGE = {
         BUILD, "test_far_shapes_that_are_not_the_declared_ones_refuse"
     ),
     "build.open-sky-stale": (BUILD, "test_a_picture_of_a_tank_that_stood_otherwise_refuses"),
+    "build.edges-stale": (BUILD, "test_edges_of_another_model_refuse"),
 }
 
 #: `id: "L2.SOMETHING"` in a Rust `Check { … }` initialiser.

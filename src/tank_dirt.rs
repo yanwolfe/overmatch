@@ -198,7 +198,8 @@ fn cut_to(line: &[Vec2]) -> [Vec2; CORNERS] {
         .expect("a belt wraps its wheels in arcs of many corners")
 }
 
-/// What turns on a tank of `kind`, by its node: its hub in the hull's frame and the radius its belt runs on, m.
+/// What turns on a tank of `kind`, by its node: its hub in the hull's frame and the radius its belt runs
+/// on, m.
 pub(crate) fn wheels(kind: &Kind) -> HashMap<&str, Vec4> {
     let (sheet, geometry) = (kind.sheet(), kind.body().geometry());
     let rig = kind.running_gear().geometry();
@@ -333,8 +334,8 @@ mod tests {
         );
     }
 
-    /// Every colour the shader is told is a soil's own, whatever the amount, and none is told where there is
-    /// no dirt: a colour times its amount darkens the tank as it gets dirty, and 0 / 0 draws black.
+    /// Every colour the shader is told is a soil's own, whatever the amount, and none is told where there
+    /// is no dirt: a colour times its amount darkens the tank as it gets dirty, and 0 / 0 draws black.
     #[test]
     fn the_shader_is_told_the_soil_s_own_colour() {
         let dirt = Dirt {
@@ -383,10 +384,11 @@ mod tests {
         }
     }
 
-    /// THE LAW IS WGSL. Nothing but a client that draws tells a shader that does not compile, and every
-    /// tank is then missing. The modules' own text, their imports taken out.
+    /// WHAT LIES ON A TANK AND WHAT TAKES ITS PAINT OFF ARE WGSL. Nothing but a client that draws tells a
+    /// shader that does not compile, and every tank is then missing. The modules' own text, their imports
+    /// taken out.
     #[test]
-    fn the_law_of_the_dirt_is_valid() {
+    fn the_laws_of_dirt_and_wear_are_valid() {
         use wgpu::naga;
 
         let own = |file| crate::vfx::gpu_layout_tests::shader(file);
@@ -395,9 +397,17 @@ mod tests {
         let (table, _) = contact[at..]
             .split_once("fn under_sky")
             .expect("the light's half");
-        let source: String = [table, &own("surface_noise.wesl"), &own("tank_dirt.wesl")]
-            .iter()
-            .flat_map(|module| module.lines())
+        let laws = [
+            "surface_noise.wesl",
+            "tank_dirt.wesl",
+            "tank_edges.wesl",
+            "tank_stripped.wesl",
+            "tank_wear.wesl",
+        ];
+        let source: String = std::iter::once(table.to_owned())
+            .chain(laws.map(own))
+            .collect::<String>()
+            .lines()
             .filter(|line| !line.starts_with("import "))
             .flat_map(|line| [line, "\n"])
             .collect();

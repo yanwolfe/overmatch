@@ -441,8 +441,9 @@ pub(crate) fn server_plugin_floor() -> bevy::app::PluginGroupBuilder {
         .disable::<world_serialization::WorldSerializationPlugin>()
 }
 
-/// Windowed render settings, stock except macOS GPU-query features. [`default_plugins`]
-/// mounts it; [`gpu_less_default_plugins`] replaces its backend settings for GPU-less roots.
+/// Windowed render settings, stock except macOS GPU-query features and the one feature a tank cannot be
+/// drawn without. [`default_plugins`] mounts it; [`gpu_less_default_plugins`] replaces its backend
+/// settings for GPU-less roots.
 ///
 /// DERIVED from Bevy 0.20.1: `WgpuSettingsPriority::Functionality` copies adapter features before applying
 /// `disabled_features` (`bevy_render/src/renderer/mod.rs`). `TIMESTAMP_QUERY` allocates a
@@ -462,10 +463,14 @@ fn client_render_plugin() -> bevy::render::RenderPlugin {
     );
     #[cfg(not(target_os = "macos"))]
     let disabled_features = None;
+    let stock = bevy::render::settings::WgpuSettings::default();
     bevy::render::RenderPlugin {
         render_creation: bevy::render::settings::WgpuSettings {
             disabled_features,
-            ..default()
+            // `tank_surface.wesl` asks which triangle it draws. A card that cannot say stops the start
+            // here; unasked, its tanks would be missing.
+            features: stock.features | bevy::render::settings::WgpuFeatures::PRIMITIVE_INDEX,
+            ..stock
         }
         .into(),
         ..default()

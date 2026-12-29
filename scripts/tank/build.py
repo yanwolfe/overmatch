@@ -4,8 +4,8 @@
     python3 scripts/tank/build.py verify assets/<id>/<id>.blend
     python3 scripts/tank/build.py lint   assets/<id>/<id>.blend
 
-A `.blend` goes in; `<id>.glb`, `<id>.sim.glb`, a `<id>.<year>.open.ktx2` for each year of the tank
-and `<id>.lod.json` come out. The asset door
+A `.blend` goes in; `<id>.glb`, `<id>.sim.glb`, `<id>.edges.bin`, a `<id>.<year>.open.ktx2` for each
+year of the tank and `<id>.lod.json` come out. The asset door
 (`scripts/tank/asset_door.py`) is this build's CERTIFICATION STEP rather than a second entrance: it
 cuts the candidate from the stored source, runs the consumer contract, the texture derivation and
 the contract again, and hands back bytes nothing has published yet. Every one of its checks is
@@ -20,10 +20,11 @@ WHAT `build` DOES, IN ORDER
    Blender. A part that declares none is drawn whole at every distance;
 4. those appended to the candidate as additional mesh records, the rungs — the view artifact;
 5. that one's near triangles, welded by position — the sim artifact;
-6. how much of the sky each spot on and round the tank sees, one picture a year (`openness.py`), from
+6. the sharp edges near each triangle of the view artifact (`edges.py`);
+7. how much of the sky each spot on and round the tank sees, one picture a year (`openness.py`), from
    the view artifact and the way the game says that year stands at rest;
-7. the certificate;
-8. a STAGED publish: the binaries land, and the certificate last, so an interruption leaves a
+8. the certificate;
+9. a STAGED publish: the binaries land, and the certificate last, so an interruption leaves a
    certificate naming bytes that are not there and every reader says so.
 
 WHAT `verify` DOES. The same door chain, and then: the tracked trio's own coherence — its
@@ -31,8 +32,8 @@ hashes AND every constructive law its certificate body must satisfy — the trac
 certified rung records STRIPPED held against the rebuilt candidate by the door's own
 section-by-section comparison, the sim artifact re-derived from the tracked view glb and compared
 byte for byte, `mesh_count` against the meshes the source actually produces, the far shapes the
-source declares, exported and measured again, against the ones that ship, and each year's picture of
-the open sky against one made now. Those comparisons are the staleness check. It writes nothing.
+source declares, exported and measured again, against the ones that ship, the sharp edges against what
+the view artifact needs, and each year's picture of the open sky against one made now. Those comparisons are the staleness check. It writes nothing.
 
 Exit is non-zero exactly when a stage refused.
 """
@@ -54,6 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lod"))
 
 import asset_door  # noqa: E402  — the paths above are what make these importable
+import edges  # noqa: E402
 import glb_ktx2  # noqa: E402
 import measure  # noqa: E402
 import openness  # noqa: E402
@@ -72,7 +74,7 @@ FAR_SHAPES = os.path.join("scripts", "tank", "far_shapes.py")
 #: the CI lane's surface (`assets_shared_lanes`, `scripts/hooks/pushed_assets.sh`) to re-verify
 #: every tank trio when an entry moves.
 PIPELINE_SOURCES = (
-    "build.py", "trio.py", "asset_door.py", "far_shapes.py", "glb_ktx2.py", "openness.py",
+    "build.py", "trio.py", "asset_door.py", "edges.py", "far_shapes.py", "glb_ktx2.py", "openness.py",
     "../lod/measure.py", "../visuals/volume_ktx2.py", "../toolchain.py",
     "../encode-tank-ktx2.sh", "../serial-cargo", "../../.agents/blender/export_tank.py",
     # How a tank stands at rest, which each picture of the open sky is made from.
@@ -91,7 +93,7 @@ TRIO_INCOHERENT = Check(
     id="build.trio-incoherent",
     stage=Stage.DERIVATION,
     severity=Severity.ERROR,
-    law="the certificate names the bytes beside it: view_glb_sha, sim_glb_sha and each year's sha "
+    law="the certificate names the bytes beside it: view_glb_sha, sim_glb_sha, edges_sha and each year's sha "
         "hash the tracked binaries, mesh_count is the number of meshes the source produces, and "
         "every rung a chain names is a mesh record in the view artifact no scene node references",
 )
@@ -120,6 +122,15 @@ OPEN_SKY_STALE = Check(
     severity=Severity.ERROR,
     law="each year of a tank ships one picture of how much of the sky it hides, made from its view "
         "artifact and the way the game stands that year at rest",
+)
+
+
+EDGES_STALE = Check(
+    id="build.edges-stale",
+    stage=Stage.DERIVATION,
+    severity=Severity.ERROR,
+    law="a tank ships the sharp edges of its view artifact, each triangle's list true to the places it "
+        "is asked at",
 )
 
 
@@ -316,8 +327,11 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         view_blob, mesh_count, chains = assemble(candidate_blob, shapes, out)
         sim_blob = TRIO.sim_bytes(view_blob, mesh_count)
 
+    with timeline.stage("edges"):
+        edges_blob = edges.table(view_blob)
+
         def certificate(rows):
-            return TRIO.certificate(TRIO.sha256_bytes(view_blob), TRIO.sha256_bytes(sim_blob),
+            return TRIO.certificate(*map(TRIO.sha256_bytes, (view_blob, sim_blob, edges_blob)),
                                     mesh_count, chains, rows)
 
     with timeline.stage("open sky"):
@@ -328,13 +342,13 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         for written in sorted(glob.glob(os.path.join(os.path.dirname(spec), "*.ron"))):
             shutil.copy(written, folder)
         staged_spec = os.path.join(folder, os.path.basename(spec))
-        TRIO.publish(os.path.join(folder, os.path.basename(glb)), view_blob, sim_blob, {},
-                     certificate({}))
+        TRIO.publish(os.path.join(folder, os.path.basename(glb)), view_blob, sim_blob, edges_blob,
+                     {}, certificate({}))
         years = stances(staged_spec, root, work, asset_door.registry_of(blend))
         pictures, rows = open_sky(view_blob, years)
 
     with timeline.stage("publish"):
-        published = TRIO.publish(glb, view_blob, sim_blob, pictures, certificate(rows))
+        published = TRIO.publish(glb, view_blob, sim_blob, edges_blob, pictures, certificate(rows))
     for path in (*published, *(TRIO.picture_path(glb, year) for year in pictures)):
         print("build ▸ published {} — {:.1f} MB, sha256 {}".format(
             os.path.relpath(path, root), os.path.getsize(path) / 1e6, TRIO.sha256_file(path),
@@ -356,9 +370,9 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
     Far shapes are part of the stored source, so they are held the same way: exported and measured
     again, their bytes must be the tracked ones, and their deviations to the measure's own width.
     """
-    view_path, sim_path, cert_path = TRIO.paths(glb)
+    view_path, sim_path, edges_path, cert_path = TRIO.paths(glb)
     findings: List[Finding] = []
-    for path in (view_path, sim_path, cert_path):
+    for path in (view_path, sim_path, edges_path, cert_path):
         if not os.path.isfile(path):
             raise Refused("trio", [finding(
                 TRIO_INCOHERENT, Subject(SubjectKind.FILE, os.path.relpath(path, root)),
@@ -369,6 +383,8 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         view_blob = handle.read()
     with open(sim_path, "rb") as handle:
         sim_blob = handle.read()
+    with open(edges_path, "rb") as handle:
+        edges_blob = handle.read()
     with open(cert_path, "rb") as handle:
         cert = json.loads(handle.read().decode())
     pictures = {}
@@ -377,7 +393,7 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
             pictures[year] = handle.read()
 
     with timeline.stage("certificate"):
-        failures = TRIO.coherence(cert, view_blob, sim_blob, pictures)
+        failures = TRIO.coherence(cert, view_blob, sim_blob, edges_blob, pictures)
         findings += [
             finding(TRIO_INCOHERENT, Subject(SubjectKind.FILE, os.path.relpath(cert_path, root)),
                     text, REBUILD)
@@ -442,6 +458,12 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
             view_blob, cert, far_shapes(root, blender, blend, candidate, out), out, label)
     if findings:
         raise Refused("far shapes", findings)
+
+    with timeline.stage("edges"):
+        findings += [finding(EDGES_STALE, Subject(SubjectKind.FILE, os.path.relpath(edges_path, root)),
+                             text, REBUILD) for text in edges.faults(view_blob, edges_blob)]
+    if findings:
+        raise Refused("edges", findings)
 
     with timeline.stage("open sky"):
         years = stances(spec, root, work, asset_door.registry_of(blend))

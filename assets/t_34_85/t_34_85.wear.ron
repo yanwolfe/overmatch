@@ -1,0 +1,28 @@
+// How often hands and boots are on each part of this vehicle, 0 never .. 1 at every mounting
+// (`src/tank_surface/hands.rs`). VIEW ONLY: the dedicated server never reads it. How much of it shows is how
+// worn the tank is (`t_34_85.livery.ron`).
+//
+// One scale of four: 1.0 at every mounting, 0.8 a lid or a rim everyone who goes in passes, 0.6 handled at a
+// halt, 0.4 now and then. `elsewhere` is every part no line names.
+//
+// The drill: GABTU KA, "Tank T-34 v boyu. Kratkoye posobiye", Voyenizdat 1942, chapter 3, item 49
+// (armor.photos/Tanks/WWII/T34/inbattle, read 2026-12-27). It is for the earlier crew of four: the
+// two turret men run one to each side, set the left toe on the third road wheel, take the rail and
+// the fender's edge, jump up, and take the rail on the turret. The driver and the radio operator go
+// in by the front hatch, a knee on the armour, one hand on the tow hook and one on the lid.
+(
+    elsewhere: (0.3, Taste("handled paint: ASSUMED: nobody's way, but no edge of a tank in the field is new")),
+    hands: [
+        (parts: ["Commander_Hatch_Handle_One_Piece", "Driver_Hatch_Locks", "Grab_Rails_L"],
+            often: (1.0, Taste("handled paint: the grips of the crew's own hatches, and the rail the drill names on the side two men use"))),
+        (parts: ["Commander_Hatch_One_Piece", "Commander_Hatch_Front_Two_Leaf", "Commander_Hatch_Rear_Two_Leaf", "Commander_Cupola_Race", "Loader_Hatch", "Loader_Hatch_Ring", "Loader_Hatch_Lock", "Driver_Hatch",
+                "Turret_Grab_Rails", "Grab_Rails_R", "Deck_Handles"],
+            often: (0.8, Taste("handled paint: the lids and rims a man goes in by, and the other rails of the drill"))),
+        (parts: ["Commander_Hatch_Hinges_One_Piece", "Commander_Hatch_Front_Hinges_Two_Leaf",
+                "Commander_Hatch_Rear_Hinges_Two_Leaf", "Loader_Hatch_Hinge", "Driver_Hatch_Hinge", "Stowage_Box_L", "Tow_Hook_Front_L",
+                "Tow_Hook_Front_R", "Tow_Hook_Rear_L", "Tow_Hook_Rear_R"],
+            often: (0.6, Taste("handled paint: hinges, the box by the way up, the tow hooks"))),
+        (parts: ["Commander_Cupola", "Engine_Hatch", "Stowage_Box_R", "Stern_Hatch_Fittings"],
+            often: (0.4, Taste("handled paint: what is opened now and then"))),
+    ],
+)

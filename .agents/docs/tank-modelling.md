@@ -132,6 +132,7 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - `compartments` names those shapes, each `Crew` or `Engine`. The game refuses one that is not closed, and a crew box whose middle lies in none of the crew's.
 - `exhaust.nodes` names the part each exhaust's gas leaves by. The engine is heard from there, so each such part keeps its origin at itself; the game refuses one whose origin is the model's.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
+- What a tank wears stands in two files beside the sheet, and a client does not start without them: `<id>.livery.ron`, its paints, its number, how worn and how dirty it comes and the primer under its paint; and `<id>.wear.ron`, how often hands and boots are on each part.
 
 **The years of a tank** share one `.blend` and one sheet. What differs between them:
 
@@ -140,7 +141,7 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - Names say what a part is, not when: `Cupola_Two_Leaf`. A year in a name turns false once two years share the part. `_Look` stays last.
 - Another lower hull or turret ring makes another tank, not a year.
 
-**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb`, `<id>.<year>.open.ktx2` for each year and `<id>.lod.json`; never edit those. Run it again after an edit of the sheet's belts, turret node or `varies`: the game refuses a picture of the open sky made before it. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the build refuses. The Tiger's upper side plate did, by 2 mm (MEASURED).
+**Then the exports.** `python3 scripts/tank/build.py build <the .blend>` makes `<id>.glb`, `<id>.sim.glb`, `<id>.edges.bin` (the sharp edges paint wears off along), `<id>.<year>.open.ktx2` for each year and `<id>.lod.json`; never edit those. Run it again after an edit of the sheet's belts, turret node or `varies`: the game refuses a picture of the open sky made before it. It compiles the game's checks, so it needs a machine that may compile. Before that, run `tools/tank-modelling/shells.py` on an exported `.glb`: it needs no compiler and finds the shapes that pass through themselves, which the build refuses. The Tiger's upper side plate did, by 2 mm (MEASURED).
 
 **The inside**, for the Garage alone: `python3 tools/tank-modelling/inside_file.py <id> <racks.json> <its id there> <year>=<pack> … <out>` makes `<id>.inside.glb`, `<id>.inside.ron` and `<id>.words.ron` from the tank viewer's packs, one for each year, so page and game cannot differ. It needs numpy and no Blender, and runs in seconds. It stops, naming every fault, where a joint is not where the game has it, a node the game draws is in no piece or in two, a body is open without a reason, a figure in the words is not the sheet's, the shells' places are not the sheet's, or the model passes 16 MB. Run it again after any change to the model, the sheet or the words.
 

@@ -19,7 +19,8 @@
 //! A RUNG WEARS ITS SOURCE PRIMITIVE'S MATERIAL. Rung mesh records carry no glTF material — they
 //! are bare far shapes — and the material is cloned off the rung-0 entity at bind time,
 //! whichever it wears (the glb's standard material, or the tank surface `tank_surface` swapped in),
-//! with its `MeshTag`, so a swap changes the silhouette and nothing else.
+//! with its `MeshTag`, whose row is its own (`tank_slot::tag_of_shape`), so a swap changes the silhouette
+//! and nothing else.
 //!
 //! THE TRACK'S SHOES ARE THE EXCEPTION, and they are not spawned here ([`attach_rungs`] is gated on
 //! `GltfMeshName`, which the loader writes on scene-primitive leaves only). Every shoe of one side
@@ -67,6 +68,7 @@ pub(crate) use certificate::Chain;
 
 use crate::kind::Look;
 use crate::tank::Controlled;
+use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::view::ViewProfile;
 
@@ -117,6 +119,11 @@ impl GeometryLodLevel {
 impl GeometryLodLevel {
     pub(crate) fn chain(&self) -> &ResolvedChain {
         &self.chain
+    }
+
+    /// 0 for the source, 1 for its nearest far shape.
+    pub(crate) fn level(&self) -> usize {
+        self.level
     }
 
     /// The source and the one rung of a fixture chain.
@@ -433,7 +440,7 @@ fn attach_rungs(
                     }
                 };
                 if let Some(tag) = &tag {
-                    rung.insert(tag.clone());
+                    rung.insert(tank_slot::tag_of_shape(tag, index + 1));
                 }
             }
         });

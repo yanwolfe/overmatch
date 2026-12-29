@@ -4,6 +4,7 @@ takes apart.
     <id>.glb               the view artifact — scene, textures, and every rung as an additional mesh
                            record
     <id>.sim.glb           the sim artifact — rung-0 triangles and material names, nothing else
+    <id>.edges.bin         the sharp edges near each triangle of the view artifact (`edges.py`)
     <id>.<year>.open.ktx2  one year's picture of the open sky (`openness.py`)
     <id>.lod.json          the certificate, which names the others
 
@@ -38,11 +39,12 @@ import measure  # noqa: E402
 
 #: The certificate's whole schema (ADR 0035). A field outside this set is a second answer to a
 #: question one of these already answers.
-CERTIFICATE_FIELDS = ("view_glb_sha", "sim_glb_sha", "mesh_count", "chains", "open")
+CERTIFICATE_FIELDS = ("view_glb_sha", "sim_glb_sha", "edges_sha", "mesh_count", "chains", "open")
 
 #: What a certificate is named, relative to the tracked model.
 CERTIFICATE_SUFFIX = ".lod.json"
 SIM_SUFFIX = ".sim.glb"
+EDGES_SUFFIX = ".edges.bin"
 PICTURE_SUFFIX = ".open.ktx2"
 
 #: What `scripts/tank/far_shapes.py` leaves beside its glbs for `build.py`: chain -> glb,
@@ -431,7 +433,7 @@ def chain_failures(name, chain):
     return failures
 
 
-def certificate(view_sha, sim_sha, mesh_count, chains, open_sky):
+def certificate(view_sha, sim_sha, edges_sha, mesh_count, chains, open_sky):
     """The fields, in a fixed order, every chain row satisfying `chain_failures`. `open_sky` is each
     year's row: its picture's `sha`, and what `openness.bake` and the game say of it."""
     ordered = {}
@@ -451,6 +453,7 @@ def certificate(view_sha, sim_sha, mesh_count, chains, open_sky):
     return {
         "view_glb_sha": view_sha,
         "sim_glb_sha": sim_sha,
+        "edges_sha": edges_sha,
         "mesh_count": mesh_count,
         "chains": ordered,
         "open": {year: open_sky[year] for year in sorted(open_sky)},
@@ -464,7 +467,7 @@ def certificate_bytes(cert):
     return (json.dumps(cert, indent=2, sort_keys=False, allow_nan=False) + "\n").encode()
 
 
-def coherence(cert, view_blob, sim_blob, pictures, source_mesh_count=None):
+def coherence(cert, view_blob, sim_blob, edges_blob, pictures, source_mesh_count=None):
     """Every claim the certificate makes about the bytes beside it, as a list of named failures.
 
     HASH-LOUD, and that is what makes the staged publish safe: binaries land first and the
@@ -488,7 +491,8 @@ def coherence(cert, view_blob, sim_blob, pictures, source_mesh_count=None):
     if missing:
         return failures
     for field, blob, what in (("view_glb_sha", view_blob, "view"),
-                              ("sim_glb_sha", sim_blob, "sim")):
+                              ("sim_glb_sha", sim_blob, "sim"),
+                              ("edges_sha", edges_blob, "edge")):
         actual = sha256_bytes(blob)
         if cert[field] != actual:
             failures.append(
@@ -578,9 +582,10 @@ def coherence(cert, view_blob, sim_blob, pictures, source_mesh_count=None):
 # ── the staged publish ───────────────────────────────────────────────────────────────────────────
 
 def paths(glb):
-    """The trio's three paths, derived from the tracked model's own."""
+    """The paths of the view, the sim and the edge artifact and the certificate, derived from the tracked
+    model's own."""
     stem = glb[:-len(".glb")] if glb.endswith(".glb") else glb
-    return glb, stem + SIM_SUFFIX, stem + CERTIFICATE_SUFFIX
+    return glb, stem + SIM_SUFFIX, stem + EDGES_SUFFIX, stem + CERTIFICATE_SUFFIX
 
 
 def picture_path(glb, year):
@@ -612,16 +617,17 @@ def _land(path, blob):
         raise
 
 
-def publish(glb, view_blob, sim_blob, pictures, cert, after_binaries=None):
-    """The trio and its `pictures` by year, binaries first and the certificate last; the picture of a
-    year the tank no longer has goes. Returns the trio's three paths.
+def publish(glb, view_blob, sim_blob, edges_blob, pictures, cert, after_binaries=None):
+    """The artifacts and the `pictures` by year, binaries first and the certificate last; the picture of a
+    year the tank no longer has goes. Returns `paths`.
 
     `after_binaries` is called once every binary has landed and before the certificate does — the
     seam an interruption test opens, and the only reason this parameter exists.
     """
-    view_path, sim_path, cert_path = paths(glb)
+    view_path, sim_path, edges_path, cert_path = paths(glb)
     _land(view_path, view_blob)
     _land(sim_path, sim_blob)
+    _land(edges_path, edges_blob)
     for year in picture_years(glb):
         if year not in pictures:
             os.remove(picture_path(glb, year))
@@ -630,4 +636,4 @@ def publish(glb, view_blob, sim_blob, pictures, cert, after_binaries=None):
     if after_binaries is not None:
         after_binaries()
     _land(cert_path, certificate_bytes(cert))
-    return view_path, sim_path, cert_path
+    return view_path, sim_path, edges_path, cert_path
