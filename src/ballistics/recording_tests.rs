@@ -332,6 +332,16 @@ fn fixture_fire(
     }
 }
 
+/// A burst whose fuze any contact sets off, `delay` seconds before it.
+fn impact_burst(delay: f32) -> burst::Burst {
+    let inputs = burst::BurstInputs {
+        trigger: crate::rounds::fuze::Trigger::Impact { sensitivity_n: 0.0 },
+        delay,
+        ..burst::fixture_inputs()
+    };
+    burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap()
+}
+
 /// Nothing recorded is left open, and the tick's log of emptied pools is closed: either would
 /// otherwise grow all match.
 fn is_idle(app: &App) -> bool {
@@ -888,6 +898,112 @@ fn a_burst_between_two_plates_of_one_step_keeps_its_record() {
         ["front", "back"],
         "the nose piece meets the far plate"
     );
+}
+
+/// The game's damage model: a shell whose fuze has no delay bursts on the face it meets, so its
+/// first mark on the tank is the burst. The shooter's report and the kill cam of the player it
+/// knocks out both read the one record it leaves: its impact on that face, its burst there, every
+/// dose, the knockout's name for it, and an outcome the client is told of, without which the kill
+/// cam waits its window out. From afar and with the muzzle at the face; the delayed fuze is the
+/// control. A mutant that finds no contact in a burst leaves no record.
+#[test]
+fn a_shell_that_bursts_on_contact_leaves_its_record() {
+    /// The ordinals of the outcomes published to clients.
+    #[derive(Resource, Default)]
+    struct Told(Vec<u32>);
+    fn hear(path: On<FlightOutcome>, mut told: ResMut<Told>) {
+        use path::PathImpact::{Bounce, Stopped, Through};
+        if let Some(Bounce { ordinal, .. } | Through { ordinal, .. } | Stopped { ordinal, .. }) =
+            path.impact
+        {
+            told.0.push(ordinal);
+        }
+    }
+    let volumes = plated(ONE, Kind::Crew(DEEP));
+    let face = volumes[0].2.z + 0.5 * volumes[0].1.z;
+    for (stand_off, delay) in [(30.0, 0.0), (0.001, 0.0), (30.0, 0.0005)] {
+        let mut app = recording_world(false);
+        app.init_resource::<Told>().add_observer(hear);
+        let (root, spawned) = tank(&mut app, Vec3::ZERO, 0.0, Vec3::ZERO, &volumes);
+        // Fixture staffing: only the front crew-station HP pool decides the knockout.
+        app.world_mut()
+            .entity_mut(spawned[2])
+            .remove::<CrewStation>();
+        settle(&mut app);
+        fire_round(
+            &mut app,
+            Vec3::Z * (face + stand_off),
+            Dir3::NEG_Z,
+            FireMechanism::Single,
+            Some(shot_of(1)),
+            Some(impact_burst(delay)),
+        );
+        let recorded = run(&mut app, 8);
+        let case = format!("{stand_off} m off, {delay} s");
+        assert_eq!(recorded.len(), 1, "one record: {case}");
+        let report = &recorded[0].report;
+        let burst = report.burst.as_ref().expect("the record holds the burst");
+        assert_eq!(burst.t > 0.0, delay > 0.0, "{case}");
+        assert!(burst.field.is_some(), "with its field: {case}");
+        assert!((report.impact.point[2] - face).abs() < 0.01, "{case}");
+        assert!(report.impact.normal[2] > 0.99, "{case}");
+        assert_eq!(
+            ShotVerdict::of_path(&report.steps()),
+            Some(report.impact.verdict),
+            "{case}"
+        );
+        assert_eq!(lost(report, "crew"), ONE_UNITS, "{case}");
+        assert_eq!(
+            knocked_out_by(&app, root, &recorded),
+            Some((0, KnockoutReason::CrewLoss)),
+            "{case}"
+        );
+        let drawn = recorded[0].outcome.expect("a client draws the impact");
+        assert!(app.world().resource::<Told>().0.contains(&drawn), "{case}");
+        assert!(is_idle(&app), "{case}");
+    }
+}
+
+/// The game's damage model: a shell that bursts between two tanks sends its nose piece into the
+/// second, whose record starts at the burst and holds none of it. A mutant that starts no path at a
+/// burst leaves the second tank without a record.
+/// FIXTURE DATA: the fuze runs 6 ms from the first plate, DERIVED about 4.5 m of the 10 m between.
+#[test]
+fn a_nose_piece_records_the_second_tank_it_meets() {
+    let mut app = recording_world(false);
+    let plate = [plated(DEEP, Kind::Crew(DEEP))[0]];
+    let roots = [0.0, -10.0].map(|z| tank(&mut app, Vec3::Z * z, 0.0, Vec3::ZERO, &plate).0);
+    for (id, root) in (1..).zip(roots) {
+        (app.world_mut().entity_mut(root))
+            .insert((crate::CombatantId(id), crate::CombatantLife(0)));
+    }
+    settle(&mut app);
+    fire_round(
+        &mut app,
+        Vec3::Z * 30.0,
+        Dir3::NEG_Z,
+        FireMechanism::Single,
+        Some(shot_of(1)),
+        Some(impact_burst(0.006)),
+    );
+    let recorded = run(&mut app, 12);
+    let of = |id| {
+        let life =
+            |record: &&RecordedShot| record.life.unwrap().combatant == crate::CombatantId(id);
+        &recorded
+            .iter()
+            .find(life)
+            .expect("each tank has a record")
+            .report
+    };
+    let burst = of(1)
+        .burst
+        .as_ref()
+        .expect("the first tank's record holds the burst");
+    assert!(of(2).burst.is_none());
+    // Each record is in its own tank's frame.
+    assert!((of(2).origin[2] - 10.0 - burst.point[2]).abs() < 0.01);
+    assert_eq!(of(2).plates.len() + of(2).ricochets.len(), 1);
 }
 
 /// Two rounds in one tick into a tank with one crewman: the knockout names the record of the round

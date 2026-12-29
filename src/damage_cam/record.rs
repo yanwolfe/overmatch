@@ -314,6 +314,9 @@ fn steps_of(
                     rested: matches!(share.end, ShareEnd::Rest { .. }),
                 }
             }),
+            // A fuze without delay ends the shell on the face it meets: the burst is the contact,
+            // and only the nose piece goes on.
+            ArmourMark::Burst { .. } if steps.is_empty() => Some(PathStep::Stopped),
             // A witness's wound is a dose, never a step of the path: the hard world's marks alone
             // decide the verdict, and a dose reaches it as `Dosed` below. So is a burst's field.
             ArmourMark::Wound { .. } | ArmourMark::Burst { .. } => None,
@@ -532,7 +535,8 @@ fn timeline(
         .find(|mark| !matches!(mark, ArmourMark::Wound { .. }));
     let start = match before {
         None => facts.launch,
-        Some(ArmourMark::Bounce { at, .. }) => *at,
+        // A burst's nose piece flies on from it.
+        Some(ArmourMark::Bounce { at, .. } | ArmourMark::Burst { at, .. }) => *at,
         Some(ArmourMark::Crossing {
             end: CrossingEnd::Exit { at, .. },
             ..
@@ -545,8 +549,7 @@ fn timeline(
     let mut events = BTreeMap::new();
     let mut speed = match marks.get(struck.from)? {
         ArmourMark::Bounce { speed_in, .. } | ArmourMark::Crossing { speed_in, .. } => *speed_in,
-        ArmourMark::Wound { speed, .. } => *speed,
-        ArmourMark::Burst { .. } => return None,
+        ArmourMark::Wound { speed, .. } | ArmourMark::Burst { speed, .. } => *speed,
     };
     legs.push((start, speed, first_touch));
     let mut last = start;
@@ -778,7 +781,11 @@ pub(crate) fn report_from(
         }
     }
 
-    let first = &marks[first_touch];
+    // A burst states no face. One that is the contact lies on the face its nose piece, of the
+    // shell's calibre, meets next. None, and no record, where the struck part was gone by then.
+    let first = marks[first_touch..=last_touch]
+        .iter()
+        .find(|mark| owns(mark) && !matches!(mark, ArmourMark::Burst { .. }))?;
     let (impact_point, normal, incoming) = match first {
         ArmourMark::Bounce {
             position,
@@ -811,7 +818,7 @@ pub(crate) fn report_from(
             -*incoming,
             *incoming,
         ),
-        ArmourMark::Burst { .. } => return None,
+        ArmourMark::Burst { .. } => unreachable!("the contact is read past every burst"),
     };
     let normal = normal.normalize_or_zero();
     let incidence = (-incoming).dot(normal).clamp(-1.0, 1.0).acos();
