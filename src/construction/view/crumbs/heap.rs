@@ -1,0 +1,195 @@
+//! The shown rubble's surface ([`ShownFill`]), in the game's environment destruction (game state
+//! only): one mesh a tile of its nodes, built anew where a crush raised it, in the colours of the
+//! bricks and the mortar it is made of. The loose bricks on it are [`super::Rubble`]'s.
+//!
+//! Its sides are drawn on into the ground, so it ends where they meet and not at a node. In that last
+//! quarter of a metre it lies up to 3 cm under what the belts meet (DERIVED, for sides of 1 in 2).
+
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::primitives::Aabb;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::collections::{HashMap, HashSet};
+use bevy::prelude::*;
+
+use super::matter;
+use super::{BreakShown, Broke};
+use crate::construction::breakage::{Breakage, Piece, Record};
+use crate::fill::{NODE, ShownFill, Surface, TILE};
+use crate::render_policy::VisualScope;
+use crate::terrain_shadow::{TerrainShadow, TerrainShadowed, TerrainShadowedMaterial};
+use crate::vfx::ViewRng;
+use crate::warm_up;
+
+/// The tiles drawn, of the record of `generation`.
+#[derive(Resource)]
+struct Heaps {
+    material: Handle<TerrainShadowedMaterial>,
+    generation: u32,
+    /// The linear colour of each node that rose: of what was crushed there last.
+    colours: HashMap<IVec2, [f32; 4]>,
+    tiles: HashMap<IVec2, Entity>,
+}
+
+fn setup(
+    mut materials: ResMut<Assets<TerrainShadowedMaterial>>,
+    terrain_shadow: Res<TerrainShadow>,
+    mut commands: Commands,
+) {
+    commands.insert_resource(Heaps {
+        material: materials.add(TerrainShadowedMaterial {
+            base: StandardMaterial {
+                perceptual_roughness: matter::look().roughness,
+                ..default()
+            },
+            extension: TerrainShadowed::from(&*terrain_shadow),
+        }),
+        generation: 0,
+        colours: HashMap::default(),
+        tiles: HashMap::default(),
+    });
+}
+
+/// Draws anew each tile a crush presented this frame raised.
+fn draw(
+    mut heaps: ResMut<Heaps>,
+    record: Res<Record>,
+    shown: Res<ShownFill>,
+    mut breaks: MessageReader<BreakShown>,
+    constructions: Query<&Breakage, Without<Piece>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    if heaps.generation != record.generation {
+        // A new world, or the next ledger, whose crushes are presented again from its start.
+        for (_, tile) in heaps.tiles.drain() {
+            commands.entity(tile).despawn();
+        }
+        heaps.colours.clear();
+        heaps.generation = record.generation;
+    }
+    let mut stale = HashSet::new();
+    for shown in breaks.read() {
+        let Broke::Chunk(_, rose) = &shown.broke else {
+            continue;
+        };
+        let Ok(breakage) = constructions.get(shown.construction) else {
+            continue; // Despawned with its world since the break was presented.
+        };
+        let matter = (shown.broke.matter(&breakage.kind))
+            .expect("every substance a press crushes has a row in crumbs.ron");
+        for rise in rose {
+            let at = rise.node;
+            let mut rng = ViewRng::seeded(u64::from(at.x as u32) << 32 | u64::from(at.y as u32));
+            let [r, g, b] = matter.skin(rng.next_f32());
+            heaps.colours.insert(at, [r, g, b, 1.0]);
+            // A node is drawn in the four cells about it, and leans the ones beside them.
+            let tile = |by: i32| (at + by).div_euclid(IVec2::splat(TILE));
+            let (low, high) = (tile(-2), tile(1));
+            for x in low.x..=high.x {
+                stale.extend((low.y..=high.y).map(|z| IVec2::new(x, z)));
+            }
+        }
+    }
+    for tile in stale {
+        let Some((mesh, bounds)) = tile_mesh(&shown.0, tile, &heaps.colours) else {
+            continue; // Nothing rose in it.
+        };
+        let drawn = commands
+            .spawn((
+                Transform::IDENTITY,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(heaps.material.clone()),
+                bounds,
+                VisualScope::WORLD_SOLID,
+            ))
+            .id();
+        if let Some(old) = heaps.tiles.insert(tile, drawn) {
+            commands.entity(old).despawn();
+        }
+    }
+}
+
+/// The cells of `tile` that rubble stands in, in the world's frame, and their bounds.
+fn tile_mesh(
+    surface: &Surface,
+    tile: IVec2,
+    colours: &HashMap<IVec2, [f32; 4]>,
+) -> Option<(Mesh, Aabb)> {
+    let mut index = HashMap::new();
+    let (mut positions, mut normals, mut tints) = (Vec::new(), Vec::new(), Vec::new());
+    let mut indices = Vec::new();
+    for k in 0..TILE * TILE {
+        let cell = tile * TILE + IVec2::new(k % TILE, k / TILE);
+        let Some(stands) = surface.raised(cell) else {
+            continue;
+        };
+        let corners = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE];
+        let [a, b, c, d] = std::array::from_fn(|corner| {
+            let node = cell + corners[corner];
+            *index.entry(node).or_insert_with(|| {
+                // Its rise along an axis, between the neighbours a pour read.
+                let rise = |by: IVec2| {
+                    let side = |by| surface.node(node + by).unwrap_or(stands[corner]).rubble;
+                    side(by) - side(-by)
+                };
+                let normal = Vec3::new(-rise(IVec2::X), 2.0 * NODE, -rise(IVec2::Y));
+                positions.push((node.as_vec2() * NODE).extend(stands[corner].rubble).xzy());
+                normals.push(normal.normalize());
+                // One at the edge, that no crush raised, is the colour of its cell.
+                let tint = std::iter::once(node)
+                    .chain(corners.map(|by| cell + by))
+                    .find_map(|node| colours.get(&node));
+                tints.push(*tint.expect("a cell rubble stands in has a corner that rose"));
+                positions.len() as u32 - 1
+            })
+        });
+        // The two planes its facets are ([`Surface::facet`]), seen from above.
+        indices.extend([a, c, b, b, c, d]);
+    }
+    let bounds = Aabb::enclosing(&positions)?;
+    let mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, tints)
+    .with_inserted_indices(Indices::U32(indices));
+    Some((mesh, bounds))
+}
+
+pub(super) fn plugin(app: &mut App) {
+    app.add_plugins(MaterialPlugin::<TerrainShadowedMaterial>::default())
+        .add_systems(Startup, setup.after(crate::world::spawn_environment))
+        .add_systems(Update, draw.after(super::super::present_record))
+        .add_observer(show_specimen);
+}
+
+/// The surface's specimen for the warm-up: one cell, as [`tile_mesh`] lays them.
+fn show_specimen(
+    add: On<Add<warm_up::Rig>>,
+    heaps: Res<Heaps>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    let colours = HashMap::from_iter([(IVec2::ZERO, [1.0; 4])]);
+    let (mesh, _) = tile_mesh(&Surface::specimen(), IVec2::ZERO, &colours)
+        .expect("the specimen's one cell stands");
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    warm_up::show(&mut commands, group, &meshes.add(mesh), &heaps.material);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// THE DRAWN RUBBLE ENDS IN THE GROUND, along its own slope: cut off at the nodes it would end in
+    /// teeth a quarter of a metre long. Mutant: the surface's height drawn where no rubble stands.
+    #[test]
+    fn its_sides_go_on_into_the_ground() {
+        let colours = HashMap::from_iter([(IVec2::ZERO, [1.0; 4])]);
+        let (_, bounds) = tile_mesh(&Surface::specimen(), IVec2::ZERO, &colours)
+            .expect("the specimen's one cell stands");
+        assert!(bounds.max().y > 0.0 && bounds.min().y < 0.0, "{bounds:?}");
+    }
+}

@@ -12,6 +12,7 @@ use crate::ballistics::MarchProbe;
 use crate::construction::fracture::{Bond, FIT_ONLY_PRODUCTS};
 use crate::construction::tests::{column_construction, shipped_house, shipped_kinds};
 use crate::contact_transfer::ContactTransfers;
+use crate::fill::Level;
 use crate::scatter::MapInstance;
 
 /// A fixture physics step, s: the simulation owner's tick (fixture data).
@@ -1040,7 +1041,7 @@ fn the_clients_lose_a_crushed_chunk_alike_and_read_its_lay_from_the_record() {
     );
     let log = [
         (Event::Separate(RecordJoint(1)), 6),
-        (Event::Crushed(2, Lay::of(at, turn)), 9),
+        (Event::Crushed(2, Lay::of(at, turn), Level::of(12.0)), 9),
     ]
     .map(|(event, tick)| Entry {
         construction: 3,
@@ -1063,7 +1064,7 @@ fn the_clients_lose_a_crushed_chunk_alike_and_read_its_lay_from_the_record() {
     assert_eq!(held.fate[2], Fate::Dust);
     assert_eq!(held, shape(&joiner, late));
 
-    let Event::Crushed(_, lay) = log[1].event else {
+    let Event::Crushed(_, lay, _) = log[1].event else {
         unreachable!("the fixture's second entry");
     };
     let pose = lay.pose().expect("a unit turn");

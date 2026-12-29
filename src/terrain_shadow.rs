@@ -309,8 +309,9 @@ pub(crate) fn the_sun_is_the_only_shadow_caster(
     );
 }
 
-/// A `StandardMaterial` in the terrain shadow and its tank's contact shade, and otherwise bevy's own: the
-/// hull marks, under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also
+/// A `StandardMaterial` in the terrain shadow and the contact shade, and otherwise bevy's own: the hull
+/// marks, under bevy's forward decal and in their tank's shade, and the crushed rubble
+/// (`construction::view::crumbs`), in that of every tank near, as the ground is. The fragment (`assets/shaders/terrain_shadowed.wesl`) also
 /// draws the track belt, whose extension carries the same four bindings.
 pub(crate) type TerrainShadowedMaterial = ExtendedMaterial<StandardMaterial, TerrainShadowed>;
 

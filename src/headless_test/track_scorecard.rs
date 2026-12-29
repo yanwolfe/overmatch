@@ -2477,14 +2477,11 @@ fn a_resting_tank_wakes_when_its_ground_rises() {
             slope: 0.5,
             bears: 1.0e5,
         };
-        let crush = [(
-            Entity::PLACEHOLDER,
-            Crush::of(&corners, size.element_product(), rubble),
-        )];
+        let crush = Crush::of(&corners, size.element_product(), rubble);
         bed.app
             .world_mut()
             .run_system_once(move |mut pours: Pours, mut commands: Commands| {
-                pours.pour(&crush, &mut commands);
+                pours.pour(&[(Entity::PLACEHOLDER, &crush)], &mut commands);
             })
             .expect("the shipped composition holds what a pour reads");
         bed.tick(0.0, 0.0);

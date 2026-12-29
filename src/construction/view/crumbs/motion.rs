@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use super::matter::Matter;
 use crate::construction::ConstructionKind;
 use crate::construction::fracture::Block;
-use crate::terrain_grid::HeightGrid;
+use crate::fill::ShownGround;
 use crate::track::derive::G;
 
 /// Resolution: a speed under this is rest, m/s: a bounce of it rises under 5 mm (DERIVED, `v²/2g`),
@@ -257,7 +257,7 @@ pub(super) struct Hit {
 /// chunk lay on. A hull it starts deeper in is not met: it falls out of one that flew over it.
 pub(super) fn sweep(
     sites: &[Site],
-    ground: &HeightGrid,
+    ground: ShownGround,
     (from, to): (Vec3, Vec3),
     half: f32,
 ) -> Option<Hit> {
@@ -303,7 +303,7 @@ pub(super) fn sweep(
             }
         }
     }
-    let over = |p: Vec3| p.y - half - ground.height_at(p.x, p.z);
+    let over = |p: Vec3| p.y - half - ground.height_at(p.xz());
     let (above, below) = (over(from), over(to));
     if below < 0.0 {
         let share = (above / (above - below)).clamp(0.0, 1.0);
@@ -311,7 +311,7 @@ pub(super) fn sweep(
             let p = from.lerp(to, share);
             let rise = |step: Vec3| {
                 let (a, b) = (p + step, p - step);
-                ground.height_at(a.x, a.z) - ground.height_at(b.x, b.z)
+                ground.height_at(a.xz()) - ground.height_at(b.xz())
             };
             let normal = Vec3::new(
                 -rise(Vec3::X * SLOPE_M),
@@ -321,7 +321,7 @@ pub(super) fn sweep(
             .normalize();
             hit = Some(Hit {
                 share,
-                at: p.with_y(ground.height_at(p.x, p.z) + half + CLEAR_M),
+                at: p.with_y(ground.height_at(p.xz()) + half + CLEAR_M),
                 normal,
                 on: None,
             });
@@ -510,16 +510,21 @@ mod tests {
         }
         sites[0].enclose();
         // Fixture: flat ground far under the house.
-        let ground = HeightGrid::new(
+        let ground = crate::terrain_grid::HeightGrid::new(
             vec![-50.0; 4].into(),
             2,
             crate::terrain_grid::FIXTURE_EXTENT,
         );
+        let bare = crate::fill::ShownFill::default();
+        let ground = ShownGround {
+            terrain: &ground,
+            rubble: &bare.0,
+        };
         // Fixture: a crumb that reaches 3 mm, thinner than any chunk, falls a metre.
         let half = 0.003;
         let met = |over: f32| {
             let from = top + normal * over;
-            sweep(&sites, &ground, (from, from - Vec3::Y), half)
+            sweep(&sites, ground, (from, from - Vec3::Y), half)
         };
         for over in [0.5, half / 2.0] {
             let hit = met(over).expect("the face lies under it");

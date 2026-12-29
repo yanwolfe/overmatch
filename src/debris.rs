@@ -68,6 +68,7 @@ pub(crate) mod press;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+use crate::construction::breakage::Lay;
 use crate::fill::{Crush, Pours};
 use crate::track::contact::Rest;
 
@@ -189,16 +190,14 @@ enum Cause {
     /// It fell below the play area's floor: its height, m, and speed, m/s.
     Floor { height: f32, speed: f32 },
     /// A press did the work that crushes its one chunk, which lies on the ground ([`press`]).
-    Crushed,
+    Crushed(Lay, Crush),
 }
 
 struct Retirement {
     entity: Entity,
     cause: Cause,
-    /// Stress-fixture pieces have no construction ledger state.
-    entries: Option<Vec<crate::construction::breakage::Entry>>,
-    /// What a crushed one leaves where it lay.
-    rubble: Option<Crush>,
+    /// The construction and the chunks it was, where it was a construction's.
+    piece: Option<(u16, Vec<u16>)>,
 }
 
 /// The game's destruction model: a piece leaves once, whatever takes it: no escaped piece falls
@@ -231,7 +230,7 @@ fn retire(
     mut pours: Pours,
     mut commands: Commands,
 ) {
-    use crate::construction::breakage::{Entry, Event, Lay, Record, RetirePiece};
+    use crate::construction::breakage::{Entry, Event, Record, RetirePiece};
     let floor = map.play_area.floor_m();
     // Clockless analytical fixtures publish at their explicit zero cursor.
     let tick = clock.as_deref().map_or(0, |clock| clock.0.raw());
@@ -244,35 +243,19 @@ fn retire(
                     speed: velocity.length(),
                 }
             } else if strength.crushed() && press::lies_on_ground(&transfers, entity, &layers) {
-                Cause::Crushed
+                let (piece, breakage) =
+                    (piece.zip(breakage)).expect("a press crushes a construction's chunk");
+                // A crushed piece is its one chunk, so its body's origin is the chunk's centroid.
+                let lay = Lay::of(at.0, turn.0);
+                Cause::Crushed(lay, breakage.crush(usize::from(piece.chunks[0]), lay))
             } else {
                 return;
             };
-            // A crushed piece is its one chunk, so its body's origin is the chunk's centroid.
-            let lay = Lay::of(at.0, turn.0);
-            let rubble = matches!(cause, Cause::Crushed).then(|| {
-                let (piece, breakage) =
-                    (piece.zip(breakage)).expect("a press crushes a construction's chunk");
-                breakage.crush(usize::from(piece.chunks[0]), lay)
-            });
-            let entries = piece.map(|piece| {
-                (piece.chunks.iter())
-                    .map(|&chunk| Entry {
-                        construction: piece.construction,
-                        event: match cause {
-                            Cause::Floor { .. } => Event::Dust(chunk),
-                            Cause::Crushed => Event::Crushed(chunk, lay),
-                        },
-                        tick,
-                    })
-                    .collect()
-            });
             departures.scope(|departures| {
                 departures.push(Retirement {
                     entity,
                     cause,
-                    entries,
-                    rubble,
+                    piece: piece.map(|piece| (piece.construction, piece.chunks.clone())),
                 });
             });
         },
@@ -288,14 +271,37 @@ fn retire(
                 floor_m = floor, "debris: retiring piece below the play-area floor");
         }
     }
-    let crushes: Vec<_> = (departures.iter_mut())
-        .filter_map(|departure| Some((departure.entity, departure.rubble.take()?)))
+    let crushes: Vec<_> = (departures.iter())
+        .filter_map(|departure| match &departure.cause {
+            Cause::Crushed(_, crush) => Some((departure.entity, crush)),
+            Cause::Floor { .. } => None,
+        })
         .collect();
-    pours.pour(&crushes, &mut commands);
+    let mut levels = pours.pour(&crushes, &mut commands).into_iter();
+    let mut entries = Vec::new();
+    for departure in &departures {
+        let crushed = match departure.cause {
+            Cause::Crushed(lay, _) => Some((lay, levels.next().expect("each crush has a level"))),
+            Cause::Floor { .. } => None,
+        };
+        let Some((construction, chunks)) = &departure.piece else {
+            continue; // The debris stress lever's, which no record names.
+        };
+        entries.extend(chunks.iter().map(|&chunk| Entry {
+            construction: *construction,
+            event: match crushed {
+                Some((lay, level)) => Event::Crushed(chunk, lay, level),
+                None => Event::Dust(chunk),
+            },
+            tick,
+        }));
+    }
     commands.queue(move |world: &mut World| {
+        if !entries.is_empty() {
+            world.resource_mut::<Record>().entries.extend(entries);
+        }
         for departure in departures {
-            if let Some(entries) = departure.entries {
-                world.resource_mut::<Record>().entries.extend(entries);
+            if departure.piece.is_some() {
                 world.trigger(RetirePiece {
                     entity: departure.entity,
                     tick,

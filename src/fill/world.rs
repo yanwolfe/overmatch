@@ -12,7 +12,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
-use super::{Crush, Fill, NODE, Room, Solid, TILE};
+use super::{Crush, Fill, Level, NODE, Room, Solid, TILE};
 use crate::Layer;
 use crate::cost::stages::{Stage, Stages};
 use crate::debris::DebrisPiece;
@@ -40,16 +40,21 @@ pub(crate) struct Pours<'w, 's> {
 impl Pours<'_, '_> {
     /// Pours the rubble of `crushes`, each with the body that leaves for it, in their order: each
     /// solve reads the surface the last one left. What room solids leave is read in parallel; none
-    /// of the bodies that leave takes any.
-    pub(crate) fn pour(&mut self, crushes: &[(Entity, Crush)], commands: &mut Commands) {
+    /// of the bodies that leave takes any. Returns the level each stands to.
+    pub(crate) fn pour(
+        &mut self,
+        crushes: &[(Entity, &Crush)],
+        commands: &mut Commands,
+    ) -> Vec<Level> {
         if crushes.is_empty() {
-            return;
+            return Vec::new();
         }
         let _fill = Stages::start(self.stages.as_deref(), Stage::Fill);
         let field = (self.field.as_deref().and_then(|field| field.field.as_ref()))
             .expect("a chunk crushed on the ground lies in a world that published its ground");
         let leaving: EntityHashSet = crushes.iter().map(|&(body, _)| body).collect();
         let solids = &self.solids;
+        let ground = |at: Vec2| field.height_at(at);
         let read = |crush: &Crush, reach: f32| {
             let plan = crush.bounds(reach);
             let bounds = ColliderAabb::from_min_max(
@@ -61,15 +66,17 @@ impl Pours<'_, '_> {
                 .filter(|(body, _)| !leaving.contains(body))
                 .map(|(_, solid)| solid)
                 .collect();
-            Room::read(crush, reach, |at| field.height_at(at), &near)
+            Room::read(crush, reach, ground, &near)
         };
         let rooms = crushes.par_chunk_map(ComputeTaskPool::get(), 1, |_, crushes| {
             let (_, crush) = &crushes[0];
             read(crush, crush.reach())
         });
         let mut tiles = std::collections::BTreeSet::new();
+        let mut levels = Vec::with_capacity(crushes.len());
         for ((_, crush), room) in crushes.iter().zip(rooms) {
-            let raised = self.fill.pour(crush, room, |reach| read(crush, reach));
+            let raised = (self.fill).pour(crush, ground, room, |reach| read(crush, reach));
+            levels.push(raised.level);
             tiles.extend(raised.beds.iter().map(IVec2::to_array));
             // Whatever sleeps over the cells that rose, at any height: a tank's belts reach below
             // its colliders.
@@ -100,6 +107,7 @@ impl Pours<'_, '_> {
             });
             commands.entity(bed).insert(self.fill.bed(tile));
         }
+        levels
     }
 }
 
@@ -108,14 +116,15 @@ impl Fill {
     /// for them to lie on is left to the ground.
     fn bed(&self, tile: IVec2) -> Collider {
         let node = |x: i32, z: i32| tile * TILE + IVec2::new(x, z);
+        let bed = |at: IVec2| self.matter.get(at).map(|node| node.bed);
         let side = TILE + 1;
-        let nodes: Vec<_> = (0..side * side)
-            .map(|k| self.node(node(k / side, k % side)))
+        let beds: Vec<_> = (0..side * side)
+            .map(|k| bed(node(k / side, k % side)))
             .collect();
         // A node no pour read bounds only removed cells.
         let any =
-            (nodes.iter().flatten().next()).expect("a tile's bed changed at one of its nodes");
-        let heights = (nodes.iter()).map(|node| node.unwrap_or(any).bed).collect();
+            *(beds.iter().flatten().next()).expect("a tile's bed changed at one of its nodes");
+        let heights = beds.iter().map(|bed| bed.unwrap_or(any)).collect();
         // Column-major, rows along z, as `terrain_grid::heightfield_collider` holds it.
         let span = TILE as f32 * NODE;
         let mut field = HeightField::with_flags(
@@ -124,8 +133,12 @@ impl Fill {
             HeightFieldFlags::FIX_INTERNAL_EDGES,
         );
         for (x, z) in (0..TILE).flat_map(|x| (0..TILE).map(move |z| (x, z))) {
-            let corners = self.corners(node(x, z));
-            if !corners.is_some_and(|corners| corners.iter().any(|node| node.bed > node.ground)) {
+            let corners = [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE].map(|by| {
+                let at = node(x, z) + by;
+                Some(bed(at)? > self.surface.nodes.get(at)?.ground)
+            });
+            // Every corner read, and one raised.
+            if !(corners.iter().all(Option::is_some) && corners.contains(&Some(true))) {
                 let removed = HeightFieldCellStatus::CELL_REMOVED;
                 field.set_cell_status(z as usize, x as usize, removed);
             }
@@ -167,7 +180,7 @@ fn bear(
     >,
     stages: Option<Res<Stages>>,
 ) {
-    if fill.is_empty() {
+    if fill.surface.is_empty() {
         return;
     }
     let _fill = Stages::start(stages.as_deref(), Stage::Fill);
@@ -195,8 +208,11 @@ fn bear(
             let mut forces = forces.non_waking();
             for ([x, z], (low, normal)) in met {
                 let at = IVec2::new(x, z);
-                let node = fill.node(at).expect("a body meets rubble at its nodes");
-                let deep = node.top - low;
+                let (Some(node), Some(matter)) = (fill.surface.nodes.get(at), fill.matter.get(at))
+                else {
+                    unreachable!("a body meets rubble at its nodes");
+                };
+                let deep = node.top() - low;
                 let lean = (normal.xz() / normal.y).clamp_length_max(deep / NODE);
                 let out = lean.extend(1.0).xzy();
                 let point = (at.as_vec2() * NODE).extend(low).xzy();
@@ -204,7 +220,7 @@ fn bear(
                 let yields = mass.inverse() * out.length_squared() + arm.dot(inverse_inertia * arm);
                 let stop = deep / settles - 2.0 * motion.velocity_at(point).dot(out);
                 let force = share * stop / (settles * yields);
-                let most = node.bears * NODE * NODE;
+                let most = matter.bears * NODE * NODE;
                 forces.apply_force_at_point(out * force.clamp(0.0, most), point);
             }
         });
@@ -227,9 +243,9 @@ impl Fill {
         for z in first.y..=last.y {
             for x in first.x..=last.x {
                 let at_node = IVec2::new(x, z);
-                let Some(top) = (self.node(at_node))
-                    .filter(|node| node.top > node.ground.max(bounds.min.y))
-                    .map(|node| node.top)
+                let Some(top) = (self.surface.nodes.get(at_node))
+                    .filter(|node| node.top() > node.ground.max(bounds.min.y))
+                    .map(|node| node.top())
                 else {
                     continue;
                 };

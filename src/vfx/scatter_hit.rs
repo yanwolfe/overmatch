@@ -169,6 +169,7 @@ mod tests {
         .init_resource::<BillboardRing>()
         .init_resource::<GroundMarkRing>()
         .init_resource::<crate::vfx::blast::Blasts>()
+        .init_resource::<crate::fill::ShownFill>()
         .init_resource::<crate::vfx::muzzle::DustPalettes>()
         .init_asset::<Image>()
         .init_asset::<VfxBillboardMaterial>()

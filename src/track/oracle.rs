@@ -634,7 +634,7 @@ impl ContactOracle for Covered<'_> {
     }
 
     fn fill(&self) -> Option<&Fill> {
-        (!self.fill.is_empty()).then_some(self.fill)
+        (!self.fill.surface.is_empty()).then_some(self.fill)
     }
 
     fn refine_profile_normals(&self) -> bool {
@@ -642,7 +642,7 @@ impl ContactOracle for Covered<'_> {
     }
 
     fn profile_may_hit(&self, out: Vec3) -> bool {
-        self.field.profile_may_hit(out) || self.fill.may_face(out)
+        self.field.profile_may_hit(out) || self.fill.surface.may_face(out)
     }
 
     fn profile_contact_along(&self, station: Vec3, out: Vec3, reach: f32) -> TerrainContact {

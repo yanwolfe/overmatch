@@ -38,6 +38,19 @@ const SLAB: u16 = 1;
 /// Fixture: where the slab lies, clear of the placed construction at the origin.
 const AT: Vec3 = Vec3::new(50.0, 0.0, 0.0);
 
+/// Fixture: the ground under it, its middle and its sides, m.
+const UNDER: Vec3 = Vec3::new(AT.x, -0.5, AT.z);
+const GROUND: Vec3 = Vec3::new(8.0, 1.0, 8.0);
+
+/// The ground as belts and rubble read it.
+pub(crate) fn ground() -> TrackField {
+    let ground = TerrainBlock::new(UNDER, Quat::IDENTITY, GROUND);
+    TrackField {
+        revision: None,
+        field: Some(BlockField::new(vec![ground])),
+    }
+}
+
 /// The brick column the slab is a length of.
 fn column() -> Arc<ConstructionKind> {
     Column {
@@ -95,15 +108,10 @@ impl Rig {
         let kind = column();
         let (mut app, placed) = composed_kind(false, &kind);
         sim_plugin(&mut app);
-        let (middle, size) = (AT - Vec3::Y * 0.5, Vec3::new(8.0, 1.0, 8.0));
-        let ground = TerrainBlock::new(middle, Quat::IDENTITY, size);
         app.insert_resource(Gravity(Vec3::NEG_Y * GRAVITY))
-            .insert_resource(TrackField {
-                revision: None,
-                field: Some(BlockField::new(vec![ground])),
-            });
+            .insert_resource(ground());
         app.update(); // Bevy's first update has zero delta: no step.
-        let ground = block(&mut app, RigidBody::Static, middle, size, 1.0);
+        let ground = block(&mut app, RigidBody::Static, UNDER, GROUND, 1.0);
         app.world_mut().entity_mut(ground).insert(FieldSurface);
         let slab = lay_slab(&mut app, &kind, placed, AT, rests);
         Self { app, slab }
@@ -192,7 +200,7 @@ impl Rig {
     fn crushed(&self) -> Vec<Lay> {
         (self.app.world().resource::<Record>().entries.iter())
             .filter_map(|entry| match entry.event {
-                Event::Crushed(SLAB, lay) => Some(lay),
+                Event::Crushed(SLAB, lay, _) => Some(lay),
                 _ => None,
             })
             .collect()
@@ -225,6 +233,32 @@ fn yielding(price: f64, taken: f64) -> Strength {
         most: None,
         named: None,
     })
+}
+
+/// An authority whose record holds two slabs of the column it returns, crushed one after the other, the
+/// second's rubble rising over the edge of the first's.
+pub(crate) fn two_crushed() -> (Arc<ConstructionKind>, App) {
+    /// Fixture: between the slabs' middles, m.
+    const APART: f32 = 2.5;
+    let kind = column();
+    let mut rig = Rig::new(RigidBody::Static);
+    for aside in [Vec3::ZERO, Vec3::X * APART] {
+        if aside != Vec3::ZERO {
+            let world = rig.app.world_mut();
+            let placed = (world.query_filtered::<Entity, (With<Breakage>, Without<Piece>)>())
+                .single(world)
+                .expect("the fixture places one construction");
+            rig.slab = lay_slab(&mut rig.app, &kind, placed, AT + aside, RigidBody::Static);
+        }
+        let heavy = rig.place(RigidBody::Dynamic, aside, BLOCK, HEAVY);
+        for _ in 0..crate::sim_tick::seconds(2) {
+            rig.app.update();
+        }
+        assert!(!rig.stands(), "the press crushed the slab within 2 s");
+        rig.app.world_mut().despawn(heavy);
+    }
+    assert_eq!(rig.crushed().len(), 2);
+    (kind, rig.app)
 }
 
 /// A CHUNK ASKED FOR MORE THAN IT HOLDS GIVES UNTIL IT LEAVES, ONCE, WHERE IT LAY. In every step

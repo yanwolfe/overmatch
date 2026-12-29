@@ -826,6 +826,7 @@ mod tests {
             .init_resource::<Time>()
             .insert_resource(ViewRng::seeded(42))
             .init_resource::<Blasts>()
+            .init_resource::<crate::fill::ShownFill>()
             .init_resource::<Time<Virtual>>()
             .add_observer(spawn_impact_read);
         app.insert_resource(ImpactAssets::test_stub())
@@ -1110,6 +1111,7 @@ mod tests {
             .init_resource::<Assets<ShaderBuffer>>()
             .init_resource::<BillboardFamilies>()
             .init_resource::<Blasts>()
+            .init_resource::<crate::fill::ShownFill>()
             .init_resource::<Time<Virtual>>()
             .init_resource::<Time>()
             .insert_resource(ViewRng::seeded(42))

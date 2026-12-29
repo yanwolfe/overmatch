@@ -2,7 +2,8 @@
 // forward fragment (`bevy_pbr`'s `render/pbr.wesl`, its forward branch, forward decals included)
 // with the field's visibility multiplied into the sun's shadow. It draws the track belt
 // (`BeltShoes`), the inside of a tank on view (`tank_cut::CutLook`) and the hull marks
-// (`TerrainShadowed` under bevy's forward decal). The forward-only game runs no meshlet, deferred
+// (`TerrainShadowed` under bevy's forward decal, and without it the crushed rubble on the ground). The
+// forward-only game runs no meshlet, deferred
 // or OIT pass, so their branches are not carried.
 
 import bevy_pbr::{
@@ -22,11 +23,14 @@ import bevy_pbr::render::pbr_functions::visibility_range_dither;
 import bevy_pbr::decal::forward::get_forward_decal_info;
 
 // What hangs on a tank asks for its contact shade, a belt (`BeltShoes`) by its block of the table and a
-// mark (`TerrainShadowed`) by its tag; the crumbs of small rubble bind none.
+// mark (`TerrainShadowed`) by its tag. What has no tag there is ground, and asks as the ground does; the
+// crumbs of small rubble bind none.
 @if(BELT_CONTACT || MARK_CONTACT)
 import bevy_pbr::render::pbr_bindings;
 @if(BELT_CONTACT || MARK_CONTACT)
 import super::contact::{part_open, under_sky};
+@if(MARK_CONTACT)
+import super::contact::ground_open;
 @if(BELT_CONTACT)
 import super::track_belt::{belt_at, belt_slot, off_link, on_link};
 @if(BELT_CONTACT)
@@ -110,7 +114,13 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
 }
 @if(MARK_CONTACT) {
     let tag = tank_tag(in.instance_index);
-    under_sky(&pbr_input, part_open(tag.slot, rides_turret(tag), pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));
+    var open = 1.0;
+    if tag.slot == 0u {
+        open = ground_open(pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler);
+    } else {
+        open = part_open(tag.slot, rides_turret(tag), pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler);
+    }
+    under_sky(&pbr_input, open);
 }
 
     var out: FragmentOutput;

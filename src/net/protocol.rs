@@ -35,14 +35,15 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// Every wire change bumps this revision and re-pins the affected manifest hashes (ADR-0018).
 /// The game's environment destruction model carries shared causes and chunk-addressed groups;
 /// replacement and departure derive from the admitted graph each peer sites on its ground, a seam
-/// foot numbered by its chunk (`construction::breakage::RecordJoint`). The construction ledger
+/// foot numbered by its chunk (`construction::breakage::RecordJoint`). A crushed chunk's entry tells
+/// the level its rubble stands to (`fill::Level`). The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
 /// history; a hull's marks reach it the same way, unnumbered. A kind crosses the wire as its place
 /// among the kinds the compatibility record covers: a tank's before the rest of its root, a player's
 /// own from the client as its link connects, with the shells it takes along. Every weapon's round
 /// crosses as one message that names its tank by combatant and is sent again until it arrives.
-pub const PROTOCOL_REV: u32 = 126;
+pub const PROTOCOL_REV: u32 = 128;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -805,7 +806,7 @@ const WIRE_SURFACE_HASH: u64 = 0x6fb3e26d2e1daadb;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x36816fdbcf31eb9d;
+const WIRE_TYPES_HASH: u64 = 0x58845117dd09b6e3;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -1654,6 +1655,7 @@ mod tests {
         ("src/construction/breakage.rs", "RecordJoint"),
         ("src/construction/breakage.rs", "Hole"),
         ("src/construction/breakage.rs", "Lay"),
+        ("src/fill.rs", "Level"),
         ("src/construction/breakage.rs", "Piece"),
         ("src/net/score.rs", "Scoreboard"),
         ("src/net/tick_stamp.rs", "TickStamp"),

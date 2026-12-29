@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
 use crate::ballistics::ShellBurst;
+use crate::fill::{ShownFill, ShownGround};
 use crate::terrain_grid::HeightGrid;
 
 use super::ViewRng;
@@ -161,17 +162,25 @@ pub(super) struct Blaster<'w> {
     blasts: ResMut<'w, Blasts>,
     /// Absent in a world that is one flat slab.
     ground: Option<Res<'w, HeightGrid>>,
+    rubble: Res<'w, ShownFill>,
     /// The view's own: in a tick of the simulation `Time` alone is the tick's, a part of a frame behind.
     time: Res<'w, Time<Virtual>>,
 }
 
 impl Blaster<'_> {
+    /// The height of the ground as it is shown at `at`; `flat` in a world that is one slab. A round
+    /// passes through crushed rubble and bursts under it (`crate::fill`); what it throws and lights
+    /// starts on it.
+    fn ground(&self, at: Vec2, flat: f32) -> f32 {
+        self.ground.as_ref().map_or(flat, |terrain| {
+            let rubble = &self.rubble.0;
+            ShownGround { terrain, rubble }.height_at(at)
+        })
+    }
+
     pub(super) fn throw(&mut self, contact: &Contact, dice: &mut ViewRng) {
         let (burns, size, way) = contact.push();
-        let ground = |xz: Vec2| match &self.ground {
-            Some(grid) => grid.height_at(xz.x, xz.y),
-            None => contact.at.y,
-        };
+        let ground = |xz: Vec2| self.ground(xz, contact.at.y);
         let mut bits = clods(contact, size, way, &ground, dice);
         bits.sort_by(|a, b| b.size.total_cmp(&a.size));
         // One film serves every cloud: turned and mirrored, no two look alike.
@@ -329,9 +338,7 @@ fn flash(
     let look = &look().flash;
     let size = size_of(burst.blast_j);
     // Its middle stands clear of the ground it burst on; one in the air or on a wall is where it is.
-    let ground = (blaster.ground.as_ref()).map_or(burst.position.y, |grid| {
-        grid.height_at(burst.position.x, burst.position.z)
-    });
+    let ground = blaster.ground(burst.position.xz(), burst.position.y);
     let least = ground + look.height_m * size;
     let at = burst.position.with_y(burst.position.y.max(least));
     let glow = Bit {
@@ -460,6 +467,7 @@ fn ramp(from: f32, to: f32, at: f32) -> f32 {
 pub(super) fn plugin(app: &mut App) {
     look();
     app.init_resource::<Blasts>()
+        .init_resource::<ShownFill>()
         .add_plugins(draw::plugin)
         .add_observer(flash)
         // Before the frame's own events throw anew: what is thrown now is first drawn at its brightest.
@@ -490,6 +498,7 @@ mod tests {
     fn battlefield() -> App {
         let mut app = App::new();
         app.init_resource::<Blasts>()
+            .init_resource::<ShownFill>()
             .init_resource::<Time<Virtual>>()
             .insert_resource(ViewRng::seeded(42))
             .add_observer(flash)
@@ -553,6 +562,33 @@ mod tests {
             bits.is_sorted_by(|a, b| a.size >= b.size),
             "a prefix is the large ones"
         );
+    }
+
+    /// A shell that lands on crushed rubble bursts on the ground under it, for rounds pass through, and is
+    /// seen all the same: its light stands clear of the rubble, whose shadow would else put it out, and
+    /// no clod starts inside. Mutant: the terrain's height for the shown ground's.
+    #[test]
+    fn a_burst_under_rubble_is_seen_over_it() {
+        let rubble = crate::fill::Surface::specimen();
+        let xz = Vec2::splat(0.02);
+        let (over, _) = rubble.facet(xz).expect("the specimen's one cell stands");
+        let mut app = battlefield();
+        app.insert_resource(HeightGrid::new(vec![0.0; 4].into(), 2, FIXTURE_EXTENT))
+            .insert_resource(ShownFill(rubble));
+        app.world_mut().trigger(ShellBurst {
+            position: xz.extend(0.0).xzy(),
+            blast_j: 1.0e6,
+        });
+        let flash = &app.world().resource::<Blasts>().live[0];
+        let clear = look().flash.height_m * flash.size;
+        assert!((flash.at.y - over - clear).abs() < 1e-3, "{}", flash.at.y);
+        throw(&mut app, contact(Vec3::NEG_Y, 0.0, 1.0e6));
+        let rubble = &app.world().resource::<ShownFill>().0;
+        let blasts = app.world().resource::<Blasts>();
+        for bit in &blasts.live[1].bits {
+            let over = rubble.facet(bit.start.xz()).map_or(0.0, |(top, _)| top);
+            assert!(bit.start.y >= over, "{} under {over}", bit.start.y);
+        }
     }
 
     /// The ground's own share sets how many clods fly. Mutant: a count that leaves `lifted` out.

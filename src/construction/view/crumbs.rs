@@ -6,9 +6,10 @@
 //! nothing reads it but the dust ([`crate::vfx::RubbleDust`]): no collider, nothing replicated, no
 //! rollback state, never mounted on the server. Two machines need not agree on where a crumb is.
 //!
-//! - A crushed chunk ([`Broke::Chunk`]) has left the server and its mesh is gone: one layer of the
-//!   units it was laid of falls from the volume it held ([`Rubble::crush`]). It is the one source,
-//!   for nothing else that breaks leaves matter no longer drawn.
+//! - A crushed chunk ([`Broke::Chunk`]) has left the server and its mesh is gone: its rubble is a rise
+//!   of the shown ground ([`ShownFill`], drawn by [`heap`]), and up to one layer of the units it was
+//!   laid of lies on what rose ([`Rubble::crush`]). It is the one source, for nothing else that breaks
+//!   leaves matter no longer drawn.
 //! - A baked joint shown open ([`Broke::Joint`]) is a cut through chunks still drawn whole: it raises
 //!   its mortar as dust and sheds no crumb.
 //! - [`Crumbs::shed`] is the one way in: one crumb, its size, colour, share of dust and turn its
@@ -19,8 +20,11 @@
 //! The [`CAPACITY`] crumbs nearest the view are kept, on every graphics preset alike; one dropped
 //! for room does not return when the view does.
 //!
-//! A player who joins late reads the whole record: the same crumbs fall from where each crushed chunk
-//! lay, without dust ([`SEEN_S`]). What belts did to them since is not replayed.
+//! A player who joins late reads the whole record: the same crumbs lie where each crushed chunk's
+//! rubble rose, without dust ([`SEEN_S`]). What belts did to them since is not replayed.
+//!
+//! STAND-IN: crumbs strewn on a smooth surface. What replaces both is a block of settled broken
+//! brick, modelled once and shown over the surface wherever it stands.
 
 use std::sync::Arc;
 
@@ -38,6 +42,7 @@ use super::{PieceDressed, ShownOnPieces, ShownShape};
 use crate::construction::ConstructionKind;
 use crate::construction::breakage::{Breakage, Piece, Record};
 use crate::construction::fracture::{Fate, Side};
+use crate::fill::{NODE, Rise, ShownFill, ShownGround};
 use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
@@ -46,6 +51,7 @@ use crate::vfx::{RubbleDust, ViewRng};
 
 mod beds;
 mod draw;
+mod heap;
 mod matter;
 mod motion;
 
@@ -68,7 +74,7 @@ const SEEN_S: f64 = 1.0;
 const NEAR_M: f32 = 12.0;
 
 /// Something of a construction first shown broken (`present_record`).
-#[derive(Message, Clone, Copy, Debug)]
+#[derive(Message, Clone, Debug)]
 pub(super) struct BreakShown {
     /// The construction's root.
     pub(super) construction: Entity,
@@ -77,24 +83,24 @@ pub(super) struct BreakShown {
     pub(super) age_ticks: f64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Broke {
     /// This baked joint of the layout is open, by whichever event did it: cracked, or a chunk of it
     /// spent.
     Joint(usize),
-    /// A press crushed this chunk, its centroid lying at this pose in the world.
-    Chunk(usize, Isometry3d),
+    /// A press crushed this chunk, and the shown surface rose so.
+    Chunk(usize, Vec<Rise>),
 }
 
 impl Broke {
     /// The matter it loosens in `kind`.
-    fn matter(self, kind: &ConstructionKind) -> Option<&'static Matter> {
+    fn matter(&self, kind: &ConstructionKind) -> Option<&'static Matter> {
         // A substance without a row sheds no small rubble.
         let of = |c: usize| {
             let element = &kind.asset.elements[usize::from(kind.layout.element_of[c])];
             matter::matter(&kind.asset.materials[usize::from(element.material)])
         };
-        match self {
+        match *self {
             Self::Chunk(c, _) => of(c),
             Self::Joint(j) => {
                 let joint = &kind.layout.joints[j];
@@ -127,10 +133,11 @@ struct Crumb {
 #[derive(Clone, Copy)]
 enum Place {
     On(Rest),
-    /// At rest on the terrain.
+    /// At rest on the terrain, or on the rubble on it.
     Ground,
     Air(Flight),
-    /// Under a chunk that came down on it, or off the map: drawn nowhere, and never visited again.
+    /// Under a chunk that came down on it or rubble that rose over it, or off the map: drawn nowhere,
+    /// and never visited again.
     Lost,
 }
 
@@ -248,53 +255,59 @@ impl Rubble {
         }
     }
 
-    /// Shed what chunk `c` of `breakage` broke into, its centroid at `lay`: as many of its units as
-    /// cover its largest face, drawn in toward its centroid from over the volume it held, where no
-    /// other chunk is. Each takes its share of the mortar's dust with it, unless the break is `late`.
-    /// The rest of the units are the bed under them, never drawn.
+    /// Lay what chunk `c` of `breakage` broke into over the nodes that `rose`: as many of its units as
+    /// cover them, fewer where its rubble is thinner than they are, and none of the crumbs it rose
+    /// over. Each takes its share of the mortar's dust with it, unless the break is `late`. The rest of
+    /// the units are under them, never drawn.
     fn crush(
         &mut self,
         breakage: &Breakage,
-        (c, lay): (usize, Isometry3d),
+        (c, rose): (usize, &[Rise]),
+        ground: ShownGround,
         matter: &'static Matter,
         late: bool,
     ) {
-        // As its site holds it: a footed chunk is its part over the ground.
-        let structure = &breakage.live.structure;
-        let chunk = &structure.chunks[c];
-        let block = structure.block(c, &breakage.kind.layout.blocks);
-        let frame = lay * Isometry3d::from_translation(-chunk.centroid);
-        let largest = (block.face_areas().iter()).fold(0.0_f32, |most, &(_, area)| most.max(area));
-        // Drawn in, a unit's centre lies about a half width inside the edges of its largest face: one
-        // centred on an edge would lie half in the chunk beside it.
-        let mut sides = (block.max - block.min).to_array();
-        sides.sort_unstable_by(f32::total_cmp);
-        let inside = 1.0 - (2.0 * matter.unit(false).z / sides[1]).min(1.0);
+        let mut buried = Vec::new();
+        for rise in rose {
+            let at = (rise.node.as_vec2() * NODE).extend(0.0).xzy();
+            Bed::ground(at, NODE).for_each(|bed| self.crumbs.wake(bed, &mut buried));
+        }
+        for i in buried {
+            let crumb = &mut self.crumbs.all[i];
+            if crumb.at.y < ground.height_at(crumb.at.xz()) {
+                crumb.place = Place::Lost;
+                self.crumbs.redraw(i);
+            }
+            self.crumbs.file(i);
+        }
+        let chunk = &breakage.live.structure.chunks[c];
+        let units = (chunk.material.units).expect("a press crushes only a chunk of units");
         // The same on every machine: its crumbs are drawn from it.
         let mut rng = ViewRng::seeded((u64::from(breakage.construction) << 32) | c as u64);
-        // The part of one left over comes by its own share, so the mean is exact.
-        let units = (matter.layer(largest, chunk.volume) + rng.next_f32()) as usize;
+        let square = NODE * NODE;
+        let mut over = Vec::new();
+        for rise in rose {
+            let solid = rise.by * square / units.rubble.bulking;
+            // The part of one left over comes by its own share, so the mean is exact.
+            for _ in 0..(matter.layer(square, solid) + rng.next_f32()) as usize {
+                let mut aside = || rng.range(-0.5, 0.5);
+                over.push((rise.node.as_vec2() + Vec2::new(aside(), aside())) * NODE);
+            }
+        }
         let dust_m3 = if late {
             0.0
         } else {
-            chunk.volume * matter.mortar_share() * matter.shed.dust_share / units as f32
+            chunk.volume * matter.mortar_share() * matter.shed.dust_share / over.len() as f32
         };
-        for _ in 0..units {
-            let within = loop {
-                let draw = |k: usize| rng.range(block.min[k], block.max[k]);
-                let at = Vec3::from_array(std::array::from_fn(draw));
-                if block.outside(at) == 0.0 {
-                    break at;
-                }
-            };
-            let turn = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU));
+        for at in over {
+            let half = matter.unit(rng.next_f32() < matter.shed.broken_share);
             self.crumbs.shed(Crumb {
                 matter,
-                half: matter.unit(rng.next_f32() < matter.shed.broken_share),
+                half,
                 colour: matter.skin(rng.next_f32()),
                 dust_m3,
-                at: frame * chunk.centroid.lerp(within, inside),
-                turn: lay.rotation * turn,
+                at: at.extend(ground.height_at(at) + half.y).xzy(),
+                turn: Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU)),
                 place: Place::falling(Vec3::ZERO),
             });
         }
@@ -404,7 +417,7 @@ impl Rubble {
     fn stir(
         &mut self,
         step: Step,
-        ground: &HeightGrid,
+        ground: ShownGround,
         eye: impl FnOnce() -> Vec3,
         mut raise: impl FnMut(RubbleDust),
     ) {
@@ -451,7 +464,7 @@ impl Rubble {
             {
                 raise(dust);
             }
-            if !ground.contains_xz(crumb.at.x, crumb.at.z) {
+            if !ground.contains(crumb.at.xz()) {
                 crumb.place = Place::Lost; // Off the map there is nothing to land on.
             }
             crumbs.file(i);
@@ -465,7 +478,7 @@ impl Rubble {
 /// What one frame's crumbs move over.
 struct Scene<'a> {
     sites: &'a [Site],
-    ground: &'a HeightGrid,
+    ground: ShownGround<'a>,
     step: Step,
 }
 
@@ -670,6 +683,7 @@ struct Shown<'w, 's> {
     >,
     tanks: Query<'w, 's, (&'static Transform, &'static Kind), With<Tank>>,
     belts: Query<'w, 's, (Entity, &'static BeltFrames, &'static ChildOf)>,
+    fill: Res<'w, ShownFill>,
     eye: Query<'w, 's, &'static GlobalTransform, With<crate::view::PlayerView>>,
 }
 
@@ -699,6 +713,10 @@ fn drive(
         now: rubble.frame,
         dt,
     };
+    let ground = ShownGround {
+        terrain: &ground,
+        rubble: &drawn.fill.0,
+    };
     let mut broke = Vec::new();
     for shown in breaks.read() {
         let Ok((breakage, pose, ..)) = drawn.constructions.get(shown.construction) else {
@@ -716,7 +734,7 @@ fn drive(
     for (shown, breakage, matter, site) in broke {
         let late = shown.age_ticks * crate::sim_tick::SIM_STEP.dt_f64() > SEEN_S;
         match shown.broke {
-            Broke::Chunk(c, lay) => rubble.crush(breakage, (c, lay), matter, late),
+            Broke::Chunk(c, ref rose) => rubble.crush(breakage, (c, rose), ground, matter, late),
             Broke::Joint(joint) if !late => {
                 dust.write(rubble.crack(site, joint, matter));
             }
@@ -728,7 +746,7 @@ fn drive(
         view.expect("the one player view a root that draws spawns at startup and keeps")
             .translation()
     };
-    rubble.stir(step, &ground, eye, |puff| {
+    rubble.stir(step, ground, eye, |puff| {
         dust.write(puff);
     });
 }
@@ -738,7 +756,7 @@ fn drive(
 pub(crate) fn plugin(app: &mut App) {
     matter::look(); // Its data is refused before play.
     app.init_resource::<Rubble>()
-        .add_plugins(draw::plugin)
+        .add_plugins((draw::plugin, heap::plugin))
         .add_systems(
             PostUpdate,
             (
@@ -761,10 +779,10 @@ mod tests {
     use super::*;
     use crate::battle_mode::Lineup;
     use crate::construction::breakage::{Entry, Event, Lay, RecordJoint};
-    use crate::construction::fracture::Footing;
     use crate::construction::tests::shipped_house;
     use crate::construction::view::present_record;
     use crate::debris::PresentationClock;
+    use crate::fill::Level;
     use crate::scatter::MapInstance;
     use crate::track::link_view::{LinkFrame, Stragglers};
 
@@ -791,6 +809,14 @@ mod tests {
             let mut time = Time::<()>::default();
             time.advance_by(Duration::from_secs_f32(1.0 / 60.0));
             world.insert_resource(time);
+            world.init_resource::<ShownFill>();
+            world.insert_resource(crate::track::terrain::TrackField {
+                revision: None,
+                field: Some(
+                    crate::track::oracle::BlockField::new(Vec::new())
+                        .with_height(Some(world.resource::<HeightGrid>().clone())),
+                ),
+            });
             world.init_resource::<Messages<BreakShown>>();
             world.init_resource::<Messages<RubbleDust>>();
             world.init_resource::<Rubble>();
@@ -831,77 +857,84 @@ mod tests {
             .map(|(j, _)| j)
     }
 
-    /// A CRUSHED CHUNK LEAVES ONE LAYER OF ITS UNITS WHERE IT LAY, ONCE, THE SAME FOR A PLAYER WHO
-    /// JOINS LATER. A joint that only opens leaves none: its chunks are still drawn whole, so a crumb
-    /// of theirs would be drawn twice and start between two hulls. The volume a crushed chunk held is
-    /// the one place no hull is, and it broke into no more matter than it had.
+    /// A CRUSHED CHUNK LEAVES ITS UNITS ON THE RUBBLE IT ROSE TO, ONCE, THE SAME FOR A PLAYER WHO JOINS
+    /// LATER. A joint that only opens leaves none: its chunks are still drawn whole, so a crumb of
+    /// theirs would be drawn twice and start between two hulls. The rubble holds the bricks it shows,
+    /// and none is left inside it. Mutants: units laid over the chunk and not over what rose; the
+    /// rubble's voids counted as brick; what lay there before kept.
     #[test]
-    fn a_crushed_chunk_leaves_one_layer_of_its_units_where_it_lay() {
+    fn a_crushed_chunk_leaves_its_units_on_the_rubble_it_rose_to() {
         let kind = shipped_house();
-        let site = Breakage::new(kind.clone(), 3);
-        let structure = &site.live.structure;
-        // One its site foots: what lay there is its part over the ground, not the whole block.
-        let c = (0..kind.layout.blocks.len())
-            .find(|&c| {
-                matches!(structure.footing(c), Footing::Footed(_))
-                    && Broke::Chunk(c, Isometry3d::IDENTITY)
-                        .matter(&kind)
-                        .is_some()
-            })
-            .expect("the shipped house stands on brickwork that sheds rubble");
-        let (chunk, block) = (
-            &structure.chunks[c],
-            structure.block(c, &kind.layout.blocks),
-        );
-        // Fixture: away from the house and turned about no axis of its frame.
+        let [c, next] = [0, 1].map(|k| {
+            (0..kind.layout.blocks.len())
+                .filter(|&c| Broke::Chunk(c, Vec::new()).matter(&kind).is_some())
+                .nth(k)
+                .expect("the shipped house has brickwork that sheds rubble")
+        });
+        // Fixture: away from the house, near the ground and turned about no axis of its frame, the
+        // rubble a hand high, and the next chunk's on it twice that.
         let lay = Lay::of(
-            Vec3::new(40.0, 5.0, -30.0),
+            Vec3::new(40.0, -49.7, -30.0),
             Quat::from_euler(EulerRot::YXZ, 2.1, -0.4, 0.9),
         );
         let joints: Vec<Event> = joints_of(&kind, c)
             .map(|j| RecordJoint(j as u16))
             .flat_map(|j| [Event::Crack(j), Event::Separate(j)])
             .collect();
-        let crushed = Event::Crushed(c as u16, lay);
+        let crushed = Event::Crushed(c as u16, lay, Level::of(-49.88));
+        // What is drawn a second after `events`, and the dust they raised.
+        let settled = |view: &mut View, events: &[Event]| {
+            let raised = view.show(events).1;
+            let after: f32 = (0..60).map(|_| view.show(&[]).1).sum();
+            let drawn: Vec<_> = (view.show(&[]).0.iter())
+                .filter(|crumb| !matches!(crumb.place, Place::Lost))
+                .map(|crumb| (crumb.at, crumb.turn, crumb.half, crumb.colour))
+                .collect();
+            (drawn, raised + after)
+        };
+        // How far each one's centre lies over the rubble.
+        let over = |view: &View, (at, ..): &(Vec3, Quat, Vec3, [f32; 3])| {
+            let rubble = &view.world.resource::<ShownFill>().0;
+            at.y - rubble.facet(at.xz()).expect("rubble rose under it").0
+        };
 
         let mut present = View::new(&kind, 0.0);
-        assert!(present.show(&joints).0.is_empty(), "its joints alone");
-        let crumbs = present.show(&[crushed]).0;
-        let pose = lay.pose().expect("a unit turn").to_isometry();
-        for crumb in crumbs {
-            let at = Vec3::from(pose.inverse_transform_point(crumb.at)) + chunk.centroid;
-            // It has fallen for the one frame: 3 mm (DERIVED).
-            assert!(block.outside(at) < 0.01, "{at} is outside the chunk");
-        }
-        let matter = crumbs.first().expect("it leaves its units").matter;
-        let largest = (block.face_areas().iter()).fold(0.0_f32, |most, face| most.max(face.1));
-        let layer = matter.layer(largest, chunk.volume);
         assert!(
-            (crumbs.len() as f32 - layer).abs() < 1.0,
-            "{layer} cover it"
+            settled(&mut present, &joints).0.is_empty(),
+            "its joints alone"
         );
-        let held: f32 = (crumbs.iter())
-            .map(|crumb| 8.0 * crumb.half.element_product() + crumb.dust_m3)
+        let (seen, raised) = settled(&mut present, &[crushed]);
+        assert!(raised > 0.0 && !seen.is_empty());
+        for crumb in &seen {
+            let off = over(&present, crumb) - crumb.2.y - motion::CLEAR_M;
+            assert!(off.abs() < 1e-3, "{off} m off the rubble");
+        }
+        let told = present.world.resource::<Messages<BreakShown>>();
+        let rose: f32 = (told.iter_current_update_messages())
+            .filter_map(|shown| match &shown.broke {
+                Broke::Chunk(_, rose) => Some(rose.iter().map(|rise| rise.by).sum::<f32>()),
+                Broke::Joint(_) => None,
+            })
             .sum();
-        assert!(held < chunk.volume, "{held} m³ of {} m³", chunk.volume);
-        assert!(crumbs.iter().all(|crumb| crumb.dust_m3 > 0.0));
-
-        let starts = |crumbs: &[Crumb]| -> Vec<_> {
-            (crumbs.iter())
-                .map(|crumb| (crumb.at, crumb.turn, crumb.half, crumb.colour))
-                .collect()
-        };
-        let seen = starts(crumbs);
-        assert_eq!(
-            present.show(&[]).0.len(),
-            seen.len(),
-            "it has broken already"
-        );
+        let bricks: f32 = (seen.iter())
+            .map(|(_, _, half, _)| 8.0 * half.element_product())
+            .sum();
+        let material = Breakage::new(kind.clone(), 3).live.structure.chunks[c].material;
+        let rubble = material.units.expect("brickwork states its units").rubble;
+        let holds = rose * NODE * NODE / rubble.bulking;
+        assert!(bricks < holds, "{bricks} m³ of {holds} m³");
 
         let mut joiner = View::new(&kind, 2.0 * SEEN_S);
-        let (crumbs, raised) = joiner.show(&[joints, vec![crushed]].concat());
-        assert_eq!(starts(crumbs), seen);
-        assert!(raised == 0.0 && crumbs.iter().all(|crumb| crumb.dust_m3 == 0.0));
+        let (joined, raised) = settled(&mut joiner, &[joints, vec![crushed]].concat());
+        assert!(raised == 0.0 && joined == seen);
+
+        let higher = Event::Crushed(next as u16, lay, Level::of(-49.76));
+        let (after, _) = settled(&mut present, &[higher]);
+        assert!(after.iter().all(|crumb| over(&present, crumb) >= 0.0));
+        assert!(
+            after.len() > seen.len() / 2,
+            "fixture: the higher heap has its own"
+        );
     }
 
     /// A CHUNK THAT MOVES ONTO A CRUMB DRIVES IT OUT AHEAD OF ITS FACE, AND ONE THAT COMES DOWN ON IT
@@ -916,6 +949,11 @@ mod tests {
             2,
             crate::terrain_grid::FIXTURE_EXTENT,
         );
+        let bare = ShownFill::default();
+        let ground = ShownGround {
+            terrain: &ground,
+            rubble: &bare.0,
+        };
         // Fixture: a frame at 60 Hz in which the chunk alone moves 5 cm along the face that looks
         // most the way asked, toward a crumb that lies `gap` off that face's middle.
         let step = Step {
@@ -925,11 +963,7 @@ mod tests {
         let half = matter.unit(false);
         let shoved = |toward: fn(Vec3) -> f32, gap: f32| {
             let (c, normal, corners) = (kind.layout.blocks.iter().enumerate())
-                .filter(|&(c, _)| {
-                    Broke::Chunk(c, Isometry3d::IDENTITY)
-                        .matter(&kind)
-                        .is_some()
-                })
+                .filter(|&(c, _)| Broke::Chunk(c, Vec::new()).matter(&kind).is_some())
                 .flat_map(|(c, block)| block.faces().into_iter().map(move |(n, on)| (c, n, on)))
                 .max_by(|a, b| toward(a.1).total_cmp(&toward(b.1)))
                 .expect("the house has brickwork");
@@ -952,7 +986,7 @@ mod tests {
             let sites = [site];
             let scene = Scene {
                 sites: &sites,
-                ground: &ground,
+                ground,
                 step,
             };
             let moved = scene.shove(&mut crumb);
@@ -1004,14 +1038,14 @@ mod tests {
         let blocks = &house.layout.blocks;
         let size = |c: usize| (blocks[c].max - blocks[c].min).element_product();
         let largest = (0..blocks.len())
-            .filter(|&c| {
-                Broke::Chunk(c, Isometry3d::IDENTITY)
-                    .matter(&house)
-                    .is_some()
-            })
+            .filter(|&c| Broke::Chunk(c, Vec::new()).matter(&house).is_some())
             .max_by(|&a, &b| size(a).total_cmp(&size(b)))
             .expect("the house has brickwork");
-        let crushed = Event::Crushed(largest as u16, Lay::of(Vec3::Y * 5.0, Quat::IDENTITY));
+        let crushed = Event::Crushed(
+            largest as u16,
+            Lay::of(Vec3::Y * -49.5, Quat::IDENTITY),
+            Level::of(-49.8),
+        );
         let crumbs = view.show(&[crushed]).0;
         let half = crumbs.first().expect("it leaves its units").half;
         view.show(&[]); // A frame reads its belts before its own crumbs fall.

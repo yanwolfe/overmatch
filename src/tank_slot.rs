@@ -6,7 +6,8 @@
 //! (`tank::integrity::sweep_launched_turret_on_root_despawn`), so no part names a slot given on. A
 //! combatant's wreck goes as its next tank comes (`net::server`), so the slots held are bounded by who
 //! plays ([`BATTLE_TANKS`]), however long, with the Garage's tank and the x-ray's. Slot 0 is what is no
-//! tank and carries no tag, which the shader reads as 0: a warm-up specimen. Whoever owns a table
+//! tank and carries no tag, which the shader reads as 0: a warm-up specimen, or the crushed rubble, which
+//! is ground. Whoever owns a table
 //! writes it at the slot; [`tag`] packs what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl`
 //! takes it apart.
 

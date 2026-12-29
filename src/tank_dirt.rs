@@ -4,8 +4,8 @@
 //! `.agents/docs/design/tank-surfaces.md`.
 //!
 //! - [`Dirt`] goes on a tank with its scene (`kind::look::show_scenes`), as its livery starts it.
-//! - [`take_up`] moves it as the belts run, on a battlefield; what the ground gives is asked in one place,
-//!   [`crate::terrain_blend::soil`].
+//! - [`take_up`] moves it as the belts run, on a battlefield; what the painted ground gives is asked in one
+//!   place, [`crate::terrain_blend::soil`], and crushed rubble gives what its own ground type does.
 //! - `crate::contact_shade` writes it and the kind's [`gear`] into the tank's record, and
 //!   `assets/shaders/tank_dirt.wesl` draws both on the tank's surfaces and belts: where dirt lies follows
 //!   from how much there is, how near the belts are and how open the place is.
@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use crate::fill::ShownFill;
 use crate::ground_types::GroundTypes;
 use crate::kind::Kind;
 use crate::provenance::Sourced;
@@ -116,13 +117,15 @@ impl Dirt {
 /// Mounted by `kind::look::plugin`, whose tanks it dirties. A tank in the Garage has no [`TrackDrive`] and
 /// a sandbox no painted ground, so a tank there stays as it came.
 pub(crate) fn plugin(app: &mut App) {
-    app.insert_resource(Pace::shipped());
+    app.insert_resource(Pace::shipped())
+        .init_resource::<ShownFill>();
     app.add_systems(Update, take_up.run_if(resource_exists::<PrintDepths>));
 }
 
 fn take_up(
     table: Res<GroundTypes>,
     painted: Res<PrintDepths>,
+    rubble: Res<ShownFill>,
     pace: Res<Pace>,
     time: Res<Time>,
     mut tanks: Query<(&TrackDrive, &GlobalTransform, &mut Dirt)>,
@@ -130,7 +133,12 @@ fn take_up(
     let seconds = time.delta_secs();
     for (belts, stands, mut dirt) in &mut tanks {
         let [left, right] = belts.sides.map(|side| side.speed.abs());
-        let ground = soil(&table, &painted, stands.translation().xz());
+        let at = stands.translation().xz();
+        let ground = if rubble.0.facet(at).is_some() {
+            Soil::of(table.get(&table.rubble.value))
+        } else {
+            soil(&table, &painted, at)
+        };
         let after = dirt.after(&ground, left.max(right) * seconds, seconds, &pace);
         dirt.set_if_neq(after);
     }
@@ -277,7 +285,9 @@ mod tests {
     }
 
     /// A TANK THAT DRIVES GETS DIRTY, either way, and one that stands does not: the plugin alone tells the
-    /// two apart. Mutants: the system left out; the speed's sign kept, which cleans a tank as it backs.
+    /// two apart. On crushed rubble it is with what the rubble gives, not with the mud under it. Mutants:
+    /// the system left out; the speed's sign kept, which cleans a tank as it backs; the painted ground
+    /// asked wherever the tank stands.
     #[test]
     fn a_tank_that_drives_gets_dirty_and_one_that_stands_does_not() {
         let mut app = App::new();
@@ -285,6 +295,7 @@ mod tests {
         app.insert_resource(GroundTypes::load_shipped());
         // Fixture: soft ground everywhere, a quarter of a second a frame.
         app.insert_resource(PrintDepths::painted_everywhere(Vec3::Z));
+        app.insert_resource(ShownFill(crate::fill::Surface::specimen()));
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             250,
         )));
@@ -292,12 +303,13 @@ mod tests {
             soil: gives(0.0, 0.0),
             water: 0.0,
         };
-        let [stood, drove, backed] = [0.0, 8.0, -8.0].map(|speed| {
+        // Fixture: a metre off the rubble's one cell, and on it.
+        let [off, on] = [1.0, 0.1].map(|at| GlobalTransform::from_xyz(at, 0.0, at));
+        let tanks = [(0.0, off), (8.0, off), (-8.0, off), (8.0, on)];
+        let [stood, drove, backed, crossed] = tanks.map(|(speed, stands)| {
             let side = TrackDriveSide { speed, phase: 0.0 };
             let belts = TrackDrive { sides: [side; 2] };
-            app.world_mut()
-                .spawn((belts, GlobalTransform::IDENTITY, clean))
-                .id()
+            app.world_mut().spawn((belts, stands, clean)).id()
         });
         for _ in 0..10 {
             app.update();
@@ -306,6 +318,12 @@ mod tests {
         assert_eq!(dirt(stood), clean);
         assert!(dirt(drove).soil.mud.w > 0.05, "{:?}", dirt(drove));
         assert_eq!(dirt(backed), dirt(drove));
+        assert!(
+            dirt(crossed).soil.mud.w < 0.5 * dirt(drove).soil.mud.w,
+            "{:?}",
+            dirt(crossed)
+        );
+        assert!(dirt(crossed).soil.dust.w > 0.05, "{:?}", dirt(crossed));
     }
 
     /// MUD DRIES WHERE THE TANK STANDS and dirt does not come or go there, and no more of the mud is wet

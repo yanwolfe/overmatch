@@ -29,7 +29,7 @@ impl Plane {
 
     /// The rubble's facet over `at`, where rubble stands there.
     pub(super) fn of_fill(fill: &Fill, at: Vec3) -> Option<Self> {
-        let (height, slope) = fill.facet(at.xz())?;
+        let (height, slope) = fill.surface.facet(at.xz())?;
         Some(Self::through(at, height, slope, f32::INFINITY))
     }
 
