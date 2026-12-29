@@ -14,7 +14,7 @@ struct Bit {
     drag: f32,
     // A clod's own, linear; what a glowing bit sends the eye, cd/m2.
     colour: vec3<f32>,
-    // When a clod lands, a jet is gone or a glowing bit has burnt out, s.
+    // When a clod lands or a glowing bit has burnt out, s.
     ends_s: f32,
     // How much farther than its width it reaches from its middle, m, a piece of a jet once that has gone all
     // its way; and how fast it tumbles end over end toward the way it flies, rad/s.

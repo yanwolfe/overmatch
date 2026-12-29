@@ -31,13 +31,12 @@ Two causes, both ours. MEASURED every 20 ms on every film there is: the page's s
 - **A cloud's shade on the ground follows the film's box.** It was stated in metres, for a cloud 18 m high. Six numbers went.
 
 ## 3. The jets
-Thirty thin threads of dust that leave at once; the air stops them within 2.4 to 7 m, and they are gone after 0.44 s. A TASTE, all of it.
+Thirty thin threads of earth that leave at once; the air stops them within 2.4 to 7 m, and they are gone after 0.44 s. A TASTE, all of it.
 
 - One thread is nine pieces that run into one another, drawn by the clods' own path with a vertex and a fragment of their own. The place of each follows from its age by the clods' law of flight.
 - **The filler drives them, never the round's flight**: a solid shot has none, and a flat shell's do not lean.
-- **As many as the face gives dust.** On a brick or plaster wall they are the wall's own dust, on steel there are none. The page showed them on earth only.
+- **Out of the ground alone.** Off a brick wall, drawn in its dust, two or three stood across the picture as brown beams, and that cloud has fingers of its own.
 - They are a blast of their own that is over in half a second, as the flash is, and take no cloud's place.
-
 - **Darker than the cloud**, 0.5 to 0.92 of its colour, and most end little past its outline. In the first pictures from the game both were off, and the cloud swallowed them.
 
 ## 4. Left out
