@@ -231,7 +231,7 @@ struct Lit {
 }
 
 @if(LOOK)
-fn lit(at: vec3<f32>, frame: f32, grown: f32) -> Lit {
+fn lit(at: vec3<f32>, frame: f32, grown: f32, smoke: vec3<f32>, soil: vec3<f32>) -> Lit {
     let place = in_film(at / (film.size * grown) + film.foot, frame, film.down,
         film.voxels * 0.5 / exp2(film.level));
     let high = textureSampleLevel(light_high, even, place, film.level);
@@ -241,7 +241,7 @@ fn lit(at: vec3<f32>, frame: f32, grown: f32) -> Lit {
     let reaching = a.x * cloud.from_high[0].rgb + a.y * cloud.from_high[1].rgb
         + a.z * cloud.from_high[2].rgb + b.x * cloud.from_low[0].rgb + b.y * cloud.from_low[1].rgb
         + b.z * cloud.from_low[2].rgb;
-    let colour = mix(cloud.smoke, cloud.soil, smoothstep(film.soil_shows.x, film.soil_shows.y, high.a));
+    let colour = mix(smoke, soil, smoothstep(film.soil_shows.x, film.soil_shows.y, high.a));
     let warmth = mix(film.cool, film.warm, smoothstep(film.warm_at.x, film.warm_at.y, low.a));
     return Lit(reaching * colour, mix(warmth, film.hot, smoothstep(film.hot_at.x, film.hot_at.y, low.a)));
 }
@@ -276,6 +276,10 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
     let of_next = fract(turn * 7.0) < cloud.toward_next;
     let light_frame = cloud.frame + select(0.0, 1.0, of_next);
     let light_grown = select(cloud.grown, cloud.next_grown, of_next);
+    // Read here, before anything is conditional: Mesa's software renderer (25.2.8), which draws the hosted
+    // pictures, hands pixels at a triangle's edge a wrong value of a uniform that is first read in the loop.
+    let smoke_is = cloud.smoke;
+    let soil_is = cloud.soil;
 
     // Heaps grow with the cloud. No finer than a step, or they would only be noise.
     let repeats = 1.0 / (film.lump_m.x + film.lump_m.y * cloud.grown);
@@ -372,7 +376,7 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
                 (film.fire_shade.x + film.fire_shade.y * lump) * flames * sqrt(flame));
             seen *= 1.0 - covers;
             if part.w > LIGHT_SERVES {
-                let light = lit(part.xyz / part.w, light_frame, light_grown);
+                let light = lit(part.xyz / part.w, light_frame, light_grown, smoke_is, soil_is);
                 sent += owed.x * light.cloud;
                 burnt += owed.y * light.fire;
                 owed = vec2<f32>(0.0);
@@ -385,7 +389,7 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
         heap_before = heap;
     }
     if part.w >= NOTHING.z {
-        let light = lit(part.xyz / part.w, light_frame, light_grown);
+        let light = lit(part.xyz / part.w, light_frame, light_grown, smoke_is, soil_is);
         sent += owed.x * light.cloud;
         burnt += owed.y * light.fire;
     }
