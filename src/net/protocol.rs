@@ -805,7 +805,7 @@ const WIRE_SURFACE_HASH: u64 = 0x6fb3e26d2e1daadb;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x36816fdbcf31eb9d;
+const WIRE_TYPES_HASH: u64 = 0x91255051fa2c173d;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
