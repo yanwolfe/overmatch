@@ -126,7 +126,8 @@ struct CoatFile {
 enum CoatSide {
     /// Those that face away from the construction's middle: a roof's covering.
     Outside,
-    /// Every one: plaster, within as without.
+    /// Every one but a level top, a sill's or a threshold's, where rain and feet leave none: plaster,
+    /// within as without.
     All,
 }
 
@@ -423,8 +424,11 @@ fn coats(
             let block = &layout.element_blocks[e];
             for (&plane, (_, side_m2)) in block.planes.iter().zip(block.face_areas()) {
                 let (n, offset) = plane;
-                let within = file.side == CoatSide::Outside && n.dot(middle) > offset;
-                if within || covered(layout, e, plane, side_m2) {
+                let off = match file.side {
+                    CoatSide::Outside => n.dot(middle) > offset,
+                    CoatSide::All => n.y > ON_PLANE_MIN_COS,
+                };
+                if off || covered(layout, e, plane, side_m2) {
                     continue;
                 }
                 let cover = if own == file.visual {
@@ -4406,7 +4410,8 @@ pub(crate) mod tests {
     /// and the limb's own base, which that side covers whole, is wood. Fixture: [`opening_wall`]
     /// coated throughout, its lintel's ends each on part of a pier's side and its first pier's foot
     /// on the ground. A rule that bares every side a neighbour touches bares the pier's; one that
-    /// reads no neighbour coats the lintel's ends.
+    /// reads no neighbour coats the lintel's ends. A level top wears none, so a threshold is no white
+    /// slab.
     #[test]
     fn a_side_covered_in_part_keeps_its_bark() {
         let size = Vec3::new(4.0, 3.0, 0.25);
@@ -4428,7 +4433,8 @@ pub(crate) mod tests {
         };
         let (pier, lintel) = (0, 3);
         assert!(barked(pier, Vec3::X), "the pier's side beside the lintel");
-        assert!(barked(lintel, Vec3::Y), "the lintel's open top");
+        assert!(barked(lintel, Vec3::NEG_Y), "the lintel's open underside");
+        assert!(!barked(lintel, Vec3::Y), "nothing holds on a level top");
         for (e, side) in [
             (lintel, Vec3::X),
             (lintel, Vec3::NEG_X),
@@ -4507,8 +4513,8 @@ pub(crate) mod tests {
     /// BARK FOLLOWS THE ORIGINAL EXTERIOR; A CUT READS AS WOOD. Every face of a coated element's
     /// standing chunks is tinted exactly when it lies on a plane of its element that other elements
     /// and the ground leave open; the oracle is independent geometry: the face lies on
-    /// its element's boundary, a point just outside it is inside no element, and it is not the
-    /// foundation's underside.
+    /// its element's boundary, a point just outside it is inside no element, and it is neither the
+    /// foundation's underside nor a level top, which shows its wood.
     /// The shipped dressed trunk is the fixture (every chunk of every element shown swapped). A view
     /// that coats every face draws bark on a cut; one that coats none loses the bark.
     #[test]
@@ -4557,7 +4563,8 @@ pub(crate) mod tests {
             });
             let underside = n.y < -0.999
                 && (centre.y - kind.asset.foundation_y_m).abs() < CRACK_FACE_TOLERANCE_M;
-            let exterior = boundary && !inside && !underside;
+            let level = n.y > 0.999;
+            let exterior = boundary && !inside && !underside && !level;
             assert_eq!(
                 colors[k],
                 if exterior { skin } else { UNTINTED },

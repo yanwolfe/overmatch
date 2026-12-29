@@ -1,5 +1,5 @@
 """What people make of the ground round their houses: a plot of turf that no plough comes to, the ways they
-walk and drive across it, worn bare."""
+walk and drive across it, worn bare, and their floors of stamped earth."""
 
 from __future__ import annotations
 
@@ -37,6 +37,8 @@ class Yards(NamedTuple):
 
     plots: np.ndarray
     bare: np.ndarray
+    #: Under a house as far as its eaves drip, where nothing grows.
+    floors: np.ndarray
 
 
 class House:
@@ -111,7 +113,16 @@ def lay_out(drawing, grid, standing, sizes):
     bare = worn(grid, way_m, rules.way_m, rules.way_ragged)
     plots = turf(drawing, grid, standing.plots, houses)
     thin = clamp(rules.thin + grid.waves(rules.thin_ragged)) * clamp(fade(way_m, rules.thin_m)) * plots
-    return Yards(plots, np.maximum(bare, thin))
+    past = [past_walls(grid, house) for house in houses]
+    floors = clamp(0.5 - np.minimum.reduce(past, initial=FAR) / grid.spacing)
+    return Yards(plots, np.maximum(bare, thin), floors)
+
+
+def past_walls(grid, house):
+    """Metres from every place to the line that a house covers, its eaves among it; below 0 within."""
+    (a, b), x, z, yaw = house.half, *house.stands
+    across, along = into(yaw, grid.x - x, grid.z - z)
+    return np.maximum(np.abs(across) - a, np.abs(along) - b)
 
 
 def check_doors(name, doors, bounds):
@@ -164,8 +175,5 @@ def turf(drawing, grid, plots, houses):
             within = np.where(near.side * side > 0, np.minimum(along, depth - near.distance), -FAR)
             np.maximum(inside, within, out=inside)
     for house in walls.values():
-        (a, b), x, z, yaw = house.half, *house.stands
-        across, along = into(yaw, grid.x - x, grid.z - z)
-        past = np.maximum(np.abs(across) - a, np.abs(along) - b)
-        np.maximum(inside, rules.round_m - past, out=inside)
+        np.maximum(inside, rules.round_m - past_walls(grid, house), out=inside)
     return clamp((inside + grid.waves(rules.border)) / grid.spacing + 0.5)

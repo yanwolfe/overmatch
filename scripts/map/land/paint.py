@@ -1,4 +1,4 @@
-"""Which ground lies where: field, grass, road, yard, slope and mud, as shares of every spot; and which
+"""Which ground lies where: field, grass, road, yard, floor, slope and mud, as shares of every spot; and which
 way the fields are ploughed."""
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def paint(drawing, grid, ground, standing, sizes):
     props = round_props((grid.x, grid.z), grid.spacing, standing.props, sizes, rules.grass.round_props_m)
     yards = lay_out(drawing, grid, standing, sizes)
     yard = yards.bare * (1 - props)
-    pale = np.maximum(np.maximum(bed, yard) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
+    pale = np.maximum(np.maximum.reduce((bed, yard, yards.floors)) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
     pale = np.minimum(pale, 1 - mud)
     strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))
     strips = strips._replace(turf=np.maximum(strips.turf, props))
@@ -62,10 +62,12 @@ def paint(drawing, grid, ground, standing, sizes):
     strips = Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
+    in_house = to_picture(yards.floors) > 0.5
     in_yard = to_picture((yard > 0).astype(float)) > 0.5
     field, grass, pale, mud = shares(rules.least_share, grass, strips.turf, pale, mud, steep)
-    road, yard = pale * near_road, pale * (in_yard & ~near_road)
-    painted = dict(zip(GROUNDS, (field, grass, road, yard, pale - road - yard, mud)))
+    floor, road = pale * in_house, pale * (near_road & ~in_house)
+    yard = pale * (in_yard & ~near_road & ~in_house)
+    painted = dict(zip(GROUNDS, (field, grass, road, yard, floor, pale - road - yard - floor, mud)))
     print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
     return painted, strips, to_picture(sedge)
 

@@ -21,7 +21,7 @@ sys.path.insert(0, str(REPO / "scripts/prop"))
 import ron  # noqa: E402
 
 #: What the ground's picture is made of (`paint.py`), as a drawing's [masks] may name it.
-GROUNDS = ("field", "grass", "road", "yard", "slope", "mud")
+GROUNDS = ("field", "grass", "road", "yard", "floor", "slope", "mud")
 #: Spots a side of every picture of the ground. They are stretched over the map, so this is about one to a
 #: ground cell; a finer picture would describe shape the ground does not have.
 TEXELS = 1024
