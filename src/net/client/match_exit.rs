@@ -1,8 +1,8 @@
-//! The matchmaking exits from a match through the installed lifecycle, over real UDP: the client
-//! is [`run`](super::run)'s matchmaking link composition (`install_matchmaking_link`, the
-//! connection driver, the screen derivation) without the sim or the presentation layer, against a
-//! real server.
+//! JOIN and the exits from a match through the installed lifecycle, over real UDP: the client is
+//! [`run`](super::run)'s for a player who named their server (`install_joined_link`, the connection
+//! driver, the screen derivation) without the sim or the presentation layer, against a real server.
 //!
+//! - **JOIN.** Pressed in the lobby, it connects to that server ([`connect`]).
 //! - **LEAVE MATCH.** A [`LeaveMatch`] disconnects the link — the server sees the client go well
 //!   inside netcode's timeout, so the disconnect was delivered — the link is removed, and the
 //!   client is on the lobby screen with [`MatchClosed::Left`].
@@ -35,7 +35,7 @@ use super::*;
 use crate::battle_mode::{BattleMode, Lineup};
 use crate::flow::Flow;
 use crate::net::admission::loadout::JoinBattle;
-use crate::net::matchmaking::{LeaveMatch, MatchClosed, ReadyMatch};
+use crate::net::matchmaking::{LeaveMatch, MatchClosed, Servers};
 use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 
 const CONNECT_STEPS: u32 = crate::sim_tick::seconds(30);
@@ -68,7 +68,8 @@ fn record_closed(mut closed: MessageReader<MatchClosed>, mut log: ResMut<Closed>
     log.0.extend(closed.read().cloned());
 }
 
-pub(super) fn client_app() -> App {
+/// A player's client, whose JOIN leads to the server at `port` of this machine.
+pub(super) fn client_app(port: u16) -> App {
     let mut app = base_app();
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
@@ -86,8 +87,8 @@ pub(super) fn client_app() -> App {
     app.add_plugins((crate::ui_font::plugin, crate::flow::plugin))
         .insert_state(AppState::Playing);
     install_connection_lifecycle(&mut app);
-    // A closed local port: the lobby's location fetch fails at once, which no exit depends on.
-    install_matchmaking_link(&mut app, "http://127.0.0.1:9");
+    let server = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
+    install_joined_link(&mut app, Servers::Named(server));
     install_screen_flow(&mut app);
     app.insert_resource(ClientLinkTemplate {
         client_id: 7,
@@ -158,8 +159,8 @@ fn await_joins(server: &mut App, client: &mut App, count: usize) -> Vec<JoinBatt
     server.world().resource::<Joins>().0.clone()
 }
 
-/// The client in its lobby, then on the link of a ready match at `port`, its Connect sent.
-fn connect(server: &mut App, client: &mut App, port: u16) {
+/// The client in its lobby, then on the link its JOIN makes, its Connect sent.
+fn connect(server: &mut App, client: &mut App) {
     finish(server);
     finish(client);
     // The screen lands the frame after its facts (`flow`'s module doc).
@@ -168,17 +169,9 @@ fn connect(server: &mut App, client: &mut App, port: u16) {
     }
     assert_eq!(flow(client), Flow::Lobby, "no link: the lobby");
 
-    crate::net::matchmaking::ready_fixture(
-        client.world_mut(),
-        ReadyMatch {
-            addr: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
-            key: [0; 32],
-        },
-    );
+    assert!(crate::net::matchmaking::press_join(client.world_mut()));
     step(Some(server), client);
-    let link = *links(client)
-        .first()
-        .expect("a ready match spawns the link");
+    let link = *links(client).first().expect("JOIN makes the link");
     client.world_mut().resource_mut::<ConnectRetry>().initiated = true;
     client
         .world_mut()
@@ -186,15 +179,15 @@ fn connect(server: &mut App, client: &mut App, port: u16) {
         .trigger(Connect { entity: link });
 }
 
-/// A ready match → the link → connected, in the match on both ends.
+/// JOIN → the link → connected, in the match on both ends.
 pub(in crate::net) fn in_match() -> (App, App) {
     let port = free_port();
     let mut server = crate::net::link_drop::build_server(port);
     server
         .init_resource::<Joins>()
         .add_systems(Update, record_joins);
-    let mut client = client_app();
-    connect(&mut server, &mut client, port);
+    let mut client = client_app(port);
+    connect(&mut server, &mut client);
     for _ in 0..CONNECT_STEPS {
         step(Some(&mut server), &mut client);
         // The match shows once the client's own tank is presented. This server spawns none, so
@@ -431,9 +424,9 @@ fn a_tank_the_server_does_not_field_is_refused_with_its_cause() {
         .insert_resource(crate::map::tests::fixture_manifest(750.0, 0.0, 50.0));
     crate::net::server::install_battle(&mut server, BattleMode::shipped());
     crate::net::server::install_client_spawns(&mut server);
-    let mut client = client_app();
+    let mut client = client_app(port);
     client.insert_resource(Garage::of(brought.share()));
-    connect(&mut server, &mut client, port);
+    connect(&mut server, &mut client);
     for _ in 0..CONNECT_STEPS {
         step(Some(&mut server), &mut client);
         if !client.world().resource::<Closed>().0.is_empty() {

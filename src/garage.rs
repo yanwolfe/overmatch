@@ -72,8 +72,8 @@ fn year_not_fielded(year: u16) -> Cow<'static, str> {
 }
 
 /// The room and the saving of the player's choice, for [`Flow::Lobby`]. Mounted beside
-/// `kind::look::plugin`, whose looks the stand shows, by the matchmaking client alone: a direct
-/// client's own screen covers the window there (`net::client::install_direct_connect_screen`).
+/// `kind::look::plugin`, whose looks the stand shows, by a player's client alone: a
+/// scripted one has no Garage.
 pub(crate) fn plugin(app: &mut App) {
     crate::flow::require(app, "garage");
     app.add_plugins((

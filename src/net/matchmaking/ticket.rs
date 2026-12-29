@@ -53,9 +53,9 @@ pub(super) enum Phase {
     },
     /// Ready: the lobby has handed the match to the connection ([`StatusEvent::Ready`]) and stays
     /// closed while it lives. The ticket is kept: while the match's link is down it is polled
-    /// ([`JoinFlow::due_lost_poll`]), `in_flight` while a poll is out.
+    /// ([`JoinFlow::due_lost_poll`]), `in_flight` while a poll is out. A named server gave none.
     Connecting {
-        ticket: String,
+        ticket: Option<String>,
         next_poll: f64,
         in_flight: bool,
     },
@@ -136,6 +136,16 @@ impl JoinFlow {
         Some(self.generation)
     }
 
+    /// Connect from idle to the server the player named: there is no ticket to wait for.
+    pub(super) fn named(&mut self) {
+        self.idle(None);
+        self.phase = Phase::Connecting {
+            ticket: None,
+            next_poll: 0.0,
+            in_flight: false,
+        };
+    }
+
     /// Back to idle from a request or a ticket; every answer still out becomes stale. The Worker's
     /// reservation for an abandoned ticket lapses by its own TTL.
     pub(super) fn cancel(&mut self) {
@@ -203,10 +213,9 @@ impl JoinFlow {
         let generation = self.generation;
         match &mut self.phase {
             Phase::Connecting {
-                ticket,
+                ticket: Some(ticket),
                 next_poll,
                 in_flight,
-                ..
             } if !*in_flight && now >= *next_poll => {
                 *in_flight = true;
                 Some((generation, ticket.clone()))
@@ -244,7 +253,7 @@ impl JoinFlow {
                     StatusOutcome::Ready(ready) => {
                         let ticket = std::mem::take(ticket);
                         self.phase = Phase::Connecting {
-                            ticket,
+                            ticket: Some(ticket),
                             next_poll: now + POLL_INTERVAL_S,
                             in_flight: false,
                         };
