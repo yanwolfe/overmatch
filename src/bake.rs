@@ -52,8 +52,8 @@ static L2_ROLE_COHERENCE: Check = Check {
     law: "a mesh is either wholly a substance solid or wholly art; a substance solid wears matter, \
           never an unworn substance; a declared collider is not armour and carries usable mesh data; \
           a compartment's bound is air alone, and the middle of every crew box lies in one of the crew's; \
-          every declared component is a ballistic node, and a roadwheel station is one or holds \
-          a declared hard volume beneath it; an exhaust has a place of its own",
+          every declared component is a ballistic node, and a roadwheel station and a breech block \
+          are one or hold a declared hard volume beneath them; an exhaust has a place of its own",
 };
 static L2_WITNESS_ROLE: Check = Check {
     id: "L2.WITNESS_ROLE",
@@ -1833,8 +1833,14 @@ fn declared_roles_resolve(
             ),
             // Every volumes key has a Volume reference, which owns missing-matter diagnostics.
             NodeRole::Roadwheel if !ballistic && spec.volumes.contains_key(name) => None,
-            NodeRole::Roadwheel if !station_has_solid(geometry, index) => {
+            NodeRole::Roadwheel if !carries_solid(geometry, index) => {
                 Some("neither the station nor its descendants hold declared hard volumes; declare their `volumes` keys under this station frame".to_string())
+            }
+            NodeRole::Weapon
+                if spec.blocks().any(|block| block.node == name)
+                    && !carries_solid(geometry, index) =>
+            {
+                Some("neither the breech block nor its descendants hold a declared hard volume, so a round would meet nothing that moves; declare the block's shape `part_of` the breech".to_string())
             }
             NodeRole::Collider if node.primitives.iter().any(|p| p.indices.is_empty()) => {
                 Some("its mesh data is unindexed".to_string())
@@ -1904,9 +1910,10 @@ fn declared_roles_resolve(
     findings
 }
 
-/// The game's damage model: declared hard volumes belong to a station through the authored
-/// parent chain. The station may be a bare frame; mesh shape and names never infer membership.
-fn station_has_solid(geometry: &TankGeometry, station: usize) -> bool {
+/// The game's damage model: declared hard volumes belong to a wheel's station or a breech block
+/// through the authored parent chain. It may be a bare frame; mesh shape and names never infer
+/// membership.
+fn carries_solid(geometry: &TankGeometry, frame: usize) -> bool {
     geometry.ballistic_volumes.iter().any(|&solid| {
         if !geometry.nodes[solid].primitives.iter().any(|primitive| {
             primitive
@@ -1918,7 +1925,7 @@ fn station_has_solid(geometry: &TankGeometry, station: usize) -> bool {
         }
         let mut ancestor = Some(solid);
         while let Some(index) = ancestor {
-            if index == station {
+            if index == frame {
                 return true;
             }
             ancestor = geometry.nodes[index].parent;
@@ -3053,6 +3060,34 @@ mod tests {
             "unrelated hard matter cannot supply the station's construction: {}",
             render(&findings)
         );
+    }
+
+    /// The game's damage model: a breech block carries the shape a round meets shut or open. One
+    /// that carries none moves nothing, while its sheet says the breech opens.
+    #[test]
+    fn a_breech_block_that_carries_no_volume_is_refused() {
+        let (mut nodes, sheet) = two_part_turret();
+        let sheet = sheet.replace(
+            "fire_mode: Single(",
+            r#"fire_mode: Single(block: (node: "Block", opens: ((0.0, -0.1, 0.0), Fixture("falls"))), "#,
+        );
+        let sheet = declaring(&sheet, "Wedge");
+        nodes.push(Node::new("Block").child_of("SightPitch"));
+        nodes.push(
+            (Node::new("Wedge").child_of("SightPitch")).holding(solid(SUBSTANCE, [0.0, 3.0, 0.0])),
+        );
+        let refused = |id: &str, nodes: &[Node]| {
+            let findings = verify(id, nodes, &sheet);
+            let about = |finding: &&Finding| finding.subject.name == "Block";
+            findings
+                .iter()
+                .filter(about)
+                .map(|f| f.check.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(refused("bare-block", &nodes), ["L2.ROLE_COHERENCE"]);
+        nodes.last_mut().expect("pushed").parent = Some("Block".into());
+        assert_eq!(refused("carrying-block", &nodes), [""; 0]);
     }
 
     /// L2.ROLE_COHERENCE — a declared role the resolved node cannot play is refused by name.

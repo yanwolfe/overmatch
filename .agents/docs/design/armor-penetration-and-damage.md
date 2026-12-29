@@ -985,8 +985,10 @@ struck.
 A component may stand on more than one node where one of them moves apart from the rest: the sheet
 calls the further node `part_of` the component, and what a round does there is done to the one HP
 pool. The breech block is one: shut while a shell lies in the gun, open otherwise, on the server
-(`shooting::set_breech_blocks`), and a round meets it where it stands. A shot's record says which
-blocks stood open (`damage_cam::Stance`), so every view draws the shot against the breech it met.
+(`shooting::set_breech_blocks`), and a round meets it where it stands. A shot's record says how
+far back each barrel stood and which blocks stood open (`damage_cam::Stance`), and the pen cam's
+stage stands the tank so; the x-ray dresses the live tank, as it stands by then. The shooter is told
+either only where the shot met it (`damage_cam::wire`, "Disclosure").
 
 **The energy dose** (issue 113, decided 2026-10-28, provisional; owner direction: keep it simple).
 A hard box's line dose is retained work. The core loses `½ m_c (v_in² − v_out²)` over a

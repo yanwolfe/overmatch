@@ -2250,6 +2250,11 @@ impl TankSpec {
             .chain([crate::track::marker_model::LINK_BOX])
     }
 
+    /// The nodes of its recoiling barrels, in no order.
+    pub(crate) fn barrels(&self) -> impl Iterator<Item = &String> {
+        (self.weapons.values()).filter_map(|weapon| weapon.barrel.as_ref())
+    }
+
     /// The breech blocks of its guns, in no order.
     pub(crate) fn blocks(&self) -> impl Iterator<Item = &BlockSpec> {
         self.weapons.values().filter_map(WeaponSpec::block)
@@ -2262,7 +2267,7 @@ impl TankSpec {
         self.servos
             .keys()
             .map(String::as_str)
-            .chain(self.weapons.values().filter_map(|w| w.barrel.as_deref()))
+            .chain(self.barrels().map(String::as_str))
             .chain(self.blocks().map(|block| &*block.node))
             .chain((self.roadwheels.iter()).flat_map(|wheel| [&*wheel.node, &*wheel.arm]))
     }

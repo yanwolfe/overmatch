@@ -158,5 +158,15 @@
             toward: (0.0, 0.7, -0.79),
             verdict: Penetration,
         ),
+        (
+            name: "s17_open_breech",
+            shows: "The game's damage model: an 88 from behind through the turret's rear, along the gun: no shell lies in it, so the breech block is down; the round goes over it, stops in the breech past it and knocks it out (142 of 142 HP taken); its cone empties the gunner station's HP pool and leaves the four other crew stations and the transmission reduced",
+            weapon: "MainGun",
+            round: "88mm_AP",
+            from: (0.052, 3.2, 6.0),
+            toward: (0.052, 2.21, -0.02),
+            breech_open: true,
+            verdict: Penetration,
+        ),
     ],
 )

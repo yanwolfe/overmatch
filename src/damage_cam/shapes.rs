@@ -7,7 +7,8 @@
 //! ([`crate::tank::stowed`]). A shape is stated in the record's frame (the hull node's, the rig
 //! contract's `Hull`), with the tank as it stood in the record ([`Stance`]): every servo the tank
 //! file declares turned to its angle, its node's local rotation [`servo_pose`] of its authored rest,
-//! exactly as the sim poses it, every breech block shut or open, and every node under one following.
+//! exactly as the sim poses it, every recoiling barrel as far back, every breech block shut or open,
+//! and every node under one following.
 //! Generic over any tank file; nothing here names a vehicle.
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,6 +26,7 @@ use avian3d::parry::shape::TriMesh;
 use crate::bake::{MeshGeometry, NodeGeometry, TankGeometry};
 use crate::damage_cam::{PenetrationReport, Stance};
 use crate::kind::Kind;
+use crate::shooting::BACK;
 use crate::spec::{ComponentSpec, TankSpec, VolumeSpec};
 use crate::substances::Matter;
 use crate::tank::stowed::{StowedShell, StowedShells};
@@ -168,7 +170,7 @@ pub struct TankShapes {
     /// (armour and components alike) as posed; `None` when the geometry holds none.
     bounds: Option<(Vec3, Vec3)>,
     hard: Option<Arc<HardBodies>>,
-    /// Its crew stations' mean face at rest ([`crew_face`]).
+    /// Its crew stations' mean face at rest ([`Kind::crew_face`]).
     crew_face: Option<f32>,
 }
 
@@ -255,9 +257,9 @@ impl TankShapes {
         })
     }
 
-    /// Every component's shape of a tank of `kind` that stands so; a servo `stance` does not name is
-    /// at rest, which only a synthetic clip asks for (a simulated record names every declared
-    /// servo). Its hard bodies are the tank's own, no shell among them.
+    /// Every component's shape of a tank of `kind` that stands so; a servo or barrel `stance` does not
+    /// name is at rest, which only a synthetic clip asks for (a simulated record names every declared
+    /// one). Its hard bodies are the tank's own, no shell among them.
     pub(crate) fn of(kind: &Kind, stance: &Stance) -> Self {
         Self::with(kind, stance, |_| false)
     }
@@ -281,12 +283,15 @@ impl TankShapes {
                 let angle = stance.servo_deg.get(name).copied().unwrap_or(0.0);
                 return Some(Moved::Turned(servo.role(), angle.to_radians()));
             }
+            if let Some(&back) = stance.recoil_m.get(name) {
+                return Some(Moved::Slid(BACK * back));
+            }
             let open = stance.open_blocks.contains(name);
             let block = spec.blocks().find(|block| open && block.node == name)?;
             Some(Moved::Slid(block.opens.0))
         });
         Self {
-            crew_face: crew_face(kind),
+            crew_face: kind.crew_face(),
             ..posed
         }
     }
@@ -350,9 +355,7 @@ impl TankShapes {
         }
         let hard = (!triangles.is_empty()).then(|| Arc::new(HardBodies::new(vertices, triangles)));
         for (name, node) in components {
-            let Some(&index) = geometry.by_name.get(node) else {
-                continue;
-            };
+            let index = component_node(geometry, node);
             let to_record = hull_from_root * poses[index];
             let shape = (by_name.entry(name.to_owned())).or_insert_with(ComponentShape::none);
             shape.add(&geometry.nodes[index], to_record);
@@ -376,7 +379,7 @@ impl TankShapes {
         self.bounds
     }
 
-    /// Its crew stations' mean face (m², [`crew_face`]): read at rest, so the same at every pose;
+    /// Its crew stations' mean face (m², [`Kind::crew_face`]): read at rest, so the same at every pose;
     /// `None` for a tank with no crew station, and for shapes read from no tank.
     pub fn crew_face(&self) -> Option<f32> {
         self.crew_face
@@ -409,12 +412,17 @@ fn components(spec: &TankSpec) -> Vec<(&str, &str, &ComponentSpec)> {
     found
 }
 
-/// The mean face (m²) of the crew stations of a tank of `kind`, the face the pen cam's potency
-/// bands for that tank are read from (`pen_cam::potency`): each station's own
-/// ([`ComponentShape::mean_face`]) in the record's frame with every servo at rest, averaged over the
-/// stations. `None` without a crew station whose shape resolves to a positive face.
-pub(crate) fn crew_face(kind: &Kind) -> Option<f32> {
-    let geometry = kind.body().geometry();
+/// The place in `geometry` of a component's `node`.
+fn component_node(geometry: &TankGeometry, node: &str) -> usize {
+    *(geometry.by_name.get(node))
+        .expect("a kind is built only of a model that has every volume its sheet declares")
+}
+
+/// The mean face (m²) of the crew stations of the tank of `spec` and `geometry`, for
+/// [`Kind::crew_face`]: each station's own ([`ComponentShape::mean_face`]) in the record's frame
+/// with every servo at rest, averaged over the stations. `None` without a crew station whose shape
+/// resolves to a positive face.
+pub(crate) fn crew_face(geometry: &TankGeometry, spec: &TankSpec) -> Option<f32> {
     let poses = posed_nodes(geometry, |_| None);
     let hull_from_root = geometry
         .by_name
@@ -422,13 +430,10 @@ pub(crate) fn crew_face(kind: &Kind) -> Option<f32> {
         .map_or(Affine3A::IDENTITY, |&hull| poses[hull].inverse());
     // Summed in the names' order: a hash map's order moves the last bit from call to call.
     let mut stations: BTreeMap<&str, ComponentShape> = BTreeMap::new();
-    for (name, node, component) in components(kind.sheet()) {
-        let Some(&index) = geometry.by_name.get(node) else {
-            continue;
-        };
-        if component.crew.is_none() {
-            continue;
-        }
+    for (name, node, _) in
+        (components(spec).into_iter()).filter(|(.., component)| component.crew.is_some())
+    {
+        let index = component_node(geometry, node);
         let shape = stations.entry(name).or_insert_with(ComponentShape::none);
         shape.add(&geometry.nodes[index], hull_from_root * poses[index]);
     }
@@ -638,6 +643,43 @@ mod tests {
             }
         }
         assert!(carried > 0, "a servo carries a component");
+    }
+
+    /// The game's damage model: a barrel recorded back from battery carries its components back along
+    /// the bore, so a gun struck just after its own shot is drawn where the round met it, and moves
+    /// nothing else.
+    #[test]
+    fn a_recoiled_barrel_carries_its_components_back() {
+        const BACK_M: f32 = 0.3;
+        let kind = crate::kind::fixture();
+        let geometry = kind.body().geometry();
+        let gun = kind.sheet().main_gun();
+        let barrel = gun.barrel.clone().expect("the fixture's gun recoils");
+        let on = geometry.by_name[&barrel];
+        let stance = Stance {
+            recoil_m: [(barrel, BACK_M)].into(),
+            ..default()
+        };
+        let rest = TankShapes::of(kind, &Stance::default());
+        let posed = TankShapes::of(kind, &stance);
+        let mut carried = 0;
+        for (name, node, _) in components(kind.sheet()) {
+            let is_carried = under(geometry, geometry.by_name[node], on);
+            carried += usize::from(is_carried);
+            let want = if is_carried {
+                BACK * BACK_M
+            } else {
+                Vec3::ZERO
+            };
+            let (before, after) = (rest.get(name).unwrap(), posed.get(name).unwrap());
+            for (a, b) in before.positions.iter().zip(&after.positions) {
+                assert!(
+                    (b - a).distance(want) < VERTEX_TOL_M,
+                    "{name}: {a} drawn at {b}"
+                );
+            }
+        }
+        assert!(carried > 0, "the barrel carries a component");
     }
 
     fn node(name: &str, parent: usize, translation: Vec3, rotation: Quat) -> NodeGeometry {

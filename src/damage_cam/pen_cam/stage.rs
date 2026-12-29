@@ -3681,7 +3681,7 @@ mod tests {
         let library = Library::load();
         let (mut looked, mut sliced) = (0, 0);
         let mut opacities: Vec<Vec3> = Vec::new();
-        let potency = crate::damage_cam::shapes::crew_face(library.tank)
+        let potency = (library.tank.crew_face())
             .map(Potency::of_crew_face)
             .expect("the struck tank has crew");
         let luminance = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));

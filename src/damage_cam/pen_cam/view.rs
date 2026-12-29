@@ -3,8 +3,8 @@
 //! The struck tank's stage view ([`StageView`]), which the corner draws: the view glb of the kind
 //! the record names, placed so the hull node sits at the origin (the record's frame), with what only
 //! stands in for a part hidden and the tank as it stood in the record ([`Stance`]): every servo the
-//! tank file declares posed as the sim poses it ([`servo_pose`] of the node's authored rotation), and
-//! every breech block shut or open.
+//! tank file declares posed as the sim poses it ([`servo_pose`] of the node's authored rotation),
+//! every recoiling barrel as far back, and every breech block shut or open.
 
 use std::collections::HashMap;
 
@@ -16,7 +16,7 @@ use crate::damage_cam::shapes::shell_meshes;
 use crate::geometry_lod::SourceDetail;
 use crate::kind::{Kind, Looks};
 use crate::render_policy::VisualScope;
-use crate::shooting::BreechBlock;
+use crate::shooting::{BACK, BreechBlock};
 use crate::spec::{TankSpec, VolumeSpec};
 use crate::tank::{ServoRole, proxy_of, servo_pose};
 
@@ -98,6 +98,8 @@ struct ServoNode {
 #[derive(Default)]
 struct Joints {
     servos: Vec<ServoNode>,
+    /// By name, each with where it stands at battery.
+    barrels: Vec<(Entity, String, Vec3)>,
     /// By name, each with where it stands.
     blocks: Vec<(Entity, String, BreechBlock)>,
 }
@@ -229,8 +231,8 @@ fn classify(
 }
 
 /// Place the view at `root` once its hull node exists: the root moved so the hull sits at the
-/// origin, and every servo and breech block the tank file `spec` declares found under it. `None`
-/// until the scene has spawned.
+/// origin, and every servo, recoiling barrel and breech block the tank file `spec` declares found
+/// under it. `None` until the scene has spawned.
 fn place(
     root: Entity,
     vehicle: &str,
@@ -276,6 +278,10 @@ fn place(
             rest: transform.rotation,
         });
     }
+    for name in spec.barrels() {
+        let (node, battery) = declared("barrels", name);
+        (joints.barrels).push((node, name.clone(), battery.translation));
+    }
     for block in spec.blocks() {
         let (node, shut) = declared("breech blocks", &block.node);
         let stands = BreechBlock::new(shut.translation, block);
@@ -284,8 +290,8 @@ fn place(
     Some((hull, joints))
 }
 
-/// Stand `joints` as `stance` has them; a servo it does not name is at rest, which only a synthetic
-/// clip asks for (a simulated record names every declared servo).
+/// Stand `joints` as `stance` has them; a servo or barrel it does not name is at rest, which only a
+/// synthetic clip asks for (a simulated record names every declared one).
 fn pose_joints(joints: &Joints, stance: &Stance, transforms: &mut Query<&mut Transform>) {
     for servo in &joints.servos {
         let angle = (stance.servo_deg)
@@ -300,8 +306,13 @@ fn pose_joints(joints: &Joints, stance: &Stance, transforms: &mut Query<&mut Tra
             }
         }
     }
-    for (node, name, block) in &joints.blocks {
-        let want = block.stands(stance.open_blocks.contains(name));
+    let barrels = joints.barrels.iter().map(|(node, name, battery)| {
+        let back = stance.recoil_m.get(name).copied().unwrap_or(0.0);
+        (node, *battery + BACK * back)
+    });
+    let blocks = (joints.blocks.iter())
+        .map(|(node, name, block)| (node, block.stands(stance.open_blocks.contains(name))));
+    for (node, want) in barrels.chain(blocks) {
         if let Ok(mut transform) = transforms.get_mut(*node)
             && transform.translation != want
         {

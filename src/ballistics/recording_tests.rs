@@ -2226,6 +2226,102 @@ fn a_record_names_the_struck_life_its_ticks_and_the_hull_pose() {
     );
 }
 
+/// The game's damage model: a round that clips an edge is recorded on the line it flew, and past what
+/// it met last it flies on, though the face points the march resolved lie beside that line. A path
+/// through those points would bend, and one that looked for the moved point among them would stop at
+/// the crew station. The wall is the struck tank's own, or a house's the round leaves on its way to
+/// the tank. Fixture log: a round along +X, its face points 3 cm beside its line.
+#[test]
+fn a_round_that_clips_an_edge_is_recorded_on_its_line_and_flies_on() {
+    use crate::damage_cam::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
+    use bevy::ecs::system::RunSystemOnce;
+
+    const BESIDE: Vec3 = Vec3::new(0.0, 0.03, 0.0);
+    for (is_the_tanks, places) in [
+        (true, &[0.0, 1.0, 1.1, 2.0, 2.5, 9.0][..]),
+        (false, &[1.1, 2.0, 2.5, 9.0][..]),
+    ] {
+        let mut world = World::new();
+        let (tank, house) = (world.spawn_empty().id(), world.spawn_empty().id());
+        let owner = if is_the_tanks { tank } else { house };
+        let wall = world.spawn((Name::new("wall"), VolumeOf(owner))).id();
+        let station = world
+            .spawn((
+                Name::new("station"),
+                VolumeOf(tank),
+                ComponentHealth::full(30),
+            ))
+            .id();
+        let through = |volume, entry: f32, end: f32| VolumeCrossing {
+            volume,
+            entry: Vec3::X * entry,
+            end: Vec3::X * end,
+            chord: end - entry,
+            cost: 100.0,
+            energy: 1000.0,
+            perforated: true,
+        };
+        let marks = [
+            ArmourMark::Crossing {
+                entrance: Vec3::X + BESIDE,
+                normal: Vec3::NEG_X,
+                incoming: Vec3::X,
+                speed_in: SPEED,
+                volumes: vec![through(wall, 1.0, 1.1)],
+                end: CrossingEnd::Exit {
+                    at: Vec3::X * 1.1 + BESIDE,
+                    speed: SPEED,
+                },
+                cones: 0,
+            },
+            ArmourMark::Wound {
+                incoming: Vec3::X,
+                speed: SPEED,
+                volumes: vec![through(station, 2.0, 2.5)],
+            },
+        ];
+        let shell = world.spawn(ShotDose::default()).id();
+        world
+            .run_system_once(
+                move |mut shot: Query<&mut ShotDose>, mut health: Query<&mut ComponentHealth>| {
+                    let mut shot = shot.single_mut().unwrap();
+                    shot.add(station, 100.0);
+                    shot.settle(&mut health, 1);
+                },
+            )
+            .unwrap();
+        let from = usize::from(!is_the_tanks);
+        let struck = StruckTank::recorded(
+            tank,
+            from,
+            vec![(from, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
+            Stance::default(),
+            vec![(station, 30 * POOL_UNITS_PER_HP)],
+        );
+        // As the march logs it: the launch, each face point it resolved, and where its step ended.
+        let path = [0.0, 1.0, 1.1, 9.0].map(|along| Vec3::X * along);
+        let path = [path[0], path[1] + BESIDE, path[2] + BESIDE, path[3]];
+        let log = ShotLog {
+            marks: &marks,
+            cones: &[],
+            burst: None,
+            path: &path,
+            dose: world.get::<ShotDose>(shell),
+        };
+        let report = record::report_from(&world, &struck, &log, &ShotFacts::default()).unwrap();
+        let flown: Vec<_> = (report.path.iter())
+            .map(|node| Vec3::from(node.point))
+            .collect();
+        assert_eq!(flown.len(), places.len(), "{flown:?}");
+        for (point, &along) in flown.iter().zip(places) {
+            assert!(
+                point.distance(Vec3::X * along) < 1.0e-5,
+                "{along}: {flown:?}"
+            );
+        }
+    }
+}
+
 /// In the game's damage model a record counts the shown points its shot took settle by settle, as
 /// the authority's hit confirmation does ([`ShotDose::shown_losses`]), though another round dosed
 /// the pool between the shot's marks: the shot's second settle takes the pool from 3 shown points

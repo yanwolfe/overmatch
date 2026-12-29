@@ -113,6 +113,17 @@ fn assert_round_trip(name: &str, decoded: &PenetrationReport, recorded: &Penetra
         decoded.stance.open_blocks, recorded.stance.open_blocks,
         "{name}"
     );
+    let barrels = |report: &PenetrationReport| -> Vec<String> {
+        report.stance.recoil_m.keys().cloned().collect()
+    };
+    assert_eq!(barrels(decoded), barrels(recorded), "{name}");
+    for (barrel, back) in &decoded.stance.recoil_m {
+        let want = recorded.stance.recoil_m[barrel];
+        assert!(
+            (back - want).abs() <= 0.000_501,
+            "{name}: {barrel} {back} vs {want}"
+        );
+    }
     let turn = std::f32::consts::PI / 65_536.0;
     for (servo, &deg) in &decoded.stance.servo_deg {
         let want = recorded.stance.servo_deg.get(servo).copied().unwrap_or(0.0);
@@ -309,19 +320,57 @@ fn every_recorded_scenario_round_trips() {
     }
 }
 
-/// The game's damage model: how a breech block stood crosses the wire, or a client would draw the
-/// round against a block that was out of its way.
+/// `report` with the struck tank's main gun recoiled and its breech open, and the names of its
+/// barrel and its block.
+fn just_fired(report: &PenetrationReport) -> (PenetrationReport, String, String) {
+    let gun = crate::kind::fixture().sheet().main_gun();
+    let barrel = gun.barrel.clone().expect("the fixture's gun recoils");
+    let block = (gun.block().expect("the fixture's gun has a block").node).clone();
+    let mut report = report.clone();
+    let back = report.stance.recoil_m.get_mut(&barrel);
+    *back.expect("every barrel is recorded") = 0.2504;
+    report.stance.open_blocks.insert(block.clone());
+    (report, barrel, block)
+}
+
+/// The game's damage model: how the gun stood crosses the wire, or the struck tank's player would
+/// see the round drawn against a barrel at battery and a shut block.
 #[test]
-fn an_open_breech_block_survives_the_wire() {
+fn how_the_gun_stood_survives_the_wire() {
     let records = records();
     let vocabulary = vocabulary(&records);
-    let (name, mut report) = records.into_iter().next().expect("a recorded scenario");
-    let block = crate::kind::fixture().sheet().blocks().next();
-    let block = block.expect("the fixture kind has a block").node.clone();
-    assert!(report.stance.open_blocks.insert(block), "recorded shut");
+    let (name, report) = &records[0];
+    let (report, ..) = just_fired(report);
     let built = BuiltExplanation::build(&vocabulary, &recorded(&report)).unwrap();
-    let decoded = built.full.decode(&vocabulary).unwrap();
-    assert_round_trip(&name, &decoded, &report);
+    assert_round_trip(name, &built.full.decode(&vocabulary).unwrap(), &report);
+}
+
+/// The game's damage model: the shooter learns what the shot met and no more. A barrel back from
+/// battery and an open breech say that the other tank has just fired and must load, so each is told
+/// only by a shot that met what the barrel carries, or the block's component.
+#[test]
+fn the_shooter_learns_how_the_gun_stood_only_where_the_shot_met_it() {
+    let records = records();
+    let vocabulary = vocabulary(&records);
+    for (scenario, is_barrel_told, is_block_told) in [
+        ("s1_through_crew", false, false),
+        ("s9_breech_and_loader", true, true),
+        ("s10_gun_barrel_struck", true, false),
+    ] {
+        let (_, report) = (records.iter().find(|(name, _)| name == scenario)).unwrap();
+        let (report, barrel, block) = just_fired(report);
+        let built = BuiltExplanation::build(&vocabulary, &recorded(&report)).unwrap();
+        let projections = built.projections();
+        let (_, to_shooter) = &projections[1];
+        assert_eq!(to_shooter.audience, Audience::Shooter);
+        let told = to_shooter.decode(&vocabulary).unwrap().stance;
+        assert_eq!(told.recoil_m[&barrel] > 0.0, is_barrel_told, "{scenario}");
+        assert_eq!(
+            told.open_blocks.contains(&block),
+            is_block_told,
+            "{scenario}"
+        );
+    }
 }
 
 /// A reach past `u16` mm rides the overflow list and comes back to the millimetre.
@@ -868,17 +917,40 @@ fn interleaved_shown_losses_survive_the_wire() {
     }
 }
 
-/// The game's damage model sends every declared servo pose; an omitted angle is never encoded as
-/// an invented rest pose. The pen cam relies on the source pose agreeing with its recorded path.
+/// The game's damage model sends how every declared servo and barrel stood; one left out is never
+/// encoded as an invented rest, and one the vehicle does not declare, a breech block too, is never
+/// dropped unseen. The pen cam relies on the stance agreeing with its recorded path.
 #[test]
-fn an_incomplete_recorded_servo_pose_is_refused() {
+fn a_recorded_stance_that_is_not_the_vehicles_is_refused() {
     let records = records();
     let vocabulary = vocabulary(&records);
-    let mut report = records[0].1.clone();
-    let servo = report.stance.servo_deg.keys().next().unwrap().clone();
-    report.stance.servo_deg.remove(&servo);
-    let error = BuiltExplanation::build(&vocabulary, &recorded(&report)).unwrap_err();
-    assert!(error.to_string().contains(&servo), "{error}");
+    let base = &records[0].1;
+    let refused = |report: &PenetrationReport, named: &str| {
+        let error = BuiltExplanation::build(&vocabulary, &recorded(report)).unwrap_err();
+        assert!(error.to_string().contains(named), "{error}");
+    };
+    let mut report = base.clone();
+    let (servo, _) = report.stance.servo_deg.pop_first().unwrap();
+    refused(&report, &servo);
+    let mut report = base.clone();
+    let (barrel, _) = report.stance.recoil_m.pop_first().unwrap();
+    refused(&report, &barrel);
+    let undeclared: [fn(&mut Stance, String); 3] = [
+        |stance, name| {
+            stance.servo_deg.insert(name, 0.0);
+        },
+        |stance, name| {
+            stance.recoil_m.insert(name, 0.0);
+        },
+        |stance, name| {
+            stance.open_blocks.insert(name);
+        },
+    ];
+    for add in undeclared {
+        let mut report = base.clone();
+        add(&mut report.stance, "<undeclared>".to_owned());
+        refused(&report, "<undeclared>");
+    }
 }
 
 /// The game's damage model refuses malformed network semantics independently of its encoder:

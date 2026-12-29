@@ -7,7 +7,7 @@
 //! (`.agents/docs/design/armor-penetration-and-damage.md`).
 //!
 //! The crew face is the struck tank's own: the mean face of its crew stations at rest, read from
-//! its sim geometry ([`crew_face`](crate::damage_cam::shapes::crew_face)), the one place a crew
+//! its sim geometry ([`Kind::crew_face`](crate::kind::Kind::crew_face)), the one place a crew
 //! member's size is stated; no data file authors a face and nothing corrects one. So a potency
 //! belongs to a tank, not to the game: a plan carries its struck tank's ([`Potency::of_tank`],
 //! `Plan::potency`), the look parts its bands at the thresholds the plan hands it, and a plan whose
@@ -85,7 +85,7 @@ impl Potency {
     #[cfg(test)]
     pub fn of_fixture_kind() -> Self {
         static POTENCY: std::sync::LazyLock<Potency> = std::sync::LazyLock::new(|| {
-            crate::damage_cam::shapes::crew_face(crate::kind::fixture())
+            (crate::kind::fixture().crew_face())
                 .map(Potency::of_crew_face)
                 .expect("a shipped tank has crew")
         });

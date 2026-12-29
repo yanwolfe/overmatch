@@ -370,7 +370,7 @@ fn keep_spent(
 }
 
 /// The game's damage model: fill every frame this tick's marks left open and read each struck
-/// tank's servo angles the first time.
+/// tank's stance the first time.
 fn pose_struck(world: &mut World) {
     world.resource_mut::<ShotRecorder>().unposed = false;
     let mut live = world.query::<&ShotRecording>();
@@ -676,7 +676,7 @@ mod tests {
         });
         let stance = Stance {
             servo_deg: BTreeMap::from([("fixture servo".to_owned(), 42.0)]),
-            open_blocks: Default::default(),
+            ..default()
         };
         let shell = world
             .spawn(ShotRecording {

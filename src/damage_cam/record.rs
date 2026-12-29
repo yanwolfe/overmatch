@@ -48,7 +48,7 @@ use crate::ballistics::{
     energy_units, field_units, hp_before_rounding, pool_units_of,
 };
 use crate::damage::{Ammo, CookedOff, CrewStation, FunctionRole, TankKnockedOut, VolumeOf};
-use crate::shooting::BreechBlock;
+use crate::shooting::{BreechBlock, RecoilParams};
 #[cfg(test)]
 use crate::tank::{Muzzle, Weapon, rig_world_pose};
 use crate::tank::{Rig, ServoIndex, StreamedServoPose, TankRoot, TankServos, selected};
@@ -244,7 +244,8 @@ pub fn muzzle_of(world: &mut World, shooter: Entity, weapon: &str) -> Option<Vec
 }
 
 /// The game's damage model: how `tank` stands. Every registered servo's angle comes from the root's
-/// one state source: integrated authority angles or the replica's sampled pose. `None` means the tank
+/// one state source: integrated authority angles or the replica's sampled pose; a barrel and a breech
+/// block are read off their nodes, where a round meets them. `None` means the tank
 /// despawned before recording; a rig with no servos has none. Callers open encounters only for living
 /// targets and pose them before damage consequences, so every registered slot still has its mounted
 /// node.
@@ -273,6 +274,11 @@ pub(crate) fn stance(world: &mut World, tank: Entity) -> Option<Stance> {
         let angle = angles.get(slot).expect("the game's damage model assigns every ServoIndex within its root's servo state at spawn");
         (name, angle.to_degrees())
     }).collect();
+    let mut barrels = world.query::<(&Name, &RecoilParams, &Transform, &TankRoot)>();
+    let recoil_m = (barrels.iter(world))
+        .filter(|(.., root)| root.0 == tank)
+        .map(|(name, barrel, node, _)| (name.as_str().to_owned(), barrel.back(node)))
+        .collect();
     let mut blocks = world.query::<(&Name, &BreechBlock, &Transform, &TankRoot)>();
     let open_blocks = (blocks.iter(world))
         .filter(|(_, block, node, root)| root.0 == tank && block.is_open(node))
@@ -280,6 +286,7 @@ pub(crate) fn stance(world: &mut World, tank: Entity) -> Option<Stance> {
         .collect();
     Some(Stance {
         servo_deg,
+        recoil_m,
         open_blocks,
     })
 }
@@ -560,16 +567,17 @@ fn timeline(
         .iter()
         .rev()
         .find(|mark| !matches!(mark, ArmourMark::Wound { .. }));
-    let start = match before {
-        None => facts.launch,
+    // `last` is the hard world's last point as the march logged it, which is a point of `log.path`.
+    let (start, mut last) = match before {
+        None => (facts.launch, facts.launch),
         // A burst's nose piece flies on from it.
-        Some(ArmourMark::Bounce { at, .. } | ArmourMark::Burst { at, .. }) => *at,
+        Some(ArmourMark::Bounce { at, .. } | ArmourMark::Burst { at, .. }) => (*at, *at),
         Some(ArmourMark::Crossing {
             incoming,
             volumes,
             end: CrossingEnd::Exit { at, .. },
             ..
-        }) => on_the_line(*incoming, volumes, *at),
+        }) => (on_the_line(*incoming, volumes, *at), *at),
         Some(_) => return None,
     };
     // Each node with the speed of the leg that reaches it and the mark whose frame states it;
@@ -581,7 +589,6 @@ fn timeline(
         ArmourMark::Wound { speed, .. } | ArmourMark::Burst { speed, .. } => *speed,
     };
     legs.push((start, speed, first_touch));
-    let mut last = start;
     // The farthest point a wound mark past the hard world put on the path, on the straight flight
     // from `last`.
     let mut beyond: Option<Vec3> = None;
@@ -684,16 +691,19 @@ fn timeline(
         }
     }
     // The flight runs on to the next point of the path past everything the encounter reached.
-    if flying
-        && let Some(index) = log.path.iter().rposition(|point| *point == last)
-        && let Some(next) = match beyond {
-            None => log.path.get(index + 1),
-            Some(reached) => log.path[index + 1..]
-                .iter()
-                .find(|point| point.distance(last) > reached.distance(last)),
+    if flying {
+        let index = (log.path.iter().rposition(|point| *point == last)).expect(
+            "the march puts the launch and every bounce, exit and burst on the shell's path",
+        );
+        let mut onward = log.path[index + 1..].iter();
+        let next = match beyond {
+            None => onward.next(),
+            Some(reached) => onward.find(|point| point.distance(last) > reached.distance(last)),
+        };
+        // None where the record closes before the round's next step.
+        if let Some(next) = next {
+            legs.push((*next, speed, last_touch));
         }
-    {
-        legs.push((*next, speed, last_touch));
     }
     let mut nodes: Vec<Node> = Vec::with_capacity(legs.len());
     let mut t = 0.0;
@@ -1438,6 +1448,7 @@ fn role_of(world: &World, volume: Entity) -> Role {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::shooting::BACK;
 
     /// The game's damage model: a main-armour Held mark, read through the real ledger.
     /// Geometry and the zero exit speed are fixture data; identity comes from loaded vocabulary.
@@ -1665,7 +1676,7 @@ pub(crate) mod tests {
     /// The game's damage model records complete living-target servo poses from the root's one
     /// state source, integrated authority or sampled replica. It distinguishes a despawn from a
     /// servo-less rig and refuses missing state or an invalid registered slot. Presentation relies on every mounted slot
-    /// having its recorded angle.
+    /// having its recorded angle. A barrel is recorded as far back as its node stands.
     #[test]
     fn recording_servos_requires_registered_state_and_names_despawn() {
         let mut world = World::new();
@@ -1698,6 +1709,18 @@ pub(crate) mod tests {
             stance(&mut world, tank).unwrap().servo_deg["fixture servo"],
             0.5f32.to_degrees()
         );
+        let barrel = RecoilParams {
+            rest: Vec3::new(0.0, 1.0, -2.0),
+            spring: (crate::kind::fixture().sheet().main_gun().recoil).expect("its gun recoils"),
+        };
+        world.spawn((
+            Name::new("fixture barrel"),
+            Transform::from_translation(barrel.rest + BACK * 0.25),
+            barrel,
+            TankRoot(tank),
+        ));
+        let back = stance(&mut world, tank).unwrap().recoil_m["fixture barrel"];
+        assert!((back - 0.25).abs() < 1.0e-6, "{back}");
         world.despawn(tank);
         assert_eq!(stance(&mut world, tank), None);
     }

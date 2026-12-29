@@ -80,7 +80,7 @@ use crate::damage::{Ammo, CrewStation, Dead, FunctionRole, TankKnockedOut, TankV
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
-use crate::damage_cam::shapes::{TankShapes, crew_face, shell_meshes};
+use crate::damage_cam::shapes::{TankShapes, shell_meshes};
 use crate::damage_cam::wire::{Audience, TankLife};
 use crate::damage_cam::{PenetrationReport, Role};
 use crate::geometry_lod::{GeometryLodScanned, LodBand, SourceDetailOnly};
@@ -686,7 +686,7 @@ pub(super) fn build(
         let (material, layer) = (built.tiers)
             .entry((Tier::Component, Footprint::of_mesh(Tier::Component, role)))
             .or_insert_with(|| {
-                let potency = crew_face(kind).map(Potency::of_crew_face);
+                let potency = kind.crew_face().map(Potency::of_crew_face);
                 let draw = look::hull(Tier::Component, role, set, potency.as_ref());
                 (stores.looks.add(draw.material), draw.layer)
             })
@@ -783,7 +783,7 @@ pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
 
 /// Dress every undressed render primitive under `root` in its tier's look, a component's painted
 /// by the role `live` gives its component ([`LiveState::role_of`]) in the bands of its `kind`'s
-/// potency ([`Potency::of_crew_face`] of [`crew_face`]), against `built`'s
+/// potency ([`Potency::of_crew_face`] of [`Kind::crew_face`]), against `built`'s
 /// masks, with a mask copy under it: whether any was, and whether one was left for the LOD
 /// ladder's scan — a glTF primitive the ladder has not scanned yet (it binds the primitive's rungs
 /// off the handle this would take), which the next frame looks at again; under
@@ -810,7 +810,7 @@ fn dress(
         Mesh(&'a Mesh3d, Original),
         Belt(&'a Mesh3d, &'a Handle<BeltMaterial>, &'a MeshTag),
     }
-    let potency = crew_face(kind).map(Potency::of_crew_face);
+    let potency = kind.crew_face().map(Potency::of_crew_face);
     let mut any = false;
     let mut skipped = false;
     for entity in scene.children.iter_descendants(root) {

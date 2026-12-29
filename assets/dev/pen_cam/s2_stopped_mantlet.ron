@@ -11,6 +11,11 @@
             "Main_Gun_Pitch": 0.0,
             "Turret_Yaw": 0.0,
         },
+        recoil_m: {
+            "Coax_MG_Recoil": 0.0,
+            "Hull_MG_Recoil": 0.0,
+            "Main_Gun_Recoil": 0.0,
+        },
         open_blocks: [],
     ),
     round: "88mm_AP",

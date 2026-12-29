@@ -271,17 +271,20 @@ impl Body {
 
         // The parts, numbered after the nodes, each with its node's index in `nodes`.
         let mut parts = Vec::new();
-        let volumes = rig
-            .volume_nodes
-            .iter()
-            .map(|&(name, facets, index)| {
+        // The extractor's list, name-sorted: volumes have no wire index, but a stable order of
+        // creation is part of deterministic spawn.
+        let volumes = (geometry.ballistic_volumes.iter())
+            .map(|&index| {
                 let first = 1 + nodes.len() + parts.len();
-                let (whole, facets) = (spec.volume_on(name))
-                    .map_or((index, facets), |(whole, facets)| {
-                        (geometry.by_name[whole], Some(facets))
-                    });
                 let node = &geometry.nodes[index];
-                let ids = (at(index), at(whole));
+                let name = node.name.as_str();
+                // None is main armour, which is most of the tank.
+                let whole = spec.volume_on(name);
+                let facets = whole.map(|(_, facets)| facets);
+                let ids = (
+                    at(index),
+                    at(whole.map_or(index, |(whole, _)| geometry.by_name[whole])),
+                );
                 let (volume, shapes) = classify_volume(file, name, facets, node, ids, first);
                 for (id, (shape, surfaces, role)) in (first..).zip(shapes) {
                     parts.push((id, at(index) - 1, shape, surfaces, role));
@@ -695,9 +698,6 @@ struct RigNodes<'a> {
     servo_nodes: Vec<usize>,
     weapon_entries: Vec<(&'a String, &'a WeaponSpec)>,
     weapon_nodes: Vec<WeaponNodes<usize>>,
-    /// Every ballistic volume the MATERIAL rule found, name-sorted, paired with its spec entry
-    /// where the spec declares one (`None` = main armour, which is most of the tank).
-    volume_nodes: Vec<(&'a str, Option<&'a VolumeSpec>, usize)>,
     /// The Gunner's Pitch servo, anchor of the gun chain.
     gunner_pitch: usize,
     gunner_yaw: usize,
@@ -745,18 +745,7 @@ fn resolve_rig_nodes<'a>(
             block: (weapon.block()).and_then(|block| resolve(&block.node)),
         })
         .collect();
-    // Volumes are the EXTRACTOR's list (membership is the sheet's declaration, §12), already
-    // name-sorted — volumes have no wire index, but stable creation order remains part of
-    // deterministic spawn. The spec contributes each volume's role and facets, joined by node name.
-    let volume_nodes: Vec<_> = geometry
-        .ballistic_volumes
-        .iter()
-        .map(|&index| {
-            let name = geometry.nodes[index].name.as_str();
-            (name, spec.volumes.get(name), index)
-        })
-        .collect();
-    // The other direction: a declared component whose node is not a ballistic volume is a facet
+    // A declared component whose node is not a ballistic volume is a facet
     // hung on something the march will never meet — silently inert, so it fails here by name.
     let mut inert: Vec<&str> = spec
         .volumes
@@ -828,7 +817,6 @@ fn resolve_rig_nodes<'a>(
                 block: nodes.block,
             })
             .collect(),
-        volume_nodes,
         gunner_pitch: checked(gunner_pitch),
         gunner_yaw: checked(gunner_yaw),
         hull: checked(hull_index),
@@ -855,7 +843,7 @@ fn needed_nodes(geometry: &TankGeometry, nodes: &RigNodes) -> HashSet<usize> {
         weapon.barrel.into_iter().for_each(&mut include);
         weapon.block.into_iter().for_each(&mut include);
     }
-    for &(_, _, index) in &nodes.volume_nodes {
+    for &index in &geometry.ballistic_volumes {
         include(index);
     }
     for &(index, _) in &geometry.roadwheels {

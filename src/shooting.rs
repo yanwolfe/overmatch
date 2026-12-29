@@ -74,6 +74,16 @@ pub(crate) struct RecoilParams {
     pub(crate) spring: RecoilSpec,
 }
 
+/// Which way a barrel goes back, in its parent's frame: along the bore.
+pub(crate) const BACK: Vec3 = Vec3::Z;
+
+impl RecoilParams {
+    /// How far back from battery the barrel, whose node is at `node`, stands (m).
+    pub(crate) fn back(&self, node: &Transform) -> f32 {
+        (node.translation - self.rest).dot(BACK)
+    }
+}
+
 /// Where a gun's breech block stands, on the block's own node; built with the tank from the sheet's
 /// [`BlockSpec`]. The game's damage model: a round meets the block where it stands.
 #[derive(Component, Clone, Copy)]
@@ -159,9 +169,7 @@ pub fn plugin(app: &mut App) {
                     .run_if(not(resource_exists::<crate::ClientReplica>))
                     .in_set(SimPhase::WeaponFire)
                     .before(ConsumeCommandEdges),
-                (apply_recoil, set_breech_blocks)
-                    .chain()
-                    .in_set(SimPhase::Recoil),
+                (apply_recoil, set_breech_blocks).in_set(SimPhase::Recoil),
             )
                 .in_set(GameplaySet),
         );
@@ -468,8 +476,7 @@ fn apply_recoil(
         let state = sim.weapons.get_mut(slot.0).expect(SLOT_IN_SIM);
         (state.recoil_offset, state.recoil_velocity) =
             (params.spring).stepped(state.recoil_offset, state.recoil_velocity, dt);
-        // Recoil rides back along the bore (+local Z), measured from the rest position.
-        let translation = params.rest + Vec3::Z * state.recoil_offset;
+        let translation = params.rest + BACK * state.recoil_offset;
         if transform.translation != translation {
             transform.translation = translation;
         }
@@ -480,7 +487,11 @@ fn apply_recoil(
 /// A client knows no other player's loading, so the block of a tank not its own stays as it was
 /// built, shut; the record of a shot says how it stood ([`crate::damage_cam::Stance`]).
 fn set_breech_blocks(
-    mut blocks: Query<(&mut Transform, &BreechBlock, &WeaponIndex, &TankRoot)>,
+    // A block is no barrel, so this runs beside [`apply_recoil`].
+    mut blocks: Query<
+        (&mut Transform, &BreechBlock, &WeaponIndex, &TankRoot),
+        Without<RecoilParams>,
+    >,
     gates: Query<&WeaponGate>,
 ) {
     for (mut node, block, slot, root) in &mut blocks {

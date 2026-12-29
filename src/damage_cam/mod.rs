@@ -134,7 +134,8 @@ impl ShotVerdict {
 }
 
 /// How a tank's moving parts stood when a shot struck it, by the names of their nodes in the tank
-/// file.
+/// file: at the end of the tick of first contact. A part that moves within that tick, as a barrel
+/// or a breech block does in one, may have been met on its way there.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stance {
@@ -143,6 +144,8 @@ pub struct Stance {
     /// every declared servo: the codec and the record file edge ([`PenetrationReport::load`]) refuse
     /// one that does not. A synthetic local clip may omit angles to show authored rest poses.
     pub servo_deg: BTreeMap<String, f32>,
+    /// Every recoiling barrel: how far back from battery it stood (m). Named as the servos are.
+    pub recoil_m: BTreeMap<String, f32>,
     /// The breech blocks that stood open; every other stood shut.
     pub open_blocks: BTreeSet<String>,
 }
@@ -222,6 +225,8 @@ pub struct Projectile {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Impact {
+    /// Where the round touched the face: beside [`PenetrationReport::path`], which its axis flew, by
+    /// up to its radius where it clipped an edge.
     pub point: [f32; 3],
     /// Outward surface normal at `point`.
     pub normal: [f32; 3],
@@ -464,7 +469,8 @@ impl PenetrationReport {
     }
 
     /// A record file, admitted as [`Self::from_ron`] admits its text and, for a simulated record,
-    /// against the servos and breech blocks its vehicle's tank file declares (`validation::check_stance`).
+    /// against the servos, barrels and breech blocks its vehicle's tank file declares
+    /// (`validation::check_stance`).
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let report = Self::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))?;
