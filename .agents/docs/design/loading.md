@@ -97,7 +97,7 @@ The page also runs a Merkava Mk 1, an AMX-13, a T-72 and an M60A2, to show that 
 
 1. Built: counts that are real, groups with their seconds, hand loading with undo, the loader's refill, number keys, and the display (`src/tank/loading.rs`, `src/loading_hud.rs`).
 2. Built: the shared machine-gun pool, changing half-used units, and one job at a time for each person.
-3. Built: the load chosen in the Garage (`src/tank/shell_load.rs`, `src/shell_choice.rs`), in the bar beside the tank's name: for each kind its icon, its name and its number between two buttons, which can be held; the wheel does the same. The owner chose the bar over a card above it and over one row of shells, and expects the menus to change many times: it is kept plain.
+3. Built: the load chosen in the Garage (`src/tank/shell_load.rs`, `src/shell_choice.rs`), in the bar beside the tank's name: a row for each kind, with its icon, its name, its number, and a line between two buttons that can be held. Every line is as long as all the tank's places, and on it stands how many more of the kind fit beside the others. The owner asked for the rows and for no total, and expects the menus to change many times: it is kept plain.
 4. The action wheel with its one order. The refill is on by default, so nothing waits for it.
 5. With the first tank that a machine loads: committing, the crew's refill and calling them back, the magazine on the right arc. Neither tank in the game needs it, so it would be code without a user until then. The same goes for main boxes and roof guns, and for one person who changes the belts of two guns: the sheet must then say which comes first. Today two guns that are after the last unit, or after one person, take their turn by the mounts' names.
 

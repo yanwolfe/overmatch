@@ -3,7 +3,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{ComputedUiRenderTargetInfo, UiGlobalTransform, UiScale};
+use bevy::ui::UiScale;
 
 use super::look::{self, colour};
 use super::moving::{self, Motion};
@@ -11,6 +11,7 @@ use super::section::Side;
 use super::{Opening, Viewed};
 use crate::kind::Kind;
 use crate::kind::words::Layer;
+use crate::rail;
 use crate::settings::scroll;
 use crate::ui_font::{TEXT, UiFonts, font};
 
@@ -230,16 +231,7 @@ fn spawn_rail(panel: &mut ChildSpawnerCommands, fonts: &UiFonts, slide: Slide, n
 #[derive(SystemParam)]
 struct Rails<'w, 's> {
     rows: Query<'w, 's, &'static Slide>,
-    lie: Query<
-        'w,
-        's,
-        (
-            &'static Rail,
-            &'static ComputedNode,
-            &'static UiGlobalTransform,
-            &'static ComputedUiRenderTargetInfo,
-        ),
-    >,
+    lie: Query<'w, 's, (&'static Rail, rail::Lies)>,
     ui_scale: Res<'w, UiScale>,
     tanks: Query<'w, 's, &'static Kind, With<Viewed>>,
     opening: ResMut<'w, Opening>,
@@ -254,13 +246,10 @@ impl Rails<'_, '_> {
             .get(row)
             .expect("a row with a rail has its `Slide`");
         let mut rails = self.lie.iter();
-        let (_, rail, lies, screen) =
-            (rails.find(|(rail, ..)| rail.0 == slide)).expect("a row has its rail");
-        let mouse = mouse * screen.scale_factor() / self.ui_scale.0;
-        let Some(at) = rail.normalize_point(*lies, mouse) else {
+        let (_, lies) = (rails.find(|(rail, _)| rail.0 == slide)).expect("a row has its rail");
+        let Some(share) = rail::share(mouse, lies, &self.ui_scale) else {
             return; // Not laid out yet.
         };
-        let share = (at.x + 0.5).clamp(0.0, 1.0);
         let Some(kind) = self.tanks.iter().next() else {
             return; // It has just gone.
         };
