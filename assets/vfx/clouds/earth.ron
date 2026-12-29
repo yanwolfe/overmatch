@@ -13,10 +13,10 @@
     made_from: {
         "blocks.py": "4a6e99eef99e612ae4630eacd42ec0d897cabc45213e173344cb165e89c29a14",
         "clods.js": "1e9c104a048fe45dfba09caf33cfa9a5864c37032430a72bcf55de8c4dcadcd2",
-        "earth.js": "deb576e8bf604d8a77551b96c5c63638304050eaa17b9a42b1d4428fb4ecefad",
+        "earth.js": "9e46f6107b531013d495c7cdecfe167d3214db694c413435467227f9cb434068",
         "film.html": "5d1a053a750f4f2d069e2b8dc42ce7fdecf9e1077402cee05853b0999fae5a83",
-        "fluid.js": "598883620288446f10ff942d0e1df65433496d8a2d3cb25f9b5ef491a4c4445e",
-        "make.py": "34f832d25f6d72bc5ab41b3ce313328f3477c34770d8669f50515112955b163a",
+        "fluid.js": "a58399a00c3c447daf8659ab4d45fdffd3c631a7d9450a3cc3e282886ac85529",
+        "make.py": "f70d141658560f056e55494b052aaa8f3ab8f5c001a49b85592800164d98c741",
     },
     shipped: {
         "earth.filled.ktx2": "dfabad5ab44a041bf7f60e1d4c9e3915f2e1b9e1838ec4345df4672cd434a749",

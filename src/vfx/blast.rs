@@ -106,7 +106,7 @@ struct Bit {
     drag: f32,
     /// A clod's own, linear; what a glowing bit sends the eye, cd/m².
     colour: Vec3,
-    /// When a clod lands, a jet is gone or a glowing bit has burnt out, s.
+    /// When a clod lands or a glowing bit has burnt out, s. A jet has no use for it.
     ends_s: f32,
     /// How much farther than its width it reaches from its middle, m: a chip across the way it leaves, a
     /// piece of a jet along that, once it has gone all of it. And how fast it tumbles end over end, rad/s.
@@ -218,8 +218,9 @@ impl Blaster<'_> {
         };
         let sunlit = self.sunlit(contact.at, size);
         if contact.blast_j > 0.0 {
-            let size = size_of(contact.blast_j);
-            self.drive_out(&Torn { size, ..torn }, sunlit, dice);
+            // The filler alone drives them, straight off the face.
+            let (size, way) = (size_of(contact.blast_j), contact.normal);
+            self.drive_out(&Torn { size, way, ..torn }, sunlit, dice);
         }
         let bits = self.tear(&torn, &look().clods, 1.0, dice);
         let cloud = Filmed {
@@ -457,8 +458,8 @@ impl Torn {
                 let foot = Vec3::new(dice.range(-1.0, 1.0), 0.0, dice.range(-1.0, 1.0));
                 let mut start = self.at + self.face_up() * foot * look.foot_m * self.size;
                 start.y = start.y.max(ground(start.xz()));
-                // As large as a round one, whatever its shape.
-                let width = radius / longer.sqrt();
+                // It holds as much as a round one, whatever its shape.
+                let width = radius / longer.cbrt();
                 let mut bit = Bit {
                     start,
                     size: width,
@@ -474,7 +475,7 @@ impl Torn {
                     let across =
                         Quat::from_axis_angle(pushed, turned) * pushed.any_orthonormal_vector();
                     let tumbles = self::look().bits.tumbles_rad_per_s;
-                    bit.along = across * (radius * longer.sqrt() - width);
+                    bit.along = across * (width * longer - width);
                     bit.tumbles = dice.range(tumbles.0, tumbles.1);
                 }
                 bits.push(bit);
@@ -510,11 +511,10 @@ impl Torn {
                     velocity: whole * on * drag,
                     drag,
                     colour,
-                    ends_s: look.fades_s.1 * slower,
                     along: whole * (0.5 * 1.5 / JET_PIECES as f32),
-                    tumbles: 0.0,
                     widens: wider * (at_foot + (at_tip - at_foot) * on) / slower,
                     hides_m: look.hides_m * self.size,
+                    ..STILL
                 }
             }));
         }
@@ -923,7 +923,7 @@ mod tests {
 
     /// All lumps of a throw together hold what the blast dug out, which goes with its energy. The data
     /// states that volume, measured, and no width. Mutants: a largest lump by a sum that leaves the smallest
-    /// or the count out; one that grows with the energy itself.
+    /// or the count out; one that grows with the energy itself; a long chip as large to look at as a round one.
     #[test]
     fn the_lumps_hold_what_was_dug_out() {
         let mut dice = ViewRng::seeded(42);
@@ -941,7 +941,8 @@ mod tests {
                 let throws = 40;
                 let held: f32 = (0..throws)
                     .flat_map(|_| torn.lumps(look, longer, &|_| 0.0, &mut dice))
-                    .map(|lump| 4.0 / 3.0 * std::f32::consts::PI * lump.radius().powi(3))
+                    .map(|lump| lump.size.powi(2) * (lump.size + lump.along.length()))
+                    .map(|radii| 4.0 / 3.0 * std::f32::consts::PI * radii)
                     .sum();
                 let share = held / throws as f32 / (look.holds_m3 * size.powi(3));
                 assert!((share - 1.0).abs() < 0.1, "{name} of {size}: {share}");
@@ -949,13 +950,14 @@ mod tests {
         }
     }
 
-    /// Jets are what a filler drives out of loose matter, and none comes farther than the air lets it.
-    /// Mutants: jets off a solid shot, or off steel; a piece that flies the whole way of its jet's end.
+    /// Jets are what a filler drives out of loose matter, whichever way the round came, and none comes
+    /// farther than the air lets it. Mutants: jets off a solid shot, or off steel; jets that lean with the
+    /// round's flight; a piece that flies the whole way of its jet's end.
     #[test]
     fn a_filler_drives_out_jets_and_nothing_else_does() {
-        let of_ground = |blast_j: f32| {
+        let of_ground = |arriving: Vec3, blast_j: f32| {
             let mut app = battlefield();
-            throw(&mut app, contact(Vec3::NEG_Y, 3.0e6, blast_j));
+            throw(&mut app, contact(arriving, 3.0e6, blast_j));
             jets(&app)
         };
         let of_face = |dust: u8| {
@@ -968,10 +970,16 @@ mod tests {
             );
             jets(&app)
         };
-        assert!(of_ground(0.0).is_empty() && of_face(0).is_empty());
+        assert!(of_ground(Vec3::NEG_Y, 0.0).is_empty() && of_face(0).is_empty());
+        let (steep, flat) = (Vec3::NEG_Y, Vec3::new(1.0, -0.1, 0.0).normalize());
+        let ways = |arriving: Vec3| -> Vec<Vec3> {
+            let jets = of_ground(arriving, 1.5e6);
+            jets.iter().map(|piece| piece.velocity).collect()
+        };
+        assert_eq!(ways(flat), ways(steep));
         let look = &look().jets;
         for (from, jets) in [
-            (Vec3::ZERO, of_ground(1.5e6)),
+            (Vec3::ZERO, of_ground(flat, 1.5e6)),
             (Vec3::Y * 5.0, of_face(255)),
         ] {
             assert_eq!(jets.len() as u32, look.count * JET_PIECES);
@@ -981,8 +989,9 @@ mod tests {
                 let went = piece.velocity.length() / piece.drag;
                 let whole = went * JET_PIECES as f32 / on;
                 assert!(whole <= look.reach_m.1 * size * 1.001, "{whole}");
-                let falls = 0.5 * gravity_mps2() * piece.ends_s.powi(2);
-                let gone = piece.at(piece.ends_s).distance(from);
+                let ends_s = look.fades_s.1 * size.sqrt();
+                let falls = 0.5 * gravity_mps2() * ends_s.powi(2);
+                let gone = piece.at(ends_s).distance(from);
                 assert!(gone <= went + falls, "{gone} of {went}");
             }
         }

@@ -205,7 +205,7 @@ def refuse_a_pulse(smoke: np.ndarray, times: list[float]) -> None:
     grew = (smoke[most:] - np.minimum.accumulate(smoke[most:])) / smoke[most]
     off = np.concatenate([fell, grew[1:]])
     if off.max() > PULSES:
-        sys.exit(f"the smoke pulses, by {off.max():.1%} at {times[int(off.argmax())]:.2f} s: more `relaxed`")
+        sys.exit(f"the smoke pulses, by {off.max():.1%} at {times[int(off.argmax())]:.2f} s: more `RELAXED` steps in fluid.js")
 
 
 def main() -> None:

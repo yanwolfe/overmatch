@@ -3,7 +3,7 @@
 // found by eye on the page the look was settled on, unless it says otherwise.
 import { thrown } from "./clods.js";
 
-/// Resolution: 0.1 m a cell, as for earth.
+/// Resolution: 0.1 m a cell is the finest this many cells fit a laptop's graphics card at.
 export const CELLS = [176, 152, 192];
 export const CELL_M = 0.1;
 const WALL = 4.0;
@@ -24,7 +24,8 @@ export const FILM = {
     // What a voxel's full value stands for at the largest size, per metre.
     thickest: 14,
     brightest: 40,
-    // As in `earth.js`. No burst on a wall was found measured, so by the share the earth's cloud took.
+    // As in `earth.js`. ASSUMED, for no burst on a wall was found measured: beside filmed shells a cloud of earth
+    // poured as tall as this one took this share.
     shown: 0.46,
 };
 /// How much light a metre of full smoke or soil stops, and how brightly a metre of fire glows.
@@ -54,8 +55,6 @@ export const air = (t) => ({
     lost_at_sides: 6,
     // Black soot and pale dust stay two colours only if the dust comes once the soot has left the wall.
     sheds_from: 0.015,
-    // Resolution: with twice as many no sum over the cloud moves by a hundredth (MEASURED on the earth's).
-    relaxed: 100,
     source: t < 0.006
         ? { at: FOOT, radius: 0.48, speed: [0, 60, 0], spread: 60, pours: [24000, 0, 2300, 700],
             swells: 3000, uneven: 0.85, grip: 420 }

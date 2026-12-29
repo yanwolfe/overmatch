@@ -331,8 +331,8 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
         let place = at / (film.size * cloud.grown) + film.foot;
         let two = textureSampleLevel(
             thickness, even, in_film(place, cloud.frame, film.down, voxels), film.level).rg;
-        // The film keeps roots, and what is blended is the smoke itself: blended roots hold less of it halfway
-        // between two frames than at either, and the cloud would thin and fill again at every frame.
+        // The film keeps roots, and what is blended is the smoke itself: blended roots hold less of it than the
+        // mean of the two frames, and the cloud would thin and fill again from one frame to the next.
         var full = sqrt(mix(two.x * two.x, two.y * two.y, cloud.toward_next));
         var fire = 0.0;
         if burning {

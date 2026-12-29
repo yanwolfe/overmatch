@@ -1,6 +1,7 @@
 //! Draws [`Blasts`]. The clouds and the shade they throw are looked through into a picture smaller than
 //! the view, once the solid scene stands (`scene_depth`). That picture is laid over the scene as one item
-//! among the see-through things, at the nearest blast's distance: the clods before it, what glows after.
+//! among the see-through things, at the nearest blast's distance: the clods and jets before it, what glows
+//! after.
 //! A view that has no cloud before it pays for no picture.
 //! The shaders are `assets/shaders/blast_cloud.wesl` and `blast_bits.wesl`.
 
@@ -429,7 +430,7 @@ impl Cloud {
             longer: if frame < film.burning as usize {
                 1.0
             } else {
-                let voxel_m = film.size_m.x / film.voxels.0 as f32;
+                let voxel_m = film.size_m.x * now.grown / film.voxels.0 as f32;
                 (LONGER_UNDER / (dense * share * left * voxel_m)).clamp(1.0, LONGEST_STEP)
             },
         }

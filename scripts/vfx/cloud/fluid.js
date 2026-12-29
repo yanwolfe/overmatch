@@ -464,7 +464,10 @@ export async function card() {
     return { device, name: `${adapter.info.vendor} ${adapter.info.architecture}` };
 }
 
-/// Resolution: what may be left of a wave of pressure after a step's Jacobi steps.
+/// Resolution: Jacobi steps to a step's pressure. With twice as many no sum over the cloud moves by a hundredth
+/// (MEASURED on the earth's).
+const RELAXED = 100;
+/// Resolution: what they may leave of a wave of pressure.
 const UNRELAXED = 0.05;
 const TILES = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
 const volume = (device, size, format, usage = TILES) =>
@@ -511,14 +514,11 @@ export function box(device, cells, cell_m, face, clods) {
     // Plain Jacobi steps hardly touch the widest waves of pressure. What is left of them pushes the air in the
     // next step as a spring would, and the whole cloud swells and shrinks. Chebyshev's weights for so many
     // steps bring all waves those can reach down to a share of `UNRELAXED`, and wider ones as far as they can;
-    // weights for wider waves than that would turn some round, which drives the air instead of calming it.
-    const weights = new Map();
-    const weighed = (steps) => {
-        const reach = 1 / Math.cosh(Math.acosh(1 / UNRELAXED) / steps);
-        const each = [1];
-        for (let last = 2; each.length < steps;) each.push(last = 1 / (1 - (reach * reach * last) / 4));
-        return each.map((weight) => buffer(new Float32Array([weight, 0, 0, 0]), UNIFORM));
-    };
+    // weights for wider waves than that would turn some round, by so much that they grow.
+    const reach = 1 / Math.cosh(Math.acosh(1 / UNRELAXED) / RELAXED);
+    const weights = [1];
+    for (let last = 2; weights.length < RELAXED;) weights.push(last = 1 / (1 - (reach * reach * last) / 4));
+    const relaxing = weights.map((weight) => buffer(new Float32Array([weight, 0, 0, 0]), UNIFORM));
     let t = 0;
     const set = (air, dt) => {
         const none = { at: [0, 0, 0], radius: 0.001, speed: [0, 0, 0], spread: 0, pours: [0, 0, 0, 0],
@@ -549,8 +549,7 @@ export function box(device, cells, cell_m, face, clods) {
             run(encoder, pushes, [speed, matter, whirl, shed, speed_next, matter_next]);
             [speed, speed_next, matter, matter_next] = [speed_next, speed, matter_next, matter];
             run(encoder, diverges, [speed, divergence]);
-            if (!weights.has(air.relaxed)) weights.set(air.relaxed, weighed(air.relaxed));
-            for (const weight of weights.get(air.relaxed)) {
+            for (const weight of relaxing) {
                 run(encoder, relaxes, [pressure, divergence, weight, pressure_next]);
                 [pressure, pressure_next] = [pressure_next, pressure];
             }

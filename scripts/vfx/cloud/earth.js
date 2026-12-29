@@ -1,4 +1,4 @@
-// What is poured in for the film of a burst on earth: a kilogram of filler goes off in soft wet ground.
+// What is poured in for the film of a burst on earth: a kilogram of filler goes off on soft wet ground.
 // Metres, seconds, thousands of kelvin. A number is a taste, found by eye on the page the look was
 // settled on, unless it says otherwise.
 
@@ -53,8 +53,6 @@ export const air = (t) => ({
     drag: 0.03,
     lost_at_sides: 6,
     sheds_from: 0,
-    // Resolution: with twice as many no sum over the cloud moves by a hundredth (MEASURED on the earth's).
-    relaxed: 100,
     source: t < 0.006
         ? { at: FOOT, radius: 0.5, speed: [0, 30, 0], spread: 95, pours: [500, 1100, 1300, 420],
             swells: 3000, uneven: 0.85, grip: 420 }
