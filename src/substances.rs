@@ -59,7 +59,7 @@
 //! picks a winner: both sides always state [`PAIR_RULE`].
 
 mod feedback;
-pub use feedback::SurfaceFeedback;
+pub use feedback::{SurfaceFeedback, ThrownOff};
 
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};

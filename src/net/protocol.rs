@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// among the kinds the compatibility record covers: a tank's before the rest of its root, a player's
 /// own from the client as its link connects, with the shells it takes along. Every weapon's round
 /// crosses as one message that names its tank by combatant and is sent again until it arrives.
-pub const PROTOCOL_REV: u32 = 126;
+pub const PROTOCOL_REV: u32 = 127;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -1644,6 +1644,7 @@ mod tests {
         ("src/hull_marks.rs", "PackedDirection"),
         ("src/hull_marks.rs", "MarkCaliber"),
         ("src/substances/feedback.rs", "SurfaceFeedback"),
+        ("src/substances/feedback.rs", "ThrownOff"),
         ("src/hull_marks.rs", "MarkKind"),
         ("src/net/debris_stress.rs", "DebrisPose"),
         ("src/net/debris_stress/pose.rs", "WirePose"),
@@ -1672,6 +1673,7 @@ mod tests {
         ("src/ballistics/path.rs", "FlightOutcome"),
         ("src/ballistics/path.rs", "Span"),
         ("src/ballistics/path.rs", "PathImpact"),
+        ("src/ballistics.rs", "BurstFace"),
         ("src/ballistics.rs", "RoundBody"),
         ("src/ballistics.rs", "Verdict"),
         ("src/net/protocol.rs", "DamageReceipt"),

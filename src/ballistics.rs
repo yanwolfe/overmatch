@@ -1913,6 +1913,17 @@ pub(crate) struct ShellBurst {
     pub(crate) position: Vec3,
     /// The blast's energy (J).
     pub(crate) blast_j: f32,
+    /// None in the open, and on the ground, whose own [`Impact`] tells of it.
+    pub(crate) face: Option<BurstFace>,
+}
+
+/// The face of hard matter a round bursts on, or lies in when it bursts. Bodies move and break: the
+/// face is the authority's word, and a player's machine never looks for it.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BurstFace {
+    /// Finite nonzero outward normal from the certified geometry or checked server path.
+    pub(crate) normal: Vec3,
+    pub(crate) feedback: crate::substances::SurfaceFeedback,
 }
 
 /// Tags a debug impact marker for view observers.
@@ -3227,7 +3238,7 @@ fn march_shell_step(
                 // A crossing that ends at rest was published with its burst.
                 if !rests {
                     ended = burst.ended;
-                    publish_path_state(shell, tick, &budget, &flight, ended, None, true);
+                    publish_burst(shell, tick, &budget, &flight, &burst);
                 }
             }
             if ended {
@@ -3293,10 +3304,10 @@ fn march_shell_step(
                     "only an armed fuze expires while the game's damage model waits at rest",
                 );
                 budget.fly(f64::from(after));
-                let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands)
+                let burst = burst_here(shell, &context, &flight, 0.0, None, health, tick.commands)
                     .expect("the fuze whose wait expired is armed");
                 damage_dealt += burst.removed;
-                publish_path_state(shell, tick, &budget, &flight, true, None, true);
+                publish_burst(shell, tick, &budget, &flight, &burst);
                 stopped = true;
                 break;
             }
@@ -3320,11 +3331,12 @@ fn march_shell_step(
                 &mut budget,
                 at,
                 None,
+                None,
                 health,
                 tick.commands,
             );
             damage_dealt += burst.removed;
-            publish_path_state(shell, tick, &budget, &flight, burst.ended, None, true);
+            publish_burst(shell, tick, &budget, &flight, &burst);
             if burst.ended {
                 stopped = true;
                 break;
@@ -3374,7 +3386,7 @@ fn march_shell_step(
                 strike_ground(shell, entry, normal, dir * flight.speed, tick);
                 budget.fly(f64::from(distance / flight.speed));
                 stop_at(shell, &mut flight, entry, distance);
-                let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands);
+                let burst = burst_here(shell, &context, &flight, 0.0, None, health, tick.commands);
                 damage_dealt += burst.as_ref().map_or(0, |burst| burst.removed);
                 publish_path_state(
                     shell,
@@ -3431,7 +3443,7 @@ fn march_shell_step(
                 let holding = hit.expect("a contact in motion is a contact with a collider");
                 shell.projectile.met = world.owner(holding.entity);
                 flight.position = moving.point;
-                let burst = burst_here(shell, &context, &flight, 0.0, health, tick.commands);
+                let burst = burst_here(shell, &context, &flight, 0.0, None, health, tick.commands);
                 damage_dealt += burst.as_ref().map_or(0, |burst| burst.removed);
                 publish_path_state(shell, tick, &budget, &flight, true, None, burst.is_some());
                 stopped = true;
@@ -3458,7 +3470,7 @@ fn march_shell_step(
         ) {
             damage_dealt += burst.removed;
             if burst.ended {
-                publish_path_state(shell, tick, &budget, &flight, true, None, true);
+                publish_burst(shell, tick, &budget, &flight, &burst);
                 stopped = true;
                 break;
             }
@@ -3468,7 +3480,7 @@ fn march_shell_step(
                 flight.direction = direction;
             } // At world rest the heading is retained.
             flight.speed = velocity.length();
-            publish_path_state(shell, tick, &budget, &flight, false, None, true);
+            publish_burst(shell, tick, &budget, &flight, &burst);
             bent = true;
             continue;
         }
@@ -3533,6 +3545,18 @@ fn march_shell_step(
         damage_dealt,
         lines,
     }
+}
+
+/// The game's damage model: publish `burst` where `flight` stands, on the face it met.
+fn publish_burst(
+    shell: &mut MarchingShell,
+    tick: &mut MarchTick,
+    budget: &resolve::Budget,
+    flight: &resolve::Flight,
+    burst: &BurstStep,
+) {
+    let face = burst.face.map(path::PathImpact::Burst);
+    publish_path_state(shell, tick, budget, flight, burst.ended, face, true);
 }
 
 /// The game's damage model: publish a discrete state change at the seconds budget's cursor.
@@ -3660,12 +3684,13 @@ fn decide_playback(
             .unwrap_or_else(|error| error.panic());
         let mut barrier = None;
         let mut entered = None;
+        let mut bursts_on = None;
         let decision = if let Some(distance) = contact.take() {
             if let burst::Fuze::Unarmed(burst::Burst {
                 trigger: crate::rounds::fuze::Trigger::Impact { .. },
                 ..
             }) = fuze
-                && let Some((force, owner)) = resolve::entry_force(
+                && let Some(met) = resolve::entry_force(
                     context,
                     admit,
                     &shell.projectile.round,
@@ -3675,10 +3700,12 @@ fn decide_playback(
                 )
                 .unwrap_or_else(|error| error.panic())
             {
-                fuze.entered(force, flight.speed, owner, distance);
-                entered = Some((force, owner, flight.speed, distance));
+                fuze.entered(met.force, flight.speed, met.owner, distance);
+                entered = Some((met, flight.speed, distance));
             }
             if let Some(at) = fuze.due_within(distance) {
+                // What this face armed bursts on it; a count that began before runs out in the open.
+                bursts_on = entered.and_then(|(met, ..)| met.face);
                 resolve::clear_path(context, admit, &shell.projectile.round, &flight, at)
                     .unwrap_or_else(|error| error.panic())
                     .decision
@@ -3767,9 +3794,10 @@ fn decide_playback(
             shell.projectile.wound,
             &|volume| health.contains(volume),
         );
-        if let Some((force, owner, speed, approach)) = entered {
-            playing.on_entry(force, owner, speed, approach);
+        if let Some((met, speed, approach)) = entered {
+            playing.on_entry(met.force, met.owner, speed, approach);
         }
+        playing.bursts_on(bursts_on);
         flying = playing.outgoing_body();
         let speed_left = playing.speed_left();
         out.push_back(playing);
@@ -3830,7 +3858,7 @@ fn function_on_contact(
         return None;
     };
     // The game's damage model reads the same certified entrance as the crossing driver.
-    let (force, owner) = resolve::entry_force(
+    let met = resolve::entry_force(
         context,
         not_own,
         &shell.projectile.round,
@@ -3842,11 +3870,11 @@ fn function_on_contact(
     shell
         .projectile
         .fuze
-        .entered(force, flight.speed, owner, contact);
+        .entered(met.force, flight.speed, met.owner, contact);
     shell.projectile.fuze.due_within(contact)?;
-    shell.projectile.met = owner;
+    shell.projectile.met = met.owner;
     Some(burst_ahead(
-        shell, context, not_own, flight, budget, contact, moving, health, commands,
+        shell, context, not_own, flight, budget, contact, moving, met.face, health, commands,
     ))
 }
 
@@ -3921,7 +3949,9 @@ fn follow_crossing(
     commands: &mut Commands,
 ) -> (bool, Option<BurstStep>) {
     let speed_left = played.speed_left();
+    let met = played.burst_on;
     let decision = played.into_decision();
+    let lies_in = decision.face();
     match &decision {
         resolve::Decision::Bite(bite) => shell.projectile.met = bite.owner,
         resolve::Decision::Bounce(bounce) => shell.projectile.met = bounce.owner,
@@ -3929,9 +3959,9 @@ fn follow_crossing(
     }
     let rests = follow_fuzed(&mut shell.projectile.fuze, flight, decision, speed_left);
     let burst = if rests {
-        burst_here(shell, context, flight, 0.0, health, commands)
+        burst_here(shell, context, flight, 0.0, lies_in, health, commands)
     } else if shell.projectile.fuze.due_within(0.0).is_some() {
-        burst_here(shell, context, flight, flight.speed, health, commands)
+        burst_here(shell, context, flight, flight.speed, met, health, commands)
     } else {
         None
     };
@@ -3944,11 +3974,12 @@ struct BurstStep {
     ended: bool,
     /// The pool units its field removed.
     removed: u64,
+    face: Option<BurstFace>,
 }
 
 /// AUTHORITY: fly the round `metres` of open path, where its fuze runs out, with the witness pass
-/// over that leg, and burst there at the flight's speed ([`burst_here`]). The units removed count
-/// the leg's.
+/// over that leg, and burst there, on `face` if it meets one, at the flight's speed ([`burst_here`]).
+/// The units removed count the leg's.
 #[expect(
     clippy::too_many_arguments,
     reason = "a contact burst carries the struck frame to its world endpoint"
@@ -3961,6 +3992,7 @@ fn burst_ahead(
     budget: &mut resolve::Budget,
     metres: f32,
     moving: Option<motion::ContactMotion>,
+    face: Option<BurstFace>,
     health: &mut Query<&mut ComponentHealth>,
     commands: &mut Commands,
 ) -> BurstStep {
@@ -3981,7 +4013,7 @@ fn burst_ahead(
         context.world.moment.set(Some(moving.fraction));
     }
     budget.fly(f64::from(seconds));
-    let burst = burst_here(shell, context, flight, flight.speed, health, commands)
+    let burst = burst_here(shell, context, flight, flight.speed, face, health, commands)
         .expect("a fuze that runs out ahead is armed");
     BurstStep {
         removed: wounded + burst.removed,
@@ -3989,8 +4021,8 @@ fn burst_ahead(
     }
 }
 
-/// AUTHORITY: burst an armed round where `flight` stands, travelling at `speed` (zero at rest, the
-/// delay's remainder then waited out where it lies): log its [`ArmourMark::Burst`] and settle its
+/// AUTHORITY: burst an armed round where `flight` stands, on or in `face` if it met one, travelling
+/// at `speed` (zero at rest, the delay's remainder then waited out where it lies): log its [`ArmourMark::Burst`] and settle its
 /// doses at that mark, this tick whatever the wait. Its nose piece flies on as the shell's round,
 /// inert, unless the round is at rest, which ends it. The caller publishes the burst with the path
 /// that ends here. An unarmed fuze does nothing.
@@ -3999,6 +4031,7 @@ fn burst_here(
     context: &resolve::ResolveContext<'_, '_, '_>,
     flight: &resolve::Flight,
     speed: f32,
+    face: Option<BurstFace>,
     health: &mut Query<&mut ComponentHealth>,
     commands: &mut Commands,
 ) -> Option<BurstStep> {
@@ -4027,6 +4060,7 @@ fn burst_here(
     commands.trigger(ShellBurst {
         position: flight.position,
         blast_j: burst.blast,
+        face,
     });
     throw_burst(shell, context, &burst, (flight, inside), speed, &|volume| {
         health.contains(volume)
@@ -4039,7 +4073,11 @@ fn burst_here(
         projectile.flying = projectile.flying.with_body(nose);
         projectile.impact_style = projectile.impact_style.of_piece(nose.mass);
     }
-    Some(BurstStep { ended, removed })
+    Some(BurstStep {
+        ended,
+        removed,
+        face,
+    })
 }
 
 /// The ground stops the authority's shell at `entry`, publishing the struck terrain impact.

@@ -66,6 +66,8 @@ struct Cloud {
     // How much of the cloud is left, and how far it has worn away.
     left: f32,
     worn: f32,
+    // How many times as long as usual a step may be, its smoke being thin.
+    longer: f32,
 }
 
 // How the film lies in its pictures (its stamp) and what all clouds look like (assets/vfx/blast.ron).
@@ -268,7 +270,7 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
 
     let voxels = film.voxels / exp2(film.level);
     let burning = cloud.frame < film.burning;
-    let step = film.size.x / voxels.x * cloud.grown * STEP_VOXELS * select(1.0, 0.5, burning);
+    let step = film.size.x / voxels.x * cloud.grown * STEP_VOXELS * cloud.longer * select(1.0, 0.5, burning);
     // Four neighbours start a quarter of a step apart, and `lay_over` takes their mean.
     let quarter = vec2<i32>(in.position.xy) & vec2<i32>(1);
     let turn = f32((quarter.x ^ quarter.y) * 2 + quarter.y) * 0.25 + 0.125;
@@ -407,7 +409,7 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
         discard;
     }
     // Resolution: a surface that runs away from the eye would draw them out into lines.
-    let faces = 1.0 / (1.0 + 0.06 * runs * runs);
+    let faces = 1.0 / (1.0 + 0.4 * runs * runs);
     let fine = middle * repeats;
     let coarse = textureSample(heaps, round_and_round, fine * film.fine_repeats.x).r;
     let finest = textureSample(heaps, round_and_round, fine * film.fine_repeats.y).r;

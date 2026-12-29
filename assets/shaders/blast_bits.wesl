@@ -1,6 +1,6 @@
-// What a blast throws one by one (src/vfx/blast.rs): clods of earth, and what glows by itself, a splinter
-// or the flash. Each is one quad toward the eye, as long as it moves while the shutter is open, and its
-// place follows from its age alone, so nothing is stepped or stored.
+// What a blast throws one by one (src/vfx/blast.rs): clods and chips, and what glows by itself, a splinter
+// or the flash. Each is one quad toward the eye, as long as it is itself or, if it is round, as it moves
+// while the shutter is open. Its place follows from its age alone, so nothing is stepped or stored.
 
 import bevy_render::view::View;
 
@@ -11,10 +11,14 @@ struct Bit {
     velocity: vec3<f32>,
     // What the air takes of its speed, per second.
     drag: f32,
-    // A clod's share of the soil's colour; what a glowing bit sends the eye, cd/m2.
+    // A clod's own, linear; what a glowing bit sends the eye, cd/m2.
     colour: vec3<f32>,
     // When a clod lands or a glowing bit has burnt out, s.
     ends_s: f32,
+    // How much farther than its width it reaches from its middle, m, and how fast it tumbles end over end
+    // toward the way it flies, rad/s.
+    along: vec3<f32>,
+    tumbles: f32,
 }
 
 struct Thrown {
@@ -24,7 +28,6 @@ struct Thrown {
     // How much of a landed clod still shows, 0..1.
     lying: f32,
     gravity: f32,
-    soil: vec3<f32>,
     // How much of its cover or light one keeps that is drawn long, beside what its length thins.
     keeps: f32,
     // How soft a clod's edge is, and how much more on one drawn long; how deep its outline is notched.
@@ -53,6 +56,8 @@ struct Seen {
     @location(4) @interpolate(flat) along: vec3<f32>,
     @location(5) @interpolate(flat) aside: vec3<f32>,
     @location(6) @interpolate(flat) toward_eye: vec3<f32>,
+    // How soft a clod's edge is, a share of the radius.
+    @location(7) @interpolate(flat) soft: f32,
 }
 
 fn unseen() -> Seen {
@@ -74,7 +79,8 @@ fn flight(bit: Bit, age: f32) -> Flight {
         (bit.velocity + falls) * left - falls);
 }
 
-fn drawn(vertex: u32, bit: Bit, place: vec3<f32>, velocity: vec3<f32>, colour: vec4<f32>) -> Seen {
+// `along`: how much farther than its width a long one reaches from its middle now; nothing for a round one.
+fn drawn(vertex: u32, bit: Bit, place: vec3<f32>, velocity: vec3<f32>, along: vec3<f32>, colour: vec3<f32>) -> Seen {
     let corner = vec2<f32>(f32(vertex & 1), f32(vertex >> 1)) * 2.0 - 1.0;
     let to_eye = view.world_position - place;
     let far = length(to_eye);
@@ -82,18 +88,24 @@ fn drawn(vertex: u32, bit: Bit, place: vec3<f32>, velocity: vec3<f32>, colour: v
     // Resolution: no thinner than two pixels, and then as much fainter: nothing flickers, and nothing grows.
     let pixel = far / (view.clip_from_view[1][1] * view.main_pass_viewport.w);
     let size = max(bit.size, pixel);
-    let went = velocity * thrown.shutter_s;
-    let seen_way = went - toward_eye * dot(went, toward_eye);
-    let long = length(seen_way);
+    // A long one shows its own shape, not the way it went meanwhile.
+    let is_long = any(bit.along != vec3<f32>(0.0));
+    let went = select(velocity * thrown.shutter_s * 0.5, vec3<f32>(0.0), is_long);
+    let reaches = went + along;
+    let seen_way = reaches - toward_eye * dot(reaches, toward_eye);
+    let longer = length(seen_way);
     let level = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), toward_eye));
-    let along = select(level, seen_way / max(long, 1e-6), long > 1e-4);
-    let aside = cross(toward_eye, along);
-    let half_long = size + long * 0.5;
-    let world = place - went * 0.5 + along * corner.x * half_long + aside * corner.y * size;
-    let faint = bit.size * bit.size / (size * size) * mix(2.0 * size / (2.0 * size + long), 1.0, thrown.keeps);
+    let lengthwise = select(level, seen_way / max(longer, 1e-6), longer > 5e-5);
+    let aside = cross(toward_eye, lengthwise);
+    let half_long = size + longer;
+    let world = place - went + lengthwise * corner.x * half_long + aside * corner.y * size;
+    // As much fainter as it is drawn larger; what is drawn long because it moves keeps more than that.
+    let blurred = select(longer / size, 0.0, is_long);
+    let faint = select(bit.size * bit.size / (size * size) * mix(size / half_long, 1.0, thrown.keeps),
+        bit.size * (bit.size + longer) / (size * half_long), is_long);
     return Seen(view.clip_from_world * vec4<f32>(world, 1.0), vec2<f32>(corner.x * half_long / size, corner.y),
-        vec4<f32>(colour.rgb, colour.a * faint), half_long / size - 1.0, fract(bit.size * 9173.0),
-        along, aside, toward_eye);
+        vec4<f32>(colour, faint), longer / size, fract(bit.size * 9173.0), lengthwise, aside, toward_eye,
+        thrown.soft.x + thrown.soft.y * blurred / (blurred + 1.0));
 }
 
 @vertex
@@ -106,8 +118,10 @@ fn clod(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u
     let now = flight(bit, min(thrown.age_s, bit.ends_s));
     // One that has landed lies half in the ground, and sinks into it at the end.
     let place = now.place + select(vec3<f32>(0.0), vec3<f32>(0.0, (thrown.lying - 1.0) * bit.size, 0.0), lies);
+    let turned = bit.tumbles * min(thrown.age_s, bit.ends_s);
+    let along = bit.along * cos(turned) + normalize(now.velocity) * length(bit.along) * sin(turned);
     return drawn(vertex, bit, place, select(now.velocity, vec3<f32>(0.0), lies),
-        vec4<f32>(bit.colour * thrown.soil, 1.0));
+        select(along, vec3<f32>(along.x, 0.0, along.z), lies), bit.colour);
 }
 
 @fragment
@@ -119,8 +133,7 @@ fn earth(in: Seen) -> @location(0) vec4<f32> {
     let waves = sin(round + in.dice * 40.0) + sin(round * 2.0 + in.dice * 93.0) / 2.0
         + sin(round * 5.0 + in.dice * 57.0) / 5.0;
     let edge = 1.0 - thrown.ragged * (1.0 + waves / 1.7);
-    let soft = thrown.soft.x + thrown.soft.y * in.longer / (in.longer + 1.0);
-    let cover = smoothstep(edge, edge - soft, off) * in.colour.a;
+    let cover = smoothstep(edge, edge - in.soft, off) * in.colour.a;
     if cover < 0.01 {
         discard;
     }
@@ -144,7 +157,7 @@ fn ember(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: 
     // It cools from white to red: green and blue go first.
     let left = 1.0 - thrown.age_s / bit.ends_s;
     let heat = vec3<f32>(left, left * left, left * left * left);
-    return drawn(vertex, bit, now.place, now.velocity, vec4<f32>(bit.colour * heat, 1.0));
+    return drawn(vertex, bit, now.place, now.velocity, vec3<f32>(0.0), bit.colour * heat);
 }
 
 @fragment

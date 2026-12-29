@@ -91,6 +91,21 @@ pub enum PathImpact {
         at: Vec3,
         normal: Vec3,
     },
+    /// The round bursts here (`resume`) on a face it has not entered; [`FlightOutcome::burst`] is set.
+    Burst(super::BurstFace),
+}
+
+impl PathImpact {
+    /// The face of hard matter that a round which bursts here bursts on or lies in.
+    fn burst_face(&self) -> Option<super::BurstFace> {
+        match *self {
+            Self::Burst(face) => Some(face),
+            Self::Stopped {
+                normal, feedback, ..
+            } => Some(super::BurstFace { normal, feedback }),
+            Self::Bounce { .. } | Self::Through { .. } | Self::Ground { .. } => None,
+        }
+    }
 }
 
 /// The game's damage model: one immutable authority path, starting within a simulation tick.
@@ -210,12 +225,16 @@ impl FlightOutcome {
                 PathImpact::Through { at, normal, .. }
                 | PathImpact::Stopped { at, normal, .. }
                 | PathImpact::Ground { at, normal } => (at, normal),
+                PathImpact::Burst(face) => (&self.resume, &face.normal),
             };
             if !at.is_finite() || Dir3::new(*normal).is_err() {
                 return Err(OutcomeError::Geometry);
             }
             if matches!(impact, PathImpact::Ground { .. }) && Dir3::new(self.velocity).is_err() {
                 return Err(OutcomeError::Speed); // Only a round that moves meets the ground.
+            }
+            if matches!(impact, PathImpact::Burst(_)) && !self.burst {
+                return Err(OutcomeError::Geometry); // A face to burst on, and no burst.
             }
         }
         Ok(())
@@ -296,6 +315,7 @@ impl FlightOutcome {
                 ImpactOutcome::Struck,
                 None,
             ),
+            PathImpact::Burst(_) => return, // All there is to see is the burst.
         };
         commands.trigger(Impact {
             position,
@@ -575,6 +595,7 @@ pub(crate) fn present(
                 commands.trigger(super::ShellBurst {
                     position: outcome.resume,
                     blast_j: burst.blast,
+                    face: outcome.impact.as_ref().and_then(PathImpact::burst_face),
                 });
             }
         }

@@ -63,6 +63,8 @@ pub(crate) struct Playback {
     struck: Option<super::super::StruckVolume>,
     /// This crossing brings an armed round to rest, which bursts there.
     burst: bool,
+    /// The face that arms the round at this crossing's end and bursts it there.
+    pub(crate) burst_on: Option<super::super::BurstFace>,
     frames: Vec<(Entity, crate::damage_cam::record::HullFrame)>,
 }
 
@@ -376,6 +378,7 @@ impl Playback {
             carrier: Vec3::ZERO,
             struck,
             burst: false,
+            burst_on: None,
             frames: context.world.hull_frames(),
         }
     }
@@ -386,6 +389,10 @@ impl Playback {
 
     pub(crate) fn bursts_at_rest(&mut self) {
         self.burst = true;
+    }
+
+    pub(crate) fn bursts_on(&mut self, face: Option<super::super::BurstFace>) {
+        self.burst_on = face;
     }
 
     pub(crate) fn on_entry(

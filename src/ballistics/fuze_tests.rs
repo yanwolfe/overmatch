@@ -53,6 +53,13 @@ fn slab(size: Vec3, at: Vec3, substance: &str) -> App {
     app
 }
 
+/// The face of the shipped `substance` that looks along `normal`.
+fn face_of(substance: &str, normal: Vec3) -> BurstFace {
+    let hard = SubstanceRegistry::shipped_static().hard(substance);
+    let feedback = hard.expect("a shipped hard substance").feedback;
+    BurstFace { normal, feedback }
+}
+
 fn advance(app: &mut App) {
     for _ in 0..16 {
         app.update();
@@ -135,8 +142,8 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
         let (at, speed, after) = burst_mark(&app, shell);
         assert_eq!(
             app.world().resource::<Heard>().bursts,
-            [(at, burst.blast)],
-            "{substance}: told once, where it bursts"
+            [(at, burst.blast, Some(face_of(substance, Vec3::Z)))],
+            "{substance}: told once, where it bursts and on what"
         );
         let face = PLATE.z + 0.5 * thickness;
         assert!(
@@ -154,8 +161,8 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
 /// What a view and the network hear of a round.
 #[derive(Resource, Default)]
 struct Heard {
-    /// Each burst's place and blast energy.
-    bursts: Vec<(Vec3, f32)>,
+    /// Each burst's place, blast energy and the face it met.
+    bursts: Vec<(Vec3, f32, Option<BurstFace>)>,
     /// Each strike on the ground: the round's style, how it arrives, and the blast it sets off there, J.
     grounds: Vec<(crate::rounds::ImpactStyle, Vec3, f32)>,
     paths: Vec<FlightOutcome>,
@@ -164,7 +171,7 @@ struct Heard {
 fn listen(app: &mut App) {
     app.init_resource::<Heard>()
         .add_observer(|burst: On<ShellBurst>, mut heard: ResMut<Heard>| {
-            heard.bursts.push((burst.position, burst.blast_j));
+            (heard.bursts).push((burst.position, burst.blast_j, burst.face));
         })
         .add_observer(|impact: On<Impact>, mut heard: ResMut<Heard>| {
             if let ImpactSurface::Terrain { arriving, blast_j } = impact.surface {
@@ -178,11 +185,12 @@ fn listen(app: &mut App) {
 
 /// The game's damage model: a round's burst is told once, where it happens, to the authority's own
 /// view and to a player's copy that has only the published paths, each arriving alone and in any
-/// order. The nose piece that flies on strikes the ground as its own mass. A strike on the ground tells
+/// order. It tells the face the round bursts on or lies in, and none where it bursts past one or on the
+/// ground. The nose piece that flies on strikes the ground as its own mass. A strike on the ground tells
 /// the way and the speed the round arrives with, and the blast it sets off there, which throw the earth.
 /// What is drawn of an explosive round relies on it. Mutants: a path that leaves the burst out; a burst
 /// published after the stop it belongs to; a nose piece that keeps the round's style, or its burst; a
-/// strike that tells the rest after the stop, or no blast; a copy that draws an outcome, or retires,
+/// strike that tells the rest after the stop, or no blast; a face kept from an earlier crossing; a copy that draws an outcome, or retires,
 /// before the ones ahead of it have arrived.
 /// Fixture: a slab whose upper face lies 2 m over flat ground, struck from above, and the ground
 /// beside it.
@@ -194,7 +202,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
         Whole,
         Nothing,
     }
-    for (case, x, substance, thickness, delay, burst_at, lands) in [
+    for (case, x, substance, thickness, delay, burst_at, on_slab, lands) in [
         (
             "on the slab's face",
             0.0,
@@ -202,6 +210,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             0.1,
             0.0,
             FACE..=FACE,
+            true,
             Lands::Nose,
         ),
         (
@@ -211,6 +220,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             0.1,
             1.0 / SPEED,
             0.5..=1.5,
+            false,
             Lands::Nose,
         ),
         (
@@ -220,6 +230,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             1.0,
             DELAY_S,
             1.0..=FACE,
+            true,
             Lands::Nothing,
         ),
         (
@@ -229,6 +240,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             0.1,
             DELAY_S,
             0.0..=0.0,
+            false,
             Lands::Whole,
         ),
     ] {
@@ -253,7 +265,8 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             "{case}: {at}"
         );
         let told = app.world_mut().remove_resource::<Heard>().unwrap();
-        assert_eq!(told.bursts, [(at, burst.blast)], "{case}");
+        let face = on_slab.then(|| face_of(substance, Vec3::Y));
+        assert_eq!(told.bursts, [(at, burst.blast, face)], "{case}");
         let landed: &[_] = match lands {
             Lands::Nose => &[(fired.of_piece(burst.nose.mass), 0.0)],
             Lands::Whole => &[(fired, burst.blast)],
