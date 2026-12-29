@@ -133,7 +133,7 @@ The T-34-85's wheel has 1,362 triangles for 6,060, its shoes 40 and 20 for 900 a
 - `exhaust.nodes` names the part each exhaust's gas leaves by. The engine is heard from there, so each such part keeps its origin at itself; the game refuses one whose origin is the model's.
 - Where the model and a manual disagree, the sheet keeps the manual's number.
 - What a tank wears stands in two files beside the sheet, and a client does not start without them: `<id>.livery.ron`, its paints, its number, how worn and how dirty it comes and the primer under its paint; and `<id>.wear.ron`, how often hands and boots are on each part.
-- What a player reads of its variants and paints in the Garage stands in `<id>.history.ron`, written by hand: a name for each year of the sheet, and for each year and each paint what is known of it and where that was read. The game refuses a year or a paint without an entry.
+- What a player reads of its variants and paints in the Garage stands in `<id>.history.ron`, written by hand: a name for each year of the sheet, and for each year and each paint what is known of it, where that was read, and the names of its photographs, `photographs: []` where there are none. A photograph is a jpg of three by two in `assets/photographs/`, with its words in `photographs.ron` and its terms in `cc.txt` there; it goes in only on terms that allow a sold game, read at its archive. The game refuses a year or a paint without an entry.
 
 **The years of a tank** share one `.blend` and one sheet. What differs between them:
 

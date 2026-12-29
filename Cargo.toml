@@ -23,8 +23,7 @@ publish = false
 # load — to ASTC 4x4 on Apple Silicon, BC7 on other desktop GPUs — and THAT transcoder lives
 # behind this feature. Without it the load fails, which (by `assets::report_failed_load`) is
 # now a panic rather than an invisible ground.
-# `jpeg`: not the terrain any more — kept because bevy's default formats stop at PNG/HDR/KTX2 and
-# dropping it would silently break any JPG that shows up in a glTF or a future asset.
+# `jpeg`: the Garage's photographs (`assets/photographs/`); bevy's default formats stop at PNG/HDR/KTX2.
 bevy = { version = "0.20.1", default-features = false, features = ["2d", "3d", "ui", "debug", "jpeg", "basis-universal"] }
 avian3d = { version = "0.8", features = ["serialize"] }
 # Already in the tree through avian3d (same locked version — this adds no compiled crate); named

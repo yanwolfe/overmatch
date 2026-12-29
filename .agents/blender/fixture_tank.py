@@ -253,8 +253,8 @@ WORDS = """\
 # An entry for each version of SPEC and each paint of LIVERY.
 HISTORY = """\
 (
-    variants: {"1": (name: "Testbed", facts: (rows: [("Maker", "Fixture")], sources: ["Fixture"]))},
-    paints: {"Grey": (rows: [("Colour", "Plain grey")], sources: ["Fixture"])},
+    variants: {"1": (name: "Testbed", facts: (rows: [("Maker", "Fixture")], sources: ["Fixture"], photographs: []))},
+    paints: {"Grey": (rows: [("Colour", "Plain grey")], sources: ["Fixture"], photographs: [])},
 )
 """
 

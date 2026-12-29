@@ -153,6 +153,7 @@ pub mod dev_capture;
 mod overlay;
 /// Small pictures the UI paints for itself: the loading display's, and the armour view's.
 mod painting;
+mod photographs;
 mod physical_laws;
 #[cfg(test)]
 mod presentation_authored;

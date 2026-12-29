@@ -84,6 +84,7 @@ pub(crate) fn plugin(app: &mut App) {
         filled::plugin,
         choices::plugin,
         popover::plugin,
+        crate::photographs::plugin,
         crate::tank_viewer::plugin,
     ))
     .add_systems(Update, keep.run_if(in_state(Flow::Lobby)))

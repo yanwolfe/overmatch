@@ -14,6 +14,7 @@
                     ("Followed by", "July 1943: new turret with a low cupola and seven periscopes"),
                 ],
                 sources: ["A. Hamby, Tiger I changes by month", "tiger1.info, New turret", "tiger1.info, Escape hatch"],
+                photographs: ["side", "krad"],
             ),
         ),
     },
@@ -28,6 +29,7 @@
                 ("Replaced by", "Order of 18 February 1943: one coat of dark yellow"),
             ],
             sources: ["tiger1.info, Grey Tigers", "panzerworld.com, Camouflage orders", "The Tank Museum, Tiger 131 repaint"],
+            photographs: ["hills", "krad"],
         ),
         "Stripes": (
             rows: [
@@ -39,6 +41,7 @@
                 ("Wheels", "One plain colour in the photographs"),
             ],
             sources: ["panzerworld.com, Camouflage orders", "The Tank Museum, Watching paint dry"],
+            photographs: ["kharkiv", "field", "barns"],
         ),
     },
 )
