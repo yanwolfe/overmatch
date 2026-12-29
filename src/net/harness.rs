@@ -1730,7 +1730,7 @@ mod tests {
         use bevy::prelude::*;
 
         for cause in crate::net::client::refusals::refusal_kinds() {
-            let mut app = crate::net::client::refusals::direct_app();
+            let mut app = crate::net::client::refusals::scripted_app();
             app.update();
             let mut sim = super::SimulateInput::new(
                 &super::Script::parse(&format!(
@@ -2591,7 +2591,7 @@ mod tests {
         sim.hold_slot(Duration::ZERO);
         sim.release(Duration::ZERO);
         sim.ticks = sim.total;
-        let mut app = crate::net::client::refusals::direct_app();
+        let mut app = crate::net::client::refusals::scripted_app();
         app.insert_resource(sim)
             .insert_resource(crate::shot_trace::ShotTrace::for_test(&path, None));
         crate::net::client::install_script_watchdog(&mut app);
