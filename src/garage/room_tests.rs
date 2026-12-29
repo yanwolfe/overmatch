@@ -34,7 +34,7 @@ use super::room::{self, Room, in_file};
 use super::shade::{Shade, ShadeMaterial};
 use super::stand::{Belts, OnStand};
 use super::yard::{RainMaterial, YardMaterial};
-use super::{Garage, REST, Step};
+use super::{Choice, Garage, REST, Step};
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
 use crate::contact_shade::{self, TurretNode};
@@ -637,7 +637,11 @@ fn the_tank_on_the_stand_is_repainted_as_the_player_steps_through_its_paints() {
     app.update();
     let before = single::<With<OnStand>>(app.world_mut());
     for paint in kind.livery().paints().iter().cycle().skip(1).take(2) {
-        (app.world_mut().resource_mut::<Garage>()).step_paint(Step::Next);
+        app.world_mut()
+            .resource_scope(|world, lineup: Mut<Lineup>| {
+                let mut garage = world.resource_mut::<Garage>();
+                garage.step(Choice::Paint, Step::Next, &lineup);
+            });
         app.update();
         let world = app.world_mut();
         let tank = single::<With<OnStand>>(world);

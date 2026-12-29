@@ -1,0 +1,45 @@
+// What a player reads of this tank's variants, by the year the sheet has each in, and of its paints, by their names in the livery (`src/kind/history.rs`).
+// Every row was READ in the sources named under it; the notes are `.agents/scratch/t34-85-measurements-2026-12-25.md`, `.agents/scratch/tank-versions-2026-12-26.md` and `.agents/scratch/factory-and-field-paint-2026-12-26.md`.
+(
+    variants: {
+        "1944": (
+            name: "T-34-85, Factory 183, 1944",
+            facts: (
+                rows: [
+                    ("Maker", "Factory No. 183, Nizhny Tagil"),
+                    ("Built", "From March 1944"),
+                    ("Gun", "85 mm ZiS-S-53, three men in the turret"),
+                    ("Turret", "Two-leaf commander's hatch, smooth left wall"),
+                    ("Hull", "Rounded front fenders. Bow gun with a post sight"),
+                    ("Followed by", "Early 1945: one-piece commander's hatch"),
+                ],
+                sources: ["Tank Archives, T-34-85 identification", "panzernet.net, T-34/85"],
+            ),
+        ),
+        "1945": (
+            name: "T-34-85, Factory 183, 1945",
+            facts: (
+                rows: [
+                    ("Maker", "Factory No. 183, Nizhny Tagil"),
+                    ("Built", "January to April 1945"),
+                    ("Turret", "One-piece commander's hatch. Bulge in the left wall over the electric traverse motor"),
+                    ("Hull", "Angular front fenders. Two smoke canisters on the rear plate"),
+                    ("Bow gun", "Telescopic sight, from December 1944"),
+                ],
+                sources: ["Tank Archives, T-34-85 identification", "panzernet.net, T-34/85"],
+            ),
+        ),
+    },
+    paints: {
+        "Factory green": (
+            rows: [
+                ("Colour", "Protective green 4BO, matt"),
+                ("Applied", "At the works, brushed or sprayed. A paste thinned with drying oil and petrol"),
+                ("Pattern", "Ordered for the T-34 in June 1941, never sprayed at the tank factories"),
+                ("Winter", "Whitewash by the crew, with brushes"),
+                ("Numbers", "White, on the turret"),
+            ],
+            sources: ["Factory paint instruction, May 1941", "Tank Archives, Soviet camouflage", "D. Loza, memoir"],
+        ),
+    },
+)
