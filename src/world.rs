@@ -121,6 +121,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(crate::terrain_blend::plugin);
     // The scatter constructions' material, which `spawn_environment` takes for the same reason.
     app.add_plugins(crate::construction_surface::plugin);
+    app.add_plugins(crate::construction::view::joinery::plugin);
     // The terrain LOD ladder's adaptive half: the levels are generated in `spawn_environment`
     // above, and this keeps their switch distances honest as the optic toggles and the window
     // resizes. Inert until a ladder exists, so the dedicated server pays nothing.
@@ -231,7 +232,7 @@ pub(crate) fn required_map(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "spawns the environment: six asset stores, terrain, map, window, sky, view profile, \
+    reason = "spawns the environment: seven asset stores, terrain, map, window, sky, view profile, \
               loader, what the loading screen waits for and the ablation lever"
 )]
 pub(crate) fn spawn_environment(
@@ -239,8 +240,12 @@ pub(crate) fn spawn_environment(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut terrain_materials: ResMut<Assets<crate::terrain_blend::TerrainMaterial>>,
-    // The scatter constructions' shared materials (`construction_surface`).
-    mut construction_materials: ResMut<Assets<crate::construction_surface::ConstructionMaterial>>,
+    // The scatter constructions' shared materials (`construction_surface`), and their windows'. One parameter,
+    // since a system takes sixteen.
+    (mut construction_materials, mut glass): (
+        ResMut<Assets<crate::construction_surface::ConstructionMaterial>>,
+        ResMut<Assets<crate::construction::view::joinery::GlassMaterial>>,
+    ),
     // Their hole tables' store, which the shared materials bind an empty one from: the render
     // plugin's, there without a window too; the dedicated server mounts none.
     mut buffers: Option<ResMut<Assets<bevy::render::storage::ShaderBuffer>>>,
@@ -418,6 +423,7 @@ pub(crate) fn spawn_environment(
                         server: &asset_server,
                         loads: &mut loads,
                         materials: &mut materials,
+                        glass: &mut glass,
                         construction_materials: &mut construction_materials,
                         buffers,
                         terrain_shadow,

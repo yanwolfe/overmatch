@@ -1,7 +1,7 @@
 {
   "events": [
-    {"at_s": 10, "kind": "house_1", "count": 2},
-    {"at_s": 20, "kind": "house_1", "count": 4},
-    {"at_s": 30, "kind": "house_1", "count": 6}
+    {"at_s": 10, "kind": "town_house", "count": 2},
+    {"at_s": 20, "kind": "town_house", "count": 4},
+    {"at_s": 30, "kind": "town_house", "count": 6}
   ]
 }

@@ -3,7 +3,7 @@
   "clients": 2,
   "tanks": [
     {"kind": "hall_1", "count": 1, "run_up_m": 14, "heading_deg": -90, "side_m": 3},
-    {"kind": "house_1", "count": 1, "run_up_m": 14, "heading_deg": 90}
+    {"kind": "town_house", "count": 1, "run_up_m": 14, "heading_deg": 90}
   ],
   "drive": "Shuttle(reach_m: 22, hold_m_s: 4.17)",
   "fells": [],

@@ -7,19 +7,27 @@
 
 use std::hash::BuildHasher;
 
-use bevy::light::NotShadowCaster;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::platform::hash::FixedHasher;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::ShaderRef;
 
 use super::*;
+use crate::checked::Positive;
+use crate::terrain_shadow::{SHADOWED_STANDARD_SHADER, TerrainShadow, TerrainShadowUniform};
 use crate::vfx::construction_joinery;
 
 /// The joinery of a dressing as authored.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct JoineryFile {
+    /// What its wood shows: planks side by side, upright in the picture.
+    visual: Layer,
+    /// The width of one of them, m.
+    plank_m: Sourced<Positive>,
     windows_srgb: Sourced<Vec3>,
-    /// A house's doors are all of one of them.
-    doors_srgb: Sourced<[Vec3; SETS]>,
+    /// A house's doors are all of one of them, and its joinery stands in as many ways as there are.
+    doors_srgb: Sourced<Vec<Vec3>>,
     fittings: Vec<FittingFile>,
 }
 
@@ -54,9 +62,11 @@ enum Hand {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Joinery {
-    /// Vertex colours.
+    visual: Layer,
+    plank_m: f32,
+    /// Vertex colours, the doors' one a set.
     windows: [f32; 4],
-    doors: [[f32; 4]; SETS],
+    doors: Vec<[f32; 4]>,
     fittings: Vec<Fitting>,
 }
 
@@ -71,21 +81,15 @@ struct Fitting {
     held_by: Vec<usize>,
 }
 
-/// Resolution: in how many ways a kind's joinery stands, each a mesh of its own.
-const SETS: usize = 4;
-
 /// Resolution: how far into the wall about its opening it is asked what holds a fitting, m: under a brick's
 /// width, so that the narrowest pier answers.
 const HOLD_M: f32 = 0.1;
 
-/// The width of a plank in the visual "painted_planks", m: `scripts/visuals/painted_planks.py` lays them so.
-const PLANK_M: f32 = 0.162;
-
-/// The set the construction `number` wears. It goes on by one more after every round of them, since a visual's
-/// wash goes round with the number as well ([`crate::construction_surface`]).
-fn set_of(number: u16) -> usize {
+/// Which of `sets` the construction `number` wears. It goes on by one more after every round of them, since a
+/// visual's wash goes round with the number as well ([`crate::construction_surface`]).
+fn set_of(number: u16, sets: usize) -> usize {
     let number = usize::from(number);
-    (number + number / SETS) % SETS
+    (number + number / sets) % sets
 }
 
 /// A number in [0, 1) that `of` alone says.
@@ -101,14 +105,18 @@ enum Matter {
 }
 
 impl Joinery {
-    /// Refuses a wall that does not face level, an opening too small for its frame, one whose wall is not beside it
-    /// ([`holder`]), and what [`tint`] refuses.
+    /// Refuses joinery without a door's colour, a wall that does not face level, an opening too small for its frame,
+    /// one whose wall is not beside it ([`holder`]), and what [`tint`] refuses.
     pub(super) fn resolve(file: &JoineryFile, layout: &Layout) -> Result<Self, String> {
-        let mut doors = [UNTINTED; SETS];
-        for (door, srgb) in doors.iter_mut().zip(file.doors_srgb.0) {
-            *door = tint("crown.doors_srgb", srgb)?;
+        let doors = (file.doors_srgb.0.iter())
+            .map(|&srgb| tint("crown.doors_srgb", srgb))
+            .collect::<Result<Vec<_>, String>>()?;
+        if doors.is_empty() {
+            return Err("crown.doors_srgb: name one colour at least".into());
         }
         Ok(Self {
+            visual: file.visual,
+            plank_m: file.plank_m.0.0,
             windows: tint("crown.windows_srgb", file.windows_srgb.0)?,
             doors,
             fittings: (file.fittings.iter().enumerate())
@@ -198,8 +206,9 @@ impl Fitting {
         let mut stick = |stands: Isometry3d, low: Vec3, end: Vec3, grain: Vec3, tint| {
             // Every stick shows another place of the picture.
             let of = |axis| told((own.1, nth, axis));
-            let shift = Vec2::new(((of(0) * 8.0).floor() + 0.5) * PLANK_M, of(1));
-            faces.planks(stands, (low, end), grain, shift, tint);
+            // Along the grain any; across it a plank's middle, so that no seam runs down a bar.
+            let shift = Vec2::new(((of(0) * 8.0).floor() + 0.5) * joinery.plank_m, of(1));
+            faces.planks(joinery.visual, stands, (low, end), (grain, shift), tint);
             nth += 1;
         };
         match self.is {
@@ -327,22 +336,19 @@ impl Hand {
 }
 
 impl Faces {
-    /// The box from `low` to `end` in the frame that `stands` gives, of painted planks along `grain`, one of
-    /// that frame's axes. Their picture lies about its middle, moved by `shift`, m.
+    /// The box from `low` to `end` in the frame that `stands` gives, of the planks of `visual` along `grain`, one
+    /// of that frame's axes. Their picture lies about its middle, moved by `shift`, m.
     fn planks(
         &mut self,
+        visual: Layer,
         stands: Isometry3d,
         (low, end): (Vec3, Vec3),
-        grain: Vec3,
-        shift: Vec2,
+        (grain, shift): (Vec3, Vec2),
         tint: [f32; 4],
     ) {
-        static PAINT: std::sync::LazyLock<Layer> = std::sync::LazyLock::new(|| {
-            Layer::of_visual("painted_planks").unwrap_or_else(|err| panic!("{err}"))
-        });
         let shown = Shown::Laid {
-            coat: *PAINT,
-            bare: *PAINT,
+            coat: visual,
+            bare: visual,
         };
         let half = (end - low) / 2.0;
         for n in [Vec3::X, Vec3::Y, Vec3::Z]
@@ -407,23 +413,57 @@ pub(super) fn specimen() -> Mesh {
     panes.mesh()
 }
 
-/// Dark, for a room is darker than the day, and mirrors the sky.
-pub(crate) fn glass() -> StandardMaterial {
-    let look = construction_joinery();
-    StandardMaterial {
-        base_color: Color::srgb_from_array(look.glass_srgb.to_array()).with_alpha(look.glass_hides),
-        perceptual_roughness: look.glass_roughness,
-        alpha_mode: AlphaMode::Blend,
-        cull_mode: None,
-        double_sided: true,
-        ..default()
+/// What the panes are drawn in.
+pub(crate) type GlassMaterial = ExtendedMaterial<StandardMaterial, InHillShade>;
+
+/// What Bevy's standard material wants to stand in the terrain shadow ([`TerrainShadow`]), and no more.
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub(crate) struct InHillShade {
+    #[texture(150, sample_type = "float", filterable = false)]
+    pub(crate) terrain_shadow_field: Option<Handle<Image>>,
+    #[uniform(151)]
+    pub(crate) terrain_shadow: TerrainShadowUniform,
+}
+
+impl MaterialExtension for InHillShade {
+    fn fragment_shader() -> ShaderRef {
+        SHADOWED_STANDARD_SHADER.into()
     }
 }
+
+/// Dark, for a room is darker than the day, and mirrors the sky.
+pub(crate) fn glass(terrain_shadow: &TerrainShadow) -> GlassMaterial {
+    let look = construction_joinery();
+    GlassMaterial {
+        base: StandardMaterial {
+            base_color: Color::srgb_from_array(look.glass_srgb.to_array())
+                .with_alpha(look.glass_hides),
+            perceptual_roughness: look.glass_roughness,
+            alpha_mode: AlphaMode::Blend,
+            cull_mode: None,
+            double_sided: true,
+            ..default()
+        },
+        extension: InHillShade {
+            terrain_shadow_field: terrain_shadow.field.clone(),
+            terrain_shadow: terrain_shadow.uniform,
+        },
+    }
+}
+
+/// Mounted by `world` beside the constructions' material, for the same reason
+/// ([`crate::construction_surface::plugin`]).
+pub(crate) fn plugin(app: &mut App) {
+    app.add_plugins(MaterialPlugin::<GlassMaterial>::default());
+}
+
+/// What the panes take of the light: they stand in shadow, and the sun shines through them into the room.
+pub(super) const GLASS_SCOPE: VisualScope = VisualScope::BAKED_CASTER;
 
 /// The joinery of a kind's whole constructions, each set's wood and glass.
 #[derive(Debug, Clone)]
 pub(crate) struct Sets {
-    drawn: [[Option<Handle<Mesh>>; 2]; SETS],
+    drawn: Vec<[Option<Handle<Mesh>>; 2]>,
     fittings: usize,
 }
 
@@ -433,17 +473,19 @@ impl Sets {
         let joinery = kind.dressing.joinery()?;
         let whole = vec![true; joinery.fittings.len()];
         Some(Self {
-            drawn: std::array::from_fn(|set| {
-                [Matter::Wood, Matter::Glass]
-                    .map(|matter| Some(meshes.add(joinery.mesh(matter, set, &whole)?)))
-            }),
+            drawn: (0..joinery.doors.len())
+                .map(|set| {
+                    [Matter::Wood, Matter::Glass]
+                        .map(|matter| Some(meshes.add(joinery.mesh(matter, set, &whole)?)))
+                })
+                .collect(),
             fittings: whole.len(),
         })
     }
 
     /// Hang the set of the construction `number`, whole, on its `root`.
     pub(crate) fn hang(&self, commands: &mut Commands, root: Entity, number: u16, look: &Look) {
-        let set = set_of(number);
+        let set = set_of(number, self.drawn.len());
         let [wood, glass] = self.drawn[set].clone();
         let hung = |matter| Hung {
             matter,
@@ -455,6 +497,7 @@ impl Sets {
             Transform::IDENTITY,
             hung(Matter::Wood),
             MeshMaterial3d(look.surface.clone()),
+            MeshTag::new(number.into()),
             crate::render_cost::CasterClass::Construction,
         ));
         if let Some(wood) = wood {
@@ -465,8 +508,7 @@ impl Sets {
             Transform::IDENTITY,
             hung(Matter::Glass),
             MeshMaterial3d(look.glass.clone()),
-            // The light goes through.
-            NotShadowCaster,
+            GLASS_SCOPE,
         ));
         if let Some(glass) = glass {
             glazed.insert(Mesh3d(glass));
@@ -556,36 +598,36 @@ mod tests {
         }
     }
 
-    /// A WINDOW GOES WHEN ITS WALL IS SEEN TO, not before, and the next Battle has it back. Mutants: the fate of
+    /// A WINDOW GOES WHEN ITS WALL IS SEEN TO, not before, and the next Battle has it back: the shipped view over
+    /// one chunk that holds a window, fallen as a piece that shows only once it has a pose. Mutants: the fate of
     /// the matter asked in place of what is drawn of it, which leaves a wall without its window for the frames
-    /// until the piece shows; what is gone never drawn again.
+    /// until the piece shows; what is gone never drawn again; nothing hung anew.
     #[test]
     fn a_window_goes_with_its_wall() {
         let mut app = App::new();
-        app.init_resource::<Assets<Mesh>>()
-            .add_systems(Update, rehang);
         shared_look(app.world_mut());
+        app.init_resource::<Record>()
+            .insert_resource(crate::ClientReplica);
+        crate::construction::view::plugin(&mut app);
         let (kind, joinery) = joined().next().expect("a shipped house has windows");
         let holds = joinery.fittings[0].held_by[0];
         let whole = Shape::intact(&kind.layout);
-        let root = (app.world_mut())
-            .spawn((
-                Breakage::new(kind.clone(), 0),
-                ShownShape(whole.clone()),
-                ShownOnPieces::default(),
-            ))
+        let site = Breakage::new(kind.clone(), 3); // Fixture: its number.
+        let world = app.world_mut();
+        let identity = MapInstance {
+            id: "fixture".to_owned(),
+            ordinal: 3,
+        };
+        let root = world
+            .spawn((identity, site, ShownShape(whole.clone())))
             .id();
-        let sets = Sets::of(kind, &mut app.world_mut().resource_mut::<Assets<Mesh>>());
-        let look = app.world().resource::<Look>().clone();
-        let mut commands = app.world_mut().commands();
-        (sets.expect("it has windows")).hang(&mut commands, root, 0, &look);
-        app.world_mut().flush();
-        let mut drawn = |shape: Shape, on_pieces: &[usize]| -> usize {
-            let shown = (
-                ShownShape(shape),
-                ShownOnPieces(on_pieces.iter().copied().collect()),
-            );
-            app.world_mut().entity_mut(root).insert(shown);
+        world.spawn((View, ChildOf(root)));
+        let sets = Sets::of(kind, &mut world.resource_mut::<Assets<Mesh>>());
+        let look = world.resource::<Look>().clone();
+        let mut commands = world.commands();
+        (sets.expect("it has windows")).hang(&mut commands, root, 3, &look);
+        world.flush();
+        let drawn = |app: &mut App| -> usize {
             app.update();
             let world = app.world_mut();
             let hung: Vec<_> = (world.query::<(&Hung, &Mesh3d)>().iter(world))
@@ -596,15 +638,31 @@ mod tests {
                 .map(|mesh| meshes.get(mesh).expect("a live mesh").count_vertices())
                 .sum()
         };
-        let all = drawn(whole.clone(), &[]);
+        let all = drawn(&mut app);
+
         let mut fallen = whole.clone();
+        fallen.swapped[usize::from(kind.layout.element_of[holds])] = true;
         fallen.fate[holds] = Fate::Fallen;
-        assert_eq!(
-            drawn(fallen.clone(), &[]),
-            all,
-            "its piece does not show yet"
-        );
-        assert!(drawn(fallen, &[holds]) < all);
-        assert_eq!(drawn(whole, &[]), all);
+        let world = app.world_mut();
+        world.entity_mut(root).insert(ShownShape(fallen));
+        let piece = Piece {
+            construction: 3,
+            chunks: vec![holds as u16],
+            born: 0,
+            retired: None,
+        };
+        let admitted = piece
+            .admitted(Some((root, world.get::<Breakage>(root).unwrap())))
+            .unwrap();
+        let carrier = world.spawn((piece, admitted)).id();
+        assert_eq!(drawn(&mut app), all, "its piece does not show yet");
+        let mut carried = app.world_mut().entity_mut(carrier);
+        carried.insert(Transform::IDENTITY);
+        assert!(drawn(&mut app) < all);
+
+        let world = app.world_mut();
+        world.despawn(carrier);
+        world.entity_mut(root).insert(ShownShape(whole));
+        assert_eq!(drawn(&mut app), all);
     }
 }

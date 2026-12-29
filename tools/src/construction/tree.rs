@@ -137,7 +137,7 @@ pub struct Kite {
 /// reads, whose load gate admits it before it is written ([`super::admitted`]).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Dressing {
-    /// Always `None`: a tree wears the bark its crown brings.
+    /// Always empty: a tree wears the bark its crown brings.
     coats: Vec<()>,
     crown: Crown,
 }

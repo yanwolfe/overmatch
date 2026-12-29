@@ -58,7 +58,8 @@ const CUT: &str = include_str!("../assets/constructions/surfaces/layers.txt");
 /// [`Shown::code`] parts its two. `construction_bindings.wesl` states it again.
 const LAYERS_MAX: usize = 16;
 
-/// How many colours a visual may give the constructions that wear it.
+/// Resolution: how many colours a visual that has any gives the constructions that wear it: what a layer's
+/// [`LayerParams::washes`] holds. `construction_bindings.wesl` states it again.
 const WASHES: usize = 8;
 
 /// A visual the constructions wear, as `visuals.ron` states it: a layer of the arrays.
@@ -307,8 +308,12 @@ pub(crate) struct SurfaceParams {
     pub coat_damp_roughness: f32,
     pub coat_age: f32,
     pub coat_plinth_m: f32,
+    pub coat_plinth_apart: f32,
+    pub coat_plinth_waver_m: f32,
     pub coat_splash_m: f32,
     pub coat_drop_m: f32,
+    pub coat_drops: f32,
+    pub coat_clumps: f32,
     pub coat_soil: Vec3,
     pub coat_damp: Vec3,
     pub coat_plinth: Vec3,
@@ -566,8 +571,12 @@ pub(crate) fn material(
                 coat_damp_roughness: coat_look.damp_roughness,
                 coat_age: coat_look.age,
                 coat_plinth_m: coat_look.plinth_m,
+                coat_plinth_apart: coat_look.plinth_apart,
+                coat_plinth_waver_m: coat_look.plinth_waver_m,
                 coat_splash_m: coat_look.splash_m,
                 coat_drop_m: coat_look.drop_m,
+                coat_drops: coat_look.drops,
+                coat_clumps: coat_look.clumps,
                 coat_soil: coat_look.soil_linear,
                 coat_damp: coat_look.damp_linear,
                 coat_plinth: coat_look.plinth_linear,

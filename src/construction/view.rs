@@ -46,10 +46,10 @@
 //!
 //! A construction's [`Dressing`] (`<id>.dressing.ron`, view only) adds what its law geometry does
 //! not hold. A coated part's ORIGINAL EXTERIOR — a face on one of its element's planes that other
-//! elements and the ground do not cover whole ([`covered`]) — wears its coat: another visual, its image
-//! upright whatever way the matter under it lies, or its substance's own under a tint; every exposed face, a
-//! cut inside an element or an element plane other solids covered, shows its substance (the wood, the
-//! bricks). Plaster comes off sooner at the corners of what it covers, so a face carries where they are
+//! elements and the ground do not cover whole ([`covered`]) — wears its coat on the sides that has
+//! ([`CoatSide`]): another visual, its image upright whatever way the matter under it lies, or its
+//! substance's own under a tint; every exposed face, a cut inside an element or an element plane other
+//! solids covered, shows its substance (the wood, the bricks). Plaster comes off sooner at the corners of what it covers, so a face carries where they are
 //! ([`Cover`], `assets/shaders/construction_coat.wesl`). A crown is cards (branches), each
 //! drawn front and back, limbs, or a house's windows and doors ([`joinery`]). Limbs wear the bark their kind
 //! brings, so it names no coat, and may hold twigs: kites, each drawn once and cut out along the kind's twig picture
@@ -192,7 +192,7 @@ struct Kite {
 /// A construction's dressing, resolved against its layout (module doc).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Dressing {
-    /// Per element: the planes of its hull that are original exterior of a coated part, and what lies there.
+    /// Per element: the planes of its hull that wear a coat, or their own matter's tint, and what lies there.
     coats: Vec<Vec<((Vec3, f32), Cover)>>,
     crown: Crown,
     /// Per law chunk, per face, its cut ([`relief::across`]).
@@ -206,10 +206,11 @@ struct Cover {
     /// element's frame.
     laid: Option<Layer>,
     /// Its vertex colour: linear RGB over the picture, then, of what is laid, how far to either side of
-    /// `middle_m` the face's wall turns a corner, m.
+    /// `from` the face's wall turns a corner, m.
     colour: [f32; 4],
-    /// Where the middle of that wall lies along the image's right, m.
-    middle_m: f32,
+    /// Where its image is laid from, along its right and up, m: the middle of that wall and the ground. A level
+    /// face has no height along itself, so about its middle its own stands there.
+    from: Vec2,
 }
 
 impl Cover {
@@ -218,7 +219,7 @@ impl Cover {
         Self {
             laid: None,
             colour: tint,
-            middle_m: 0.0,
+            from: Vec2::ZERO,
         }
     }
 }
@@ -437,16 +438,24 @@ fn coats(
                     // A corner is where all that the coat covers ends, so an opening's sides turn none.
                     let outer = (matter.iter()).all(|p| n.dot(*p) <= offset + PLANE_TOLERANCE_M);
                     let right = tangent(n, SurfaceFrame::Upright, element.run());
-                    let (from, to) = bounds(matter.iter().map(|p| Vec3::X * p.dot(right)));
-                    let (middle_m, end_m) = if outer {
+                    let span = |points: &[Vec3], along: Vec3| {
+                        let (from, to) = bounds(points.iter().map(|p| Vec3::X * p.dot(along)));
                         ((from.x + to.x) / 2.0, (to.x - from.x) / 2.0)
+                    };
+                    let (middle_m, end_m) = if outer {
+                        span(&matter, right)
                     } else {
                         (0.0, NO_CORNER_M)
+                    };
+                    let ground_m = if n.y.abs() > ON_PLANE_MIN_COS {
+                        span(&element.points(), n.cross(right)).0 - offset * n.y
+                    } else {
+                        0.0
                     };
                     Cover {
                         laid: Some(file.visual),
                         colour: Vec4::from_array(tint).with_w(end_m).to_array(),
-                        middle_m,
+                        from: Vec2::new(middle_m, ground_m),
                     }
                 };
                 covers[e].push((plane, cover));
@@ -886,7 +895,8 @@ impl Faces {
             self.packs.push([shown.code(), tag]);
             match skin {
                 Skin::Hull(cover) => {
-                    self.uvs.push([p.dot(t) - cover.middle_m, -p.dot(b)]);
+                    let Vec2 { x, y } = Vec2::new(p.dot(t), p.dot(b)) - cover.from;
+                    self.uvs.push([x, -y]);
                     self.colors.push(cover.colour);
                 }
                 Skin::Core => {
@@ -1418,7 +1428,7 @@ pub(crate) struct Look {
     /// [`crack_material`].
     pub(crate) cracks: Handle<StandardMaterial>,
     /// [`joinery::glass`].
-    pub(crate) glass: Handle<StandardMaterial>,
+    pub(crate) glass: Handle<joinery::GlassMaterial>,
 }
 
 impl Look {
@@ -1450,19 +1460,20 @@ struct Specimens<'w, 's> {
 }
 
 impl Specimens<'_, '_> {
-    /// In the warm-up's `group`: a placed mesh in the shared surface, in each that a kind brings, and in a
+    /// Under the warm-up's `rig`: a placed mesh in the shared surface, in each that a kind brings, and in a
     /// [`holed`] copy of every one that is opaque, since the others have its pipelines already; one crack
     /// strip; and one pane.
     /// [`Faces::mesh`], [`crate::construction_surface::unit_box`] and
     /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a plain block and
     /// every crack the vertex layouts drawn here.
-    fn spawn(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, group: Entity) {
+    fn spawn(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, rig: Entity) {
         let Some(look) = &self.look else {
             return; // This world was built without constructions to draw.
         };
         let Some(Mesh3d(placed)) = self.placed.iter().next() else {
             return; // The map places no construction.
         };
+        let group = warm_up::group(commands, rig, VisualScope::WORLD_SOLID);
         for surface in [&look.surface].into_iter().chain(look.own.values()) {
             warm_up::show(commands, group, placed, surface);
             let worn = (self.surfaces.get(surface)).expect("`Look` holds its surfaces' handles");
@@ -1481,7 +1492,8 @@ impl Specimens<'_, '_> {
         let strips = meshes.add(strips.mesh());
         warm_up::show(commands, group, &strips, &look.cracks);
         let pane = meshes.add(joinery::specimen());
-        warm_up::show(commands, group, &pane, &look.glass);
+        let panes = warm_up::group(commands, rig, joinery::GLASS_SCOPE);
+        warm_up::show(commands, panes, &pane, &look.glass);
     }
 }
 
@@ -1492,8 +1504,7 @@ fn show_specimens(
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
 ) {
-    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    specimens.spawn(&mut commands, &mut meshes, group);
+    specimens.spawn(&mut commands, &mut meshes, add.entity);
 }
 
 /// What a construction shows: the record presented up to the presentation clock.
@@ -2291,8 +2302,7 @@ pub(crate) mod tests {
         })
     }
 
-    /// Appearance must follow the construction record without changing geometry. The view
-    /// reader relies on frame data even for a material drawn in the primary palette lane.
+    /// Appearance must follow the construction record without changing geometry.
     #[test]
     fn authored_grain_changes_the_frame_and_never_the_silhouette() {
         let mut kind = (*shipped_house()).clone();
@@ -3027,9 +3037,11 @@ pub(crate) mod tests {
         ]);
         let shared = surfaces.add(surface);
         world.init_resource::<Assets<StandardMaterial>>();
-        let [cracks, glass] = std::array::from_fn(|_| {
-            (world.resource_mut::<Assets<StandardMaterial>>()).add(StandardMaterial::default())
-        });
+        world.init_resource::<Assets<joinery::GlassMaterial>>();
+        let cracks = (world.resource_mut::<Assets<StandardMaterial>>()).add(crack_material());
+        let glass = (world.resource_mut::<Assets<joinery::GlassMaterial>>()).add(joinery::glass(
+            &crate::terrain_shadow::TerrainShadow::default(),
+        ));
         world.insert_resource(Look {
             surface: shared.clone(),
             own,
@@ -4444,11 +4456,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// PLASTER COMES OFF AT A HOUSE'S CORNERS, AND NOT ALL ROUND EVERY WINDOW: every point of a coated wall
-    /// carries how far it is from the corner, wherever the wall lies about the construction's origin, and an
-    /// opening's sides carry that they turn none. Under the coat each face still names its own matter, which a
-    /// hole in it shows. A roof's covering lies on what faces out alone. Fixture: [`opening_wall`], whose
-    /// origin is its end.
+    /// PLASTER COMES OFF AT A HOUSE'S CORNERS AND FOOT, AND NOT ALL ROUND EVERY WINDOW: every point of a coated
+    /// wall carries how far it is from the corner, wherever the wall lies about the construction's origin, and how
+    /// high it stands, a lintel's underside too, and an opening's sides carry that they turn none. Under the coat
+    /// each face still names its own matter, which a hole in it shows. A roof's covering lies on what faces out
+    /// alone. Fixture: [`opening_wall`], whose origin is its end.
     #[test]
     fn a_coat_knows_where_its_wall_turns_a_corner() {
         let size = Vec3::new(4.0, 3.0, 0.25);
@@ -4483,6 +4495,12 @@ pub(crate) mod tests {
                 assert!(faces.packs.iter().all(|pack| *pack == [shown.code(), 0.0]));
                 let to_corner = |k: usize| faces.colors[k][3] - faces.uvs[k][0].abs();
                 for (k, p) in corners.iter().enumerate() {
+                    // An underside, level, tells its height to half its own depth.
+                    let height_m = -faces.uvs[k][1];
+                    assert!(
+                        (height_m - p.y).abs() < size.z / 2.0 + 1e-4,
+                        "{p}: {height_m}"
+                    );
                     if n.z.abs() > ON_PLANE_MIN_COS {
                         let end_m = p.x.min(size.x - p.x);
                         assert!((to_corner(k) - end_m).abs() < 1e-4, "{p}: {}", to_corner(k));

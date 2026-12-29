@@ -21,7 +21,8 @@ struct Coat {
 }
 
 // Noise `size` m wide with half as much finer over it, in [-1, 1]; none where a pixel, `footprint` m wide,
-// spans it.
+// spans it. Its numbers are Resolution: one finer octave breaks an edge as far as a wall is looked at from, a
+// third costs a read more; and it is gone before it is smaller than a pixel, or it shimmers.
 fn uneven(at: vec2<f32>, size: vec2<f32>, footprint: f32) -> f32 {
     // Moved off the coarser one's lines, so that no two sizes end on one.
     let noise = (noise_at(at / size).x + 0.5 * noise_at(at / (0.4 * size) + 7.7).x) / 1.5;
@@ -39,8 +40,9 @@ fn coat_at(at: vec2<f32>, end_m: f32, number: u32, footprint: f32) -> Coat {
     let without = end_m < NO_CORNER;
     // The golden ratio's step in four dimensions: numbers near each other lie far apart.
     let own = fract(f32(number) * vec4(0.8566749, 0.7338919, 0.6287067, 0.5385973));
-    // None so far off that a place loses its millimetres.
-    let place = at + 64.0 * own.xy;
+    // None so far off that a place loses its millimetres. Walls that meet are seldom as long, and those that are
+    // as long face away from each other, so their lengths keep two that are seen at once apart.
+    let place = at + 64.0 * own.xy + select(0.0, 8.0 * end_m, without);
     let patches = uneven(place, vec2(surface.coat_patch_m), footprint);
     let ragged = uneven(place, vec2(surface.coat_ragged_m), footprint);
     let corner = saturate(1.0 - (end_m - abs(at.x)) / surface.coat_corner_m);
@@ -61,16 +63,16 @@ fn coat_at(at: vec2<f32>, end_m: f32, number: u32, footprint: f32) -> Coat {
         let soiled = smoothstep(1.0 - surface.coat_soiled, 1.0, lost + surface.coat_runs * run);
         coat.light = mix(vec3(1.0), surface.coat_soil, soiled);
         // Drawn by hand along a string, as high as whoever limed the house liked it.
-        if without && height + 0.05 * ragged < surface.coat_plinth_m * (0.7 + 0.6 * own.x) {
+        let plinth_m = surface.coat_plinth_m * (1.0 + surface.coat_plinth_apart * (2.0 * own.x - 1.0));
+        if without && height + surface.coat_plinth_waver_m * ragged < plinth_m {
             coat.light *= surface.coat_plinth;
         }
     }
-    if without && height < surface.coat_splash_m {
-        // Thick at the ground and single drops at the top, more of them where a wheel or a gutter sends them.
+    // Thick at the ground and single drops at the top, more of them where a wheel or a gutter sends them.
+    let sent = 1.0 - height / surface.coat_splash_m + surface.coat_clumps * (ragged + patches);
+    if without && sent + surface.coat_drops > 0.0 {
         let drops = uneven(place, vec2(surface.coat_drop_m), footprint);
-        let splashed = smoothstep(
-            0.0, 0.6, 0.6 - 1.6 * height / surface.coat_splash_m + 0.6 * drops + 0.7 * ragged + 0.7 * patches);
-        coat.light *= mix(vec3(1.0), surface.coat_splash, splashed);
+        coat.light *= mix(vec3(1.0), surface.coat_splash, smoothstep(0.0, 1.0, sent + surface.coat_drops * drops));
     }
     coat.light *= mix(vec3(1.0), surface.coat_damp, coat.damp);
     return coat;

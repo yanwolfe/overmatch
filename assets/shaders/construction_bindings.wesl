@@ -8,6 +8,9 @@ import constants::MATERIAL_BIND_GROUP;
 // The most layers there may be: `LAYERS_MAX` in `src/construction_surface.rs`.
 const LAYERS_MAX: u32 = 16u;
 
+// The colours of a layer: `WASHES` in `src/construction_surface.rs`.
+const WASHES: u32 = 8u;
+
 // A surface the constructions wear.
 struct LayerParams {
     // Its picture's repeats per metre.
@@ -15,7 +18,7 @@ struct LayerParams {
     // 1 where it comes off the matter it is laid on (`construction_coat.wesl`).
     comes_off: u32,
     // What its picture's linear albedo is multiplied by, one for a construction by its number.
-    washes: array<vec4<f32>, 8>,
+    washes: array<vec4<f32>, WASHES>,
     // How a break in its matter is drawn: (mortar linear rgb, joint width m, zero without units), (courses
     // per m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
     breaks: array<vec4<f32>, 3>,
@@ -69,8 +72,12 @@ struct SurfaceParams {
     coat_damp_roughness: f32,
     coat_age: f32,
     coat_plinth_m: f32,
+    coat_plinth_apart: f32,
+    coat_plinth_waver_m: f32,
     coat_splash_m: f32,
     coat_drop_m: f32,
+    coat_drops: f32,
+    coat_clumps: f32,
     coat_soil: vec3<f32>,
     coat_damp: vec3<f32>,
     coat_plinth: vec3<f32>,

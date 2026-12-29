@@ -2,7 +2,7 @@
   "what": "E3, settling with tanks on the pile: each hull stops in its breach",
   "clients": 2,
   "tanks": [
-    {"kind": "house_1", "count": 1, "run_up_m": 46, "heading_deg": 90},
+    {"kind": "town_house", "count": 1, "run_up_m": 46, "heading_deg": 90},
     {"kind": "hall_1", "count": 1, "run_up_m": 46, "heading_deg": -90}
   ],
   "drive": "Park(throttle_s: 14.0, hold_m_s: Hold(4.17))",

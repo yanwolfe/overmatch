@@ -1017,10 +1017,15 @@ pub(crate) mod tests {
     /// The game's environment destruction fixture: one graybox block and two common construction
     /// kinds read from shipped assets, independent of the shipped map's population.
     pub(crate) fn construction_fixture_manifest() -> MapManifest {
+        construction_fixture_with("house_1")
+    }
+
+    /// The same with the shipped kind `brick` for its brick house.
+    pub(crate) fn construction_fixture_with(brick: &str) -> MapManifest {
         const LIBRARY: &str = r#"{
             "house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z)),
             "fir": Construction(asset: "fir_1"),
-            "brick": Construction(asset: "house_1"),
+            "brick": Construction(asset: "BRICK"),
         }"#;
         const INSTANCES: &str = r#"{"prototype":"house","translation":[0,0,0],
             "rotation":[0,0,0,1],"id":"house_0001"},
@@ -1032,7 +1037,8 @@ pub(crate) mod tests {
             r#""instances":[]"#,
             &format!(r#""instances":[{INSTANCES}]"#),
         );
-        let mut manifest = parse(&text, LIBRARY, Path::new("fixture/level.json"));
+        let library = LIBRARY.replace("BRICK", brick);
+        let mut manifest = parse(&text, &library, Path::new("fixture/level.json"));
         crate::construction::tests::compute_pool();
         manifest.constructions =
             ConstructionLibrary::load(&shipped_assets(), construction_assets(&manifest.prototypes));

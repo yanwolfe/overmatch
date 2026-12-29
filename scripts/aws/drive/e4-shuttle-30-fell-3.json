@@ -6,7 +6,7 @@
   ],
   "drive": "Shuttle(reach_m: 20, hold_m_s: 4.17)",
   "fells": [
-    {"at_s": 10, "kind": "house_1", "count": 3}
+    {"at_s": 10, "kind": "town_house", "count": 3}
   ],
   "nudges_m": [[0, 0]],
   "observe_s": 150

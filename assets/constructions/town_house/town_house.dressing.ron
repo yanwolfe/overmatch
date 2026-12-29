@@ -6,9 +6,11 @@
         (parts: ["board"], side: Outside, visual: "shingle", srgb: None),
     ],
     crown: Joinery((
+        visual: "painted_planks",
+        plank_m: (0.162, Derived("scripts/visuals/painted_planks.py lays them so wide")),
         windows_srgb: ((0.83, 0.81, 0.75), Taste("house joinery: white lead, some winters old")),
         doors_srgb: (
-            ((0.21, 0.36, 0.29), (0.42, 0.29, 0.20), (0.27, 0.36, 0.43), (0.50, 0.45, 0.37)),
+            [(0.21, 0.36, 0.29), (0.42, 0.29, 0.20), (0.27, 0.36, 0.43), (0.50, 0.45, 0.37)],
             Taste("house joinery: green, brown, grey-blue and all but bare, a house's doors of one"),
         ),
         fittings: [

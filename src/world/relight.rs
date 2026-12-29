@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on};
 
 use crate::construction::view::crumbs::CrumbMaterial;
+use crate::construction::view::joinery::GlassMaterial;
 use crate::construction_surface::ConstructionMaterial;
 use crate::grass::TuftMaterial;
 use crate::ground_field::GroundField;
@@ -133,6 +134,10 @@ fn lay(world: &mut World, sky: Sky, worked: Worked) {
     hand_over::<ConstructionMaterial>(world, |wall| {
         let wall = &mut wall.extension;
         (&mut wall.terrain_shadow_field, &mut wall.terrain_shadow)
+    });
+    hand_over::<GlassMaterial>(world, |pane| {
+        let pane = &mut pane.extension;
+        (&mut pane.terrain_shadow_field, &mut pane.terrain_shadow)
     });
     hand_over::<CrumbMaterial>(world, |crumb| {
         let crumb = &mut crumb.extension;

@@ -17,6 +17,7 @@ use bevy::window::PrimaryWindow;
 
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
+use crate::construction::view::joinery::GlassMaterial;
 use crate::construction_surface::ConstructionMaterial;
 use crate::garage::{RainMaterial, ShadeMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
@@ -51,12 +52,13 @@ where
 }
 
 /// The materials the game's worlds draw with, each of which this module's battle must show.
-const MATERIALS: [Known; 8] = [
+const MATERIALS: [Known; 9] = [
     known::<StandardMaterial>(),
     known::<TankSurfaceMaterial>(),
     known::<BeltMaterial>(),
     known::<TerrainMaterial>(),
     known::<ConstructionMaterial>(),
+    known::<GlassMaterial>(),
     known::<VfxBillboardMaterial>(),
     known::<VfxTrailMaterial>(),
     known::<MarkMaterial>(),
@@ -173,8 +175,8 @@ impl GltfExtensionHandler for GlbLoads {
 }
 
 /// The offline game's battle, of two tanks of different kinds, and every plugin that draws in it, on
-/// level ground with the construction fixtures, before its first frame. No renderer, and the camera
-/// stands still.
+/// level ground with the construction fixtures, their house one that has windows, before its first frame. No
+/// renderer, and the camera stands still.
 pub(crate) fn drawn_battle() -> App {
     let mut app = headless_shell();
     let loads = GlbLoads::default();
@@ -184,7 +186,7 @@ pub(crate) fn drawn_battle() -> App {
         .write_blocking()
         .push(Box::new(loads.clone()));
     app.insert_resource(loads);
-    let manifest = crate::map::tests::construction_fixture_manifest();
+    let manifest = crate::map::tests::construction_fixture_with("town_house");
     let ground = vec![0.0; 81]; // Fixture: 9 by 9 samples.
     let grid = crate::terrain_grid::HeightGrid::new(ground.into(), 9, manifest.extent);
     app.insert_resource(manifest)

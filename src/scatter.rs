@@ -135,6 +135,7 @@ pub(crate) struct ViewAssets<'a> {
     pub(crate) server: &'a AssetServer,
     pub(crate) loads: &'a mut crate::assets::PresentationLoads,
     pub(crate) materials: &'a mut Assets<StandardMaterial>,
+    pub(crate) glass: &'a mut Assets<joinery::GlassMaterial>,
     pub(crate) construction_materials: &'a mut Assets<ConstructionMaterial>,
     pub(crate) buffers: &'a mut Assets<bevy::render::storage::ShaderBuffer>,
     pub(crate) terrain_shadow: &'a crate::terrain_shadow::TerrainShadow,
@@ -229,7 +230,7 @@ impl ScatterView {
                 cracks: assets
                     .materials
                     .add(crate::construction::view::crack_material()),
-                glass: assets.materials.add(joinery::glass()),
+                glass: assets.glass.add(joinery::glass(assets.terrain_shadow)),
             },
         }
     }
@@ -500,6 +501,7 @@ mod tests {
         let server = draw.then(|| app.world().resource::<AssetServer>().clone());
         let terrain_shadow = crate::terrain_shadow::TerrainShadow::default();
         let mut materials = Assets::<StandardMaterial>::default();
+        let mut glass = Assets::<joinery::GlassMaterial>::default();
         let mut loads = crate::assets::PresentationLoads::default();
         let world = app.world_mut();
         world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
@@ -519,6 +521,7 @@ mod tests {
                                     server,
                                     loads: &mut loads,
                                     materials: &mut materials,
+                                    glass: &mut glass,
                                     construction_materials: &mut constructions,
                                     buffers: &mut buffers,
                                     terrain_shadow: &terrain_shadow,
@@ -591,6 +594,34 @@ mod tests {
             1,
             "one construction material in the world",
         );
+    }
+
+    /// A HOUSE STANDS WITH ITS WINDOWS, AND ALL THAT IS DRAWN OF IT KNOWS ITS NUMBER: by that its walls are
+    /// washed and worn as no neighbour's are (`construction_coat.wesl`). Mutants: nothing hung; a tag left out,
+    /// or every house the first.
+    #[test]
+    fn a_house_stands_with_its_windows_and_its_number() {
+        let manifest = crate::map::tests::construction_fixture_with("town_house");
+        let (mut app, _) = spawned(&manifest, true, false);
+        let world = app.world_mut();
+        let mut panes =
+            world.query_filtered::<&ChildOf, With<MeshMaterial3d<joinery::GlassMaterial>>>();
+        let glazed = panes.single(world).expect("one house has windows").parent();
+        let mut surfaces = world
+            .query_filtered::<(&ChildOf, Option<&MeshTag>), With<MeshMaterial3d<ConstructionMaterial>>>();
+        let mut drawn = 0;
+        for (root, tag) in surfaces.iter(world) {
+            let instance =
+                (world.get::<MapInstance>(root.parent())).expect("a construction's root");
+            assert_eq!(
+                tag.map(|tag| tag.value),
+                Some(instance.ordinal.into()),
+                "{}",
+                instance.id
+            );
+            drawn += usize::from(root.parent() == glazed);
+        }
+        assert_eq!(drawn, 2, "the house and its windows' wood");
     }
 
     /// EACH CONSTRUCTION STANDS IN WHAT ITS KIND WEARS ([`crate::construction::view::Look::worn_by`]): a

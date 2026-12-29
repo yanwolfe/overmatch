@@ -59,6 +59,7 @@ import super::construction_bindings::{
     shown_of,
     surface,
     surface_sampler,
+    WASHES,
 };
 import super::construction_coat::coat_at;
 import super::construction_wood::split_wood;
@@ -207,10 +208,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
         var light = vec3(1.0);
         var damp = 0.0;
 @if(VERTEX_COLORS) {
-        // Only a construction view's mesh wears a coat or draws a break, and it always carries colours.
+        // Only a construction view's mesh wears a coat or draws a break, and it always carries colours. A face
+        // whose own matter comes off has nothing under it to show, and keeps it.
         if !walled && !shown.is_break {
             light = in.color.rgb;
-            if surface.layers[layer].comes_off == 1u {
+            if shown.coat != shown.bare && surface.layers[layer].comes_off == 1u {
                 let coat = coat_at(in.uv, in.color.a, number, footprint);
                 layer = select(layer, shown.bare, coat.gone);
                 light = select(light, vec3(1.0), coat.gone) * coat.light;
@@ -226,7 +228,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
             layer_normal, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
         let arm = textureSampleGrad(
             layer_arm, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
-        light *= surface.layers[layer].washes[number % 8u].rgb;
+        light *= surface.layers[layer].washes[number % WASHES].rgb;
         pbr_input.material.base_color = vec4(albedo * light, 1.0);
         let double_sided = (pbr_input.material.flags
             & pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u;
