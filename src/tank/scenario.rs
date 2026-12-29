@@ -4,9 +4,11 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 
+use super::loading::WeaponGate;
 use super::model::{Controlled, Tank};
 use crate::assets::PresentationLoads;
 use crate::battle_mode::Lineup;
+use crate::damage::{Ammo, Bursts, TankKnockedOut, VolumeOf};
 use crate::kind::{Kind, Look, Looks};
 use crate::sight::SightMode;
 use crate::state::{AppState, GameplaySet};
@@ -33,7 +35,8 @@ enum ScenarioFault {
     },
     Target(String),
     ConflictingDemo,
-    MissingVolume(&'static str),
+    /// The player's tank has none of what the target is to aim at.
+    Lacks(&'static str),
 }
 
 impl std::fmt::Display for ScenarioFault {
@@ -43,54 +46,29 @@ impl std::fmt::Display for ScenarioFault {
             Self::StartOffTerrain { at, half_extent } => write!(f, "OVERMATCH_START: ({}, {}) lies outside the terrain; want x and z within ±{half_extent} m", at.x, at.y),
             Self::Target(value) => write!(f, "OVERMATCH_TARGET={value:?}: want ahead, fires or kills"),
             Self::ConflictingDemo => f.write_str("OVERMATCH_TARGET conflicts with the capture plan's HullMarks demo; select ahead or unset the lever"),
-            Self::MissingVolume(role) => write!(f, "OVERMATCH_TARGET requires a declared {role} volume; select a compatible tank or another scenario"),
+            Self::Lacks(aimed_at) => write!(f, "OVERMATCH_TARGET needs a tank with {aimed_at}; select one or another scenario"),
         }
     }
 }
 
 /// The game's damage model supplies the functional membership; node names only address it.
-#[derive(Clone, Copy)]
-enum AimRole {
-    Engine,
-    Ammunition,
+fn is_engine(volume: &crate::spec::VolumeSpec) -> bool {
+    let function = volume.component().and_then(|component| component.function);
+    function.map(|function| function.role) == Some(crate::damage::FunctionRole::Engine)
 }
 
-impl AimRole {
-    fn matches(self, component: &crate::spec::ComponentSpec) -> bool {
-        match self {
-            Self::Engine => {
-                component.function.map(|function| function.role)
-                    == Some(crate::damage::FunctionRole::Engine)
-            }
-            Self::Ammunition => component.ammo,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Engine => "Engine",
-            Self::Ammunition => "ammunition",
-        }
-    }
-}
-
-/// In the game's damage model, aim at each selected module's construction bounds on a tank of
+/// In the game's damage model, aim at the construction bounds of each engine of a tank of
 /// `kind`, in its current sim-part pose. The bake certifies the primitive buffers; the spawn builds
 /// the complete part map.
-fn aim_centres(
+fn engine_centres(
     kind: &Kind,
     parts: &super::SimParts,
     poses: &Query<&GlobalTransform>,
-    role: AimRole,
 ) -> Vec<Vec3> {
     let geometry = kind.body().geometry();
     let mut volumes: Vec<_> = (kind.sheet().volumes)
         .iter()
-        .filter(|(_, volume)| {
-            volume
-                .component()
-                .is_some_and(|component| role.matches(component))
-        })
+        .filter(|(_, volume)| is_engine(volume))
         .collect();
     volumes.sort_by(|a, b| a.0.cmp(b.0));
     volumes
@@ -126,16 +104,12 @@ fn aim_centres(
         .collect()
 }
 
-fn require_aim_role(spec: &crate::spec::TankSpec, role: AimRole) -> Result<(), ScenarioFault> {
-    if spec.volumes.values().any(|volume| {
-        volume
-            .component()
-            .is_some_and(|component| role.matches(component))
-    }) {
-        Ok(())
-    } else {
-        Err(ScenarioFault::MissingVolume(role.name()))
-    }
+/// The nearest to `from` of `centres`, of which scenario admission requires one.
+fn nearest(from: Vec3, centres: impl Iterator<Item = Vec3>) -> Vec3 {
+    let distance = |at: &Vec3| at.distance_squared(from);
+    centres
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .expect("the scenario's player has what it aims at")
 }
 
 /// Named start spots on the shipped map, fixture data for the owner's hand-driving of the track
@@ -312,9 +286,9 @@ pub(crate) fn target_aim(target: &GlobalTransform, kind: &Kind) -> Vec3 {
 /// pulls the trigger once.
 ///
 /// [`TargetScenario::Kills`] sets the same broadside, but the target lays its gun on the player's
-/// ammunition stowage nearest it and fires every [`TARGET_KILL_EVERY_S`] from
-/// [`TARGET_KILL_FROM_S`] until the player's tank is knocked out, for captures of the kill cam. The
-/// knockout is logged with its `Time<Real>` second.
+/// stowed shell nearest it, every one of which bursts when its HP pool is emptied, and fires every
+/// [`TARGET_KILL_EVERY_S`] from [`TARGET_KILL_FROM_S`] until the player's tank is knocked out, for
+/// captures of the kill cam. The knockout is logged with its `Time<Real>` second.
 ///
 /// Mounted only by the offline composition (`run_offline`), as `command::offline_auto_fire_plugin`
 /// is: that root has no netcode, so the commands it writes never leave the process.
@@ -324,7 +298,10 @@ pub fn offline_target_fires_plugin(app: &mut App) {
         info!(
             "target kills: armed, main gun from {TARGET_KILL_FROM_S} s every {TARGET_KILL_EVERY_S} s (Time<Real>)"
         );
-        app.add_systems(
+        app.add_systems(Startup, |mut bursts: ResMut<Bursts>| {
+            *bursts = Bursts::new(1.0);
+        })
+        .add_systems(
             RunFixedMainLoop,
             target_kills
                 .after(crate::command::gather_commands)
@@ -358,16 +335,15 @@ const TARGET_FIRE_LATCH_S: f32 = 0.5;
 const TARGET_KILL_FROM_S: f32 = 25.0;
 const TARGET_KILL_EVERY_S: f32 = 10.0;
 
-/// The target-kills scenario: the target's gun on the centre of the player's ammunition volume
-/// nearest it (the union of its colliders' bounds), a pull every [`TARGET_KILL_EVERY_S`] until the
-/// player's tank is knocked out.
+/// The target-kills scenario: the target's gun on the middle of the player's stowed shell nearest
+/// it, a pull every [`TARGET_KILL_EVERY_S`] until the player's tank is knocked out.
 fn target_kills(
     time: Res<Time<Real>>,
     player: Query<
-        (&Kind, &super::SimParts, Has<crate::damage::TankKnockedOut>),
+        (Entity, &Kind, &WeaponGate, Has<TankKnockedOut>),
         (With<Tank>, With<Controlled>),
     >,
-    poses: Query<&GlobalTransform>,
+    shells: Query<(&Ammo, &VolumeOf, &GlobalTransform)>,
     mut targets: Query<
         (&GlobalTransform, &mut crate::command::TankCommand),
         (With<Tank>, Without<Controlled>),
@@ -375,7 +351,7 @@ fn target_kills(
     mut logged: Local<bool>,
 ) {
     // No controlled tank before spawn or between possessions; two controlled tanks are a bug.
-    let Some((kind, parts, knocked_out)) = super::controlled_one(player.single()) else {
+    let Some((tank, kind, gate, knocked_out)) = super::controlled_one(player.single()) else {
         return;
     };
     let t = time.elapsed_secs();
@@ -386,19 +362,17 @@ fn target_kills(
         }
         return;
     }
-    let centres = aim_centres(kind, parts, &poses, AimRole::Ammunition);
+    let stowed = kind.body().stowed();
+    let lies = |ammo: &Ammo| gate.shells().is_some_and(|supply| supply.lies_in(ammo.0));
+    let centres = || {
+        (shells.iter())
+            .filter(|(ammo, owner, _)| owner.tank() == tank && lies(ammo))
+            .map(|(ammo, _, at)| at.transform_point(stowed.middle(&stowed.shells()[ammo.0])))
+    };
     let since = t - TARGET_KILL_FROM_S;
     let pull = since >= 0.0 && since % TARGET_KILL_EVERY_S < TARGET_FIRE_LATCH_S;
     for (target, mut command) in &mut targets {
-        let from = target.translation();
-        let at = centres
-            .iter()
-            .copied()
-            .min_by(|a, b| {
-                a.distance_squared(from)
-                    .total_cmp(&b.distance_squared(from))
-            })
-            .expect("scenario admission requires an ammunition volume");
+        let at = nearest(target.translation(), centres());
         command.aim = Some(crate::command::AimIntent::World(at));
         command.fire_primary |= pull;
     }
@@ -417,21 +391,13 @@ fn target_fires(
     let Some((kind, parts)) = super::controlled_one(player.single()) else {
         return;
     };
-    let centres = aim_centres(kind, parts, &poses, AimRole::Engine);
+    let centres = engine_centres(kind, parts, &poses);
     let t = time.elapsed_secs();
     let pull = TARGET_FIRE_AT_S
         .iter()
         .any(|&at| (at..at + TARGET_FIRE_LATCH_S).contains(&t));
     for (target, mut command) in &mut targets {
-        let from = target.translation();
-        let at = centres
-            .iter()
-            .copied()
-            .min_by(|a, b| {
-                a.distance_squared(from)
-                    .total_cmp(&b.distance_squared(from))
-            })
-            .expect("scenario admission requires an Engine volume");
+        let at = nearest(target.translation(), centres.iter().copied());
         command.aim = Some(crate::command::AimIntent::World(at));
         command.fire_primary |= pull;
     }
@@ -564,8 +530,12 @@ fn spawn_tank_when_loaded(
     let [a_kind, b_kind] = [0, 1].map(|index| lineup.deal(index));
     let target = target_scenario();
     match target {
-        Some(TargetScenario::Fires) => require_aim_role(a_kind.sheet(), AimRole::Engine),
-        Some(TargetScenario::Kills) => require_aim_role(a_kind.sheet(), AimRole::Ammunition),
+        Some(TargetScenario::Fires) => (a_kind.sheet().volumes.values().find(|v| is_engine(v)))
+            .map(|_| ())
+            .ok_or(ScenarioFault::Lacks("an engine")),
+        Some(TargetScenario::Kills) => {
+            (a_kind.sheet().racks().map(|_| ())).ok_or(ScenarioFault::Lacks("racks for shells"))
+        }
         Some(TargetScenario::Ahead) | None => Ok(()),
     }
     .unwrap_or_else(crate::refuse_start);
@@ -858,18 +828,14 @@ mod target_scenario_tests {
     #[test]
     fn the_scripted_aim_follows_functional_volume_pose() {
         use super::super::*;
-        use super::{AimRole, target_fires};
+        use super::{is_engine, target_fires};
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.insert_resource(Time::<Real>::default());
         let kind = crate::kind::fixture();
         let names: Vec<_> = (kind.sheet().volumes)
             .iter()
-            .filter(|(_, volume)| {
-                volume
-                    .component()
-                    .is_some_and(|component| AimRole::Engine.matches(component))
-            })
+            .filter(|(_, volume)| is_engine(volume))
             .map(|(name, _)| name.clone())
             .collect();
         let mut parts = std::collections::HashMap::new();

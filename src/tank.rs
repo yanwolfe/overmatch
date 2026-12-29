@@ -4,7 +4,7 @@
 //! tree. The public surface deliberately exposes completed-root construction and the one
 //! replicated-root exception, never the skeleton assembler itself.
 
-use crate::state::{AppState, GameplaySet};
+use crate::state::{AppState, GameplaySet, SimPhase};
 use bevy::prelude::*;
 
 // The battle scene (`OVERMATCH_BATTLE`): its spawn is the scenario's, its runtime `run_offline`'s.
@@ -21,6 +21,7 @@ mod servo;
 mod shadow_proxy;
 pub(crate) mod shell_load;
 mod spawn;
+pub(crate) mod stowed;
 mod template;
 mod view;
 
@@ -86,6 +87,15 @@ pub fn sim_plugin(app: &mut App) {
         servo::interpolate_servos
             .in_set(ServoView)
             .run_if(in_state(AppState::Playing)),
+    )
+    // The authority alone marches rounds; a replica's armour sets hold no shell.
+    .add_systems(
+        FixedPostUpdate,
+        stowed::lay
+            .in_set(GameplaySet)
+            .after(SimPhase::ColliderPoses)
+            .before(SimPhase::ProjectileMarch)
+            .run_if(not(resource_exists::<crate::ClientReplica>)),
     )
     .add_plugins(view_attach_plugin);
 }

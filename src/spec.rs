@@ -8,7 +8,7 @@
 
 use bevy::prelude::*;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use crate::checked::{Amount, Positive};
@@ -36,7 +36,7 @@ pub(crate) mod versions;
 /// the one home of the fact, so a node cannot be declared twice or in two roles.
 ///
 /// Authored as one record: `(main: true)` is main armour, `(external: true)` is external armour,
-/// and `(hp: …, crew: …, ammo: …, function: …, supply: …)` is a component. An entry that is more
+/// and `(hp: …, crew: …, function: …, supply: …)` is a component. An entry that is more
 /// than one of these, or none, fails to parse ([`VolumeEntry`]); so does a `function` without its
 /// `supply`, or a `supply` without a `function`.
 #[derive(Deserialize, Clone)]
@@ -76,8 +76,6 @@ struct VolumeEntry {
     #[serde(default)]
     crew: Option<CrewStation>,
     #[serde(default)]
-    ammo: bool,
-    #[serde(default)]
     function: Option<FunctionRole>,
     #[serde(default)]
     supply: Option<ModuleSupply>,
@@ -96,7 +94,7 @@ fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u
 }
 
 const ARMOUR_WITH_FACETS: &str = "a main or external armour volume carries no component facet (hp, \
-     crew, ammo, function) and is not both: a volume is main armour, external armour or a component";
+     crew, function) and is not both: a volume is main armour, external armour or a component";
 const COMPONENT_WITHOUT_HP: &str = "a component volume needs an hp pool; main armour is \
      `(main: true)` and external armour is `(external: true)`";
 const FUNCTION_WITHOUT_SUPPLY: &str = "a function volume declares what its HP pool supplies: \
@@ -112,10 +110,7 @@ impl TryFrom<VolumeEntry> for VolumeSpec {
     /// A crew station's pool is the shared crew pool, filled in here; every other component's is
     /// the one its entry authors.
     fn try_from(entry: VolumeEntry) -> Result<Self, String> {
-        let facets = entry.crew.is_some()
-            || entry.ammo
-            || entry.function.is_some()
-            || entry.supply.is_some();
+        let facets = entry.crew.is_some() || entry.function.is_some() || entry.supply.is_some();
         let hp = match (entry.main, entry.external, entry.hp, entry.crew) {
             (true, false, None, _) if !facets => return Ok(Self::MainArmour),
             (false, true, None, _) if !facets => return Ok(Self::External),
@@ -136,7 +131,6 @@ impl TryFrom<VolumeEntry> for VolumeSpec {
         Ok(Self::Component(ComponentSpec {
             hp,
             crew: entry.crew,
-            ammo: entry.ammo,
             function,
         }))
     }
@@ -160,8 +154,6 @@ pub struct ComponentSpec {
     pub hp: u32,
     /// Crew station served by this volume.
     pub crew: Option<CrewStation>,
-    /// Ammunition volume: HP depletion cooks off and kills all crew.
-    pub ammo: bool,
     /// Repairable capability served by this module, and what its HP pool supplies.
     pub function: Option<ModuleFunction>,
 }
@@ -325,6 +317,7 @@ pub(crate) enum FireMode {
         /// from the mount's gun. The first is the default: the one the weapon spawns loaded with.
         /// [`WeaponSpec::checked`] owns what is refused.
         stowage: Vec<StowageEntry>,
+        shell: ShellBody,
         /// The groups of places, the fastest to load from first: the first is the ready one.
         places: Vec<PlacesFile>,
         /// Who moves shells from further back into the first group; authored exactly when there
@@ -372,11 +365,63 @@ impl BeltSpec {
     }
 }
 
+/// The game's damage model: the body a round meets where a shell of the gun lies, whatever its kind:
+/// straight, and as long as its place.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShellBody {
+    /// In metres.
+    pub(crate) radius: Sourced<Positive>,
+    /// A key of `assets/materials/materials.ron` whose row is hard matter.
+    pub(crate) substance: String,
+}
+
+/// A place for one shell, numbered as [`PlaceGroup`] says.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct ShellPlace {
+    /// The model's node that carries it.
+    pub(crate) on: String,
+    /// The shell's base on that node, and its length along X.
+    pub(crate) stands: Transform,
+    /// In metres.
+    pub(crate) long: f32,
+}
+
+/// Places on one of the model's nodes.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RackFile {
+    on: String,
+    /// Where the shell's base and its nose are in each, in metres on that node.
+    places: Vec<(Vec3, Vec3)>,
+}
+
+impl RackFile {
+    fn places(&self) -> impl Iterator<Item = Result<ShellPlace, String>> {
+        self.places.iter().map(|&(base, nose)| {
+            let (along, long) = Dir3::new_and_length(nose - base).map_err(|_| {
+                format!(
+                    "a place on {:?} has its base at {base} and its nose at {nose} — a shell lies \
+                     from the one to the other, some way off",
+                    self.on
+                )
+            })?;
+            Ok(ShellPlace {
+                on: self.on.clone(),
+                stands: Transform::from_translation(base)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::X, *along)),
+                long,
+            })
+        })
+    }
+}
+
 /// A group of places that share a load time.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlacesFile {
-    count: Sourced<u16>,
+    /// Its places in the order they fill: the group empties from the end.
+    racks: Sourced<Vec<RackFile>>,
     /// From here into the gun, by the mount's `load` requirement at the full rate.
     load_secs: Sourced<f64>,
 }
@@ -461,7 +506,10 @@ pub enum Feed {
     /// [`FireMode::Single`].
     Shells {
         stowage: Vec<StowageEntry>,
+        shell: ShellBody,
         racks: Racks,
+        /// Every place of `racks`.
+        places: Vec<ShellPlace>,
     },
     /// [`FireMode::Automatic`], at the gun's `cyclic_rpm`: the tank's belts ([`TankSpec::belts`]).
     Belts {
@@ -740,7 +788,7 @@ impl WeaponSpec {
             );
         }
         match &self.feed {
-            Feed::Shells { stowage, racks } => check_shells(stowage, racks, self),
+            Feed::Shells { stowage, racks, .. } => check_shells(stowage, racks, self),
             Feed::Belts { .. } => Ok(()),
         }
     }
@@ -757,16 +805,25 @@ impl WeaponSpecFile {
             (
                 FireMode::Single {
                     stowage,
-                    places,
+                    shell,
+                    places: written,
                     refill,
                 },
                 Mechanism::Single,
             ) => {
-                let groups = places.iter().enumerate().map(|(index, group)| {
-                    let field = format!("Single.places[{index}].load_secs");
+                let mut places = Vec::new();
+                let groups = written.iter().enumerate().map(|(index, group)| {
+                    let field = format!("Single.places[{index}]");
+                    let first = places.len();
+                    for place in group.racks.0.iter().flat_map(RackFile::places) {
+                        places.push(place.map_err(|fault| format!("{field}: {fault}"))?);
+                    }
+                    let count = places.len() - first;
                     Ok(PlaceGroup {
-                        places: group.count.0,
-                        load: work_span(&field, group.load_secs.0)?,
+                        places: (count.try_into()).map_err(|_| {
+                            format!("{field}: {count} places, at most {}", u16::MAX)
+                        })?,
+                        load: work_span(&format!("{field}.load_secs"), group.load_secs.0)?,
                     })
                 });
                 let refill = refill.as_ref().map(|refill| {
@@ -778,7 +835,9 @@ impl WeaponSpecFile {
                 let groups = groups.collect::<Result<_, String>>()?;
                 Ok(Feed::Shells {
                     stowage: stowage.clone(),
+                    shell: shell.clone(),
                     racks: Racks::new(groups, refill.transpose()?)?,
+                    places,
                 })
             }
             (FireMode::Automatic { change_secs }, Mechanism::Automatic { cyclic }) => {
@@ -1606,6 +1665,8 @@ pub enum NodeRole {
     Assembly,
     /// Where an engine's gas leaves the tank.
     Exhaust,
+    /// What the places for shells stand on.
+    Rack,
 }
 
 /// One typed node reference: what the sim does with the node, the node's name, and the RON path
@@ -1636,7 +1697,8 @@ impl NodeRole {
             | Self::Weapon
             | Self::Assembly
             | Self::Compartment
-            | Self::Exhaust => true,
+            | Self::Exhaust
+            | Self::Rack => true,
             Self::Volume | Self::Collider | Self::ShadowProxy | Self::Flexible => false,
         }
     }
@@ -1767,6 +1829,15 @@ impl TankSpec {
         (self.weapons.values())
             .find(|weapon| weapon.trigger == Trigger::Primary)
             .expect("a sheet with a gunner has one Primary weapon, and no other sheet is played")
+    }
+
+    /// What a shell is to a round, and the places for them by number, the main gun's; `None` on a
+    /// tank whose main gun is fed from belts.
+    pub(crate) fn racks(&self) -> Option<(&ShellBody, &[ShellPlace])> {
+        (self.weapons.values()).find_map(|weapon| match &weapon.feed {
+            Feed::Shells { shell, places, .. } => Some((shell, &places[..])),
+            Feed::Belts { .. } => None,
+        })
     }
 
     /// The rounds of the spare belts the tank sets out with; none without a belt-fed gun.
@@ -2050,6 +2121,16 @@ impl TankSpec {
                     barrel,
                     format!("weapons[\"{name}\"].barrel"),
                 ));
+            }
+            if let Feed::Shells { places, .. } = &weapon.feed {
+                let nodes: BTreeSet<_> = places.iter().map(|place| &*place.on).collect();
+                for node in nodes {
+                    references.push(at(
+                        NodeRole::Rack,
+                        node,
+                        format!("weapons[\"{name}\"].fire_mode.places"),
+                    ));
+                }
             }
         }
         if let Some(gunner) = &self.gunner {
@@ -2614,12 +2695,21 @@ TankSpec(
             gun: "kwk36_l56",
             fire_mode: Single(
                 stowage: [
-                    (round: "88mm_AP", count: (40, Fixture("fixture"))),
-                    (round: "88mm_APCR", count: (10, Fixture("fixture"))),
+                    (round: "88mm_AP", count: (3, Fixture("fixture"))),
+                    (round: "88mm_APCR", count: (2, Fixture("fixture"))),
                 ],
+                shell: (radius: (0.05, Fixture("fixture")), substance: "Ammunition"),
                 places: [
-                    (count: (10, Fixture("fixture")), load_secs: (3.0, Fixture("fixture"))),
-                    (count: (45, Fixture("fixture")), load_secs: (5.0, Fixture("fixture"))),
+                    (racks: ([(on: "Turret_Yaw", places: [
+                        ((0.0, 0.0, 1.0), (0.9, 0.0, 1.0)),
+                        ((0.0, 0.2, 1.0), (0.9, 0.2, 1.0)),
+                    ])], Fixture("fixture")), load_secs: (3.0, Fixture("fixture"))),
+                    (racks: ([(on: "Hull", places: [
+                        ((0.0, 0.0, 0.0), (0.0, 0.9, 0.0)),
+                        ((0.2, 0.0, 0.0), (0.2, 0.9, 0.0)),
+                        ((0.4, 0.0, 0.0), (0.4, 0.9, 0.0)),
+                        ((0.6, 0.0, 0.0), (0.6, 0.9, 0.0)),
+                    ])], Fixture("fixture")), load_secs: (5.0, Fixture("fixture"))),
                 ],
                 refill: (secs: (5.0, Fixture("fixture")), by: [Driver]),
             ),
@@ -2722,7 +2812,6 @@ TankSpec(
             "(main: true, external: true)",
             "(main: false)",
             "(external: true, hp: 20)",
-            "(external: true, ammo: true)",
             "(external: true, crew: Driver)",
             "(external: true, function: Engine)",
             "(external: true, supply: Held)",
@@ -2895,15 +2984,40 @@ TankSpec(
         }
     }
 
-    /// A single-shot mode with one group of ten places, `load_secs` to load from.
+    /// A single-shot mode with one place, `load_secs` to load from.
     fn single(load_secs: f64) -> FireMode {
+        lying((Vec3::ZERO, Vec3::X), load_secs)
+    }
+
+    /// A single-shot mode whose one place is `place`, `load_secs` to load from.
+    fn lying(place: (Vec3, Vec3), load_secs: f64) -> FireMode {
+        let rack = RackFile {
+            on: "Hull".into(),
+            places: vec![place],
+        };
         FireMode::Single {
             stowage: stowage(&["88mm_AP"], 1),
+            shell: ShellBody {
+                radius: Sourced(crate::checked::of(0.05)),
+                substance: "Ammunition".into(),
+            },
             places: vec![PlacesFile {
-                count: Sourced(10),
+                racks: Sourced(vec![rack]),
                 load_secs: Sourced(load_secs),
             }],
             refill: None,
+        }
+    }
+
+    /// The game's damage model: a shell is a body from its base to its nose. Two ends at one place,
+    /// or an end that is nowhere, would spawn a body no round can be tested against.
+    #[test]
+    fn a_place_without_a_length_is_refused() {
+        for nose in [Vec3::ONE, Vec3::NAN, Vec3::INFINITY] {
+            let err = WeaponSpec::try_from(raw_weapon("Cannon", lying((Vec3::ONE, nose), 1.0)))
+                .err()
+                .expect("no shell lies there");
+            assert!(err.contains("places[0]") && err.contains("Hull"), "{err}");
         }
     }
 
@@ -3127,18 +3241,18 @@ TankSpec(
             ("refill.by names Engine", |weapon| {
                 refilled_by(weapon, vec![Group::Single(Part::Engine)]);
             }),
-            ("56 shells for 55 places", |weapon| {
-                stowed(weapon)[0].count = Sourced(46);
+            ("7 shells for 6 places", |weapon| {
+                stowed(weapon)[0].count = Sourced(5);
             }),
-            ("a count of 40 and `most` 39", |weapon| {
-                stowed(weapon)[0].most = Some(Sourced(39));
+            ("a count of 3 and `most` 2", |weapon| {
+                stowed(weapon)[0].most = Some(Sourced(2));
             }),
-            ("`most` is 55 of 55 places", |weapon| {
-                stowed(weapon)[0].most = Some(Sourced(55));
+            ("`most` is 6 of 6 places", |weapon| {
+                stowed(weapon)[0].most = Some(Sourced(6));
             }),
             ("both state `most`", |weapon| {
                 for limited in stowed(weapon) {
-                    limited.most = Some(Sourced(50));
+                    limited.most = Some(Sourced(5));
                 }
             }),
         ];

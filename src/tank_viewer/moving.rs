@@ -159,18 +159,14 @@ pub(super) struct Moving {
 
 impl Moving {
     /// Refuses what does not fit the tank's own `model` and the `drawing` of its inside. A node of the
-    /// drawing that draws nothing and is none of `places` is a joint: the model's own, or one the file tells of.
+    /// drawing that draws nothing is a joint: the model's own, or one the file tells of.
     pub(super) fn read(
         file: MovingFile,
         model: &gltf::Document,
         drawing: &gltf::Document,
-        places: &HashMap<String, usize>,
     ) -> Result<Self, String> {
         let (outside, inside) = (inside::places(model), inside::places(drawing));
-        let told = |name: &str| {
-            let of_the_file = file.joints.0.contains_key(name);
-            of_the_file || outside.contains_key(name) || places.contains_key(name)
-        };
+        let told = |name: &str| file.joints.0.contains_key(name) || outside.contains_key(name);
         let mut bare = (drawing.nodes().filter(|node| node.mesh().is_none()))
             .map(|node| node.name().unwrap_or_default());
         if let Some(node) = bare.find(|name| !told(name)) {
@@ -536,21 +532,20 @@ mod tests {
 
     /// A joint of the drawing that neither the tank's own model has nor the file tells of stops the start: one
     /// renamed in the model alone would leave what hangs on it standing still as the turret turns. Fixtures.
-    /// Mutants: a bare node let through, a place taken for a joint, a joint of the file nobody drew.
+    /// Mutants: a bare node let through, a joint of the file nobody drew.
     #[test]
     fn a_joint_nobody_knows_is_refused() {
-        let document = |names: [&str; 3]| {
+        let document = |names: [&str; 2]| {
             let nodes = names
                 .map(|name| format!(r#"{{"name":"{name}"}}"#))
                 .join(",");
-            let scenes = r#"[{"nodes":[0,1,2]}]"#;
+            let scenes = r#"[{"nodes":[0,1]}]"#;
             let json =
                 format!(r#"{{"asset":{{"version":"2.0"}},"scenes":{scenes},"nodes":[{nodes}]}}"#);
             gltf::Gltf::from_slice(json.as_bytes()).unwrap().document
         };
-        let model = document(["Hull", "Turret", "Hatch"]);
-        let drawing = document(["Turret", "Place", "Crank"]);
-        let places = HashMap::from([("Place".to_owned(), 0)]);
+        let model = document(["Hull", "Turret"]);
+        let drawing = document(["Turret", "Crank"]);
         let read = |joints: &[&str]| {
             let still = |joint: &&str| format!("{joint:?}: (moves: Stays, takes: [], off: None)");
             let joints = joints.iter().map(still).collect::<Vec<_>>().join(", ");
@@ -558,7 +553,7 @@ mod tests {
             let file =
                 format!("(joints: {{{joints}}}, lids: (heights: [0.0], free: {{}}), shot: {shot})");
             let file = ron::de::from_str(&file).expect("a file of the right shape");
-            Moving::read(file, &model, &drawing, &places).err()
+            Moving::read(file, &model, &drawing).err()
         };
         assert_eq!(read(&["Crank"]), None);
         for (joints, faulty) in [

@@ -1,4 +1,4 @@
-// s13_ring_through_crew: s1's line with the burst round: the front plate arms the fuze and the round bursts beyond its exit, before the driver station; the ring empties the bow gunner, transmission and one ammunition rack HP pools, and the nose piece flies on through the driver station and stops in the engine; the driver is knocked out, the gunner and commander remain reduced
+// s13_ring_through_crew: s1's line with the burst round: the front plate arms the fuze and the round bursts beyond its exit, before the driver station; the plate's cone and the ring empty the HP pools of the bow gunner, the transmission and eight stowed shells, and the nose piece flies on through the driver station and stops in the engine; the driver is knocked out, the gunner and commander remain reduced
 // Recorded by the real march from `scenarios.ron` (`ballistics::pen_cam`); do not edit.
 // Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
 (
@@ -98,9 +98,14 @@
             strength: 341634.94,
             fragments: [
                 (
-                    end: (-0.7021313, 0.9227369, 1.0900002),
+                    end: (-0.778574, 1.1455746, -0.2077837),
                     strength: 284129.75,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_79",
+                            damage: 8879.055,
+                        ),
+                    ],
                 ),
                 (
                     end: (-0.27708244, 0.69135, 1.0900002),
@@ -118,9 +123,14 @@
                     hits: [],
                 ),
                 (
-                    end: (-0.8211756, 0.52730894, 1.0900002),
+                    end: (-0.85498047, 0.99747634, -0.49551392),
                     strength: 263087.6,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_78",
+                            damage: 8221.487,
+                        ),
+                    ],
                 ),
                 (
                     end: (0.041143417, 1.0076947, 1.0900002),
@@ -133,14 +143,9 @@
                     ],
                 ),
                 (
-                    end: (-0.9294424, 1.4021144, -1.1212368),
+                    end: (-1.0236063, 1.2529216, 1.0900002),
                     strength: 249127.34,
-                    hits: [
-                        (
-                            volume: "Ammo_L_1",
-                            damage: 7785.2295,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.45430565, 0.49500012, 0.40983582),
@@ -178,9 +183,14 @@
                     hits: [],
                 ),
                 (
-                    end: (-0.8301172, 0.49500012, 0.044597626),
+                    end: (-0.8536749, 0.8856287, -0.8086095),
                     strength: 207292.84,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_77",
+                            damage: 6477.9014,
+                        ),
+                    ],
                 ),
                 (
                     end: (0.3090458, 1.3859186, 1.0900002),
@@ -188,11 +198,11 @@
                     hits: [],
                 ),
                 (
-                    end: (-1.0564175, 1.368804, -1.1212368),
+                    end: (-1.1194601, 1.3320241, -0.76170254),
                     strength: 193244.0,
                     hits: [
                         (
-                            volume: "Ammo_L_1",
+                            volume: "Shell_17",
                             damage: 6038.875,
                         ),
                     ],
@@ -237,11 +247,11 @@
                     ],
                 ),
                 (
-                    end: (-1.0112677, 1.5409794, -1.1212368),
+                    end: (-1.0397453, 1.5582523, -0.89900017),
                     strength: 157346.11,
                     hits: [
                         (
-                            volume: "Ammo_L_1",
+                            volume: "Shell_24",
                             damage: 4917.066,
                         ),
                     ],
@@ -297,14 +307,9 @@
                     ],
                 ),
                 (
-                    end: (-1.1419725, 1.4785528, -1.1212368),
+                    end: (-1.4899998, 1.4949174, 0.19307184),
                     strength: 92750.76,
-                    hits: [
-                        (
-                            volume: "Ammo_L_1",
-                            damage: 2898.4612,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.42040062, 0.49500012, -0.5858135),
@@ -327,24 +332,23 @@
                     hits: [],
                 ),
                 (
-                    end: (0.9000006, 0.56084895, 0.75398636),
+                    end: (0.48950577, 0.76872134, 0.10414791),
                     strength: 46300.105,
                     hits: [
                         (
                             volume: "Driver",
                             damage: 1446.8783,
                         ),
+                        (
+                            volume: "Shell_71",
+                            damage: 1446.8783,
+                        ),
                     ],
                 ),
                 (
-                    end: (-1.0123806, 1.6750088, -1.1212368),
+                    end: (-1.0717268, 1.7750001, -0.6622629),
                     strength: 25079.688,
-                    hits: [
-                        (
-                            volume: "Ammo_L_1",
-                            damage: 783.74023,
-                        ),
-                    ],
+                    hits: [],
                 ),
             ],
         ),
@@ -702,9 +706,14 @@
             strength: 795476.44,
             fragments: [
                 (
-                    end: (-1.4899998, 1.3326802, -1.1813278),
+                    end: (-1.2497025, 1.3620472, -1.4035778),
                     strength: 397738.22,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_64",
+                            damage: 6214.6597,
+                        ),
+                    ],
                 ),
                 (
                     end: (-0.210392, 0.84089875, -1.6097517),
@@ -731,15 +740,11 @@
                     hits: [],
                 ),
                 (
-                    end: (1.4674263, 1.5696268, -1.1212378),
+                    end: (1.4899998, 1.5711584, -1.1145592),
                     strength: 397738.22,
                     hits: [
                         (
                             volume: "Driver",
-                            damage: 6214.6597,
-                        ),
-                        (
-                            volume: "Ammo_R_0",
                             damage: 6214.6597,
                         ),
                     ],
@@ -795,9 +800,14 @@
                     hits: [],
                 ),
                 (
-                    end: (-1.4899998, 1.5147719, -1.2215023),
+                    end: (-1.2549496, 1.4793787, -1.4247522),
                     strength: 397738.22,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_66",
+                            damage: 6214.6597,
+                        ),
+                    ],
                 ),
                 (
                     end: (-0.210392, 0.5536971, -1.6299438),
@@ -884,9 +894,14 @@
                     hits: [],
                 ),
                 (
-                    end: (-1.4899998, 1.7083225, -1.2334967),
+                    end: (-1.2565622, 1.6054864, -1.4311581),
                     strength: 397738.22,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_68",
+                            damage: 6214.6597,
+                        ),
+                    ],
                 ),
                 (
                     end: (-0.42260456, 0.49500012, -1.6875),
@@ -1039,9 +1054,14 @@
                     hits: [],
                 ),
                 (
-                    end: (-1.4899998, 1.3491058, -1.4848127),
+                    end: (-1.248352, 1.3726916, -1.5984478),
                     strength: 397738.22,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Shell_64",
+                            damage: 6214.6597,
+                        ),
+                    ],
                 ),
                 (
                     end: (-0.210392, 0.88715935, -1.8639154),
@@ -1096,20 +1116,6 @@
     ),
     doses: [
         (
-            volume: "Ammo_L_1",
-            line: 0.0,
-            field: 54.812687,
-            taken: 54813,
-            entered: None,
-        ),
-        (
-            volume: "Ammo_R_0",
-            line: 0.0,
-            field: 217.51309,
-            taken: 72000,
-            entered: None,
-        ),
-        (
             volume: "BowGunner",
             line: 0.0,
             field: 217.51309,
@@ -1145,6 +1151,69 @@
             entered: None,
         ),
         (
+            volume: "Shell_17",
+            line: 0.0,
+            field: 14.761695,
+            taken: 10000,
+            entered: None,
+        ),
+        (
+            volume: "Shell_24",
+            line: 0.0,
+            field: 12.019495,
+            taken: 10000,
+            entered: None,
+        ),
+        (
+            volume: "Shell_64",
+            line: 0.0,
+            field: 435.02618,
+            taken: 10000,
+            entered: None,
+        ),
+        (
+            volume: "Shell_66",
+            line: 0.0,
+            field: 217.51309,
+            taken: 10000,
+            entered: None,
+        ),
+        (
+            volume: "Shell_68",
+            line: 0.0,
+            field: 217.51309,
+            taken: 10000,
+            entered: None,
+        ),
+        (
+            volume: "Shell_71",
+            line: 0.0,
+            field: 3.5368137,
+            taken: 3537,
+            entered: None,
+        ),
+        (
+            volume: "Shell_77",
+            line: 0.0,
+            field: 15.83487,
+            taken: 10000,
+            entered: None,
+        ),
+        (
+            volume: "Shell_78",
+            line: 0.0,
+            field: 20.09697,
+            taken: 10000,
+            entered: None,
+        ),
+        (
+            volume: "Shell_79",
+            line: 0.0,
+            field: 21.704357,
+            taken: 10000,
+            entered: None,
+        ),
+        (
             volume: "Transmission",
             line: 0.0,
             field: 1522.5917,
@@ -1160,14 +1229,56 @@
             function: None,
         ),
         (
-            t: 0.0017126277,
-            volume: "Ammo_R_0",
-            state: Cookoff,
+            t: 0.00021262513,
+            volume: "Shell_17",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.00021262513,
+            volume: "Shell_24",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.00021262513,
+            volume: "Shell_77",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.00021262513,
+            volume: "Shell_78",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.00021262513,
+            volume: "Shell_79",
+            state: Lost,
             function: None,
         ),
         (
             t: 0.0017126277,
             volume: "BowGunner",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.0017126277,
+            volume: "Shell_64",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.0017126277,
+            volume: "Shell_66",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.0017126277,
+            volume: "Shell_68",
             state: Lost,
             function: None,
         ),
@@ -1179,30 +1290,6 @@
         ),
     ],
     components: [
-        (
-            name: "Ammo_L_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_L_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
         (
             name: "BowGunner",
             role: Crew,
@@ -1262,6 +1349,60 @@
             role: Module,
             count: 250,
             held: 250000,
+        ),
+        (
+            name: "Shell_17",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_24",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_64",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_66",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_68",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_71",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_77",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_78",
+            role: Ammo,
+            count: 10,
+            held: 10000,
+        ),
+        (
+            name: "Shell_79",
+            role: Ammo,
+            count: 10,
+            held: 10000,
         ),
         (
             name: "Smoke_Launcher_0",

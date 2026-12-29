@@ -313,7 +313,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         ray_hit(shapes.get(&component).unwrap(), origin, direction).map(|t| origin + direction * t)
     };
     let calibre = report.projectile.caliber_mm * 1.0e-3;
-    let posed_hit = drawn(&TankShapes::of(kind, &report.servo_deg));
+    let posed_hit = drawn(&TankShapes::met(kind, &report));
     assert!(
         posed_hit.is_some_and(|hit| hit.distance(entered) <= 0.5 * calibre),
         "{component} is drawn where the path enters it, {entered}: met at {posed_hit:?}"

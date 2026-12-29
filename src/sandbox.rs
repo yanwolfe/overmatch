@@ -55,7 +55,8 @@ use crate::damage::{self, CookedOff, Dead, KnockoutHit, LaunchedTurret, TankKnoc
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
 use crate::kind::{Kind, Kinds};
 use crate::settings::{PenCamCorner, Settings};
-use crate::tank::{Tank, TankRoot, ViewOf, Weapon, WeaponIndex};
+use crate::tank::shell_load::ShellLoad;
+use crate::tank::{Tank, TankRoot, ViewOf, Weapon, WeaponGate, WeaponIndex};
 use crate::view::PlayerView;
 use crate::{
     CombatantId, CombatantLife, FreeShooter, Layer, ShotClock, ShotId, bake, kind, spec, world,
@@ -832,19 +833,20 @@ fn toggle_full_pause(
 }
 
 /// `c` wipes the board: every shell (in-flight or frozen) with its tracer + penetration marks, and
-/// each target's HP pools refilled and knockouts cleared — so you can start a clean shot. A target
-/// whose turret launched stays the husk it is: a refill cannot remount the turret, and a living
-/// tank keeps every registered servo node on its rig (`damage_cam::record::servo_angles`). `r`
-/// rebuilds it.
+/// each target's HP pools and racks refilled and knockouts cleared — so you can start a clean shot.
+/// A target whose turret launched stays the husk it is: a refill cannot remount the turret, and a
+/// living tank keeps every registered servo node on its rig (`damage_cam::record::servo_angles`).
+/// `r` rebuilds it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a sandbox command sweeping shells, health, three damage-state markers and launches"
+    reason = "a sandbox command sweeping shells, health, racks, three damage-state markers and launches"
 )]
 fn clear_shots(
     keys: Res<ButtonInput<KeyCode>>,
     mut requested: ResMut<ClearRequested>,
     shots: Query<Entity, With<ShellPath>>,
     mut health: Query<(&mut ComponentHealth, Option<&VolumeOf>)>,
+    mut gates: Query<(Entity, &Kind, &mut WeaponGate)>,
     dead: Query<(Entity, &VolumeOf), With<Dead>>,
     cooked_off: Query<(Entity, &VolumeOf), With<CookedOff>>,
     knocked_out: Query<Entity, With<TankKnockedOut>>,
@@ -870,6 +872,11 @@ fn clear_shots(
     for (mut hp, owner) in &mut health {
         if restorable(owner) {
             hp.refill();
+        }
+    }
+    for (tank, kind, mut gate) in &mut gates {
+        if !husks.contains(&tank) {
+            *gate = kind.body().gate(&ShellLoad::usual(kind.sheet()));
         }
     }
     for (entity, owner) in &dead {

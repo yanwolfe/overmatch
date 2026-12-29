@@ -7,8 +7,9 @@
 //! - its camera's view key: the player's camera draws its own specimens, and the inset's and the
 //!   masks' cameras are built by the functions that build the live ones ([`stage::inset_camera`],
 //!   [`look::mask_camera`]), in each projection a frame gives them ([`View`]);
-//! - its vertex layout: a mesh of each layout in the tank's view glb, the shoes as a belt
-//!   repeats them at each level of detail, the rounds' meshes, and the shapes the stage makes itself;
+//! - its vertex layout: a mesh of each layout in the tank's view glb, a stowed shell, the shoes as
+//!   a belt repeats them at each level of detail, the rounds' meshes, and the shapes the stage
+//!   makes itself;
 //! - its material's type, blend and key: materials made by the functions that dress the live views.
 
 use bevy::ecs::system::SystemParam;
@@ -20,6 +21,8 @@ use super::material::{GlowMaterial, OutlineMaterial, SliceMaterial, SliceParams}
 use super::potency::Potency;
 use super::stage;
 use super::timeline::CornerKind;
+use crate::battle_mode::Lineup;
+use crate::damage_cam::shapes::shell_meshes;
 use crate::render_policy::{CameraProfile, VisualScope};
 use crate::track::belt_draw;
 use crate::warm_up::{self, Authored};
@@ -72,13 +75,23 @@ struct Sources {
     shoes: Vec<Mesh>,
 }
 
+impl Sources {
+    /// Add a stowed shell, which a tank's scene has none of.
+    fn stow(&mut self, shell: Mesh, stores: &mut Stores) {
+        let mesh = stores.meshes.add(shell);
+        let material = stores.standard.add(super::view::shell_material());
+        self.tank.push(mesh.clone());
+        self.authored.push(Authored { mesh, material });
+    }
+}
+
 /// The stores the specimens are made in.
 #[derive(SystemParam)]
 pub(super) struct Stores<'w> {
     images: ResMut<'w, Assets<Image>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
-    standard: Res<'w, Assets<StandardMaterial>>,
+    standard: ResMut<'w, Assets<StandardMaterial>>,
     glows: ResMut<'w, Assets<GlowMaterial>>,
     outlines: ResMut<'w, Assets<OutlineMaterial>>,
     slices: ResMut<'w, Assets<SliceMaterial>>,
@@ -91,17 +104,23 @@ pub(super) struct Stores<'w> {
 pub(super) fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
+    lineup: Res<Lineup>,
     mut stores: Stores,
     mut commands: Commands,
 ) {
     let meshes = &stores.meshes;
     let shoes = glbs.shoes(meshes).into_iter().map(|(shoe, _)| shoe);
-    let sources = Sources {
+    let mut sources = Sources {
         tank: glbs.tank_layouts(meshes),
         authored: glbs.tank(meshes),
         rounds: glbs.rounds(meshes),
         shoes: shoes.collect(),
     };
+    // Every shell's mesh is of one layout; a lineup of belt-fed guns has none.
+    let shell = (lineup.kinds()).find_map(|kind| shell_meshes(kind.body().stowed()).next());
+    if let Some((_, shell)) = shell {
+        sources.stow(shell, &mut stores);
+    }
     draw(&mut commands, add.entity, &sources, &mut stores);
 }
 
@@ -263,7 +282,8 @@ pub(super) mod tests {
     }
 
     /// The real [`draw`] over a tank and a shoe that are each `tank`, and a `round`, all in a default
-    /// material, its scopes and profiles resolved; the player's camera stands beside it.
+    /// material, and a shell of the fixture kind's racks, its scopes and profiles resolved; the
+    /// player's camera stands beside it.
     fn bench(tank: &Mesh, round: &Mesh) -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -291,7 +311,7 @@ pub(super) mod tests {
             mesh,
             material: material.clone(),
         };
-        let sources = Sources {
+        let mut sources = Sources {
             tank: vec![tank.clone()],
             authored: vec![authored(tank)],
             rounds: vec![authored(round)],
@@ -299,6 +319,9 @@ pub(super) mod tests {
         };
         world
             .run_system_once(move |mut commands: Commands, mut stores: Stores| {
+                let mut shells = shell_meshes(crate::kind::fixture().body().stowed());
+                let (_, shell) = shells.next().expect("the fixture kind has racks");
+                sources.stow(shell, &mut stores);
                 let rig = commands.spawn(Transform::IDENTITY).id();
                 draw(&mut commands, rig, &sources, &mut stores);
             })
@@ -333,7 +356,7 @@ pub(super) mod tests {
     }
 
     /// Everything [`draw`]'s cameras draw of its specimens when every mesh of the tank and its shoe
-    /// is `tank` and the round's is `round`, in a default material.
+    /// is `tank` and the round's is `round`, in a default material, beside a stowed shell.
     pub fn warmed(tank: &Mesh, round: &Mesh) -> HashSet<Drawn> {
         let mut app = bench(tank, round);
         let world = app.world_mut();

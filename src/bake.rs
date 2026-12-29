@@ -1293,6 +1293,7 @@ fn capture_tank_geometry(
     findings.extend(declared_roles_resolve(&geometry, spec, &refused_at_capture));
     findings.extend(aim_chain_contract(path, &geometry, spec));
     findings.extend(collider_substances(spec, registry));
+    findings.extend(shell_substance(spec, registry));
     findings.extend(witness_roles(&geometry, spec));
     findings.extend(component_substances(&geometry, spec));
     if report::has_error(&findings) {
@@ -1499,6 +1500,19 @@ fn collider_substances(spec: &TankSpec, registry: &SubstanceRegistry) -> Vec<Fin
         })
         .chain(track)
         .collect()
+}
+
+/// The stowed shells' substance, where it is no hard matter: a round and its debris meet each shell as
+/// that matter.
+fn shell_substance(spec: &TankSpec, registry: &SubstanceRegistry) -> Option<Finding> {
+    let (shell, _) = spec.racks()?;
+    let error = registry.hard(&shell.substance).err()?;
+    Some(Finding::new(
+        &L2_SPEC,
+        Subject::door("fire_mode.shell").element("substance"),
+        error.to_string(),
+        "name a hard substance of `assets/materials/materials.ron`",
+    ))
 }
 
 /// Capture inputs: the substance registry ([`classify`]), whether the armour's buffers are still to
@@ -2300,7 +2314,7 @@ mod tests {
                         muzzle: "Muzzle",
                         bore_length: (1.0, Fixture("fixture construction")),
                         gun: "kwk36_l56",
-                        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], places: [(count: (1, Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
+                        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], shell: (radius: (0.05, Fixture("fixture")), substance: "Ammunition"), places: [(racks: ([(on: "BodyYaw", places: [((0.0, 0.0, 0.0), (0.5, 0.0, 0.0))])], Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
                         fire: [],
                         load: [],
                     ),
@@ -2845,7 +2859,7 @@ mod tests {
         bore_length: (1.0, Fixture("fixture construction")),
         barrel: "Recoil",
         gun: "kwk36_l56",
-        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], places: [(count: (1, Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
+        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], shell: (radius: (0.05, Fixture("fixture")), substance: "Ammunition"), places: [(racks: ([(on: "Turret_Yaw", places: [((0.0, 0.0, 0.0), (0.5, 0.0, 0.0))])], Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
         recoil: (kick: 1.0, stiffness: 1.0, damping: 1.0, max_length: (1.0, Fixture("fixture"))),
         fire: [],
         load: [],
@@ -2901,6 +2915,7 @@ mod tests {
                     "track.powertrain.transmission.engine.exhaust.nodes",
                     "Exhaust"
                 ),
+                ("weapons[\"Main\"].fire_mode.places", "Turret_Yaw"),
             ]
         );
 
