@@ -68,22 +68,25 @@ impl Dirt {
 
     /// This dirt after its tank ran `metres` of belt over ground that gives `ground`, in `seconds`.
     fn after(self, ground: &Soil, metres: f32, seconds: f32, pace: &Pace) -> Self {
-        let share = |now: Vec4, then: Vec4| {
-            let over = if then.w > now.w {
+        let share = |now: f32, then: f32| {
+            let over = if then > now {
                 pace.gained_m.0
             } else {
                 pace.lost_m.0
             };
             1.0 - (-metres / over).exp()
         };
-        let mud = share(self.soil.mud, ground.mud);
-        let dust = share(self.soil.dust, ground.dust);
+        let Soil { dust, mud } = self.soil;
         Self {
             soil: Soil {
-                dust: self.soil.dust.lerp(ground.dust, dust),
-                mud: self.soil.mud.lerp(ground.mud, mud),
+                dust: dust.lerp(ground.dust, share(dust.w, ground.dust.w)),
+                mud: mud.lerp(ground.mud, share(mud.w, ground.mud.w)),
             },
-            water: self.water.lerp(ground.mud.w, mud) * (-seconds / pace.dries_s.0).exp(),
+            // At a pace of its own: fresh mud wets a tank whose dry mud is falling off.
+            water: self
+                .water
+                .lerp(ground.mud.w, share(self.water, ground.mud.w))
+                * (-seconds / pace.dries_s.0).exp(),
         }
     }
 
@@ -235,7 +238,8 @@ mod tests {
     /// THE GROUND ALONE SAYS HOW DIRTY A TANK ENDS, in that ground's colour and at any frame rate: each
     /// client dirties the tanks it shows by itself, so one that met a tank late, or draws slowly, would
     /// else show another tank than its neighbour for good. Mutants: a share of the metres in place of
-    /// their exponent, which counts frames; the colour of the first ground kept.
+    /// their exponent, which counts frames; the colour of the first ground kept; water that comes at the
+    /// pace the mud goes.
     #[test]
     fn two_clients_end_with_one_dirt() {
         let pace = Pace::shipped();
@@ -266,7 +270,7 @@ mod tests {
     }
 
     /// MUD DRIES WHERE THE TANK STANDS and dirt does not come or go there, and no more of the mud is wet
-    /// than there is: the shader reads the share. Mutant: water taken up at another pace than the mud.
+    /// than there is: the shader reads the share. Mutant: water that stays when its mud falls off.
     #[test]
     fn mud_dries_and_stays() {
         let pace = Pace::shipped();

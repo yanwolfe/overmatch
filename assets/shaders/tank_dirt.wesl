@@ -214,9 +214,9 @@ fn dirtied(clean: Face, slot: u32, lies: Lies, level: f32) -> Face {
         out.normal = normalize(out.normal);
         return out;
     }
-    let place = mud.a * (1.55 * exp(-lies.gap / (0.10 + 0.34 * mud.a))
-            * mix(1.0, 0.3, lies.above) * lies.ends + 0.95 * lies.dips)
-        - 0.50 - 0.10 * (1.0 - mud.a);
+    let met = mud.a * (1.55 * exp(-lies.gap / (0.10 + 0.34 * mud.a))
+            * mix(1.0, 0.3, lies.above) * lies.ends + 0.95 * lies.dips);
+    let place = met - 0.50 - 0.10 * (1.0 - mud.a);
     let kept = min(place, 0.20 + 0.22 * mud.a) - 0.75 * lies.rubbed * (1.0 - 0.5 * mud.a);
     let thick = kept + lies.weight * (0.46 * broad.w + 0.30 * fine.w);
     // Thin, a film the paint shows through; thick, clods that hide it. The edge of a clod widens by
@@ -225,7 +225,8 @@ fn dirtied(clean: Face, slot: u32, lies: Lies, level: f32) -> Face {
     let fine_lost = lost(level + log2(lies.fine));
     let film = 1.0 - exp(-4.5 * max(thick + 0.20, 0.0));
     let clod = smoothstep(-0.02 - 0.45 * broad_lost, 0.06 + 0.45 * broad_lost, thick - 0.04);
-    let coat = film * 0.62 + clod * 0.36;
+    // Without the last factor the highest flecks alone would speckle a tank that has met no mud.
+    let coat = (film * 0.62 + clod * 0.36) * smoothstep(0.0, 0.12, met);
     // Single drops past the edge of the coat.
     let flung = mud.a * 1.3 * exp(-lies.gap / (0.25 + 0.55 * mud.a)) * mix(1.0, 0.55, lies.above) - 0.10;
     let drops = smoothstep(0.0, 0.10 + 0.5 * fine_lost,
