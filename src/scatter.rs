@@ -37,7 +37,7 @@ use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use crate::Layer;
 use crate::construction::breakage::{Breakage, Site};
-use crate::construction::view::Shapes;
+use crate::construction::view::{Shapes, joinery};
 use crate::construction_surface::{ConstructionMaterial, OwnSurface};
 use crate::map::{InstanceRecord, MapManifest, Prototype};
 use crate::terrain_grid::HeightGrid;
@@ -149,9 +149,9 @@ struct ScatterView {
     /// ([`crate::construction_surface::unit_box`]).
     construction: BTreeMap<String, Handle<Mesh>>,
     /// Per construction asset of the destruction model, keyed by its id: the mesh every whole instance
-    /// shares, in the construction frame ([`crate::construction::view::mesh`]), and the shapes of one
-    /// that draws another from far.
-    structure: BTreeMap<String, (Handle<Mesh>, Option<Shapes>)>,
+    /// shares, in the construction frame ([`crate::construction::view::mesh`]), the shapes of one
+    /// that draws another from far, and the windows and doors of one that has any.
+    structure: BTreeMap<String, (Handle<Mesh>, Option<Shapes>, Option<joinery::Sets>)>,
     /// The one material every construction wears, graybox or not, and one for each surface the kinds
     /// bring (no instance gets its own, so the constructions batch), and what the breaks' view
     /// adds.
@@ -219,7 +219,8 @@ impl ScatterView {
                         .expect("map::load loaded every construction asset the library names");
                     let mesh = meshes.add(crate::construction::view::mesh(kind));
                     let shapes = Shapes::of(kind, &mesh, meshes);
-                    (asset.clone(), (mesh, shapes))
+                    let joinery = joinery::Sets::of(kind, meshes);
+                    (asset.clone(), (mesh, shapes, joinery))
                 })
                 .collect(),
             look: crate::construction::view::Look {
@@ -228,6 +229,7 @@ impl ScatterView {
                 cracks: assets
                     .materials
                     .add(crate::construction::view::crack_material()),
+                glass: assets.materials.add(joinery::glass()),
             },
         }
     }
@@ -326,7 +328,7 @@ impl ScatterScene {
                     );
                     obstacles.push(crate::construction::footprint(kind, placement.pose));
                     if let Some(view) = view {
-                        let (mesh, shapes) = &view.structure[asset];
+                        let (mesh, shapes, joinery) = &view.structure[asset];
                         let mut drawn = commands.spawn((
                             ChildOf(root),
                             Transform::IDENTITY,
@@ -339,6 +341,9 @@ impl ScatterScene {
                         ));
                         if let Some(shapes) = shapes {
                             drawn.insert(shapes.clone());
+                        }
+                        if let Some(joinery) = joinery {
+                            joinery.hang(commands, root, placement.identity.ordinal, &view.look);
                         }
                     }
                     structures += 1;

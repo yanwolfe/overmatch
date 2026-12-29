@@ -51,8 +51,8 @@
 //! cut inside an element or an element plane other solids covered, shows its substance (the wood, the
 //! bricks). Plaster comes off sooner at the corners of what it covers, so a face carries where they are
 //! ([`Cover`], `assets/shaders/construction_coat.wesl`). A crown is cards (branches), each
-//! drawn front and back, or limbs. Limbs wear the bark their kind brings, so it names no coat, and may
-//! hold twigs: kites, each drawn once and cut out along the kind's twig picture
+//! drawn front and back, limbs, or a house's windows and doors ([`joinery`]). Limbs wear the bark their kind
+//! brings, so it names no coat, and may hold twigs: kites, each drawn once and cut out along the kind's twig picture
 //! (`assets/shaders/construction_twigs.wesl`). A card, a kite or a limb too thin to be solid belongs to
 //! the one law chunk holding its base ([`holder`]) and is drawn exactly where that chunk's faces are: on
 //! the construction while the chunk stands, on the fallen group holding it, nowhere once it is dust.
@@ -91,6 +91,8 @@ use crate::warm_up;
 
 /// Small rubble: what crushed chunks break into, and its motion under what is drawn.
 pub(crate) mod crumbs;
+/// A house's windows and doors.
+pub(crate) mod joinery;
 /// Thin wood that a track presses flat.
 pub(crate) mod pressed;
 mod relief;
@@ -152,6 +154,7 @@ enum CrownFile {
         #[serde(deserialize_with = "Option::deserialize")]
         twigs: Option<TwigsFile>,
     },
+    Joinery(joinery::JoineryFile),
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,6 +245,7 @@ enum Crown {
     },
     /// Boxed: a bare kind's crown would else hold its room.
     Limbs(Box<Limbs>),
+    Joinery(joinery::Joinery),
 }
 
 /// The limbs of a kind drawn in them.
@@ -284,8 +288,8 @@ impl Dressing {
 
     /// The coats and crown `text` declares for the construction `asset` laid out as `layout`.
     /// Refuses a coat beside limbs, and what [`relief::across`], [`coats`], [`Card::resolve`],
-    /// [`Twigs::resolve`], [`BarkTint::of`], [`Limb::resolve`], [`Faces::wood`], [`refuse_bricks`] and
-    /// [`tint`] refuse.
+    /// [`Twigs::resolve`], [`BarkTint::of`], [`Limb::resolve`], [`Faces::wood`], [`refuse_bricks`],
+    /// [`joinery::Joinery::resolve`] and [`tint`] refuse.
     pub(crate) fn resolve(
         text: &str,
         asset: &ConstructionAsset,
@@ -337,6 +341,7 @@ impl Dressing {
                         .transpose()?,
                 }))
             }
+            CrownFile::Joinery(file) => Crown::Joinery(joinery::Joinery::resolve(file, layout)?),
         };
         Ok(Self {
             coats: coats(&file.coats, asset, layout)?,
@@ -353,8 +358,15 @@ impl Dressing {
     /// The limbs of a kind drawn in them.
     fn limbs(&self) -> Option<&Limbs> {
         match &self.crown {
-            Crown::Bare | Crown::Cards { .. } => None,
+            Crown::Bare | Crown::Cards { .. } | Crown::Joinery(_) => None,
             Crown::Limbs(limbs) => Some(limbs),
+        }
+    }
+
+    fn joinery(&self) -> Option<&joinery::Joinery> {
+        match &self.crown {
+            Crown::Bare | Crown::Cards { .. } | Crown::Limbs(_) => None,
+            Crown::Joinery(joinery) => Some(joinery),
         }
     }
 }
@@ -972,7 +984,7 @@ impl Faces {
         offset: Vec3,
     ) {
         let Crown::Cards { tint, cards } = &kind.dressing.crown else {
-            return; // Bare, or a kind drawn in limbs, which draws no hull its kites could share.
+            return; // Bare; limbs, which draw no hull their kites could share; or joinery, which has meshes of its own.
         };
         let skin = Skin::Hull(Cover::own(*tint));
         for drawn in cards.iter().filter(|card| owns(card.owner)) {
@@ -1401,6 +1413,8 @@ pub(crate) struct Look {
     pub(crate) own: BTreeMap<OwnSurface, Handle<ConstructionMaterial>>,
     /// [`crack_material`].
     pub(crate) cracks: Handle<StandardMaterial>,
+    /// [`joinery::glass`].
+    pub(crate) glass: Handle<StandardMaterial>,
 }
 
 impl Look {
@@ -1433,8 +1447,8 @@ struct Specimens<'w, 's> {
 
 impl Specimens<'_, '_> {
     /// In the warm-up's `group`: a placed mesh in the shared surface, in each that a kind brings, and in a
-    /// [`holed`] copy of every one that is opaque, since the others have its pipelines already; and one crack
-    /// strip.
+    /// [`holed`] copy of every one that is opaque, since the others have its pipelines already; one crack
+    /// strip; and one pane.
     /// [`Faces::mesh`], [`crate::construction_surface::unit_box`] and
     /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a plain block and
     /// every crack the vertex layouts drawn here.
@@ -1462,6 +1476,8 @@ impl Specimens<'_, '_> {
         );
         let strips = meshes.add(strips.mesh());
         warm_up::show(commands, group, &strips, &look.cracks);
+        let pane = meshes.add(joinery::specimen());
+        warm_up::show(commands, group, &pane, &look.glass);
     }
 }
 
@@ -2193,6 +2209,7 @@ pub(crate) fn plugin(app: &mut App) {
                 show_pieces,
                 pressed::press,
                 redraw,
+                joinery::rehang,
             )
                 .chain()
                 .after(ReplicaSet)
@@ -3006,13 +3023,14 @@ pub(crate) mod tests {
         ]);
         let shared = surfaces.add(surface);
         world.init_resource::<Assets<StandardMaterial>>();
-        let cracks = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
+        let [cracks, glass] = std::array::from_fn(|_| {
+            (world.resource_mut::<Assets<StandardMaterial>>()).add(StandardMaterial::default())
+        });
         world.insert_resource(Look {
             surface: shared.clone(),
             own,
             cracks,
+            glass,
         });
         shared
     }
@@ -3729,7 +3747,7 @@ pub(crate) mod tests {
     /// The owner of each card or kite of the crown, in its file's order.
     fn owners_of(dressing: &Dressing) -> Vec<usize> {
         match &dressing.crown {
-            Crown::Bare => Vec::new(),
+            Crown::Bare | Crown::Joinery(_) => Vec::new(),
             Crown::Cards { cards, .. } => cards.iter().map(|card| card.owner).collect(),
             Crown::Limbs(limbs) => limbs.kites().map(|(kite, _)| kite.card.owner).collect(),
         }

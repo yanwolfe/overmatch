@@ -41,7 +41,7 @@
 #   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
 #   woven_rods                           512  1k  the woven fence, drawn by `scripts/visuals/woven_rods.py`
-#   plaster, shingle                    1024  2k  slices of the surfaces, each put together of CC0 scans by
+#   plaster, shingle, painted_planks    1024  2k  slices of the surfaces, each put together of CC0 scans by
 #                                                 `scripts/visuals/<pack>.py`
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #
@@ -341,6 +341,10 @@ encode_surfaces() {
             plaster)
                 fetch_ambient PaintedPlaster017 Color NormalGL
                 fetch_ambient Plaster007 Color ;;
+            painted_planks)
+                fetch wood_peeling_paint_weathered diff jpg
+                fetch wood_peeling_paint_weathered nor_gl png
+                to_8bit "$(source_of wood_peeling_paint_weathered nor_gl png)" ;;
             shingle)
                 fetch wood_planks_grey diff jpg
                 fetch wood_planks_grey disp jpg ;;

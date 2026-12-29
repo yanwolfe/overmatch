@@ -15,8 +15,8 @@ pub(crate) use hull_marks::MarkMaterial;
 mod impact;
 pub(crate) mod look;
 pub(crate) use look::{
-    ConstructionCracks, construction_coat, construction_cracks, construction_pressed,
-    construction_twigs, construction_wood, diagram,
+    ConstructionCracks, construction_coat, construction_cracks, construction_joinery,
+    construction_pressed, construction_twigs, construction_wood, diagram,
 };
 mod muzzle;
 pub(crate) mod noise;

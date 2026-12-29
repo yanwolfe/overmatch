@@ -97,6 +97,13 @@ pub(super) fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
         Err("ordered from low to high")
     }
 }
+fn count(value: &u32) -> Result<(), &'static str> {
+    if *value > 0 {
+        Ok(())
+    } else {
+        Err("a positive count")
+    }
+}
 fn count_pair(value: &(u32, u32)) -> Result<(), &'static str> {
     if value.0 > 0 && value.0 <= value.1 {
         Ok(())
@@ -443,6 +450,31 @@ pub(crate) fn construction_coat() -> &'static ConstructionCoat {
     &load().construction_coat
 }
 
+look_table! { pub(crate) ConstructionJoinery {
+    frame_wide_m: f32 => positive,
+    frame_deep_m: f32 => positive,
+    frame_proud_m: f32 => nonnegative,
+    sill_high_m: f32 => positive,
+    sill_out_m: f32 => positive,
+    sill_past_m: f32 => positive,
+    post_m: f32 => positive,
+    bar_m: f32 => positive,
+    rows: u32 => count,
+    panes_gone: f32 => fraction,
+    pane_lean_deg: f32 => nonnegative,
+    glass_srgb: Vec3 => fraction_vec3,
+    glass_hides: f32 => fraction,
+    glass_roughness: f32 => fraction,
+    jamb_wide_m: f32 => positive,
+    jamb_deep_m: f32 => positive,
+    leaf_m: f32 => positive,
+    ajar: f32 => fraction,
+    ajar_deg: (f32, f32) => sampled_pair,
+}}
+pub(crate) fn construction_joinery() -> &'static ConstructionJoinery {
+    &load().construction_joinery
+}
+
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -468,6 +500,7 @@ pub(super) struct VfxLook {
     construction_wood: ConstructionWood,
     construction_pressed: ConstructionPressed,
     construction_coat: ConstructionCoat,
+    construction_joinery: ConstructionJoinery,
     rubble_dust: RubbleDustLook,
 }
 

@@ -181,6 +181,13 @@
             washes: None,
             comes_off: false,
         )),
+        "painted_planks": Layer((
+            pack: "painted_planks",
+            metres_per_repeat: (1.296, Derived("scripts/visuals/painted_planks.py lays eight planks of 16.2 cm")),
+            tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: near white, for the colour a dressing gives it")),
+            washes: None,
+            comes_off: false,
+        )),
         "plaster": Layer((
             pack: "plaster",
             metres_per_repeat: (2.4, Taste("material surface appearance: a brush's strokes a hand wide, as on a limed wall")),
