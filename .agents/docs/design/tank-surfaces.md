@@ -131,7 +131,7 @@ JSON, 2026-12-27).
 | road-wheel discs, sprockets, idlers, arms, final drives, smoke launchers, fenders, skirts, bin, tools and fittings, the steel behind the vision slits, sight and gun, engine bulkhead (127) | `MildSteel` | rolled | discs pressed or welded (C). **Sprocket and idler: unverified** (C: cast or forged) — `CastMild` once a source settles it |
 | road-wheel tyres (16) | `Rubber` | rubber | solid rubber tyre (B) |
 | engine, transmission (2) | `EngineBlock` | cast | interior |
-| ammunition racks (4) | `Ammunition` | machined | interior |
+| stowed shells (one a place, from the sheet) | `Ammunition` | machined | interior |
 | crew stations (5) | `Flesh` (witness) | none | — |
 | track link | `Mat_Track_Link` (not a material) | — | **unverified** (C: cast steel; pins forged). `TrackSteel` once the link wears a material; the belt keeps its own textured look until then |
 | exhaust pipes (2) | `BurntSteel`, of mild steel | burnt steel | GAP: judged by eye |

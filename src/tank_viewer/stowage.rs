@@ -1,5 +1,5 @@
-//! Which shell lies in which place, for the eye alone: the game counts them by group and by kind
-//! ([`ShellSupply`]) and knows no more.
+//! Which kind of shell lies in which place, for the eye alone: the game knows in which places one lies and
+//! how many of each kind are left ([`ShellSupply`]), and no more.
 
 use serde::Deserialize;
 
@@ -76,26 +76,14 @@ pub(super) fn room(
     Ok(places)
 }
 
-/// The kind that lies in each of `places`, which are in the order they fill and empty from the end. A place
-/// holds the kind its drawings give it while there is one, the places no other kind fits first, and then
-/// whatever is left.
+/// The kind that lies in each of `places`, by their numbers, in a tank as it goes into battle. A place a
+/// shell lies in holds the kind its drawings give it while there is one, the places no other kind fits first,
+/// and then whatever is left.
 pub(super) fn lie(places: &[Place], supply: &ShellSupply) -> Vec<Option<usize>> {
-    let (mut rest, mut room) = (supply.left().to_vec(), supply.lying().to_vec());
+    let mut rest = supply.left().to_vec();
     if let Some(in_the_gun) = supply.chambered() {
         rest[usize::from(in_the_gun)] -= 1;
     }
-    // Each group's first places are taken, but for one that no shell left would fit.
-    let mut picky = vec![0; rest.len()];
-    let taken: Vec<bool> = (places.iter())
-        .map(|place| {
-            let kind = place.drawn;
-            let fits = !place.only || picky[kind] < rest[kind];
-            let taken = room[place.group] > 0 && fits;
-            room[place.group] -= u16::from(taken);
-            picky[kind] += u16::from(taken && place.only);
-            taken
-        })
-        .collect();
     let mut lies = vec![None; places.len()];
     let rounds: [fn(&Place, &[u16]) -> Option<usize>; 3] = [
         |place, _| place.only.then_some(place.drawn),
@@ -103,18 +91,18 @@ pub(super) fn lie(places: &[Place], supply: &ShellSupply) -> Vec<Option<usize>> 
         |_, rest| rest.iter().position(|&left| left > 0),
     ];
     for pick in rounds {
-        for ((place, &taken), lies) in places.iter().zip(&taken).zip(&mut lies) {
-            let kind = pick(place, &rest).filter(|&kind| taken && lies.is_none() && rest[kind] > 0);
+        for (nth, (place, lies)) in places.iter().zip(&mut lies).enumerate() {
+            let free = supply.lies_in(nth) && lies.is_none();
+            let kind = pick(place, &rest).filter(|&kind| free && rest[kind] > 0);
             if let Some(kind) = kind {
                 rest[kind] -= 1;
                 *lies = Some(kind);
             }
         }
     }
-    assert_eq!(
-        (rest.iter().sum::<u16>(), room.iter().sum::<u16>()),
-        (0, 0),
-        "`room` refuses places that some load the sheet admits would not fit"
+    assert!(
+        rest.iter().all(|&left| left == 0),
+        "every shell left lies in a place or is in the gun"
     );
     lies
 }
@@ -126,11 +114,11 @@ mod tests {
     use crate::sim_tick::TickSpan;
     use crate::tank::loading::{PlaceGroup, Refill};
 
-    /// Whatever load the sheet admits, every shell that is not in the gun lies in one place, and in one it
-    /// fits; and the usual load lies as the drawings have it. The player reads the picture as what they take
-    /// along. Fixture: two groups, the last with three places that take the first kind alone. Mutants: a
-    /// narrow place given away, the shell in the gun drawn a second time, a shell left out where a narrow
-    /// place stays empty.
+    /// Whatever load the sheet admits, a shell is drawn where the game has one lying and nowhere else, each
+    /// kind as often as it is stowed and none where it does not fit; and the usual load lies as the drawings
+    /// have it. The player reads the picture as what they take along. Fixture: two groups, the last with three
+    /// places that take the first kind alone. Mutants: a narrow place given away, the shell in the gun drawn a
+    /// second time, places filled from another end.
     #[test]
     fn every_shell_lies_in_one_place_that_takes_it() {
         let run = |count, shell: &str, only| Run {
@@ -168,7 +156,8 @@ mod tests {
                 let shells = usize::from(shells);
                 assert_eq!(lying + usize::from(in_the_gun), shells, "{a} and {b}");
             }
-            for (place, lies) in places.iter().zip(&lies) {
+            for (nth, (place, lies)) in places.iter().zip(&lies).enumerate() {
+                assert_eq!(lies.is_some(), supply.lies_in(nth), "{a} and {b}");
                 let as_drawn = lies.is_none_or(|kind| kind == place.drawn);
                 assert!(as_drawn || !place.only && (a, b) != (6, 9), "{a} and {b}");
             }

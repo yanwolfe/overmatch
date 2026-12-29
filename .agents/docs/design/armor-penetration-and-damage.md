@@ -15,14 +15,15 @@ doesn't masquerade as scope.
 
 There is **no tank HP**. A tank is knocked out when **fewer than two crew members are in action**
 (§1a). Everything else is
-emergent and *repairable* — only ammunition is terminal. Three paths empty crew:
+emergent and *repairable* — only a stowed shell that bursts is terminal. Three paths empty crew:
 
 - **Direct hits** — a penetrator or spall fragment reaching a crewman.
 - **Engine fire** — damages nearby crew slowly, by proximity, over time.
-- **Ammo cookoff** — detonation of an ammunition volume; **instantly knocks out all crew**.
+- **Cookoff** — a stowed shell whose HP pool is emptied bursts, at one chance for every shell;
+  **every crew HP pool is emptied at once**.
 
 Module damage (engine, breech, optics, transmission, …) *never* knocks the tank out — it degrades
-capability and can be repaired. Ammunition is the one exception.
+capability and can be repaired. A stowed shell that bursts is the one exception.
 
 ### 1a. Knockout threshold — fewer than two crew in action (#227)
 
@@ -940,8 +941,8 @@ first field that dosed it, a plate cone's or the burst's, reaches it.
 **Scenarios** (`assets/dev/pen_cam/`, fixture data; each record's `shows` says what it shows).
 s13 flies s1's line with the burst round: the upper front plate arms the fuze, and the round bursts
 0.291 m past its exit at 194.29573 m/s, short of the driver's station. The record empties the HP
-pools of the driver, bow gunner, transmission and one right ammunition pool; the gunner, the
-commander, one left ammunition pool and the engine are reduced. The nose piece flies through the
+pools of the driver, bow gunner, transmission and eight stowed shells; the gunner, the commander,
+another shell and the engine are reduced. The nose piece flies through the
 driver's station and the engine bulkhead and stops in the engine (MEASURED, from the record). s15
 flies s6's line with the burst round: no body meets the arming threshold, so it stays a solid shot.
 s16 (`s16_side_burst`) is a moving burst from the side: the road wheel arms the fuze, the later
@@ -1601,9 +1602,10 @@ powered actuator frame and passes the same generic spec admission.
 
 - **Ammunition** — each shell is modelled **individually** as a ballistic volume + HP. Firing
   **depletes** the stowage, so an emptier rack is a smaller target and less catastrophic (the real
-  "empty your ready rack" play). In the game's damage model, an emptied ammunition HP pool cooks
-  off and empties every crew HP pool. Fewer than two crew remain in action, so the one rule in §1a
-  labels the tank knocked out. Turret launch is triggered off
+  "empty your ready rack" play). In the game's damage model, a shell whose HP pool is
+  emptied is lost, and at one chance (`assets/damage/cookoff.ron`) it bursts, which empties every
+  crew HP pool. Fewer than two crew remain in action, so the one rule in §1a labels the tank knocked
+  out. Turret launch is triggered off
   `CookedOff` directly, not via `TankKnockedOut` (see §1a — KO is retired as a gameplay gate).
 - **Fire** — an **engine hit by a direct penetrator** (not fragments) has an ignition chance. Fire
   does **not spread**; it does range-per-tick damage to nearby crew/components and can be **put out**

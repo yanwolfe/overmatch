@@ -83,6 +83,9 @@ pub(super) struct Part<E = Entity> {
     /// The names of a trimesh part's surfaces; `None` for a fixture's convex part.
     pub surfaces: Option<super::BallisticSurfaces>,
     pub role: Role<E>,
+    /// False for a shell's part while no shell lies in its place ([`ArmourSet::put`]): no reader
+    /// meets it ([`Frame::parts`]).
+    there: bool,
 }
 
 /// The game's damage model: what a part is to a round, and the volume it belongs to: the entity
@@ -126,9 +129,18 @@ pub(super) struct Frame<E = Entity> {
     pub poses: Poses,
     /// The nearest rigid-body ancestor of `node`, itself included.
     pub base: E,
-    pub parts: Vec<Part<E>>,
-    /// The box of every part in this frame's coordinates; `None` for a frame carrying none.
+    /// Every part, there or not, as [`ArmourPart`] numbers them.
+    parts: Vec<Part<E>>,
+    /// The box of every part, there or not, in this frame's coordinates; `None` for a frame
+    /// carrying none.
     pub bounds: Option<Bounds>,
+}
+
+impl<E> Frame<E> {
+    /// The parts that are there.
+    pub(super) fn parts(&self) -> impl Iterator<Item = &Part<E>> {
+        self.parts.iter().filter(|part| part.there)
+    }
 }
 
 impl<E: Copy + std::fmt::Display> Frame<E> {
@@ -252,6 +264,8 @@ pub(crate) struct PartSource<'a> {
     pub shape: &'a Collider,
     pub surfaces: Option<&'a super::BallisticSurfaces>,
     pub role: Role<usize>,
+    /// Whether it is there from the start ([`ArmourSet::put`]).
+    pub there: bool,
 }
 
 /// A link a frame or part composes through, as a pose. The set composes rigidly, so each such link
@@ -371,6 +385,7 @@ impl ArmourTemplate {
                 shape: part.shape.clone(),
                 surfaces: part.surfaces.cloned(),
                 role: part.role,
+                there: part.there,
             });
         }
         Self { frames }
@@ -399,6 +414,7 @@ impl ArmourTemplate {
                             shape: part.shape.clone(),
                             surfaces: part.surfaces.clone(),
                             role: part.role.map(entity),
+                            there: part.there,
                         })
                         .collect(),
                     bounds: frame.bounds,
@@ -409,7 +425,7 @@ impl ArmourTemplate {
     }
 
     /// The game's damage model: the mass centre, in frame node `node`'s coordinates, of the armour
-    /// volume parts (no crew box) on that frame and on every frame it carries taken as one uniform
+    /// volume parts (no crew box, no shell) on that frame and on every frame it carries taken as one uniform
     /// solid, each part's volume counted whole where parts overlap, each frame posed in its carrier
     /// from the node poses `local` gives. `None` for a member that is no frame of the set.
     pub(crate) fn mass_centre(
@@ -435,7 +451,7 @@ impl ArmourTemplate {
             let Some(pose) = in_top[index] else {
                 continue; // A frame `top` does not carry.
             };
-            for part in &self.frames[index].parts {
+            for part in self.frames[index].parts() {
                 if let Role::Armour(_) = part.role {
                     let solid = part.shape.mass_properties(1.0);
                     let at = pose * part.pose;
@@ -470,6 +486,11 @@ impl ArmourSet {
             }
         }
         commands.entity(root).insert(self);
+    }
+
+    /// Whether `part`, whose set this is, is there for a round and its debris to meet.
+    pub(crate) fn put(&mut self, part: &ArmourPart, there: bool) {
+        self.frames[part.frame].parts[part.part].there = there;
     }
 
     pub(super) fn frames(&self) -> &[Frame] {
@@ -633,7 +654,7 @@ impl ArmourSet {
             if !meets(bounds.posed(pose), nearest.map_or(max, |(at, ..)| at)) {
                 continue;
             }
-            for part in &frame.parts {
+            for part in frame.parts() {
                 let reach = nearest.map_or(max, |(at, ..)| at);
                 if !matches!(part.role, Role::Armour(_)) || !meets(part.bounds.posed(pose), reach) {
                     continue;
@@ -937,6 +958,7 @@ pub(crate) fn fixture_framed(world: &mut World, root: Entity, frames: &[Entity])
                 shape,
                 surfaces: surfaces.as_ref(),
                 role: role.map(member),
+                there: true,
             }),
     )
     .instantiate(&entities);
@@ -1121,6 +1143,7 @@ mod tests {
                 shape: &shape,
                 surfaces: None,
                 role: Role::Armour(id),
+                there: true,
             }),
         )
         .instantiate(&members);
@@ -1346,6 +1369,7 @@ mod tests {
             } else {
                 Role::Armour(id)
             },
+            there: true,
         });
         let centre = ArmourTemplate::build(0, &nodes, parts)
             .mass_centre(1, &|node| *world.get::<Transform>(members[node]).unwrap())

@@ -1455,7 +1455,7 @@ pub struct BallisticSurfaces {
 }
 
 /// Role tags layered on a ballistic volume for the sandbox's visibility passes: armor plates vs
-/// internal components (modules / crew / ammo). Attached at bind alongside `BallisticVolume`; the
+/// internal components (modules / crew / stowed shells). Attached at bind alongside `BallisticVolume`; the
 /// game ignores them.
 #[derive(Component)]
 pub struct ArmorVolume;
@@ -1469,7 +1469,7 @@ pub struct ExternalArmour;
 #[derive(Component)]
 pub struct ComponentVolume;
 
-/// The game's damage model: HP pool for a crew station, module or ammunition.
+/// The game's damage model: HP pool for a crew station, a module or a stowed shell.
 /// Data authors whole HP points; holdings use [`POOL_UNITS_PER_HP`] units per point. [`ShotDose`]
 /// converts once per box per shot, combining penetrator energy loss (crew: chord × crew line rate),
 /// bounce shock and entering cone directions (§§5–6). Sub-point doses accumulate; holdings stop
@@ -2614,7 +2614,7 @@ impl<'a, 'w, 's> ProjectileMarchWorld<'a, 'w, 's> {
             if !meets(bounds.posed(pose).grown(grow)) {
                 continue;
             }
-            for part in &frame.parts {
+            for part in frame.parts() {
                 tested.parts += 1;
                 let held = part.bounds.posed(pose).grown(grow);
                 if meets(held) {
@@ -2720,7 +2720,7 @@ impl<'a, 'w, 's> ProjectileMarchWorld<'a, 'w, 's> {
                 set.frames()
                     .iter()
                     .filter(|frame| frame.base == base)
-                    .flat_map(|frame| frame.parts.iter())
+                    .flat_map(|frame| frame.parts())
                     .filter_map(|part| armour(part.entity))
                     .collect()
             }
@@ -6826,7 +6826,7 @@ pub(crate) mod march_tests {
         assert_eq!(struck(&app), [(50.0, true), (44.0, true)]);
     }
 
-    /// The game's damage model: a round can empty an ammunition pool and throw the turret before
+    /// The game's damage model: a round can empty a shell's pool and throw the turret before
     /// it has come through the armour it went in by. Its hole belongs to the hull's record all the
     /// same, for the player looks for the round that threw the turret. Mutant: a strike announced
     /// when the crossing ends, after the turret has left its tank.

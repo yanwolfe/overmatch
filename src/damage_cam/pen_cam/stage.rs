@@ -53,7 +53,7 @@ use super::picture::{PictureDetail, PictureJobs, Pictures, ViewPictures};
 use super::plan::{BoxPlan, BurstPlan, Plan, Reach};
 use super::potency::Potency;
 use super::timeline::{self, Condition, CornerKind};
-use super::view::{Proxy, StageView, ViewMesh};
+use super::view::{Proxy, StageView, StowedMesh, ViewMesh};
 use super::{Corner, CornerRig, Exhibits, Knobs, WorldViewer};
 use crate::damage_cam::Role;
 use crate::geometry_lod::LodBand;
@@ -485,7 +485,7 @@ pub fn rebuild(
     mut stage: ResMut<Stage>,
     items: Query<Entity, With<StageItem>>,
     view: Res<StageView>,
-    tank: Query<(Entity, &ViewMesh, &Mesh3d), Without<Proxy>>,
+    tank: Query<(Entity, &ViewMesh, &Mesh3d, Has<StowedMesh>), Without<Proxy>>,
     round: StageRound,
     main: Query<Entity, With<WorldViewer>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -530,7 +530,7 @@ pub fn rebuild(
     }
     // Every frame dresses the stage's meshes afresh; with none on show they hold no frame's
     // materials, and so none of the masks.
-    for (entity, _, _) in &tank {
+    for (entity, ..) in &tank {
         commands.entity(entity).remove::<(
             MeshMaterial3d<StandardMaterial>,
             MeshMaterial3d<GlowMaterial>,
@@ -550,7 +550,7 @@ pub fn rebuild(
     let components = component_meshes(
         plan,
         tank.iter()
-            .map(|(entity, mesh, handle)| (entity, mesh.names.as_slice(), handle.0.clone())),
+            .map(|(entity, mesh, handle, _)| (entity, mesh.names.as_slice(), handle.0.clone())),
     );
     let roles: HashMap<Entity, Role> = components
         .iter()
@@ -570,8 +570,12 @@ pub fn rebuild(
     });
 
     // The tank, dressed for the frame.
-    for (entity, mesh, handle) in &tank {
+    for (entity, mesh, handle, stowed) in &tank {
         let mut e = commands.entity(entity);
+        if stowed && !roles.contains_key(&entity) {
+            e.insert(Visibility::Hidden); // The record does not say whether a shell lay there.
+            continue;
+        }
         match kind {
             CornerKind::Glass | CornerKind::Victim => {
                 let role = roles.get(&entity).copied();
@@ -2573,7 +2577,7 @@ mod tests {
                 t: cut.path[k].t + (next.t - cut.path[k].t) * 0.05 / leg.length(),
                 point: (at + leg.normalize() * 0.05).to_array(),
             });
-            let cut_plan = Plan::new(&cut, &TankShapes::of(library.tank, &cut.servo_deg));
+            let cut_plan = Plan::new(&cut, &TankShapes::met(library.tank, &cut));
             let name = record.stem.as_str();
             for (plan, played) in [(&*record.plan, "as recorded"), (&cut_plan, "cut")] {
                 let line = &plan.line;
@@ -3145,7 +3149,7 @@ mod tests {
             .expect("the library holds a burst");
         let mut plan = Plan::new(
             &record.report,
-            &TankShapes::of(library.tank, &record.report.servo_deg),
+            &TankShapes::met(library.tank, &record.report),
         );
         let kind = plan.kind;
         let last = pace(&plan, kind).settle;
@@ -3392,7 +3396,7 @@ mod tests {
             ] {
                 let mut plan = Plan::new(
                     &record.report,
-                    &TankShapes::of(library.tank, &record.report.servo_deg),
+                    &TankShapes::met(library.tank, &record.report),
                 );
                 plan.tank_bounds = Some(bounds);
                 let name = format!(
@@ -3529,7 +3533,7 @@ mod tests {
     ) -> (App, Vec<(Entity, String, [Vec3; 8])>) {
         use bevy::camera::primitives::MeshAabb;
         let record = &library.records[index];
-        let shapes = TankShapes::of(library.tank, &record.report.servo_deg);
+        let shapes = TankShapes::met(library.tank, &record.report);
         let mut app = App::new();
         let mut meshes = Assets::<Mesh>::default();
         let mut standard = Assets::<StandardMaterial>::default();
@@ -3541,7 +3545,13 @@ mod tests {
             .spawn((Transform::from_translation(offset), ChildOf(root)))
             .id();
         let mut placed = Vec::new();
+        let stowed = library.tank.body().stowed().shells();
         for (name, shape) in shapes.iter() {
+            if stowed.iter().any(|shell| shell.name == name)
+                && record.report.component(name).is_none()
+            {
+                continue; // Not drawn, as `rebuild` hides it.
+            }
             let mesh = crate::damage_cam::shapes::ComponentShape {
                 positions: shape.positions.iter().map(|p| *p - offset).collect(),
                 indices: shape.indices.clone(),
@@ -4310,7 +4320,7 @@ mod tests {
         use super::super::warm::{self, View};
 
         let library = with_prior_damage();
-        let shapes = TankShapes::of(library.tank, &library.records[0].report.servo_deg);
+        let shapes = TankShapes::met(library.tank, &library.records[0].report);
         let (_, part) = shapes.iter().next().expect("a tank has parts");
         let warm = warm::tests::warmed(&part.mesh(), &round_mesh());
         let mut materials = HashSet::new();
@@ -4459,7 +4469,7 @@ mod tests {
         let library = with_prior_damage();
         let (mut reduced, mut out) = ([0; 2], [0; 2]);
         for (index, record) in library.records.iter().enumerate() {
-            let shapes = TankShapes::of(library.tank, &record.report.servo_deg);
+            let shapes = TankShapes::met(library.tank, &record.report);
             for kind in [CornerKind::Glass, CornerKind::Damaged, CornerKind::Victim] {
                 let victim = (kind == CornerKind::Victim) as usize;
                 let (mut app, _) = staged(&library, index, kind, Vec3::X);
@@ -5018,7 +5028,7 @@ mod tests {
                 report.path[0].point = from.to_array();
                 report.path[0].t = -l / speed;
                 report.origin = from.to_array();
-                Plan::new(&report, &TankShapes::of(library.tank, &report.servo_deg))
+                Plan::new(&report, &TankShapes::met(library.tank, &report))
             };
             let (short, long) = (cut(0.25), cut(0.75));
             for kind in [CornerKind::Glass, base.kind] {

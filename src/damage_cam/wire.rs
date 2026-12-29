@@ -107,6 +107,7 @@ use super::{
     ShotVerdict, SpallCone,
 };
 use crate::bake::TankGeometry;
+use crate::ballistics::box_classes::BoxClasses;
 use crate::ballistics::spall_cone::{
     BALL_EXPONENT, BurstFields, ConeShape, FieldDescriptor, FieldLaw, Spread,
 };
@@ -114,6 +115,7 @@ use crate::damage::FunctionRole;
 use crate::fingerprint::{FNV_OFFSET_BASIS, fingerprint_field, fnv1a_64};
 use crate::rounds::RoundRegistry;
 use crate::spec::{TankSpec, VolumeSpec};
+use crate::tank::stowed::shell_name;
 use crate::{CombatantId, CombatantLife, ShotId};
 
 /// The largest angle (rad) between a unit direction and its octahedral decode. DERIVED: rounding
@@ -184,7 +186,8 @@ enum VolumeWord {
     },
 }
 
-/// One vehicle's names: servos, and every ballistic volume by the name a record gives it.
+/// One vehicle's names: servos, and every ballistic volume and stowed shell by the name a record
+/// gives it.
 #[derive(Clone, Debug)]
 struct VehicleWords {
     name: String,
@@ -225,8 +228,6 @@ impl VehicleWords {
                 Some(component) => VolumeWord::Component {
                     role: if component.crew.is_some() {
                         Role::Crew
-                    } else if component.ammo {
-                        Role::Ammo
                     } else if component.function.map(|function| function.role)
                         == Some(FunctionRole::Engine)
                     {
@@ -242,6 +243,14 @@ impl VehicleWords {
                 None => VolumeWord::Armour(class),
             };
             volumes.push((node.name.clone(), word));
+        }
+        for place in 0..spec.racks().map_or(0, |(_, places)| places.len()) {
+            let shell = VolumeWord::Component {
+                role: Role::Ammo,
+                count: BoxClasses::shipped().shell_hp(),
+                function: None,
+            };
+            volumes.push((shell_name(place), shell));
         }
         volumes.sort_by(|a, b| a.0.cmp(&b.0));
         let mut servos: Vec<String> = spec.servos.keys().cloned().collect();

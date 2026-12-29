@@ -5,11 +5,12 @@
 //! stands in for a part hidden and every servo the tank file declares turned to the record's angle
 //! for it, posed as the sim poses it ([`servo_pose`] of the node's authored rotation).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 
 use super::{Corner, CornerRig, Exhibits};
+use crate::damage_cam::shapes::shell_meshes;
 use crate::geometry_lod::SourceDetail;
 use crate::kind::{Kind, Looks};
 use crate::render_policy::VisualScope;
@@ -66,6 +67,16 @@ impl Tier {
             Some(crate::spec::VolumeSpec::Component(_)) => Self::Component,
         }
     }
+}
+
+/// A shell of the view's tank, in its place: drawn where the record on show names it
+/// ([`super::stage::rebuild`]).
+#[derive(Component)]
+pub struct StowedMesh;
+
+/// A shell's own material, where a frame draws the tank in its own.
+pub(super) fn shell_material() -> StandardMaterial {
+    StandardMaterial::from(super::timeline::STATE_UNTOUCHED)
 }
 
 /// A mesh that only stands in for a part ([`proxy_of`]): never drawn.
@@ -272,7 +283,8 @@ fn pose_servos(
 }
 
 /// Place the stage view once its scene has spawned: every mesh under its root classified at once,
-/// since a scene spawns whole, and the root placed. Idle once placed.
+/// since a scene spawns whole, its shells put in their places and the root placed. Idle once
+/// placed.
 pub fn prepare_stage(
     mut commands: Commands,
     mut view: ResMut<StageView>,
@@ -283,10 +295,10 @@ pub fn prepare_stage(
         ),
         (With<Mesh3d>, Without<ViewMesh>),
     >,
-    parents: Query<&ChildOf>,
-    children: Query<&Children>,
-    names: Query<&Name>,
+    (parents, children, names): (Query<&ChildOf>, Query<&Children>, Query<&Name>),
     mut transforms: Query<&mut Transform>,
+    mut drawn: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     if view.placed() {
         return;
@@ -322,6 +334,33 @@ pub fn prepare_stage(
         if proxy {
             entity_commands.insert((Proxy, Visibility::Hidden));
         }
+    }
+    let nodes: HashMap<&str, Entity> = (children.iter_descendants(root))
+        .filter_map(|node| Some((names.get(node).ok()?.as_str(), node)))
+        .collect();
+    let original = materials.add(shell_material());
+    for (shell, mesh) in shell_meshes(kind.body().stowed()) {
+        let node = nodes.get(&*shell.on).unwrap_or_else(|| {
+            panic!(
+                "the game's damage-model view: {} racks are on {:?}, which has no view node; \
+                 rebuild the certified artifacts",
+                kind.file(),
+                shell.on
+            )
+        });
+        commands.spawn((
+            StowedMesh,
+            ViewMesh {
+                names: vec![shell.name.clone()],
+                original: original.clone(),
+                tier: Tier::Component,
+            },
+            Mesh3d(drawn.add(mesh)),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            VisualScope::PEN_CAM_STAGE,
+            ChildOf(*node),
+        ));
     }
     view.hull = Some(hull);
     view.servos = servos;

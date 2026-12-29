@@ -431,7 +431,7 @@ A watertight solid mesh plus a material that taxes a penetrator over the line-of
 _Avoid_: armor plate, module (those are roles layered on a ballistic volume, not the thing itself)
 
 **Module**:
-A ballistic volume that also carries a function and state (engine, ammunition, breech, optics, transmission). Loses capability when damaged; repairable (ammunition excepted). Crew are the other layered role.
+A ballistic volume that also carries a function and state (engine, breech, optics, transmission). Loses capability when damaged; repairable. Crew and **stowed shells** are the other layered roles.
 _Avoid_: component (use it loosely in prose, but the rig term is module)
 
 **Material factor**:
@@ -520,8 +520,12 @@ _Avoid_: action (the player-facing intent verb is a Control; the tank-model verb
 How well a capability is served, ∈ [0, 1] (0 = unavailable, 1 = full): a rate for loading and belt-change work (`time = base / effectiveness`), servo slew and delivered drive torque. A module contributes its HP pool's held share, except an engine, which contributes whole until its HP pool is emptied (provisional, playtest fork F20); a crewman contributes competence in that station (native full, foreign reduced), independent of remaining HP while in action.
 _Avoid_: efficiency (reserve that for a single requirement member's coefficient)
 
+**Stowed shell**:
+A shell lying in one of its tank's places: a ballistic volume with an HP pool of its own for as long as it lies there. The shell in the gun and the one on its way to it are none; one carried forward to a ready place lies where it came from until it is laid down. Emptied, it is lost and its place is empty.
+_Avoid_: ammo box, ammo rack (a rack is a row of places)
+
 **Cookoff**:
-Detonation of an ammunition volume when its HP pool is emptied — every crew HP pool is emptied at once. The one terminal, non-repairable event.
+A stowed shell bursts as its HP pool is emptied, at one chance for every shell (`assets/damage/cookoff.ron`) — every crew HP pool of its tank is emptied at once. The one terminal, non-repairable event.
 _Avoid_: ammo rack explosion, detonation (reserve detonation for HE)
 
 **Union field**:

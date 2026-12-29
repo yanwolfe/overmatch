@@ -217,7 +217,7 @@ fn update_status_panel(
         .map(|ko| format!("KNOCKED OUT ({})", ko.reason.label()))
         .unwrap_or_else(|| "ALIVE".to_string());
 
-    // The tank also owns armor, crew and ammunition volumes; only module functions get rows.
+    // The tank also owns armor, crew and stowed shells; only module functions get rows.
     let mut module_rows: Vec<_> = volumes
         .iter()
         .filter_map(|volume| {

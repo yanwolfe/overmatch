@@ -81,6 +81,7 @@ use crate::command::{AimIntent, TankCommand};
 use crate::damage::TankKnockedOut;
 use crate::kind::Kind;
 use crate::map::{MapManifest, Prototype};
+use crate::random::Draws;
 use crate::spec::Trigger;
 use crate::state::GameplaySet;
 use crate::terrain_grid::HeightGrid;
@@ -281,33 +282,12 @@ fn aims(side: f32, depth: f32) -> Vec<Vec2> {
         .collect()
 }
 
-/// SplitMix64: one stream per tank and purpose, keyed by the seed alone.
-struct Draws(u64);
-
-impl Draws {
-    fn new(seed: u64, tank: usize, purpose: u64) -> Self {
-        Self(
-            seed ^ (tank as u64 + 1).wrapping_mul(0xa24b_aed4_963e_e407)
-                ^ purpose.wrapping_mul(0x9fb2_1c65_1e98_df25),
-        )
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    /// Uniform in `[lo, hi)`.
-    fn within(&mut self, (lo, hi): (f32, f32)) -> f32 {
-        lo + (hi - lo) * (self.next() >> 40) as f32 / (1u64 << 24) as f32
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
+/// One stream per tank and purpose, keyed by the seed alone.
+fn draws_of(seed: u64, tank: usize, purpose: u64) -> Draws {
+    Draws::seeded(
+        seed ^ (tank as u64 + 1).wrapping_mul(0xa24b_aed4_963e_e407)
+            ^ purpose.wrapping_mul(0x9fb2_1c65_1e98_df25),
+    )
 }
 
 /// One main-gun shot: its time on the script clock, s, and its aim's index in the lane's aims.
@@ -346,7 +326,7 @@ impl Plan {
             .into_iter()
             .enumerate()
             .map(|(tank, (lane, aims))| {
-                let mut draws = Draws::new(seed, tank, 1);
+                let mut draws = draws_of(seed, tank, 1);
                 let mut shots = Vec::new();
                 let mut next = draws.within(FIRST_SHOT_S);
                 while next < HORIZON_S {
@@ -356,7 +336,7 @@ impl Plan {
                     });
                     next += draws.within(SHOT_GAP_S);
                 }
-                let mut draws = Draws::new(seed, tank, 2);
+                let mut draws = draws_of(seed, tank, 2);
                 let mut bursts = Vec::new();
                 let mut from = draws.within(FIRST_BURST_S);
                 while from < HORIZON_S {

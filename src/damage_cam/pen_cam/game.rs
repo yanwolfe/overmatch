@@ -456,7 +456,7 @@ fn drive(
         if floor.is_some_and(|floor| recency < floor) {
             continue;
         }
-        let shapes = TankShapes::of(rig.kind(&vehicle), &entry.report.servo_deg);
+        let shapes = TankShapes::met(rig.kind(&vehicle), &entry.report);
         let mut plan = Plan::new(&entry.report, &shapes);
         rig.pictures.share(recency.key, &mut plan);
         let exhibit = Exhibit {
@@ -1205,11 +1205,17 @@ mod tests {
         assert_eq!(kinds, [CornerKind::Glass], "arriving together");
     }
 
-    /// [`corner_app`] with, as volumes of the player's tank, every component of the fixture
-    /// `s9_breech_and_loader`'s tank at its full pool.
+    /// The components of the model in the fixture `s9_breech_and_loader`: its shells are in none.
+    fn modelled() -> impl Iterator<Item = crate::damage_cam::ComponentState> {
+        let components = report("s9_breech_and_loader").components.into_iter();
+        components.filter(|component| component.role != crate::damage_cam::Role::Ammo)
+    }
+
+    /// [`corner_app`] with, as volumes of the player's tank, every one of [`modelled`] at its full
+    /// pool.
     fn xray_app(settings: Settings) -> (App, Entity) {
         let (mut app, player) = corner_app(settings);
-        for component in report("s9_breech_and_loader").components {
+        for component in modelled() {
             app.world_mut().spawn((
                 Name::new(component.name),
                 crate::ballistics::ComponentHealth::full(component.count),
@@ -1274,6 +1280,12 @@ mod tests {
 
     // --- The x-ray -------------------------------------------------------------------------
 
+    /// The nodes a fixture tank's racks are on, by the names the sheet has for them.
+    fn racked_on(hull: Entity, turret: Entity) -> crate::tank::SimParts {
+        let parts = [(view::HULL_NODE, hull), ("Turret", turret)];
+        crate::tank::SimParts(parts.map(|(name, node)| (name.to_owned(), node)).into())
+    }
+
     /// [`xray_app`] with the player's tank as a live body — a rig whose hull and turret nodes
     /// carry one mesh each in a standard material, the turret's mesh node named after the
     /// fixture's first component — the player's camera drawing an image, and the keys. The app,
@@ -1330,6 +1342,7 @@ mod tests {
                 gun,
                 muzzle,
             },
+            racked_on(hull, turret),
             Transform::IDENTITY,
             Visibility::default(),
         ));
@@ -1624,14 +1637,17 @@ mod tests {
         };
         let hull_mesh = mesh(world, None, hull);
         let turret_mesh = mesh(world, Some(&fixture.components[0].name), turret);
-        world.entity_mut(target).insert(crate::tank::Rig {
-            hull,
-            turret,
-            gunner_yaw: gun,
-            gun,
-            muzzle,
-        });
-        for component in fixture.components {
+        world.entity_mut(target).insert((
+            crate::tank::Rig {
+                hull,
+                turret,
+                gunner_yaw: gun,
+                gun,
+                muzzle,
+            },
+            racked_on(hull, turret),
+        ));
+        for component in modelled() {
             world.spawn((
                 Name::new(component.name),
                 crate::ballistics::ComponentHealth::full(component.count),
@@ -1947,6 +1963,34 @@ mod tests {
         (victim, vocabulary)
     }
 
+    /// Give `tank` its first two places for shells, a shell in the first alone.
+    fn rack(app: &mut App, tank: Entity) {
+        let world = app.world_mut();
+        let gate = crate::tank::WeaponGate::with_shells(1);
+        world.entity_mut(tank).insert(gate);
+        for place in 0..2 {
+            world.spawn((
+                Name::new(crate::tank::stowed::shell_name(place)),
+                crate::ballistics::ComponentHealth::full(1),
+                crate::damage::Ammo(place),
+                crate::damage::VolumeOf(tank),
+            ));
+        }
+    }
+
+    /// The x-ray draws a shell in each place where the player's gate has one lying and in no other:
+    /// the player reads from it what a hit could set off. A mutant that draws every place, or none,
+    /// fails.
+    #[test]
+    fn the_xray_draws_the_shells_that_lie_there() {
+        let (mut app, player, ..) = world_xray_app();
+        rack(&mut app, player);
+        press_x(&mut app);
+        run(&mut app, 0.2);
+        let (dressed, items, ..) = xray_census(&mut app);
+        assert_eq!((dressed, items), (2, 3), "two mask copies and a shell");
+    }
+
     /// With no record of the player's life the x-ray is the live tint alone: the base look on the
     /// tank, no path, no cone, no shell; the tint follows the live state in the same showing.
     #[test]
@@ -2016,7 +2060,8 @@ mod tests {
         /// Fixture: a belt's links, more than the one the warm-up's has.
         const LINKS: usize = 3;
 
-        let (mut app, _, [hull_mesh, _], _) = world_xray_app();
+        let (mut app, player, [hull_mesh, _], _) = world_xray_app();
+        rack(&mut app, player);
         app.init_asset::<BeltMaterial>()
             .init_asset::<ShaderBuffer>()
             .init_resource::<BeltMeshes>()

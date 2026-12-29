@@ -5,8 +5,8 @@ Subject: a video game's vehicle; game state only. Run in the repository's root, 
 <tank> is a folder of assets/: its sheet and its model say what the game has already. A <pack> is the tank of one year as the tank viewer's packer leaves it (tank.json, tank.bin), so page and game are made from one thing.
 
 The model: metres, Y up, nose to -Z, as <tank>.glb. Joints stand where the pack's rig has them, unturned, named as in the game. Under a joint hangs one mesh for each part and each joint a piece of it moves with, `<Part>_Inside`, `_on_<Joint>` for the joints after its first,
-and `_<year>` where the years' shapes differ; its colours are in the vertices, and its materials are SHINE, by how a thing shines; what wears a material of the game that takes a tank's paint is `coat`, and has no colour of its own. One shell of each round lies along +X, its base at the origin, under the round's name. `Place_<group>_<nn>` is where a shell lies, in the sheet's order.
-Beside it, the inside's own sheet: `replaced`, the game's nodes that the inside draws better (each that has a `_Look`, each that only a round meets, and what show.REPLACED names: what the inside cuts otherwise), `places`, the shell the tank's drawings put in each place, and `moving`, what its joints follow (src/tank_viewer/moving.rs), from the packs' rigs. The words: as src/kind/words.rs reads them.
+and `_<year>` where the years' shapes differ; its colours are in the vertices, and its materials are SHINE, by how a thing shines; what wears a material of the game that takes a tank's paint is `coat`, and has no colour of its own. One shell of each round lies along +X, its base at the origin, under the round's name; where each lies is the sheet's to say.
+Beside it, the inside's own sheet: `replaced`, the game's nodes that the inside draws better (each that has a `_Look`, each that only a round meets, and what show.REPLACED names: what the inside cuts otherwise), `places`, the shell the tank's drawings put in each of the sheet's places, and `moving`, what its joints follow (src/tank_viewer/moving.rs), from the packs' rigs. The words: as src/kind/words.rs reads them.
 What is wrong stops it, with every fault named; nothing is written then."""
 import itertools, json, pathlib, re, struct, sys
 import numpy as np
@@ -150,12 +150,15 @@ class Glb:
 
 
 def number(v): v = v[0] if isinstance(v, tuple) else v; return f'{v:.10g}'
+def places(gun):
+    """For each group of the sheet, where its shells lie: (the node, base and nose there), in the order they fill."""
+    return [[(rack['on'], *place) for rack in group['racks'][0] for place in rack['places']] for group in single(gun, 'places')]
 def figures(shared, game):
     """What the sheet says of the tank: the names a text may hold in braces, and how each is written, its unit left to the text: tonnes, degrees, centimetres, metres a second."""
     gun = next(w for w in shared['weapons'].values() if single(w, 'stowage')); up = gun['muzzle']
     while shared['servos'].get(up, {}).get('role') != ron.Call('Pitch', ()): up = game[up][0]
     travel = shared['servos'][up]['travel']; fired = ron.parse(pathlib.Path(f"assets/guns/{gun['gun']}.gun.ron").read_text())['ammunition']
-    return {'mass': number(shared['mass'] / 1000), 'shells': str(sum(int(number(p['count'])) for p in single(gun, 'places'))), 'belt': number(shared['belts']['unit']),
+    return {'mass': number(shared['mass'] / 1000), 'shells': str(sum(map(len, places(gun)))), 'belt': number(shared['belts']['unit']),
             'gun_up': number(travel['max']), 'gun_down': number(-travel['min']), 'recoil': number(gun['recoil']['max_length'][0] * 100),
             **{f'muzzle_speed {k}': number(v['muzzle_speed']) for k, v in fired.items()}}
 def named_figures(part, words, asked, said):
@@ -167,11 +170,6 @@ def named_figures(part, words, asked, said):
         if here not in text: BAD.append(f'{part}: the sheet says "{here}", and its words do not')
         text = text.replace(here, a)
     return json.loads(text)
-
-
-def along(d):
-    """the turn that takes +X to `d`, the shortest way, as x, y, z, w"""
-    d = np.array(d, float) / np.linalg.norm(d); q = np.array([0, -d[2], d[1], 1 + d[0]]); q = np.array([0, 0, 1, 0.]) if q[3] < 1e-9 else q; return [round(float(c), 7) for c in q / np.linalg.norm(q)]
 
 
 def quoted(s):
@@ -230,7 +228,7 @@ def draw_parts(glb, joints, got, why_open):
 
 
 def lay_shells(glb, joints, pack, racks, shared):
-    """Puts in one shell of each round, and a node where each shell lies: {round: its triangles}, and for each group of the sheet the (round, whether no other fits) of its places."""
+    """Puts in one shell of each round: {round: its triangles}, and for each group of the sheet the (round, whether no other fits) of its places."""
     rounds = {s['round'] for w in shared['weapons'].values() for s in single(w, 'stowage')}
     ids = [k['id'] for k in racks['kinds']]; shells = {}
     if set(ids) != rounds: NOTE.append(f'rounds: the racks have {sorted(ids)}, the sheet {sorted(rounds)}')
@@ -240,14 +238,14 @@ def lay_shells(glb, joints, pack, racks, shared):
     for k, shape in sorted(shells.items()):
         glb.node(k, mesh=glb.mesh(k, shape.done()))
         if edges := shape.loose(): BAD.append(f'{k}: {edges} edges are not closed')
-    held = [p['count'][0] if isinstance(p['count'], tuple) else p['count'] for w in shared['weapons'].values() for p in single(w, 'places')]
-    lies = [[] for _ in held]
+    held = [group for w in shared['weapons'].values() for group in places(w)]; lies = [[] for _ in held]; drawn = [[] for _ in held]
     for p in racks['places']:
-        base, nose = (UP @ np.array(p[k], float) for k in ('base', 'nose')); group = lies[p['group']]
-        at = [round(float(c), 5) + 0. for c in base - joints.place(p['on'])]
-        glb.node(f'Place_{p["group"]}_{len(group):02}', joints.put(p['on']), translation=at, rotation=along(nose - base))
-        group.append((ids[p['drawn']], len(p.get('fits', ids)) == 1))
-    if (laid := [len(g) for g in lies]) != held: BAD.append(f'places for shells: {laid} here, {held} in the sheet')
+        ends = [UP @ np.array(p[k], float) - joints.place(p['on']) for k in ('base', 'nose')]
+        drawn[p['group']].append((p['on'], *ends)); lies[p['group']].append((ids[p['drawn']], len(p.get('fits', ids)) == 1))
+    if (laid := [len(g) for g in drawn]) != (sheet := [len(g) for g in held]): BAD.append(f'places for shells: {laid} here, {sheet} in the sheet')
+    for g, (here, there) in enumerate(zip(drawn, held)):
+        for n, ((on, *ends), (node, *own)) in enumerate(zip(here, there)):
+            if on != node or np.abs(np.array(ends) - np.array(own, float)).max() > 1e-4: BAD.append(f'the place {n} of group {g} is not where the sheet has it')
     return {k: s.triangles for k, s in sorted(shells.items())}, lies
 
 
@@ -360,7 +358,7 @@ def own_file(better, lies, moves):
     rows = ''.join(f'        [{row(group)}],\n' for group in lies)
     return f'''// The tank's inside as the Garage draws it; written with the model beside it by tools/tank-modelling/inside_file.py.
 // `replaced`: nodes of the tank's own model that the inside draws better; not drawn while the inside is.
-// `places`: for each group of the sheet, in the order of Place_<group>_<nn>, how many places in a row and the shell the tank's drawings put there. `only`: no other kind fits.
+// `places`: for each group of the sheet, in the order its places fill, how many in a row and the shell the tank's drawings put there. `only`: no other kind fits.
 // `moving`: `joints`, those of the model beside this that the tank's own has not: about or along which axis each moves, and how far for each unit of what it follows, degrees, or metres for a slide; `takes`,
 // the nodes of the tank's own model that ride there; `off`, the hatch that is only open with it taken off. `lids`: how far a hatch can open beside the gun, a row for each height of it, in 72nds of the
 // turret's circle to the left. `shot`: by seconds, how far the barrel is back, 1 being the sheet's `max_length`, and how far breech and trigger are open and pulled.
