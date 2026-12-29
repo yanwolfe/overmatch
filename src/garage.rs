@@ -95,7 +95,7 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// Resolution: how long the choice rests before its file is written, once for a run of clicks, a held
-/// button or a turn of the wheel. A write waits for the disk and holds the frame up.
+/// button or a drag. A write waits for the disk and holds the frame up.
 const REST: Duration = Duration::from_millis(500);
 
 fn keep(time: Res<Time<Real>>, mut rested: Local<Duration>, mut garage: ResMut<Garage>) {
@@ -261,8 +261,7 @@ impl Garage {
         self.paint
     }
 
-    /// What went wrong with the player's file, until they choose again. The start screen shows it; a
-    /// client on a direct link passes that screen by, and its player reads it in the log.
+    /// What went wrong with the player's file, until they choose again. The start screen shows it.
     pub(crate) fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }

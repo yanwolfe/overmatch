@@ -52,11 +52,13 @@ pub(crate) fn spawn(strip: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 })
                 .with_children(|row| {
                     arrow(row, choice, Step::Previous, "<");
-                    // As wide for every name, so an arrow stays under the pointer that clicks it.
+                    // As wide for every name, so an arrow stays under the pointer that clicks it; one that is wider
+                    // still takes the rows beside it along.
                     row.spawn((
                         Picked(choice),
                         Node {
-                            width: Val::Px(look.name_width_px.0),
+                            min_width: Val::Px(look.name_width_px.0),
+                            flex_grow: 1.0,
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Center,
                             justify_content: JustifyContent::Center,
@@ -65,7 +67,12 @@ pub(crate) fn spawn(strip: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                         },
                     ));
                     arrow(row, choice, Step::Next, ">");
-                    if choice != Choice::Tank {
+                    if choice == Choice::Tank {
+                        row.spawn(Node {
+                            width: Val::Px(look.about_width_px.0),
+                            ..default()
+                        });
+                    } else {
                         about::button(row, fonts, choice);
                     }
                 });
@@ -113,7 +120,12 @@ fn tell(
                 if choice == Choice::Paint {
                     swatches(line, paint);
                 }
-                line.spawn((Text::new(name), font(&fonts.hud, size.0), TextColor(TEXT)));
+                line.spawn((
+                    Text::new(name),
+                    TextLayout::no_wrap(),
+                    font(&fonts.hud, size.0),
+                    TextColor(TEXT),
+                ));
             });
             if choice != Choice::Tank {
                 dots(row, garage.place(choice, &lineup));

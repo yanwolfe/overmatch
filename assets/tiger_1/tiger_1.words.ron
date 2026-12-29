@@ -1178,7 +1178,7 @@
             line: "Three on each side.",
             sure: 1,
             how: "From drawings.",
-            layers: [Fittings],
+            layers: [Fittings, Gun],
             pieces: [
                 ["Smoke_Launcher_0", "Smoke_Launcher_1", "Smoke_Launcher_2", "Smoke_Launcher_3", "Smoke_Launcher_4", "Smoke_Launcher_5"],
                 ["Smoke_Bracket_L"],

@@ -768,7 +768,7 @@ fn observe_connection(
 ) {
     let (netcode, stated, connected) = match links.single() {
         Ok(link) => link,
-        // No link before matchmaking, or after a terminal close.
+        // No link before JOIN, or after a terminal close.
         Err(QuerySingleError::NoEntities(_)) => return,
         Err(error @ QuerySingleError::MultipleEntities(_)) => {
             panic!("at most one client link exists (`spawn_joined_link` refuses a second): {error}")
@@ -821,7 +821,7 @@ fn drive_connection(
 ) {
     let (entity, connected, connecting, disconnected) = match client.single() {
         Ok(link) => link,
-        // No link to drive: the Garage before a ticket, or the one link is being left.
+        // No link to drive: the player is in the Garage, or the one link is being left.
         Err(QuerySingleError::NoEntities(_)) => return,
         Err(error @ QuerySingleError::MultipleEntities(_)) => {
             panic!("at most one client link exists (`spawn_joined_link` refuses a second): {error}")

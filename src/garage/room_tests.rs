@@ -1126,6 +1126,7 @@ fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it
     *app.world_mut().resource_mut::<View>() = View::Damage;
     let lineup = app.world().resource::<Lineup>();
     let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    let mut shells = 0; // Not every tank has some a player sees.
     for kind in &kinds {
         bring(&mut app, kind);
         let world = app.world_mut();
@@ -1170,7 +1171,7 @@ fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it
         let size = camera
             .logical_viewport_size()
             .expect("the eye has its window");
-        let (mut read, mut shells) = (HashSet::new(), 0);
+        let mut read = HashSet::new();
         for (row, column) in (1..12_u8).flat_map(|row| (1..18_u8).map(move |column| (row, column)))
         {
             let mouse = size * vec2(f32::from(column) / 18.0, f32::from(row) / 12.0);
@@ -1196,8 +1197,8 @@ fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it
             }
         }
         assert!(read.len() > 2, "{}: the mouse met {read:?}", kind.id());
-        assert!(shells > 0, "{}: the mouse met no shell", kind.id());
     }
+    assert!(shells > 0, "the mouse met no shell");
 }
 
 /// A start screen of nothing but the bare room and the names at the mouse.

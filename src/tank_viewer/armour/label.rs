@@ -272,12 +272,13 @@ pub(super) fn read(
     mut gone: Local<Duration>,
 ) {
     if *shown.view != View::Armour {
+        *last = None;
         read.set_if_neq(Read(None));
         return; // What the mouse is on is `pointing::point`'s to say.
     }
     let on_view = sight.0.zip(shown.tanks.iter().next());
     let Some((look, (kind, tank, carriers))) = on_view else {
-        *gone = Duration::ZERO;
+        (*gone, *last) = (Duration::ZERO, None);
         read.set_if_neq(Read(None));
         pointed.set_if_neq(Pointed(None));
         return;

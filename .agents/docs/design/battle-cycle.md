@@ -117,8 +117,7 @@ The Worker learns the state at its next heartbeat; an earlier ticket can arrive
 later. Netcode therefore checks the same authority admission gate both when it
 issues a challenge and when it confirms the response. The local netcode patch
 retains the authenticated refusal through the terminal client state, so the
-joining screen or reconnect overlay shows its cause and stops retries. A
-matchmaking client returns to its lobby with that cause. A new connection after
+client stops its retries and returns to the Garage, which tells the cause. A new connection after
 closure is refused even if it previously occupied this server.
 
 A connected client states its tank first (`src/net/admission/loadout.rs`). A tank outside the

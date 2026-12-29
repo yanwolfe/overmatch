@@ -35,7 +35,7 @@
         title_px: (34.0, Taste("lobby title hierarchy.")),
         tank_px: (26.0, Taste("lobby tank name, the strip's first reading.")),
         arrow_width_px: (46.0, Taste("lobby: a button to the next tank, variant or paint, easy to hit again and again.")),
-        name_width_px: (220.0, Taste("lobby: room for the longest variant's name between its arrows.")),
+        name_width_px: (220.0, Taste("lobby: the least room for a name between its arrows; every name of today fits.")),
         dot_px: (6.0, Taste("lobby: a dot for each variant or paint, and the space between two.")),
         dots_under_px: (4.0, Taste("lobby: the dots, under the name.")),
         dot_srgba: ((0.275, 0.325, 0.361, 1.0), Taste("lobby: the dots of those not picked; sRGBA.")),

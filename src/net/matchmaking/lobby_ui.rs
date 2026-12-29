@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 
+use bevy::ecs::query::QuerySingleError;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
@@ -553,6 +554,17 @@ fn list_view(lobby: &Lobby) -> ListView {
     }
 }
 
+/// The region list; `None` while it is closed.
+fn open_list(lists: &Query<Entity, With<LobbyList>>) -> Option<Entity> {
+    match lists.single() {
+        Ok(list) => Some(list),
+        Err(QuerySingleError::NoEntities(_)) => None,
+        Err(QuerySingleError::MultipleEntities(_)) => {
+            panic!("the button that opens the region list closes the open one")
+        }
+    }
+}
+
 pub(super) fn refresh_list(
     mut commands: Commands,
     fonts: Res<UiFonts>,
@@ -561,8 +573,8 @@ pub(super) fn refresh_list(
     mut shown: Local<Option<(Entity, ListView)>>,
 ) {
     let look = &look::get().lobby;
-    let Ok(list_entity) = lists.single() else {
-        return; // It is closed.
+    let Some(list_entity) = open_list(&lists) else {
+        return;
     };
     let view = list_view(&lobby);
     if shown
@@ -771,8 +783,10 @@ pub(super) fn clicked(
             picker::toggle_location(id, &mut lobby.selection);
             lobby.choose(&mut garage);
         }
+        // The second click of a double one is not meant for what the first made of the button.
+        Target::Regions | Target::Act if click.count > 1 => {}
         Target::Regions => {
-            if let Ok(list) = lists.single() {
+            if let Some(list) = open_list(&lists) {
                 commands.entity(list).despawn();
             } else {
                 let strip = strips
@@ -781,8 +795,6 @@ pub(super) fn clicked(
                 commands.entity(strip).with_children(spawn_list);
             }
         }
-        // The second click of a double one is not meant for what the first made of the button.
-        Target::Act if click.count > 1 => {}
         Target::Act => match act(&lobby) {
             (_, false) => {}
             (Act::Join, true) => {

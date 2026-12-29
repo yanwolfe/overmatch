@@ -6,7 +6,7 @@
 //!     cargo test --locked --lib hosted_e2e -- --ignored --nocapture
 //! ```
 //!
-//! Each client mounts [`run`](super::run)'s matchmaking link, connection driver, screen flow,
+//! Each client mounts [`run`](super::run)'s lobby, connection driver, screen flow,
 //! replica consumers and sim on the GPU-less plugin floor, including the real tank view loader
 //! and scene spawner. The join is the menu's own (`matchmaking::try_join`: the selection set, then the
 //! Join button's handler), selecting only [`LOCATION`]. Client B joins [`B_JOIN_DELAY`] after A, so
@@ -152,12 +152,12 @@ fn tanks(app: &mut App) -> usize {
         .count()
 }
 
-/// A ticket must take its player into the match, in the tank they brought; every hosted join relies on
+/// JOIN must take its player into the match, in the tank they brought; every join relies on
 /// the shipped connection, replica and screen wiring presenting the own tank without a renderer. The
 /// two bring one tank in two years: a wire that told the tank and not its year, a server that dealt
 /// tanks by turn, or a script whose tank was ignored, would put one of them in another.
 #[test]
-fn ticketed_players_reach_the_match_over_real_udp() {
+fn players_who_join_reach_the_match_over_real_udp() {
     use crate::battle_mode::BattleMode;
     use crate::net::{server, test_harness};
     use lightyear::prelude::server::{ServerPlugins, ServerUdpIo, Start};

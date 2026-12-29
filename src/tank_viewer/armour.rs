@@ -56,11 +56,12 @@ impl Class {
     pub(super) fn of(kind: &Kind, node: &str) -> Option<Self> {
         let words = kind.words();
         let (spot, _) = words.piece(kind.id().year, node)?;
+        let is_in = |layer| words.part(&spot.part).is_in(&[layer]);
         Some(match kind.sheet().volumes[node] {
             VolumeSpec::MainArmour => Self::Main,
-            VolumeSpec::External if words.part(&spot.part).is_in(&[Layer::Gear]) => Self::Gear,
-            VolumeSpec::External => Self::External,
-            VolumeSpec::Component(_) => Self::Gun,
+            _ if is_in(Layer::Gear) => Self::Gear,
+            _ if is_in(Layer::Gun) => Self::Gun,
+            _ => Self::External,
         })
     }
 }
