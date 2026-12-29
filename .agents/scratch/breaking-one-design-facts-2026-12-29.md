@@ -23,6 +23,8 @@ The game's model of how buildings, trees and outside parts break; game state onl
 | A bond can be part-way open and still hold | Roots hold half their peak while a tree lies down; nails draw out of timber | same paper |
 | Rooted earth is a substance with weight; fine brush is one with mass, reach and a small strength | A tree sits on the ground, its limbs spin and slide like sticks | same paper; today 1 J/m2 to tear a foot open, 2 to 15 kJ/m2 in the field |
 | Roof, ceiling and floor boards are separate, not one stiff sheet | The ceiling stays up over the lost corner | #413 |
+| A board ends: real ones are 4 to 6 m (ASSUMED), their ends over different rafters, held there by nails alone | Each roof strip of the town house is one 12 m timber, 0.75 m wide, that parts only at a cut through whole wood every 3.2 m or so, so a slope comes down in long straight strips. The owner on them, 29 December: "i just would like to know if they hold up naturally like this". A nailed joint at the cuts that are there needs no further piece | `town_house.building.ron`, `timber`, `Boards` |
+| Roofing steel lies over the boards, ties them and tears | It is only a picture on the wood; no part of the building | the same file: Brick and Wood alone |
 | A ceiling carries its clay: 50 to 70 kg/m2, about five times our bare boards | The ceiling over a lost corner stays up as a sheet | `house-floors-and-doors-2026-12-29.md`, section 3; data, once the Clay row lands |
 | An outside part comes off by its own fastening | Marks paper, landing c, on hold | #593 |
 
