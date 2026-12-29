@@ -108,7 +108,8 @@
         hall: (
             x: ((-4.16, 5.06), Derived("room.ron")),
             y: ((0.45, 13.9), Derived("room.ron")),
-            eaves: (4.19, Derived("room.ron")),
+            slopes: ((4.397, 6.297), Derived("room.ron")),
+            ties: (4.53, Derived("room.ron")),
         ),
         view: (
             looks_at: ((0.0, 7.1, 1.4), Derived("room.ron")),
@@ -143,10 +144,10 @@
         ),
     ),
     shipped: {
-        "garage/room.glb": "a007b90813cb9938a0d13a1f39bfb09fa5e0d17c255d9a89a5eacb4c875574da",
-        "garage/light.ktx2": "f3b022f13684ef2321c0edc79bc324b94243fdde78366c4a78727ffaca135bde",
+        "garage/room.glb": "6994e9a1a2a8de04668dca93767dfb8b2644d78419288e18e08eb1a9e302c4b7",
+        "garage/light.ktx2": "37d117ca324c8505f798fa6f4fd61edf620a126f853e67370cac38fa434e0f64",
         "garage/curve.ktx2": "c8ecde64f04dfc90569043bd101f14c187ecdff5f4ad69fe48b02ad98c3f8c63",
-        "garage/yard.ktx2": "8e9024e79d0fa3fe31fe787cdf2649acbbac56b9f2a0a6d2ee610d34dd8c9e09",
+        "garage/yard.ktx2": "142e1fd5eb3fad18b08632be90d76977c8819c21497e695a5fd2268ea04acfe8",
         "garage/night.ktx2": "5a4249aee8d18bf0f944b1411dc2617c32e363fb3eb8b298cc8a3b1adaa21615",
         "garage/rain.ktx2": "b86d651072cc4303580ead4f099bb2f0ac171c90b5911496b5184986d44841d6",
         "garage/whitewashed_brick/whitewashed_brick_diff.ktx2": "04c846c1590fe090b791b39bebcd4c9b2a52dc7dae46ccae33a65812c5100b54",
@@ -154,12 +155,12 @@
         "constructions/dark_planks/dark_planks_diff.ktx2": "51b385ba7d1fdf9704b6ba93782a6e8241af4ade49024ec5b1895522922aa58f",
     },
     sources: {
-        "scripts/garage/parts.py": "13a563155cc7968e048eb8b89bdcfff549a79125adbe98e4eff7ef5be678d7c8",
+        "scripts/garage/parts.py": "e08a3fc6ff1cdcd3996010a84de1cabb32db8ab885fbccbb6962c7221a5fee09",
     },
     packs: {
         "whitewashed_brick": (
             maps: "garage/whitewashed_brick/whitewashed_brick",
-            gain: 0.720068,
+            gain: 0.717788,
         ),
         "concrete_floor_damaged_01": (
             maps: "garage/concrete_floor_damaged_01/concrete_floor_damaged_01",
@@ -167,16 +168,16 @@
         ),
         "dark_planks": (
             maps: "constructions/dark_planks/dark_planks",
-            gain: 1.202225,
+            gain: 1.205249,
         ),
     },
     white: (
-        yard: 10.821553,
+        yard: 10.821551,
         night: 0.263672,
     ),
     bounce: (
-        up: (0.213274, 0.107838, 0.066928),
-        level: (0.75296, 0.406496, 0.225346),
-        down: (1.308972, 0.681237, 0.298917),
+        up: (0.213204, 0.107823, 0.066924),
+        level: (0.752828, 0.4065, 0.22537),
+        down: (1.308792, 0.68133, 0.299041),
     ),
 )

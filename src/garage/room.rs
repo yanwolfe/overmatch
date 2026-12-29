@@ -98,7 +98,10 @@ struct Night {
 pub(super) struct Hall {
     pub(super) x: Sourced<Span>,
     pub(super) y: Sourced<Span>,
-    pub(super) eaves: Sourced<Positive>,
+    /// The undersides of the roof's two slopes: at the side walls, and where they meet, over the middle of `x`.
+    slopes: Sourced<Span>,
+    /// The undersides of the trusses.
+    pub(super) ties: Sourced<Positive>,
 }
 
 /// In metres.
@@ -397,6 +400,12 @@ impl Hall {
     /// Whether a point over `at`, in the file's plan, is between the walls.
     pub(super) fn holds(&self, at: Vec2) -> bool {
         self.x.0.holds(at.x) && self.y.0.holds(at.y)
+    }
+
+    /// How high a slope's underside is, `inward` of the side wall it rises from; past the wall it runs on down.
+    pub(super) fn slope(&self, inward: f32) -> f32 {
+        let (wide, rise) = (&self.x.0, &self.slopes.0);
+        rise.low + (rise.high - rise.low) * inward / ((wide.high - wide.low) / 2.0)
     }
 }
 
