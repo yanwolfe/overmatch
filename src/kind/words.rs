@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::Kind;
 use crate::guns::GunRegistry;
 use crate::keyed_map::KeyedMap;
-use crate::spec::{Feed, TankSpec, VolumeSpec};
+use crate::spec::{Feed, TankSpec};
 use crate::substances::SubstanceRegistry;
 
 #[derive(Deserialize)]
@@ -287,15 +287,28 @@ impl Words {
         })
     }
 
-    /// Where `node` belongs, and the nodes of its piece, itself among them. `None` for a volume no one sees from
-    /// outside: main and external armour is a part of the tank ([`Self::fit`]).
+    /// Where `node` belongs, and the nodes of its piece, itself among them. `None` for a component no one sees from
+    /// outside ([`Self::fit`]).
     pub(crate) fn piece(&self, year: u16, node: &str) -> Option<(Spot, &[String])> {
         (self.pieces(year)).find(|(_, piece)| piece.iter().any(|of| of == node))
     }
 
-    /// Refuses, in one of `years`, all of one tank: a node in two pieces, armour that is in none, a volume in one
-    /// that is of a matter without a word, and a figure the sheet lacks. What is no volume is held against the
-    /// models a client draws (`crate::tank_viewer`).
+    /// Where the volume `node` of the sheet belongs: with its piece, or in the part a component no one sees from
+    /// outside shares its name with.
+    pub(crate) fn volume(&self, year: u16, node: &str) -> Option<Spot> {
+        if let Some((spot, _)) = self.piece(year, node) {
+            return Some(spot);
+        }
+        let part = self.parts.0.get(node)?;
+        part.is_of(year).then(|| Spot {
+            part: node.to_owned(),
+            piece: 0,
+        })
+    }
+
+    /// Refuses, in one of `years`, all of one tank: a node in two pieces, armour that is in none, a component
+    /// without a name, a volume in a piece that is of a matter without a word, and a figure the sheet lacks. What
+    /// is no volume is held against the models a client draws (`crate::tank_viewer`).
     pub(super) fn fit(&self, years: &[Kind]) -> Result<(), String> {
         for kind in years {
             let (year, sheet) = (kind.id().year, kind.sheet());
@@ -317,12 +330,13 @@ impl Words {
             let geometry = kind.body().geometry();
             for (node, volume) in &sheet.volumes {
                 if !named.contains(node.as_str()) {
-                    if let VolumeSpec::Component(_) = volume {
-                        continue;
+                    let is_armour = volume.component().is_none();
+                    if is_armour || self.volume(year, node).is_none() {
+                        return Err(format!(
+                            "parts: {node:?} is in no piece in {year}, and is no component with a part of its name"
+                        ));
                     }
-                    return Err(format!(
-                        "parts: the plate {node:?} is in no piece in {year}"
-                    ));
+                    continue;
                 }
                 let worn = &geometry.nodes[geometry.by_name[node]].primitives;
                 for substance in worn.iter().filter_map(|part| part.substance.as_ref()) {
@@ -343,26 +357,35 @@ impl Words {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spec::VolumeSpec;
 
     /// A part of `nodes`, one piece each, with `more` of its fields.
     fn part(more: &str, nodes: &[&str]) -> Result<Words, String> {
-        carded(more, nodes, "")
+        written(more, nodes, &[], "")
     }
 
-    /// The same beside `cards`.
-    fn carded(more: &str, nodes: &[&str], cards: &str) -> Result<Words, String> {
-        let pieces: Vec<[&str; 1]> = nodes.iter().map(|&node| [node]).collect();
-        let fields = r#"name: "Part", sure: 1, how: "Seen", layers: [Armour]"#;
+    /// The same beside a part with each of these `names`, and beside `cards`.
+    fn written(more: &str, nodes: &[&str], names: &[&str], cards: &str) -> Result<Words, String> {
+        let part = |id: &str, nodes: &[&str]| {
+            let pieces: Vec<[&str; 1]> = nodes.iter().map(|&node| [node]).collect();
+            format!(
+                r#"{id:?}: (name: "Part", sure: 1, how: "Seen", layers: [Armour], pieces: {pieces:?}, {more}),"#
+            )
+        };
+        let named = names
+            .iter()
+            .map(|name| part(name, &[format!("{name}'s drawing").as_str()]));
+        let parts = part("Part", nodes) + &named.collect::<String>();
         Words::parse(&format!(
-            "#![enable(implicit_some)](parts: {{\"Part\": ({fields}, pieces: {pieces:?}, {more})}}, \
-             cards: {{{cards}}})"
+            "#![enable(implicit_some)](parts: {{{parts}}}, cards: {{{cards}}})"
         ))
     }
 
-    /// A plate a player can point at is in one piece, and what a card says of a tank is what its sheet says.
-    /// Without it the armour view stops the game as the mouse reaches the plate, a left and a right side both
-    /// answer for one node, or a card shows a figure's name instead of the figure. Mutants: `fit` that takes a
-    /// tank with a plate left out, a node listed twice or a figure nobody has.
+    /// A plate a player can point at is in one piece, a component has a name, and what a card says of a tank is
+    /// what its sheet says. Without it the armour view stops the game as the mouse reaches the plate, the damage
+    /// model view as the tank lands, a left and a right side both answer for one node, or a card shows a figure's
+    /// name instead of the figure. Mutants: `fit` that takes a tank with a plate left out, a component no part is
+    /// named after, a node listed twice or a figure nobody has.
     #[test]
     fn words_fit_their_tank() {
         let kind = crate::kind::fixture();
@@ -375,7 +398,16 @@ mod tests {
             .flat_map(|(_, piece)| piece.iter().map(String::as_str))
             .collect();
         let line = r#"line: "It weighs {mass} t""#;
-        part(line, &every).unwrap().fit(&years).unwrap();
+        let inside: Vec<&str> = (kind.sheet().volumes.keys().map(String::as_str))
+            .filter(|node| !every.contains(node))
+            .collect();
+        let fit = |line, nodes: &[&str], names: &[&str]| {
+            (written(line, nodes, names, "").unwrap()).fit(&years)
+        };
+        fit(line, &every, &inside).unwrap();
+        let (&nameless, named) = inside.split_first().expect("the fixture has a crew");
+        let refused = fit(line, &every, named).unwrap_err();
+        assert!(refused.contains(nameless), "{refused}");
 
         let (plate, _) = (kind.sheet().volumes.iter())
             .find(|(_, volume)| matches!(volume, VolumeSpec::MainArmour))
@@ -390,7 +422,7 @@ mod tests {
             (line, twice, plate),
             (r#"line: "{no_such}""#, every, "no_such"),
         ] {
-            let refused = part(line, &nodes).unwrap().fit(&years).unwrap_err();
+            let refused = fit(line, &nodes, &inside).unwrap_err();
             assert!(refused.contains(faulty), "{refused}");
         }
     }
@@ -405,7 +437,7 @@ mod tests {
             let card = format!(
                 r#""Card": (name: "Card", rows: [("Row", "{says}")], more: [], sources: [])"#
             );
-            carded(r#"card: "Card""#, nodes, &card)
+            written(r#"card: "Card""#, nodes, &[], &card)
         };
         assert!(with("figure", &["Node"]).is_ok());
         assert!(with("\u{888}", &["Node"]).is_err());

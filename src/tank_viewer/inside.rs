@@ -12,8 +12,11 @@ use bevy::gltf::{Gltf, GltfMaterial, GltfMaterialName, GltfMesh, GltfNode};
 use bevy::mesh::PrimitiveTopology;
 use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
+use bevy::world_serialization::WorldInstanceReady;
 use serde::Deserialize;
 
+use super::damage::{Block, Models};
+use super::landing::Landing;
 use super::moving::{Moving, MovingFile};
 use super::stowage::{self, Place, Run};
 use super::{Carried, Drawn, Landed, Opening, Thing, Viewed, When, look, spots};
@@ -35,6 +38,7 @@ pub(super) struct Stowed;
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(Startup, read)
         .add_observer(show_specimen)
+        .add_observer(make_room)
         .add_systems(
             SpawnScene,
             (
@@ -283,7 +287,7 @@ const COAT: &str = "Inside_Coat";
 #[derive(Component)]
 pub(super) struct Hung {
     /// Each kind of shell, by its place in the sheet's stowage.
-    shells: Vec<(Spot, Vec<Dressed>)>,
+    shells: Vec<Vec<Dressed>>,
     /// What [`COAT`] is drawn in.
     coat: Handle<StandardMaterial>,
 }
@@ -292,9 +296,13 @@ pub(super) struct Hung {
 #[derive(Component)]
 struct Room(usize);
 
-/// On a [`Room`] a shell lies in: its kind.
-#[derive(Component)]
-struct Holds(usize);
+/// On a [`Room`] a shell lies in.
+#[derive(Component, PartialEq, Clone, Copy)]
+struct Holds {
+    kind: usize,
+    /// Its drawing is there, not its body alone.
+    is_drawn: bool,
+}
 
 /// The kind of shell the entity a [`Thing`] names holds, and the group it lies in.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -307,7 +315,15 @@ impl Racks<'_, '_> {
     /// The kind of the shell in `place` and the group it lies in, each by its place in the sheet's list.
     pub(super) fn shell(&self, kind: &Kind, place: Entity) -> Option<(usize, usize)> {
         let (room, holds) = self.rooms.get(place).ok()?;
-        Some((holds.0, self.insides.of(kind).places[room.0].group))
+        Some((holds.kind, self.insides.of(kind).places[room.0].group))
+    }
+
+    /// How many shells lie in `group`.
+    pub(super) fn lying(&self, kind: &Kind, group: usize) -> usize {
+        let places = &self.insides.of(kind).places;
+        (self.rooms.iter())
+            .filter(|(room, _)| places[room.0].group == group)
+            .count()
     }
 }
 
@@ -323,6 +339,23 @@ struct Drawing<'w> {
 }
 
 const LOADED: &str = "a loaded file's assets are in their stores";
+
+/// Room for each shell in a tank that lands.
+fn make_room(
+    ready: On<WorldInstanceReady>,
+    landing: Landing,
+    tanks: Query<&Kind, With<Viewed>>,
+    mut commands: Commands,
+) {
+    let Ok(kind) = tanks.get(ready.entity) else {
+        return; // A scene that stands elsewhere.
+    };
+    let nodes = landing.nodes(&ready);
+    for (nth, place) in racks(kind).iter().enumerate() {
+        let carrier = ChildOf(nodes[&*place.on]);
+        commands.spawn((Room(nth), place.stands, Visibility::default(), carrier));
+    }
+}
 
 /// Hang the inside in the tank on view, once both have landed; ask for it at the player's first look.
 fn hang(
@@ -368,7 +401,7 @@ fn hang(
             .map(|stowed| {
                 let node = &glb.named_nodes[&*stowed.round];
                 let node = graft.nodes.get(node).expect(LOADED);
-                (graft.spots[&*stowed.round].clone(), graft.dressed(node))
+                graft.dressed(node)
             })
             .collect();
         let below: HashSet<AssetId<GltfNode>> = (glb.nodes.iter())
@@ -380,10 +413,6 @@ fn hang(
             if !stowage.iter().any(|stowed| stowed.round == node.name) {
                 graft.hang(node, root, &mut commands);
             }
-        }
-        for (nth, place) in racks(kind).iter().enumerate() {
-            let carrier = ChildOf(graft.joints[&place.on]);
-            commands.spawn((Room(nth), place.stands, Visibility::default(), carrier));
         }
         let coat = graft.worn(&glb.named_materials[COAT]);
         commands.entity(root).insert(Hung { shells, coat });
@@ -485,10 +514,12 @@ impl Graft<'_> {
 
 /// A mesh of the inside under `parent`, out of sight until `super::show` comes to it.
 fn lying(dressed: Dressed, of: Thing, parent: Entity) -> impl Bundle {
-    let when = When::Opened;
+    (dressed, under(parent, of, When::Opened))
+}
+
+fn under(parent: Entity, of: Thing, when: When) -> impl Bundle {
     let of = Some(of);
     (
-        dressed,
         Drawn { of, when },
         Transform::IDENTITY,
         Visibility::Hidden,
@@ -496,33 +527,39 @@ fn lying(dressed: Dressed, of: Thing, parent: Entity) -> impl Bundle {
     )
 }
 
-/// Lay the shells aboard in their places.
+/// The shells aboard have changed, or the drawing they are drawn from has come.
+type Restowed = Or<(Changed<Carried>, Added<Landed>, Added<Hung>)>;
+
+/// Lay the shells aboard in their places: each the body a round meets, and as it is drawn once the inside is there.
 fn stow(
-    tanks: Query<(&Kind, &Carried, &Hung), Or<(Changed<Carried>, Added<Hung>)>>,
-    insides: Res<Insides>,
+    tanks: Query<(&Kind, &Carried, Option<&Hung>), (With<Landed>, Restowed)>,
+    (insides, models): (Res<Insides>, Res<Models>),
     rooms: Query<(Entity, &Room, Option<&Holds>)>,
     mut commands: Commands,
 ) {
     for (kind, carried, hung) in &tanks {
         let lies = stowage::lie(&insides.of(kind).places, &carried.0);
+        let (spots, stowage) = (spots(kind), kind.sheet().main_gun().stowage());
         for (place, room, holds) in &rooms {
-            let shell = lies[room.0];
-            if holds.map(|holds| holds.0) == shell {
+            let is_drawn = hung.is_some();
+            let holding = lies[room.0].map(|kind| Holds { kind, is_drawn });
+            if holds.copied() == holding {
                 continue;
             }
             let mut there = commands.entity(place);
             there.despawn_children().remove::<Holds>();
-            let Some(shell) = shell else {
+            let Some(holding) = holding else {
                 continue;
             };
-            there.insert(Holds(shell));
-            let (spot, meshes) = &hung.shells[shell];
-            for dressed in meshes {
-                let of = Thing {
-                    spot: spot.clone(),
-                    shell: Some(place),
-                };
-                commands.spawn(lying(dressed.clone(), of, place));
+            there.insert(holding);
+            let of = Thing {
+                shell: Some(place),
+                ..Thing::from(spots[&*stowage[holding.kind].round].clone())
+            };
+            let met = under(place, of.clone(), When::Met(Block::Shell));
+            commands.spawn((models.body(kind, room.0), met));
+            for dressed in hung.iter().flat_map(|hung| &hung.shells[holding.kind]) {
+                commands.spawn(lying(dressed.clone(), of.clone(), place));
             }
         }
     }

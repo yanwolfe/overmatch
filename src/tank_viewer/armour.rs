@@ -8,8 +8,9 @@ use std::collections::HashMap;
 
 use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
-use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
+use bevy::world_serialization::WorldInstanceReady;
 
+use super::landing::Landing;
 use super::pointing::point;
 use super::{Drawn, Thing, Viewed, When};
 use crate::battle_mode::Lineup;
@@ -17,7 +18,6 @@ use crate::kind::words::Layer;
 use crate::kind::{Kind, KindId};
 use crate::render_policy::VisualScope;
 use crate::spec::VolumeSpec;
-use crate::substances::SubstanceRegistry;
 use crate::tank_cut::{CutMaterial, Cuts, TankCut};
 use crate::warm_up;
 
@@ -53,7 +53,7 @@ impl Class {
 
     /// Of the volume `node` of `kind`'s sheet; `None` for what no one sees from outside, which has no words:
     /// the crew and the machinery.
-    fn of(kind: &Kind, node: &str) -> Option<Self> {
+    pub(super) fn of(kind: &Kind, node: &str) -> Option<Self> {
         let words = kind.words();
         let (spot, _) = words.piece(kind.id().year, node)?;
         Some(match kind.sheet().volumes[node] {
@@ -144,63 +144,47 @@ fn show_specimens(
 /// Lay each piece of a tank that lands beside its drawing, out of sight until [`super::show`] comes to it.
 fn lay_bare(
     ready: On<WorldInstanceReady>,
-    scenes: Res<WorldInstanceSpawner>,
+    landing: Landing,
     tanks: Query<&Kind, With<Viewed>>,
-    drawn: Query<(&ChildOf, &Mesh3d, &Transform, Option<&GltfMaterialName>)>,
-    names: Query<&Name>,
     armour: Res<Armour>,
     mut commands: Commands,
 ) {
     let Ok(kind) = tanks.get(ready.entity) else {
         return; // A scene that stands elsewhere.
     };
-    let (plates, substances) = (armour.of(kind), SubstanceRegistry::shipped_static());
-    let (mut nodes, mut laid) = (HashMap::new(), 0);
-    for entity in scenes.iter_instance_entities(ready.instance_id) {
-        let Ok((node, mesh, place, worn)) = drawn.get(entity) else {
-            if let Ok(name) = names.get(entity) {
-                nodes.insert(name.as_str(), entity);
-            }
-            continue;
-        };
-        let name = names.get(node.parent()).expect("a glb's node has a name");
-        let matter = worn.and_then(|worn| substances.matter_of(&worn.0));
-        let is_it = |plate: &&plates::Plate| {
-            plate.node == name.as_str() && matter.is_some_and(|(row, _)| row == plate.substance)
-        };
+    let plates = armour.of(kind);
+    let mut laid = 0;
+    for volume in landing.volumes(&ready, kind) {
+        let is_it =
+            |plate: &&plates::Plate| plate.node == volume.node && plate.substance == volume.matter;
         let Some(plate) = plates.steel.iter().find(is_it) else {
-            continue;
+            continue; // What no one sees from outside.
         };
         laid += 1;
-        let steel = armour.others.get(&*plate.substance);
+        let steel = armour.others.get(&*volume.matter);
         commands.spawn((
             Name::new("Bare plate"),
             Drawn {
                 of: Some(Thing::from(plate.spot.clone())),
                 when: When::Bare(plate.class),
             },
-            mesh.clone(),
+            volume.mesh,
             MeshMaterial3d(steel.unwrap_or(&armour.steel).clone()),
-            GltfMaterialName(plate.substance.clone()),
-            *place,
+            GltfMaterialName(volume.matter),
+            volume.place,
             Visibility::Hidden,
-            ChildOf(node.parent()),
+            ChildOf(volume.on),
         ));
     }
-    assert_eq!(
-        laid,
-        plates.steel.len(),
-        "{}: draws its volumes",
-        kind.file()
-    );
+    let file = kind.file();
+    assert_eq!(laid, plates.steel.len(), "{file}: each plate is drawn once");
+    let nodes = landing.nodes(&ready);
     let carrier =
         |node: &str| *(nodes.get(node)).expect("a volume is a node of the tank's own model");
+    let steel = plates.steel.iter().map(|plate| carrier(&plate.node));
+    let air = plates.air.iter().map(|air| carrier(&air.node));
     commands.entity(ready.entity).insert(Carriers {
-        steel: plates
-            .steel
-            .iter()
-            .map(|plate| carrier(&plate.node))
-            .collect(),
-        air: plates.air.iter().map(|air| carrier(&air.node)).collect(),
+        steel: steel.collect(),
+        air: air.collect(),
     });
 }

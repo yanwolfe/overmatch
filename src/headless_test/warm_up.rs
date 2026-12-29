@@ -28,6 +28,7 @@ use crate::tank_cut::CutMaterial;
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_surface::coat::Coats;
+use crate::tank_viewer::Glass;
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
@@ -61,11 +62,12 @@ const MATERIALS: [Known; 8] = [
 ];
 
 /// The Garage's own, which its test must show (`garage::room_tests`).
-const GARAGE: [Known; 4] = [
+const GARAGE: [Known; 5] = [
     known::<YardMaterial>(),
     known::<RainMaterial>(),
     known::<CutMaterial>(),
     known::<ShadeMaterial>(),
+    known::<Glass>(),
 ];
 
 /// What a mesh asks a view and the lights for.

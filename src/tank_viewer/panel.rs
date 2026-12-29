@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy::ui::UiScale;
 
 use super::armour::{Armour, Class};
+use super::damage::{Block, Models};
 use super::look::{self, colour};
 use super::moving::{self, Motion};
 use super::section::Side;
@@ -61,7 +62,8 @@ struct Switch(Row);
 fn rows() -> impl Iterator<Item = (Row, &'static str)> {
     let layers = look::get().panel.layers.iter();
     let layers = layers.map(|(layer, name)| (Row::Layer(*layer), &**name));
-    layers.chain(Class::ALL.map(|(class, name)| (Row::Armour(class), name)))
+    (layers.chain(Class::ALL.map(|(class, name)| (Row::Armour(class), name))))
+        .chain(Block::ALL.map(|(block, name)| (Row::Damage(block), name)))
 }
 
 /// What a knob on a rail sets, on the row it is grabbed by.
@@ -362,7 +364,7 @@ fn turn_over(view: Res<View>, mut rows: Query<(&Press, &mut Node)>) {
 }
 
 fn refresh(
-    (opening, motion, armour): (Res<Opening>, Res<Motion>, Res<Armour>),
+    (opening, motion, armour, damage): (Res<Opening>, Res<Motion>, Res<Armour>, Res<Models>),
     tanks: Query<&Kind, With<Viewed>>,
     presses: Query<(&Press, &Hovered, &Children)>,
     mut words: Query<&mut TextColor>,
@@ -383,6 +385,7 @@ fn refresh(
     let has = |row: &Row| match row {
         Row::Layer(_) => true,
         Row::Armour(class) => armour.has(kind, *class),
+        Row::Damage(block) => damage.has(kind, *block),
     };
     let is_on = |row: &Row| has(row) && opening.has(*row);
     for (press, hovered, children) in &presses {
