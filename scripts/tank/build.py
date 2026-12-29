@@ -134,6 +134,16 @@ EDGES_STALE = Check(
 )
 
 
+UNCUTTABLE = Check(
+    id="build.uncuttable",
+    stage=Stage.DERIVATION,
+    severity=Severity.ERROR,
+    law="the Garage's section can cut every mesh of a tank, a far shape too: it closes, for what lies "
+        "inside a surface with a hole is anyone's guess, and it has no second UV set, in which a cut "
+        "triangle brings its number to the shader",
+)
+
+
 def finding(check: Check, subject: Subject, evidence: str, repair: str) -> Finding:
     return Finding(check, subject, evidence, repair)
 
@@ -284,6 +294,22 @@ def assemble(candidate_blob: bytes, shapes: Dict[str, dict], out: str):
     return view_blob, mesh_count, chains
 
 
+def uncuttable(view_blob: bytes) -> List[Finding]:
+    js, _ = glb_ktx2.parse_glb(view_blob, "<view>")
+
+    def refused(name, index, evidence, repair):
+        return finding(UNCUTTABLE, Subject(SubjectKind.MESH, "{}#{}".format(name, index)),
+                       evidence, repair)
+
+    return [refused(name, index, "{} edge(s) have a triangle on one side alone".format(edges),
+                    "close the mesh in the source scene, or merge corners that only look like one")
+            for name, index, edges in TRIO.unclosed(view_blob)] + [
+        refused(mesh.get("name"), index, "it carries TEXCOORD_1",
+                "take the second UV layer off the mesh in the source scene")
+        for mesh in js["meshes"] for index, primitive in enumerate(mesh["primitives"])
+        if "TEXCOORD_1" in primitive["attributes"]]
+
+
 # ── the modes ────────────────────────────────────────────────────────────────────────────────────
 
 def staged_candidate(blend: str, spec: str, glb: str, root: str, work: str, blender: str) -> str:
@@ -325,6 +351,11 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
 
     with timeline.stage("assemble"):
         view_blob, mesh_count, chains = assemble(candidate_blob, shapes, out)
+        findings = uncuttable(view_blob)
+    if findings:
+        raise Refused("assemble", findings)
+
+    with timeline.stage("sim artifact"):
         sim_blob = TRIO.sim_bytes(view_blob, mesh_count)
 
     with timeline.stage("edges"):
@@ -456,6 +487,7 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         out = os.path.join(work, "far-shapes")
         findings += stale_far_shapes(
             view_blob, cert, far_shapes(root, blender, blend, candidate, out), out, label)
+        findings += uncuttable(view_blob)
     if findings:
         raise Refused("far shapes", findings)
 

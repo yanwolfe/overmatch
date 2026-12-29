@@ -24,7 +24,6 @@ use crate::geometry_lod::certificate;
 use crate::kind::{Look, Looks};
 use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
-use crate::tank_cut::CutMaterial;
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_surface::coat::Coats;
@@ -62,10 +61,9 @@ const MATERIALS: [Known; 8] = [
 ];
 
 /// The Garage's own, which its test must show (`garage::room_tests`).
-const GARAGE: [Known; 5] = [
+const GARAGE: [Known; 4] = [
     known::<YardMaterial>(),
     known::<RainMaterial>(),
-    known::<CutMaterial>(),
     known::<ShadeMaterial>(),
     known::<Glass>(),
 ];

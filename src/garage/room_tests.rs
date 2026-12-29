@@ -45,7 +45,6 @@ use crate::kind::words::Layer;
 use crate::kind::{Kind, Look, Looks, folder_file};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
 use crate::spec::VolumeSpec;
-use crate::tank_cut::{CutMaterial, TankCut};
 use crate::tank_slot::{self, Slot};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_viewer::{Carried, Glass, Says, View, is_bare, is_met};
@@ -260,7 +259,7 @@ fn the_eye_opens_with_the_settings_changed_in_a_match() {
 /// on the stand, whole, in its plates and cut open, has its pipelines among the specimens, and the
 /// eye's own share of a pipeline's key is the player's view's, which the specimens are drawn in. The
 /// player relies on it: a pipeline that is not there is a freeze, or a missing floor or tank, as the
-/// start screen opens. Mutants: a part of the room or a cut copy with no specimen, an eye that is no
+/// start screen opens. Mutants: a part of the room or a cut mesh with no specimen, an eye that is no
 /// `camera::window_view`, one with no light of a sky, one whose light is made as the screen opens,
 /// which its first frame is drawn without, one with a curve that no camera of the rig has, or a
 /// camera of the rig that Bevy skips.
@@ -317,10 +316,10 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
     for (kind, cut) in kinds.iter().flat_map(|kind| [(kind, false), (kind, true)]) {
         if cut {
             crate::tank_viewer::cut_to(app.world_mut(), THIRD);
-            app.update();
         } else {
             open_up(&mut app, kind);
         }
+        settle_cut(&mut app);
         let world = app.world_mut();
         let (tank, eye) = (
             single::<With<OnStand>>(world),
@@ -371,7 +370,6 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         std::any::type_name::<BeltMaterial>(),
         std::any::type_name::<YardMaterial>(),
         std::any::type_name::<RainMaterial>(),
-        std::any::type_name::<CutMaterial>(),
         std::any::type_name::<ShadeMaterial>(),
         std::any::type_name::<Glass>(),
     ] {
@@ -1326,44 +1324,34 @@ fn a_tank_stays_open_through_its_years_and_the_next_one_is_whole() {
     for (kind, open) in &steps {
         app.world_mut().resource_mut::<Garage>().pick(kind);
         app.update();
-        let (id, landed) = (kind.id(), cuts(app.world_mut(), kind));
-        assert!(!landed.is_empty(), "{id}: no plates");
-        let as_left = |cut: &TankCut| (*cut != TankCut::default()) == *open;
-        assert!(landed.values().all(as_left), "{id}: {landed:?}");
+        let (id, landed) = (kind.id(), crate::tank_viewer::cuts(app.world_mut()));
+        assert_eq!(!landed.is_empty(), *open, "{id}: {landed:?}");
         let tank = single::<With<OnStand>>(app.world_mut());
         let unshaded = contact_shade::says_bared(app.world(), tank);
         assert_eq!(unshaded, *open, "{id}");
-        app.update();
-        let next = cuts(app.world_mut(), kind);
+        settle_cut(&mut app);
+        let next = crate::tank_viewer::cuts(app.world_mut());
         assert_eq!(landed, next, "{id}: the frame it lands in, and the next");
+    }
+}
+
+/// A frame on, and until no cut is being made any more.
+fn settle_cut(app: &mut App) {
+    let started = Instant::now();
+    app.update();
+    while crate::tank_viewer::is_cutting(app.world()) {
+        assert!(started.elapsed() < BOOT_DEADLINE, "the cut never ends");
+        app.update();
     }
 }
 
 /// So deep a section leaves neither half of a tank.
 const THIRD: f32 = 1.0 / 3.0;
 
-/// How each plate of `kind` on view is cut.
-fn cuts(world: &mut World, kind: &Kind) -> HashMap<Entity, TankCut> {
-    let wears = wears(world, kind);
-    let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
-    let cut = |worn| surfaces.get(worn).expect("it is held").extension.cut;
-    (wears.into_iter().map(|(plate, worn)| (plate, cut(worn)))).collect()
-}
-
-/// What each plate of `kind` on view wears that has a surface: glass has none.
-fn wears(world: &mut World, kind: &Kind) -> HashMap<Entity, AssetId<TankSurfaceMaterial>> {
-    let plates = plates(world, kind).into_iter();
-    plates
-        .filter_map(|plate| {
-            let worn = world.get::<MeshMaterial3d<TankSurfaceMaterial>>(plate)?;
-            Some((plate, worn.id()))
-        })
-        .collect()
-}
-
-/// A tank the section is drawn out of wears what it wore, and a cut copy is held no longer than a mesh wears it:
-/// not once the player steps to another year, nor in a battle. Mutants: its own material put back before the
-/// copy is taken off, copies held as long as what they are of.
+/// A tank the section is drawn out of is drawn as it was, and what was cut of one is let go with its last cut: a card
+/// short of memory has the next tank to hold, or the battlefield. While the player drags the plane the tank is cut at one
+/// depth, and the card of a part goes with the last of it. Mutants: a plate left cut or away, meshes held as long as the
+/// Garage stands, each body put in place as it is done, a card kept for what the other views would show of its part.
 #[test]
 fn a_cut_tank_is_put_back_as_it_was() {
     let _lease = lease();
@@ -1371,46 +1359,72 @@ fn a_cut_tank_is_put_back_as_it_was() {
     open_garage(&mut app);
     let cut_to = |app: &mut App, depth: f32| {
         crate::tank_viewer::cut_to(app.world_mut(), depth);
-        app.update();
+        settle_cut(app);
+    };
+    let pieces = |app: &mut App| -> HashSet<AssetId<Mesh>> {
+        let cuts = crate::tank_viewer::cuts(app.world_mut());
+        cuts.into_values().flatten().collect()
     };
     // What is let go in one frame is gone in the next.
-    let none_is_left = |app: &mut App| {
+    let are_gone = |app: &mut App, pieces: &HashSet<AssetId<Mesh>>| {
         app.update();
-        let world = app.world_mut();
-        let mut meshes = world.query::<&MeshMaterial3d<TankSurfaceMaterial>>();
-        let worn: HashSet<_> = meshes.iter(world).map(|worn| worn.id()).collect();
-        let surfaces = world.resource::<Assets<TankSurfaceMaterial>>().iter();
-        let mut copies = surfaces.filter(|(_, surface)| {
-            let cut = surface.extension.cut;
-            cut != TankCut::default() && cut != TankCut::SPECIMEN
-        });
-        assert!(copies.all(|(copy, _)| worn.contains(&copy)));
+        let mut held = app.world().resource::<Assets<Mesh>>().ids();
+        held.all(|mesh| !pieces.contains(&mesh))
+    };
+    let drawn = |app: &mut App| -> HashMap<Entity, AssetId<Mesh>> {
+        shown_meshes(app.world_mut()).into_iter().collect()
     };
     let lineup = app.world().resource::<Lineup>();
     let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
+    let mut last = HashSet::new();
     for kind in &kinds {
+        let id = kind.id();
         app.world_mut().resource_mut::<Garage>().pick(kind);
         app.update();
-        none_is_left(&mut app);
+        assert!(are_gone(&mut app, &last), "{id}: the tank before it");
         cut_to(&mut app, 0.0);
-        let whole = wears(app.world_mut(), kind);
+        let whole = drawn(&mut app);
         cut_to(&mut app, THIRD);
-        let cut = wears(app.world_mut(), kind);
-        assert!(!cut.is_empty(), "{}: no plates", kind.id());
+        let first = pieces(&mut app);
+        assert!(!first.is_empty(), "{id}: it is not cut");
+        crate::tank_viewer::cut_to(app.world_mut(), THIRD / 2.0);
+        let started = Instant::now();
+        let second = loop {
+            assert!(started.elapsed() < BOOT_DEADLINE, "{id}: no next cut");
+            app.update();
+            let now = pieces(&mut app);
+            if now != first {
+                break now;
+            }
+        };
+        assert!(second.is_disjoint(&first), "{id}: two depths at once");
+        assert!(are_gone(&mut app, &first), "{id}: the cut before");
+        // The card of a part stays while the section leaves something of it.
+        let cuts = crate::tank_viewer::cuts(app.world_mut());
+        let mut left = cuts.iter().filter(|(_, pieces)| !pieces.is_empty());
+        let has_opened =
+            left.any(|(&body, _)| crate::tank_viewer::open_card(app.world_mut(), kind, body));
+        assert!(has_opened, "{id}: some armour is cut");
+        cut_to(&mut app, THIRD / 2.0 - 0.01);
         assert!(
-            cut.iter().all(|(plate, copy)| whole[plate] != *copy),
-            "{}: it is not cut",
-            kind.id()
+            crate::tank_viewer::has_card(app.world()),
+            "{id}: its card stays"
+        );
+        cut_to(&mut app, 1.0);
+        assert!(
+            !crate::tank_viewer::has_card(app.world()),
+            "{id}: all of it is away"
         );
         cut_to(&mut app, 0.0);
-        assert_eq!(wears(app.world_mut(), kind), whole, "{}", kind.id());
-        none_is_left(&mut app);
+        assert_eq!(drawn(&mut app), whole, "{id}");
+        assert!(are_gone(&mut app, &second), "{id}: the last cut");
         cut_to(&mut app, THIRD);
+        last = pieces(&mut app);
     }
     let mut flow = app.world_mut().resource_mut::<NextState<Flow>>();
     flow.set(Flow::Joining);
     app.update();
-    none_is_left(&mut app);
+    assert!(are_gone(&mut app, &last), "in a battle");
 }
 
 /// The meshes the Garage's eye sees.
@@ -1500,7 +1514,8 @@ fn the_armour_stands_as_the_turret_was_left() {
     };
     let plates = |app: &mut App| -> HashMap<Entity, Affine3A> {
         let world = app.world_mut();
-        let mut meshes = world.query_filtered::<(EntityRef, &GlobalTransform), With<Mesh3d>>();
+        // One that the section goes through has no mesh of its own.
+        let mut meshes = world.query::<(EntityRef, &GlobalTransform)>();
         let plates = (meshes.iter(world)).filter(|(mesh, _)| is_bare(*mesh));
         (plates.map(|(plate, stands)| (plate.id(), stands.affine()))).collect()
     };
@@ -1545,17 +1560,15 @@ fn the_armour_stands_as_the_turret_was_left() {
 
         crate::tank_viewer::cut_to(app.world_mut(), THIRD);
         app.update();
-        let plane = |app: &mut App| {
-            let cuts = cuts(app.world_mut(), kind);
-            cuts.into_values().next().expect("it is cut").plane
-        };
-        let laid = plane(&mut app);
+        let laid = crate::tank_viewer::cut_plane(app.world());
+        assert!(laid.is_some(), "{id}: it is cut");
         show(&mut app, View::Armour);
         lay(&mut app, 90.0, 5.0);
         let turned = plates(&mut app);
         assert!(!lie_as(&turned, &rest), "{id}: the turret turns");
         show(&mut app, View::Tank);
-        assert_eq!(plane(&mut app), laid, "{id}: the plane stays");
+        let plane = crate::tank_viewer::cut_plane(app.world());
+        assert_eq!(plane, laid, "{id}: the plane stays");
         assert!(lie_as(&plates(&mut app), &turned), "{id}: it stays as left");
 
         let points_up = |app: &mut App| {

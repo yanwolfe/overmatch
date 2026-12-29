@@ -364,7 +364,8 @@ fn hang(
     mut insides: ResMut<Insides>,
     mut drawing: Drawing,
     children: Query<&Children>,
-    joints: Query<&Name, Without<Mesh3d>>,
+    // A mesh may share its node's name, and one the section has cut has put its own by.
+    joints: Query<&Name, (Without<Mesh3d>, Without<Drawn>)>,
     mut commands: Commands,
 ) {
     for (root, kind) in &tanks {

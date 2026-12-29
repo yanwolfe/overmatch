@@ -31,6 +31,9 @@ avian3d = { version = "0.8", features = ["serialize"] }
 # lists on the stack. `const_generics` admits `solid_ground`'s inline sizes, which smallvec's fixed
 # list of array lengths lacks.
 smallvec = { version = "1", features = ["const_generics"] }
+# Already in the tree through parry (the same locked version, so no crate more to compile). Named directly only by
+# `tank_viewer::section`, which fills the face a plane cuts into a tank's meshes.
+spade = { version = "2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Required debris scenario admission reports the precise field alongside the RON source span.

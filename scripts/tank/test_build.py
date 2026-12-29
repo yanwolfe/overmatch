@@ -848,6 +848,28 @@ class FarShapesOfTheSource(unittest.TestCase):
                 handle.write(rung(0.7))
             self.assert_stale()
 
+    def test_a_mesh_no_section_can_cut_refuses(self):
+        """One with a hole would stop the game in front of the player, and a second UV set would wear the
+        paint off beside its edges."""
+        chain = sorted(self.shapes)[0]
+        for name, first, second_uv in (("a hole", 1, False), ("a second UV set", 0, True)):
+            with self.subTest(name):
+                writer = Writer()
+                places, faces = _box(0.7)
+                primitive = writer.primitive(places, faces[first:])
+                if second_uv:
+                    primitive["attributes"]["TEXCOORD_1"] = primitive["attributes"]["TEXCOORD_0"]
+                writer.mesh("LOD1_deadbeef", [primitive])
+                writer.node("LOD1_deadbeef", 0)
+                with open(os.path.join(self.made, self.shapes[chain]["glb"]), "wb") as handle:
+                    handle.write(writer.bytes())
+                self.publish(self.shapes)
+                with self.assertRaises(build.Refused) as raised:
+                    self.verify()
+                self.assertEqual(
+                    [(row.check.id, row.subject.name) for row in raised.exception.findings],
+                    [("build.uncuttable", "{}_LOD1#0".format(chain))])
+
     def assert_stale(self, stage="far shapes", stands=None):
         with self.assertRaises(build.Refused) as raised:
             self.verify(stands)

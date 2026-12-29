@@ -1,12 +1,10 @@
 //! The card of a part: what it is, its figures and where its shape is from. It stays until it is closed,
 //! another part is clicked, nothing of the part is left or the tank is looked at in another way.
 
-use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
 use super::look::{self, colour};
-use super::moving::Joint;
-use super::section::{Cut, Plane, Sectioned};
+use super::section::{Cut, Sectioned};
 use super::{Drawn, Opening, View, Viewed};
 use crate::kind::Kind;
 use crate::kind::words::{Part, Sure, filled};
@@ -20,7 +18,7 @@ pub(super) fn plugin(app: &mut App) {
             close.after(Sectioned).run_if(
                 resource_changed::<Opening>
                     .or_else(resource_changed::<View>)
-                    .or_else(any_match_filter::<(With<Joint>, Changed<GlobalTransform>)>),
+                    .or_else(any_match_filter::<Changed<Cut>>),
             ),
             write.run_if(resource_changed::<Open>.or_else(any_match_filter::<Added<Viewed>>)),
         )
@@ -89,22 +87,23 @@ pub(crate) fn card(beside: &mut ChildSpawnerCommands) {
 /// The card goes with the tank as it is drawn, with the last layer its part is in, and once the section has taken
 /// all of the part.
 fn close(
-    (view, opening, plane): (Res<View>, Res<Opening>, Res<Plane>),
+    (view, opening): (Res<View>, Res<Opening>),
     tanks: Query<&Kind, With<Viewed>>,
-    drawn: Query<(&Drawn, &GlobalTransform, &Aabb, Has<Cut>)>,
+    drawn: Query<(&Drawn, &Visibility, Option<&Cut>)>,
     mut open: ResMut<Open>,
 ) {
     let Some((part, kind)) = open.part().zip(tanks.iter().next()) else {
         return;
     };
-    let is_left = drawn.iter().any(|(drawn, stands, bounds, cut)| {
-        let of = drawn
-            .of
-            .as_ref()
-            .is_some_and(|thing| thing.spot.part == *part);
-        of && (!cut || plane.leaves(stands, bounds))
+    let own = drawn.iter().filter(|(drawn, ..)| {
+        let thing = drawn.of.as_ref();
+        thing.is_some_and(|thing| thing.spot.part == *part)
     });
-    if *view != View::Tank || !is_left || !opening.shows(kind.words().part(part)) {
+    // None of a part whose better shape is still on its way with the inside.
+    let shown = own.filter(|(_, shown, _)| **shown != Visibility::Hidden);
+    let is_left = (shown.map(|(.., cut)| cut.is_none_or(|cut| !cut.pieces.is_empty())))
+        .reduce(|one, other| one || other);
+    if *view != View::Tank || is_left == Some(false) || !opening.shows(kind.words().part(part)) {
         *open = Open::default();
     }
 }

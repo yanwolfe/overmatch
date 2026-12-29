@@ -18,7 +18,6 @@ use crate::kind::words::Layer;
 use crate::kind::{Kind, KindId};
 use crate::render_policy::VisualScope;
 use crate::spec::VolumeSpec;
-use crate::tank_cut::{CutMaterial, Cuts, TankCut};
 use crate::warm_up;
 
 mod canvas;
@@ -125,20 +124,17 @@ fn forge(
     });
 }
 
-/// The pieces' specimens for the warm-up, whole and cut.
+/// The pieces' specimens for the warm-up.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
     meshes: Res<Assets<Mesh>>,
     armour: Res<Armour>,
-    mut cut: ResMut<Assets<CutMaterial>>,
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    let cut = cut.add(look::get().steel.material().cut_by(TankCut::SPECIMEN));
     for mesh in glbs.tank_layouts(&meshes) {
         warm_up::show(&mut commands, group, &mesh, &armour.steel);
-        warm_up::show(&mut commands, group, &mesh, &cut);
     }
 }
 
