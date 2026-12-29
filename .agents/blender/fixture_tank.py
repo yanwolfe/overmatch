@@ -15,6 +15,7 @@ Writes a whole asset under `<workdir>`, in the layout the door derives every pat
     assets/testbed/testbed.tank.ron     the spec sheet those nodes are declared in
     assets/testbed/testbed.livery.ron   its one paint and its number
     assets/testbed/testbed.words.ron    what its plates are called
+    assets/testbed/testbed.history.ron  what is known of its one variant and its paint
     assets/testbed/testbed_*.png        one texture per colour role, so the chain has work to do
 
 It is the smallest thing that is a TANK to every stage of the door and the build: the source pass
@@ -237,6 +238,14 @@ WORDS = """\
 (parts: {"Turret": (name: "Turret", line: "Fixture", sure: 1, how: "Fixture", layers: [Armour], pieces: [["Turret"]])}, cards: {})
 """
 
+# An entry for each version of SPEC and each paint of LIVERY.
+HISTORY = """\
+(
+    variants: {"1": (name: "Testbed", facts: (rows: [("Maker", "Fixture")], sources: ["Fixture"]))},
+    paints: {"Grey": (rows: [("Colour", "Plain grey")], sources: ["Fixture"])},
+)
+"""
+
 
 def purge():
     """Empty the session, libraries first — linked datablocks are freed by their library."""
@@ -389,7 +398,8 @@ def build(directory, library, defect):
         hull.modifiers.new(name="Bevel", type="BEVEL")
 
     path = os.path.join(directory, "testbed.blend")
-    for kind, text in (("tank", SPEC), ("livery", LIVERY), ("words", WORDS)):
+    for kind, text in (("tank", SPEC), ("livery", LIVERY), ("words", WORDS),
+                       ("history", HISTORY)):
         with open(os.path.join(directory, "testbed.{}.ron".format(kind)), "w", encoding="utf-8") as handle:
             handle.write(text)
     bpy.ops.wm.save_as_mainfile(filepath=path)
