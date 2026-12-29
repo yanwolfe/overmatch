@@ -54,6 +54,16 @@ impl ShellLoad {
         &self.0
     }
 
+    /// The most shells of its kind `kind` that `sheet` takes beside the load's others.
+    pub(crate) fn room(&self, kind: usize, sheet: &TankSpec) -> u16 {
+        let gun = sheet.main_gun();
+        let shells: u32 = self.0.iter().map(|&count| u32::from(count)).sum();
+        let left = gun.shell_places() - (shells - u32::from(self.0[kind]));
+        let most = gun.stowage()[kind].most.as_ref();
+        most.map_or(u16::MAX, |most| most.0)
+            .min(u16::try_from(left).unwrap_or(u16::MAX))
+    }
+
     /// This load with `count` shells of its kind `kind`.
     pub(crate) fn with(
         &self,
@@ -74,7 +84,8 @@ mod tests {
     /// A load is outside input, from a peer and from a player's file, and the loading law counts on
     /// one that fits (`ShellSupply::stowed` panics on more shells than places). Whatever a tank's
     /// sheet says, its usual load, one kind alone up to its limit and no shell at all are taken; one
-    /// more than the limit, one more than the places and another tank's kinds are refused.
+    /// more than the limit, one more than the places and another tank's kinds are refused. What a player
+    /// reads can still be loaded is that same limit.
     #[test]
     fn a_load_is_taken_up_to_the_sheets_limits_and_refused_past_them() {
         for tank in crate::battle_mode::Lineup::of_every_shipped_kind().kinds() {
@@ -108,6 +119,14 @@ mod tests {
                     "{id}: {}",
                     stowed.round
                 );
+            }
+            // Beside a usual load and beside none, a kind has room for as many as are taken and no more.
+            for load in [&usual, &none] {
+                for kind in 0..kinds {
+                    let room = load.room(kind, sheet);
+                    assert!(load.with(kind, room, sheet).is_ok(), "{id}: {kind}");
+                    assert!(load.with(kind, room + 1, sheet).is_err(), "{id}: {kind}");
+                }
             }
             for others in [kinds - 1, kinds + 1] {
                 assert_eq!(
