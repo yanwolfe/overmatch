@@ -19,6 +19,7 @@ use crate::bake::{
     read_sheet, render,
 };
 use crate::ballistics::spall_cone::{BurstFields, ConeShape};
+use crate::damage_cam::shapes;
 use crate::damage_cam::wire::ShotVocabulary;
 use crate::geometry_lod::certificate::{CertifiedModel, TrioMember, certified, member_path};
 use crate::rounds::RoundRegistry;
@@ -124,6 +125,7 @@ struct KindData {
     body: Body,
     running_gear: RunningGear,
     drivetrain: Drivetrain,
+    crew_face: Option<f32>,
     texts: Arc<Texts>,
 }
 
@@ -162,6 +164,12 @@ impl Kind {
     /// The model's geometry, what a spawn assembles from it, and how it stands on the ground.
     pub(crate) fn body(&self) -> &Body {
         &self.0.body
+    }
+
+    /// The mean face (m²) of its crew stations as they stand in the model, which the pen cam's
+    /// potency bands are read from (`pen_cam::potency`); `None` for a tank with no crew station.
+    pub(crate) fn crew_face(&self) -> Option<f32> {
+        self.0.crew_face
     }
 
     /// The paints its player picks from, and its number's place.
@@ -247,6 +255,7 @@ impl Kind {
             blueprint,
             running_gear,
             drivetrain,
+            crew_face,
             texts,
             ..
         } = &*self.0;
@@ -261,6 +270,7 @@ impl Kind {
             body: Body::new(blueprint, colliders),
             running_gear,
             drivetrain,
+            crew_face: *crew_face,
             texts: Arc::clone(texts),
         }))
     }
@@ -299,6 +309,7 @@ impl Kind {
             RunningGear::with_drivetrain(&blueprint, geometry, ride, transmission, inertia);
         let colliders = TrackColliders::new(&running_gear, blueprint.spec.track.friction());
         let body = Body::new(&blueprint, colliders);
+        let crew_face = shapes::crew_face(&blueprint.geometry, &blueprint.spec);
         Ok(Self(Arc::new(KindData {
             id,
             place,
@@ -306,6 +317,7 @@ impl Kind {
             body,
             running_gear,
             drivetrain,
+            crew_face,
             texts,
         })))
     }

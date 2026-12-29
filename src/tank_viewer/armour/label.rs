@@ -298,7 +298,7 @@ pub(super) fn read(
     let (.., reading) = last.insert(same.unwrap_or_else(|| {
         let left = Left {
             // A line it takes away whole has no way left.
-            of_the_line: (shown.plane.0).map(|cut| cut.leaves(look.line).unwrap_or((0.0, 0.0))),
+            of_the_line: (shown.plane.by).map(|cut| cut.leaves(look.line).unwrap_or((0.0, 0.0))),
             there: |plate: &Plate| shown.opening.has(Row::Armour(plate.class)),
         };
         // The tank stands unscaled, so a length is as long in its own frame.

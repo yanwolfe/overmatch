@@ -9,6 +9,11 @@ The game's model of how buildings, trees and outside parts break; game state onl
 - A tank gets through, or stalls against a load greater than its push.
 - Today's game and a count of roofs or tons are references, never a bar.
 
+Two pictures the owner has said yes to; the design must be able to give both:
+
+- **The town house under the push law** (29 December, "i like the structural collapse").
+- **The 74 cm lime** (30 December, "Yes, trees go like this"): the roots let go, it goes over by its own weight, the limbs meet the ground, bend and part, the trunk rests on them. In the track line the tank drives on; on the centre line the root block stops it (`trees-that-hold-2026-12-29.md`).
+
 ## Truths that are missing, each found by evidence
 
 | Missing truth | Seen where | Evidence |

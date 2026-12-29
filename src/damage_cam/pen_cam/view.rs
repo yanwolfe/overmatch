@@ -2,19 +2,22 @@
 //!
 //! The struck tank's stage view ([`StageView`]), which the corner draws: the view glb of the kind
 //! the record names, placed so the hull node sits at the origin (the record's frame), with what only
-//! stands in for a part hidden and every servo the tank file declares turned to the record's angle
-//! for it, posed as the sim poses it ([`servo_pose`] of the node's authored rotation).
+//! stands in for a part hidden and the tank as it stood in the record ([`Stance`]): every servo the
+//! tank file declares posed as the sim poses it ([`servo_pose`] of the node's authored rotation),
+//! every recoiling barrel as far back, and every breech block shut or open.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use bevy::prelude::*;
 
 use super::{Corner, CornerRig, Exhibits};
+use crate::damage_cam::Stance;
 use crate::damage_cam::shapes::shell_meshes;
 use crate::geometry_lod::SourceDetail;
 use crate::kind::{Kind, Looks};
 use crate::render_policy::VisualScope;
-use crate::spec::TankSpec;
+use crate::shooting::{BACK, BreechBlock};
+use crate::spec::{TankSpec, VolumeSpec};
 use crate::tank::{ServoRole, proxy_of, servo_pose};
 
 /// The hull node every tank view names; the record's frame is its frame.
@@ -50,7 +53,7 @@ impl Tier {
     pub fn of(
         material: Option<&str>,
         chain: &[String],
-        volumes: &std::collections::HashMap<String, crate::spec::VolumeSpec>,
+        volumes: &HashMap<String, VolumeSpec>,
     ) -> Self {
         let substance = material.is_some_and(|name| {
             crate::substances::SubstanceRegistry::shipped_static()
@@ -62,9 +65,9 @@ impl Tier {
         }
         match chain.iter().find_map(|name| volumes.get(name)) {
             None => Self::Detail,
-            Some(crate::spec::VolumeSpec::MainArmour) => Self::Armour,
-            Some(crate::spec::VolumeSpec::External) => Self::External,
-            Some(crate::spec::VolumeSpec::Component(_)) => Self::Component,
+            Some(VolumeSpec::MainArmour) => Self::Armour,
+            Some(VolumeSpec::External) => Self::External,
+            Some(VolumeSpec::Component(_) | VolumeSpec::PartOf(_)) => Self::Component,
         }
     }
 }
@@ -91,6 +94,16 @@ struct ServoNode {
     rest: Quat,
 }
 
+/// The nodes of a view that a record's [`Stance`] moves.
+#[derive(Default)]
+struct Joints {
+    servos: Vec<ServoNode>,
+    /// By name, each with where it stands at battery.
+    barrels: Vec<(Entity, String, Vec3)>,
+    /// By name, each with where it stands.
+    blocks: Vec<(Entity, String, BreechBlock)>,
+}
+
 /// The stage's view of the struck tank: its kind's view glb, placed so its hull node sits at the
 /// origin (the record's frame), drawn by the stage's cameras alone
 /// ([`VisualScope::PEN_CAM_STAGE`]) and at source detail ([`SourceDetail`]): a band derived from the
@@ -100,7 +113,7 @@ pub struct StageView {
     /// The kind it shows.
     pub(super) kind: Kind,
     pub root: Entity,
-    servos: Vec<ServoNode>,
+    joints: Joints,
     /// The hull node, once placed: its frame is the record's.
     pub hull: Option<Entity>,
 }
@@ -121,7 +134,7 @@ impl StageView {
         Self {
             kind,
             root,
-            servos: Vec::new(),
+            joints: Joints::default(),
             hull: None,
         }
     }
@@ -133,7 +146,7 @@ impl StageView {
         Self {
             kind: crate::kind::fixture().share(),
             root,
-            servos: Vec::new(),
+            joints: Joints::default(),
             hull: None,
         }
     }
@@ -183,6 +196,10 @@ pub(super) fn chain_and_tier(
         }
         if let Ok(name) = names.get(node) {
             chain.push(name.as_str().to_owned());
+            // More of a component is drawn as that component.
+            if let Some(VolumeSpec::PartOf(whole)) = kind.sheet().volumes.get(name.as_str()) {
+                chain.push(whole.clone());
+            }
         }
     }
     let proxy = chain.iter().any(|name| proxy_of(kind, name).is_some());
@@ -214,8 +231,8 @@ fn classify(
 }
 
 /// Place the view at `root` once its hull node exists: the root moved so the hull sits at the
-/// origin, and every servo the tank file `spec` declares found under it. `None` until the scene
-/// has spawned.
+/// origin, and every servo, recoiling barrel and breech block the tank file `spec` declares found
+/// under it. `None` until the scene has spawned.
 fn place(
     root: Entity,
     vehicle: &str,
@@ -224,7 +241,7 @@ fn place(
     names: &Query<&Name>,
     parents: &Query<&ChildOf>,
     transforms: &mut Query<&mut Transform>,
-) -> Option<(Entity, Vec<ServoNode>)> {
+) -> Option<(Entity, Joints)> {
     let named = |wanted: &str| {
         children
             .iter_descendants(root)
@@ -242,33 +259,42 @@ fn place(
         .get_mut(root)
         .expect("the game's damage-model stage root is spawned with Transform") =
         Transform::from_matrix(hull_pose.inverse());
-    let mut servos = Vec::new();
-    for (name, servo) in &spec.servos {
+    let declared = |field: &str, name: &str| {
         let node = named(name).unwrap_or_else(|| {
-            panic!("the game's damage-model view: {vehicle} servos[{name:?}] has no declared view node; export the declared node and rebuild the certified artifacts")
+            panic!("the game's damage-model view: {vehicle} {field}[{name:?}] has no declared view node; export the declared node and rebuild the certified artifacts")
         });
-        let transform = transforms.get(node).expect(
-            "the game's damage-model view poses every declared servo from its spawned Transform",
+        let rest = transforms.get(node).expect(
+            "the game's damage-model view poses every declared node from its spawned Transform",
         );
-        servos.push(ServoNode {
+        (node, rest)
+    };
+    let mut joints = Joints::default();
+    for (name, servo) in &spec.servos {
+        let (node, transform) = declared("servos", name);
+        joints.servos.push(ServoNode {
             entity: node,
             name: name.clone(),
             role: servo.role(),
             rest: transform.rotation,
         });
     }
-    Some((hull, servos))
+    for name in spec.barrels() {
+        let (node, battery) = declared("barrels", name);
+        (joints.barrels).push((node, name.clone(), battery.translation));
+    }
+    for block in spec.blocks() {
+        let (node, shut) = declared("breech blocks", &block.node);
+        let stands = BreechBlock::new(shut.translation, block);
+        (joints.blocks).push((node, block.node.clone(), stands));
+    }
+    Some((hull, joints))
 }
 
-/// Turn `servos` to the angles `servo_deg` (degrees, by node name); a servo it does not name is at
-/// rest, which only a synthetic clip asks for (a simulated record names every declared servo).
-fn pose_servos(
-    servos: &[ServoNode],
-    servo_deg: &BTreeMap<String, f32>,
-    transforms: &mut Query<&mut Transform>,
-) {
-    for servo in servos {
-        let angle = servo_deg
+/// Stand `joints` as `stance` has them; a servo or barrel it does not name is at rest, which only a
+/// synthetic clip asks for (a simulated record names every declared one).
+fn pose_joints(joints: &Joints, stance: &Stance, transforms: &mut Query<&mut Transform>) {
+    for servo in &joints.servos {
+        let angle = (stance.servo_deg)
             .get(&servo.name)
             .copied()
             .unwrap_or(0.0)
@@ -278,6 +304,19 @@ fn pose_servos(
             if transform.rotation != want {
                 transform.rotation = want;
             }
+        }
+    }
+    let barrels = joints.barrels.iter().map(|(node, name, battery)| {
+        let back = stance.recoil_m.get(name).copied().unwrap_or(0.0);
+        (node, *battery + BACK * back)
+    });
+    let blocks = (joints.blocks.iter())
+        .map(|(node, name, block)| (node, block.stands(stance.open_blocks.contains(name))));
+    for (node, want) in barrels.chain(blocks) {
+        if let Ok(mut transform) = transforms.get_mut(*node)
+            && transform.translation != want
+        {
+            transform.translation = want;
         }
     }
 }
@@ -305,7 +344,7 @@ pub fn prepare_stage(
     }
     let (root, kind) = (view.root, view.kind.share());
     let spec = kind.sheet();
-    let Some((hull, servos)) = place(
+    let Some((hull, joints)) = place(
         root,
         kind.file(),
         spec,
@@ -363,11 +402,11 @@ pub fn prepare_stage(
         ));
     }
     view.hull = Some(hull);
-    view.servos = servos;
+    view.joints = joints;
 }
 
-/// Turn the stage view's servos to the corner's record, and show the view while the corner shows
-/// one.
+/// Stand the stage view as the corner's record has the tank, and show the view while the corner
+/// shows one.
 pub fn pose_stage(
     view: Res<StageView>,
     exhibits: Res<Exhibits>,
@@ -379,7 +418,7 @@ pub fn pose_stage(
         .showing
         .and_then(|showing| exhibits.0.get(showing.record));
     if let Some(exhibit) = exhibit {
-        pose_servos(&view.servos, &exhibit.servo_deg, &mut transforms);
+        pose_joints(&view.joints, &exhibit.stance, &mut transforms);
     }
     if let Ok(mut v) = visibility.get_mut(view.root) {
         v.set_if_neq(if exhibit.is_some() && view.placed() {

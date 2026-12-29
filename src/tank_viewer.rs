@@ -51,6 +51,8 @@ pub(crate) use panel::panel;
 #[cfg(test)]
 pub(crate) use pointing::told;
 pub(crate) use pointing::{Look, Pick, Sight, Sighted, tip};
+#[cfg(test)]
+pub(crate) use section::{put_back, take_off};
 pub(crate) use view::{ResetView, View, views};
 
 /// The root of the tank on view, which carries its [`Kind`].
@@ -244,7 +246,10 @@ pub(crate) fn is_met(mesh: EntityRef) -> bool {
 /// The mouse goes on what `mesh` is of; whether that is a thing with words.
 #[cfg(test)]
 pub(crate) fn point_at(world: &mut World, mesh: Entity) -> bool {
-    let thing = (world.get::<Drawn>(mesh)).and_then(|drawn| drawn.of.clone());
+    let is_piece = world.get::<section::Piece>(mesh).is_some();
+    let body = world.get::<ChildOf>(mesh).filter(|_| is_piece);
+    let body = body.map_or(mesh, ChildOf::parent);
+    let thing = (world.get::<Drawn>(body)).and_then(|drawn| drawn.of.clone());
     let told = thing.is_some();
     world.insert_resource(pointing::Pointed(thing));
     told
@@ -256,6 +261,47 @@ pub(crate) fn cut_to(world: &mut World, depth: f32) {
     let mut opening = world.resource_mut::<Opening>();
     opening.off.clear();
     opening.section.depth = depth;
+}
+
+/// Of each body that the section has taken something of, what is drawn of it.
+#[cfg(test)]
+pub(crate) fn cuts(world: &mut World) -> HashMap<Entity, Vec<AssetId<Mesh>>> {
+    let mut bodies = world.query::<(Entity, &section::Cut)>();
+    let drawn = |&piece: &Entity| world.get::<Mesh3d>(piece).expect("it is drawn").id();
+    (bodies.iter(world))
+        .map(|(body, cut)| (body, cut.pieces.iter().map(drawn).collect()))
+        .collect()
+}
+
+/// Open the card of the part of `kind` that `body` is of, if that is armour, of which the section at its end leaves
+/// nothing: it goes as far as armour and running gear reach. Whether it is.
+#[cfg(test)]
+pub(crate) fn open_card(world: &mut World, kind: &Kind, body: Entity) -> bool {
+    let drawn = world.get::<Drawn>(body).expect("it is drawn");
+    let is_armour = (drawn.part(kind)).is_some_and(|part| part.layers.contains(&Layer::Armour));
+    let of = drawn.of.as_ref().filter(|_| is_armour);
+    let Some(part) = of.map(|thing| thing.spot.part.clone()) else {
+        return false;
+    };
+    world.insert_resource(card::Open::at(part));
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn has_card(world: &World) -> bool {
+    world.resource::<card::Open>().part().is_some()
+}
+
+/// Whether the next cut is still being made.
+#[cfg(test)]
+pub(crate) fn is_cutting(world: &World) -> bool {
+    world.resource::<section::Cutting>().is_on()
+}
+
+/// Where the section goes through the world.
+#[cfg(test)]
+pub(crate) fn cut_plane(world: &World) -> Option<impl PartialEq + std::fmt::Debug + use<>> {
+    world.resource::<section::Plane>().by
 }
 
 /// Turn the turret `traverse` degrees to the left and the gun `elevation` up.

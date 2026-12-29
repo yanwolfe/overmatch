@@ -11,7 +11,7 @@
 //   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa, labelled
 //   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1
 //   dust.colour_srgb     the lifted soil's albedo, sRGB, each channel 0..1
-//   dust.damp_albedo     what is left of that albedo when the soil is damp, 0..1, labelled
+//   dust.damp_albedo     what is left of that albedo where the soil is wet, 0..1, labelled
 //   strike.lifted        the share of a round's strike read this ground throws, 0..1, labelled
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
 //   sticks               how much of this ground, wet, stays on what drives over it, 0..1, labelled
@@ -48,7 +48,7 @@
             dust: (
                 erodibility: 0.1,
                 colour_srgb: (0.62, 0.61, 0.58),
-                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: broken paving is as dry as its dust")),
+                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: broken paving is as dry as its dust; a strike alone asks, for paving does not stick to a tank")),
             ),
             strike: (
                 lifted: (0.1, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: intact paving gives up little")),

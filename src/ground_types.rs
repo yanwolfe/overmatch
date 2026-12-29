@@ -101,7 +101,7 @@ pub(crate) struct DustResponse {
     /// The lifted soil's albedo, sRGB, each channel 0..=1: the colour of the ground's own fines,
     /// which the key light lights like the ground they came from.
     pub(crate) colour_srgb: [f32; 3],
-    /// What is left of that albedo when the soil is damp, 0..=1, as it is below the surface.
+    /// What is left of that albedo where the soil is wet, 0..=1: below the surface, and on a tank fresh from it.
     pub(crate) damp_albedo: Labelled<f32>,
 }
 

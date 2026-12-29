@@ -202,13 +202,14 @@ fn a_drawn_tank_darkens_the_ground_this_frame_stands_it_on() {
         .add_plugins(plugin);
     finish_plugins(&mut app);
     let kind = crate::kind::shipped_kinds().next().expect("a tank ships");
+    let dirt = Dirt::of(kind).soaked(0.5);
     let world = app.world_mut();
     let mut show = |match_tank: bool| {
         let shown = world.resource::<Looks>().view(kind);
         let slot = world.resource_mut::<Slots>().take();
         let index = slot.index();
         let pose = (Transform::default(), Visibility::Inherited);
-        let tank = world.spawn((shown, slot, Dirt::of(kind), pose)).id();
+        let tank = world.spawn((shown, slot, dirt, pose)).id();
         if match_tank {
             world.entity_mut(tank).insert(Tank);
         }
@@ -249,7 +250,9 @@ fn a_drawn_tank_darkens_the_ground_this_frame_stands_it_on() {
     assert!(hull.distance(at) < 1e-3, "the hull's frame: {hull}");
     // Its dirt and its belts lie where the shader looks for them.
     let own = &table[TANKS_AT + slot * TANK_RECORDS..][..TANK_RECORDS];
-    assert_eq!(own[7..GEAR_AT], Dirt::of(kind).lies().map(record));
+    assert!(dirt.wet() > 0.0, "fixture: mud, half of it wet");
+    assert_eq!(own[6][2], dirt.wet().to_bits());
+    assert_eq!(own[7..GEAR_AT], dirt.lies().map(record));
     assert_eq!(own[GEAR_AT..], tank_dirt::gear(kind).map(record));
     let on_turret = found(&table, 3, (stands * turned).transform_point(at));
     assert!(on_turret.distance(at) < 1e-3, "the turret's: {on_turret}");

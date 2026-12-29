@@ -71,11 +71,13 @@ class Shape:
             u, i = np.unique(a.reshape(-1, 9), axis=0, return_inverse=True); self.out[k] = u, i.reshape(-1).astype('u4')
         self.key = tuple((k, u.tobytes(), i.tobytes()) for k, (u, i) in self.out.items()); self.triangles = sum(len(i) // 3 for _, i in self.out.values()); return self
     def loose(self):
-        """how many edges are not met by one running the other way: 0 for closed bodies"""
-        P = np.concatenate([u[i][:, :3] for u, i in self.out.values()]); _, i = np.unique(P, axis=0, return_inverse=True); t = i.reshape(-1, 3).astype('i8'); n = t.max() + 1
-        there = np.concatenate([t[:, k] * n + t[:, (k + 1) % 3] for k in range(3)]); back = (there % n) * n + there // n
-        ids, at = np.unique(np.concatenate([there, back]), return_inverse=True); count = lambda q: np.bincount(q, minlength=len(ids))
-        return int(np.abs(count(at[:len(there)]) - count(at[len(there):])).sum() // 2)
+        """how many edges are not met by one running the other way: 0 where what shines in each way closes by itself, for the game draws and cuts each as one mesh"""
+        def of(u, i):
+            _, c = np.unique(u[i][:, :3], axis=0, return_inverse=True); t = c.reshape(-1, 3).astype('i8'); n = t.max() + 1
+            there = np.concatenate([t[:, k] * n + t[:, (k + 1) % 3] for k in range(3)]); back = (there % n) * n + there // n
+            ids, at = np.unique(np.concatenate([there, back]), return_inverse=True); count = lambda q: np.bincount(q, minlength=len(ids))
+            return int(np.abs(count(at[:len(there)]) - count(at[len(there):])).sum() // 2)
+        return sum(of(u, i) for u, i in self.out.values())
 
 
 def sides(piece):
@@ -378,7 +380,9 @@ def main():
     coated = painted(); got = {p.year: gather(p, game, sheet, coated) for p in packs}; better = sorted({n for _, _, q in got.values() for n in q}); said = figures(sheet['shared'], game)
 
     glb = Glb(); joints = Joints(packs, game, glb)
-    named, count = draw_parts(glb, joints, got, {k: v for p in packs for k, v in p.tank['open'].items()})
+    may_open = {k: v for p in packs for k, v in p.tank['open'].items()}; crew = {g['part'] for p in packs for g in p.tank['meshes'] if g['layer'] == 'crew'}
+    if cut := sorted({*may_open} - crew): BAD.append(f'show.OPEN: {cut} are not of the crew, the one layer that the Garage never cuts')
+    named, count = draw_parts(glb, joints, got, may_open)
     shells, lies = lay_shells(glb, joints, packs[0], racks, sheet['shared']); count |= shells
     parts, cards = entries(say(packs, got, named, shells, said), game, years)
     moves = moving(packs, joints, game)

@@ -87,23 +87,28 @@ pub(crate) fn dust_sources(table: &GroundTypes, weights: Vec4) -> [(f32, [f32; 3
 pub(crate) struct Soil {
     pub(crate) dust: Vec4,
     pub(crate) mud: Vec4,
+    /// The colour of that mud's soil when it is wet, linear, times `mud.w`.
+    pub(crate) wet_mud: Vec3,
 }
 
-/// The soil at world XZ `at`, the one answer to its colour, how wet it is and how much sticks: the dry share
-/// of each ground there gives its dust as readily as a blast lifts it, the wet share its mud as well as it
-/// sticks.
+/// The soil at world XZ `at`, the one answer to its colour, dry and wet, how wet it is and how much sticks:
+/// the dry share of each ground there gives its dust as readily as a blast lifts it, the wet share its mud
+/// as well as it sticks.
 pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil {
     let weights = painted.ground_weights(at);
     let mut soil = Soil {
         dust: Vec4::ZERO,
         mud: Vec4::ZERO,
+        wet_mud: Vec3::ZERO,
     };
     for (ground, share) in slot_grounds(table).into_iter().zip(weights.to_array()) {
         let [r, g, b] = ground.dust.colour_srgb;
-        let colour = Color::srgb(r, g, b).to_linear().to_vec3().extend(1.0) * share;
+        let colour = Color::srgb(r, g, b).to_linear().to_vec3().extend(1.0);
         let wet = ground.holds_water.value;
-        soil.dust += colour * ground.dust.erodibility * (1.0 - wet);
-        soil.mud += colour * ground.sticks.value * wet;
+        let mud = colour * (share * ground.sticks.value * wet);
+        soil.dust += colour * (share * ground.dust.erodibility * (1.0 - wet));
+        soil.mud += mud;
+        soil.wet_mud += mud.truncate() * ground.dust.damp_albedo.value;
     }
     soil
 }
@@ -403,12 +408,17 @@ pub(crate) mod relief_tests;
 mod tests {
     use super::*;
 
-    /// A PLACE IS A MIX OF GROUNDS, and a tank takes up of each by its share, in its own colour, never
-    /// more than it can carry: the shader reads the amount as a share. Mutant: the strongest ground alone,
-    /// which turns a tank's colour at once as it crosses a border.
+    /// A PLACE IS A MIX OF GROUNDS, and a tank takes up of each by its share, in its own colour, dry and
+    /// wet, never more than it can carry: the shader reads the amount as a share. Mutants: the strongest
+    /// ground alone, which turns a tank's colour at once as it crosses a border; one damp share for all, or
+    /// the mean share on the mean colour, either of which draws a wet mix paler than both its soils.
     #[test]
     fn a_tank_takes_up_each_ground_by_its_share() {
-        let table = GroundTypes::load_shipped();
+        // Fixture: a damp share of its own for each ground.
+        let mut table = GroundTypes::load_shipped();
+        for (nth, ground) in table.types.values_mut().enumerate() {
+            ground.dust.damp_albedo.value = 0.15 * (nth + 1) as f32;
+        }
         let on = |mask| soil(&table, &PrintDepths::painted_everywhere(mask), Vec2::ZERO);
         let whole = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(on);
         for one in whole {
@@ -423,6 +433,12 @@ mod tests {
         for lies in [|soil: Soil| soil.dust, |soil: Soil| soil.mud] {
             let shares = lies(whole[0]) * 0.4 + lies(whole[1]) * 0.6;
             assert!(lies(mixed).distance(shares) < 1e-6, "{mixed:?}");
+        }
+        let wet = whole[0].wet_mud * 0.4 + whole[1].wet_mud * 0.6;
+        assert!(mixed.wet_mud.distance(wet) < 1e-6, "{mixed:?}");
+        for (one, ground) in whole.into_iter().zip(slot_grounds(&table)) {
+            let own = one.mud.truncate() * ground.dust.damp_albedo.value;
+            assert!(one.wet_mud.distance(own) < 1e-6, "{one:?}");
         }
     }
 

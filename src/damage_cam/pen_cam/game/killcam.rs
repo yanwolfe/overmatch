@@ -648,7 +648,7 @@ pub(super) fn drive(
         if let Some(plan) = plan {
             rig.exhibits.0.push(Exhibit {
                 plan,
-                servo_deg: report.servo_deg.clone(),
+                stance: report.stance.clone(),
             });
         }
         info!(

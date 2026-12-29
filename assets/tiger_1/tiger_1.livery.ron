@@ -96,5 +96,7 @@
         colour: ("#8C7B62", Taste("tank dirt: a pale loam, the colour of a dry road")),
         dust: (0.2, Taste("tank dirt: ASSUMED: a tank kept clean but driven to the field")),
         mud: (0.12, Taste("tank dirt: ASSUMED: dried mud low on the wheels and in the belts")),
+        damp_albedo: (0.42, Derived("damp soil against dry in visible light: the fine sandy loam of the
+            \"dirt\" row in ground_types.ron, the nearest sourced soil to a loam")),
     ),
 )

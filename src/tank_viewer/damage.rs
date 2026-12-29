@@ -13,7 +13,8 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 
 use super::landing::Landing;
-use super::{Drawn, Thing, Viewed, When, armour, look, section};
+use super::section::Faceless;
+use super::{Drawn, Thing, Viewed, When, armour, look};
 use crate::bake::MeshGeometry;
 use crate::ballistics::box_classes::BoxClasses;
 use crate::battle_mode::Lineup;
@@ -22,7 +23,6 @@ use crate::kind::{Kind, KindId};
 use crate::render_policy::VisualScope;
 use crate::spec::{ComponentSpec, VolumeSpec};
 use crate::tank::loading::Racks;
-use crate::tank_cut::{Cuts, TankCut};
 use crate::warm_up;
 
 mod glass;
@@ -54,6 +54,7 @@ impl Block {
         match &kind.sheet().volumes[node] {
             VolumeSpec::Component(component) if component.crew.is_some() => Self::Crew,
             VolumeSpec::Component(_) => Self::Module,
+            VolumeSpec::PartOf(whole) => Self::of(kind, whole),
             VolumeSpec::MainArmour | VolumeSpec::External => match armour::Class::of(kind, node) {
                 Some(armour::Class::Gear) => Self::Gear,
                 _ => Self::Armour,
@@ -139,7 +140,6 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Startup, forge)
         .add_observer(show_specimens)
         .add_observer(lay);
-    section::wearing::<Glass>(app);
 }
 
 fn forge(
@@ -244,12 +244,12 @@ fn lay(
         let worn = match block {
             Block::Armour | Block::Gear => {
                 let glass = (models.others.get(&*volume.matter)).unwrap_or(&models.glass);
-                for (name, glass) in [("Veil", &models.veil), ("Glass", glass)] {
-                    let worn = MeshMaterial3d(glass.clone());
-                    // Light falls on what stands in it.
-                    let scope = VisualScope::GLOW;
-                    commands.spawn((Name::new(name), piece(None), worn, scope));
-                }
+                // Light falls on what stands in it.
+                let scope = VisualScope::GLOW;
+                let veil = MeshMaterial3d(models.veil.clone());
+                commands.spawn((Name::new("Veil"), piece(None), veil, scope, Faceless));
+                let glass = MeshMaterial3d(glass.clone());
+                commands.spawn((Name::new("Glass"), piece(None), glass, scope));
                 continue;
             }
             Block::Crew => &models.crew,
@@ -270,24 +270,17 @@ fn lay(
     }
 }
 
-/// The glass' specimens for the warm-up, whole and cut. The components' are the armour view's steel's.
+/// The glass' specimens for the warm-up. The components' are the armour view's steel's.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
     meshes: Res<Assets<Mesh>>,
     models: Res<Models>,
-    mut glasses: ResMut<Assets<Glass>>,
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
-    let whole = [&models.veil, &models.glass].map(Handle::clone);
-    let cut = whole.each_ref().map(|glass| {
-        let glass = glasses.get(glass).expect("it is held");
-        glass.cut_by(TankCut::SPECIMEN)
-    });
-    let cut = cut.map(|glass| glasses.add(glass));
     for mesh in glbs.tank_layouts(&meshes) {
-        for glass in whole.iter().chain(&cut) {
+        for glass in [&models.veil, &models.glass] {
             warm_up::show(&mut commands, group, &mesh, glass);
         }
     }

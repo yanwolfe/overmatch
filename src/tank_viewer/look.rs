@@ -112,21 +112,12 @@ pub(super) struct PanelLook {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SectionLook {
-    face: Sourced<Srgb>,
-    faces: Vec<(String, Sourced<Srgb>)>,
+    pub(super) face: Sourced<Srgb>,
+    /// Of what is no steel. Where bodies of two materials share a place the later one's face shows.
+    pub(super) faces: Vec<(String, Sourced<Srgb>)>,
     pub(super) lines_per_metre: Sourced<Positive>,
-    line_width: Sourced<Share>,
+    pub(super) line_width: Sourced<Share>,
     pub(super) lines_share: Sourced<Share>,
-}
-
-impl SectionLook {
-    /// [`crate::tank_cut::TankCut::face`] of what is of `material`.
-    pub(super) fn face(&self, material: Option<&str>) -> Vec4 {
-        let own = (self.faces.iter()).find(|(of, _)| Some(&**of) == material);
-        let face = own.map_or(self.face.0, |(_, face)| face.0);
-        let face = colour(face, 1.0).to_linear().to_vec3();
-        face.extend(self.line_width.0.0)
-    }
 }
 
 #[derive(Deserialize)]

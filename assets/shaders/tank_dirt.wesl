@@ -240,11 +240,9 @@ fn dirtied(clean: Face, slot: u32, lies: Lies, level: f32) -> Face {
             fine.w + 0.35 * broad.w - (0.62 - 0.62 * flung))
         * step(0.01, flung) * (1.0 - lies.rubbed);
     let covers = max(coat, drops * 0.9);
-    let depth = saturate((thick + 0.55 * fine.w + 0.05) * 1.25) * coat;
-    // Where it lies thin it dries first.
-    let wet = smoothstep(0.05, 0.95, contact_table.tanks[slot].wet * 1.35 - 1.15 * (1.0 - depth));
-    let shade = mix(mix(1.7, 0.95, saturate(depth * 1.4)), mix(1.15, 0.8, depth), wet);
-    out.albedo = mix(out.albedo, mud.rgb * shade * (1.0 + 0.22 * broad.w + 0.22 * fine.w), covers);
+    // A film dries with the clods: how thick it lies says nothing of its water.
+    let wet = contact_table.tanks[slot].wet;
+    out.albedo = mix(out.albedo, mud.rgb * (1.0 + 0.22 * broad.w + 0.22 * fine.w), covers);
     out.roughness = mix(out.roughness, mix(0.95, 0.28 + 0.24 * saturate(0.5 + 0.9 * fine.w), wet), covers);
     out.metallic *= 1.0 - covers;
     // An F0 of 0.03: water and wet earth.

@@ -1,15 +1,23 @@
-// s9_breech_and_loader: the turret traversed 30 degrees: an 88 through its side knocks out the breech (142 of 142 HP taken) and the gunner station (30 of 30 HP taken), empties the HP pools of three stowed shells, and leaves the loader station (24.7 of 30 HP taken) and two more shells reduced
+// s9_breech_and_loader: the turret traversed 30 degrees: an 88 through its side stops in the breech and knocks it out (142 of 142 HP taken), with the gunner and loader stations (30 of 30 HP taken each); it empties the HP pools of three stowed shells and leaves two more reduced
 // Recorded by the real march from `scenarios.ron` (`ballistics::pen_cam`); do not edit.
 // Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
 (
     synthetic: false,
     vehicle: Some("tiger_1/1942"),
-    servo_deg: {
-        "Hull_MG_Pitch": 0.0,
-        "Hull_MG_Yaw": 0.0,
-        "Main_Gun_Pitch": 0.0,
-        "Turret_Yaw": 30.000002,
-    },
+    stance: (
+        servo_deg: {
+            "Hull_MG_Pitch": 0.0,
+            "Hull_MG_Yaw": 0.0,
+            "Main_Gun_Pitch": 0.0,
+            "Turret_Yaw": 30.000002,
+        },
+        recoil_m: {
+            "Coax_MG_Recoil": 0.0,
+            "Hull_MG_Recoil": 0.0,
+            "Main_Gun_Recoil": 0.0,
+        },
+        open_blocks: [],
+    ),
     round: "88mm_AP",
     shooter: Some((
         name: "Fixture Gunner",
@@ -42,25 +50,14 @@
             class: Main,
             factor: 1000.00006,
         ),
-        (
-            name: "Turret_Side",
-            t: 0.007572986,
-            entry: (0.33703232, 2.1529765, 1.1504183),
-            exit: None,
-            chord_mm: 0.0,
-            steel_equiv_mm: 0.0,
-            cost_mm: 0.0,
-            class: Main,
-            factor: 0.0,
-        ),
     ],
     ricochets: [
         (
-            t: 0.0020085084,
-            point: (-0.2463808, 2.1492376, 0.05000019),
-            normal: (-0.8660097, 0.0019284259, 0.5000235),
+            t: 0.0022644657,
+            point: (-0.16829777, 2.149222, 0.05000019),
+            normal: (-0.8660253, 0.0, 0.50000006),
             incoming: (1.0, -0.00020305306, 0.0),
-            outgoing: (0.5000271, 0.002933811, 0.8660048),
+            outgoing: (0.5, -0.00040610603, 0.8660253),
             volume: "Breech",
         ),
     ],
@@ -78,12 +75,24 @@
             point: (-1.1229601, 2.149416, 0.05000019),
         ),
         (
-            t: 0.0020085084,
-            point: (-0.29834366, 2.1492481, 0.05000019),
+            t: 0.0020747925,
+            point: (-0.269166, 2.1492424, 0.05000019),
         ),
         (
-            t: 0.007572986,
-            point: (0.31408215, 2.1528416, 1.110671),
+            t: 0.0021908125,
+            point: (-0.22012997, 2.1492324, 0.05000019),
+        ),
+        (
+            t: 0.0022644657,
+            point: (-0.19029236, 2.1492262, 0.05000019),
+        ),
+        (
+            t: 0.0022644657,
+            point: (-0.19029236, 2.1492262, 0.05000019),
+        ),
+        (
+            t: 0.0024994793,
+            point: (-0.17839241, 2.1492167, 0.070613384),
         ),
     ],
     spall: [
@@ -99,35 +108,27 @@
             strength: 246124.9,
             fragments: [
                 (
-                    end: (-0.2721491, 2.1493292, 0.0053658485),
+                    end: (-0.27481556, 2.1493292, 0.0055060387),
                     strength: 204696.3,
                     hits: [
                         (
-                            volume: "Gunner",
-                            damage: 6396.7593,
-                        ),
-                        (
                             volume: "Breech",
                             damage: 6396.7593,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.3305273, 2.0958686, -0.09549761),
+                    end: (-0.259799, 2.0910888, -0.10848379),
                     strength: 199630.98,
                     hits: [
                         (
-                            volume: "Gunner",
-                            damage: 6238.4683,
-                        ),
-                        (
                             volume: "Breech",
                             damage: 6238.4683,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.29322147, 2.2551928, -0.03152466),
+                    end: (-0.21954536, 2.264585, -0.038764),
                     strength: 194578.4,
                     hits: [
                         (
@@ -141,7 +142,7 @@
                     ],
                 ),
                 (
-                    end: (-0.2553196, 2.0456429, 0.03494644),
+                    end: (1.0733261, 1.8867321, 0.011894226),
                     strength: 189536.86,
                     hits: [
                         (
@@ -149,19 +150,15 @@
                             damage: 5923.027,
                         ),
                         (
-                            volume: "Breech",
+                            volume: "Loader",
                             damage: 5923.027,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.3698368, 2.1724443, -0.16389465),
+                    end: (-0.30278492, 2.1744947, -0.1829381),
                     strength: 184504.53,
                     hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 5765.7666,
-                        ),
                         (
                             volume: "Breech",
                             damage: 5765.7666,
@@ -169,7 +166,7 @@
                     ],
                 ),
                 (
-                    end: (-0.21996117, 2.2405796, 0.09541893),
+                    end: (-0.13974571, 2.2486777, 0.099453926),
                     strength: 179479.44,
                     hits: [
                         (
@@ -191,23 +188,15 @@
                             damage: 5451.856,
                         ),
                         (
-                            volume: "Loader",
-                            damage: 5451.856,
-                        ),
-                        (
                             volume: "Shell_44",
                             damage: 5451.856,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.34285736, 2.3067703, -0.11768961),
+                    end: (-0.2736969, 2.3207207, -0.13255644),
                     strength: 169441.98,
                     hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 5295.062,
-                        ),
                         (
                             volume: "Breech",
                             damage: 5295.062,
@@ -215,7 +204,7 @@
                     ],
                 ),
                 (
-                    end: (-0.18606472, 2.0740466, 0.15474844),
+                    end: (-0.102422714, 2.0673175, 0.16410017),
                     strength: 164424.55,
                     hits: [
                         (
@@ -229,13 +218,9 @@
                     ],
                 ),
                 (
-                    end: (-0.39468575, 2.0768127, -0.20650959),
+                    end: (-0.2235241, 2.0597491, -0.26679564),
                     strength: 159404.11,
                     hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 4981.3784,
-                        ),
                         (
                             volume: "Breech",
                             damage: 4981.3784,
@@ -243,15 +228,11 @@
                     ],
                 ),
                 (
-                    end: (-0.24421787, 2.3600497, 0.05296135),
+                    end: (0.76934433, 2.6030002, 0.05637741),
                     strength: 154377.33,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 4824.2915,
-                        ),
-                        (
-                            volume: "Breech",
                             damage: 4824.2915,
                         ),
                     ],
@@ -271,13 +252,9 @@
                     ],
                 ),
                 (
-                    end: (-0.40138435, 2.2587113, -0.2188816),
+                    end: (-0.27105618, 2.278452, -0.26744556),
                     strength: 144289.4,
                     hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 4509.044,
-                        ),
                         (
                             volume: "Breech",
                             damage: 4509.044,
@@ -285,7 +262,7 @@
                     ],
                 ),
                 (
-                    end: (-0.14338589, 2.2116985, 0.22815847),
+                    end: (-0.056293488, 2.217236, 0.24399853),
                     strength: 139219.27,
                     hits: [
                         (
@@ -302,10 +279,6 @@
                     end: (1.0134954, 1.581768, -0.58528614),
                     strength: 134124.56,
                     hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 4191.3926,
-                        ),
                         (
                             volume: "Shell_40",
                             damage: 4191.3926,
@@ -337,13 +310,9 @@
                     ],
                 ),
                 (
-                    end: (-0.43592167, 2.138945, -0.27818108),
+                    end: (-0.31246948, 2.1370635, -0.33715105),
                     strength: 118624.76,
                     hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 3707.0237,
-                        ),
                         (
                             volume: "Breech",
                             damage: 3707.0237,
@@ -351,15 +320,11 @@
                     ],
                 ),
                 (
-                    end: (-0.16733646, 2.3874059, 0.18602228),
+                    end: (0.69836044, 2.6030002, 0.30924463),
                     strength: 113357.24,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3542.4138,
-                        ),
-                        (
-                            volume: "Breech",
                             damage: 3542.4138,
                         ),
                     ],
@@ -379,29 +344,16 @@
                     ],
                 ),
                 (
-                    end: (-0.39820862, 2.3690214, -0.21379185),
+                    end: (0.35849857, 2.5983095, -0.4892149),
                     strength: 102599.78,
-                    hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 3206.2432,
-                        ),
-                        (
-                            volume: "Breech",
-                            damage: 3206.2432,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
-                    end: (-0.08622837, 2.097001, 0.3275857),
+                    end: (0.964962, 2.0438552, 0.60904217),
                     strength: 97076.72,
                     hits: [
                         (
                             volume: "Gunner",
-                            damage: 3033.6475,
-                        ),
-                        (
-                            volume: "Breech",
                             damage: 3033.6475,
                         ),
                     ],
@@ -409,12 +361,7 @@
                 (
                     end: (1.4899998, 1.522604, -1.1420345),
                     strength: 91428.36,
-                    hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 2857.1362,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (0.009785652, 2.6030002, 0.02862215),
@@ -435,13 +382,17 @@
                             damage: 2488.391,
                         ),
                         (
+                            volume: "Loader",
+                            damage: 2488.391,
+                        ),
+                        (
                             volume: "Shell_49",
                             damage: 2488.391,
                         ),
                     ],
                 ),
                 (
-                    end: (-0.4561243, 2.2414947, -0.31360626),
+                    end: (-0.3486128, 2.2563405, -0.37222958),
                     strength: 73385.336,
                     hits: [
                         (
@@ -453,12 +404,7 @@
                 (
                     end: (0.95446014, 2.519661, 0.6290741),
                     strength: 66820.66,
-                    hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 2088.1455,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (1.0345345, 1.2294059, -0.5735216),
@@ -473,12 +419,7 @@
                 (
                     end: (-0.1107111, 2.5976949, -0.22309828),
                     strength: 52205.813,
-                    hits: [
-                        (
-                            volume: "Gunner",
-                            damage: 1631.4316,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (1.0129795, 1.7005234, 0.6748848),
@@ -495,46 +436,379 @@
                     ],
                 ),
                 (
-                    end: (-0.47285366, 2.0653353, -0.34181166),
+                    end: (0.4690876, 1.9435105, -0.9095092),
                     strength: 33356.1,
-                    hits: [
-                        (
-                            volume: "Breech",
-                            damage: 1042.3782,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (0.00863266, 2.6030002, 0.21953869),
                     strength: 18068.22,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Gunner",
+                            damage: 564.6319,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        (
+            t: 0.0021908118,
+            origin: (-0.22012615, 2.1692677, 0.015298367),
+            axis: (0.86602545, -0.00011723274, 0.5),
+            field: (
+                law: Ball,
+                ratio: 2.2649755,
+            ),
+            half_angle_deg: 26.2,
+            strength: 18149.652,
+            fragments: [
+                (
+                    end: (-0.16897202, 2.1692605, 0.048832417),
+                    strength: 15094.639,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 471.70746,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.17598915, 2.1660075, 0.03667879),
+                    strength: 14721.115,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 460.03485,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.1718111, 2.1763911, 0.04391575),
+                    strength: 14348.529,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 448.39154,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.16641045, 2.1614003, 0.053269386),
+                    strength: 13976.757,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 436.77365,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.17964363, 2.1705375, 0.030349731),
+                    strength: 13605.665,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 425.17703,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.16017437, 2.1770592, 0.06407118),
+                    strength: 13235.106,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 413.59708,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.17515087, 2.1591659, 0.038131237),
+                    strength: 12864.921,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 402.02878,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.17725086, 2.1785312, 0.034493923),
+                    strength: 12494.929,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 390.46652,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.15227222, 2.1618934, 0.07775736),
+                    strength: 12124.935,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 378.9042,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.18159676, 2.1654816, 0.026965141),
+                    strength: 11754.719,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 367.33496,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.16470528, 2.18578, 0.056221962),
+                    strength: 11384.036,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 355.75113,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.16704845, 2.152082, 0.052164555),
+                    strength: 11012.612,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 344.14413,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.18211842, 2.1748738, 0.026062965),
+                    strength: 10640.137,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 332.50427,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.13868237, 2.1766753, 0.101296425),
+                    strength: 10266.256,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 320.8205,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.18005371, 2.1584277, 0.02963829),
+                    strength: 9890.564,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 309.08014,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.1745987, 2.1859474, 0.03908682),
+                    strength: 9512.599,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 297.2687,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.14651203, 2.147407, 0.087733746),
+                    strength: 9131.816,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 285.36926,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.18443298, 2.1687675, 0.022053719),
+                    strength: 8747.583,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 273.36197,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.14713669, 2.1944327, 0.086652756),
+                    strength: 8359.148,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 261.2234,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.17335415, 2.1494126, 0.041242123),
+                    strength: 7965.61,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 248.92531,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.18190002, 2.180604, 0.026440144),
+                    strength: 7565.875,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 236.4336,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.106946945, 2.1604362, 0.15626287),
+                    strength: 7158.5957,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 223.70612,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.18400383, 2.1612153, 0.022797108),
+                    strength: 6742.076,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 210.68988,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.16652966, 2.1955156, 0.05306244),
+                    strength: 6314.1445,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 197.31702,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.15428925, 2.1375885, 0.07426357),
+                    strength: 5871.937,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 183.49803,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.18566132, 2.173483, 0.019926071),
+                    strength: 5411.5547,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 169.11108,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.10044384, 2.2025094, 0.16752768),
+                    strength: 4927.4644,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 153.98326,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.17979908, 2.1516714, 0.030080318),
+                    strength: 4411.358,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 137.85493,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.17918873, 2.188035, 0.03113699),
+                    strength: 3849.742,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 120.304436,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.090898514, 2.1263905, 0.18406057),
+                    strength: 3217.8994,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 100.55936,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.1865797, 2.165536, 0.018335342),
+                    strength: 2459.7334,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 76.86667,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.14571285, 2.2108169, 0.089118004),
+                    strength: 1332.3801,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 41.63688,
+                        ),
+                    ],
                 ),
             ],
         ),
     ],
     end: Rest(
-        volume: "Turret_Side",
+        volume: "Breech",
     ),
     doses: [
         (
             volume: "Breech",
-            line: 247.04756,
-            field: 200.29037,
+            line: 326.38342,
+            field: 169.74173,
             taken: 142000,
-            entered: Some((-0.2463808, 2.1492376, 0.05000019)),
+            entered: Some((-0.269166, 2.1492424, 0.05000019)),
         ),
         (
             volume: "Gunner",
-            line: 109.61278,
-            field: 291.28528,
+            line: 51.878292,
+            field: 168.32184,
             taken: 30000,
-            entered: Some((-0.8191967, 2.149354, 0.05000019)),
+            entered: Some((-0.6855068, 2.1493268, 0.05000019)),
         ),
         (
             volume: "Loader",
             line: 0.0,
-            field: 24.734715,
-            taken: 24735,
+            field: 31.9692,
+            taken: 30000,
             entered: None,
         ),
         (
@@ -583,6 +857,12 @@
         (
             t: 0.0001352008,
             volume: "Gunner",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.0001352008,
+            volume: "Loader",
             state: Lost,
             function: None,
         ),

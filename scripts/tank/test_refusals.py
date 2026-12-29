@@ -137,6 +137,7 @@ COVERAGE = {
     ),
     "build.open-sky-stale": (BUILD, "test_a_picture_of_a_tank_that_stood_otherwise_refuses"),
     "build.edges-stale": (BUILD, "test_edges_of_another_model_refuse"),
+    "build.uncuttable": (BUILD, "test_a_mesh_no_section_can_cut_refuses"),
 }
 
 #: `id: "L2.SOMETHING"` in a Rust `Check { … }` initialiser.

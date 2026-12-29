@@ -1,67 +1,74 @@
 //! The section view: a plane that comes in from one side of the tank and takes away what closes it in, its
 //! armour, fittings, running gear and ammunition stowage, every piece of the armour view and all that the damage
 //! model view lets the player look through. All else stands whole behind it.
+//!
+//! What the plane goes through is cut, not hidden: a body's own mesh is put by ([`Cut`]) and [`Piece`]s of it are
+//! drawn in its place, what stays of it ([`cut`]) and the face cut into it ([`face`]). They are its children, so they
+//! move, hide and take light as it does.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::{NoAutoAabb, VisibilityClass};
+use bevy::ecs::change_detection::Tick;
+use bevy::ecs::query::QueryData;
 use bevy::gltf::GltfMaterialName;
 use bevy::math::Affine3A;
+use bevy::mesh::{MeshTag, VertexAttributeValues};
 use bevy::prelude::*;
-use bevy::render::storage::ShaderBuffer;
+use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on};
 
-use super::look;
+use super::damage::Glass;
 use super::moving::Joint;
-use super::{Drawn, Opening, Viewed, When, inside};
+use super::{Drawn, Opening, Viewed, When, inside, look};
 use crate::kind::Kind;
-use crate::kind::livery::WornPaint;
 use crate::kind::words::Layer;
 use crate::render_policy::VisualScope;
-use crate::tank_cut::{CutMaterial, Cuts, TankCut};
 use crate::tank_surface::TankSurfaceMaterial;
-use crate::terrain_shadow::TerrainShadow;
 use crate::track::belt_draw::{self, BeltMaterial};
+use crate::track::link_view::{BeltFrames, ShoeBelt};
 use crate::warm_up;
+
+mod cut;
+mod face;
+
+pub(super) use cut::CutPlane;
+use cut::{Face, Stays, Step};
+use face::{Faces, Worn};
 
 /// Resolution: so far off the tank the plane stands before it comes in and once it is through, metres, so that
 /// no face of the tank lies in it.
 const CLEAR: f32 = 0.02;
 
-/// What the section goes through wears its cut copy.
+/// What the section goes through is cut.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Sectioned;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<CutMaterial>::default())
-        .init_resource::<Plane>()
+    app.init_resource::<Plane>()
+        .init_resource::<Cutting>()
+        .add_systems(Startup, face::forge)
         .add_observer(show_specimens)
         .add_systems(
             SpawnScene,
-            lay.in_set(Sectioned).after(inside::Stowed).run_if(opens),
-        );
-    wearing::<TankSurfaceMaterial>(app);
-    wearing::<BeltMaterial>(app);
-    wearing::<StandardMaterial>(app);
-}
-
-pub(super) fn wearing<M: Cuts>(app: &mut App) {
-    app.insert_resource(Copies::<M>(HashMap::new()))
-        .add_systems(
-            SpawnScene,
-            wear::<M>.in_set(Sectioned).after(lay).run_if(opens),
+            (
+                lay.after(inside::Stowed).run_if(opens),
+                // Of what is shown, where it stands now.
+                cut_up.after(lay).after(super::show).in_set(Sectioned),
+            ),
         );
 }
 
-/// The player moved the plane or painted the tank, a mesh has come, or the tank has gone and all that was cut
-/// of it is let go.
+/// The player moved the plane, a mesh has come, or the tank has gone.
 fn opens(
     opening: Res<Opening>,
     landed: Query<(), Added<Drawn>>,
-    painted: Query<(), (With<Viewed>, Changed<WornPaint>)>,
     mut gone: RemovedComponents<Viewed>,
 ) -> bool {
     let gone = gone.read().count() > 0;
-    gone || opening.is_changed() || !landed.is_empty() || !painted.is_empty()
+    gone || opening.is_changed() || !landed.is_empty()
 }
 
 /// Where the player has the plane.
@@ -107,25 +114,20 @@ impl Side {
     }
 }
 
-/// The plane in the world; `None` while it takes nothing away.
+/// The plane in the world.
 #[derive(Resource, Default, PartialEq)]
-pub(super) struct Plane(pub(super) Option<TankCut>);
+pub(super) struct Plane {
+    /// `None` while it takes nothing away.
+    pub(super) by: Option<CutPlane>,
+    /// The way across the lines on a cut face, as long as there are lines to a metre.
+    lines: Vec3,
+}
 
 /// Where a mesh lies along `out`, from its near end to its far one.
 fn span(out: Vec3, stands: Affine3A, bounds: &Aabb) -> (f32, f32) {
     let middle = out.dot(stands.transform_point3a(bounds.center).into());
     let half = bounds.relative_radius(&out.into(), &stands.matrix3);
     (middle - half, middle + half)
-}
-
-impl Plane {
-    /// Whether it leaves anything of a cut mesh.
-    pub(super) fn leaves(&self, stands: &GlobalTransform, bounds: &Aabb) -> bool {
-        let Some(cut) = self.0 else {
-            return true;
-        };
-        span(cut.plane.truncate(), stands.affine(), bounds).0 < cut.plane.w
-    }
 }
 
 /// Lay the plane, its way as long as the armour and running gear of the tank's own model reach with everything
@@ -141,7 +143,7 @@ fn lay(
 ) {
     let Section { from, depth } = opening.section;
     let Some((root, kind)) = tanks.iter().next().filter(|_| depth > 0.0) else {
-        plane.set_if_neq(Plane(None));
+        plane.set_if_neq(Plane::default());
         return;
     };
     let tank = poses.compute_global_transform(root);
@@ -167,29 +169,36 @@ fn lay(
     let Some((near, far)) = reach else {
         return; // The tank has not landed yet.
     };
-    let look = &look::get().section;
     let (across, up) = from.out().any_orthonormal_pair();
-    let lines = tank.rotation() * (across + up).normalize() * look.lines_per_metre.0.0;
-    plane.set_if_neq(Plane(Some(TankCut {
-        plane: out.extend((far + CLEAR).lerp(near - CLEAR, depth)),
-        face: look.face(None),
-        lines: lines.extend(look.lines_share.0.0),
-    })));
+    let lines = look::get().section.lines_per_metre.0.0;
+    plane.set_if_neq(Plane {
+        by: Some(CutPlane {
+            out: *out,
+            at: (far + CLEAR).lerp(near - CLEAR, depth),
+        }),
+        lines: tank.rotation() * (across + up).normalize() * lines,
+    });
 }
 
-/// On a mesh the section goes through, while there is one.
+/// On a body the plane takes something of, in place of its own mesh.
 #[derive(Component)]
-// The mouse finds the inside of a cut plate as it finds its outside.
-#[require(RayCastBackfaces)]
-pub(super) struct Cut;
+pub(super) struct Cut {
+    whole: Handle<Mesh>,
+    /// What is drawn of it; none of one that is all away.
+    pub(super) pieces: Vec<Entity>,
+}
 
-/// On a mesh that wears a cut copy: its own material.
+/// On what is drawn of a cut body, its child.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Piece {
+    Kept,
+    /// It hides what is behind it, whatever its body does.
+    Face,
+}
+
+/// On what another body in its very place shows the cut face of.
 #[derive(Component)]
-struct Whole<M: Material>(Handle<M>);
-
-/// The cut copy of each material that a cut mesh wears, and its cut face.
-#[derive(Resource)]
-struct Copies<M: Cuts>(HashMap<AssetId<M>, (Handle<M::Copy>, Vec4)>);
+pub(super) struct Faceless;
 
 /// Whether a mesh closes the tank in. A shell does not: it lies in what does.
 fn closes_in(drawn: &Drawn, kind: &Kind) -> bool {
@@ -203,141 +212,377 @@ fn closes_in(drawn: &Drawn, kind: &Kind) -> bool {
     shell.is_none() && drawn.part(kind).is_some_and(|part| part.is_in(&closing))
 }
 
-/// Dress what the plane goes through in cut copies, or in its own again.
-fn wear<M: Cuts>(
-    plane: Res<Plane>,
-    tanks: Query<&Kind, With<Viewed>>,
-    uncut: Query<
-        (
-            Entity,
-            &Drawn,
-            &MeshMaterial3d<M>,
-            Option<&GltfMaterialName>,
-        ),
-        Without<Cut>,
-    >,
-    cut: Query<(Entity, &Whole<M>)>,
-    mut copies: ResMut<Copies<M>>,
-    // A copy may be of the very type it is a copy of.
-    mut materials: ParamSet<(Res<Assets<M>>, ResMut<Assets<M::Copy>>)>,
-    mut commands: Commands,
-) {
-    let (Some(by), Some(kind)) = (plane.0, tanks.iter().next()) else {
-        for (mesh, whole) in &cut {
-            (commands.entity(mesh))
-                .remove::<(Cut, RayCastBackfaces, Whole<M>, MeshMaterial3d<M::Copy>)>()
-                .insert(MeshMaterial3d(whole.0.clone()));
+#[derive(QueryData)]
+struct Body {
+    entity: Entity,
+    drawn: &'static Drawn,
+    shown: &'static Visibility,
+    mesh: AnyOf<(&'static Mesh3d, &'static Cut)>,
+    /// None on a mesh of the inside in the frame it lands in.
+    bounds: Option<&'static Aabb>,
+    matter: Option<&'static GltfMaterialName>,
+    belt: Option<(&'static ShoeBelt, Ref<'static, BeltFrames>)>,
+    is_painted: Has<MeshMaterial3d<TankSurfaceMaterial>>,
+    is_faceless: Has<Faceless>,
+}
+
+impl BodyItem<'_, '_> {
+    fn whole(&self) -> &Handle<Mesh> {
+        match self.mesh {
+            (_, Some(cut)) => &cut.whole,
+            (Some(mesh), _) => &mesh.0,
+            (None, None) => unreachable!("`AnyOf` finds one of the two"),
         }
-        copies.0.clear();
-        return;
-    };
-    let mut worn: HashSet<_> = cut.iter().map(|(_, whole)| whole.0.id()).collect();
-    let closing = (uncut.iter()).filter(|(_, drawn, ..)| closes_in(drawn, kind));
-    for (mesh, _, material, name) in closing {
-        worn.insert(material.id());
-        let (copy, _) = (copies.0.entry(material.id()))
-            .or_insert_with(|| {
-                let face = look::get().section.face(name.map(|name| &**name));
-                (materials.p1().reserve_handle(), face)
-            })
-            .clone();
-        (commands.entity(mesh))
-            .remove::<MeshMaterial3d<M>>()
-            .insert((Cut, Whole(material.0.clone()), MeshMaterial3d(copy)));
-    }
-    // What the year before wore goes with it.
-    copies.0.retain(|whole, _| worn.contains(whole));
-    let wholes = materials.p0();
-    let made: Vec<_> = (copies.0.iter())
-        .map(|(&whole, &(ref copy, face))| {
-            let whole = wholes.get(whole).expect("a mesh that is cut holds its own");
-            (copy.id(), whole.cut_by(TankCut { face, ..by }))
-        })
-        .collect();
-    let mut cut = materials.p1();
-    for (id, copy) in made {
-        cut.insert(id, copy).expect("its handle is held here");
     }
 }
 
-/// The specimens for the warm-up: a cut copy of all a tank and its inside are drawn in.
+/// How the plane and a body stand to each other, and when a belt's links were last laid.
+type Stand = (CutPlane, Affine3A, Option<Tick>);
+
+/// The cutting, which goes on beside the frames: a plane along a belt takes longer than one lasts.
+#[derive(Resource, Default)]
+pub(super) struct Cutting {
+    /// How each body stood in the cut that is shown.
+    stood: HashMap<Entity, Stand>,
+    /// Each mesh the plane has gone through, where a task can read it.
+    whole: HashMap<AssetId<Mesh>, Arc<Mesh>>,
+    /// The next cut: all that has moved since the one that is shown.
+    next: Option<Task<Vec<(Entity, Stand, Made)>>>,
+}
+
+#[cfg(test)]
+impl Cutting {
+    pub(super) fn is_on(&self) -> bool {
+        self.next.is_some()
+    }
+}
+
+/// What becomes of a body.
+enum Made {
+    Whole,
+    Nothing,
+    Part {
+        kept: Box<Mesh>,
+        face: Option<(Box<Mesh>, Handle<StandardMaterial>)>,
+    },
+}
+
+/// A body the plane may go through.
+struct Job {
+    by: CutPlane,
+    mesh: Arc<Mesh>,
+    stands: Affine3A,
+    /// Where each link of a belt lies in the world.
+    links: Option<Vec<Affine3A>>,
+    is_painted: bool,
+    /// How its face is drawn, and [`Plane::lines`].
+    face: Option<(Worn, Vec3)>,
+}
+
+impl Job {
+    fn run(self) -> Made {
+        let places = (self.mesh.attribute(Mesh::ATTRIBUTE_POSITION))
+            .and_then(VertexAttributeValues::as_float3)
+            .expect("a drawn mesh has places");
+        let links = match self.mesh.attribute(belt_draw::ATTRIBUTE_RECORD) {
+            Some(VertexAttributeValues::Uint32(links)) => &links[..],
+            _ => &[],
+        };
+        let places: Vec<Vec3> = match &self.links {
+            None => (places.iter())
+                .map(|&at| self.stands.transform_point3(at.into()))
+                .collect(),
+            Some(stand) => (places.iter().zip(links))
+                .map(|(&at, &link)| stand[link as usize].transform_point3(at.into()))
+                .collect(),
+        };
+        let kept = match cut::cut(&self.mesh, &places, self.by) {
+            Stays::Whole => return Made::Whole,
+            Stays::Nothing => return Made::Nothing,
+            Stays::Part(kept) => *kept,
+        };
+        let face = self.face.and_then(|(worn, lines)| {
+            // A belt's shoes are a body each, and their triangles lie shoe after shoe.
+            let link = |step: &Step| links.get(step.by as usize);
+            let faces: Vec<Face> = (kept.rim.chunk_by(|one, next| link(one) == link(next)))
+                .map(|rim| Face::within(rim, self.by))
+                .filter(|face| !face.triangles.is_empty())
+                .collect();
+            // Between two shells of one mesh the plane meets no steel.
+            (!faces.is_empty()).then(|| {
+                let mesh = face::mesh(&faces, self.by, worn.over, self.stands, lines);
+                (Box::new(mesh), worn.material)
+            })
+        });
+        let mut kept = if self.is_painted {
+            kept.numbered()
+        } else {
+            kept.mesh
+        };
+        if self.links.is_some() {
+            // Its vertices lie where no shoe does, and the mouse must not find them there.
+            kept.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        }
+        Made::Part {
+            kept: Box::new(kept),
+            face,
+        }
+    }
+}
+
+/// Cut what the player sees that closes the tank in, wherever the plane or a body has moved. A cut is put in place whole,
+/// and the one before it stays until then, so that no two bodies ever show two depths. Only what the player has not seen
+/// cut yet is waited for.
+fn cut_up(
+    (plane, faces): (Res<Plane>, Res<Faces>),
+    tanks: Query<(&Kind, &Visibility), With<Viewed>>,
+    bodies: Query<Body>,
+    // In the frame a tank lands in no `GlobalTransform` of its is right yet.
+    poses: TransformHelper,
+    mut cutting: ResMut<Cutting>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    let (Some(by), Some((kind, tank))) = (plane.by, tanks.iter().next()) else {
+        if plane.is_changed() {
+            for body in bodies.iter().filter(|body| body.mesh.1.is_some()) {
+                put(&mut commands, &body, Made::Whole, &mut meshes);
+            }
+            *cutting = Cutting::default();
+        }
+        return;
+    };
+    let Cutting { stood, whole, next } = &mut *cutting;
+    let is_shown = |body: &BodyItem| match body.shown {
+        Visibility::Visible => true,
+        Visibility::Hidden => false,
+        Visibility::Inherited => *tank != Visibility::Hidden,
+    };
+    let shown: Vec<_> = (bodies.iter())
+        .filter(|body| is_shown(body) && closes_in(body.drawn, kind))
+        .collect();
+    let there: HashSet<Entity> = shown.iter().map(|body| body.entity).collect();
+    stood.retain(|body, _| there.contains(body));
+    whole.retain(|mesh, _| meshes.contains(*mesh));
+    let is_new = shown.iter().any(|body| !stood.contains_key(&body.entity));
+    if is_new {
+        *next = None;
+    } else if let Some(task) = next.take_if(|task| task.is_finished()) {
+        let done = block_on(task);
+        put_all(&mut commands, &bodies, done, stood, &mut meshes);
+    } else if next.is_some() {
+        return;
+    }
+    let (mut done, mut jobs) = (Vec::new(), Vec::new());
+    for body in shown {
+        let stands = poses.compute_global_transform(body.entity);
+        let stands = stands.expect("it hangs in the tank on view").affine();
+        let laid = body.belt.as_ref().map(|(_, frames)| frames.last_changed());
+        let stand = (by, stands, laid);
+        if stood.get(&body.entity) == Some(&stand) {
+            continue;
+        }
+        let made = match body.bounds.map(|bounds| span(by.out, stands, bounds)) {
+            Some((_, far)) if far < by.at => Made::Whole,
+            Some((near, _)) if near >= by.at => Made::Nothing,
+            _ => {
+                let mesh = (whole.entry(body.whole().id())).or_insert_with(|| {
+                    Arc::new(match &body.belt {
+                        Some((belt, frames)) => belt_draw::readable(belt, frames.count(), &meshes),
+                        None => {
+                            let mesh = meshes.get(body.whole());
+                            mesh.expect("what is drawn is loaded").clone()
+                        }
+                    })
+                });
+                let links = body.belt.as_ref().map(|(_, frames)| {
+                    let links = 0..frames.count();
+                    links.map(|link| stands * frames.pose(link)).collect()
+                });
+                let worn = || faces.of(body.matter.map(|name| &**name));
+                let job = Job {
+                    by,
+                    mesh: mesh.clone(),
+                    stands,
+                    links,
+                    is_painted: body.is_painted,
+                    face: (!body.is_faceless).then(|| (worn(), plane.lines)),
+                };
+                jobs.push((body.entity, stand, job));
+                continue;
+            }
+        };
+        done.push((body.entity, stand, made));
+    }
+    if done.is_empty() && jobs.is_empty() {
+        return;
+    }
+    if is_new {
+        done.extend(ComputeTaskPool::get().scope(|scope| {
+            for (body, stand, job) in jobs {
+                scope.spawn(async move { (body, stand, job.run()) });
+            }
+        }));
+        put_all(&mut commands, &bodies, done, stood, &mut meshes);
+        return;
+    }
+    let beside = AsyncComputeTaskPool::get();
+    let tasks: Vec<_> = (jobs.into_iter())
+        .map(|(body, stand, job)| beside.spawn(async move { (body, stand, job.run()) }))
+        .collect();
+    *next = Some(beside.spawn(async move {
+        for task in tasks {
+            done.push(task.await);
+        }
+        done
+    }));
+}
+
+/// Put a cut that is whole in place of the one before it.
+fn put_all(
+    commands: &mut Commands,
+    bodies: &Query<Body>,
+    done: Vec<(Entity, Stand, Made)>,
+    stood: &mut HashMap<Entity, Stand>,
+    meshes: &mut Assets<Mesh>,
+) {
+    for (body, stand, made) in done {
+        if let Ok(body) = bodies.get(body) {
+            stood.insert(body.entity, stand);
+            put(commands, &body, made, meshes);
+        } // It has gone with its tank.
+    }
+}
+
+/// Draw what stays of `body` as the body itself is drawn.
+fn draw_kept(commands: &mut Commands, body: &BodyItem, kept: Handle<Mesh>) -> Entity {
+    let piece = commands.spawn_empty().id();
+    let is_belt = body.belt.is_some();
+    (commands.entity(body.entity)).clone_with_opt_in(piece, move |own| {
+        own.without_required_components(|own| {
+            own.allow::<(
+                MeshMaterial3d<TankSurfaceMaterial>,
+                MeshMaterial3d<BeltMaterial>,
+                MeshMaterial3d<StandardMaterial>,
+                MeshMaterial3d<Glass>,
+                MeshTag,
+            )>();
+            if is_belt {
+                own.allow::<(Aabb, NoAutoAabb)>();
+            }
+        });
+    });
+    let hangs = (
+        Transform::IDENTITY,
+        Visibility::Inherited,
+        ChildOf(body.entity),
+    );
+    (commands.entity(piece)).insert((Name::new("Kept"), Piece::Kept, Mesh3d(kept), hangs));
+    piece
+}
+
+/// Draw `body` as it was `made`.
+fn put(commands: &mut Commands, body: &BodyItem, made: Made, meshes: &mut Assets<Mesh>) {
+    if let (_, Some(cut)) = body.mesh {
+        for &piece in &cut.pieces {
+            commands.entity(piece).despawn();
+        }
+    }
+    let pieces = match made {
+        Made::Whole => {
+            if let (_, Some(cut)) = body.mesh {
+                let mut body = commands.entity(body.entity);
+                put_back(body.remove::<Cut>(), cut.whole.clone());
+            }
+            return;
+        }
+        Made::Nothing => Vec::new(),
+        Made::Part { kept, face } => {
+            let kept = draw_kept(commands, body, meshes.add(*kept));
+            let face = face.map(|(mesh, worn)| {
+                let look = (Mesh3d(meshes.add(*mesh)), MeshMaterial3d(worn));
+                let face = (
+                    Name::new("Cut face"),
+                    Piece::Face,
+                    look,
+                    ChildOf(body.entity),
+                );
+                commands.spawn(face).id()
+            });
+            std::iter::once(kept).chain(face).collect()
+        }
+    };
+    let whole = body.whole().clone();
+    take_off(&mut commands.entity(body.entity)).insert(Cut { whole, pieces });
+}
+
+/// Take the mesh off `body`, which stays shown as what hangs on it is.
+pub(crate) fn take_off<'a, 'b>(body: &'a mut EntityCommands<'b>) -> &'a mut EntityCommands<'b> {
+    // A mesh is counted anew in the classes each time it comes.
+    body.remove::<(Mesh3d, VisibilityClass)>()
+}
+
+/// Put a mesh back on `body`. The render world let go of its material with the mesh, and takes it up again only where
+/// `ViewVisibility` has changed.
+pub(crate) fn put_back(body: &mut EntityCommands, whole: Handle<Mesh>) {
+    body.insert((Mesh3d(whole), ViewVisibility::HIDDEN));
+}
+
+/// The specimens for the warm-up: a cut face, and what stays of each layout a tank's painted meshes have. All else that
+/// is cut keeps its layout.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
-    (standard, terrain): (Res<Assets<StandardMaterial>>, Res<TerrainShadow>),
-    (mut meshes, mut buffers): (ResMut<Assets<Mesh>>, ResMut<Assets<ShaderBuffer>>),
-    mut plain: ResMut<Assets<CutMaterial>>,
-    (mut surfaces, mut belts): (
-        ResMut<Assets<TankSurfaceMaterial>>,
-        ResMut<Assets<BeltMaterial>>,
-    ),
+    faces: Res<Faces>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
 ) {
-    const LOADED: &str = "a loaded glb's materials load with it";
-    let by = TankCut::SPECIMEN;
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    let inside = plain.add(StandardMaterial::default().cut_by(by));
-    warm_up::show(&mut commands, group, &meshes.add(inside::layout()), &inside);
+    let face = meshes.add(face::specimen());
+    warm_up::show(&mut commands, group, &face, &faces.of(None).material);
     for (authored, surface) in glbs.tank_body(&meshes) {
         if let Some(surface) = surface {
-            let cut = surfaces.get(&surface).expect(LOADED).cut_by(by);
-            warm_up::show(&mut commands, group, &authored.mesh, &surfaces.add(cut));
-        } else {
-            let cut = standard.get(&authored.material).expect(LOADED).cut_by(by);
-            warm_up::show(&mut commands, group, &authored.mesh, &plain.add(cut));
+            let kept = numbered(&meshes, &authored.mesh);
+            let kept = meshes.add(kept);
+            warm_up::show(&mut commands, group, &kept, &surface);
         }
     }
-    for (shoe, worn) in glbs.shoes(&meshes) {
-        let (belt, table) = belt_draw::specimen(&shoe, &mut buffers);
-        let worn = standard.get(&worn).expect(LOADED);
-        let cut = belt_draw::belt_material(worn, table, &terrain).cut_by(by);
-        warm_up::show(&mut commands, group, &meshes.add(belt), &belts.add(cut));
-    }
+}
+
+/// One mesh of each layout that only a section has.
+pub(super) fn layouts(glbs: &warm_up::Glbs, meshes: &mut Assets<Mesh>) -> Vec<Handle<Mesh>> {
+    let kept = glbs.tank_layouts(meshes).into_iter();
+    let kept: Vec<Mesh> = kept.map(|whole| numbered(meshes, &whole)).collect();
+    let made = kept.into_iter().chain([face::specimen()]);
+    made.map(|mesh| meshes.add(mesh)).collect()
+}
+
+/// `whole` with the attribute that [`cut::Kept::numbered`] brings.
+fn numbered(meshes: &Assets<Mesh>, whole: &Handle<Mesh>) -> Mesh {
+    let whole = meshes
+        .get(whole)
+        .expect("a loaded glb's meshes load with it");
+    let numbers = vec![[0.0_f32; 2]; whole.count_vertices()];
+    (whole.clone()).with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, numbers)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tank_viewer::{Thing, When, spots};
 
-    /// A player who cuts a tank tells its glass from its steel: a mesh's cut face is its own material's, and
-    /// one the look names no face for is steel's. Mutants: one face for all, the face of whichever mesh came
-    /// first.
+    /// A player who cuts a tank tells its glass from its steel, by the names the tanks' drawings give their materials;
+    /// what has no name there is steel. Mutant: one face for all.
     #[test]
     fn glass_is_cut_as_glass() {
-        let kind = crate::kind::fixture();
-        let closing = (spots(kind).into_values().map(Thing::from))
-            .map(|of| Drawn {
-                of: Some(of),
-                when: When::Always,
-            })
-            .find(|drawn| closes_in(drawn, kind))
-            .expect("a tank has armour");
-        let mut world = World::new();
-        world.insert_resource(Plane(Some(TankCut::SPECIMEN)));
-        world.insert_resource(Copies::<StandardMaterial>(HashMap::new()));
-        world.init_resource::<Assets<StandardMaterial>>();
-        world.init_resource::<Assets<CutMaterial>>();
-        world.spawn((Viewed, kind.share()));
-        let cut = [Some("RHA"), Some("Glass"), None].map(|name| {
-            let mut whole = world.resource_mut::<Assets<StandardMaterial>>();
-            let whole = MeshMaterial3d(whole.add(StandardMaterial::default()));
-            let of = closing.of.clone();
-            let when = closing.when;
-            let mut mesh = world.spawn((Drawn { of, when }, whole));
-            if let Some(name) = name {
-                mesh.insert(GltfMaterialName(name.to_owned()));
-            }
-            mesh.id()
-        });
-        let wear = world.register_system(wear::<StandardMaterial>);
-        world.run_system(wear).expect("it needs no more");
-        let copies = world.resource::<Assets<CutMaterial>>();
-        let [steel, glass, nameless] = cut.map(|mesh| {
-            let worn = (world.get::<MeshMaterial3d<CutMaterial>>(mesh)).expect("it is cut");
-            copies.get(&worn.0).expect("it is held").extension.cut.face
-        });
-        assert_eq!(steel, nameless);
-        assert_ne!(steel, glass);
+        let mut app = App::new();
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .add_systems(Startup, face::forge);
+        app.update();
+        let faces = app.world().resource::<Faces>();
+        let worn = |name| faces.of(name).material;
+        assert_eq!(worn(Some("RHA")), worn(None));
+        assert_ne!(worn(Some("RHA")), worn(Some("Glass")));
     }
 }

@@ -70,6 +70,12 @@ pub(crate) struct Lobby {
     pub about_px: Sourced<f32>,
     pub about_ring_px: Sourced<f32>,
     pub about_window_px: Sourced<f32>,
+    pub about_wide_px: Sourced<f32>,
+    pub about_photographs_share: Sourced<f32>,
+    /// Its width in heights.
+    pub photograph_shape: Sourced<f32>,
+    pub small_photograph_px: Sourced<f32>,
+    pub small_photograph_edge_px: Sourced<f32>,
     /// Sideways, and up and down.
     pub about_padding_px: Sourced<(f32, f32)>,
     pub popover_srgba: Sourced<[f32; 4]>,
@@ -163,6 +169,23 @@ pub(crate) fn get() -> &'static Look {
             ("lobby.about_px", lobby.about_px.0, true),
             ("lobby.about_ring_px", lobby.about_ring_px.0, true),
             ("lobby.about_window_px", lobby.about_window_px.0, true),
+            ("lobby.about_wide_px", lobby.about_wide_px.0, true),
+            (
+                "lobby.about_photographs_share",
+                lobby.about_photographs_share.0,
+                true,
+            ),
+            ("lobby.photograph_shape", lobby.photograph_shape.0, true),
+            (
+                "lobby.small_photograph_px",
+                lobby.small_photograph_px.0,
+                true,
+            ),
+            (
+                "lobby.small_photograph_edge_px",
+                lobby.small_photograph_edge_px.0,
+                false,
+            ),
             ("lobby.about_padding_px", lobby.about_padding_px.0.0, false),
             ("lobby.about_padding_px", lobby.about_padding_px.0.1, false),
             ("lobby.strip_row_px", lobby.strip_row_px.0, true),

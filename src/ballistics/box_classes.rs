@@ -5,8 +5,8 @@
 //!
 //! The pen cam's potency bands part at this pool over a crew station's face
 //! ([`BoxClasses::potency_thresholds`], design doc §5, "Potency colour"). The face is no datum of
-//! this file: it is the struck tank's crew box, measured from its sim geometry by the caller
-//! (`damage_cam::shapes::TankShapes::crew_face`), so the box's size has one source.
+//! this file: it is the struck tank's, measured from its sim geometry by the caller
+//! (`Kind::crew_face`), so a crew member's size has one source.
 
 use serde::Deserialize;
 
