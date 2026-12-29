@@ -15,9 +15,9 @@
 //! repeat it (ADR-0035): [`CertifiedModel`], which only the check makes, is all a tank is read from.
 //!
 //! EACH SIDE FINGERPRINTS WHAT IT READS. The dedicated server opens only `<id>.sim.glb`, so it
-//! verifies `sim_glb_sha`; a client opens both models and its years' pictures of the open sky, and
-//! verifies them all. [`TrioMember`] is that choice between the models, made by the composition root
-//! rather than probed for.
+//! verifies `sim_glb_sha`; a client opens both models, their sharp edges and its years' pictures of the
+//! open sky, and verifies them all. [`TrioMember`] is that choice, made by the composition root rather
+//! than probed for.
 //!
 //! A CHAIN ABSENT FROM THE CERTIFICATE IS NOT A FAILURE — that primitive renders at source detail.
 //! Coverage is the build's own (`mesh_count` is its tripwire), and a runtime refusal there would

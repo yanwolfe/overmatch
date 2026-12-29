@@ -1,8 +1,9 @@
 import constants::MATERIAL_BIND_GROUP;
 
 // The tank surface (`src/tank_surface.rs`, `TankSurfaceMaterial`): a material's visual, then what its
-// tank wears where the visual takes paint — paint, camouflage and the number on the turret — then the
-// tank's dirt (`tank_dirt.wesl`), through bevy's standard PBR lighting.
+// tank wears where the visual takes paint — paint, camouflage and the number on the turret, worn off
+// along the edges (`tank_wear.wesl`) — then the tank's dirt (`tank_dirt.wesl`), through bevy's standard
+// PBR lighting.
 // Design: `.agents/docs/design/tank-surfaces.md`.
 //
 // TRIPLANAR IN THE REST FRAME, NEVER THROUGH UVS. A position is projected from the fragment's

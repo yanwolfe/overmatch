@@ -472,12 +472,7 @@ impl Visual {
 
     /// The entry's own validity: a named pack, a positive repeat, factors in `0..=1`.
     fn checked(&self, key: &str) -> Result<(), String> {
-        let unit = |field: &str, value: f32| {
-            (0.0..=1.0)
-                .contains(&value)
-                .then_some(())
-                .ok_or_else(|| format!("visual {key:?}: {field} must be in 0..=1 (got {value})"))
-        };
+        let unit = |field: &str, value: f32| share(&format!("visual {key:?}: {field}"), value);
         match self {
             Self::Maps {
                 maps,
@@ -518,6 +513,14 @@ pub(crate) fn positive(what: &str, value: f32) -> Result<(), String> {
     (value.is_finite() && value > 0.0)
         .then_some(())
         .ok_or_else(|| format!("{what} must be finite and positive (got {value})"))
+}
+
+/// `value`, a share of a whole, or why not.
+pub(crate) fn share(what: &str, value: f32) -> Result<f32, String> {
+    (0.0..=1.0)
+        .contains(&value)
+        .then_some(value)
+        .ok_or_else(|| format!("{what} must be in 0..=1 (got {value})"))
 }
 
 /// The shared visual library (`assets/materials/visuals.ron`).

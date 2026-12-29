@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::provenance::Sourced;
 use crate::tank_surface::marks::Marks;
-use crate::tank_surface::{Srgb, positive};
+use crate::tank_surface::{Srgb, positive, share};
 use crate::terrain_blend::Soil;
 
 /// The most colours a pattern carries: its R, G and B coverage.
@@ -211,14 +211,6 @@ struct File {
     worn: Sourced<f32>,
     primer: Sourced<Srgb>,
     dirt: DirtEntry,
-}
-
-/// `value`, a share of a whole, or why not.
-fn share(field: &str, value: f32) -> Result<f32, String> {
-    (0.0..=1.0)
-        .contains(&value)
-        .then_some(value)
-        .ok_or_else(|| format!("{field} must be in 0..=1 (got {value})"))
 }
 
 #[derive(Deserialize)]

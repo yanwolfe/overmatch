@@ -1,6 +1,7 @@
 """What the shader takes for granted of an edge table (`scripts/tank/edges.py`)."""
 
 import os
+import re
 import sys
 import unittest
 
@@ -43,6 +44,16 @@ class SharpEdges(unittest.TestCase):
             # DERIVED: its own two, and at one end of the face's diagonal, which no face of `BOX` has
             # at 45 degrees, a strip of it lies nearer to the third.
             self.assertEqual(len(near), 3)
+
+
+class Reach(unittest.TestCase):
+    def test_the_shader_reaches_as_far_as_the_lists(self):
+        """Beyond it the wear would end in a hard line where the lists stop."""
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        shader = os.path.join(root, "assets", "shaders", "tank_edges.wesl")
+        with open(shader, encoding="utf-8") as handle:
+            reach = re.search(r"^const REACH: f32 = ([0-9.]+);$", handle.read(), re.MULTILINE)
+        self.assertEqual(float(reach.group(1)), edges.REACH_M)
 
 
 class Table(unittest.TestCase):

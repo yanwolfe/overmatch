@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
+use super::share;
 use crate::provenance::Sourced;
 
 /// How often a hand or a boot is on each part of a tank, `0..=1`.
@@ -37,16 +38,10 @@ impl Hands {
 
     fn parse(text: &str) -> Result<Self, String> {
         let file: File = ron::de::from_str(text).map_err(|error| error.to_string())?;
-        let often = |what: &str, often: f32| {
-            (0.0..=1.0)
-                .contains(&often)
-                .then_some(often)
-                .ok_or_else(|| format!("{what}: `often` must be in 0..=1 (got {often})"))
-        };
         let mut of = HashMap::new();
         for handled in file.hands {
             for part in handled.parts {
-                let often = often(&part, handled.often.0)?;
+                let often = share(&format!("{part}: often"), handled.often.0)?;
                 if of.insert(part.clone(), often).is_some() {
                     return Err(format!("{part:?} is listed twice"));
                 }
@@ -54,7 +49,7 @@ impl Hands {
         }
         Ok(Self {
             of,
-            elsewhere: often("elsewhere", file.elsewhere.0)?,
+            elsewhere: share("elsewhere", file.elsewhere.0)?,
         })
     }
 

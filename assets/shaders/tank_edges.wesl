@@ -23,7 +23,8 @@ struct Edges {
 const REACH: f32 = 0.025;
 
 // Metres from `at`, in its mesh's own frame on its triangle `triangle`, to the nearest sharp edge of its
-// part; `REACH` where none is as near.
+// part; `REACH` where none is as near. The mesh's metres are the part's: the exporter refuses a scaled
+// node (`L1.AUTHORED_SCALE`).
 fn to_edge(part: Edges, triangle: u32, at: vec3<f32>) -> f32 {
     let row = part.row + triangle;
     let list = edge_table[row >> 2u][row & 3u];

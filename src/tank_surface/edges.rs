@@ -41,7 +41,7 @@ pub(crate) struct EdgeFile {
 
 /// Bytes of a section's lane, which every section is filled up to.
 const LANE: usize = 16;
-/// Bytes of a record, in lanes.
+/// Lanes of a record.
 const RECORD: usize = 2;
 
 impl EdgeFile {
@@ -155,9 +155,56 @@ impl<'a> Listed<'a> {
         let near = (self.file).of(first + primitive.index(), triangles(primitive));
         let chain = (self.certificate.chains).get(&chain_key(name, primitive.index()));
         let far = (chain.into_iter().flat_map(|chain| &chain.rungs)).map(|rung| {
-            let (first, triangles) = self.meshes[rung.mesh.as_str()];
+            let &(first, triangles) = (self.meshes.get(rung.mesh.as_str())).unwrap_or_else(|| {
+                panic!(
+                    "the certificate names the far shape `{}` of `{name}` and the view file holds \
+                         none: rebuild the tank",
+                    rung.mesh
+                )
+            });
             self.file.of(first, triangles)
         });
         std::iter::once(near).chain(far).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// THE SHADER FINDS A TRIANGLE'S OWN EDGES: row to entry to edge, as `to_edge` in `tank_edges.wesl`
+    /// walks them. The build checks the file and not where this module says its sections begin. Fixture:
+    /// two primitives, one triangle and one edge each. Mutant: a section's start off by a lane, or counted
+    /// in another section's size.
+    #[test]
+    fn a_row_leads_to_its_own_edge() {
+        let lanes: [[u32; 4]; 11] = [
+            [2, 5, 9, 2],
+            // Four triangles of the first primitive, one of the second.
+            [0, 0, 0, 1f32.to_bits()],
+            [0, 4, 0, 1],
+            [0, 0, 0, 1f32.to_bits()],
+            [4, 1, 1, 1],
+            // Rows: the first entry, and how many.
+            [1 << 24, 0, 0, 0],
+            [8 | 1 << 24, 0, 0, 0],
+            // Entries: each names the first edge of its mesh.
+            [0; 4],
+            [0; 4],
+            [11; 4],
+            [22; 4],
+        ];
+        let words = lanes.as_flattened().iter();
+        let bytes: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
+        let file = EdgeFile::parse(&bytes).expect("it is laid out as the build writes it");
+        let edge = |nth: usize, triangle: u32| {
+            let edges = file.of(nth, [4, 1][nth]);
+            let row = edges.row + triangle;
+            let list = file.table[row as usize / 4][row as usize % 4];
+            let entry = edges.entry + (list & 0x00ff_ffff);
+            let two = file.table[entry as usize / 8][entry as usize / 2 % 4];
+            file.table[(edges.edge + (two >> (16 * (entry % 2)) & 0xffff)) as usize]
+        };
+        assert_eq!([edge(0, 0), edge(1, 0)], [[11; 4], [22; 4]]);
     }
 }

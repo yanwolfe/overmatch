@@ -129,8 +129,8 @@ EDGES_STALE = Check(
     id="build.edges-stale",
     stage=Stage.DERIVATION,
     severity=Severity.ERROR,
-    law="a tank ships the sharp edges of its view artifact, each triangle's list true to every place on "
-        "it",
+    law="a tank ships the sharp edges of its view artifact, each triangle's list true to the places it "
+        "is asked at",
 )
 
 

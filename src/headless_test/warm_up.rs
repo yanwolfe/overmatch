@@ -555,7 +555,7 @@ fn each_is_drawn_as_its_own(lineup: Lineup) {
         let slot = slot.index();
         let levels = certificate::load(&crate::assets::asset_root(), &id.tank).chains;
 
-        let (mut belts, mut reduced) = (0, 0);
+        let (mut belts, mut reduced, mut rows) = (0, 0, 0);
         for &node in &nodes {
             if let Some(mesh) = world.get::<Mesh3d>(node)
                 && let Some(file) = file_of(mesh.0.id().untyped())
@@ -578,6 +578,16 @@ fn each_is_drawn_as_its_own(lineup: Lineup) {
                     "{id}: `{}`, a level's chain, is its own certificate's",
                     chain.key()
                 );
+                // Its own row, or it wears its paint off along another shape's edges.
+                if level.level() > 0
+                    && let Some(tag) = world.get::<MeshTag>(node)
+                {
+                    let source = world.get::<ChildOf>(node).expect("a far shape has one");
+                    let source = (world.get::<MeshTag>(source.parent())).expect("as its far shape");
+                    let row = source.value + level.level() as u32;
+                    assert_eq!(tag.value, row, "{id}: `{}`", chain.key());
+                    rows += 1;
+                }
                 reduced += 1;
             }
             if let Some(belt) = world.get::<ShoeBelt>(node) {
@@ -593,6 +603,7 @@ fn each_is_drawn_as_its_own(lineup: Lineup) {
         }
         assert_eq!(belts, 2, "{id}: a belt a side");
         assert!(reduced > 0, "{id}: no level of detail stands");
+        assert!(rows > 0, "{id}: no far shape has a tag");
 
         let paint = kind.livery().paints()[0].coat;
         let drawn = paints(world, &nodes);

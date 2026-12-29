@@ -121,6 +121,11 @@ impl GeometryLodLevel {
         &self.chain
     }
 
+    /// 0 for the source, 1 for its nearest far shape.
+    pub(crate) fn level(&self) -> usize {
+        self.level
+    }
+
     /// The source and the one rung of a fixture chain.
     pub(crate) fn fixture() -> [Self; 2] {
         let chain = Chain {

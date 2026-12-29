@@ -33,8 +33,9 @@ import glb_ktx2  # noqa: E402  — the path above is what makes these importable
 import trio  # noqa: E402
 
 #: An edge is sharp where the surface turns outward by this much or more. Taste: a rolled plate's
-#: rounding is no edge, a bevel's two are.
-SHARP_DEG = 30.0
+#: rounding is no edge, a bevel's two are. Clear of 30, by which a rod of twelve sides and a bevel of two
+#: steps turn: there the last bit of a corner would choose among like edges.
+SHARP_DEG = 28.0
 
 # Resolutions: how far and how exactly a list answers.
 

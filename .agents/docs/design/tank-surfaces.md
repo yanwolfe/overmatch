@@ -210,14 +210,15 @@ the visual library). Two pieces do it, so that whatever else takes paint off loo
 `assets/shaders/tank_wear.wesl` says how far gone the paint is, `tank_stripped.wesl` what that looks like.
 
 - **How near the edge is** comes from the model. The build lists, for each triangle of each shape, the sharp
-  edges nearest somewhere on it (`<tank>.edges.bin`, `scripts/tank/edges.py`): outward ones of 30 degrees and
+  edges nearest somewhere on it (`<tank>.edges.bin`, `scripts/tank/edges.py`): outward ones of 28 degrees and
   more, within 25 mm, as ends on a grid of their own mesh. The shader knows its triangle by number and takes
-  the least of their distances. MEASURED: 1.8 and 1.9 MB for the two tanks; a median list of three or four.
+  the least of their distances. MEASURED: 1.8 and 1.9 MB for the two tanks; half the lists hold two edges
+  or fewer.
   Far shapes have lists of their own, since their edges lie elsewhere by up to 46 mm.
 - **Turned down:** curvature baked to a picture, which needs an unwrap and is blurred at the 5 mm a rubbed edge
   is wide; and distances written into the corners of the mesh, which cost 81 % more corners.
-- **Far away** the wear melts into the paint as a pixel grows to the size of a flake: whole up to 8 mm a pixel, nothing
-  from 20 mm.
+- **Far away** the wear melts into the paint as a pixel grows to the size of a flake: whole up to 8 mm a
+  pixel, nothing from 20 mm.
 
 **What eyes must find equal.** A paint only ever works on eyes, so it has to look alike to everyone: no
 setting and no level of detail may change the marks' filtering or their contrast.
