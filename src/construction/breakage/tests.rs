@@ -964,6 +964,49 @@ fn held_holes(app: &App, root: Entity) -> Vec<Vec<Hole>> {
         .clone()
 }
 
+/// A CHANNEL SAYS WHAT WAS CRUSHED TO MAKE IT, and a dish nothing: a wall is heard to be pierced as hard
+/// as the round spent itself on it (`sfx::breaking`). Mutants: the ends past the faces counted in, a
+/// scab priced as if it had been crushed.
+#[test]
+fn a_channel_says_what_was_crushed_to_make_it() {
+    let kind = shipped_house();
+    let (e, [c, ..]) = fixture_chunks(&kind);
+    let live = Live::new(&kind);
+    let chunk = &live.structure.chunks[c];
+    let block = &kind.layout.blocks[c];
+    let centroid = Vec3::from(kind.asset.chunks[kind.layout.chunks[c] as usize].centroid);
+    let w = across(&kind, e);
+    // From face to face: a hole is as deep as the chunk along it.
+    let deep = |way: Vec3| {
+        (block.planes.iter())
+            .filter(|(n, _)| n.dot(way) > 0.0)
+            .map(|(n, o)| (o - n.dot(centroid)) / n.dot(way))
+            .fold(f32::INFINITY, f32::min)
+    };
+    let (from, to) = (centroid - w * deep(-w), centroid + w * deep(w));
+    // Fixture: a hole narrower than it is deep, and one so wide that it is cut as a ball.
+    for radius in [0.05, 2.0 * from.distance(to)] {
+        let long = from.distance(to).max(4.0 / 3.0 * radius);
+        let joules = std::f32::consts::PI * radius * radius * long * chunk.material.crush;
+        let [(_, hole)] = holes_of(&kind, &[(c, from, to, joules)], &[])[..] else {
+            panic!("one channel");
+        };
+        let (middle, m3) = hole.crushed(centroid, block).expect("a channel");
+        let crushed_j = m3 * chunk.material.crush;
+        // A hole is kept to the millimetre.
+        assert!(
+            (crushed_j / joules - 1.0).abs() < 0.03,
+            "{crushed_j} of {joules} J"
+        );
+        assert!(middle.distance(from.midpoint(to)) < 0.003, "{middle}");
+    }
+    let (_, scabs) = scab_on(&live.structure, c, 0.05);
+    let [(_, dish)] = holes_of(&kind, &[], &scabs)[..] else {
+        panic!("one dish");
+    };
+    assert_eq!(dish.crushed(centroid, block), None);
+}
+
 /// THE CLIENTS HOLD THE AUTHORITY'S HOLES, A LATE JOINER TOO: two deposits on the authority's
 /// house, a round's line through one chunk and a blast's ray on another, each cut a hole the laws
 /// keep (a channel along the line, a dish about the stop); a replica fed the record as it grows and

@@ -168,18 +168,18 @@ The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) f
 |---|---|
 | A joint that parts, or cracks and holds | what the substance takes to open over the joint's area |
 | A piece that is struck, or lands | what the step in its speed took, its own weight left out |
-| A tank that rams | what it lost while its hull touches something, less what the pieces carried off |
-| A round through a wall | the hole's volume, times what the substance takes to crush: the hole was made from that (`holes_of`) |
+| A tank that rams | what it lost in the step while its hull touches something, less what the pieces carried off |
+| A round through a wall | the hole's volume, times what the substance takes to crush: the hole was made from that (`Hole::crushed`) |
 | Matter crushed to rubble | what opening all its joints takes |
 | Dragged along; leaves in the air; small rubble landing | weight, friction and speed; the air's drag; each drawn brick's own landing |
 
-- **Contacts within two steps (55 ms) and 3 m are one sound** with the energy of all, where the largest is. A wall that goes down is some hundred contacts a step.
-- **A blow is only what is stronger than what went on there just before.** The rest is grinding, or rubble coming down, and is heard as loops that follow its power (`src/sfx/breaking/beds.rs`), for the four loudest constructions.
+- **Contacts in one step or the next (62.5 ms) and within 3 m are one sound** with the energy of all, where the largest is.
+- **A push at a hull is a blow only if it is well over what went on there just before,** and what comes down is one unless it falls in the wake of a much stronger one. The rest is grinding, or rubble coming down, and is heard as loops that follow its power (`src/sfx/breaking/beds.rs`), for the four loudest constructions.
 - At most 16 voices. What is 20 dB under the loudest is not played; the weight, the hull and a snapping branch are, for nothing covers them.
 - **The hull is thick steel, struck.** Recordings that held a note were turned down as "too much like a bell and not a hefty chunk of metal": all in use have fallen by 20 dB within 0.3 s (MEASURED). It is heard for the player's own tank alone.
 - **Two stand-ins, for laws the game does not have:** what rolling over rubble costs a tank, and the branches of a tree.
 - A piece is known by its middle, so a long beam that comes down on one end sounds too soft.
-- Not done: the burst of an explosive round and the earth it throws (`effects` owns both); a hill or a house in the way; the answer of the walls around.
+- Not done: the burst of an explosive round, what it throws off a wall's far side and the earth it throws (`effects` owns the first and the last); a hill or a house in the way; the answer of the walls around.
 
 ## How to build it
 

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::super::clips::{Clips, Takes, Which};
-use super::super::mix::BySeat;
+use super::super::mix::{BySeat, mix};
 use super::super::synth::FASTEST;
 use crate::checked::{Amount, Finite, Part, Positive, Share};
 use crate::keyed_map::KeyedMap;
@@ -60,6 +60,11 @@ pub(in crate::sfx) struct BreakingMix {
     pub snaps: Sourced<Crash>,
     /// What breaks a dragged tree's branches, and the branches of one under the belts.
     pub snaps_by: Sourced<[SnapsBy; 2]>,
+    /// What is struck again is a blow of its own if it is this many times as strong as what went on
+    /// there just before, which fades in so many seconds: at a hull, and anywhere else. What is not is
+    /// the grinding between the blows, or the rubble coming down.
+    pub pushed_anew: Sourced<(Positive, Positive)>,
+    pub lands_anew: Sourced<(Positive, Positive)>,
     pub ram_heard: Sourced<Share>,
     pub rubble_costs: Sourced<Share>,
     pub beds: Sourced<[Bed; BEDS]>,
@@ -327,12 +332,6 @@ struct Group {
     largest_j: f32,
 }
 
-/// Resolution: a blow is one of its own if it is this many times as strong as what went on there just
-/// before, which fades in so many seconds. What is not is the grinding between the blows, or the
-/// rubble coming down.
-const PUSHED: (f32, f32) = (1.5, 0.45);
-const LANDED: (f32, f32) = (0.8, 0.18);
-
 /// What is still to be sounded, and what was.
 #[derive(Default)]
 pub(super) struct Gathering {
@@ -373,16 +372,16 @@ impl Gathering {
         let What::Struck { on, .. } = struck.what else {
             return true;
         };
-        let (times, fades_s) = if matches!(on, On::Hull { .. }) {
-            PUSHED
-        } else {
-            LANDED
+        let law = &mix().breaking;
+        let (times, fades_s) = match on {
+            On::Hull { .. } => law.pushed_anew.0,
+            On::Earth | On::Hard => law.lands_anew.0,
         };
         let place = (struck.what.kind(), struck.to);
         let before = self.blows.get(&place).map_or(0.0, |&(joules, then)| {
-            joules * (-(tick.wrapping_sub(then) as f32) * tick_s / fades_s).exp()
+            joules * (-(tick.wrapping_sub(then) as f32) * tick_s / fades_s.0).exp()
         });
-        let blow = struck.joules > times * before;
+        let blow = struck.joules > times.0 * before;
         if blow {
             self.blows.insert(place, (struck.joules, tick));
         }
@@ -452,16 +451,18 @@ pub(super) fn struck(stuff: Stuff, joules: f32, sizes: &Sizes) -> (Which, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::mix::mix;
     use super::*;
 
+    const HULL: On = On::Hull { own: true };
+
     fn struck(x: f32, joules: f32) -> Happened {
+        struck_on(HULL, x, joules)
+    }
+
+    fn struck_on(on: On, x: f32, joules: f32) -> Happened {
+        let (stuff, leafy) = (Stuff::Masonry, false);
         Happened {
-            what: What::Struck {
-                stuff: Stuff::Masonry,
-                on: On::Hull { own: true },
-                leafy: false,
-            },
+            what: What::Struck { stuff, on, leafy },
             to: Entity::PLACEHOLDER,
             at: Vec3::X * x,
             joules,
@@ -469,7 +470,7 @@ mod tests {
     }
 
     /// CONTACTS NEAR EACH OTHER ARE ONE SOUND WITH THE ENERGY OF ALL, where the largest is: a wall
-    /// pushed over is a hundred contacts in a step, and as many recordings of them would be noise.
+    /// pushed over is many contacts in a step, and as many recordings of them would be noise.
     /// Mutants: energies lost, a sound for each, two that are far apart or long after joined.
     #[test]
     fn near_contacts_are_one_sound() {
@@ -486,17 +487,21 @@ mod tests {
     }
 
     /// WHAT GOES ON IS NOT BLOW UPON BLOW: a wall ground along a hull is struck in every step, and is
-    /// heard to grind until something stronger strikes, or it has been still. Mutants: a blow each step,
-    /// a second blow never heard.
+    /// heard to grind until something stronger strikes, or it has been still. What comes down is a blow
+    /// each time but in the wake of a stronger one. Mutants: a blow each step, a second blow never
+    /// heard, the one law read for the other.
     #[test]
     fn what_goes_on_is_no_blow() {
-        let mut gathering = Gathering::default();
-        let mut is_a_blow =
-            |tick, joules| gathering.is_a_blow(&struck(0.0, joules), tick, 1.0 / 32.0);
-        assert!(is_a_blow(0, 100.0));
-        assert!((1..6).all(|tick| !is_a_blow(tick, 100.0)));
-        assert!(is_a_blow(6, 1000.0));
-        assert!(is_a_blow(200, 100.0));
+        for (on, even) in [(HULL, false), (On::Hard, true)] {
+            let mut gathering = Gathering::default();
+            let mut is_a_blow =
+                |tick, joules| gathering.is_a_blow(&struck_on(on, 0.0, joules), tick, 1.0 / 32.0);
+            assert!(is_a_blow(0, 100.0));
+            assert!((1..6).all(|tick| is_a_blow(tick, 100.0) == even), "{on:?}");
+            assert!(is_a_blow(6, 1000.0));
+            assert!(!is_a_blow(7, 100.0));
+            assert!(is_a_blow(200, 100.0));
+        }
     }
 
     /// WORK BREAKS NO MORE BRANCHES THAN IT PAYS FOR, and all it pays for: a tree dragged twice as

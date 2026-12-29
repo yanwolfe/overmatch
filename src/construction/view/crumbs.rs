@@ -101,12 +101,10 @@ pub(crate) enum Broke {
 pub(crate) enum Gave {
     /// It opened, and still holds.
     Cracked,
-    /// It opened and parted at once.
+    /// It opened and parted at once, or a chunk of it is spent.
     Parted,
     /// Open before, it parted.
     PartedLater,
-    /// It opened with a chunk of it, which is spent.
-    Spent,
 }
 
 impl Broke {
@@ -136,8 +134,8 @@ impl Broke {
 /// A crumb came down on something.
 #[derive(Message, Clone, Copy, Debug)]
 pub(crate) struct CrumbLanded {
-    /// The root of the construction it is of.
-    pub(crate) construction: Entity,
+    /// The chunk it is of, and that one's construction's root.
+    pub(crate) of: (Entity, usize),
     pub(crate) at: Vec3,
     /// What it brought down on it, with all the matter it stands for.
     pub(crate) joules: f32,
@@ -145,8 +143,8 @@ pub(crate) struct CrumbLanded {
 
 /// One loose unit, whole or half.
 struct Crumb {
-    /// Its construction's root.
-    of: Entity,
+    /// The chunk it is of, and that one's construction's root.
+    of: (Entity, usize),
     matter: &'static Matter,
     /// Its share of its chunk's mass: it stands for the units under it too, which are never drawn.
     stands_for_kg: f32,
@@ -328,7 +326,7 @@ impl Rubble {
             };
             let turn = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU));
             self.crumbs.shed(Crumb {
-                of,
+                of: (of, c),
                 matter,
                 stands_for_kg: chunk.mass / units as f32,
                 half: matter.unit(rng.next_f32() < matter.shed.broken_share),
@@ -483,7 +481,7 @@ impl Rubble {
                     let joules = scene.fly(crumb, flight);
                     if joules > 0.0 {
                         land(CrumbLanded {
-                            construction: crumb.of,
+                            of: crumb.of,
                             at: crumb.at,
                             joules,
                         });
@@ -598,7 +596,8 @@ impl Scene<'_> {
             let under = hit.on.map_or(Vec3::ZERO, |(site, chunk)| {
                 self.sites[site].velocity(chunk, hit.at, self.step)
             });
-            let onto = (velocity - under).dot(hit.normal);
+            // A face that goes away from it faster than it falls is not struck.
+            let onto = (velocity - under).dot(hit.normal).min(0.0);
             joules += crumb.stands_for_kg * onto * onto / 2.0;
             match motion::land(velocity, under, hit.normal, crumb.matter) {
                 Some(after) => velocity = after,
@@ -1042,7 +1041,7 @@ mod tests {
             site.lay(c, None, Isometry3d::from_translation(normal * 0.05), 1);
             site.enclose();
             let mut crumb = Crumb {
-                of: Entity::PLACEHOLDER,
+                of: (Entity::PLACEHOLDER, 0),
                 matter,
                 stands_for_kg: 0.0,
                 half,

@@ -94,14 +94,17 @@ impl PresentationClock {
     }
 }
 
-/// What the construction pieces did in one tick's step, as this machine draws it: told once a step,
-/// as the [`PresentationClock`] enters it, whatever the frame rate. A step left out was not seen.
+/// What the construction pieces and the tanks did in one tick's step, as this machine draws it: told
+/// once a step, as the [`PresentationClock`] enters it, whatever the frame rate. A step left out was
+/// not seen.
 #[derive(Message, Clone, Debug)]
-pub(crate) struct PiecesMoved {
+pub(crate) struct StepShown {
     /// The tick the step ends on.
     pub(crate) tick: u32,
     /// Every piece that moved in it; one not named here stood still.
     pub(crate) moved: Vec<Moved>,
+    /// Every tank's speed at its start and at its end, m/s.
+    pub(crate) tanks: Vec<(Entity, [f32; 2])>,
 }
 
 /// One piece's way through a step. A pose is its body's: the origin is the centre of mass.

@@ -34,8 +34,13 @@ const ON_THE_WAY: usize = 64;
 /// Resolution: a step goes on for this long if none follows it, s, so that a world that stands still
 /// falls silent.
 const LASTS_S: f32 = 0.15;
-/// Resolution: how long a bed that has lost its place has to fade, s, before another takes its node.
-const FADES_S: f32 = 1.0;
+/// Resolution: how long after its last sound a node is silent, s: its slowest bed takes 3.5 s
+/// (DERIVED).
+const FADES_S: f32 = 4.0;
+/// Resolution: how long one that is wanted elsewhere has for it, s, and how fast it shuts: by 80 dB in
+/// 0.15 s (DERIVED).
+const SHUTS_IN_S: f32 = 0.25;
+const SHUTS_S: f32 = 0.016;
 /// Resolution: how fast the place of the sound follows the middle of what goes on, s.
 const MOVES_S: f32 = 0.2;
 /// Resolution: under this share of its level a bed is silent, 80 dB down.
@@ -155,8 +160,10 @@ struct Fitted;
 struct Slot {
     place: Entity,
     site: Option<Entity>,
-    /// When it last had something to sound, s.
-    heard_s: f32,
+    /// It has yet to go where its site is.
+    starts: bool,
+    /// From when it is silent if its site sounds no more, s.
+    silent_s: f32,
 }
 
 /// Makes the nodes, once the last of the loops has loaded.
@@ -170,7 +177,8 @@ fn fit(
     let law = &mix().breaking;
     let loops = (law.beds.0.iter()).map(|bed| {
         let (tape, take) = bed.tape;
-        let clip = &tape.takes(&clips).all()[take - 1];
+        let clip = (tape.takes(&clips).all().get(take.wrapping_sub(1)))
+            .unwrap_or_else(|| panic!("a bed of assets/sfx.ron plays take {take} of {tape:?}"));
         Some(samples.get(clip)?.get())
     });
     let Some(loops) = loops.collect::<Option<Vec<Clip>>>() else {
@@ -185,12 +193,14 @@ fn fit(
             loops: loops.clone(),
             watts: [0.0; BEDS],
             mps: 0.0,
+            shut: false,
             inside: *view == SightMode::Gunner,
         };
         let slot = Slot {
             place,
             site: None,
-            heard_s: 0.0,
+            starts: true,
+            silent_s: 0.0,
         };
         (commands.spawn((node, slot))).connect_with(place, &[(0, 0), (0, 1)]);
     }
@@ -228,23 +238,31 @@ fn follow(
     let mut fresh = (arrives.iter())
         .map(|&(_, site, _)| site)
         .filter(|site| !has_one.contains(site));
+    for (_, mut slot) in &mut slots {
+        if slot.site.is_none() {
+            (slot.site, slot.starts) = (fresh.next(), true);
+        }
+    }
+    let mut waits = fresh.count();
     for (mut node, mut slot) in &mut slots {
         node.inside = *view == SightMode::Gunner;
-        let starts = slot.site.is_none();
-        if starts {
-            slot.site = fresh.next();
-        }
         let step = (arrives.iter()).find(|(_, site, _)| Some(*site) == slot.site);
         let Some((.., step)) = step else {
             node.watts = [0.0; BEDS];
-            if now_s - slot.heard_s > FADES_S {
-                slot.site = None;
+            if waits > 0 {
+                waits -= 1;
+                node.shut = true;
+                slot.silent_s = slot.silent_s.min(now_s + SHUTS_IN_S);
+            }
+            if now_s > slot.silent_s {
+                (slot.site, node.shut) = (None, false);
             }
             continue;
         };
-        (node.watts, node.mps, slot.heard_s) = (step.watts, step.mps, now_s);
+        (node.watts, node.mps, node.shut) = (step.watts, step.mps, false);
+        slot.silent_s = now_s + FADES_S;
         let (mut at, mut place) = (places.get_mut(slot.place)).expect("`fit` made both");
-        let moves = if starts {
+        let moves = if std::mem::take(&mut slot.starts) {
             1.0
         } else {
             1.0 - (-time.delta_secs() / MOVES_S).exp()
@@ -261,6 +279,8 @@ pub(in crate::sfx) struct BedsNode {
     loops: ArcGc<Vec<Clip>>,
     watts: [f32; BEDS],
     mps: f32,
+    /// It falls silent for another place.
+    shut: bool,
     inside: bool,
 }
 
@@ -292,6 +312,8 @@ struct Plays {
 struct Playing {
     node: BedsNode,
     mps: f32,
+    /// From 0, shut, to 1.
+    open: f32,
     beds: [Plays; BEDS],
 }
 
@@ -299,6 +321,7 @@ impl Playing {
     fn new(node: BedsNode) -> Self {
         Self {
             mps: node.mps,
+            open: 1.0,
             beds: std::array::from_fn(|_| Plays::default()),
             node,
         }
@@ -312,6 +335,12 @@ impl InSteps<1> for Playing {
 
     fn step(&mut self, frames: usize) -> [[f32; STEP]; 1] {
         self.mps += (self.node.mps - self.mps) * goes(frames, TOLD_FOLLOWS_S);
+        let open = f32::from(!self.node.shut);
+        self.open += (open - self.open) * goes(frames, SHUTS_S);
+        if self.node.shut && self.open < SILENT {
+            // What it was sounding is not heard from the next place.
+            self.beds = std::array::from_fn(|_| Plays::default());
+        }
         let view = if self.node.inside {
             SightMode::Gunner
         } else {
@@ -331,7 +360,7 @@ impl InSteps<1> for Playing {
                 bed.watts = 0.0;
             }
             let (db, hz) = law.seats.of(view);
-            let level = law.loud(bed.watts) * db_to_amp(db + all_db.0);
+            let level = self.open * law.loud(bed.watts) * db_to_amp(db + all_db.0);
             let mut alone = [0.0; STEP];
             (bed.tape).add(tape, law.paced(self.mps), level, &mut alone[..frames]);
             let hz = hz.min(all_hz.0);
@@ -368,6 +397,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::super::super::studio::{Studio, peak, peaks};
+    use super::super::super::synth::rate;
     use super::super::law::Stuff;
     use super::*;
 
@@ -412,5 +442,26 @@ mod tests {
         // The slower of its two loops has faded for good after 3.5 s (DERIVED).
         studio.roll(LASTS_S + 4.0);
         assert_eq!(peak(&studio.roll(0.2)), 0.0);
+    }
+
+    /// A NODE IS SILENT BEFORE IT SOUNDS ANOTHER PLACE ([`follow`]): else the rubble of one house jumps to
+    /// the next that breaks. Mutants: one that shuts no faster than its beds fade, one that goes on
+    /// where it left off.
+    #[test]
+    fn a_node_is_silent_before_it_sounds_another_place() {
+        let mut studio = Studio::sounding(100);
+        let world = studio.app.world_mut();
+        world.run_system_once(fit).unwrap();
+        let mut nodes = world.query::<&BedsNode>();
+        let mut playing = Playing::new(nodes.iter(world).next().unwrap().clone());
+        let mut loudest = |(watts, shut): (f32, bool), seconds: f32| {
+            (playing.node.watts, playing.node.shut) = ([watts; BEDS], shut);
+            (0..(seconds * rate()) as usize / STEP)
+                .flat_map(|_| playing.step(STEP)[0])
+                .fold(0.0_f32, |most, sample| most.max(sample.abs()))
+        };
+        assert!(loudest((1e5, false), 1.0) > 1e-3);
+        loudest((0.0, true), SHUTS_IN_S);
+        assert_eq!(loudest((0.0, false), 0.5), 0.0);
     }
 }

@@ -142,7 +142,7 @@ mod tests {
         // Fixture: one past the room there is, the farthest first, a metre apart.
         for i in (0..=CAPACITY).rev() {
             crumbs.shed(Crumb {
-                of: Entity::PLACEHOLDER,
+                of: (Entity::PLACEHOLDER, 0),
                 matter,
                 stands_for_kg: 0.0,
                 half: Vec3::splat(0.05),

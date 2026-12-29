@@ -45,7 +45,7 @@ use super::harness::{LeverError, env_text};
 use super::view_clock::ViewClock;
 use super::world_reset::AuthorityWorld;
 use crate::construction::breakage::{AdmittedPiece, Piece, RetirePiece, piece_layers};
-use crate::debris::{DebrisPiece, Moved, PiecesMoved};
+use crate::debris::{DebrisPiece, Moved, StepShown};
 use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
@@ -221,14 +221,14 @@ fn install_server_from(
 pub(super) fn install_client(app: &mut App) {
     app.init_resource::<bevy_replicon::prelude::ReplicationStorage>()
         .add_message::<super::matchmaking::ServerGone>()
-        .add_message::<PiecesMoved>()
+        .add_message::<StepShown>()
         .add_systems(
             PreUpdate,
             refuse_peer_pose.after(bevy_replicon::prelude::ClientSystems::Receive),
         )
         .add_systems(Startup, build_view)
         // `Prepare` forgets the poses behind this frame's cursor.
-        .add_systems(Update, tell_moved.before(InterpolationSystems::Prepare))
+        .add_systems(Update, tell_steps.before(InterpolationSystems::Prepare))
         .add_systems(
             Update,
             // This frame's interpolated pose, before the breaks' view dresses a piece on it.
@@ -239,13 +239,14 @@ pub(super) fn install_client(app: &mut App) {
         );
 }
 
-/// Tell what the pieces did in each step the view cursor entered this frame. The cursor never
+/// Tell what the pieces and the tanks did in each step the view cursor entered this frame. The cursor never
 /// passes the newest tick that has arrived whole, so both ends of the step it is in are here.
-fn tell_moved(
+fn tell_steps(
     cursor: Res<ViewClock>,
     pieces: Query<(Entity, &ConfirmedHistory<DebrisPose>), With<AdmittedPiece>>,
+    tanks: Query<(Entity, &ConfirmedHistory<LinearVelocity>), With<Tank>>,
     mut entered: Local<Option<Tick>>,
-    mut told: MessageWriter<PiecesMoved>,
+    mut told: MessageWriter<StepShown>,
 ) {
     let Some(now) = cursor.now() else {
         *entered = None; // No synchronized server to draw.
@@ -260,31 +261,44 @@ fn tell_moved(
         let moved = (pieces.iter())
             // One born in this step has not moved yet.
             .filter_map(|(piece, history)| {
-                Moved::of(
-                    piece,
-                    pose_at(history, tick - 1_u32)?,
-                    pose_at(history, tick)?,
-                )
+                let pose = |tick| Some(shown_at(history, tick, debris_pose_lerp)?.transform());
+                let (from, to) = (pose(tick - 1_u32)?, pose(tick)?);
+                Moved::of(piece, from.to_isometry(), to.to_isometry())
             })
             .collect();
-        told.write(PiecesMoved {
+        let tanks = (tanks.iter())
+            .filter_map(|(tank, history)| {
+                let mps = |tick| {
+                    let between = |one: LinearVelocity, other: LinearVelocity, share| {
+                        LinearVelocity(one.0.lerp(other.0, share))
+                    };
+                    Some(shown_at(history, tick, between)?.length())
+                };
+                Some((tank, [mps(tick - 1_u32)?, mps(tick)?]))
+            })
+            .collect();
+        told.write(StepShown {
             tick: tick.0,
             moved,
+            tanks,
         });
     }
 }
 
-/// A carrier's pose as it is drawn at `tick`; `None` before its first.
-fn pose_at(history: &ConfirmedHistory<DebrisPose>, tick: Tick) -> Option<Isometry3d> {
+/// What `history` holds, as it is drawn at `tick`; `None` before its first.
+fn shown_at<C: Component + Copy>(
+    history: &ConfirmedHistory<C>,
+    tick: Tick,
+    between: impl Fn(C, C, f32) -> C,
+) -> Option<C> {
     let past = |&n: &usize| history.get_nth_tick(n).is_some_and(|at| at <= tick);
     let last = (0..history.len()).take_while(past).last()?;
     let (from, start) = history.get_nth_present(last)?;
     let Some((to, end)) = history.get_nth_present(last + 1) else {
-        return Some(start.transform().to_isometry());
+        return Some(*start);
     };
     let share = (tick - from) as f32 / (to - from) as f32;
-    let pose = debris_pose_lerp(*start, *end, share);
-    Some(pose.transform().to_isometry())
+    Some(between(*start, *end, share))
 }
 
 /// The ordinary match-close path shows the cause in the lobby and stops reconnecting this link.
@@ -720,15 +734,20 @@ mod tests {
         let told = |cursors: &[f32]| {
             let mut world = World::new();
             world.init_resource::<ViewClock>();
-            world.init_resource::<Messages<PiecesMoved>>();
+            world.init_resource::<Messages<StepShown>>();
             let mut history = ConfirmedHistory::default();
             for (tick, x) in way {
                 history.insert_present(Tick(tick), pose(x));
             }
             let admitted = piece.admitted(Some((Entity::PLACEHOLDER, &house))).unwrap();
             world.spawn((history, admitted));
+            let mut speeds = ConfirmedHistory::default();
+            for (tick, mps) in way {
+                speeds.insert_present(Tick(tick), LinearVelocity(Vec3::X * mps));
+            }
+            world.spawn((speeds, Tank));
             let mut frame = Schedule::default();
-            frame.add_systems(tell_moved);
+            frame.add_systems(tell_steps);
             for cursor in cursors {
                 let now = TickInstant::from_tick_and_overstep(
                     Tick(*cursor as u32),
@@ -737,11 +756,16 @@ mod tests {
                 world.resource_mut::<ViewClock>().set_now(now);
                 frame.run(&mut world);
             }
-            let mut told = world.resource_mut::<Messages<PiecesMoved>>();
+            let mut told = world.resource_mut::<Messages<StepShown>>();
             let steps = told.drain().map(|step| {
                 let metres = (step.moved.iter())
                     .map(|moved| moved.to.translation.x - moved.from.translation.x)
                     .sum::<f32>();
+                // The tank goes as fast as the piece is far, so it gains what that went.
+                let [(_, [was, is])] = step.tanks[..] else {
+                    panic!("one tank");
+                };
+                assert_eq!(is - was, metres);
                 (step.tick, metres)
             });
             steps.collect::<Vec<_>>()

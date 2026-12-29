@@ -56,7 +56,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use avian3d::prelude::{Position, Rotation};
+use avian3d::prelude::{LinearVelocity, Position, Rotation};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -71,7 +71,7 @@ use super::breakage::{
 use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::construction_surface::{ConstructionMaterial, holed};
-use crate::debris::{Moved, PiecesMoved, PresentationClock};
+use crate::debris::{Moved, PresentationClock, StepShown};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
@@ -1098,15 +1098,9 @@ fn gives(shape: &Shape, event: Event, layout: &Layout) -> Vec<(usize, Gave)> {
             .collect(),
         Event::Separate(j) => (own(j).into_iter())
             .filter(|&j| whole(j) && !shape.separated[j])
-            .map(|j| {
-                (
-                    j,
-                    if shut(j) {
-                        Gave::Parted
-                    } else {
-                        Gave::PartedLater
-                    },
-                )
+            .map(|j| match shut(j) {
+                true => (j, Gave::Parted),
+                false => (j, Gave::PartedLater),
             })
             .collect(),
         Event::Dust(c) | Event::Crushed(c, _) => {
@@ -1118,7 +1112,7 @@ fn gives(shape: &Shape, event: Event, layout: &Layout) -> Vec<(usize, Gave)> {
             (0..layout.joints.len())
                 .filter(of)
                 .filter(|&j| shut(j))
-                .map(|j| (j, Gave::Spent))
+                .map(|j| (j, Gave::Parted))
                 .collect()
         }
         Event::Wear(_) | Event::Hole(..) => Vec::new(),
@@ -1329,10 +1323,10 @@ fn dress_pieces(
 /// A dressed piece: its construction's root, resolved from the piece's ordinal once, at dressing; its
 /// mesh child; and the point (asset frame) its mesh is drawn about.
 #[derive(Component)]
-struct PieceDressed {
-    construction: Entity,
-    view: Entity,
-    origin: Vec3,
+pub(crate) struct PieceDressed {
+    pub(crate) construction: Entity,
+    pub(crate) view: Entity,
+    pub(crate) origin: Vec3,
 }
 
 /// The fallen pieces as this module draws them, for a view that rests on them: the track view's
@@ -1585,28 +1579,36 @@ fn publish_sim_clock(
     };
 }
 
-/// Off a replica the simulation's own bodies tell what the pieces did in each step.
-fn tell_moved(
+/// Off a replica the simulation's own bodies tell what the pieces and the tanks did in each step.
+fn tell_steps(
     tick: Option<Res<crate::ShotClock>>,
     pieces: Query<(Entity, &Position, &Rotation), With<Piece>>,
-    mut last: Local<EntityHashMap<Isometry3d>>,
-    mut told: MessageWriter<PiecesMoved>,
+    tanks: Query<(Entity, &LinearVelocity), With<crate::tank::Tank>>,
+    mut last: Local<(EntityHashMap<Isometry3d>, EntityHashMap<f32>)>,
+    mut told: MessageWriter<StepShown>,
 ) {
     let Some(tick) = tick else {
         return; // Tank-less view fixtures step no pieces.
     };
-    let now: EntityHashMap<_> = (pieces.iter())
+    let poses: EntityHashMap<_> = (pieces.iter())
         .map(|(piece, at, turn)| (piece, Isometry3d::new(at.0, turn.0)))
         .collect();
-    let moved = (now.iter())
-        // One born in this step has not moved yet.
-        .filter_map(|(&piece, &to)| Moved::of(piece, *last.get(&piece)?, to))
+    let speeds: EntityHashMap<_> = (tanks.iter())
+        .map(|(tank, velocity)| (tank, velocity.length()))
         .collect();
-    told.write(PiecesMoved {
+    // One born in this step has not moved yet.
+    let moved = (poses.iter())
+        .filter_map(|(&piece, &to)| Moved::of(piece, *last.0.get(&piece)?, to))
+        .collect();
+    let tanks = (speeds.iter())
+        .filter_map(|(&tank, &to)| Some((tank, [*last.1.get(&tank)?, to])))
+        .collect();
+    told.write(StepShown {
         tick: tick.0.raw(),
         moved,
+        tanks,
     });
-    *last = now;
+    *last = (poses, speeds);
 }
 
 /// The breaks' view in `Update` ([`plugin`]). Whatever poses a piece's entity runs before it, so a
@@ -1619,7 +1621,7 @@ pub(crate) struct ViewSet;
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
         .add_message::<crumbs::BreakShown>()
-        .add_message::<PiecesMoved>()
+        .add_message::<StepShown>()
         .add_observer(show_specimens)
         .add_systems(
             Update,
@@ -1629,7 +1631,7 @@ pub(crate) fn plugin(app: &mut App) {
         )
         .add_systems(
             FixedPostUpdate,
-            tell_moved
+            tell_steps
                 .after(crate::state::SimPhase::Publish)
                 .run_if(not(resource_exists::<crate::ClientReplica>)),
         )
@@ -3342,12 +3344,13 @@ mod tests {
     }
 
     /// A STEP TELLS HOW FAR EACH PIECE WENT IN IT, NOT THAT IT CAME TO BE THERE: what is heard of a piece
-    /// is read off its speed (`sfx::breaking`). Mutants: a new piece told to have come from the origin,
-    /// one that lies still told at all, a way that starts where an earlier step did.
+    /// is read off its speed (`sfx::breaking`), and of a tank off what it lost. Mutants: a new piece told
+    /// to have come from the origin, one that lies still told at all, a way that starts where an earlier
+    /// step did.
     #[test]
-    fn a_step_tells_the_pieces_that_moved_in_it() {
+    fn a_step_tells_what_moved_in_it() {
         let mut world = World::new();
-        world.init_resource::<Messages<PiecesMoved>>();
+        world.init_resource::<Messages<StepShown>>();
         world.init_resource::<crate::ShotClock>();
         let piece = Piece {
             construction: 0,
@@ -3357,25 +3360,29 @@ mod tests {
         };
         let at = |x: f32| Position(Vec3::X * x);
         let piece = world.spawn((piece, at(5.0), Rotation::default())).id();
-        let tell = world.register_system(tell_moved);
+        // The tank goes as fast as the piece is far.
+        let speed = |x: f32| LinearVelocity(Vec3::X * x);
+        let tank = world.spawn((crate::tank::Tank, speed(5.0))).id();
+        let tell = world.register_system(tell_steps);
         let mut step = |x: f32| {
             world.entity_mut(piece).insert(at(x));
+            world.entity_mut(tank).insert(speed(x));
             world.run_system(tell).unwrap();
-            let mut told = world.resource_mut::<Messages<PiecesMoved>>();
+            let mut told = world.resource_mut::<Messages<StepShown>>();
             let told: Vec<_> = told.drain().collect();
             let [step] = &told[..] else {
                 panic!("one step is told at a time");
             };
-            step.moved.clone()
+            (step.moved.clone(), step.tanks.clone())
         };
         let pose = |x: f32| Isometry3d::from_translation(Vec3::X * x);
-        assert_eq!(step(5.0), []);
-        assert_eq!(step(5.0), []);
-        for (from, to) in [(5.0, 6.0), (6.0, 8.0)] {
-            let (from, went) = (pose(from), step(to));
-            let to = pose(to);
-            assert_eq!(went, [Moved { piece, from, to }]);
+        assert_eq!(step(5.0), (vec![], vec![]));
+        assert_eq!(step(5.0), (vec![], vec![(tank, [5.0, 5.0])]));
+        for (was, is) in [(5.0, 6.0), (6.0, 8.0)] {
+            let (from, to) = (pose(was), pose(is));
+            let went = (vec![Moved { piece, from, to }], vec![(tank, [was, is])]);
+            assert_eq!(step(is), went);
         }
-        assert_eq!(step(8.0), []);
+        assert_eq!(step(8.0), (vec![], vec![(tank, [8.0, 8.0])]));
     }
 }
