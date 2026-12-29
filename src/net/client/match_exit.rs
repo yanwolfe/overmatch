@@ -75,7 +75,7 @@ pub(super) fn client_app() -> App {
     });
     let mut garage = Garage::of(crate::kind::fixture().share());
     // A choice of the player's own: a link that states the usual load is seen.
-    (garage.change_shells(0, crate::garage::ShellStep::Fewer)).expect("one shell fewer fits");
+    garage.load_shells(0, 0);
     app.insert_resource(Lineup::of_every_shipped_kind())
         .insert_resource(garage);
     crate::net::protocol::plugin(&mut app);
