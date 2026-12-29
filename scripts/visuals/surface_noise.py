@@ -6,7 +6,7 @@
 128³ texels of four octaves of gradient noise, repeating in all three directions: the slope along x,
 y and z in R, G and B, the height in A, so one read gives a shader both. Stored as `v / span + 0.5`,
 linear, with a full chain of box-filtered levels, whose last is the average the shader falls back to
-far away (`assets/shaders/tank_surface.wesl`: `NOISE_SLOPE`).
+far away (`assets/shaders/surface_noise.wesl`: `NOISE_SLOPE`).
 
 Deterministic: the lattice's directions come from an integer hash.
 """
