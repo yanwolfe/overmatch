@@ -43,6 +43,12 @@ edited since stops the start, naming the file and the build. `verify` makes each
 the tracked one to it within one step of 255, which is what catches a change of the belts' law or of the
 light's. The server neither ships nor opens a picture.
 
+Amended 2026-12-29 (#222): a fifth kind of artifact, `<id>.edges.bin`: for each triangle of the view
+artifact, far shapes included, the sharp edges near it, by which a client draws paint worn off them
+(`scripts/tank/edges.py`). It is made from the view artifact alone and certified as `edges_sha`. `verify`
+holds the lists to the model by the distances they give, since another machine's last bits may order them
+otherwise. The server neither ships nor opens it.
+
 ## Decision
 
 One command per tank — the **build** (`scripts/tank/build.py`; the asset door becomes its

@@ -1,0 +1,22 @@
+// How often hands and boots are on each part of this vehicle, 0 never .. 1 at every mounting
+// (`src/tank_surface/hands.rs`). VIEW ONLY: the dedicated server never reads it. How much of it shows is how
+// worn the tank is (`tiger_1.livery.ron`).
+//
+// One scale of four: 1.0 at every mounting, 0.8 a lid or a rim everyone who goes in passes, 0.6 handled at a
+// halt, 0.4 now and then. `elsewhere` is every part no line names.
+(
+    elsewhere: (0.3, Taste("handled paint: ASSUMED: nobody's way, but no edge of a tank in the field is new")),
+    hands: [
+        (parts: ["Cupola_Hatch_Handle", "Hull_Hatch_Handle_L", "Hull_Hatch_Handle_R"],
+            often: (1.0, Taste("handled paint: the grips of the crew's own hatches"))),
+        (parts: ["Commander_Hatch", "Cupola_Rim", "Loader_Hatch", "Loader_Hatch_Frame", "Loader_Hatch_Fittings",
+                "Hull_Hatch_L", "Hull_Hatch_R", "Nose_Step"],
+            often: (0.8, Taste("handled paint: the lids and rims a man goes in by, and the step on the nose"))),
+        (parts: ["Hull_Cap_Intake_L", "Hull_Cap_Intake_R", "Hull_Cap_Water", "Cupola_Hatch_Gear", "Hull_Hatch_Hinge_L",
+                "Hull_Hatch_Hinge_R", "Toolbox", "Shackle_Front_L", "Shackle_Front_R", "Shackle_Rear_L", "Shackle_Rear_R"],
+            often: (0.6, Taste("handled paint: the covers over the fuel and water fillers, the tools, the towing shackles"))),
+        (parts: ["Commander_Cupola", "Hull_Cap_Fan_L", "Hull_Cap_Fan_R", "Hull_Engine_Hatch", "Hull_Engine_Cover", "Jack",
+                "Starting_Crank", "Turret_Bin", "Turret_Escape_Hatch"],
+            often: (0.4, Taste("handled paint: what is opened or taken down now and then"))),
+    ],
+)

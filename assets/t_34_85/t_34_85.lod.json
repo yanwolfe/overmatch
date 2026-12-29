@@ -1,6 +1,7 @@
 {
   "view_glb_sha": "fe7bd9607155234ccfab76eec9e56a593893ef92b87dd61e730889b4376b4024",
   "sim_glb_sha": "b5185a542c6817f31bc3c449af999e559a0393a235540bae0b57527f0e1c63a2",
+  "edges_sha": "982ad01e2727eeb8532475b21bc8d262cc7d0b76df961bb04fadf1ef4ac8fdf9",
   "mesh_count": 218,
   "chains": {
     "Link#0": {

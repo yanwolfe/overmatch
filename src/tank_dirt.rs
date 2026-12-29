@@ -383,10 +383,10 @@ mod tests {
         }
     }
 
-    /// THE LAW IS WGSL. Nothing but a client that draws tells a shader that does not compile, and every
+    /// WHAT LIES ON A TANK AND WHAT TAKES ITS PAINT OFF ARE WGSL. Nothing but a client that draws tells a shader that does not compile, and every
     /// tank is then missing. The modules' own text, their imports taken out.
     #[test]
-    fn the_law_of_the_dirt_is_valid() {
+    fn the_laws_of_dirt_and_wear_are_valid() {
         use wgpu::naga;
 
         let own = |file| crate::vfx::gpu_layout_tests::shader(file);
@@ -395,9 +395,17 @@ mod tests {
         let (table, _) = contact[at..]
             .split_once("fn under_sky")
             .expect("the light's half");
-        let source: String = [table, &own("surface_noise.wesl"), &own("tank_dirt.wesl")]
-            .iter()
-            .flat_map(|module| module.lines())
+        let laws = [
+            "surface_noise.wesl",
+            "tank_dirt.wesl",
+            "tank_edges.wesl",
+            "tank_stripped.wesl",
+            "tank_wear.wesl",
+        ];
+        let source: String = std::iter::once(table.to_owned())
+            .chain(laws.map(own))
+            .collect::<String>()
+            .lines()
             .filter(|line| !line.starts_with("import "))
             .flat_map(|line| [line, "\n"])
             .collect();

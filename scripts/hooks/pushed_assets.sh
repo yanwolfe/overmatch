@@ -84,7 +84,7 @@ assets_blend_shape() {   # <rev>
 assets_changed_trios() {   # <changed-paths-file>; stems on stdin
     while read -r _stem; do
         if grep -qxF -e "$_stem.blend" -e "$_stem.tank.ron" -e "$_stem.tree.ron" -e "$_stem.glb" \
-                     -e "$_stem.sim.glb" -e "$_stem.lod.json" "$1" ||
+                     -e "$_stem.sim.glb" -e "$_stem.edges.bin" -e "$_stem.lod.json" "$1" ||
            awk -v stem="$_stem." 'index($0, stem) == 1 && /\.open\.ktx2$/ { found = 1 }
                                   END { exit !found }' "$1"; then
             printf '%s\n' "$_stem"
@@ -98,7 +98,7 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 #
 # Each path sits in the lane whose build READS it — an import, a subprocess, a file opened:
 #
-#   tank  `scripts/tank/{build,trio,far_shapes,asset_door,glb_ktx2,openness}.py`,
+#   tank  `scripts/tank/{build,trio,far_shapes,asset_door,edges,glb_ktx2,openness}.py`,
 #         `scripts/lod/measure.py` and `scripts/visuals/volume_ktx2.py` (the build and its door);
 #         `scripts/encode-tank-ktx2.sh` and `.agents/blender/export_tank.py` (the door's encoder and
 #         source pass); `scripts/serial-cargo` (the door compiles the contract through it);
@@ -133,7 +133,7 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 # `PIPELINE_SOURCES` names what can move its artifacts, and `test_pushed_assets.sh` holds every
 # entry of `scripts/tank/build.py`'s list to the tank lane and of `scripts/prop/build.py`'s to the
 # tree lane.
-ASSETS_SURFACE_TANK='^(scripts/encode-tank-ktx2\.sh$|scripts/serial-cargo$|scripts/tank/(build|trio|far_shapes|asset_door|glb_ktx2|openness)\.py$|scripts/lod/measure\.py$|scripts/visuals/volume_ktx2\.py$|\.agents/blender/export_tank\.py$|src/kind/stance\.rs$|src/track/(circles|derive|link_view|loop_geom|marker_model|oracle|resting|rig_geom|route|running_gear|side|wrap|contact/envelope|contact/forces)\.rs$)'
+ASSETS_SURFACE_TANK='^(scripts/encode-tank-ktx2\.sh$|scripts/serial-cargo$|scripts/tank/(build|trio|far_shapes|asset_door|edges|glb_ktx2|openness)\.py$|scripts/lod/measure\.py$|scripts/visuals/volume_ktx2\.py$|\.agents/blender/export_tank\.py$|src/kind/stance\.rs$|src/track/(circles|derive|link_view|loop_geom|marker_model|oracle|resting|rig_geom|route|running_gear|side|wrap|contact/envelope|contact/forces)\.rs$)'
 ASSETS_SURFACE_TREE='^(scripts/prop/|assets/trees/species\.ron$)'
 ASSETS_SURFACE_BOTH='^(assets/materials/|scripts/toolchain\.py$|scripts/tank/report\.py$|src/(bake|spec|exact|substances)|src/bin/asset_verify\.rs$)'
 

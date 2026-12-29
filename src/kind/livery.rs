@@ -1,5 +1,6 @@
 //! A tank's livery (`assets/<tank>/<tank>.livery.ron`), one for all its years: the paints its player
-//! picks from, the number on its turret, the parts no pattern is sprayed on and the dirt it comes with.
+//! picks from, the number on its turret, the parts no pattern is sprayed on, how worn it is and the dirt it
+//! comes with.
 //! The server counts the paints and reads nothing else of it. Drawn by `tank_surface`; design:
 //! `.agents/docs/design/tank-surfaces.md`.
 
@@ -27,6 +28,10 @@ pub(crate) struct Livery {
     /// gear ([`crate::spec::TankSpec::running_gear_nodes`]).
     pub(crate) unpatterned: Vec<String>,
     pub(crate) number: Number,
+    /// How worn it is, 0 new .. 1 years in the field.
+    pub(crate) worn: f32,
+    /// The colour under its paint, linear.
+    pub(crate) primer: Vec3,
     /// What it carries before it has driven anywhere, all of it dry (`crate::tank_dirt`).
     pub(crate) dirt: Soil,
 }
@@ -100,6 +105,8 @@ impl Livery {
             paints,
             unpatterned: file.unpatterned,
             number: (file.number.read(marks)).map_err(|err| format!("number: {err}"))?,
+            worn: share("worn", file.worn.0)?,
+            primer: file.primer.0.linear(),
             dirt: file.dirt.read().map_err(|err| format!("dirt: {err}"))?,
         })
     }
@@ -201,7 +208,17 @@ struct File {
     paints: Vec<PaintEntry>,
     unpatterned: Vec<String>,
     number: NumberEntry,
+    worn: Sourced<f32>,
+    primer: Sourced<Srgb>,
     dirt: DirtEntry,
+}
+
+/// `value`, a share of a whole, or why not.
+fn share(field: &str, value: f32) -> Result<f32, String> {
+    (0.0..=1.0)
+        .contains(&value)
+        .then_some(value)
+        .ok_or_else(|| format!("{field} must be in 0..=1 (got {value})"))
 }
 
 #[derive(Deserialize)]
@@ -263,10 +280,7 @@ impl PaintEntry {
                 ));
             }
         }
-        let sheen = self.paint.sheen.0;
-        if !(0.0..=1.0).contains(&sheen) {
-            return Err(format!("sheen must be in 0..=1 (got {sheen})"));
-        }
+        let sheen = share("sheen", self.paint.sheen.0)?;
         let mut paint = Paint {
             name: self.name,
             worn: self.worn,
@@ -329,15 +343,9 @@ impl NumberEntry {
 impl DirtEntry {
     fn read(self) -> Result<Soil, String> {
         let coat = self.colour.0.linear().extend(1.0);
-        let of = |field, amount: f32| {
-            if !(0.0..=1.0).contains(&amount) {
-                return Err(format!("{field} must be in 0..=1 (got {amount})"));
-            }
-            Ok(coat * amount)
-        };
         Ok(Soil {
-            dust: of("dust", self.dust.0)?,
-            mud: of("mud", self.mud.0)?,
+            dust: coat * share("dust", self.dust.0)?,
+            mud: coat * share("mud", self.mud.0)?,
         })
     }
 }
@@ -354,10 +362,12 @@ pub(crate) mod tests {
                     (name: "Plain", worn: "Then", {ground}, camouflage: None),
                     (name: "Patched", worn: "Later", {ground}, camouflage: Some((pattern: "patches",
                         metres_per_repeat: (4.0, Fixture("fixture")), colours: [("#808080", Fixture("fixture"))]))),
-                ], unpatterned: [{unpatterned}], number: ({number}), {DIRT})"##
+                ], unpatterned: [{unpatterned}], number: ({number}), {WORN}, {DIRT})"##
         )
     }
 
+    const WORN: &str =
+        r##"worn: (0.7, Fixture("fixture")), primer: ("#602020", Fixture("fixture"))"##;
     const DIRT: &str = r##"dirt: (colour: ("#808080", Fixture("fixture")),
         dust: (0.3, Fixture("fixture")), mud: (0.6, Fixture("fixture")))"##;
 
@@ -400,6 +410,7 @@ pub(crate) mod tests {
                 "sheen",
             ),
             ("height: (0.4", "height: (-0.4", "height"),
+            ("worn: (0.7", "worn: (1.7", "worn"),
             ("dust: (0.3", "dust: (1.3", "dust"),
             ("mud: (0.6", "mud: (-0.6", "mud"),
         ] {
@@ -409,7 +420,7 @@ pub(crate) mod tests {
             assert!(refused.contains(named), "{refused}");
         }
         let none = r#"(paints: [], unpatterned: [], "#.to_owned()
-            + &format!("number: ({NUMBER}), {DIRT})");
+            + &format!("number: ({NUMBER}), {WORN}, {DIRT})");
         assert!(
             Livery::parse(&none, Marks::shipped())
                 .unwrap_err()

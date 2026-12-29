@@ -139,13 +139,14 @@ jobs:
           fi
           printf 'asset: %s\n' "${stems[@]}"
           git lfs install --local
-          git lfs pull --include="$(IFS=,; echo "${stems[*]/%/.glb}"),$(IFS=,; echo "${stems[*]/%/.sim.glb}"),$(IFS=,; echo "${stems[*]/%/.*.open.ktx2}")"
+          git lfs pull --include="$(IFS=,; echo "${stems[*]/%/.glb}"),$(IFS=,; echo "${stems[*]/%/.sim.glb}"),$(IFS=,; echo "${stems[*]/%/.edges.bin}"),$(IFS=,; echo "${stems[*]/%/.*.open.ktx2}")"
           python3 - "${stems[@]}" <<'PYEOF'
           import hashlib, json, sys
           failed = False
           for stem in sys.argv[1:]:
               cert = json.load(open(stem + ".lod.json"))
-              recorded = {".glb": cert["view_glb_sha"], ".sim.glb": cert["sim_glb_sha"]}
+              recorded = {".glb": cert["view_glb_sha"], ".sim.glb": cert["sim_glb_sha"],
+                          ".edges.bin": cert["edges_sha"]}
               recorded.update((f".{year}.open.ktx2", row["sha"]) for year, row in cert["open"].items())
               for suffix, certified in recorded.items():
                   sha = hashlib.sha256(open(stem + suffix, "rb").read()).hexdigest()

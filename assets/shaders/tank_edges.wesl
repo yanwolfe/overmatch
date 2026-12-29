@@ -1,0 +1,51 @@
+// The nearest sharp edge of a tank's part, from the lists the tank build made of its triangles
+// (`scripts/tank/edges.py` says how they lie; `src/tank_surface/edges.rs` binds them).
+
+import constants::MATERIAL_BIND_GROUP;
+
+// The rows, the entries and the edges of the kind's file, one after another.
+@group(MATERIAL_BIND_GROUP) @binding(109) var<storage, read> edge_table: array<vec4<u32>>;
+
+// Where one primitive's part of the table lies.
+struct Edges {
+    // The corner its edges are counted from in its mesh's own frame, and one step, m.
+    corner: vec3<f32>,
+    step: f32,
+    // Its first row, entry 0 and its mesh's first edge, each counted in its own size from the table's start.
+    row: u32,
+    entry: u32,
+    edge: u32,
+    // How often a hand or a boot is on the part, 0..1.
+    handled: f32,
+}
+
+// How far a list answers, m (`REACH_M` in `scripts/tank/edges.py`).
+const REACH: f32 = 0.025;
+
+// Metres from `at`, in its mesh's own frame on its triangle `triangle`, to the nearest sharp edge of its
+// part; `REACH` where none is as near.
+fn to_edge(part: Edges, triangle: u32, at: vec3<f32>) -> f32 {
+    let row = part.row + triangle;
+    let list = edge_table[row >> 2u][row & 3u];
+    let first = part.entry + (list & 0x00ffffffu);
+    let place = at - part.corner;
+    var nearest = REACH * REACH;
+    // Eight entries to a read, and most lists hold fewer.
+    var read = 0xffffffffu;
+    var eight = vec4<u32>(0u);
+    for (var entry = first; entry < first + (list >> 24u); entry++) {
+        if entry >> 3u != read {
+            read = entry >> 3u;
+            eight = edge_table[read];
+        }
+        let two = eight[(entry >> 1u) & 3u];
+        let edge = edge_table[part.edge + ((two >> (16u * (entry & 1u))) & 0xffffu)];
+        let start = vec3<f32>(vec3(edge.x & 0xffffu, edge.x >> 16u, edge.y & 0xffffu)) * part.step;
+        let end = vec3<f32>(vec3(edge.y >> 16u, edge.z & 0xffffu, edge.z >> 16u)) * part.step;
+        let along = end - start;
+        let off = place - start;
+        let gap = off - along * saturate(dot(off, along) * bitcast<f32>(edge.w));
+        nearest = min(nearest, dot(gap, gap));
+    }
+    return sqrt(nearest);
+}
