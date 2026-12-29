@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 const FILE: &str = "assets/vfx/presentation.ron";
 const DATA: &str = include_str!("../../assets/vfx/presentation.ron");
 
-trait Finite {
+pub(super) trait Finite {
     fn finite(&self) -> bool;
 }
 impl Finite for f32 {
@@ -38,14 +38,14 @@ impl Finite for Vec4 {
     }
 }
 
-fn finite<T: Finite>(value: &T) -> Result<(), &'static str> {
+pub(super) fn finite<T: Finite>(value: &T) -> Result<(), &'static str> {
     if value.finite() {
         Ok(())
     } else {
         Err("finite")
     }
 }
-fn nonnegative(value: &f32) -> Result<(), &'static str> {
+pub(super) fn nonnegative(value: &f32) -> Result<(), &'static str> {
     finite(value)?;
     if *value >= 0.0 {
         Ok(())
@@ -53,7 +53,7 @@ fn nonnegative(value: &f32) -> Result<(), &'static str> {
         Err("nonnegative")
     }
 }
-fn positive_vec3(value: &Vec3) -> Result<(), &'static str> {
+pub(super) fn positive_vec3(value: &Vec3) -> Result<(), &'static str> {
     positive(&value.x)?;
     positive(&value.y)?;
     positive(&value.z)
@@ -85,11 +85,11 @@ pub(crate) fn fraction(value: &f32) -> Result<(), &'static str> {
 pub(crate) fn fraction_vec3(value: &Vec3) -> Result<(), &'static str> {
     value.to_array().iter().try_for_each(fraction)
 }
-fn positive_pair(value: &(f32, f32)) -> Result<(), &'static str> {
+pub(super) fn positive_pair(value: &(f32, f32)) -> Result<(), &'static str> {
     positive(&value.0)?;
     positive(&value.1)
 }
-fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
+pub(super) fn sampled_pair(value: &(f32, f32)) -> Result<(), &'static str> {
     positive_pair(value)?;
     if value.0 <= value.1 {
         Ok(())
@@ -145,33 +145,11 @@ look_table! { pub(super) ImpactLook {
     spark_width_ratio: f32 => positive,
     spark_glow: f32 => finite,
     spark_spread: (f32, f32) => finite,
-    ejecta_count: (u32, u32) => count_pair,
-    ejecta_speed: (f32, f32) => sampled_pair,
-    ejecta_lifetime: (f32, f32) => sampled_pair,
-    ejecta_up_bias: f32 => dominant_fraction,
-    ejecta_stretch: (f32, f32) => sampled_pair,
-    ejecta_width_ratio: f32 => positive,
-    splash_plume_count: (u32, u32) => count_pair,
-    splash_plume_size: (f32, f32) => positive_pair,
-    splash_plume_aspect: Vec3 => positive_vec3,
-    splash_plume_rise: f32 => finite,
-    splash_plume_lifetime: f32 => positive,
-    splash_ring_size: (f32, f32) => positive_pair,
-    splash_ring_lifetime: f32 => positive,
-    splash_ring_alpha: f32 => fraction,
-    splash_ring_sharpness: f32 => positive,
-    splash_cloud_size: (f32, f32) => positive_pair,
-    splash_cloud_lifetime: f32 => positive,
-    splash_cloud_alpha: f32 => fraction,
-    splash_cloud_rise: f32 => finite,
     ground_mark_size: f32 => positive,
     ground_mark_lifetime: f32 => positive,
     scar_fade: Vec4 => finite,
     scar_end_scale: f32 => finite,
     scar_shade: f32 => positive,
-    burst_flash_scale: f32 => positive,
-    burst_flash_lifetime: f32 => positive,
-    burst_flash_end_scale: f32 => finite,
     armor_flash_size: f32 => positive,
     armor_flash_lifetime: f32 => positive,
     armor_flash_glow: f32 => finite,
@@ -192,11 +170,7 @@ look_table! { pub(super) ImpactLook {
     flame_lick_glow: f32 => finite,
     flame_lick_rise: f32 => finite,
     dust_sharpness: f32 => positive,
-    ejecta_sharpness: f32 => positive,
-    ejecta_spread: (f32, f32) => finite,
     spark_sharpness: f32 => positive,
-    splash_plume_sharpness: f32 => positive,
-    splash_cloud_sharpness: f32 => positive,
     impact_reference_energy_j: f32 => positive,
     impact_size_exponent: f32 => positive,
     flash_sharpness: f32 => positive,
@@ -211,10 +185,6 @@ look_table! { pub(super) ImpactLook {
     wide_quad_clearance_m: f32 => positive,
     ping_end_scale: f32 => finite,
     spark_end_scale: f32 => finite,
-    ejecta_end_scale: f32 => finite,
-    plume_alpha: f32 => fraction,
-    plume_roll_rad: f32 => nonnegative,
-    cloud_lift_m: f32 => finite,
     flash_end_scale: f32 => finite,
     spall_push_mps: f32 => finite,
     flame_push_mps: f32 => finite,
@@ -493,8 +463,7 @@ mod tests {
             assert!(error.contains(FILE) && error.contains(field), "{error}");
         }
         for (field, value) in [
-            ("ejecta_up_bias", "0.5"),
-            ("splash_plume_aspect", "(0.0, 1.0, 1.0)"),
+            ("armor_spark_deflect_bias", "0.5"),
             ("dust_alpha", "NaN"),
             ("half_width_m", "0.0"),
             ("standoff_m", "0.0"),

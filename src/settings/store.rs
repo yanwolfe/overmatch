@@ -420,8 +420,8 @@ pub(crate) mod tests {
     use crate::settings::{
         BloomLevel, DebugPanel, DisplaySelection, FrameCap, KillCam, MouseSpeedPercent, MsaaLevel,
         PenCamCorner, PixelBudget, ReduceMotion, RenderScaleLevel, ReticleSizePercent,
-        ShadowCascades, ShadowDistance, ShadowResolution, TrackPrintRange, TrackPrintRelief,
-        UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
+        ShadowCascades, ShadowDistance, ShadowResolution, SmokeDetail, TrackPrintRange,
+        TrackPrintRelief, UiScalePercent, VolumePercent, VsyncMode, WindowModeSetting,
     };
 
     /// Each platform lands on its own convention — and NEVER beside the executable, which is
@@ -626,6 +626,7 @@ pub(crate) mod tests {
                 shadow_cascades: ShadowCascades::Two,
                 msaa: MsaaLevel::Off,
                 bloom: BloomLevel::Low,
+                smoke: SmokeDetail::Low,
                 vsync: VsyncMode::Off,
                 legacy_vsync: None,
                 render_scale: RenderScaleLevel::Percent67,
@@ -859,6 +860,7 @@ pub(crate) mod tests {
             shadow_cascades: ShadowCascades::Two,
             msaa: MsaaLevel::X2,
             bloom: BloomLevel::Low,
+            smoke: SmokeDetail::Low,
             vsync: VsyncMode::Fast,
             legacy_vsync: None,
             render_scale: RenderScaleLevel::Percent75,

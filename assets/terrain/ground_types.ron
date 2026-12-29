@@ -11,6 +11,7 @@
 //   rolling_resistance   total motion resistance at grip.ron rolling_reference_kpa, labelled
 //   dust.erodibility     the share of a gun's muzzle dust cloud this ground lifts, 0..1
 //   dust.colour_srgb     the lifted soil's albedo, sRGB, each channel 0..1
+//   dust.damp_albedo     what is left of that albedo when the soil is damp, 0..1, labelled
 //   strike.lifted        the share of a round's strike read this ground throws, 0..1, labelled
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
 //
@@ -25,9 +26,10 @@
 // Each strike value carries its own label and note. Every erodibility is ASSUMED, no source read: ordered by hand, loose dry dirt
 // and sand giving the whole cloud, gravel and stony sandy loam most of it, wet mud and intact paving
 // little. Each pack's dust colour is DERIVED: the mean of the pack's shipped full-resolution albedo
-// slice (`coast_sand_rocks_02_diff.ktx2`, `blend_diff.ktx2`), MEASURED. Concrete and gravel name no
-// pack: concrete's light grey is ASSUMED, and gravel keeps the base pack's mean from when it was
-// that pack's ground.
+// slice (`coast_sand_rocks_02_diff.ktx2`, `blend_diff.ktx2`), MEASURED; of the base pack's, the mean of
+// its bare soil alone (the 65 % whose red is over 1.04 of its green, MEASURED on the pack's 1K master),
+// since what is lifted is soil and not the moss on it. Concrete and gravel name no pack: concrete's
+// light grey is ASSUMED, and gravel keeps the base pack's from when it was that pack's ground.
 (
     terrain_solver_friction: (0.5, StandIn("Avian solid-body contacts expose no soil contact footprint; retained base-terrain sliding coefficient pending an area-aware solid-body/soil contact law, and until then also what carries a tank's traction through a loose piece to the ground; on the ground itself the track reads each row's effective grip")),
     types: {
@@ -44,6 +46,7 @@
             dust: (
                 erodibility: 0.1,
                 colour_srgb: (0.62, 0.61, 0.58),
+                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: broken paving is as dry as its dust")),
             ),
             strike: (
                 lifted: (0.1, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: intact paving gives up little")),
@@ -63,6 +66,7 @@
             dust: (
                 erodibility: 1.0,
                 colour_srgb: (0.48, 0.39, 0.31),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035)")),
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry soil gives the whole read")),
@@ -81,7 +85,8 @@
             rolling_resistance: (0.051173184, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + (0.05 - 0.04)*100/89.5 = 0.051173184 at Unit 100 kPa, from the CLAIMED 0.05 seed at 89.5 kPa; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 0.8,
-                colour_srgb: (0.3, 0.28, 0.19),
+                colour_srgb: (0.33, 0.28, 0.21),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035). ASSUMED to hold for the fines between the stones")),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a stony ground gives most of the read")),
@@ -101,6 +106,7 @@
             dust: (
                 erodibility: 0.3,
                 colour_srgb: (0.25, 0.23, 0.22),
+                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: mud is as wet on top as below, and its colour is of wet mud")),
             ),
             strike: (
                 lifted: (0.3, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: wet cohesive ground holds together and gives little")),
@@ -120,6 +126,7 @@
             dust: (
                 erodibility: 1.0,
                 colour_srgb: (0.27, 0.24, 0.19),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035). ASSUMED to hold for sand")),
             ),
             strike: (
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry sand gives the whole read")),
@@ -138,7 +145,8 @@
             rolling_resistance: (0.043340820, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED 0.04 + z/((n+1)L) = 0.04 + 0.0204458/(1.7*3.60) = 0.043340820 at Unit 100 kPa, Bekker's compaction resistance per unit weight from NASA TM-20250006958 Table 1's sandy loam at 15% moisture (kc 5.27, kphi 1515.04, n 0.7) under the ground-stamping note's 0.70 m wide, 3.60 m long track; compaction only, no bulldozing or slip sinkage, and the length the coefficient divides by is that track's; no coast-down measured on representative ground; settle with pressure-varied coast-down tests")),
             dust: (
                 erodibility: 0.8,
-                colour_srgb: (0.3, 0.28, 0.19),
+                colour_srgb: (0.33, 0.28, 0.21),
+                damp_albedo: (0.42, Derived("damp soil against dry in visible light: the luminances of Munsell values 4.1, wet, and 6.0, dry, of a fine sandy loam (Matthias et al. 2000, Soil Sci. Soc. Am. J. 64:1035)")),
             ),
             strike: (
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a sandy soil strewn with stones gives most of the read")),

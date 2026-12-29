@@ -33,8 +33,8 @@ use super::preset::Preset;
 use super::{
     BloomLevel, DebugPanel, FrameCap, KillCam, MsaaLevel, PenCamCorner, PixelBudget, PresentCaps,
     ReduceMotion, RenderScaleLevel, SaveSettings, SaveStatus, Settings, ShadowCascades,
-    ShadowDistance, ShadowResolution, SoundDeviceMissing, TrackPrintRange, TrackPrintRelief,
-    VsyncMode, WindowModeSetting,
+    ShadowDistance, ShadowResolution, SmokeDetail, SoundDeviceMissing, TrackPrintRange,
+    TrackPrintRelief, VsyncMode, WindowModeSetting,
 };
 use crate::ui_font::{MODAL_BG, TEXT, TEXT_DIM, UiFonts};
 
@@ -118,6 +118,7 @@ enum Row {
     TrackPrintRange,
     Msaa,
     Bloom,
+    Smoke,
     /// Capability-gated: only the rungs the surface's probe reported are offered ([`PresentCaps`]).
     VSync,
     /// Only conditional row; [`Row::enabled`] owns the gate.
@@ -149,7 +150,7 @@ enum RowKind {
 }
 
 impl Row {
-    const ORDER: [Row; 24] = [
+    const ORDER: [Row; 25] = [
         Row::Preset,
         // Preset-driven rows must sit directly below PRESET, as its hint promises.
         Row::RenderScale,
@@ -159,6 +160,7 @@ impl Row {
         Row::ShadowCascades,
         Row::Msaa,
         Row::Bloom,
+        Row::Smoke,
         Row::TrackPrints,
         Row::TrackPrintRange,
         // Display rows: no preset touches them.
@@ -194,6 +196,7 @@ impl Row {
             | Row::TrackPrintRange
             | Row::Msaa
             | Row::Bloom
+            | Row::Smoke
             | Row::VSync
             | Row::FrameCap
             | Row::UiScale
@@ -221,6 +224,7 @@ impl Row {
             Row::TrackPrintRange => "TRACK PRINT RANGE",
             Row::Msaa => "ANTI-ALIASING",
             Row::Bloom => "BLOOM",
+            Row::Smoke => "SMOKE",
             Row::VSync => "VSYNC",
             Row::FrameCap => "FRAME CAP",
             Row::UiScale => "UI SCALE",
@@ -241,9 +245,9 @@ impl Row {
     const fn hint(self) -> &'static str {
         match self {
             // Moving a window or frame cap via a graphics preset would surprise players.
-            // The hint's "nine" is `preset::DRIVEN_ROWS`; its contiguous rows are pinned below.
+            // The hint's "ten" is `preset::DRIVEN_ROWS`; its contiguous rows are pinned below.
             Row::Preset => {
-                "Sets the nine rows below it at once; editing one reads CUSTOM. \
+                "Sets the ten rows below it at once; editing one reads CUSTOM. \
                  Window, display, vsync, frame cap and UI scale are never touched."
             }
             // Name the sharp HUD: crosshair, range dial and labels stay crisp as the world softens.
@@ -296,6 +300,10 @@ impl Row {
             Row::Bloom => {
                 "The glow around tracers, muzzle flashes and bright light. \
                  LOW draws it at half resolution: cheaper, with coarser halos."
+            }
+            Row::Smoke => {
+                "The smoke and earth of explosions. \
+                 LOW draws them coarser and cheaper; they hide as much either way."
             }
             Row::VSync => {
                 "ON locks frames to the display. FAST is uncapped without tearing. \
@@ -397,6 +405,7 @@ impl Row {
             Row::TrackPrintRange => settings.track_print_range.label(),
             Row::Msaa => settings.msaa.label().to_string(),
             Row::Bloom => settings.bloom.label().to_string(),
+            Row::Smoke => settings.smoke.label().to_string(),
             Row::VSync => settings.vsync.label().to_string(),
             Row::FrameCap => settings.frame_cap.label(),
             Row::UiScale => settings_look().ui_scale.percent(settings.ui_scale.0),
@@ -457,6 +466,7 @@ impl Row {
             }
             Row::Msaa => settings.msaa = step_in(&MsaaLevel::ORDER, settings.msaa, delta),
             Row::Bloom => settings.bloom = step_in(&BloomLevel::ORDER, settings.bloom, delta),
+            Row::Smoke => settings.smoke = step_in(&SmokeDetail::ORDER, settings.smoke, delta),
             Row::VSync => {
                 let offered: Vec<VsyncMode> = VsyncMode::ORDER
                     .into_iter()
@@ -1861,6 +1871,7 @@ mod tests {
                         Row::ShadowCascades => ShadowCascades::ORDER.len(),
                         Row::Msaa => MsaaLevel::ORDER.len(),
                         Row::Bloom => BloomLevel::ORDER.len(),
+                        Row::Smoke => SmokeDetail::ORDER.len(),
                         Row::TrackPrints => TrackPrintRelief::ORDER.len(),
                         Row::TrackPrintRange => TrackPrintRange::ORDER.len(),
                         Row::WindowMode => WindowModeSetting::ORDER.len(),
@@ -2227,9 +2238,9 @@ mod tests {
         assert_eq!(
             driven.len(),
             DRIVEN_ROWS,
-            "one row per driven value — and the PRESET hint says \"nine rows\"",
+            "one row per driven value — and the PRESET hint says \"ten rows\"",
         );
-        assert_eq!(DRIVEN_ROWS, 9, "the PRESET hint says \"nine rows\"");
+        assert_eq!(DRIVEN_ROWS, 10, "the PRESET hint says \"ten rows\"");
     }
 
     /// The slider mapping round-trips through the Row API for every ladder stop of every slider

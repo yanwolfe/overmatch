@@ -10,6 +10,7 @@
 //! model unscaled, so a round names a model of its own flying diameter, refused at load otherwise.
 
 use crate::provenance::Sourced;
+use bevy::math::{Dir3, Vec3};
 use serde::Deserialize;
 
 /// The contact read a shell is born with: the closed shape its round's data states, and the one
@@ -39,6 +40,16 @@ impl ImpactStyle {
     /// J: half the flying body's mass times the muzzle speed squared.
     pub(crate) fn energy_j(self) -> f32 {
         0.5 * self.mass_kg * self.muzzle_speed_mps * self.muzzle_speed_mps
+    }
+
+    /// J: the same with the speed of `velocity`, m/s, in place of the muzzle's.
+    pub(crate) fn arriving_j(self, velocity: Vec3) -> f32 {
+        0.5 * self.mass_kg * velocity.length_squared()
+    }
+
+    /// The velocity (m/s) of the round where it left the gun, along `direction`.
+    pub(crate) fn leaving(self, direction: Dir3) -> Vec3 {
+        direction * self.muzzle_speed_mps
     }
 
     /// FIXTURE DATA: `preset` at 1 MJ, for a test that raises a read and flies no round.

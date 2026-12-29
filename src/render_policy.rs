@@ -130,6 +130,13 @@ impl Channel {
     }
 }
 
+/// Whether a view of `layers` draws the battlefield: asked for what is drawn there without an entity, whose
+/// scope nothing else would hold to.
+pub(crate) fn sees_battlefield(layers: Option<&RenderLayers>) -> bool {
+    let battlefield = Channel::mask(&[Channel::BattlefieldWorld]);
+    layers.is_none_or(|layers| layers.intersects(&battlefield))
+}
+
 /// Whether `layer` is a channel's render layer: what a root that places raw layers beside the
 /// channels (the armour sandbox's overlay and HUD cameras) must stay clear of.
 #[cfg(test)]
@@ -399,7 +406,7 @@ pub(crate) enum LightProfile {
     /// The scene's key light. Its mask is load-bearing: with the vendored shadow-view patch live,
     /// this is the only thing keeping the local tank and the track ribbon casting at all.
     BattlefieldSun,
-    /// A transient muzzle flash.
+    /// The flash of a muzzle or a burst.
     BattlefieldMuzzleFlash,
     /// The pen cam stage's key light: the stage alone.
     PenCamKey,
@@ -1075,6 +1082,25 @@ mod tests {
                 "a quiet frame must not rewrite {entity:?}'s mask"
             );
         }
+    }
+
+    /// What is drawn on the battlefield without an entity shows in its cameras and in no other: a match
+    /// left while a cloud stands must not leave it in the Garage. Mutant: an answer that is always yes.
+    #[test]
+    fn only_a_battlefield_camera_sees_the_battlefield() {
+        for profile in [
+            CameraProfile::Battlefield,
+            CameraProfile::KillCamLesson,
+            CameraProfile::PenCamInset,
+            CameraProfile::Garage,
+        ] {
+            assert_eq!(
+                sees_battlefield(Some(&profile.mask())),
+                profile.draws_battlefield(),
+                "{profile:?}"
+            );
+        }
+        assert!(sees_battlefield(None), "no mask is the world's own");
     }
 
     /// **The monopoly.** Render-layer numbers exist in this module and nowhere else in `src/`.
