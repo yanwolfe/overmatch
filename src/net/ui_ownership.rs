@@ -239,7 +239,10 @@ pub(crate) fn client_ui_app() -> App {
     app.insert_resource(crate::garage::Garage::of(lineup.deal(0).share()))
         .insert_resource(lineup);
     // A closed local port: the location fetch fails at once, and the lobby draws that failure.
-    super::matchmaking::install(&mut app, "http://127.0.0.1:9");
+    super::matchmaking::install(
+        &mut app,
+        super::matchmaking::Servers::Worker("http://127.0.0.1:9"),
+    );
     app.add_plugins(super::matchmaking::leave_ui_plugin);
     while app.plugins_state() == bevy::app::PluginsState::Adding {
         std::thread::sleep(std::time::Duration::from_millis(1));

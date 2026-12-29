@@ -26,7 +26,7 @@ use crate::battle_mode::Lineup;
 use crate::flow::Flow;
 use crate::kind::Kind;
 use crate::net::harness::Script;
-use crate::net::matchmaking::{self, MatchClosed, MatchReady, ReadyMatch};
+use crate::net::matchmaking::{self, MatchClosed, MatchReady, ReadyMatch, Servers};
 
 /// The only location selected: a Worker location id from `GET /v1/locations`.
 const LOCATION: &str = "Singapore";
@@ -80,9 +80,9 @@ fn record_connected(_: On<Add<Connected>>, mut probe: ResMut<Probe>) {
     probe.connected_at.get_or_insert_with(Instant::now);
 }
 
-/// `run`'s matchmaking-mode composition on a GPU-less, window-less floor, bringing the tank a harness
+/// `run`'s composition for a player on a GPU-less, window-less floor, bringing the tank a harness
 /// script names. Only the first app in the process installs the global log subscriber.
-fn client_app(api: &str, log: bool, brought: &Kind) -> App {
+fn client_app(servers: Servers, log: bool, brought: &Kind) -> App {
     let mut app = App::new();
     let plugins = crate::gpu_less_default_plugins(None);
     if log {
@@ -115,7 +115,7 @@ fn client_app(api: &str, log: bool, brought: &Kind) -> App {
     crate::net::frontier::install(&mut app);
 
     install_connection_lifecycle(&mut app);
-    install_matchmaking_link(&mut app, api);
+    install_joined_link(&mut app, servers);
     install_screen_flow(&mut app);
     app.insert_resource(ClientLinkTemplate {
         client_id: std::hash::RandomState::new().build_hasher().finish(),
@@ -189,20 +189,12 @@ fn ticketed_players_reach_the_match_over_real_udp() {
         .id();
     server_app.world_mut().trigger(Start { entity: endpoint });
     test_harness::finish(&mut server_app);
-    // Only the Worker is outside this witness: deliver its ready ticket to the real consumer.
     let lineup = BattleMode::shipped().lineup(crate::kind::shipped());
     let brought = (lineup.tanks().find(|years| years.len() > 1))
         .expect("the fixture needs a tank of two years in the shipped lineup");
-    let mut clients = [0, 1].map(|nth| client_app("http://127.0.0.1:9", false, &brought[nth]));
-    for client in &mut clients {
-        matchmaking::ready_fixture(
-            client.world_mut(),
-            ReadyMatch {
-                addr: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
-                key: [0; 32],
-            },
-        );
-    }
+    let named = Servers::Named(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port));
+    let mut clients = [0, 1].map(|nth| client_app(named, false, &brought[nth]));
+    let mut joined = [false; 2];
     // DERIVED backstop: one async boot allowance per app, then the connection retry budget.
     // This bounds a missing gate, not the emergent time at which a player joins.
     let deadline = crate::headless_test::BOOT_DEADLINE * 3
@@ -211,8 +203,9 @@ fn ticketed_players_reach_the_match_over_real_udp() {
     let players = clients.len();
     loop {
         server_app.update();
-        for client in &mut clients {
+        for (client, joined) in clients.iter_mut().zip(&mut joined) {
             client.update();
+            *joined = *joined || matchmaking::press_join(client.world_mut());
         }
         // A peer's tank may arrive after the own one: the match is joined once both are seen.
         if clients
@@ -223,7 +216,7 @@ fn ticketed_players_reach_the_match_over_real_udp() {
         }
         assert!(
             started.elapsed() < deadline,
-            "ticketed players never reached the match: {:?}",
+            "players never reached the match: {:?}",
             clients.each_ref().map(|client| (
                 *client.world().resource::<State<Flow>>().get(),
                 client.world().resource::<ConnectRetry>().connected_once,
@@ -276,7 +269,7 @@ fn session(
     joined: Option<&mpsc::Sender<()>>,
     shared: &Shared,
 ) -> Result<Outcome, String> {
-    let mut app = client_app(api, log, crate::kind::fixture());
+    let mut app = client_app(Servers::Worker(api), log, crate::kind::fixture());
     let mut armed_at = None;
     let mut in_match_at = None;
     let fail = |stage: &str, reason: String| Err(format!("{label}: {stage}: {reason}"));

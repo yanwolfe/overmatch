@@ -48,7 +48,7 @@ const SERVER_PORT: u16 = 5888;
 const LOCAL_SERVER: &str = "127.0.0.1:5888";
 /// The matchmaking Worker's base URL baked in at build time (the release workflow sets
 /// `OVERMATCH_DEFAULT_API` and refuses to ship a client without it); when set, a client without
-/// `OVERMATCH_SERVER` starts in the Garage instead of connecting to [`LOCAL_SERVER`].
+/// `OVERMATCH_SERVER` joins the matches of that Worker instead of [`LOCAL_SERVER`].
 const DEFAULT_API: Option<&str> = option_env!("OVERMATCH_DEFAULT_API");
 
 /// Where the Worker base URL came from.
@@ -67,7 +67,7 @@ impl ApiSource {
     }
 }
 
-/// How this client finds its server: a fixed address, or the Garage's JOIN against a Worker.
+/// How this client finds its server: by a fixed address, or by the Worker its JOIN asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClientMode<'a> {
     Direct(ServerSelection<'a>),
@@ -102,7 +102,7 @@ fn choose_mode<'a>(
 }
 
 /// Everything the client link entity is built from except its server and key, fixed at startup so
-/// the link can be spawned then (direct mode) or when a match is ready (matchmaking mode).
+/// the link can be spawned then (a scripted client) or when a player joins a match.
 #[derive(Resource, Clone)]
 struct ClientLinkTemplate {
     /// See the client-id note in [`configure_link`].
@@ -258,7 +258,7 @@ fn recv_conditioner_mode(
 /// Where the client link goes: a server resolved once at startup, or a Worker that finds
 /// one.
 enum LinkTarget {
-    Direct {
+    Named {
         server_addr: SocketAddr,
         source: ServerSource,
     },
@@ -355,7 +355,7 @@ fn configure_link(simulate: bool) -> Result<LinkSetup, LinkSetupError> {
                     origin: selection.source.label(),
                     cause,
                 })?;
-            LinkTarget::Direct {
+            LinkTarget::Named {
                 server_addr,
                 source: selection.source,
             }
@@ -590,38 +590,41 @@ pub fn run() -> AppExit {
     // failed/dropped connection on a short backoff. See [`drive_connection`] for the full states.
     install_connection_lifecycle(&mut app);
     let client_id = template.client_id;
-    match target {
-        LinkTarget::Direct {
+    use super::matchmaking::Servers;
+    let joins = match &target {
+        LinkTarget::Named {
             server_addr,
             source,
         } => {
-            // A direct link exists from startup, with the all-zero dev key the direct-connect
-            // servers hold; its endpoint is fixed for the session, so it is logged once here.
             info!(
                 "client: target server {server_addr} (source: {}), client_id={client_id}",
                 source.label()
             );
-            install_direct_link(&mut app, &template, server_addr);
-            if !headless {
-                install_direct_connect_screen(&mut app);
+            if simulate {
+                // A script presses no JOIN: its link exists from startup.
+                install_scripted_link(&mut app, &template, *server_addr);
+                None
+            } else {
+                Some(Servers::Named(*server_addr))
             }
         }
         LinkTarget::Matchmaking { api, source } => {
-            // No link until a ticket is ready: the Garage owns the screen until then.
             info!(
                 "client: matchmaking via {api} (source: {}), client_id={client_id}",
                 source.label()
             );
-            install_matchmaking_link(&mut app, &api);
-            if !headless {
-                app.add_plugins((
-                    super::matchmaking::leave_ui_plugin,
-                    crate::garage::plugin,
-                    crate::shell_choice::plugin,
-                    crate::dev_capture::garage_plugin,
-                ));
-            }
+            Some(Servers::Worker(api))
         }
+    };
+    if let Some(servers) = joins {
+        // No link until the player joins: the Garage owns the screen until then.
+        install_joined_link(&mut app, servers);
+        app.add_plugins((
+            super::matchmaking::leave_ui_plugin,
+            crate::garage::plugin,
+            crate::shell_choice::plugin,
+            crate::dev_capture::garage_plugin,
+        ));
     }
     app.insert_resource(template);
     app.add_plugins(crate::kind::look::plugin);
@@ -768,9 +771,7 @@ fn observe_connection(
         // No link before matchmaking, or after a terminal close.
         Err(QuerySingleError::NoEntities(_)) => return,
         Err(error @ QuerySingleError::MultipleEntities(_)) => {
-            panic!(
-                "at most one client link exists (`spawn_matched_link` refuses a second): {error}"
-            )
+            panic!("at most one client link exists (`spawn_joined_link` refuses a second): {error}")
         }
     };
     if let Some(reason) = netcode.inner.denied_reason() {
@@ -823,9 +824,7 @@ fn drive_connection(
         // No link to drive: the Garage before a ticket, or the one link is being left.
         Err(QuerySingleError::NoEntities(_)) => return,
         Err(error @ QuerySingleError::MultipleEntities(_)) => {
-            panic!(
-                "at most one client link exists (`spawn_matched_link` refuses a second): {error}"
-            )
+            panic!("at most one client link exists (`spawn_joined_link` refuses a second): {error}")
         }
     };
 
@@ -894,28 +893,18 @@ fn hold_loading(app: &mut App) {
         .insert_resource(PresentationLoads(vec![("fixture".to_owned(), never)]));
 }
 
-/// A headless adapter for the shipped lifecycle and its rendered connection label.
+/// A headless adapter for the shipped lifecycle.
 #[cfg(test)]
 pub(super) fn mount_refusal_probe(app: &mut App) {
     // The probe starts initiated, so nothing waits for these.
     app.init_resource::<PresentationLoads>();
     install_connection_lifecycle(app);
-    app.add_systems(Update, update_joining_screen.after(drive_connection));
     app.world_mut().resource_mut::<ConnectRetry>().initiated = true;
-    app.world_mut().spawn((Text::default(), JoiningText));
 }
 
 #[cfg(test)]
-pub(super) fn refusal_probe(app: &mut App) -> (Option<super::matchmaking::ServerGone>, String) {
-    let refusal = app.world().resource::<ClosedConnection>().cause.clone();
-    let label = app
-        .world_mut()
-        .query_filtered::<&Text, With<JoiningText>>()
-        .single(app.world())
-        .expect("the joining probe has one label")
-        .0
-        .clone();
-    (refusal, label)
+pub(super) fn refusal_probe(app: &App) -> Option<super::matchmaking::ServerGone> {
+    app.world().resource::<ClosedConnection>().cause.clone()
 }
 
 /// Latch [`ConnectRetry::tank_seen`] once the own tank is presented: its view has bound
@@ -974,10 +963,10 @@ fn derive_flow(
     );
 }
 
-/// Matchmaking mode: spawn the client link for a ready match, with that match's key, and start the
+/// Spawn the client link for a match a player joins, with that match's key, and start the
 /// connection state machine afresh for it. At most one link exists: a ready match arriving while
 /// one does is dropped.
-fn spawn_matched_link(
+fn spawn_joined_link(
     mut ready: MessageReader<super::matchmaking::MatchReady>,
     template: Res<ClientLinkTemplate>,
     mut terminal: ResMut<ClosedConnection>,
@@ -995,7 +984,7 @@ fn spawn_matched_link(
         return;
     }
     info!(
-        "client: target server {} (source: matchmaking), client_id={}",
+        "client: joining the server {}, client_id={}",
         matched.addr, template.client_id
     );
     let mut link = commands.spawn(template.bundle(matched.addr, matched.key));
@@ -1004,7 +993,6 @@ fn spawn_matched_link(
     }
     commands.insert_resource(ConnectRetry::default());
     terminal.cause = None;
-    terminal.lost = false;
 }
 
 /// The retry ledger and terminal cause the connect screen reads. A UI fixture with no link calls this
@@ -1047,32 +1035,24 @@ pub(super) fn install_script_watchdog(app: &mut App) {
 #[derive(Resource, Default)]
 pub(super) struct ClosedConnection {
     pub(super) cause: Option<super::matchmaking::ServerGone>,
-    /// The player lost the server, rather than failed to join it: the wording that is shown.
-    lost: bool,
 }
 
-/// A fixed endpoint uses the direct-connect server's development key.
-fn install_direct_link(app: &mut App, template: &ClientLinkTemplate, server_addr: SocketAddr) {
+/// A scripted client's link, with the development key.
+fn install_scripted_link(app: &mut App, template: &ClientLinkTemplate, server_addr: SocketAddr) {
     let mut link = app.world_mut().spawn(template.bundle(server_addr, [0; 32]));
     if let Some(seeded) = template.seeded() {
         link.insert(seeded);
     }
 }
 
-/// A direct window has no JOIN controls; its no-link screen keeps the terminal cause visible.
-/// Requires the connection lifecycle, `flow::plugin` and the shared connect screen.
-fn install_direct_connect_screen(app: &mut App) {
-    app.add_systems(OnEnter(crate::flow::Flow::Lobby), spawn_joining_screen);
-}
-
-/// Matchmaking's tickets and voluntary exits. Requires [`install_connection_lifecycle`] for
+/// The link a player's JOIN makes and their exits from it. Requires [`install_connection_lifecycle`] for
 /// terminal failures; [`run`] and the hosted end-to-end test share both mounts.
-pub(super) fn install_matchmaking_link(app: &mut App, api: &str) {
-    super::matchmaking::install(app, api);
+pub(super) fn install_joined_link(app: &mut App, servers: super::matchmaking::Servers) {
+    super::matchmaking::install(app, servers);
     app.add_systems(
         Update,
         (
-            spawn_matched_link.before(observe_connection),
+            spawn_joined_link.before(observe_connection),
             close_exhausted_match
                 .after(observe_connection)
                 .before(close_lost_match),
@@ -1123,7 +1103,7 @@ fn finish_leaving(
     }
 }
 
-/// Only matchmade links give up on silence; a direct endpoint keeps retrying indefinitely.
+/// Only a player's link gives up on silence, and they may join again; a scripted one keeps retrying.
 fn close_exhausted_match(
     retry: Res<ConnectRetry>,
     mut gone: MessageWriter<super::matchmaking::ServerGone>,
@@ -1162,9 +1142,7 @@ fn close_lost_match(
         // A decoded refusal can arrive after the link has gone; its cause must still be shown.
         Err(QuerySingleError::NoEntities(_)) => {}
         Err(error @ QuerySingleError::MultipleEntities(_)) => {
-            panic!(
-                "at most one client link exists (`spawn_matched_link` refuses a second): {error}"
-            )
+            panic!("at most one client link exists (`spawn_joined_link` refuses a second): {error}")
         }
     };
     warn!(
@@ -1181,7 +1159,6 @@ fn close_lost_match(
         super::matchmaking::MatchClosed::Unreachable(told)
     };
     terminal.cause = Some(cause);
-    terminal.lost = lost;
     *retry = ConnectRetry::default();
     closed.write(verdict);
 }
@@ -1200,8 +1177,7 @@ pub(super) fn connect_screen_plugin(app: &mut App) {
                 update_connect_status
                     .in_set(crate::overlay::OverlaySet::Declare)
                     .in_set(InMatchSystems),
-                update_joining_screen
-                    .run_if(in_state(Flow::Joining).or_else(in_state(Flow::Lobby))),
+                update_joining_screen.run_if(in_state(Flow::Joining)),
             ),
         );
 }
@@ -1227,19 +1203,17 @@ fn spawn_connect_status(mut commands: Commands, fonts: Res<UiFonts>) {
     );
 }
 
-/// The connect label also owns a direct client's terminal screen; both cover the world.
 fn spawn_joining_screen(
     mut commands: Commands,
     fonts: Res<UiFonts>,
     retry: Res<ConnectRetry>,
-    terminal: Res<ClosedConnection>,
     flow: Res<State<crate::flow::Flow>>,
 ) {
     crate::ui_font::spawn_overlay(
         &mut commands,
         &fonts.hud,
         crate::flow::FlowScoped(*flow.get()),
-        connection_label(&retry, &terminal),
+        screen_label(&retry),
         JoiningText,
         Some(crate::overlay::look::color(
             crate::overlay::look::get().joining_scrim_srgba,
@@ -1255,39 +1229,15 @@ fn screen_label(retry: &ConnectRetry) -> String {
         RECONNECT_LABEL.to_owned()
     } else if retry.connected_once {
         "LOADING…".to_owned()
+    } else if retry.attempts == 0 {
+        "CONNECTING…".to_owned()
     } else {
-        joining_label(retry.attempts)
+        format!("CONNECTING… (retry {})", retry.attempts)
     }
 }
 
-/// The joining screen's label after `attempts` unanswered connects. A server of another build
-/// answers with its cause ([`JoinRefusal::Incompatible`]), so past the [`client_policy`] threshold
-/// the silence is the server's: down, unreachable, or holding another key.
-fn joining_label(attempts: u32) -> String {
-    if attempts >= client_policy().unanswered_after_attempts.0 {
-        "CAN'T CONNECT — the server is not answering\n(check that it is running and reachable)"
-            .to_string()
-    } else if attempts == 0 {
-        "CONNECTING…".to_string()
-    } else {
-        format!("CONNECTING… (retry {attempts})")
-    }
-}
-
-/// Terminal causes use the same label as connection progress, with network text sanitized.
-fn connection_label(retry: &ConnectRetry, terminal: &ClosedConnection) -> String {
-    match &terminal.cause {
-        Some(cause) => super::matchmaking::connection_failure_label(&cause.told(), terminal.lost),
-        None => screen_label(retry),
-    }
-}
-
-fn update_joining_screen(
-    retry: Res<ConnectRetry>,
-    terminal: Res<ClosedConnection>,
-    mut text: Query<&mut Text, With<JoiningText>>,
-) {
-    let label = connection_label(&retry, &terminal);
+fn update_joining_screen(retry: Res<ConnectRetry>, mut text: Query<&mut Text, With<JoiningText>>) {
+    let label = screen_label(&retry);
     for mut text in &mut text {
         if text.0 != label {
             text.0.clone_from(&label);
