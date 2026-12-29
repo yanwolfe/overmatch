@@ -5,6 +5,7 @@ use super::march_tests::{flat_grid, spawn_round, world_with_plate};
 use super::*;
 use crate::rounds::fuze::Trigger;
 use crate::substances::SubstanceRegistry;
+use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 
 // Fixture data: a 0.4 m slab centred 4 m down range of the muzzle, the 88 mm fixture round at
 // 800 m/s.
@@ -503,7 +504,6 @@ fn nonfinite_flight_velocity_is_an_invariant_failure() {
 /// a front and a rear plate 3 m apart and a floor and a roof, so its box spans 4.49 m to 7.51 m
 /// down range. Returns its body.
 fn tank_behind_the_wall(app: &mut App) -> Entity {
-    use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
     let body = app
         .world_mut()
         .spawn((Transform::from_xyz(0.0, ORIGIN.y, -6.0), RigidBody::Static))
