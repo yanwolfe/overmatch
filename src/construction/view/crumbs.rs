@@ -729,6 +729,10 @@ struct Shown<'w, 's> {
 }
 
 /// Take in what is shown broken this frame, then move every crumb with what is drawn.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the one system of small rubble: its state, clocks, ground, breaks, what is drawn, and the dust and landings it tells"
+)]
 fn drive(
     mut rubble: ResMut<Rubble>,
     record: Res<Record>,

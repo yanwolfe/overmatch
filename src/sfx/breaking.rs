@@ -786,6 +786,10 @@ fn volume_m3(length_m: f32, radius_mm: u16) -> f32 {
 }
 
 /// Takes in what is shown since the last picture, and sounds every step of it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the one system of what breaks: its state, three kinds of news, what is drawn, the ears and the two ways to sound"
+)]
 fn hear(
     mut heard: ResMut<Heard>,
     mut steps: MessageReader<PiecesMoved>,
