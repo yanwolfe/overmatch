@@ -163,8 +163,8 @@ the file, so no paint and no number reaches the simulation.
 - `number`, where the number stands on both sides of the turret, in whose hand and which colours.
 - `worn`, how worn its paint is where hands and boots go, 0 new to 1 years in the field, and `primer`, the
   colour under it.
-- `dirt`, what the tank carries before it has driven anywhere: the soil's colour and how much dust and
-  mud, all dry. The Garage shows it so.
+- `dirt`, what the tank carries before it has driven anywhere: the soil's colour, dry and wet, and how much
+  dust and mud, all dry. The Garage shows it so.
 
 **The marks** (`assets/materials/marks.ktx2`, one 1024² layer each, in the order `marks.ron` lists
 them) are shared by every tank. The file says how many colours each lays, and a livery that names more
@@ -236,16 +236,16 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **What a ground gives** is asked in one place, `terrain_blend::soil`, by the painted weights: its dry
   share its dust, as readily as a blast lifts it (`dust.erodibility`), and its wet share its mud, as well
   as it `sticks`. Nothing else in the dirt knows where the colour, the wetness or the sticking come from.
-  `holds_water` stands in for the match's weather. Wet soil is not drawn darker than dry: no ground says
-  yet how much.
+  `holds_water` stands in for the match's weather. Wet mud is as dark as water makes its own soil
+  (`dust.damp_albedo`); the ground itself is drawn as its pack has it, however wet it lies.
 - **Where it lies** follows from the place, with nothing baked for it: how near the belts are, how high it
   stands, how far it looks up, and how open its sky is (the contact shade's own pictures). The belt is
   its line at rest, cut to its few corners that say most (`tank_dirt::CORNERS`).
 - **What turns has no up and no down.** A wheel's dirt goes by the distance from its hub, muddy at the rim
   and cleaner inside, a raised wheel's like the others, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
   something runs on them, they are rubbed clean again.
-- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it; where it lies
-  thin it dries first and turns pale. On what turns the flecks are finer and weigh less, so that the
+- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it. All of it
+  dries together, with time: a film drawn dry at once makes a tank in the wet look clean. On what turns the flecks are finer and weigh less, so that the
   distance from the hub says more than they do. Without the film a half-dirty wheel looks like camouflage.
 - **Where it is kept:** in the tank's record of the contact table, which its surfaces and its belts bind
   already, so no new texture and no material a tank. A cut tank's copies read the same record.

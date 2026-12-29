@@ -10,7 +10,8 @@ import bevy_pbr::render::pbr_types::PbrInput;
 // One shown tank, at its slot. `hull` and `turret`: the rows that take a place in the world into the
 // hull's and the turret node's frames. `blocks`: its kind's hull block; the turret's and the ground's
 // follow it. `bared`: not 0 while the tank is not whole, as it was baked. `wet`: the share of its mud
-// that is. `dust` and `mud`: rgb the dry colour, linear, a how much of it lies on the tank, 0 to 1.
+// that is. `dust` and `mud`: rgb the colour, linear, the mud's as wet as it is, a how much of it lies on the
+// tank, 0 to 1.
 struct Tank {
     hull: mat3x4<f32>,
     turret: mat3x4<f32>,
