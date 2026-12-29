@@ -2,8 +2,8 @@
 //! (`assets/materials/materials.ron`) draws through ONE generic [`TankSurfaceMaterial`] — the
 //! material's visual from the shared library (`assets/materials/visuals.ron`), then what its tank
 //! wears ([`coat`]), where the visual takes paint: a paint of its kind's livery (`kind::livery`), its
-//! camouflage and the number on its turret. Design, the material table and the library:
-//! `.agents/docs/design/tank-surfaces.md`.
+//! camouflage and the number on its turret; over both, the dust and mud it has driven through
+//! (`tank_dirt`). Design, the material table and the library: `.agents/docs/design/tank-surfaces.md`.
 //!
 //! VIEW ONLY (ADR-0014). Nothing here is sim state: the dedicated server never reads the library,
 //! never builds the material, and parses a material's visual key as text and nothing more.
@@ -51,9 +51,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use bevy::asset::{AssetEventSystems, RenderAssetUsages};
+use bevy::asset::{AssetEventSystems, RenderAssetUsages, uuid_handle};
 use bevy::gltf::GltfMaterialName;
-use bevy::image::ImageSampler;
+use bevy::image::{CompressedImageFormats, ImageSampler, ktx2_buffer_to_image};
 use bevy::math::Affine3A;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{
@@ -81,6 +81,7 @@ use crate::render_policy::VisualScope;
 use crate::spec::{TankSpec, versions};
 use crate::substances::SubstanceRegistry;
 use crate::tank_cut::{self, Cuts, IsCut, TankCut};
+use crate::tank_dirt;
 use crate::tank_slot::{self, Frame, Slot};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::warm_up;
@@ -101,6 +102,8 @@ const SHADER: &str = "shaders/tank_surface.wesl";
 const VISUALS_PATH: &str = "materials/visuals.ron";
 /// The noise every grain reads, relative to the asset root (`scripts/visuals/surface_noise.py`).
 const NOISE_PATH: &str = "materials/surface_noise.ktx2";
+/// The noise, fixed so that a tank's surfaces and its belts bind one ([`lay_noise`]).
+pub(crate) const NOISE: Handle<Image> = uuid_handle!("5e1c3f0a-9b7d-4c62-8a45-73d9e6b1c208");
 
 /// The extension's flags (`FLAG_*` in the shader). The visual ships maps.
 const FLAG_MAPS: u32 = 1;
@@ -158,6 +161,7 @@ impl Parts {
         year: &versions::Parts,
         livery: &Livery,
         library: &VisualLibrary,
+        wheels: &HashMap<&str, Vec4>,
     ) -> Self {
         let mut held = HashSet::new();
         for node in document.nodes() {
@@ -198,8 +202,8 @@ impl Parts {
             .collect();
 
         let (mut worn, mut rows) = (BTreeMap::new(), Vec::new());
-        let mut row = |rest| {
-            rows.push(RestRow::of(rest));
+        let mut row = |rest, wheel| {
+            rows.push(RestRow::of(rest, wheel));
             (rows.len() - 1) as u32
         };
         let mut grained = 0;
@@ -207,9 +211,9 @@ impl Parts {
         // A tank none of whose paints has a pattern needs no second material a visual.
         let patterns = livery.paints().iter().any(|paint| paint.patterned());
         let mut stack: Vec<_> = (scene.nodes())
-            .map(|node| (node, Affine3A::IDENTITY, Frame::Hull, patterns))
+            .map(|node| (node, Affine3A::IDENTITY, Frame::Hull, patterns, Vec4::ZERO))
             .collect();
-        while let Some((node, above, frame, patterned)) = stack.pop() {
+        while let Some((node, above, frame, patterned, wheel)) = stack.pop() {
             let name = node.name().expect("checked above");
             if shoes.contains(name) || year.lacks.contains(name) {
                 continue;
@@ -223,6 +227,7 @@ impl Parts {
                 (above * Affine3A::from_mat4(own), frame)
             };
             let patterned = patterned && !unpatterned.contains(name);
+            let wheel = wheels.get(name).copied().unwrap_or(wheel);
             let mut shared = None;
             for primitive in node.mesh().iter().flat_map(gltf::Mesh::primitives) {
                 // A material with no name or no visual is a proxy's or a crew box's
@@ -251,10 +256,10 @@ impl Parts {
                     grained += 1;
                     Place {
                         frame: frame.of_its_own(),
-                        row: row(lies),
+                        row: row(lies, wheel),
                     }
                 } else {
-                    let row = *shared.get_or_insert_with(|| row(rest));
+                    let row = *shared.get_or_insert_with(|| row(rest, wheel));
                     Place { frame, row }
                 };
                 let part = Part {
@@ -269,7 +274,10 @@ impl Parts {
                      slots in the source scene and re-export"
                 );
             }
-            stack.extend(node.children().map(|child| (child, rest, frame, patterned)));
+            stack.extend(
+                node.children()
+                    .map(|child| (child, rest, frame, patterned, wheel)),
+            );
         }
         Self { worn, rows, walls }
     }
@@ -542,7 +550,7 @@ pub(crate) struct TankSurface {
     /// The kind's rest table ([`RestRow`]), indexed by the row of the primitive's tag.
     #[storage(106, read_only)]
     pub rest_frames: Handle<ShaderBuffer>,
-    /// The noise every grain reads ([`NOISE_PATH`]).
+    /// The noise every grain and the dirt read ([`NOISE`]).
     #[texture(107, dimension = "3d")]
     pub noise: Handle<Image>,
     /// What each tank wears ([`Coats`]), indexed by the slot of the primitive's tag.
@@ -617,29 +625,31 @@ impl Cuts for TankSurfaceMaterial {
 }
 
 /// One row of the rest table: the rows of the 3×4 transform from a primitive's mesh-local frame to
-/// its part's rest frame.
+/// its part's rest frame, and what [`tank_dirt::wheels`] says of the wheel it is on, 0 on what is none.
 #[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RestRow {
     x: Vec4,
     y: Vec4,
     z: Vec4,
+    wheel: Vec4,
 }
 
 impl RestRow {
-    fn of(rest: Affine3A) -> Self {
+    fn of(rest: Affine3A, wheel: Vec4) -> Self {
         let m = rest.matrix3;
         let t = rest.translation;
         Self {
             x: m.row(0).extend(t.x),
             y: m.row(1).extend(t.y),
             z: m.row(2).extend(t.z),
+            wheel,
         }
     }
 }
 
 /// `rows` as the shader reads them.
 fn rest_table(rows: &[RestRow]) -> ShaderBuffer {
-    let lanes = |row: &RestRow| [row.x.to_array(), row.y.to_array(), row.z.to_array()];
+    let lanes = |row: &RestRow| [row.x, row.y, row.z, row.wheel].map(|lane| lane.to_array());
     ShaderBuffer::new(
         rows.iter().flat_map(lanes).collect(),
         RenderAssetUsages::default(),
@@ -776,8 +786,13 @@ fn blank(
     server: &AssetServer,
     loads: &mut PresentationLoads,
 ) -> TankSurface {
-    let mut shared =
-        |path| required_map(server, loads, path, MapEncoding::Linear, MapTiling::Repeat);
+    let marks = required_map(
+        server,
+        loads,
+        marks::PICTURE,
+        MapEncoding::Linear,
+        MapTiling::Repeat,
+    );
     TankSurface {
         params: TankSurfaceParams {
             pieces_per_metre: 1.0 / PIECE,
@@ -786,9 +801,9 @@ fn blank(
         visual_albedo: server.add(stand_in()),
         visual_normal: None,
         visual_arm: None,
-        marks: shared(marks::PICTURE),
+        marks,
         rest_frames: server.add(rest_table(rows)),
-        noise: shared(NOISE_PATH),
+        noise: NOISE,
         coats: coats.buffer().clone(),
         cut: default(),
         terrain_shadow_field: None,
@@ -824,7 +839,16 @@ impl SurfacePlan {
     ) -> Self {
         let library = VisualLibrary::shipped();
         let livery = kind.livery();
-        let parts = Parts::read(document, file, kind.sheet(), kind.parts(), livery, &library);
+        let wheels = tank_dirt::wheels(kind);
+        let parts = Parts::read(
+            document,
+            file,
+            kind.sheet(),
+            kind.parts(),
+            livery,
+            &library,
+            &wheels,
+        );
         parts.admit(&livery.number, file);
         let Parts { worn, rows, .. } = parts;
         let blank = blank(&rows, coats, server, loads);
@@ -929,6 +953,27 @@ fn along(corners: [Vec3; 2], rest: Affine3A, nth: usize) -> Affine3A {
     Affine3A::from_rotation_translation(turn, shift) * rest
 }
 
+/// Lay the noise, or stop the game without it.
+fn lay_noise(mut images: ResMut<Assets<Image>>) {
+    images
+        .insert(&NOISE, shipped_noise())
+        .expect("a fixed handle is of no generation");
+}
+
+/// The shipped noise ([`NOISE_PATH`]), repeating in all three directions.
+fn shipped_noise() -> Image {
+    let full = crate::assets::asset_root().join(NOISE_PATH);
+    let mut image = (std::fs::read(&full).map_err(|error| error.to_string()))
+        .and_then(|bytes| {
+            ktx2_buffer_to_image(&bytes, CompressedImageFormats::NONE, false)
+                .map_err(|error| error.to_string())
+        })
+        .unwrap_or_else(|error| panic!("{}: {error}", full.display()));
+    image.sampler = ImageSampler::Descriptor(surface_sampler(MapTiling::Repeat));
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    image
+}
+
 /// Dress a tank's view as it lands (module doc): the entities of its scene alone, for the game hangs
 /// primitives of its own under a root too.
 fn dress(
@@ -980,6 +1025,7 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<TankSurfaceMaterial>::default())
         .init_resource::<TerrainShadow>()
         .init_resource::<Coats>()
+        .add_systems(Startup, lay_noise)
         // Before the render world is told which assets changed this frame.
         .add_systems(PostUpdate, coat::write.before(AssetEventSystems))
         .add_observer(dress)
@@ -1066,15 +1112,16 @@ mod tests {
             lacks: lacks.iter().map(|part| (*part).to_owned()).collect(),
             ..default()
         };
-        let sheet = crate::kind::fixture().sheet();
+        let kind = crate::kind::fixture();
         let livery = fixture_livery(part);
         Parts::read(
             document,
             "fixture.glb",
-            sheet,
+            kind.sheet(),
             &year,
             &livery,
             &VisualLibrary::shipped(),
+            &tank_dirt::wheels(kind),
         )
     }
 
@@ -1100,7 +1147,8 @@ mod tests {
     /// moves and no further, so a pattern on a turning turret does not swim, and it says whose it is:
     /// what lies at a place on the turret must not lie at the gun's same numbers; the pattern leaves the
     /// running gear, where it would flicker, and the livery's parts alone, with what hangs from them;
-    /// a piece of wood has a frame of its own. What wears no visual and all that hangs under a shoe
+    /// a piece of wood has a frame of its own, and a wheel and all it carries know the wheel, whose dirt
+    /// goes round its hub. What wears no visual and all that hangs under a shoe
     /// keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
     /// The dress and the shader rely on each. Mutants: a frame read through the turret, one of the two
     /// lists dropped, a shoe's or a lacking part's child dressed.
@@ -1117,7 +1165,7 @@ mod tests {
         let nodes = json!([
             {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6, 10]},
             {"name": turret, "translation": [9, 9, 9], "children": [7, 12]},
-            {"name": wheel, "mesh": 0},
+            {"name": wheel, "mesh": 0, "children": [13]},
             {"name": shoe, "mesh": 0, "children": [8]},
             {"name": "Clips", "children": [9]},
             {"name": "Witness", "mesh": 1},
@@ -1128,6 +1176,7 @@ mod tests {
             {"name": "Canisters", "children": [11]},
             {"name": "Canister", "mesh": 0},
             {"name": gun, "mesh": 0, "translation": [0, 0, 5]},
+            {"name": "Cap", "mesh": 0},
         ]);
         let meshes: [&[&str]; 3] = [&[paint], &["not a material"], &[paint, wood]];
         let parts = read(&view(nodes, &meshes), "Clips", &["Canisters"]);
@@ -1136,22 +1185,28 @@ mod tests {
             let Place { frame, row } = part.place;
             Some((parts.rows[row as usize], frame, part.patterned))
         };
-        let at = |y, z| RestRow::of(Affine3A::from_translation(Vec3::new(0.0, y, z)));
+        let on = |y, z, wheel| RestRow::of(Affine3A::from_translation(Vec3::new(0.0, y, z)), wheel);
+        let at = |y, z| on(y, z, Vec4::ZERO);
+        let turns = tank_dirt::wheels(crate::kind::fixture())[wheel];
         let (hull, turret) = (Frame::Hull, Frame::Turret);
         assert_eq!(found("Outer", paint), Some((at(1.0, 0.0), hull, true)));
         assert_eq!(found("Cupola", paint), Some((at(0.0, 3.0), turret, true)));
         assert_eq!(found("Shovel", paint), Some((at(1.0, 2.0), hull, true)));
         assert_eq!(found("Clip", paint), Some((at(1.0, 0.0), hull, false)));
-        for (node, on) in [(wheel, Frame::OnHull), (gun, Frame::OnTurret)] {
-            let (rest, frame, _) = found(node, paint).expect("it is painted");
-            assert_eq!((rest, frame), (at(0.0, 0.0), on), "{node}");
+        for (node, rests, frame) in [
+            (wheel, on(0.0, 0.0, turns), Frame::OnHull),
+            ("Cap", on(0.0, 0.0, turns), Frame::OnHull),
+            (gun, at(0.0, 0.0), Frame::OnTurret),
+        ] {
+            let (rest, its, _) = found(node, paint).expect("it is painted");
+            assert_eq!((rest, its), (rests, frame), "{node}");
         }
         assert!(!found(wheel, paint).expect("a wheel is painted").2);
         let (lies, frame, patterned) = found("Shovel", wood).expect("wood wears a surface");
         assert!(lies != at(1.0, 2.0) && frame == Frame::OnHull && !patterned);
         assert_eq!(
             parts.worn.len(),
-            7,
+            8,
             "no witness, no shoe, no lacking part and nothing under one"
         );
     }
@@ -1285,11 +1340,7 @@ mod tests {
     /// a flat picture it does not bind at all.
     #[test]
     fn the_shipped_noise_is_a_mipmapped_cube() {
-        use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
-        let full = crate::assets::asset_root().join(NOISE_PATH);
-        let bytes = std::fs::read(&full).unwrap_or_else(|err| panic!("{}: {err}", full.display()));
-        let image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::NONE, false)
-            .unwrap_or_else(|err| panic!("{NOISE_PATH}: {err:?}"));
+        let image = shipped_noise();
         let described = &image.texture_descriptor;
         assert_eq!(described.dimension, TextureDimension::D3);
         let Extent3d {

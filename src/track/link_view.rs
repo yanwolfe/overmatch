@@ -2655,7 +2655,8 @@ mod tests {
             verify_shoes(&document, &file, &kind.sheet().track.shoes);
             let livery = kind.livery();
             let (sheet, year) = (kind.sheet(), kind.parts());
-            let parts = Parts::read(&document, &file, sheet, year, livery, &library);
+            let wheels = crate::tank_dirt::wheels(kind);
+            let parts = Parts::read(&document, &file, sheet, year, livery, &library, &wheels);
             parts.admit(&livery.number, &file);
         }
     }

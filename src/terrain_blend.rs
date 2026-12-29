@@ -55,6 +55,7 @@ use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::terrain_surface::surface;
+use crate::track_prints::PrintDepths;
 use crate::warm_up;
 
 /// The ground material: bevy's `StandardMaterial` (which carries the BASE pack's three maps and
@@ -78,6 +79,33 @@ pub(crate) fn dust_sources(table: &GroundTypes, weights: Vec4) -> [(f32, [f32; 3
         let dust = &grounds[slot].dust;
         (weights[slot] * dust.erodibility, dust.colour_srgb)
     })
+}
+
+/// What a tank that drives on a ground takes up of it once it carries as much as it will: rgb the
+/// colour of the dry soil, linear, times w, how much of it there is, in 0..=1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Soil {
+    pub(crate) dust: Vec4,
+    pub(crate) mud: Vec4,
+}
+
+/// The soil at world XZ `at`, the one answer to its colour, how wet it is and how much sticks: the dry share
+/// of each ground there gives its dust as readily as a blast lifts it, the wet share its mud as well as it
+/// sticks.
+pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil {
+    let weights = painted.ground_weights(at);
+    let mut soil = Soil {
+        dust: Vec4::ZERO,
+        mud: Vec4::ZERO,
+    };
+    for (ground, share) in slot_grounds(table).into_iter().zip(weights.to_array()) {
+        let [r, g, b] = ground.dust.colour_srgb;
+        let colour = Color::srgb(r, g, b).to_linear().to_vec3().extend(1.0) * share;
+        let wet = ground.holds_water.value;
+        soil.dust += colour * ground.dust.erodibility * (1.0 - wet);
+        soil.mud += colour * ground.sticks.value * wet;
+    }
+    soil
 }
 
 /// The material's print lanes for `table`, per slot (`x` the base pack, `yzw` the layers):
@@ -374,6 +402,29 @@ pub(crate) mod relief_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PLACE IS A MIX OF GROUNDS, and a tank takes up of each by its share, in its own colour, never
+    /// more than it can carry: the shader reads the amount as a share. Mutant: the strongest ground alone,
+    /// which turns a tank's colour at once as it crosses a border.
+    #[test]
+    fn a_tank_takes_up_each_ground_by_its_share() {
+        let table = GroundTypes::load_shipped();
+        let on = |mask| soil(&table, &PrintDepths::painted_everywhere(mask), Vec2::ZERO);
+        let whole = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(on);
+        for one in whole {
+            assert!(
+                [one.dust.w, one.mud.w]
+                    .iter()
+                    .all(|much| (0.0..=1.0).contains(much))
+            );
+        }
+        // Fixture: a share an 8-bit mask holds whole.
+        let mixed = on(Vec3::X * 0.6);
+        for lies in [|soil: Soil| soil.dust, |soil: Soil| soil.mud] {
+            let shares = lies(whole[0]) * 0.4 + lies(whole[1]) * 0.6;
+            assert!(lies(mixed).distance(shares) < 1e-6, "{mixed:?}");
+        }
+    }
 
     /// THE BINDING THIS SLICE STANDS ON. This runs the shipped layer arrays through bevy's OWN
     /// loader and pins what the material declares: one slice per layer, 2048² each, a full mip

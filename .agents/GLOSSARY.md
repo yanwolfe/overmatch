@@ -101,8 +101,12 @@ What a client draws a kind with: its model, shoe, levels of detail and surfaces.
 _Avoid_: for one material of a model (that is a **Material look**)
 
 **Livery**:
-The paints a tank's player picks from, and where and how its number is written, one for all its years. The server counts the paints, to refuse one the list has not, and reads nothing else of it.
+The paints a tank's player picks from, and where and how its number is written, one for all its years, and the dirt the tank comes with. The server counts the paints, to refuse one the list has not, and reads nothing else of it.
 _Avoid_: for the one paint a tank wears (that is its **Paint**)
+
+**Dirt**:
+The dust and mud a client draws on a tank, taken up from the ground it drives on (`src/tank_dirt.rs`). The simulation reads none of it.
+_Avoid_: for the ground type of that name (`"dirt"` in `ground_types.ron`)
 
 **Paint**:
 One entry of a **livery**: a colour with a sheen and an optional pattern over it. A tank wears one for the whole match.

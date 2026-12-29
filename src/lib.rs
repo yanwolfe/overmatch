@@ -227,6 +227,8 @@ mod substances;
 mod tank;
 /// A plane that takes a part of a drawn tank away. View-only. See the module doc.
 mod tank_cut;
+/// The dust and mud a shown tank takes up from the ground it drives on. View-only. See the module doc.
+mod tank_dirt;
 /// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
 mod tank_slot;
 /// A tank's drawn surface: each material's visual from the shared library, then the paint, camouflage

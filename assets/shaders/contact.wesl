@@ -9,12 +9,39 @@ import bevy_pbr::render::pbr_types::PbrInput;
 
 // One shown tank, at its slot. `hull` and `turret`: the rows that take a place in the world into the
 // hull's and the turret node's frames. `blocks`: its kind's hull block; the turret's and the ground's
-// follow it. `bared`: not 0 while the tank is not whole, as it was baked.
+// follow it. `bared`: not 0 while the tank is not whole, as it was baked. `wet`: the share of its mud
+// that is. `dust` and `mud`: rgb the dry colour, linear, a how much of it lies on the tank, 0 to 1.
 struct Tank {
     hull: mat3x4<f32>,
     turret: mat3x4<f32>,
     blocks: u32,
     bared: u32,
+    wet: f32,
+    dust: vec4<f32>,
+    mud: vec4<f32>,
+    gear: Gear,
+}
+
+// Where a kind's belts lie at rest, in the hull's frame, m, the right one's for both
+// (`src/tank_dirt.rs`).
+struct Gear {
+    // Where the turret stands on the hull.
+    turret: vec3<f32>,
+    // The middle of the belt along the hull.
+    middle_z: f32,
+    // Eight corners (z, y) round the line of its pins, two a lane.
+    line: array<vec4<f32>, 4>,
+    // Its middle and half its width across the hull.
+    middle_x: f32,
+    half_width: f32,
+    // The highest point of the line, and half its length.
+    top: f32,
+    half_length: f32,
+    // From the line of the pins to a shoe's outer and inner face.
+    outer: f32,
+    inner: f32,
+    // The height of level ground.
+    ground: f32,
 }
 
 // One block of the texture, in the frame it is fixed to: its lowest corner (m), its cells per metre,
@@ -108,6 +135,17 @@ fn part_open(
     if slot == 0u || contact_table.tanks[slot].bared != 0u {
         return 1.0;
     }
+    return open_sky(slot, rides_turret, place, normal, filtering);
+}
+
+// The same of a tank as if it were whole.
+fn open_sky(
+    slot: u32,
+    rides_turret: bool,
+    place: vec3<f32>,
+    normal: vec3<f32>,
+    filtering: sampler,
+) -> f32 {
     let hull = contact_table.tanks[slot].blocks;
     if rides_turret {
         return open_in(hull + 1u, contact_table.tanks[slot].turret, place, normal, 0.5, filtering);

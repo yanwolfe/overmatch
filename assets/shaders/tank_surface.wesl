@@ -1,8 +1,8 @@
 import constants::MATERIAL_BIND_GROUP;
 
 // The tank surface (`src/tank_surface.rs`, `TankSurfaceMaterial`): a material's visual, then what its
-// tank wears where the visual takes paint — paint, camouflage and the number on the turret — through
-// bevy's standard PBR lighting.
+// tank wears where the visual takes paint — paint, camouflage and the number on the turret — then the
+// tank's dirt (`tank_dirt.wesl`), through bevy's standard PBR lighting.
 // Design: `.agents/docs/design/tank-surfaces.md`.
 //
 // TRIPLANAR IN THE REST FRAME, NEVER THROUGH UVS. A position is projected from the fragment's
@@ -17,9 +17,8 @@ import constants::MATERIAL_BIND_GROUP;
 // (`nor_gl`) normal map's green points. Normals blend by the whiteout rule in the rest frame and go to
 // world space through the mesh's inverse transpose.
 //
-// A visual without maps breaks its colour up with a grain out of one noise texture in three
-// dimensions, read at the rest-frame position itself: no projection, no seam. The noise is read at the
-// level whose texel is the pixel's size, so detail smaller than a pixel becomes its average.
+// A visual without maps breaks its colour up with a grain out of the noise (`surface_noise.wesl`), read
+// at the rest-frame position.
 //
 // DERIVATIVES ARE TAKEN ONCE, UP FRONT. A projection whose weight is below `SKIP` is not sampled, a
 // branch that is not uniform across a quad, so every fetch of a map is `textureSampleGrad` with
@@ -32,6 +31,8 @@ import bevy_pbr::render::{
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 import super::contact::{part_open, under_sky};
+import super::surface_noise::{grain_at, lost, noise_at, noise_level, surface_sampler};
+import super::tank_dirt::{dirtied, is_dirty, on_body, on_wheel, Face, Lies};
 import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
 import super::terrain_shadow::visibility;
 
@@ -76,29 +77,27 @@ struct Coat {
 }
 
 // One rest frame: the rows of the rigid 3×4 transform from a primitive's mesh-local frame to its
-// part's rest frame.
+// part's rest frame. `wheel`: on a wheel, its hub in the hull's frame and the radius its belt runs on
+// (m), all 0 on what is none.
 struct RestFrame {
     x: vec4<f32>,
     y: vec4<f32>,
     z: vec4<f32>,
+    wheel: vec4<f32>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: TankSurfaceParams;
 @group(MATERIAL_BIND_GROUP) @binding(101) var visual_albedo: texture_2d<f32>;
-// The one sampler of the extension (repeat, trilinear, anisotropic): every map, the marks and the
-// noise read through it. Bevy takes it from the image at 101, which a surface always binds: the
-// visual's albedo, or a stand-in carrying the same sampler where the surface draws none
+// The one sampler of the extension, `surface_sampler` at 102 (repeat, trilinear, anisotropic): every map,
+// the marks and the noise read through it. Bevy takes it from the image at 101, which a surface always
+// binds: the visual's albedo, or a stand-in carrying the same sampler where the surface draws none
 // (`src/tank_surface.rs`). Every sampler a material declares counts against the 16 a stage gets
 // (MEASURED: wgpu's default `max_samplers_per_shader_stage`, wgpu-types 30 `limits.rs`).
-@group(MATERIAL_BIND_GROUP) @binding(102) var surface_sampler: sampler;
 @group(MATERIAL_BIND_GROUP) @binding(103) var visual_normal: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(104) var visual_arm: texture_2d<f32>;
 // The patterns and hands every livery names, one a layer (`assets/materials/marks.ron`).
 @group(MATERIAL_BIND_GROUP) @binding(105) var marks: texture_2d_array<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(106) var<storage, read> rest_frames: array<RestFrame>;
-// Four octaves of noise, repeating in all three directions (`scripts/visuals/surface_noise.py`): its
-// slope in rgb, its height in a.
-@group(MATERIAL_BIND_GROUP) @binding(107) var noise: texture_3d<f32>;
 // One a slot.
 @group(MATERIAL_BIND_GROUP) @binding(108) var<storage, read> coats: array<Coat>;
 
@@ -142,31 +141,6 @@ fn whiteout(t: vec3<f32>, n: vec3<f32>, axis: u32) -> vec3<f32> {
     }
 }
 
-// What a stored slope of 0..1 spans either side of 0 (`scripts/visuals/surface_noise.py`).
-const NOISE_SLOPE: f32 = 12.0;
-// A rotation that cuts the noise at a crooked angle: no plate runs along its repeat.
-const CROOKED = mat3x3<f32>(
-    vec3(0.36, 0.48, -0.80),
-    vec3(-0.80, 0.60, 0.0),
-    vec3(0.48, 0.64, 0.60),
-);
-// Sets two reads of one place apart, so that they do not show the same spots.
-const APART = vec3<f32>(0.31, 0.57, 0.83);
-
-// The noise at `at`, in repeats: slope (xyz) and height, −1..1 (w).
-fn noise_at(at: vec3<f32>, level: f32) -> vec4<f32> {
-    let texel = textureSampleLevel(noise, surface_sampler, at, level);
-    return vec4((texel.xyz * 2.0 - 1.0) * NOISE_SLOPE, texel.w * 2.0 - 1.0);
-}
-
-// The noise of `per_metre` repeats across and `along` down Z, at `p` metres; its slope is given along
-// the axes of `p`. `level` is the level of one repeat a metre. `nth` tells the reads of one place apart.
-fn grain_at(p: vec3<f32>, per_metre: f32, along: f32, nth: f32, level: f32) -> vec4<f32> {
-    let stretched = p * vec3(per_metre, per_metre, along);
-    let sampled = noise_at(CROOKED * stretched + nth * APART, level + log2(per_metre));
-    return vec4(sampled.xyz * CROOKED, sampled.w);
-}
-
 struct Grained {
     albedo: vec3<f32>,
     roughness: f32,
@@ -177,11 +151,6 @@ struct Grained {
 
 // The bare numbers of the two grains are TASTE, judged by eye on both tanks: how a patch and a ring
 // are drawn. What tells one visual from another is in `visuals.ron`.
-
-// How much of the noise's variance a read at `level` averages away. MEASURED on the shipped file.
-fn lost(level: f32) -> f32 {
-    return smoothstep(0.5, 6.0, level);
-}
 
 // Patches of the second colour over the first, and an uneven surface.
 fn patches(first: Grained, p: vec3<f32>, level: f32) -> Grained {
@@ -309,6 +278,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     weights = select(weights, vec3(0.0), weights < vec3(SKIP));
     weights /= weights.x + weights.y + weights.z;
 
+    let px = max(length(dpx), length(dpy));
+    let level = noise_level(px);
+
     let flags = surface.flags;
     let paint = (flags & FLAG_PAINT) != 0u;
     var albedo = pbr_input.material.base_color.rgb;
@@ -348,8 +320,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     if (flags & FLAG_GRAIN) != 0u {
-        let px = max(length(dpx), length(dpy));
-        let level = log2(max(px, 1e-6) * f32(textureDimensions(noise).x));
         let first = Grained(albedo, roughness, metallic, vec3(0.0));
         var grained: Grained;
         if surface.rings_per_metre > 0.0 {
@@ -398,6 +368,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if tag.frame == FRAME_TURRET {
             albedo = numbered(albedo, slot, p, n, dpx, dpy);
         }
+    }
+
+    if is_dirty(tag.slot) {
+        var lies: Lies;
+        if row.wheel.w > 0.0 {
+            lies = on_wheel(tag.slot, row.wheel.xyz, row.wheel.w, p, n);
+        } else {
+            lies = on_body(
+                tag.slot, rides_turret(tag), in.world_position.xyz, pbr_input.world_normal, p, n, surface_sampler);
+        }
+        let clean = Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal);
+        let dirty = dirtied(clean, tag.slot, lies, level);
+        albedo = dirty.albedo;
+        roughness = dirty.roughness;
+        metallic = dirty.metallic;
+        pbr_input.material.reflectance = dirty.reflectance;
+        normal = dirty.normal;
     }
 
     pbr_input.material.base_color = vec4(albedo, pbr_input.material.base_color.a);

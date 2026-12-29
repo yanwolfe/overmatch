@@ -11,6 +11,9 @@
 // (node names). `number` = where the turret's number stands on both its sides, in the turret node's
 // frame (metres), in whose hand (`marks.ron`) and which colours; `line: None` where the hand draws none.
 //
+// `dirt` = what it carries before it has driven anywhere, all of it dry: the soil's colour (sRGB), and how
+// much dust and how much mud, 0 none .. 1 all a tank carries. The Garage shows it so.
+//
 // Every colour is a published approximation of a paint standard, not a measurement of a vehicle.
 (
     paints: [
@@ -82,5 +85,10 @@
         ink: ("#1D1B19", StandIn("a dark ink picked by eye: the photographs are black and white. A
             colour photograph or a unit's order settles it")),
         line: Some(("#D2CCBB", StandIn("a pale line picked by eye, as the ink"))),
+    ),
+    dirt: (
+        colour: ("#8C7B62", Taste("tank dirt: a pale loam, the colour of a dry road")),
+        dust: (0.2, Taste("tank dirt: ASSUMED: a tank kept clean but driven to the field")),
+        mud: (0.12, Taste("tank dirt: ASSUMED: dried mud low on the wheels and in the belts")),
     ),
 )
