@@ -609,7 +609,7 @@ impl Heard {
             loses_j: 0.0,
         });
         let was = std::mem::replace(&mut run.mps, hull.mps);
-        let kg = hull.kind.sheet().mass.0;
+        let kg = hull.kind.sheet().mass;
         let lost = 0.5 * kg * (was * was - hull.mps * hull.mps);
         let carried = at_hull.map_or(0.0, |felt| felt.carried_j);
         let joules = (lost - carried).max(0.0) * law.ram_heard.0.0;
@@ -679,7 +679,7 @@ impl Heard {
             }
         }
         let share = 1.0 / soles.len() as f32;
-        let kg = hull.kind.sheet().mass.0;
+        let kg = hull.kind.sheet().mass;
         let watts = share * kg * G * hull.mps * mix().breaking.rubble_costs.0.0;
         for (at, on) in soles {
             if let Some((of, stuff)) = on {
@@ -1175,7 +1175,7 @@ mod tests {
             let kind = (Lineup::of_every_shipped_kind().kinds().next())
                 .unwrap()
                 .share();
-            let kg = kind.sheet().mass.0;
+            let kg = kind.sheet().mass;
             let at = GlobalTransform::from_translation(at);
             let hull = (Tank, Controlled, kind, at, LinearVelocity(Vec3::X * 6.0));
             let tank = yard.world.spawn(hull).id();

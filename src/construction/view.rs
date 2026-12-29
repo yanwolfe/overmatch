@@ -3362,7 +3362,8 @@ mod tests {
             world.entity_mut(piece).insert(at(x));
             world.run_system(tell).unwrap();
             let mut told = world.resource_mut::<Messages<PiecesMoved>>();
-            let [step] = &told.drain().collect::<Vec<_>>()[..] else {
+            let told: Vec<_> = told.drain().collect();
+            let [step] = &told[..] else {
                 panic!("one step is told at a time");
             };
             step.moved.clone()
