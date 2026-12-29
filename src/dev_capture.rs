@@ -1118,7 +1118,7 @@ mod tests {
 
     /// A raised strike reaches the seam as the plan resolved it: on the ground its probe found,
     /// carrying the cue's own round and surface. The impact stills judged against ADR-0023 rely on
-    /// it, since no round flies. Mutant: `surface: ImpactSurface::Terrain` hard-coded in
+    /// it, since no round flies. Mutant: `ImpactSurface::Terrain` hard-coded in
     /// [`raise_impacts`] shows every substance's still as soil and fails here.
     #[test]
     fn a_raised_strike_emits_its_resolved_read_on_the_probed_ground() {

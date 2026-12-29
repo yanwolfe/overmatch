@@ -168,6 +168,12 @@ mod tests {
         app
     }
 
+    /// FIXTURE DATA: a round that falls straight and does not burst.
+    const GROUND: ImpactSurface = ImpactSurface::Terrain {
+        arriving: Vec3::NEG_Y,
+        blast_j: 0.0,
+    };
+
     fn marker_count(app: &mut App) -> usize {
         app.world_mut()
             .query_filtered::<Entity, With<ImpactMarker>>()
@@ -182,7 +188,7 @@ mod tests {
             position: Vec3::ZERO,
             normal: Vec3::Y,
             style: crate::rounds::ImpactStyle::fixture(crate::rounds::ImpactPreset::Layered),
-            surface: ImpactSurface::Terrain,
+            surface: GROUND,
             outcome: ImpactOutcome::Struck,
         });
         app.world_mut().flush();
@@ -199,7 +205,7 @@ mod tests {
                 position: Vec3::X * index as f32,
                 normal: Vec3::Y,
                 style: crate::rounds::ImpactStyle::fixture(crate::rounds::ImpactPreset::Layered),
-                surface: ImpactSurface::Terrain,
+                surface: GROUND,
                 outcome: ImpactOutcome::Struck,
             });
             app.world_mut().flush();

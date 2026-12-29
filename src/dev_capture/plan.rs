@@ -294,6 +294,9 @@ struct ImpactInput {
     round: String,
     surface: StruckSurface,
     at: f32,
+    /// The way the round flies as it meets the ground; straight down unless stated.
+    #[serde(default)]
+    along: Option<Vec3>,
 }
 
 /// What a raised strike finds: the painted ground or a shipped hard substance.
@@ -309,6 +312,7 @@ enum ImpactError {
     Round(crate::guns::GunError),
     Substance(crate::substances::SubstanceError),
     NotHard(String),
+    Along(Vec3),
 }
 
 impl std::fmt::Display for ImpactError {
@@ -326,6 +330,10 @@ impl std::fmt::Display for ImpactError {
                 f,
                 "impacts.surface: {key:?} is not hard; choose Terrain or a hard substance from materials.ron"
             ),
+            Self::Along(along) => write!(
+                f,
+                "impacts.along: {along} is no direction; give one that is not zero"
+            ),
         }
     }
 }
@@ -335,8 +343,17 @@ impl TryFrom<ImpactInput> for Impact {
 
     fn try_from(input: ImpactInput) -> Result<Self, Self::Error> {
         let round = crate::tank::WeaponRound::resolve(&input.round).map_err(ImpactError::Round)?;
+        let along = input.along.unwrap_or(Vec3::NEG_Y);
+        let along = Dir3::new(along).map_err(|_| ImpactError::Along(along))?;
+        let style = round.round.impact_style();
+        let blast_j = (round.round.burst)
+            .filter(|burst| matches!(burst.trigger, crate::rounds::fuze::Trigger::Impact { .. }))
+            .map(|burst| burst.blast);
         let surface = match input.surface {
-            StruckSurface::Terrain => crate::ballistics::ImpactSurface::Terrain,
+            StruckSurface::Terrain => crate::ballistics::ImpactSurface::Terrain {
+                arriving: style.leaving(along),
+                blast_j: blast_j.unwrap_or(0.0),
+            },
             StruckSurface::Substance(key) => crate::ballistics::ImpactSurface::Material(
                 crate::substances::SubstanceRegistry::shipped_static()
                     .get(&key)
@@ -350,15 +367,9 @@ impl TryFrom<ImpactInput> for Impact {
             x: input.x,
             z: input.z,
             at: input.at,
-            style: round.round.impact_style(),
+            style,
             surface,
-            blast_j: round
-                .round
-                .burst
-                .filter(|burst| {
-                    matches!(burst.trigger, crate::rounds::fuze::Trigger::Impact { .. })
-                })
-                .map(|burst| burst.blast),
+            blast_j,
         })
     }
 }
@@ -1541,6 +1552,7 @@ mod tests {
                 round: round.into(),
                 surface,
                 at: 0.0,
+                along: None,
             })
             .map(|cue| (cue.style, cue.surface))
         };
@@ -1564,7 +1576,13 @@ mod tests {
         );
         assert_eq!(
             cue(key, StruckSurface::Terrain).unwrap(),
-            (style, crate::ballistics::ImpactSurface::Terrain)
+            (
+                style,
+                crate::ballistics::ImpactSurface::Terrain {
+                    arriving: style.leaving(Dir3::NEG_Y),
+                    blast_j: 0.0,
+                }
+            )
         );
         assert!(cue("no such round", StruckSurface::Terrain).is_err());
         assert!(cue(key, StruckSurface::Substance("no such substance".into())).is_err());

@@ -156,8 +156,8 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
 struct Heard {
     /// Each burst's place and blast energy.
     bursts: Vec<(Vec3, f32)>,
-    /// The style of each strike on the ground.
-    grounds: Vec<crate::rounds::ImpactStyle>,
+    /// Each strike on the ground: the round's style, how it arrives, and the blast it sets off there, J.
+    grounds: Vec<(crate::rounds::ImpactStyle, Vec3, f32)>,
     paths: Vec<FlightOutcome>,
 }
 
@@ -167,8 +167,8 @@ fn listen(app: &mut App) {
             heard.bursts.push((burst.position, burst.blast_j));
         })
         .add_observer(|impact: On<Impact>, mut heard: ResMut<Heard>| {
-            if impact.surface == ImpactSurface::Terrain {
-                heard.grounds.push(impact.style);
+            if let ImpactSurface::Terrain { arriving, blast_j } = impact.surface {
+                heard.grounds.push((impact.style, arriving, blast_j));
             }
         })
         .add_observer(|path: On<FlightOutcome>, mut heard: ResMut<Heard>| {
@@ -178,10 +178,12 @@ fn listen(app: &mut App) {
 
 /// The game's damage model: a round's burst is told once, where it happens, to the authority's own
 /// view and to a player's copy that has only the published paths, each arriving alone and in any
-/// order. The nose piece that flies on strikes the ground as its own mass. What is drawn of an
-/// explosive round relies on it. Mutants: a path that leaves the burst out; a burst published after
-/// the stop it belongs to; a nose piece that keeps the round's style; a copy that draws an outcome,
-/// or retires, before the ones ahead of it have arrived.
+/// order. The nose piece that flies on strikes the ground as its own mass. A strike on the ground tells
+/// the way and the speed the round arrives with, and the blast it sets off there, which throw the earth.
+/// What is drawn of an explosive round relies on it. Mutants: a path that leaves the burst out; a burst
+/// published after the stop it belongs to; a nose piece that keeps the round's style, or its burst; a
+/// strike that tells the rest after the stop, or no blast; a copy that draws an outcome, or retires,
+/// before the ones ahead of it have arrived.
 /// Fixture: a slab whose upper face lies 2 m over flat ground, struck from above, and the ground
 /// beside it.
 #[test]
@@ -253,11 +255,23 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
         let told = app.world_mut().remove_resource::<Heard>().unwrap();
         assert_eq!(told.bursts, [(at, burst.blast)], "{case}");
         let landed: &[_] = match lands {
-            Lands::Nose => &[fired.of_piece(burst.nose.mass)],
-            Lands::Whole => &[fired],
+            Lands::Nose => &[(fired.of_piece(burst.nose.mass), 0.0)],
+            Lands::Whole => &[(fired, burst.blast)],
             Lands::Nothing => &[],
         };
-        assert_eq!(told.grounds, landed, "{case}");
+        let struck: Vec<_> = (told.grounds.iter())
+            .map(|(style, arriving, blast_j)| {
+                // It falls straight, a few metres: a whole round has lost none of its speed to see.
+                let speed = arriving.dot(Vec3::NEG_Y);
+                let least = match lands {
+                    Lands::Whole => 0.99 * SPEED,
+                    _ => 0.0,
+                };
+                assert!(speed > least && speed < 1.01 * SPEED, "{case}: {arriving}");
+                (*style, *blast_j)
+            })
+            .collect();
+        assert_eq!(struck, landed, "{case}");
 
         let last_first: Vec<_> = told.paths.iter().rev().cloned().collect();
         for (order, arriving) in [("in order", told.paths), ("last first", last_first)] {

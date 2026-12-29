@@ -1,5 +1,5 @@
-//! UPSTREAM TRIPWIRE for the bevy_image KTX2/UASTC fallback length panic that the
-//! `CompressedImageFormatSupport` insertion in `src/headless_test.rs` works around. Full decode +
+//! UPSTREAM TRIPWIRE for the bevy_image KTX2/UASTC fallback length panic that ASTC in
+//! `crate::GPU_LESS_FORMATS` works around. Full decode +
 //! suggested upstream fix: `upstream/bevy-ktx2-uastc-fallback-length-panic.md`.
 //!
 //! The mechanism being pinned, in bevy_image 0.20.1 (`src/ktx2.rs`, `ktx2_buffer_to_image`,
@@ -19,8 +19,8 @@
 //!
 //! **IF `fallback_transcode_still_panics` FAILS, bevy FIXED ktx2 fallback transcoding.** The test
 //! is INVERTED on purpose: it passes while upstream is broken, so its failure is the retirement
-//! signal, not a regression. On that day: delete the `CompressedImageFormatSupport` insertion in
-//! `src/headless_test.rs`; delete this test file, its `mod` line in `src/tests.rs` and
+//! signal, not a regression. On that day: take ASTC out of `crate::GPU_LESS_FORMATS` and its reason
+//! out of `src/headless_test.rs`; delete this test file, its `mod` line in `src/tests.rs` and
 //! `src/tests/fixtures/uastc_16x16_mipped.ktx2`; and move
 //! `upstream/bevy-ktx2-uastc-fallback-length-panic.md` to DO-NOT-FILE, citing the fixing PR.
 //!
@@ -61,8 +61,8 @@ fn fallback_transcode_still_panics() {
     let payload = outcome.err().unwrap_or_else(|| {
         panic!(
             "bevy_image no longer panics transcoding UASTC KTX2 with CompressedImageFormats::NONE \
-             — upstream fixed the ktx2 fallback slice length. Remove the \
-             CompressedImageFormatSupport insertion in src/headless_test.rs, delete this test and \
+             — upstream fixed the ktx2 fallback slice length. Take \
+             ASTC out of GPU_LESS_FORMATS in src/lib.rs, delete this test and \
              src/tests/fixtures/uastc_16x16_mipped.ktx2, and update \
              upstream/bevy-ktx2-uastc-fallback-length-panic.md (see module header)."
         )
