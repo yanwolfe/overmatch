@@ -32,7 +32,7 @@ pub(crate) enum Flow {
     /// comes back through here.
     #[default]
     Boot,
-    /// No client link: the Garage, where a player joins, or a direct connection's terminal status.
+    /// No client link: the Garage, where a player joins.
     Lobby,
     /// A link exists whose match has nothing to show yet: the loading screen, which covers the
     /// view through the asset load and the connect until this client's own tank is presented

@@ -1,4 +1,5 @@
-//! Terminal handling through the shipped lifecycle and connect-screen mounts.
+//! Terminal handling through the shipped lifecycle and connect-screen mounts, for a scripted client
+//! ([`scripted_app`]) and a player's ([`joined_app`]).
 
 use super::*;
 use crate::net::matchmaking::ServerGone;
@@ -11,14 +12,12 @@ fn count_connects(_: On<Connect>, mut connects: ResMut<Connects>) {
     connects.0 += 1;
 }
 
-pub(in crate::net) fn direct_app() -> App {
+pub(in crate::net) fn scripted_app() -> App {
     let mut app = base_app();
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     crate::net::protocol::plugin(&mut app);
-    // The explicit direct-screen mount does not depend on Flow already being initialized.
-    install_direct_connect_screen(&mut app);
     hold_loading(&mut app);
     app.add_plugins((crate::ui_font::plugin, crate::flow::plugin))
         .insert_state(AppState::Playing)
@@ -28,7 +27,7 @@ pub(in crate::net) fn direct_app() -> App {
     app.add_plugins(connect_screen_plugin);
     install_screen_flow(&mut app);
     // Fixture endpoint and client identity; no Connect is sent while a load is pending.
-    install_direct_link(
+    install_scripted_link(
         &mut app,
         &ClientLinkTemplate {
             client_id: 7,
@@ -41,17 +40,14 @@ pub(in crate::net) fn direct_app() -> App {
     app
 }
 
-fn matchmade_app() -> App {
-    let mut app = super::match_exit::client_app();
+fn joined_app() -> App {
+    let mut app = super::match_exit::client_app(9); // Fixture: a port no server has.
     finish(&mut app);
-    app.update();
-    crate::net::matchmaking::ready_fixture(
-        app.world_mut(),
-        crate::net::matchmaking::ReadyMatch {
-            addr: "127.0.0.1:9".parse().unwrap(),
-            key: [0; 32], // Fixture endpoint and development key.
-        },
-    );
+    // The screen lands the frame after its facts (`flow`'s module doc).
+    for _ in 0..2 {
+        app.update();
+    }
+    assert!(crate::net::matchmaking::press_join(app.world_mut()));
     app.update();
     app
 }
@@ -78,7 +74,7 @@ fn the_client_neither_connects_nor_offers_a_match_until_its_warm_up_is_over() {
     use crate::flow::Flow;
 
     for (has_link, first_screen) in [(true, Flow::Joining), (false, Flow::Lobby)] {
-        let mut app = direct_app();
+        let mut app = scripted_app();
         app.insert_resource(WarmUp::default());
         if !has_link {
             let link = app
@@ -120,18 +116,16 @@ fn heading(cause: &ServerGone, connected_once: bool) -> &'static str {
     }
 }
 
-/// Direct players rely on every stream refusal surviving the retry reset and message expiry,
-/// closing before a due reconnect, and reaching the direct connection screen under the heading of
-/// its cause.
+/// A scripted run relies on every refusal surviving the retry reset and message expiry, and closing
+/// before a due reconnect: its watchdog reports the run failed by that cause.
 #[test]
-fn direct_refusals_close_without_reconnect_and_retain_the_typed_cause_until_shown() {
+fn a_scripted_refusal_closes_without_reconnect_and_keeps_its_cause() {
     for (cause, connected_once) in refusal_kinds()
         .into_iter()
         .flat_map(|cause| [(cause.clone(), false), (cause, true)])
     {
-        let mut app = direct_app();
+        let mut app = scripted_app();
         app.update();
-        let expected = format!("{}: {}", heading(&cause, connected_once), cause.told());
         // Fixture: an already initiated retry is due now, so reconnecting would reach netcode.
         let mut retry = app.world_mut().resource_mut::<ConnectRetry>();
         retry.initiated = true;
@@ -139,56 +133,26 @@ fn direct_refusals_close_without_reconnect_and_retain_the_typed_cause_until_show
         retry.next_retry_at = Some(0.0);
         app.world_mut().write_message(cause.clone());
         app.update();
-        assert!(
-            app.world_mut()
-                .query_filtered::<(), With<NetcodeClient>>()
-                .iter(app.world())
-                .next()
-                .is_none()
-        );
         assert_eq!(app.world().resource::<ConnectRetry>().attempts, 0);
-        assert_eq!(
-            app.world().resource::<Connects>().0,
-            0,
-            "no Connect may precede the close"
-        );
-        assert_retained(&app, &cause);
-        // Fixture frames: allow the no-link screen transition and expire buffered messages.
+        // Fixture frames: a reconnect could have been sent, and buffered messages expire.
         for _ in 0..8 {
             app.update();
         }
+        assert_retained(&app, &cause);
+        assert_eq!(app.world().resource::<Connects>().0, 0, "no Connect");
+        assert_eq!(links(&mut app), 0);
         assert_eq!(
             *app.world().resource::<State<crate::flow::Flow>>().get(),
             crate::flow::Flow::Lobby
-        );
-        let world = app.world_mut();
-        assert!(
-            world
-                .query_filtered::<&Text, With<JoiningText>>()
-                .iter(world)
-                .any(|text| text.0 == expected)
-        );
-        assert_retained(&app, &cause);
-        assert_eq!(
-            app.world().resource::<Connects>().0,
-            0,
-            "no reconnect after the close"
-        );
-        assert!(
-            app.world_mut()
-                .query_filtered::<(), With<NetcodeClient>>()
-                .iter(app.world())
-                .next()
-                .is_none()
         );
     }
 }
 
 /// A refused peer can finish decoding after its link is gone. Players still need its first typed
-/// cause when the no-link screen appears; a later failure must not overwrite that explanation.
+/// cause in the lobby; a later failure must not overwrite that explanation.
 #[test]
-fn a_refusal_without_a_link_survives_until_the_direct_screen_shows_it() {
-    let mut app = direct_app();
+fn a_refusal_without_a_link_is_the_one_the_lobby_shows() {
+    let mut app = joined_app();
     let link = app
         .world_mut()
         .query_filtered::<Entity, With<NetcodeClient>>()
@@ -197,7 +161,7 @@ fn a_refusal_without_a_link_survives_until_the_direct_screen_shows_it() {
     app.world_mut().despawn(link);
     for _ in 0..3 {
         app.update();
-    } // Fixture: the no-link screen is already present.
+    } // Fixture: the lobby is already present.
     let cause =
         ServerGone::Construction(crate::net::construction::ConstructionRefusal::DuplicateLedgers);
     app.world_mut().write_message(cause.clone());
@@ -205,21 +169,15 @@ fn a_refusal_without_a_link_survives_until_the_direct_screen_shows_it() {
     app.world_mut().write_message(ServerGone::StoppedAnswering);
     app.update();
     assert_retained(&app, &cause);
-    let world = app.world_mut();
-    assert!(
-        world
-            .query_filtered::<&Text, With<JoiningText>>()
-            .iter(world)
-            .any(|text| text.0 == format!("Couldn't join: {}", cause.told()))
-    );
+    assert!(lobby_says(&mut app, &cause, false));
 }
 
-/// Direct players can start the server later: silence past matchmaking's give-up threshold
-/// must retain the link and issue another Connect, with the existing unreachable hint.
+/// A script may start before its server: silence past a player's give-up threshold must retain its
+/// link and issue another Connect.
 #[test]
-fn a_direct_link_keeps_retrying_past_the_matchmade_threshold() {
+fn a_scripted_link_keeps_retrying_past_a_players_threshold() {
     for connected_once in [false, true] {
-        let mut app = direct_app();
+        let mut app = scripted_app();
         app.update();
         let mut retry = app.world_mut().resource_mut::<ConnectRetry>();
         retry.initiated = true;
@@ -238,35 +196,17 @@ fn a_direct_link_keeps_retrying_past_the_matchmade_threshold() {
             app.world().resource::<ConnectRetry>().attempts
                 > client_policy().unanswered_after_attempts.0
         );
-        let world = app.world_mut();
-        assert_eq!(
-            world
-                .query_filtered::<(), With<NetcodeClient>>()
-                .iter(world)
-                .count(),
-            1
-        );
-        assert!(
-            world
-                .query_filtered::<&Text, With<JoiningText>>()
-                .iter(world)
-                .any(|text| text.0
-                    == if connected_once {
-                        RECONNECT_LABEL.to_owned()
-                    } else {
-                        joining_label(client_policy().unanswered_after_attempts.0)
-                    })
-        );
+        assert_eq!(links(&mut app), 1);
     }
 }
 
-/// Matchmade players return to the lobby at the policy's unanswered-attempt limit;
+/// Players return to the lobby at the policy's unanswered-attempt limit;
 /// one fewer failed attempt must still permit the server to answer.
 #[test]
-fn matchmade_links_give_up_at_the_owned_attempt_threshold() {
+fn joined_links_give_up_at_the_owned_attempt_threshold() {
     let threshold = client_policy().unanswered_after_attempts.0;
     for attempts in [threshold - 1, threshold] {
-        let mut app = matchmade_app();
+        let mut app = joined_app();
         let mut retry = app.world_mut().resource_mut::<ConnectRetry>();
         retry.initiated = true;
         retry.attempts = attempts;
@@ -277,14 +217,7 @@ fn matchmade_links_give_up_at_the_owned_attempt_threshold() {
         } else {
             assert!(app.world().resource::<ClosedConnection>().cause.is_none());
         }
-        let world = app.world_mut();
-        assert_eq!(
-            world
-                .query_filtered::<(), With<NetcodeClient>>()
-                .iter(world)
-                .count(),
-            usize::from(attempts < threshold)
-        );
+        assert_eq!(links(&mut app), usize::from(attempts < threshold));
     }
 }
 
@@ -302,41 +235,47 @@ fn assert_retained(app: &App, cause: &ServerGone) {
     assert_eq!(retained.to_string(), cause.to_string());
 }
 
-/// Matchmade players rely on the same terminal handler giving the lobby the cause and its heading.
+fn links(app: &mut App) -> usize {
+    let world = app.world_mut();
+    world
+        .query_filtered::<(), With<NetcodeClient>>()
+        .iter(world)
+        .count()
+}
+
+/// Whether the lobby shows `cause` under its heading.
+fn lobby_says(app: &mut App, cause: &ServerGone, connected_once: bool) -> bool {
+    let expected = format!("{}: {}", heading(cause, connected_once), cause.told());
+    let world = app.world_mut();
+    let mut texts = world.query::<&Text>();
+    texts.iter(world).any(|text| text.0 == expected)
+}
+
+/// Players rely on the terminal handler giving the lobby the cause and its heading.
 #[test]
-fn matchmade_refusals_reach_the_existing_lobby_status() {
-    for cause in refusal_kinds() {
-        let mut app = matchmade_app();
+fn a_players_refusal_reaches_the_lobby_status() {
+    for (cause, connected_once) in refusal_kinds()
+        .into_iter()
+        .flat_map(|cause| [(cause.clone(), false), (cause, true)])
+    {
+        let mut app = joined_app();
         app.world_mut()
             .resource_mut::<ConnectRetry>()
-            .connected_once = true;
+            .connected_once = connected_once;
         app.world_mut().write_message(cause.clone());
         for _ in 0..8 {
             app.update();
         } // Fixture: close and enter the lobby.
         assert_retained(&app, &cause);
-        let world = app.world_mut();
-        assert!(
-            world
-                .query::<&Text>()
-                .iter(world)
-                .any(|text| text.0.contains(heading(&cause, true))
-                    && text.0.contains(&*cause.told()))
-        );
-        assert!(
-            world
-                .query_filtered::<(), With<NetcodeClient>>()
-                .iter(world)
-                .next()
-                .is_none()
-        );
+        assert!(lobby_says(&mut app, &cause, connected_once), "{cause}");
+        assert_eq!(links(&mut app), 0);
     }
 }
 
-/// A direct player's due retry cannot outrun admission of this frame's construction stream.
+/// A due retry cannot outrun admission of this frame's construction stream.
 #[test]
 fn construction_admission_closes_before_a_due_reconnect_in_the_same_update() {
-    let mut app = direct_app();
+    let mut app = scripted_app();
     app.update();
     app.init_resource::<crate::construction::breakage::Record>();
     crate::net::construction::install_client(&mut app);
@@ -347,14 +286,8 @@ fn construction_admission_closes_before_a_due_reconnect_in_the_same_update() {
     retry.initiated = true;
     retry.next_retry_at = Some(0.0);
     app.update();
-    let world = app.world_mut();
-    assert!(
-        world
-            .query_filtered::<(), With<NetcodeClient>>()
-            .iter(world)
-            .next()
-            .is_none()
-    );
+    assert_eq!(links(&mut app), 0);
+    let world = app.world();
     assert_eq!(
         world.resource::<Connects>().0,
         0,
@@ -368,11 +301,11 @@ fn construction_admission_closes_before_a_due_reconnect_in_the_same_update() {
     ));
 }
 
-/// A matchmade player whose retry just connected must keep that link, even when its previous attempt ledger
+/// A player whose retry just connected must keep that link, even when its previous attempt ledger
 /// met the give-up limit. The shipped lifecycle observes success before deciding a terminal close.
 #[test]
 fn a_successful_retry_clears_the_failed_attempt_ledger_before_terminal_handling() {
-    let mut app = matchmade_app();
+    let mut app = joined_app();
     let world = app.world_mut();
     let link = world
         .query_filtered::<Entity, With<NetcodeClient>>()

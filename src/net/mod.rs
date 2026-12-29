@@ -43,7 +43,7 @@ mod ledger_wire;
 #[cfg(test)]
 mod link_drop;
 mod loadtest;
-/// The Garage's controls, against the matchmaking Worker (matchmaking mode only).
+/// The Garage's controls, which take a player into a match.
 mod matchmaking;
 pub(crate) mod physics;
 mod protocol;

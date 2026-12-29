@@ -1687,8 +1687,8 @@ mod tests {
     }
     /// The server's short-mode headless run uses the production clock and wire registrations:
     /// open combat, closed combat, results and the next immediate combat all replicate.
-    /// Heartbeats follow the same admission gate. A late join is refused with its typed cause,
-    /// and the production joining Text shows it while the original player remains connected.
+    /// Heartbeats follow the same admission gate. A late join is refused with its typed cause
+    /// while the original player remains connected.
     #[test]
     fn a_short_mode_cycles_replicates_and_refuses_a_late_join_with_its_reason() {
         use crate::CombatantId;
@@ -1815,17 +1815,15 @@ mod tests {
                     assert!(board.0.is_empty(), "the new Battle resets its score");
                 }
             }
-            if let Some(late) = &mut late {
-                let (reason, label) = crate::net::client::refusal_probe(late);
-                if let Some(reason) = reason {
-                    let ServerGone::Admission(reason) = reason else {
-                        panic!("the late join must receive a typed admission refusal");
-                    };
-                    assert_eq!(reason, JoinRefusal::BattleClosed);
-                    assert_eq!(label, format!("Couldn't join: {}", reason.message()));
-                    assert!(!client_state(late).0, "a refused player never connects");
-                    refused = true;
-                }
+            if let Some(late) = &mut late
+                && let Some(reason) = crate::net::client::refusal_probe(late)
+            {
+                let ServerGone::Admission(reason) = reason else {
+                    panic!("the late join must receive a typed admission refusal");
+                };
+                assert_eq!(reason, JoinRefusal::BattleClosed);
+                assert!(!client_state(late).0, "a refused player never connects");
+                refused = true;
             }
             if state.number == 2 && client_phases.contains(&(2, "combat-open")) {
                 assert!(
@@ -1881,14 +1879,12 @@ mod tests {
             }
             joining.update();
             std::thread::sleep(Duration::from_micros(300));
-            let (refusal, label) = crate::net::client::refusal_probe(&mut joining);
-            if let Some(refusal) = refusal {
+            if let Some(refusal) = crate::net::client::refusal_probe(&joining) {
                 assert!(challenged, "the initial request passed while open");
                 let ServerGone::Admission(refusal) = refusal else {
                     panic!("the challenge-crossing peer must receive a typed admission refusal");
                 };
                 assert_eq!(refusal, JoinRefusal::BattleClosed);
-                assert_eq!(label, format!("Couldn't join: {}", refusal.message()));
                 assert!(!client_state(&mut joining).0);
                 assert_eq!(
                     server
@@ -1974,20 +1970,19 @@ mod tests {
                     "a peer of another build never connects"
                 );
                 match crate::net::client::refusal_probe(peer) {
-                    (Some(refusal), label) => {
+                    Some(refusal) => {
                         let ServerGone::Admission(refusal) = refusal else {
                             panic!("an incompatible peer must receive a typed admission refusal");
                         };
                         assert_eq!(refusal, JoinRefusal::Incompatible(cause.clone()));
-                        assert_eq!(label, format!("Couldn't join: {}", refusal.message()));
                     }
-                    (None, _) => told = false,
+                    None => told = false,
                 }
             }
             if told && client_state(&mut compatible).0 {
                 assert_eq!(admitted, 1);
                 assert!(
-                    crate::net::client::refusal_probe(&mut keyless).0.is_none(),
+                    crate::net::client::refusal_probe(&keyless).is_none(),
                     "a peer without the server's key is told nothing"
                 );
                 assert!(!client_state(&mut keyless).0);

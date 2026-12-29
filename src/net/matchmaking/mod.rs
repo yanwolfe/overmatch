@@ -1,7 +1,7 @@
-//! Matchmaking mode: the start screen's controls, which ask the matchmaking Worker for a match.
-//!
-//! Mounted by `net::client` only when the client runs against a Worker (`OVERMATCH_API`, or the
-//! build-time `OVERMATCH_DEFAULT_API`); `OVERMATCH_SERVER` never mounts it.
+//! The start screen's controls, which take a player into a match: one the matchmaking Worker finds
+//! (`OVERMATCH_API`, or the build-time `OVERMATCH_DEFAULT_API`), or the one server they named
+//! (`OVERMATCH_SERVER`), which JOIN connects to at once ([`Servers`]). `net::client` mounts it for
+//! every player; a scripted client has no JOIN and connects by itself.
 //!
 //! - **Flow.** Startup fetches `GET /v1/locations?version=`, then every listed same-city beacon is
 //!   probed ([`ping`]); the picker ([`picker`]) shows continents and locations with ping and match
@@ -24,6 +24,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 
 use bevy::prelude::*;
 use lightyear::prelude::client::{Connected, NetcodeClient};
@@ -40,7 +41,8 @@ mod ticket;
 mod worker;
 
 use contract::LocationsResponse;
-pub(super) use lobby_ui::connection_failure_label;
+#[cfg(test)]
+pub(super) use lobby_ui::press_join;
 use picker::PingTable;
 pub(super) use ticket::ReadyMatch;
 use ticket::{JoinFlow, Phase, StatusEvent, StatusOutcome};
@@ -93,7 +95,7 @@ impl ServerGone {
             Self::Admission(cause) => cause.message(),
             Self::Matchmaking(_) => "The match's server has stopped. Join another match.".into(),
             Self::Unreachable => {
-                "The match's server does not answer. Try again, or tick another region.".into()
+                "The match's server does not answer. Try again, or join another one.".into()
             }
             Self::StoppedAnswering => {
                 "The server stopped answering. Check your internet connection, then join again."
@@ -128,8 +130,20 @@ pub(super) fn leave_ui_plugin(app: &mut App) {
     leave_ui::plugin(app);
 }
 
+/// Where a player's JOIN leads.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Servers<'a> {
+    /// To a match the Worker at this URL finds.
+    Worker(&'a str),
+    /// To this one, which holds the development key.
+    Named(SocketAddr),
+}
+
+/// What there is to join in.
 #[derive(Debug, Clone, PartialEq)]
 enum Locations {
+    /// The one server the player named; there is no Worker to ask.
+    Named(SocketAddr),
     Loading,
     /// Why there is no list, in the player's words.
     Failed(&'static str),
@@ -198,40 +212,51 @@ impl Lobby {
     }
 }
 
-/// Mount the lobby against the Worker at `api`.
-pub(super) fn install(app: &mut App, api: &str) {
+/// Mount the lobby.
+pub(super) fn install(app: &mut App, servers: Servers) {
     crate::overlay::look::get();
-    info!(
-        "matchmaking: Worker {api}, version {}",
-        super::CLIENT_VERSION
-    );
-    app.insert_resource(WorkerLink::new(api))
-        .init_resource::<Lobby>()
-        .add_message::<MatchReady>()
-        .add_message::<MatchClosed>()
-        .add_message::<ServerGone>()
-        .add_message::<LeaveMatch>()
-        .add_observer(lobby_ui::clicked)
-        .add_systems(Startup, request_locations)
-        .add_systems(OnEnter(Flow::Lobby), lobby_ui::spawn)
-        .add_systems(
-            Update,
+    let locations = match servers {
+        Servers::Worker(api) => {
+            info!(
+                "matchmaking: Worker {api}, version {}",
+                super::CLIENT_VERSION
+            );
+            app.insert_resource(WorkerLink::new(api))
+                .add_systems(Startup, request_locations);
+            Locations::Loading
+        }
+        Servers::Named(addr) => Locations::Named(addr),
+    };
+    app.insert_resource(Lobby {
+        locations,
+        ..default()
+    })
+    .add_message::<MatchReady>()
+    .add_message::<MatchClosed>()
+    .add_message::<ServerGone>()
+    .add_message::<LeaveMatch>()
+    .add_observer(lobby_ui::clicked)
+    .add_systems(OnEnter(Flow::Lobby), lobby_ui::spawn)
+    .add_systems(
+        Update,
+        (
             (
-                (
-                    receive_replies.before(super::client::RefusalHandling),
-                    take_closed.after(super::client::RefusalHandling),
-                    poll_ticket,
-                )
-                    .chain(),
-                (
-                    lobby_ui::refresh_list,
-                    lobby_ui::refresh_join,
-                    lobby_ui::light_rows,
-                )
-                    .after(poll_ticket)
-                    .run_if(in_state(Flow::Lobby)),
-            ),
-        );
+                receive_replies
+                    .run_if(resource_exists::<WorkerLink>)
+                    .before(super::client::RefusalHandling),
+                take_closed.after(super::client::RefusalHandling),
+                poll_ticket.run_if(resource_exists::<WorkerLink>),
+            )
+                .chain(),
+            (
+                lobby_ui::refresh_list,
+                lobby_ui::refresh_join,
+                lobby_ui::light_rows,
+            )
+                .after(poll_ticket)
+                .run_if(in_state(Flow::Lobby)),
+        ),
+    );
 }
 
 fn request_locations(link: Res<WorkerLink>) {
@@ -367,21 +392,6 @@ pub(super) fn try_join(world: &mut World, ids: &[&str]) -> bool {
 #[cfg(test)]
 pub(super) fn join_failure(world: &World) -> Option<String> {
     world.resource::<Lobby>().flow.failure().map(str::to_owned)
-}
-
-/// Fixture Worker answer for loopback lifecycle tests: establish the lobby's ready ticket as
-/// well as the client-facing message, so the installed close reader can return it to idle.
-#[cfg(test)]
-pub(super) fn ready_fixture(world: &mut World, ready: ReadyMatch) {
-    // Fixture ticket and clock: no Worker HTTP exchange is needed to exercise a server loss.
-    let flow = &mut world.resource_mut::<Lobby>().flow;
-    let generation = flow.join(0.0).expect("the fixture lobby starts idle");
-    flow.joined(generation, Ok("fixture-ticket".into()), 0.0);
-    assert_eq!(
-        flow.status(generation, StatusOutcome::Ready(ready), 0.0),
-        StatusEvent::Ready(ready)
-    );
-    world.write_message(MatchReady(ready));
 }
 
 #[cfg(test)]

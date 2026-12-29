@@ -15,9 +15,9 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 use super::picker::{self, GroupView, Tick};
-use super::ticket::{self, Phase};
+use super::ticket::{self, Phase, ReadyMatch};
 use super::worker::WorkerLink;
-use super::{Lobby, Locations};
+use super::{Lobby, Locations, MatchReady};
 use crate::flow::{Flow, FlowScoped};
 use crate::garage::filled::{self, Filled};
 use crate::garage::popover::{Keeps, Popover};
@@ -62,6 +62,7 @@ fn act(lobby: &Lobby) -> (Act, bool) {
     match (lobby.flow.phase(), &lobby.locations) {
         (Phase::Requesting { .. } | Phase::Waiting { .. }, _) => (Act::Cancel, true),
         (Phase::Connecting { .. }, _) => (Act::Join, false),
+        (Phase::Idle, Locations::Named(_)) => (Act::Join, true),
         (Phase::Idle, Locations::Failed(_)) => (Act::Retry, true),
         (Phase::Idle, Locations::Loading) => (Act::Join, false),
         (Phase::Idle, Locations::Loaded(_)) => (Act::Join, !lobby.selection.is_empty()),
@@ -92,8 +93,8 @@ pub(super) struct Strip;
 /// Everything the list draws; the list is respawned only when this changes.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ListView {
-    Loading,
-    Failed(&'static str),
+    /// One line in place of a list.
+    Line(String, Color),
     Groups {
         groups: Vec<GroupView>,
         selection: BTreeSet<String>,
@@ -539,8 +540,11 @@ fn spawn_group(
 
 fn list_view(lobby: &Lobby) -> ListView {
     match &lobby.locations {
-        Locations::Loading => ListView::Loading,
-        Locations::Failed(told) => ListView::Failed(told),
+        Locations::Named(addr) => ListView::Line(addr.to_string(), TEXT),
+        Locations::Loading => ListView::Line(CONTACTING.into(), TEXT_DIM),
+        Locations::Failed(told) => {
+            ListView::Line((*told).into(), look::color(look::get().lobby.warn_srgba))
+        }
         Locations::Loaded(response) => ListView::Groups {
             groups: picker::groups(response, &lobby.pings),
             selection: lobby.selection.clone(),
@@ -571,18 +575,11 @@ pub(super) fn refresh_list(
     let mut list = commands.entity(list_entity);
     list.despawn_children();
     list.with_children(|list| match &view {
-        ListView::Loading => {
+        ListView::Line(says, ink) => {
             list.spawn((
-                Text::new(CONTACTING),
+                Text::new(says),
                 font(&fonts.body, look.row_px.0),
-                TextColor(TEXT_DIM),
-            ));
-        }
-        ListView::Failed(told) => {
-            list.spawn((
-                Text::new(*told),
-                font(&fonts.body, look.row_px.0),
-                TextColor(look::color(look.warn_srgba)),
+                TextColor(*ink),
             ));
         }
         ListView::Groups {
@@ -613,8 +610,7 @@ pub(super) fn refresh_list(
     *shown = Some((list_entity, view));
 }
 
-/// Failed joins and lost servers share their wording across the lobby and direct screen.
-pub(in crate::net) fn connection_failure_label(told: &str, lost: bool) -> String {
+fn connection_failure_label(told: &str, lost: bool) -> String {
     let heading = if lost {
         "Match server lost"
     } else {
@@ -650,28 +646,29 @@ fn status(lobby: &Lobby, now: f64, asked: bool) -> (String, Color) {
             return (connection_failure_label(told, true), TEXT);
         }
     }
-    let Some(groups) = lobby.groups() else {
-        return match &lobby.locations {
-            Locations::Failed(told) => ((*told).into(), warn),
-            _ => (CONTACTING.into(), TEXT_DIM),
-        };
+    let joins_in = match &lobby.locations {
+        Locations::Named(addr) => addr.to_string(),
+        Locations::Failed(told) => return ((*told).into(), warn),
+        Locations::Loading => return (CONTACTING.into(), TEXT_DIM),
+        Locations::Loaded(response) => {
+            let groups = picker::groups(response, &lobby.pings);
+            if groups.is_empty() {
+                return (NO_REGIONS.into(), warn);
+            }
+            if wants_region(lobby) {
+                return ("No region selected".into(), warn);
+            }
+            if lobby.selection.is_empty() {
+                return ("Measuring pings…".into(), TEXT_DIM);
+            }
+            let ticked =
+                |group: &&GroupView| picker::group_tick(group, &lobby.selection) != Tick::None;
+            let ticked = groups.iter().filter(ticked);
+            let names: Vec<String> = ticked.map(|group| printable(&group.continent)).collect();
+            names.join(", ")
+        }
     };
-    if groups.is_empty() {
-        return (NO_REGIONS.into(), warn);
-    }
-    if wants_region(lobby) {
-        return ("No region selected".into(), warn);
-    }
-    if lobby.selection.is_empty() {
-        return ("Measuring pings…".into(), TEXT_DIM);
-    }
-    if asked {
-        let ticked = |group: &&GroupView| picker::group_tick(group, &lobby.selection) != Tick::None;
-        let ticked = groups.iter().filter(ticked);
-        let names: Vec<String> = ticked.map(|group| printable(&group.continent)).collect();
-        return (names.join(", "), TEXT_DIM);
-    }
-    (String::new(), TEXT)
+    (if asked { joins_in } else { String::new() }, TEXT_DIM)
 }
 
 /// The lines over the big button, its word, and the mark on the one beside it.
@@ -743,9 +740,9 @@ pub(super) fn clicked(
     mut click: On<PointerClick>,
     targets: Query<&Target>,
     (strips, lists): (Query<Entity, With<Strip>>, Query<Entity, With<LobbyList>>),
-    link: Res<WorkerLink>,
-    time: Res<Time<Real>>,
+    (link, time): (Option<Res<WorkerLink>>, Res<Time<Real>>),
     mut lobby: ResMut<Lobby>,
+    mut ready: MessageWriter<MatchReady>,
     mut commands: Commands,
 ) {
     // A click on any other entity (the room, a label) is not the lobby's to handle.
@@ -757,6 +754,9 @@ pub(super) fn clicked(
         return;
     }
     let editable = !lobby.flow.busy();
+    let worker = || {
+        (link.as_deref()).expect("`install` gives every lobby without a named server its Worker")
+    };
     match target {
         Target::GroupExpand(continent) => {
             if !lobby.expanded.remove(continent) {
@@ -788,18 +788,38 @@ pub(super) fn clicked(
         Target::Act if click.count > 1 => {}
         Target::Act => match act(&lobby) {
             (_, false) => {}
-            (Act::Join, true) => lobby.join(&link, time.elapsed_secs_f64()),
+            (Act::Join, true) => {
+                if let Locations::Named(addr) = lobby.locations {
+                    lobby.flow.named();
+                    // The key every server holds that no one hosts for matchmaking.
+                    ready.write(MatchReady(ReadyMatch { addr, key: [0; 32] }));
+                } else {
+                    lobby.join(worker(), time.elapsed_secs_f64());
+                }
+            }
             (Act::Cancel, true) => lobby.flow.cancel(),
-            (Act::Retry, true) => lobby.reload(&link),
+            (Act::Retry, true) => lobby.reload(worker()),
         },
         Target::GroupTick(_) | Target::Location(_) => {}
     }
+}
+
+/// Test seam: press JOIN as a player does. False while the lobby is not on screen.
+#[cfg(test)]
+pub(in crate::net) fn press_join(world: &mut World) -> bool {
+    let button = (world.query::<(Entity, &Target)>().iter(world))
+        .find_map(|(at, target)| (*target == Target::Act).then_some(at));
+    if let Some(button) = button {
+        world.trigger(crate::tests::primary_click(button));
+    }
+    button.is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use bevy::ui::{ComputedNode, UiGlobalTransform};
 
+    use super::super::Servers;
     use super::super::contract::{Continent, Location, LocationsResponse};
     use super::*;
     use crate::battle_mode::Lineup;
@@ -822,7 +842,7 @@ mod tests {
                 commands.spawn(Camera2d);
             });
         // A closed local port: the regions never come.
-        super::super::install(&mut app, "http://127.0.0.1:9");
+        super::super::install(&mut app, Servers::Worker("http://127.0.0.1:9"));
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -916,6 +936,12 @@ mod tests {
         assert_eq!(act(&lobby), (Act::Join, false));
         lobby.locations = Locations::Failed("no answer");
         assert_eq!(act(&lobby), (Act::Retry, true));
+        lobby.locations = Locations::Named("127.0.0.1:9".parse().unwrap());
+        assert_eq!(
+            act(&lobby),
+            (Act::Join, true),
+            "one that is named needs no region"
+        );
         lobby.locations = Locations::Loaded(regions);
         assert_eq!(act(&lobby), (Act::Join, false));
         assert!(!wants_region(&lobby), "the lobby may still pick one");
