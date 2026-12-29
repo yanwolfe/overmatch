@@ -377,7 +377,10 @@ fn a_running_fuze_bursts_beyond_everything_solid() {
     let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, impact(DELAY_S));
     advance(&mut app);
     let bursts = &app.world().resource::<Heard>().bursts;
-    assert!(matches!(bursts[..], [(at, _)] if at.z < -4.0), "{bursts:?}");
+    assert!(
+        matches!(bursts[..], [(at, _, None)] if at.z < -4.0),
+        "{bursts:?}"
+    );
     assert!(app.world().get_entity(shell).is_err(), "its nose is let go");
 }
 
