@@ -1,6 +1,6 @@
 //! The section view: a plane that comes in from one side of the tank and takes away what closes it in, its
-//! armour, fittings, running gear and ammunition stowage, and every piece of the armour view. All else stands
-//! whole behind it.
+//! armour, fittings, running gear and ammunition stowage, every piece of the armour view and all that the damage
+//! model view lets the player look through. All else stands whole behind it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -44,7 +44,7 @@ pub(super) fn plugin(app: &mut App) {
     wearing::<StandardMaterial>(app);
 }
 
-fn wearing<M: Cuts>(app: &mut App) {
+pub(super) fn wearing<M: Cuts>(app: &mut App) {
     app.insert_resource(Copies::<M>(HashMap::new()))
         .add_systems(
             SpawnScene,
@@ -193,8 +193,10 @@ struct Copies<M: Cuts>(HashMap<AssetId<M>, (Handle<M::Copy>, Vec4)>);
 
 /// Whether a mesh closes the tank in. A shell does not: it lies in what does.
 fn closes_in(drawn: &Drawn, kind: &Kind) -> bool {
-    if let When::Bare(_) = drawn.when {
-        return true;
+    match drawn.when {
+        When::Bare(_) => return true,
+        When::Met(_) => return drawn.is_clear(),
+        When::Always | When::Closed | When::Opened => {}
     }
     let closing = [Layer::Armour, Layer::Fittings, Layer::Gear, Layer::Shells];
     let shell = drawn.of.as_ref().and_then(|thing| thing.shell);

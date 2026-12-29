@@ -58,6 +58,8 @@ const BARLOW_TEXT_FILES: &[&str] = &[
     "src/garage/about.rs",
     "src/tank_viewer/armour.rs",
     "src/tank_viewer/armour/label.rs",
+    "src/tank_viewer/damage.rs",
+    "src/tank_viewer/damage/needs.rs",
     "src/tank_viewer/view.rs",
     "src/garage/choices.rs",
     "src/garage/filled.rs",

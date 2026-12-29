@@ -19,6 +19,7 @@
         line_px: (17.0, Taste("name at the mouse: its second line, quieter")),
         off_mouse_px: ((18.0, 16.0), Taste("name at the mouse: clear of the arrow")),
         edge_px: (8.0, Taste("name at the mouse: kept from the window's edges")),
+        widest_px: (330.0, Taste("name at the mouse: a longer line breaks, so that it hides little of the tank")),
     ),
     panel: (
         // From the outside in. Which layers a part is in, each tank's words say.
@@ -58,6 +59,22 @@
         lines_per_metre: (37.0, Taste("section: the drawing office's lines, close enough for a thin plate to hold two")),
         line_width: (0.28, Taste("section: a line's share of the way to the next, thinner than the face it leaves")),
         lines_share: (0.35, Taste("section: how much darker the lines are than the face")),
+    ),
+    damage: (
+        armour: ("#A9BCC6", Taste("damage model: armour like pale glass, before which every colour in it stands out")),
+        // Of what is not steel, by its name in assets/materials/materials.ron.
+        others: [
+            ("Rubber", ("#5A6166", Taste("damage model: a tyre stands out from its wheel"))),
+        ],
+        square_on: (0.07, Taste("damage model: how much of what is behind it armour hides, seen square on")),
+        edges: (0.6, Taste("damage model: how much more it hides at its edges, which so draw the tank")),
+        edges_narrow: (2.2, Taste("damage model: how fast that fades from an edge inwards")),
+        upright: (0.775, Taste("damage model: an upright plate is darker than a level one, so that they part")),
+        module: ("#47697E", Taste("damage model: machinery and guns, blue against the crew and the shells")),
+        crew: ("#5F9478", Taste("damage model: the crew, green")),
+        shell: ("#9A6A08", Taste("damage model: shells, the colour of brass")),
+        metal: (0.05, Taste("damage model: nearly matte, so that a shape reads by its shade")),
+        rough: (0.6, Taste("damage model: a dull sheen in the room's lamps")),
     ),
     moving: (
         hatches_per_s: (1.3, Taste("moving parts: a hatch opens in under a second, slow enough to follow")),
