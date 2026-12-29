@@ -15,7 +15,7 @@ struct LayerParams {
     // 1 where it comes off the matter it is laid on (`construction_coat.wesl`).
     comes_off: u32,
     // What its picture's linear albedo is multiplied by, one for a construction by its number.
-    washes: array<vec4<f32>, 4>,
+    washes: array<vec4<f32>, 8>,
     // How a break in its matter is drawn: (mortar linear rgb, joint width m, zero without units), (courses
     // per m, a bed joint's height m, heads per m, leaves per m), (stagger per course in units, unused).
     breaks: array<vec4<f32>, 3>,
@@ -65,9 +65,16 @@ struct SurfaceParams {
     coat_rim: f32,
     coat_rim_shade: f32,
     coat_damp_m: f32,
+    coat_damp_apart: f32,
     coat_damp_roughness: f32,
+    coat_age: f32,
+    coat_plinth_m: f32,
+    coat_splash_m: f32,
+    coat_drop_m: f32,
     coat_soil: vec3<f32>,
     coat_damp: vec3<f32>,
+    coat_plinth: vec3<f32>,
+    coat_splash: vec3<f32>,
     // The arrays' layers in their order; empty past the last.
     layers: array<LayerParams, LAYERS_MAX>,
 }

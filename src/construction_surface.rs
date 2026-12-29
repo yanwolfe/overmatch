@@ -59,7 +59,7 @@ const CUT: &str = include_str!("../assets/constructions/surfaces/layers.txt");
 const LAYERS_MAX: usize = 16;
 
 /// How many colours a visual may give the constructions that wear it.
-const WASHES: usize = 4;
+const WASHES: usize = 8;
 
 /// A visual the constructions wear, as `visuals.ron` states it: a layer of the arrays.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -303,9 +303,16 @@ pub(crate) struct SurfaceParams {
     pub coat_rim: f32,
     pub coat_rim_shade: f32,
     pub coat_damp_m: f32,
+    pub coat_damp_apart: f32,
     pub coat_damp_roughness: f32,
+    pub coat_age: f32,
+    pub coat_plinth_m: f32,
+    pub coat_splash_m: f32,
+    pub coat_drop_m: f32,
     pub coat_soil: Vec3,
     pub coat_damp: Vec3,
+    pub coat_plinth: Vec3,
+    pub coat_splash: Vec3,
     /// The arrays' layers in their order; empty past the last.
     pub layers: [LayerParams; LAYERS_MAX],
 }
@@ -555,9 +562,16 @@ pub(crate) fn material(
                 coat_rim: coat_look.rim,
                 coat_rim_shade: coat_look.rim_shade,
                 coat_damp_m: coat_look.damp_m,
+                coat_damp_apart: coat_look.damp_apart,
                 coat_damp_roughness: coat_look.damp_roughness,
+                coat_age: coat_look.age,
+                coat_plinth_m: coat_look.plinth_m,
+                coat_splash_m: coat_look.splash_m,
+                coat_drop_m: coat_look.drop_m,
                 coat_soil: coat_look.soil_linear,
                 coat_damp: coat_look.damp_linear,
+                coat_plinth: coat_look.plinth_linear,
+                coat_splash: coat_look.splash_linear,
                 layers,
             },
             albedo,

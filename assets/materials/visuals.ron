@@ -22,7 +22,7 @@
 // - `Layer(..)`: what a construction wears and no tank does: a slice of the three arrays that
 //   `scripts/encode-terrain-ktx2.sh surfaces` cuts from the `pack`s of all of these, in this order (run it when
 //   one is added, dropped or moved). The `tint` is what its picture's linear albedo is multiplied by; `washes`
-//   are four colours over that, each house in one of them, or `None`; and what `comes_off` does so in patches,
+//   are eight colours over that, each house in one of them, or `None`; and what `comes_off` does so in patches,
 //   from the matter it is laid on (`assets/shaders/construction_coat.wesl`).
 //
 // Every number carries its provenance (`src/provenance.rs`), and every colour too.
@@ -196,10 +196,14 @@
                 (
                     (1.0, 1.0, 1.0),
                     (0.90, 0.88, 0.84),
+                    (0.95, 0.81, 0.55),
+                    (0.97, 0.96, 0.93),
                     (0.98, 0.92, 0.80),
-                    (0.88, 0.91, 0.95),
+                    (0.72, 0.80, 0.88),
+                    (1.0, 0.98, 0.94),
+                    (0.84, 0.82, 0.77),
                 ),
-                Taste("material surface appearance: houses side by side were not limed in one year: as above, greyer, with some clay in it, and with washing blue"),
+                Taste("material surface appearance: houses side by side were not limed in one year, nor all in white: two of eight are tinted, one with ochre and one grey-blue, and the others are whites, greyer or with some clay in them"),
             )),
             comes_off: true,
         )),

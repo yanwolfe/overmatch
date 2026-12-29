@@ -226,7 +226,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
             layer_normal, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
         let arm = textureSampleGrad(
             layer_arm, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
-        light *= surface.layers[layer].washes[number % 4u].rgb;
+        light *= surface.layers[layer].washes[number % 8u].rgb;
         pbr_input.material.base_color = vec4(albedo * light, 1.0);
         let double_sided = (pbr_input.material.flags
             & pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u;

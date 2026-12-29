@@ -442,9 +442,16 @@ look_table! { pub(crate) ConstructionCoat {
     rim: f32 => positive,
     rim_shade: f32 => fraction,
     damp_m: f32 => positive,
+    damp_apart: f32 => fraction,
     damp_roughness: f32 => fraction,
+    age: f32 => nonnegative,
+    plinth_m: f32 => positive,
+    splash_m: f32 => positive,
+    drop_m: f32 => positive,
     soil_linear: Vec3 => fraction_vec3,
     damp_linear: Vec3 => fraction_vec3,
+    plinth_linear: Vec3 => fraction_vec3,
+    splash_linear: Vec3 => fraction_vec3,
 }}
 pub(crate) fn construction_coat() -> &'static ConstructionCoat {
     &load().construction_coat
