@@ -85,6 +85,9 @@ pub(crate) struct Pack {
     /// The share of the match's wetness (`view/sky/`) this ground takes up, 0..=1. Looks only: how
     /// slow a ground is stands in its ground type.
     pub(crate) holds_water: f32,
+    /// How wet its soil lies under that top in the map's season, 0 dry and 1 full, whatever the match's weather:
+    /// what a track digs up and throws on its tank.
+    pub(crate) lies_wet: f32,
     /// What is left of [`Self::albedo`] when it is soaked, 0..=1 ([`crate::terrain_blend::damp_gain`]).
     pub(crate) damp_albedo: f32,
     pub(crate) pattern: Pattern,
@@ -315,6 +318,7 @@ struct RawPack {
     /// The mean of the pack's picture of albedo, linear.
     mean: Sourced<Albedo>,
     holds_water: Sourced<Share>,
+    lies_wet: Sourced<Share>,
     pattern: Sourced<Pattern>,
     keeps_snow: Sourced<Share>,
 }
@@ -383,6 +387,7 @@ impl RawPack {
             albedo,
             tint,
             holds_water: self.holds_water.0.0,
+            lies_wet: self.lies_wet.0.0,
             damp_albedo,
             pattern: self.pattern.0,
             keeps_snow: self.keeps_snow.0.0,
@@ -408,7 +413,7 @@ pub(crate) mod tests {
     /// One pack of [`fixture_text`], its folder named `name`, of a `ground` the shipped table has.
     fn fixture_pack([name, ground]: [&str; 2]) -> String {
         format!(
-            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), scan: (AsTaken, Taste("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{ground}", mean: ((0.5, 0.5, 0.5), Measured("fixture")), holds_water: (0.5, Taste("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
+            r#"(pack: "{name}", authored_m: (10.0, Measured("fixture")), scan: (AsTaken, Taste("fixture")), occlusion: (0.8, Measured("fixture")), ground: "{ground}", mean: ((0.5, 0.5, 0.5), Measured("fixture")), holds_water: (0.5, Taste("fixture")), lies_wet: (0.8, Derived("fixture")), pattern: (Plain, Taste("fixture")), keeps_snow: (0.7, Taste("fixture")))"#
         )
     }
 

@@ -31,5 +31,7 @@
         colour: ("#8C7B62", Taste("tank dirt: a pale loam, as on the Tiger")),
         dust: (0.2, Taste("tank dirt: ASSUMED: as on the Tiger")),
         mud: (0.12, Taste("tank dirt: ASSUMED: as on the Tiger")),
+        damp_albedo: (0.42, Derived("damp soil against dry in visible light: the fine sandy loam of the
+            \"dirt\" row in ground_types.ron, the nearest sourced soil to a loam")),
     ),
 )

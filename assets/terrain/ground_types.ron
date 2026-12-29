@@ -44,7 +44,7 @@
             dust: (
                 erodibility: (0.1, Taste("muzzle dust: ASSUMED by order among the grounds, intact paving gives up little")),
                 colour_srgb: ((0.62, 0.61, 0.58), Taste("soil colour: ASSUMED, the light grey dust of paving")),
-                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: broken paving is as dry as its dust")),
+                damp_albedo: (1.0, StandIn("the moisture under a surface. ASSUMED: broken paving is as dry as its dust; a strike alone asks, for paving does not stick to a tank")),
             ),
             strike: (
                 lifted: (0.1, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: intact paving gives up little")),

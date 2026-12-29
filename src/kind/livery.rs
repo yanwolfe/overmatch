@@ -221,6 +221,8 @@ struct DirtEntry {
     /// How much of each, 0 none .. 1 all a tank carries.
     dust: Sourced<f32>,
     mud: Sourced<f32>,
+    /// What is left of its albedo when it is wet.
+    damp_albedo: Sourced<f32>,
 }
 
 #[derive(Deserialize)]
@@ -335,9 +337,11 @@ impl NumberEntry {
 impl DirtEntry {
     fn read(self) -> Result<Soil, String> {
         let coat = self.colour.0.linear().extend(1.0);
+        let mud = coat * share("mud", self.mud.0)?;
         Ok(Soil {
             dust: coat * share("dust", self.dust.0)?,
-            mud: coat * share("mud", self.mud.0)?,
+            mud,
+            wet_mud: mud.truncate() * share("damp_albedo", self.damp_albedo.0)?,
         })
     }
 }
@@ -361,7 +365,8 @@ pub(crate) mod tests {
     const WORN: &str =
         r##"worn: (0.7, Fixture("fixture")), primer: ("#602020", Fixture("fixture"))"##;
     const DIRT: &str = r##"dirt: (colour: ("#808080", Fixture("fixture")),
-        dust: (0.3, Fixture("fixture")), mud: (0.6, Fixture("fixture")))"##;
+        dust: (0.3, Fixture("fixture")), mud: (0.6, Fixture("fixture")),
+        damp_albedo: (0.4, Fixture("fixture")))"##;
 
     pub(crate) const NUMBER: &str = r##"hand: "german", middle: (0.1, Fixture("fixture")),
         foot: (0.2, Fixture("fixture")), height: (0.4, Fixture("fixture")),
@@ -405,6 +410,7 @@ pub(crate) mod tests {
             ("worn: (0.7", "worn: (1.7", "worn"),
             ("dust: (0.3", "dust: (1.3", "dust"),
             ("mud: (0.6", "mud: (-0.6", "mud"),
+            ("damp_albedo: (0.4", "damp_albedo: (1.4", "damp_albedo"),
         ] {
             let text = whole.replacen(from, to, 1);
             assert_ne!(text, whole, "{from}");

@@ -104,22 +104,31 @@ pub(crate) fn dust_sources(table: &GroundTypes, ground: &WetGround) -> [(f32, Ly
 pub(crate) struct Soil {
     pub(crate) dust: Vec4,
     pub(crate) mud: Vec4,
+    /// The colour of that mud's soil when it is wet, linear, times `mud.w`.
+    pub(crate) wet_mud: Vec3,
 }
 
-/// The soil at world XZ `at`, the one answer to its colour, how wet it is and how much sticks: the dry share
-/// of each ground there gives its dust as readily as a blast lifts it, the wet share its mud as well as it
+/// The soil at world XZ `at`, the one answer to its colour, dry and wet, how wet it is and how much sticks:
+/// a track digs under what the day's weather wets, so of each ground there the share that lies dry in this season
+/// ([`Pack::lies_wet`]) gives its dust as readily as a blast lifts it, the wet share its mud as well as it
 /// sticks.
 pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil {
-    let ground = painted.wetness_at(at);
+    let weights = painted.ground_weights(at).to_array();
     let mut soil = Soil {
         dust: Vec4::ZERO,
         mud: Vec4::ZERO,
+        wet_mud: Vec3::ZERO,
     };
-    for (slot, (share, lies)) in dust_sources(table, &ground).into_iter().enumerate() {
-        let colour = lies.bare.albedo.extend(1.0);
-        let sticks = slot_grounds(table)[slot].sticks.value;
-        soil.dust += colour * share;
-        soil.mud += colour * (ground.weights[slot] * lies.wet * sticks);
+    for ((ground, pack), share) in (slot_grounds(table).into_iter())
+        .zip(surface().packs())
+        .zip(weights)
+    {
+        let bare = ground.dust.soil();
+        let colour = bare.albedo.extend(1.0);
+        let mud = colour * (share * ground.sticks.value * pack.lies_wet);
+        soil.dust += colour * (share * ground.dust.erodibility.value * (1.0 - pack.lies_wet));
+        soil.mud += mud;
+        soil.wet_mud += mud.truncate() * bare.damp_albedo;
     }
     soil
 }
@@ -733,30 +742,38 @@ mod tests {
     use super::*;
     use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
 
-    /// A PLACE IS A MIX OF GROUNDS, and a tank takes up of each by its share, in its own colour, never
-    /// more than it can carry: the shader reads the amount as a share. Mutant: the strongest ground alone,
-    /// which turns a tank's colour at once as it crosses a border. FIXTURE DATA: every ground half wet.
+    /// A PLACE IS A MIX OF GROUNDS, and a tank takes up of each by its share, in its own colour, dry and
+    /// wet, never more than it can carry, whatever today's weather: the shader reads the amount as a share.
+    /// Mutants: the strongest ground alone, which turns a tank's colour at once as it crosses a border; one damp
+    /// share for all, or the mean share on the mean colour, either of which draws a wet mix paler than both its
+    /// soils; the wetness that stands on the ground, which leaves a tank clean on a dry day.
     #[test]
     fn a_tank_takes_up_each_ground_by_its_share() {
-        let table = GroundTypes::load_shipped();
-        let on = |mask| {
-            soil(
-                &table,
-                &PrintDepths::painted_everywhere(mask).damp(0.5),
-                Vec2::ZERO,
-            )
-        };
+        // Fixture: a damp share of its own for each ground.
+        let mut table = GroundTypes::load_shipped();
+        for (nth, ground) in table.types.values_mut().enumerate() {
+            ground.dust.damp_albedo.value = 0.15 * (nth + 1) as f32;
+        }
+        let on = |mask| soil(&table, &PrintDepths::painted_everywhere(mask), Vec2::ZERO);
         let whole = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(on);
         for one in whole {
-            for much in [one.dust.w, one.mud.w] {
-                assert!(much > 0.0 && much <= 1.0, "{one:?}");
-            }
+            assert!(one.mud.w > 0.0, "{one:?}");
+            assert!(
+                one.dust.w >= 0.0 && one.dust.w + one.mud.w <= 1.0,
+                "{one:?}"
+            );
         }
         // Fixture: a share an 8-bit mask holds whole.
         let mixed = on(Vec3::X * 0.6);
         for lies in [|soil: Soil| soil.dust, |soil: Soil| soil.mud] {
             let shares = lies(whole[0]) * 0.4 + lies(whole[1]) * 0.6;
             assert!(lies(mixed).distance(shares) < 1e-6, "{mixed:?}");
+        }
+        let wet = whole[0].wet_mud * 0.4 + whole[1].wet_mud * 0.6;
+        assert!(mixed.wet_mud.distance(wet) < 1e-6, "{mixed:?}");
+        for (one, ground) in whole.into_iter().zip(slot_grounds(&table)) {
+            let own = one.mud.truncate() * ground.dust.soil().damp_albedo;
+            assert!(one.wet_mud.distance(own) < 1e-6, "{one:?}");
         }
     }
 

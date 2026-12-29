@@ -66,6 +66,15 @@ impl Dirt {
         }
     }
 
+    /// This dirt with `share` of its mud wet.
+    #[cfg(test)]
+    pub(crate) fn soaked(self, share: f32) -> Self {
+        Self {
+            water: self.soil.mud.w * share,
+            ..self
+        }
+    }
+
     /// This dirt after its tank ran `metres` of belt over ground that gives `ground`, in `seconds`.
     fn after(self, ground: &Soil, metres: f32, seconds: f32, pace: &Pace) -> Self {
         let share = |now: f32, then: f32| {
@@ -76,11 +85,13 @@ impl Dirt {
             };
             1.0 - (-metres / over).exp()
         };
-        let Soil { dust, mud } = self.soil;
+        let Soil { dust, mud, wet_mud } = self.soil;
+        let of_mud = share(mud.w, ground.mud.w);
         Self {
             soil: Soil {
                 dust: dust.lerp(ground.dust, share(dust.w, ground.dust.w)),
-                mud: mud.lerp(ground.mud, share(mud.w, ground.mud.w)),
+                mud: mud.lerp(ground.mud, of_mud),
+                wet_mud: wet_mud.lerp(ground.wet_mud, of_mud),
             },
             // At a pace of its own: fresh mud wets a tank whose dry mud is falling off.
             water: self
@@ -101,9 +112,12 @@ impl Dirt {
         }
     }
 
-    /// Its dust and its mud as the shader reads them: rgb the colour of the dry soil, a how much there is.
+    /// Its dust and its mud as the shader reads them: rgb the soil's colour, the mud's as wet as it is, a how
+    /// much there is.
     pub(crate) fn lies(&self) -> [Vec4; 2] {
-        [self.soil.dust, self.soil.mud].map(|soil| {
+        let Soil { dust, mud, wet_mud } = self.soil;
+        let mud = mud.lerp(wet_mud.extend(mud.w), self.wet());
+        [dust, mud].map(|soil| {
             if soil.w > 0.0 {
                 (soil / soil.w).with_w(soil.w)
             } else {
@@ -234,6 +248,7 @@ mod tests {
         Soil {
             dust: Vec4::new(0.4, 0.3, 0.2, 1.0) * dust,
             mud: Vec4::new(0.1, 0.2, 0.3, 1.0) * mud,
+            wet_mud: Vec3::new(0.05, 0.05, 0.1) * mud,
         }
     }
 
@@ -241,6 +256,7 @@ mod tests {
         let (one, two) = (dirt.soil, other.soil);
         (one.dust.distance(two.dust) + one.mud.distance(two.mud))
             .max((dirt.water - other.water).abs())
+            .max(one.wet_mud.distance(two.wet_mud))
     }
 
     /// THE GROUND ALONE SAYS HOW DIRTY A TANK ENDS, in that ground's colour and at any frame rate: each
@@ -284,8 +300,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, plugin));
         app.insert_resource(GroundTypes::load_shipped());
-        // Fixture: soaked soft ground everywhere, a quarter of a second a frame.
-        app.insert_resource(PrintDepths::painted_everywhere(Vec3::Z).damp(1.0));
+        // Fixture: soft ground everywhere, a quarter of a second a frame.
+        app.insert_resource(PrintDepths::painted_everywhere(Vec3::Z));
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             250,
         )));
@@ -310,7 +326,8 @@ mod tests {
     }
 
     /// MUD DRIES WHERE THE TANK STANDS and dirt does not come or go there, and no more of the mud is wet
-    /// than there is: the shader reads the share. Mutant: water that stays when its mud falls off.
+    /// than there is: the shader reads the share. The colours of wet and dry soil keep their places meanwhile.
+    /// Mutants: water that stays when its mud falls off; the wet colour moved at the dust's pace.
     #[test]
     fn mud_dries_and_stays() {
         let pace = Pace::shipped();
@@ -324,6 +341,8 @@ mod tests {
             for _ in 0..100 {
                 dirt = dirt.after(&ground, 1.0, 0.1, &pace);
                 assert!((0.0..=1.0 + 1e-5).contains(&dirt.wet()), "{dirt:?}");
+                let wet = gives(0.0, dirt.soil.mud.w).wet_mud;
+                assert!(dirt.soil.wet_mud.distance(wet) < 1e-6, "{dirt:?}");
             }
         }
         let stood = dirt.after(&gives(1.0, 1.0), 0.0, pace.dries_s.0 * 10.0, &pace);
@@ -334,8 +353,9 @@ mod tests {
         );
     }
 
-    /// Every colour the shader is told is a soil's own, whatever the amount, and none is told where there
-    /// is no dirt: a colour times its amount darkens the tank as it gets dirty, and 0 / 0 draws black.
+    /// Every colour the shader is told is a soil's own, whatever the amount, the mud's as wet as it is, and
+    /// none is told where there is no dirt: a colour times its amount darkens the tank as it gets dirty, and
+    /// 0 / 0 draws black.
     #[test]
     fn the_shader_is_told_the_soil_s_own_colour() {
         let dirt = Dirt {
@@ -348,6 +368,14 @@ mod tests {
             "{dust}"
         );
         assert_eq!(mud, Vec4::ZERO);
+        for (water, colour) in [
+            (0.0, Vec3::new(0.1, 0.2, 0.3)),
+            (0.5, Vec3::new(0.05, 0.05, 0.1)),
+        ] {
+            let soil = gives(0.0, 0.5);
+            let [_, mud] = Dirt { soil, water }.lies();
+            assert!(mud.distance(colour.extend(0.5)) < 1e-6, "{mud}");
+        }
     }
 
     /// The corners that say most are kept: the shader takes the belt for them. Fixture: an octagon with

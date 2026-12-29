@@ -82,7 +82,7 @@ pub(crate) struct DustResponse {
     /// The mean albedo of its bare soil in a dry match, sRGB, each channel 0..=1. The ground is drawn in it
     /// where no straw covers it ([`crate::terrain_surface::Pack::albedo`]), and all that is lifted has it.
     pub(crate) colour_srgb: Labelled<[f32; 3]>,
-    /// What is left of that albedo when the soil is soaked, 0..=1, as it is below the surface.
+    /// What is left of that albedo where the soil is soaked, 0..=1: below the surface, and on a tank fresh from it.
     pub(crate) damp_albedo: Labelled<f32>,
 }
 
