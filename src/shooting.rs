@@ -540,8 +540,9 @@ mod tests {
         unit: 2,
         tracer_every: 5,
     };
-    /// Fixture: shells of each of the test gun's two kinds, more than any test fires.
-    pub(super) const PLENTY: [u16; 2] = [1000; 2];
+    /// Fixture: shells of each of the test gun's two kinds, more than any test fires and together
+    /// no more than its places hold.
+    pub(super) const PLENTY: [u16; 2] = [500; 2];
 
     fn main_gun_cycle() -> FireCycle {
         FireCycle::Single(Racks::one_group(RELOAD))

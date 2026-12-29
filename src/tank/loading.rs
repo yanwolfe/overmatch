@@ -10,6 +10,7 @@
 //! at: its progress is worked out from the clock.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -254,6 +255,8 @@ pub struct Racks {
     refill: Option<Refill>,
 }
 
+/// The places are numbered through the groups, the first group's first, and each group's in the
+/// order they fill: they empty from the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaceGroup {
     pub places: u16,
@@ -281,7 +284,7 @@ impl Racks {
         }
         if let Some(index) = groups.iter().position(|group| group.places == 0) {
             return Err(format!(
-                "Single.places[{index}].count is 0 — a group has a place, or leave it out"
+                "Single.places[{index}].racks have no place — a group has one, or leave it out"
             ));
         }
         if let Some(index) = groups
@@ -309,10 +312,11 @@ impl Racks {
         Ok(Self { groups, refill })
     }
 
-    /// One group with room for any load, `load` to load from: a gun with no further places.
+    /// One group with room for any load a test stows, `load` to load from: a gun with no further
+    /// places.
     #[cfg(test)]
     pub(crate) fn one_group(load: TickSpan) -> Self {
-        let places = u16::MAX;
+        let places = 1000;
         Self::new(vec![PlaceGroup { places, load }], None).expect("one group of places")
     }
 
@@ -323,6 +327,20 @@ impl Racks {
 
     pub fn refill(&self) -> Option<&Refill> {
         self.refill.as_ref()
+    }
+
+    fn places(&self) -> usize {
+        (self.groups.iter())
+            .map(|group| usize::from(group.places))
+            .sum()
+    }
+
+    /// The places of `group`, by number.
+    fn of_group(&self, group: usize) -> Range<usize> {
+        let first = (self.groups[..group].iter())
+            .map(|group| usize::from(group.places))
+            .sum();
+        first..first + usize::from(self.groups[group].places)
     }
 
     fn load(&self, group: u8) -> TickSpan {
@@ -389,14 +407,46 @@ pub enum Loader {
     Away,
 }
 
+/// Which places hold a shell: a bit for each, the first place's the lowest of the first byte.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+struct Lying(Vec<u8>);
+
+impl Lying {
+    fn none(places: usize) -> Self {
+        Self(vec![0; places.div_ceil(8)])
+    }
+
+    fn holds(&self, place: usize) -> bool {
+        (self.0[place / 8] >> (place % 8)) & 1 == 1
+    }
+
+    fn set(&mut self, place: usize, lies: bool) {
+        let bit = 1 << (place % 8);
+        if lies {
+            self.0[place / 8] |= bit;
+        } else {
+            self.0[place / 8] &= !bit;
+        }
+    }
+
+    fn count(&self) -> u32 {
+        self.0.iter().map(|byte| byte.count_ones()).sum()
+    }
+
+    /// It has a bit for each of `places`, and none set beyond them.
+    fn is_of(&self, places: usize) -> bool {
+        self.0.len() == places.div_ceil(8)
+            && (places..8 * self.0.len()).all(|beyond| !self.holds(beyond))
+    }
+}
+
 /// One gun's shells: the one in the gun, the ones in their places, and the loader's work.
 ///
-/// Invariant ([`Self::admit`]): the shells in the groups, in hand and in the gun are together the
+/// Invariant ([`Self::admit`]): the shells in the places, in hand and in the gun are together the
 /// shells left of every kind. Which kind lies in which place is not known.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct ShellSupply {
-    /// Shells lying in each group.
-    lying: Vec<u16>,
+    lying: Lying,
     /// Shells left of each kind, the one in the gun or in hand among them.
     left: Vec<u16>,
     /// The kind the next load takes. There is a shell of it while there is a shell of any.
@@ -413,17 +463,13 @@ pub enum ForeignGate {
     },
     /// Shells for a belt, or a belt for shells.
     Feed,
-    Groups {
-        sent: usize,
+    /// Shells in other places than the tank's own.
+    Places {
         held: usize,
     },
     Kinds {
         sent: usize,
         held: usize,
-    },
-    /// More shells in a group than it has places.
-    Crowded {
-        group: usize,
     },
     /// A shell from a group the tank has not.
     NoSuchGroup(u8),
@@ -456,14 +502,11 @@ impl std::fmt::Display for ForeignGate {
                 write!(f, "with {sent} weapons, but this tank has {held}")
             }
             Self::Feed => write!(f, "with a belt in a gun that takes shells, or the reverse"),
-            Self::Groups { sent, held } => {
-                write!(f, "with {sent} shell racks, but this tank has {held}")
+            Self::Places { held } => {
+                write!(f, "with shells in other places than this tank's {held}")
             }
             Self::Kinds { sent, held } => {
                 write!(f, "with {sent} kinds of shell, but its gun takes {held}")
-            }
-            Self::Crowded { group } => {
-                write!(f, "with more shells than places in rack {}", group + 1)
             }
             Self::NoSuchGroup(group) => write!(
                 f,
@@ -495,17 +538,17 @@ impl std::fmt::Display for ForeignGate {
 
 impl ShellSupply {
     /// A tank as it goes into battle with `load` shells of each kind: one of the first kind in the
-    /// gun, the first group filled first. The sheet's gate holds the load to the places.
+    /// gun, the others in the first places. The sheet's gate holds the load to the places.
     pub fn stowed(racks: &Racks, load: &[u16]) -> Self {
         let mut supply = Self {
-            lying: vec![0; racks.groups.len()],
+            lying: Lying::none(racks.places()),
             left: load.to_vec(),
             next: 0,
             breech: Breech::Empty,
         };
         supply.pass_over_what_ran_out();
-        let shells = load.iter().map(|&count| u32::from(count)).sum::<u32>();
-        let Some(mut rest) = shells.checked_sub(1) else {
+        let shells = load.iter().map(|&count| usize::from(count)).sum::<usize>();
+        let Some(rest) = shells.checked_sub(1) else {
             return supply;
         };
         supply.breech = Breech::Loaded {
@@ -517,19 +560,21 @@ impl ShellSupply {
                 since: SimTick::new(0),
             },
         };
-        for (lying, group) in supply.lying.iter_mut().zip(&racks.groups) {
-            *lying = u16::try_from(rest).unwrap_or(u16::MAX).min(group.places);
-            rest -= u32::from(*lying);
+        assert!(
+            rest <= racks.places(),
+            "the sheet's gate refuses more shells than places"
+        );
+        for place in 0..rest {
+            supply.lying.set(place, true);
         }
-        assert_eq!(rest, 0, "the sheet's gate refuses more shells than places");
         supply
     }
 
     /// `self`, which a peer sent, is one a gun with these places and `kinds` of shell can be in.
     fn admit(&self, racks: &Racks, kinds: usize) -> Result<(), ForeignGate> {
-        let (groups, held) = (self.lying.len(), racks.groups.len());
-        if groups != held {
-            return Err(ForeignGate::Groups { sent: groups, held });
+        let held = racks.places();
+        if !self.lying.is_of(held) {
+            return Err(ForeignGate::Places { held });
         }
         if self.left.len() != kinds {
             return Err(ForeignGate::Kinds {
@@ -537,23 +582,16 @@ impl ShellSupply {
                 held: kinds,
             });
         }
-        let mut groups = self.lying.iter().zip(&racks.groups);
-        if let Some(group) = groups.position(|(lying, group)| *lying > group.places) {
-            return Err(ForeignGate::Crowded { group });
-        }
-        let shell = match self.breech {
-            Breech::Loaded { shell, .. } | Breech::Loading { shell, .. } => Some(shell),
-            Breech::Empty => None,
-        };
-        let sum = |counts: &[u16]| counts.iter().map(|&count| u32::from(count)).sum::<u32>();
-        let (lying, left) = (sum(&self.lying), sum(&self.left));
+        let shell = self.out();
+        let left = self.left.iter().map(|&count| u32::from(count)).sum::<u32>();
+        let lying = self.lying.count();
         let out = u32::from(shell.is_some());
         // An empty gun has nothing left to load.
         if lying + out != left || (out == 0 && left > 0) {
             return Err(ForeignGate::Uncounted { lying, out, left });
         }
         if let Some(Shell { from, .. }) = shell
-            && usize::from(from) >= held
+            && usize::from(from) >= racks.groups.len()
         {
             return Err(ForeignGate::NoSuchGroup(from));
         }
@@ -585,9 +623,26 @@ impl ShellSupply {
         &self.left
     }
 
-    /// Shells in each group.
-    pub(crate) fn lying(&self) -> &[u16] {
-        &self.lying
+    /// The shell in the gun or in hand.
+    fn out(&self) -> Option<Shell> {
+        match self.breech {
+            Breech::Loaded { shell, .. } | Breech::Loading { shell, .. } => Some(shell),
+            Breech::Empty => None,
+        }
+    }
+
+    /// Whether a shell lies in `place` ([`PlaceGroup`]). One being carried forward lies where it
+    /// came from.
+    pub(crate) fn lies_in(&self, place: usize) -> bool {
+        self.lying.holds(place)
+    }
+
+    fn lying_in(&self, racks: &Racks, group: usize) -> impl DoubleEndedIterator<Item = usize> {
+        (racks.of_group(group)).filter(|&place| self.lying.holds(place))
+    }
+
+    fn free(&self, mut places: Range<usize>) -> Option<usize> {
+        places.find(|&place| !self.lying.holds(place))
     }
 
     /// Whether a shell is being carried forward.
@@ -601,12 +656,12 @@ impl ShellSupply {
         )
     }
 
-    /// The group the next refill takes a shell from, while the first has room.
-    fn refillable(&self, racks: &Racks) -> Option<usize> {
-        if self.lying[0] >= racks.groups[0].places {
-            return None;
-        }
-        (1..self.lying.len()).find(|&group| self.lying[group] > 0)
+    /// The place the next refill takes a shell from and the ready one it takes it to.
+    fn refillable(&self, racks: &Racks) -> Option<(usize, usize)> {
+        let to = self.free(racks.of_group(0))?;
+        let from =
+            (1..racks.groups.len()).find_map(|group| self.lying_in(racks, group).next_back())?;
+        Some((from, to))
     }
 
     fn with(&self, breech: Breech) -> Self {
@@ -634,6 +689,12 @@ impl ShellSupply {
             return None;
         };
         let rate = (crew.serve(load)).expect("the one gun with shells is served before anything");
+        if way == Way::Out && shell.kind == self.next {
+            // The kind picked in its place was lost, and this one is the next left.
+            let mut next = self.clone();
+            next.send(racks, now, Way::In);
+            return Some(next);
+        }
         let span = racks.span(shell.from, way);
         let served = work.served(now, span, rate);
         if !served.due(now, span) {
@@ -654,13 +715,14 @@ impl ShellSupply {
             Way::Out => {
                 let mut next = self.clone();
                 next.put_back(racks, shell.from);
-                next.load_next(now, rate);
+                next.load_next(racks, now, rate);
                 next
             }
         })
     }
 
-    /// One tick of what the loader does while the gun is loaded and the first group has room.
+    /// One tick of what the loader does while the gun is loaded and the first group has room. A
+    /// refill ends when the last shell further back is lost.
     fn refilled(
         &self,
         racks: &Racks,
@@ -670,7 +732,14 @@ impl ShellSupply {
         let Breech::Loaded { shell, loader } = self.breech else {
             return None;
         };
-        let from = self.refillable(racks)?;
+        let resting = Loader::Resting { since: now };
+        let Some((from, to)) = self.refillable(racks) else {
+            let shell = self.refilling().then_some(shell)?;
+            return Some(self.with(Breech::Loaded {
+                shell,
+                loader: resting,
+            }));
+        };
         let Refill { span, by } = racks
             .refill()
             .expect("racks of several groups have a refill");
@@ -679,7 +748,7 @@ impl ShellSupply {
             // The shell this tick was spent on is in the gun, and the rest begins.
             (None, Loader::Resting { since }) if since == now => loader,
             (None, _) => Loader::Away,
-            (Some(_), Loader::Away) => Loader::Resting { since: now },
+            (Some(_), Loader::Away) => resting,
             (Some(rate), Loader::Resting { since })
                 if rate > 0.0 && now.has_reached(since.after(law().rest)) =>
             {
@@ -692,13 +761,13 @@ impl ShellSupply {
                 let work = work.served(now, *span, rate);
                 if work.due(now, *span) {
                     let next = next.to_mut();
-                    next.lying[from] -= 1;
-                    next.lying[0] += 1;
+                    next.lying.set(from, false);
+                    next.lying.set(to, true);
                     match next.refillable(racks) {
                         Some(_) => Loader::Refilling {
                             work: CrewWork::begun(now, rate),
                         },
-                        None => Loader::Resting { since: now },
+                        None => resting,
                     }
                 } else {
                     Loader::Refilling { work }
@@ -716,15 +785,36 @@ impl ShellSupply {
     }
 
     /// The shell in the gun is fired, and the next load begins at `rate`. A refill breaks off.
-    fn fired(&self, now: SimTick, rate: f32) -> Self {
+    fn fired(&self, racks: &Racks, now: SimTick, rate: f32) -> Self {
         let kind = self
             .chambered()
             .expect("a gun fires the shell in it, read in the same tick");
         let mut next = self.clone();
         next.left[usize::from(kind)] -= 1;
         next.pass_over_what_ran_out();
-        next.load_next(now, rate);
+        next.load_next(racks, now, rate);
         next
+    }
+
+    /// The shell in `place` is gone; `None` when none lies there. Its kind is drawn from those
+    /// lying in the tank: `draw(n)` is a number below `n`, each as likely.
+    pub(crate) fn lost(&self, place: usize, draw: impl FnOnce(usize) -> usize) -> Option<Self> {
+        if !self.lying.holds(place) {
+            return None;
+        }
+        let mut stowed = self.left.clone();
+        if let Some(shell) = self.out() {
+            stowed[usize::from(shell.kind)] -= 1;
+        }
+        let kinds = (stowed.iter().enumerate())
+            .flat_map(|(kind, &count)| std::iter::repeat_n(kind, usize::from(count)));
+        let kind = (kinds.clone().nth(draw(kinds.count())))
+            .expect("a shell lying in a place is one of those left");
+        let mut next = self.clone();
+        next.lying.set(place, false);
+        next.left[kind] -= 1;
+        next.pass_over_what_ran_out();
+        Some(next)
     }
 
     /// The player picks `kind`, one of the tank's. A kind that has run out changes nothing.
@@ -740,25 +830,13 @@ impl ShellSupply {
         let mut next = self.clone();
         next.next = kind;
         match self.breech {
-            Breech::Loading {
-                shell,
-                was_in,
-                way,
-                work,
-            } => {
+            Breech::Loading { shell, .. } => {
                 let wanted = if kind == shell.kind {
                     Way::In
                 } else {
                     Way::Out
                 };
-                if wanted != way {
-                    next.breech = Breech::Loading {
-                        shell,
-                        was_in,
-                        way: wanted,
-                        work: work.turned(now, racks.span(shell.from, way)),
-                    };
-                }
+                next.send(racks, now, wanted);
             }
             Breech::Loaded { shell, .. }
                 if kind == self.next && kind != shell.kind && rate > 0.0 =>
@@ -775,26 +853,51 @@ impl ShellSupply {
         (next != *self).then_some(next)
     }
 
-    /// A shell goes back to the group it came from, or the next one further back with room.
-    fn put_back(&mut self, racks: &Racks, from: u8) {
-        let group = (usize::from(from)..self.lying.len())
-            .find(|&group| self.lying[group] < racks.groups[group].places)
-            .expect(
-                "a tank holds no more shells than places, and only the first group is refilled",
-            );
-        self.lying[group] += 1;
+    /// The shell in hand goes `wanted` from where it is.
+    fn send(&mut self, racks: &Racks, now: SimTick, wanted: Way) {
+        if let Breech::Loading {
+            shell, way, work, ..
+        } = &mut self.breech
+            && *way != wanted
+        {
+            *work = work.turned(now, racks.span(shell.from, *way));
+            *way = wanted;
+        }
     }
 
-    /// The fastest group with a shell in it: where the next load comes from.
-    fn nearest(&self) -> Option<usize> {
-        self.lying.iter().position(|&count| count > 0)
+    /// Whether a hit took shells out of the racks since `before`, this gun a moment ago: fewer are
+    /// left, beyond the one it fired.
+    pub(crate) fn lost_since(&self, before: &Self) -> bool {
+        let left = |supply: &Self| supply.left.iter().map(|&n| u32::from(n)).sum::<u32>();
+        let fired = before.chambered().is_some()
+            && match self.breech {
+                Breech::Loaded { .. } => false,
+                Breech::Loading { was_in, .. } => !was_in,
+                Breech::Empty => true,
+            };
+        left(self) + u32::from(fired) < left(before)
+    }
+
+    /// A shell goes back to the group it came from, or the next one further back with room.
+    fn put_back(&mut self, racks: &Racks, from: u8) {
+        let first = racks.of_group(usize::from(from)).start;
+        let place = (self.free(first..racks.places())).expect(
+            "a tank holds no more shells than places, and only the first group is refilled",
+        );
+        self.lying.set(place, true);
+    }
+
+    /// The fastest group with a shell in it, and its place: where the next load comes from.
+    fn nearest(&self, racks: &Racks) -> Option<(usize, usize)> {
+        (0..racks.groups.len())
+            .find_map(|group| Some((group, self.lying_in(racks, group).next_back()?)))
     }
 
     /// Takes a shell of the next kind.
-    fn load_next(&mut self, now: SimTick, rate: f32) {
-        self.breech = match self.nearest() {
-            Some(group) => {
-                self.lying[group] -= 1;
+    fn load_next(&mut self, racks: &Racks, now: SimTick, rate: f32) {
+        self.breech = match self.nearest(racks) {
+            Some((group, place)) => {
+                self.lying.set(place, false);
                 Breech::Loading {
                     shell: Shell {
                         kind: self.next,
@@ -826,7 +929,7 @@ impl ShellSupply {
             Breech::Empty => GunView::Empty,
             Breech::Loaded { shell, .. } => GunView::Loaded {
                 shell,
-                next: self.nearest().and_then(|group| {
+                next: self.nearest(racks).and_then(|(group, _)| {
                     let fetched = group > 0;
                     load_from(group).map(|secs| NextLoad { secs, fetched })
                 }),
@@ -857,7 +960,7 @@ impl ShellSupply {
                         // The next load can take a place this shell goes back to.
                         Way::Out => {
                             let back = usize::from(shell.from);
-                            let group = self.nearest().map_or(back, |group| group.min(back));
+                            let group = (self.nearest(racks)).map_or(back, |(at, _)| at.min(back));
                             to_go.zip(load_from(group)).map(|(out, load)| out + load)
                         }
                     },
@@ -882,7 +985,7 @@ impl ShellSupply {
 
     /// The ready shells to show: a shell on its way into the gun keeps its place until it is in,
     /// and one on its way out shows again when it is back.
-    pub fn ready(&self) -> u16 {
+    pub fn ready(&self, racks: &Racks) -> u16 {
         let in_hand = matches!(
             self.breech,
             Breech::Loading {
@@ -891,7 +994,7 @@ impl ShellSupply {
                 ..
             }
         );
-        self.lying[0] + u16::from(in_hand)
+        self.lying_in(racks, 0).count() as u16 + u16::from(in_hand)
     }
 }
 
@@ -1120,8 +1223,8 @@ impl WeaponGateState {
     /// starts. A dry belt's change begins with the crew's next tick of work.
     pub fn fired(&self, weapon: &Weapon, now: SimTick, rate: impl Fn(&Requirement) -> f32) -> Self {
         match (self, &weapon.fire_cycle) {
-            (Self::Shells(supply), FireCycle::Single(_)) => {
-                Self::Shells(supply.fired(now, rate(&weapon.load)))
+            (Self::Shells(supply), FireCycle::Single(racks)) => {
+                Self::Shells(supply.fired(racks, now, rate(&weapon.load)))
             }
             (Self::Belt(belt), FireCycle::Automatic { cyclic, .. }) => {
                 let rounds = belt
@@ -1188,6 +1291,39 @@ pub struct WeaponGate {
 }
 
 impl WeaponGate {
+    /// Of one gun with a shell in it and `lying` further ones, in the first places.
+    #[cfg(test)]
+    pub(crate) fn with_shells(lying: u16) -> Self {
+        let racks = Racks::one_group(TickSpan::of(1));
+        Self {
+            weapons: vec![WeaponGateState::stowed(
+                &FireCycle::Single(racks),
+                &[lying + 1],
+            )],
+            spare: 0,
+        }
+    }
+
+    /// The main gun's shells; `None` for a tank whose guns are all fed from belts.
+    pub(crate) fn shells(&self) -> Option<&ShellSupply> {
+        self.weapons.iter().find_map(|gun| match gun {
+            WeaponGateState::Shells(supply) => Some(supply),
+            WeaponGateState::Belt(_) => None,
+        })
+    }
+
+    /// The shell in `place` is gone ([`ShellSupply::lost`]).
+    pub(crate) fn lost(&self, place: usize, draw: impl FnOnce(usize) -> usize) -> Option<Self> {
+        let mut next = self.clone();
+        for gun in &mut next.weapons {
+            if let WeaponGateState::Shells(supply) = gun {
+                *supply = supply.lost(place, draw)?;
+                return Some(next);
+            }
+        }
+        None
+    }
+
     /// One tick of the crew's work on the tank's `weapons`, in slot order.
     pub(crate) fn worked(
         &self,
@@ -1321,7 +1457,12 @@ mod tests {
         }
 
         fn fire(&mut self) {
-            self.supply = self.supply.fired(at(self.now), self.rate);
+            self.supply = self.supply.fired(&self.racks, at(self.now), self.rate);
+        }
+
+        /// Shells in each group.
+        fn lying(&self) -> Vec<usize> {
+            lying(&self.supply, &self.racks)
         }
 
         fn pick(&mut self, kind: u8) {
@@ -1346,6 +1487,13 @@ mod tests {
         }
     }
 
+    fn lying(supply: &ShellSupply, racks: &Racks) -> Vec<usize> {
+        let groups = 0..racks.groups.len();
+        groups
+            .map(|group| supply.lying_in(racks, group).count())
+            .collect()
+    }
+
     /// The law indexes the first group and moves shells only where somebody refills, so places it
     /// cannot work with are refused with the sheet's field to fix.
     #[test]
@@ -1356,7 +1504,7 @@ mod tests {
             (
                 vec![group(3, 20), group(0, 34)],
                 Some(refill()),
-                "places[1].count",
+                "places[1].racks",
             ),
             (
                 vec![group(3, 20), group(5, 20)],
@@ -1371,17 +1519,22 @@ mod tests {
         }
     }
 
-    /// No play of shots, picks, pauses and crews coming and going makes or loses a shell: every
-    /// state is one a client admits, and every shell the tank set out with is fired once. A loaded
-    /// gun stays loaded while nobody can load, whatever is picked. The play reaches the refill:
-    /// shells are carried forward, and some are in hand when the shell in the gun is taken out.
+    /// The game's damage model: no play of shots, picks, hits on the places, pauses and crews
+    /// coming and going makes a shell or lets one vanish: every state is one a client admits, and
+    /// every shell the tank set out with is fired or lost, once. A loaded gun stays loaded while
+    /// nobody can load, whatever is picked. The play reaches the refill: shells are carried
+    /// forward, some are in hand when the shell in the gun is taken out, and some when the last one
+    /// further back is lost. A shell is never taken out to load its own kind, though the kind picked
+    /// in its place is lost meanwhile. Whoever feels the hits sees each loss and takes no shot for
+    /// one.
     #[test]
-    fn every_shell_is_fired_once_whatever_is_played() {
+    fn every_shell_is_fired_or_lost_once_whatever_is_played() {
         let load = [4, 3, 1];
-        let (mut carried, mut broken_off, mut left_in) = (0, 0, 0);
+        let (mut carried, mut broken_off, mut left_in, mut none_to_carry) = (0, 0, 0, 0);
+        let mut turned_back = 0;
         for seed in 1..400_u32 {
             let mut gun = Gun::with(&load);
-            let mut fired = [0; 3];
+            let mut spent = [0; 3];
             // Fixture: xorshift32, a fixed play for every seed. Seeds next to each other start
             // alike, so they are spread over its states first.
             let mut state = seed.wrapping_mul(0x9E37_79B9);
@@ -1395,7 +1548,26 @@ mod tests {
             while gun.supply.breech != Breech::Empty {
                 assert!(gun.now < 20_000, "seed {seed}: the gun is stuck");
                 let before = gun.supply.clone();
-                let mut shot = false;
+                let (mut shot, mut lost) = (false, false);
+                let to_no_use = |supply: &ShellSupply| {
+                    matches!(supply.breech, Breech::Loading { shell, way: Way::Out, .. }
+                        if shell.kind == supply.next)
+                };
+                if roll(150) == 0
+                    && let Some(next) =
+                        (gun.supply).lost(roll(8) as usize, |shells| roll(shells as u32) as usize)
+                {
+                    for (spent, (had, has)) in
+                        spent.iter_mut().zip(before.left.iter().zip(&next.left))
+                    {
+                        *spent += had - has;
+                    }
+                    none_to_carry +=
+                        u32::from(before.refilling() && next.refillable(&gun.racks).is_none());
+                    turned_back += u32::from(to_no_use(&next));
+                    lost = true;
+                    gun.supply = next;
+                }
                 if quiet > 0 {
                     quiet -= 1;
                 } else {
@@ -1410,7 +1582,7 @@ mod tests {
                         3 => gun.rate = [0.0, 0.4, 1.0][roll(3) as usize],
                         4..8 => {
                             if let Some(kind) = gun.supply.chambered() {
-                                fired[usize::from(kind)] += 1;
+                                spent[usize::from(kind)] += 1;
                                 gun.fire();
                                 shot = true;
                             }
@@ -1430,30 +1602,46 @@ mod tests {
                     "seed {seed}: nobody can load, and the gun went from {before:?} to {:?}",
                     gun.supply
                 );
-                carried +=
-                    u32::from(before.refilling() && gun.supply.lying()[0] > before.lying()[0]);
+                assert!(
+                    !to_no_use(&gun.supply),
+                    "seed {seed}: from {before:?} to {:?}",
+                    gun.supply
+                );
+                assert_eq!(
+                    gun.supply.lost_since(&before),
+                    lost,
+                    "seed {seed}: from {before:?} to {:?}",
+                    gun.supply
+                );
+                let ready = |supply: &ShellSupply| lying(supply, &gun.racks)[0];
+                carried += u32::from(before.refilling() && ready(&gun.supply) > ready(&before));
                 gun.supply
                     .admit(&gun.racks, load.len())
                     .unwrap_or_else(|error| panic!("seed {seed}: {error}: {:?}", gun.supply));
             }
-            assert_eq!(fired, load, "seed {seed}");
+            assert_eq!(spent, load, "seed {seed}");
         }
-        let reached = [carried, broken_off, left_in];
+        let reached = [carried, broken_off, left_in, none_to_carry, turned_back];
         assert!(!reached.contains(&0), "the play misses a case: {reached:?}");
     }
 
-    /// Shells lie in the fast group first, and a load takes as long as the group it comes from.
+    /// Shells lie in the fast group first, and a load takes as long as the group it comes from. A
+    /// group empties from its end, so loading leaves no gap in a rack.
     #[test]
     fn the_ready_shells_go_first_and_then_loading_is_slower() {
         let mut gun = Gun::with(&[8]);
-        assert_eq!(gun.supply.lying(), [3, 4]);
+        assert_eq!(gun.lying(), [3, 4]);
         let loads: Vec<_> = (0..7)
             .map(|_| {
+                let before = gun.supply.clone();
                 gun.fire();
-                gun.ticks_to_load()
+                let taken = (0..8).find(|&at| before.lies_in(at) && !gun.supply.lies_in(at));
+                (taken.unwrap(), gun.ticks_to_load())
             })
             .collect();
-        assert_eq!(loads, [20, 20, 20, 34, 34, 34, 34]);
+        let near = [(2, 20), (1, 20), (0, 20)];
+        let far = [(6, 34), (5, 34), (4, 34), (3, 34)];
+        assert_eq!(loads, [&near[..], &far].concat());
         gun.fire();
         assert_eq!(gun.supply.breech, Breech::Empty);
     }
@@ -1528,18 +1716,33 @@ mod tests {
         }
         let rest = law().rest.raw();
         gun.run(rest + 29);
-        assert_eq!(gun.supply.lying(), [1, 4]);
+        assert_eq!(gun.lying(), [1, 4]);
         gun.run(1);
-        assert_eq!(gun.supply.lying(), [2, 3], "one shell carried forward");
+        assert_eq!(gun.lying(), [2, 3], "one shell carried forward");
         gun.run(29);
         gun.fire();
-        assert_eq!(gun.supply.lying(), [1, 3], "the second counts where it lay");
+        assert_eq!(gun.lying(), [1, 3], "the second counts where it lay");
         gun.ticks_to_load();
         gun.run(rest + 2 * 30);
-        assert_eq!(gun.supply.lying(), [3, 1]);
+        assert_eq!(gun.lying(), [3, 1]);
         let full = gun.supply.clone();
         gun.run(100);
         assert_eq!(gun.supply, full, "a full rack leaves nothing to do");
+    }
+
+    /// The game's damage model: the shell being carried forward is lost with the place it counts
+    /// in. With none left to carry the loader rests, and the player sees no refill go on.
+    #[test]
+    fn a_refill_ends_with_the_last_shell_further_back() {
+        let mut gun = Gun::with(&[5]);
+        gun.fire();
+        gun.ticks_to_load();
+        gun.run(law().rest.raw() + 10);
+        assert!(gun.supply.refilling());
+        gun.supply = gun.supply.lost(3, |_| 0).expect("the last one lies there");
+        gun.run(1);
+        assert!(!gun.supply.refilling());
+        assert_eq!(gun.lying(), [2, 0]);
     }
 
     /// Whoever refills need not be all a load asks for: with the breech out of action a load waits,
@@ -1560,11 +1763,10 @@ mod tests {
             }
             supply
         };
-        let mut loaded = ShellSupply::stowed(&racks, &[8]);
-        assert_eq!(run(loaded.fired(at(0), 1.0)).chambered(), None);
-        // One ready place empty, as after a load.
-        (loaded.lying[0], loaded.left[0]) = (2, 7);
-        assert_eq!(run(loaded).lying(), [3, 3]);
+        let loaded = ShellSupply::stowed(&racks, &[8]);
+        assert_eq!(run(loaded.fired(&racks, at(0), 1.0)).chambered(), None);
+        let room_ahead = loaded.lost(2, |_| 0).expect("a ready shell lies there");
+        assert_eq!(lying(&run(room_ahead), &racks), [3, 3]);
     }
 
     /// The pile the player reads: a shell leaves it when it is in the gun, not when it is fired
@@ -1572,17 +1774,17 @@ mod tests {
     #[test]
     fn a_shell_on_its_way_in_still_counts_as_ready() {
         let mut gun = Gun::with(&[2, 1]);
-        assert_eq!(gun.supply.ready(), 2);
+        assert_eq!(gun.supply.ready(&gun.racks), 2);
         gun.fire();
-        assert_eq!(gun.supply.ready(), 2);
+        assert_eq!(gun.supply.ready(&gun.racks), 2);
         gun.ticks_to_load();
-        assert_eq!(gun.supply.ready(), 1);
+        assert_eq!(gun.supply.ready(&gun.racks), 1);
         gun.pick(1);
         gun.pick(1);
-        assert_eq!(gun.supply.ready(), 1);
+        assert_eq!(gun.supply.ready(&gun.racks), 1);
         gun.run(law().undone(TickSpan::of(20)).raw());
         assert_eq!(
-            gun.supply.ready(),
+            gun.supply.ready(&gun.racks),
             2,
             "back in its place, and the other in hand"
         );
@@ -1645,8 +1847,8 @@ mod tests {
             gun.fire();
             gun.ticks_to_load();
             gun.rate = rate;
-            let (ready, mut shown) = (gun.supply.ready(), Vec::new());
-            while gun.supply.ready() == ready {
+            let (ready, mut shown) = (gun.lying()[0], Vec::new());
+            while gun.lying()[0] == ready {
                 gun.tick();
                 let view = gun.supply.view(&gun.racks, at(gun.now), rate);
                 let secs = view.refill.and_then(|refilling| refilling.secs);
@@ -1869,22 +2071,26 @@ mod tests {
     #[test]
     fn a_supply_the_gun_cannot_be_in_is_refused() {
         type Edit = fn(&mut ShellSupply);
-        let racks = racks();
+        // One place more than a byte has bits.
+        let racks = Racks::new(vec![group(3, 20), group(6, 34)], Some(refill())).unwrap();
         let stowed = ShellSupply::stowed(&racks, &[4, 0, 2]);
         assert_eq!(stowed.admit(&racks, 3), Ok(()));
-        let cases: [(ForeignGate, Edit); 8] = [
-            (ForeignGate::Groups { sent: 1, held: 2 }, |s| {
-                s.lying.truncate(1);
+        let places = ForeignGate::Places { held: 9 };
+        let cases: [(ForeignGate, Edit); 9] = [
+            (places.clone(), |s| s.lying.0.truncate(1)),
+            (places.clone(), |s| s.lying.0.push(0)),
+            (places, |s| {
+                s.lying.set(4, false);
+                s.lying.set(9, true);
             }),
             (ForeignGate::Kinds { sent: 4, held: 3 }, |s| s.left.push(0)),
-            (ForeignGate::Crowded { group: 0 }, |s| s.lying = vec![4, 1]),
             (
                 ForeignGate::Uncounted {
                     lying: 4,
                     out: 1,
                     left: 6,
                 },
-                |s| s.lying[1] = 1,
+                |s| s.lying.set(4, false),
             ),
             (
                 ForeignGate::Uncounted {
@@ -1892,7 +2098,10 @@ mod tests {
                     out: 0,
                     left: 6,
                 },
-                |s| (s.lying[1], s.breech) = (3, Breech::Empty),
+                |s| {
+                    s.lying.set(5, true);
+                    s.breech = Breech::Empty;
+                },
             ),
             (ForeignGate::NoneOfKind(1), |s| s.next = 1),
             (ForeignGate::NoneOfKind(3), |s| {

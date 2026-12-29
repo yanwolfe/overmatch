@@ -8,9 +8,9 @@
 //! # The atomic resolution corridor
 //!
 //! §13.4's walk is defined over a corridor that CLOSES — one that contains the whole crossing plus
-//! enough clear space past it to prove no ε-weld reaches further. So the driver does not stop at the
-//! tick's travel budget: it collects from first contact, and if the walk reports
-//! [`WalkError::IncompleteCorridor`] it extends and re-collects through the finite loaded geometry.
+//! enough length past it to prove no ε-weld reaches further. So the driver does not stop at the
+//! tick's travel budget: it collects from first contact, and while the first crossing is not whole
+//! it extends and re-collects through the finite loaded geometry ([`closed`]).
 //! It never synthesizes the missing exit or imposes a policy length on a material crossing. This
 //! keeps continuation state out of the resolver — the only thing that survives a crossing is where
 //! the samples stand, and what they are inside there is read on the line the next corridor sweeps
@@ -2480,10 +2480,12 @@ pub(crate) fn clear_path(
 
 /// Collect and walk a corridor, extending it until the first crossing CLOSES.
 ///
-/// "Closes" is two conditions, not one: the walk must pair (no primitive left open at the end), and
-/// the first crossing ([`DiscWalk::first_crossing`]) must end far enough inside the corridor that no
-/// ε-weld could reach past it. A corridor that stopped one millimetre after an
-/// exit could not tell a finished run from the first half of a welded sandwich.
+/// "Closes" is one condition: the first crossing ([`DiscWalk::first_crossing`]) ends far enough
+/// inside the corridor that no ε-weld could reach past it. A corridor that stopped one millimetre
+/// after an exit could not tell a finished run from the first half of a welded sandwich, and a
+/// crossing the corridor's end cuts ends there. Material the end cuts beyond that crossing is the
+/// next one's: in a packed rack nearly every end cuts some. What starts past the end is not looked
+/// for, so a sample that would meet the crossing's own plane only there is not in it (#627).
 #[expect(
     clippy::too_many_arguments,
     reason = "private kernel of `decide`; every argument is corridor geometry"
@@ -2543,22 +2545,14 @@ fn closed(
     loop {
         let corridor = cast(length)?;
         let volumes = volume_table(context, &corridor)?;
-        let result = walk::walk_disc(&corridor, &volumes, &context.laws);
-        match &result {
-            Ok(walked) => {
-                let end = walked
-                    .first_crossing()
-                    .iter()
-                    .map(|&piece| walked.events[piece].end)
-                    .reduce(f64::max);
-                if end
-                    .is_none_or(|end| end + context.laws.weld_max_lookahead as f64 <= length as f64)
-                {
-                    return result;
-                }
-            }
-            Err(WalkError::IncompleteCorridor { .. }) => {}
-            Err(_) => return result,
+        let (walked, unfinished) = walk::walk_cut_disc(&corridor, &volumes, &context.laws)?;
+        let end = walked
+            .first_crossing()
+            .iter()
+            .map(|&piece| walked.events[piece].end)
+            .reduce(f64::max);
+        if end.is_none_or(|end| end + context.laws.weld_max_lookahead as f64 <= length as f64) {
+            return Ok(walked);
         }
         // The game's damage model: every tree candidate lies within [`PROBE_MARGIN`] of its world
         // AABB ([`probe_reach`]). Beyond the furthest support plane plus that margin and weld
@@ -2595,7 +2589,7 @@ fn closed(
         if length >= horizon {
             // An open shell here has no exit in its own bounds: a topology contradiction,
             // rather than valid geometry exceeding a chosen resource ceiling.
-            return result;
+            return unfinished.map_or(Ok(walked), Err);
         }
         length = (length * 2.0).min(horizon);
     }
@@ -2603,7 +2597,8 @@ fn closed(
 
 /// The game's damage model: finish the struck physical body's actual material on these
 /// sample rays. A finite support bound only sizes the collector; only its real exit faces
-/// extend the immutable crossing. No baked box, servo window or future pose supplies a face.
+/// extend the immutable crossing. No baked box, servo window or future pose supplies a face. The
+/// rays read the parts a corridor along them would ([`candidates`]).
 pub(crate) fn body_completion(
     context: &ResolveContext<'_, '_, '_>,
     struck: Entity,
@@ -2611,12 +2606,7 @@ pub(crate) fn body_completion(
     flight: &Flight,
     radius: f32,
 ) -> Result<f32, WalkError> {
-    let parts: Vec<_> = context
-        .world
-        .body_primitives(struck)
-        .into_iter()
-        .filter(|&(_, primitive)| admit(primitive))
-        .collect();
+    let mut parts = context.world.body_primitives(struck);
     let offsets = flight.sample_offsets(radius);
     let axis = *flight.direction;
     let (anchor, origin, seeds) = match &flight.continuation {
@@ -2625,6 +2615,7 @@ pub(crate) fn body_completion(
     };
     let far = parts
         .iter()
+        .filter(|&&(_, primitive)| admit(primitive))
         .map(|&(_, primitive)| {
             let (pose, collider, _) = context.world.geometry(primitive);
             let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
@@ -2637,13 +2628,15 @@ pub(crate) fn body_completion(
         .fold(0.0, f64::max);
     let spread = offsets
         .iter()
-        .map(|offset| f64::from(offset.length()))
-        .fold(0.0, f64::max);
-    let length = ((far + spread + f64::from(PROBE_MARGIN)) as f32).next_up();
+        .map(|offset| offset.length())
+        .fold(0.0, f32::max);
+    let length = ((far + f64::from(spread) + f64::from(PROBE_MARGIN)) as f32).next_up();
     assert!(
         length.is_finite(),
         "game's damage model: finite loaded body geometry has finite support"
     );
+    let near = candidates(context, admit, anchor + origin, axis, length, spread);
+    parts.retain(|part| near.binary_search(part).is_ok());
     let mut end = 0.0f64;
     for (sample, offset) in offsets.into_iter().enumerate() {
         let seed = seeds.get(sample);

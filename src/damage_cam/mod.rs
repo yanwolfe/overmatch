@@ -178,7 +178,8 @@ pub struct PenetrationReport {
     #[serde(default)]
     pub doses: Vec<BoxDose>,
     pub consequences: Vec<Consequence>,
-    /// The struck tank's components (crew and module volumes) as they stood at the shot.
+    /// The struck tank's components as they stood at the shot: every crew and module volume, and of its
+    /// stowed shells those the shot dosed.
     pub components: Vec<ComponentState>,
 }
 

@@ -163,6 +163,8 @@ mod provenance;
 /// deadlock against its render thread. Mounted once per windowed
 /// root ([`ClientPlugin`] / [`NetClientPlugin`]); headless servers have neither render app nor menu.
 mod quit;
+/// Streams of random numbers.
+mod random;
 /// `SPIKE_RENDER_COST=<path>` JSONL of Bevy per-pass `elapsed_cpu` / `elapsed_gpu` diagnostics.
 /// Fresh samples only: no rolling averages, so spikes survive and dead passes go silent.
 /// Mounts `RenderDiagnosticsPlugin` without needing tracy; covers main/prepass/bloom/tonemapping,

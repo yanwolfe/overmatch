@@ -1,9 +1,10 @@
 // Subject: the game's damage model and authored presentation; game state only.
-// The one HP pool every crew station of every tank shares. Read by
+// The HP pools every tank shares: a crew station's and a stowed shell's. Read by
 // `src/ballistics/box_classes.rs`, embedded and parsed once, validated at parse.
 //
 // A crew station's pool is `crew_hp`, filled in when a tank file is parsed; a tank file that
-// authors `hp` on a crew-facet volume does not load (`src/spec.rs`). Every other pool is the plain
+// authors `hp` on a crew-facet volume does not load (`src/spec.rs`). A shell has `shell_hp` in
+// whatever place it lies (`src/tank/stowed.rs`). Every other pool is the plain
 // `hp` its tank file authors (`<tank>.tank.ron`'s `volumes`), and no rule ties it to the box's
 // size. The law is design doc §6, `.agents/docs/design/armor-penetration-and-damage.md`.
 //
@@ -19,4 +20,7 @@
         other pools. Crew is one shared entity across tanks, and the pool has no relation to the
         crew box's size. The fields' energy shares in spall_cone.ron and the crew line rate in the
         round files (assets/rounds/) are set against it")),
+    shell_hp: (10, Unit("one pool for every shell in a rack, whatever its kind and tank: a round
+        through a shell empties it, and debris does with a third of what a crew station takes.
+        Which shells burst is `cookoff.ron`'s to balance, not this pool's")),
 )

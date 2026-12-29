@@ -63,30 +63,6 @@
     consequences: [],
     components: [
         (
-            name: "Ammo_L_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_L_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
             name: "BowGunner",
             role: Crew,
             count: 30,

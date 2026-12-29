@@ -3965,6 +3965,60 @@ fn a_finite_material_crossing_longer_than_fifty_metres_closes() {
     assert_eq!(walked.events[0].end, 61.0);
 }
 
+/// The game's damage model: a crossing that ends inside the first corridor is read from it, whatever
+/// that corridor ends in, and reads as a longer one gives it; a crossing the corridor's end cuts is
+/// read to its real exit. The march's cost relies on the first: in a full rack nearly every corridor
+/// ends inside a shell, and each longer one reads all it met again. Mutants: extending while anything
+/// is open, accepting a crossing the end cuts. Fixture data: a plate, and nearer behind it than a weld
+/// looks a block longer than the corridor.
+#[test]
+fn a_corridor_is_extended_for_its_first_crossing_alone() {
+    let (mut app, _) = settled(|app| {
+        [(0.1, 0.0), (2.0, 1.08)]
+            .map(|(deep, at)| {
+                mesh_volume(
+                    app,
+                    box_trimesh(Vec3::new(1.0, 1.0, deep)),
+                    Transform::from_xyz(0.0, 0.0, at),
+                )
+            })
+            .to_vec()
+    });
+    let mut walked = |from: f32, initial: f32| {
+        app.world_mut()
+            .run_system_once(move |scene: MarchScene| {
+                let world = ProjectileMarchWorld::new(&scene);
+                let context = ResolveContext {
+                    world: &world,
+                    laws: WalkLaws::default(),
+                };
+                closing_walk(
+                    &context,
+                    &|_| true,
+                    Vec3::new(0.01, 0.02, from),
+                    Vec3::ZERO,
+                    Vec3::Z,
+                    DiscFrame::anchored(Vec3::Z).expect("a unit axis"),
+                    0.04,
+                    &[],
+                    initial,
+                )
+            })
+            .expect("the probe system runs")
+            .expect("both solids are closed")
+    };
+    let (first, long) = (walked(-0.15, ENTRANCE_SPAN), walked(-0.15, 4.0));
+    assert_eq!(first.length, ENTRANCE_SPAN, "the plate is whole in it");
+    assert_eq!(first.first_crossing(), [0]);
+    assert_eq!(first.events[0], long.events[0]);
+    let block = walked(0.07, ENTRANCE_SPAN);
+    assert!(
+        (block.events[0].end - 2.01).abs() < 1.0e-6,
+        "{:?}",
+        block.events
+    );
+}
+
 /// The game's damage model's mounted decide path must use pressure and the loaded slope preset.
 /// Mutants: ignoring the slope preset or charging by changing travel length.
 #[test]
