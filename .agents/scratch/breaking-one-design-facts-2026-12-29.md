@@ -27,6 +27,7 @@ The game's model of how buildings, trees and outside parts break; game state onl
 | Roofing steel lies over the boards, ties them and tears | It is only a picture on the wood; no part of the building | the same file: Brick and Wood alone |
 | A ceiling carries its clay: 50 to 70 kg/m2, about five times our bare boards | The ceiling over a lost corner stays up as a sheet | `house-floors-and-doors-2026-12-29.md`, section 3; data, once the Clay row lands |
 | An outside part comes off by its own fastening | Marks paper, landing c, on hold | #593 |
+| What breaks says how much left as chips and dust, and what is drawn takes its volume from that | A shell's effect at a wall throws chips by eye: about 65 litres off brick, 16 off wood (DERIVED, the clod law of the wall's burst run in a script), beside whatever pieces the breaking itself lets fall: counted twice, or not at all | #626 for open ground; for walls nothing is measured yet: the hole's volume against the chips' |
 
 A floor and a door add no row: a floor waits for timber that snaps, resting weight heard, separate boards and the lever arm; doors and lintels are data for the joints there are (`house-floors-and-doors-2026-12-29.md`). Neither ties the walls, so neither makes more or less of a house come down.
 
