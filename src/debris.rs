@@ -103,8 +103,17 @@ pub(crate) struct StepShown {
     pub(crate) tick: u32,
     /// Every piece that moved in it; one not named here stood still.
     pub(crate) moved: Vec<Moved>,
-    /// Every tank's speed at its start and at its end, m/s.
-    pub(crate) tanks: Vec<(Entity, [f32; 2])>,
+    pub(crate) tanks: Vec<Drove>,
+}
+
+/// One tank's way through a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Drove {
+    pub(crate) tank: Entity,
+    pub(crate) from: Isometry3d,
+    pub(crate) to: Isometry3d,
+    /// Its speed at the start and at the end, m/s.
+    pub(crate) mps: [f32; 2],
 }
 
 /// One piece's way through a step. A pose is its body's: the origin is the centre of mass.

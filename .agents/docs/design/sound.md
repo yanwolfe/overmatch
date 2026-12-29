@@ -171,7 +171,7 @@ The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) f
 | A tank that rams | what it lost in the step while its hull touches something, less what the pieces carried off |
 | A round through a wall | the hole's volume, times what the substance takes to crush: the hole was made from that (`Hole::crushed`) |
 | Matter crushed to rubble | what opening all its joints takes |
-| Dragged along; leaves in the air; small rubble landing | weight, friction and speed; the air's drag; each drawn brick's own landing |
+| Dragged along; leaves in the air; small rubble landing | weight, friction and speed over what bears it, the ground or a tank's deck; the air's drag; each drawn brick's own landing |
 
 - **Contacts in one step or the next (62.5 ms) and within 3 m are one sound** with the energy of all, where the largest is.
 - **A push at a hull is a blow only if it is well over what went on there just before,** and what comes down is one unless it falls in the wake of a much stronger one. The rest is grinding, or rubble coming down, and is heard as loops that follow its power (`src/sfx/breaking/beds.rs`), for the four loudest constructions.

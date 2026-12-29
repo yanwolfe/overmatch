@@ -45,7 +45,7 @@ use super::harness::{LeverError, env_text};
 use super::view_clock::ViewClock;
 use super::world_reset::AuthorityWorld;
 use crate::construction::breakage::{AdmittedPiece, Piece, RetirePiece, piece_layers};
-use crate::debris::{DebrisPiece, Moved, StepShown};
+use crate::debris::{DebrisPiece, Drove, Moved, StepShown};
 use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
@@ -244,7 +244,7 @@ pub(super) fn install_client(app: &mut App) {
 fn tell_steps(
     cursor: Res<ViewClock>,
     pieces: Query<(Entity, &ConfirmedHistory<DebrisPose>), With<AdmittedPiece>>,
-    tanks: Query<(Entity, &ConfirmedHistory<LinearVelocity>), With<Tank>>,
+    tanks: Query<(Entity, Driven), With<Tank>>,
     mut entered: Local<Option<Tick>>,
     mut told: MessageWriter<StepShown>,
 ) {
@@ -267,14 +267,16 @@ fn tell_steps(
             })
             .collect();
         let tanks = (tanks.iter())
-            .filter_map(|(tank, history)| {
-                let mps = |tick| {
-                    let between = |one: LinearVelocity, other: LinearVelocity, share| {
-                        LinearVelocity(one.0.lerp(other.0, share))
-                    };
-                    Some(shown_at(history, tick, between)?.length())
-                };
-                Some((tank, [mps(tick - 1_u32)?, mps(tick)?]))
+            .filter_map(|(tank, driven)| {
+                let (from, was) = driven_at(driven, tick - 1_u32)?;
+                let (to, is) = driven_at(driven, tick)?;
+                let mps = [was, is];
+                Some(Drove {
+                    tank,
+                    from,
+                    to,
+                    mps,
+                })
             })
             .collect();
         told.write(StepShown {
@@ -283,6 +285,27 @@ fn tell_steps(
             tanks,
         });
     }
+}
+
+/// What a tank's way through a step is read off.
+type Driven<'a> = (
+    &'a ConfirmedHistory<Position>,
+    &'a ConfirmedHistory<Rotation>,
+    &'a ConfirmedHistory<LinearVelocity>,
+);
+
+/// Where a tank is drawn at `tick`, and its speed, m/s.
+fn driven_at((at, turn, mps): Driven, tick: Tick) -> Option<(Isometry3d, f32)> {
+    let at = shown_at(at, tick, |one, other, share| {
+        Position(one.0.lerp(other.0, share))
+    })?;
+    let turn = shown_at(turn, tick, |one, other, share| {
+        Rotation(one.0.slerp(other.0, share))
+    })?;
+    let mps = shown_at(mps, tick, |one, other, share| {
+        LinearVelocity(one.0.lerp(other.0, share))
+    })?;
+    Some((Isometry3d::new(at.0, turn.0), mps.length()))
 }
 
 /// What `history` holds, as it is drawn at `tick`; `None` before its first.
@@ -741,11 +764,15 @@ mod tests {
             }
             let admitted = piece.admitted(Some((Entity::PLACEHOLDER, &house))).unwrap();
             world.spawn((history, admitted));
+            let mut places = ConfirmedHistory::default();
+            let mut turns = ConfirmedHistory::default();
             let mut speeds = ConfirmedHistory::default();
-            for (tick, mps) in way {
-                speeds.insert_present(Tick(tick), LinearVelocity(Vec3::X * mps));
+            for (tick, x) in way {
+                places.insert_present(Tick(tick), Position(Vec3::X * x));
+                turns.insert_present(Tick(tick), Rotation::default());
+                speeds.insert_present(Tick(tick), LinearVelocity(Vec3::X * x));
             }
-            world.spawn((speeds, Tank));
+            world.spawn((places, turns, speeds, Tank));
             let mut frame = Schedule::default();
             frame.add_systems(tell_steps);
             for cursor in cursors {
@@ -761,11 +788,12 @@ mod tests {
                 let metres = (step.moved.iter())
                     .map(|moved| moved.to.translation.x - moved.from.translation.x)
                     .sum::<f32>();
-                // The tank goes as fast as the piece is far, so it gains what that went.
-                let [(_, [was, is])] = step.tanks[..] else {
+                // The tank is where the piece is, and goes as fast as that is far.
+                let [Drove { from, to, mps, .. }] = step.tanks[..] else {
                     panic!("one tank");
                 };
-                assert_eq!(is - was, metres);
+                assert_eq!([from.translation.x, to.translation.x], mps);
+                assert_eq!(mps[1] - mps[0], metres);
                 (step.tick, metres)
             });
             steps.collect::<Vec<_>>()

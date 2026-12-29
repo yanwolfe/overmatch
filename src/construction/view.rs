@@ -71,7 +71,7 @@ use super::breakage::{
 use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::construction_surface::{ConstructionMaterial, holed};
-use crate::debris::{Moved, PresentationClock, StepShown};
+use crate::debris::{Drove, Moved, PresentationClock, StepShown};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
@@ -1583,8 +1583,8 @@ fn publish_sim_clock(
 fn tell_steps(
     tick: Option<Res<crate::ShotClock>>,
     pieces: Query<(Entity, &Position, &Rotation), With<Piece>>,
-    tanks: Query<(Entity, &LinearVelocity), With<crate::tank::Tank>>,
-    mut last: Local<(EntityHashMap<Isometry3d>, EntityHashMap<f32>)>,
+    tanks: Query<(Entity, &Position, &Rotation, &LinearVelocity), With<crate::tank::Tank>>,
+    mut last: Local<(EntityHashMap<Isometry3d>, EntityHashMap<(Isometry3d, f32)>)>,
     mut told: MessageWriter<StepShown>,
 ) {
     let Some(tick) = tick else {
@@ -1593,22 +1593,31 @@ fn tell_steps(
     let poses: EntityHashMap<_> = (pieces.iter())
         .map(|(piece, at, turn)| (piece, Isometry3d::new(at.0, turn.0)))
         .collect();
-    let speeds: EntityHashMap<_> = (tanks.iter())
-        .map(|(tank, velocity)| (tank, velocity.length()))
+    let driven: EntityHashMap<_> = (tanks.iter())
+        .map(|(tank, at, turn, mps)| (tank, (Isometry3d::new(at.0, turn.0), mps.length())))
         .collect();
     // One born in this step has not moved yet.
     let moved = (poses.iter())
         .filter_map(|(&piece, &to)| Moved::of(piece, *last.0.get(&piece)?, to))
         .collect();
-    let tanks = (speeds.iter())
-        .filter_map(|(&tank, &to)| Some((tank, [*last.1.get(&tank)?, to])))
+    let tanks = (driven.iter())
+        .filter_map(|(&tank, &(to, is))| {
+            let &(from, was) = last.1.get(&tank)?;
+            let mps = [was, is];
+            Some(Drove {
+                tank,
+                from,
+                to,
+                mps,
+            })
+        })
         .collect();
     told.write(StepShown {
         tick: tick.0.raw(),
         moved,
         tanks,
     });
-    *last = (poses, speeds);
+    *last = (poses, driven);
 }
 
 /// The breaks' view in `Update` ([`plugin`]). Whatever poses a piece's entity runs before it, so a
@@ -3360,13 +3369,14 @@ mod tests {
         };
         let at = |x: f32| Position(Vec3::X * x);
         let piece = world.spawn((piece, at(5.0), Rotation::default())).id();
-        // The tank goes as fast as the piece is far.
+        // The tank is where the piece is, and goes as fast as that is far.
         let speed = |x: f32| LinearVelocity(Vec3::X * x);
-        let tank = world.spawn((crate::tank::Tank, speed(5.0))).id();
+        let tank = (crate::tank::Tank, at(5.0), Rotation::default(), speed(5.0));
+        let tank = world.spawn(tank).id();
         let tell = world.register_system(tell_steps);
         let mut step = |x: f32| {
             world.entity_mut(piece).insert(at(x));
-            world.entity_mut(tank).insert(speed(x));
+            world.entity_mut(tank).insert((at(x), speed(x)));
             world.run_system(tell).unwrap();
             let mut told = world.resource_mut::<Messages<StepShown>>();
             let told: Vec<_> = told.drain().collect();
@@ -3376,13 +3386,19 @@ mod tests {
             (step.moved.clone(), step.tanks.clone())
         };
         let pose = |x: f32| Isometry3d::from_translation(Vec3::X * x);
+        let drove = |was: f32, is: f32| Drove {
+            tank,
+            from: pose(was),
+            to: pose(is),
+            mps: [was, is],
+        };
         assert_eq!(step(5.0), (vec![], vec![]));
-        assert_eq!(step(5.0), (vec![], vec![(tank, [5.0, 5.0])]));
+        assert_eq!(step(5.0), (vec![], vec![drove(5.0, 5.0)]));
         for (was, is) in [(5.0, 6.0), (6.0, 8.0)] {
             let (from, to) = (pose(was), pose(is));
-            let went = (vec![Moved { piece, from, to }], vec![(tank, [was, is])]);
+            let went = (vec![Moved { piece, from, to }], vec![drove(was, is)]);
             assert_eq!(step(is), went);
         }
-        assert_eq!(step(8.0), (vec![], vec![(tank, [8.0, 8.0])]));
+        assert_eq!(step(8.0), (vec![], vec![drove(8.0, 8.0)]));
     }
 }

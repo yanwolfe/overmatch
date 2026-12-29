@@ -30,7 +30,7 @@ use crate::construction::breakage::{AdmittedPiece, Breakage, Piece, Record};
 use crate::construction::fracture::{Block, Fate, Joint};
 use crate::construction::view::crumbs::{BreakShown, Broke, CrumbLanded, Gave};
 use crate::construction::view::{PieceDressed, ShownShape, ViewSet};
-use crate::debris::{Moved, StepShown};
+use crate::debris::{Drove, Moved, StepShown};
 use crate::kind::Kind;
 use crate::physical_laws::PhysicalLaws;
 use crate::sight::SightMode;
@@ -59,8 +59,8 @@ const AT_HULL_M: f32 = 0.18;
 const AT_GROUND_M: f32 = 0.12;
 /// Resolution: how far into a piece, or over it, a sole stands on it, m.
 const SOLE_M: f32 = 0.1;
-/// Resolution: a piece is dragged once it goes this fast along the ground, m/s, with this share of
-/// its weight on something.
+/// Resolution: a piece is dragged once it goes this fast over what bears it, m/s, with this share of
+/// its weight on that.
 const DRAGS: (f32, f32) = (0.15, 0.2);
 /// Resolution: how much of what a piece rests on, and of what a hull has been losing, one step
 /// counts for: what lasts is over 0.1 s and over 0.25 s (DERIVED).
@@ -194,12 +194,10 @@ struct Heard {
 
 /// A tank as it is drawn.
 struct Hull<'a> {
-    tank: Entity,
     own: bool,
     kind: &'a Kind,
     pose: Isometry3d,
-    /// At the start of the step, and at its end.
-    mps: [f32; 2],
+    way: Drove,
     steel: Vec<(&'a Collider, Isometry3d, ColliderAabb)>,
 }
 
@@ -210,7 +208,7 @@ impl Hull<'_> {
 
     /// What it lost in the step, J.
     fn lost_j(&self) -> f32 {
-        let [was, is] = self.mps;
+        let [was, is] = self.way.mps;
         0.5 * self.kind.sheet().mass * (was * was - is * is)
     }
 
@@ -238,6 +236,23 @@ impl Hull<'_> {
                     at_hull(nearest).then_some(nearest)
                 })
         })
+    }
+
+    /// Its steel lies straight under `at`.
+    fn is_under(&self, at: Vec3) -> bool {
+        (self.steel.iter()).any(|(steel, pose, bounds)| {
+            let over = at.clamp(bounds.min, bounds.max).xz() == at.xz();
+            let down_m = at.y - bounds.min.y;
+            let (from, turn) = (pose.translation.into(), pose.rotation);
+            over && down_m > 0.0
+                && (steel.cast_ray(from, turn, at, Vec3::NEG_Y, down_m, true)).is_some()
+        })
+    }
+
+    /// How fast it takes along what lies still on it at `at`, m/s.
+    fn carries(&self, at: Vec3) -> Vec3 {
+        let then = self.way.to * self.way.from.inverse() * at;
+        (then - at) / TICK_S
     }
 
     /// The soles under its road wheels.
@@ -307,15 +322,14 @@ impl Drawn<'_, '_> {
     /// which is asked of each by its middle and its reach.
     fn hulls(&self, step: &StepShown, near: impl Fn(Vec3, f32) -> bool) -> Vec<Hull<'_>> {
         (step.tanks.iter())
-            .filter_map(|&(tank, mps)| {
+            .filter_map(|&way| {
                 // It may have left, or its rig still loads.
-                let (kind, at, colliders, own) = self.tanks.get(tank).ok()?;
+                let (kind, at, colliders, own) = self.tanks.get(way.tank).ok()?;
                 let mut hull = Hull {
-                    tank,
                     own,
                     kind,
                     pose: at.to_isometry(),
-                    mps,
+                    way,
                     steel: Vec::new(),
                 };
                 if ram_heard_j(hull.lost_j()) <= RAMS_J && !near(at.translation(), hull.reach()) {
@@ -541,9 +555,9 @@ impl Heard {
             }
         }
         let lasts = std::mem::take(&mut self.loses_j);
-        for &(tank, _) in &step.tanks {
+        for &Drove { tank, .. } in &step.tanks {
             let was = lasts.get(&tank).copied().unwrap_or_default();
-            let hull = hulls.iter().find(|hull| hull.tank == tank);
+            let hull = hulls.iter().find(|hull| hull.way.tank == tank);
             let loses = hull.map_or(0.0, |hull| {
                 self.rolls_over(hull, &lie);
                 self.rams(hull, 2.0 * was, at_hulls.get(&tank), drawn)
@@ -572,13 +586,21 @@ impl Heard {
 
         let carried = (1.0 + (mps.y - was.y) / (G * TICK_S)).clamp(0.0, 1.0);
         let rests = rests + (carried - rests) * RESTS_FOLLOWS;
-        let along = mps.xz().length();
+        // What lies on a tank slides over that, not over the ground it is taken across. Of a heap
+        // that is pushed each piece counts with its own weight: together they lie on the ground.
+        let bears = (rests > DRAGS.1)
+            .then(|| hulls.iter().find(|hull| hull.is_under(at)))
+            .flatten()
+            .filter(|_| !drawn.grounded(body.at(way.from)));
+        let slides = mps - bears.map_or(Vec3::ZERO, |hull| hull.carries(at));
+        let along = slides.xz().length();
         let drags = along > DRAGS.0 && rests > DRAGS.1;
         let touched = (contact || drags)
             .then(|| (hulls.iter()).find_map(|hull| Some((hull, hull.touches(body.at(way.from))?))))
             .flatten();
-        if let Some((hull, at)) = touched {
-            let felt = at_hulls.entry(hull.tank).or_insert(AtHull {
+        // A tank is not slowed by what it carries.
+        if let Some((hull, at)) = touched.filter(|_| bears.is_none()) {
+            let felt = at_hulls.entry(hull.way.tank).or_insert(AtHull {
                 of,
                 stuff: body.stuff,
                 at,
@@ -679,7 +701,7 @@ impl Heard {
         }
         let share = 1.0 / soles.len() as f32;
         let kg = hull.kind.sheet().mass;
-        let [_, mps] = hull.mps;
+        let [_, mps] = hull.way.mps;
         let watts = share * kg * G * mps * mix().breaking.rubble_costs.0.0;
         for (at, on) in soles {
             if let Some((of, stuff)) = on {
@@ -1094,12 +1116,8 @@ mod tests {
             self.drives(moved, &[])
         }
 
-        /// The same with tanks, each from the one speed to the other.
-        fn drives(
-            &mut self,
-            moved: &[(Entity, Vec3, Vec3)],
-            tanks: &[(Entity, [f32; 2])],
-        ) -> Vec<Happened> {
+        /// The same with tanks.
+        fn drives(&mut self, moved: &[(Entity, Vec3, Vec3)], tanks: &[Drove]) -> Vec<Happened> {
             self.tick += 1;
             let pose = |at: Vec3| Isometry3d::from_translation(at);
             let step = StepShown {
@@ -1225,15 +1243,27 @@ mod tests {
             let mut yard = Yard::new();
             let piece = yard.piece(&[0]);
             let lies = yard.world.get::<Transform>(piece).unwrap().translation;
-            let tank = yard.tank(lies + Vec3::X * away_m);
+            let block = &yard.house().kind.layout.blocks[0];
+            let beside = Vec3::X * ((block.max.x - block.min.x) / 2.0 + 1.5);
+            let at = block.center() + beside + Vec3::X * away_m;
+            let tank = yard.tank(at);
+            let drove = |mps| {
+                let from = Isometry3d::from_translation(at);
+                Drove {
+                    tank,
+                    from,
+                    to: from,
+                    mps,
+                }
+            };
             // Fixture: a tank that goes at 4 m/s loses 60 kJ.
             let kg = yard.world.get::<Kind>(tank).unwrap().sheet().mass;
             let (was, lost_j) = (4.0_f32, 60_000.0);
             let is = (was * was - 2.0 * lost_j / kg).sqrt();
-            assert_eq!(yard.drives(&[], &[(tank, [was, was])]), []);
+            assert_eq!(yard.drives(&[], &[drove([was, was])]), []);
             let mps = (2.0 * gives * lost_j / yard.kg(piece)).sqrt();
             let went = (piece, lies, lies + Vec3::X * mps * TICK_S);
-            let blows = yard.drives(&[went], &[(tank, [was, is])]);
+            let blows = yard.drives(&[went], &[drove([was, is])]);
             assert!(blows.iter().all(struck), "{blows:?}");
             let heard = blows.last().map_or(0.0, |blow| blow.joules);
             let ought = if away_m == 0.0 {
@@ -1247,6 +1277,48 @@ mod tests {
                 blows.len(),
                 usize::from(gives > 0.0) + usize::from(ought > 0.0)
             );
+        }
+    }
+
+    /// WHAT A TANK CARRIES SLIDES OVER THE TANK, not over the ground it is taken across. Mutants: the
+    /// slide told by how fast the piece goes in the world, with which a beam that lies still on a turret
+    /// grinds for as long as the tank drives; the tank's turning left out.
+    #[test]
+    fn what_a_tank_carries_slides_over_the_tank() {
+        for slides_mps in [0.0, 1.0] {
+            let mut yard = Yard::new();
+            let piece = yard.piece(&[0]);
+            // Fixture: a tank that goes at 5 m/s and turns half a radian a second, and a piece on its
+            // deck two metres before its middle.
+            let from = Isometry3d::from_translation(Vec3::Y * 20.0);
+            let to = Isometry3d::new(
+                Vec3::new(5.0 * TICK_S, 20.0, 0.0),
+                Quat::from_rotation_y(0.5 * TICK_S),
+            );
+            let tank = yard.tank(from.translation.into());
+            let lies = Vec3::new(0.0, 21.5, 2.0);
+            let then = to * from.inverse() * lies + Vec3::X * slides_mps * TICK_S;
+            let mut pose = yard.world.get_mut::<Transform>(piece).unwrap();
+            *pose = Transform::from_translation(lies);
+            let mps = [5.0, 5.0];
+            let drove = Drove {
+                tank,
+                from,
+                to,
+                mps,
+            };
+            // The last of so many steps that its whole weight has come to rest.
+            for _ in 0..12 {
+                yard.world.resource_mut::<Heard>().goes_on.clear();
+                yard.drives(&[(piece, lies, then)], &[drove]);
+            }
+            let heard = yard.world.resource::<Heard>();
+            let body = &heard.bodies[&piece];
+            let site = heard.goes_on.get(&yard.house);
+            let dragged = site.and_then(|site| site.of(Power::Dragged(body.stuff)));
+            let watts = dragged.map_or(0.0, |(watts, _)| watts);
+            let ought = body.friction * body.kg * G * slides_mps;
+            assert!((watts - ought).abs() <= 0.02 * ought, "{watts}, {ought}");
         }
     }
 
