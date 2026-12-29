@@ -72,7 +72,7 @@ static WORDS: Check = Check {
     id: "KIND.WORDS",
     stage: Stage::Consumer,
     severity: Severity::Error,
-    law: "a player can read what each main plate of a tank is called and what steel it is, and no name \
+    law: "a player can read what each plate of a tank is called and what it is made of, and no name \
           is left over from a plate no year of it has",
 };
 static HISTORY: Check = Check {

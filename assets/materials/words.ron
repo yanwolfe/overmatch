@@ -1,10 +1,11 @@
-// What a player reads a plate is made of, by the plate's row in `materials.ron`. A steel that a main plate
-// wears has a word.
+// What a player reads a piece of a tank is made of, by its row in `materials.ron`. What a round meets outside of
+// a tank has a word.
 (
-    steels: {
+    matters: {
         "RHA": "rolled steel",
         "Cast": "cast steel",
         "GunSteel": "gun steel",
         "MildSteel": "mild steel",
+        "Rubber": "rubber",
     },
 )
