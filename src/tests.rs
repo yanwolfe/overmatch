@@ -133,3 +133,28 @@ impl Xorshift {
 pub(crate) fn bless() -> bool {
     crate::env_flag("OVERMATCH_BLESS", false).unwrap_or_else(crate::refuse_start)
 }
+
+/// A click with the first button on `entity`, at no place: no window or renderer is needed to deliver it.
+pub(crate) fn primary_click(entity: bevy::prelude::Entity) -> bevy::picking::events::PointerClick {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::{Location, PointerId};
+    use bevy::prelude::*;
+    PointerClick {
+        entity,
+        pointer: Pointer::new(
+            PointerId::Mouse,
+            Location {
+                target: NormalizedRenderTarget::None {
+                    width: 1,
+                    height: 1,
+                },
+                position: Vec2::ZERO,
+            },
+        ),
+        button: PointerButton::Primary,
+        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        duration: std::time::Duration::ZERO,
+        count: 1,
+    }
+}

@@ -71,7 +71,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                back,
+                back.after(super::popover::close),
                 strip.after(set_down).after(Sighted),
                 label::read,
                 (label::light, label::tell).run_if(resource_changed::<label::Pointed>),

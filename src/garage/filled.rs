@@ -14,7 +14,7 @@ pub(crate) struct Filled {
     pub(crate) off: bool,
 }
 
-pub(crate) fn plugin(app: &mut App) {
+pub(super) fn plugin(app: &mut App) {
     app.add_systems(Update, light.run_if(in_state(Flow::Lobby)));
 }
 
