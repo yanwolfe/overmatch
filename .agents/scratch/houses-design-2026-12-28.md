@@ -24,6 +24,8 @@ Labels: MEASURED (run or file), READ (source opened), DERIVED (worked out here),
 | Clay hut | 12 x 6, clay 0.18 on posts | 2.1 / 6.5, four slopes | 13 x 7 | 24 outer posts, 6 inner; ceiling beams lie on the plates and tie them |
 | Barn | 16 x 8, boards on posts | 2.1 / 6.8, half-hipped ends | 17 x 9 | two inner rows of 18 x 18 cm posts, 4.7 m between centres |
 
+The town house stands under gables by this paper's choice, not by a loss on the way: the table gives it no hip, the outcomes below speak of its "far gable", and `town_house.building.ron` says `ends: (Gable, Gable)`. The approved picture hips its roof at the ends. That is open; the recipe can lay such an end (`Hip`), and the gable walls would then stop at the eaves.
+
 Barn gates: one in each end, 4.2 m wide, 3.3 m high. A Tiger is 3.7 m wide, 3.0 m high and 8.45 m long with its gun, so it has 0.25 m a side at the gate, 0.4 m a side between the posts (DERIVED), and 7.5 m of length to spare. Ends, not a long side: at 2.1 m eaves a long-side gate needs its thatch lifted. Cross ties sit at 3.5 m or higher; at eaves height they would stop a tank. The outer posts carry little, so a tank in at the side leaves the roof up. All three stand on level plots, so copies share one rest state once #433's fix lands (it is on `lane/new-map`).
 
 ## 1. The outside: three texture arrays, one layer a surface
