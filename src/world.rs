@@ -778,21 +778,9 @@ mod tests {
             &packs.ploughing,
         ];
         assert!(!constructions.is_empty(), "the walls have a material");
-        let walls = constructions.iter().flat_map(|(_, wall)| {
-            let (primary, own) = (&wall.base, &wall.extension);
-            [
-                &primary.base_color_texture,
-                &primary.normal_map_texture,
-                &primary.occlusion_texture,
-                &primary.metallic_roughness_texture,
-            ]
-            .map(|map| map.as_ref().expect("a pack fills every slot"))
-            .into_iter()
-            .chain([
-                &own.secondary_albedo,
-                &own.secondary_normal,
-                &own.secondary_arm,
-            ])
+        let walls = (constructions.iter()).flat_map(|(_, wall)| {
+            let layers = &wall.extension;
+            [&layers.albedo, &layers.normal, &layers.arm]
         });
         let curve = &world.resource::<TonemappingLuts>().agx;
         let worn = ground.into_iter().chain(walls).chain([curve]);

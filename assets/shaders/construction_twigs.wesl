@@ -29,11 +29,8 @@
 // by the place in the picture and stays on the twigs as the eye moves. With anti-aliasing off a pixel has one
 // sample to keep or lose, and a far crown is grainy.
 
-import super::construction_bindings::{surface, secondary_sampler, twig_picture};
+import super::construction_bindings::{shown_of, surface, surface_sampler, twig_picture};
 import constants::MULTISAMPLE_COUNT;
-
-// A twig's palette lane in UV1.x: `construction::view::TWIG_LANE` (a test pins the two equal).
-const TWIG_LANE: f32 = 4.0;
 
 // Where the samples of a pixel lie from its centre, in pixels, y down: of 1, then of 2, then of 4, the
 // counts the settings offer. The standard places of D3D, Metal and Vulkan.
@@ -43,10 +40,6 @@ const SAMPLE_PLACES = array<vec2<f32>, 7>(
     vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125), vec2(0.125, 0.375),
 );
 
-fn is_twig(lane: f32) -> bool {
-    return lane > TWIG_LANE - 0.5;
-}
-
 // One number in [0, 1] for each whole place, the same on every machine.
 fn chance(place: vec2<i32>) -> f32 {
     var h = (u32(place.x) * 0x8da6b343u) ^ (u32(place.y) * 0xd8163841u);
@@ -55,13 +48,13 @@ fn chance(place: vec2<i32>) -> f32 {
     return f32((h ^ (h >> 16u)) >> 8u) / 16777215.0;
 }
 
-// The samples of its pixel, a bit each, at which a fragment of `lane` shows, `uv` its place in the
+// The samples of its pixel, a bit each, at which a fragment shows whose UV1.x is `code`, `uv` its place in the
 // picture: every one off a twig, none in a gap between twigs. Call it before any branch: it takes
 // derivatives.
-fn kept_samples(lane: f32, uv: vec2<f32>) -> u32 {
+fn kept_samples(code: f32, uv: vec2<f32>) -> u32 {
     let across = dpdx(uv);
     let down = dpdy(uv);
-    if !is_twig(lane) {
+    if !shown_of(code).is_twig {
         return ~0u;
     }
     let size = f32(textureDimensions(twig_picture).x);
@@ -80,7 +73,7 @@ fn kept_samples(lane: f32, uv: vec2<f32>) -> u32 {
         // Above 0, so a texel without a twig keeps none.
         let chosen = 1.0 - fract((f32(k) + 0.5) / f32(MULTISAMPLE_COUNT) + turn);
         let least = select(surface.twig_cutoff, chosen, far);
-        if textureSampleLevel(twig_picture, secondary_sampler, at, level).r >= least {
+        if textureSampleLevel(twig_picture, surface_sampler, at, level).r >= least {
             kept |= 1u << k;
         }
     }

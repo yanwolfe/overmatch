@@ -297,6 +297,12 @@ impl Parts {
                          one it does"
                     )
                 });
+                assert!(
+                    !matches!(visual, Visual::Layer(_)),
+                    "materials/materials.ron material {material:?}, which {file} wears, names visual \
+                     {key:?}, a layer of the constructions' arrays; name a pack or a finish of \
+                     {VISUALS_PATH}"
+                );
                 require_uniform_frame(rest, file, name);
                 let gltf::mesh::Bounds { min, max } = primitive.bounding_box();
                 let corners = [min, max].map(Vec3::from);
@@ -426,10 +432,10 @@ pub(crate) enum Visual {
     Maps {
         maps: String,
         metres_per_repeat: Sourced<f32>,
-        /// How constructions wear it; absent for visuals they do not use.
-        construction: Option<crate::construction_surface::Worn>,
         takes_paint: bool,
     },
+    /// A layer of the arrays the constructions wear, which no tank does.
+    Layer(crate::construction_surface::LayerSpec),
     /// No maps and no paint: a colour, two factors, and a grain over them.
     Finish {
         colour: Sourced<Srgb>,
@@ -487,6 +493,8 @@ impl Visual {
                     metres_per_repeat.0,
                 )
             }
+            // Its own types hold what it states.
+            Self::Layer(_) => Ok(()),
             Self::Finish {
                 roughness,
                 metallic,
@@ -805,6 +813,7 @@ impl VisualLook {
                     surface,
                 }
             }
+            Visual::Layer(_) => unreachable!("`Parts::read` refuses a tank that wears a layer"),
             Visual::Finish {
                 colour,
                 roughness,

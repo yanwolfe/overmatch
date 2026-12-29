@@ -138,7 +138,7 @@ pub struct Kite {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Dressing {
     /// Always `None`: a tree wears the bark its crown brings.
-    skin: Option<()>,
+    coats: Vec<()>,
     crown: Crown,
 }
 
@@ -885,7 +885,7 @@ impl Tree {
             })
             .collect::<Result<_, String>>()?;
         Ok(Dressing {
-            skin: None,
+            coats: Vec::new(),
             crown: Crown::Limbs {
                 bark: self.bark.clone(),
                 bark_foot_srgb: self.bark_foot_srgb.clone(),

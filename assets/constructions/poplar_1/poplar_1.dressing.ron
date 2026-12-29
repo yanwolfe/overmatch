@@ -1,7 +1,7 @@
 // Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/poplar_1.tree.ron`.
 // Do not edit: change the spec or the bake and bake again.
 (
-    skin: None,
+    coats: [],
     crown: Limbs(
         bark: "trees/poplar/bark",
         bark_foot_srgb: ((0.809, 0.798, 0.774), Taste("bark at the ground, wet and old")),

@@ -420,6 +420,29 @@ pub(crate) fn construction_pressed() -> &'static ConstructionPressed {
     &load().construction_pressed
 }
 
+look_table! { pub(crate) ConstructionCoat {
+    patch_m: f32 => positive,
+    ragged_m: f32 => positive,
+    ragged: f32 => nonnegative,
+    corner_m: f32 => positive,
+    corner: f32 => nonnegative,
+    foot_m: f32 => positive,
+    foot: f32 => nonnegative,
+    soiled: f32 => positive,
+    run_m: f32 => positive,
+    run_long_m: f32 => positive,
+    runs: f32 => nonnegative,
+    rim: f32 => positive,
+    rim_shade: f32 => fraction,
+    damp_m: f32 => positive,
+    damp_roughness: f32 => fraction,
+    soil_linear: Vec3 => fraction_vec3,
+    damp_linear: Vec3 => fraction_vec3,
+}}
+pub(crate) fn construction_coat() -> &'static ConstructionCoat {
+    &load().construction_coat
+}
+
 look_table! { pub(super) RubbleDustLook {
     cloud_per_matter: f32 => positive,
     radius_m: (f32, f32) => sampled_pair,
@@ -444,6 +467,7 @@ pub(super) struct VfxLook {
     construction_twigs: ConstructionTwigs,
     construction_wood: ConstructionWood,
     construction_pressed: ConstructionPressed,
+    construction_coat: ConstructionCoat,
     rubble_dust: RubbleDustLook,
 }
 

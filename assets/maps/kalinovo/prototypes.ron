@@ -27,7 +27,7 @@
     "wall_boards": Construction(asset: "wall_boards"),
     "wall_brick_corner": Construction(asset: "wall_brick_corner"),
     "wall_brick_long": Construction(asset: "wall_brick_long"),
-    "church_proxy": Block(min: (-15.0, -18.5, -7.5), max: (15.0, 18.5, 7.5), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z)),
+    "church_proxy": Block(min: (-15.0, -18.5, -7.5), max: (15.0, 18.5, 7.5), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z)),
     "fir_tree_01_a_LOD2": Construction(asset: "fir_1"),
     "fir_tree_01_b_LOD2": Construction(asset: "fir_1"),
     "fir_tree_01_c_LOD2": Construction(asset: "fir_1"),

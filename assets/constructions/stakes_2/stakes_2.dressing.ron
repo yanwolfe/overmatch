@@ -1,6 +1,6 @@
 // Written by scripts/prop/fences.py, with this prop's solids. Change that script and run it again.
 (
-    skin: None,
+    coats: [],
     crown: Limbs(
         bark: "constructions/wood_planks_grey/wood_planks_grey",
         bark_foot_srgb: ((0.7, 0.66, 0.6), Taste("a stake at the ground: damp, with mud splashed on it")),

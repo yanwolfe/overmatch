@@ -248,12 +248,12 @@ impl MapManifest {
     }
 }
 
-/// The unit cube's face lanes in +X, -X, +Z, -Z, +Y, -Y order, and the cube edge its top's
+/// The visuals of the unit cube's faces in +X, -X, +Z, -Z, +Y, -Y order, and the cube edge its top's
 /// tangent runs along.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BoxSurface {
-    pub(crate) faces: [crate::construction_surface::SurfaceLane; 6],
+    pub(crate) faces: [crate::construction_surface::Layer; 6],
     pub(crate) top_tangent: crate::construction_surface::BoxAxis,
 }
 
@@ -1001,15 +1001,16 @@ pub(crate) mod tests {
     const EMPTY_LIBRARY: &str = "{}";
 
     pub(crate) fn fixture_box_surface() -> BoxSurface {
-        use crate::construction_surface::SurfaceLane::{Primary, Secondary};
+        let layer = |visual| crate::construction_surface::Layer::of_visual(visual).unwrap();
+        let (brick, boards) = (layer("brick"), layer("dark_planks"));
         BoxSurface {
-            faces: [Primary, Primary, Primary, Primary, Secondary, Primary],
+            faces: [brick, brick, brick, brick, boards, brick],
             top_tangent: crate::construction_surface::BoxAxis::Z,
         }
     }
 
     /// A single-construction library and a placement that uses it, for the resolution law.
-    const HOUSE_LIBRARY: &str = r#"{"house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#;
+    const HOUSE_LIBRARY: &str = r#"{"house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#;
     const HOUSE_INSTANCE: &str = r#"{"prototype":"house","translation":[0,0,0],
         "rotation":[0,0,0,1],"id":"house_0001"}"#;
 
@@ -1017,7 +1018,7 @@ pub(crate) mod tests {
     /// kinds read from shipped assets, independent of the shipped map's population.
     pub(crate) fn construction_fixture_manifest() -> MapManifest {
         const LIBRARY: &str = r#"{
-            "house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z)),
+            "house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z)),
             "fir": Construction(asset: "fir_1"),
             "brick": Construction(asset: "house_1"),
         }"#;
@@ -1226,15 +1227,15 @@ pub(crate) mod tests {
         let text = manifest_text(750.0, 0.0, 50.0, "+Z");
         for (library, field) in [
             (
-                r#"{"p": Block(min: (1.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
+                r#"{"p": Block(min: (1.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#,
                 "`min`",
             ),
             (
-                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, NaN, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
+                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, NaN, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#,
                 "`min`",
             ),
             (
-                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Nope", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
+                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Nope", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#,
                 "`substance`",
             ),
         ] {

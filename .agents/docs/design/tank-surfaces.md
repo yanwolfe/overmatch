@@ -100,8 +100,10 @@ scout §1.4). Each folder's `cc.txt` names the source.
 | `cast_steel` | ambientCG Metal052C | CC0 | 0.5 m ASSUMED | yes |
 | `machined_steel` | ambientCG Metal009 | CC0 | 0.5 m ASSUMED | yes |
 | `track_steel` | ambientCG Metal046B (the track link's own source) | CC0 | 0.5 m ASSUMED | no |
-| `brick` | Poly Haven brick_wall_006 (the constructions' wall pack, shared) | CC0 | 3.0 m MEASURED | no |
 | `rubber` and every look's visual | a finish: no picture (below) | — | — | no |
+
+The library also states what the constructions wear, each a `Layer` of arrays of their own
+(`construction_surface`), and no tank may wear one.
 
 **A finish** has no picture: a colour and two factors, and over them a grain, a second colour on a
 share of the surface and a relief, drawn from one noise texture that repeats in three directions

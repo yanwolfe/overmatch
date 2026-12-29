@@ -1,7 +1,7 @@
 #!/bin/sh
 # encode-terrain-ktx2.sh — re-encode the surface packs into the KTX2 files the game actually ships:
-# the played map's ground (`assets/maps/<id>/derived/ground_*.ktx2`), the scatter constructions'
-# (`assets/constructions/<pack>/<pack>_*.ktx2`), the Garage's (`assets/garage/<pack>/<pack>_*.ktx2`) and the
+# the played map's ground (`assets/maps/<id>/derived/ground_*.ktx2`), the constructions' surfaces
+# (`assets/constructions/surfaces/surfaces_*.ktx2`) and packs (`assets/constructions/<pack>/<pack>_*.ktx2`), the Garage's (`assets/garage/<pack>/<pack>_*.ktx2`) and the
 # trees' barks (`assets/trees/<kind>/bark_*.ktx2`).
 #
 # WHY KTX2 AND NOT PNG/JPG: bevy's PNG/JPG loaders produce a texture with ONE mip level. A ground
@@ -17,9 +17,10 @@
 # be fetched: copy its three masters into $TERRAIN_SRC from `trees/` in the repository overmatch-art, as
 # `<kind>_bark_{diff,nor_gl,rough}_2k.jpg`.
 #
-#   usage: scripts/encode-terrain-ktx2.sh [pack | ground | <kind>_bark ...]   (default: all but the barks)
+#   usage: scripts/encode-terrain-ktx2.sh [pack | ground | surfaces | <kind>_bark ...]   (default: all but the barks)
 #   needs: basisu (brew install basis_universal), magick (only for 16-bit source normalization),
-#          python3 (reads the ground's packs from the played map's `surface.ron`), uv (evens a scan)
+#          python3 (reads the ground's packs from the played map's `surface.ron`, the surfaces' from
+#          `assets/materials/visuals.ron`), uv (evens a scan, draws a pack)
 #
 # TWO CUTS, ONE CODEC POLICY. A pack named alone is cut as three standalone maps into its own
 # folder. `ground` cuts the SAME three map types as 2D ARRAYS holding the map's four packs, the base
@@ -28,15 +29,20 @@
 # do. A slice cannot be cut on its own. Run it when the packs of the map's `surface.ron`, their order,
 # which of them grow straw, or how a scan is evened change: it leaves what it cut in
 # `ground_packs.txt` beside the arrays, and the game refuses to start on anything else.
+# `surfaces` cuts such arrays of what the constructions wear: a slice for every `Layer` of
+# `assets/materials/visuals.ron`, in its order, by its `pack`. It leaves what it cut in `layers.txt`, and
+# the game refuses anything else there too.
 #
 #   pack                                res   source
 #   each of the ground's four           2048  4k  one slice of the ground's arrays
-#   brick_wall_006                      1024  2k  the primary construction lane (visuals.ron "brick")
-#   dark_planks                         1024  2k  the secondary construction lane (visuals.ron "dark_planks")
+#   each of the surfaces'               1024  2k  one slice of the surfaces' arrays
+#   dark_planks                         1024  2k  the Garage's boards (scripts/garage/parts.py), a slice besides
 #   wood_planks_grey                    1024  2k  the wood of poles and fences (their dressings' `bark`)
 #   concrete_floor_damaged_01           2048  4k  the Garage's floor (scripts/garage/parts.py)
 #   whitewashed_brick                   1024  2k  the Garage's walls (scripts/garage/parts.py)
 #   woven_rods                           512  1k  the woven fence, drawn by `scripts/visuals/woven_rods.py`
+#   plaster, shingle                    1024  2k  slices of the surfaces, each put together of CC0 scans by
+#                                                 `scripts/visuals/<pack>.py`
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #
 # Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but three kinds. One is
@@ -87,9 +93,22 @@ PY
 )"
 GROUND_RES=2048
 
+# What the surfaces' slices are cut from by their owner, the visual library, in the arrays' order: a line each,
+# the visual, then its pack. The game works out the same (`construction_surface::palette_of`).
+SURFACE_LAYERS="$(python3 -I - assets/materials/visuals.ron <<'PY'
+import sys
+sys.path.insert(0, "scripts/prop")
+import ron
+for visual, look in ron.load(sys.argv[1])["visuals"].items():
+    if isinstance(look, ron.Call) and look.name == "Layer":
+        print(visual, look.args[0]["pack"])
+PY
+)"
+SURFACE_RES=1024
+
 # The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
 # `assets/constructions/<pack>/`, the Garage's into `assets/garage/<pack>/`.
-BUILDING_PACKS="brick_wall_006:1024 dark_planks:1024 wood_planks_grey:1024"
+BUILDING_PACKS="dark_planks:1024 wood_planks_grey:1024"
 GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 
 # The packs whose colour is brightened, each as `pack:times as much light`. Weathered pine that has stood
@@ -103,7 +122,7 @@ DRAWN_PACKS="woven_rods:512"
 # The trees' barks, each as `kind:texels across the limb x texels along it`.
 BARKS="willow:512x1024 poplar:512x256 fruit:256x512 linden:256x256"
 
-TARGETS="${*:-ground $(echo "$BUILDING_PACKS $GARAGE_PACKS $DRAWN_PACKS" | sed 's/:[0-9]*//g')}"
+TARGETS="${*:-ground surfaces $(echo "$BUILDING_PACKS $GARAGE_PACKS $DRAWN_PACKS" | sed 's/:[0-9]*//g')}"
 
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
@@ -121,9 +140,9 @@ size_in() {
 
 # The master resolution a pack is cut from (see the table above).
 source_res_of() {
-    case "$(size_in "$1" "$BUILDING_PACKS $GARAGE_PACKS")" in
-        1024) echo 2k ;;
-        *)    echo 4k ;;
+    case "$(size_in "$1" "$BUILDING_PACKS $GARAGE_PACKS")$(printf '%s\n' "$SURFACE_LAYERS" | grep " $1\$")" in
+        "" | 2048) echo 4k ;;
+        *)         echo 2k ;;
     esac
 }
 
@@ -139,6 +158,17 @@ fetch() {
     [ -f "$SRC/$file" ] && return 0
     echo "fetch ▸ $file"
     curl -sSf --max-time 900 -o "$SRC/$file" "$CDN/$3/$master/$1/$file"
+}
+
+# Fetch the maps $2.. of ambientCG's pack $1 into $SRC if one is not already there.
+fetch_ambient() {
+    scan="$1"; shift
+    for map; do
+        [ -f "$SRC/${scan}_2K-JPG_$map.jpg" ] && continue
+        echo "fetch ▸ $scan"
+        curl -sSfL --max-time 900 -o "$SRC/$scan.zip" "https://ambientcg.com/get?file=${scan}_2K-JPG.zip"
+        unzip -o -q "$SRC/$scan.zip" "*.jpg" -d "$SRC"
+    done
 }
 
 # Poly Haven ships some packs' data maps as 16-BIT PNGs. Bevy would upload those as Rgba16Unorm
@@ -299,6 +329,45 @@ encode_ground() {
         "$(du -ch "$out"/ground_*.ktx2 | tail -1 | cut -f1)"
 }
 
+# The constructions' surfaces: three arrays, one per map type, $SURFACE_LAYERS in their order.
+encode_surfaces() {
+    out="assets/constructions/surfaces"
+    mkdir -p "$out"
+    albedo_sources=""
+    nor_sources=""
+    arm_sources=""
+    for pack in $(printf '%s\n' "$SURFACE_LAYERS" | cut -d ' ' -f 2); do
+        case "$pack" in
+            plaster)
+                fetch_ambient PaintedPlaster017 Color NormalGL
+                fetch_ambient Plaster007 Color ;;
+            shingle)
+                fetch wood_planks_grey diff jpg
+                fetch wood_planks_grey disp jpg ;;
+            *)
+                stage_sources "$pack"
+                albedo_sources="$albedo_sources $(albedo_source "$pack")"
+                nor_sources="$nor_sources $(source_of "$pack" nor_gl png)"
+                arm_sources="$arm_sources $(source_of "$pack" arm png)"
+                continue ;;
+        esac
+        uv run "scripts/visuals/$pack.py" "$SRC"
+        albedo_sources="$albedo_sources $SRC/${pack}_diff.png"
+        nor_sources="$nor_sources $SRC/${pack}_nor_gl.png"
+        arm_sources="$arm_sources $SRC/${pack}_arm.png"
+    done
+    # No names while the arrays are being cut, so a run that stops half way leaves none that hold.
+    : > "$out/layers.txt"
+    # shellcheck disable=SC2086
+    encode albedo "$SURFACE_RES" "$out/surfaces_diff.ktx2" $albedo_sources
+    # shellcheck disable=SC2086
+    encode nor_gl "$SURFACE_RES" "$out/surfaces_nor_gl.ktx2" $nor_sources
+    # shellcheck disable=SC2086
+    encode arm "$SURFACE_RES" "$out/surfaces_arm.ktx2" $arm_sources
+    printf '%s\n' "$SURFACE_LAYERS" > "$out/layers.txt"
+    echo "ktx2  ▸ the surfaces at ${SURFACE_RES}² —" "$(du -ch "$out"/*.ktx2 | tail -1 | cut -f1)"
+}
+
 # One kind's bark: three maps, the ARM made of its roughness, with nothing shaded and no metal.
 encode_bark() {
     kind="${1%_bark}"
@@ -319,6 +388,7 @@ encode_bark() {
 for target in $TARGETS; do
     case "$target" in
         ground) encode_ground ;;
+        surfaces) encode_surfaces ;;
         *_bark) encode_bark "$target" ;;
         *)
             if size_in "$target" "$DRAWN_PACKS" >/dev/null; then

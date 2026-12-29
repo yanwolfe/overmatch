@@ -1,9 +1,11 @@
-//! Construction surfaces, view only: one two-lane material, shared by every construction but those of
-//! a kind drawn in limbs. Such a kind brings its bark, and the picture of its twigs if it holds any
-//! ([`OwnSurface`]), and wears a copy with the bark for its primary pack ([`own`]), over fresh wood of the
-//! kind's own colour (`construction_wood.wesl`). `materials/visuals.ron`
-//! declares both palette lanes and their physical repeats; each substance names its visual.
-//! Meshes always carry their lane in UV1.x and their hole tag in UV1.y. Graybox face membership
+//! Construction surfaces, view only: one material, shared by every construction but those of a kind
+//! drawn in limbs. Its surfaces are layers of three arrays (colour, normals, and occlusion, roughness and
+//! metal), one a visual that `materials/visuals.ron` states as a `Layer` ([`Layer`]); each substance names
+//! its visual, and a dressing may lay another over it. A kind drawn in limbs brings its bark, and the
+//! picture of its twigs if it holds any ([`OwnSurface`]), and wears a copy with the bark on the standard
+//! half ([`own`]), over fresh wood of the kind's own colour (`construction_wood.wesl`).
+//! Meshes always carry what a face shows in UV1.x ([`Shown`]) and their hole tag in UV1.y, and a
+//! construction and its fallen pieces its number on the map in their `MeshTag`. Graybox face membership
 //! and top tangent are prototype data; destruction elements carry an authored surface frame.
 //! The material's vertex stage converts face units to metres under the instance transform.
 //! A holed construction wears its own alpha-masked copy of the one it wore, with its hole table
@@ -11,7 +13,7 @@
 //!
 //! Face UVs are `(p dot t, -p dot (n cross t))`, one face unit per cube edge on a graybox,
 //! asset metres on an element mesh. The vertex stage multiplies those lanes by the world
-//! lengths of the transformed tangent and bitangent, respectively. Each pack's sourced
+//! lengths of the transformed tangent and bitangent, respectively. Each layer's sourced
 //! metres per repeat then sets texture scale; anisotropic repeated sampling and OpenGL
 //! normal maps use that same frame. The shared material is opaque; a cut-out and a holed copy
 //! enable the discard path in both the main pass and the prepass used for shadows.
@@ -27,118 +29,162 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::{ShaderDefVal, ShaderRef};
 
 use crate::assets::{PresentationLoads, require_text};
-use crate::checked::{Albedo, Fraction, Positives, Tint};
+use crate::checked::{Albedo, Fraction, Positive, Positives, Tint};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 use crate::world::{MapEncoding, MapTiling, required_map};
 
-/// The constructions' material: bevy's `StandardMaterial` carrying the primary palette lane pack and every lighting
-/// parameter, extended with [`Surface`] (the secondary palette lane pack).
+/// The constructions' material: bevy's `StandardMaterial`, which holds a kind's own bark and else no map,
+/// extended with [`Surface`] (the layers).
 pub(crate) type ConstructionMaterial = ExtendedMaterial<StandardMaterial, Surface>;
 
-/// The vertex stage (face units to metres) and the fragment (the secondary swap, a hole, a twig,
-/// pressed wood), one file.
+/// The vertex stage (face units to metres) and the fragment (a layer, a hole, a twig, pressed wood), one
+/// file.
 const SHADER: &str = "shaders/construction_surface.wesl";
 
 /// The prepass fragment: what a [`holed`], a [`cut_out`] and a [`pressed`] material discard. Bevy runs it
 /// for those alone, or for every one where the GPU cannot turn depth clipping off for the shadow pass.
 const PREPASS_SHADER: &str = "shaders/construction_surface_prepass.wesl";
 
-/// The two lanes the construction shader binds; visuals.ron names their current maps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-pub(crate) enum SurfaceLane {
-    Primary,
-    Secondary,
-}
-impl SurfaceLane {
-    fn index(self) -> usize {
-        match self {
-            Self::Primary => 0,
-            Self::Secondary => 1,
-        }
-    }
-}
+/// The arrays' files, a path under the asset root without their ending ([`map_file`]).
+const LAYERS: &str = "constructions/surfaces/surfaces";
 
-/// How constructions wear a visual of maps.
+/// What the arrays are cut from, a line a layer in their order: its visual, then its pack. The script that
+/// cuts them writes it, since an array holds no names. Embedded beside the visuals: the bake and the server
+/// admit a dressing by its layers, and the server ships neither.
+const CUT: &str = include_str!("../assets/constructions/surfaces/layers.txt");
+
+/// Resolution: the most layers there may be, a power of two: what [`SurfaceParams::layers`] holds and how
+/// [`Shown::code`] parts its two. `construction_bindings.wesl` states it again.
+const LAYERS_MAX: usize = 16;
+
+/// How many colours a visual may give the constructions that wear it.
+const WASHES: usize = 4;
+
+/// A visual the constructions wear, as `visuals.ron` states it: a layer of the arrays.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Worn {
-    lane: SurfaceLane,
+pub(crate) struct LayerSpec {
+    /// What it is cut from, by the name `scripts/encode-terrain-ktx2.sh` knows it by.
+    pack: String,
+    metres_per_repeat: Sourced<Positive>,
     /// What the picture's linear albedo is multiplied by: a scan holds the light it was taken in.
     tint: Sourced<Tint>,
+    /// What it is coloured over that, each construction in one of them by its number on the map; `None` where
+    /// all are alike.
+    #[serde(deserialize_with = "Option::deserialize")]
+    washes: Option<Sourced<[Albedo; WASHES]>>,
+    /// Whether it comes off the matter it is laid on, in patches (`construction_coat.wesl`).
+    comes_off: bool,
 }
 
-/// A declared maps visual, its physical repeat and [`Worn::tint`].
-struct SurfacePack {
-    visual: String,
-    maps: String,
-    authored_m: f32,
-    tint: Vec3,
-}
-impl SurfacePack {
-    fn uv_per_m(&self) -> f32 {
-        1.0 / self.authored_m
+/// A layer of the arrays: a visual the constructions wear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct Layer(u8);
+
+impl TryFrom<String> for Layer {
+    type Error = String;
+
+    fn try_from(visual: String) -> Result<Self, String> {
+        Self::of_visual(&visual)
     }
 }
-fn palette_of(text: &str) -> Result<[SurfacePack; 2], String> {
-    let library = crate::tank_surface::VisualLibrary::parse(text)?;
-    let mut lanes = [None, None];
-    for (key, visual) in library.iter() {
-        if let crate::tank_surface::Visual::Maps {
-            maps,
-            metres_per_repeat,
-            construction: Some(Worn { lane, tint }),
-            ..
-        } = visual
-        {
-            let slot = &mut lanes[lane.index()];
-            if slot.is_some() {
-                return Err(format!(
-                    "construction.lane {lane:?} is repeated at visual {key:?}; assign each construction lane once"
-                ));
-            }
-            *slot = Some(SurfacePack {
-                visual: key.to_owned(),
-                maps: maps.clone(),
-                authored_m: metres_per_repeat.0,
-                tint: tint.0.0,
-            });
-        }
+
+impl Layer {
+    /// That of the visual `key`. Refuses one that is no layer.
+    pub(crate) fn of_visual(key: &str) -> Result<Self, String> {
+        (palette().iter())
+            .position(|(visual, _)| visual == key)
+            .map(|at| Self(u8::try_from(at).expect("`palette_of` admits `LAYERS_MAX` at most")))
+            .ok_or_else(|| {
+                format!("materials/visuals.ron visual {key:?} is no Layer; name one that is")
+            })
     }
-    let [Some(primary), Some(secondary)] = lanes else {
-        return Err("construction.lane is incomplete; declare one Maps visual for Primary and one for Secondary".to_owned());
-    };
-    Ok([primary, secondary])
+
+    /// That of the visual the hard substance `name` wears.
+    pub(crate) fn of_substance(name: &str) -> Self {
+        let registry = crate::substances::SubstanceRegistry::shipped_static();
+        let key = registry.visual(name).unwrap_or_else(|| panic!("materials/materials.ron substance {name:?} has no visual; author a hard substance with its visual"));
+        Self::of_visual(key).unwrap_or_else(|err| {
+            panic!("materials/materials.ron substance {name:?} field visual: {err}")
+        })
+    }
+
+    /// Its [`LayerSpec::tint`].
+    pub(crate) fn tint(self) -> Vec3 {
+        palette()[usize::from(self.0)].1.tint.0.0
+    }
 }
-/// Embedded: the bake and the server admit a dressing by its substances' lanes, and the server ships no
-/// visual library.
-fn palette() -> &'static [SurfacePack; 2] {
-    static PALETTE: std::sync::LazyLock<[SurfacePack; 2]> = std::sync::LazyLock::new(|| {
-        palette_of(include_str!("../assets/materials/visuals.ron"))
-            .unwrap_or_else(|err| panic!("materials/visuals.ron: {err}"))
-    });
+
+/// The layers of `visuals`, the text of `visuals.ron`, in the order of the arrays that `cut` says of. Refuses
+/// arrays cut from anything else than the visuals state, and more layers than [`LAYERS_MAX`].
+fn palette_of(visuals: &str, cut: &str) -> Result<Vec<(String, LayerSpec)>, String> {
+    let library = crate::tank_surface::VisualLibrary::parse(visuals)?;
+    let mut stated: std::collections::BTreeMap<&str, &LayerSpec> = (library.iter())
+        .filter_map(|(key, visual)| match visual {
+            crate::tank_surface::Visual::Layer(spec) => Some((key, spec)),
+            _ => None,
+        })
+        .collect();
+    let layers = (cut.lines())
+        .map(|line| {
+            let (key, pack) = line.split_once(' ').unwrap_or((line, ""));
+            (stated.remove(key))
+                .filter(|spec| spec.pack == pack)
+                .map(|spec| (key.to_owned(), spec.clone()))
+                .ok_or_else(|| format!("the arrays hold {line:?}, which no Layer states"))
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .and_then(|layers| match stated.keys().next() {
+            Some(key) => Err(format!("the arrays hold nothing of the Layer {key:?}")),
+            None => Ok(layers),
+        })
+        .map_err(|error| format!("{error}; run `scripts/encode-terrain-ktx2.sh surfaces`"))?;
+    if layers.len() > LAYERS_MAX {
+        return Err(format!(
+            "{} visuals are Layers, and a face can name {LAYERS_MAX}; raise LAYERS_MAX",
+            layers.len()
+        ));
+    }
+    Ok(layers)
+}
+
+fn palette() -> &'static [(String, LayerSpec)] {
+    static PALETTE: std::sync::LazyLock<Vec<(String, LayerSpec)>> =
+        std::sync::LazyLock::new(|| {
+            palette_of(include_str!("../assets/materials/visuals.ron"), CUT)
+                .unwrap_or_else(|err| panic!("materials/visuals.ron: {err}"))
+        });
     &PALETTE
 }
-pub(crate) fn lane_for_visual(key: &str) -> Result<SurfaceLane, String> {
-    for lane in [SurfaceLane::Primary, SurfaceLane::Secondary] {
-        if palette()[lane.index()].visual == key {
-            return Ok(lane);
-        }
+
+/// What a face shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Shown {
+    /// The layer `coat` on matter whose own is `bare`: a hole in the face shows that, and so does a place the
+    /// coat has come off. The two are one on a face without a coat.
+    Laid { coat: Layer, bare: Layer },
+    /// A break in the matter of this layer ([`crate::construction::view`]).
+    Break(Layer),
+    /// The bark a kind brings ([`OwnSurface::bark`]).
+    Bark,
+    /// The picture of its twigs ([`OwnSurface::twigs`]).
+    Twig,
+}
+
+impl Shown {
+    /// As the face's vertices carry it in UV1.x and `construction_bindings.wesl` reads it back.
+    pub(crate) fn code(self) -> f32 {
+        const STEP: u16 = LAYERS_MAX as u16;
+        let laid = |coat: Layer, bare: Layer| u16::from(coat.0) + STEP * u16::from(bare.0);
+        f32::from(match self {
+            Self::Laid { coat, bare } => laid(coat, bare),
+            Self::Break(bare) => STEP * STEP + laid(bare, bare),
+            Self::Bark => 2 * STEP * STEP,
+            Self::Twig => 3 * STEP * STEP,
+        })
     }
-    Err(format!(
-        "materials/visuals.ron visual {key:?} has no construction.lane; declare its palette lane"
-    ))
-}
-/// [`Worn::tint`] of the visual `key`.
-pub(crate) fn tint_for_visual(key: &str) -> Result<Vec3, String> {
-    Ok(palette()[lane_for_visual(key)?.index()].tint)
-}
-pub(crate) fn lane_for_substance(name: &str) -> SurfaceLane {
-    let registry = crate::substances::SubstanceRegistry::shipped_static();
-    let key = registry.visual(name).unwrap_or_else(|| panic!("materials/materials.ron substance {name:?} has no visual; author a hard substance with its visual"));
-    lane_for_visual(key).unwrap_or_else(|err| {
-        panic!("materials/materials.ron substance {name:?} field visual: {err}")
-    })
 }
 
 /// What a kind drawn in limbs brings beside the shared material, each a path under the asset root
@@ -186,18 +232,43 @@ fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
+/// What the shader reads of a layer, laid out as `assets/shaders/construction_bindings.wesl` declares it.
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
+pub(crate) struct LayerParams {
+    pub per_m: f32,
+    /// [`LayerSpec::comes_off`].
+    pub comes_off: u32,
+    /// What its picture's albedo is multiplied by in each of [`LayerSpec::washes`]: that and its tint.
+    pub washes: [Vec4; WASHES],
+    /// Its visual's break records ([`crate::construction::view::break_params`]).
+    pub breaks: [Vec4; 3],
+}
+
+impl LayerParams {
+    fn of((visual, spec): &(String, LayerSpec)) -> Self {
+        let washes = spec.washes.as_ref().map(|washes| washes.0);
+        let tint = spec.tint.0.0;
+        Self {
+            per_m: spec.metres_per_repeat.0.0.recip(),
+            comes_off: u32::from(spec.comes_off),
+            washes: washes
+                .map_or([tint; WASHES], |washes| washes.map(|wash| tint * wash.0))
+                .map(|light| light.extend(0.0)),
+            breaks: crate::construction::view::break_params(visual),
+        }
+    }
+}
+
 /// Laid out as `assets/shaders/construction_bindings.wesl` declares it.
 #[derive(ShaderType, Reflect, Debug, Clone, Default)]
 pub(crate) struct SurfaceParams {
-    /// The secondary pack's repeats per metre.
-    pub secondary_per_m: f32,
     /// [`TwigPicture::cutoff`] and [`TwigPicture::far_level`]; 0 on a material no twig wears.
     pub twig_cutoff: f32,
     pub twig_far_level: u32,
     /// How a twig is lit ([`crate::vfx::construction_twigs`]).
     pub twig_lean: f32,
     pub twig_roughness: f32,
-    /// 1 where the primary pack is a kind's own bark ([`own`]), over its wood; 0 on the shared material.
+    /// 1 where the standard half holds a kind's own bark ([`own`]), over its wood; 0 on the shared material.
     pub barked: u32,
     /// How split wood is drawn ([`crate::vfx::construction_wood`]).
     pub wood_roughness: f32,
@@ -212,38 +283,51 @@ pub(crate) struct SurfaceParams {
     pub stave_relief: f32,
     pub groove_shade: f32,
     pub darkest: f32,
-    /// [`Worn::tint`] of the primary pack and of the secondary; none on a kind's own bark.
-    pub primary_tint: Vec3,
-    pub secondary_tint: Vec3,
     /// The kind's wood as a break shows it ([`own`]); black on the shared material, which draws none.
     pub wood: Vec3,
     /// 1 on a piece that a sole has pressed ([`pressed`]).
     pub pressed: u32,
     /// [`Bark::rods`]; 0 where there are none.
     pub rods: Vec2,
-    /// The primary lane's visual's break records, then the secondary's
-    /// ([`crate::construction::view::break_params`]).
-    pub breaks: [Vec4; 6],
+    /// How a coat comes off ([`crate::vfx::construction_coat`]).
+    pub coat_patch_m: f32,
+    pub coat_ragged_m: f32,
+    pub coat_ragged: f32,
+    pub coat_corner_m: f32,
+    pub coat_corner: f32,
+    pub coat_foot_m: f32,
+    pub coat_foot: f32,
+    pub coat_soiled: f32,
+    pub coat_run_m: Vec2,
+    pub coat_runs: f32,
+    pub coat_rim: f32,
+    pub coat_rim_shade: f32,
+    pub coat_damp_m: f32,
+    pub coat_damp_roughness: f32,
+    pub coat_soil: Vec3,
+    pub coat_damp: Vec3,
+    /// The arrays' layers in their order; empty past the last.
+    pub layers: [LayerParams; LAYERS_MAX],
 }
 
-/// The secondary half of [`ConstructionMaterial`]: the secondary palette lane pack's three maps and
-/// their scale, and a kind's twig picture. Bindings start at 100, bevy's convention for a material
-/// extension, clear of the `StandardMaterial` slots.
+/// What a [`ConstructionMaterial`] binds beside the standard half: the arrays of the layers, and a kind's
+/// twig picture. Bindings start at 100, bevy's convention for a material extension, clear of the
+/// `StandardMaterial` slots.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct Surface {
     #[uniform(100)]
     pub params: SurfaceParams,
-    #[texture(101)]
+    #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
-    pub secondary_albedo: Handle<Image>,
+    pub albedo: Handle<Image>,
     /// NO SAMPLER OF ITS OWN, and neither has the ARM or the twig picture: all read through the
     /// albedo's, which addresses and filters as theirs would (`construction_twigs.wesl` picks the
     /// twigs' level itself). Every sampler a material declares counts against the 16 a stage gets on
     /// Metal and DX12 resource-binding tier 1.
-    #[texture(103)]
-    pub secondary_normal: Handle<Image>,
-    #[texture(104)]
-    pub secondary_arm: Handle<Image>,
+    #[texture(103, dimension = "2d_array")]
+    pub normal: Handle<Image>,
+    #[texture(104, dimension = "2d_array")]
+    pub arm: Handle<Image>,
     /// The construction's hole table ([`crate::construction::view::hole_table`]), or [`no_holes`] where
     /// no chunk of it has a hole. The opaque variant never reads it; a [`cut_out`] one does.
     #[storage(105, read_only)]
@@ -284,7 +368,7 @@ impl MaterialExtension for Surface {
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
         assert!(
             layout.0.contains(Mesh::ATTRIBUTE_UV_1),
-            "every construction mesh carries its authored palette lane and hole tag in UV1"
+            "every construction mesh carries what a face shows and its hole tag in UV1"
         );
         // The twigs are cut out sample by sample (`construction_twigs.wesl`). Told to every variant,
         // as [`PREPASS_SHADER`] can run on an opaque one, and to both stages, as a module is composed
@@ -343,8 +427,7 @@ pub(crate) fn cut_out(worn: &ConstructionMaterial) -> ConstructionMaterial {
 }
 
 /// `shared` for the constructions of the kinds that bring `brings`, whose files lie under `assets`: their
-/// bark in the primary lane, and a [`cut_out`] along their twig picture if they bring one. No brick meets
-/// the bark there: `construction::view::Dressing::resolve` refuses a kind that holds one.
+/// bark on the standard half, and a [`cut_out`] along their twig picture if they bring one.
 pub(crate) fn own(
     shared: &ConstructionMaterial,
     brings: &OwnSurface,
@@ -355,9 +438,8 @@ pub(crate) fn own(
     let bark: Bark = stated(assets, &brings.bark);
     let mut worn = shared.clone();
     let per_m = bark.metres_per_repeat.0.0.recip();
-    worn.base = primary_half(server, loads, &brings.bark, per_m);
+    worn.base = barked_half(server, loads, &brings.bark, per_m);
     worn.extension.params.barked = 1;
-    worn.extension.params.primary_tint = Vec3::ONE;
     worn.extension.params.rods = bark.rods.as_ref().map_or(Vec2::ZERO, |rods| rods.0.0);
     worn.extension.params.wood = bark.wood_linear.0.0 * crate::vfx::construction_wood().split_light;
     let Some(twigs) = &brings.twigs else {
@@ -394,9 +476,9 @@ fn pack(server: &AssetServer, loads: &mut PresentationLoads, maps: &str) -> [Han
     })
 }
 
-/// The standard half of a [`ConstructionMaterial`]: the pack `maps` names in the primary lane, repeated
-/// `per_m` times a metre along a face's `u` and `v`.
-fn primary_half(
+/// The standard half of a kind's own material: the bark of the pack `maps` names, repeated `per_m` times a
+/// metre along a face's `u` and `v`.
+fn barked_half(
     server: &AssetServer,
     loads: &mut PresentationLoads,
     maps: &str,
@@ -420,26 +502,26 @@ fn primary_half(
     }
 }
 
-/// The material the constructions share: both packs' maps through the surface sampler (repeat,
-/// trilinear, anisotropic), the primary scale on the standard half's `uv_transform`, the secondary's on
-/// the extension's, under the world's terrain shadow.
+/// The material the constructions share: the arrays of the layers through the surface sampler (repeat,
+/// trilinear, anisotropic), under the world's terrain shadow.
 pub(crate) fn material(
     server: &AssetServer,
     loads: &mut PresentationLoads,
     buffers: &mut Assets<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
 ) -> ConstructionMaterial {
-    let [primary, secondary] = palette();
-    let per_m = Vec2::splat(primary.uv_per_m());
-    let base = primary_half(server, loads, &primary.maps, per_m);
-    let [secondary_albedo, secondary_normal, secondary_arm] = pack(server, loads, &secondary.maps);
+    let [albedo, normal, arm] = pack(server, loads, LAYERS);
     let twig_look = crate::vfx::construction_twigs();
     let wood_look = crate::vfx::construction_wood();
+    let coat_look = crate::vfx::construction_coat();
+    let mut layers = [LayerParams::default(); LAYERS_MAX];
+    for (at, layer) in layers.iter_mut().zip(palette()) {
+        *at = LayerParams::of(layer);
+    }
     ConstructionMaterial {
-        base,
+        base: StandardMaterial::default(),
         extension: Surface {
             params: SurfaceParams {
-                secondary_per_m: secondary.uv_per_m(),
                 twig_cutoff: 0.0,
                 twig_far_level: 0,
                 barked: 0,
@@ -455,22 +537,32 @@ pub(crate) fn material(
                 stave_relief: wood_look.stave_relief,
                 groove_shade: wood_look.groove_shade,
                 darkest: wood_look.darkest,
-                primary_tint: primary.tint,
-                secondary_tint: secondary.tint,
                 wood: Vec3::ZERO,
                 pressed: 0,
                 rods: Vec2::ZERO,
                 twig_lean: twig_look.sky_lean,
                 twig_roughness: twig_look.roughness,
-                breaks: [primary, secondary]
-                    .map(|pack| crate::construction::view::break_params(&pack.visual))
-                    .concat()
-                    .try_into()
-                    .expect("two lanes of three records"),
+                coat_patch_m: coat_look.patch_m,
+                coat_ragged_m: coat_look.ragged_m,
+                coat_ragged: coat_look.ragged,
+                coat_corner_m: coat_look.corner_m,
+                coat_corner: coat_look.corner,
+                coat_foot_m: coat_look.foot_m,
+                coat_foot: coat_look.foot,
+                coat_soiled: coat_look.soiled,
+                coat_run_m: Vec2::new(coat_look.run_m, coat_look.run_long_m),
+                coat_runs: coat_look.runs,
+                coat_rim: coat_look.rim,
+                coat_rim_shade: coat_look.rim_shade,
+                coat_damp_m: coat_look.damp_m,
+                coat_damp_roughness: coat_look.damp_roughness,
+                coat_soil: coat_look.soil_linear,
+                coat_damp: coat_look.damp_linear,
+                layers,
             },
-            secondary_albedo,
-            secondary_normal,
-            secondary_arm,
+            albedo,
+            normal,
+            arm,
             holes: buffers.add(no_holes()),
             twigs: None,
             pressed: buffers.add(crate::construction::view::pressed::no_soles()),
@@ -502,13 +594,13 @@ impl BoxAxis {
 /// That is the frame bevy's normal mapping reads (`B = w · N × T`, a `nor_gl` map's green toward
 /// image-up), and the one the vertex stage rescales to metres (module doc).
 ///
-/// Walls use the upright image convention; the top tangent's cube edge and every face's lane are
+/// Walls use the upright image convention; the top tangent's cube edge and every face's layer are
 /// authored. The corners are `n ± t ± b` halved, so a face is the cube's own only while its frame
 /// runs along the cube's edges: [`BoxAxis`] admits no other top tangent.
 ///
 /// Its vertex layout is a construction's own (`construction::view::Faces`), white where that is
 /// tinted, so that one specimen warms the pipelines of both ([`crate::warm_up`]).
-pub(crate) fn unit_box(top_tangent: BoxAxis, lanes: &[SurfaceLane; 6]) -> Mesh {
+pub(crate) fn unit_box(top_tangent: BoxAxis, layers: &[Layer; 6]) -> Mesh {
     // (outward normal, tangent). A wall's tangent is `Y × n`, which makes its image-up `+Y`.
     let faces = [
         (Vec3::X, Vec3::Y.cross(Vec3::X)),
@@ -522,7 +614,11 @@ pub(crate) fn unit_box(top_tangent: BoxAxis, lanes: &[SurfaceLane; 6]) -> Mesh {
     let mut packs = Vec::new();
     let (mut positions, mut normals, mut tangents, mut uvs, mut indices) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for ((n, t), lane) in faces.into_iter().zip(lanes) {
+    for ((n, t), &layer) in faces.into_iter().zip(layers) {
+        let shown = Shown::Laid {
+            coat: layer,
+            bare: layer,
+        };
         let b = n.cross(t);
         let first = positions.len() as u16;
         // Counter-clockwise seen from outside: bottom-left, bottom-right, top-right, top-left.
@@ -532,7 +628,7 @@ pub(crate) fn unit_box(top_tangent: BoxAxis, lanes: &[SurfaceLane; 6]) -> Mesh {
             normals.push(n.to_array());
             tangents.push(t.extend(1.0).to_array());
             uvs.push([p.dot(t), -p.dot(b)]);
-            packs.push([lane.index() as f32, 0.0]);
+            packs.push([shown.code(), 0.0]);
         }
         indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
     }
@@ -599,7 +695,7 @@ pub(crate) mod tests {
         own
     }
 
-    /// EACH KIND DRAWN IN LIMBS WEARS ITS OWN BARK AND ITS OWN TWIGS: its bark in the primary lane at
+    /// EACH KIND DRAWN IN LIMBS WEARS ITS OWN BARK AND ITS OWN TWIGS: its bark on the standard half at
     /// the metres its file states across the limb and along it, its twigs cut along its picture from
     /// the coverage that one's file states, its bared wood its file's colour split. One without twigs is
     /// opaque, as the shared material is: a fence costs no discard. The loading screen waits for every
@@ -670,9 +766,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every vertex of `unit_box(ridge, &[SurfaceLane::Primary; 6])`: position, normal, tangent (xyz, w) and uv.
+    /// Every vertex of `unit_box(ridge, ..)`: position, normal, tangent (xyz, w) and uv.
     fn corners(ridge: BoxAxis) -> Vec<(Vec3, Vec3, Vec4, Vec2)> {
-        let mesh = unit_box(ridge, &[SurfaceLane::Primary; 6]);
+        let mesh = unit_box(ridge, &[Layer(0); 6]);
         let positions = vec3s(&mesh, Mesh::ATTRIBUTE_POSITION);
         let normals = vec3s(&mesh, Mesh::ATTRIBUTE_NORMAL);
         let Some(VertexAttributeValues::Float32x4(tangents)) =
@@ -728,7 +824,7 @@ pub(crate) mod tests {
     #[test]
     fn the_box_is_the_unit_cube_wound_outward() {
         for top in [BoxAxis::X, BoxAxis::Z] {
-            let mesh = unit_box(top, &[SurfaceLane::Primary; 6]);
+            let mesh = unit_box(top, &[Layer(0); 6]);
             let positions = vec3s(&mesh, Mesh::ATTRIBUTE_POSITION);
             let normals = vec3s(&mesh, Mesh::ATTRIBUTE_NORMAL);
             assert!(
@@ -767,28 +863,23 @@ pub(crate) mod tests {
             for (_, n, t, _) in corners(ridge) {
                 let b = t.w * n.cross(t.truncate());
                 if n.y == 0.0 {
-                    assert_eq!(
-                        b,
-                        Vec3::Y,
-                        "the primary facing {n} stands its image upright"
-                    );
+                    assert_eq!(b, Vec3::Y, "the side facing {n} stands its image upright");
                 } else if n.y > 0.0 {
                     assert_eq!(
                         t.truncate(),
                         ridge.direction(),
-                        "the secondary's boards run along the ridge"
+                        "the top's boards run along the ridge"
                     );
                 }
             }
         }
     }
 
-    /// EVERY SHIPPED CONSTRUCTION MATERIAL HAS A PALETTE LANE. A client resolves a material's lane
-    /// when it builds the view mesh, and the dedicated server builds none, so the
-    /// shipped data is gated here: a material whose visual has no construction.lane would load on the
-    /// server and refuse every client at map spawn.
+    /// EVERY SHIPPED CONSTRUCTION MATERIAL HAS A LAYER. A client resolves a material's when it builds the view
+    /// mesh, and the dedicated server builds none, so the shipped data is gated here: a material whose
+    /// visual is no Layer would load on the server and refuse every client at map spawn.
     #[test]
-    fn every_shipped_construction_material_has_a_lane() {
+    fn every_shipped_construction_material_has_a_layer() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/constructions");
         let mut checked = 0;
         for entry in std::fs::read_dir(&root).expect("assets/constructions is shipped") {
@@ -806,33 +897,76 @@ pub(crate) mod tests {
             let asset = crate::construction::schema::ConstructionAsset::from_ron(&text)
                 .unwrap_or_else(|err| panic!("{}: {err}", file.display()));
             for material in &asset.materials {
-                lane_for_substance(material);
+                Layer::of_substance(material);
                 checked += 1;
             }
         }
         assert!(checked > 0, "a construction asset is shipped");
     }
 
-    /// The shared shader requires exactly one declared maps visual per lane. A missing or
-    /// duplicate assignment is a load refusal, never a material-name or orientation default.
+    /// A WALL WEARS ITS OWN PICTURE: a slice of the arrays has no name, so what they were cut from says which
+    /// visual each is, and arrays that hold another set, another pack or more than a face can name are
+    /// refused, naming what to run. Else a visual added and not cut would draw as the one after it.
     #[test]
-    fn palette_assignments_are_complete_and_unique() {
-        let visual = |key: &str, lane: &str| {
+    fn the_arrays_hold_the_layers_the_visuals_state() {
+        let layer = |key: &str, pack: &str| {
             format!(
-                "{key:?}: Maps(maps: {key:?}, metres_per_repeat: (1.0, Fixture(\"ASSUMED fixture\")), construction: Some((lane: {lane}, tint: ((1.0, 1.0, 1.0), Fixture(\"as taken\")))), takes_paint: false),"
+                "{key:?}: Layer((pack: {pack:?}, metres_per_repeat: (1.0, Fixture(\"a test's\")), \
+                 tint: ((1.0, 1.0, 1.0), Fixture(\"a test's\")), washes: None, comes_off: false)),"
             )
         };
-        let primary = visual("first", "Primary");
-        let secondary = visual("second", "Secondary");
-        assert!(palette_of(&format!("(visuals: {{{primary}{secondary}}})")).is_ok());
-        for rows in [
-            primary.clone(),
-            format!("{primary}{}", visual("third", "Primary")),
+        let (one, other) = (layer("one", "a"), layer("other", "b"));
+        let read = |rows: &str, cut: &str| palette_of(&format!("(visuals: {{{rows}}})"), cut);
+        let both = read(&format!("{one}{other}"), "other b\none a\n").expect("what was cut");
+        let keys: Vec<&str> = both.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["other", "one"], "in the arrays' order");
+        for (rows, cut, named) in [
+            (one.clone(), "one a\nother b\n", "other"),
+            (format!("{one}{other}"), "one a\n", "other"),
+            (one.clone(), "one b\n", "one b"),
+            (one, "one a\none a\n", "one"),
         ] {
-            let error = palette_of(&format!("(visuals: {{{rows}}})"))
-                .err()
-                .expect("bad palette must refuse");
-            assert!(error.contains("construction.lane"), "{error}");
+            let error = read(&rows, cut).expect_err(cut);
+            assert!(error.contains(named), "{cut:?}: {error}");
+            assert!(error.contains("encode-terrain-ktx2.sh surfaces"), "{error}");
+        }
+        let many: Vec<String> = (0..=LAYERS_MAX).map(|k| format!("l{k}")).collect();
+        let rows: String = many.iter().map(|key| layer(key, "a")).collect();
+        let cut: String = many.iter().map(|key| format!("{key} a\n")).collect();
+        let error = read(&rows, &cut).expect_err("one too many");
+        assert!(error.contains("LAYERS_MAX"), "{error}");
+    }
+
+    /// THE SHADER READS BACK WHAT A FACE SHOWS. Its two layers and its sort go up as one number, so two parted
+    /// otherwise on one side draw a break in the bricks as bark. The arithmetic is the shader's, whose own line is
+    /// held beside it.
+    #[test]
+    fn the_shader_reads_what_a_face_shows() {
+        let shader = crate::vfx::gpu_layout_tests::shader("construction_bindings.wesl");
+        let read = "return Shown(layers % LAYERS_MAX, layers / LAYERS_MAX, sort == 1u, sort == 2u, \
+                    sort == 3u);";
+        assert!(
+            shader.contains(read),
+            "the shader parts it as this test does"
+        );
+        let last = Layer(LAYERS_MAX as u8 - 1);
+        let laid = |coat, bare| Shown::Laid { coat, bare };
+        for (shown, sort, coat, bare) in [
+            (laid(last, Layer(0)), 0, last, Layer(0)),
+            (laid(Layer(2), last), 0, Layer(2), last),
+            (Shown::Break(last), 1, last, last),
+            (Shown::Bark, 2, Layer(0), Layer(0)),
+            (Shown::Twig, 3, Layer(0), Layer(0)),
+        ] {
+            let whole = shown.code() as usize;
+            let layers = whole % (LAYERS_MAX * LAYERS_MAX);
+            assert_eq!(whole / (LAYERS_MAX * LAYERS_MAX), sort, "{shown:?}");
+            let read = [layers % LAYERS_MAX, layers / LAYERS_MAX];
+            assert_eq!(
+                read,
+                [coat, bare].map(|layer| usize::from(layer.0)),
+                "{shown:?}"
+            );
         }
     }
 
@@ -860,8 +994,8 @@ pub(crate) mod tests {
             .unwrap_or_else(|err| panic!("{path} failed to transcode: {err:?}"))
     }
 
-    /// THE SHIPPED MAPS ARE WHAT THE MATERIALS BIND. Each of the palette's six, 1024², and each of the
-    /// three of every bark a shipped kind wears, is a real KTX2 (not a Git LFS pointer) that bevy's own
+    /// THE SHIPPED MAPS ARE WHAT THE MATERIALS BIND. Each of the three arrays, a slice a layer, and each of the
+    /// three maps of every bark a shipped kind wears is a real KTX2 (not a Git LFS pointer) that bevy's own
     /// loader transcodes, with a full mip chain, and a bark states its size: a map that fails to load
     /// leaves every construction undrawn while its collider stands, and one without mips shimmers at
     /// every range a tank sees a house from. Pinned against `CompressedImageFormats::BC`, as the
@@ -869,12 +1003,12 @@ pub(crate) mod tests {
     #[test]
     fn the_shipped_construction_maps_are_mipmapped_ktx2() {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        let mut packs: Vec<&str> = (palette().iter()).map(|pack| pack.maps.as_str()).collect();
+        let mut packs = vec![(LAYERS, palette().len())];
         for OwnSurface { bark, .. } in shipped_own() {
             stated::<Bark>(&assets, bark);
-            packs.push(bark);
+            packs.push((bark, 1));
         }
-        for maps in packs {
+        for (maps, slices) in packs {
             let sizes = [("diff", true), ("nor_gl", false), ("arm", false)].map(|(map, srgb)| {
                 let path = map_file(maps, map);
                 let descriptor = shipped_picture(&path, srgb).texture_descriptor;
@@ -884,6 +1018,8 @@ pub(crate) mod tests {
                     size.max_element().ilog2() + 1,
                     "{path} carries a full mip chain",
                 );
+                let held = descriptor.size.depth_or_array_layers as usize;
+                assert_eq!(held, slices, "{path}: its slices");
                 size
             });
             assert_eq!(sizes, [sizes[0]; 3], "{maps}: the size of its three maps");
@@ -933,8 +1069,10 @@ pub(crate) mod tests {
     #[test]
     fn the_parameters_are_laid_out_as_the_shader_reads_them() {
         use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
-        let read = wgsl_lanes(&shader("construction_bindings.wesl"), "SurfaceParams");
-        assert_eq!(typed_lanes::<SurfaceParams>(), read);
+        let shader = shader("construction_bindings.wesl");
+        let read = |name| wgsl_lanes(&shader, name);
+        assert_eq!(typed_lanes::<SurfaceParams>(), read("SurfaceParams"));
+        assert_eq!(typed_lanes::<LayerParams>(), read("LayerParams"));
     }
 
     /// WHAT A BARE CROWN HIDES DOES NOT DEPEND ON DISTANCE. A shipped twig picture is one linear channel

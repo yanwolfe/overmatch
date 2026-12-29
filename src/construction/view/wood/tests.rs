@@ -128,7 +128,7 @@ fn authored_in(foot: f32, hold: &str) -> (ConstructionKind, String) {
                  corners: ((1.0, 3.0, 0.0), (1.3, 3.0, 0.0), (1.3, 3.2, 0.0), (1.0, 3.2, 0.0)), \
                  uv: ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)))";
     let crown = limbed(&limbs(&near, &far), kite);
-    (kind, format!("(skin: None, crown: {crown})"))
+    (kind, format!("(coats: [], crown: {crown})"))
 }
 
 /// Fixture: the sites the trunk's two lengths are cut about, as the dressing file writes them.
@@ -195,7 +195,7 @@ fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
         let (mut bark, mut bare, mut volume) = (0.0, 0.0, 0.0);
         for &chunks in pieces {
             let mesh = piece_mesh(&kind, chunks, origin);
-            let (lanes, tags) = (packs(&mesh, 0), packs(&mesh, 1));
+            let (shown, tags) = (packs(&mesh, 0), packs(&mesh, 1));
             let (
                 Some(VertexAttributeValues::Float32x3(normals)),
                 Some(VertexAttributeValues::Float32x2(uvs)),
@@ -212,7 +212,7 @@ fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
             let mut drawn = 0.0;
             for (corners, face) in triangles(&mesh).iter().zip(indices.as_chunks::<3>().0) {
                 let face = face.map(|v| v as usize);
-                if lanes[face[0]] == TWIG_LANE {
+                if shown[face[0]] == Shown::Twig.code() {
                     continue;
                 }
                 let corners = corners.map(|at| at + origin);
@@ -220,7 +220,7 @@ fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
                 let area = (b - a).cross(c - a) / 2.0;
                 open += area;
                 volume += a.dot(area) / 3.0;
-                let barked = lanes[face[0]] == BARK_LANE;
+                let barked = shown[face[0]] == Shown::Bark.code();
                 *(if barked { &mut bark } else { &mut bare }) += area.length();
                 drawn += area.length();
                 let normal = face.map(|v| Vec3::from_array(normals[v]));
@@ -318,7 +318,7 @@ fn a_rooted_trunk_ends_in_broken_roots() {
                 false,
             ),
         ] {
-            let lanes = packs(&mesh, 0);
+            let shown = packs(&mesh, 0);
             let Some(Indices::U32(indices)) = mesh.indices() else {
                 panic!("u32 indices");
             };
@@ -327,7 +327,7 @@ fn a_rooted_trunk_ends_in_broken_roots() {
                 let [a, b, c] = *corners;
                 open += (b - a).cross(c - a) / 2.0;
                 // The bare wood of the lower length's other end lies a tear about 2 m up.
-                if lanes[face[0] as usize] != BARK_LANE && a.y < 1.0 {
+                if shown[face[0] as usize] != Shown::Bark.code() && a.y < 1.0 {
                     low = low.min(a.y.min(b.y).min(c.y));
                     high = high.max(a.y.max(b.y).max(c.y));
                 }
@@ -357,12 +357,12 @@ fn a_scrap_of_bark_draws_no_wood() {
         normal: Vec3::Z,
         tangent: Vec4::new(1.0, 0.0, 0.0, 1.0),
         uv: Vec2::new(x, -y),
-        pack: [BARK_LANE, 0.0],
+        pack: [Shown::Bark.code(), 0.0],
         color: Vec4::ONE,
     });
     limbs.wood.near[0].faces.convex(&scrap);
     let mesh = piece_mesh(&kind, &[0], Vec3::ZERO);
-    let lanes = packs(&mesh, 0);
+    let shown = packs(&mesh, 0);
     let Some(Indices::U32(indices)) = mesh.indices() else {
         panic!("u32 indices");
     };
@@ -371,7 +371,11 @@ fn a_scrap_of_bark_draws_no_wood() {
         if corners.iter().all(|at| at.z == z) {
             let [a, b, c] = *corners;
             drawn += (b - a).cross(c - a).length() / 2.0;
-            assert_eq!(lanes[face[0] as usize], BARK_LANE, "at {corners:?}");
+            assert_eq!(
+                shown[face[0] as usize],
+                Shown::Bark.code(),
+                "at {corners:?}"
+            );
         }
     }
     assert!((drawn - 0.04).abs() < 1e-5, "{drawn} m² of it");

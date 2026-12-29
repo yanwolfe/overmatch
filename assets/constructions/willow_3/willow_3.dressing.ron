@@ -1,7 +1,7 @@
 // Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/willow_3.tree.ron`.
 // Do not edit: change the spec or the bake and bake again.
 (
-    skin: None,
+    coats: [],
     crown: Limbs(
         bark: "trees/willow/bark",
         bark_foot_srgb: ((0.658, 0.642, 0.601), Taste("bark at the ground, wet and old")),

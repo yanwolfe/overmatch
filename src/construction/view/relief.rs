@@ -124,8 +124,13 @@ struct Units {
     stagger: Sourced<f32>,
 }
 
-/// The construction material's break records for the visual a palette lane draws
-/// ([`crate::construction_surface::SurfaceParams`], laid out as `construction_bindings.wesl`
+/// Whether matter of `visual` tears along a grain: wood.
+pub(super) fn tears(visual: &str) -> bool {
+    matches!(RELIEFS.get(visual), Some(Relief::Torn { .. }))
+}
+
+/// The construction material's break records of the layer `visual`
+/// ([`crate::construction_surface::LayerParams`], laid out as `construction_bindings.wesl`
 /// states); zero for a visual without units, whose break faces show no joint.
 pub(crate) fn break_params(visual: &str) -> [Vec4; 3] {
     match RELIEFS.get(visual) {
@@ -475,9 +480,8 @@ impl Field {
     /// of its lengths. Refuses a material whose visual states no tear.
     pub(super) fn of_limb(material: &str, grain: Vec3) -> Result<Self, String> {
         let registry = crate::substances::SubstanceRegistry::shipped_static();
-        let visual = (registry.visual(material)).expect(
-            "a kind drawn in limbs was admitted by its substances' lanes, so by their visuals",
-        );
+        let visual = (registry.visual(material))
+            .expect("a kind drawn in limbs was admitted by its substances' visuals");
         match RELIEFS.get_key_value(visual) {
             Some((visual, Relief::Torn { tear, splinter_m })) => {
                 let member = (tear.0, splinter_m.0);

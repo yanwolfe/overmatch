@@ -1,7 +1,7 @@
 // Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/linden_3.tree.ron`.
 // Do not edit: change the spec or the bake and bake again.
 (
-    skin: None,
+    coats: [],
     crown: Limbs(
         bark: "trees/linden/bark",
         bark_foot_srgb: ((0.735, 0.761, 0.78), Taste("bark at the ground, wet and old")),

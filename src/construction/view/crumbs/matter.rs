@@ -9,7 +9,7 @@ use bevy::math::Vec3;
 use serde::{Deserialize, de::Error as _};
 
 use super::super::relief;
-use crate::construction_surface::tint_for_visual;
+use crate::construction_surface::Layer;
 use crate::keyed_map::KeyedMap;
 use crate::provenance::Sourced;
 use crate::substances::{SubstanceRegistry, SurfaceFeedback, UnitFormat};
@@ -132,7 +132,8 @@ fn parse(text: &str) -> Result<Data, String> {
                 refuse("author its substance's friction in materials.ron, or drop the row")
             })?,
             feedback: substance.feedback,
-            skin_linear: shed.skin_linear_rgb * tint_for_visual(&visual).map_err(|e| refuse(&e))?,
+            skin_linear: shed.skin_linear_rgb
+                * Layer::of_visual(&visual).map_err(|e| refuse(&e))?.tint(),
             mortar_linear: relief::mortar_linear(&visual)
                 .ok_or_else(|| refuse("author its units' mortar in fracture.ron, or drop the row"))?
                 .into(),

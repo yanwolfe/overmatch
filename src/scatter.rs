@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
@@ -331,6 +332,8 @@ impl ScatterScene {
                             Transform::IDENTITY,
                             Mesh3d(mesh.clone()),
                             MeshMaterial3d(view.look.worn_by(kind).clone()),
+                            // What tells it from another of its kind (`construction_coat.wesl`).
+                            MeshTag::new(placement.identity.ordinal.into()),
                             crate::render_cost::CasterClass::Construction,
                             crate::construction::view::View,
                         ));

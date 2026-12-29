@@ -1,7 +1,7 @@
 // Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/fruit_1.tree.ron`.
 // Do not edit: change the spec or the bake and bake again.
 (
-    skin: None,
+    coats: [],
     crown: Limbs(
         bark: "trees/fruit/bark",
         bark_foot_srgb: ((0.876, 0.86, 0.832), Taste("bark at the ground, wet and old")),

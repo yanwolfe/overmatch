@@ -441,7 +441,7 @@ def dressing_text(prop, script):
         [
             f"// Written by {script}, with this prop's solids. Change that script and run it again.",
             "(",
-            "    skin: None,",
+            "    coats: [],",
             "    crown: Limbs(",
             f'        bark: "{look.pack}",',
             f"        bark_foot_srgb: {foot},",
