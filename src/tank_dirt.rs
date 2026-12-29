@@ -366,7 +366,8 @@ mod tests {
     }
 
     /// EVERY WHEEL KNOWS ITS HUB AND WHERE ITS BELT RUNS. The shader lays a wheel's dirt round its hub
-    /// as if it stood on the ground, so a road wheel at rest must: on its shoe, and that on the ground. Mutants: the pins' radius for the tread's, another wheel's node.
+    /// as if it stood on the ground, so a road wheel at rest must: on its shoe, and that on the ground.
+    /// Mutants: the pins' radius for the tread's, another wheel's node.
     #[test]
     fn a_road_wheel_stands_on_its_shoe_on_the_ground() {
         for kind in crate::kind::shipped_kinds() {
