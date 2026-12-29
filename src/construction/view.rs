@@ -56,6 +56,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use avian3d::prelude::{Position, Rotation};
+use bevy::ecs::entity::EntityHashMap;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
@@ -69,12 +71,14 @@ use super::breakage::{
 use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::construction_surface::{ConstructionMaterial, holed};
-use crate::debris::PresentationClock;
+use crate::debris::{Moved, PiecesMoved, PresentationClock};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
 use crate::track::oracle::HullField;
 use crate::warm_up;
+
+use self::crumbs::Gave;
 
 /// Small rubble: what crushed chunks break into, and its motion under what is drawn.
 pub(crate) mod crumbs;
@@ -197,6 +201,22 @@ impl Dressing {
             },
             across: relief::across(layout)?,
         })
+    }
+
+    /// The area of the cards law chunk `c` carries, one side of each, m².
+    pub(crate) fn leaves_m2(&self, c: usize) -> f32 {
+        let Crown::Cards { cards, .. } = &self.crown else {
+            return 0.0;
+        };
+        let area = |card: &Card| {
+            let fan = card.corners[1..].windows(2);
+            let across =
+                |pair: &[Vec3]| (pair[0] - card.corners[0]).cross(pair[1] - card.corners[0]);
+            fan.map(across).sum::<Vec3>().length() / 2.0
+        };
+        (cards.iter().filter(|card| card.owner == c))
+            .map(area)
+            .sum()
     }
 }
 
@@ -935,10 +955,8 @@ struct OwnMesh {
 
 /// Present the record up to the presentation clock ([`PresentationClock`]: the interpolation cursor on a
 /// replica, the sim tick elsewhere), so a break appears when the round that made it is drawn
-/// arriving (ADR-0037), and redraw every construction whose shown shape moved. Small rubble is told
-/// of each crushed chunk and of each baked joint ([`crumbs::BreakShown`]), a joint once, by the event
-/// that first cracks it: one that parts in the tick it cracks, or bounds a plug, is recorded as
-/// [`Event::Separate`] alone.
+/// arriving (ADR-0037), and redraw every construction whose shown shape moved. Small rubble and the
+/// sounds of it are told what broke ([`crumbs::BreakShown`]).
 fn present_record(
     record: Res<Record>,
     clock: Res<PresentationClock>,
@@ -1006,7 +1024,7 @@ fn present_record(
         );
         holes.0.resize(shape.fate.len(), Vec::new());
         for (event, tick) in events {
-            let opened = opened(&shape, event, &breakage.kind.layout);
+            let gives = gives(&shape, event, &breakage.kind.layout);
             shape.apply(event, &breakage.kind.layout);
             let mut tell = |broke| {
                 breaks.write(crumbs::BreakShown {
@@ -1017,17 +1035,22 @@ fn present_record(
                         .expect("an entry is due only once the clock has passed its tick"),
                 });
             };
-            (opened.into_iter())
-                .map(crumbs::Broke::Joint)
+            (gives.into_iter())
+                .map(|(j, gave)| crumbs::Broke::Joint(j, gave))
                 .for_each(&mut tell);
-            if let Event::Crushed(c, lay) = event {
-                let pose = lay
-                    .pose()
-                    .expect("no authority writes a lay with no turn, and admission refuses one");
-                tell(crumbs::Broke::Chunk(usize::from(c), pose.to_isometry()));
-            }
-            if let Event::Hole(c, hole) = event {
-                holes.0[usize::from(c)].push(hole);
+            match event {
+                Event::Crushed(c, lay) => {
+                    let pose = lay.pose().expect(
+                        "no authority writes a lay with no turn, and admission refuses one",
+                    );
+                    tell(crumbs::Broke::Chunk(usize::from(c), pose.to_isometry()));
+                }
+                Event::Dust(c) => tell(crumbs::Broke::Dust(usize::from(c))),
+                Event::Hole(c, hole) => {
+                    holes.0[usize::from(c)].push(hole);
+                    tell(crumbs::Broke::Hole(usize::from(c), hole));
+                }
+                Event::Wear(_) | Event::Crack(_) | Event::Separate(_) => {}
             }
         }
         shape.derive_departures(&breakage.kind.layout, &breakage.live, breakage.construction);
@@ -1055,27 +1078,48 @@ fn present_record(
     );
 }
 
-/// The baked joints `event` is the first to open in `shape`: its own, or every one its spent chunk
-/// still held. A joint is open once it has cracked or a chunk of it is spent.
-fn opened(shape: &Shape, event: Event, layout: &Layout) -> Vec<usize> {
+/// The baked joints `event` opens or parts in `shape`, and how each gives: its own, or every one its
+/// spent chunk still held shut. A joint is open once it has cracked or a chunk of it is spent.
+fn gives(shape: &Shape, event: Event, layout: &Layout) -> Vec<(usize, Gave)> {
     let spent = |c: usize| shape.fate[c] == Fate::Dust;
-    let shut = |&j: &usize| {
+    let whole = |j: usize| {
         let joint = &layout.joints[j];
-        let far = matches!(joint.b, Side::Chunk(b) if spent(b));
-        !(shape.cracked[j] || spent(joint.a) || far)
+        !(spent(joint.a) || matches!(joint.b, Side::Chunk(b) if spent(b)))
+    };
+    let shut = |j: usize| whole(j) && !shape.cracked[j];
+    let own = |j| match layout.recorded(j) {
+        Recorded::Baked(j) => Some(j),
+        Recorded::Foot(_) => None,
     };
     match event {
-        Event::Crack(j) | Event::Separate(j) => match layout.recorded(j) {
-            Recorded::Baked(j) => Some(j).filter(shut).into_iter().collect(),
-            Recorded::Foot(_) => Vec::new(),
-        },
+        Event::Crack(j) => (own(j).into_iter())
+            .filter(|&j| shut(j))
+            .map(|j| (j, Gave::Cracked))
+            .collect(),
+        Event::Separate(j) => (own(j).into_iter())
+            .filter(|&j| whole(j) && !shape.separated[j])
+            .map(|j| {
+                (
+                    j,
+                    if shut(j) {
+                        Gave::Parted
+                    } else {
+                        Gave::PartedLater
+                    },
+                )
+            })
+            .collect(),
         Event::Dust(c) | Event::Crushed(c, _) => {
             let c = usize::from(c);
-            let of = |j: &usize| {
-                let joint = &layout.joints[*j];
+            let of = |&j: &usize| {
+                let joint = &layout.joints[j];
                 joint.a == c || joint.b == Side::Chunk(c)
             };
-            (0..layout.joints.len()).filter(of).filter(shut).collect()
+            (0..layout.joints.len())
+                .filter(of)
+                .filter(|&j| shut(j))
+                .map(|j| (j, Gave::Spent))
+                .collect()
         }
         Event::Wear(_) | Event::Hole(..) => Vec::new(),
     }
@@ -1541,6 +1585,30 @@ fn publish_sim_clock(
     };
 }
 
+/// Off a replica the simulation's own bodies tell what the pieces did in each step.
+fn tell_moved(
+    tick: Option<Res<crate::ShotClock>>,
+    pieces: Query<(Entity, &Position, &Rotation), With<Piece>>,
+    mut last: Local<EntityHashMap<Isometry3d>>,
+    mut told: MessageWriter<PiecesMoved>,
+) {
+    let Some(tick) = tick else {
+        return; // Tank-less view fixtures step no pieces.
+    };
+    let now: EntityHashMap<_> = (pieces.iter())
+        .map(|(piece, at, turn)| (piece, Isometry3d::new(at.0, turn.0)))
+        .collect();
+    let moved = (now.iter())
+        // One born in this step has not moved yet.
+        .filter_map(|(&piece, &to)| Moved::of(piece, *last.get(&piece)?, to))
+        .collect();
+    told.write(PiecesMoved {
+        tick: tick.0.raw(),
+        moved,
+    });
+    *last = now;
+}
+
 /// The breaks' view in `Update` ([`plugin`]). Whatever poses a piece's entity runs before it, so a
 /// piece is dressed on the frame its first pose is presented.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1551,11 +1619,18 @@ pub(crate) struct ViewSet;
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
         .add_message::<crumbs::BreakShown>()
+        .add_message::<PiecesMoved>()
         .add_observer(show_specimens)
         .add_systems(
             Update,
             publish_sim_clock
                 .before(present_record)
+                .run_if(not(resource_exists::<crate::ClientReplica>)),
+        )
+        .add_systems(
+            FixedPostUpdate,
+            tell_moved
+                .after(crate::state::SimPhase::Publish)
                 .run_if(not(resource_exists::<crate::ClientReplica>)),
         )
         .add_systems(

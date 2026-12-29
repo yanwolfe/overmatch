@@ -83,6 +83,8 @@ pub(super) struct Voice {
     pub(super) level: f32,
     pub(super) speed: f32,
     pub(super) after_s: f32,
+    /// For a full pool it counts as started so much later, s, or sooner.
+    pub(super) outlasts_s: f32,
     /// Part of a burst, whose beat counts for more than an edge: told of late, it is heard from as
     /// far into it. Any other sound is heard whole, and sooner than its start if the library's turn
     /// might come after that.
@@ -133,15 +135,24 @@ pub(super) struct Hands<'w, 's> {
 }
 
 impl Hands<'_, '_> {
-    pub(super) fn voice(&mut self, layer: Layer, takes: Which, piece: Piece, size: f32) -> Voice {
+    /// A recording as it was made.
+    pub(super) fn take(&mut self, layer: Layer, takes: Which) -> Voice {
         Voice {
             layer,
             clip: takes(&mut self.clips).next(&mut self.rng),
-            level: piece.level(size),
-            speed: piece.speed(size, self.rng.range(-1.0, 1.0)),
+            level: 1.0,
+            speed: 1.0,
             after_s: 0.0,
+            outlasts_s: 0.0,
             on_the_beat: false,
         }
+    }
+
+    pub(super) fn voice(&mut self, layer: Layer, takes: Which, piece: Piece, size: f32) -> Voice {
+        let mut voice = self.take(layer, takes);
+        voice.level = piece.level(size);
+        voice.speed = piece.speed(size, self.rng.range(-1.0, 1.0));
+        voice
     }
 
     /// The same as the `share` it has in a sound of several recordings; `None` for next to none.
@@ -180,7 +191,7 @@ impl Hands<'_, '_> {
         let sound = (
             voice.layer,
             SamplePlayer::new(voice.clip).with_volume(Volume::Decibels(amp_to_db(voice.level))),
-            starting_at(starts.0 as f32),
+            starting_at(starts.0 as f32 + voice.outlasts_s),
             place,
         );
         let settings = PlaybackSettings::default().with_speed(voice.speed.into());
