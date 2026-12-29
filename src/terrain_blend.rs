@@ -421,9 +421,10 @@ mod tests {
                     .all(|much| (0.0..=1.0).contains(much))
             );
         }
-        let mixed = on(Vec3::X * 0.75);
+        // Fixture: a share an 8-bit mask holds whole.
+        let mixed = on(Vec3::X * 0.6);
         for lies in [|soil: Soil| soil.dust, |soil: Soil| soil.mud] {
-            let shares = lies(whole[0]) * 0.25 + lies(whole[1]) * 0.75;
+            let shares = lies(whole[0]) * 0.4 + lies(whole[1]) * 0.6;
             assert!(lies(mixed).distance(shares) < 1e-6, "{mixed:?}");
         }
     }
