@@ -70,7 +70,8 @@ const SHADE_REACHES: f32 = 1.7;
 
 /// Resolution: what a step gets wrong grows with how thick the smoke is, so thinner smoke than this, per
 /// metre of a cloud of size 1, is looked through in longer steps, up to so many times as long. MEASURED on
-/// the design's page: the mean error of lightness stays 2.7 of 100, and a late cloud costs half the readings.
+/// the design's page, High, gun smoke and late bursts: the mean error of lightness against a picture without
+/// shortcuts is 2.7 of 100 with them and without, and a late cloud costs half the readings.
 const LONGER_UNDER_PER_M: f32 = 1.0;
 const LONGEST_STEP: f32 = 3.0;
 
@@ -254,6 +255,7 @@ struct SharedLook {
     fine_relief: f32,
     fine_fire: f32,
     thin_more: f32,
+    fine_damped: f32,
 }
 
 /// `Shade` in `blast_cloud.wesl`.
@@ -286,9 +288,8 @@ impl Drawn {
     fn of(films: [Film; Pour::ALL.len()]) -> Self {
         let detail = Detail::from(SmokeDetail::High);
         Self {
-            shared: films
-                .each_ref()
-                .map(|film| SharedLook::of(film, &detail).into()),
+            shared: Pour::ALL
+                .map(|pour| SharedLook::of(pour, &films[pour as usize], &detail).into()),
             films,
             detail,
             places: Vec::new(),
@@ -324,7 +325,7 @@ impl Thrown {
 }
 
 impl SharedLook {
-    fn of(film: &Film, detail: &Detail) -> Self {
+    fn of(pour: Pour, film: &Film, detail: &Detail) -> Self {
         let look = &look().cloud;
         let (x, y, z) = film.voxels;
         let voxels = Vec3::new(x as f32, y as f32, z as f32);
@@ -359,6 +360,7 @@ impl SharedLook {
             fine_relief: look.fine_relief,
             fine_fire: look.fine_fire,
             thin_more: look.thin_more,
+            fine_damped: pour.fine_damped(),
         }
     }
 }
@@ -423,7 +425,12 @@ impl Cloud {
             brightest: film.brightest / now.grown,
             left,
             worn: gone * look.wears,
-            longer: (LONGER_UNDER_PER_M / (dense * share * left)).clamp(1.0, LONGEST_STEP),
+            // Fire hides too, and `dense` does not count it.
+            longer: if frame < film.burning as usize {
+                1.0
+            } else {
+                (LONGER_UNDER_PER_M / (dense * share * left)).clamp(1.0, LONGEST_STEP)
+            },
         }
     }
 
@@ -495,8 +502,9 @@ fn extract(
     // The effect harnesses have no settings, and draw the best.
     let detail = Detail::from((settings.as_ref()).map_or(SmokeDetail::High, |all| all.smoke));
     if detail.level != drawn.detail.level {
-        for (shared, film) in drawn.shared.iter_mut().zip(&drawn.films) {
-            shared.set(SharedLook::of(film, &detail));
+        for pour in Pour::ALL {
+            let film = &drawn.films[pour as usize];
+            drawn.shared[pour as usize] = SharedLook::of(pour, film, &detail).into();
         }
     }
     drawn.detail = detail;
@@ -874,7 +882,9 @@ fn prepare(
     drawn.shades.send(&device, &queue);
     drawn.bits.send(&device, &queue);
     for shared in &mut drawn.shared {
-        shared.write_buffer(&device, &queue);
+        if shared.buffer().is_none() {
+            shared.write_buffer(&device, &queue);
+        }
     }
     for bits in drawn.stored.values_mut() {
         if bits.buffer().is_none() {
@@ -1164,7 +1174,7 @@ mod tests {
         };
         let cloud = Cloud::of(&blast, &filmed, 1.0, &film);
         let [shade, _] = shades(&blast, &filmed, 1.0);
-        let shared = SharedLook::of(&film, &SmokeDetail::High.into());
+        let shared = SharedLook::of(Pour::Earth, &film, &SmokeDetail::High.into());
         let thrown = Thrown::of(1.0);
         let bit = Bit {
             start: Vec3::ZERO,

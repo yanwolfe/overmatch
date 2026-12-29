@@ -16,8 +16,9 @@ override SHADE_REACHES: f32;
 // Resolution: what is still seen of the background when a look ends. DERIVED: a white sky through it is
 // darker than the darkest smoke in daylight.
 const SEEN_THROUGH: f32 = 0.03;
-// Resolution: a step, in voxels; in fire, half of it. MEASURED on the design's page: the mean error of
-// lightness against a picture without shortcuts is 1.8 of 100, and no contour line shows.
+// Resolution: a step, in voxels; in fire, half of it. MEASURED on the design's page, the earth's burst on
+// High: the mean error of lightness against a picture without shortcuts is 1.8 of 100, and no contour line
+// shows.
 const STEP_VOXELS: f32 = 2.0;
 // Resolution: how much longer a step grows where little of what lies behind can still be seen.
 const STEP_GROWS: f32 = 1.0;
@@ -104,6 +105,7 @@ struct Film {
     fine_relief: f32,
     fine_fire: f32,
     thin_more: f32,
+    fine_damped: f32,
 }
 
 @if(SHADE)
@@ -408,8 +410,7 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
     if whole.w < NOTHING.z {
         discard;
     }
-    // Resolution: a surface that runs away from the eye would draw them out into lines.
-    let faces = 1.0 / (1.0 + 0.4 * runs * runs);
+    let faces = 1.0 / (1.0 + film.fine_damped * runs * runs);
     let fine = middle * repeats;
     let coarse = textureSample(heaps, round_and_round, fine * film.fine_repeats.x).r;
     let finest = textureSample(heaps, round_and_round, fine * film.fine_repeats.y).r;

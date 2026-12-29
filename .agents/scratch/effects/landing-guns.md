@@ -96,7 +96,7 @@ Together about 151 MiB and 33 MB: what `design.md` reckoned with (150 MiB), and 
 | the other 23, at 200 m | 1.2 | 0.6 |
 | **48 clouds** | **20.4: 2.0 ms** | **14.4: 1.4 ms** |
 
-So the arithmetic just reaches the limit of 2 ms when everything is at its dearest in the same instant. It broke it before (2.4 ms), and the way out is found: **thin smoke is looked through in longer steps**, up to three times, because what a step gets wrong grows with how thick the smoke is. Late smoke round the eye, the dearest thing there is, goes from 7.8 to 4.4 on LOW and from 29 to 14 on High, a late burst to half, and the error against a picture without shortcuts stays the same (3.5 of 100 on LOW, 2.7 on High, with and without). It comes with this landing, for the burst too.
+So the arithmetic just reaches the limit of 2 ms when everything is at its dearest in the same instant. It broke it before (2.4 ms), and the way out is found: **thin smoke is looked through in longer steps**, up to three times, because what a step gets wrong grows with how thick the smoke is. Late smoke round the eye, the dearest thing there is, goes from 7.8 to 4.4 on LOW and from 29 to 14 on High, a late burst to half, and the error against a picture without shortcuts stays the same (3.5 of 100 on LOW, 2.7 on High, with and without). The longer steps come with the wall's landing (`landing-wall.md`), for all clouds.
 If the T4 still says no: the dust ring ends at 1 s and gun smoke at 2 s, as agreed.
 
 ## 8. Order of work

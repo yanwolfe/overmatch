@@ -391,10 +391,6 @@ impl Playback {
         self.burst = true;
     }
 
-    pub(crate) fn bursts_on(&mut self, face: Option<super::super::BurstFace>) {
-        self.burst_on = face;
-    }
-
     pub(crate) fn on_entry(
         &mut self,
         force: f64,

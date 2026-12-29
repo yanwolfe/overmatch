@@ -158,6 +158,47 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
     }
 }
 
+/// The game's damage model: a round that a weak body leaves unarmed bursts on the later face that arms
+/// it, though both are met in one crossing of one body, and is told that face. What is drawn of a shell
+/// that bursts behind a plank relies on it. Mutant: a crossing that forgets which face armed the fuze.
+/// Fixture: one body of a plank and, 0.25 m behind it, armour; a sensitivity between their forces, at
+/// the factor halfway between theirs by ratio (40 and 1000).
+#[test]
+fn a_round_bursts_on_the_later_face_that_arms_it() {
+    let mut app = slab(Vec3::new(3.0, 3.0, 0.1), PLATE, "Wood");
+    let world = app.world_mut();
+    let mut volumes = world.query::<(Entity, &BallisticVolume)>();
+    let (body, plank) = volumes.single(world).unwrap();
+    let mut armour = plank.clone();
+    armour.material = walk::VolumeMaterial::of(SubstanceRegistry::shipped_static(), "RHA").unwrap();
+    world.spawn((
+        ChildOf(body),
+        Transform::from_xyz(0.0, 0.0, -0.5),
+        Collider::cuboid(3.0, 3.0, THICKNESS),
+        CollisionLayers::new([Layer::Armor], LayerMask::ALL),
+        armour,
+    ));
+    march_tests::settle(&mut app);
+    listen(&mut app);
+    let mut inputs = burst::fixture_inputs();
+    let force = bound(march_tests::FIXTURE_88).resisting_force(SPEED, 200.0);
+    inputs.trigger = Trigger::Impact {
+        sensitivity_n: force as f32,
+    };
+    let burst =
+        burst::Burst::derived(march_tests::FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, burst);
+    advance(&mut app);
+    let (at, ..) = burst_mark(&app, shell);
+    let face = PLATE.z - 0.5 + 0.5 * THICKNESS;
+    assert!((at.z - face).abs() < 1e-3, "on the armour's face, not {at}");
+    let told = Some(face_of("RHA", Vec3::Z));
+    assert_eq!(
+        app.world().resource::<Heard>().bursts,
+        [(at, burst.blast, told)]
+    );
+}
+
 /// What a view and the network hear of a round.
 #[derive(Resource, Default)]
 struct Heard {
@@ -190,8 +231,8 @@ fn listen(app: &mut App) {
 /// the way and the speed the round arrives with, and the blast it sets off there, which throw the earth.
 /// What is drawn of an explosive round relies on it. Mutants: a path that leaves the burst out; a burst
 /// published after the stop it belongs to; a nose piece that keeps the round's style, or its burst; a
-/// strike that tells the rest after the stop, or no blast; a face kept from an earlier crossing; a copy that draws an outcome, or retires,
-/// before the ones ahead of it have arrived.
+/// strike that tells the rest after the stop, or no blast; a face kept from an earlier crossing; a copy
+/// that draws an outcome, or retires, before the ones ahead of it have arrived.
 /// Fixture: a slab whose upper face lies 2 m over flat ground, struck from above, and the ground
 /// beside it.
 #[test]

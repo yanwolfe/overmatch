@@ -1902,8 +1902,7 @@ pub(crate) struct Entry {
     pub(crate) force: f64,
     /// The tank it belongs to.
     pub(crate) owner: Option<Entity>,
-    /// None where the faces the disc meets look away from each other and leave no mean normal.
-    pub(crate) face: Option<super::BurstFace>,
+    pub(crate) face: super::BurstFace,
 }
 
 /// The game's damage model: the resisting force the struck body puts on `round` at first contact;
@@ -1911,7 +1910,8 @@ pub(crate) struct Entry {
 /// The force is the disc mean of the entrance walk's first occupied encounter, with the crossing's
 /// capacity/slope work share and the advance's union law for each sample's factor
 /// ([`super::mechanism::overlap_factor`]), so a rim sample off the body pulls the mean down. `None` when
-/// the flight has no established disc or the walk meets nothing.
+/// the flight has no established disc or the walk meets nothing: faces that cancel out are a miss, as
+/// [`walk::begin`] reads them.
 pub(crate) fn entry_force(
     context: &ResolveContext<'_, '_, '_>,
     not_own: &dyn Fn(Entity) -> bool,
@@ -1938,6 +1938,9 @@ pub(crate) fn entry_force(
         return Ok(None);
     };
     let event = hand_off.read;
+    if event.entry_normal == Vec3::ZERO {
+        return Ok(None);
+    }
     let Some(encounter) = event.encounters.first() else {
         return Ok(None);
     };
@@ -1962,10 +1965,10 @@ pub(crate) fn entry_force(
     Ok(Some(Entry {
         force: round.resisting_force(flight.speed, factor) * charge,
         owner,
-        face: (event.entry_normal != Vec3::ZERO).then_some(super::BurstFace {
+        face: super::BurstFace {
             normal: event.entry_normal,
             feedback: material.feedback,
-        }),
+        },
     }))
 }
 

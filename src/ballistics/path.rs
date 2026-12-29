@@ -1021,4 +1021,39 @@ pub(super) mod tests {
         }
         assert!(!paths.has_shot(shot()));
     }
+
+    /// The game's damage model: a face a peer sends is one a cloud can be laid into, and comes with a
+    /// burst. What is drawn of a burst on a wall relies on it, and stops the game on a face without a
+    /// normal. Mutants: a face let through unread; one without its burst.
+    #[test]
+    fn a_burst_on_no_face_is_refused_at_ingress() {
+        let feedback = crate::substances::SurfaceFeedback::fixture();
+        for (normal, burst, told) in [
+            (Vec3::X, true, SanctionedInsert::Inserted),
+            (
+                Vec3::ZERO,
+                true,
+                SanctionedInsert::Refused(OutcomeError::Geometry),
+            ),
+            (
+                Vec3::NAN,
+                true,
+                SanctionedInsert::Refused(OutcomeError::Geometry),
+            ),
+            (
+                Vec3::X,
+                false,
+                SanctionedInsert::Refused(OutcomeError::Geometry),
+            ),
+        ] {
+            let mut outcome = material_path();
+            outcome.burst = burst;
+            outcome.impact = Some(PathImpact::Burst(super::super::BurstFace {
+                normal,
+                feedback,
+            }));
+            let mut paths = SanctionedShots::default();
+            assert_eq!(paths.insert(outcome), told, "{normal}, burst {burst}");
+        }
+    }
 }

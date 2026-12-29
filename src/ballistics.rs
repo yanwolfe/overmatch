@@ -3684,7 +3684,7 @@ fn decide_playback(
             .unwrap_or_else(|error| error.panic());
         let mut barrier = None;
         let mut entered = None;
-        let mut bursts_on = None;
+        let mut burst_on = None;
         let decision = if let Some(distance) = contact.take() {
             if let burst::Fuze::Unarmed(burst::Burst {
                 trigger: crate::rounds::fuze::Trigger::Impact { .. },
@@ -3705,7 +3705,7 @@ fn decide_playback(
             }
             if let Some(at) = fuze.due_within(distance) {
                 // What this face armed bursts on it; a count that began before runs out in the open.
-                bursts_on = entered.and_then(|(met, ..)| met.face);
+                burst_on = entered.map(|(met, ..)| met.face);
                 resolve::clear_path(context, admit, &shell.projectile.round, &flight, at)
                     .unwrap_or_else(|error| error.panic())
                     .decision
@@ -3797,7 +3797,7 @@ fn decide_playback(
         if let Some((met, speed, approach)) = entered {
             playing.on_entry(met.force, met.owner, speed, approach);
         }
-        playing.bursts_on(bursts_on);
+        playing.burst_on = burst_on;
         flying = playing.outgoing_body();
         let speed_left = playing.speed_left();
         out.push_back(playing);
@@ -3874,7 +3874,16 @@ fn function_on_contact(
     shell.projectile.fuze.due_within(contact)?;
     shell.projectile.met = met.owner;
     Some(burst_ahead(
-        shell, context, not_own, flight, budget, contact, moving, met.face, health, commands,
+        shell,
+        context,
+        not_own,
+        flight,
+        budget,
+        contact,
+        moving,
+        Some(met.face),
+        health,
+        commands,
     ))
 }
 
@@ -5256,7 +5265,7 @@ pub(crate) mod march_tests {
 
     /// Let Avian register the static colliders and build the spatial-query pipeline before a shell
     /// is marched against them.
-    fn settle(app: &mut App) {
+    pub(super) fn settle(app: &mut App) {
         for _ in 0..8 {
             app.update();
         }

@@ -22,7 +22,7 @@ So gravity in the simulation's box points along the wall. The film's y still mea
 
 **The simulated wall ends.** Poured against an endless wall, the cloud looked right from the front and had a flat back like a slab above the eaves from the side. So the wall stands 4 m inside the box, 3.5 m to each side of the hit and 2 m above it, with open air beyond and behind; smoke that climbs past its top rolls over. Near that top the film also thins the smoke toward the wall, unevenly, or a flat patch still showed from behind a roof.
 
-**What gives it two colours.** Soot and dust must not be mixed at the start: the shell pours soot alone, and the clods begin to shed dust 0.02 s later. With both at once the whole cloud was one flat brown.
+**What gives it two colours.** Soot and dust must not be mixed at the start: the shell pours soot alone, and the clods begin to shed dust 0.015 s later. With both at once the whole cloud was one flat brown.
 
 | The face | Film |
 |---|---|
@@ -52,11 +52,11 @@ It asks the slope of the face, never what the thing is. The 20° is a `Resolutio
 - **There is no plaster in the game** (READ: no substance, no wall, no picture of it). The page shows it, as the third wall. In the game it is one more row in `materials.ron` on the day a house wears it, and nothing here changes then.
 
 ## 4. How the player's machine learns the face
-The server walks into the body to ask whether the fuze goes off (`entry_force`, READ), so it already holds the face and its substance. It hands them on: `PathImpact` gets one more kind, *burst on a face* (normal, feedback; its place is where the path resumes), and the local event `ShellBurst` gets `face`, absent in the open and on the ground. A shell that bursts while it lies in a wall already sends its face, as a stop. About 25 bytes, once a shell (DERIVED).
+The server walks into the body to ask whether the fuze goes off (`entry_force`, READ), so it already holds the face and its substance. It hands them on: `PathImpact` gets one more kind, *burst on a face* (normal, feedback; its place is where the path resumes), and the local event `ShellBurst` gets `face`, absent in the open and on the ground. A shell that bursts while it lies in a wall already sends its face, as a stop. About 25 bytes, once a shell (DERIVED). What a substance throws rides in its surface answer, so every bounce, way through, stop and mark on a hull carries it too: 1 byte for steel, 4 for brick or wood. It stays there because the next landing, hits by material, reads it from just those.
 `PROTOCOL_REV` moves by one, after `reloading`'s 127. The blast's energy still never crosses: the player's machine has it from the round.
 
 ## 5. What is drawn
-- **Cloud**: size by the cube root of the burst's energy, as for earth. The film's box is 17.6 m wide, 19.2 m high and reaches 11 m off the wall and 4 m behind it, at the energy it was poured for.
+- **Cloud**: size by the cube root of the burst's energy, as for earth. The film's box is 17.6 m wide, 19.2 m high and reaches 11 m off the wall and 4 m behind it, at size 1 (1.75 MJ, `reference_j`); an 88 mm shell's 1.5 MJ gives 0.95 of that.
 - **Flash**: the one we have. Its middle stands off along the face's normal; today it sits in the wall and half of it is lost.
 - **Chips** by the law of the clods. They fall, and lie on the ground until the cloud is gone.
 - **Shade** under the cloud, as for earth.
@@ -66,8 +66,8 @@ The server walks into the body to ask whether the fuze goes off (`entry_force`, 
 **Nothing yet.** A shell that bursts never used it. What it draws at a wall, a small puff by `spawn_small_impact`, is for rounds that go in without bursting, and for the shell's nose, which flies on through the wall. It goes with "Hits by material", the landing after the guns. `rubble_dust.rs` stays: it belongs to what breaks.
 
 ## 7. In the module
-`Kind::Earth` becomes one kind of cloud that names its film, colours and share of dust; `film.rs` reads films by name. The guns need exactly this, so it is not done twice. The longer steps through thin smoke come now, not with the guns: late dust before a house front is where they pay. Each frame's stamp says how dense its smoke is (`dense`: half of it is thicker), and smoke thinner than 1 a metre is looked through in steps up to three times as long. MEASURED on the page: the error against a picture without shortcuts stays the same (2.7 of 100), a late cloud costs about half. The earth's burst gets them too, and its pictures are compared before and after.
-The fine lumps are damped where they stretch along a pale cloud (`0.06` becomes `0.4` in `blast_cloud.wesl`), or pale dust shows grain like wood. That touches the earth's burst too: same comparison.
+`Kind::Earth` becomes one kind of cloud that names its film, colours and share of dust; `film.rs` reads films by name. The guns need exactly this, so it is not done twice. The longer steps through thin smoke come now, not with the guns: late dust before a house front is where they pay. Each frame's stamp says how dense its smoke is (`dense`: half of it is thicker), and smoke thinner than 1 a metre is looked through in steps up to three times as long. MEASURED on the page: the error against a picture without shortcuts stays the same (2.7 of 100, gun smoke and late bursts on HIGH), a late cloud costs about half. The earth's burst gets them too, and its pictures are compared before and after.
+The fine lumps are damped where they stretch along a pale cloud, or pale dust shows grain like wood. Each film has its own damping (`Pour::fine_damped`): `0.4` for the wall, `0.06` as landed for the earth, whose grain the stronger one took away in the hosted pictures. A sharp cut-off instead of damping brought the lines back.
 Cost, MEASURED in texture reads at 1080p, 2 s after the burst: near, 8.7 million on HIGH and 2.6 on LOW, against 19.3 and 5.4 for the burst on earth; from 50 m, 2.4 and 0.7. Nothing is timed on a card yet.
 Weight: 48 MiB on the card, MEASURED. On LOW too, for now: its own level would be 5.5 MiB. I load only that if the T4 shows a 4 GB card running short.
 
@@ -92,5 +92,7 @@ Weight: 48 MiB on the card, MEASURED. On LOW too, for now: its own level would b
 | Tank behind a burst on earth | 100 | 100 | 100 | 100 | 100 | 96 | 75 | 49 | 25 | 5 % |
 
   So a house is never wholly hidden, but half of it is back only after about 5.7 s, against 5 s for the tank. For Yan to feel, not to trim. One number sets it: how fast the soot fades.
-- Dust and chip numbers are tastes. Nothing measured stands behind them.
+- Dust and chip numbers are tastes. Nothing measured stands behind them. What the chips add up to, DERIVED from the data at 1.5 MJ: 406 off brick, about 65 l (49 to 78 by the throw), 243 off wood, about 16 l. No wall loses that much today: a brick wall stands unharmed after an explosive shell, so chips fly and lie before a whole wall. How the wall breaks is another landing.
+- **A house's own shade does not reach the cloud.** A wall that looks away from the sun is dark, and the cloud on it is still lit as if the sun reached it; only hills take the sun from a cloud. In the pictures it reads as dust in the light beyond the wall's shade.
+- **Every size here is one number's** (`scale.size`), and #626 shows that number is too large for the earth. The wall follows it.
 - **The soot is near black for every shell.** How dark it was hung on the filler, which the rounds' data names. That changes the burst on earth too, so it is an issue of its own (#623).

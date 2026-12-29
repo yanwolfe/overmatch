@@ -6,7 +6,7 @@
 // cd/m2 and candela, as the sun's is in lux.
 (
     scale: (
-        reference_j: (1.75e6, Derived("the blast the film was poured for: 0.9 kg of amatol in a steel shell leaves 1.5 MJ for the air (`ballistics::burst`), and own_share of 3.1 MJ of flight is 0.27 MJ")),
+        reference_j: (1.75e6, Derived("the blast at which a film shows its true size. It was poured for the earth's: 0.9 kg of amatol in a steel shell leaves 1.5 MJ for the air (`ballistics::burst`), and own_share of 3.1 MJ of flight is 0.27 MJ. A burst on a wall adds none of its flight, so the same shell is drawn there at 0.95")),
         size: (1.0, Taste("blasts: the family's one scale, on every length of cloud, clods, shade and flash")),
     ),
     burst: (

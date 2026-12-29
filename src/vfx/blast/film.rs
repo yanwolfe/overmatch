@@ -31,8 +31,16 @@ pub(super) enum Pour {
     Wall,
 }
 
+/// What there is one of for each film is built in this order and indexed by the discriminant.
+const _: () = {
+    let mut place = 0;
+    while place < Pour::ALL.len() {
+        assert!(Pour::ALL[place] as usize == place);
+        place += 1;
+    }
+};
+
 impl Pour {
-    /// In the order of their discriminants, which index what there is one of for each.
     pub(super) const ALL: [Self; 2] = [Self::Earth, Self::Wall];
 
     /// Its script's name beside [`MAKE`], and what its files' names begin with.
@@ -40,6 +48,16 @@ impl Pour {
         match self {
             Self::Earth => "earth",
             Self::Wall => "wall",
+        }
+    }
+
+    /// Resolution: how fast the lumps finer than the film go where the cloud's surface runs away from the
+    /// eye, which draws them out into lines. A wall's cloud is smooth and pale, and shows them soonest; the
+    /// earth's is rough and would only lose its grain.
+    pub(super) fn fine_damped(self) -> f32 {
+        match self {
+            Self::Earth => 0.06,
+            Self::Wall => 0.4,
         }
     }
 
@@ -96,7 +114,7 @@ pub(super) struct Frame {
     pub(super) at_s: f32,
     /// Its box as a share of the largest.
     pub(super) grown: f32,
-    /// Per metre at the largest size: half of its smoke is thicker.
+    /// Per metre of this frame's own box: half of its smoke is thicker.
     pub(super) dense: f32,
     /// The part of its box, 0..1, that holds anything.
     pub(super) holds: (Vec3, Vec3),

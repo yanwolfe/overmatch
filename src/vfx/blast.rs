@@ -254,7 +254,7 @@ impl Blaster<'_> {
             pour,
             axes,
             rises,
-            above: (at.y - self.ground(at)).max(0.0),
+            above: (at.y - self.ground(at.xz())).max(0.0),
             burns: 1.0,
             soil,
             lifted: dust,
@@ -263,9 +263,9 @@ impl Blaster<'_> {
         (self.blasts).add(&self.time, at, size, bits, Kind::Cloud(cloud));
     }
 
-    /// The ground's height under `at`; a flat slab is told by nobody, and taken to lie there.
-    fn ground(&self, at: Vec3) -> f32 {
-        (self.ground.as_ref()).map_or(at.y, |grid| grid.height_at(at.x, at.z))
+    /// The ground's height at `xz`; the top of the flat slab is at 0.
+    fn ground(&self, xz: Vec2) -> f32 {
+        (self.ground.as_ref()).map_or(0.0, |grid| grid.height_at(xz.x, xz.y))
     }
 
     /// How much of the sun reaches a cloud of `size` past the hills. Resolution: at three heights of it.
@@ -280,7 +280,7 @@ impl Blaster<'_> {
 
     /// The lumps big enough to see one by one, the largest first.
     fn tear(&self, torn: &Torn, dice: &mut ViewRng) -> Vec<Bit> {
-        let mut bits = torn.bits(&|xz| self.ground(Vec3::new(xz.x, torn.at.y, xz.y)), dice);
+        let mut bits = torn.bits(&|xz| self.ground(xz), dice);
         bits.sort_by(|a, b| b.radius().total_cmp(&a.radius()));
         bits
     }
@@ -473,7 +473,7 @@ fn burst(
     // Its middle stands clear of the face it burst on, and of the ground; one in the air is where it is.
     let off = (burst.face.as_ref()).map_or(Vec3::ZERO, |face| *outward(face));
     let at = burst.position + off * look.height_m * size;
-    let least = blaster.ground(burst.position) + look.height_m * size;
+    let least = blaster.ground(burst.position.xz()) + look.height_m * size;
     let at = at.with_y(at.y.max(least));
     let glow = Bit {
         start: at,
@@ -660,10 +660,10 @@ mod tests {
             .collect()
     }
 
-    /// FIXTURE DATA: a shell of 1.5 MJ bursts 5 m up on a face that throws off `thrown`.
-    fn burst_on(app: &mut App, normal: Vec3, thrown: Option<ThrownOff>) {
+    /// FIXTURE DATA: a shell of 1.5 MJ bursts at `height` on a face that throws off `thrown`.
+    fn burst_on(app: &mut App, height: f32, normal: Vec3, thrown: Option<ThrownOff>) {
         app.world_mut().trigger(ShellBurst {
-            position: Vec3::Y * 5.0,
+            position: Vec3::Y * height,
             blast_j: 1.5e6,
             face: Some(BurstFace {
                 normal,
@@ -687,7 +687,12 @@ mod tests {
             let rises = (degrees as f32).to_radians();
             let normal = Vec3::new(0.6 * rises.cos(), rises.sin(), 0.8 * rises.cos());
             app.world_mut().resource_mut::<Blasts>().clear();
-            burst_on(&mut app, normal, Some(ThrownOff::fixture(255, 255, 16)));
+            burst_on(
+                &mut app,
+                5.0,
+                normal,
+                Some(ThrownOff::fixture(255, 255, 16)),
+            );
             let all = clouds(&app);
             let [cloud] = all[..] else {
                 panic!("{degrees}: {} clouds", all.len());
@@ -710,26 +715,46 @@ mod tests {
     }
 
     /// A substance decides what a burst on it throws: one that states nothing gives the flash alone, one
-    /// without dust the shell's own soot, one that is all dust its own colour, and chips by its share.
-    /// Mutants: a cloud for every face; dust in the colour of soot.
+    /// without dust the shell's own soot, one that is all dust its own colour, one between the two both by
+    /// how much of each there is, and chips by its share, in its own colour and length. Mutants: a cloud
+    /// for every face; dust in the colour of soot; soot that dust takes the place of by its bare share.
     #[test]
     fn a_burst_on_a_face_throws_what_the_substance_states() {
         let thrown = |thrown: Option<ThrownOff>| {
             let mut app = battlefield();
-            burst_on(&mut app, Vec3::X, thrown);
-            let chips = app.world().resource::<Blasts>().live[0].bits.len();
+            burst_on(&mut app, 5.0, Vec3::X, thrown);
+            let chips = app.world().resource::<Blasts>().live[0].bits.clone();
             let soil: Vec<_> = clouds(&app).iter().map(|cloud| cloud.soil).collect();
             (soil, chips)
         };
         assert_eq!(thrown(None).0, []);
-        let (soot, none) = thrown(Some(ThrownOff::fixture(0, 0, 16)));
-        assert_eq!((soot, none), (vec![look().burst.smoke_linear], 0));
+        let soot = look().burst.smoke_linear;
+        let (own, none) = thrown(Some(ThrownOff::fixture(0, 0, 16)));
+        assert_eq!((own, none.len()), (vec![soot], 0));
         let (dust, all) = thrown(Some(ThrownOff::fixture(255, 255, 16)));
-        let powder = crate::substances::SurfaceFeedback::fixture().powder_linear();
-        let own = Vec3::from(powder) * look().burst.lumps_shade;
-        assert!(dust[0].abs_diff_eq(own, 1e-6), "{dust:?} of {own}");
-        let (_, few) = thrown(Some(ThrownOff::fixture(255, 85, 16)));
-        assert!(few > 0 && 2 * few < all, "{few} of {all}");
+        let shaded = |linear: [f32; 3]| Vec3::from(linear) * look().burst.lumps_shade;
+        let struck = crate::substances::SurfaceFeedback::fixture();
+        let powder = shaded(struck.powder_linear());
+        assert!(dust[0].abs_diff_eq(powder, 1e-6), "{dust:?} of {powder}");
+        let (mixed, few) = thrown(Some(ThrownOff::fixture(51, 85, 48)));
+        // Dust fills a fifth of the cloud's room, and the shell's smoke its share of what is left.
+        let smoke = look().burst.smoke_share * 0.8;
+        let between = (powder * 0.2 + soot * smoke) / (0.2 + smoke);
+        assert!(mixed[0].abs_diff_eq(between, 1e-6), "{mixed:?}, {between}");
+        let (few_are, all_are) = (few.len(), all.len());
+        assert!(
+            few_are > 0 && 2 * few_are < all_are,
+            "{few_are} of {all_are}"
+        );
+        let (darkest, palest) = look().chips.shade;
+        for chip in few {
+            // Three times as long as wide: it reaches twice its half width past it.
+            let reaches = chip.along.length() / chip.size;
+            assert!((reaches - 2.0).abs() < 1e-3, "{reaches}");
+            let shade = chip.colour / shaded(struck.exposed_linear());
+            assert!(shade.max_element() - shade.min_element() < 1e-4, "{shade}");
+            assert!((darkest..=palest).contains(&shade.x), "{shade}");
+        }
     }
 
     /// What is thrown is as large as the cube root of what pushes it, and goes where that pushes: a
@@ -751,35 +776,41 @@ mod tests {
         assert!(way.dot(Vec3::Y) > 0.999, "{way}");
     }
 
-    /// Every clod comes down on the ground, at the time it is told to: from then on it is drawn lying
-    /// there. FIXTURE a slope of one in four. Mutant: a flight in the shader's place that lands on a
-    /// level plane leaves clods in the air downhill and under the ground uphill.
+    /// Every clod, and every chip off a wall, comes down on the ground at the time it is told to: from then
+    /// on it is drawn lying there. FIXTURE a slope of one in four. Mutants: a flight that lands on a level
+    /// plane leaves clods in the air downhill and under the ground uphill; one that ends at the height it
+    /// began leaves chips in the air before the wall.
     #[test]
-    fn every_clod_lands_on_the_ground() {
+    fn what_is_torn_off_lands_on_the_ground() {
         let half = 0.5 * FIXTURE_EXTENT.world_size_m;
         let slope = [0.0, 0.5 * half, 0.0, 0.5 * half];
-        let grid = HeightGrid::new(slope.into(), 2, FIXTURE_EXTENT);
-        let (ground, normal) = (grid.clone(), Vec3::new(-0.25, 1.0, 0.0).normalize());
+        let ground = HeightGrid::new(slope.into(), 2, FIXTURE_EXTENT);
+        let under = ground.height_at(0.0, 0.0);
         let mut app = battlefield();
-        app.insert_resource(grid);
+        app.insert_resource(ground.clone());
         let mut struck = contact(Vec3::NEG_Y, 0.0, 1.5e6);
-        struck.normal = normal;
-        struck.at.y = ground.height_at(0.0, 0.0);
+        struck.normal = Vec3::new(-0.25, 1.0, 0.0).normalize();
+        struck.at.y = under;
         throw(&mut app, struck);
+        let whole = Some(ThrownOff::fixture(255, 255, 16));
+        burst_on(&mut app, under + 5.0, Vec3::X, whole);
         let blasts = app.world().resource::<Blasts>();
-        let bits = &blasts.live[0].bits;
-        assert!(bits.len() > 100, "{}", bits.len());
-        for bit in bits.iter() {
-            let at = bit.at(bit.ends_s);
-            let off = at.y - ground.height_at(at.x, at.z);
-            assert!(off.abs() < 0.1, "{off} m off after {} s", bit.ends_s);
-            let before = bit.at(0.5 * bit.ends_s);
-            assert!(before.y > ground.height_at(before.x, before.z));
+        for (what, blast) in ["clods", "chips"].iter().zip(&blasts.live) {
+            let bits = &blast.bits;
+            assert!(bits.len() > 100, "{what}: {}", bits.len());
+            for bit in bits {
+                let at = bit.at(bit.ends_s);
+                let off = at.y - ground.height_at(at.x, at.z);
+                let after = bit.ends_s;
+                assert!(off.abs() < 0.1, "{what}: {off} m off after {after} s");
+                let before = bit.at(0.5 * after);
+                assert!(before.y > ground.height_at(before.x, before.z), "{what}");
+            }
+            assert!(
+                bits.is_sorted_by(|a, b| a.radius() >= b.radius()),
+                "{what}: a prefix is the large ones"
+            );
         }
-        assert!(
-            bits.is_sorted_by(|a, b| a.radius() >= b.radius()),
-            "a prefix is the large ones"
-        );
     }
 
     /// The ground's own share sets how many clods fly. Mutant: a count that leaves `lifted` out.
