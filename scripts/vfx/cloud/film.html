@@ -15,7 +15,7 @@ const { card, box, film, bytes } = await import("./fluid.js");
 const { CELLS, CELL_M, FACE, FILM, SEEN, step, air, clods } =
     await import(`./${new URLSearchParams(location.search).get("pour")}.js`);
 const { device, name } = await card();
-const { voxels, across, times, size, foot, at, thickest, brightest } = FILM;
+const { voxels, across, times, size, foot, at, thickest, brightest, shown } = FILM;
 const down = Math.ceil(times.length / across);
 const thrown = clods();
 
@@ -83,5 +83,7 @@ await send("now", await bytes(device, now.fine, now.fine));
 await send("next", await bytes(device, next.fine, next.fine));
 await send("high", await bytes(device, now.high, now.high));
 await send("low", await bytes(device, now.low, now.low));
-await send("about", JSON.stringify({ card: name, voxels, across, down, times, size, foot, thickest, brightest, grown }));
+await send("about", JSON.stringify({ card: name, voxels, across, down, foot, grown,
+    times: times.map((t) => t * Math.sqrt(shown)), size: size.map((side) => side * shown),
+    thickest: thickest / shown, brightest: brightest / shown }));
 </script>

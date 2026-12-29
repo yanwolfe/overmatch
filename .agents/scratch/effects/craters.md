@@ -6,7 +6,7 @@ Subject: the game's visual effects only (#626); nothing here changes game state.
 1. **Lumps:** we throw 2.4 m³. The crater of our 0.9 kg holds 0.03 m³ if it bursts on top of the ground and about 0.1 m³ if it bursts with its back level with it. That is 25 to 80 times too much.
 2. **Cloud:** ours stands 15 to 18 m high after 2.5 s. Eight filmed 105 mm shells, with two and a half times our filler, stood 3 to 8 m high after 3 s. By the cube root ours should stand 2 to 6 m. That is about four times too high.
 
-**Chosen by the owner on 29 December, on the page of section 6:** true size, with the jets, no factor on top ("it feels plenty powerful").
+**Chosen by the owner on 29 December, on the page of section 6:** true size, with the jets, no factor on top ("it feels plenty powerful"). How it went into the game: `landing-size.md`.
 
 ## 1. The crater
 READ, 39 measured craters, Fort Carson 1983, dry clay-like prairie soil ([Results of Dust Obscuration Tests, tables 3 to 5](https://archive.org/details/DTIC_ADA169267)). Bare charges, m³ of crater for each kg of TNT's worth:

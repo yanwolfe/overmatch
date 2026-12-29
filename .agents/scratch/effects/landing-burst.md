@@ -2,6 +2,8 @@
 
 Subject: the game's visual effects only; nothing here changes game state (ADR-0014) or grows with distance (ADR-0023). By `effects`, 2026-12-28. The look is settled (`tmp/art/effects/index.html`); this says how it gets in. READ means read in a source, not run. Brought up to what was built on 2026-12-29.
 
+**Since then:** size, the lumps, the shade and the earth's film are as `landing-size.md` says; what is said of them here is how they landed first.
+
 **Answer.**
 1. One module, `src/vfx/blast.rs`, with one door: *this contact, here, this much energy, this ground, now*. Everything drawn follows from the time since. Guns and hits later add a kind of blast and a film, no second way in.
 2. It takes with it every layer of today's earth splash except the scar: 30 data rows and about 230 lines. The solid shot's strike on earth comes along, as the same earth without fire (decided by `overmatch`, 2026-12-28).

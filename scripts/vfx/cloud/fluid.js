@@ -290,9 +290,11 @@ fn beside(cell: vec3i, step: vec3i) -> f32 {
     return select(textureLoad(pressures, cell + step, 0).x, 0.0, outside(cell + step));
 }`;
 
+// One Jacobi step with Chebyshev's weight on it: `result` holds the pressures of the step before the last.
 const RELAX = NOW + PRESSURE + /*wgsl*/ `
 @group(0) @binding(2) var divergences: texture_3d<f32>;
-@group(0) @binding(3) var result: texture_storage_3d<r32float, write>;
+@group(0) @binding(3) var<uniform> weight: vec4f;
+@group(0) @binding(4) var result: texture_storage_3d<r32float, read_write>;
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     let cell = vec3i(id);
@@ -300,7 +302,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let around = beside(cell, ${X}) + beside(cell, -${X}) + beside(cell, ${Y}) + beside(cell, -${Y})
         + beside(cell, ${Z}) + beside(cell, -${Z});
     let here = textureLoad(divergences, id, 0).x * now.cell_m * now.cell_m;
-    textureStore(result, id, vec4f((around - here) / 6.0, 0.0, 0.0, 0.0));
+    let earlier = textureLoad(result, id).x;
+    textureStore(result, id, vec4f(mix(earlier, (around - here) / 6.0, weight.x), 0.0, 0.0, 0.0));
 }`;
 
 const PROJECT = NOW + PRESSURE + /*wgsl*/ `
@@ -461,6 +464,8 @@ export async function card() {
     return { device, name: `${adapter.info.vendor} ${adapter.info.architecture}` };
 }
 
+/// Resolution: what may be left of a wave of pressure after a step's Jacobi steps.
+const UNRELAXED = 0.05;
 const TILES = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
 const volume = (device, size, format, usage = TILES) =>
     device.createTexture({ size, format, dimension: "3d", usage });
@@ -503,6 +508,17 @@ export function box(device, cells, cell_m, face, clods) {
         pass.dispatchWorkgroups(...groups);
         pass.end();
     };
+    // Plain Jacobi steps hardly touch the widest waves of pressure. What is left of them pushes the air in the
+    // next step as a spring would, and the whole cloud swells and shrinks. Chebyshev's weights for so many
+    // steps bring all waves those can reach down to a share of `UNRELAXED`, and wider ones as far as they can;
+    // weights for wider waves than that would turn some round, which drives the air instead of calming it.
+    const weights = new Map();
+    const weighed = (steps) => {
+        const reach = 1 / Math.cosh(Math.acosh(1 / UNRELAXED) / steps);
+        const each = [1];
+        for (let last = 2; each.length < steps;) each.push(last = 1 / (1 - (reach * reach * last) / 4));
+        return each.map((weight) => buffer(new Float32Array([weight, 0, 0, 0]), UNIFORM));
+    };
     let t = 0;
     const set = (air, dt) => {
         const none = { at: [0, 0, 0], radius: 0.001, speed: [0, 0, 0], spread: 0, pours: [0, 0, 0, 0],
@@ -533,8 +549,9 @@ export function box(device, cells, cell_m, face, clods) {
             run(encoder, pushes, [speed, matter, whirl, shed, speed_next, matter_next]);
             [speed, speed_next, matter, matter_next] = [speed_next, speed, matter_next, matter];
             run(encoder, diverges, [speed, divergence]);
-            for (let i = 0; i < air.relaxed; i++) {
-                run(encoder, relaxes, [pressure, divergence, pressure_next]);
+            if (!weights.has(air.relaxed)) weights.set(air.relaxed, weighed(air.relaxed));
+            for (const weight of weights.get(air.relaxed)) {
+                run(encoder, relaxes, [pressure, divergence, weight, pressure_next]);
                 [pressure, pressure_next] = [pressure_next, pressure];
             }
             run(encoder, projects, [pressure, speed, speed_next]);

@@ -24,6 +24,8 @@ export const FILM = {
     // What a voxel's full value stands for at the largest size, per metre.
     thickest: 14,
     brightest: 40,
+    // As in `earth.js`. No burst on a wall was found measured, so by the share the earth's cloud took.
+    shown: 0.46,
 };
 /// How much light a metre of full smoke or soil stops, and how brightly a metre of fire glows.
 export const SEEN = { smoke: 3.0, soil: 3.4, glow: 2.4 };
@@ -52,8 +54,8 @@ export const air = (t) => ({
     lost_at_sides: 6,
     // Black soot and pale dust stay two colours only if the dust comes once the soot has left the wall.
     sheds_from: 0.015,
-    // Resolution: Jacobi steps; more while the source swells.
-    relaxed: t < 0.05 ? 90 : 36,
+    // Resolution: with twice as many no sum over the cloud moves by a hundredth (MEASURED on the earth's).
+    relaxed: 100,
     source: t < 0.006
         ? { at: FOOT, radius: 0.48, speed: [0, 60, 0], spread: 60, pours: [24000, 0, 2300, 700],
             swells: 3000, uneven: 0.85, grip: 420 }
@@ -64,7 +66,8 @@ export const air = (t) => ({
 export const clods = () => thrown({
     foot: FOOT,
     seed: 951280,
-    fingers: { count: 38, clods: 395, speed: 46, flat: 1.0, mass: 27, drag: [0.1, 0.42] },
+    fingers: { count: 38, clods: 395, speed: 46, steepest: 1.56, flat: 1.0, bend: 0.75, held: 2.6, mass: 27,
+        drag: [0.1, 0.42] },
     skirt: 3600,
     streams: { count: 15, clods: 800, speed: 34 },
 });

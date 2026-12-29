@@ -68,11 +68,11 @@ const PICTURE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 /// Resolution: a ball's shade is drawn this many radii off its axis, where it takes less than a hundredth.
 const SHADE_REACHES: f32 = 1.7;
 
-/// Resolution: what a step gets wrong grows with how thick the smoke is, so thinner smoke than this, per
-/// metre of a cloud of size 1, is looked through in longer steps, up to so many times as long. MEASURED on
-/// the design's page, High, gun smoke and late bursts: the mean error of lightness against a picture without
+/// Resolution: what a step gets wrong grows with how much smoke it crosses, so a cloud with less than this
+/// to a voxel of its film is looked through in longer steps, up to so many times as long. MEASURED on the
+/// design's page, High, gun smoke and late bursts: the mean error of lightness against a picture without
 /// shortcuts is 2.7 of 100 with them and without, and a late cloud costs half the readings.
-const LONGER_UNDER_PER_M: f32 = 1.0;
+const LONGER_UNDER: f32 = 0.21;
 const LONGEST_STEP: f32 = 3.0;
 
 /// Resolution: what a level of [`SmokeDetail`] costs less than the best one.
@@ -92,7 +92,7 @@ impl From<SmokeDetail> for Detail {
             SmokeDetail::Low => Self {
                 shrink: 3,
                 level: 1,
-                least_clod_m: 0.03,
+                least_clod_m: 0.01,
             },
             SmokeDetail::High => Self {
                 shrink: 2,
@@ -163,8 +163,8 @@ struct Drawn {
     pours: Vec<Pour>,
     shades: Sent<Shade>,
     bits: Sent<Thrown>,
-    /// Beside each of `bits`: whose they are, whether they glow, and how many are drawn.
-    thrown: Vec<(u64, bool, u32)>,
+    /// Beside each of `bits`: whose they are, the step that draws them, and how many are drawn.
+    thrown: Vec<(u64, Step, u32)>,
     /// What each blast throws, sent to the card once.
     stored: HashMap<u64, StorageBuffer<Vec<Bit>>>,
 }
@@ -273,7 +273,7 @@ struct Shade {
 struct Thrown {
     age_s: f32,
     shutter_s: f32,
-    lying: f32,
+    left: f32,
     gravity: f32,
     keeps: f32,
     soft: Vec2,
@@ -311,7 +311,7 @@ impl Thrown {
         Self {
             age_s,
             shutter_s: look.bits.shutter_s,
-            lying: 0.0,
+            left: 0.0,
             gravity: gravity_mps2(),
             keeps: look.flash.splinter_keeps,
             soft: look.bits.soft.into(),
@@ -429,7 +429,8 @@ impl Cloud {
             longer: if frame < film.burning as usize {
                 1.0
             } else {
-                (LONGER_UNDER_PER_M / (dense * share * left)).clamp(1.0, LONGEST_STEP)
+                let voxel_m = film.size_m.x / film.voxels.0 as f32;
+                (LONGER_UNDER / (dense * share * left * voxel_m)).clamp(1.0, LONGEST_STEP)
             },
         }
     }
@@ -463,8 +464,8 @@ fn drift(size: f32, age: f32) -> Vec3 {
     look.wind_mps * (age - look.drifts_after_s * size.sqrt()).max(0.0)
 }
 
-/// The shade of a cloud: its foot and its head as two balls.
-fn shades(blast: &Blast, filmed: &Filmed, age: f32) -> [Shade; 2] {
+/// The shade of a cloud: its foot and its head as two balls, which grow with the film's box.
+fn shades(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> [Shade; 2] {
     let (stands, _) = look().stands(filmed.pour);
     let (look, light, size) = (&look().shade, light(), blast.size);
     let t = age / size.sqrt();
@@ -473,14 +474,12 @@ fn shades(blast: &Blast, filmed: &Filmed, age: f32) -> [Shade; 2] {
     // Of the ground's light it takes the sun's share alone.
     let sun = (light.sun * filmed.sunlit * light.toward_sun.y).element_sum();
     let of_sun = sun / (sun + light.sky[2].element_sum());
-    let wider = 1.0 - (-t / look.widens_s).exp();
-    [
-        (look.low, look.rises_m.0, look.widens_m.0),
-        (look.high, look.rises_m.1, look.widens_m.1),
-    ]
-    .map(|(ball, rises, widens)| {
-        let height = (ball.x + rises * (t / look.rises_s).min(1.0)) * size;
-        let radius = (ball.y + widens * wider) * size;
+    let (frame, toward_next) = film.at(t);
+    let (now, next) = (film.frames[frame].grown, film.frames[frame + 1].grown);
+    let whole = film.size_m * (now + (next - now) * toward_next) * size;
+    [look.low, look.high].map(|ball| {
+        let height = ball.x * whole.y * (1.0 - film.foot.y);
+        let radius = ball.y * 0.5 * whole.x;
         Shade {
             at: blast.at + drift(size, age) + filmed.rises * height,
             radius,
@@ -520,24 +519,35 @@ fn extract(
         drawn.places.push(blast.at);
         let mut thrown = Thrown::of(age);
         let mut count = blast.bits.len();
-        if let Kind::Cloud(filmed) = &blast.kind {
-            let cloud = Cloud::of(blast, filmed, age, &drawn.films[filmed.pour as usize]);
-            let shades = shades(blast, filmed, age);
-            drawn.filled.push(cloud.fills());
-            drawn.filled.extend(shades.iter().map(Shade::fills));
-            drawn.clouds.all.push(cloud);
-            drawn.pours.push(filmed.pour);
-            drawn.shades.all.extend(shades);
-            thrown.sun *= filmed.sunlit;
-            thrown.keeps = look().bits.keeps;
-            // What lies on the ground sinks into it over the cloud's last second.
-            thrown.lying = 1.0 - ramp(blast.stands_s() - 1.0, blast.stands_s(), age);
-            count = (blast.bits).partition_point(|bit| bit.radius() >= drawn.detail.least_clod_m);
-        }
+        let step = match &blast.kind {
+            Kind::Cloud(filmed) => {
+                let film = &drawn.films[filmed.pour as usize];
+                let cloud = Cloud::of(blast, filmed, age, film);
+                let shades = shades(blast, filmed, age, film);
+                drawn.filled.push(cloud.fills());
+                drawn.filled.extend(shades.iter().map(Shade::fills));
+                drawn.clouds.all.push(cloud);
+                drawn.pours.push(filmed.pour);
+                drawn.shades.all.extend(shades);
+                thrown.sun *= filmed.sunlit;
+                thrown.keeps = look().bits.keeps;
+                // What lies on the ground sinks into it over the cloud's last second.
+                thrown.left = 1.0 - ramp(blast.stands_s() - 1.0, blast.stands_s(), age);
+                count =
+                    (blast.bits).partition_point(|bit| bit.radius() >= drawn.detail.least_clod_m);
+                Step::Clods
+            }
+            Kind::Jets { sunlit } => {
+                thrown.sun *= *sunlit;
+                let (from, to) = look().jets.fades_s;
+                thrown.left = 1.0 - ramp(from, to, age / blast.size.sqrt());
+                Step::Jets
+            }
+            Kind::Flash => Step::Embers,
+        };
         if count > 0 {
-            let glows = matches!(blast.kind, Kind::Flash);
             drawn.bits.all.push(thrown);
-            drawn.thrown.push((blast.name, glows, count as u32));
+            drawn.thrown.push((blast.name, step, count as u32));
             (drawn.stored.entry(blast.name)).or_insert_with(|| blast.bits.clone().into());
         }
     }
@@ -558,14 +568,22 @@ enum Step {
     Look,
     LayOver,
     Clods,
+    Jets,
     Embers,
+}
+
+impl Step {
+    /// Whether it draws a blast's bits, and not a cloud.
+    fn one_by_one(self) -> bool {
+        matches!(self, Self::Clods | Self::Jets | Self::Embers)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
     step: Step,
     shrink: u32,
-    /// The view's own, which the last three steps draw into and all read the depth of.
+    /// The view's own, which all but the first two steps draw into and all read the depth of.
     samples: u32,
     onto: TextureFormat,
 }
@@ -670,6 +688,7 @@ impl SpecializedRenderPipeline for Passes {
             Step::Look => ("blast_look", Some("LOOK"), "look_box", "look"),
             Step::LayOver => ("blast_lay_over", Some("LAY_OVER"), "everywhere", "lay_over"),
             Step::Clods => ("blast_clods", None, "clod", "earth"),
+            Step::Jets => ("blast_jets", None, "jet", "dust"),
             Step::Embers => ("blast_embers", None, "ember", "fire"),
         };
         let mut layout = vec![scene_layout(key.samples > 1)];
@@ -677,10 +696,10 @@ impl SpecializedRenderPipeline for Passes {
             Step::Shade => layout.push(one_layout::<Shade>("blast_shade")),
             Step::Look => layout.extend([one_layout::<Cloud>("blast_cloud"), film_layout()]),
             Step::LayOver => layout.push(picture_layout()),
-            Step::Clods | Step::Embers => layout.push(bits_layout()),
+            Step::Clods | Step::Jets | Step::Embers => layout.push(bits_layout()),
         }
         let into_picture = matches!(key.step, Step::Shade | Step::Look);
-        let one_by_one = matches!(key.step, Step::Clods | Step::Embers);
+        let one_by_one = key.step.one_by_one();
         let mut shader_defs: Vec<ShaderDefVal> = define.map(Into::into).into_iter().collect();
         if key.samples > 1 && !one_by_one {
             shader_defs.push("MULTISAMPLED".into());
@@ -756,6 +775,7 @@ struct Pipelines {
     look: CachedRenderPipelineId,
     lay_over: CachedRenderPipelineId,
     clods: CachedRenderPipelineId,
+    jets: CachedRenderPipelineId,
     embers: CachedRenderPipelineId,
 }
 
@@ -832,6 +852,7 @@ fn queue(
             look: ask(Step::Look, shrink),
             lay_over: ask(Step::LayOver, shrink),
             clods: ask(Step::Clods, 1),
+            jets: ask(Step::Jets, 1),
             embers: ask(Step::Embers, 1),
         };
         let lay_over = asked.lay_over;
@@ -1072,7 +1093,7 @@ fn look_through(
     time_span.end(ctx.command_encoder());
 }
 
-/// One view's blasts: the clods, the picture of the clouds over them, and what glows over that.
+/// One view's blasts: the clods and jets, the picture of the clouds over them, and what glows over that.
 struct LayOver;
 
 impl RenderCommand<Transparent3d> for LayOver {
@@ -1089,36 +1110,38 @@ impl RenderCommand<Transparent3d> for LayOver {
     ) -> RenderCommandResult {
         let (cache, drawn) = (cache.into_inner(), drawn.into_inner());
         let ready = |id| ready_pipeline(cache.get_render_pipeline_state(id), "blast");
-        let (Some(clods), Some(lay_over), Some(embers)) = (
+        let (Some(clods), Some(jets), Some(lay_over), Some(embers)) = (
             ready(pipelines.clods),
+            ready(pipelines.jets),
             ready(pipelines.lay_over),
             ready(pipelines.embers),
         ) else {
             return RenderCommandResult::Skip; // The shaders have not loaded yet.
         };
         pass.set_bind_group(0, &groups.scene, &[view_at.offset]);
-        draw_bits(pass, clods, (groups, drawn), false);
+        draw_bits(pass, clods, (groups, drawn), Step::Clods);
+        draw_bits(pass, jets, (groups, drawn), Step::Jets);
         if let Some(clouds) = &groups.clouds {
             pass.set_render_pipeline(lay_over);
             pass.set_bind_group(1, &clouds.picture, &[]);
             pass.draw(0..3, 0..1);
         }
-        draw_bits(pass, embers, (groups, drawn), true);
+        draw_bits(pass, embers, (groups, drawn), Step::Embers);
         RenderCommandResult::Success
     }
 }
 
-/// All the clods, or all that glows.
+/// All that `step` draws.
 fn draw_bits<'w>(
     pass: &mut TrackedRenderPass<'w>,
     pipeline: &'w RenderPipeline,
     (groups, drawn): (&'w Groups, &'w Drawn),
-    glowing: bool,
+    step: Step,
 ) {
     pass.set_render_pipeline(pipeline);
     let all = groups.bits.iter().zip(&drawn.thrown);
-    for ((group, (_, glows, count)), offset) in all.zip(&drawn.bits.offsets) {
-        if *glows == glowing {
+    for ((group, (_, of, count)), offset) in all.zip(&drawn.bits.offsets) {
+        if *of == step {
             pass.set_bind_group(1, group, &[*offset]);
             pass.draw(0..4, 0..*count);
         }
@@ -1128,6 +1151,7 @@ fn draw_bits<'w>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vfx::blast::STILL;
     use crate::vfx::gpu_layout_tests::{rust_lanes, shader, wgsl_lanes};
 
     /// The names of a shader's struct, and its size by WGSL's own rules for a uniform.
@@ -1173,26 +1197,16 @@ mod tests {
             kind: Kind::Flash,
         };
         let cloud = Cloud::of(&blast, &filmed, 1.0, &film);
-        let [shade, _] = shades(&blast, &filmed, 1.0);
+        let [shade, _] = shades(&blast, &filmed, 1.0, &film);
         let shared = SharedLook::of(Pour::Earth, &film, &SmokeDetail::High.into());
         let thrown = Thrown::of(1.0);
-        let bit = Bit {
-            start: Vec3::ZERO,
-            size: 1.0,
-            velocity: Vec3::ZERO,
-            drag: 1.0,
-            colour: Vec3::ONE,
-            ends_s: 1.0,
-            along: Vec3::ZERO,
-            tumbles: 0.0,
-        };
         let (clouds, bits) = ("blast_cloud.wesl", "blast_bits.wesl");
         for (rust, size, file, name) in [
             (rust_lanes(&cloud), Cloud::min_size(), clouds, "Cloud"),
             (rust_lanes(&shared), SharedLook::min_size(), clouds, "Film"),
             (rust_lanes(&shade), Shade::min_size(), clouds, "Shade"),
             (rust_lanes(&thrown), Thrown::min_size(), bits, "Thrown"),
-            (rust_lanes(&bit), Bit::min_size(), bits, "Bit"),
+            (rust_lanes(&STILL), Bit::min_size(), bits, "Bit"),
         ] {
             assert_eq!((rust, size.get()), wgsl(file, name), "{file}: {name}");
         }

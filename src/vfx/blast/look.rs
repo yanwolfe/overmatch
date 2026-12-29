@@ -49,10 +49,46 @@ look_table! { pub(super) ClodLook {
     speed_mps: (f32, f32) => sampled_pair,
     slower: (f32, f32) => sampled_pair,
     spread_rad: (f32, f32) => positive_pair,
-    radius_m: (f32, f32) => sampled_pair,
+    holds_m3: f32 => positive,
+    smallest: f32 => positive_fraction,
     rarer: f32 => positive,
     drag_per_s: (f32, f32) => positive_pair,
     foot_m: f32 => positive,
+    shade: (f32, f32) => sampled_pair,
+}}
+
+impl ClodLook {
+    /// A clod's radius as a share of the largest one's, by `chance` of 0..1.
+    pub(super) fn sized(&self, chance: f32) -> f32 {
+        self.smallest + (1.0 - self.smallest) * chance.powf(self.rarer)
+    }
+
+    /// The radius of the largest, m: with so many of these sizes all of them together are `holds_m3`.
+    pub(super) fn largest_m(&self) -> f32 {
+        let count = self.fingers as f32 * 0.5 * (self.in_finger.0 + self.in_finger.1);
+        // The mean of the cube of `sized`.
+        let (least, more, p) = (self.smallest, 1.0 - self.smallest, self.rarer);
+        let mean = least.powi(3)
+            + 3.0 * least.powi(2) * more / (p + 1.0)
+            + 3.0 * least * more.powi(2) / (2.0 * p + 1.0)
+            + more.powi(3) / (3.0 * p + 1.0);
+        (self.holds_m3 / (count * mean * 4.0 / 3.0 * std::f32::consts::PI)).cbrt()
+    }
+}
+
+look_table! { pub(super) JetLook {
+    count: u32 => finite,
+    rises_rad: (f32, f32) => positive_pair,
+    rises_between_rad: (f32, f32) => sampled_pair,
+    reach_m: (f32, f32) => sampled_pair,
+    rarer: f32 => positive,
+    stops_per_s: (f32, f32) => sampled_pair,
+    foot_m: f32 => positive,
+    tip_m: f32 => positive,
+    wider: (f32, f32) => sampled_pair,
+    widens_mps: (f32, f32) => positive_pair,
+    hides_m: f32 => positive,
+    fades_s: (f32, f32) => sampled_pair,
     shade: (f32, f32) => sampled_pair,
 }}
 
@@ -85,14 +121,11 @@ look_table! { pub(super) FlashLook {
     splinter_keeps: f32 => fraction,
 }}
 
-// A ball: height m, radius m, the most it takes of the sun.
+// A ball: how high its middle stands, a share of the cloud's height; its radius, a share of half the
+// cloud's width; the most it takes of the sun.
 look_table! { pub(super) ShadeLook {
-    low: Vec3 => positive_vec3,
-    high: Vec3 => positive_vec3,
-    rises_m: (f32, f32) => positive_pair,
-    rises_s: f32 => positive,
-    widens_m: (f32, f32) => positive_pair,
-    widens_s: f32 => positive,
+    low: Vec3 => fraction_vec3,
+    high: Vec3 => fraction_vec3,
     thins_from: f32 => fraction,
     comes_s: (f32, f32) => sampled_pair,
 }}
@@ -130,6 +163,7 @@ pub(super) struct BlastLook {
     pub(super) wall: WallLook,
     pub(super) clods: ClodLook,
     pub(super) chips: ClodLook,
+    pub(super) jets: JetLook,
     pub(super) bits: BitLook,
     pub(super) flash: FlashLook,
     pub(super) shade: ShadeLook,

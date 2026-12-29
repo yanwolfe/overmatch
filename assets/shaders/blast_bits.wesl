@@ -1,6 +1,7 @@
-// What a blast throws one by one (src/vfx/blast.rs): clods and chips, and what glows by itself, a splinter
-// or the flash. Each is one quad toward the eye, as long as it is itself or, if it is round, as it moves
-// while the shutter is open. Its place follows from its age alone, so nothing is stepped or stored.
+// What a blast throws one by one (src/vfx/blast.rs): clods and chips, jets of dust in pieces, and what glows
+// by itself, a splinter or the flash. Each is one quad toward the eye, as long as it is itself or, if it is
+// round, as it moves while the shutter is open. Its place follows from its age alone, so nothing is stepped
+// or stored.
 
 import bevy_render::view::View;
 
@@ -13,20 +14,24 @@ struct Bit {
     drag: f32,
     // A clod's own, linear; what a glowing bit sends the eye, cd/m2.
     colour: vec3<f32>,
-    // When a clod lands or a glowing bit has burnt out, s.
+    // When a clod lands, a jet is gone or a glowing bit has burnt out, s.
     ends_s: f32,
-    // How much farther than its width it reaches from its middle, m, and how fast it tumbles end over end
-    // toward the way it flies, rad/s.
+    // How much farther than its width it reaches from its middle, m, a piece of a jet once that has gone all
+    // its way; and how fast it tumbles end over end toward the way it flies, rad/s.
     along: vec3<f32>,
     tumbles: f32,
+    // How fast half the width of a jet grows, m/s, and at what half width it hides two thirds of what is
+    // behind it, m.
+    widens: f32,
+    hides_m: f32,
 }
 
 struct Thrown {
     age_s: f32,
     // How long the shutter stands open, s.
     shutter_s: f32,
-    // How much of a landed clod still shows, 0..1.
-    lying: f32,
+    // How much of a landed clod, or of a jet, still shows, 0..1.
+    left: f32,
     gravity: f32,
     // How much of its cover or light one keeps that is drawn long, beside what its length thins.
     keeps: f32,
@@ -112,12 +117,12 @@ fn drawn(vertex: u32, bit: Bit, place: vec3<f32>, velocity: vec3<f32>, along: ve
 fn clod(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Seen {
     let bit = bits[instance];
     let lies = thrown.age_s >= bit.ends_s;
-    if lies && thrown.lying <= 0.0 {
+    if lies && thrown.left <= 0.0 {
         return unseen();
     }
     let now = flight(bit, min(thrown.age_s, bit.ends_s));
     // One that has landed lies half in the ground, and sinks into it at the end.
-    let place = now.place + select(vec3<f32>(0.0), vec3<f32>(0.0, (thrown.lying - 1.0) * bit.size, 0.0), lies);
+    let place = now.place + select(vec3<f32>(0.0), vec3<f32>(0.0, (thrown.left - 1.0) * bit.size, 0.0), lies);
     let turned = bit.tumbles * min(thrown.age_s, bit.ends_s);
     let along = bit.along * cos(turned) + normalize(now.velocity) * length(bit.along) * sin(turned);
     return drawn(vertex, bit, place, select(now.velocity, vec3<f32>(0.0), lies),
@@ -143,6 +148,35 @@ fn earth(in: Seen) -> @location(0) vec4<f32> {
     var light = thrown.sun * max(dot(faces, thrown.toward_sun), 0.0);
     for (var axis = 0; axis < 3; axis++) {
         light += share[axis] * select(thrown.sky_low[axis].rgb, thrown.sky_high[axis].rgb, faces[axis] > 0.0);
+    }
+    return vec4<f32>(in.colour.rgb * light * view.exposure, 1.0) * cover;
+}
+
+// A piece of a jet. The jet grows out of its foot, so a piece is as long as its share of the way gone.
+@vertex
+fn jet(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Seen {
+    let bit = bits[instance];
+    var wider = bit;
+    wider.size += bit.widens * thrown.age_s;
+    let along = bit.along * (1.0 - exp(-bit.drag * thrown.age_s));
+    var seen = drawn(vertex, wider, flight(bit, thrown.age_s).place, vec3<f32>(0.0), along, bit.colour);
+    // The same dust over more width hides less.
+    seen.colour.a *= thrown.left * (1.0 - exp(-bit.hides_m / wider.size));
+    seen.soft = thrown.soft.x + thrown.soft.y * seen.longer / (seen.longer + 1.0);
+    return seen;
+}
+
+@fragment
+fn dust(in: Seen) -> @location(0) vec4<f32> {
+    let past = max(abs(in.across.x) - in.longer, 0.0);
+    let cover = smoothstep(1.0, 1.0 - in.soft, length(vec2<f32>(past, in.across.y))) * in.colour.a;
+    if cover < 0.01 {
+        discard;
+    }
+    // Dust has no faces: it takes the light of all sides alike, and of the sun's what a ball does.
+    var light = thrown.sun * 0.25;
+    for (var axis = 0; axis < 3; axis++) {
+        light += (thrown.sky_low[axis].rgb + thrown.sky_high[axis].rgb) / 6.0;
     }
     return vec4<f32>(in.colour.rgb * light * view.exposure, 1.0) * cover;
 }

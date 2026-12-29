@@ -1,8 +1,9 @@
 // What a burst throws: clods, eight numbers each: place, mass, speed, drag per metre. Metres, seconds.
 
-/// `foot` is where they start. Most fly in `fingers`, each a string of clods of all sizes, the steeper the
-/// faster, and up to `flat` rad off straight up. A `skirt` stands low round the foot, and `streams` run out
-/// from it along the face. Drags are the least and how much more there may be.
+/// `foot` is where they start. Most fly in `fingers`, each a string of clods of all sizes. One rises at
+/// `steepest` rad or up to `flat` less, the higher `bend` the nearer to the steepest, and a flat one is the
+/// slower by the power `held`. A `skirt` stands low round the foot, and `streams` run out from it along the
+/// face. Drags are the least and how much more there may be.
 export function thrown({ foot: [x, y, z], seed, fingers, skirt, streams }) {
     const chance = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const either = () => chance() * 2 - 1;
@@ -14,8 +15,8 @@ export function thrown({ foot: [x, y, z], seed, fingers, skirt, streams }) {
         drag);
     for (let finger = 0; finger < fingers.count; finger++) {
         const round = chance() * 6.2832;
-        const up = Math.min(1.55, 1.56 - fingers.flat * chance() ** 0.75 - 0.05 * chance());
-        const speed = fingers.speed * (0.35 + 0.75 * chance()) * Math.sin(up) ** 2.6;
+        const up = Math.min(1.55, fingers.steepest - fingers.flat * chance() ** fingers.bend - 0.05 * chance());
+        const speed = fingers.speed * (0.35 + 0.75 * chance()) * Math.sin(up) ** fingers.held;
         const wide = 0.01 + 0.035 * chance() * chance();
         const mass = fingers.mass * (0.3 + 1.5 * chance() * chance());
         for (let i = 0; i < fingers.clods; i++) {

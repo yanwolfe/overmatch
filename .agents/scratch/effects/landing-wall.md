@@ -2,6 +2,8 @@
 
 Subject: the game's visual effects only; nothing here changes game state (ADR-0014) or grows with distance (ADR-0023). By `effects`, 2026-12-29. Lands after the burst on earth (`landing-burst.md`) and before the guns (`landing-guns.md`). READ means read in the source, not run; MEASURED means on the page (`wall.html`), not in the game.
 
+**Since then:** size, the lumps, the shade are as `landing-size.md` says; what is said of them here is how they landed first.
+
 **Answer.**
 1. **Why nobody saw an explosion at a house:** a shell with an instant fuze bursts on the face it meets, and the player's machine is told only *where*. No face, no material. So it draws the flash and nothing else (READ, `path.rs`, `publish_path_state(.., None, .., true)`). There is no old drawing to replace.
 2. **A film of its own**, poured against an upright wall. One film for every hard face.

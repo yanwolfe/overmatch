@@ -11,6 +11,9 @@
 //!
 //! A burst on hard matter throws what the substance states ([`ThrownOff`]): its dust in the shell's soot,
 //! and its chips. One that states nothing gives the flash alone. How the matter breaks is not drawn here.
+//!
+//! Lumps are as large as makes all of them together what the blast digs out: a crater's volume goes with
+//! the energy, so a lump's width goes with the size like every other length.
 
 use std::collections::VecDeque;
 use std::sync::LazyLock;
@@ -40,6 +43,9 @@ const HILLS_M: f32 = 3000.0;
 /// on the ground, laid into it; a steeper one the wall's, upright. From behind, the wall's shows its flat
 /// back at 0 and 8° and no longer at 20° (seen on the design's page); our roofs are steeper.
 const LEVEL_DEG: f32 = 20.0;
+/// Resolution: a jet of dust is drawn in this many pieces, each half as long again as its share of the way,
+/// so that they run into one another.
+const JET_PIECES: u32 = 9;
 /// Resolution: how long a clod's flight is followed for its landing, s.
 const LONGEST_FLIGHT_S: f32 = 9.0;
 
@@ -64,6 +70,10 @@ struct Blast {
 
 enum Kind {
     Cloud(Filmed),
+    /// Threads of dust driven out in the first instant, and how much of the sun reaches them.
+    Jets {
+        sunlit: f32,
+    },
     Flash,
 }
 
@@ -85,7 +95,7 @@ struct Filmed {
     sunlit: f32,
 }
 
-/// One clod or chip, or one glowing thing, as `blast_bits.wesl` reads it.
+/// One clod or chip, one piece of a jet, or one glowing thing, as `blast_bits.wesl` reads it.
 #[derive(Clone, Copy, Debug, ShaderType)]
 struct Bit {
     start: Vec3,
@@ -96,12 +106,16 @@ struct Bit {
     drag: f32,
     /// A clod's own, linear; what a glowing bit sends the eye, cd/m².
     colour: Vec3,
-    /// When a clod lands or a glowing bit has burnt out, s.
+    /// When a clod lands, a jet is gone or a glowing bit has burnt out, s.
     ends_s: f32,
-    /// How much farther than its width it reaches from its middle, m, across the way it leaves, and how
-    /// fast it tumbles end over end, rad/s.
+    /// How much farther than its width it reaches from its middle, m: a chip across the way it leaves, a
+    /// piece of a jet along that, once it has gone all of it. And how fast it tumbles end over end, rad/s.
     along: Vec3,
     tumbles: f32,
+    /// How fast half the width of a jet grows, m/s, and at what half width it hides two thirds of what is
+    /// behind it, m.
+    widens: f32,
+    hides_m: f32,
 }
 
 impl Bit {
@@ -195,16 +209,19 @@ impl Blaster<'_> {
         let soil = Color::srgb_from_array(contact.soil_srgb).to_linear();
         let soil = soil.to_vec3() * contact.damp_albedo * look().burst.lumps_shade;
         let torn = Torn {
-            look: &look().clods,
             at: contact.at,
             normal: contact.normal,
             way,
             size,
             share: contact.lifted,
-            longer: 1.0,
             colour: soil,
         };
-        let bits = self.tear(&torn, dice);
+        let sunlit = self.sunlit(contact.at, size);
+        if contact.blast_j > 0.0 {
+            let size = size_of(contact.blast_j);
+            self.drive_out(&Torn { size, ..torn }, sunlit, dice);
+        }
+        let bits = self.tear(&torn, &look().clods, 1.0, dice);
         let cloud = Filmed {
             pour: Pour::Earth,
             axes: laid(contact.normal, way, dice),
@@ -213,7 +230,7 @@ impl Blaster<'_> {
             burns,
             soil,
             lifted: contact.lifted,
-            sunlit: self.sunlit(contact.at, size),
+            sunlit,
         };
         (self.blasts).add(&self.time, contact.at, size, bits, Kind::Cloud(cloud));
     }
@@ -229,17 +246,20 @@ impl Blaster<'_> {
         let (look, at, size) = (look(), burst.position, size_of(burst.blast_j));
         let normal = *outward(face);
         let shaded = |linear: [f32; 3]| Vec3::from(linear) * look.burst.lumps_shade;
-        let torn = Torn {
-            look: &look.chips,
+        let powder = shaded(face.feedback.powder_linear());
+        let (own, dust) = (look.burst.smoke_share, thrown.dust());
+        let torn = |share: f32, colour: Vec3| Torn {
             at,
             normal,
             way: normal,
             size,
-            share: thrown.chips(),
-            longer: thrown.chip_length(),
-            colour: shaded(face.feedback.exposed_linear()),
+            share,
+            colour,
         };
-        let bits = self.tear(&torn, dice);
+        let sunlit = self.sunlit(at, size);
+        self.drive_out(&torn(dust, powder), sunlit, dice);
+        let chips = torn(thrown.chips(), shaded(face.feedback.exposed_linear()));
+        let bits = self.tear(&chips, &look.chips, thrown.chip_length(), dice);
         let (pour, axes, rises) = if normal.y.abs() > LEVEL_DEG.to_radians().cos() {
             (Pour::Earth, laid(normal, normal, dice), normal)
         } else {
@@ -247,9 +267,8 @@ impl Blaster<'_> {
             (Pour::Wall, axes, (axes.y_axis + Vec3::Y).normalize())
         };
         // What the film calls soil is the face's dust as far as it gives any, and soot for the rest.
-        let (own, dust) = (look.burst.smoke_share, thrown.dust());
         let of_face = dust / (own + (1.0 - own) * dust);
-        let soil = (look.burst.smoke_linear).lerp(shaded(face.feedback.powder_linear()), of_face);
+        let soil = look.burst.smoke_linear.lerp(powder, of_face);
         let cloud = Filmed {
             pour,
             axes,
@@ -258,7 +277,7 @@ impl Blaster<'_> {
             burns: 1.0,
             soil,
             lifted: dust,
-            sunlit: self.sunlit(at, size),
+            sunlit,
         };
         (self.blasts).add(&self.time, at, size, bits, Kind::Cloud(cloud));
     }
@@ -274,15 +293,23 @@ impl Blaster<'_> {
             let (from, toward) = (at + Vec3::Y * height * size, light().toward_sun);
             (self.ground.as_ref()).is_none_or(|grid| grid.cast_ray(from, toward, HILLS_M).is_none())
         };
-        let heights = [1.0, 4.0, 8.0];
+        let heights = [0.5, 2.0, 4.0];
         heights.iter().filter(|height| lit(**height)).count() as f32 / heights.len() as f32
     }
 
-    /// The lumps big enough to see one by one, the largest first.
-    fn tear(&self, torn: &Torn, dice: &mut ViewRng) -> Vec<Bit> {
-        let mut bits = torn.bits(&|xz| self.ground(xz), dice);
+    /// The lumps big enough to see one by one, the largest first. One is `longer` times as long as wide.
+    fn tear(&self, torn: &Torn, look: &ClodLook, longer: f32, dice: &mut ViewRng) -> Vec<Bit> {
+        let mut bits = torn.lumps(look, longer, &|xz| self.ground(xz), dice);
         bits.sort_by(|a, b| b.radius().total_cmp(&a.radius()));
         bits
+    }
+
+    /// The jets, which leave before all else.
+    fn drive_out(&mut self, torn: &Torn, sunlit: f32, dice: &mut ViewRng) {
+        let jets = torn.jets(dice);
+        if !jets.is_empty() {
+            (self.blasts).add(&self.time, torn.at, torn.size, jets, Kind::Jets { sunlit });
+        }
     }
 }
 
@@ -368,36 +395,52 @@ impl Blast {
     fn stands_s(&self) -> f32 {
         let stands_s = match &self.kind {
             Kind::Cloud(cloud) => look().stands(cloud.pour).0,
+            Kind::Jets { .. } => look().jets.fades_s.1,
             Kind::Flash => look().flash.ends_s,
         };
         stands_s * self.size.sqrt()
     }
 }
 
-/// What is torn off a face in lumps: clods of earth, or chips.
-struct Torn<'a> {
-    look: &'a ClodLook,
+/// What a blast tears off a face.
+struct Torn {
     at: Vec3,
     normal: Vec3,
     /// The way the push goes.
     way: Vec3,
     size: f32,
-    /// How many of the look's fingers leave, 0..1.
+    /// How much of what a look states the face gives, 0..1.
     share: f32,
-    /// How many times as long as it is wide one is.
-    longer: f32,
     /// Linear.
     colour: Vec3,
 }
 
-impl Torn<'_> {
-    /// They leave in fingers, each a string of all sizes, and come down on `ground`.
-    fn bits(&self, ground: &impl Fn(Vec2) -> f32, dice: &mut ViewRng) -> Vec<Bit> {
-        let look = self.look;
-        let faster = self.size.sqrt();
-        // What was thrown straight up goes the way the push went.
+impl Torn {
+    /// Turns what stands on level ground onto the face.
+    fn face_up(&self) -> Quat {
+        Quat::from_rotation_arc(Vec3::Y, self.normal)
+    }
+
+    /// The way out of what leaves `round` the face's normal and `rises` over the face. What was thrown
+    /// straight up goes the way the push went.
+    fn out(&self, round: f32, rises: f32) -> Vec3 {
+        let level = rises.cos() * Vec2::from_angle(round);
+        let leaves = self.face_up() * Vec3::new(level.x, rises.sin(), level.y);
         let leaning = self.way / self.way.dot(self.normal) - self.normal;
-        let face_up = Quat::from_rotation_arc(Vec3::Y, self.normal);
+        (leaves + leaning * leaves.dot(self.normal)).normalize()
+    }
+
+    /// Clods of earth, or chips. They leave in fingers, each a string of all sizes, and come down on
+    /// `ground`.
+    fn lumps(
+        &self,
+        look: &ClodLook,
+        longer: f32,
+        ground: &impl Fn(Vec2) -> f32,
+        dice: &mut ViewRng,
+    ) -> Vec<Bit> {
+        let faster = self.size.sqrt();
+        let largest = look.largest_m() * self.size;
         let mut bits = Vec::new();
         for _ in 0..(look.fingers as f32 * self.share).round() as u32 {
             let round = dice.range(0.0, std::f32::consts::TAU);
@@ -405,25 +448,17 @@ impl Torn<'_> {
             let rises = look.rises_rad.0 + bell(dice) * look.rises_rad.1;
             let rises = rises.clamp(flattest, steepest);
             let speed = dice.range(look.speed_mps.0, look.speed_mps.1) * faster;
-            for _ in 0..dice.range(look.in_finger.0, look.in_finger.1) as u32 {
+            for _ in 0..dice.range(look.in_finger.0, look.in_finger.1).round() as u32 {
                 let round = round + bell(dice) * look.spread_rad.0;
                 let rises = (rises + bell(dice) * look.spread_rad.1).min(steepest);
                 let speed = speed * dice.range(look.slower.0, look.slower.1);
-                let (smallest, largest) = look.radius_m;
-                let radius = smallest + (largest - smallest) * dice.next_f32().powf(look.rarer);
-                let radius = radius * self.size;
-                let leaves = face_up
-                    * Vec3::new(
-                        rises.cos() * round.cos(),
-                        rises.sin(),
-                        rises.cos() * round.sin(),
-                    );
-                let pushed = (leaves + leaning * leaves.dot(self.normal)).normalize();
+                let radius = largest * look.sized(dice.next_f32());
+                let pushed = self.out(round, rises);
                 let foot = Vec3::new(dice.range(-1.0, 1.0), 0.0, dice.range(-1.0, 1.0));
-                let mut start = self.at + face_up * foot * look.foot_m * self.size;
+                let mut start = self.at + self.face_up() * foot * look.foot_m * self.size;
                 start.y = start.y.max(ground(start.xz()));
                 // As large as a round one, whatever its shape.
-                let width = radius / self.longer.sqrt();
+                let width = radius / longer.sqrt();
                 let mut bit = Bit {
                     start,
                     size: width,
@@ -431,16 +466,15 @@ impl Torn<'_> {
                     drag: look.drag_per_s.0 + look.drag_per_s.1 / radius,
                     colour: self.colour * dice.range(look.shade.0, look.shade.1),
                     ends_s: 0.0,
-                    along: Vec3::ZERO,
-                    tumbles: 0.0,
+                    ..STILL
                 };
                 bit.ends_s = bit.lands(ground);
-                if self.longer > 1.0 {
+                if longer > 1.0 {
                     let turned = dice.range(0.0, std::f32::consts::TAU);
                     let across =
                         Quat::from_axis_angle(pushed, turned) * pushed.any_orthonormal_vector();
                     let tumbles = self::look().bits.tumbles_rad_per_s;
-                    bit.along = across * (radius * self.longer.sqrt() - width);
+                    bit.along = across * (radius * longer.sqrt() - width);
                     bit.tumbles = dice.range(tumbles.0, tumbles.1);
                 }
                 bits.push(bit);
@@ -448,7 +482,59 @@ impl Torn<'_> {
         }
         bits
     }
+
+    /// Threads of dust, thick at the foot: the air stops them within a few metres. The end of one flies the
+    /// whole of its reach, and each piece the share of it that it stands at.
+    fn jets(&self, dice: &mut ViewRng) -> Vec<Bit> {
+        let look = &look().jets;
+        let slower = self.size.sqrt();
+        let count = (look.count as f32 * self.share).round();
+        let mut bits = Vec::new();
+        for jet in 0..count as u32 {
+            // One in each part of the way round, or they would stand in bunches.
+            let round = (jet as f32 + dice.next_f32()) / count * std::f32::consts::TAU;
+            let (flattest, steepest) = look.rises_between_rad;
+            let rises = look.rises_rad.0 + bell(dice) * look.rises_rad.1;
+            let (shortest, longest) = look.reach_m;
+            let reaches = shortest + (longest - shortest) * dice.next_f32().powf(look.rarer);
+            let whole = self.out(round, rises.clamp(flattest, steepest)) * reaches * self.size;
+            let drag = dice.range(look.stops_per_s.0, look.stops_per_s.1) / slower;
+            let wider = dice.range(look.wider.0, look.wider.1) * self.size;
+            let colour = self.colour * dice.range(look.shade.0, look.shade.1);
+            bits.extend((0..JET_PIECES).map(|piece| {
+                let on = (piece as f32 + 0.5) / JET_PIECES as f32;
+                let (at_foot, at_tip) = look.widens_mps;
+                Bit {
+                    start: self.at,
+                    size: wider * (look.foot_m * (1.0 - on).powi(2) + look.tip_m),
+                    velocity: whole * on * drag,
+                    drag,
+                    colour,
+                    ends_s: look.fades_s.1 * slower,
+                    along: whole * (0.5 * 1.5 / JET_PIECES as f32),
+                    tumbles: 0.0,
+                    widens: wider * (at_foot + (at_tip - at_foot) * on) / slower,
+                    hides_m: look.hides_m * self.size,
+                }
+            }));
+        }
+        bits
+    }
 }
+
+/// A bit that neither moves nor shows: what a kind of bit has no use for stays so.
+const STILL: Bit = Bit {
+    start: Vec3::ZERO,
+    size: 0.0,
+    velocity: Vec3::ZERO,
+    drag: 1.0,
+    colour: Vec3::ZERO,
+    ends_s: 0.0,
+    along: Vec3::ZERO,
+    tumbles: 0.0,
+    widens: 0.0,
+    hides_m: 0.0,
+};
 
 /// From -2 to 2, mostly near 0.
 fn bell(dice: &mut ViewRng) -> f32 {
@@ -478,12 +564,9 @@ fn burst(
     let glow = Bit {
         start: at,
         size: look.glow_m * size,
-        velocity: Vec3::ZERO,
-        drag: 1.0,
         colour: look.glow_cd_m2,
         ends_s: look.glow_s,
-        along: Vec3::ZERO,
-        tumbles: 0.0,
+        ..STILL
     };
     let splinters = (0..look.splinters).map(|_| {
         let round = dice.range(0.0, std::f32::consts::TAU);
@@ -497,8 +580,7 @@ fn burst(
             drag: dice.range(look.splinter_drag_per_s.0, look.splinter_drag_per_s.1),
             colour: look.splinter_cd_m2,
             ends_s: dice.range(look.splinter_s.0, look.splinter_s.1),
-            along: Vec3::ZERO,
-            tumbles: 0.0,
+            ..STILL
         }
     });
     let bits = std::iter::once(glow).chain(splinters).collect();
@@ -650,13 +732,23 @@ mod tests {
             .unwrap();
     }
 
-    fn clouds(app: &App) -> Vec<&Filmed> {
+    /// The clouds, each with the clods or chips thrown beside it.
+    fn clouds(app: &App) -> Vec<(&Filmed, &[Bit])> {
         let live = &app.world().resource::<Blasts>().live;
         live.iter()
             .filter_map(|blast| match &blast.kind {
-                Kind::Cloud(cloud) => Some(cloud),
-                Kind::Flash => None,
+                Kind::Cloud(cloud) => Some((cloud, &blast.bits[..])),
+                Kind::Jets { .. } | Kind::Flash => None,
             })
+            .collect()
+    }
+
+    /// The pieces of all jets.
+    fn jets(app: &App) -> Vec<Bit> {
+        let live = &app.world().resource::<Blasts>().live;
+        (live.iter())
+            .filter(|blast| matches!(blast.kind, Kind::Jets { .. }))
+            .flat_map(|blast| blast.bits.clone())
             .collect()
     }
 
@@ -694,7 +786,7 @@ mod tests {
                 Some(ThrownOff::fixture(255, 255, 16)),
             );
             let all = clouds(&app);
-            let [cloud] = all[..] else {
+            let [(cloud, _)] = all[..] else {
                 panic!("{degrees}: {} clouds", all.len());
             };
             let bent = cloud.axes.transpose() * cloud.axes - Mat3::IDENTITY;
@@ -723,9 +815,14 @@ mod tests {
         let thrown = |thrown: Option<ThrownOff>| {
             let mut app = battlefield();
             burst_on(&mut app, 5.0, Vec3::X, thrown);
-            let chips = app.world().resource::<Blasts>().live[0].bits.clone();
-            let soil: Vec<_> = clouds(&app).iter().map(|cloud| cloud.soil).collect();
-            (soil, chips)
+            let all = clouds(&app);
+            let soil: Vec<_> = all.iter().map(|(cloud, _)| cloud.soil).collect();
+            (
+                soil,
+                all.iter()
+                    .flat_map(|(_, chips)| chips.to_vec())
+                    .collect::<Vec<_>>(),
+            )
         };
         assert_eq!(thrown(None).0, []);
         let soot = look().burst.smoke_linear;
@@ -794,9 +891,7 @@ mod tests {
         throw(&mut app, struck);
         let whole = Some(ThrownOff::fixture(255, 255, 16));
         burst_on(&mut app, under + 5.0, Vec3::X, whole);
-        let blasts = app.world().resource::<Blasts>();
-        for (what, blast) in ["clods", "chips"].iter().zip(&blasts.live) {
-            let bits = &blast.bits;
+        for (what, (_, bits)) in ["clods", "chips"].iter().zip(clouds(&app)) {
             assert!(bits.len() > 100, "{what}: {}", bits.len());
             for bit in bits {
                 let at = bit.at(bit.ends_s);
@@ -820,10 +915,77 @@ mod tests {
             let mut app = battlefield();
             let struck = contact(Vec3::NEG_Y, 0.0, 1.5e6);
             throw(&mut app, Contact { lifted, ..struck });
-            app.world().resource::<Blasts>().live[0].bits.len()
+            clouds(&app)[0].1.len()
         };
         let (few, all) = (count(0.25), count(1.0));
         assert!(few > 0 && 3 * few < all, "{few} of {all}");
+    }
+
+    /// All lumps of a throw together hold what the blast dug out, which goes with its energy. The data
+    /// states that volume, measured, and no width. Mutants: a largest lump by a sum that leaves the smallest
+    /// or the count out; one that grows with the energy itself.
+    #[test]
+    fn the_lumps_hold_what_was_dug_out() {
+        let mut dice = ViewRng::seeded(42);
+        for (name, look, longer) in [("clods", &look().clods, 1.0), ("chips", &look().chips, 3.0)] {
+            for size in [1.0, 2.0_f32] {
+                let torn = Torn {
+                    at: Vec3::ZERO,
+                    normal: Vec3::Y,
+                    way: Vec3::Y,
+                    size,
+                    share: 1.0,
+                    colour: Vec3::ONE,
+                };
+                // FIXTURE DATA: this many throws bring the mean within a few hundredths.
+                let throws = 40;
+                let held: f32 = (0..throws)
+                    .flat_map(|_| torn.lumps(look, longer, &|_| 0.0, &mut dice))
+                    .map(|lump| 4.0 / 3.0 * std::f32::consts::PI * lump.radius().powi(3))
+                    .sum();
+                let share = held / throws as f32 / (look.holds_m3 * size.powi(3));
+                assert!((share - 1.0).abs() < 0.1, "{name} of {size}: {share}");
+            }
+        }
+    }
+
+    /// Jets are what a filler drives out of loose matter, and none comes farther than the air lets it.
+    /// Mutants: jets off a solid shot, or off steel; a piece that flies the whole way of its jet's end.
+    #[test]
+    fn a_filler_drives_out_jets_and_nothing_else_does() {
+        let of_ground = |blast_j: f32| {
+            let mut app = battlefield();
+            throw(&mut app, contact(Vec3::NEG_Y, 3.0e6, blast_j));
+            jets(&app)
+        };
+        let of_face = |dust: u8| {
+            let mut app = battlefield();
+            burst_on(
+                &mut app,
+                5.0,
+                Vec3::X,
+                Some(ThrownOff::fixture(dust, 255, 16)),
+            );
+            jets(&app)
+        };
+        assert!(of_ground(0.0).is_empty() && of_face(0).is_empty());
+        let look = &look().jets;
+        for (from, jets) in [
+            (Vec3::ZERO, of_ground(1.5e6)),
+            (Vec3::Y * 5.0, of_face(255)),
+        ] {
+            assert_eq!(jets.len() as u32, look.count * JET_PIECES);
+            let size = size_of(1.5e6);
+            for (i, piece) in jets.iter().enumerate() {
+                let on = (i as u32 % JET_PIECES) as f32 + 0.5;
+                let went = piece.velocity.length() / piece.drag;
+                let whole = went * JET_PIECES as f32 / on;
+                assert!(whole <= look.reach_m.1 * size * 1.001, "{whole}");
+                let falls = 0.5 * gravity_mps2() * piece.ends_s.powi(2);
+                let gone = piece.at(piece.ends_s).distance(from);
+                assert!(gone <= went + falls, "{gone} of {went}");
+            }
+        }
     }
 
     /// What flies out of a ground is as dark as that ground is damp. Mutant: soil as pale as its dust.
@@ -837,7 +999,7 @@ mod tests {
                 ..struck
             };
             throw(&mut app, damp);
-            clouds(&app)[0].soil
+            clouds(&app)[0].0.soil
         };
         let (damp, dry) = (soil(0.5), soil(1.0));
         assert!(
@@ -879,8 +1041,8 @@ mod tests {
         assert_eq!(app.world().resource::<Blasts>().count(), 0);
     }
 
-    /// A storm of shells keeps to the bound: each new cloud takes the place of the oldest, and a flash
-    /// takes none. Mutant: a bound over both, by which a shell's own flash clears away a standing cloud.
+    /// A storm of shells keeps to the bound: each new cloud takes the place of the oldest, and jets and a
+    /// flash take none. Mutant: a bound over all, by which a shell's own flash clears away a standing cloud.
     #[test]
     fn the_oldest_cloud_makes_room_and_a_flash_takes_none() {
         let mut app = battlefield();
@@ -898,9 +1060,9 @@ mod tests {
             .filter(|blast| matches!(blast.kind, Kind::Cloud(_)))
             .map(|blast| blast.name)
             .collect();
-        // Each shell threw its cloud, then its flash.
-        let newest: Vec<_> = (3..all).map(|shell| 2 * shell as u64 + 1).collect();
+        // Each shell threw its jets, its cloud, then its flash.
+        let newest: Vec<_> = (3..all).map(|shell| 3 * shell as u64 + 2).collect();
         assert_eq!(clouds, newest);
-        assert_eq!(blasts.count(), MOST_CLOUDS + all);
+        assert_eq!(blasts.count(), MOST_CLOUDS + 2 * all);
     }
 }

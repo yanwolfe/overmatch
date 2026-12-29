@@ -41,6 +41,8 @@ UNSEEN = 2
 #: Resolution: voxels a side of a block that is stepped over whole when it is empty.
 BLOCK = 8
 LIMIT_S = 900
+#: Resolution: a cloud whose smoke grows again by this share of its most, once it fades, is seen to pulse.
+PULSES = 0.01
 
 
 def filmed(pour: str, browser: str) -> dict[str, bytes]:
@@ -195,6 +197,17 @@ def written(name: str, picture: np.ndarray, vk_format: int, sizes: int) -> str:
     return hashlib.sha256(file).hexdigest()
 
 
+def refuse_a_pulse(smoke: np.ndarray, times: list[float]) -> None:
+    """All of a cloud's smoke, moment by moment, grows once and fades once. Air whose pressure was not
+    brought to rest swells and shrinks like a spring, and the smoke with it."""
+    most = int(smoke.argmax())
+    fell = (np.maximum.accumulate(smoke[:most + 1]) - smoke[:most + 1]) / smoke[most]
+    grew = (smoke[most:] - np.minimum.accumulate(smoke[most:])) / smoke[most]
+    off = np.concatenate([fell, grew[1:]])
+    if off.max() > PULSES:
+        sys.exit(f"the smoke pulses, by {off.max():.1%} at {times[int(off.argmax())]:.2f} s: more `relaxed`")
+
+
 def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ask.add_argument("pour", help="the name of a pour beside this script, without .js")
@@ -224,6 +237,9 @@ def main() -> None:
     burning = max(i + 1 for i, most in enumerate(gathers) if most > max(0.01 * max(gathers), 0.5))
     burning_down = -(-burning // across)
     glow = glow[:, :burning_down * y]
+
+    refuse_a_pulse(np.array([((frame(now, i)[..., 0] / 255.0) ** 2).sum() * about["grown"][i] ** 2
+                             for i in range(count)]), about["times"])
 
     seen = thickness.max(-1) > UNSEEN
     seen[:, :burning_down * y] |= glow.max(-1) > UNSEEN
