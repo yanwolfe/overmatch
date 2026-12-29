@@ -15,10 +15,16 @@ pub(crate) enum View {
     Tank,
     /// What a round meets on its outside ([`super::armour`]).
     Armour,
+    /// All that a round meets in it ([`super::damage`]).
+    Damage,
 }
 
 impl View {
-    const ALL: [(Self, &str); 2] = [(Self::Tank, "TANK"), (Self::Armour, "ARMOUR")];
+    const ALL: [(Self, &str); 3] = [
+        (Self::Tank, "TANK"),
+        (Self::Armour, "ARMOUR"),
+        (Self::Damage, "DAMAGE MODEL"),
+    ];
 }
 
 /// The player wants the eye where it began. Whoever shows the tank moves it.
