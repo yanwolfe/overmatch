@@ -36,18 +36,20 @@ use crate::track::running_gear::{Drivetrain, RunningGear};
 
 mod aim_chain;
 mod folders;
+pub(crate) mod history;
 pub(crate) mod livery;
 pub(crate) mod look;
 pub(crate) mod stance;
 pub(crate) mod words;
-/// Every tank folder's sheet, livery and words as `(id, text)`, each list in byte order of the id.
+/// Every tank folder's sheet, livery, words and history as `(id, text)`, each list in byte order of the id.
 /// Written by `build.rs`.
 mod index {
     include!(concat!(env!("OUT_DIR"), "/tank_files.rs"));
 }
 
 pub(crate) use folders::file as folder_file;
-use index::{TANK_LIVERIES, TANK_SHEETS, TANK_WORDS};
+use history::{History, Variant};
+use index::{TANK_HISTORIES, TANK_LIVERIES, TANK_SHEETS, TANK_WORDS};
 use livery::Livery;
 pub(crate) use look::{Look, Looks};
 pub use stance::stances;
@@ -58,7 +60,7 @@ static FOLDER: Check = Check {
     stage: Stage::Consumer,
     severity: Severity::Error,
     law: "a tank's id is its folder's name, each of its files is `<id><suffix>`, its sheet, its \
-          livery and its words are among them, and this build embeds all three",
+          livery, its words and its history are among them, and this build embeds all four",
 };
 static LIVERY: Check = Check {
     id: "KIND.LIVERY",
@@ -72,6 +74,12 @@ static WORDS: Check = Check {
     severity: Severity::Error,
     law: "a player can read what each main plate of a tank is called and what steel it is, and no name \
           is left over from a plate no year of it has",
+};
+static HISTORY: Check = Check {
+    id: "KIND.HISTORY",
+    stage: Stage::Consumer,
+    severity: Severity::Error,
+    law: "a player can read what each variant and each paint of a tank is, and where that was read",
 };
 static RUNNING_GEAR: Check = Check {
     id: "KIND.RUNNING_GEAR",
@@ -116,9 +124,14 @@ struct KindData {
     body: Body,
     running_gear: RunningGear,
     drivetrain: Drivetrain,
-    /// Its tank's, whatever the year, as `words` are.
-    livery: Arc<Livery>,
-    words: Arc<Words>,
+    texts: Arc<Texts>,
+}
+
+/// What a tank's folder says of all its years beside the sheet.
+struct Texts {
+    livery: Livery,
+    words: Words,
+    history: History,
 }
 
 impl Kind {
@@ -153,12 +166,21 @@ impl Kind {
 
     /// The paints its player picks from, and its number's place.
     pub(crate) fn livery(&self) -> &Livery {
-        &self.0.livery
+        &self.0.texts.livery
     }
 
     /// What a player reads of its parts.
     pub(crate) fn words(&self) -> &Words {
-        &self.0.words
+        &self.0.texts.words
+    }
+
+    /// Which variant of its tank it is.
+    pub(crate) fn variant(&self) -> &Variant {
+        self.history().variant(self.id().year)
+    }
+
+    pub(crate) fn history(&self) -> &History {
+        &self.0.texts.history
     }
 
     pub(crate) fn drivetrain(&self) -> &Drivetrain {
@@ -202,8 +224,8 @@ impl Kind {
             TrioMember::Sim,
         );
         let asset = read_asset(&model, version, &SubstanceRegistry::shipped())?;
-        let shared = (Arc::clone(&self.0.livery), Arc::clone(&self.0.words));
-        Self::build(self.id().clone(), self.place(), shared, &model, asset)
+        let texts = Arc::clone(&self.0.texts);
+        Self::build(self.id().clone(), self.place(), texts, &model, asset)
     }
 
     /// The year of its tank's sheet it was read from.
@@ -225,8 +247,7 @@ impl Kind {
             blueprint,
             running_gear,
             drivetrain,
-            livery,
-            words,
+            texts,
             ..
         } = &*self.0;
         let (mut running_gear, mut drivetrain) = (running_gear.clone(), drivetrain.clone());
@@ -240,18 +261,16 @@ impl Kind {
             body: Body::new(blueprint, colliders),
             running_gear,
             drivetrain,
-            livery: Arc::clone(livery),
-            words: Arc::clone(words),
+            texts: Arc::clone(texts),
         }))
     }
 
     /// Every part of a kind, each from the ones before it: the aim chain's gate, running gear
-    /// measured off `model`, drivetrain on the measured radii, support law, body. `livery` and `words`
-    /// are its tank's.
+    /// measured off `model`, drivetrain on the measured radii, support law, body.
     fn build(
         id: KindId,
         place: u8,
-        (livery, words): (Arc<Livery>, Arc<Words>),
+        texts: Arc<Texts>,
         model: &CertifiedModel,
         asset: TankAsset,
     ) -> Result<Self, Vec<Finding>> {
@@ -287,8 +306,7 @@ impl Kind {
             body,
             running_gear,
             drivetrain,
-            livery,
-            words,
+            texts,
         })))
     }
 }
@@ -334,11 +352,12 @@ impl Kinds {
             .collect();
         let substances = SubstanceRegistry::shipped();
         let mut kinds = Vec::new();
-        for (((tank, sheet), (_, livery)), (_, words)) in
-            TANK_SHEETS.iter().zip(TANK_LIVERIES).zip(TANK_WORDS)
+        let texts = (TANK_LIVERIES.iter()).zip(TANK_WORDS).zip(TANK_HISTORIES);
+        for ((tank, sheet), (((_, livery), (_, words)), (_, history))) in
+            TANK_SHEETS.iter().zip(texts)
         {
-            let place = kinds.len();
-            match Self::read(root, tank, [sheet, livery, words], place, &substances) {
+            let texts = [*sheet, *livery, *words, *history];
+            match Self::read(root, tank, texts, kinds.len(), &substances) {
                 Ok(years) => kinds.extend(years),
                 Err(refused) => findings.extend(refused),
             }
@@ -350,13 +369,13 @@ impl Kinds {
         }
     }
 
-    /// Every year of `tank`, from its folder under `root` and its embedded sheet, livery and words, the
-    /// first of them at `place`. The model is the sim artifact (ADR-0035), the one file the server
+    /// Every year of `tank`, from its folder under `root` and its embedded sheet, livery, words and
+    /// history, the first of them at `place`. The model is the sim artifact (ADR-0035), the one file the server
     /// and the clients all open, so every peer walks and drives on the same accessor bytes.
     fn read(
         root: &Path,
         tank: &str,
-        [sheet, livery, words]: [&str; 3],
+        [sheet, livery, words, history]: [&str; 4],
         place: usize,
         substances: &SubstanceRegistry,
     ) -> Result<Vec<Kind>, Vec<Finding>> {
@@ -372,7 +391,13 @@ impl Kinds {
             crate::provenance::with_shipped_policy(|| Livery::parse(livery, Marks::shipped()))
                 .map_err(|fault| refused(&LIVERY, folders::LIVERY, fault))?;
         let words = Words::parse(words).map_err(|fault| refused(&WORDS, folders::WORDS, fault))?;
-        let (livery, words) = (Arc::new(livery), Arc::new(words));
+        let history =
+            History::parse(history).map_err(|fault| refused(&HISTORY, folders::HISTORY, fault))?;
+        let texts = Arc::new(Texts {
+            livery,
+            words,
+            history,
+        });
         let model = certified(root, tank, TrioMember::Sim);
         let (mut kinds, mut faulty) = (Vec::new(), Vec::new());
         for (nth, version) in versions.into_iter().enumerate() {
@@ -382,8 +407,7 @@ impl Kinds {
             let tank = tank.to_owned();
             let kind = read_asset(&model, version, substances).and_then(|asset| {
                 let id = KindId { tank, year };
-                let shared = (Arc::clone(&livery), Arc::clone(&words));
-                Kind::build(id, place, shared, &model, asset)
+                Kind::build(id, place, Arc::clone(&texts), &model, asset)
             });
             match kind {
                 Ok(kind) => kinds.push(kind),
@@ -393,7 +417,9 @@ impl Kinds {
         if !faulty.is_empty() {
             return Err(by_year(years, faulty));
         }
-        (words.fit(&kinds)).map_err(|fault| refused(&WORDS, folders::WORDS, fault))?;
+        (texts.words.fit(&kinds)).map_err(|fault| refused(&WORDS, folders::WORDS, fault))?;
+        (texts.history.fit(&kinds, &texts.livery))
+            .map_err(|fault| refused(&HISTORY, folders::HISTORY, fault))?;
         Ok(kinds)
     }
 
@@ -716,8 +742,8 @@ mod tests {
         let yaw = asset.geometry.by_name[&gunner.yaw];
         let wheel = asset.geometry.roadwheels[0].0;
         asset.geometry.nodes[yaw].parent = Some(wheel);
-        let shared = (Arc::clone(&kind.0.livery), Arc::clone(&kind.0.words));
-        let refused = Kind::build(kind.id().clone(), kind.place(), shared, &model, asset)
+        let texts = Arc::clone(&kind.0.texts);
+        let refused = Kind::build(kind.id().clone(), kind.place(), texts, &model, asset)
             .err()
             .expect("no peer is sent a road wheel's travel");
         assert_eq!(refused[0].check.id, AIM_CHAIN.id);

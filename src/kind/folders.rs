@@ -12,16 +12,19 @@ pub(crate) const SHEET: &str = ".tank.ron";
 pub(crate) const LIVERY: &str = ".livery.ron";
 /// The words' suffix.
 pub(crate) const WORDS: &str = ".words.ron";
+/// The history's suffix.
+pub(crate) const HISTORY: &str = ".history.ron";
 
 /// The files every tank's folder holds, which the build embeds.
-const TEXTS: [&str; 3] = [SHEET, LIVERY, WORDS];
+const TEXTS: [&str; 4] = [SHEET, LIVERY, WORDS, HISTORY];
 
 /// The files only a tank's folder holds: its [`TEXTS`], the model the simulation reads, the
 /// certificate that pairs the two models, and the drawing of its inside with what belongs to it.
-const MEMBERS: [&str; 7] = [
+const MEMBERS: [&str; 8] = [
     SHEET,
     LIVERY,
     WORDS,
+    HISTORY,
     ".sim.glb",
     ".lod.json",
     ".inside.glb",
@@ -68,8 +71,8 @@ impl std::fmt::Display for FolderFault {
             ),
             Self::Missing { .. } => write!(
                 f,
-                "{path} is missing: a tank's folder holds a sheet, a livery and its words; add the \
-                 file, or remove the folder"
+                "{path} is missing: a tank's folder holds a sheet, a livery, its words and its \
+                 history; add the file, or remove the folder"
             ),
         }
     }
@@ -162,11 +165,13 @@ mod tests {
                 "b/b.tank.ron",
                 "b/b.livery.ron",
                 "b/b.words.ron",
+                "b/b.history.ron",
                 "b/b.sim.glb",
                 "b/b.glb",
                 "a/a.tank.ron",
                 "a/a.livery.ron",
                 "a/a.words.ron",
+                "a/a.history.ron",
                 "shell/shell.glb",
                 "trees/oak/oak.lod.json",
                 "readme.lod.json",
@@ -185,6 +190,7 @@ mod tests {
                 "a/a.tank.ron",
                 "a/a.livery.ron",
                 "a/a.words.ron",
+                "a/a.history.ron",
                 "a/a.sim.glb",
                 "b/a.sim.glb",
                 "b/a.tank.ron",
@@ -195,14 +201,17 @@ mod tests {
         assert!(refused.to_string().contains("b.sim.glb"), "{refused}");
     }
 
-    /// A model without a sheet, a livery or its words is a tank nobody described, can paint or can read
-    /// about: it is refused naming the file to add, where ignoring the folder would ship a tank that is silently absent.
+    /// A model without one of its texts is a tank nobody described, can paint or can read about: it is refused naming the file to add, where ignoring the folder would ship a tank that is silently absent.
     #[test]
     fn a_tank_folder_without_one_of_its_texts_is_refused() {
         for (held, missing) in [
             (&["a/a.sim.glb", "a/a.lod.json"][..], "a/a.tank.ron"),
             (&["a/a.sim.glb", "a/a.tank.ron"], "a/a.livery.ron"),
             (&["a/a.tank.ron", "a/a.livery.ron"], "a/a.words.ron"),
+            (
+                &["a/a.tank.ron", "a/a.livery.ron", "a/a.words.ron"],
+                "a/a.history.ron",
+            ),
         ] {
             let refused = ids("bare", held).expect_err("the folder lacks a file");
             assert!(refused.path().ends_with(missing), "{refused}");
