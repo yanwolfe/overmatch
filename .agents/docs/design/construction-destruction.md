@@ -1107,12 +1107,12 @@ Open limits:
   loose piece still holds: a landing read as one stop over all its steps, spending only what that
   stop left and what the world has added since, the pushes of other bodies included. It needs
   state per loose piece, built at spawn (ADR-0014).
-- **The stop's cost on a fine wall.** One stop of `hall_1`'s largest component, 262 points, takes
-  1.26 M operations, about 0.6 ms; of `wall_brick_fine`'s, 3,181 points, 255 M, about 0.12 s,
-  several ticks (DERIVED, a port's counts at 0.47 ns each). The map places one such wall. For one
-  moving body a stop in its six freedoms takes at most 9 rounds and gives the same energy to
-  2.2e-4 (DERIVED, 1,900 random cases to 262 points); it leaves at most six bearing points, so the
-  knocks would need a sharing step of their own.
+- **The stop's cost on a fine wall.** Solved in the bodies' freedoms, a landing of 2,772 points, 693
+  blocks on three loose bodies, takes 6 ms for the whole group's stop and its chunks' own; solved
+  in the points' it took 3.2 s (MEASURED, hosted runner). `wall_brick_fine`'s largest component,
+  3,181 points, would take about 7 ms (DERIVED), a quarter of a tick; the map places one such wall.
+  Of 14,248 landings on 20 hosted drives the dearest, 426 points on 16 moving bodies, took 26 ms
+  (157 in the points' freedoms); one of under ten points takes 52 µs (14) (MEASURED).
 
 This replaces the moving group's contact load (the decided **Collision loads** row's "one load for
 every source" now covers fields and placed constructions only); that reading is the owner's to
