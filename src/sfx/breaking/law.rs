@@ -449,3 +449,72 @@ pub(super) fn struck(stuff: Stuff, joules: f32, sizes: &Sizes) -> (Which, f32) {
         Stuff::GreenTimber => (|clips| &mut clips.trunk, 1.0),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::mix::mix;
+    use super::*;
+
+    fn struck(x: f32, joules: f32) -> Happened {
+        Happened {
+            what: What::Struck {
+                stuff: Stuff::Masonry,
+                on: On::Hull { own: true },
+                leafy: false,
+            },
+            to: Entity::PLACEHOLDER,
+            at: Vec3::X * x,
+            joules,
+        }
+    }
+
+    /// CONTACTS NEAR EACH OTHER ARE ONE SOUND WITH THE ENERGY OF ALL, where the largest is: a wall
+    /// pushed over is a hundred contacts in a step, and as many recordings of them would be noise.
+    /// Mutants: energies lost, a sound for each, two that are far apart or long after joined.
+    #[test]
+    fn near_contacts_are_one_sound() {
+        let mut gathering = Gathering::default();
+        assert_eq!(
+            gathering.take(vec![struck(0.0, 10.0), struck(1.0, 30.0), struck(9.0, 5.0)]),
+            []
+        );
+        // One more in the next step, and one of the step after, which nothing is open for.
+        let first = gathering.take(vec![struck(1.5, 2.0)]);
+        assert_eq!(first, [struck(1.0, 42.0), struck(9.0, 5.0)]);
+        assert_eq!(gathering.take(vec![struck(1.0, 7.0)]), []);
+        assert_eq!(gathering.take(Vec::new()), [struck(1.0, 7.0)]);
+    }
+
+    /// WHAT GOES ON IS NOT BLOW UPON BLOW: a wall ground along a hull is struck in every step, and is
+    /// heard to grind until something stronger strikes, or it has been still. Mutants: a blow each step,
+    /// a second blow never heard.
+    #[test]
+    fn what_goes_on_is_no_blow() {
+        let mut gathering = Gathering::default();
+        let mut is_a_blow =
+            |tick, joules| gathering.is_a_blow(&struck(0.0, joules), tick, 1.0 / 32.0);
+        assert!(is_a_blow(0, 100.0));
+        assert!((1..6).all(|tick| !is_a_blow(tick, 100.0)));
+        assert!(is_a_blow(6, 1000.0));
+        assert!(is_a_blow(200, 100.0));
+    }
+
+    /// WORK BREAKS NO MORE BRANCHES THAN IT PAYS FOR, and all it pays for: a tree dragged twice as
+    /// hard snaps twice as often. Mutants: a branch each step, work forgotten between them.
+    #[test]
+    fn work_breaks_the_branches_it_pays_for() {
+        for law in &mix().breaking.snaps_by.0 {
+            let mut bends = Bends::default();
+            let mut draws = (0..).map(|n| (n as f32 * 0.618).fract());
+            let work = 0.5 * law.least_j.0 / law.takes.0;
+            let steps = 400;
+            let snapped: Vec<f32> = (0..steps)
+                .flat_map(|_| bends.by(work, law, || draws.next().unwrap()))
+                .collect();
+            let pays_j = steps as f32 * work * law.takes.0;
+            let took_j: f32 = snapped.iter().sum();
+            assert!(took_j <= pays_j && took_j > pays_j - 2.0 * law.most_j.0);
+            assert!((snapped.iter()).all(|j| (law.least_j.0..=law.most_j.0).contains(j)));
+        }
+    }
+}

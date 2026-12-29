@@ -362,3 +362,54 @@ impl AudioNodeProcessor for Playing {
         self.block(info, buffers)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::super::super::studio::{Studio, peak, peaks};
+    use super::super::law::Stuff;
+    use super::*;
+
+    /// Every bed of the mix has its take in the register. One that has none stops a person's game while
+    /// it loads, and no run that nobody sits at.
+    #[test]
+    fn every_bed_has_its_recording() {
+        let clips = Clips::of(|_| Handle::default());
+        for bed in &mix().breaking.beds.0 {
+            let (tape, take) = bed.tape;
+            let takes = tape.takes(&clips).all().len();
+            assert!((1..=takes).contains(&take), "{tape:?}: {take} of {takes}");
+        }
+    }
+
+    /// WHAT GOES ON IS HEARD FROM ITS PLACE, ONCE ITS SOUND HAS COME THE WAY, AND NO LONGER THAN THE WORLD
+    /// MOVES. Mutants: a sound at once from 170 m off, one from the world's origin, a wall that grinds
+    /// on for as long as the link is lost.
+    #[test]
+    fn what_goes_on_is_heard_from_its_place() {
+        let mut studio = Studio::sounding(100);
+        studio.app.world_mut().run_system_once(fit).unwrap();
+        let mut grinds = |seconds: f32| {
+            let mut heard = Vec::new();
+            for _ in 0..(seconds / TICK_S) as usize {
+                let tells = |mut told: Told| {
+                    let mut goes_on = GoesOn::default();
+                    let power = Power::Dragged(Stuff::Masonry);
+                    goes_on.add(power, 1e6, Vec3::X * 170.0);
+                    told.take(EntityHashMap::from_iter([(Entity::PLACEHOLDER, goes_on)]));
+                };
+                studio.app.world_mut().run_system_once(tells).unwrap();
+                heard.extend(studio.roll(TICK_S));
+            }
+            heard
+        };
+        // Its way takes half a second.
+        assert_eq!(peak(&grinds(0.4)), 0.0);
+        grinds(0.4);
+        let [left, right] = peaks(&grinds(0.2));
+        assert!(right > 1.2 * left && left > 1e-4, "{left}, {right}");
+        studio.roll(LASTS_S + 2.0);
+        assert!(peak(&studio.roll(0.2)) < 1e-4);
+    }
+}

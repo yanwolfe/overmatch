@@ -167,7 +167,7 @@
             (takes: 0.02, least_j: 8.0, most_j: 120.0, rarer: 1.6),
             (takes: 0.15, least_j: 40.0, most_j: 800.0, rarer: 1.6),
         ), StandIn("the branches of a tree, which the game has none of: the share of the work on it that breaks them one by one, and what the least and the most takes. DERIVED from green wood's fracture energy: 2 to 8 cm thick, and 5 to 21 cm under a belt")),
-        ram_heard: (0.33, StandIn("where the energy goes that a tank loses on what it strikes: this share goes into that, the rest into its belts, the ground and itself")),
+        ram_heard: (0.33, Taste("a tank that rams something: the share that is heard of what it loses, all of which goes into the blow")),
         rubble_costs: (0.02, StandIn("what rubble under belts costs a tank, which the game does not tell: this share of the weight on it, as a drag")),
         // What goes on. At `whole_w` watts of what it `follows` a bed has the level of its seat, and its speed is at rest, for
         // every m/s of what is dragged, and at most.

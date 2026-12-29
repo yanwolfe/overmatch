@@ -46,7 +46,7 @@ pub(super) mod beds;
 pub(super) mod law;
 
 use beds::{GoesOn, Told};
-use law::{Bends, BreakingMix, Crash, Gathering, Happened, On, Power, Stuff, What};
+use law::{Bends, Crash, Gathering, Happened, On, Power, Stuff, What};
 
 const TICK_S: f32 = SIM_STEP.timestep.as_secs_f32();
 
@@ -609,7 +609,7 @@ impl Heard {
             loses_j: 0.0,
         });
         let was = std::mem::replace(&mut run.mps, hull.mps);
-        let kg = hull.kind.sheet().mass.0.0;
+        let kg = hull.kind.sheet().mass.0;
         let lost = 0.5 * kg * (was * was - hull.mps * hull.mps);
         let carried = at_hull.map_or(0.0, |felt| felt.carried_j);
         let joules = (lost - carried).max(0.0) * law.ram_heard.0.0;
@@ -679,7 +679,7 @@ impl Heard {
             }
         }
         let share = 1.0 / soles.len() as f32;
-        let kg = hull.kind.sheet().mass.0.0;
+        let kg = hull.kind.sheet().mass.0;
         let watts = share * kg * G * hull.mps * mix().breaking.rubble_costs.0.0;
         for (at, on) in soles {
             if let Some((of, stuff)) = on {
@@ -1040,5 +1040,199 @@ impl Heard {
             let effects = seated(placed(near_m, far_falls), sound.crash.seats, (db, hz), view);
             hands.play(voice, (Transform::from_translation(done.at), effects));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use avian3d::prelude::LayerMask;
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::super::studio::{Studio, peak, peaks};
+    use super::*;
+    use crate::battle_mode::Lineup;
+    use crate::construction::tests::shipped_house;
+
+    /// A house over flat ground, and what is heard of it step by step.
+    struct Yard {
+        world: World,
+        tick: u32,
+    }
+
+    impl Yard {
+        fn new() -> Self {
+            let mut world = World::new();
+            world.init_resource::<Heard>();
+            world.insert_resource(super::super::hill::tests::ground(&[]));
+            world.spawn((Breakage::new(shipped_house(), 0), Transform::default()));
+            Self { world, tick: 100 }
+        }
+
+        fn piece(&mut self, chunks: &[u16]) -> Entity {
+            let piece = Piece {
+                construction: 0,
+                chunks: chunks.to_vec(),
+                born: self.tick,
+                retired: None,
+            };
+            self.world.spawn((piece, Transform::default())).id()
+        }
+
+        /// What happened in the next step, in which each piece went from the one place to the other.
+        fn step(&mut self, moved: &[(Entity, Vec3, Vec3)]) -> Vec<Happened> {
+            self.tick += 1;
+            let pose = |at: Vec3| Isometry3d::from_translation(at);
+            let step = PiecesMoved {
+                tick: self.tick,
+                moved: (moved.iter())
+                    .filter_map(|&(piece, from, to)| Moved::of(piece, pose(from), pose(to)))
+                    .collect(),
+            };
+            (self.world)
+                .run_system_once(move |mut heard: ResMut<Heard>, drawn: Drawn| {
+                    heard.step(&step, &drawn, || 0.5);
+                    std::mem::take(&mut heard.happened)
+                })
+                .unwrap()
+        }
+
+        fn kg(&self, piece: Entity) -> f32 {
+            self.world.resource::<Heard>().bodies[&piece].kg
+        }
+    }
+
+    /// WHAT STOPS A PIECE IS HEARD WITH THE ENERGY IT TOOK, ONCE, and a piece that only falls is not
+    /// heard. Everything a player tells a brick from a wall by comes from this one number. Mutants:
+    /// gravity taken for a blow, a stop that names no piece missed, a blow in every step it lies.
+    #[test]
+    fn a_blow_has_the_energy_it_took() {
+        let mut yard = Yard::new();
+        let piece = yard.piece(&[0]);
+        let (mut at, mut mps) = (Vec3::Y * 50.0, 5.0);
+        for _ in 0..8 {
+            mps += G * TICK_S;
+            let to = at - Vec3::Y * mps * TICK_S;
+            assert_eq!(yard.step(&[(piece, at, to)]), []);
+            at = to;
+        }
+        let [blow] = yard.step(&[])[..] else {
+            panic!("one blow");
+        };
+        let ought = 0.5 * yard.kg(piece) * mps * mps;
+        // It also takes the weight of the step it stopped in.
+        assert!((1.0..1.2).contains(&(blow.joules / ought)), "{blow:?}");
+        assert!(
+            matches!(blow.what, What::Struck { on: On::Hard, .. }),
+            "{blow:?}"
+        );
+        assert_eq!(yard.step(&[]), []);
+    }
+
+    /// WHAT NOBODY SAW MAKES NO SOUND: of a piece that lies still after steps that were jumped over,
+    /// no one knows when it stopped. A mutant that holds the last speed over the gap is a wall that
+    /// falls with one bang after every hitch.
+    #[test]
+    fn a_gap_makes_no_blow() {
+        let mut yard = Yard::new();
+        let piece = yard.piece(&[0]);
+        for step in 0..3 {
+            let x = |step: i32| Vec3::new(step as f32, 50.0, 0.0);
+            yard.step(&[(piece, x(step), x(step + 1))]);
+        }
+        yard.tick += 3;
+        assert_eq!(yard.step(&[]), []);
+        assert_eq!(yard.step(&[]), []);
+    }
+
+    /// A PIECE THAT BREAKS UP IN THE AIR IS NOT STRUCK BY IT: its parts go on as fast as it went. A
+    /// mutant that starts them from rest gives a falling wall a blow of its whole energy where
+    /// nothing is.
+    #[test]
+    fn a_part_goes_on_as_its_whole_did() {
+        let mut yard = Yard::new();
+        let whole = yard.piece(&[0, 1]);
+        let x = |step: i32| Vec3::new(0.2 * step as f32, 50.0, 0.0);
+        for step in 0..3 {
+            yard.step(&[(whole, x(step), x(step + 1))]);
+        }
+        yard.world.get_mut::<Piece>(whole).unwrap().retired = Some(yard.tick);
+        let part = yard.piece(&[1]);
+        assert_eq!(yard.step(&[(part, x(3), x(4))]), []);
+    }
+
+    /// A TANK IS HEARD TO RAM WHAT IT TOUCHES, with no more than it lost on it, and one that brakes in
+    /// the open is not. Mutants: a blow for every braked tank, a loss counted whole beside what the
+    /// law gives away.
+    #[test]
+    fn a_tank_is_heard_to_ram_what_it_touches() {
+        let mut yard = Yard::new();
+        let wall = {
+            let mut houses = yard.world.query::<&Breakage>();
+            let house = houses.single(&yard.world).unwrap();
+            house.kind.layout.blocks[0].center()
+        };
+        for (at, rams) in [(wall, true), (wall + Vec3::X * 200.0, false)] {
+            let kind = (Lineup::of_every_shipped_kind().kinds().next())
+                .unwrap()
+                .share();
+            let kg = kind.sheet().mass.0;
+            let at = GlobalTransform::from_translation(at);
+            let hull = (Tank, Controlled, kind, at, LinearVelocity(Vec3::X * 6.0));
+            let tank = yard.world.spawn(hull).id();
+            yard.world.spawn((
+                Collider::cuboid(3.0, 2.0, 6.0),
+                CollisionLayers::new([Collides::Vehicle], LayerMask::ALL),
+                at,
+                ColliderOf { body: tank },
+            ));
+            yard.step(&[]);
+            assert_eq!(yard.step(&[]), []);
+            yard.world.get_mut::<LinearVelocity>(tank).unwrap().0 = Vec3::X * 4.0;
+            let blows = yard.step(&[]);
+            assert_eq!(blows.len(), usize::from(rams), "{blows:?}");
+            for blow in blows {
+                let own = On::Hull { own: true };
+                assert!(
+                    matches!(blow.what, What::Struck { on, .. } if on == own),
+                    "{blow:?}"
+                );
+                let lost = 0.5 * kg * (36.0 - 16.0);
+                assert!(
+                    0.1 * lost < blow.joules && blow.joules < lost,
+                    "{blow:?} of {lost}"
+                );
+            }
+            yard.world.despawn(tank);
+        }
+    }
+
+    /// A blow is heard from where it was struck, whole from outside and through steel from inside, also
+    /// one that sounds as the player climbs in. Mutants: a blow at the world's origin, a seat read once.
+    #[test]
+    fn a_blow_is_heard_from_its_place_and_by_its_seat() {
+        let mut studio = Studio::sounding(100);
+        let world = studio.app.world_mut();
+        world.resource_mut::<Heard>().happened.push(Happened {
+            what: What::Struck {
+                stuff: Stuff::Masonry,
+                on: On::Hard,
+                leafy: false,
+            },
+            to: Entity::PLACEHOLDER,
+            at: Vec3::X * 20.0,
+            joules: 1000.0,
+        });
+        // A second step lets nothing join it any more.
+        for tick in 1..=2 {
+            let moved = Vec::new();
+            world.write_message(PiecesMoved { tick, moved });
+        }
+        studio.roll(0.2);
+        let [left, right] = peaks(&studio.roll(0.2));
+        assert!(right > 1.2 * left && left > 1e-4, "{left}, {right}");
+        studio.app.insert_resource(SightMode::Gunner);
+        studio.roll(0.1);
+        let inside = peak(&studio.roll(0.2));
+        assert!(1e-4 < inside && inside < 0.8 * right, "{inside} of {right}");
     }
 }

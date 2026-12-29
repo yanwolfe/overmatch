@@ -3340,4 +3340,41 @@ mod tests {
         }
         assert!(barked > 0 && cut > 0, "{barked} bark, {cut} cut triangles");
     }
+
+    /// A STEP TELLS HOW FAR EACH PIECE WENT IN IT, NOT THAT IT CAME TO BE THERE: what is heard of a piece
+    /// is read off its speed (`sfx::breaking`). Mutants: a new piece told to have come from the origin,
+    /// one that lies still told at all, a way that starts where an earlier step did.
+    #[test]
+    fn a_step_tells_the_pieces_that_moved_in_it() {
+        let mut world = World::new();
+        world.init_resource::<Messages<PiecesMoved>>();
+        world.init_resource::<crate::ShotClock>();
+        let piece = Piece {
+            construction: 0,
+            chunks: vec![0],
+            born: 0,
+            retired: None,
+        };
+        let at = |x: f32| Position(Vec3::X * x);
+        let piece = world.spawn((piece, at(5.0), Rotation::default())).id();
+        let tell = world.register_system(tell_moved);
+        let mut step = |x: f32| {
+            world.entity_mut(piece).insert(at(x));
+            world.run_system(tell).unwrap();
+            let mut told = world.resource_mut::<Messages<PiecesMoved>>();
+            let [step] = &told.drain().collect::<Vec<_>>()[..] else {
+                panic!("one step is told at a time");
+            };
+            step.moved.clone()
+        };
+        let pose = |x: f32| Isometry3d::from_translation(Vec3::X * x);
+        assert_eq!(step(5.0), []);
+        assert_eq!(step(5.0), []);
+        for (from, to) in [(5.0, 6.0), (6.0, 8.0)] {
+            let (from, went) = (pose(from), step(to));
+            let to = pose(to);
+            assert_eq!(went, [Moved { piece, from, to }]);
+        }
+        assert_eq!(step(8.0), []);
+    }
 }
