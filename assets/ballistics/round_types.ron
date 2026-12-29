@@ -60,6 +60,18 @@
                 ogive of 1 crh. Settled by a sourced drawing of the blunt ogive beneath the cap")),
             carrier: (None, Derived("a full-calibre round: the whole round meets the plate")),
         ),
+        // Armour-piercing shell, uncapped: one steel body to its point.
+        "AP_SHELL": (
+            contact_density: (6000.0, StandIn("Deformation and shatter proxy: uncapped steel survey proxy")),
+            slope_penalty_deg: (8.0, StandIn("Deformation and shatter proxy: survey class slope loss,
+                capped and uncapped alike. A long ogive scoops at high obliquity, where a blunt nose
+                does better (NDRC Div. 2 Vol. 1, pp. 184-185, MEASURED); no such term here")),
+            flight_nose: (Ogive(crh: 1.98), Derived("a tangent ogive 111.63 mm long on an 84.84 mm body,
+                the 85 mm BR-365 (DST-1160Z-029-94, fig. 2-44): 1.316 calibres, squared, plus a
+                quarter")),
+            hit_nose: (Ogive(crh: 1.98), Derived("the flight nose: nothing stands before the body")),
+            carrier: (None, Derived("a full-calibre round: the whole round meets the plate")),
+        ),
         // Armour-piercing, composite rigid: a hard core in a light full-calibre body.
         "APCR": (
             contact_density: (14000.0, StandIn("Deformation and shatter proxy: tungsten-carbide core survey proxy")),
