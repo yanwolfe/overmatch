@@ -1,7 +1,7 @@
 //! A burst round's derived burst ([`Burst::derived`]) and the fuze the march advances per shell
-//! ([`Fuze`]). Every burst is a ring: the wall around the burst core is driven as a band about the
-//! flight axis, and the nose piece flies on. The burst's story — the trigger, the ring, the derived
-//! masses and speeds — is design doc §5a, "The burst"
+//! ([`Fuze`]). Every burst is a ring: the core breaks up the steel round it, its casing, and drives
+//! it as a band about the flight axis; what lies ahead of the core, the nose piece, flies on whole.
+//! The burst's story — the trigger, the ring, the masses and speeds — is design doc §5a, "The burst"
 //! (`.agents/docs/design/armor-penetration-and-damage.md`); the march that runs the fuze and throws
 //! the burst's field is the parent module's.
 //!
@@ -29,57 +29,29 @@ pub(crate) struct BurstInputs {
     pub(crate) speed_constant: f64,
     /// The chemical energy one kilogram of the core releases (J/kg), its row's required datum.
     pub(crate) chemical_energy: f64,
-    /// The parts at the base, behind the cavity.
+    /// What lies ahead of the core, a solid nose or a nose fuze: its mass.
+    pub(crate) ahead_mass: f64,
+    /// Its width.
+    pub(crate) ahead_width: f64,
+    /// What lies behind the core.
     pub(crate) base_mass: f64,
-    /// The cavity's diameter.
-    pub(crate) cavity_diameter: f64,
     /// Authored distance from the tip to the filler centre along the negative flight axis (m).
     pub(crate) filler_setback: f64,
 }
 
-/// The round's parts, DERIVED from its body, its body steel's density and its burst block: the
-/// cavity is a cylinder of the core's volume `C / ρ_core` and the block's diameter; the wall is
-/// the steel annulus around it over its length, outer diameter the calibre; the nose is the rest,
-/// `m − wall − base − C`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Parts {
-    pub(crate) cavity_length: f64,
-    pub(crate) wall_mass: f64,
-    pub(crate) nose_mass: f64,
-}
-
-impl Parts {
-    /// The parts of `round` of body steel `steel_density` (kg/m³) under `inputs`; refuses a cavity
-    /// as wide as the round, and parts that leave no nose.
-    pub(crate) fn of(
-        round: RoundBody,
-        steel_density: f64,
-        inputs: &BurstInputs,
-    ) -> Result<Self, String> {
-        let caliber = round.caliber as f64;
-        let cavity = inputs.cavity_diameter;
-        if cavity >= caliber {
+impl BurstInputs {
+    /// The casing's mass (kg), the steel round the core: the round less what lies ahead of the core
+    /// and behind it, and less the core. Refuses parts that leave none.
+    pub(crate) fn casing_mass(&self, round: RoundBody) -> Result<f64, String> {
+        let casing = f64::from(round.mass) - self.ahead_mass - self.base_mass - self.core_mass;
+        if casing <= 0.0 {
             return Err(format!(
-                "the cavity's diameter {cavity} m is not inside the calibre {caliber} m"
+                "ahead_mass ({} kg), base_mass ({} kg) and core_mass ({} kg) leave no casing of the \
+                 round's {} kg",
+                self.ahead_mass, self.base_mass, self.core_mass, round.mass
             ));
         }
-        let quarter_pi = std::f64::consts::FRAC_PI_4;
-        let cavity_length = inputs.core_mass / inputs.core_density / (quarter_pi * cavity * cavity);
-        let wall_mass =
-            steel_density * quarter_pi * (caliber * caliber - cavity * cavity) * cavity_length;
-        let nose_mass = round.mass as f64 - wall_mass - inputs.base_mass - inputs.core_mass;
-        if nose_mass.is_nan() || nose_mass <= 0.0 {
-            return Err(format!(
-                "the wall ({wall_mass} kg), the base parts ({} kg) and the core ({} kg) leave no \
-                 nose of the round's {} kg",
-                inputs.base_mass, inputs.core_mass, round.mass
-            ));
-        }
-        Ok(Self {
-            cavity_length,
-            wall_mass,
-            nose_mass,
-        })
+        Ok(casing)
     }
 }
 
@@ -91,11 +63,11 @@ pub(crate) struct Burst {
     /// Seconds from functioning to the burst: from the arming exit for `SpendExit`, from contact
     /// for `Impact`. [`crate::tank::WeaponRound::in_mode`] sets it to the fired mode's.
     pub(crate) delay: f32,
-    /// The nose piece, which flies on from a burst in flight through the march as a round of its
-    /// own: its mass the derived nose's, its calibre and nose factor the round's.
+    /// The nose piece, what lies ahead of the core: it flies on from a burst in flight through the
+    /// march as a round of its own, with its own mass and width and the round's nose factor.
     pub(crate) nose: RoundBody,
     /// `v_s = K · (M / C + ½)^−½`, the greatest sideways speed the burst gives its driven mass `M`,
-    /// the wall.
+    /// the casing.
     pub(crate) sideways_speed: f32,
     /// `½ M v_s²` (J), the driven mass's kinetic energy across the burst: what the burst's
     /// potency is scaled from.
@@ -136,22 +108,18 @@ impl Burst {
         products_momentum(self.core_mass, self.sideways_speed)
     }
 
-    /// The burst of `round` (its whole body, of body steel `steel_density`) under `inputs`; refuses
-    /// a non-finite or non-positive input and parts that leave no nose ([`Parts::of`]).
-    pub(crate) fn derived(
-        round: RoundBody,
-        steel_density: f64,
-        inputs: &BurstInputs,
-    ) -> Result<Self, String> {
+    /// The burst of `round` (its whole body) under `inputs`; refuses a non-finite or non-positive
+    /// input, a nose piece wider than the round, and parts that leave no casing.
+    pub(crate) fn derived(round: RoundBody, inputs: &BurstInputs) -> Result<Self, String> {
         for (field, value) in [
             ("core mass", inputs.core_mass),
             ("core density", inputs.core_density),
             ("speed constant", inputs.speed_constant),
+            ("ahead mass", inputs.ahead_mass),
+            ("ahead width", inputs.ahead_width),
             ("base mass", inputs.base_mass),
-            ("cavity diameter", inputs.cavity_diameter),
             ("filler setback", inputs.filler_setback),
             ("chemical energy", inputs.chemical_energy),
-            ("body steel density", steel_density),
         ] {
             if !value.is_finite() || value <= 0.0 {
                 return Err(format!("{field} must be finite and positive (got {value})"));
@@ -171,7 +139,14 @@ impl Burst {
                 ));
             }
         }
-        let parts = Parts::of(round, steel_density, inputs)?;
+        // At the calibre's own precision: a solid nose is as wide as its round.
+        if inputs.ahead_width as f32 > round.caliber {
+            return Err(format!(
+                "ahead_width {} m is wider than the round's calibre {} m",
+                inputs.ahead_width, round.caliber
+            ));
+        }
+        let driven = inputs.casing_mass(round)?;
         let charge_radius =
             libm::cbrt(3.0 * inputs.core_mass / (4.0 * std::f64::consts::PI * inputs.core_density))
                 as f32;
@@ -187,7 +162,6 @@ impl Burst {
                     .into(),
             );
         }
-        let driven = parts.wall_mass;
         let sideways_speed = inputs.speed_constant / (driven / inputs.core_mass + 0.5).sqrt();
         let casing_energy = 0.5 * driven * sideways_speed * sideways_speed;
         let chemical = inputs.core_mass * inputs.chemical_energy;
@@ -208,7 +182,7 @@ impl Burst {
             if !stored.is_finite() || stored <= 0.0 {
                 return Err(format!(
                     "{field} must be finite and positive in simulation units; \
-                    author usable core mass, cavity diameter and speed_constant with their sources"
+                    author usable masses and speed_constant with their sources"
                 ));
             }
         }
@@ -232,8 +206,9 @@ impl Burst {
             trigger: inputs.trigger,
             delay: inputs.delay,
             nose: RoundBody {
-                mass: parts.nose_mass as f32,
-                ..round
+                mass: inputs.ahead_mass as f32,
+                caliber: inputs.ahead_width as f32,
+                nose_factor: round.nose_factor,
             },
             sideways_speed: sideways_speed as f32,
             energy: casing_energy as f32,
@@ -438,10 +413,6 @@ impl Fuze {
     }
 }
 
-/// Body steel density (kg/m³): fixture data of the shipped body steel's magnitude.
-#[cfg(test)]
-pub(super) const FIXTURE_STEEL: f64 = 7800.0;
-
 /// A burst block whose numbers are fixture data of the shipped rounds' magnitude, but for a delay
 /// long enough that the fixtures' bodies, metres apart, lie inside it.
 #[cfg(test)]
@@ -453,8 +424,9 @@ pub(super) fn fixture_inputs() -> BurstInputs {
         core_density: 1650.0,
         speed_constant: 2680.0,
         chemical_energy: 4.184e6,
+        ahead_mass: 8.0,
+        ahead_width: 0.07,
         base_mass: 0.33,
-        cavity_diameter: 0.0357,
         filler_setback: 0.18,
     }
 }
@@ -462,8 +434,6 @@ pub(super) fn fixture_inputs() -> BurstInputs {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const STEEL: f64 = FIXTURE_STEEL;
 
     /// A fixture round of 10 kg and 88 mm under [`fixture_inputs`].
     fn fixture() -> (RoundBody, BurstInputs) {
@@ -479,31 +449,38 @@ mod tests {
 
     fn burst() -> Burst {
         let (round, inputs) = fixture();
-        Burst::derived(round, STEEL, &inputs).unwrap()
+        Burst::derived(round, &inputs).unwrap()
     }
 
-    /// The parts account for the whole round: wall, nose, base and core sum to its mass, and the
-    /// cavity holds the core's volume. The nose piece, which the march flies on as, reads the nose
-    /// mass with the round's calibre and nose; a mutant that drops a part from the subtraction, or
-    /// flies the nose at another mass, fails here.
+    /// What lies ahead of the core flies on whole, and the rest of the round's steel is its casing:
+    /// the march flies the piece on as `nose`, and the ring's speed reads the casing's mass. A
+    /// mutant that drops a part from the subtraction, or flies the piece on at the round's mass or
+    /// width, fails here.
     #[test]
-    fn the_parts_sum_to_the_round() {
+    fn what_lies_ahead_flies_on_and_the_rest_is_casing() {
         let (round, inputs) = fixture();
-        let parts = Parts::of(round, STEEL, &inputs).unwrap();
-        let sum = parts.wall_mass + parts.nose_mass + inputs.base_mass + inputs.core_mass;
-        assert!((sum - round.mass as f64).abs() < 1e-12, "{sum}");
-        let cavity = std::f64::consts::FRAC_PI_4
-            * inputs.cavity_diameter
-            * inputs.cavity_diameter
-            * parts.cavity_length;
-        assert!((cavity * inputs.core_density - inputs.core_mass).abs() < 1e-15);
-        let burst = Burst::derived(round, STEEL, &inputs).unwrap();
+        let casing = inputs.casing_mass(round).unwrap();
+        let sum = casing + inputs.ahead_mass + inputs.base_mass + inputs.core_mass;
+        assert!((sum - f64::from(round.mass)).abs() < 1e-12, "{sum}");
         assert_eq!(
-            burst.nose,
+            burst().nose,
             RoundBody {
-                mass: parts.nose_mass as f32,
-                ..round
+                mass: inputs.ahead_mass as f32,
+                caliber: inputs.ahead_width as f32,
+                nose_factor: round.nose_factor,
             }
+        );
+    }
+
+    /// A solid nose is as wide as its round, and that is no nose piece too wide. A mutant that holds
+    /// the authored width against the calibre at another precision refuses it here.
+    #[test]
+    fn a_solid_nose_as_wide_as_its_round_flies_on() {
+        let (round, mut inputs) = fixture();
+        inputs.ahead_width = 0.088;
+        assert_eq!(
+            Burst::derived(round, &inputs).unwrap().nose.caliber,
+            round.caliber
         );
     }
 
@@ -520,7 +497,7 @@ mod tests {
         let tip = Vec3::new(3.0, 4.0, 5.0);
         for setback in [0.12, 0.3] {
             inputs.filler_setback = setback;
-            let burst = Burst::derived(round, STEEL, &inputs).unwrap();
+            let burst = Burst::derived(round, &inputs).unwrap();
             assert!((f64::from(burst.charge_radius) / radius - 1.0).abs() < 1e-6);
             assert_eq!(
                 burst.filler_center(tip, Dir3::NEG_Z),
@@ -529,7 +506,7 @@ mod tests {
         }
         for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, radius / 2.0, 1e100] {
             inputs.filler_setback = invalid;
-            let error = Burst::derived(round, STEEL, &inputs).unwrap_err();
+            let error = Burst::derived(round, &inputs).unwrap_err();
             assert!(error.contains("filler"), "{error}");
         }
     }
@@ -545,10 +522,10 @@ mod tests {
         let mut worst = 0.0_f64;
         for mass in [0.02, 0.06, 0.12] {
             inputs.core_mass = mass;
-            let parts = Parts::of(round, STEEL, &inputs).unwrap();
-            let burst = Burst::derived(round, STEEL, &inputs).unwrap();
+            let driven = inputs.casing_mass(round).unwrap();
+            let burst = Burst::derived(round, &inputs).unwrap();
             let chemical = inputs.core_mass * inputs.chemical_energy;
-            let casing = 0.5 * parts.wall_mass * f64::from(burst.sideways_speed).powi(2);
+            let casing = 0.5 * driven * f64::from(burst.sideways_speed).powi(2);
             let residual =
                 ((f64::from(burst.blast) + f64::from(burst.energy)) / chemical - 1.0).abs();
             worst = worst.max(residual);
@@ -560,33 +537,47 @@ mod tests {
         println!("MEASURED chemistry split: maximum relative residual {worst:.6e}");
         for invalid in [f64::NAN, f64::INFINITY, -1.0, 0.0, 1.0, f64::MAX] {
             inputs.chemical_energy = invalid;
-            let error = Burst::derived(round, STEEL, &inputs).unwrap_err();
+            let error = Burst::derived(round, &inputs).unwrap_err();
             assert!(error.contains("chemical energy"), "{error}");
         }
     }
 
-    /// `v_s = K (M/C + ½)^−½` with `M` the wall, and the energy `½ M v_s²`: the burst's field ratio
-    /// and its potency read both. A mutant that drives another mass than the wall fails here.
+    /// `v_s = K (M/C + ½)^−½` with `M` the casing, and the energy `½ M v_s²`: the burst's field ratio
+    /// and its potency read both. A mutant that drives another mass than the casing fails here.
     #[test]
     fn the_sideways_speed_follows_the_driven_mass() {
         let (round, inputs) = fixture();
-        let driven = Parts::of(round, STEEL, &inputs).unwrap().wall_mass;
-        let burst = Burst::derived(round, STEEL, &inputs).unwrap();
+        let driven = inputs.casing_mass(round).unwrap();
+        let burst = Burst::derived(round, &inputs).unwrap();
         let speed = inputs.speed_constant * (driven / inputs.core_mass + 0.5).powf(-0.5);
         assert!((burst.sideways_speed as f64 - speed).abs() < 1e-3);
         let energy = 0.5 * driven * speed * speed;
         assert!((burst.energy as f64 / energy - 1.0).abs() < 1e-6);
     }
 
-    /// A cavity as wide as the round, and parts heavier than the round, are refused at load.
+    /// A nose piece wider than the round, and parts that leave no casing, are refused at load.
     #[test]
-    fn a_burst_without_a_nose_is_refused() {
-        let (round, mut inputs) = fixture();
-        inputs.cavity_diameter = 0.088;
-        assert!(Burst::derived(round, STEEL, &inputs).is_err());
-        let (round, mut inputs) = fixture();
-        inputs.base_mass = 9.0;
-        assert!(Burst::derived(round, STEEL, &inputs).is_err());
+    fn a_burst_without_a_casing_is_refused() {
+        let (round, inputs) = fixture();
+        for (refused, field) in [
+            (
+                BurstInputs {
+                    ahead_width: 0.089,
+                    ..inputs
+                },
+                "ahead_width",
+            ),
+            (
+                BurstInputs {
+                    base_mass: 2.0,
+                    ..inputs
+                },
+                "casing",
+            ),
+        ] {
+            let error = Burst::derived(round, &refused).unwrap_err();
+            assert!(error.contains(field), "{error}");
+        }
     }
 
     /// The game's damage model: the fuze arms when one body's plate met reaches the threshold, and the burst

@@ -11,7 +11,7 @@
 //! A field carries joules, the energy its source put into it: a cone its share of the kinetic
 //! energy its round lost across the body it left (`walk::SpallSource::emitted`, the debris share
 //! [`ConeEnergy::debris_share`] times the exit material's strength ratio; the line deals the body
-//! the rest), a burst its wall's driven energy (`burst::Burst::energy`). Its strength is that
+//! the rest), a burst its casing's (`burst::Burst::energy`). Its strength is that
 //! energy over [`EMITTED_SHARE`] ([`field_strength`]), so its directions emit exactly it, and no
 //! HP unit enters it. Each consumer converts at its own edge: a construction reads a direction's
 //! joules as the energy it crushes with, and a box's HP pool reads them through its mechanism's
@@ -349,7 +349,7 @@ struct BurstFile {
 /// shape sampled by its own direction count.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BurstFields {
-    /// HP per joule of the field's energy, the wall's driven energy.
+    /// HP per joule of the field's energy, the casing's driven energy.
     unit: FieldUnit,
     /// The ring's half-width `h` (rad), in `(0, π/2)`.
     ring_half_width: f32,
@@ -393,7 +393,7 @@ impl BurstFields {
     }
 
     /// The game's damage-model HP per joule of a burst field's energy: its dose to a box is the
-    /// joules a direction left there times this unit, so its emitted HP is the wall's driven
+    /// joules a direction left there times this unit, so its emitted HP is the casing's driven
     /// energy times it.
     pub(crate) fn unit(&self) -> FieldUnit {
         self.unit
@@ -1064,7 +1064,7 @@ mod tests {
     /// A FIELD EMITS ITS SOURCE'S ENERGY, AND HP ONLY THROUGH ITS OWN UNIT (the game's damage
     /// model). A cone's strength is the share of the energy its round lost across the body that
     /// the cone carries out (`κ r`, the debris share times the exit material's strength ratio) over
-    /// the emitted share, a burst's its wall's driven energy over it ([`field_strength`]), so
+    /// the emitted share, a burst's its casing's driven energy over it ([`field_strength`]), so
     /// either field's directions emit exactly that energy, whatever any unit; a cone's emitted HP
     /// is the energy lost times `r` times its authored unit whatever `κ`, a burst's its energy
     /// times its own, each read from its own slot of the file. Constructions read a direction's joules

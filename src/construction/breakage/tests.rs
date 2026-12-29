@@ -1999,8 +1999,9 @@ fn a_joint_whose_chunks_lie_on_one_side_of_it_is_refused_before_play() {
 /// A BURST WHOSE TIP TOUCHES A FACE CRUSHES IT FROM THE FILLER CENTRE (the game's environment
 /// destruction model). The live shell observer must preserve the authored origin and radius
 /// through the deposit queue; a tip-origin field or zero-area contact patch fails here. The
-/// contact crater relies on it. The round and house are ASSUMED fixture data; the pass condition
-/// is the generic Law 1 threshold, not a particular breach or tank.
+/// contact crater relies on it. The round and house are ASSUMED fixture data, the filler set as near
+/// the face as twice its own radius; the pass condition is the generic Law 1 threshold, not a
+/// particular breach or tank.
 #[test]
 fn a_burst_touching_a_face_crushes_it_from_its_filler_center() {
     let (mut app, root) = composed(false);
@@ -2013,6 +2014,10 @@ fn a_burst_touching_a_face_crushes_it_from_its_filler_center() {
         .round
         .burst
         .unwrap();
+    let burst = crate::ballistics::burst::Burst {
+        filler_setback: 2.0 * burst.charge_radius,
+        ..burst
+    };
     let field_origin = burst.filler_center(tip, axis);
     let blast = Blast::of(burst.blast, burst.charge_radius, burst.products_momentum());
     assert!(
@@ -2192,7 +2197,7 @@ fn a_launch_from_baked_chunk_mass_matches_the_chunks_hulls() {
 /// on it. ASSUMED fixture round, angular profiles and stop points; no particular breach is pinned.
 #[test]
 fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
-    use crate::ballistics::burst::{Burst, BurstInputs, Parts};
+    use crate::ballistics::burst::{Burst, BurstInputs};
     use crate::ballistics::spall_cone::FieldDescriptor;
     use crate::ballistics::{BurstField, RoundBody, SpallRay};
     let body = RoundBody {
@@ -2209,12 +2214,13 @@ fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
         core_density: 1650.0,
         speed_constant: 2680.0,
         chemical_energy: 4.184e6,
+        ahead_mass: 8.0,
+        ahead_width: 0.07,
         base_mass: 0.33,
-        cavity_diameter: 0.0357,
         filler_setback: 0.18,
     };
-    let burst = Burst::derived(body, 7800.0, &inputs).unwrap();
-    let driven = Parts::of(body, 7800.0, &inputs).unwrap().wall_mass;
+    let burst = Burst::derived(body, &inputs).unwrap();
+    let driven = inputs.casing_mass(body).unwrap();
     // ASSUMED capacity fixture: finite energy and finite momentum must not overflow the
     // intermediate doubling of the energy. The adapter's datatype gate relies on it.
     let large = Burst {

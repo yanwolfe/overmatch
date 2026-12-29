@@ -39,7 +39,7 @@ It serves every push: a round's line, casing fragments, airblast. Lines and casi
 
 ## 2. The explosive shell
 
-**What flies on (Law E).** *The filler breaks up the steel round it; what lies ahead of the filler flies on whole.* Today `Parts::of` assumes a 65 mm cavity and calls the leftover the nose: 4.4 of 9.3 kg. Author what lies ahead of the filler (mass and width) instead; the cavity follows.
+**What flies on (Law E).** *The filler breaks up the steel round it; what lies ahead of the filler flies on whole.* Today `Parts::of` assumes a 65 mm cavity and calls the leftover the nose: 4.4 of 9.3 kg. Author what lies ahead of the filler (mass and width) instead; the cavity follows. Built with #616, from sectioned drawings of all three shells; the numbers below are the paper's, and the shipped ones stand in the design doc, 5a.
 
 - **8.8 cm Sprgr.:** the fuze, 0.44 kg (Measured, `tiger-ammo-history.md`). The casing becomes 7.65 kg, the mean cavity 53 mm.
 - **8.8 cm Pzgr. 39:** 6.97 kg of solid nose, today's number (Derived from an assumed cavity length).

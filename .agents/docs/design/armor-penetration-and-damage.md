@@ -840,21 +840,21 @@ failed closed) bursts where it lies, at carried speed zero, when the delay's rem
 left at the speed the delay started at) runs out: the record times the burst then, and the march
 settles its doses in the tick the round stopped.
 
-**The parts and the ring.** A round's parts are DERIVED at load from its body (mass `m`, calibre
-`d`, its body steel's density from `materials.ron`) and its burst block (core mass `C`, its core
-substance's density `ρ_c` and speed constant `K`, the `burst` facts of the `materials.ron` row the
-block names, the base parts' mass `B`, the cavity's diameter `d_c`): the **cavity** is a cylinder
-of the core's volume `C / ρ_c` and diameter `d_c` just forward of the base parts; the **wall** is the steel annulus around it over its length, outer diameter `d`;
-the **nose** is the rest, `m − wall − B − C`. A burst gives a driven mass `M` the greatest sideways
+**The parts and the ring.** The core breaks up the steel round it; what lies ahead of the core
+flies on whole. A round's burst block states what lies ahead of the core, a solid nose or a nose
+fuze (its mass and width), what lies behind it (`B`), and the core (its mass `C`, its substance,
+whose `materials.ron` row gives the density `ρ_c` and the speed constant `K`). The **casing** is the
+rest of the round's mass, DERIVED at load. A burst gives a driven mass `M` the greatest sideways
 speed `v_s = K (M / C + ½)^−½` (`shape-law.md` §4), DERIVED per round and never authored, and the
-field's ratio is `λ = v_c / v_s`, `v_c` the carried speed.
+field's ratio is `λ = v_c / v_s`, `v_c` the carried speed. What lies behind the core is out of play
+from the burst on: no law here gives it a speed, a gap.
 
-- **Ring.** The wall is driven. The field is uniform per steradian over the band `θ_c ∓ h` of polar
+- **Ring.** The casing is driven. The field is uniform per steradian over the band `θ_c ∓ h` of polar
   angle from the flight axis, `θ_c = atan(1/λ)` (90° at rest: a flat band), its near edge held at
   the axis where `h > θ_c`; `h` is the band's half-width about its centre (`ring_half_width_deg`).
   The nose piece flies on from the burst point at the carried speed as the shell's round, inert:
-  its mass the derived nose's, its calibre and nose factor the round's, its drag re-derived, its
-  crew line rate the round's. It meets the world as any round's penetrator does (§3: the disc,
+  its mass and width its own, its nose factor the round's, its drag re-derived, its crew line rate
+  the round's. It meets the world as any round's penetrator does (§3: the disc,
   contact, the force law, its own line and its own spall cones). A ring that bursts at rest
   throws its band and nothing flies on.
 - **Retired: the ball.** The round less its core driven as one lobe under the ball law (§5,
@@ -863,22 +863,17 @@ field's ratio is `λ = v_c / v_s`, `v_c` the carried speed.
   cone alone (§5).
 
 Every plate exit reached before the burst throws its spall cone as a solid shot's does, and nothing
-of the round goes on past the burst but the nose piece. The shipped 8.8 cm Pzgr. 39 body and
-burst data are the fixture here; the construction law is generic: `assets/rounds/88mm_APHE_ring.round.ron` supplies mass 10.2 kg and calibre 88 mm
-(MEASURED in its provenance), core mass 0.113 kg and cavity diameter 35.3 mm (DERIVED there),
-and base mass 0.33 kg (Unknown, a declared proxy). Its material rows supply body density
-7800 kg/m³ (MEASURED), core density 1650 kg/m³ and speed constant 2680 m/s (DERIVED).
-The load-time construction law gives, DERIVED from those inputs:
+of the round goes on past the burst but the nose piece. The shipped rounds are the fixture here
+(each fact's source is in its file); the law is generic. DERIVED at load:
 
-| part | value |
-|---|---|
-| cavity | 68.48 cm³, 69.98 mm long |
-| wall | 2.786 kg |
-| nose (no source gives it: provisional) | 6.971 kg |
-| ring: `v_s`, `½ M v_s²` | 534.4 m/s, 397.7 kJ |
+| round | flies on | casing | `v_s` | `½ M v_s²` |
+|---|---|---|---|---|
+| 8.8 cm Pzgr. 39 | its solid nose, 4.1 kg | 4.34 kg | 314 m/s | 214 kJ |
+| 8.8 cm Sprgr. L/4.5 | its fuze, 0.44 kg | 7.45 kg | 813 m/s | 2,463 kJ |
+| O-365K | its fuze, 0.37 kg | 7.63 kg | 748 m/s | 2,137 kJ |
 
 **The field.** The burst emits `H_B = u_B × E_wall` HP points, `E_wall = ½ M v_s²` the
-kinetic energy driven into its wall (`Burst::energy`, DERIVED at load). `u_B` is
+kinetic energy driven into its casing (`Burst::energy`, DERIVED at load). `u_B` is
 `burst.emitted_hp_per_joule` in `assets/ballistics/spall_cone.ron`, a provisional `Unit` of
 0.035 emitted HP per joule driven. Neither energy lost reaching the burst nor the cone's unit
 enters it. Its strength is `S = E_wall / q`, as for the cone the energy it carries over the
@@ -896,34 +891,19 @@ the field weights emit half, giving the current 0.035 emitted HP per source joul
 the former transport coefficient was 210, so `210 × ½ / 3000 = 0.035`. This is a game unit,
 not a claim that the wall emits more physical energy than it carries.
 
-That target calibrated the **retired ball**, which drove 214.8 kJ (DERIVED in the retained
-construction record). The unit then stayed fixed when the ring drove the current construction's
-397.7 kJ. DERIVED: its 13,920.84 emitted HP is 1.85 times the even-sphere target, an even-sphere
-crew knockout radius of `sqrt(13920.84 × 0.2 / (4π × 30)) = 2.72 m`. Keeping the unit preserves
-the chosen ring's game potency; it does not claim the ring was re-tuned to the old sphere target.
-
-MEASURED by `spall_cone::tests::the_shipped_emission_totals` (retired; in the tree at
-`98a55bd51`), the shipped ring emits 13,920.837891 HP (13,920.837333 HP in the earlier transport
-representation). The previously quoted 13,922 HP is an approximate derived figure, not the measured
-total; preserving behaviour takes precedence over tuning to that quotation. A thin unshadowed face
-`A` wholly inside the band has knockout radius `R = sqrt(H_B A b / (4π pool))`, `b = 4π p_Ω`, its
-brightness relative to a uniform sphere. DERIVED from the shipped construction above, with the 30 HP
-crew pool and 0.2 m² face (a module follows from its own authored pool and face):
+The unit was set on 214.8 kJ driven (DERIVED in the retained construction record); the Pzgr. 39's
+214 kJ emit 7,490 HP, that target within a hundredth (DERIVED). A thin unshadowed face `A` wholly
+inside the band has knockout radius `R = sqrt(H_B A b / (4π pool))`, `b = 4π p_Ω`, its brightness
+relative to a uniform sphere. DERIVED for the Pzgr. 39, with the 30 HP crew pool and 0.2 m² face (a
+module follows from its own authored pool and face):
 
 | field | where | `b` | crew (0.2 m²) |
 |---|---|---|---|
-| ring at rest | in the band, 80–100° | 5.76 | 6.52 m |
-| ring at 244.6 m/s | `λ` 0.458, band 55.4–75.4° | 6.33 | 6.84 m |
+| ring at rest | in the band, 80–100° | 5.76 | 4.78 m |
+| ring at 244.6 m/s | `λ` 0.779, band 42.1–62.1° | 7.30 | 5.39 m |
 
-The retained s13 measurement from the earlier field-unit conversion compared the ring alone:
-346.2932 versus 346.29324 HP deposited into `Ammo_R_0` (MEASURED in that scenario record,
-within f32 rounding). It is historical evidence for that conversion, not an asset-specific
-pass condition for the current law. The energy-law provenance is #116; the exit-material
-weighting provenance is #182.
-
-The carried speed in the second row is the recorded s1 fixture speed (MEASURED); the ratio,
-band and radius are DERIVED. Over a crew member's 0.34 m² (§6) those radii are
-`sqrt(0.34 / 0.2)` = 1.30 times as long (DERIVED).
+Over a crew member's 0.34 m² (§6) those radii are `sqrt(0.34 / 0.2)` = 1.30 times as long
+(DERIVED).
 
 **The record.** The shot record carries the burst (`damage_cam::Burst`): when (the path reaching the
 burst point, its last leg timed at the speed the burst trigger counts it at, so a burst in flight
@@ -943,14 +923,14 @@ first field that dosed it, a plate cone's or the burst's, reaches it.
 **Scenarios** (`assets/dev/pen_cam/`, fixture data; each record's `shows` says what it shows).
 s13 flies s1's line with the burst round: the upper front plate arms the fuze, and the round bursts
 0.291 m past its exit at 194.29572 m/s, in the compartment. The record empties the HP pools of the
-driver, bow gunner, gunner, transmission and eight stowed shells; the commander, the loader, another
-shell and the engine are reduced. The nose piece flies on past the driver's station and through the
-engine bulkhead and stops in the engine (MEASURED, from the record). s15
+driver, bow gunner, gunner, transmission and nine stowed shells; the commander, the loader and
+another shell are reduced. The nose piece flies on past the driver's station and stops in the engine
+bulkhead (MEASURED, from the record). s15
 flies s6's line with the burst round: no body meets the arming threshold, so it stays a solid shot.
 s16 (`s16_side_burst`) is a moving burst from the side: the road wheel arms the fuze, the later
 wheel and near hull exits and that of the first stowed shell on its line restart the delay, and the
 round bursts at 441.21872 m/s over the hull floor. It empties the HP pools of the transmission, the
-loader and ten stowed shells, and the nose piece stops in the far hull side (MEASURED, from the
+bow gunner and ten stowed shells, and the nose piece stops in the far hull side (MEASURED, from the
 record).
 The library has no at-rest burst; the simulation and presentation class proofs cover that state
 separately (§3b).
@@ -963,8 +943,8 @@ a bounce; the burst lies the carried speed times the delay past the exit; a roun
 where it rests after the remainder; a round no body arms, or without a burst block, flies as a
 solid shot. The ring's weights emit `S/2` at every `N` the data allows, `λ < 1` included; its
 directions lie in its band, centred `atan(1/λ)` off the axis, so the field leans forward with the
-carried speed. The nose piece flies on at the derived mass from a burst in flight, and nothing else
-does. The parts sum to the round, and a burst that leaves no nose is refused. The record and the
+carried speed. The nose piece flies on at its own mass and width from a burst in flight, and nothing
+else does. The parts sum to the round, and a burst that leaves no casing is refused. The record and the
 wire round-trip a burst.
 
 
@@ -1042,7 +1022,7 @@ Each mechanism has one balance knob whose name says what it converts:
 |---|---|---|
 | hard-pool line and bounce shock | `energy_dose.ron::joules_per_hp`, Unit 3000 J/HP | retained line joules or bounce loss / unit |
 | spall cone | `spall_cone.ron::cone_emitted_hp_per_joule`, Unit 0.00014666666666666666 HP/J | unit × lost joules × material strength ratio |
-| burst ring | `spall_cone.ron::burst.emitted_hp_per_joule`, Unit 0.035 HP/J | unit × driven wall joules |
+| burst ring | `spall_cone.ron::burst.emitted_hp_per_joule`, Unit 0.035 HP/J | unit × driven casing joules |
 
 The field units are DERIVED from the preserved transport coefficients and normalization (§5,
 §5a); the line unit's derivation is above. There are three because these are three mechanisms

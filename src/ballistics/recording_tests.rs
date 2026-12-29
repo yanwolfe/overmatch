@@ -347,7 +347,7 @@ fn impact_burst(delay: f32) -> burst::Burst {
         delay,
         ..burst::fixture_inputs()
     };
-    burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap()
+    burst::Burst::derived(FIXTURE_88, &inputs).unwrap()
 }
 
 /// Nothing recorded is left open, and the tick's log of emptied pools is closed: either would
@@ -876,7 +876,7 @@ fn an_armed_round_keeps_its_record_open_until_it_bursts() {
         delay: 0.05,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     let from = Vec3::new(0.0, 0.0, 30.0);
     fire_round(
         &mut app,
@@ -919,7 +919,7 @@ fn a_burst_between_two_plates_of_one_step_keeps_its_record() {
         delay: 0.002,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     fire_round(
         &mut app,
         Vec3::Z * 1.5 * TICK_DISTANCE,
@@ -2923,7 +2923,7 @@ fn a_slowed_impact_delay_bursts_where_its_seconds_run_out() {
         delay,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     fire_round(
         &mut app,
         from,
@@ -4491,7 +4491,7 @@ fn an_instant_contact_burst_moves_with_its_carrier_before_delivery() {
             delay: 0.0,
             ..burst::fixture_inputs()
         };
-        let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+        let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
         let mut fire = fixture_fire(
             &mut app,
             birth,
@@ -4565,7 +4565,7 @@ fn burst_late_in_a_tank(drive: Vec3, plates: &[Volume], delay: f32) -> App {
         delay,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     let shot = crate::ShotId {
         combatant: crate::CombatantId(7),
         weapon: 0,
