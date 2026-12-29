@@ -1,32 +1,31 @@
-//! The panel with the player's tools: the tank's layers, each there or not, the section and what moves.
+//! The panel with the player's tools: the layers of the view, each there or not, the section and what moves.
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiScale;
 
+use super::armour::{Armour, Class};
 use super::look::{self, colour};
 use super::moving::{self, Motion};
 use super::section::Side;
-use super::{Opening, Viewed};
+use super::{Opening, Row, View, Viewed};
 use crate::kind::Kind;
-use crate::kind::words::Layer;
 use crate::rail;
 use crate::settings::scroll;
 use crate::ui_font::{TEXT, UiFonts, font};
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(Update, (stand, refresh));
+    app.add_systems(
+        Update,
+        (turn_over.run_if(resource_changed::<View>), refresh),
+    );
 }
-
-/// A panel of the viewer's, away while no tank shows.
-#[derive(Component)]
-struct Panel;
 
 /// What a click does.
 #[derive(Component, Clone, Copy)]
 enum Press {
-    Turn(Layer),
+    Turn(Row),
     All,
     None,
     From(Side),
@@ -53,10 +52,17 @@ impl Mover {
 
 /// Its knob, in the frame of its switch.
 #[derive(Component)]
-struct Knob(Layer);
+struct Knob(Row);
 
 #[derive(Component)]
-struct Switch(Layer);
+struct Switch(Row);
+
+/// What can be taken away, with its name, from the outside in.
+fn rows() -> impl Iterator<Item = (Row, &'static str)> {
+    let layers = look::get().panel.layers.iter();
+    let layers = layers.map(|(layer, name)| (Row::Layer(*layer), &**name));
+    layers.chain(Class::ALL.map(|(class, name)| (Row::Armour(class), name)))
+}
 
 /// What a knob on a rail sets, on the row it is grabbed by.
 #[derive(Component, Clone, Copy, PartialEq)]
@@ -94,7 +100,6 @@ pub(crate) fn panel(beside: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     };
     beside
         .spawn((
-            Panel,
             Node {
                 width: Val::Px(look.width_px.0.0),
                 min_height: Val::ZERO,
@@ -122,8 +127,12 @@ pub(crate) fn panel(beside: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                     word(both, Press::None, "None");
                 });
             });
-            for &(layer, ref name) in &look.layers {
-                (panel.spawn((Press::Turn(layer), Hovered::default(), row.clone())))
+            for (layer, name) in rows() {
+                let row = Node {
+                    display: display(layer, View::default()),
+                    ..row.clone()
+                };
+                (panel.spawn((Press::Turn(layer), Hovered::default(), row)))
                     .observe(turn)
                     .with_children(|row| {
                         row.spawn((Text::new(name), font(&fonts.body, look.text_px.0.0), quiet));
@@ -274,7 +283,7 @@ fn draw(drag: On<PointerDrag>, mut rails: Rails) {
     }
 }
 
-fn spawn_switch(row: &mut ChildSpawnerCommands, layer: Layer) {
+fn spawn_switch(row: &mut ChildSpawnerCommands, layer: Row) {
     let look = &look::get().panel;
     let (size, knob) = (look.switch_px.0.0, look.knob_px.0.0);
     row.spawn((
@@ -306,6 +315,7 @@ fn spawn_switch(row: &mut ChildSpawnerCommands, layer: Layer) {
 fn turn(
     click: On<PointerClick>,
     presses: Query<&Press>,
+    view: Res<View>,
     mut opening: ResMut<Opening>,
     mut motion: ResMut<Motion>,
 ) {
@@ -321,10 +331,10 @@ fn turn(
                 opening.off.insert(layer);
             }
         }
-        Press::All => opening.off.clear(),
+        Press::All => opening.off.retain(|row| row.view() != *view),
         Press::None => {
-            let rows = &look::get().panel.layers;
-            opening.off = rows.iter().map(|(layer, _)| *layer).collect();
+            let rows = rows().map(|(row, _)| row);
+            opening.off.extend(rows.filter(|row| row.view() == *view));
         }
         Press::From(side) => opening.section.from = side,
         Press::Move(Mover::Hatches) => motion.hatches = !motion.hatches,
@@ -334,19 +344,25 @@ fn turn(
     }
 }
 
-/// The panels stand while the tank does.
-fn stand(tanks: Query<&Visibility, With<Viewed>>, mut panels: Query<&mut Node, With<Panel>>) {
-    let shows = tanks.iter().any(|tank| *tank != Visibility::Hidden);
-    let display = if shows { Display::Flex } else { Display::None };
-    for mut panel in &mut panels {
-        if panel.display != display {
-            panel.display = display;
+fn display(row: Row, view: View) -> Display {
+    if row.view() == view {
+        Display::Flex
+    } else {
+        Display::None
+    }
+}
+
+/// Each view has its own rows.
+fn turn_over(view: Res<View>, mut rows: Query<(&Press, &mut Node)>) {
+    for (press, mut node) in &mut rows {
+        if let Press::Turn(row) = press {
+            node.display = display(*row, *view);
         }
     }
 }
 
 fn refresh(
-    (opening, motion): (Res<Opening>, Res<Motion>),
+    (opening, motion, armour): (Res<Opening>, Res<Motion>, Res<Armour>),
     tanks: Query<&Kind, With<Viewed>>,
     presses: Query<(&Press, &Hovered, &Children)>,
     mut words: Query<&mut TextColor>,
@@ -361,7 +377,14 @@ fn refresh(
             colour(look::get().quiet.0, 1.0)
         }
     };
-    let is_on = |layer: &Layer| !opening.off.contains(layer);
+    let Some(kind) = tanks.iter().next() else {
+        return; // It has just gone, or is yet to come.
+    };
+    let has = |row: &Row| match row {
+        Row::Layer(_) => true,
+        Row::Armour(class) => armour.has(kind, *class),
+    };
+    let is_on = |row: &Row| has(row) && opening.has(*row);
     for (press, hovered, children) in &presses {
         let is_so = match press {
             Press::Turn(layer) => is_on(layer),
@@ -372,7 +395,8 @@ fn refresh(
             Press::Move(Mover::Recoil) => motion.is_firing(),
             Press::All | Press::None => false,
         };
-        let on = hovered.get() || is_so;
+        let is_dead = matches!(press, Press::Turn(row) if !has(row));
+        let on = is_so || hovered.get() && !is_dead;
         for &child in children {
             if let Ok(mut word) = words.get_mut(child) {
                 word.set_if_neq(TextColor(ink(on)));
@@ -398,9 +422,6 @@ fn refresh(
         };
         fill.set_if_neq(BackgroundColor(tone));
     }
-    let Some(kind) = tanks.iter().next() else {
-        return; // It has just gone, and the panel with it.
-    };
     for (Passed(slide), mut passed) in &mut passed {
         // A gun that does not move there has its knob at the start.
         let of = |at: f32, (from, to): (f32, f32)| {

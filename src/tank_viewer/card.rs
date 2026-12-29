@@ -1,5 +1,5 @@
 //! The card of a part: what it is, its figures and where its shape is from. It stays until it is closed,
-//! another part is clicked or nothing of the part is left.
+//! another part is clicked, nothing of the part is left or the tank is looked at in another way.
 
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use super::look::{self, colour};
 use super::moving::Joint;
 use super::section::{Cut, Plane, Sectioned};
-use super::{Drawn, Opening, Viewed};
+use super::{Drawn, Opening, View, Viewed};
 use crate::kind::Kind;
 use crate::kind::words::{Part, Sure, filled};
 use crate::settings::scroll;
@@ -19,6 +19,7 @@ pub(super) fn plugin(app: &mut App) {
         (
             close.after(Sectioned).run_if(
                 resource_changed::<Opening>
+                    .or_else(resource_changed::<View>)
                     .or_else(any_match_filter::<(With<Joint>, Changed<GlobalTransform>)>),
             ),
             write.run_if(resource_changed::<Open>.or_else(any_match_filter::<Added<Viewed>>)),
@@ -85,9 +86,10 @@ pub(crate) fn card(beside: &mut ChildSpawnerCommands) {
         .observe(scroll);
 }
 
-/// The card goes with the last layer its part is in, and once the section has taken all of the part.
+/// The card goes with the tank as it is drawn, with the last layer its part is in, and once the section has taken
+/// all of the part.
 fn close(
-    (opening, plane): (Res<Opening>, Res<Plane>),
+    (view, opening, plane): (Res<View>, Res<Opening>, Res<Plane>),
     tanks: Query<&Kind, With<Viewed>>,
     drawn: Query<(&Drawn, &GlobalTransform, &Aabb, Has<Cut>)>,
     mut open: ResMut<Open>,
@@ -102,7 +104,7 @@ fn close(
             .is_some_and(|thing| thing.spot.part == *part);
         of && (!cut || plane.leaves(stands, bounds))
     });
-    if !is_left || !opening.shows(kind.words().part(part)) {
+    if *view != View::Tank || !is_left || !opening.shows(kind.words().part(part)) {
         *open = Open::default();
     }
 }
