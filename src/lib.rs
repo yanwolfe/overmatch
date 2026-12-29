@@ -476,6 +476,10 @@ fn client_render_plugin() -> bevy::render::RenderPlugin {
             ..stock
         }
         .into(),
+        // A frame to disk misses nothing. Off macOS a mesh is left out until its pipeline is built, and a
+        // plan's cues do not wait for the warm-up.
+        synchronous_pipeline_compilation: dev_capture::plan()
+            .is_some_and(|plan| plan.frames.is_some()),
         ..default()
     }
 }
