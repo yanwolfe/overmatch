@@ -104,7 +104,7 @@ use super::recorder::RecordedShot;
 use super::{
     BoxDose, Burst, ComponentState, Consequence, ConsequenceState, Fragment, FragmentHit, Impact,
     PathPoint, PenetrationReport, Plate, PlateClass, Projectile, Ricochet, Role, RoundEnd,
-    ShotVerdict, SpallCone,
+    ShotVerdict, SpallCone, Stance,
 };
 use crate::bake::TankGeometry;
 use crate::ballistics::box_classes::BoxClasses;
@@ -186,12 +186,13 @@ enum VolumeWord {
     },
 }
 
-/// One vehicle's names: servos, and every ballistic volume and stowed shell by the name a record
-/// gives it.
+/// One vehicle's names: servos, breech blocks, and every ballistic volume and stowed shell by the
+/// name a record gives it.
 #[derive(Clone, Debug)]
 struct VehicleWords {
     name: String,
     servos: Vec<String>,
+    blocks: Vec<String>,
     /// Name-sorted.
     volumes: Vec<(String, VolumeWord)>,
 }
@@ -206,6 +207,9 @@ impl VehicleWords {
         for &index in &geometry.ballistic_volumes {
             let node = &geometry.nodes[index];
             let facets = spec.volumes.get(&node.name);
+            if matches!(facets, Some(VolumeSpec::PartOf(_))) {
+                continue; // A record names the component it is more of.
+            }
             let groups = node.substance_groups();
             let class = if matches!(facets, Some(VolumeSpec::External)) {
                 PlateClass::External
@@ -255,9 +259,12 @@ impl VehicleWords {
         volumes.sort_by(|a, b| a.0.cmp(&b.0));
         let mut servos: Vec<String> = spec.servos.keys().cloned().collect();
         servos.sort();
+        let mut blocks: Vec<String> = spec.blocks().map(|block| block.node.clone()).collect();
+        blocks.sort();
         Self {
             name,
             servos,
+            blocks,
             volumes,
         }
     }
@@ -416,6 +423,9 @@ impl ShotVocabulary {
             hash = fingerprint_field(hash, b"vehicle", vehicle.name.as_bytes());
             for servo in &vehicle.servos {
                 hash = fingerprint_field(hash, b"servo", servo.as_bytes());
+            }
+            for block in &vehicle.blocks {
+                hash = fingerprint_field(hash, b"block", block.as_bytes());
             }
             for (name, word) in &vehicle.volumes {
                 hash = fingerprint_field(hash, b"volume", name.as_bytes());
@@ -702,6 +712,8 @@ struct Record {
     weapon: u16,
     /// Every servo of the vehicle, in the vocabulary's order.
     servos: Vec<Turn>,
+    /// Whether each breech block of the vehicle stood open, in the vocabulary's order.
+    blocks: Vec<bool>,
     origin: Mm,
     muzzle: Option<Mm>,
     caliber_mm: f32,
@@ -978,14 +990,15 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
     };
     let vehicle_index = vocabulary.vehicle(name)?;
     let vehicle = vocabulary.vehicle_at(vehicle_index)?;
-    for name in report.servo_deg.keys() {
+    let stance = &report.stance;
+    for name in stance.servo_deg.keys() {
         ShotVocabulary::named(&vehicle.servos, name, "servo")?;
     }
     let servos = vehicle
         .servos
         .iter()
         .map(|name| {
-            let angle = report.servo_deg.get(name).ok_or_else(|| CodecError::Malformed(format!(
+            let angle = stance.servo_deg.get(name).ok_or_else(|| CodecError::Malformed(format!(
                 "servo {name:?} is missing: record every declared servo angle; synthetic rest poses are local only"
             )))?;
             Turn::of_degrees(*angle)
@@ -1114,6 +1127,9 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
             "projectile.name",
         )?,
         servos,
+        blocks: (vehicle.blocks.iter())
+            .map(|name| stance.open_blocks.contains(name))
+            .collect(),
         origin: Mm::of(report.origin)?,
         muzzle: report.muzzle.map(Mm::of).transpose()?,
         caliber_mm: report.projectile.caliber_mm,
@@ -1322,11 +1338,18 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
     if record.servos.len() != vehicle.servos.len() {
         return refuse("the servo count is not the vehicle's");
     }
+    if record.blocks.len() != vehicle.blocks.len() {
+        return refuse("the breech block count is not the vehicle's");
+    }
     let servo_deg: BTreeMap<String, f32> = vehicle
         .servos
         .iter()
         .zip(&record.servos)
         .map(|(name, turn)| (name.clone(), turn.degrees()))
+        .collect();
+    let open_blocks = (vehicle.blocks.iter().zip(&record.blocks))
+        .filter(|(_, open)| **open)
+        .map(|(name, _)| name.clone())
         .collect();
     let name = |index: u16| vehicle.volume_at(index).map(|(name, _)| name.clone());
     let plates = record
@@ -1443,7 +1466,10 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
     let report = PenetrationReport {
         synthetic: false,
         vehicle: Some(vehicle.name.clone()),
-        servo_deg,
+        stance: Stance {
+            servo_deg,
+            open_blocks,
+        },
         round: ShotVocabulary::name_at(&vocabulary.rounds, record.round, "round")?.to_owned(),
         shooter: None,
         origin: record.origin.point(),

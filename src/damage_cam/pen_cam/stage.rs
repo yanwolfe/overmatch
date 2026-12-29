@@ -2333,7 +2333,7 @@ mod tests {
             plan.body = Some(model);
             exhibits.0.push(super::super::Exhibit {
                 plan: Arc::new(plan),
-                servo_deg: Default::default(),
+                stance: Default::default(),
             });
         }
         let mut app = App::new();

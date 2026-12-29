@@ -252,6 +252,7 @@ TankSheet(
             "Engine":                         (hp: 336, function: Engine, supply: Whole),
             "Transmission":                   (hp: 479, function: Transmission, supply: Held),
             "Breech":                         (hp: 142, function: Breech, supply: Held),
+            "Breech_Wedge":                   (part_of: "Breech"),
             "Main_Gun_Barrel":                (hp: 250, function: GunBarrel, supply: Held),
             "Coax_MG_Barrel":                 (hp:   4, function: CoaxMgBarrel, supply: Held),
             "Hull_MG_Barrel":                 (hp:   4, function: BowMgBarrel, supply: Held),
@@ -327,6 +328,7 @@ TankSheet(
                 barrel: "Main_Gun_Recoil",
                 gun: "s53",
                 fire_mode: Single(
+                    block: (node: "Wedge", opens: ((0.0, -0.17, 0.0), Derived("it falls until its top, 110 mm over the gun's line when shut, is under the floor of the shells' way, 58 mm below that line"))),
                     stowage: [
                         (round: "85mm_AP", count: (14, Measured("victorymuseum.ru/external-navigation/bronetekhnika/38127: 14 armour-piercing of 55"))),
                         // The same load's 5 sub-calibre rounds are left out: no page read gives their numbers.

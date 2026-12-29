@@ -36,9 +36,9 @@ pub(crate) mod versions;
 /// the one home of the fact, so a node cannot be declared twice or in two roles.
 ///
 /// Authored as one record: `(main: true)` is main armour, `(external: true)` is external armour,
-/// and `(hp: …, crew: …, function: …, supply: …)` is a component. An entry that is more
-/// than one of these, or none, fails to parse ([`VolumeEntry`]); so does a `function` without its
-/// `supply`, or a `supply` without a `function`.
+/// `(hp: …, crew: …, function: …, supply: …)` is a component, and `(part_of: "…")` more of the
+/// component it names. An entry that is more than one of these, or none, fails to parse
+/// ([`VolumeEntry`]); so does a `function` without its `supply`, or a `supply` without a `function`.
 #[derive(Deserialize, Clone)]
 #[serde(try_from = "VolumeEntry")]
 pub enum VolumeSpec {
@@ -51,14 +51,18 @@ pub enum VolumeSpec {
     /// tracks. It resists like any armour; the pen cam's shot verdict does not count perforating
     /// it. Spawned as `ballistics::ExternalArmour`.
     External,
+    /// More of a component, on a node that moves apart from it, as a breech block does. What a
+    /// round does to it is done to the component named, whose HP pool and facets are the only ones
+    /// ([`TankSpec::volume_on`]).
+    PartOf(String),
 }
 
 impl VolumeSpec {
-    /// The component facets, or `None` for main and external armour.
+    /// The component facets, or `None` for main and external armour and for more of a component.
     pub fn component(&self) -> Option<&ComponentSpec> {
         match self {
             Self::Component(component) => Some(component),
-            Self::MainArmour | Self::External => None,
+            Self::MainArmour | Self::External | Self::PartOf(_) => None,
         }
     }
 }
@@ -79,6 +83,8 @@ struct VolumeEntry {
     function: Option<FunctionRole>,
     #[serde(default)]
     supply: Option<ModuleSupply>,
+    #[serde(default)]
+    part_of: Option<String>,
 }
 
 /// A map keyed by node, refusing one declared twice: a node has exactly one role.
@@ -101,6 +107,8 @@ const FUNCTION_WITHOUT_SUPPLY: &str = "a function volume declares what its HP po
      `supply: Held` (its held share) or `supply: Whole` (all of it until knocked out)";
 const SUPPLY_WITHOUT_FUNCTION: &str = "a `supply` belongs to a function volume; add its \
      `function` or remove the `supply`";
+const PART_WITH_FACETS: &str = "a volume that is `part_of` another states nothing else: its HP pool \
+     and its facets are those of the volume it names";
 const CREW_WITH_HP: &str = "a crew station authors no hp: every crew station of every tank has \
      the one shared crew pool (`crew_hp` in assets/ballistics/box_classes.ron)";
 
@@ -111,6 +119,13 @@ impl TryFrom<VolumeEntry> for VolumeSpec {
     /// the one its entry authors.
     fn try_from(entry: VolumeEntry) -> Result<Self, String> {
         let facets = entry.crew.is_some() || entry.function.is_some() || entry.supply.is_some();
+        if let Some(whole) = entry.part_of {
+            return if entry.main || entry.external || entry.hp.is_some() || facets {
+                Err(PART_WITH_FACETS.into())
+            } else {
+                Ok(Self::PartOf(whole))
+            };
+        }
         let hp = match (entry.main, entry.external, entry.hp, entry.crew) {
             (true, false, None, _) if !facets => return Ok(Self::MainArmour),
             (false, true, None, _) if !facets => return Ok(Self::External),
@@ -324,6 +339,9 @@ pub(crate) enum FireMode {
         /// is a further group.
         #[serde(default)]
         refill: Option<RefillFile>,
+        /// Left out when the model has the block in one piece with its breech.
+        #[serde(default)]
+        block: Option<BlockSpec>,
     },
     /// Belt-fed fire on a held trigger *level*, at the gun's cyclic rate, off one of the tank's
     /// belts at a time ([`BeltSpec`]).
@@ -426,6 +444,16 @@ pub(crate) struct PlacesFile {
     load_secs: Sourced<f64>,
 }
 
+/// The block that shuts a gun's breech while a shell lies in it.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct BlockSpec {
+    /// Its node, which the model has where the block stands shut.
+    pub node: String,
+    /// How far from there it stands open, in metres in the frame of the node's parent.
+    pub(crate) opens: Sourced<Vec3>,
+}
+
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RefillFile {
@@ -510,6 +538,7 @@ pub enum Feed {
         racks: Racks,
         /// Every place of `racks`.
         places: Vec<ShellPlace>,
+        block: Option<BlockSpec>,
     },
     /// [`FireMode::Automatic`], at the gun's `cyclic_rpm`: the tank's belts ([`TankSpec::belts`]).
     Belts {
@@ -733,6 +762,14 @@ impl WeaponSpec {
         }
     }
 
+    /// The mount's breech block; `None` where the model has none apart from its breech.
+    pub fn block(&self) -> Option<&BlockSpec> {
+        match &self.feed {
+            Feed::Shells { block, .. } => block.as_ref(),
+            Feed::Belts { .. } => None,
+        }
+    }
+
     /// How many of each stowed round the tank carries when nobody has chosen, in stowage order.
     pub(crate) fn usual_load(&self) -> Vec<u16> {
         (self.stowage().iter())
@@ -808,9 +845,19 @@ impl WeaponSpecFile {
                     shell,
                     places: written,
                     refill,
+                    block,
                 },
                 Mechanism::Single,
             ) => {
+                if let Some(BlockSpec { opens, .. }) = block
+                    && !(opens.0.is_finite() && opens.0 != Vec3::ZERO)
+                {
+                    return Err(format!(
+                        "Single.block.opens is {}: author how far the block travels to open, in \
+                         metres, or leave `block` out",
+                        opens.0
+                    ));
+                }
                 let mut places = Vec::new();
                 let groups = written.iter().enumerate().map(|(index, group)| {
                     let field = format!("Single.places[{index}]");
@@ -838,6 +885,7 @@ impl WeaponSpecFile {
                     shell: shell.clone(),
                     racks: Racks::new(groups, refill.transpose()?)?,
                     places,
+                    block: block.clone(),
                 })
             }
             (FireMode::Automatic { change_secs }, Mechanism::Automatic { cyclic }) => {
@@ -1659,7 +1707,7 @@ pub enum NodeRole {
     SwingArm,
     /// A shoe the belt repeats, or one of its pin markers.
     Shoe,
-    /// A weapon's bore or its recoiling barrel.
+    /// A weapon's bore, its recoiling barrel or its breech block.
     Weapon,
     /// A structural assembly root, independent of aiming and optics.
     Assembly,
@@ -1908,10 +1956,34 @@ impl TankSpec {
         Ok(())
     }
 
-    /// Why the sheet's volumes cannot serve its crew swaps and gates, if they cannot: two volumes
-    /// seating one crew station, a requirement naming a part no volume provides, or a member
-    /// coefficient outside (0, 1].
+    /// The volume that what a round does on `node` is done to, by name: the node's own, or the
+    /// component it is more of ([`VolumeSpec::PartOf`]). `None` for a node that is no volume.
+    pub(crate) fn volume_on<'a>(&'a self, node: &str) -> Option<(&'a str, &'a VolumeSpec)> {
+        let (name, volume) = self.volumes.get_key_value(node)?;
+        let (name, volume) = match volume {
+            VolumeSpec::PartOf(whole) => (self.volumes.get_key_value(whole))
+                .expect("TankSpec::validate refuses a part of no component"),
+            VolumeSpec::MainArmour | VolumeSpec::External | VolumeSpec::Component(_) => {
+                (name, volume)
+            }
+        };
+        Some((name, volume))
+    }
+
+    /// Why the sheet's volumes cannot serve its crew swaps and gates, if they cannot: a part of no
+    /// component, two volumes seating one crew station, a requirement naming a part no volume
+    /// provides, or a member coefficient outside (0, 1].
     fn check_seats_and_gates(&self) -> Result<(), String> {
+        for (node, volume) in &self.volumes {
+            if let VolumeSpec::PartOf(whole) = volume
+                && (self.volumes.get(whole).and_then(VolumeSpec::component)).is_none()
+            {
+                return Err(format!(
+                    "volumes[{node:?}] is part_of {whole:?}, which is no component of the sheet — \
+                     name the volume whose HP pool it shares"
+                ));
+            }
+        }
         // A crew swap addresses a seat BY STATION on the wire (`command::CrewSwap::Start`), and both
         // the authority (`damage::apply_crew_swap_commands`) and the replica mirror
         // (`net::protocol::mirror_swap_from_net_crew`) resolve it to the FIRST seat wearing it: two
@@ -2122,6 +2194,13 @@ impl TankSpec {
                     format!("weapons[\"{name}\"].barrel"),
                 ));
             }
+            if let Some(block) = weapon.block() {
+                references.push(at(
+                    NodeRole::Weapon,
+                    &block.node,
+                    format!("weapons[\"{name}\"].fire_mode.block.node"),
+                ));
+            }
             if let Feed::Shells { places, .. } = &weapon.feed {
                 let nodes: BTreeSet<_> = places.iter().map(|place| &*place.on).collect();
                 for node in nodes {
@@ -2171,13 +2250,20 @@ impl TankSpec {
             .chain([crate::track::marker_model::LINK_BOX])
     }
 
-    /// Every node the sheet moves relative to its parent: servo frames, recoiling barrels, roadwheel
-    /// stations and their arms. A rigid stand-in parented above one of them cannot follow it.
+    /// The breech blocks of its guns, in no order.
+    pub(crate) fn blocks(&self) -> impl Iterator<Item = &BlockSpec> {
+        self.weapons.values().filter_map(WeaponSpec::block)
+    }
+
+    /// Every node the sheet moves relative to its parent: servo frames, recoiling barrels, breech
+    /// blocks, roadwheel stations and their arms. A rigid stand-in parented above one of them cannot
+    /// follow it.
     pub fn articulated_nodes(&self) -> impl Iterator<Item = &str> {
         self.servos
             .keys()
             .map(String::as_str)
             .chain(self.weapons.values().filter_map(|w| w.barrel.as_deref()))
+            .chain(self.blocks().map(|block| &*block.node))
             .chain((self.roadwheels.iter()).flat_map(|wheel| [&*wheel.node, &*wheel.arm]))
     }
 
@@ -2776,13 +2862,14 @@ TankSpec(
         &mut spec.track.powertrain.transmission
     }
 
-    /// A volume entry is exactly one of main armour, external armour or a component: the
-    /// armour tags carry no component facet, a component other than a crew station authors an
-    /// hp pool, and a crew station authors none and carries the shared crew pool, so no tank file
-    /// can give its crew a pool of its own. A function volume declares what its pool supplies, and
-    /// only a function volume does: a module whose supply nobody stated has no consequence law.
+    /// A volume entry is exactly one of main armour, external armour, a component or more of one:
+    /// the armour tags and `part_of` carry no component facet, a component other than a crew
+    /// station authors an hp pool, and a crew station authors none and carries the shared crew pool,
+    /// so no tank file can give its crew a pool of its own. A function volume declares what its pool
+    /// supplies, and only a function volume does: a module whose supply nobody stated has no
+    /// consequence law.
     #[test]
-    fn a_volume_entry_is_main_external_or_a_component() {
+    fn a_volume_entry_is_main_external_a_component_or_part_of_one() {
         // The extension the shipped sheets declare.
         let parse = |text: &str| {
             ron::de::from_str::<VolumeSpec>(&format!("#![enable(implicit_some)]\n{text}"))
@@ -2799,6 +2886,9 @@ TankSpec(
             crate::ballistics::box_classes::BoxClasses::shipped().crew_hp()
         );
         assert_eq!(crew.crew, Some(CrewStation::Driver));
+        let part = parse("(part_of: \"Breech\")").expect("more of a component parses");
+        assert!(matches!(&part, VolumeSpec::PartOf(whole) if whole == "Breech"));
+        assert!(part.component().is_none(), "it has no HP pool of its own");
         let module = parse("(hp: 20, external: false)").expect("a module parses");
         assert_eq!(module.component().expect("it is a component").hp, 20);
         let function = parse("(hp: 20, function: Engine, supply: Whole)").expect("a module parses");
@@ -2822,6 +2912,10 @@ TankSpec(
             "()",
             "(external: false)",
             "(hp: 30, crew: Driver)",
+            "(part_of: \"Breech\", hp: 20)",
+            "(part_of: \"Breech\", main: true)",
+            "(part_of: \"Breech\", external: true)",
+            "(part_of: \"Breech\", supply: Held)",
         ] {
             assert!(parse(refused).is_err(), "`{refused}` must not parse");
         }
@@ -2993,6 +3087,11 @@ TankSpec(
 
     /// A single-shot mode whose one place is `place`, `load_secs` to load from.
     fn lying(place: (Vec3, Vec3), load_secs: f64) -> FireMode {
+        blocked(place, load_secs, None)
+    }
+
+    /// The same, its breech shut by a block that opens by `opens`.
+    fn blocked(place: (Vec3, Vec3), load_secs: f64, opens: Option<Vec3>) -> FireMode {
         let rack = RackFile {
             on: "Hull".into(),
             places: vec![place],
@@ -3008,7 +3107,27 @@ TankSpec(
                 load_secs: Sourced(load_secs),
             }],
             refill: None,
+            block: opens.map(|opens| BlockSpec {
+                node: "Block".into(),
+                opens: Sourced(opens),
+            }),
         }
+    }
+
+    /// The game's damage model: a breech block has a way to open. One that opens by nothing would
+    /// stay shut to every round while its sheet says it moves, and one that opens to nowhere would
+    /// take its shape out of the tank.
+    #[test]
+    fn a_block_that_does_not_open_is_refused() {
+        let place = (Vec3::ZERO, Vec3::X);
+        for opens in [Vec3::ZERO, Vec3::NAN, Vec3::INFINITY] {
+            let raw = raw_weapon("Cannon", blocked(place, 1.0, Some(opens)));
+            let err = WeaponSpec::try_from(raw).err().expect("it does not open");
+            assert!(err.contains("block.opens"), "{err}");
+        }
+        let raw = raw_weapon("Cannon", blocked(place, 1.0, Some(Vec3::NEG_Y)));
+        let weapon = WeaponSpec::try_from(raw).expect("it opens downward");
+        assert_eq!(weapon.block().expect("it has one").node, "Block");
     }
 
     /// The game's damage model: a shell is a body from its base to its nose. Two ends at one place,
@@ -3975,6 +4094,16 @@ TankSpec(
         doubled.volumes.insert("Gunner_Spare".to_owned(), gunner);
         let err = doubled.validate().unwrap_err().to_string();
         assert!(err.contains("Gunner") && err.contains("station"), "{err}");
+
+        for whole in ["Nothing", "Hull_Front"] {
+            let mut orphaned = fixture();
+            let plate = VolumeSpec::MainArmour;
+            orphaned.volumes.insert("Hull_Front".to_owned(), plate);
+            let part = VolumeSpec::PartOf(whole.to_owned());
+            orphaned.volumes.insert("Orphan".to_owned(), part);
+            let err = orphaned.validate().unwrap_err().to_string();
+            assert!(err.contains("Orphan") && err.contains(whole), "{err}");
+        }
 
         let mut unsprung = fixture();
         unsprung

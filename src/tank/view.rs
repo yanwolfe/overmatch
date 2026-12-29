@@ -7,6 +7,7 @@ use super::model::GunBarrel;
 use super::servo::{ServoCommand, ServoSpec};
 use crate::kind::Kind;
 use crate::render_policy::VisualScope;
+use crate::shooting::BreechBlock;
 
 /// Name-keyed sim part table used to attach a separately loaded view tree.
 #[derive(Component)]
@@ -144,12 +145,12 @@ fn bind_tank_view(
     commands.entity(ready.entity).insert(TankViewReady);
 }
 
-/// Copy fixed-step barrel recoil into the corresponding view node.
-fn sync_view_barrels(
-    barrels: Query<(&Transform, &ViewNode), With<GunBarrel>>,
-    mut views: Query<&mut Transform, Without<GunBarrel>>,
+/// Copy where each recoiling barrel and each breech block stands into the corresponding view node.
+fn sync_view_guns(
+    nodes: Query<(&Transform, &ViewNode), Or<(With<GunBarrel>, With<BreechBlock>)>>,
+    mut views: Query<&mut Transform, (Without<GunBarrel>, Without<BreechBlock>)>,
 ) {
-    for (source, view) in &barrels {
+    for (source, view) in &nodes {
         if let Ok(mut dest) = views.get_mut(view.0) {
             dest.set_if_neq(*source);
         }
@@ -189,7 +190,7 @@ pub fn view_attach_plugin(app: &mut App) {
         .add_observer(detach_view_on_turret_launch)
         .add_systems(
             Update,
-            (sync_view_barrels, super::shadow_proxy::switch_tank_casters),
+            (sync_view_guns, super::shadow_proxy::switch_tank_casters),
         );
 }
 

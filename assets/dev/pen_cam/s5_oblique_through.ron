@@ -1,15 +1,18 @@
-// s5_oblique_through: an 88 through the hull side at 30 degrees continues without a skid into the shells racked behind it: it empties the HP pools of twelve and stops in another, and the commander station takes a trace of a dose (0.4 of 30 HP)
+// s5_oblique_through: an 88 through the hull side at 30 degrees continues without a skid into the shells racked behind it: it empties the HP pools of twelve and stops in another; the gunner station is left reduced (10.7 of 30 HP taken) and the loader station takes a trace of a dose (0.7 of 30 HP)
 // Recorded by the real march from `scenarios.ron` (`ballistics::pen_cam`); do not edit.
 // Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
 (
     synthetic: false,
     vehicle: Some("tiger_1/1942"),
-    servo_deg: {
-        "Hull_MG_Pitch": 0.0,
-        "Hull_MG_Yaw": 0.0,
-        "Main_Gun_Pitch": 0.0,
-        "Turret_Yaw": 0.0,
-    },
+    stance: (
+        servo_deg: {
+            "Hull_MG_Pitch": 0.0,
+            "Hull_MG_Yaw": 0.0,
+            "Main_Gun_Pitch": 0.0,
+            "Turret_Yaw": 0.0,
+        },
+        open_blocks: [],
+    ),
     round: "88mm_AP",
     shooter: Some((
         name: "Fixture Gunner",
@@ -45,7 +48,7 @@
     ],
     ricochets: [
         (
-            t: 0.011065273,
+            t: 0.011024995,
             point: (0.797781, 1.4988747, 1.0900002),
             normal: (0.0, 0.0, -1.0),
             incoming: (0.8660253, -0.00020305306, 0.49999997),
@@ -80,50 +83,50 @@
         ),
         (
             t: 0.0010247086,
-            point: (-1.2543507, 1.4993563, -0.09479904),
+            point: (-1.2543507, 1.4993558, -0.09479904),
         ),
         (
-            t: 0.0012843078,
-            point: (-1.192379, 1.4993424, -0.07001972),
+            t: 0.0012816484,
+            point: (-1.1971426, 1.4993424, -0.061769485),
         ),
         (
-            t: 0.0014992026,
-            point: (-1.1473465, 1.499332, -0.044020176),
+            t: 0.0014965432,
+            point: (-1.1521101, 1.499332, -0.03576994),
         ),
         (
-            t: 0.0018722671,
-            point: (-1.0667496, 1.5213165, -0.030487537),
+            t: 0.0018340368,
+            point: (-1.0858059, 1.4993167, 0.0025100708),
         ),
         (
-            t: 0.0018765633,
-            point: (-1.0659056, 1.5213165, -0.03000021),
+            t: 0.001838333,
+            point: (-1.0849619, 1.4993162, 0.0029973984),
         ),
         (
-            t: 0.011065273,
+            t: 0.011024995,
             point: (0.7198391, 1.4988933, 1.0450001),
         ),
         (
-            t: 0.012581095,
-            point: (1.01686, 1.4988003, 1.0249648),
+            t: 0.012537381,
+            point: (1.01686, 1.4987979, 1.0450001),
         ),
         (
-            t: 0.012954421,
-            point: (1.0811281, 1.498734, 1.0249648),
+            t: 0.012910707,
+            point: (1.0811281, 1.4987316, 1.0450001),
         ),
         (
-            t: 0.013358271,
-            point: (1.1408606, 1.498672, 1.0249648),
+            t: 0.013314556,
+            point: (1.1408606, 1.4986696, 1.0450001),
         ),
         (
-            t: 0.013939723,
-            point: (1.2051287, 1.4986057, 1.0249648),
+            t: 0.013896009,
+            point: (1.2051287, 1.4986033, 1.0450001),
         ),
         (
-            t: 0.014797263,
-            point: (1.2678604, 1.4985409, 1.0249648),
+            t: 0.01475355,
+            point: (1.2678604, 1.4985385, 1.0450001),
         ),
         (
-            t: 0.015589841,
+            t: 0.015326383,
             point: (1.2888126, 1.498517, 1.0450001),
         ),
     ],
@@ -309,6 +312,10 @@
                     strength: 138461.94,
                     hits: [
                         (
+                            volume: "Gunner",
+                            damage: 4326.9355,
+                        ),
+                        (
                             volume: "Shell_36",
                             damage: 4326.9355,
                         ),
@@ -465,7 +472,12 @@
                 (
                     end: (1.4899998, 1.4990683, 0.7785387),
                     strength: 3102.2615,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Loader",
+                            damage: 96.94567,
+                        ),
+                    ],
                 ),
                 (
                     end: (-1.0513678, 1.4770546, -0.10490084),
@@ -627,6 +639,10 @@
                     strength: 1797.8098,
                     hits: [
                         (
+                            volume: "Gunner",
+                            damage: 56.181557,
+                        ),
+                        (
                             volume: "Shell_36",
                             damage: 56.181557,
                         ),
@@ -783,12 +799,21 @@
                 (
                     end: (1.4899998, 1.499053, 0.80999136),
                     strength: 3048.16,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Loader",
+                            damage: 95.255,
+                        ),
+                    ],
                 ),
                 (
                     end: (1.015152, 1.3457685, 0.34001493),
                     strength: 2972.7317,
                     hits: [
+                        (
+                            volume: "Loader",
+                            damage: 92.897865,
+                        ),
                         (
                             volume: "Shell_48",
                             damage: 92.897865,
@@ -1073,7 +1098,7 @@
             ],
         ),
         (
-            t: 0.0014992026,
+            t: 0.0014965432,
             origin: (-1.1473465, 1.499332, -0.044020176),
             axis: (0.72630984, -0.0001044063, 0.68736744),
             field: (
@@ -1121,12 +1146,7 @@
                 (
                     end: (0.3853283, 1.8805132, 1.1337633),
                     strength: 1233.3734,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 38.54292,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.38392162, 1.3900361, 1.0900002),
@@ -1141,12 +1161,7 @@
                 (
                     end: (-0.09771633, 1.8896456, 1.2009182),
                     strength: 1123.7174,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 35.11617,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.13358116, 1.0948486, 1.0900002),
@@ -1171,12 +1186,7 @@
                 (
                     end: (0.2538128, 2.1022968, 1.1744003),
                     strength: 938.98785,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 29.34337,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.43762589, 1.2161746, 1.0900002),
@@ -1196,12 +1206,7 @@
                 (
                     end: (-0.55110073, 1.7750001, 0.9018154),
                     strength: 825.13086,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 25.78534,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (0.09287453, 0.8755133, 1.0900002),
@@ -1211,12 +1216,7 @@
                 (
                     end: (0.6672621, 2.0939813, 0.989831),
                     strength: 746.82697,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 23.338343,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.61036396, 1.4380512, 1.0900002),
@@ -1236,12 +1236,7 @@
                 (
                     end: (-0.04720974, 2.1652288, 1.2034388),
                     strength: 623.26874,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 19.477148,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.36125278, 1.0047688, 1.0900002),
@@ -1251,7 +1246,12 @@
                 (
                     end: (0.97455406, 1.7750001, 0.7734647),
                     strength: 534.17413,
-                    hits: [],
+                    hits: [
+                        (
+                            volume: "Commander",
+                            damage: 16.692942,
+                        ),
+                    ],
                 ),
                 (
                     end: (-1.0306902, 1.547164, 0.20900011),
@@ -1271,12 +1271,7 @@
                 (
                     end: (0.4920187, 2.3506012, 1.0857849),
                     strength: 380.00772,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 11.875241,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-1.034585, 1.4434566, 0.20900011),
@@ -1301,7 +1296,7 @@
             ],
         ),
         (
-            t: 0.0018765633,
+            t: 0.0018382987,
             origin: (-1.0659056, 1.5213165, -0.03000021),
             axis: (0.5, -0.00011723275, 0.86602545),
             field: (
@@ -1349,12 +1344,7 @@
                 (
                     end: (-0.30278015, 1.7780595, 1.024929),
                     strength: 0.032382846,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 0.0010119639,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.71554947, 1.4274788, 1.0900002),
@@ -1379,12 +1369,7 @@
                 (
                     end: (0.0227499, 1.7429814, 1.0900002),
                     strength: 0.027575819,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 0.00086174434,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-1.0087824, 1.536685, 0.20900011),
@@ -1404,12 +1389,7 @@
                 (
                     end: (-0.4143963, 1.9160004, 0.99612),
                     strength: 0.024653602,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 0.0007704251,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.7560978, 1.275341, 1.0900002),
@@ -1434,12 +1414,7 @@
                 (
                     end: (0.11080265, 2.0058026, 1.1991954),
                     strength: 0.01960832,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 0.00061276,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-0.89330864, 1.4659567, 1.0900002),
@@ -1484,12 +1459,7 @@
                 (
                     end: (-0.07339573, 2.1978216, 1.2022958),
                     strength: 0.009977296,
-                    hits: [
-                        (
-                            volume: "Commander",
-                            damage: 0.0003117905,
-                        ),
-                    ],
+                    hits: [],
                 ),
                 (
                     end: (-1.0346832, 1.4726954, 0.20900011),
@@ -1514,7 +1484,7 @@
             ],
         ),
         (
-            t: 0.012954421,
+            t: 0.012910707,
             origin: (1.0811281, 1.498734, 1.0249648),
             axis: (0.9999999, -0.0005166287, 0.0),
             field: (
@@ -1802,7 +1772,7 @@
             ],
         ),
         (
-            t: 0.013939723,
+            t: 0.013896009,
             origin: (1.2051287, 1.4986057, 1.0249648),
             axis: (0.9999999, -0.0005166287, 0.0),
             field: (
@@ -2092,8 +2062,22 @@
         (
             volume: "Commander",
             line: 0.0,
-            field: 0.4485118,
-            taken: 449,
+            field: 0.04080497,
+            taken: 41,
+            entered: None,
+        ),
+        (
+            volume: "Gunner",
+            line: 0.0,
+            field: 10.714287,
+            taken: 10714,
+            entered: None,
+        ),
+        (
+            volume: "Loader",
+            line: 0.0,
+            field: 0.6969075,
+            taken: 697,
             entered: None,
         ),
         (
@@ -2281,31 +2265,31 @@
             function: None,
         ),
         (
-            t: 0.0012843078,
+            t: 0.0012816484,
             volume: "Shell_25",
             state: Lost,
             function: None,
         ),
         (
-            t: 0.012581095,
+            t: 0.012537381,
             volume: "Shell_52",
             state: Lost,
             function: None,
         ),
         (
-            t: 0.012581095,
+            t: 0.012537381,
             volume: "Shell_56",
             state: Lost,
             function: None,
         ),
         (
-            t: 0.013358271,
+            t: 0.013314556,
             volume: "Shell_53",
             state: Lost,
             function: None,
         ),
         (
-            t: 0.013358271,
+            t: 0.013314556,
             volume: "Shell_57",
             state: Lost,
             function: None,

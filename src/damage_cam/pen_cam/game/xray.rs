@@ -648,7 +648,7 @@ pub(super) fn build(
     let report = latest.map(|(_, stored)| &stored.report);
     let shapes = match report {
         Some(report) => TankShapes::met(kind, report),
-        None => TankShapes::of(kind, &BTreeMap::new()),
+        None => TankShapes::of(kind, &Default::default()),
     };
     let mut plan = plan(report, &built.live, &shapes);
     if let Some(key) = record {

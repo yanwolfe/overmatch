@@ -15,7 +15,7 @@ use crate::ballistics::{BallisticSurfaces, Shape};
 use crate::geometry_lod::certificate::CertifiedModel;
 use crate::kind::Kind;
 use crate::spec::versions::{self, Parts, Version};
-use crate::spec::{Compartment, NodeReference, NodeRole, TankSpec};
+use crate::spec::{Compartment, NodeReference, NodeRole, TankSpec, VolumeSpec};
 use crate::substances::{Matter, SubstanceRegistry};
 use crate::tank::{Barrel, DeckStop, Overtopped, Tank, TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
@@ -1698,10 +1698,8 @@ fn witness_roles(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
     let mut findings = Vec::new();
     for &index in &geometry.ballistic_volumes {
         let node = &geometry.nodes[index];
-        let crew = spec
-            .volumes
-            .get(&node.name)
-            .and_then(|volume| volume.component())
+        let crew = (spec.volume_on(&node.name))
+            .and_then(|(_, volume)| volume.component())
             .and_then(|component| component.crew);
         let (mut witness, mut hard) = (Vec::new(), Vec::new());
         for substance in node.primitives.iter().filter_map(|p| p.substance.as_ref()) {
@@ -1735,24 +1733,21 @@ fn witness_roles(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
     findings
 }
 
-/// `L2.COMPONENT_SUBSTANCE`, by node.
+/// `L2.COMPONENT_SUBSTANCE`, by component, over its own node and every node that is more of it.
 fn component_substances(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
-    geometry
-        .ballistic_volumes
-        .iter()
-        .map(|&index| &geometry.nodes[index])
-        .filter(|node| {
-            spec.volumes
-                .get(&node.name)
-                .and_then(|volume| volume.component())
-                .is_some()
-        })
-        .filter_map(|node| {
-            let substances: Vec<&str> = node.substance_groups().into_keys().collect();
+    let mut worn: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for &index in &geometry.ballistic_volumes {
+        let node = &geometry.nodes[index];
+        if let Some((name, VolumeSpec::Component(_))) = spec.volume_on(&node.name) {
+            (worn.entry(name).or_default()).extend(node.substance_groups().into_keys());
+        }
+    }
+    worn.into_iter()
+        .filter_map(|(name, substances)| {
             (substances.len() > 1).then(|| {
                 Finding::new(
                     &L2_COMPONENT_SUBSTANCE,
-                    Subject::node(&node.name),
+                    Subject::node(name),
                     format!("declared a component and wearing substances {substances:?}"),
                     "author the volume in one substance, or split the object so each substance \
                      is its own node and declare the component on one of them",

@@ -54,6 +54,7 @@ impl Block {
         match &kind.sheet().volumes[node] {
             VolumeSpec::Component(component) if component.crew.is_some() => Self::Crew,
             VolumeSpec::Component(_) => Self::Module,
+            VolumeSpec::PartOf(whole) => Self::of(kind, whole),
             VolumeSpec::MainArmour | VolumeSpec::External => match armour::Class::of(kind, node) {
                 Some(armour::Class::Gear) => Self::Gear,
                 _ => Self::Armour,

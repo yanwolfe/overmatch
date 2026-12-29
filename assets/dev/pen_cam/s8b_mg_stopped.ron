@@ -4,12 +4,15 @@
 (
     synthetic: false,
     vehicle: Some("tiger_1/1942"),
-    servo_deg: {
-        "Hull_MG_Pitch": 0.0,
-        "Hull_MG_Yaw": 0.0,
-        "Main_Gun_Pitch": 0.0,
-        "Turret_Yaw": 0.0,
-    },
+    stance: (
+        servo_deg: {
+            "Hull_MG_Pitch": 0.0,
+            "Hull_MG_Yaw": 0.0,
+            "Main_Gun_Pitch": 0.0,
+            "Turret_Yaw": 0.0,
+        },
+        open_blocks: [],
+    ),
     round: "7.9mm_AP",
     shooter: Some((
         name: "Fixture Gunner",

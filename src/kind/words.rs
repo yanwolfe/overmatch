@@ -293,8 +293,8 @@ impl Words {
         (self.pieces(year)).find(|(_, piece)| piece.iter().any(|of| of == node))
     }
 
-    /// Where the volume `node` of the sheet belongs: with its piece, or in the part a component no one sees from
-    /// outside shares its name with.
+    /// Where the armour or component `node` of the sheet belongs: with its piece, or in the part a component no one
+    /// sees from outside shares its name with.
     pub(crate) fn volume(&self, year: u16, node: &str) -> Option<Spot> {
         if let Some((spot, _)) = self.piece(year, node) {
             return Some(spot);
@@ -328,10 +328,11 @@ impl Words {
                 }
             }
             let geometry = kind.body().geometry();
-            for (node, volume) in &sheet.volumes {
+            for node in sheet.volumes.keys() {
                 if !named.contains(node.as_str()) {
+                    let (whole, volume) = sheet.volume_on(node).expect("a volume of the sheet");
                     let is_armour = volume.component().is_none();
-                    if is_armour || self.volume(year, node).is_none() {
+                    if is_armour || self.volume(year, whole).is_none() {
                         return Err(format!(
                             "parts: {node:?} is in no piece in {year}, and is no component with a part of its name"
                         ));
@@ -398,7 +399,9 @@ mod tests {
             .flat_map(|(_, piece)| piece.iter().map(String::as_str))
             .collect();
         let line = r#"line: "It weighs {mass} t""#;
-        let inside: Vec<&str> = (kind.sheet().volumes.keys().map(String::as_str))
+        let inside: Vec<&str> = (kind.sheet().volumes.iter())
+            .filter(|(_, volume)| volume.component().is_some())
+            .map(|(node, _)| node.as_str())
             .filter(|node| !every.contains(node))
             .collect();
         let fit = |line, nodes: &[&str], names: &[&str]| {

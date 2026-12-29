@@ -22,11 +22,12 @@ use crate::damage::{
     requirement_rate,
 };
 use crate::sim_tick::{SIM_STEP, TickSpan};
-use crate::spec::{FireCycle, RecoilSpec, Trigger};
+use crate::spec::{BlockSpec, FireCycle, RecoilSpec, Trigger};
 use crate::state::{AppState, GameplaySet, SimPhase};
+use crate::tank::loading::OF_ITS_CYCLE;
 use crate::tank::{
-    Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate, WeaponIndex, WeaponSlots,
-    rig_world_pose,
+    Muzzle, Tank, TankRoot, TankSim, Weapon, WeaponFuzes, WeaponGate, WeaponGateState, WeaponIndex,
+    WeaponSlots, rig_world_pose,
 };
 use crate::track::sim::apply_explicit_impulse;
 
@@ -71,6 +72,31 @@ pub(crate) fn recoil_impulse(bore: Dir3, mass: f32, speed: f32) -> Vec3 {
 pub(crate) struct RecoilParams {
     pub(crate) rest: Vec3,
     pub(crate) spring: RecoilSpec,
+}
+
+/// Where a gun's breech block stands, on the block's own node; built with the tank from the sheet's
+/// [`BlockSpec`]. The game's damage model: a round meets the block where it stands.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct BreechBlock {
+    shut: Vec3,
+    open: Vec3,
+}
+
+impl BreechBlock {
+    /// `shut` is the node's authored place.
+    pub(crate) fn new(shut: Vec3, block: &BlockSpec) -> Self {
+        let open = shut + block.opens.0;
+        Self { shut, open }
+    }
+
+    pub(crate) fn stands(&self, open: bool) -> Vec3 {
+        if open { self.open } else { self.shut }
+    }
+
+    /// Whether the block, whose node is at `node`, stands open.
+    pub(crate) fn is_open(&self, node: &Transform) -> bool {
+        node.translation == self.open
+    }
 }
 
 /// THE single expression of how a fired weapon kicks its barrel: add `weapon`'s `recoil.kick` to
@@ -133,7 +159,9 @@ pub fn plugin(app: &mut App) {
                     .run_if(not(resource_exists::<crate::ClientReplica>))
                     .in_set(SimPhase::WeaponFire)
                     .before(ConsumeCommandEdges),
-                apply_recoil.in_set(SimPhase::Recoil),
+                (apply_recoil, set_breech_blocks)
+                    .chain()
+                    .in_set(SimPhase::Recoil),
             )
                 .in_set(GameplaySet),
         );
@@ -448,6 +476,27 @@ fn apply_recoil(
     }
 }
 
+/// Stand each breech block as its gun has it: shut while a shell lies in the gun, open otherwise.
+/// A client knows no other player's loading, so the block of a tank not its own stays as it was
+/// built, shut; the record of a shot says how it stood ([`crate::damage_cam::Stance`]).
+fn set_breech_blocks(
+    mut blocks: Query<(&mut Transform, &BreechBlock, &WeaponIndex, &TankRoot)>,
+    gates: Query<&WeaponGate>,
+) {
+    for (mut node, block, slot, root) in &mut blocks {
+        let Ok(gate) = gates.get(root.0) else {
+            continue;
+        };
+        let WeaponGateState::Shells(supply) = gate.weapons.get(slot.0).expect(SLOT_IN_GATE) else {
+            panic!("{OF_ITS_CYCLE}");
+        };
+        let stands = block.stands(supply.chambered().is_none());
+        if node.translation != stands {
+            node.translation = stands;
+        }
+    }
+}
+
 /// The game's damage-model cadence fixture mounts the real deadline and fire consumers.
 #[cfg(test)]
 pub(crate) fn mount_bot_gate_fixture(app: &mut App) {
@@ -477,8 +526,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        FireShell, RecoilParams, apply_picks, apply_recoil, fire, plugin, tracer_round,
-        work_weapons,
+        BreechBlock, FireShell, RecoilParams, apply_picks, apply_recoil, fire, plugin,
+        tracer_round, work_weapons,
     };
     use crate::command::{RoundSelect, TankCommand};
     use crate::damage::{CrewStation, Crewman, Dead, Group, Part, Requirement, VolumeOf};
@@ -1263,6 +1312,41 @@ mod tests {
             world.run_system_once(apply_picks).unwrap();
         }
         assert_eq!(state(&world), before);
+    }
+
+    /// The breech block stands shut while a shell lies in the gun and open from the tick the shot
+    /// leaves until the next shell is in: what a round then meets is the block where it stands.
+    /// Driven through the app's own schedule, so that a block moved before the shot of its tick, or
+    /// left out of the schedule, fails too. Fixture: a block that falls 0.2 m.
+    #[test]
+    fn the_breech_block_stands_open_until_the_next_shell_is_in() {
+        let mut app = pause_test_app();
+        let root = spawn_main_gun_rig(app.world_mut());
+        let block = BreechBlock {
+            shut: Vec3::new(0.0, 1.0, 2.0),
+            open: Vec3::new(0.0, 0.8, 2.0),
+        };
+        let node = (app.world_mut())
+            .spawn((
+                block,
+                Transform::from_translation(block.shut),
+                WeaponIndex(0),
+                TankRoot(root),
+            ))
+            .id();
+        let mut seen = Vec::new();
+        for tick in 0..2000 {
+            gun_tick(&mut app, root, tick == 1, None);
+            let world = app.world();
+            let is_empty = supply(world, root).chambered().is_none();
+            let at = world.get::<Transform>(node).expect("the block's node");
+            assert_eq!(at.translation, block.stands(is_empty), "tick {tick}");
+            assert_eq!(block.is_open(at), is_empty, "tick {tick}");
+            if seen.last() != Some(&is_empty) {
+                seen.push(is_empty);
+            }
+        }
+        assert_eq!(seen, [false, true, false], "shot, loaded again");
     }
 
     /// Invariant: a recoiling barrel never travels past its recoil stop, however fast it is kicked,

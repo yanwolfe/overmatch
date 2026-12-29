@@ -19,7 +19,7 @@ use crate::damage::{
     Ammo, Bursts, CrewStation, EmptiedPools, KnockoutHit, KnockoutReason, TankKnockedOut,
 };
 use crate::damage_cam::recorder::{RecordedShot, ShotRecorder, ShotRecording};
-use crate::damage_cam::{ConsequenceState, PenetrationReport, ShotVerdict};
+use crate::damage_cam::{ConsequenceState, PenetrationReport, ShotVerdict, Stance};
 use crate::spec::FireMechanism;
 use crate::tank::Rig;
 
@@ -833,6 +833,7 @@ fn a_round_into_a_husk_records_nothing_with_or_without_its_turret() {
     assert_eq!(knockout.len(), 1, "the knockout shot records");
     let posed: Vec<&str> = knockout[0]
         .report
+        .stance
         .servo_deg
         .keys()
         .map(String::as_str)
@@ -2011,7 +2012,6 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
     use crate::damage::CookedOff;
     use crate::damage_cam::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
     use bevy::ecs::system::RunSystemOnce;
-    use std::collections::BTreeMap;
 
     let mut world = World::new();
     let tank = world.spawn_empty().id();
@@ -2116,7 +2116,7 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
         tank,
         0,
         vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
-        BTreeMap::new(),
+        Stance::default(),
         vec![(ammo, 100 * POOL_UNITS_PER_HP)],
     );
     let facts = ShotFacts {
@@ -2237,7 +2237,6 @@ fn a_record_names_the_struck_life_its_ticks_and_the_hull_pose() {
 fn interleaved_fractional_doses_record_the_shown_point_the_shot_took() {
     use crate::damage_cam::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
     use bevy::ecs::system::RunSystemOnce;
-    use std::collections::BTreeMap;
 
     // Fixture: each contribution is two fifths of an HP point, independent of the authored unit.
     let fraction_units = 2 * POOL_UNITS_PER_HP / 5;
@@ -2293,7 +2292,7 @@ fn interleaved_fractional_doses_record_the_shown_point_the_shot_took() {
         tank,
         0,
         vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
-        BTreeMap::new(),
+        Stance::default(),
         vec![(target, 3 * POOL_UNITS_PER_HP)],
     );
     let report = record::report_from(
@@ -3831,7 +3830,7 @@ fn a_spent_round_trapped_in_a_closed_box_comes_to_rest() {
     report.round = round_key.to_owned();
     report.projectile.name = template.projectile.name.clone();
     report.vehicle = template.vehicle.clone();
-    report.servo_deg = template.servo_deg.clone();
+    report.stance = template.stance.clone();
     let vocabulary = crate::damage_cam::delivery::tests::vocabulary(&template);
     let mut delivery = App::new();
     delivery

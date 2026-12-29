@@ -109,18 +109,23 @@ fn assert_round_trip(name: &str, decoded: &PenetrationReport, recorded: &Penetra
     assert_eq!(decoded.round, recorded.round, "{name}");
     assert_eq!(decoded.shooter, None, "{name}");
     assert_eq!(decoded.projectile, recorded.projectile, "{name}");
+    assert_eq!(
+        decoded.stance.open_blocks, recorded.stance.open_blocks,
+        "{name}"
+    );
     let turn = std::f32::consts::PI / 65_536.0;
-    for (servo, &deg) in &decoded.servo_deg {
-        let want = recorded.servo_deg.get(servo).copied().unwrap_or(0.0);
+    for (servo, &deg) in &decoded.stance.servo_deg {
+        let want = recorded.stance.servo_deg.get(servo).copied().unwrap_or(0.0);
         let off = (deg - want).to_radians().rem_euclid(std::f32::consts::TAU);
         let off = off.min(std::f32::consts::TAU - off);
         assert!(off <= turn * 1.01, "{name}: servo {servo} {deg} vs {want}");
     }
     assert!(
         recorded
+            .stance
             .servo_deg
             .keys()
-            .all(|servo| decoded.servo_deg.contains_key(servo)),
+            .all(|servo| decoded.stance.servo_deg.contains_key(servo)),
         "{name}"
     );
     assert_point(name, decoded.origin, recorded.origin);
@@ -302,6 +307,21 @@ fn every_recorded_scenario_round_trips() {
             }
         }
     }
+}
+
+/// The game's damage model: how a breech block stood crosses the wire, or a client would draw the
+/// round against a block that was out of its way.
+#[test]
+fn an_open_breech_block_survives_the_wire() {
+    let records = records();
+    let vocabulary = vocabulary(&records);
+    let (name, mut report) = records.into_iter().next().expect("a recorded scenario");
+    let block = crate::kind::fixture().sheet().blocks().next();
+    let block = block.expect("the fixture kind has a block").node.clone();
+    assert!(report.stance.open_blocks.insert(block), "recorded shut");
+    let built = BuiltExplanation::build(&vocabulary, &recorded(&report)).unwrap();
+    let decoded = built.full.decode(&vocabulary).unwrap();
+    assert_round_trip(&name, &decoded, &report);
 }
 
 /// A reach past `u16` mm rides the overflow list and comes back to the millimetre.
@@ -855,8 +875,8 @@ fn an_incomplete_recorded_servo_pose_is_refused() {
     let records = records();
     let vocabulary = vocabulary(&records);
     let mut report = records[0].1.clone();
-    let servo = report.servo_deg.keys().next().unwrap().clone();
-    report.servo_deg.remove(&servo);
+    let servo = report.stance.servo_deg.keys().next().unwrap().clone();
+    report.stance.servo_deg.remove(&servo);
     let error = BuiltExplanation::build(&vocabulary, &recorded(&report)).unwrap_err();
     assert!(error.to_string().contains(&servo), "{error}");
 }

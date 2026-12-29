@@ -36,7 +36,7 @@ use crate::ballistics::{
     ExternalArmour, VolumeMaterial, WitnessVolume,
 };
 use crate::damage::{Crewman, TankCapabilities, VolumeOf};
-use crate::shooting::RecoilParams;
+use crate::shooting::{BreechBlock, RecoilParams};
 use crate::spec::{ComponentSpec, TankSpec, Trigger, VolumeSpec, WeaponSpec};
 use crate::substances::Matter;
 use crate::track::contact::bump_stop::TrackColliders;
@@ -125,6 +125,8 @@ struct ServoEntry {
 struct WeaponEntry {
     muzzle: usize,
     barrel: Option<BarrelEntry>,
+    /// Its breech block's node, and where the block stands there.
+    block: Option<(usize, BreechBlock)>,
     /// The weapon as every instance carries it but for [`Weapon::barrel`], the instance's barrel
     /// entity.
     weapon: Weapon,
@@ -137,7 +139,7 @@ struct BarrelEntry {
     recoil: Option<RecoilParams>,
 }
 
-/// The game's damage model: one ballistic volume ([`classify_volume`]).
+/// The game's damage model: one ballistic volume, or more of one ([`classify_volume`]).
 struct VolumeEntry {
     node: usize,
     /// Its armour lies outside the main armour (`VolumeSpec::External`), marked on whatever carries
@@ -158,6 +160,9 @@ enum VolumeMatter {
     /// Several, armour only: each primitive's part, in creation order, a volume of its own
     /// substance.
     Split(Vec<BallisticVolume>),
+    /// `parts` parts of a component that stands on another node ([`VolumeSpec::PartOf`]). They
+    /// name it, and the node here is no volume.
+    PartOf { parts: usize },
 }
 
 enum NodeSubstance {
@@ -239,7 +244,7 @@ impl Body {
             .weapon_entries
             .iter()
             .zip(&rig.weapon_nodes)
-            .map(|(&(name, weapon), &(muzzle, barrel))| {
+            .map(|(&(name, weapon), nodes)| {
                 let built = Weapon::of_sheet(spec, name, weapon).unwrap_or_else(|err| {
                     panic!(
                         "{file}: weapon `{name}`: {err} — the spec's validate() resolves every \
@@ -247,13 +252,17 @@ impl Body {
                     )
                 });
                 WeaponEntry {
-                    muzzle: at(muzzle),
-                    barrel: barrel.map(|index| BarrelEntry {
+                    muzzle: at(nodes.muzzle),
+                    barrel: nodes.barrel.map(|index| BarrelEntry {
                         node: at(index),
                         recoil: weapon.recoil.map(|spring| RecoilParams {
                             rest: geometry.nodes[index].transform.translation,
                             spring,
                         }),
+                    }),
+                    block: (nodes.block.zip(weapon.block())).map(|(index, block)| {
+                        let shut = geometry.nodes[index].transform.translation;
+                        (at(index), BreechBlock::new(shut, block))
                     }),
                     weapon: built,
                 }
@@ -267,8 +276,13 @@ impl Body {
             .iter()
             .map(|&(name, facets, index)| {
                 let first = 1 + nodes.len() + parts.len();
+                let (whole, facets) = (spec.volume_on(name))
+                    .map_or((index, facets), |(whole, facets)| {
+                        (geometry.by_name[whole], Some(facets))
+                    });
                 let node = &geometry.nodes[index];
-                let (volume, shapes) = classify_volume(file, name, facets, node, at(index), first);
+                let ids = (at(index), at(whole));
+                let (volume, shapes) = classify_volume(file, name, facets, node, ids, first);
                 for (id, (shape, surfaces, role)) in (first..).zip(shapes) {
                     parts.push((id, at(index) - 1, shape, surfaces, role));
                 }
@@ -532,11 +546,13 @@ impl Body {
                     commands.entity(entity).insert(recoil);
                 }
             }
+            if let Some((node, block)) = weapon.block {
+                (commands.entity(members[node])).insert((block, WeaponIndex(slot), TankRoot(root)));
+            }
         }
         for volume in &self.volumes {
             let node = members[volume.node];
             let mut entity = commands.entity(node);
-            entity.insert(VolumeOf(root));
             // A part is the primitive's identity; its shape and surfaces live in the set alone.
             match &volume.matter {
                 VolumeMatter::Single {
@@ -544,6 +560,7 @@ impl Body {
                     substance,
                     parts,
                 } => {
+                    entity.insert(VolumeOf(root));
                     if let Some(component) = component {
                         if let Some(crew) = component.crew {
                             // Seat role + its native occupant (topology B): `home == seat` at
@@ -571,8 +588,13 @@ impl Body {
                         members.push(commands.spawn((ChildOf(node), Transform::IDENTITY)).id());
                     }
                 }
+                VolumeMatter::PartOf { parts } => {
+                    for _ in 0..*parts {
+                        members.push(commands.spawn((ChildOf(node), Transform::IDENTITY)).id());
+                    }
+                }
                 VolumeMatter::Split(parts) => {
-                    entity.insert(ArmorVolume);
+                    entity.insert((VolumeOf(root), ArmorVolume));
                     for shard in parts {
                         let mut part = commands.spawn((ChildOf(node), Transform::IDENTITY));
                         // The primitive IS the volume here ([`classify_volume`]): it carries the
@@ -657,15 +679,22 @@ impl Body {
     }
 }
 
+/// A weapon's nodes, `N` a geometry index or one not found yet. `barrel` and `block` are `None` on
+/// a weapon that has none, never for a name not found.
+struct WeaponNodes<N> {
+    muzzle: N,
+    barrel: Option<usize>,
+    block: Option<usize>,
+}
+
 /// Every spec-declared node resolved to a geometry index, in the deterministic sorted orders the
 /// wire indices are assigned from. Produced by [`resolve_rig_nodes`], which asserts the rig
-/// contract before returning — so every field here is a node that exists. An optional `barrel` is
-/// genuinely optional (a weapon that does not reciprocate), not an unresolved name.
+/// contract before returning — so every field here is a node that exists.
 struct RigNodes<'a> {
     servo_entries: Vec<(&'a String, &'a ServoSpec)>,
     servo_nodes: Vec<usize>,
     weapon_entries: Vec<(&'a String, &'a WeaponSpec)>,
-    weapon_nodes: Vec<(usize, Option<usize>)>,
+    weapon_nodes: Vec<WeaponNodes<usize>>,
     /// Every ballistic volume the MATERIAL rule found, name-sorted, paired with its spec entry
     /// where the spec declares one (`None` = main armour, which is most of the tank).
     volume_nodes: Vec<(&'a str, Option<&'a VolumeSpec>, usize)>,
@@ -708,13 +737,12 @@ fn resolve_rig_nodes<'a>(
         .iter()
         .map(|(node, _)| resolve(node))
         .collect();
-    let weapon_nodes: Vec<(Option<usize>, Option<usize>)> = weapon_entries
+    let weapon_nodes: Vec<WeaponNodes<Option<usize>>> = weapon_entries
         .iter()
-        .map(|(_, weapon)| {
-            (
-                resolve(&weapon.muzzle),
-                weapon.barrel.as_deref().and_then(&mut resolve),
-            )
+        .map(|(_, weapon)| WeaponNodes {
+            muzzle: resolve(&weapon.muzzle),
+            barrel: weapon.barrel.as_deref().and_then(&mut resolve),
+            block: (weapon.block()).and_then(|block| resolve(&block.node)),
         })
         .collect();
     // Volumes are the EXTRACTOR's list (membership is the sheet's declaration, §12), already
@@ -763,7 +791,7 @@ fn resolve_rig_nodes<'a>(
         .iter()
         .zip(&weapon_nodes)
         .find(|((_, weapon), _)| weapon.trigger == Trigger::Primary)
-        .and_then(|(_, (muzzle, _))| *muzzle);
+        .and_then(|(_, nodes)| nodes.muzzle);
 
     // Contract: declared nodes, the main-bore chain, a collider, and roadwheels on both tracks.
     if primary_muzzle_index.is_none() {
@@ -793,9 +821,12 @@ fn resolve_rig_nodes<'a>(
         servo_entries,
         servo_nodes: servo_nodes.into_iter().map(checked).collect(),
         weapon_entries,
-        weapon_nodes: weapon_nodes
-            .into_iter()
-            .map(|(muzzle, barrel)| (checked(muzzle), barrel))
+        weapon_nodes: (weapon_nodes.into_iter())
+            .map(|nodes| WeaponNodes {
+                muzzle: checked(nodes.muzzle),
+                barrel: nodes.barrel,
+                block: nodes.block,
+            })
             .collect(),
         volume_nodes,
         gunner_pitch: checked(gunner_pitch),
@@ -819,11 +850,10 @@ fn needed_nodes(geometry: &TankGeometry, nodes: &RigNodes) -> HashSet<usize> {
     for &index in &nodes.servo_nodes {
         include(index);
     }
-    for &(muzzle, barrel) in &nodes.weapon_nodes {
-        include(muzzle);
-        if let Some(barrel) = barrel {
-            include(barrel);
-        }
+    for weapon in &nodes.weapon_nodes {
+        include(weapon.muzzle);
+        weapon.barrel.into_iter().for_each(&mut include);
+        weapon.block.into_iter().for_each(&mut include);
     }
     for &(_, _, index) in &nodes.volume_nodes {
         include(index);
@@ -877,6 +907,9 @@ type PartShape = (Collider, BallisticSurfaces, Role<usize>);
 /// split — L2.WITNESS_ROLE certifies a witness node crew, and L2.COMPONENT_SUBSTANCE certifies a
 /// crew volume one substance.
 ///
+/// `whole` is the member that `node`'s parts name as their volume: the node itself, or the
+/// component it is more of ([`VolumeSpec::PartOf`]), whose `facets` these are.
+///
 /// The cost is that a mixed node cannot address damage: `hp` lives on the node, the deposits name
 /// the shard. L2.COMPONENT_SUBSTANCE refuses such an asset at admission. Lifting it means keying
 /// the walk's factor table per primitive instead of per volume — a §13 core change.
@@ -885,7 +918,7 @@ fn classify_volume(
     name: &str,
     facets: Option<&VolumeSpec>,
     geometry: &crate::bake::NodeGeometry,
-    node: usize,
+    (node, whole): (usize, usize),
     first: usize,
 ) -> (VolumeEntry, Vec<PartShape>) {
     let groups = geometry.substance_groups();
@@ -935,11 +968,10 @@ fn classify_volume(
                      door refuses it: mend it in the .blend and build the tank again"
                 );
             }
-            // The volume a part belongs to: the witness node, the node, or (split) the primitive
-            // itself.
+            // The volume a part belongs to: the one its node is of, or (split) the primitive itself.
             let role = match &single {
-                Some(NodeSubstance::Witness(_)) => Role::CrewBox(node),
-                Some(NodeSubstance::Hard(_)) => Role::Armour(node),
+                Some(NodeSubstance::Witness(_)) => Role::CrewBox(whole),
+                Some(NodeSubstance::Hard(_)) => Role::Armour(whole),
                 None => {
                     let resolved = primitive.substance.as_ref().expect("grouped by substance");
                     let Matter::Hard {
@@ -965,6 +997,9 @@ fn classify_volume(
         }
     }
     let matter = match single {
+        Some(_) if whole != node => VolumeMatter::PartOf {
+            parts: shapes.len(),
+        },
         Some(substance) => VolumeMatter::Single {
             component: component.cloned(),
             substance,
@@ -1012,8 +1047,9 @@ fn shell_matter(substance: &str) -> BallisticVolume {
 }
 
 /// The tank's armour set ([`ArmourTemplate`]): its nodes, the frames among them (each servo, each
-/// recoiling barrel, and the turret assembly a launch detaches), its volumes' primitives, `parts`
-/// as `(member id, node index in nodes, shape, surfaces, role)`, and the shells in its racks.
+/// recoiling barrel, each breech block, and the turret assembly a launch detaches), its volumes'
+/// primitives, `parts` as `(member id, node index in nodes, shape, surfaces, role)`, and the shells
+/// in its racks.
 fn armour_template(
     rig: &RigNodes,
     nodes: &[NodeEntry],
@@ -1026,8 +1062,9 @@ fn armour_template(
             .iter()
             .copied()
             .chain(rig.weapon_entries.iter().zip(&rig.weapon_nodes).filter_map(
-                |((_, weapon), &(_, barrel))| barrel.filter(|_| weapon.recoil.is_some()),
+                |((_, weapon), nodes)| nodes.barrel.filter(|_| weapon.recoil.is_some()),
             ))
+            .chain(rig.weapon_nodes.iter().filter_map(|nodes| nodes.block))
             .chain([rig.turret])
             .map(at)
             .collect();
@@ -1259,7 +1296,7 @@ mod tests {
         for primitive in &mut node.primitives {
             primitive.indices[0] = u32::MAX;
         }
-        classify_volume("fixture.tank.ron", "Plate", None, node, 1, 1);
+        classify_volume("fixture.tank.ron", "Plate", None, node, (1, 1), 1);
     }
 
     /// The game's damage model: the spawned rest-pose assembly and admitted hull must rebuild

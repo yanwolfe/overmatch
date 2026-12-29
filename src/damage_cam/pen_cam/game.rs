@@ -460,7 +460,7 @@ fn drive(
         let mut plan = Plan::new(&entry.report, &shapes);
         rig.pictures.share(recency.key, &mut plan);
         let exhibit = Exhibit {
-            servo_deg: entry.report.servo_deg.clone(),
+            stance: entry.report.stance.clone(),
             plan: Arc::new(plan),
         };
         let now = state.clock(&time);
@@ -694,7 +694,9 @@ mod tests {
         }
         commands.entity(staged.root).with_children(|scene| {
             scene.spawn((Name::new(view::HULL_NODE), Transform::IDENTITY));
-            for name in staged.kind.sheet().servos.keys() {
+            let sheet = staged.kind.sheet();
+            let blocks = sheet.blocks().map(|block| &block.node);
+            for name in sheet.servos.keys().chain(blocks) {
                 scene.spawn((Name::new(name.clone()), Transform::IDENTITY));
             }
         });

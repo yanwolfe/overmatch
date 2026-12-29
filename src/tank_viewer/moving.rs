@@ -420,7 +420,8 @@ fn travel(kind: &Kind, servo: &str) -> Option<(f32, f32)> {
     Some((min.to_degrees(), max.to_degrees()))
 }
 
-/// Give the turret, the gun and its barrel their joints as the tank's own drawing lands.
+/// Give the turret, the gun, its barrel and its breech block their joints as the tank's own drawing
+/// lands.
 fn bind(
     ready: On<WorldInstanceReady>,
     scenes: Res<WorldInstanceSpawner>,
@@ -431,7 +432,7 @@ fn bind(
     let Ok(kind) = tanks.get(ready.entity) else {
         return; // A scene that stands elsewhere.
     };
-    let (gunner, barrel) = (gunner(kind), kind.sheet().main_gun().barrel.as_ref());
+    let (gunner, gun) = (gunner(kind), kind.sheet().main_gun());
     for entity in scenes.iter_instance_entities(ready.instance_id) {
         let Ok((name, &rest)) = nodes.get(entity) else {
             continue; // A mesh.
@@ -444,10 +445,15 @@ fn bind(
         let joint = match name.as_str() {
             name if name == gunner.yaw => servo(Driver::Traverse),
             name if name == gunner.pitch => servo(Driver::Elevation),
-            name if barrel.is_some_and(|barrel| barrel == name) => Joint::of(
+            name if gun.barrel.as_ref().is_some_and(|barrel| barrel == name) => Joint::of(
                 rest,
                 Way::Slides(Axis(Dir3::Z), vec![(Driver::Recoil, 1.0)]),
             ),
+            name if gun.block().is_some_and(|block| block.node == name) => {
+                let opens = gun.block().expect("this arm's").opens.0;
+                let (way, far) = Dir3::new_and_length(opens).expect("a block's way open is one");
+                Joint::of(rest, Way::Slides(Axis(way), vec![(Driver::Breech, far)]))
+            }
             _ => continue,
         };
         commands.entity(entity).insert(joint);

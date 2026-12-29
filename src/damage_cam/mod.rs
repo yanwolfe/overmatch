@@ -31,7 +31,7 @@ mod validation;
 pub(crate) mod wire;
 pub use validation::{ReportLoadError, ValidationError};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -133,6 +133,20 @@ impl ShotVerdict {
     }
 }
 
+/// How a tank's moving parts stood when a shot struck it, by the names of their nodes in the tank
+/// file.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Stance {
+    /// Every servo: the sim's own angle (degrees), the turn about the servo's axis from its authored
+    /// rest rotation, composed as [`crate::tank::servo_pose`] composes it. A simulated report names
+    /// every declared servo: the codec and the record file edge ([`PenetrationReport::load`]) refuse
+    /// one that does not. A synthetic local clip may omit angles to show authored rest poses.
+    pub servo_deg: BTreeMap<String, f32>,
+    /// The breech blocks that stood open; every other stood shut.
+    pub open_blocks: BTreeSet<String>,
+}
+
 /// A finished shot against one tank, in causal order.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PenetrationReport {
@@ -140,12 +154,7 @@ pub struct PenetrationReport {
     /// The struck vehicle, as data calls it ([`crate::kind::KindId`]); `None` on a hand-authored clip.
     #[serde(default)]
     pub vehicle: Option<String>,
-    /// Every servo of the struck tank at the shot, by its node name in the tank file: the sim's own
-    /// servo angle (degrees), the turn about the servo's axis from its authored rest rotation,
-    /// composed as [`crate::tank::servo_pose`] composes it. A simulated report names every declared
-    /// servo: the codec and the record file edge ([`Self::load`]) refuse one that does not. A
-    /// synthetic local clip may omit angles to show authored rest poses.
-    pub servo_deg: BTreeMap<String, f32>,
+    pub stance: Stance,
     /// The round fired: a key in the round registry (`assets/rounds/`). A synthetic clip may name a
     /// round the registry does not hold.
     pub round: String,
@@ -455,12 +464,11 @@ impl PenetrationReport {
     }
 
     /// A record file, admitted as [`Self::from_ron`] admits its text and, for a simulated record,
-    /// against the servos its vehicle's tank file declares (`validation::check_vehicle_servos`).
+    /// against the servos and breech blocks its vehicle's tank file declares (`validation::check_stance`).
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let report = Self::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        validation::check_vehicle_servos(&report)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        validation::check_stance(&report).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(report)
     }
 

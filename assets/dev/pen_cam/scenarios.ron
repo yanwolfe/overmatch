@@ -52,7 +52,7 @@
         ),
         (
             name: "s5_oblique_through",
-            shows: "an 88 through the hull side at 30 degrees continues without a skid into the shells racked behind it: it empties the HP pools of twelve and stops in another, and the commander station takes a trace of a dose (0.4 of 30 HP)",
+            shows: "an 88 through the hull side at 30 degrees continues without a skid into the shells racked behind it: it empties the HP pools of twelve and stops in another; the gunner station is left reduced (10.7 of 30 HP taken) and the loader station takes a trace of a dose (0.7 of 30 HP)",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (-4.0, 1.5, -1.68),
@@ -72,7 +72,7 @@
         ),
         (
             name: "s7_engine_shadow",
-            shows: "an 88 through the rear plate stops in the engine and empties its HP pool: the engine shadows the cone, and nothing beyond it is dosed",
+            shows: "an 88 through the rear plate empties the HP pool of the engine and stops in the bulkhead beyond it: the engine shadows the cone, and nothing else is dosed",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (0.3, 1.5, 8.0),
@@ -97,7 +97,7 @@
         ),
         (
             name: "s9_breech_and_loader",
-            shows: "the turret traversed 30 degrees: an 88 through its side knocks out the breech (142 of 142 HP taken) and the gunner station (30 of 30 HP taken), empties the HP pools of three stowed shells, and leaves the loader station (24.7 of 30 HP taken) and two more shells reduced",
+            shows: "the turret traversed 30 degrees: an 88 through its side stops in the breech and knocks it out (142 of 142 HP taken), with the gunner and loader stations (30 of 30 HP taken each); it empties the HP pools of three stowed shells and leaves two more reduced",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (-4.0, 2.15, 0.05),
@@ -124,7 +124,7 @@
         ),
         (
             name: "s12_apcr_through_crew",
-            shows: "s1's line with the sub-calibre round: it flies whole, meets the plate as its core and goes on through the driver station into the engine; the driver is knocked out while the gunner, the commander, six stowed shells and the engine remain reduced",
+            shows: "s1's line with the sub-calibre round: it flies whole, meets the plate as its core and goes on past the driver station into the engine; every crew member but the bow gunner, six stowed shells and the engine are left reduced",
             weapon: "MainGun",
             round: "88mm_APCR",
             from: (-1.907, 2.272, -6.366),
@@ -133,7 +133,7 @@
         ),
         (
             name: "s13_ring_through_crew",
-            shows: "s1's line with the burst round: the front plate arms the fuze and the round bursts beyond its exit, before the driver station; the plate's cone and the ring empty the HP pools of the bow gunner, the transmission and eight stowed shells, and the nose piece flies on through the driver station and stops in the engine; the driver is knocked out, the gunner and commander remain reduced",
+            shows: "s1's line with the burst round: the front plate arms the fuze and the round bursts in the compartment beyond its exit; the plate's cone and the ring empty the HP pools of the driver, the bow gunner, the gunner, the transmission and eight stowed shells and leave the commander and the loader reduced, and the nose piece flies on and stops in the engine",
             weapon: "MainGun",
             round: "88mm_APHE_ring",
             from: (-1.907, 2.272, -6.366),
@@ -151,7 +151,7 @@
         ),
         (
             name: "s16_side_burst",
-            shows: "The game's damage model: the burst round from the side through a road wheel: the wheel arms its fuze, later body exits restart it, and the round bursts in flight before the transmission; its field reaches five stowed shells and empties the HP pools of one of them and of the transmission, where the nose piece stops",
+            shows: "The game's damage model: the burst round from the side through a road wheel: the wheel arms its fuze, later body exits restart it, and the round bursts in flight beyond the first stowed shell on its line; ten stowed shells, the loader station and the transmission have their HP pools emptied, and the nose piece stops in the far hull side",
             weapon: "MainGun",
             round: "88mm_APHE_ring",
             from: (-5.0, 0.7, -0.79),

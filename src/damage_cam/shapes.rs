@@ -4,32 +4,38 @@
 //! The source is the one the sim builds its trimesh colliders from: the kind's geometry, extracted
 //! from its sim artifact (`<id>.sim.glb`, beside `<id>.tank.ron`), whose ballistic primitives are
 //! the component volumes, triangle for triangle, and the shells of its racks
-//! ([`crate::tank::stowed`]). A shape is stated in the record's frame (the hull
-//! node's, the rig contract's `Hull`), with every servo the tank file declares turned to the
-//! record's angle for it: the node's local rotation becomes [`servo_pose`] of its authored rest,
-//! exactly as the sim poses it, and every node under it follows. Generic over any tank file;
-//! nothing here names a vehicle.
+//! ([`crate::tank::stowed`]). A shape is stated in the record's frame (the hull node's, the rig
+//! contract's `Hull`), with the tank as it stood in the record ([`Stance`]): every servo the tank
+//! file declares turned to its angle, its node's local rotation [`servo_pose`] of its authored rest,
+//! exactly as the sim poses it, every breech block shut or open, and every node under one following.
+//! Generic over any tank file; nothing here names a vehicle.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::math::Affine3A;
+use bevy::math::Vec3Swizzles;
 use bevy::mesh::{Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 
 use avian3d::parry::query::{Ray, RayCast, RayCullingMode};
 use avian3d::parry::shape::TriMesh;
 
-use crate::bake::{MeshGeometry, TankGeometry};
-use crate::damage_cam::PenetrationReport;
+use crate::bake::{MeshGeometry, NodeGeometry, TankGeometry};
+use crate::damage_cam::{PenetrationReport, Stance};
 use crate::kind::Kind;
+use crate::spec::{ComponentSpec, TankSpec, VolumeSpec};
 use crate::substances::Matter;
 use crate::tank::stowed::{StowedShell, StowedShells};
 use crate::tank::{ServoRole, servo_pose};
 
 /// The node every tank file's rig names its hull: the record's frame.
 const HULL_NODE: &str = "Hull";
+
+/// Resolution: the cell [`ComponentShape::mean_face`] counts by, a fifth of a forearm, so that a
+/// crew station's face comes out within a few hundredths of itself.
+const FACE_CELL_M: f32 = 0.02;
 
 /// One component's real shape: its triangles in the record's frame.
 #[derive(Clone, Debug)]
@@ -39,6 +45,27 @@ pub struct ComponentShape {
 }
 
 impl ComponentShape {
+    fn none() -> Self {
+        Self {
+            positions: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
+
+    /// With the ballistic primitives of `node`, which `to_record` poses.
+    fn add(&mut self, node: &NodeGeometry, to_record: Affine3A) {
+        for primitive in node
+            .primitives
+            .iter()
+            .filter(|part| part.substance.is_some())
+        {
+            let base = self.positions.len() as u32;
+            let posed = |p: &[f32; 3]| to_record.transform_point3(Vec3::from(*p));
+            self.positions.extend(primitive.positions.iter().map(posed));
+            (self.indices).extend(primitive.indices.iter().map(|index| base + index));
+        }
+    }
+
     /// Its vertices' bounds in the record's frame, low and high corners.
     pub fn bounds(&self) -> (Vec3, Vec3) {
         let (lo, hi) = self.positions.iter().fold(
@@ -52,12 +79,37 @@ impl ComponentShape {
         }
     }
 
-    /// Its mean face (m²): the mean of the three axis-aligned face areas of its bounds
-    /// ([`Self::bounds`]), so a face of the record's frame, which moves with its pose.
+    /// Its mean face (m²): the mean of what it covers seen along each of the record frame's three
+    /// axes, so for a box the mean of its faces.
     pub fn mean_face(&self) -> f32 {
         let (lo, hi) = self.bounds();
-        let e = hi - lo;
-        (e.x * e.y + e.y * e.z + e.z * e.x) / 3.0
+        let along: [fn(Vec3) -> Vec2; 3] = [|p| p.yz(), |p| p.zx(), |p| p.xy()];
+        let faces = along.map(|flat| {
+            // Whole cells fill the bounds, so a box's face comes out exact.
+            let (from, span) = (flat(lo), flat(hi) - flat(lo));
+            let cells = (span / FACE_CELL_M).ceil().max(Vec2::ONE);
+            let cell = span / cells;
+            let mut covered = vec![false; (cells.x * cells.y) as usize];
+            for triangle in self.indices.as_chunks::<3>().0 {
+                // In cells, a cell's middle at its whole numbers.
+                let [a, b, c] = triangle
+                    .map(|index| (flat(self.positions[index as usize]) - from) / cell - 0.5);
+                let low = a.min(b).min(c).ceil().max(Vec2::ZERO);
+                let high = a.max(b).max(c).floor().min(cells - 1.0);
+                for y in low.y as i32..=high.y as i32 {
+                    for x in low.x as i32..=high.x as i32 {
+                        let at = Vec2::new(x as f32, y as f32);
+                        let sides = [(a, b), (b, c), (c, a)]
+                            .map(|(from, to)| (to - from).perp_dot(at - from));
+                        covered[y as usize * cells.x as usize + x as usize] |=
+                            sides.iter().all(|&side| side >= 0.0)
+                                || sides.iter().all(|&side| side <= 0.0);
+                    }
+                }
+            }
+            covered.iter().filter(|&&cell| cell).count() as f32 * cell.x * cell.y
+        });
+        faces.iter().sum::<f32>() / 3.0
     }
 
     /// The centre of its vertices' bounds.
@@ -195,30 +247,27 @@ impl std::fmt::Debug for HardBodies {
 }
 
 impl TankShapes {
-    /// The tank of `kind` as the shot of `report` met it: its servos at the record's angles, and
+    /// The tank of `kind` as the shot of `report` met it: standing as the record has it, and
     /// of its shells those the record names, the only ones it says stood in a field's way.
     pub(crate) fn met(kind: &Kind, report: &PenetrationReport) -> Self {
-        Self::with(kind, &report.servo_deg, |shell| {
+        Self::with(kind, &report.stance, |shell| {
             report.component(shell).is_some()
         })
     }
 
-    /// Every component's shape of a tank of `kind`, each servo at its angle in `servo_deg`
-    /// (degrees, by node name, a record's [`PenetrationReport::servo_deg`]); a servo it does not
-    /// name is at rest, which only a synthetic clip asks for (a simulated record names every
-    /// declared servo). Its hard bodies are the tank's own, no shell among them.
-    pub(crate) fn of(kind: &Kind, servo_deg: &BTreeMap<String, f32>) -> Self {
-        Self::with(kind, servo_deg, |_| false)
+    /// Every component's shape of a tank of `kind` that stands so; a servo `stance` does not name is
+    /// at rest, which only a synthetic clip asks for (a simulated record names every declared
+    /// servo). Its hard bodies are the tank's own, no shell among them.
+    pub(crate) fn of(kind: &Kind, stance: &Stance) -> Self {
+        Self::with(kind, stance, |_| false)
     }
 
     /// [`Self::of`], with the shells `met` names among the hard bodies.
-    fn with(kind: &Kind, servo_deg: &BTreeMap<String, f32>, met: impl Fn(&str) -> bool) -> Self {
+    fn with(kind: &Kind, stance: &Stance, met: impl Fn(&str) -> bool) -> Self {
         let spec = kind.sheet();
-        let components = spec
-            .volumes
-            .iter()
-            .filter(|(_, volume)| volume.component().is_some())
-            .map(|(name, _)| name.as_str());
+        let components = components(spec)
+            .into_iter()
+            .map(|(name, node, _)| (name, node));
         let stowed = kind.body().stowed();
         let shells = stowed.shells().iter().map(|shell| Shell {
             name: &shell.name,
@@ -228,9 +277,13 @@ impl TankShapes {
             met: met(&shell.name),
         });
         let posed = Self::posed(kind.body().geometry(), components, shells, |name| {
-            let servo = spec.servos.get(name)?;
-            let angle = servo_deg.get(name).copied().unwrap_or(0.0).to_radians();
-            Some((servo.role(), angle))
+            if let Some(servo) = spec.servos.get(name) {
+                let angle = stance.servo_deg.get(name).copied().unwrap_or(0.0);
+                return Some(Moved::Turned(servo.role(), angle.to_radians()));
+            }
+            let open = stance.open_blocks.contains(name);
+            let block = spec.blocks().find(|block| open && block.node == name)?;
+            Some(Moved::Slid(block.opens.0))
         });
         Self {
             crew_face: crew_face(kind),
@@ -238,15 +291,15 @@ impl TankShapes {
         }
     }
 
-    /// The shapes of `components` and `shells`, each node named by `servo` (its role and angle,
-    /// radians) turned.
+    /// The shapes of `components`, each named beside every node it is on, and of `shells`, with each
+    /// node that `moved` names moved so.
     fn posed<'a>(
         geometry: &TankGeometry,
-        components: impl IntoIterator<Item = &'a str>,
+        components: impl IntoIterator<Item = (&'a str, &'a str)>,
         shells: impl IntoIterator<Item = Shell<'a>>,
-        servo: impl Fn(&str) -> Option<(ServoRole, f32)>,
+        moved: impl Fn(&str) -> Option<Moved>,
     ) -> Self {
-        let poses = posed_nodes(geometry, servo);
+        let poses = posed_nodes(geometry, moved);
         let hull_from_root = geometry
             .by_name
             .get(HULL_NODE)
@@ -296,32 +349,13 @@ impl TankShapes {
             by_name.insert(shell.name.to_owned(), shape);
         }
         let hard = (!triangles.is_empty()).then(|| Arc::new(HardBodies::new(vertices, triangles)));
-        for name in components {
-            let Some(&index) = geometry.by_name.get(name) else {
+        for (name, node) in components {
+            let Some(&index) = geometry.by_name.get(node) else {
                 continue;
             };
             let to_record = hull_from_root * poses[index];
-            let mut shape = ComponentShape {
-                positions: Vec::new(),
-                indices: Vec::new(),
-            };
-            for primitive in geometry.nodes[index]
-                .primitives
-                .iter()
-                .filter(|primitive| primitive.substance.is_some())
-            {
-                let base = shape.positions.len() as u32;
-                shape.positions.extend(
-                    primitive
-                        .positions
-                        .iter()
-                        .map(|p| to_record.transform_point3(Vec3::from(*p))),
-                );
-                shape
-                    .indices
-                    .extend(primitive.indices.iter().map(|i| base + i));
-            }
-            by_name.insert(name.to_owned(), shape);
+            let shape = (by_name.entry(name.to_owned())).or_insert_with(ComponentShape::none);
+            shape.add(&geometry.nodes[index], to_record);
         }
         Self {
             by_name,
@@ -362,11 +396,23 @@ impl TankShapes {
     }
 }
 
+/// A tank's components: the name, a node it is on, and what the sheet says of it; one more for each
+/// further node ([`VolumeSpec::PartOf`]). By name, then node.
+fn components(spec: &TankSpec) -> Vec<(&str, &str, &ComponentSpec)> {
+    let mut found: Vec<_> = (spec.volumes.keys())
+        .filter_map(|node| match spec.volume_on(node) {
+            Some((name, VolumeSpec::Component(component))) => Some((name, &**node, component)),
+            _ => None,
+        })
+        .collect();
+    found.sort_unstable_by_key(|&(name, node, _)| (name, node));
+    found
+}
+
 /// The mean face (m²) of the crew stations of a tank of `kind`, the face the pen cam's potency
-/// bands for that tank are read from (`pen_cam::potency`): each crew station's box with every servo
-/// at rest, its mean face ([`ComponentShape::mean_face`]) in the record's frame, averaged over the
-/// stations. The game's damage model authors one shared crew box size within a tank, so the mean
-/// represents each station. `None` without a crew station whose box resolves to a positive face.
+/// bands for that tank are read from (`pen_cam::potency`): each station's own
+/// ([`ComponentShape::mean_face`]) in the record's frame with every servo at rest, averaged over the
+/// stations. `None` without a crew station whose shape resolves to a positive face.
 pub(crate) fn crew_face(kind: &Kind) -> Option<f32> {
     let geometry = kind.body().geometry();
     let poses = posed_nodes(geometry, |_| None);
@@ -374,54 +420,55 @@ pub(crate) fn crew_face(kind: &Kind) -> Option<f32> {
         .by_name
         .get(HULL_NODE)
         .map_or(Affine3A::IDENTITY, |&hull| poses[hull].inverse());
-    let faces: Vec<f32> = (kind.sheet().volumes)
-        .iter()
-        .filter(|(_, volume)| volume.component().is_some_and(|c| c.crew.is_some()))
-        .filter_map(|(name, _)| {
-            let &index = geometry.by_name.get(name)?;
-            let to_record = hull_from_root * poses[index];
-            let positions = geometry.nodes[index]
-                .primitives
-                .iter()
-                .filter(|primitive| primitive.substance.is_some())
-                .flat_map(|primitive| &primitive.positions)
-                .map(|p| to_record.transform_point3(Vec3::from(*p)))
-                .collect();
-            let shape = ComponentShape {
-                positions,
-                indices: Vec::new(),
-            };
-            Some(shape.mean_face())
-        })
-        .collect();
+    // Summed in the names' order: a hash map's order moves the last bit from call to call.
+    let mut stations: BTreeMap<&str, ComponentShape> = BTreeMap::new();
+    for (name, node, component) in components(kind.sheet()) {
+        let Some(&index) = geometry.by_name.get(node) else {
+            continue;
+        };
+        if component.crew.is_none() {
+            continue;
+        }
+        let shape = stations.entry(name).or_insert_with(ComponentShape::none);
+        shape.add(&geometry.nodes[index], hull_from_root * poses[index]);
+    }
+    let faces: Vec<f32> = stations.values().map(ComponentShape::mean_face).collect();
     let face = faces.iter().sum::<f32>() / faces.len() as f32;
     (face.is_finite() && face > 0.0).then_some(face)
 }
 
-/// Every node's root-relative pose with each servo `servo` names turned to its angle: the
-/// extraction's own composition (`pos += rot * t; rot *= r`, scale the node's composed one), a
-/// servo node's local rotation replaced by [`servo_pose`] of its authored rotation. Relies on the
-/// extraction's order: a node's parent precedes it in [`TankGeometry::nodes`].
-fn posed_nodes(
-    geometry: &TankGeometry,
-    servo: impl Fn(&str) -> Option<(ServoRole, f32)>,
-) -> Vec<Affine3A> {
+/// How a node stands, away from where the model has it.
+enum Moved {
+    /// A servo's, by its angle (radians).
+    Turned(ServoRole, f32),
+    /// By so much in its parent's frame (m).
+    Slid(Vec3),
+}
+
+/// Every node's root-relative pose with each node that `moved` names moved so: the extraction's own
+/// composition (`pos += rot * t; rot *= r`, scale the node's composed one), a servo node's local
+/// rotation replaced by [`servo_pose`] of its authored rotation. Relies on the extraction's order: a
+/// node's parent precedes it in [`TankGeometry::nodes`].
+fn posed_nodes(geometry: &TankGeometry, moved: impl Fn(&str) -> Option<Moved>) -> Vec<Affine3A> {
     let mut placed: Vec<(Vec3, Quat)> = Vec::with_capacity(geometry.nodes.len());
     for (index, node) in geometry.nodes.iter().enumerate() {
-        let local = match servo(&node.name) {
-            Some((role, angle)) => servo_pose(role, node.transform.rotation, angle),
-            None => node.transform.rotation,
-        };
+        let Transform {
+            translation: mut at,
+            rotation: mut turn,
+            ..
+        } = node.transform;
+        match moved(&node.name) {
+            Some(Moved::Turned(role, angle)) => turn = servo_pose(role, turn, angle),
+            Some(Moved::Slid(by)) => at += by,
+            None => {}
+        }
         let (position, rotation) = match node.parent {
             Some(parent) => {
                 assert!(parent < index, "{}: a parent follows its child", node.name);
                 let (position, rotation) = placed[parent];
-                (
-                    position + rotation * node.transform.translation,
-                    rotation * local,
-                )
+                (position + rotation * at, rotation * turn)
             }
-            None => (node.transform.translation, local),
+            None => (at, turn),
         };
         placed.push((position, rotation));
     }
@@ -491,12 +538,49 @@ mod tests {
         (frame * turn * frame.inverse()).transform_point3(rest)
     }
 
+    /// The face of a crew station is what its shape covers, seen along the three axes: a box's is
+    /// the mean of its faces, and a shape in two pieces counts neither the air between them nor
+    /// twice what one hides of the other. The potency bands stand on it. Fixture: one box of 0.4 x
+    /// 0.3 x 0.7 m, and with it a second of the same 1 m to the side. Mutants: the bounds' faces,
+    /// the sum of the triangles'.
+    #[test]
+    fn a_face_is_what_a_shape_covers() {
+        let half = Vec3::new(0.2, 0.15, 0.35);
+        let mut shape = ComponentShape::none();
+        let add = |shape: &mut ComponentShape, at: Vec3| {
+            let base = shape.positions.len() as u32;
+            let corner = |i: u32| {
+                let sign = |bit: u32| if i & bit == 0 { -1.0 } else { 1.0 };
+                at + half * Vec3::new(sign(1), sign(2), sign(4))
+            };
+            shape.positions.extend((0..8).map(corner));
+            let sides = [
+                [0, 2, 6, 4],
+                [1, 3, 7, 5],
+                [0, 1, 5, 4],
+                [2, 3, 7, 6],
+                [0, 1, 3, 2],
+                [4, 5, 7, 6],
+            ];
+            for [a, b, c, d] in sides {
+                (shape.indices).extend([a, b, c, a, c, d].map(|corner| base + corner));
+            }
+        };
+        let (side, top, front) = (0.3 * 0.7, 0.4 * 0.7, 0.4 * 0.3);
+        add(&mut shape, Vec3::new(1.0, 2.0, 3.0));
+        assert!((shape.mean_face() - (side + top + front) / 3.0).abs() < 1.0e-5);
+        add(&mut shape, Vec3::new(2.0, 2.0, 3.0));
+        let both = (side + 2.0 * top + 2.0 * front) / 3.0;
+        let face = shape.mean_face();
+        assert!((face - both).abs() < 0.02 * both, "{face}, of {both}");
+    }
+
     /// Every component the tank file declares resolves to a real triangle mesh. Class invariants
     /// over the tank file's own entries.
     #[test]
     fn every_component_resolves_to_its_real_mesh() {
         let kind = crate::kind::fixture();
-        let rest = TankShapes::of(kind, &BTreeMap::new());
+        let rest = TankShapes::of(kind, &Stance::default());
         for (name, volume) in &kind.sheet().volumes {
             if volume.component().is_none() {
                 continue;
@@ -514,11 +598,17 @@ mod tests {
     fn each_servo_turns_the_components_under_it_about_its_own_rest_frame() {
         let kind = crate::kind::fixture();
         let geometry = kind.body().geometry();
-        let rest = TankShapes::of(kind, &BTreeMap::new());
+        let rest = TankShapes::of(kind, &Stance::default());
         let mut carried = 0;
         for (servo_name, servo) in &kind.sheet().servos {
             let servo_index = geometry.by_name[servo_name];
-            let posed = TankShapes::of(kind, &BTreeMap::from([(servo_name.clone(), POSE_DEG)]));
+            let posed = TankShapes::of(
+                kind,
+                &Stance {
+                    servo_deg: [(servo_name.clone(), POSE_DEG)].into(),
+                    ..default()
+                },
+            );
             for (name, volume) in &kind.sheet().volumes {
                 if volume.component().is_none() {
                     continue;
@@ -676,10 +766,10 @@ mod tests {
     fn nested_servos_compose_parent_yaw_and_child_pitch() {
         let geometry = nested_fixture();
         let (yaw, pitch) = (0.5_f32, -0.35_f32);
-        let rest = TankShapes::posed(&geometry, ["Box"], [], |_| None);
-        let posed = TankShapes::posed(&geometry, ["Box"], [], |name| match name {
-            "Servo" => Some((ServoRole::Yaw, yaw)),
-            "Child" => Some((ServoRole::Pitch, pitch)),
+        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], |_| None);
+        let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], |name| match name {
+            "Servo" => Some(Moved::Turned(ServoRole::Yaw, yaw)),
+            "Child" => Some(Moved::Turned(ServoRole::Pitch, pitch)),
             _ => None,
         });
         let (before, after) = (rest.get("Box").unwrap(), posed.get("Box").unwrap());
@@ -698,11 +788,11 @@ mod tests {
     #[test]
     fn a_tilted_servo_turns_about_its_own_axis_and_origin() {
         let geometry = tilted_fixture();
-        let rest = TankShapes::posed(&geometry, ["Box"], [], |_| None);
+        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], |_| None);
         for role in [ServoRole::Yaw, ServoRole::Pitch] {
             for angle in [0.6_f32, -0.4] {
-                let posed = TankShapes::posed(&geometry, ["Box"], [], |name| {
-                    (name == "Servo").then_some((role, angle))
+                let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], |name| {
+                    (name == "Servo").then_some(Moved::Turned(role, angle))
                 });
                 let (before, after) = (rest.get("Box").unwrap(), posed.get("Box").unwrap());
                 for (a, b) in before.positions.iter().zip(&after.positions) {

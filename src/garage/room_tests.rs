@@ -1140,12 +1140,13 @@ fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it
         let mut pieces = 0;
         for &node in &geometry.ballistic_volumes {
             let node = &geometry.nodes[node];
-            let Some(component) = sheet.volumes[&node.name].component() else {
+            let (whole, volume) = sheet.volume_on(&node.name).expect("a round meets volumes");
+            let Some(component) = volume.component() else {
                 pieces += 2 * node.primitives.len(); // The glass, and the veil before it.
                 continue;
             };
             pieces += node.primitives.len();
-            let spot = (kind.words().volume(kind.id().year, &node.name)).expect("it has a name");
+            let spot = (kind.words().volume(kind.id().year, whole)).expect("it has a name");
             let name = &*kind.words().part(&spot.part).name;
             for part in &node.primitives {
                 let body = part.trimesh_collider();

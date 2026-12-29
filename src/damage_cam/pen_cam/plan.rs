@@ -1014,7 +1014,7 @@ pub(super) mod tests {
                     .iter()
                     .map(|record| super::super::Exhibit {
                         plan: record.plan.clone(),
-                        servo_deg: record.report.servo_deg.clone(),
+                        stance: record.report.stance.clone(),
                     })
                     .collect(),
             )

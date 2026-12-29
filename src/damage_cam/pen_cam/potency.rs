@@ -6,12 +6,12 @@
 //! The law, its thresholds and its promise are design doc §5, "Potency colour"
 //! (`.agents/docs/design/armor-penetration-and-damage.md`).
 //!
-//! The crew face is the struck tank's own: the mean face of its crew boxes at rest, read from its
-//! sim geometry ([`TankShapes::crew_face`]), the one place a crew box's size is stated; no data
-//! file authors a face and nothing corrects one. So a potency belongs to a tank, not to the game:
-//! a plan carries its struck tank's ([`Potency::of_tank`], `Plan::potency`), the look parts its
-//! bands at the thresholds the plan hands it, and a plan whose tank has no crew station has no
-//! potency and draws no field.
+//! The crew face is the struck tank's own: the mean face of its crew stations at rest, read from
+//! its sim geometry ([`crew_face`](crate::damage_cam::shapes::crew_face)), the one place a crew
+//! member's size is stated; no data file authors a face and nothing corrects one. So a potency
+//! belongs to a tank, not to the game: a plan carries its struck tank's ([`Potency::of_tank`],
+//! `Plan::potency`), the look parts its bands at the thresholds the plan hands it, and a plan whose
+//! tank has no crew station has no potency and draws no field.
 //!
 //! Units: a field's strength `s` in HP points, its record strength in joules times its own
 //! mechanism's unit, converted once where the plan reads the record, so the bands read the HP the
