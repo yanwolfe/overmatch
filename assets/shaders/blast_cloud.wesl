@@ -21,8 +21,10 @@ const SEEN_THROUGH: f32 = 0.03;
 const STEP_VOXELS: f32 = 2.0;
 // Resolution: how much longer a step grows where little of what lies behind can still be seen.
 const STEP_GROWS: f32 = 1.0;
-// Resolution: how much cover one reading of the light serves. The light changes slowly in a cloud.
-const LIGHT_SERVES: f32 = 0.3;
+// Resolution: how much cover one reading of the light serves, at the mean place of what it covers. That
+// place may lie in a gap between two lobes, where the light is neither's: at 0.3 it draws a line along
+// the nearer one's edge, at 0.05 none shows, for a tenth more readings of pictures (MEASURED).
+const LIGHT_SERVES: f32 = 0.05;
 // Resolution: behind so much cover no heap is told from the next.
 const HEAPS_SHOW: f32 = 0.2;
 // Resolution: over how much of a pattern of lumps its slope toward the sun is taken.
