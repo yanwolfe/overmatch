@@ -51,6 +51,8 @@
 //!   phases or leaves.
 //! - `press_us`: the press on lone chunks (`debris::press`): naming their bounds, inside
 //!   `physics_us`, and reading their sections after the step.
+//! - `fill_us`: crushed rubble (`fill`): pouring it, and its pressure under hulls, inside
+//!   `physics_us`.
 //! - `phases_us`: complete schedule/phase intervals after debiting the leaf brackets above.
 //!   ECS application, synchronous hooks and dispatch stay in their phase; `physics_step_us`
 //!   includes sleep. Add phases and leaves once; `physics_us` and `sleep_us` are nested detail.

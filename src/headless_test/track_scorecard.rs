@@ -2453,6 +2453,45 @@ fn a_resting_tank_wakes_and_falls_when_its_support_changes() {
     }
 }
 
+/// Crushed rubble is ground a tank's belts sample, with no collider for them: where it rises under a
+/// resting tank only the pour can wake it (`crate::fill`), and else the tank lies in it until it is
+/// driven. Rubble that rises elsewhere is not its ground. Fixture: a chunk crushed under one track,
+/// after one as far away as ten tanks. Mutants: the pour's wake dropped; every pour waking every
+/// tank.
+#[test]
+fn a_resting_tank_wakes_when_its_ground_rises() {
+    use crate::fill::{Crush, Pours};
+    use bevy::ecs::system::RunSystemOnce;
+    let mut bed = resting_on_flat();
+    let (lo, hi) = hull_bounds(&mut bed);
+    let track = Vec3::new(hi.x - 0.3, 0.0, (lo.z + hi.z) / 2.0);
+    for (away, wakes) in [(10.0, false), (0.0, true)] {
+        let at = track + Vec3::X * away * (hi.z - lo.z);
+        // Fixture: a flat chunk, and what no material states of its rubble.
+        let size = Vec3::new(0.5, 0.25, 1.0);
+        let corners: Vec<Vec3> = (0..8)
+            .map(|k| at + size * Vec3::new((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32))
+            .collect();
+        let rubble = crate::substances::Rubble {
+            bulking: 1.5,
+            slope: 0.5,
+            bears: 1.0e5,
+        };
+        let crush = [(
+            Entity::PLACEHOLDER,
+            Crush::of(&corners, size.element_product(), rubble),
+        )];
+        bed.app
+            .world_mut()
+            .run_system_once(move |mut pours: Pours, mut commands: Commands| {
+                pours.pour(&crush, &mut commands);
+            })
+            .expect("the shipped composition holds what a pour reads");
+        bed.tick(0.0, 0.0);
+        assert_eq!(!is_asleep(&bed), wakes, "rubble rose {away} tanks away");
+    }
+}
+
 /// A sampled support is no collider pair, and a support that moves wakes nothing it carries
 /// (`debris`'s wakes read fixed supports alone), so a tank on a body that can move must not rest:
 /// its pass finds it at rest only on fixed support (`track::contact`, Settle). Otherwise

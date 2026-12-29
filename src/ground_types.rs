@@ -164,6 +164,8 @@ impl GroundType {
 pub(crate) struct GroundTypes {
     /// Stand-in for Avian solid-body contacts, which have no soil footprint area.
     pub(crate) terrain_solver_friction: Labelled<f32>,
+    /// The type crushed masonry is to a track ([`crate::fill`]).
+    pub(crate) rubble: Labelled<String>,
     pub(crate) types: BTreeMap<String, GroundType>,
 }
 
@@ -367,6 +369,20 @@ impl GroundTypes {
                 }
             }
         }
+        if !table.types.contains_key(&table.rubble.value)
+            || !matches!(
+                table.rubble.label,
+                crate::provenance::Provenance::StandIn(_)
+                    | crate::provenance::Provenance::Fixture(_)
+            )
+        {
+            return Err(GroundTableError::Refused(format!(
+                "{GROUND_TYPES_PATH}: rubble must name a type of this table, labelled StandIn (got \
+                 {:?}; it has {:?})",
+                table.rubble.value,
+                table.types.keys().collect::<Vec<_>>()
+            )));
+        }
         for ground in crate::terrain_surface::surface().grounds() {
             if !table.types.contains_key(ground) {
                 return Err(GroundTableError::Refused(format!(
@@ -489,7 +505,7 @@ mod tests {
             .map(|ground| format!(", {ground:?}: ({block})"))
             .collect();
         format!(
-            "(terrain_solver_friction: (0.5, Fixture(\"fixture\")), types: {{{base_ground:?}: ({base}){layers}}})"
+            "(terrain_solver_friction: (0.5, Fixture(\"fixture\")), rubble: ({base_ground:?}, Fixture(\"fixture\")), types: {{{base_ground:?}: ({base}){layers}}})"
         )
     }
 

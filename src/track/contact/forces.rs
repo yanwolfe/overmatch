@@ -1213,7 +1213,7 @@ fn collect_bearings<O: TerrainOracle>(
                 pieces.stages.as_ref(),
             );
             // Adjacent columns can sample different facet planes even at a shared pin.
-            if oracle.height_grid().is_some() {
+            if oracle.height_grid().is_some() || oracle.fill().is_some() {
                 previous_end[ci] = None;
             }
             let oracle = &column;

@@ -1,8 +1,10 @@
-//! One height-grid facet plane per force column; no terrain triangulation or polygon overlay.
+//! One facet plane per force column of the height grid, and one of the crushed rubble where some
+//! stands; no terrain triangulation or polygon overlay.
 
-use crate::terrain_grid::HeightGrid;
+use crate::fill::Fill;
+use crate::terrain_grid::{HeightGrid, facet};
 use crate::track::oracle::TerrainContact;
-use bevy::math::{Dir3, Vec3};
+use bevy::math::{Dir3, Vec2, Vec3, Vec3Swizzles};
 
 pub(super) struct Plane {
     point: Vec3,
@@ -21,23 +23,31 @@ impl Plane {
         let v = (at.z + grid.half_extent()) / grid.world_size() * last;
         let i = (u as usize).min(grid.size() as usize - 2);
         let j = (v as usize).min(grid.size() as usize - 2);
-        let h10 = grid.sample(i + 1, j);
-        let h01 = grid.sample(i, j + 1);
-        let (fu, fv) = (u - i as f32, v - j as f32);
-        // The same anti-diagonal ownership as HeightGrid::height_at and the collider.
-        let (dx, dz) = if fu + fv <= 1.0 {
-            let h00 = grid.sample(i, j);
-            ((h10 - h00) * scale, (h01 - h00) * scale)
-        } else {
-            let h11 = grid.sample(i + 1, j + 1);
-            ((h11 - h01) * scale, (h11 - h10) * scale)
-        };
-        Some(Self {
-            point: Vec3::new(at.x, grid.height_at(at.x, at.z), at.z),
-            normal: Dir3::new(Vec3::new(-dx, 1.0, -dz))
+        let (height, rise) = facet(grid.cell(i, j), u - i as f32, v - j as f32);
+        Some(Self::through(at, height, rise * scale, grid.half_extent()))
+    }
+
+    /// The rubble's facet over `at`, where rubble stands there.
+    pub(super) fn of_fill(fill: &Fill, at: Vec3) -> Option<Self> {
+        let (height, slope) = fill.facet(at.xz())?;
+        Some(Self::through(at, height, slope, f32::INFINITY))
+    }
+
+    /// The plane at `height` over plan point `at` that rises by `slope` along x and z.
+    fn through(at: Vec3, height: f32, slope: Vec2, half_extent: f32) -> Self {
+        Self {
+            point: Vec3::new(at.x, height, at.z),
+            normal: Dir3::new(Vec3::new(-slope.x, 1.0, -slope.y))
                 .expect("an admitted finite height facet has a nonzero upward normal"),
-            half_extent: grid.half_extent(),
-        })
+            half_extent,
+        }
+    }
+
+    /// Whether the surface struck at `point` is this plane's.
+    pub(super) fn holds(&self, point: Vec3) -> bool {
+        /// Resolution: how far a struck point's rounding leaves it off its plane, m.
+        const ROUNDING: f32 = 1e-3;
+        self.normal.dot(point - self.point).abs() <= ROUNDING
     }
 
     pub(super) fn contact(&self, station: Vec3, out: Vec3, reach: f32) -> TerrainContact {

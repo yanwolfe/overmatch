@@ -100,19 +100,32 @@ impl RubbleQuery<'_, '_> {
     /// The support colliders meeting the AABB of half-extent `radius` about `center`, ascending
     /// by entity, so their contacts and the force sums over them keep one order.
     pub(crate) fn near(&self, center: Vec3, radius: f32) -> Vec<Entity> {
+        self.within(ColliderAabb::new(center, Vec3::splat(radius)))
+    }
+
+    /// The support colliders meeting `bounds`, ascending by entity.
+    pub(crate) fn within(&self, bounds: ColliderAabb) -> Vec<Entity> {
         let mut near = Vec::new();
-        self.spatial.aabb_intersections_with_aabb_callback(
-            ColliderAabb::new(center, Vec3::splat(radius)),
-            |collider| {
+        self.spatial
+            .aabb_intersections_with_aabb_callback(bounds, |collider| {
                 if self.supports(collider) {
                     near.push(collider);
                 }
                 true
-            },
-        );
+            });
         near.sort_unstable();
         near.dedup();
         near
+    }
+
+    /// The body of `collider` and its shape where it stands, as the room for crushed rubble reads it
+    /// ([`crate::fill`]).
+    pub(crate) fn standing(&self, collider: Entity) -> (Entity, crate::fill::Solid) {
+        let (shape, at, turn, _) = (self.shapes.get(collider))
+            .expect("a collider the spatial query found has its shape and pose");
+        let body = self.owners.body(collider);
+        let part = self.standing.contains(body) || self.owners.loose(collider).is_some();
+        (body, crate::fill::Solid::of(shape, at.0, turn.0, part))
     }
 
     /// The friction avian's narrow phase gives `collider` in a pair: its own, else its body's,

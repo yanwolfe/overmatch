@@ -56,6 +56,7 @@ pub(crate) fn reconstruct(world: &mut World) {
             "environment roots have disjoint ownership"
         );
     }
+    crate::fill::reconstruct(world);
     if let Some(mut record) = world.get_resource_mut::<crate::construction::breakage::Record>() {
         *record = crate::construction::breakage::Record {
             generation: record.generation.wrapping_add(1),

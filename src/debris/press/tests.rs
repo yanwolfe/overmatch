@@ -12,9 +12,8 @@ use crate::construction::breakage::{
 };
 use crate::construction::schema::{Bond, SurfaceFrame};
 use crate::construction::tests::Column;
-use crate::debris::tests::{
-    SIDE, other_body, piece, settling, slab, until_asleep, wakes_and_falls,
-};
+use crate::track::oracle::{BlockField, TerrainBlock};
+use crate::track::terrain::{FieldSurface, TrackField};
 use avian3d::prelude::*;
 
 const DT: f32 = crate::sim_tick::SIM_STEP.dt();
@@ -55,7 +54,7 @@ fn column() -> Arc<ConstructionKind> {
 }
 
 /// Lays the slab of the column `placed`, of kind `kind`, at `at` across two rests that are bodies of
-/// type `rests`.
+/// type `rests`: static ones are ground ([`block`]).
 fn lay_slab(
     app: &mut App,
     kind: &Arc<ConstructionKind>,
@@ -96,15 +95,16 @@ impl Rig {
         let kind = column();
         let (mut app, placed) = composed_kind(false, &kind);
         sim_plugin(&mut app);
-        app.insert_resource(Gravity(Vec3::NEG_Y * GRAVITY));
+        let (middle, size) = (AT - Vec3::Y * 0.5, Vec3::new(8.0, 1.0, 8.0));
+        let ground = TerrainBlock::new(middle, Quat::IDENTITY, size);
+        app.insert_resource(Gravity(Vec3::NEG_Y * GRAVITY))
+            .insert_resource(TrackField {
+                revision: None,
+                field: Some(BlockField::new(vec![ground])),
+            });
         app.update(); // Bevy's first update has zero delta: no step.
-        block(
-            &mut app,
-            RigidBody::Static,
-            AT - Vec3::Y * 0.5,
-            Vec3::new(8.0, 1.0, 8.0),
-            1.0,
-        );
+        let ground = block(&mut app, RigidBody::Static, middle, size, 1.0);
+        app.world_mut().entity_mut(ground).insert(FieldSurface);
         let slab = lay_slab(&mut app, &kind, placed, AT, rests);
         Self { app, slab }
     }
@@ -199,8 +199,13 @@ impl Rig {
     }
 }
 
-/// A loose cuboid of `mass` kg that is no piece.
+/// A cuboid of `mass` kg that is no piece: loose, or ground where its body is static.
 fn block(app: &mut App, body: RigidBody, at: Vec3, size: Vec3, mass: f32) -> Entity {
+    let layers = if body.is_static() {
+        CollisionLayers::new([Layer::Terrain], LayerMask::ALL)
+    } else {
+        piece_layers()
+    };
     app.world_mut()
         .spawn((
             body,
@@ -208,7 +213,7 @@ fn block(app: &mut App, body: RigidBody, at: Vec3, size: Vec3, mass: f32) -> Ent
             Rotation::default(),
             Collider::cuboid(size.x, size.y, size.z),
             ColliderDensity(mass / (size.x * size.y * size.z)),
-            piece_layers(),
+            layers,
         ))
         .id()
 }
@@ -485,9 +490,6 @@ fn a_yielding_chunk_stays_on_the_loose_bodies_it_rests_on() {
     for _ in 0..crate::sim_tick::seconds(1) {
         gave += usize::from(rig.yielding().is_some());
         rig.step(heavy, HEAVY);
-        if !rig.stands() {
-            break;
-        }
         let sunk = lay - rig.height(rig.slab);
         assert!(sunk < 0.005, "the slab sank {sunk} m into its rests");
     }
@@ -522,66 +524,31 @@ fn a_blow_shorter_than_a_step_leaves_a_chunk_whole() {
 }
 
 /// A CRUSHED CHUNK LEAVES ONCE, BELOW THE FLOOR TOO: one retirement has both causes, and the floor's
-/// comes first, for nobody sees what lies there. Two systems would despawn one piece twice. Mutants:
-/// a retirement a cause; the crushed cause read first.
+/// comes first, for nobody sees what lies there. Two systems would despawn one piece twice. Fixture:
+/// the slab crushed as it lies on the ground, and the floor set over it. Mutants: a retirement a
+/// cause; the crushed cause read first.
 #[test]
-fn a_crushed_chunk_leaves_once_by_one_cause() {
+fn a_crushed_chunk_below_the_floor_leaves_once_by_the_floor() {
     #[derive(Resource, Default)]
     struct Retired(Vec<Entity>);
-    let mut app = settling(Vec3::ZERO);
-    let map = crate::map::tests::construction_fixture_manifest();
-    let floor = map.play_area.floor_m();
-    app.insert_resource(map)
-        .init_resource::<crate::ShotClock>()
-        .init_resource::<Record>()
-        .init_resource::<Retired>()
-        .add_observer(|retired: On<RetirePiece>, mut log: ResMut<Retired>| {
+    let mut rig = Rig::new(RigidBody::Static);
+    rig.app.init_resource::<Retired>().add_observer(
+        |retired: On<RetirePiece>, mut log: ResMut<Retired>| {
             log.0.push(retired.entity);
-        });
-    app.update();
-    let mut crushed = |chunk: u16, at: Vec3| {
-        let body = piece(&mut app, at);
-        app.world_mut().entity_mut(body).insert((
-            Piece {
-                construction: 0,
-                chunks: vec![chunk],
-                born: 0,
-                retired: None,
-            },
-            yielding(1.0, 1.0),
-        ));
-        body
-    };
-    let lying = Vec3::new(3.0, floor + 1.0, 0.0);
-    let bodies = [crushed(0, Vec3::Y * (floor - 1.0)), crushed(1, lying)];
-    app.update();
-    app.update();
-    let mut retired = app.world().resource::<Retired>().0.clone();
-    retired.sort_unstable();
-    let mut both = bodies.to_vec();
-    both.sort_unstable();
-    assert_eq!(retired, both);
-    let recorded: Vec<Event> = (app.world().resource::<Record>().entries.iter())
+        },
+    );
+    rig.app.update();
+    rig.app.update();
+    rig.app
+        .insert_resource(crate::map::tests::fixture_manifest(4096.0, 100.0, 2048.0));
+    (rig.app.world_mut().entity_mut(rig.slab)).insert(yielding(1.0, 1.0));
+    rig.app.update();
+    rig.app.update();
+    assert_eq!(rig.app.world().resource::<Retired>().0, [rig.slab]);
+    let recorded: Vec<Event> = (rig.app.world().resource::<Record>().entries.iter())
         .map(|&Entry { event, .. }| event)
         .collect();
-    assert_eq!(recorded.len(), 2, "{recorded:?}");
-    let lay = Lay::of(lying, Quat::IDENTITY);
-    for event in [Event::Dust(0), Event::Crushed(1, lay)] {
-        assert!(recorded.contains(&event), "{event:?} in {recorded:?}");
-    }
-}
-
-/// WHAT RESTS ON A CRUSHED CHUNK WAKES AND FALLS: it is no obstacle any more, to a sleeping body
-/// either. Mutant: a crushed chunk disabled in place of leaving.
-#[test]
-fn what_sleeps_on_a_crushed_chunk_wakes_and_falls() {
-    let mut app = settling(Vec3::NEG_Y * GRAVITY);
-    slab(&mut app, 1.0 - SIDE);
-    let under = piece(&mut app, Vec3::Y * (1.0 - SIDE / 2.0));
-    let resting = other_body(&mut app, Vec3::Y * 1.25);
-    until_asleep(&mut app, resting);
-    app.world_mut().entity_mut(under).insert(yielding(1.0, 1.0));
-    wakes_and_falls(&mut app, resting, "is crushed");
+    assert_eq!(recorded, [Event::Dust(SLAB)]);
 }
 
 /// IN THE SHIPPED GAME A BODY ON SEVERAL LOOSE CHUNKS THAT CANNOT CARRY IT BETWEEN THEM COMES DOWN: a

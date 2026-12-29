@@ -775,6 +775,22 @@
                         same section would settle it")),
                     joint: (0.01, Unknown("ASSUMED the common 10 mm mortar joint, bed and head
                         alike; the same section would settle it")),
+                    rubble: (
+                        bulking: (1.4, Derived("between the 1.33 times its wall's volume that rubble
+                            masonry takes packed and the 1.67 it takes loose, nearer packed: a track
+                            broke it. CLAIMED, not re-read, as the heap design restates the table,
+                            .agents/scratch/heap-design-2026-12-27.md, The law")),
+                        slope: (0.5, Derived("rise over run of a side that holds beside a track's
+                            ground pressure, from a textbook bearing form on deep level fill: weak;
+                            the same design. A loaded bank of broken brick would settle it")),
+                        bears_pa: (89.5e3, Derived("the nominal ground pressure of the shipped tracks,
+                            89.5 kPa (assets/terrain/ground_types.ron): brick packed under a track has
+                            carried it, and matter that has carried a pressure carries it again without
+                            packing further. Low for a wide plate, whose bearing capacity at the gravel
+                            row's 35 degrees is about 300 kPa a metre wide (DERIVED, half the unit weight
+                            times the width times N_gamma 48). A plate load test on broken brick a track
+                            has passed over would settle it")),
+                    ),
                 )),
             )),
         ),

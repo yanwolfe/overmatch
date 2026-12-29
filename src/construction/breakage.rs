@@ -1281,6 +1281,21 @@ impl Breakage {
     pub(crate) fn shape(&self) -> Shape {
         self.live.shape(&self.kind.layout)
     }
+
+    /// The rubble of chunk `c`, the one this body is, crushed as `lay` records it.
+    pub(crate) fn crush(&self, c: usize, lay: Lay) -> crate::fill::Crush {
+        let frame = self.frame(
+            &lay.pose()
+                .expect("the authority states a turn ([`Lay::pose`])"),
+        );
+        let block = (self.live.structure).block(c, &self.kind.layout.blocks);
+        let corners: Vec<Vec3> = (block.points.iter())
+            .map(|&corner| frame.transform_point(corner))
+            .collect();
+        let chunk = &self.live.structure.chunks[c];
+        let units = (chunk.material.units).expect("a press crushes only a chunk of units");
+        crate::fill::Crush::of(&corners, chunk.volume, units.rubble)
+    }
 }
 
 /// A chunk collider's source law index, under its current standing or moving owner.
@@ -3507,8 +3522,8 @@ fn split_groups(
     }
 }
 
-/// A loose chunk's contact filter: debris meets ground, constructions, hulls, the belts' run faces
-/// and other pieces, never a tank's armour volumes.
+/// A loose chunk's contact filter: debris meets ground, crushed rubble, constructions, hulls, the
+/// belts' run faces and other pieces, never a tank's armour volumes.
 pub(crate) fn piece_layers() -> CollisionLayers {
     CollisionLayers::new(
         [Layer::Debris],
@@ -3517,6 +3532,7 @@ pub(crate) fn piece_layers() -> CollisionLayers {
             Layer::Vehicle,
             Layer::Debris,
             Layer::TrackBelt,
+            Layer::Fill,
         ],
     )
 }
