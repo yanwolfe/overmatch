@@ -409,7 +409,8 @@ mod tests {
         grinds(0.4);
         let [left, right] = peaks(&grinds(0.2));
         assert!(right > 1.2 * left && left > 1e-4, "{left}, {right}");
-        studio.roll(LASTS_S + 2.0);
-        assert!(peak(&studio.roll(0.2)) < 1e-4);
+        // The slower of its two loops has faded for good after 3.5 s (DERIVED).
+        studio.roll(LASTS_S + 4.0);
+        assert_eq!(peak(&studio.roll(0.2)), 0.0);
     }
 }
