@@ -1,5 +1,5 @@
-//! The player's hand on the tank: where they point ([`Sight`], which the viewer and the armour's label
-//! read) and what they click.
+//! The player's hand on the tank: where they point ([`Sight`]) and what they click, both of which the viewer
+//! reads, and the ways back: Esc to the tank as it is drawn, RESET VIEW to where the eye began.
 
 use bevy::camera::NormalizedRenderTarget;
 use bevy::ecs::system::SystemParam;
@@ -7,19 +7,39 @@ use bevy::picking::hover::DirectlyHovered;
 use bevy::picking::pointer::{PointerId, PointerLocation, PointerPressState};
 use bevy::prelude::*;
 
-use super::eye::{BareRoom, EyeCamera};
+use super::eye::{BareRoom, Eye, EyeCamera};
+use super::popover;
 use crate::flow::Flow;
-use crate::tank_viewer::{Look, Pick, Sight, Sighted};
+use crate::tank_viewer::{Look, Pick, ResetView, Sight, Sighted, View};
 
 /// Resolution: a button let go within so many logical pixels of where it went down is a click, and past
 /// them the drag that turned the tank. A hand shakes by one or two.
 const CLICK: f32 = 4.0;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(Update, look.in_set(Sighted).run_if(in_state(Flow::Lobby)))
+    let hand = (look.in_set(Sighted), back.after(popover::close));
+    app.add_systems(Update, hand.run_if(in_state(Flow::Lobby)))
+        .add_systems(OnEnter(Flow::Lobby), open)
         .add_systems(OnExit(Flow::Lobby), leave)
+        .add_observer(reset)
         .add_observer(press)
         .add_observer(click);
+}
+
+/// Each visit opens on the tank as it is drawn.
+fn open(mut view: ResMut<View>) {
+    *view = View::Tank;
+}
+
+/// The start screen has no menu for Esc to open.
+fn back(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<View>) {
+    if keys.just_pressed(KeyCode::Escape) {
+        view.set_if_neq(View::Tank);
+    }
+}
+
+fn reset(_: On<ResetView>, mut eye: ResMut<Eye>) {
+    *eye = Eye::opening();
 }
 
 /// The mouse, as picking knows it: a capture's hand moves no pointer of the window.
@@ -74,7 +94,9 @@ fn look(
     let mouse = mouse.free().filter(|_| on_the_room);
     let look = mouse.and_then(|mouse| {
         let line = through(mouse, &eyes)?;
-        Some(Look { line, mouse })
+        let (_, eye) = eyes.iter().next()?;
+        let ahead = Vec3::Y.cross(*eye.right());
+        Some(Look { line, ahead, mouse })
     });
     sight.set_if_neq(Sight(look));
 }
