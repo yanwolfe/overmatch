@@ -64,7 +64,7 @@ export const air = (t) => ({
 /// The clods.
 export const clods = () => thrown({
     foot: FOOT,
-    seed: 1000,
+    seed: 1084,
     fingers: { count: 34, clods: 409, speed: 38, steepest: 1.3, flat: 1.0, bend: 1, held: 0, mass: 13,
         drag: [0.38, 0.9] },
     skirt: 1200,
