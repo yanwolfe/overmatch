@@ -1,0 +1,10 @@
+// How a tank takes up dust and mud and loses them again (`src/tank_dirt.rs`), one for all tanks and
+// grounds. What a ground gives is its own (`assets/terrain/ground_types.ron`). VIEW ONLY.
+//   gained_m   metres of belt run over a dirtier ground in which two thirds of the difference come on
+//   lost_m     the same over a cleaner one, as the dirt falls off
+//   dries_s    seconds in which two thirds of the wet mud on a tank dry
+(
+    gained_m: (25.0, Taste("tank dirt: ASSUMED: a tank through a puddle comes out muddy, not splashed")),
+    lost_m: (300.0, Taste("tank dirt: ASSUMED: mud goes with it past the next house, not across the map")),
+    dries_s: (240.0, Taste("tank dirt: ASSUMED: minutes, where real mud takes hours, so a match shows it")),
+)

@@ -72,3 +72,17 @@ fn link_position(belt: Belt, link: u32, position: vec3<f32>) -> vec3<f32> {
 fn link_direction(belt: Belt, link: u32, direction: vec3<f32>) -> vec3<f32> {
     return swing(belt.correction * direction, link_dir(belt_table[belt.spans + link]));
 }
+
+// A place and a direction in the belt's frame, as link `link` of `belt` has them in the canonical frame,
+// with x still from the middle of the tank.
+fn on_link(belt: Belt, link: u32, place: vec3<f32>, direction: vec3<f32>) -> mat2x3<f32> {
+    let span = belt_table[belt.spans + link];
+    let mid = (span.xy + span.zw) * 0.5;
+    let back = link_dir(span) * vec2(1.0, -1.0);
+    return mat2x3(swing(place - vec3(0.0, mid.y, mid.x), back), swing(direction, back));
+}
+
+// A canonical direction of link `link` of `belt` in the belt's frame.
+fn off_link(belt: Belt, link: u32, direction: vec3<f32>) -> vec3<f32> {
+    return swing(direction, link_dir(belt_table[belt.spans + link]));
+}

@@ -83,6 +83,31 @@ pub(crate) fn dust_sources(
     })
 }
 
+/// What a tank that drives on a ground takes up of it once it carries as much as it will: rgb the
+/// colour of the dry soil, linear, times w, how much of it there is, in 0..=1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Soil {
+    pub(crate) dust: Vec4,
+    pub(crate) mud: Vec4,
+}
+
+/// The soil of ground of print weights `weights` ([`print_weights`]): the dry share of each ground
+/// gives its dust as readily as a blast lifts it, the wet share its mud as well as it sticks.
+pub(crate) fn soil(table: &GroundTypes, weights: Vec4) -> Soil {
+    let mut soil = Soil {
+        dust: Vec4::ZERO,
+        mud: Vec4::ZERO,
+    };
+    for (ground, share) in slot_grounds(table).into_iter().zip(weights.to_array()) {
+        let [r, g, b] = ground.dust.colour_srgb;
+        let colour = Color::srgb(r, g, b).to_linear().to_vec3().extend(1.0) * share;
+        let wet = ground.holds_water.value;
+        soil.dust += colour * ground.dust.erodibility * (1.0 - wet);
+        soil.mud += colour * ground.sticks.value * wet;
+    }
+    soil
+}
+
 /// The material's print lanes for `table`, per slot (`x` the base pack, `yzw` the layers):
 /// softness (m per kPa), depth cap (m), albedo gain and roughness gain.
 pub(crate) fn print_lanes(table: &GroundTypes) -> [Vec4; 4] {
@@ -377,6 +402,27 @@ pub(crate) mod relief_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PLACE IS A MIX OF GROUNDS, and a tank takes up of each by its share, in its own colour, never
+    /// more than it can carry: the shader reads the amount as a share. Mutant: the strongest ground alone,
+    /// which turns a tank's colour at once as it crosses a border.
+    #[test]
+    fn a_tank_takes_up_each_ground_by_its_share() {
+        let table = GroundTypes::load_shipped();
+        let whole = [Vec4::X, Vec4::Y, Vec4::Z, Vec4::W].map(|slot| soil(&table, slot));
+        for one in whole {
+            assert!(
+                [one.dust.w, one.mud.w]
+                    .iter()
+                    .all(|much| (0.0..=1.0).contains(much))
+            );
+        }
+        let mixed = soil(&table, Vec4::new(0.25, 0.75, 0.0, 0.0));
+        for lies in [|soil: Soil| soil.dust, |soil: Soil| soil.mud] {
+            let shares = lies(whole[0]) * 0.25 + lies(whole[1]) * 0.75;
+            assert!(lies(mixed).distance(shares) < 1e-6, "{mixed:?}");
+        }
+    }
 
     /// THE BINDING THIS SLICE STANDS ON. This runs the shipped layer arrays through bevy's OWN
     /// loader and pins what the material declares: one slice per layer, 2048² each, a full mip

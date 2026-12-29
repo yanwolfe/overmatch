@@ -9,6 +9,9 @@
 //! texture at 153, and ask one shader, `assets/shaders/contact.wesl`. It dims what comes from the sky
 //! and never the sun.
 //!
+//! A tank's record of the table also says how dirty it is (`crate::tank_dirt`), for its surfaces and belts
+//! read it there.
+//!
 //! The pictures are of whole tanks. The parts of one that the player has bared in the Garage take no shade
 //! of them; the floor under it keeps its own.
 //!
@@ -29,6 +32,7 @@ use crate::geometry_lod::certificate::{self, Block, Open};
 use crate::kind::look::ViewGlb;
 use crate::kind::{Kind, KindId, Looks, stance};
 use crate::tank::Tank;
+use crate::tank_dirt::{self, Dirt};
 use crate::tank_slot::{SLOTS, Slot};
 use crate::tank_viewer::Bared;
 
@@ -53,7 +57,8 @@ const LAYERS: u32 = 2048;
 
 // The table's parts in turn: two words a cell, a bit for each slot, then a `Tank` a slot, then the
 // `Block`s, three a kind.
-const TANK_RECORDS: usize = 7;
+const GEAR_AT: usize = 9;
+const TANK_RECORDS: usize = GEAR_AT + tank_dirt::GEAR_RECORDS;
 const BLOCK_RECORDS: usize = 2;
 const TANKS_AT: usize = ACROSS * ACROSS / 2;
 const BLOCKS_AT: usize = TANKS_AT + SLOTS * TANK_RECORDS;
@@ -74,6 +79,8 @@ struct KindBlocks {
     first: u32,
     /// Its ground's, in the hull's frame, m.
     ground: Aabb3d,
+    /// Its belts, for the dirt.
+    gear: [Record; tank_dirt::GEAR_RECORDS],
 }
 
 impl ContactShade {
@@ -88,15 +95,16 @@ impl ContactShade {
         &self.of(kind).ground
     }
 
-    /// Add the blocks of `id`, whose picture starts at layer `layer` of the texture.
-    fn add(&mut self, id: &KindId, open: &Open, layer: u32) {
+    /// Add the blocks of `kind`, whose picture starts at layer `layer` of the texture.
+    fn add(&mut self, kind: &Kind, open: &Open, layer: u32) {
         let first = (self.empty.len() - BLOCKS_AT) / BLOCK_RECORDS;
         let ground = &open.ground;
         let (low, size) = (Vec3::from(ground.low_m), cells(ground) * ground.cell_m);
         self.kinds.push(KindBlocks {
-            id: id.clone(),
+            id: kind.id().clone(),
             first: first as u32,
             ground: Aabb3d::new(low + size / 2.0, size / 2.0),
+            gear: tank_dirt::gear(kind).map(record),
         });
         for block in [&open.hull, &open.turret, ground] {
             let first_layer = (layer + block.first_layer) as f32;
@@ -154,7 +162,7 @@ fn lay(
                     .map_err(|error| error.to_string())
             })
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        shade.add(kind.id(), open, layers);
+        shade.add(kind, open, layers);
         layers += picture.texture_descriptor.size.depth_or_array_layers;
         pictures.push(picture);
     }
@@ -250,19 +258,27 @@ fn write_table(
         &ViewGlb,
         &GlobalTransform,
         &InheritedVisibility,
+        &Dirt,
         Has<Tank>,
     )>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
     let mut table = shade.empty.clone();
     for (node, turret) in &turrets {
-        let (slot, shown, hull, drawn, in_a_match) =
+        let (slot, shown, hull, drawn, dirt, in_a_match) =
             (tanks.get(node.tank)).expect("a turret goes with its tank, thrown or not");
         let (slot, blocks) = (slot.index(), shade.of(shown.kind()));
         let at = TANKS_AT + slot * TANK_RECORDS;
         table[at..at + 3].copy_from_slice(&from_world(hull));
         table[at + 3..at + 6].copy_from_slice(&from_world(turret));
-        table[at + 6] = [blocks.first, u32::from(bared.has(node.tank)), 0, 0];
+        table[at + 6] = [
+            blocks.first,
+            u32::from(bared.has(node.tank)),
+            dirt.wet().to_bits(),
+            0,
+        ];
+        table[at + 7..at + GEAR_AT].copy_from_slice(&dirt.lies().map(record));
+        table[at + GEAR_AT..at + TANK_RECORDS].copy_from_slice(&blocks.gear);
         if in_a_match && drawn.get() {
             mark(&mut table, slot, cells_under(hull, &blocks.ground));
         }

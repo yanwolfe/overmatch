@@ -13,6 +13,8 @@
 //   dust.colour_srgb     the lifted soil's albedo, sRGB, each channel 0..1
 //   strike.lifted        the share of a round's strike read this ground throws, 0..1, labelled
 //   strike.sparks        whether a strike on this ground throws contact sparks, labelled
+//   sticks               how much of this ground, wet, stays on what drives over it, 0..1, labelled
+//   holds_water          how wet it lies, 0 dry .. 1 soaked, labelled
 //
 // Each softness is the ground-stamping note's §2 sinkage over its DERIVED 110.946 kPa: dirt 5.930 mm
 // DERIVED from a CLAIMED sandy-loam fit, gravel 7.602 mm DERIVED from an ASSUMED curve, sand 92 mm
@@ -49,6 +51,8 @@
                 lifted: (0.1, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: intact paving gives up little")),
                 sparks: (true, Taste("impact effects: ASSUMED: hard aggregate throws contact sparks under a strike")),
             ),
+            sticks: (0.0, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: nothing loose lies on it")),
+            holds_water: (0.05, StandIn("the match's weather, which would say how wet this ground lies; ASSUMED as on a dry day")),
         ),
         "dirt": (
             grip: (0.418, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(20 deg) + 4830/89500, rounded to .418; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -68,6 +72,8 @@
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry soil gives the whole read")),
                 sparks: (false, Taste("impact effects: ASSUMED: soft soil holds no stone to spark")),
             ),
+            sticks: (0.6, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: trodden earth, more clay than the sandy loam")),
+            holds_water: (0.3, StandIn("the match's weather, which would say how wet this ground lies; ASSUMED as on a dry day")),
         ),
         "gravel": (
             grip: (0.712, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(35 deg) + 1040/89500, rounded to .712; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -87,6 +93,8 @@
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a stony ground gives most of the read")),
                 sparks: (true, Taste("impact effects: ASSUMED: the stones in this ground throw contact sparks under a strike")),
             ),
+            sticks: (0.15, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: its stones fall off and a little fine earth stays")),
+            holds_water: (0.15, StandIn("the match's weather, which would say how wet this ground lies; ASSUMED as on a dry day")),
         ),
         "mud": (
             grip: (0.277, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(13 deg) + 4140/89500, rounded to .277; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -106,6 +114,8 @@
                 lifted: (0.3, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: wet cohesive ground holds together and gives little")),
                 sparks: (false, Taste("impact effects: ASSUMED: wet cohesive ground holds no stone to spark")),
             ),
+            sticks: (0.9, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: clay and silt")),
+            holds_water: (0.7, StandIn("the match's weather, which would say how wet this ground lies; ASSUMED as on a dry day")),
         ),
         "sand": (
             grip: (0.543, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(28 deg) + 1040/89500, rounded to .543; shipped proxies at 89.5 kPa, no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -125,6 +135,8 @@
                 lifted: (1.0, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: loose dry sand gives the whole read")),
                 sparks: (false, Taste("impact effects: ASSUMED: fine sand holds no stone to spark")),
             ),
+            sticks: (0.15, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: hardly any clay, so it slides off steel")),
+            holds_water: (0.15, StandIn("the match's weather, which would say how wet this ground lies; ASSUMED as on a dry day")),
         ),
         "sandy loam": (
             grip: (0.574, Unknown(".agents/docs/design/track-model/architecture.md section 5a: DERIVED tan(29 deg) + 1720/89500, rounded to .574, from NASA TM-20250006958 Table 1's sandy loam at 15% moisture (c 1.72 kPa, phi 29 deg), attributed there to Wong 2001 Theory of Ground Vehicles; no representative ground/track pull measured; settle with a track-pull and holding-limit test on this ground")),
@@ -144,6 +156,8 @@
                 lifted: (0.8, Taste("impact effects: ASSUMED share of a round's strike read this ground throws: a sandy soil strewn with stones gives most of the read")),
                 sparks: (true, Taste("impact effects: ASSUMED: the stones strewn on this ground throw contact sparks under a strike")),
             ),
+            sticks: (0.45, Taste("tank dirt: ASSUMED by eye, grounds in the order of their clay: some clay among the sand")),
+            holds_water: (0.2, StandIn("the match's weather, which would say how wet this ground lies; ASSUMED as on a dry day")),
         ),
     },
 )

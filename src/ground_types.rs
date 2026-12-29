@@ -136,6 +136,11 @@ pub(crate) struct GroundType {
     pub(crate) rolling_resistance: Labelled<f32>,
     pub(crate) dust: DustResponse,
     pub(crate) strike: StrikeResponse,
+    /// How much of this ground, wet, stays on what drives over it, 0..=1. View only, as is
+    /// [`Self::holds_water`] ([`crate::terrain_blend::soil`]).
+    pub(crate) sticks: Labelled<f32>,
+    /// How wet it lies, 0 dry to 1 soaked.
+    pub(crate) holds_water: Labelled<f32>,
 }
 
 impl GroundType {
@@ -306,6 +311,18 @@ impl GroundTypes {
                     "a share in 0..=1",
                 ),
                 (
+                    "sticks",
+                    ground.sticks.value,
+                    (0.0..=1.0).contains(&ground.sticks.value),
+                    "a share in 0..=1",
+                ),
+                (
+                    "holds_water",
+                    ground.holds_water.value,
+                    (0.0..=1.0).contains(&ground.holds_water.value),
+                    "a share in 0..=1",
+                ),
+                (
                     "print.softness_mm_per_kpa",
                     print.softness_mm_per_kpa,
                     print.softness_mm_per_kpa.is_finite() && print.softness_mm_per_kpa >= 0.0,
@@ -437,6 +454,10 @@ impl GroundTypes {
 mod tests {
     use super::*;
 
+    /// The two fields of a ground's dirt.
+    const DIRT: &str =
+        "sticks: (0.5, Fixture(\"fixture\")), holds_water: (0.5, Fixture(\"fixture\"))";
+
     /// A minimal table text: every ground a terrain pack names, each with every field
     /// authored, the base pack's carrying `base` in place of its block.
     /// Fixture placeholders stand for no ground; rolling reads the shared hard datum so a new
@@ -449,7 +470,7 @@ mod tests {
                      roughness_gain: 1.0), rolling_resistance: ({hard}, \
                      Fixture(\"fixture\")), dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), \
                      strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, \
-                     Fixture(\"fixture\")))"
+                     Fixture(\"fixture\"))), {DIRT}"
         );
         let [base_ground, layers @ ..] = crate::terrain_surface::surface().grounds();
         let layers: String = layers
@@ -534,7 +555,8 @@ mod tests {
     /// `elastic_length_m` would give its grip over a length nobody stated,
     /// a ground with no `rolling_resistance` (or one with no label) would roll on a
     /// coefficient nobody stated, a ground with no `dust` would lift a cloud nobody stated, a ground
-    /// with no `strike` would answer a round with a muzzle number or nothing, and a
+    /// with no `strike` would answer a round with a muzzle number or nothing, one with no `sticks` or
+    /// `holds_water` would dirty a tank as nobody stated, and a
     /// table lacking a pack's ground would leave that pack nothing to read. Each is refused at
     /// parse, naming what is missing, so no consumer meets one. Mutant: a `#[serde(default)]` on a
     /// required field, or a parse that skips the pack check, loads one
@@ -546,9 +568,11 @@ mod tests {
             "grip: (0.5, Fixture(\"fixture\")), {shear}print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
                      roughness_gain: 1.0)"
         );
-        let dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, \
-                    Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))";
         let bare_dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3))";
+        let dust = format!(
+            "{bare_dust}, strike: (lifted: (0.5, Fixture(\"fixture\")), sparks: (false, \
+             Fixture(\"fixture\"))), {DIRT}"
+        );
         let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let rolling = format!("rolling_resistance: ({hard}, Fixture(\"fixture\"))");
         let with_strike =
@@ -566,7 +590,17 @@ mod tests {
                 "provenance",
                 format!("{block}, {rolling}, {dust}").replace(shear, "elastic_length_m: 0.01, "),
             ),
-            ("strike", format!("{block}, {rolling}, {bare_dust}")),
+            ("strike", format!("{block}, {rolling}, {bare_dust}, {DIRT}")),
+            (
+                "sticks",
+                format!("{block}, {rolling}, {dust}")
+                    .replace("sticks: (0.5, Fixture(\"fixture\")), ", ""),
+            ),
+            (
+                "holds_water",
+                format!("{block}, {rolling}, {dust}")
+                    .replace(", holds_water: (0.5, Fixture(\"fixture\"))", ""),
+            ),
             (
                 "lifted",
                 with_strike("sparks: (false, Fixture(\"fixture\"))"),
@@ -673,7 +707,9 @@ mod tests {
             blue,
             lifted,
             shear,
-        ]: [&str; 12]| {
+            sticks,
+            water,
+        ]: [&str; 14]| {
             format!(
                 "grip: ({friction}, Fixture(\"fixture\")), elastic_length_m: ({shear}, Fixture(\"fixture\")), \
                  print: (softness_mm_per_kpa: {softness}, depth_cap_mm: ({cap}, Fixture(\"fixture\")), darkening: \
@@ -681,7 +717,8 @@ mod tests {
                  rolling_resistance: ({rolling}, Fixture(\"fixture\")), \
                  dust: (erodibility: {erodibility}, colour_srgb: ({red}, {green}, {blue})), \
                  strike: (lifted: ({lifted}, Fixture(\"fixture\")), sparks: (false, \
-                 Fixture(\"fixture\")))"
+                 Fixture(\"fixture\"))), sticks: ({sticks}, Fixture(\"fixture\")), \
+                 holds_water: ({water}, Fixture(\"fixture\"))"
             )
         };
         let hard = crate::track::contact::forces::rigid_rolling_resistance();
@@ -700,6 +737,8 @@ mod tests {
             "0.3",
             "0.5",
             "0.01",
+            "0.5",
+            "0.5",
         ];
         let fields = [
             "print.softness_mm_per_kpa",
@@ -714,8 +753,10 @@ mod tests {
             "dust.colour_srgb",
             "strike.lifted",
             "elastic_length_m",
+            "sticks",
+            "holds_water",
         ];
-        let bad: [&[&str]; 12] = [
+        let bad: [&[&str]; 14] = [
             &["-0.1", "inf", "NaN"],
             &["-1.0", "256.0", "inf", "NaN"],
             &["-0.1", "1.1", "NaN"],
@@ -728,6 +769,8 @@ mod tests {
             &["-0.1", "1.1", "NaN"],
             &["-0.1", "1.1", "NaN"],
             &["-0.001", "inf", "NaN"],
+            &["-0.1", "1.1", "NaN"],
+            &["-0.1", "1.1", "NaN"],
         ];
         for (index, field) in fields.iter().enumerate() {
             for value in bad[index] {

@@ -1,8 +1,8 @@
 # Tank surfaces: materials, visuals and the livery
 
 **Status:** built: the shared visual library, the material table's visual column, the livery data, one
-generic tank surface material (epic #177), what each part wears (#525), and paints to pick from with a
-number on every turret (#562, #553). Later stages are listed at
+generic tank surface material (epic #177), what each part wears (#525), paints to pick from with a
+number on every turret (#562, #553), and dust and mud from driving (#222). Later stages are listed at
 the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behind this doc:
 `.agents/scratch/tank-texturing/scout-2026-10-30.md` (survey, pipeline constraints) and
 `.agents/scratch/tank-texturing/tiger-materials-2026-10-30.md` (what the fixture tank's parts were).
@@ -112,7 +112,7 @@ instead of patches, round a pith beside the piece, its fibres along the piece's 
 ambientCG publishes no real-world size, so those repeats are ASSUMED. Memory, DERIVED: a 1024² map
 transcodes to 1 B/texel (BC7 or ASTC 4×4), +⅓ for mips ≈ 1.33 MiB, paid once per map in use,
 whatever the number of tanks. A visual that takes paint loads its normal and ARM maps (≈ 2.7 MiB):
-paint covers its albedo, which never loads (§6). One that does not loads all three (≈ 4 MiB). The
+paint covers its albedo, which never loads (§7). One that does not loads all three (≈ 4 MiB). The
 fixture tank wears three painted visuals (rolled, cast, machined): ≈ 8 MiB. The marks (§5) are four
 layers, ≈ 5.3 MiB, and the noise ≈ 9.1 MiB, each once for every tank.
 
@@ -161,6 +161,8 @@ the file, so no paint and no number reaches the simulation.
   of a tank may wear any of them. Another paint is a data edit: no code and no asset change.
 - `unpatterned`, the parts of this tank no pattern is sprayed on, whatever the paint.
 - `number`, where the number stands on both sides of the turret, in whose hand and which colours.
+- `dirt`, what the tank carries before it has driven anywhere: the soil's colour and how much dust and
+  mud, all dry. The Garage shows it so.
 
 **The marks** (`assets/materials/marks.ktx2`, one 1024² layer each, in the order `marks.ron` lists
 them) are shared by every tank. The file says how many colours each lays, and a livery that names more
@@ -201,7 +203,35 @@ both sides: the whole row lies on the bare wall, with no hatch, port, hook or ha
 **What eyes must find equal.** A paint only ever works on eyes, so it has to look alike to everyone: no
 setting and no level of detail may change the marks' filtering or their contrast.
 
-## 6. The tank surface material
+## 6. Dust and mud
+
+A tank takes up the ground it drives on (`src/tank_dirt.rs`; the look, `assets/shaders/tank_dirt.wesl`).
+View only, and each client does it alone for every tank it shows: nothing is on the wire.
+
+- **What there is:** so much dust and so much mud, each 0 to 1 in the colour of its own soil, and the
+  share of the mud that is wet. Every metre of belt moves them toward what the ground under the tank
+  gives, quickly up and slowly down, and the mud dries as time goes by (`assets/materials/dirt.ron`). So
+  the ground alone says where a tank ends, and two clients that disagreed agree again after some hundred
+  metres.
+- **What a ground gives** is asked in one place, `terrain_blend::soil`, by the painted weights: its dry
+  share its dust, as readily as a blast lifts it (`dust.erodibility`), and its wet share its mud, as well
+  as it `sticks`. Nothing else in the dirt knows where the colour, the wetness or the sticking come from.
+  `holds_water` stands in for the match's weather. Wet soil is not drawn darker than dry: no ground says
+  yet how much.
+- **Where it lies** follows from the place, with nothing baked for it: how near the belts are, how high it
+  stands, how far it looks up, and how open its sky is (the contact shade's own pictures). The belt is
+  eight corners round its line at rest; MEASURED against the true distance on both tanks, the reach of
+  what it throws is off by 0.02 of 1 on average and by 0.22 at worst.
+- **What turns has no up and no down.** A wheel's dirt goes by the distance from its hub, muddy at the rim
+  and cleaner inside, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
+  something runs on them, they are rubbed clean again.
+- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it; where it lies
+  thin it dries first and turns pale. On what turns the flecks are finer and weigh less, so that the
+  distance from the hub says more than they do. Without the film a half-dirty wheel looks like camouflage.
+- **Where it is kept:** in the tank's record of the contact table, which its surfaces and its belts bind
+  already, so no new texture and no material a tank. A cut tank's copies read the same record.
+
+## 7. The tank surface material
 
 `src/tank_surface.rs` and `assets/shaders/tank_surface.wesl`: one generic
 `ExtendedMaterial<StandardMaterial, TankSurface>` (the terrain blend's pattern).
@@ -233,17 +263,19 @@ setting and no level of detail may change the marks' filtering or their contrast
 - **Layers.** A visual that takes paint: the colour of the paint the tank wears, matte by its sheen,
   metallic 0, the camouflage mixed over it by the pattern's coverage, and the number over both, as matte
   as the paint; the visual's normal and AO still show through.
-  A visual that does not: its own albedo, roughness and metallic. The camouflage leaves alone what
+  A visual that does not: its own albedo, roughness and metallic. The tank's dirt (§6) lies over either.
+  The camouflage leaves alone what
   turns with the running gear and the parts the livery names (`unpatterned`), each with what hangs
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.
 - **Cost.** Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 2 maps
   under paint (normal, ARM) plus 1 pattern, or 3 maps without paint; an edge blending two projections
-  reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under patches, 3 on bare wood.
+  reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under
+  patches, 3 on bare wood. Dirt adds 2 of the noise, and 1 of the open sky on the body; a tank without any
+  asks for none.
 
-## 7. Not built yet
+## 8. Not built yet
 
-- **Zimmerit, wear and dirt.** The stack's layers 2 and 6. Wear needs a per-tank mask, which needs an
-  unwrap.
+- **Zimmerit and wear.** The stack's layer 2, and the half of its layer 6 that wears paint off edges.
 - **Other markings:** crosses, stars, unit signs. And the Garage's icon of a tank, which shows its first
   paint.
 - **The unwrap and baked masks** (scout's stage 2): a unique UV1 per tank with AO and curvature bakes,

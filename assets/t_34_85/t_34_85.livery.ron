@@ -24,4 +24,9 @@
         ink: ("#D2CEBF", StandIn("a used white picked by eye: the photographs are black and white")),
         line: None,
     ),
+    dirt: (
+        colour: ("#8C7B62", Taste("tank dirt: a pale loam, as on the Tiger")),
+        dust: (0.2, Taste("tank dirt: ASSUMED: as on the Tiger")),
+        mud: (0.12, Taste("tank dirt: ASSUMED: as on the Tiger")),
+    ),
 )

@@ -50,7 +50,33 @@ fn the_shader_reads_the_table_as_it_is_written() {
         records(&[("hull", 0), ("turret", 3), ("blocks", 6)])
     );
     assert_eq!(tank[3], ("bared".to_owned(), 6 * RECORD_BYTES + 4));
-    assert_eq!(tank[4], ("whole".to_owned(), TANK_RECORDS * RECORD_BYTES));
+    assert_eq!(tank[4], ("wet".to_owned(), 6 * RECORD_BYTES + 8));
+    assert_eq!(
+        tank[5..],
+        records(&[
+            ("dust", 7),
+            ("mud", 8),
+            ("gear", GEAR_AT),
+            ("whole", TANK_RECORDS)
+        ])
+    );
+    let gear = laid("Gear");
+    let lanes = |record: usize, lane: usize| record * RECORD_BYTES + lane * 4;
+    for (member, (name, at)) in gear.iter().zip([
+        ("turret", 0),
+        ("middle_z", lanes(0, 3)),
+        ("line", lanes(1, 0)),
+        ("middle_x", lanes(5, 0)),
+        ("half_width", lanes(5, 1)),
+        ("top", lanes(5, 2)),
+        ("half_length", lanes(5, 3)),
+        ("outer", lanes(6, 0)),
+        ("inner", lanes(6, 1)),
+        ("ground", lanes(6, 2)),
+        ("whole", lanes(tank_dirt::GEAR_RECORDS, 0)),
+    ]) {
+        assert_eq!(*member, (name.to_owned(), at));
+    }
     let block = laid("Block");
     assert_eq!(block[0], ("low".to_owned(), 0));
     assert_eq!(block[1], ("cells_per_m".to_owned(), 12));
@@ -92,7 +118,7 @@ fn each_part_asks_the_block_baked_for_it() {
     };
     let kind = crate::kind::shipped_kinds().next().expect("a tank ships");
     for _ in 0..2 {
-        shade.add(kind.id(), &open, 0);
+        shade.add(kind, &open, 0);
     }
     let first = BLOCKS_AT + shade.kinds[1].first as usize * BLOCK_RECORDS;
     let [hull, turret, ground] = lows.map(|low| {
@@ -104,7 +130,9 @@ fn each_part_asks_the_block_baked_for_it() {
     let shader = crate::vfx::gpu_layout_tests::shader("contact.wesl");
     let frame = "contact_table.tanks[slot]";
     for said in [
-        format!("if slot == 0u || {frame}.bared != 0u {{\n        return 1.0;"),
+        format!(
+            "if slot == 0u || {frame}.bared != 0u {{\n        return 1.0;\n    }}\n    return open_sky("
+        ),
         format!("if rides_turret {{\n        return open_in(hull + {turret}u, {frame}.turret,"),
         format!("let hull = {frame}.blocks;"),
         format!("    return open_in(hull, {frame}.hull,"),
@@ -180,7 +208,7 @@ fn a_drawn_tank_darkens_the_ground_this_frame_stands_it_on() {
         let slot = world.resource_mut::<Slots>().take();
         let index = slot.index();
         let pose = (Transform::default(), Visibility::Inherited);
-        let tank = world.spawn((shown, slot, pose)).id();
+        let tank = world.spawn((shown, slot, Dirt::of(kind), pose)).id();
         if match_tank {
             world.entity_mut(tank).insert(Tank);
         }
@@ -219,6 +247,10 @@ fn a_drawn_tank_darkens_the_ground_this_frame_stands_it_on() {
     };
     let hull = found(&table, 0, stands.transform_point(at));
     assert!(hull.distance(at) < 1e-3, "the hull's frame: {hull}");
+    // Its dirt and its belts lie where the shader looks for them.
+    let own = &table[TANKS_AT + slot * TANK_RECORDS..][..TANK_RECORDS];
+    assert_eq!(own[7..GEAR_AT], Dirt::of(kind).lies().map(record));
+    assert_eq!(own[GEAR_AT..], tank_dirt::gear(kind).map(record));
     let on_turret = found(&table, 3, (stands * turned).transform_point(at));
     assert!(on_turret.distance(at) < 1e-3, "the turret's: {on_turret}");
 
