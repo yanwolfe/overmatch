@@ -132,7 +132,7 @@ const UNDER_THE_BELT: f32 = 0.6;
 
 // A wheel of the tank in `slot`, whose `hub` lies there in the hull's frame and whose belt runs on it at
 // `rim` metres from the hub, at `at` from the hub.
-fn on_wheel(slot: u32, hub: vec3<f32>, rim: f32, row: u32, at: vec3<f32>, normal: vec3<f32>) -> Lies {
+fn on_wheel(slot: u32, hub: vec3<f32>, rim: f32, at: vec3<f32>, normal: vec3<f32>) -> Lies {
     let from_hub = length(at.yz);
     // The share of a turn that the face looks up, a third of it for one that looks outward.
     let round = length(normal.yz);
@@ -144,7 +144,8 @@ fn on_wheel(slot: u32, hub: vec3<f32>, rim: f32, row: u32, at: vec3<f32>, normal
         * smoothstep(0.6, 0.95, dot(normal.yz, at.yz) / max(from_hub, 1e-3));
     var lies: Lies;
     lies.at = at;
-    lies.nth = f32(row);
+    // One for all the parts that turn about the hub.
+    lies.nth = hub.x + 5.0 * hub.z;
     lies.normal = normal;
     lies.broad = 8.0;
     lies.fine = 38.0;

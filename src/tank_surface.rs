@@ -2,8 +2,8 @@
 //! (`assets/materials/materials.ron`) draws through ONE generic [`TankSurfaceMaterial`] — the
 //! material's visual from the shared library (`assets/materials/visuals.ron`), then what its tank
 //! wears ([`coat`]), where the visual takes paint: a paint of its kind's livery (`kind::livery`), its
-//! camouflage and the number on its turret. Design, the material table and the library:
-//! `.agents/docs/design/tank-surfaces.md`.
+//! camouflage and the number on its turret; over both, the dust and mud it has driven through
+//! (`tank_dirt`). Design, the material table and the library: `.agents/docs/design/tank-surfaces.md`.
 //!
 //! VIEW ONLY (ADR-0014). Nothing here is sim state: the dedicated server never reads the library,
 //! never builds the material, and parses a material's visual key as text and nothing more.

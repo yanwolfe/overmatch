@@ -373,7 +373,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if is_dirty(tag.slot) {
         var lies: Lies;
         if row.wheel.w > 0.0 {
-            lies = on_wheel(tag.slot, row.wheel.xyz, row.wheel.w, tag.row, p, n);
+            lies = on_wheel(tag.slot, row.wheel.xyz, row.wheel.w, p, n);
         } else {
             lies = on_body(
                 tag.slot, rides_turret(tag), in.world_position.xyz, pbr_input.world_normal, p, n, surface_sampler);

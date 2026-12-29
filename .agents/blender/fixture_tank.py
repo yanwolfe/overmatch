@@ -218,6 +218,11 @@ LIVERY = """\
         ink: ("#FFFFFF", Taste("turret number: plain white")),
         line: None,
     ),
+    dirt: (
+        colour: ("#808080", Taste("tank dirt: a plain grey")),
+        dust: (0.0, Taste("tank dirt: none")),
+        mud: (0.0, Taste("tank dirt: none")),
+    ),
 )
 """
 
