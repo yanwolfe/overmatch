@@ -1,6 +1,6 @@
 //! The dust and mud on a shown tank: what it takes up from the ground it drives on, in that ground's
 //! colour, and how that dries. View only: each client dirties the tanks it shows by itself, and two of them
-//! agree again a few hundred metres on, for the ground alone says where it ends. Design:
+//! agree again after some three times `Pace::lost_m`, for the ground alone says where it ends. Design:
 //! `.agents/docs/design/tank-surfaces.md`.
 //!
 //! - [`Dirt`] goes on a tank with its scene (`kind::look::show_scenes`), as its livery starts it.
@@ -90,10 +90,12 @@ impl Dirt {
         }
     }
 
-    /// The share of its mud that is wet.
+    /// The share of its mud that is wet. Resolution: in steps no eye tells apart, so that the record of a
+    /// tank that stands and dries is written now and then and not every frame.
     pub(crate) fn wet(&self) -> f32 {
+        const STEPS: f32 = 255.0;
         if self.soil.mud.w > 0.0 {
-            self.water / self.soil.mud.w
+            (self.water / self.soil.mud.w * STEPS).round() / STEPS
         } else {
             0.0
         }
@@ -111,8 +113,8 @@ impl Dirt {
     }
 }
 
-/// Mounted by `kind::look::plugin`, whose tanks it dirties. A Garage or a sandbox has no painted ground,
-/// and a tank there stays as it came.
+/// Mounted by `kind::look::plugin`, whose tanks it dirties. A tank in the Garage has no [`TrackDrive`] and
+/// a sandbox no painted ground, so a tank there stays as it came.
 pub(crate) fn plugin(app: &mut App) {
     app.insert_resource(Pace::shipped());
     app.add_systems(Update, take_up.run_if(resource_exists::<PrintDepths>));
@@ -128,14 +130,14 @@ fn take_up(
     let seconds = time.delta_secs();
     for (belts, stands, mut dirt) in &mut tanks {
         let [left, right] = belts.sides.map(|side| side.speed.abs());
-        let ground = soil(&table, painted.ground_weights(stands.translation().xz()));
+        let ground = soil(&table, &painted, stands.translation().xz());
         let after = dirt.after(&ground, left.max(right) * seconds, seconds, &pace);
         dirt.set_if_neq(after);
     }
 }
 
-/// Resolution: corners the shader keeps of a belt's line. MEASURED on both tanks: the reach of what the
-/// belts throw is off by 0.02 of 1 on average, by 0.22 at worst.
+/// Resolution: corners the shader keeps of a belt's line. MEASURED against the whole line on both tanks: the
+/// reach of what the belts throw is off by 0.02 of 1 on average, by 0.22 at worst.
 const CORNERS: usize = 8;
 
 /// Records of a [`gear`]: `Gear` in `assets/shaders/contact.wesl`.
@@ -219,7 +221,12 @@ pub(crate) fn wheels(kind: &Kind) -> HashMap<&str, Vec4> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::time::TimeUpdateStrategy;
+
     use super::*;
+    use crate::track::sim::TrackDriveSide;
 
     /// A ground that gives `dust` and `mud`, of two colours.
     fn gives(dust: f32, mud: f32) -> Soil {
@@ -267,6 +274,38 @@ mod tests {
         let short = pace.gained_m.0;
         let (slow, fast) = (drive(clean, 20, short), drive(clean, 2000, short));
         assert!(far(slow, fast) < 0.01, "{slow:?} {fast:?}");
+    }
+
+    /// A TANK THAT DRIVES GETS DIRTY, either way, and one that stands does not: the plugin alone tells the
+    /// two apart. Mutants: the system left out; the speed's sign kept, which cleans a tank as it backs.
+    #[test]
+    fn a_tank_that_drives_gets_dirty_and_one_that_stands_does_not() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, plugin));
+        app.insert_resource(GroundTypes::load_shipped());
+        // Fixture: soft ground everywhere, a quarter of a second a frame.
+        app.insert_resource(PrintDepths::painted_everywhere(Vec3::Z));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            250,
+        )));
+        let clean = Dirt {
+            soil: gives(0.0, 0.0),
+            water: 0.0,
+        };
+        let [stood, drove, backed] = [0.0, 8.0, -8.0].map(|speed| {
+            let side = TrackDriveSide { speed, phase: 0.0 };
+            let belts = TrackDrive { sides: [side; 2] };
+            app.world_mut()
+                .spawn((belts, GlobalTransform::IDENTITY, clean))
+                .id()
+        });
+        for _ in 0..10 {
+            app.update();
+        }
+        let dirt = |tank| *app.world().get::<Dirt>(tank).expect("it was given");
+        assert_eq!(dirt(stood), clean);
+        assert!(dirt(drove).soil.mud.w > 0.05, "{:?}", dirt(drove));
+        assert_eq!(dirt(backed), dirt(drove));
     }
 
     /// MUD DRIES WHERE THE TANK STANDS and dirt does not come or go there, and no more of the mud is wet
@@ -327,8 +366,7 @@ mod tests {
     }
 
     /// EVERY WHEEL KNOWS ITS HUB AND WHERE ITS BELT RUNS. The shader lays a wheel's dirt round its hub
-    /// and by its height over the ground, so a road wheel at rest stands on its shoe, and that on the
-    /// ground. Mutants: the pins' radius for the tread's, another wheel's node.
+    /// as if it stood on the ground, so a road wheel at rest must: on its shoe, and that on the ground. Mutants: the pins' radius for the tread's, another wheel's node.
     #[test]
     fn a_road_wheel_stands_on_its_shoe_on_the_ground() {
         for kind in crate::kind::shipped_kinds() {

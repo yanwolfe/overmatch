@@ -55,6 +55,7 @@ use crate::map::MapManifest;
 use crate::render_policy::VisualScope;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::terrain_surface::surface;
+use crate::track_prints::PrintDepths;
 use crate::warm_up;
 
 /// The ground material: bevy's `StandardMaterial` (which carries the BASE pack's three maps and
@@ -91,9 +92,11 @@ pub(crate) struct Soil {
     pub(crate) mud: Vec4,
 }
 
-/// The soil of ground of print weights `weights` ([`print_weights`]): the dry share of each ground
-/// gives its dust as readily as a blast lifts it, the wet share its mud as well as it sticks.
-pub(crate) fn soil(table: &GroundTypes, weights: Vec4) -> Soil {
+/// The soil at world XZ `at`, the one answer to its colour, how wet it is and how much sticks: the dry share
+/// of each ground there gives its dust as readily as a blast lifts it, the wet share its mud as well as it
+/// sticks.
+pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil {
+    let weights = painted.ground_weights(at);
     let mut soil = Soil {
         dust: Vec4::ZERO,
         mud: Vec4::ZERO,
@@ -409,7 +412,8 @@ mod tests {
     #[test]
     fn a_tank_takes_up_each_ground_by_its_share() {
         let table = GroundTypes::load_shipped();
-        let whole = [Vec4::X, Vec4::Y, Vec4::Z, Vec4::W].map(|slot| soil(&table, slot));
+        let on = |mask| soil(&table, &PrintDepths::painted_everywhere(mask), Vec2::ZERO);
+        let whole = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(on);
         for one in whole {
             assert!(
                 [one.dust.w, one.mud.w]
@@ -417,7 +421,7 @@ mod tests {
                     .all(|much| (0.0..=1.0).contains(much))
             );
         }
-        let mixed = soil(&table, Vec4::new(0.25, 0.75, 0.0, 0.0));
+        let mixed = on(Vec3::X * 0.75);
         for lies in [|soil: Soil| soil.dust, |soil: Soil| soil.mud] {
             let shares = lies(whole[0]) * 0.25 + lies(whole[1]) * 0.75;
             assert!(lies(mixed).distance(shares) < 1e-6, "{mixed:?}");

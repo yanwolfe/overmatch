@@ -16,7 +16,7 @@
 //! prepass vertex shader, which is also what makes bevy bind the material in its depth-only
 //! prepass and shadow paths (`prepass_reads_material`); without it those paths would draw the
 //! undeformed stack. Its fragment is bevy's own under the terrain shadow
-//! (`terrain_shadow::SHADOWED_STANDARD_SHADER`).
+//! (`terrain_shadow::SHADOWED_STANDARD_SHADER`), with the tank's dirt over the shoe (`crate::tank_dirt`).
 //!
 //! # One material per look, one block per belt
 //!
@@ -44,9 +44,9 @@
 //!
 //! # What the repeated meshes cost, and when they are built
 //!
-//! A rung's repeated mesh holds, for every link, the vertices (52 bytes: position, normal, UV,
-//! tangent and record) and the indices (4 bytes) of the shoe that link wears. DERIVED from the
-//! shipped shoes' MEASURED counts: about 26 MB for every rung of both sides of a 97-link belt, 10 MB
+//! A rung's repeated mesh holds, for every link, the vertices (60 bytes: position, normal, two
+//! UVs, tangent and record) and the indices (4 bytes) of the shoe that link wears. DERIVED from the
+//! shipped shoes' MEASURED counts: about 12 MB for every rung of both sides of a 97-link belt, 11 MB
 //! of it rung 0. Every belt of one track and count shares them ([`BeltMeshes`]). They are built on
 //! the main thread, one rung and side at a time, on the first frame such a belt draws that rung, and
 //! dropped with the last such belt.

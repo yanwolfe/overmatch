@@ -211,8 +211,8 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **What there is:** so much dust and so much mud, each 0 to 1 in the colour of its own soil, and the
   share of the mud that is wet. Every metre of belt moves them toward what the ground under the tank
   gives, quickly up and slowly down, and the mud dries as time goes by (`assets/materials/dirt.ron`). So
-  the ground alone says where a tank ends, and two clients that disagreed agree again after some hundred
-  metres.
+  the ground alone says where a tank ends, and two clients that disagreed agree again after about a
+  kilometre.
 - **What a ground gives** is asked in one place, `terrain_blend::soil`, by the painted weights: its dry
   share its dust, as readily as a blast lifts it (`dust.erodibility`), and its wet share its mud, as well
   as it `sticks`. Nothing else in the dirt knows where the colour, the wetness or the sticking come from.
@@ -220,10 +220,9 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   yet how much.
 - **Where it lies** follows from the place, with nothing baked for it: how near the belts are, how high it
   stands, how far it looks up, and how open its sky is (the contact shade's own pictures). The belt is
-  eight corners round its line at rest; MEASURED against the true distance on both tanks, the reach of
-  what it throws is off by 0.02 of 1 on average and by 0.22 at worst.
+  its line at rest, cut to its few corners that say most (`tank_dirt::CORNERS`).
 - **What turns has no up and no down.** A wheel's dirt goes by the distance from its hub, muddy at the rim
-  and cleaner inside, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
+  and cleaner inside, a raised wheel's like the others, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
   something runs on them, they are rubbed clean again.
 - **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it; where it lies
   thin it dries first and turns pale. On what turns the flecks are finer and weigh less, so that the

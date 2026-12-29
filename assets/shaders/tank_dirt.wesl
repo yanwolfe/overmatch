@@ -3,10 +3,11 @@
 // `.agents/docs/design/tank-surfaces.md`.
 //
 // The bare numbers here are TASTE, judged by eye on both tanks: how thick, how speckled and how far from
-// the belts dirt lies. How much there is, its colour and how wet it is come from the ground.
+// the belts dirt lies; one that is not says so. How much there is, its colour and how wet it is come from
+// the ground.
 //
 // What turns has met every side of its turn, so nothing on it tells up from down: a wheel's dirt goes by
-// its distance from the hub, and every shoe is as dirty as one on the ground.
+// its distance from the hub, wherever it stands, and every shoe is as dirty as one on the ground.
 
 import super::contact::{contact_table, open_sky};
 import super::surface_noise::{grain_at, lost};
@@ -37,7 +38,8 @@ struct Lies {
     beside: f32,
     // Metres from the belt.
     gap: f32,
-    // The share of its turn spent in mud as deep as the tank has met.
+    // How much of it was in mud as deep as the tank has met; on what turns, the share of a turn that a
+    // wheel standing on the ground spends in it, for its belt brings a raised one the same mud.
     dips: f32,
     // Whether it stands over the belts, with the fenders between, and what their ends throw on top.
     above: f32,
@@ -76,7 +78,7 @@ fn belt_gap(slot: u32, place: vec3<f32>) -> f32 {
     }
     let across = abs(abs(place.x) - contact_table.tanks[slot].gear.middle_x)
         - contact_table.tanks[slot].gear.half_width;
-    return length(vec2(max(across, 0.0), max(sqrt(nearest) - 0.02, 0.0)));
+    return length(vec2(max(across, 0.0), max(sqrt(nearest) - contact_table.tanks[slot].gear.outer, 0.0)));
 }
 
 // `Lies::above` and `Lies::ends` at the height `y` and the length `z` of the hull in `slot`.
@@ -120,7 +122,8 @@ fn on_body(
     lies.settles = mix(0.28, 1.0, smoothstep(0.0, 0.95, up)) * mix(0.45, 1.0, smoothstep(0.0, 0.5, open));
     lies.beside = 1.0 - saturate(up);
     lies.gap = belt_gap(slot, on_hull);
-    lies.dips = smoothstep(0.12, -0.12, on_hull.y - contact_table.tanks[slot].gear.ground - deep(mud));
+    lies.dips = 1.0
+        - smoothstep(-0.12, 0.12, on_hull.y - contact_table.tanks[slot].gear.ground - deep(mud));
     lies.above = far.x;
     lies.ends = far.y;
     lies.rubbed = 0.0;
@@ -150,6 +153,8 @@ fn on_wheel(slot: u32, hub: vec3<f32>, rim: f32, at: vec3<f32>, normal: vec3<f32
     lies.broad = 8.0;
     lies.fine = 38.0;
     lies.weight = 0.45;
+    // DERIVED: a turn's averages of what `on_body` says of a face, the first fitted in `round` to 0.004 and
+    // the second 1/π of it.
     lies.settles = mix(0.28, 1.0, 0.345 * smoothstep(0.0, 1.1, round)) * UNDER_THE_BELT;
     lies.beside = 1.0 - 0.318 * round;
     lies.gap = 0.10 + 0.70 * max(rim - 0.02 - from_hub, 0.0);
@@ -181,6 +186,7 @@ fn on_shoe(slot: u32, link: u32, at: vec3<f32>, normal: vec3<f32>) -> Lies {
     lies.weight = 0.45;
     // It takes dust from above on the top run and from below on the ground.
     lies.settles = mix(0.28, 1.0, smoothstep(0.0, 0.95, flat)) * UNDER_THE_BELT;
+    // DERIVED: a face looks up on one run, a little under half of its way round.
     lies.beside = 1.0 - 0.465 * flat;
     lies.gap = 0.0;
     lies.dips = 1.0;
