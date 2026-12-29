@@ -1,0 +1,9 @@
+// View dressing: `construction::view::Dressing`. The chimneys stay bare brick, and the roof's boards show
+// under its eaves.
+(
+    coats: [
+        (parts: ["wall"], side: All, visual: "plaster", srgb: None),
+        (parts: ["board"], side: Outside, visual: "shingle", srgb: None),
+    ],
+    crown: Bare,
+)

@@ -1,6 +1,6 @@
 // Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
 {
-    "house": Construction(asset: "house_1"),
+    "house": Construction(asset: "town_house"),
     "hall": Construction(asset: "hall_1"),
     "pole": Construction(asset: "pole_1"),
     "leaning_pole": Construction(asset: "pole_3"),

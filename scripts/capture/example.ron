@@ -15,7 +15,7 @@
         gizmos: false,
     ),
     wall: (
-        house: "house_0057",
+        house: "house_0046",
         shots: [Round(round: "88mm_AP", at: 10.0)],
     ),
 )

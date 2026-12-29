@@ -454,11 +454,11 @@ kpa = 255
 # asset it resolves to, and its footprint is read from that asset.
 
 [building_kinds.house]
-construction = "house_1"
+construction = "town_house"
 # The ground may differ by this much between its corners before it is levelled.
-relief_m = 1.1
+relief_m = 2.1
 # Where one stands before each door, a step from its wall, [x, z] in the construction's own frame.
-doors = [[3, 0]]
+doors = [[5.6, -3], [5.6, 3], [-5.6, -1]]
 
 [building_kinds.hall]
 construction = "hall_1"
@@ -576,7 +576,7 @@ yard_moves_m = 39
 first_m = 8
 # This share turn their gable to the road, and stand this much farther back.
 gable_share = 0.3
-gable_back_m = 1.3
+gable_back_m = 1.4
 # A building with no room steps back by these before its place stays empty.
 step_back_m = [0, 3, 6, 10]
 # How far a building stands out of line with the road (a standard deviation).
@@ -593,18 +593,18 @@ yards = [
     { kind = "hall", at = [60, 512], heading_deg = 181.5, from_road = 2.25 },
 ]
 streets = [
-    { kind = "house", road = "town road", start = [-196, 498], end = [196, 474], every_m = [17, 30], back_m = [10.5, 16] },
-    { kind = "house", road = "hill track", start = [4, 498], end = [176, 614], every_m = [22, 34], back_m = [10, 12] },
-    { kind = "house", road = "lane", start = [118, 440], end = [196, 330], every_m = [24, 36], back_m = [10, 13] },
+    { kind = "house", road = "town road", start = [-196, 498], end = [196, 474], every_m = [19, 32], back_m = [13.5, 19] },
+    { kind = "house", road = "hill track", start = [4, 498], end = [176, 614], every_m = [19, 27], back_m = [13, 15] },
+    { kind = "house", road = "lane", start = [118, 440], end = [196, 330], every_m = [25, 38], back_m = [13, 16] },
 ]
 
 [[settlement]]
 name = "village"
 yards = []
 streets = [
-    { kind = "house", road = "village to town", start = [-505, -90], end = [-484, 165], every_m = [32, 50], back_m = [12, 17] },
-    { kind = "house", road = "lower west track", start = [-520, 66], end = [-620, 56], every_m = [32, 50], back_m = [11, 14] },
-    { kind = "house", road = "village road", start = [-497, -330], end = [-496, -225], every_m = [32, 50], back_m = [12, 16] },
+    { kind = "house", road = "village to town", start = [-505, -90], end = [-484, 165], every_m = [34, 52], back_m = [15, 20] },
+    { kind = "house", road = "lower west track", start = [-520, 66], end = [-620, 56], every_m = [34, 52], back_m = [14, 17] },
+    { kind = "house", road = "village road", start = [-497, -330], end = [-496, -225], every_m = [34, 52], back_m = [15, 19] },
 ]
 
 [[settlement]]
@@ -651,9 +651,9 @@ from_junction_m = 13
 by_hand = [
     { kind = "sweep_well", at = [-518, 39], heading_deg = 5 },
     { kind = "sweep_well", at = [-602, 67], heading_deg = -90 },
-    { kind = "sweep_well", at = [-9, 471], heading_deg = -85 },
+    { kind = "sweep_well", at = [2, 471], heading_deg = -85 },
     { kind = "sweep_well", at = [390, -596], heading_deg = 78 },
-    { kind = "sweep_well", at = [5, -657], heading_deg = 6 },
+    { kind = "sweep_well", at = [5, -660], heading_deg = 6 },
 ]
 
 # Lines of poles. One follows its `stretches` in their order, each from `start` to `end` along a road and

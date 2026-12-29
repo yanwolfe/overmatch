@@ -1,6 +1,6 @@
 {
  "from": {
-  "scripts/map/hreblyn.toml": "128bd05d3019c5e3988d8ed1d3c8a7a05f15ba802237e1a2dc582c9af5b1edcc",
+  "scripts/map/hreblyn.toml": "bc1295c1393a7a1f0e4d459eedf9496b9b0039ea92000599e20500d2321ec876",
   "scripts/map/build_map.py": "50eb852f61d87590b9dbc6a340c5ef62245530b7aa29784ba7b24c25e8e79fdf",
   "scripts/map/land/drawing.py": "79467d82bff9856bd0cecce29adac2db5c0c5121565e2ef61bce7af0c34135ce",
   "scripts/map/land/earthworks.py": "616849f65a61a6b393483a96fa4a784ddbc96eec5c8c753ac94dd55febec0fc8",
@@ -16,11 +16,11 @@
   "scripts/prop/ron.py": "a2c635603ea4e9b8f64da157e8af7916965205e96b9d0ed2d5a2436caea421be"
  },
  "footprints_m": {
-  "house_1": [
-   -2.08,
-   -3.3,
-   2.08,
-   3.3
+  "town_house": [
+   -4.9,
+   -6.3,
+   4.9,
+   6.3
   ],
   "hall_1": [
    -6.1,
@@ -96,16 +96,16 @@
   ]
  },
  "files": {
-  "terrain_height.png": "950c0f8b1b6621bb4cba0ed13fdd5b655807060aa7d052f6d73660e0e054319a",
-  "derived/map_ui.png": "b605dab4a888420766b93279c739861c892ebf4a101395658222f27cab057904",
-  "terrain_masks.png": "fa1b64c038d87fd70483878d1a541b31b4d29c891a5209cf94b3762ecb654cee",
+  "terrain_height.png": "8be549190945eb2da86bc0b40e4d03b87825d3ff4e4b53fe71d58c388bff569b",
+  "derived/map_ui.png": "431ca0339afa56aec9dd2912c75ea6e6718d982818029e690fd05afede42e1d4",
+  "terrain_masks.png": "7c8c4b0af5bfc27e8ae5b8c674189b066d6c3209c10ab96a810b7c7477f6a400",
   "derived/ploughing.png": "8ec3870d7f2c51bc1f4dbd058bb6ebf9b555d833ced8b9bd5d5b2a0403d9a58d",
-  "derived/terrain_straw.png": "b09dafe8e4176ecc11c750baccea3c21a93df7ae28ddac8f2eaca043f00e761c",
-  "level.json": "c11ba7ef373312d91e9c9472175d278297637c9697d907910eff64ea254580a9",
-  "prototypes.ron": "02c95c28fa4eb77d1927360d524eb260416e586a2d3e1edf249978a9884b943c",
+  "derived/terrain_straw.png": "d5b8ee42e11fc492016d23b025e58938f15ceb00d39b50f3f355a4a1d02eb96b",
+  "level.json": "caf45b74bf2cf8738ce2a1f521a046f24a9577111be91672e3c3b910a078256d",
+  "prototypes.ron": "8fd7e58d93ef4694af201d9192776b51a873e2a259ffa321f50240f290e033a1",
   "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
   "derived/ways.ron": "4fbd9368a05b07b38dc9c7d36d57a59658024e11f5fbb569409710b6415213b7",
   "derived/ponds.ron": "c94b9b873eeb75afd7d42348d86ecc88be9f29e0e0d774c0725231d0d2046204",
-  "derived/grounds.ron": "d697924a0446fc4068cb5a9e2fab3a23365d5b3945c4c1ee1499d2bb6134ccc8"
+  "derived/grounds.ron": "ed37daaeb75b53651501f64c1184166c7d8bf3b09cc3f021d657d9f87fa51fbd"
  }
 }
