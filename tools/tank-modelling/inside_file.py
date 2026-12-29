@@ -95,8 +95,8 @@ def sheet_years(sheet, year):
 
 
 def in_view(game, sheet, off):
-    """The nodes the game draws in a year: not those of another year's makes, nor its shadows, collision shapes and marker, `Link_Box` (src/track/marker_model.rs)."""
-    shared = sheet['shared']; proxies = {*shared['shadow_proxies'], *(c['node'] for c in shared['colliders']), 'Link_Box'}
+    """The nodes the game draws in a year: not those of another year's makes, nor its shadows, collision shapes, compartments and marker, `Link_Box` (src/track/marker_model.rs)."""
+    shared = sheet['shared']; proxies = {*shared['shadow_proxies'], *(c['node'] for c in shared['colliders']), *shared['compartments'], 'Link_Box'}
     def there(n): return n is None or n not in off and there(game[n][0])
     return {n for n, (_, _, mesh) in game.items() if mesh and there(n) and n not in proxies}
 def gather(pack, game, sheet, coated):

@@ -152,9 +152,9 @@ impl Looks {
         (self.0.iter()).map(|asked| (&asked.kind, &asked.certificate))
     }
 
-    /// Every look made so far, with the glb it was read from.
-    pub(crate) fn made(&self) -> impl Iterator<Item = (&Handle<Gltf>, &Look)> {
-        (self.0.iter()).filter_map(|asked| Some((&asked.glb, asked.look.as_ref()?)))
+    /// Every look made so far, with the kind it is of.
+    pub(crate) fn made(&self) -> impl Iterator<Item = (&Kind, &Look)> {
+        (self.0.iter()).filter_map(|asked| Some((&asked.kind, asked.look.as_ref()?)))
     }
 
     /// Every shipped kind asked for, their glbs ones that never land.

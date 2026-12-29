@@ -293,6 +293,15 @@ TankSheet(
             "Wheel_R_3":                      (external: true),
             "Wheel_R_4":                      (external: true),
         },
+        compartments: {
+            "Compartment_Front": Crew,
+            "Compartment_Front_Upper": Crew,
+            "Compartment_Turret": Crew,
+            "Compartment_Cupola": Crew,
+            "Compartment_Engine": Engine,
+            "Compartment_Engine_Upper": Engine,
+            "Compartment_Engine_Deck": Engine,
+        },
         colliders: [
             (node: "Hull_Collider", substance: "RHA"),
             (node: "Turret_Collider", substance: "RHA"),

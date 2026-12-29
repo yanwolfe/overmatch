@@ -119,6 +119,10 @@ The set of nodes the model must provide for code to bind behaviour to. Only `Hul
 **Hull**:
 The tank body — the chassis the turret sits on, and the frame all aim math is computed relative to.
 
+**Compartment**:
+The air the crew or the engine sits in, bounded by the inner faces of the plates and by the planes of the openings, each as if its hatch were shut. No round reads it and nothing draws it: it says whether a place is inside the tank.
+_Avoid_: room (the Garage's)
+
 **Turret**:
 The rotating top; yaws to bear on the aim point.
 

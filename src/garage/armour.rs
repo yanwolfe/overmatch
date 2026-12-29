@@ -162,7 +162,7 @@ fn lay_bare(
             ChildOf(node.parent()),
         ));
     }
-    let plates = armour.of(kind).0.len();
+    let plates = armour.of(kind).steel.len();
     assert_eq!(laid, plates, "{}: draws its main plates", kind.file());
 }
 

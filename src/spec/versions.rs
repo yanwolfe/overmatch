@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde::Deserialize;
 
-use super::{TankSpec, VolumeSpec, unique_volumes};
+use super::{TankSpec, VolumeSpec, unique_nodes};
 use crate::keyed_map::KeyedMap;
 
 /// A tank's sheet as written.
@@ -32,7 +32,7 @@ struct Fit {
     #[serde(default)]
     parts: Vec<String>,
     /// Added to [`TankSpec::volumes`].
-    #[serde(default, deserialize_with = "unique_volumes")]
+    #[serde(default, deserialize_with = "unique_nodes")]
     volumes: HashMap<String, VolumeSpec>,
 }
 

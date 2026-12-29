@@ -508,7 +508,8 @@ impl PenetrationReport {
 
     /// The record's path as the verdict reads it: its plates and bounces in time order, each
     /// plate a crossing of its own, then one [`PathStep::Dosed`] when any box shows a lost HP point
-    /// ([`BoxDose::shown_lost`]). A plate without an exit is where the round rested.
+    /// ([`BoxDose::shown_lost`]). A plate without an exit is where the round rested; a burst before
+    /// any other event is where the shell ended on the face it met.
     pub fn steps(&self) -> Vec<PathStep> {
         let mut steps: Vec<(f32, PathStep)> = self
             .plates
@@ -527,6 +528,9 @@ impl PenetrationReport {
             )
             .collect();
         steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let first = steps.first().map(|(t, _)| *t);
+        let burst_on_contact =
+            (self.burst.as_ref()).is_some_and(|burst| first.is_none_or(|first| burst.t <= first));
         let dosed = self.doses.iter().any(|dose| {
             self.component(&dose.volume)
                 .is_some_and(|component| dose.shown_lost(component) > 0)
@@ -534,7 +538,7 @@ impl PenetrationReport {
         steps
             .into_iter()
             .map(|(_, step)| step)
-            .chain(self.rested().then_some(PathStep::Stopped))
+            .chain((self.rested() || burst_on_contact).then_some(PathStep::Stopped))
             .chain(dosed.then_some(PathStep::Dosed))
             .collect()
     }

@@ -68,7 +68,7 @@ pub(crate) use collect::convex_interval;
 
 /// A line through one body, outside any world.
 mod passage;
-pub(crate) use passage::{Body, Passage};
+pub(crate) use passage::{Body, Passage, Shape, passages};
 
 /// A tank's armour volumes and crew boxes by the rigid frame that carries them.
 pub(crate) mod armour_set;

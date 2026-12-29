@@ -963,9 +963,10 @@ fn the_room_opens_on_the_side_the_player_looks_from() {
 
 /// Under ARMOUR the player sees the picked tank's main plates, every one, where they are on the tank, with
 /// the shade under them, and nothing else of it; the next tank they pick shows its own; under TANK the
-/// tank is back, whole. The label names the plate the mouse is on. Mutants: a tank left standing in its
-/// armour, plates of the tank before, a shade hidden with the tank, a line of sight read in the room's
-/// frame.
+/// tank is back, whole. The label names the plate the mouse is on, and Total beside its figures is no less than
+/// they are, and there only where the line comes into the tank. Mutants: a tank left standing in its armour,
+/// plates of the tank before, a shade hidden with the tank, a line of sight read in the room's frame, the two
+/// figures of Total for each other, one of the line before.
 #[test]
 fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mouse() {
     let _lease = lease();
@@ -1040,11 +1041,26 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, name)| name)
         };
+        // Whether it meets a compartment.
+        let comes_in = |line: Ray3d| {
+            let geometry = kind.body().geometry();
+            let mut air = (kind.sheet().compartments.keys())
+                .map(|name| &geometry.nodes[geometry.by_name[name]])
+                .flat_map(|node| node.primitives.iter().map(move |part| (node, part)));
+            air.any(|(node, part)| {
+                let at = stands.transform_point(node.root_position);
+                let turned = stands.rotation() * node.root_rotation;
+                let (from, along) = (line.origin, *line.direction);
+                (part.trimesh_collider())
+                    .cast_ray(at, turned, from, along, 100.0, false)
+                    .is_some()
+            })
+        };
         // The mouse on a grid over the window.
         let size = camera
             .logical_viewport_size()
             .expect("the eye has its window");
-        let mut read = HashSet::new();
+        let (mut read, mut totals) = (HashSet::new(), 0);
         for (row, column) in (1..8_u8).flat_map(|row| (1..12_u8).map(move |column| (row, column))) {
             let mouse = size * vec2(f32::from(column) / 12.0, f32::from(row) / 8.0);
             let sight = camera.viewport_to_world(&from, mouse).unwrap();
@@ -1060,8 +1076,33 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
                 .expect("the label has the plate's name");
             assert_eq!(named.0, meant, "{}: at {mouse}", kind.id());
             read.insert(meant);
+            let mut cells = world.query::<(&Says, &Text, &ChildOf)>();
+            // Straight in, then on the line: of the plate, and in all.
+            let mut rows = [[None; 2]; 2];
+            for (says, text, cell) in cells.iter(world) {
+                let (row, column) = match says {
+                    Says::Name => continue,
+                    Says::Plain => (0, 0),
+                    Says::Seen => (1, 0),
+                    Says::TotalPlain => (0, 1),
+                    Says::TotalSeen => (1, 1),
+                };
+                if world.get::<Visibility>(cell.parent()) != Some(&Visibility::Hidden) {
+                    let millimetres: f32 = text.0.parse().expect("a number stands there");
+                    rows[row][column] = Some(millimetres);
+                }
+            }
+            for [plate, all] in rows {
+                let plate = plate.expect("a plate has its thickness");
+                assert!(all.is_none() || comes_in(sight), "{}: {mouse}", kind.id());
+                // Each is rounded by itself.
+                let is_all = |all: f32| all >= plate - 1.0;
+                assert!(all.is_none_or(is_all), "{}: {rows:?} at {mouse}", kind.id());
+                totals += usize::from(all.is_some());
+            }
         }
         assert!(read.len() > 2, "{}: the mouse met {read:?}", kind.id());
+        assert!(totals > 2, "{}: no line comes in", kind.id());
     }
     *app.world_mut().resource_mut::<Shown>() = Shown::Tank;
     app.update();
