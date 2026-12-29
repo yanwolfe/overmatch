@@ -9,7 +9,7 @@ How the game's trees break, for the one design for everything that breaks. Code 
 - **New truths:** earth held by roots is a substance with weight, and lets go over a long opening, not at once; fine brush is a substance with mass, reach and a small strength.
 - **Decision.** Every section of the stem, and the edge of the root plate, is asked what it bears against turning; the weakest gives. The tree goes over as **one body** with its earth on it, and its fine limbs are a few **brush tufts** on that body.
 
-- **Drawn as a hand model** on the breaking page (one upright plane, tank and plate as bodies; DERIVED). Three things came out otherwise than by hand below, and the drawing wins: the bow meets the stem at 0.8 m, not 1.2; a 57 t tank **stops on the root plate** of a 74 cm lime from 10, 20 and 30 km/h (25 of 27 variations), because it stands on what it must lift; it drives on only over a stem under about 60 cm. A 45 cm lime costs it 4 of 20 km/h.
+- **Drawn as a hand model** on the breaking page (one upright plane, tank and plate as bodies; DERIVED). Three things came out otherwise than by hand below, and the drawing wins: the bow meets the stem at 0.8 m, not 1.2; a 57 t tank **stops on the root plate** of a 74 cm lime from 10 and 20 km/h when it meets the stem near its middle (30 km/h is open, and in the track line it keeps going: see *The tree in the track line*), because it stands on what it must lift; it drives on only over a stem under about 60 cm. A 45 cm lime costs it 4 of 20 km/h.
 
 ## Today
 
@@ -91,6 +91,25 @@ A tuft is one hull round the fine limbs of one solid limb, on that limb's body, 
 | **30 km/h** | 0 s: a knock. 0.2 s: foot or stem gives, crown drops over the bow. 1 s: driven over. 3 s: still. | 0.1 s: a hard blow, 30 to 23 km/h. 0.5 s: roots tearing, stem may crack. 1.5 s: down, one small rebound. 4 s: still. |
 
 **Absurd ends, written before any run:** a 20 cm tree stops the tank, or falls unnoticed; the lime is run down at 10 km/h with no visible slowing, or stands unmoved at 30; a limb still turns faster than once a second, one second after landing; a piece is pushed more than about 10 m; a torn-out tree has no earth on its roots; a felled crown lifts a track off the ground.
+
+## The tree in the track line
+
+DERIVED, from a second hand model (`tmp/art/houses-break/planned/track.mjs`): the tank is a free body on two belts and 16 wheels, with roll, pitch and yaw; the driver steers for straight ahead; the plate tips over whichever edge it is pushed, so the tree picks its own direction. 57 t, 74 cm lime, turf.
+
+| Speed | Stem 0.29 m off the middle | Stem in the track line, 1.41 m |
+|---|---|---|
+| 10 km/h | stops, 8 of 8 variations | gets past in 7 of 11, at about 2 km/h and swinging 18 to 52° towards the tree; stops on mud, at 32 t, with softer bark or a weaker bite on it |
+| 20 km/h | stops, 8 of 8 | **keeps going, 11 of 11**, slowest 6 to 8 km/h |
+| 30 km/h | open: past in 5 of 8, after swinging 18 to 61° | keeps going, 11 of 11, slowest 12 to 17 km/h |
+
+The 45 cm lime in the track line at 20 km/h: over in 11 of 11, never under 15. At 20 km/h the change lies near 1 m off the middle: from 1.1 m outwards the tank always gets over; at 0.9 m and less it stops or crawls past at about 1 km/h.
+
+- **Why.** First touch is the track over its drive wheel, 0.8 m up: the same height as the bow, so the roots tear as before. Then the running belt pulls itself up the stem and the root plate, 1.3 m high. That rolls the hull about 28° (42° at 32 t), which lifts the belly clear: it touches for one instant, against 300 to 450 kN resting on it on the centre line. The far track stays on the ground and goes on pushing.
+- **Aside.** At 20 km/h the yaw stays under 10° (18° on mud, or at 32 t), because both belts turn at one speed and the driver corrects. The tree falls ahead and somewhat to the outside, since the track presses the plate there.
+- **Correction.** The flat model could not swing round, so its stop at 30 km/h on the centre line does not hold. Its stops at 10 and 20 do.
+- **Free in the game:** each link's load and grip, a shoe face that moves and rubs (`src/track/contact/`), equal and opposite force on loose bodies, roll, yaw, and steering that sets both belts' speeds. Climbing and tipping need no new law.
+- **Not free:** the foot asked for its *moment*; the plate as chunks that carry the tank's weight against their own roots; stem and plate as one body that tips over any edge.
+- **Not in the model:** thick arms and mudguards against the hull; the crew's reaction to a 28° roll. ASSUMED: steel links on bark 0.6 (0.45 to 0.8 tried), 8 t of turning parts.
 
 ## New numbers
 
