@@ -148,9 +148,8 @@ pub(super) fn spawn(mut commands: Commands, fonts: Res<UiFonts>) {
         ))
         .with_children(|screen| {
             spawn_upper(screen, &fonts);
-            garage::spawn_switch(screen, &fonts);
+            tank_viewer::views(screen, &fonts);
             spawn_strip(screen, &fonts);
-            garage::spawn_label(screen, &fonts);
             tank_viewer::tip(screen, &fonts);
         });
 }
