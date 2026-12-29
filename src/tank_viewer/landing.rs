@@ -28,8 +28,9 @@ pub(super) struct Landing<'w, 's> {
 
 /// A mesh that draws a volume, or one substance of it.
 pub(super) struct VolumeMesh {
-    /// The volume's node.
+    /// The node it is on.
     pub(super) on: Entity,
+    /// The volume's name, the component's for a mesh that is more of one.
     pub(super) node: String,
     /// Its substance, by its row in `materials.ron`.
     pub(super) matter: String,
@@ -54,7 +55,7 @@ impl Landing<'_, '_> {
             .filter_map(|entity| {
                 let (node, mesh, place, worn) = self.drawn.get(entity).ok()?;
                 let name = self.names.get(node.parent()).ok()?.as_str();
-                (kind.sheet().volumes).contains_key(name).then_some(())?;
+                let (name, _) = kind.sheet().volume_on(name)?;
                 let (matter, _) = substances.matter_of(&worn?.0)?;
                 Some(VolumeMesh {
                     on: node.parent(),

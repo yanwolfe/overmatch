@@ -552,10 +552,9 @@ A box of face `A` fully inside the cone, `θ` off its axis, has the knockout rad
 `R = sqrt(2 f(θ) E A / (pool Ω_c))`, `E = u_C r ΔE` in HP points, `Ω_c = 2π(1 − cos α)` and `f(θ)` the
 ball's weight there (½ averaged over the cone). A bigger box is a bigger target: it takes more of
 the cone's directions, and nothing scales its pool to match (§6). On the reference cone through
-RHA (`E` = 396.5 HP points, MEASURED fixture), for the 30 HP crew pool at a seated crew member's 0.2 m² mean face,
-it is about 2.0 m at an average spot and 2.6 m on the axis (DERIVED from the preceding formula); the seed
-tank's crew box, 0.4 × 0.3 × 0.7 m and MEASURED at a 0.2033 m² mean face, moves each radius out by
-under 1 % (DERIVED: `sqrt(0.2033 / 0.2)` = 1.008). Dose summed over boxes is not conserved (a direction doses every witness it enters short of its stop as
+RHA (`E` = 396.5 HP points, MEASURED fixture), for the 30 HP crew pool over a face of 0.2 m²,
+it is about 2.0 m at an average spot and 2.6 m on the axis (DERIVED from the preceding formula); over the
+0.34 m² of a crew member's whole shape (§6) each radius is 1.30 times that (DERIVED: `sqrt(0.34 / 0.2)`). Dose summed over boxes is not conserved (a direction doses every witness it enters short of its stop as
 well as the hard box that stops it); the emitted budget is.
 
 **Potency colour.** The pen cam colours a field by its potency, never by a display gain (decision
@@ -569,17 +568,17 @@ the support and short of its reach, the **local intensity** is `I = u s / (Ω r�
 zero past the reach; a thin unshadowed box of face `A` there takes `I · A` (resolver test
 `the_pen_cam_intensity_times_a_face_is_its_dose`). Doses add, so where fields overlap the bands
 classify the sum of their intensities. Three **potency bands**, parted at thresholds of the
-struck tank's own crew boxes (`BoxClasses::potency_thresholds`): **knockout** at `I ≥ T_mid`,
+struck tank's own crew stations (`BoxClasses::potency_thresholds`): **knockout** at `I ≥ T_mid`,
 `T_mid = crew_hp / A_crew`, `crew_hp` the shared crew pool (`assets/ballistics/box_classes.ron`)
-and `A_crew` the mean face of the struck tank's crew boxes at rest in its sim geometry, the mean of
-the three axis-aligned face areas of each box's bounds (`TankShapes::crew_face`; the seed tank's
-0.2033 m², MEASURED, so 30 / 0.2033 = 147.5, DERIVED); **reduced** from `T_floor` up to it;
+and `A_crew` the mean face of the struck tank's crew stations at rest in its sim geometry, a
+station's the mean of what its shape covers seen along the three axes (`shapes::crew_face`; 0.34 m² on
+both tanks, MEASURED, so 30 / 0.34 = 88, DERIVED); **reduced** from `T_floor` up to it;
 **nothing** below `T_floor`, the display's whole point over the same face: the least dose a full
 pool shows a lost point at (§6, **Shown health**), half a pool unit short of a point
-(`ballistics::least_shown_hp`, 0.9995; 0.9995 / 0.2033 = 4.92, DERIVED). The face is read from
-the geometry and authored nowhere else, so the bands follow the boxes they describe. The game's
-damage model authors one shared crew box size within a tank, so the thresholds describe each
-station alike; a plan with no crew box has no bands and draws no field. The promise, for a full
+(`ballistics::least_shown_hp`, 0.9995; 0.9995 / 0.34 = 2.9, DERIVED). The face is read from
+the geometry and authored nowhere else, so the bands follow the shapes they describe. They are a
+mean over the stations, whose own faces lie within an eighth of it (MEASURED), and over the ways one can be
+seen; a plan with no crew station has no bands and draws no field. The promise, for a full
 pool: a crew station whose face lies wholly in knockout is knocked out; one wholly in reduced
 shows a lost point and keeps its pool, short of the last half pool unit below `T_mid`, which
 converts to the whole pool; one wholly in nothing shows no lost point, though its pool keeps the
@@ -920,8 +919,8 @@ pass condition for the current law. The energy-law provenance is #116; the exit-
 weighting provenance is #182.
 
 The carried speed in the second row is the recorded s1 fixture speed (MEASURED); the ratio,
-band and radius are DERIVED. The seed crew box's 0.2033 m² mean face (MEASURED from geometry)
-extends those radii by a factor `sqrt(0.2033 / 0.2) = 1.008` (DERIVED).
+band and radius are DERIVED. Over a crew member's 0.34 m² (§6) those radii are
+`sqrt(0.34 / 0.2)` = 1.30 times as long (DERIVED).
 
 **The record.** The shot record carries the burst (`damage_cam::Burst`): when (the path reaching the
 burst point, its last leg timed at the speed the burst trigger counts it at, so a burst in flight
@@ -940,14 +939,16 @@ first field that dosed it, a plate cone's or the burst's, reaches it.
 
 **Scenarios** (`assets/dev/pen_cam/`, fixture data; each record's `shows` says what it shows).
 s13 flies s1's line with the burst round: the upper front plate arms the fuze, and the round bursts
-0.291 m past its exit at 194.29573 m/s, short of the driver's station. The record empties the HP
-pools of the driver, bow gunner, transmission and eight stowed shells; the gunner, the commander,
-another shell and the engine are reduced. The nose piece flies through the
-driver's station and the engine bulkhead and stops in the engine (MEASURED, from the record). s15
+0.291 m past its exit at 194.29572 m/s, in the compartment. The record empties the HP pools of the
+driver, bow gunner, gunner, transmission and eight stowed shells; the commander, the loader, another
+shell and the engine are reduced. The nose piece flies on past the driver's station and through the
+engine bulkhead and stops in the engine (MEASURED, from the record). s15
 flies s6's line with the burst round: no body meets the arming threshold, so it stays a solid shot.
 s16 (`s16_side_burst`) is a moving burst from the side: the road wheel arms the fuze, the later
-wheel and near hull exits restart the delay, and the round bursts at 450.2049 m/s before the
-transmission, whose HP pool it empties and where the nose piece stops (MEASURED, from the record).
+wheel and near hull exits and that of the first stowed shell on its line restart the delay, and the
+round bursts at 441.21872 m/s over the hull floor. It empties the HP pools of the transmission, the
+loader and ten stowed shells, and the nose piece stops in the far hull side (MEASURED, from the
+record).
 The library has no at-rest burst; the simulation and presentation class proofs cover that state
 separately (§3b).
 A measurement elsewhere in this document that names the shipped records and no scene was taken over
@@ -969,18 +970,25 @@ wire round-trip a burst.
 Every component has its own **HP pool** in whole **HP points**. A crew station's is the one shared
 crew pool (30 HP, Unit, provisional, `assets/ballistics/box_classes.ron`), which a tank file
 cannot author: a crewman is one entity across tanks, and the pool has no relation to the size of
-the crew box. Every other pool is a plain integer authored by hand in the tank data (`hp` in
+the shape a round meets. Every other pool is a plain integer authored by hand in the tank data (`hp` in
 `<tank>.tank.ron`), tuned in play; no class rate or size rule derives it (owner, 2026-10-28, #104;
 a pool derived from class × volume is deferred to tank #2, if hand-authoring proves inconsistent).
 The field needs no such rule: a bigger box is a bigger target, crossed by more of a field's
-directions, so it takes more dose (§5). A crew box is person-sized, one shared size within a tank
-(the seed tank's 0.4 × 0.3 × 0.7 m, a 0.2033 m² mean face, MEASURED from its sim geometry), close to
-the 0.2 m² face the fields' knockout radii are quoted at (§5), and the pen cam's potency bands are
-read from it (§5, "Potency colour"). A spall cone doses it by the strength reaching it (§5); the
+directions, so it takes more dose (§5). A crew station's shape is the crew member at their
+work, posed (0.34 m² seen along an axis on both tanks, MEASURED from their sim geometry), and the pen cam's
+potency bands are read from it (§5, "Potency colour"). A spall cone doses it by the strength reaching it (§5); the
 **main penetrator transiting** a hard module deposits its retained work after outgoing debris;
 a carrier's first resisting contact also retains the carrier's kinetic energy. A bounce
 deposits the energy the round lost there, the motion pointed into the face, into the face it
 struck.
+
+A component may stand on more than one node where one of them moves apart from the rest: the sheet
+calls the further node `part_of` the component, and what a round does there is done to the one HP
+pool. The breech block is one: shut while a shell lies in the gun, open otherwise, on the server
+(`shooting::set_breech_blocks`), and a round meets it where it stands. A shot's record says how
+far back each barrel stood and which blocks stood open (`damage_cam::Stance`), and the pen cam's
+stage stands the tank so; the x-ray dresses the live tank, as it stands by then. The shooter is told
+either only where the shot met it (`damage_cam::wire`, "Disclosure").
 
 **The energy dose** (issue 113, decided 2026-10-28, provisional; owner direction: keep it simple).
 A hard box's line dose is retained work. The core loses `½ m_c (v_in² − v_out²)` over a

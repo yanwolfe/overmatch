@@ -34,7 +34,6 @@ mod timeline;
 mod view;
 mod warm;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bevy::camera::CameraUpdateSystems;
@@ -46,6 +45,7 @@ use bevy::prelude::*;
 use self::plan::Plan;
 use self::timeline::CornerKind;
 use crate::camera::{CaptiveCameraPlaced, GunnerCameraPlaced, OrbitCameraSet};
+use crate::damage_cam::Stance;
 
 /// The game's damage-model view may be unmounted during loading or teardown. Multiple viewers
 /// for one declared role are a construction bug and must never be read as that pending state.
@@ -97,12 +97,12 @@ pub enum Surface {
     World,
 }
 
-/// One record as the stage draws it: its plan, and the struck tank's servo angles (degrees, by
-/// node name) the stage view is posed by.
+/// One record as the stage draws it: its plan, and how the struck tank stood, as the stage view
+/// stands.
 #[derive(Clone)]
 pub struct Exhibit {
     pub plan: Arc<Plan>,
-    pub servo_deg: BTreeMap<String, f32>,
+    pub stance: Stance,
 }
 
 /// The records a driver can show; [`Showing::record`] indexes them.

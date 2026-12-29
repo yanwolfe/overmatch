@@ -392,10 +392,12 @@ mod proxy_tests {
                     .map(&node),
             )
             .chain([node(&spec.turret.node)])
+            .chain(spec.blocks().map(|block| node(&block.node)))
             .collect();
         assert_eq!(
             frames, moving,
-            "a frame for exactly the root and each servo, recoiling barrel and turret assembly"
+            "a frame for exactly the root and each servo, recoiling barrel, turret assembly and \
+             breech block"
         );
     }
 

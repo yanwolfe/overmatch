@@ -1,0 +1,532 @@
+// s17_open_breech: The game's damage model: an 88 from behind through the turret's rear, along the gun: no shell lies in it, so the breech block is down; the round goes over it, stops in the breech past it and knocks it out (142 of 142 HP taken); its cone empties the gunner station's HP pool and leaves the four other crew stations and the transmission reduced
+// Recorded by the real march from `scenarios.ron` (`ballistics::pen_cam`); do not edit.
+// Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
+(
+    synthetic: false,
+    vehicle: Some("tiger_1/1942"),
+    stance: (
+        servo_deg: {
+            "Hull_MG_Pitch": 0.0,
+            "Hull_MG_Yaw": 0.0,
+            "Main_Gun_Pitch": 0.0,
+            "Turret_Yaw": 0.0,
+        },
+        recoil_m: {
+            "Coax_MG_Recoil": 0.0,
+            "Hull_MG_Recoil": 0.0,
+            "Main_Gun_Recoil": 0.0,
+        },
+        open_blocks: [
+            "Wedge",
+        ],
+    ),
+    round: "88mm_AP",
+    shooter: Some((
+        name: "Fixture Gunner",
+        vehicle: "tiger_1/1942",
+    )),
+    origin: (0.052000046, 3.1999998, 6.0),
+    muzzle: None,
+    projectile: (
+        name: "MainGun",
+        caliber_mm: 88.0,
+        mass_kg: 10.2,
+        speed_mps: 771.99335,
+    ),
+    impact: (
+        point: (0.052000046, 2.4233475, 1.2832298),
+        normal: (0.04361988, 0.0, 0.99904823),
+        incoming: (0.0, -0.1624699, -0.9867134),
+        incidence_deg: 9.675891,
+        verdict: Penetration,
+    ),
+    plates: [
+        (
+            name: "Turret_Side",
+            t: 0.0,
+            entry: (0.052000046, 2.4233475, 1.2832298),
+            exit: Some((0.052000046, 2.4101481, 1.2030654)),
+            chord_mm: 71.92755,
+            steel_equiv_mm: 71.92755,
+            cost_mm: 71.92755,
+            class: Main,
+            factor: 1000.00006,
+        ),
+    ],
+    ricochets: [],
+    path: [
+        (
+            t: -0.0061921305,
+            point: (0.052000046, 3.1999998, 6.0),
+        ),
+        (
+            t: 0.0,
+            point: (0.052000046, 2.4233475, 1.2832298),
+        ),
+        (
+            t: 0.00013293978,
+            point: (0.052000046, 2.410173, 1.203217),
+        ),
+        (
+            t: 0.0030587264,
+            point: (0.052000046, 2.197235, -0.09000015),
+        ),
+        (
+            t: 0.003245152,
+            point: (0.052000046, 2.1904511, -0.13120079),
+        ),
+    ],
+    spall: [
+        (
+            t: 0.00013293978,
+            origin: (0.052000046, 2.410173, 1.203217),
+            axis: (-0.025251046, -0.08153179, -0.9963508),
+            field: (
+                law: Ball,
+                ratio: 2.2649755,
+            ),
+            half_angle_deg: 26.2,
+            strength: 241927.86,
+            fragments: [
+                (
+                    end: (0.09277725, 2.304501, -0.09000015),
+                    strength: 201205.72,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 6287.6787,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.040694237, 2.2699313, 0.26499987),
+                    strength: 196226.78,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 6132.087,
+                        ),
+                    ],
+                ),
+                (
+                    end: (0.022400856, 2.5029025, -0.8705387),
+                    strength: 191260.34,
+                    hits: [],
+                ),
+                (
+                    end: (0.122000694, 2.1999187, 0.16939783),
+                    strength: 186304.78,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 5822.0244,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.4160242, 2.2857666, -1.1900005),
+                    strength: 181358.27,
+                    hits: [],
+                ),
+                (
+                    end: (0.34686375, 2.454567, -0.99699974),
+                    strength: 176418.86,
+                    hits: [],
+                ),
+                (
+                    end: (-0.023452759, 2.140483, 0.26499987),
+                    strength: 171484.42,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 5358.888,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.14165592, 2.5850377, -0.31704473),
+                    strength: 166552.58,
+                    hits: [],
+                ),
+                (
+                    end: (0.31043243, 2.1982827, -0.09000015),
+                    strength: 161620.7,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 5050.647,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.5385208, 2.004547, -1.039999),
+                    strength: 156685.86,
+                    hits: [
+                        (
+                            volume: "Gunner",
+                            damage: 4896.433,
+                        ),
+                    ],
+                ),
+                (
+                    end: (0.157691, 2.6030002, -0.03247547),
+                    strength: 151744.81,
+                    hits: [],
+                ),
+                (
+                    end: (0.108613014, 2.0764928, 0.26499987),
+                    strength: 146793.88,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 4587.3086,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.47079563, 2.5313191, -0.6790447),
+                    strength: 141828.9,
+                    hits: [],
+                ),
+                (
+                    end: (0.6404581, 2.374702, -0.9814944),
+                    strength: 136845.22,
+                    hits: [],
+                ),
+                (
+                    end: (-0.787096, 1.0314269, -2.7396803),
+                    strength: 131837.4,
+                    hits: [
+                        (
+                            volume: "Gunner",
+                            damage: 4119.919,
+                        ),
+                        (
+                            volume: "Driver",
+                            damage: 4119.919,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.0020999908, 2.6030002, 0.39079285),
+                    strength: 126799.266,
+                    hits: [],
+                ),
+                (
+                    end: (0.27546215, 2.1248255, 0.26420403),
+                    strength: 121723.59,
+                    hits: [
+                        (
+                            volume: "Breech",
+                            damage: 3803.8623,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.7764702, 2.1981716, -0.97599983),
+                    strength: 116601.91,
+                    hits: [
+                        (
+                            volume: "Gunner",
+                            damage: 3643.8096,
+                        ),
+                    ],
+                ),
+                (
+                    end: (0.30950165, 2.6030002, 0.05720043),
+                    strength: 111424.22,
+                    hits: [],
+                ),
+                (
+                    end: (-0.068481445, 1.1040001, -1.590805),
+                    strength: 106178.5,
+                    hits: [
+                        (
+                            volume: "Transmission",
+                            damage: 3318.0781,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.19550037, 2.6030002, 0.2753477),
+                    strength: 100850.195,
+                    hits: [],
+                ),
+                (
+                    end: (0.8117466, 2.1307487, -0.8915186),
+                    strength: 95421.31,
+                    hits: [
+                        (
+                            volume: "Loader",
+                            damage: 2981.916,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.6179037, 1.8240004, -0.6266093),
+                    strength: 89869.27,
+                    hits: [
+                        (
+                            volume: "Commander",
+                            damage: 2808.4148,
+                        ),
+                        (
+                            volume: "Gunner",
+                            damage: 2808.4148,
+                        ),
+                    ],
+                ),
+                (
+                    end: (0.09086895, 2.6030002, 0.58022165),
+                    strength: 84165.11,
+                    hits: [],
+                ),
+                (
+                    end: (0.7707348, 0.67791533, -2.5677986),
+                    strength: 78270.65,
+                    hits: [
+                        (
+                            volume: "BowGunner",
+                            damage: 2445.9578,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.83501434, 2.5101647, -0.82159805),
+                    strength: 72133.94,
+                    hits: [],
+                ),
+                (
+                    end: (0.6416836, 2.572084, -0.40433693),
+                    strength: 65681.195,
+                    hits: [
+                        (
+                            volume: "Loader",
+                            damage: 2052.5374,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.68433475, 0.56906223, -2.3541613),
+                    strength: 58801.695,
+                    hits: [
+                        (
+                            volume: "Gunner",
+                            damage: 1837.553,
+                        ),
+                        (
+                            volume: "Driver",
+                            damage: 1837.553,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.048186302, 2.6030002, 0.63681126),
+                    strength: 51315.574,
+                    hits: [],
+                ),
+                (
+                    end: (0.77415466, 1.8569355, -0.626173),
+                    strength: 42893.355,
+                    hits: [
+                        (
+                            volume: "Loader",
+                            damage: 1340.4174,
+                        ),
+                    ],
+                ),
+                (
+                    end: (-0.8828573, 2.020732, -0.66598415),
+                    strength: 32787.297,
+                    hits: [
+                        (
+                            volume: "Commander",
+                            damage: 1024.603,
+                        ),
+                        (
+                            volume: "Gunner",
+                            damage: 1024.603,
+                        ),
+                    ],
+                ),
+                (
+                    end: (0.19196892, 2.6030002, 0.5923753),
+                    strength: 17760.113,
+                    hits: [],
+                ),
+            ],
+        ),
+    ],
+    end: Rest(
+        volume: "Breech",
+    ),
+    doses: [
+        (
+            volume: "BowGunner",
+            line: 0.0,
+            field: 5.979008,
+            taken: 5979,
+            entered: None,
+        ),
+        (
+            volume: "Breech",
+            line: 341.13348,
+            field: 90.548325,
+            taken: 142000,
+            entered: Some((0.052000046, 2.197235, -0.09000015)),
+        ),
+        (
+            volume: "Commander",
+            line: 0.0,
+            field: 9.369599,
+            taken: 9370,
+            entered: None,
+        ),
+        (
+            volume: "Driver",
+            line: 0.0,
+            field: 14.56271,
+            taken: 14563,
+            entered: None,
+        ),
+        (
+            volume: "Gunner",
+            line: 0.0,
+            field: 44.808456,
+            taken: 30000,
+            entered: None,
+        ),
+        (
+            volume: "Loader",
+            line: 0.0,
+            field: 15.583017,
+            taken: 15583,
+            entered: None,
+        ),
+        (
+            volume: "Transmission",
+            line: 0.0,
+            field: 8.110858,
+            taken: 8111,
+            entered: None,
+        ),
+    ],
+    consequences: [
+        (
+            t: 0.00013293978,
+            volume: "Gunner",
+            state: Lost,
+            function: None,
+        ),
+        (
+            t: 0.0030587264,
+            volume: "Breech",
+            state: Lost,
+            function: Some("Breech"),
+        ),
+    ],
+    components: [
+        (
+            name: "BowGunner",
+            role: Crew,
+            count: 30,
+            held: 30000,
+        ),
+        (
+            name: "Breech",
+            role: Module,
+            count: 142,
+            held: 142000,
+        ),
+        (
+            name: "Coax_MG_Barrel",
+            role: Module,
+            count: 4,
+            held: 4000,
+        ),
+        (
+            name: "Commander",
+            role: Crew,
+            count: 30,
+            held: 30000,
+        ),
+        (
+            name: "Driver",
+            role: Crew,
+            count: 30,
+            held: 30000,
+        ),
+        (
+            name: "Engine",
+            role: Engine,
+            count: 336,
+            held: 336000,
+        ),
+        (
+            name: "Gunner",
+            role: Crew,
+            count: 30,
+            held: 30000,
+        ),
+        (
+            name: "Hull_MG_Barrel",
+            role: Module,
+            count: 4,
+            held: 4000,
+        ),
+        (
+            name: "Loader",
+            role: Crew,
+            count: 30,
+            held: 30000,
+        ),
+        (
+            name: "Main_Gun_Barrel",
+            role: Module,
+            count: 250,
+            held: 250000,
+        ),
+        (
+            name: "Smoke_Launcher_0",
+            role: Module,
+            count: 14,
+            held: 14000,
+        ),
+        (
+            name: "Smoke_Launcher_1",
+            role: Module,
+            count: 13,
+            held: 13000,
+        ),
+        (
+            name: "Smoke_Launcher_2",
+            role: Module,
+            count: 11,
+            held: 11000,
+        ),
+        (
+            name: "Smoke_Launcher_3",
+            role: Module,
+            count: 11,
+            held: 11000,
+        ),
+        (
+            name: "Smoke_Launcher_4",
+            role: Module,
+            count: 13,
+            held: 13000,
+        ),
+        (
+            name: "Smoke_Launcher_5",
+            role: Module,
+            count: 14,
+            held: 14000,
+        ),
+        (
+            name: "Transmission",
+            role: Module,
+            count: 479,
+            held: 479000,
+        ),
+    ],
+)

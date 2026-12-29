@@ -460,7 +460,7 @@ fn drive(
         let mut plan = Plan::new(&entry.report, &shapes);
         rig.pictures.share(recency.key, &mut plan);
         let exhibit = Exhibit {
-            servo_deg: entry.report.servo_deg.clone(),
+            stance: entry.report.stance.clone(),
             plan: Arc::new(plan),
         };
         let now = state.clock(&time);
@@ -677,7 +677,7 @@ mod tests {
     }
 
     /// Spawns a stage view's scene in place of the glb the headless app has no loader for: under the
-    /// view's root the hull node and a node per servo. A view of a vehicle [`stage_of`] has not
+    /// view's root the hull node and every node the sheet moves. A view of a vehicle [`stage_of`] has not
     /// named is never placed, as a view whose glb has not landed.
     fn load_stand_ins(
         mut commands: Commands,
@@ -694,8 +694,8 @@ mod tests {
         }
         commands.entity(staged.root).with_children(|scene| {
             scene.spawn((Name::new(view::HULL_NODE), Transform::IDENTITY));
-            for name in staged.kind.sheet().servos.keys() {
-                scene.spawn((Name::new(name.clone()), Transform::IDENTITY));
+            for name in staged.kind.sheet().articulated_nodes() {
+                scene.spawn((Name::new(name.to_owned()), Transform::IDENTITY));
             }
         });
     }
