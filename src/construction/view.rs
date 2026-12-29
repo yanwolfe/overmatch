@@ -3326,7 +3326,8 @@ pub(crate) mod tests {
             .map(|mesh| {
                 Pipeline::of::<ConstructionMaterial>(world, mesh)
                     .or_else(|| Pipeline::of::<StandardMaterial>(world, mesh))
-                    .expect("a mesh here wears a construction's surface or its cracks")
+                    .or_else(|| Pipeline::of::<joinery::GlassMaterial>(world, mesh))
+                    .expect("a mesh here wears a construction's surface, its cracks or its glass")
             })
             .collect()
     }
