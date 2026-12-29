@@ -130,6 +130,60 @@ fn write(
     }
 }
 
+/// The button that closes a card; the click is its spawner's to watch.
+pub(crate) fn cross<'a>(head: &'a mut ChildSpawnerCommands, fonts: &UiFonts) -> EntityCommands<'a> {
+    let look = &look::get().card;
+    let side = Val::Px(look.close_px.0.0);
+    let mut cross = head.spawn(Node {
+        width: side,
+        height: side,
+        flex_shrink: 0.0,
+        justify_content: JustifyContent::Center,
+        ..default()
+    });
+    cross.with_child((
+        Text::new("×"),
+        font(&fonts.body, look.name_px.0.0),
+        TextColor(colour(look::get().quiet.0, 1.0)),
+    ));
+    cross
+}
+
+/// A row of a card: what it is about, and what it says.
+pub(crate) fn fact(card: &mut ChildSpawnerCommands, fonts: &UiFonts, about: &str, says: &str) {
+    let look = &look::get().card;
+    let text = |text: &str, ink: Color| {
+        (
+            Text::new(text),
+            font(&fonts.body, look.text_px.0.0),
+            TextColor(ink),
+        )
+    };
+    card.spawn((
+        Node {
+            flex_shrink: 0.0,
+            border: UiRect::top(Val::Px(look.line_px.0.0)),
+            padding: UiRect::top(Val::Px(look.row_gap_px.0.0)),
+            ..default()
+        },
+        BorderColor::all(colour(look::get().line.0, 1.0)),
+    ))
+    .with_children(|row| {
+        row.spawn(Node {
+            width: Val::Px(look.row_name_px.0.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_child(text(about, colour(look::get().quiet.0, 1.0)));
+        row.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: Val::ZERO,
+            ..default()
+        })
+        .with_child(text(says, TEXT));
+    });
+}
+
 /// `part`'s card, its figures as `kind` has them.
 fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: bool, kind: &Kind) {
     let look = &look::get().card;
@@ -157,23 +211,7 @@ fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: 
             font(&fonts.hud, look.name_px.0.0),
             TextColor(TEXT),
         ));
-        let side = Val::Px(look.close_px.0.0);
-        head.spawn((
-            Press::Close,
-            Node {
-                width: side,
-                height: side,
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-        ))
-        .observe(press)
-        .with_child((
-            Text::new("×"),
-            font(&fonts.body, look.name_px.0.0),
-            TextColor(quiet),
-        ));
+        cross(head, fonts).insert(Press::Close).observe(press);
     });
     if let Some(about) = about {
         // Its maker's name heads the card, so the part's own follows here.
@@ -181,29 +219,7 @@ fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: 
         let named = said(&part.name) + &what.unwrap_or_default();
         card.spawn(text(named, quiet));
         for (name, says) in &about.rows {
-            card.spawn((
-                Node {
-                    flex_shrink: 0.0,
-                    border: UiRect::top(Val::Px(look.line_px.0.0)),
-                    padding: UiRect::top(Val::Px(look.row_gap_px.0.0)),
-                    ..default()
-                },
-                BorderColor::all(colour(look::get().line.0, 1.0)),
-            ))
-            .with_children(|row| {
-                row.spawn(Node {
-                    width: Val::Px(look.row_name_px.0.0),
-                    flex_shrink: 0.0,
-                    ..default()
-                })
-                .with_child(text(said(name), quiet));
-                row.spawn(Node {
-                    flex_grow: 1.0,
-                    flex_basis: Val::ZERO,
-                    ..default()
-                })
-                .with_child(text(said(says), TEXT));
-            });
+            fact(card, fonts, &said(name), &said(says));
         }
     }
     if let Some(line) = &part.line {

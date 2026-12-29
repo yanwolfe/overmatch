@@ -151,7 +151,7 @@ mod tests {
             .query_filtered::<Entity, With<LeaveMatchButton>>()
             .single(world)
             .unwrap();
-        world.trigger(super::super::primary_click(button));
+        world.trigger(crate::tests::primary_click(button));
         assert_eq!(world.resource::<Messages<LeaveMatch>>().len(), 1);
     }
 }

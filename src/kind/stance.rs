@@ -11,7 +11,7 @@ use std::path::Path;
 use bevy::math::{Affine3A, Vec3};
 use serde_json::json;
 
-use super::folders::{LIVERY, SHEET, WORDS};
+use super::folders::{HISTORY, LIVERY, SHEET, WORDS};
 use super::{FOLDER, Kind, Kinds, folder_file};
 use crate::bake::{Finding, Subject, registry_at};
 use crate::geometry_lod::certificate::{self, Certificate, sha256};
@@ -49,7 +49,7 @@ pub fn stances(sheet: &Path, registry: Option<&Path>) -> Result<String, Vec<Find
         std::fs::read_to_string(&file)
             .map_err(|error| refused(format!("{}: {error}", file.display())))
     };
-    let texts = [text(SHEET)?, text(LIVERY)?, text(WORDS)?];
+    let texts = [text(SHEET)?, text(LIVERY)?, text(WORDS)?, text(HISTORY)?];
     let texts = texts.each_ref().map(String::as_str);
     let years = Kinds::read(root, tank, texts, 0, &registry_at(registry)?)?;
     let certificate = certificate::load(root, tank);
