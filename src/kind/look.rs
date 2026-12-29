@@ -193,7 +193,7 @@ impl Asked {
         let file = super::folder_file(tank, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
-        let surfaces = SurfacePlan::of(&document, &file, kind, coats, server, loads);
+        let surfaces = SurfacePlan::of(&document, &file, &certificate, kind, coats, server, loads);
         Self {
             kind: kind.share(),
             glb: server.load(&file),

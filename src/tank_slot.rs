@@ -124,12 +124,24 @@ pub(crate) fn slot_of(tag: &MeshTag) -> usize {
 /// The tag of a part in `frame` whose rest frame is row `row` of its kind's table, on the tank in
 /// `slot`.
 pub(crate) fn tag(slot: &Slot, frame: Frame, row: u32) -> MeshTag {
+    held(row);
+    let slot = u32::from(slot.0);
+    MeshTag::new(row | frame.bits() << ROW_BITS | slot << (ROW_BITS + FRAME_BITS))
+}
+
+/// The tag of far shape `nth`, the nearest 1, of the part tagged `near`: its row of the rest table follows
+/// the near one's.
+pub(crate) fn tag_of_shape(near: &MeshTag, nth: usize) -> MeshTag {
+    held(near.value % (1 << ROW_BITS) + nth as u32);
+    MeshTag::new(near.value + nth as u32)
+}
+
+/// Stops on a row no tag can name: it would read as another part's.
+fn held(row: u32) {
     assert!(
         row < 1 << ROW_BITS,
         "a kind's rest table outgrows the tag: {row}"
     );
-    let slot = u32::from(slot.0);
-    MeshTag::new(row | frame.bits() << ROW_BITS | slot << (ROW_BITS + FRAME_BITS))
 }
 
 #[cfg(test)]

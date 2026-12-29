@@ -267,6 +267,9 @@ is "a trio whose spec sheet changed is selected" \
 is "a trio whose model changed is selected" \
    "assets/panther/panther" "$(changed_of assets/panther/panther.glb)"
 
+is "a trio whose edge table changed is selected" \
+   "assets/tiger_1/tiger_1" "$(changed_of assets/tiger_1/tiger_1.edges.bin)"
+
 is "a trio one year's picture of which changed is selected" \
    "assets/tiger_1/tiger_1" "$(changed_of assets/tiger_1/tiger_1.1944.open.ktx2)"
 

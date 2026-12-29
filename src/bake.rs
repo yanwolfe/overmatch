@@ -3869,6 +3869,7 @@ mod tests {
         let certificate = Certificate {
             view_glb_sha: sha256_file(&asset.glb).expect("the model is readable"),
             sim_glb_sha: String::new(),
+            edges_sha: String::new(),
             mesh_count: 0,
             chains: BTreeMap::new(),
             open: BTreeMap::new(),

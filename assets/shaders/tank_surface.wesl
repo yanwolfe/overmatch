@@ -1,8 +1,9 @@
 import constants::MATERIAL_BIND_GROUP;
 
 // The tank surface (`src/tank_surface.rs`, `TankSurfaceMaterial`): a material's visual, then what its
-// tank wears where the visual takes paint — paint, camouflage and the number on the turret — then the
-// tank's dirt (`tank_dirt.wesl`), through bevy's standard PBR lighting.
+// tank wears where the visual takes paint — paint, camouflage and the number on the turret, worn off
+// along the edges (`tank_wear.wesl`) — then the tank's dirt (`tank_dirt.wesl`), through bevy's standard
+// PBR lighting.
 // Design: `.agents/docs/design/tank-surfaces.md`.
 //
 // TRIPLANAR IN THE REST FRAME, NEVER THROUGH UVS. A position is projected from the fragment's
@@ -33,11 +34,16 @@ import bevy_pbr::render::{
 import super::contact::{part_open, under_sky};
 import super::surface_noise::{grain_at, lost, noise_at, noise_level, surface_sampler};
 import super::tank_dirt::{dirtied, is_dirty, on_body, on_wheel, Face, Lies};
+import super::tank_edges::{to_edge, Edges};
+import super::tank_stripped::{stripped, Under};
 import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
+import super::tank_wear::{worn_off, DRAWN, MELTED};
 import super::terrain_shadow::visibility;
 
 @if(TANK_CUT)
 import super::tank_cut::{cut_face, is_unseen, to_cut_face};
+
+enable primitive_index;
 
 struct TankSurfaceParams {
     // rgb: the grain's second colour, linear. a: the share of the surface it holds.
@@ -52,6 +58,9 @@ struct TankSurfaceParams {
     pieces_per_metre: f32,
     // `FLAG_*` below.
     flags: u32,
+    // Bare steel where the paint is gone: its colour, linear, its roughness in a, and its metallic.
+    steel_metallic: f32,
+    steel: vec4<f32>,
 }
 
 // What one tank wears (`src/tank_surface/coat.rs`), colours linear.
@@ -74,16 +83,21 @@ struct Coat {
     // The layers of `marks`: the pattern's, and the hand's that writes the number.
     pattern: u32,
     hand: u32,
+    // How worn the tank is, 0..1.
+    worn: f32,
+    // The colour of the primer under its paint.
+    primer: vec3<f32>,
 }
 
 // One rest frame: the rows of the rigid 3×4 transform from a primitive's mesh-local frame to its
 // part's rest frame. `wheel`: on a wheel, its hub in the hull's frame and the radius its belt runs on
-// (m), all 0 on what is none.
+// (m), all 0 on what is none. `edges`: the primitive's own sharp edges.
 struct RestFrame {
     x: vec4<f32>,
     y: vec4<f32>,
     z: vec4<f32>,
     wheel: vec4<f32>,
+    edges: Edges,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: TankSurfaceParams;
@@ -242,7 +256,11 @@ fn numbered(colour: vec3<f32>, slot: u32, p: vec3<f32>, n: vec3<f32>, dpx: vec3<
 }
 
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+fn fragment(
+    in: VertexOutput,
+    @builtin(front_facing) is_front: bool,
+    @builtin(primitive_index) triangle: u32,
+) -> FragmentOutput {
 @if(TANK_CUT)
     let face = cut_face(in.world_position.xyz);
     // The standard half: the material's factors (white and 1 under a pack, the visual's own on a
@@ -367,6 +385,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         if tag.frame == FRAME_TURRET {
             albedo = numbered(albedo, slot, p, n, dpx, dpy);
+        }
+        let worn = coats[slot].worn;
+        let used = worn * row.edges.handled * (1.0 - smoothstep(DRAWN, MELTED, px));
+        if used > 0.0 {
+            let gone = worn_off(used, worn, to_edge(row.edges, triangle, local), p, level);
+            let under = Under(coats[slot].primer, surface.steel.rgb, surface.steel.a, surface.steel_metallic);
+            let face = stripped(
+                Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal), under, gone.x, gone.y);
+            albedo = face.albedo;
+            roughness = face.roughness;
+            metallic = face.metallic;
         }
     }
 
