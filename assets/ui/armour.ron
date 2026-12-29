@@ -1,24 +1,19 @@
-// The armour in the Garage: its steel, the switch between the tank and its armour, and the label at the
-// mouse with its cut (`src/garage/armour.rs`). Lengths are UI pixels.
+// The armour view: what a tank has outside in bare steel, and the label at the mouse with its cut
+// (`src/tank_viewer/armour.rs`). Lengths are UI pixels.
 (
     steel: (
         colour: ("#767B7C", Taste("armour view: bare grey steel, no tank's paint")),
-        glow: ("#000000", Taste("armour view: a plate gives no light of its own")),
         metal: (0.05, Taste("armour view: nearly matte, so a plate's shape reads by its shade")),
         rough: (0.62, Taste("armour view: a dull sheen in the room's lamps")),
     ),
-    pointed: (
-        colour: ("#9FB0B5", Taste("armour view: the plate at the mouse, lighter and cooler than the others")),
-        glow: ("#162A32", Taste("armour view: the plate at the mouse stands out in the shade too")),
-        metal: (0.05, Taste("armour view: as the other plates")),
-        rough: (0.55, Taste("armour view: a little brighter in the lamps than the other plates")),
-    ),
-    switch: (
-        gap_px: (12.0, Taste("armour switch: to the button that resets the view")),
-        above_strip_px: (16.0, Taste("armour switch: clear of the strip")),
-        padding_px: (4.0, Taste("armour switch: the ground round its two sides")),
-        side_padding_px: ((22.0, 8.0), Taste("armour switch: room beside and over a side's word")),
-    ),
+    // Of what is not steel, by its name in assets/materials/materials.ron.
+    others: [
+        ("Rubber", (
+            colour: ("#2B2B2A", Taste("armour view: a tyre stands out from its wheel, which stops far more")),
+            metal: (0.0, Taste("armour view: rubber has no sheen of metal")),
+            rough: (0.9, Taste("armour view: rubber is dull")),
+        )),
+    ],
     label: (
         width_px: (268.0, Taste("armour label: one width, so it does not jump from plate to plate")),
         padding_px: ((14.0, 10.0), Taste("armour label: beside its texts and over them")),
