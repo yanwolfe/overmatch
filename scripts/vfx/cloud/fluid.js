@@ -85,15 +85,24 @@ fn stirring(p: vec3f) -> vec3f {
     let z = three(p + vec3f(0.0, 0.0, e)) - three(p - vec3f(0.0, 0.0, e));
     return vec3f(y.z - z.y, z.x - x.z, x.y - y.x) / (2.0 * e);
 }
-// How much of what lies at p, m, the film keeps. Smoke lies flat on the face, and past the end of a real
-// one that would show from behind as a slab: near the face's end it thins toward the face, unevenly.
+// How far a place, 0..1 along each axis of a box, is from the nearest of its sides that is not ground.
+fn from_side(share: vec3f) -> f32 {
+    let side = min(min(min(share.x, 1.0 - share.x), min(share.z, 1.0 - share.z)), 1.0 - share.y);
+    return select(side, min(side, share.y), now.face_layer > 0.0);
+}
+// How much of what lies at p, m, the film keeps. Clods that leave the box shed dust up to its very side,
+// where it would end in a line: it thins to nothing there, unevenly. Smoke lies flat on the face, and past
+// the end of a real one that would show from behind as a slab: near the face's end it thins toward the
+// face, unevenly.
 fn thinned(p: vec3f) -> f32 {
+    let wide = 0.06 + 0.1 * clamp(0.5 + 1.1 * noise(p * 0.5), 0.0, 1.0);
+    let kept = smoothstep(0.0, wide, from_side(p / (now.cells * now.cell_m)));
     let off = p.y - now.face_layer * now.cell_m;
-    if off < 0.0 { return 1.0; }
+    if off < 0.0 { return kept; }
     let near_end = smoothstep(now.face_end - 1.8, now.face_end - 0.9, p.z)
         * (1.0 - smoothstep(now.face_end, now.face_end + 0.8, p.z));
     let deep = 0.3 + 1.5 * clamp(0.5 + 1.1 * noise(p * 0.85), 0.0, 1.0);
-    return mix(1.0, smoothstep(0.0, 1.0, off / deep), near_end);
+    return kept * mix(1.0, smoothstep(0.0, 1.0, off / deep), near_end);
 }
 // Hot smoke is seen through.
 fn sooty(heat: f32) -> f32 { return 1.0 - 0.82 * smoothstep(0.45, 1.3, heat); }
@@ -229,9 +238,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     matter.y *= exp(-now.dt * now.soil_fades);
     speed *= exp(-now.dt * now.drag);
 
-    let share = place / (now.cells * now.cell_m);
-    var side = min(min(min(share.x, 1.0 - share.x), min(share.z, 1.0 - share.z)), 1.0 - share.y);
-    if now.face_layer > 0.0 { side = min(side, share.y); }
+    let side = from_side(place / (now.cells * now.cell_m));
     matter *= exp(-now.dt * now.lost_at_sides * (1.0 - smoothstep(0.0, 0.17, side)));
 
     let off = place - now.at;
@@ -419,7 +426,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let matter = textureSampleLevel(matters, even, place, 0.0);
         let here = matter.x * sooty(matter.z) * seen.smoke + matter.y * seen.soil;
         let hot = max(matter.z - 0.55, 0.0);
-        let kept = thinned(place * now.cells * now.cell_m);
+        // A frame's own box ends in no line either: film.html leaves it a twentieth to spare.
+        let kept = thinned(place * now.cells * now.cell_m) * smoothstep(0.0, 0.05, from_side(share));
         let glows = kept * hot * hot * seen.glow * (0.15 + matter.x + matter.w);
         stops += kept * here;
         soil += kept * matter.y * seen.soil;

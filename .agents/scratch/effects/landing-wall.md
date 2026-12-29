@@ -33,6 +33,8 @@ It asks the slope of the face, never what the thing is. The 20° is a `Resolutio
 
 **The simulation learns three things:** which way is down (one vector), a wall within the box that nothing passes, and clods that begin to shed late. That changes its stamp, so the earth film is made anew. It is not the same bit for bit: the untouched scripts remake the shipped film exactly, the new ones differ from it by the last digit from about 0.1 s on, because the compiler rounds a changed shader differently; the arithmetic for earth is the same. MEASURED on the unpacked films: the cloud's mass within 0.1 %, voxels correlated 0.997 or better, a look through it 0.002 off on average and 0.04 at worst.
 
+**A film thins to nothing at the sides of its box.** The first pictures from the game showed a faint straight edge in the sky at 1 s: clods that leave the box shed dust up to its very side, up to 3.5 of 14 a metre at the side away from the wall, and there the film ended. Now the outermost 6 to 16 % of the box thin out, unevenly. At most 0.02 a metre is left at a side, and the films lose at most 2.5 % (wall) and 0.9 % (earth) of their smoke (MEASURED off the packed films). Nothing is added to the game's shader.
+
 ## 3. What it takes from the material
 | | Brick | Wood | Steel | From |
 |---|---|---|---|---|
