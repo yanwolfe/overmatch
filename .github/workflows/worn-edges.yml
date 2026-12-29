@@ -1,0 +1,91 @@
+name: Worn edges (never merged)
+on:
+  push:
+    branches: [try/worn-edges]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [clippy, tests, tiger, t34]
+    name: check (${{ matrix.task }})
+    steps:
+      # LFS on R2 via committed `.lfsconfig` (RO). checkout `lfs: true` ignores
+      # `.lfsconfig` and still hits GitHub — so pull after checkout.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: The vendored crates, from outside the workspace root
+        run: bash scripts/ci/vendor-outside-root.sh
+      - name: Git LFS pull (R2)
+        run: |
+          git lfs install --local
+          git lfs pull
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+
+      # Bevy needs these to compile on Linux (alsa/udev + windowing), same as the
+      # release build. mesa-vulkan-drivers is a Vulkan driver in software: the runner has no GPU,
+      # and some tests compute or draw on one (`src/tests/gpu.rs`).
+      #
+      # `update` is non-fatal here and in every other workflow: the runner image
+      # ships populated apt indexes, so a mirror that stalls past the 300 s timeout
+      # costs nothing. `install` stays strict — an index too stale to resolve these
+      # packages fails there, naming the package.
+      - name: Install Linux build dependencies
+        run: |
+          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
+          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev jq time mesa-vulkan-drivers xvfb xauth libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2
+
+      # One entry per cache family, shared by every job of that family on this OS: `shared-key`
+      # replaces the job id rust-cache otherwise puts in the key. clippy is check-only (writes .rmeta,
+      # no codegen); a cache it saves leaves every codegen lane recompiling all deps each run, so the
+      # check-only lane and the codegen lanes never share a family. The vendored crates are cached
+      # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
+      # must change the key.
+      # Every workflow saves on main alone. No other branch can read what a branch saved, and GitHub
+      # keeps 10 GB in all: a gigabyte from each throwaway branch pushed main's own entries out.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.task == 'clippy' && 'check-only' || 'codegen-dev-tools' }}-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Formatting
+        if: matrix.task == 'clippy'
+        run: rustup component add rustfmt && cargo fmt --all --check
+      - name: Clippy
+        if: matrix.task == 'clippy'
+        run: cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings
+      - name: Tests
+        if: matrix.task == 'tests'
+        run: cargo test --locked --lib --features dev_ui
+      - name: Pictures
+        if: matrix.task == 'tiger' || matrix.task == 't34'
+        run: |
+          export OUT="$RUNNER_TEMP/look"; mkdir -p "$OUT"
+          if [ ${{ matrix.task }} = t34 ]; then sed -i 's/self.0\[nth % self.0.len()\]/self.0[(nth + 1) % self.0.len()]/' src/battle_mode.rs; git diff --stat; fi
+          cargo build --locked --workspace --features dev_ui --bin overmatch
+          export BEVY_ASSET_ROOT="$PWD" OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 OVERMATCH_CONFIG_DIR="$RUNNER_TEMP/config"; mkdir -p "$OVERMATCH_CONFIG_DIR"
+          look() { # name start first-key back-key camera
+            local n=$1 c=0 b=$(date +%s)
+            printf '(frames: (out: "%s/%s.png", scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.2, at: [1.0], size: (1440, 810), camera: %s), keys: [(key: Key%s, from: 1.4, to: 8.0), (key: Key%s, from: 8.0, to: 15.0), (key: Key%s, from: 15.0, to: 22.0), (key: Key%s, from: 22.0, to: 28.4)])\n' "$OUT" "$n" "$5" $3 $4 $3 $4 > "$OUT/$n.ron"
+            OVERMATCH_START=$2 OVERMATCH_CAPTURE="$OUT/$n.ron" timeout 2400 xvfb-run -a -s "-screen 0 1280x720x24" target/debug/overmatch --offline > "$OUT/$n.log" 2>&1 || c=$?
+            echo "LOOK $n exit $c after $(($(date +%s)-b)) s, $(ls "$OUT" | grep -c "^$n.*png") pictures"; grep -aiE 'failed to process shader|shader.*error|panicked' "$OUT/$n.log" | head -5 | cut -c1-600 | sed 's/^/LOOK   /'; [ $c = 0 ] || tail -4 "$OUT/$n.log" | cut -c1-300 | sed 's/^/LOOK   /'; }
+          look clean-ten sand W S "Follow(offset: (-0.42, 3.20, 9.76))"
+          look clean-near sand W S "Follow(offset: (0.42, 1.50, 5.23))"
+          look clean-top sand W S "Follow(offset: (0.9, 3.4, 3.4))"
+          [ "$(ls "$OUT"/*.png | wc -l)" -gt 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always() && (matrix.task == 'tiger' || matrix.task == 't34')
+        with:
+          name: look-${{ matrix.task }}
+          path: ${{ runner.temp }}/look
