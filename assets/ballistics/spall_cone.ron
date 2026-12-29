@@ -5,7 +5,7 @@
 // The law (emitted HP, the ball law's centre-weighted profile, shadowing, dose) is design doc
 // §§5–6, `.agents/docs/design/armor-penetration-and-damage.md`. A field carries the energy its
 // source put into it (a cone its share of the energy its round lost at the plate, a burst its
-// wall's driven energy), which a construction crushes with; each mechanism declares its own HP scale,
+// casing's driven energy), which a construction crushes with; each mechanism declares its own HP scale,
 // which only a box's pool reads.
 // A cone's half-angle and profile follow from its exit layer's debris ratio in
 // `assets/materials/materials.ron`.
@@ -70,22 +70,20 @@
     // A burst's field (design doc §5a, "The burst"): thrown from the burst point about the round's
     // flight direction, its ratio the carried speed over the burst's greatest sideways speed v_s,
     // through spatially reached volumes, passing as the spall cone's directions do. Every burst
-    // is a ring: the wall around the burst core is driven as a band about the flight axis, and the
+    // is a ring: the casing round the burst core is driven as a band about the flight axis, and the
     // nose piece flies on.
     burst: (
-        // HP per joule of the energy a burst field carries, its wall's driven energy, independent
+        // HP per joule of the energy a burst field carries, its casing's driven energy, independent
         // of the line and cone units. DERIVED: 210 × 1/2 / 3000, a fixed number of its own.
-        emitted_hp_per_joule: (0.035, Unit("provisional emitted HP per joule driven into the wall;
+        emitted_hp_per_joule: (0.035, Unit("provisional emitted HP per joule driven into the casing;
             balance lives here. Set against the retired even-sphere target: a 0.2 m² face at 2.0 m
-            has its 30 HP pool emptied. That target set the retired ball's scale (214.8 kJ driven,
-            DERIVED); preserving the unit when the ring drives 397.7 kJ gives 13,920.84 emitted HP,
-            DERIVED, rather than re-tuning the ring to that sphere target. Replaced by the
+            has its 30 HP pool emptied by 214.8 kJ driven, DERIVED. Replaced by the
             missing fragment-hit law: fragments empty crew-station HP pools by hits rather than
             energy caught on a face. Design doc §§5–6,
             .agents/docs/design/armor-penetration-and-damage.md, owns the derivation")),
         // h (degrees): the ring spans θ_c − h to θ_c + h of polar angle from the flight axis,
         // θ_c = atan(1/λ), uniform over that band; its near edge is held at the axis.
-        ring_half_width_deg: (10.0, Unknown("provisional (owner's brief 4b): the band the wall's
+        ring_half_width_deg: (10.0, Unknown("provisional (owner's brief 4b): the band the casing's
             fragments leave in, one datum for every ring. Settled by measured fragment angular
             spread for the declared casing construction")),
         // N for the ring, as `directions` is for the cone: the emitted total is S/2 at every N, so
@@ -93,7 +91,7 @@
         // throw's cost MEASURED 2026-10-24 by ballistics::pen_cam::burst_law_cost (retired; in the
         // tree at 98a55bd51; release, macOS arm64, best of 9, s1's line fired with the
         // burst round). At rest each direction carries H_B / N emitted HP (DERIVED, the field
-        // uniform over its support). S/2 is the wall's
+        // uniform over its support). S/2 is the casing's
         // driven energy, the joules environment construction is struck with.
         ring_directions: (64, Resolution("owner decision 2026-11-10, for server cost, judged by eye
             on side-by-side pen cam renders at 256 and 64: the cost against the resolution. The

@@ -24,7 +24,7 @@ fn impact(delay: f32) -> burst::Burst {
         sensitivity_n: SENSITIVITY_N,
     };
     inputs.delay = delay;
-    burst::Burst::derived(march_tests::FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap()
+    burst::Burst::derived(march_tests::FIXTURE_88, &inputs).unwrap()
 }
 
 fn shot(app: &mut App, origin: Vec3, velocity: Vec3, burst: burst::Burst) -> Entity {
@@ -83,7 +83,7 @@ fn the_same_plate_arms_both_calibres_independently_of_thin_work() {
             app.insert_resource(RetainSpentShells(true));
             let mut inputs = burst::fixture_inputs();
             inputs.trigger = Trigger::SpendExit { arming_spend: 35.0 };
-            let burst = burst::Burst::derived(body, burst::FIXTURE_STEEL, &inputs).unwrap();
+            let burst = burst::Burst::derived(body, &inputs).unwrap();
             let shell = spawn_round(&mut app, body, ORIGIN, Vec3::NEG_Z * SPEED);
             app.world_mut().get_mut::<Projectile>(shell).unwrap().fuze =
                 burst::Fuze::of(Some(burst));
@@ -187,8 +187,7 @@ fn a_round_bursts_on_the_later_face_that_arms_it() {
         sensitivity_n: force as f32,
     };
     inputs.delay = 0.0;
-    let burst =
-        burst::Burst::derived(march_tests::FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(march_tests::FIXTURE_88, &inputs).unwrap();
     let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, burst);
     advance(&mut app);
     let (at, ..) = burst_mark(&app, shell);

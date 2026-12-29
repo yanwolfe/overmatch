@@ -1526,8 +1526,7 @@ fn fixture_burst() -> burst::Burst {
     inputs.trigger = crate::rounds::fuze::Trigger::SpendExit {
         arming_spend: THIN * STEEL * 0.5,
     };
-    burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs)
-        .expect("the fixture burst derives")
+    burst::Burst::derived(FIXTURE_88, &inputs).expect("the fixture burst derives")
 }
 
 /// [`fixture_fire`] down the head-on line through tank 0's `volumes`, the round fused by `fuze`.
@@ -1577,9 +1576,8 @@ const BURST_TOLERANCE: f32 = 1.0e-3;
 
 /// An armed round bursts `exit speed × delay` of path past the exit of the body that armed it: the
 /// field's origin and the nose piece's start. The nose flies on from there at the burst's speed as
-/// an inert round of the derived nose mass and the round's calibre and nose, nothing else of the
-/// round. A mutant that counts the delay from the entrance, flies the nose at the whole round's
-/// mass, or ends the round at a burst in flight fails here. The fixture trigger is below the
+/// an inert round of its own mass and width, nothing else of the round. A mutant that counts the
+/// delay from the entrance, flies the nose at the whole round's mass, or ends the round at a burst in flight fails here. The fixture trigger is below the
 /// thin plate's material-weighted real chord.
 #[test]
 fn an_armed_round_bursts_its_delay_past_the_arming_exit() {
@@ -1606,14 +1604,7 @@ fn an_armed_round_bursts_its_delay_past_the_arming_exit() {
     );
     let piece = burst.nose;
     assert_eq!(nose, piece.mass, "the mark carries the nose's mass");
-    assert_eq!(
-        piece,
-        RoundBody {
-            mass: piece.mass,
-            ..FIXTURE_88
-        }
-    );
-    assert!(piece.mass < FIXTURE_88.mass);
+    assert!(piece.mass < FIXTURE_88.mass && piece.caliber < FIXTURE_88.caliber);
     let (body, mass, fuze) = fired.flying.expect("the nose flies on");
     assert_eq!(body, piece, "the nose flies as its own body");
     assert_eq!(mass, piece.mass, "the nose carries its own mass");

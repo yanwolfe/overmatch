@@ -1735,7 +1735,7 @@ pub struct BurstField {
     /// [`ArmourMark::Burst`]'s) over the burst's greatest sideways speed.
     pub field: spall_cone::FieldDescriptor,
     /// The strength `S` (J) the directions were thrown with: direction `k` carries `S·f_k`, and
-    /// the field emits `S/2` in all, its wall's driven energy ([`spall_cone::field_strength`]).
+    /// the field emits `S/2` in all, its casing's driven energy ([`spall_cone::field_strength`]).
     pub strength: f32,
     pub rays: Vec<SpallRay>,
 }
@@ -4171,7 +4171,7 @@ fn next_surface(
 /// AUTHORITY: throw an armed round's burst field (design doc §5a, "The burst") from where `flight`
 /// stands, about its direction, at the carried `speed`, recording it as the shell's
 /// [`SpallMarks::burst`] and adding its doses to the shot's [`ShotDose`]. Its strength `S` (J)
-/// carries the wall's driven energy ([`spall_cone::field_strength`]), its doses converting at the
+/// carries the casing's driven energy ([`spall_cone::field_strength`]), its doses converting at the
 /// burst's unit ([`spall_cone::BurstFields::unit`]): nothing the round lost reaching `flight`
 /// enters it. Its field is the ring at ratio `speed / v_s`
 /// ([`spall_cone::BurstFields::field`]), walked through every spatially reached volume, leaving
