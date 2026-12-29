@@ -4022,10 +4022,10 @@ fn burst_ahead(
 }
 
 /// AUTHORITY: burst an armed round where `flight` stands, on or in `face` if it met one, travelling
-/// at `speed` (zero at rest, the delay's remainder then waited out where it lies): log its [`ArmourMark::Burst`] and settle its
-/// doses at that mark, this tick whatever the wait. Its nose piece flies on as the shell's round,
-/// inert, unless the round is at rest, which ends it. The caller publishes the burst with the path
-/// that ends here. An unarmed fuze does nothing.
+/// at `speed` (zero at rest, the delay's remainder then waited out where it lies): log its
+/// [`ArmourMark::Burst`] and settle its doses at that mark, this tick whatever the wait. Its nose
+/// piece flies on as the shell's round, inert, unless the round is at rest, which ends it. The caller
+/// publishes the burst with the path that ends here. An unarmed fuze does nothing.
 fn burst_here(
     shell: &mut MarchingShell,
     context: &resolve::ResolveContext<'_, '_, '_>,

@@ -430,7 +430,7 @@
                 thrown: Some((
                     dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
                     chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
-                    chip_length: (9.0, Taste("material contact and fracture effects: long splinters")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
                 )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
@@ -558,7 +558,7 @@
                 thrown: Some((
                     dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
                     chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
-                    chip_length: (9.0, Taste("material contact and fracture effects: long splinters")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
                 )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
@@ -612,7 +612,7 @@
                 thrown: Some((
                     dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
                     chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
-                    chip_length: (9.0, Taste("material contact and fracture effects: long splinters")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
                 )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
@@ -660,7 +660,7 @@
                 thrown: Some((
                     dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
                     chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
-                    chip_length: (9.0, Taste("material contact and fracture effects: long splinters")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
                 )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),

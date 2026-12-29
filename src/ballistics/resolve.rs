@@ -1908,10 +1908,10 @@ pub(crate) struct Entry {
 
 /// The game's damage model: the resisting force the struck body puts on `round` at first contact;
 /// what an impact fuze reads ([`super::burst::Fuze::entered`]), with whose body and which face it is.
-/// The force is the disc mean of the entrance walk's first
-/// occupied encounter, with the crossing's capacity/slope work share and the advance's union law for each
-/// sample's factor ([`super::mechanism::overlap_factor`]), so a rim sample off the body pulls the mean down. `None`
-/// when the flight has no established disc or the walk meets nothing.
+/// The force is the disc mean of the entrance walk's first occupied encounter, with the crossing's
+/// capacity/slope work share and the advance's union law for each sample's factor
+/// ([`super::mechanism::overlap_factor`]), so a rim sample off the body pulls the mean down. `None` when
+/// the flight has no established disc or the walk meets nothing.
 pub(crate) fn entry_force(
     context: &ResolveContext<'_, '_, '_>,
     not_own: &dyn Fn(Entity) -> bool,
