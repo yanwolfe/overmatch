@@ -11,9 +11,9 @@
 //! show, its frame and its clock. The driver is [`game`], the corner slot in play: the shooter's
 //! corner, each explanation of the local player's own hit once its world impact is drawn, by the
 //! delivery store's rule, and the victim's kill cam. Beside it the x-ray, the player's own tank
-//! dressed in the look on the battlefield under the latest record that struck it, is its own
-//! presentation (`game::xray`): no corner, no stage copy. The recorded scenarios in
-//! `assets/dev/pen_cam/` are the tests' fixtures.
+//! drawn as its damage model on the battlefield (`crate::tank_viewer::DrawnAsMet`) under the latest
+//! record that struck it, is its own presentation (`game::xray`): no corner, no stage copy. The
+//! recorded scenarios in `assets/dev/pen_cam/` are the tests' fixtures.
 //!
 //! A view over the record: nothing here marches a shell or reads the sim. Every position the shot
 //! reached is the record's (hull-local, the stage's frame); the tank asset, posed by the record's
@@ -87,8 +87,8 @@ pub struct Showing {
     pub surface: Surface,
 }
 
-/// Where a [`Showing`] is drawn. The x-ray is on neither: it is not a showing of the corner
-/// but a dressing of the live tank.
+/// Where a [`Showing`] is drawn. The x-ray is on neither: it is no showing of the corner but the
+/// live tank drawn otherwise.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Surface {
     /// The corner inset.
@@ -140,16 +140,16 @@ pub(crate) fn spawn_corner_for_layout_test(world: &mut World) -> Entity {
 #[derive(Component, Default, Clone, Copy)]
 pub struct WorldViewer;
 
-/// The materials the stage draws with, their specimens for the warm-up ([`warm`]), and the render
-/// world's pass that draws the fields' depth pictures they read, which queues its one pipeline at
-/// startup itself.
+/// The materials the stage draws with, the damage model of the tanks that the x-ray shows, their
+/// specimens for the warm-up ([`warm`]), and the render world's pass that draws the fields' depth
+/// pictures they read, which queues its one pipeline at startup itself.
 pub(crate) fn materials(app: &mut App) {
     app.add_plugins((
         MaterialPlugin::<material::GlowMaterial>::default(),
         MaterialPlugin::<material::OutlineMaterial>::default(),
         MaterialPlugin::<material::SliceMaterial>::default(),
         MaterialPlugin::<look::LookMaterial>::default(),
-        MaterialPlugin::<look::BeltLookMaterial>::default(),
+        crate::tank_viewer::damage_model,
     ))
     .add_observer(warm::show_specimens);
     picture::render(app);
@@ -170,7 +170,6 @@ pub(super) fn presentation(app: &mut App) {
         .init_resource::<Exhibits>()
         .init_resource::<Knobs>()
         .init_resource::<look::Masks>()
-        .init_resource::<look::MaskNeed>()
         .init_resource::<picture::PictureDetail>()
         .add_systems(
             PostUpdate,
@@ -194,8 +193,8 @@ pub(super) fn presentation(app: &mut App) {
 
 /// The corner's drawing after its masks, in order, from [`Corner`] as its driver left it this
 /// frame: the stage, its animation and the corner's frame. A driver runs the corner's size and
-/// images (`hud::layout`) first, then [`look::own`], which gives every viewer that draws the base
-/// look this frame its masks — the corner's inset and the x-ray's camera alike — then the
+/// images (`hud::layout`) first, then [`look::own`], which gives the viewer that draws the base look
+/// this frame its masks, then the
 /// detail each view asks of the pictures ([`hud::detail`]), and then this; the game gates the
 /// corner's halves on its stage view, the x-ray draws beside them.
 pub(super) fn present() -> ScheduleConfigs<ScheduleSystem> {

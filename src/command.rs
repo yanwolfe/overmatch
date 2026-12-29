@@ -268,7 +268,7 @@ pub struct Bindings {
     pub steer: AxisKeys,
     pub fire_primary: ButtonBinding,
     pub fire_secondary: ButtonBinding,
-    /// Toggles the pen cam's x-ray: the player's own tank in the glass look on the
+    /// Toggles the pen cam's x-ray: the player's own tank as its damage model on the
     /// battlefield, the latest shot that struck it drawn over it (`damage_cam::pen_cam::game`). A
     /// view, not a command: it never reaches [`TankCommand`].
     pub xray: ButtonBinding,

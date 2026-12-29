@@ -740,13 +740,13 @@ texel's reach, its tolerance and 1 cm (TUNED), and within the field's longest re
 that 1 cm, where the volume ends. A crew station, a witness (ADR-0040), is painted
 wherever its surface lies inside a field, the volume's own test, whichever way the face turns, so
 its far faces read the field it stands in. The hull glass and every surface no component claims
-are never painted. The glass, victim and outside frames and the victim's x-ray paint; the slice
-does not. Mechanism and entry points:
+are never painted. The glass, victim and outside frames paint. The slice does not, nor does the
+x-ray, whose parts wear their own state in colours that a second one would cover. Mechanism and entry points:
 `src/damage_cam/pen_cam/look.rs`, module doc. The calibration stays provisional until the
 scenarios re-recorded under the ball are seen (owner, 2026-10-23, night).
 
-**Draw order.** Every x-ray view that draws the tank's body (the corner's glass frames, the kill
-cam's lesson, the victim's x-ray, the slice) draws the body, the main armour, external armour and
+**Draw order.** Every view that draws the tank's body as a look of the pen cam's own (the corner's
+glass frames, the kill cam's lesson, the slice) draws the body, the main armour, external armour and
 detail, behind everything else. The scene, the components with their state fills and outlines, the
 round's own model and the fields' volume, is ordered by depth among itself: a component or the
 round in front of a field hides it, a field in front of either blends over it. The volume blends
@@ -757,7 +757,10 @@ depth pictures are drawn off screen, once per record and screen size, read only 
 has been submitted, and take no part in the order. Each layer is one surface deep. Every depth the
 order compares is the eye depth, one convention in both projections: the distance from the eye in
 perspective, the distance along the camera's forward in orthographic. The outside view (a damaged
-tank seen whole) keeps the body in front and the volume unbounded. The trail and the rings are
+tank seen whole) keeps the body in front and the volume unbounded. The x-ray (X) draws the record over
+the tank viewer's damage model on the battlefield (`tank_viewer::DrawnAsMet`): a field ends at the
+depth the player's camera has drawn, so a part and anything of the world in front of it hide it, and
+it is drawn before the armour's glass, which lies over it. The trail and the rings are
 outside the order. Mechanism and entry points: `src/damage_cam/pen_cam/look.rs`, module doc.
 
 **Data.** The axis rule, `N` and the cone's emitted-HP-per-joule unit live in
@@ -987,7 +990,7 @@ calls the further node `part_of` the component, and what a round does there is d
 pool. The breech block is one: shut while a shell lies in the gun, open otherwise, on the server
 (`shooting::set_breech_blocks`), and a round meets it where it stands. A shot's record says how
 far back each barrel stood and which blocks stood open (`damage_cam::Stance`), and the pen cam's
-stage stands the tank so; the x-ray dresses the live tank, as it stands by then. The shooter is told
+stage stands the tank so; the x-ray draws the live tank, as it stands by then. The shooter is told
 either only where the shot met it (`damage_cam::wire`, "Disclosure").
 
 **The energy dose** (issue 113, decided 2026-10-28, provisional; owner direction: keep it simple).

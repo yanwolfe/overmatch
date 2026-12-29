@@ -11,6 +11,9 @@
 //!   nodes it draws better.
 //! - The player lays its turret and gun and has the rest move ([`moving`]). Nothing hides or turns see-through
 //!   by itself.
+//!
+//! A tank in a battle is drawn as its damage model where [`DrawnAsMet`] is on its root ([`damage_model`]),
+//! with no viewer mounted.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -43,8 +46,9 @@ use armour::Class;
 pub(crate) use armour::Says;
 pub(crate) use card::{card, cross, fact};
 use damage::Block;
+pub(crate) use damage::{DrawnAsMet, Standing, damage_model};
 #[cfg(test)]
-pub(crate) use damage::Glass;
+pub(crate) use damage::{Glass, PartLook};
 use inside::Insides;
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;

@@ -1,25 +1,41 @@
-//! Armour the player looks through (`assets/shaders/tank_glass.wesl`), one layer deep: a [`Glass::veil`] over
-//! all of it lays its depth first, and the glass itself is drawn where it is the nearest. Ten plates behind each
-//! other so stay as clear as one.
+//! Armour the player looks through (`assets/shaders/tank_glass.wesl`), one layer deep, drawn three times over:
+//!
+//! * [`Glass::backing`] darkens what is behind the tank and not what is in it, once however many plates lie there, so that
+//!   both stand out before sunlit ground as in a dark room. A pixel's alpha says whether it is done: 1 in the world, and
+//!   [`Glass::keeps`] where a plate has darkened it or a component of the tank is drawn (`super::PartLook`).
+//! * [`Glass::veil`] lays the depth of all of it.
+//! * The glass itself is drawn where it is the nearest. Ten plates behind each other so stay as clear as one.
 
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ColorWrites, ShaderType};
+use bevy::render::render_resource::{
+    AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites, ShaderType,
+};
 use bevy::shader::ShaderRef;
 
 use crate::tank_surface::Srgb;
 use crate::tank_viewer::look;
 
-/// Resolution: so much nearer than it is, in metres, it sorts among what is see-through. All else there is drawn
-/// before the veil, which would hide what stands behind it, and all of the veil before any glass.
-const VEIL: f32 = 1.0e4;
-const GLASS: f32 = 2.0e4;
+/// Resolution: so much nearer than it is, in metres, it sorts among what is see-through, by more than the middles of any
+/// two pieces of a tank lie apart: the backing is drawn before what is see-through in the tank, that before the veil, which
+/// would hide it, all of the veil before any glass, and what is well before the tank after all of them.
+const BACKING: f32 = -8.0;
+const VEIL: f32 = 8.0;
+const GLASS: f32 = 16.0;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(GlassKey)]
 pub(crate) struct Glass {
     #[uniform(0)]
     tint: Tint,
-    is_veil: bool,
+    layer: Layer,
+}
+
+/// Which of the three it is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Layer {
+    Backing,
+    Veil,
+    Glass,
 }
 
 #[derive(ShaderType, Clone, Default)]
@@ -31,23 +47,35 @@ struct Tint {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct GlassKey {
-    is_veil: bool,
-}
+pub(crate) struct GlassKey(Layer);
 
 impl From<&Glass> for GlassKey {
     fn from(glass: &Glass) -> Self {
-        Self {
-            is_veil: glass.is_veil,
-        }
+        Self(glass.layer)
     }
 }
 
 impl Glass {
+    /// How much of its light what is behind the tank keeps.
+    pub(super) fn keeps() -> f32 {
+        1.0 - look::get().damage.behind.0.0
+    }
+
+    pub(super) fn backing() -> Self {
+        // The shader's output is `keeps` in all four channels, whichever way the plate faces.
+        Self {
+            tint: Tint {
+                colour: Vec4::splat(Self::keeps()),
+                edge: vec4(0.0, 1.0, 1.0, 0.0),
+            },
+            layer: Layer::Backing,
+        }
+    }
+
     pub(super) fn veil() -> Self {
         Self {
             tint: Tint::default(),
-            is_veil: true,
+            layer: Layer::Veil,
         }
     }
 
@@ -60,10 +88,25 @@ impl Glass {
                 colour: colour.extend(look.square_on.0.0),
                 edge: vec4(edges, narrow, upright, 0.0),
             },
-            is_veil: false,
+            layer: Layer::Glass,
         }
     }
 }
+
+/// Of `keeps` in all channels over a pixel: times `keeps + (1 - alpha)`, which is `keeps` where the alpha is 1 and 1 where
+/// it is `keeps`, as this leaves it.
+const ONCE: BlendState = BlendState {
+    color: BlendComponent {
+        src_factor: BlendFactor::Dst,
+        dst_factor: BlendFactor::OneMinusDstAlpha,
+        operation: BlendOperation::Add,
+    },
+    alpha: BlendComponent {
+        src_factor: BlendFactor::One,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Min,
+    },
+};
 
 impl Material for Glass {
     fn fragment_shader() -> ShaderRef {
@@ -75,7 +118,11 @@ impl Material for Glass {
     }
 
     fn depth_bias(&self) -> f32 {
-        if self.is_veil { VEIL } else { GLASS }
+        match self.layer {
+            Layer::Backing => BACKING,
+            Layer::Veil => VEIL,
+            Layer::Glass => GLASS,
+        }
     }
 
     fn enable_prepass() -> bool {
@@ -92,14 +139,19 @@ impl Material for Glass {
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        let key = key.bind_group_data;
-        if key.is_veil {
-            let depth = descriptor.depth_stencil.as_mut();
-            depth.expect("a view has its depth").depth_write_enabled = Some(true);
-            let fragment = descriptor.fragment.as_mut();
-            for target in &mut fragment.expect("a mesh has a fragment stage").targets {
-                (target.as_mut().expect("a view has its colour")).write_mask = ColorWrites::empty();
+        let GlassKey(layer) = key.bind_group_data;
+        let fragment = descriptor.fragment.as_mut();
+        let targets = &mut fragment.expect("a mesh has a fragment stage").targets;
+        let targets =
+            (targets.iter_mut()).map(|target| target.as_mut().expect("a view has its colour"));
+        match layer {
+            Layer::Backing => targets.for_each(|target| target.blend = Some(ONCE)),
+            Layer::Veil => {
+                let depth = descriptor.depth_stencil.as_mut();
+                depth.expect("a view has its depth").depth_write_enabled = Some(true);
+                targets.for_each(|target| target.write_mask = ColorWrites::empty());
             }
+            Layer::Glass => {}
         }
         Ok(())
     }

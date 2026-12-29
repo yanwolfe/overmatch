@@ -20,7 +20,7 @@ use bevy::mesh::{MeshTag, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on};
 
-use super::damage::Glass;
+use super::damage::{Glass, PartLook};
 use super::moving::Joint;
 use super::{Drawn, Opening, Viewed, When, inside, look};
 use crate::kind::Kind;
@@ -465,6 +465,7 @@ fn draw_kept(commands: &mut Commands, body: &BodyItem, kept: Handle<Mesh>) -> En
                 MeshMaterial3d<BeltMaterial>,
                 MeshMaterial3d<StandardMaterial>,
                 MeshMaterial3d<Glass>,
+                MeshMaterial3d<PartLook>,
                 MeshTag,
             )>();
             if is_belt {

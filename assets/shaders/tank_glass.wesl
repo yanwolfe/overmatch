@@ -1,7 +1,7 @@
 import constants::MATERIAL_BIND_GROUP;
 
 // Armour the player looks through (`src/tank_viewer/damage/glass.rs`): clear seen square on, closed towards its
-// edges, unlit.
+// edges, unlit. The dark backing behind it is drawn with this too, the same all over.
 
 import bevy_pbr::render::{forward_io::VertexOutput, mesh_view_bindings::view};
 
@@ -18,6 +18,6 @@ struct Tint {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(in.world_normal);
     let square = abs(dot(normal, normalize(view.world_position - in.world_position.xyz)));
-    let hides = tint.colour.w + tint.edge.x * pow(1.0 - square, tint.edge.y);
+    let hides = tint.colour.w + tint.edge.x * pow(saturate(1.0 - square), tint.edge.y);
     return vec4(tint.colour.rgb * mix(tint.edge.z, 1.0, abs(normal.y)), saturate(hides));
 }

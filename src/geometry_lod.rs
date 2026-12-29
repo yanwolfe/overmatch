@@ -126,8 +126,8 @@ impl GeometryLodLevel {
         self.level
     }
 
-    /// The source and the one rung of a fixture chain.
-    pub(crate) fn fixture() -> [Self; 2] {
+    /// The source of a fixture chain of one rung.
+    fn fixture() -> Self {
         let chain = Chain {
             radius_m: 1.0,
             rungs: vec![certificate::Rung {
@@ -135,26 +135,12 @@ impl GeometryLodLevel {
                 deviation_mm: 10.0,
             }],
         };
-        let chain = Arc::new(ResolvedChain::fixture("mesh#0", chain));
-        [0, 1].map(|level| Self {
-            chain: Arc::clone(&chain),
-            level,
-        })
+        Self {
+            chain: Arc::new(ResolvedChain::fixture("mesh#0", chain)),
+            level: 0,
+        }
     }
 }
-
-#[cfg(test)]
-impl PartialEq for GeometryLodLevel {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.chain, &other.chain) && self.level == other.level
-    }
-}
-
-/// What a mesh drawn over a scene primitive takes from it, with `clone_components`, to be drawn at
-/// that primitive's level of detail and no other: the copy hangs under the same tank, so
-/// [`adapt_bands`] moves both bands alike. A primitive at source detail has neither, and draws at
-/// every distance.
-pub(crate) type LodBand = (GeometryLodLevel, VisibilityRange);
 
 /// This scene primitive has been through the chain scan. Primitives the certificate does not name
 /// carry this and nothing else.
@@ -489,7 +475,7 @@ pub(crate) fn compose_view_profile(
 }
 
 /// Rewrite the bands when the profile moves or the driven tank changes hands. THE ONE WRITER, apart
-/// from the bind and a [`LodBand`] as it is taken.
+/// from the bind.
 ///
 /// `GeometryLodLevel` is exactly the set of entities bevy selects for. A track belt carries none:
 /// its rung is a fact it owns and rewrites (`track::link_view`), and a band on it would be a second
@@ -506,40 +492,8 @@ fn adapt_bands(
 
 #[cfg(test)]
 mod tests {
-    use bevy::ecs::system::RunSystemOnce;
-
     use super::*;
     use crate::view::ViewFacts;
-
-    /// A new view moves every level to its band there, and a mesh drawn over a level with it. The
-    /// x-ray's marks rely on it: each takes its level's [`LodBand`] once, when it is spawned.
-    #[test]
-    fn a_new_view_moves_a_level_and_the_mesh_drawn_over_it_alike() {
-        let view = |height_px| {
-            let facts = ViewFacts::new(1.0, height_px).expect("a measured view");
-            ViewProfile::of(facts, 1.0)
-        };
-        let levels = GeometryLodLevel::fixture();
-        let band = |level: &GeometryLodLevel, height_px| level.band(view(height_px), false);
-        let at = |height_px| levels.each_ref().map(|level| band(level, height_px));
-        let (before, after) = (at(1080.0), at(2160.0));
-        assert!(before != after, "the view moves the switch");
-        let mut world = World::new();
-        world.insert_resource(view(2160.0));
-        let drawn = [0, 1].map(|index| {
-            let over = world.spawn_empty().id();
-            let mut mesh = world.spawn((levels[index].clone(), before[index].clone()));
-            mesh.clone_components::<LodBand>(over);
-            [mesh.id(), over]
-        });
-        world.run_system_once(adapt_bands).unwrap();
-        for (level, (meshes, band)) in drawn.iter().zip(&after).enumerate() {
-            for mesh in meshes {
-                let held = world.get::<VisibilityRange>(*mesh);
-                assert!(held == Some(band), "level {level}");
-            }
-        }
-    }
 
     /// The tank this client drives draws its source from any distance, every other tank by distance,
     /// and the rule goes with the driving; a player relies on it ([`DrivenTank`]). Mutants: a bind
@@ -552,7 +506,7 @@ mod tests {
         let facts = ViewFacts::new(1.0, 1080.0).expect("a measured view");
         let view = ViewProfile::of(facts, 1.0);
         app.insert_resource(view);
-        let [source, _] = GeometryLodLevel::fixture();
+        let source = GeometryLodLevel::fixture();
         let switch = source.chain().chain().switches(view)[0];
         let tanks = [(); 2].map(|()| app.world_mut().spawn_empty().id());
         for driven in [None, Some(0), Some(1), None] {

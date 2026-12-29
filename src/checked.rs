@@ -2,7 +2,7 @@
 //! label, `Sourced<Positive>`, a number out of its domain is refused by the file's name, the line and
 //! the column ([`crate::provenance::from_shipped_str`]).
 
-use bevy::math::{Vec2, Vec3};
+use bevy::math::{Dir3, Vec2, Vec3};
 use serde::Deserialize;
 
 /// The unit beside each number keeps its making to this file, so one in play has been checked.
@@ -94,6 +94,21 @@ impl TryFrom<(f32, f32, f32)> for Tint {
     }
 }
 
+/// A direction, of any length above zero.
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(try_from = "(f32, f32, f32)")]
+pub(crate) struct Toward(pub(crate) Dir3, ());
+
+impl TryFrom<(f32, f32, f32)> for Toward {
+    type Error = &'static str;
+
+    fn try_from((x, y, z): (f32, f32, f32)) -> Result<Self, Self::Error> {
+        Dir3::from_xyz(x, y, z)
+            .map(|direction| Self(direction, ()))
+            .map_err(|_| "a direction is three finite numbers, not all zero")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +133,8 @@ mod tests {
         assert_eq!(loads::<Span>(&spans), [yes, no, no, no]);
         let tints = ["(0.0, 1.0, 2.0)", "(0.0, -0.1, 0.0)", "(0.0, 0.0, inf)"];
         assert_eq!(loads::<Tint>(&tints), [yes, no, no]);
+        let directions = ["(0.0, -2.0, 0.0)", "(0.0, 0.0, 0.0)", "(0.0, 1.0, NaN)"];
+        assert_eq!(loads::<Toward>(&directions), [yes, no, no]);
 
         let text = "(\n    1.0,\n    (0.0, Unit(\"a scale\")),\n)";
         let error = from_shipped_str::<(f32, Sourced<Positive>)>("numbers.ron", text).unwrap_err();

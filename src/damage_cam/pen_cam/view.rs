@@ -177,18 +177,19 @@ pub(super) fn pose_under(
     pose
 }
 
-/// What the mesh `entity` of a tank of `kind` is: the names of its node chain up to the tank's root
-/// (where `is_root` holds), nearest first; its tier, wearing the material named `material` (its
-/// datablock name); and whether it only stands in for a part ([`proxy_of`]). The one classification
-/// of a tank's mesh, for a view's ([`classify`]) and the live tank's alike.
-pub(super) fn chain_and_tier(
+/// What the view mesh `entity` of a tank of `kind` is: the names of its node chain up to the view's
+/// root (where `is_root` holds), nearest first, its authored material `original` named `material`
+/// (its datablock name),
+/// and its tier; and whether it only stands in for a part ([`proxy_of`]).
+fn classify(
     entity: Entity,
+    original: Handle<StandardMaterial>,
     material: Option<&str>,
     kind: &Kind,
     parents: &Query<&ChildOf>,
     is_root: impl Fn(Entity) -> bool,
     names: &Query<&Name>,
-) -> (Vec<String>, Tier, bool) {
+) -> (ViewMesh, bool) {
     let mut chain = Vec::new();
     for node in std::iter::once(entity).chain(parents.iter_ancestors(entity)) {
         if is_root(node) {
@@ -204,22 +205,6 @@ pub(super) fn chain_and_tier(
     }
     let proxy = chain.iter().any(|name| proxy_of(kind, name).is_some());
     let tier = Tier::of(material, &chain, &kind.sheet().volumes);
-    (chain, tier, proxy)
-}
-
-/// What the view mesh `entity` of a tank of `kind` is: the names of its node chain up to the view's
-/// root (where `is_root` holds), nearest first, its authored material `original` named `material`,
-/// and its tier; and whether it only stands in for a part.
-fn classify(
-    entity: Entity,
-    original: Handle<StandardMaterial>,
-    material: Option<&str>,
-    kind: &Kind,
-    parents: &Query<&ChildOf>,
-    is_root: impl Fn(Entity) -> bool,
-    names: &Query<&Name>,
-) -> (ViewMesh, bool) {
-    let (chain, tier, proxy) = chain_and_tier(entity, material, kind, parents, is_root, names);
     (
         ViewMesh {
             names: chain,
@@ -451,9 +436,10 @@ mod tests {
                 let node = (world.spawn((Name::new(name.to_owned()), ChildOf(root)))).id();
                 let mesh = world.spawn(ChildOf(node)).id();
                 let share = kind.share();
-                let (_, _, proxy) = world
+                let (_, proxy) = world
                     .run_system_once(move |parents: Query<&ChildOf>, names: Query<&Name>| {
-                        chain_and_tier(mesh, None, &share, &parents, |node| node == root, &names)
+                        let (original, is_root) = (Handle::default(), |node| node == root);
+                        classify(mesh, original, None, &share, &parents, is_root, &names)
                     })
                     .unwrap();
                 assert_eq!(proxy, stands_in, "{}: {name}", kind.id());

@@ -1,6 +1,6 @@
 # X in battle, on the tank viewer (#619)
 
-A video game's damage model, game state only. A design, nothing built. Labels: READ (in code or data today), MEASURED,
+A video game's damage model, game state only. A design; landing 1 is built, landing 2 is not. Labels: READ (in code or data today), MEASURED,
 DERIVED (arithmetic here), ASSUMED.
 
 ## The answer
@@ -14,8 +14,7 @@ DERIVED (arithmetic here), ASSUMED.
 4. **Nothing new is sent.** X is for the own tank alone. Of an enemy the player sees what the record of their own hit
    says, as today.
 5. **Cost:** nothing while X is off, one tank whatever the number in the Battle, and no full-screen pass any more.
-6. Two landings, and a third if Yan wants it: **a hit on the own tank shown in the corner while looking through the
-   sight**, where X cannot show it.
+6. Two landings.
 
 ## 1. What X shows
 Picture: `tmp/art/viewer/second/shots/x-crew-tint.jpg` (the page's X with a sample state; Yan tried the page and gave the
@@ -53,11 +52,17 @@ the glass one layer deep; the section with cut faces; colours in `assets/ui/tank
 - **Pieces for any tank, not only the one on view.** Today they are laid when a model lands under `Viewed` and shown by
   the screen's `View` and `Opening`. The laying becomes a component on a tank's root ("drawn as its damage model") that
   the Garage, X, the corner and the kill cam each put on. Panel, card, mouse and motion stay the Garage's.
-- **Laying after the landing.** X is pressed late, when a mesh may wear a coarser level (READ, `geometry_lod.rs`). The
-  pieces take the full meshes from the kind's own model file.
+- **Laying after the landing.** X is pressed late. The tank's own nodes are found again through its scene instance; the
+  mesh a primitive landed with stays its own for good, the coarser levels being siblings (READ, `geometry_lod.rs`).
 - **Glass among smoke.** Veil and glass sort 10 and 20 km nearer than they are (READ, `glass.rs`), fit for a room. In a
-  Battle they would draw over smoke in front of the tank, so they get a bias of a tank's length. The record is drawn
+  Battle they would draw over smoke in front of the tank, so they get 8 and 16 m, more than a tank's half length. The record is drawn
   before the veil: path and fields lie inside the glass.
+
+- **Glass before sunlit ground.** Pale glass was set for the Garage's dark floor. SEEN in the first battle pictures: it
+  reads where the tank's own shadow lies behind it and falls apart over sunlit ground. So a dark backing under the glass
+  dims what is behind the tank by a share, once for each pixel, and leaves what is in the tank alone; the pixel's alpha
+  tells the two apart (`glass.rs`). It is a third layer of the armour's meshes and no pass of its own. Denser glass was
+  the other way: it would grey the crew and the shells.
 
 ## 3. The belts' shadow
 READ: today's X swaps the material of every mesh for one without a shadow. The belts' shadow comes from a hidden ribbon
@@ -74,14 +79,14 @@ now as it passes, and the last hit stays drawn until the next. Once a hit, as Ya
 timing and fields as today, over the new picture.
 
 - **Fields end at the parts by the view's own depth** (`MainPassDepth`, which the player's camera has), no longer by an
-  extra camera's picture. The corner's camera gets the same.
+  extra camera's picture. The corner's camera gets the same with landing 2.
 - **Fields no longer paint the parts they reach.** That trial (`playtest-forks/field-footprints.md`) dates from grey
   parts. On green and blue ones it would lay a second colour over the state, which already says what the hit did.
 - **The fields' teal is close to the crew's green.** The first pictures of landing 1 show both; if they merge, the fields
   change colour, not the crew.
 
-**With X off** nothing opens: Yan accepted that on 18 October, when X took this over from the corner. Section 8 asks
-again for one case, the sight.
+**With X off** nothing opens by itself, in the sight neither: Yan decided so on 18 October, when X took this over from the
+corner, and again on 29 December.
 
 ## 5. What is seen of an enemy
 - X never works on another tank, friend or enemy.
@@ -118,15 +123,15 @@ Nothing was timed for this paper, and I found no figure from a GTX 1650.
 
 | | Tiger | T-34-85 |
 |---|---|---|
-| Pieces, armour twice (veil and glass) | 369 | 254 |
-| Triangles, both layers | 234,000 | 210,000 |
+| Pieces, armour three times (backing, veil and glass) | 499 | 348 |
+| Triangles, all layers | 348,000 | 314,000 |
 | Triangles of the drawn tank that leave the camera, belts included | about 280,000 | about 270,000 |
 
-  Fewer triangles than it replaces, and two see-through layers over the tank's outline. ASSUMED within 0.5 ms of X off;
-  shadows cost the same.
+  Somewhat more triangles than it replaces, in three layers of the shortest shaders there are. ASSUMED within 0.5 ms of X
+  off; shadows cost the same.
 - **While a hit with fields plays** their march through the volume remains, the dearest part left, as today.
 - **The corner:** +4.3 ms p50 on the M4 (MEASURED, same paper) with three cameras; one is left.
-- **The press:** at most 369 entities in one frame, and no pipeline: every material has its warm-up specimen (#462).
+- **The press:** at most 499 entities in one frame, and no pipeline: every material has its warm-up specimen (#462).
 
 To measure on a quiet machine after landing 1: LOW, 30 tanks, X on against X off. Over 0.5 ms at p50 means a wrong
 assumption here, to be found and not tuned away.
@@ -136,15 +141,5 @@ assumption here, to be found and not tuned away.
    view's depth. The old X's dressing goes. Useful alone: both faults noted on #619 are cured, and the cost falls.
 2. **Corner and kill cam on the viewer.** Pieces on the posed copy, section for a stopped round. The rest of section 6
    goes; after it nothing else draws a tank for inspection, which closes #619.
-3. **If Yan says yes: the own hit in the corner, in the sight.** One more kind of turn in a queue that exists.
 
-Neither 1 nor 2 waits for #624 or #565; X takes their shapes when they land.
-
-**The one choice for Yan.** Picture: `tmp/art/viewer/x-battle/in-sight.jpg` (a mock-up).
-*Your tank is hit while you look through the sight, where X cannot show it. Should the corner open by itself for a few
-seconds and show what the hit did?*
-- **Yes, in the sight only (what I would take).** The corner lies mostly over the sight's black surround, and leaving the
-  sight to press X costs the shot. Only for a hit that took HP. It shares the slot of the own hits on others; the newest
-  shows.
-- **No, as it is.** Nothing appears that was not asked for: that is how the own tank left the corner in October. And no
-  frame costs more while under fire.
+Neither waits for #624 or #565; X takes their shapes when they land.

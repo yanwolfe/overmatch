@@ -643,11 +643,11 @@ impl Plan {
         }
     }
 
-    /// The victim glass with no record: `boxes` over the tank `shapes` poses, and no round — no
+    /// The x-ray with no record: `boxes` over the tank `shapes` poses, and no round — no
     /// line, crossing, bounce or cone.
     pub fn bare(shapes: &TankShapes, boxes: Vec<BoxPlan>) -> Self {
         Self {
-            kind: CornerKind::Victim,
+            kind: CornerKind::Glass,
             verdict: None,
             calibre: 0.0,
             body: None,

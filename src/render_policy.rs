@@ -236,9 +236,9 @@ impl VisualScope {
         shadow: ShadowRole::Neither,
     };
 
-    /// Invisible caster geometry standing in for something too expensive to cast: no camera draws
-    /// it, every light sees it. Overrides an ancestor's channel, so a proxy parented under a tank
-    /// body stays a caster whichever view the player is in.
+    /// No camera draws it, every light sees it: what stands in for something too expensive to cast,
+    /// and a tank's own model while its damage model is drawn in its place. Overrides an ancestor's
+    /// channel, so a proxy parented under a tank body stays a caster whichever view the player is in.
     pub(crate) const SHADOW_PROXY: Self = Self {
         channel: Some(Channel::ShadowOnly),
         shadow: ShadowRole::CastOnly,

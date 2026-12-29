@@ -1,22 +1,21 @@
 //! The game's damage-model view, game state only.
 //!
 //! The damage camera's specimens for the warm-up ([`crate::warm_up`]): one of every pipeline the
-//! x-ray, the corner and the kill cam's lesson draw with. Three things choose a mesh's pipeline,
+//! corner, the kill cam's lesson and the x-ray's record draw with; the tank the x-ray shows is the
+//! tank viewer's (`crate::tank_viewer::damage_model`). Three things choose a mesh's pipeline,
 //! and each is the live draw's:
 //!
 //! - its camera's view key: the player's camera draws its own specimens, and the inset's and the
 //!   masks' cameras are built by the functions that build the live ones ([`stage::inset_camera`],
 //!   [`look::mask_camera`]), in each projection a frame gives them ([`View`]);
-//! - its vertex layout: a mesh of each layout in the tank's view glb, a stowed shell, the shoes as
-//!   a belt repeats them at each level of detail, the rounds' meshes, and the shapes the stage
-//!   makes itself;
+//! - its vertex layout: a mesh of each layout in the tank's view glb, a stowed shell, the rounds'
+//!   meshes, and the shapes the stage makes itself;
 //! - its material's type, blend and key: materials made by the functions that dress the live views.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::render::storage::ShaderBuffer;
 
-use super::look::{self, BeltLook, BeltLookMaterial, LookMaterial, MaskSet};
+use super::look::{self, LookMaterial, MaskSet};
 use super::material::{GlowMaterial, OutlineMaterial, SliceMaterial, SliceParams};
 use super::potency::Potency;
 use super::stage;
@@ -24,13 +23,12 @@ use super::timeline::CornerKind;
 use crate::battle_mode::Lineup;
 use crate::damage_cam::shapes::shell_meshes;
 use crate::render_policy::{CameraProfile, VisualScope};
-use crate::track::belt_draw;
 use crate::warm_up::{self, Authored};
 
 /// The cameras the damage camera draws with, each compiling pipelines of its own.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum View {
-    /// The player's camera: the x-ray and the kill cam's lesson.
+    /// The player's camera: the kill cam's lesson and the x-ray's record.
     Player,
     /// The corner's inset camera in perspective: every frame but the slice.
     Corner,
@@ -71,8 +69,6 @@ struct Sources {
     authored: Vec<Authored>,
     /// The rounds' scenes, likewise.
     rounds: Vec<Authored>,
-    /// The tanks' track shoes, one of each layout and material.
-    shoes: Vec<Mesh>,
 }
 
 impl Sources {
@@ -90,13 +86,11 @@ impl Sources {
 pub(super) struct Stores<'w> {
     images: ResMut<'w, Assets<Image>>,
     meshes: ResMut<'w, Assets<Mesh>>,
-    buffers: ResMut<'w, Assets<ShaderBuffer>>,
     standard: ResMut<'w, Assets<StandardMaterial>>,
     glows: ResMut<'w, Assets<GlowMaterial>>,
     outlines: ResMut<'w, Assets<OutlineMaterial>>,
     slices: ResMut<'w, Assets<SliceMaterial>>,
     looks: ResMut<'w, Assets<LookMaterial>>,
-    belts: ResMut<'w, Assets<BeltLookMaterial>>,
 }
 
 /// Put the damage camera's specimens under the warm-up's rig, and the cameras that draw those the
@@ -109,12 +103,10 @@ pub(super) fn show_specimens(
     mut commands: Commands,
 ) {
     let meshes = &stores.meshes;
-    let shoes = glbs.shoes(meshes).into_iter().map(|(shoe, _)| shoe);
     let mut sources = Sources {
         tank: glbs.tank_layouts(meshes),
         authored: glbs.tank(meshes),
         rounds: glbs.rounds(meshes),
-        shoes: shoes.collect(),
     };
     // Every shell's mesh is of one layout; a lineup of belt-fed guns has none.
     let shell = (lineup.kinds()).find_map(|kind| shell_meshes(kind.body().stowed()).next());
@@ -195,26 +187,10 @@ fn draw(commands: &mut Commands, rig: Entity, sources: &Sources, stores: &mut St
         bench.show(&View::PICTURES, &mesh, &glow);
     }
     let potency = Potency::of_crew_face(1.0);
-    let volume = look::volume(&potency, &masks, CornerKind::Victim, None);
+    let volume = look::volume(&potency, Some(&masks), CornerKind::Glass, None);
     let volume = stores.looks.add(volume);
     let bounds = stores.meshes.add(Cuboid::default());
     bench.show(&View::PICTURES, &bounds, &volume);
-
-    // A live belt, a body mesh of the x-ray's.
-    for shoe in &sources.shoes {
-        let (belt, table) = belt_draw::specimen(shoe, &mut stores.buffers);
-        let belt = stores.meshes.add(belt);
-        let [body, ..] = look::surfaces(&masks);
-        for (view, base) in [(View::Player, body), (View::Mask, look::hull_mask(&masks))] {
-            let material = stores.belts.add(BeltLookMaterial {
-                base,
-                extension: BeltLook {
-                    table: table.clone(),
-                },
-            });
-            bench.show(&[view], &belt, &material);
-        }
-    }
 }
 
 /// Where the specimens are laid out: a group for each view.
@@ -276,14 +252,13 @@ pub(super) mod tests {
             .or_else(|| Pipeline::of::<OutlineMaterial>(world, entity))
             .or_else(|| Pipeline::of::<SliceMaterial>(world, entity))
             .or_else(|| Pipeline::of::<LookMaterial>(world, entity))
-            .or_else(|| Pipeline::of::<BeltLookMaterial>(world, entity))
             .or_else(|| Pipeline::of::<StandardMaterial>(world, entity))
             .expect("the damage camera draws a material with no specimen: add it to `warm::draw`")
     }
 
-    /// The real [`draw`] over a tank and a shoe that are each `tank`, and a `round`, all in a default
-    /// material, and a shell of the fixture kind's racks, its scopes and profiles resolved; the
-    /// player's camera stands beside it.
+    /// The real [`draw`] over a tank that is `tank` and a `round`, both in a default material, and a
+    /// shell of the fixture kind's racks, its scopes and profiles resolved; the player's camera stands
+    /// beside it.
     fn bench(tank: &Mesh, round: &Mesh) -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -293,15 +268,12 @@ pub(super) mod tests {
         ))
         .init_asset::<Image>()
         .init_asset::<Mesh>()
-        .init_asset::<ShaderBuffer>()
         .init_asset::<StandardMaterial>()
         .init_asset::<GlowMaterial>()
         .init_asset::<OutlineMaterial>()
         .init_asset::<SliceMaterial>()
-        .init_asset::<LookMaterial>()
-        .init_asset::<BeltLookMaterial>();
+        .init_asset::<LookMaterial>();
         let world = app.world_mut();
-        let shoes = vec![tank.clone()];
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         let (tank, round) = (meshes.add(tank.clone()), meshes.add(round.clone()));
         let material = world
@@ -315,7 +287,6 @@ pub(super) mod tests {
             tank: vec![tank.clone()],
             authored: vec![authored(tank)],
             rounds: vec![authored(round)],
-            shoes,
         };
         world
             .run_system_once(move |mut commands: Commands, mut stores: Stores| {
@@ -355,8 +326,8 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// Everything [`draw`]'s cameras draw of its specimens when every mesh of the tank and its shoe
-    /// is `tank` and the round's is `round`, in a default material, beside a stowed shell.
+    /// Everything [`draw`]'s cameras draw of its specimens when every mesh of the tank is `tank` and
+    /// the round's is `round`, in a default material, beside a stowed shell.
     pub fn warmed(tank: &Mesh, round: &Mesh) -> HashSet<Drawn> {
         let mut app = bench(tank, round);
         let world = app.world_mut();

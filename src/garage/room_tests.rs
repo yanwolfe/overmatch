@@ -83,6 +83,7 @@ fn garage_app() -> App {
             crate::kind::look::plugin,
             warm_up::glbs::plugin,
             crate::ui_font::plugin,
+            crate::tank_viewer::damage_model,
             super::plugin,
         ))
         .insert_resource(lineup)
@@ -1140,7 +1141,7 @@ fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it
             let node = &geometry.nodes[node];
             let (whole, volume) = sheet.volume_on(&node.name).expect("a round meets volumes");
             let Some(component) = volume.component() else {
-                pieces += 2 * node.primitives.len(); // The glass, and the veil before it.
+                pieces += 3 * node.primitives.len(); // The glass, its veil and its backing.
                 continue;
             };
             pieces += node.primitives.len();

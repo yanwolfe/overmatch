@@ -39,8 +39,8 @@
 //! The rejected adapter is custom instancing (bevy 0.20.1's `custom_shader_instancing` example):
 //! it queues its own phase item with its own pipeline, so it would have to rebuild, for the shoe,
 //! what the material pipeline already gives every mesh — the bindless `StandardMaterial` bind
-//! group, the opaque, prepass and shadow phases, visibility, and the x-ray's look and mask
-//! materials. The repeated mesh costs a shoe's vertices once per link in GPU memory instead.
+//! group, the opaque, prepass and shadow phases, and visibility. The repeated mesh costs a shoe's
+//! vertices once per link in GPU memory instead.
 //!
 //! # What the repeated meshes cost, and when they are built
 //!
