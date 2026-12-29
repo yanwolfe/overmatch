@@ -276,8 +276,8 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
     let of_next = fract(turn * 7.0) < cloud.toward_next;
     let light_frame = cloud.frame + select(0.0, 1.0, of_next);
     let light_grown = select(cloud.grown, cloud.next_grown, of_next);
-    // Read here, before anything is conditional: Mesa's software renderer (25.2.8), which draws the hosted
-    // pictures, hands pixels at a triangle's edge a wrong value of a uniform that is first read in the loop.
+    // Read here and not in the loop, where Mesa's software renderer (25.2.8), which draws the hosted pictures,
+    // hands pixels at a triangle's edge a wrong smoke colour (MEASURED; every other value came right).
     let smoke_is = cloud.smoke;
     let soil_is = cloud.soil;
 
