@@ -26,6 +26,7 @@ use bevy::prelude::*;
 
 // Shared with the gun's sound (`sfx::gun`): a late shot brings both or neither.
 use crate::ballistics::{FireShell, STALE_FIRE_S};
+use crate::ground_types::LyingSoil;
 use crate::guns::{CoreSprite, GroundBlast};
 use crate::sky::{GroundLight, Sky};
 use crate::tank::{TankRoot, Weapon, WeaponIndex};
@@ -1385,7 +1386,13 @@ mod tests {
     fn wet_ground_lifts_less_dust_and_darker() {
         let shot = |wetness: f32| {
             let mut app = harness_ground(0.0);
-            app.insert_resource(crate::track_prints::PrintDepths::damp(wetness, 0.4));
+            let mut table = app
+                .world_mut()
+                .resource_mut::<crate::ground_types::GroundTypes>();
+            for ground in table.types.values_mut() {
+                ground.dust.damp_albedo.value = 0.4;
+            }
+            app.insert_resource(crate::track_prints::PrintDepths::unpainted().damp(wetness));
             cannon(&mut app, 0.0);
             let puffs = dust_puffs(&mut app);
             let light = puffs.first().map(|&(puff, ..)| puff_soil(&mut app, puff).1);
@@ -1467,11 +1474,13 @@ mod tests {
     #[test]
     fn each_puff_is_its_grounds_soil_lit_as_the_ground_is() {
         let light = Sky::default().level_ground_light().lux / std::f32::consts::PI;
-        let packs = crate::terrain_surface::surface().packs();
-        for (mask, pack) in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z]
+        let table = crate::ground_types::GroundTypes::load_shipped();
+        let grounds = crate::terrain_surface::surface().grounds();
+        for (mask, ground) in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z]
             .into_iter()
-            .zip(packs)
+            .zip(grounds)
         {
+            let soil = table.get(ground).dust.soil().albedo;
             let mut app = harness_ground(0.0);
             app.insert_resource(crate::track_prints::PrintDepths::painted_everywhere(mask));
             cannon(&mut app, 0.0);
@@ -1479,11 +1488,7 @@ mod tests {
             assert!(!puffs.is_empty());
             for (puff, _, _) in puffs {
                 let (texel, lit) = puff_soil(&mut app, puff);
-                assert_eq!(
-                    texel,
-                    stored_linear(pack.soil()),
-                    "the puff is the ground's soil"
-                );
+                assert_eq!(texel, stored_linear(soil), "the puff is the ground's soil");
                 assert!(
                     (lit / light - 1.0).abs() < 1e-4,
                     "lit at {lit}, the ground at {light}"
