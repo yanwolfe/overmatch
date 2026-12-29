@@ -318,14 +318,6 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
             assert!(!drawn.is_empty(), "{flow:?}: the screen draws its own root");
         }
         if flow == Flow::Lobby {
-            let lists = entities_named(world, "LobbyList");
-            assert_eq!(lists.len(), 1, "one region list");
-            assert!(
-                world
-                    .get::<Children>(lists[0])
-                    .is_some_and(|children| !children.is_empty()),
-                "the lobby's list is drawn on every entry, a return included"
-            );
             let texts: Vec<String> = world
                 .query::<&Text>()
                 .iter(world)

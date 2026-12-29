@@ -224,9 +224,9 @@ pub(super) fn install(app: &mut App, api: &str) {
                 )
                     .chain(),
                 (
-                    lobby_ui::refresh_tank,
                     lobby_ui::refresh_list,
-                    lobby_ui::refresh_strip,
+                    lobby_ui::refresh_join,
+                    lobby_ui::light_rows,
                 )
                     .after(poll_ticket)
                     .run_if(in_state(Flow::Lobby)),
@@ -361,31 +361,6 @@ pub(super) fn try_join(world: &mut World, ids: &[&str]) -> bool {
         lobby.join(world.resource::<WorkerLink>(), now);
         lobby.flow.busy()
     })
-}
-
-/// Fixture pointer: no window or renderer is needed to deliver an observer event.
-#[cfg(test)]
-fn primary_click(entity: Entity) -> PointerClick {
-    use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::backend::HitData;
-    use bevy::picking::pointer::{Location, PointerId};
-    PointerClick {
-        entity,
-        pointer: Pointer::new(
-            PointerId::Mouse,
-            Location {
-                target: NormalizedRenderTarget::None {
-                    width: 1,
-                    height: 1,
-                },
-                position: Vec2::ZERO,
-            },
-        ),
-        button: PointerButton::Primary,
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-        duration: std::time::Duration::ZERO,
-        count: 1,
-    }
 }
 
 /// Test seam: what the lobby says of why the last join failed, if it did.

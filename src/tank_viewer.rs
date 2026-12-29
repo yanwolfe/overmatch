@@ -34,7 +34,7 @@ mod pointing;
 mod section;
 mod stowage;
 
-pub(crate) use card::card;
+pub(crate) use card::{card, cross, fact};
 use inside::Insides;
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;
