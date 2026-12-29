@@ -5,14 +5,14 @@
 // Runs the pour of `?pour=<name>` twice: once in the box at its largest, to learn how much of it the cloud
 // fills at each moment, then filmed in a box no wider than that. Posts the blocks and what `make.py`
 // must know of them.
-import { card, box, film, bytes } from "./fluid.js";
-
 const send = (name, body) => fetch(`/film/${name}`, { method: "POST", body });
 const fail = (error) => send("fault", `${error?.stack ?? error}`);
 addEventListener("unhandledrejection", ({ reason }) => fail(reason));
 addEventListener("error", ({ message }) => fail(message));
 
-const { CELLS, CELL_M, FILM, SEEN, step, air, clods } =
+// Only now, so that a script that does not even load is a fault told too.
+const { card, box, film, bytes } = await import("./fluid.js");
+const { CELLS, CELL_M, FACE, FILM, SEEN, step, air, clods } =
     await import(`./${new URLSearchParams(location.search).get("pour")}.js`);
 const { device, name } = await card();
 const { voxels, across, times, size, foot, at, thickest, brightest } = FILM;
@@ -22,7 +22,7 @@ const thrown = clods();
 // `now` holds a frame's thickness and glow at its moment, `next` those of the moment after, in the same
 // box: the game blends the two, so both must lie in one place.
 async function run(sizes) {
-    const gas = box(device, CELLS, CELL_M, thrown);
+    const gas = box(device, CELLS, CELL_M, FACE, thrown);
     const now = film(device, voxels, across, down), next = film(device, voxels, across, down);
     const frame = (share) => ({
         size: size.map((side) => side * share),

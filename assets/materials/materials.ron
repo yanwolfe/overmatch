@@ -27,6 +27,10 @@
 // per metre of chord (the §13.2 field value), i.e. it resists as `factor / 1000` of the reference
 // force at every speed. Declared, never inferred from facts or from a fill fraction.
 //
+// `feedback.thrown` = what a burst throws off a face of it beside the flash: `dust`, the share of the
+// dust the cloud has room for, in the powder colour; `chips`, the share of the chips, in the exposed
+// colour; `chip_length`, how many times as long as wide one is. Optional: absent, the flash is all.
+//
 // `facts` = the material facts of a structural metal (density kg/m³, flow strength Pa at large
 // strain, Young's modulus Pa, Poisson's ratio). `None` where no row is sourced; non-metals
 // (ammunition, rubber, engine block) never carry facts. Facts on an `Effective` entry are recorded
@@ -423,6 +427,11 @@
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
+                thrown: Some((
+                    dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
+                    chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
+                )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
             friction: Some((0.5, Unknown("ASSUMED, no source read: one side's value (wood on brick
@@ -546,6 +555,11 @@
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
+                thrown: Some((
+                    dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
+                    chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
+                )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
             friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
@@ -595,6 +609,11 @@
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
+                thrown: Some((
+                    dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
+                    chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
+                )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
             friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
@@ -638,6 +657,11 @@
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
+                thrown: Some((
+                    dust: (0.3, Taste("material contact and fracture effects: wood splinters, and gives little dust")),
+                    chips: (0.6, Taste("material contact and fracture effects: fewer than a brick wall")),
+                    chip_length: (6.0, Taste("material contact and fracture effects: long splinters")),
+                )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
             friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
@@ -693,6 +717,11 @@
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.4, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 sparks: (false, Taste("material contact and fracture effects: ASSUMED: provisional contact-spark emission for this substance")),
+                thrown: Some((
+                    dust: (1.0, Taste("material contact and fracture effects: a brick wall gives the whole cloud of dust")),
+                    chips: (1.0, Taste("material contact and fracture effects: short lumps, all there are")),
+                    chip_length: (1.0, Taste("material contact and fracture effects: round lumps")),
+                )),
             ),
             debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
             friction: Some((0.65, Unknown("CLAIMED, not read in full: brick sliding on brick,

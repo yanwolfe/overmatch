@@ -1656,6 +1656,16 @@ pub(crate) enum Decision {
 }
 
 impl Decision {
+    /// The face the round met, where it met one.
+    pub(crate) fn face(&self) -> Option<super::BurstFace> {
+        let (normal, feedback) = match self {
+            Self::Clear { .. } => return None,
+            Self::Bounce(bounce) => (bounce.normal, bounce.feedback),
+            Self::Bite(bite) => (bite.normal, bite.feedback),
+        };
+        Some(super::BurstFace { normal, feedback })
+    }
+
     /// The straight stretches the round's axis flies following this decision, in order, ending
     /// where the next one starts or where it came to rest — what the witness pass intersects
     /// ([`super::wound`]). A skid's stretch ends where its axis turns.
@@ -1885,12 +1895,23 @@ pub(crate) struct ResolveContext<'a, 'w, 's> {
     pub laws: WalkLaws,
 }
 
-/// The game's damage model: the resisting force (N, the force law's dE/dx in J/m) the struck body
-/// puts on `round` at first contact, and the tank that owns it; what an impact fuze reads
-/// ([`super::burst::Fuze::entered`]). The force is the disc mean of the entrance walk's first
-/// occupied encounter, with the crossing's capacity/slope work share and the advance's union law for each
-/// sample's factor ([`super::mechanism::overlap_factor`]), so a rim sample off the body pulls the mean down. `None`
-/// when the flight has no established disc or the walk meets nothing.
+/// The game's damage model: what the struck body tells a round at first contact ([`entry_force`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Entry {
+    /// N, the force law's dE/dx in J/m.
+    pub(crate) force: f64,
+    /// The tank it belongs to.
+    pub(crate) owner: Option<Entity>,
+    pub(crate) face: super::BurstFace,
+}
+
+/// The game's damage model: the resisting force the struck body puts on `round` at first contact;
+/// what an impact fuze reads ([`super::burst::Fuze::entered`]), with whose body and which face it is.
+/// The force is the disc mean of the entrance walk's first occupied encounter, with the crossing's
+/// capacity/slope work share and the advance's union law for each sample's factor
+/// ([`super::mechanism::overlap_factor`]), so a rim sample off the body pulls the mean down. `None` when
+/// the flight has no established disc or the walk meets nothing: faces that cancel out are a miss, as
+/// [`walk::begin`] reads them.
 pub(crate) fn entry_force(
     context: &ResolveContext<'_, '_, '_>,
     not_own: &dyn Fn(Entity) -> bool,
@@ -1898,7 +1919,7 @@ pub(crate) fn entry_force(
     preset: crate::rounds::ContactPreset,
     flight: &Flight,
     contact: f32,
-) -> Result<Option<(f64, Option<Entity>)>, WalkError> {
+) -> Result<Option<Entry>, WalkError> {
     let Some(interior) = &flight.continuation else {
         return Ok(None);
     };
@@ -1917,6 +1938,9 @@ pub(crate) fn entry_force(
         return Ok(None);
     };
     let event = hand_off.read;
+    if event.entry_normal == Vec3::ZERO {
+        return Ok(None);
+    }
     let Some(encounter) = event.encounters.first() else {
         return Ok(None);
     };
@@ -1934,10 +1958,18 @@ pub(crate) fn entry_force(
         .map(|owner| owner.tank());
     let charge =
         event.resistance_charge(entrance.axis, preset, round.body().caliber, &context.laws);
-    Ok(Some((
-        round.resisting_force(flight.speed, factor) * charge,
+    let struck = context.world.volumes.get(event.entrance_volume);
+    let material = struck
+        .expect("the resolved entrance belongs to a gathered volume")
+        .material;
+    Ok(Some(Entry {
+        force: round.resisting_force(flight.speed, factor) * charge,
         owner,
-    )))
+        face: super::BurstFace {
+            normal: event.entry_normal,
+            feedback: material.feedback,
+        },
+    }))
 }
 
 /// Decide one crossing of the union field from first contact, with no consequence applied:

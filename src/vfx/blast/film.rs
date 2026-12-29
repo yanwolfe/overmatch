@@ -1,6 +1,6 @@
-//! The film of a cloud: a fluid simulation baked into small 3D pictures by `scripts/vfx/cloud/make.py`,
-//! and the stamp beside them that says how it lies there. The files are one set: a picture the stamp was
-//! not written with stops the game at start (ADR-0011).
+//! The films of clouds: fluid simulations baked into small 3D pictures by `scripts/vfx/cloud/make.py`,
+//! and the stamp beside each that says how it lies there. A film's files are one set: a picture its stamp
+//! was not written with stops the game at start (ADR-0011).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,17 +17,70 @@ use crate::geometry_lod::certificate::sha256_file;
 
 /// Under the asset root.
 const FOLDER: &str = "vfx/clouds";
-const STAMP: &str = "assets/vfx/clouds/earth.ron";
 const MAKE: &str = "scripts/vfx/cloud/make.py";
-/// The pictures a film is read from, in [`FOLDER`].
-const PICTURES: [&str; 6] = [
-    "earth.filled.ktx2",
-    "earth.glow.ktx2",
-    "earth.high.ktx2",
-    "earth.low.ktx2",
-    "earth.thickness.ktx2",
-    "heaps.ktx2",
-];
+/// A film's own pictures, and the lumps every film is drawn with.
+const PICTURES: [&str; 5] = ["filled", "glow", "high", "low", "thickness"];
+const HEAPS: &str = "heaps.ktx2";
+
+/// What a film shows, by what the simulated burst stood on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pour {
+    /// Level ground. The film's second axis leads away from it.
+    Earth,
+    /// A wall. The film's second axis leads away from it, its third up.
+    Wall,
+}
+
+/// What there is one of for each film is built in this order and indexed by the discriminant.
+const _: () = {
+    let mut place = 0;
+    while place < Pour::ALL.len() {
+        assert!(Pour::ALL[place] as usize == place);
+        place += 1;
+    }
+};
+
+impl Pour {
+    pub(super) const ALL: [Self; 2] = [Self::Earth, Self::Wall];
+
+    /// Its script's name beside [`MAKE`], and what its files' names begin with.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Earth => "earth",
+            Self::Wall => "wall",
+        }
+    }
+
+    /// Resolution: how fast the lumps finer than the film go where the cloud's surface runs away from the
+    /// eye, which draws them out into lines. A wall's cloud is smooth and pale, and shows them soonest; the
+    /// earth's is rough and would only lose its grain.
+    pub(super) fn fine_damped(self) -> f32 {
+        match self {
+            Self::Earth => 0.06,
+            Self::Wall => 0.4,
+        }
+    }
+
+    fn stamp(self) -> &'static str {
+        match self {
+            Self::Earth => include_str!("../../../assets/vfx/clouds/earth.ron"),
+            Self::Wall => include_str!("../../../assets/vfx/clouds/wall.ron"),
+        }
+    }
+
+    /// One of its [`PICTURES`], in [`FOLDER`].
+    fn file(self, picture: &str) -> String {
+        format!("{}.{picture}.ktx2", self.name())
+    }
+
+    /// The files it is read from, in [`FOLDER`], in the order of their names.
+    fn files(self) -> Vec<String> {
+        let mut files = PICTURES.map(|picture| self.file(picture)).to_vec();
+        files.push(HEAPS.into());
+        files.sort();
+        files
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +88,7 @@ pub(super) struct Film {
     /// The sha256 of all that makes the film, by its name beside [`MAKE`].
     #[cfg_attr(not(test), expect(dead_code, reason = "a player has no such files"))]
     made_from: BTreeMap<String, String>,
-    /// The sha256 of each of [`PICTURES`].
+    /// The sha256 of each of [`Pour::files`].
     shipped: BTreeMap<String, String>,
     pub(super) voxels: (u32, u32, u32),
     /// Frames in a row, and rows.
@@ -61,21 +114,26 @@ pub(super) struct Frame {
     pub(super) at_s: f32,
     /// Its box as a share of the largest.
     pub(super) grown: f32,
+    /// Per metre of this frame's own box: half of its smoke is thicker.
+    pub(super) dense: f32,
     /// The part of its box, 0..1, that holds anything.
     pub(super) holds: (Vec3, Vec3),
 }
 
 impl Film {
-    pub(super) fn shipped() -> Self {
-        Self::parse(include_str!("../../../assets/vfx/clouds/earth.ron"))
-            .unwrap_or_else(|error| panic!("{STAMP}: {error}; make the film anew with {MAKE}"))
+    pub(super) fn shipped(pour: Pour) -> Self {
+        Self::parse(pour).unwrap_or_else(|error| {
+            let name = pour.name();
+            panic!("{FOLDER}/{name}.ron: {error}; make the film anew with {MAKE} {name}")
+        })
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
-        let film: Self = ron::de::from_str(text).map_err(|error| error.to_string())?;
-        if !film.shipped.keys().map(String::as_str).eq(PICTURES) {
+    fn parse(pour: Pour) -> Result<Self, String> {
+        let film: Self = ron::de::from_str(pour.stamp()).map_err(|error| error.to_string())?;
+        let files = pour.files();
+        if !film.shipped.keys().eq(&files) {
             return Err(format!(
-                "shipped: the game reads {PICTURES:?}, no fewer and no others"
+                "shipped: the game reads {files:?}, no fewer and no others"
             ));
         }
         let frames = &film.frames;
@@ -90,6 +148,10 @@ impl Film {
             .chain([film.thickest, film.brightest]);
         if !values.all(|value| value.is_finite() && value > 0.0) {
             return Err("a size or a full value is not a positive number".into());
+        }
+        // The first may hold nothing but fire.
+        if !(frames.iter()).all(|frame| frame.dense.is_finite() && frame.dense >= 0.0) {
+            return Err("frames: a `dense` is not a number from 0 up".into());
         }
         Ok(film)
     }
@@ -111,30 +173,36 @@ impl Film {
                 .unwrap_or_else(|error| panic!("{}: cannot be read: {error}", file.display()));
             assert!(
                 found == *written,
-                "{}: not the file {STAMP} was written with; hydrate it with git lfs pull, or make the \
-                 film anew with {MAKE}",
+                "{}: not the file its film's stamp was written with; hydrate it with git lfs pull, or \
+                 make the film anew with {MAKE}",
                 file.display()
             );
         }
     }
 }
 
-/// The film's pictures, on their way to the graphics card.
+/// The films' pictures, on their way to the graphics card.
 #[derive(Resource, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub(super) struct Pictures {
+    /// Beside [`Pour::ALL`].
+    pub(super) films: [FilmPictures; Pour::ALL.len()],
+    pub(super) heaps: Handle<Image>,
+}
+
+#[derive(Clone)]
+pub(super) struct FilmPictures {
     pub(super) thickness: Handle<Image>,
     pub(super) glow: Handle<Image>,
     pub(super) light_high: Handle<Image>,
     pub(super) light_low: Handle<Image>,
     pub(super) filled: Handle<Image>,
-    pub(super) heaps: Handle<Image>,
 }
 
 impl Pictures {
     /// Ask for them, and make the warm-up wait.
     pub(super) fn load(assets: &AssetServer, required: &mut PresentationLoads) -> Self {
-        let [filled, glow, light_high, light_low, thickness, heaps] = PICTURES.map(|name| {
+        let mut ask = |name: String| {
             let path = format!("{FOLDER}/{name}");
             let picture: Handle<Image> = assets
                 .load_builder()
@@ -145,14 +213,21 @@ impl Pictures {
                 .load(path.clone());
             required.0.push((path, picture.clone().untyped()));
             picture
+        };
+        let films = Pour::ALL.map(|pour| {
+            let [filled, glow, light_high, light_low, thickness] =
+                PICTURES.map(|picture| ask(pour.file(picture)));
+            FilmPictures {
+                thickness,
+                glow,
+                light_high,
+                light_low,
+                filled,
+            }
         });
         Self {
-            thickness,
-            glow,
-            light_high,
-            light_low,
-            filled,
-            heaps,
+            films,
+            heaps: ask(HEAPS.into()),
         }
     }
 }
@@ -164,13 +239,15 @@ mod tests {
     /// The film shown is the one its stamp names, made by the scripts as they stand: a picture or a script
     /// changed alone is found here, before a player's game stops over it.
     #[test]
-    fn the_film_is_the_one_its_stamp_was_written_with() {
-        let film = Film::shipped();
-        film.verify(&crate::assets::asset_root());
+    fn a_film_is_the_one_its_stamp_was_written_with() {
         let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join(MAKE);
-        for (name, written) in &film.made_from {
-            let found = sha256_file(&scripts.with_file_name(name)).unwrap();
-            assert_eq!(found, *written, "{name}: run {MAKE} earth");
+        for pour in Pour::ALL {
+            let film = Film::shipped(pour);
+            film.verify(&crate::assets::asset_root());
+            for (name, written) in &film.made_from {
+                let found = sha256_file(&scripts.with_file_name(name)).unwrap();
+                assert_eq!(found, *written, "{name}: run {MAKE} {}", pour.name());
+            }
         }
     }
 
@@ -178,14 +255,15 @@ mod tests {
     /// frames whose thickness one picture holds, and past the end it rests on the last pair.
     #[test]
     fn every_moment_lies_between_two_frames() {
-        let film = Film::shipped();
-        let last = film.frames.len() - 1;
-        for (i, two) in film.frames.windows(2).enumerate() {
-            assert_eq!(film.at(two[0].at_s), (i, 0.0));
-            let (frame, on) = film.at(0.5 * (two[0].at_s + two[1].at_s));
-            assert_eq!(frame, i);
-            assert!((on - 0.5).abs() < 1e-3);
+        for film in Pour::ALL.map(Film::shipped) {
+            let last = film.frames.len() - 1;
+            for (i, two) in film.frames.windows(2).enumerate() {
+                assert_eq!(film.at(two[0].at_s), (i, 0.0));
+                let (frame, on) = film.at(0.5 * (two[0].at_s + two[1].at_s));
+                assert_eq!(frame, i);
+                assert!((on - 0.5).abs() < 1e-3);
+            }
+            assert_eq!(film.at(film.frames[last].at_s * 2.0), (last - 1, 1.0));
         }
-        assert_eq!(film.at(film.frames[last].at_s * 2.0), (last - 1, 1.0));
     }
 }

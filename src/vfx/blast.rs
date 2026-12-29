@@ -1,13 +1,16 @@
 //! The game's visual effects: what a blast throws, and the flash of a burst. View only (ADR-0014).
 //!
-//! A blast is thrown once, by [`Blaster::throw`] or by a [`ShellBurst`], and never written again: all
-//! that is drawn of it follows from its age ([`draw`]). `assets/vfx/blast.ron` states one of size 1; its
-//! size is the cube root of its energy over the reference. A length grows with the size, a time and a
-//! speed with its root, light with its square, and nothing with the viewer's distance (ADR-0023). Only
-//! the splinters of a flash and the life of its glow are the same at every size.
+//! A blast is thrown once, by a strike on the ground ([`Blaster::throw`]) or by a [`ShellBurst`], and
+//! never written again: all that is drawn of it follows from its age ([`draw`]). `assets/vfx/blast.ron`
+//! states one of size 1; its size is the cube root of its energy over the reference. A length grows with
+//! the size, a time and a speed with its root, light with its square, and nothing with the viewer's
+//! distance (ADR-0023). Only the splinters of a flash and the life of its glow are the same at every size.
 //!
 //! What pushes the earth: the filler along the ground's normal, the round's own energy along the normal
 //! and, by the cosine of its angle to the ground, onward. So a flat solid shot throws its earth forward.
+//!
+//! A burst on hard matter throws what the substance states ([`ThrownOff`]): its dust in the shell's soot,
+//! and its chips. One that states nothing gives the flash alone. How the matter breaks is not drawn here.
 
 use std::collections::VecDeque;
 use std::sync::LazyLock;
@@ -16,11 +19,13 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
-use crate::ballistics::ShellBurst;
+use crate::ballistics::{BurstFace, ShellBurst};
+use crate::substances::ThrownOff;
 use crate::terrain_grid::HeightGrid;
 
 use super::ViewRng;
-use look::look;
+use film::Pour;
+use look::{ClodLook, look};
 
 mod draw;
 mod film;
@@ -31,6 +36,10 @@ const MOST_CLOUDS: usize = 16;
 /// Resolution: how far toward the sun a hill is looked for that hides it, m: a farther one would have to
 /// stand 900 m over the blast at the sun's 17°.
 const HILLS_M: f32 = 3000.0;
+/// Resolution: two films stand for every slope. A face within this of level, degrees, takes the one poured
+/// on the ground, laid into it; a steeper one the wall's, upright. From behind, the wall's shows its flat
+/// back at 0 and 8° and no longer at 20° (seen on the design's page); our roofs are steeper.
+const LEVEL_DEG: f32 = 20.0;
 /// Resolution: how long a clod's flight is followed for its landing, s.
 const LONGEST_FLIGHT_S: f32 = 9.0;
 
@@ -54,24 +63,29 @@ struct Blast {
 }
 
 enum Kind {
-    Earth(Earth),
+    Cloud(Filmed),
     Flash,
 }
 
-/// The cloud over a contact with the ground.
-struct Earth {
-    /// Its box's axes: two in the ground, one way or the other round, and the way it is thrown.
+/// A cloud, shown from the film of a pour.
+struct Filmed {
+    pour: Pour,
+    /// Its box's axes: the second leads away from what was struck, the way it is thrown. One way or the
+    /// other round.
     axes: Mat3,
+    /// The way its body goes, unit, by which its shade stands, and how high over the ground it starts, m.
+    rises: Vec3,
+    above: f32,
     /// The share of its push that burns.
     burns: f32,
-    /// The colour of the soil it lifts, linear, and how much of that the ground gives up, 0..1.
+    /// The colour of what the film calls soil, linear, and how much of that there is, 0..1.
     soil: Vec3,
     lifted: f32,
     /// How much of the sun reaches it past the hills.
     sunlit: f32,
 }
 
-/// One clod of earth or one glowing thing, as `blast_bits.wesl` reads it.
+/// One clod or chip, or one glowing thing, as `blast_bits.wesl` reads it.
 #[derive(Clone, Copy, Debug, ShaderType)]
 struct Bit {
     start: Vec3,
@@ -80,13 +94,22 @@ struct Bit {
     velocity: Vec3,
     /// What the air takes of its speed, per second.
     drag: f32,
-    /// A clod's share of the soil's colour; what a glowing bit sends the eye, cd/m².
+    /// A clod's own, linear; what a glowing bit sends the eye, cd/m².
     colour: Vec3,
     /// When a clod lands or a glowing bit has burnt out, s.
     ends_s: f32,
+    /// How much farther than its width it reaches from its middle, m, across the way it leaves, and how
+    /// fast it tumbles end over end, rad/s.
+    along: Vec3,
+    tumbles: f32,
 }
 
 impl Bit {
+    /// The radius of a round one that shows as much.
+    fn radius(&self) -> f32 {
+        (self.size * (self.size + self.along.length())).sqrt()
+    }
+
     /// Where it is, `age` seconds after it was thrown: the air slows it in proportion to its speed. The
     /// shader's `flight` is the same law.
     fn at(&self, age: f32) -> Vec3 {
@@ -166,39 +189,127 @@ pub(super) struct Blaster<'w> {
 }
 
 impl Blaster<'_> {
+    /// What a strike throws off the ground.
     pub(super) fn throw(&mut self, contact: &Contact, dice: &mut ViewRng) {
         let (burns, size, way) = contact.push();
-        let ground = |xz: Vec2| match &self.ground {
-            Some(grid) => grid.height_at(xz.x, xz.y),
-            None => contact.at.y,
+        let soil = Color::srgb_from_array(contact.soil_srgb).to_linear();
+        let soil = soil.to_vec3() * contact.damp_albedo * look().burst.lumps_shade;
+        let torn = Torn {
+            look: &look().clods,
+            at: contact.at,
+            normal: contact.normal,
+            way,
+            size,
+            share: contact.lifted,
+            longer: 1.0,
+            colour: soil,
         };
-        let mut bits = clods(contact, size, way, &ground, dice);
-        bits.sort_by(|a, b| b.size.total_cmp(&a.size));
-        // One film serves every cloud: turned and mirrored, no two look alike.
-        let turned = Quat::from_rotation_arc(Vec3::Y, contact.normal)
-            * Quat::from_rotation_y(dice.range(0.0, std::f32::consts::TAU));
-        let mirrored = if dice.next_f32() < 0.5 { -1.0 } else { 1.0 };
-        // Resolution: three heights of a cloud, against hills that hide the sun from it.
+        let bits = self.tear(&torn, dice);
+        let cloud = Filmed {
+            pour: Pour::Earth,
+            axes: laid(contact.normal, way, dice),
+            rises: way,
+            above: 0.0,
+            burns,
+            soil,
+            lifted: contact.lifted,
+            sunlit: self.sunlit(contact.at, size),
+        };
+        (self.blasts).add(&self.time, contact.at, size, bits, Kind::Cloud(cloud));
+    }
+
+    /// What a burst throws off a face of hard matter beside its flash.
+    fn throw_off(
+        &mut self,
+        burst: &ShellBurst,
+        face: &BurstFace,
+        thrown: ThrownOff,
+        dice: &mut ViewRng,
+    ) {
+        let (look, at, size) = (look(), burst.position, size_of(burst.blast_j));
+        let normal = *outward(face);
+        let shaded = |linear: [f32; 3]| Vec3::from(linear) * look.burst.lumps_shade;
+        let torn = Torn {
+            look: &look.chips,
+            at,
+            normal,
+            way: normal,
+            size,
+            share: thrown.chips(),
+            longer: thrown.chip_length(),
+            colour: shaded(face.feedback.exposed_linear()),
+        };
+        let bits = self.tear(&torn, dice);
+        let (pour, axes, rises) = if normal.y.abs() > LEVEL_DEG.to_radians().cos() {
+            (Pour::Earth, laid(normal, normal, dice), normal)
+        } else {
+            let axes = upright(normal, dice);
+            (Pour::Wall, axes, (axes.y_axis + Vec3::Y).normalize())
+        };
+        // What the film calls soil is the face's dust as far as it gives any, and soot for the rest.
+        let (own, dust) = (look.burst.smoke_share, thrown.dust());
+        let of_face = dust / (own + (1.0 - own) * dust);
+        let soil = (look.burst.smoke_linear).lerp(shaded(face.feedback.powder_linear()), of_face);
+        let cloud = Filmed {
+            pour,
+            axes,
+            rises,
+            above: (at.y - self.ground(at.xz())).max(0.0),
+            burns: 1.0,
+            soil,
+            lifted: dust,
+            sunlit: self.sunlit(at, size),
+        };
+        (self.blasts).add(&self.time, at, size, bits, Kind::Cloud(cloud));
+    }
+
+    /// The ground's height at `xz`; the top of the flat slab is at 0.
+    fn ground(&self, xz: Vec2) -> f32 {
+        (self.ground.as_ref()).map_or(0.0, |grid| grid.height_at(xz.x, xz.y))
+    }
+
+    /// How much of the sun reaches a cloud of `size` past the hills. Resolution: at three heights of it.
+    fn sunlit(&self, at: Vec3, size: f32) -> f32 {
         let lit = |height: f32| {
-            let from = contact.at + Vec3::Y * height * size;
-            let toward = light().toward_sun;
+            let (from, toward) = (at + Vec3::Y * height * size, light().toward_sun);
             (self.ground.as_ref()).is_none_or(|grid| grid.cast_ray(from, toward, HILLS_M).is_none())
         };
-        let sunlit = [1.0, 4.0, 8.0]
-            .iter()
-            .filter(|height| lit(**height))
-            .count() as f32
-            / 3.0;
-        let soil = Color::srgb_from_array(contact.soil_srgb).to_linear();
-        let kind = Kind::Earth(Earth {
-            axes: Mat3::from_cols(turned * Vec3::X * mirrored, way, turned * Vec3::Z),
-            burns,
-            soil: soil.to_vec3() * contact.damp_albedo * look().earth.lumps_shade,
-            lifted: contact.lifted,
-            sunlit,
-        });
-        self.blasts.add(&self.time, contact.at, size, bits, kind);
+        let heights = [1.0, 4.0, 8.0];
+        heights.iter().filter(|height| lit(**height)).count() as f32 / heights.len() as f32
     }
+
+    /// The lumps big enough to see one by one, the largest first.
+    fn tear(&self, torn: &Torn, dice: &mut ViewRng) -> Vec<Bit> {
+        let mut bits = torn.bits(&|xz| self.ground(xz), dice);
+        bits.sort_by(|a, b| b.radius().total_cmp(&a.radius()));
+        bits
+    }
+}
+
+/// The struck face's normal.
+fn outward(face: &BurstFace) -> Dir3 {
+    Dir3::new(face.normal).expect("the authority's word on a face is checked as it arrives")
+}
+
+/// A film's axes laid into a face that looks along `normal`, its second along `way`. One film serves
+/// every cloud: turned and mirrored, no two look alike.
+fn laid(normal: Vec3, way: Vec3, dice: &mut ViewRng) -> Mat3 {
+    let turned = Quat::from_rotation_arc(Vec3::Y, normal)
+        * Quat::from_rotation_y(dice.range(0.0, std::f32::consts::TAU));
+    Mat3::from_cols(turned * Vec3::X * mirrored(dice), way, turned * Vec3::Z)
+}
+
+/// A film's axes before a face too steep to be laid into: the second level and away from it, the third up,
+/// since the film falls and rises along that one. It leans a little, and is mirrored.
+fn upright(normal: Vec3, dice: &mut ViewRng) -> Mat3 {
+    let out = normal.with_y(0.0).normalize();
+    let lean = dice.range(-1.0, 1.0) * look().wall.leans_rad;
+    let up = Quat::from_axis_angle(out, lean) * Vec3::Y;
+    Mat3::from_cols(up.cross(out) * mirrored(dice), out, up)
+}
+
+fn mirrored(dice: &mut ViewRng) -> f32 {
+    if dice.next_f32() < 0.5 { -1.0 } else { 1.0 }
 }
 
 impl Blasts {
@@ -210,9 +321,9 @@ impl Blasts {
         bits: Vec<Bit>,
         kind: Kind,
     ) -> u64 {
-        if matches!(kind, Kind::Earth(_)) {
+        if matches!(kind, Kind::Cloud(_)) {
             let mut standing = (self.live.iter().enumerate())
-                .filter(|(_, blast)| matches!(blast.kind, Kind::Earth(_)));
+                .filter(|(_, blast)| matches!(blast.kind, Kind::Cloud(_)));
             if let Some((oldest, _)) = standing.nth_back(MOST_CLOUDS - 1) {
                 self.live.remove(oldest);
             }
@@ -255,63 +366,88 @@ impl Blast {
 
     /// How long it shows, s.
     fn stands_s(&self) -> f32 {
-        let stands_s = match self.kind {
-            Kind::Earth(_) => look().earth.stands_s,
+        let stands_s = match &self.kind {
+            Kind::Cloud(cloud) => look().stands(cloud.pour).0,
             Kind::Flash => look().flash.ends_s,
         };
         stands_s * self.size.sqrt()
     }
 }
 
-/// The lumps big enough to see one by one: they leave in fingers, each a string of all sizes.
-fn clods(
-    contact: &Contact,
-    size: f32,
+/// What is torn off a face in lumps: clods of earth, or chips.
+struct Torn<'a> {
+    look: &'a ClodLook,
+    at: Vec3,
+    normal: Vec3,
+    /// The way the push goes.
     way: Vec3,
-    ground: &impl Fn(Vec2) -> f32,
-    dice: &mut ViewRng,
-) -> Vec<Bit> {
-    let look = &look().clods;
-    let faster = size.sqrt();
-    // What was thrown straight up goes the way the push went.
-    let leaning = way / way.dot(contact.normal) - contact.normal;
-    let ground_up = Quat::from_rotation_arc(Vec3::Y, contact.normal);
-    let mut bits = Vec::new();
-    for _ in 0..(look.fingers as f32 * contact.lifted).round() as u32 {
-        let round = dice.range(0.0, std::f32::consts::TAU);
-        let (flattest, steepest) = look.rises_between_rad;
-        let rises = (look.rises_rad.0 + bell(dice) * look.rises_rad.1).clamp(flattest, steepest);
-        let speed = dice.range(look.speed_mps.0, look.speed_mps.1) * faster;
-        for _ in 0..dice.range(look.in_finger.0, look.in_finger.1) as u32 {
-            let round = round + bell(dice) * look.spread_rad.0;
-            let rises = (rises + bell(dice) * look.spread_rad.1).min(steepest);
-            let speed = speed * dice.range(look.slower.0, look.slower.1);
-            let (smallest, largest) = look.radius_m;
-            let radius =
-                (smallest + (largest - smallest) * dice.next_f32().powf(look.rarer)) * size;
-            let leaves = ground_up
-                * Vec3::new(
-                    rises.cos() * round.cos(),
-                    rises.sin(),
-                    rises.cos() * round.sin(),
-                );
-            let pushed = (leaves + leaning * leaves.dot(contact.normal)).normalize();
-            let mut start = contact.at
-                + Vec3::new(dice.range(-1.0, 1.0), 0.0, dice.range(-1.0, 1.0)) * look.foot_m * size;
-            start.y = ground(start.xz());
-            let mut bit = Bit {
-                start,
-                size: radius,
-                velocity: pushed * speed,
-                drag: look.drag_per_s.0 + look.drag_per_s.1 / radius,
-                colour: Vec3::splat(dice.range(look.shade.0, look.shade.1)),
-                ends_s: 0.0,
-            };
-            bit.ends_s = bit.lands(ground);
-            bits.push(bit);
+    size: f32,
+    /// How many of the look's fingers leave, 0..1.
+    share: f32,
+    /// How many times as long as it is wide one is.
+    longer: f32,
+    /// Linear.
+    colour: Vec3,
+}
+
+impl Torn<'_> {
+    /// They leave in fingers, each a string of all sizes, and come down on `ground`.
+    fn bits(&self, ground: &impl Fn(Vec2) -> f32, dice: &mut ViewRng) -> Vec<Bit> {
+        let look = self.look;
+        let faster = self.size.sqrt();
+        // What was thrown straight up goes the way the push went.
+        let leaning = self.way / self.way.dot(self.normal) - self.normal;
+        let face_up = Quat::from_rotation_arc(Vec3::Y, self.normal);
+        let mut bits = Vec::new();
+        for _ in 0..(look.fingers as f32 * self.share).round() as u32 {
+            let round = dice.range(0.0, std::f32::consts::TAU);
+            let (flattest, steepest) = look.rises_between_rad;
+            let rises = look.rises_rad.0 + bell(dice) * look.rises_rad.1;
+            let rises = rises.clamp(flattest, steepest);
+            let speed = dice.range(look.speed_mps.0, look.speed_mps.1) * faster;
+            for _ in 0..dice.range(look.in_finger.0, look.in_finger.1) as u32 {
+                let round = round + bell(dice) * look.spread_rad.0;
+                let rises = (rises + bell(dice) * look.spread_rad.1).min(steepest);
+                let speed = speed * dice.range(look.slower.0, look.slower.1);
+                let (smallest, largest) = look.radius_m;
+                let radius = smallest + (largest - smallest) * dice.next_f32().powf(look.rarer);
+                let radius = radius * self.size;
+                let leaves = face_up
+                    * Vec3::new(
+                        rises.cos() * round.cos(),
+                        rises.sin(),
+                        rises.cos() * round.sin(),
+                    );
+                let pushed = (leaves + leaning * leaves.dot(self.normal)).normalize();
+                let foot = Vec3::new(dice.range(-1.0, 1.0), 0.0, dice.range(-1.0, 1.0));
+                let mut start = self.at + face_up * foot * look.foot_m * self.size;
+                start.y = start.y.max(ground(start.xz()));
+                // As large as a round one, whatever its shape.
+                let width = radius / self.longer.sqrt();
+                let mut bit = Bit {
+                    start,
+                    size: width,
+                    velocity: pushed * speed,
+                    drag: look.drag_per_s.0 + look.drag_per_s.1 / radius,
+                    colour: self.colour * dice.range(look.shade.0, look.shade.1),
+                    ends_s: 0.0,
+                    along: Vec3::ZERO,
+                    tumbles: 0.0,
+                };
+                bit.ends_s = bit.lands(ground);
+                if self.longer > 1.0 {
+                    let turned = dice.range(0.0, std::f32::consts::TAU);
+                    let across =
+                        Quat::from_axis_angle(pushed, turned) * pushed.any_orthonormal_vector();
+                    let tumbles = self::look().bits.tumbles_rad_per_s;
+                    bit.along = across * (radius * self.longer.sqrt() - width);
+                    bit.tumbles = dice.range(tumbles.0, tumbles.1);
+                }
+                bits.push(bit);
+            }
         }
+        bits
     }
-    bits
 }
 
 /// From -2 to 2, mostly near 0.
@@ -319,21 +455,26 @@ fn bell(dice: &mut ViewRng) -> f32 {
     (0..4).map(|_| dice.next_f32()).sum::<f32>() - 2.0
 }
 
-/// The light of a burst: its blast energy, never what stands there or the viewer, sets it.
-fn flash(
+/// What a burst throws off the face it met, if it met one, and its light: its blast energy, never what
+/// stands there or the viewer, sets that.
+fn burst(
     burst: On<ShellBurst>,
     mut blaster: Blaster,
     mut dice: ResMut<ViewRng>,
     mut commands: Commands,
 ) {
+    if let Some(face) = &burst.face
+        && let Some(thrown) = face.feedback.thrown
+    {
+        blaster.throw_off(&burst, face, thrown, &mut dice);
+    }
     let look = &look().flash;
     let size = size_of(burst.blast_j);
-    // Its middle stands clear of the ground it burst on; one in the air or on a wall is where it is.
-    let ground = (blaster.ground.as_ref()).map_or(burst.position.y, |grid| {
-        grid.height_at(burst.position.x, burst.position.z)
-    });
-    let least = ground + look.height_m * size;
-    let at = burst.position.with_y(burst.position.y.max(least));
+    // Its middle stands clear of the face it burst on, and of the ground; one in the air is where it is.
+    let off = (burst.face.as_ref()).map_or(Vec3::ZERO, |face| *outward(face));
+    let at = burst.position + off * look.height_m * size;
+    let least = blaster.ground(burst.position.xz()) + look.height_m * size;
+    let at = at.with_y(at.y.max(least));
     let glow = Bit {
         start: at,
         size: look.glow_m * size,
@@ -341,6 +482,8 @@ fn flash(
         drag: 1.0,
         colour: look.glow_cd_m2,
         ends_s: look.glow_s,
+        along: Vec3::ZERO,
+        tumbles: 0.0,
     };
     let splinters = (0..look.splinters).map(|_| {
         let round = dice.range(0.0, std::f32::consts::TAU);
@@ -354,6 +497,8 @@ fn flash(
             drag: dice.range(look.splinter_drag_per_s.0, look.splinter_drag_per_s.1),
             colour: look.splinter_cd_m2,
             ends_s: dice.range(look.splinter_s.0, look.splinter_s.1),
+            along: Vec3::ZERO,
+            tumbles: 0.0,
         }
     });
     let bits = std::iter::once(glow).chain(splinters).collect();
@@ -461,7 +606,7 @@ pub(super) fn plugin(app: &mut App) {
     look();
     app.init_resource::<Blasts>()
         .add_plugins(draw::plugin)
-        .add_observer(flash)
+        .add_observer(burst)
         // Before the frame's own events throw anew: what is thrown now is first drawn at its brightest.
         .add_systems(First, grow_old.after(bevy::time::TimeSystems))
         .add_systems(Startup, || _ = light());
@@ -492,7 +637,7 @@ mod tests {
         app.init_resource::<Blasts>()
             .init_resource::<Time<Virtual>>()
             .insert_resource(ViewRng::seeded(42))
-            .add_observer(flash)
+            .add_observer(burst)
             .add_systems(Update, grow_old);
         app
     }
@@ -503,6 +648,113 @@ mod tests {
                 blaster.throw(&contact, &mut dice);
             })
             .unwrap();
+    }
+
+    fn clouds(app: &App) -> Vec<&Filmed> {
+        let live = &app.world().resource::<Blasts>().live;
+        live.iter()
+            .filter_map(|blast| match &blast.kind {
+                Kind::Cloud(cloud) => Some(cloud),
+                Kind::Flash => None,
+            })
+            .collect()
+    }
+
+    /// FIXTURE DATA: a shell of 1.5 MJ bursts at `height` on a face that throws off `thrown`.
+    fn burst_on(app: &mut App, height: f32, normal: Vec3, thrown: Option<ThrownOff>) {
+        app.world_mut().trigger(ShellBurst {
+            position: Vec3::Y * height,
+            blast_j: 1.5e6,
+            face: Some(BurstFace {
+                normal,
+                feedback: crate::substances::SurfaceFeedback {
+                    thrown,
+                    ..crate::substances::SurfaceFeedback::fixture()
+                },
+            }),
+        });
+        app.world_mut().flush();
+    }
+
+    /// Whichever way a face looks, its cloud leads away from it in a box that is not bent, and the film
+    /// poured before a wall, in which smoke rises along the third axis, stands upright there. Mutants:
+    /// axes laid by the sky alone, by which a ceiling's smoke fills the room above; the wall's film on a
+    /// face that is nearly level, which has no way out of it to stand by.
+    #[test]
+    fn a_cloud_stands_off_the_face_it_came_from() {
+        let mut app = battlefield();
+        for degrees in (-90..=90).step_by(10) {
+            let rises = (degrees as f32).to_radians();
+            let normal = Vec3::new(0.6 * rises.cos(), rises.sin(), 0.8 * rises.cos());
+            app.world_mut().resource_mut::<Blasts>().clear();
+            burst_on(
+                &mut app,
+                5.0,
+                normal,
+                Some(ThrownOff::fixture(255, 255, 16)),
+            );
+            let all = clouds(&app);
+            let [cloud] = all[..] else {
+                panic!("{degrees}: {} clouds", all.len());
+            };
+            let bent = cloud.axes.transpose() * cloud.axes - Mat3::IDENTITY;
+            assert!(
+                bent.to_cols_array().iter().all(|off| off.abs() < 1e-5),
+                "{degrees}: {bent}"
+            );
+            let away = cloud.axes.y_axis.dot(normal);
+            match cloud.pour {
+                Pour::Earth => assert!(away > 0.999, "{degrees}: {away}"),
+                Pour::Wall => {
+                    assert!(away > 0.3, "{degrees}: {away}");
+                    let up = cloud.axes.z_axis.y;
+                    assert!(up >= look().wall.leans_rad.cos() - 1e-5, "{degrees}: {up}");
+                }
+            }
+        }
+    }
+
+    /// A substance decides what a burst on it throws: one that states nothing gives the flash alone, one
+    /// without dust the shell's own soot, one that is all dust its own colour, one between the two both by
+    /// how much of each there is, and chips by its share, in its own colour and length. Mutants: a cloud
+    /// for every face; dust in the colour of soot; soot that dust takes the place of by its bare share.
+    #[test]
+    fn a_burst_on_a_face_throws_what_the_substance_states() {
+        let thrown = |thrown: Option<ThrownOff>| {
+            let mut app = battlefield();
+            burst_on(&mut app, 5.0, Vec3::X, thrown);
+            let chips = app.world().resource::<Blasts>().live[0].bits.clone();
+            let soil: Vec<_> = clouds(&app).iter().map(|cloud| cloud.soil).collect();
+            (soil, chips)
+        };
+        assert_eq!(thrown(None).0, []);
+        let soot = look().burst.smoke_linear;
+        let (own, none) = thrown(Some(ThrownOff::fixture(0, 0, 16)));
+        assert_eq!((own, none.len()), (vec![soot], 0));
+        let (dust, all) = thrown(Some(ThrownOff::fixture(255, 255, 16)));
+        let shaded = |linear: [f32; 3]| Vec3::from(linear) * look().burst.lumps_shade;
+        let struck = crate::substances::SurfaceFeedback::fixture();
+        let powder = shaded(struck.powder_linear());
+        assert!(dust[0].abs_diff_eq(powder, 1e-6), "{dust:?} of {powder}");
+        let (mixed, few) = thrown(Some(ThrownOff::fixture(51, 85, 48)));
+        // Dust fills a fifth of the cloud's room, and the shell's smoke its share of what is left.
+        let smoke = look().burst.smoke_share * 0.8;
+        let between = (powder * 0.2 + soot * smoke) / (0.2 + smoke);
+        assert!(mixed[0].abs_diff_eq(between, 1e-6), "{mixed:?}, {between}");
+        let (few_are, all_are) = (few.len(), all.len());
+        assert!(
+            few_are > 0 && 2 * few_are < all_are,
+            "{few_are} of {all_are}"
+        );
+        let (darkest, palest) = look().chips.shade;
+        for chip in few {
+            // Three times as long as wide: it reaches twice its half width past it.
+            let reaches = chip.along.length() / chip.size;
+            assert!((reaches - 2.0).abs() < 1e-3, "{reaches}");
+            let shade = chip.colour / shaded(struck.exposed_linear());
+            assert!(shade.max_element() - shade.min_element() < 1e-4, "{shade}");
+            assert!((darkest..=palest).contains(&shade.x), "{shade}");
+        }
     }
 
     /// What is thrown is as large as the cube root of what pushes it, and goes where that pushes: a
@@ -524,35 +776,41 @@ mod tests {
         assert!(way.dot(Vec3::Y) > 0.999, "{way}");
     }
 
-    /// Every clod comes down on the ground, at the time it is told to: from then on it is drawn lying
-    /// there. FIXTURE a slope of one in four. Mutant: a flight in the shader's place that lands on a
-    /// level plane leaves clods in the air downhill and under the ground uphill.
+    /// Every clod, and every chip off a wall, comes down on the ground at the time it is told to: from then
+    /// on it is drawn lying there. FIXTURE a slope of one in four. Mutants: a flight that lands on a level
+    /// plane leaves clods in the air downhill and under the ground uphill; one that ends at the height it
+    /// began leaves chips in the air before the wall.
     #[test]
-    fn every_clod_lands_on_the_ground() {
+    fn what_is_torn_off_lands_on_the_ground() {
         let half = 0.5 * FIXTURE_EXTENT.world_size_m;
         let slope = [0.0, 0.5 * half, 0.0, 0.5 * half];
-        let grid = HeightGrid::new(slope.into(), 2, FIXTURE_EXTENT);
-        let (ground, normal) = (grid.clone(), Vec3::new(-0.25, 1.0, 0.0).normalize());
+        let ground = HeightGrid::new(slope.into(), 2, FIXTURE_EXTENT);
+        let under = ground.height_at(0.0, 0.0);
         let mut app = battlefield();
-        app.insert_resource(grid);
+        app.insert_resource(ground.clone());
         let mut struck = contact(Vec3::NEG_Y, 0.0, 1.5e6);
-        struck.normal = normal;
-        struck.at.y = ground.height_at(0.0, 0.0);
+        struck.normal = Vec3::new(-0.25, 1.0, 0.0).normalize();
+        struck.at.y = under;
         throw(&mut app, struck);
+        let whole = Some(ThrownOff::fixture(255, 255, 16));
+        burst_on(&mut app, under + 5.0, Vec3::X, whole);
         let blasts = app.world().resource::<Blasts>();
-        let bits = &blasts.live[0].bits;
-        assert!(bits.len() > 100, "{}", bits.len());
-        for bit in bits.iter() {
-            let at = bit.at(bit.ends_s);
-            let off = at.y - ground.height_at(at.x, at.z);
-            assert!(off.abs() < 0.1, "{off} m off after {} s", bit.ends_s);
-            let before = bit.at(0.5 * bit.ends_s);
-            assert!(before.y > ground.height_at(before.x, before.z));
+        for (what, blast) in ["clods", "chips"].iter().zip(&blasts.live) {
+            let bits = &blast.bits;
+            assert!(bits.len() > 100, "{what}: {}", bits.len());
+            for bit in bits {
+                let at = bit.at(bit.ends_s);
+                let off = at.y - ground.height_at(at.x, at.z);
+                let after = bit.ends_s;
+                assert!(off.abs() < 0.1, "{what}: {off} m off after {after} s");
+                let before = bit.at(0.5 * after);
+                assert!(before.y > ground.height_at(before.x, before.z), "{what}");
+            }
+            assert!(
+                bits.is_sorted_by(|a, b| a.radius() >= b.radius()),
+                "{what}: a prefix is the large ones"
+            );
         }
-        assert!(
-            bits.is_sorted_by(|a, b| a.size >= b.size),
-            "a prefix is the large ones"
-        );
     }
 
     /// The ground's own share sets how many clods fly. Mutant: a count that leaves `lifted` out.
@@ -579,10 +837,7 @@ mod tests {
                 ..struck
             };
             throw(&mut app, damp);
-            match &app.world().resource::<Blasts>().live[0].kind {
-                Kind::Earth(earth) => earth.soil,
-                Kind::Flash => panic!("a strike on the ground throws earth"),
-            }
+            clouds(&app)[0].soil
         };
         let (damp, dry) = (soil(0.5), soil(1.0));
         assert!(
@@ -608,6 +863,7 @@ mod tests {
             app.world_mut().trigger(ShellBurst {
                 position: Vec3::ZERO,
                 blast_j,
+                face: None,
             });
             app.world_mut().flush();
             seen.push(lights(&mut app).into_iter().fold(0.0, f32::max));
@@ -634,11 +890,12 @@ mod tests {
             app.world_mut().trigger(ShellBurst {
                 position: Vec3::ZERO,
                 blast_j: 1.5e6,
+                face: None,
             });
         }
         let blasts = app.world().resource::<Blasts>();
         let clouds: Vec<_> = (blasts.live.iter())
-            .filter(|blast| matches!(blast.kind, Kind::Earth(_)))
+            .filter(|blast| matches!(blast.kind, Kind::Cloud(_)))
             .map(|blast| blast.name)
             .collect();
         // Each shell threw its cloud, then its flash.

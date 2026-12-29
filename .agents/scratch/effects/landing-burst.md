@@ -25,7 +25,7 @@ In `src/vfx/impact.rs`: `spawn_burst_flash`; in `spawn_big_splash` the ejecta, t
 - `Blaster::throw(&Contact, dice)`: place, normal, arriving velocity and energy, blast energy, the ground's colour, damp share and share lifted. A `ShellBurst` throws its flash by itself.
 - `throw` draws the event's own dice, works out where each clod lands, and notes the time. After that nothing is written: each picture asks the data and the age. No entity per puff, no ageing system.
 - 16 live at once (`Resolution`), the oldest goes first. A new world empties the ring, as `reconstruct_world` does.
-- Hidden inside: the film, the clods, the flash's glow, its splinters and one short light, the shade under the cloud, both passes. **Not in this landing:** ripples on water, bent grass and the shimmer of hot air. They come with the guns.
+- Hidden inside: the film, the clods, the flash's glow, its splinters and one short light, the shade under the cloud, both passes. **Not in this landing:** ripples on water, bent grass and the shimmer of hot air (#621).
 
 ## 3. The volume as a shipped file
 - Made once by `scripts/vfx/cloud/` (the page's own simulation in a browser, then a packer in Python). A graphics card's arithmetic differs from card to card, so the committed file is the truth, not the run. The stamp names the browser's version, its flags and the card.

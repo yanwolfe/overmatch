@@ -4200,7 +4200,7 @@ fn impact_fuze_reads_the_charged_entry_force() {
                 )
                 .unwrap()
                 .expect("the fixture face is occupied")
-                .0
+                .force
             };
             let preset = crate::rounds::ContactPreset::fixture();
             (

@@ -16,8 +16,9 @@ override SHADE_REACHES: f32;
 // Resolution: what is still seen of the background when a look ends. DERIVED: a white sky through it is
 // darker than the darkest smoke in daylight.
 const SEEN_THROUGH: f32 = 0.03;
-// Resolution: a step, in voxels; in fire, half of it. MEASURED on the design's page: the mean error of
-// lightness against a picture without shortcuts is 1.8 of 100, and no contour line shows.
+// Resolution: a step, in voxels; in fire, half of it. MEASURED on the design's page, the earth's burst on
+// High: the mean error of lightness against a picture without shortcuts is 1.8 of 100, and no contour line
+// shows.
 const STEP_VOXELS: f32 = 2.0;
 // Resolution: how much longer a step grows where little of what lies behind can still be seen.
 const STEP_GROWS: f32 = 1.0;
@@ -66,6 +67,8 @@ struct Cloud {
     // How much of the cloud is left, and how far it has worn away.
     left: f32,
     worn: f32,
+    // How many times as long as usual a step may be, its smoke being thin.
+    longer: f32,
 }
 
 // How the film lies in its pictures (its stamp) and what all clouds look like (assets/vfx/blast.ron).
@@ -102,6 +105,7 @@ struct Film {
     fine_relief: f32,
     fine_fire: f32,
     thin_more: f32,
+    fine_damped: f32,
 }
 
 @if(SHADE)
@@ -268,7 +272,7 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
 
     let voxels = film.voxels / exp2(film.level);
     let burning = cloud.frame < film.burning;
-    let step = film.size.x / voxels.x * cloud.grown * STEP_VOXELS * select(1.0, 0.5, burning);
+    let step = film.size.x / voxels.x * cloud.grown * STEP_VOXELS * cloud.longer * select(1.0, 0.5, burning);
     // Four neighbours start a quarter of a step apart, and `lay_over` takes their mean.
     let quarter = vec2<i32>(in.position.xy) & vec2<i32>(1);
     let turn = f32((quarter.x ^ quarter.y) * 2 + quarter.y) * 0.25 + 0.125;
@@ -406,8 +410,7 @@ fn look(in: Corner) -> @location(0) vec4<f32> {
     if whole.w < NOTHING.z {
         discard;
     }
-    // Resolution: a surface that runs away from the eye would draw them out into lines.
-    let faces = 1.0 / (1.0 + 0.06 * runs * runs);
+    let faces = 1.0 / (1.0 + film.fine_damped * runs * runs);
     let fine = middle * repeats;
     let coarse = textureSample(heaps, round_and_round, fine * film.fine_repeats.x).r;
     let finest = textureSample(heaps, round_and_round, fine * film.fine_repeats.y).r;

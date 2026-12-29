@@ -573,9 +573,17 @@ fn raise_impacts(
                     outcome: crate::ballistics::ImpactOutcome::Struck,
                 });
                 if let Some(blast_j) = cue.blast_j {
+                    let face = match cue.surface {
+                        crate::ballistics::ImpactSurface::Terrain { .. } => None,
+                        crate::ballistics::ImpactSurface::Material(feedback) => {
+                            let normal = hit.normal;
+                            Some(crate::ballistics::BurstFace { normal, feedback })
+                        }
+                    };
                     commands.trigger(crate::ballistics::ShellBurst {
                         position,
                         blast_j,
+                        face,
                     });
                 }
             }

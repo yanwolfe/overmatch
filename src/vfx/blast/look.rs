@@ -7,27 +7,38 @@ use serde::{Deserialize, de::Error as _};
 
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::vfx::look::{
-    finite, fraction, fraction_vec3, look_table, nonnegative, positive, positive_pair,
-    positive_vec3, sampled_pair,
+    finite, fraction, fraction_vec3, look_table, nonnegative, positive, positive_fraction,
+    positive_pair, positive_vec3, sampled_pair,
 };
+
+use super::film::Pour;
 
 look_table! { pub(super) ScaleLook {
     reference_j: f32 => positive,
     size: f32 => positive,
 }}
 
-look_table! { pub(super) EarthLook {
-    own_share: f32 => positive,
+look_table! { pub(super) BurstLook {
     smoke_linear: Vec3 => fraction_vec3,
-    smoke_share: f32 => fraction,
+    smoke_share: f32 => positive_fraction,
     lumps_shade: f32 => fraction,
     fire_cd_m2: f32 => positive,
-    stands_s: f32 => positive,
-    thins_from: f32 => fraction,
     wears: f32 => fraction,
     wind_mps: Vec3 => finite,
     drifts_after_s: f32 => nonnegative,
     even: f32 => fraction,
+}}
+
+look_table! { pub(super) EarthLook {
+    own_share: f32 => positive,
+    stands_s: f32 => positive,
+    thins_from: f32 => fraction,
+}}
+
+look_table! { pub(super) WallLook {
+    stands_s: f32 => positive,
+    thins_from: f32 => fraction,
+    leans_rad: f32 => nonnegative,
 }}
 
 look_table! { pub(super) ClodLook {
@@ -41,12 +52,16 @@ look_table! { pub(super) ClodLook {
     radius_m: (f32, f32) => sampled_pair,
     rarer: f32 => positive,
     drag_per_s: (f32, f32) => positive_pair,
-    shutter_s: f32 => positive,
-    keeps: f32 => fraction,
     foot_m: f32 => positive,
     shade: (f32, f32) => sampled_pair,
+}}
+
+look_table! { pub(super) BitLook {
+    shutter_s: f32 => positive,
+    keeps: f32 => fraction,
     ragged: f32 => fraction,
     soft: (f32, f32) => positive_pair,
+    tumbles_rad_per_s: (f32, f32) => sampled_pair,
 }}
 
 look_table! { pub(super) FlashLook {
@@ -110,11 +125,25 @@ look_table! { pub(super) CloudLook {
 #[serde(deny_unknown_fields)]
 pub(super) struct BlastLook {
     pub(super) scale: ScaleLook,
+    pub(super) burst: BurstLook,
     pub(super) earth: EarthLook,
+    pub(super) wall: WallLook,
     pub(super) clods: ClodLook,
+    pub(super) chips: ClodLook,
+    pub(super) bits: BitLook,
     pub(super) flash: FlashLook,
     pub(super) shade: ShadeLook,
     pub(super) cloud: CloudLook,
+}
+
+impl BlastLook {
+    /// How long a cloud of size 1 from this film stands, s, and the share of that after which it thins.
+    pub(super) fn stands(&self, pour: Pour) -> (f32, f32) {
+        match pour {
+            Pour::Earth => (self.earth.stands_s, self.earth.thins_from),
+            Pour::Wall => (self.wall.stands_s, self.wall.thins_from),
+        }
+    }
 }
 
 /// Read at start ([`super::plugin`]), so a wrong value stops the game before play.

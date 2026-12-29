@@ -5,6 +5,7 @@ use super::march_tests::{flat_grid, spawn_round, world_with_plate};
 use super::*;
 use crate::rounds::fuze::Trigger;
 use crate::substances::SubstanceRegistry;
+use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 
 // Fixture data: a 0.4 m slab centred 4 m down range of the muzzle, the 88 mm fixture round at
 // 800 m/s.
@@ -51,6 +52,13 @@ fn slab(size: Vec3, at: Vec3, substance: &str) -> App {
         volume.material = material;
     }
     app
+}
+
+/// The face of the shipped `substance` that looks along `normal`.
+fn face_of(substance: &str, normal: Vec3) -> BurstFace {
+    let hard = SubstanceRegistry::shipped_static().hard(substance);
+    let feedback = hard.expect("a shipped hard substance").feedback;
+    BurstFace { normal, feedback }
 }
 
 fn advance(app: &mut App) {
@@ -135,8 +143,8 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
         let (at, speed, after) = burst_mark(&app, shell);
         assert_eq!(
             app.world().resource::<Heard>().bursts,
-            [(at, burst.blast)],
-            "{substance}: told once, where it bursts"
+            [(at, burst.blast, Some(face_of(substance, Vec3::Z)))],
+            "{substance}: told once, where it bursts and on what"
         );
         let face = PLATE.z + 0.5 * thickness;
         assert!(
@@ -151,11 +159,53 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
     }
 }
 
+/// The game's damage model: a round that a weak body leaves unarmed bursts on the later face that arms
+/// it, though one body holds both, and is told that face. What is drawn of a shell that bursts behind a
+/// plank relies on it. Mutant: a burst told the first face the round met.
+/// Fixture: one body of a plank and, 0.25 m behind it, armour; a sensitivity between their forces, at
+/// the factor halfway between theirs by ratio (40 and 1000).
+#[test]
+fn a_round_bursts_on_the_later_face_that_arms_it() {
+    let mut app = slab(Vec3::new(3.0, 3.0, 0.1), PLATE, "Wood");
+    let world = app.world_mut();
+    let mut volumes = world.query::<(Entity, &BallisticVolume)>();
+    let (body, plank) = volumes.single(world).unwrap();
+    let mut armour = plank.clone();
+    armour.material = walk::VolumeMaterial::of(SubstanceRegistry::shipped_static(), "RHA").unwrap();
+    world.spawn((
+        ChildOf(body),
+        Transform::from_xyz(0.0, 0.0, -0.5),
+        Collider::cuboid(3.0, 3.0, THICKNESS),
+        CollisionLayers::new([Layer::Armor], LayerMask::ALL),
+        armour,
+    ));
+    march_tests::settle(&mut app);
+    listen(&mut app);
+    let mut inputs = burst::fixture_inputs();
+    let force = bound(march_tests::FIXTURE_88).resisting_force(SPEED, 200.0);
+    inputs.trigger = Trigger::Impact {
+        sensitivity_n: force as f32,
+    };
+    inputs.delay = 0.0;
+    let burst =
+        burst::Burst::derived(march_tests::FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, burst);
+    advance(&mut app);
+    let (at, ..) = burst_mark(&app, shell);
+    let face = PLATE.z - 0.5 + 0.5 * THICKNESS;
+    assert!((at.z - face).abs() < 1e-3, "on the armour's face, not {at}");
+    let told = Some(face_of("RHA", Vec3::Z));
+    assert_eq!(
+        app.world().resource::<Heard>().bursts,
+        [(at, burst.blast, told)]
+    );
+}
+
 /// What a view and the network hear of a round.
 #[derive(Resource, Default)]
 struct Heard {
-    /// Each burst's place and blast energy.
-    bursts: Vec<(Vec3, f32)>,
+    /// Each burst's place, blast energy and the face it met.
+    bursts: Vec<(Vec3, f32, Option<BurstFace>)>,
     /// Each strike on the ground: the round's style, how it arrives, and the blast it sets off there, J.
     grounds: Vec<(crate::rounds::ImpactStyle, Vec3, f32)>,
     paths: Vec<FlightOutcome>,
@@ -164,7 +214,7 @@ struct Heard {
 fn listen(app: &mut App) {
     app.init_resource::<Heard>()
         .add_observer(|burst: On<ShellBurst>, mut heard: ResMut<Heard>| {
-            heard.bursts.push((burst.position, burst.blast_j));
+            (heard.bursts).push((burst.position, burst.blast_j, burst.face));
         })
         .add_observer(|impact: On<Impact>, mut heard: ResMut<Heard>| {
             if let ImpactSurface::Terrain { arriving, blast_j } = impact.surface {
@@ -178,12 +228,13 @@ fn listen(app: &mut App) {
 
 /// The game's damage model: a round's burst is told once, where it happens, to the authority's own
 /// view and to a player's copy that has only the published paths, each arriving alone and in any
-/// order. The nose piece that flies on strikes the ground as its own mass. A strike on the ground tells
+/// order. It tells the face the round bursts on or lies in, and none where it bursts past one or on the
+/// ground. The nose piece that flies on strikes the ground as its own mass. A strike on the ground tells
 /// the way and the speed the round arrives with, and the blast it sets off there, which throw the earth.
 /// What is drawn of an explosive round relies on it. Mutants: a path that leaves the burst out; a burst
 /// published after the stop it belongs to; a nose piece that keeps the round's style, or its burst; a
-/// strike that tells the rest after the stop, or no blast; a copy that draws an outcome, or retires,
-/// before the ones ahead of it have arrived.
+/// strike that tells the rest after the stop, or no blast; a face kept from an earlier crossing; a copy
+/// that draws an outcome, or retires, before the ones ahead of it have arrived.
 /// Fixture: a slab whose upper face lies 2 m over flat ground, struck from above, and the ground
 /// beside it.
 #[test]
@@ -194,7 +245,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
         Whole,
         Nothing,
     }
-    for (case, x, substance, thickness, delay, burst_at, lands) in [
+    for (case, x, substance, thickness, delay, burst_at, on_slab, lands) in [
         (
             "on the slab's face",
             0.0,
@@ -202,6 +253,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             0.1,
             0.0,
             FACE..=FACE,
+            true,
             Lands::Nose,
         ),
         (
@@ -211,6 +263,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             0.1,
             1.0 / SPEED,
             0.5..=1.5,
+            false,
             Lands::Nose,
         ),
         (
@@ -220,6 +273,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             1.0,
             DELAY_S,
             1.0..=FACE,
+            true,
             Lands::Nothing,
         ),
         (
@@ -229,6 +283,7 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             0.1,
             DELAY_S,
             0.0..=0.0,
+            false,
             Lands::Whole,
         ),
     ] {
@@ -253,7 +308,8 @@ fn a_burst_is_told_once_where_it_happens_and_the_nose_lands_as_itself() {
             "{case}: {at}"
         );
         let told = app.world_mut().remove_resource::<Heard>().unwrap();
-        assert_eq!(told.bursts, [(at, burst.blast)], "{case}");
+        let face = on_slab.then(|| face_of(substance, Vec3::Y));
+        assert_eq!(told.bursts, [(at, burst.blast, face)], "{case}");
         let landed: &[_] = match lands {
             Lands::Nose => &[(fired.of_piece(burst.nose.mass), 0.0)],
             Lands::Whole => &[(fired, burst.blast)],
@@ -364,7 +420,10 @@ fn a_running_fuze_bursts_beyond_everything_solid() {
     let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, impact(DELAY_S));
     advance(&mut app);
     let bursts = &app.world().resource::<Heard>().bursts;
-    assert!(matches!(bursts[..], [(at, _)] if at.z < -4.0), "{bursts:?}");
+    assert!(
+        matches!(bursts[..], [(at, _, None)] if at.z < -4.0),
+        "{bursts:?}"
+    );
     assert!(app.world().get_entity(shell).is_err(), "its nose is let go");
 }
 
@@ -446,7 +505,6 @@ fn nonfinite_flight_velocity_is_an_invariant_failure() {
 /// a front and a rear plate 3 m apart and a floor and a roof, so its box spans 4.49 m to 7.51 m
 /// down range. Returns its body.
 fn tank_behind_the_wall(app: &mut App) -> Entity {
-    use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
     let body = app
         .world_mut()
         .spawn((Transform::from_xyz(0.0, ORIGIN.y, -6.0), RigidBody::Static))

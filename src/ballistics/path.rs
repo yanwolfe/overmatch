@@ -91,6 +91,21 @@ pub enum PathImpact {
         at: Vec3,
         normal: Vec3,
     },
+    /// The round bursts here (`resume`) on a face it has not entered; [`FlightOutcome::burst`] is set.
+    Burst(super::BurstFace),
+}
+
+impl PathImpact {
+    /// The face of hard matter that a round which bursts here bursts on or lies in.
+    fn burst_face(&self) -> Option<super::BurstFace> {
+        match *self {
+            Self::Burst(face) => Some(face),
+            Self::Stopped {
+                normal, feedback, ..
+            } => Some(super::BurstFace { normal, feedback }),
+            Self::Bounce { .. } | Self::Through { .. } | Self::Ground { .. } => None,
+        }
+    }
 }
 
 /// The game's damage model: one immutable authority path, starting within a simulation tick.
@@ -210,12 +225,16 @@ impl FlightOutcome {
                 PathImpact::Through { at, normal, .. }
                 | PathImpact::Stopped { at, normal, .. }
                 | PathImpact::Ground { at, normal } => (at, normal),
+                PathImpact::Burst(face) => (&self.resume, &face.normal),
             };
             if !at.is_finite() || Dir3::new(*normal).is_err() {
                 return Err(OutcomeError::Geometry);
             }
             if matches!(impact, PathImpact::Ground { .. }) && Dir3::new(self.velocity).is_err() {
                 return Err(OutcomeError::Speed); // Only a round that moves meets the ground.
+            }
+            if matches!(impact, PathImpact::Burst(_)) && !self.burst {
+                return Err(OutcomeError::Geometry); // A face to burst on, and no burst.
             }
         }
         Ok(())
@@ -296,6 +315,7 @@ impl FlightOutcome {
                 ImpactOutcome::Struck,
                 None,
             ),
+            PathImpact::Burst(_) => return, // All there is to see is the burst.
         };
         commands.trigger(Impact {
             position,
@@ -575,6 +595,7 @@ pub(crate) fn present(
                 commands.trigger(super::ShellBurst {
                     position: outcome.resume,
                     blast_j: burst.blast,
+                    face: outcome.impact.as_ref().and_then(PathImpact::burst_face),
                 });
             }
         }
@@ -999,5 +1020,40 @@ pub(super) mod tests {
             );
         }
         assert!(!paths.has_shot(shot()));
+    }
+
+    /// The game's damage model: a face a peer sends is one a cloud can be laid into, and comes with a
+    /// burst. What is drawn of a burst on a wall relies on it, and stops the game on a face without a
+    /// normal. Mutants: a face let through unread; one without its burst.
+    #[test]
+    fn a_burst_on_no_face_is_refused_at_ingress() {
+        let feedback = crate::substances::SurfaceFeedback::fixture();
+        for (normal, burst, told) in [
+            (Vec3::X, true, SanctionedInsert::Inserted),
+            (
+                Vec3::ZERO,
+                true,
+                SanctionedInsert::Refused(OutcomeError::Geometry),
+            ),
+            (
+                Vec3::NAN,
+                true,
+                SanctionedInsert::Refused(OutcomeError::Geometry),
+            ),
+            (
+                Vec3::X,
+                false,
+                SanctionedInsert::Refused(OutcomeError::Geometry),
+            ),
+        ] {
+            let mut outcome = material_path();
+            outcome.burst = burst;
+            outcome.impact = Some(PathImpact::Burst(super::super::BurstFace {
+                normal,
+                feedback,
+            }));
+            let mut paths = SanctionedShots::default();
+            assert_eq!(paths.insert(outcome), told, "{normal}, burst {burst}");
+        }
     }
 }

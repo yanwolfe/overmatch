@@ -1,9 +1,10 @@
-//! The game's damage-model view: the surface facts an impact and a persistent mark carry.
+//! The game's damage-model view: the surface facts an impact, a burst and a persistent mark carry.
 //!
 //! These compact values travel with the resolved surface, so a delayed client effect and a late
 //! joiner's decal use the same substance response as the authority. Every hard substance authors
 //! them with provenance. Quantisation is DERIVED: linear colour and metallic in units of 1/255,
-//! roughness gain in units of 1/64. No substance name or body kind selects a response in logic.
+//! roughness gain in units of 1/64, a chip's length in units of 1/16. No substance name or body kind
+//! selects a response in logic.
 
 use crate::provenance::Sourced;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,42 @@ pub struct SurfaceFeedback {
     pub metallic: u8,
     pub roughness_gain: NonZeroU8,
     pub sparks: bool,
+    /// What a burst throws off a face of it beside the flash; `None` where it throws nothing.
+    pub thrown: Option<ThrownOff>,
+}
+
+/// A substance's part in the cloud of a burst on its face; the cloud's own law and look are
+/// `vfx::blast`'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ThrownOff {
+    dust: u8,
+    chips: u8,
+    chip_length: NonZeroU8,
+}
+
+impl ThrownOff {
+    /// FIXTURE DATA: shares of 255, and a chip's length in sixteenths of its width.
+    #[cfg(test)]
+    pub(crate) fn fixture(dust: u8, chips: u8, chip_length: u8) -> Self {
+        Self {
+            dust,
+            chips,
+            chip_length: NonZeroU8::new(chip_length).expect("positive fixture length"),
+        }
+    }
+
+    /// How much of the dust the cloud has room for, in the substance's powder colour, 0..=1.
+    pub(crate) fn dust(self) -> f32 {
+        f32::from(self.dust) / 255.0
+    }
+    /// How many of the chips a burst can throw, 0..=1, in its exposed colour.
+    pub(crate) fn chips(self) -> f32 {
+        f32::from(self.chips) / 255.0
+    }
+    /// How many times as long as it is wide a chip is, 1..16.
+    pub(crate) fn chip_length(self) -> f32 {
+        f32::from(self.chip_length.get()) / 16.0
+    }
 }
 
 impl SurfaceFeedback {
@@ -39,6 +76,7 @@ impl SurfaceFeedback {
             metallic: 255,
             roughness_gain: NonZeroU8::new(64).expect("positive fixture gain"),
             sparks: true,
+            thrown: None,
         }
     }
 
@@ -58,6 +96,15 @@ pub(super) struct File {
     metallic: Sourced<f32>,
     roughness_gain: Sourced<f32>,
     sparks: Sourced<bool>,
+    thrown: Option<ThrownFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThrownFile {
+    dust: Sourced<f32>,
+    chips: Sourced<f32>,
+    chip_length: Sourced<f32>,
 }
 
 impl File {
@@ -79,6 +126,20 @@ impl File {
                 "substance {name:?}: feedback.roughness_gain must be in 1/64..=255/64 — author a representable surface response"
             ));
         }
+        let thrown = self.thrown.map(|thrown| {
+            let length = thrown.chip_length.0;
+            if !(1.0..=255.0 / 16.0).contains(&length) {
+                return Err(format!(
+                    "substance {name:?}: feedback.thrown.chip_length must be in 1..=255/16 (got {length}) — author a chip at least as long as it is wide"
+                ));
+            }
+            Ok(ThrownOff {
+                dust: unit("thrown.dust", thrown.dust.0)?,
+                chips: unit("thrown.chips", thrown.chips.0)?,
+                chip_length: NonZeroU8::new((length * 16.0).round() as u8)
+                    .expect("a chip's length is bounded to positive quantized units"),
+            })
+        });
         Ok(SurfaceFeedback {
             exposed: rgb("exposed_linear_rgb", self.exposed_linear_rgb.0)?,
             powder: rgb("powder_linear_rgb", self.powder_linear_rgb.0)?,
@@ -86,6 +147,7 @@ impl File {
             roughness_gain: NonZeroU8::new((gain * 64.0).round() as u8)
                 .expect("the authored gain is bounded to positive quantized units"),
             sparks: self.sparks.0,
+            thrown: thrown.transpose()?,
         })
     }
 }
