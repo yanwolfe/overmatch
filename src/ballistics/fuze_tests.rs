@@ -160,8 +160,8 @@ fn an_impact_fuze_functions_at_contact_on_wood_and_on_armour() {
 }
 
 /// The game's damage model: a round that a weak body leaves unarmed bursts on the later face that arms
-/// it, though both are met in one crossing of one body, and is told that face. What is drawn of a shell
-/// that bursts behind a plank relies on it. Mutant: a crossing that forgets which face armed the fuze.
+/// it, though one body holds both, and is told that face. What is drawn of a shell that bursts behind a
+/// plank relies on it. Mutant: a burst told the first face the round met.
 /// Fixture: one body of a plank and, 0.25 m behind it, armour; a sensitivity between their forces, at
 /// the factor halfway between theirs by ratio (40 and 1000).
 #[test]
@@ -186,6 +186,7 @@ fn a_round_bursts_on_the_later_face_that_arms_it() {
     inputs.trigger = Trigger::Impact {
         sensitivity_n: force as f32,
     };
+    inputs.delay = 0.0;
     let burst =
         burst::Burst::derived(march_tests::FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
     let shell = shot(&mut app, ORIGIN, Vec3::NEG_Z * SPEED, burst);
