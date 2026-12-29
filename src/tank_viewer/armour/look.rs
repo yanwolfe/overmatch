@@ -7,7 +7,9 @@ use serde::Deserialize;
 
 use crate::checked::{Positive, Positives, Share};
 use crate::provenance::{Sourced, from_shipped_str};
+use crate::substances::SubstanceRegistry;
 use crate::tank_surface::Srgb;
+use crate::tank_viewer::look::colour;
 
 const FILE: &str = "assets/ui/armour.ron";
 
@@ -27,6 +29,11 @@ pub(super) fn get() -> &'static Look {
                 panic!("{FILE}: icons.{field}: {corner} lies outside icons.size_px");
             }
         }
+        let materials = SubstanceRegistry::shipped_static();
+        let worn = |name: &str| materials.hard(name).is_ok();
+        if let Some((name, _)) = look.others.iter().find(|(name, _)| !worn(name)) {
+            panic!("{FILE}: others: no volume is of {name:?}");
+        }
         look
     });
     &LOOK
@@ -35,9 +42,9 @@ pub(super) fn get() -> &'static Look {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Look {
-    pub(super) steel: SteelLook,
-    pub(super) pointed: SteelLook,
-    pub(super) switch: SwitchLook,
+    pub(super) steel: MatterLook,
+    /// Of what is no steel, by its row in `materials.ron`.
+    pub(super) others: Vec<(String, MatterLook)>,
     pub(super) label: LabelLook,
     pub(super) icons: IconsLook,
     pub(super) cut: CutLook,
@@ -45,36 +52,21 @@ pub(super) struct Look {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct SteelLook {
+pub(super) struct MatterLook {
     colour: Sourced<Srgb>,
-    glow: Sourced<Srgb>,
     metal: Sourced<Share>,
     rough: Sourced<Share>,
 }
 
-impl SteelLook {
+impl MatterLook {
     pub(super) fn material(&self) -> StandardMaterial {
         StandardMaterial {
             base_color: colour(self.colour.0, 1.0),
-            emissive: colour(self.glow.0, 1.0).to_linear(),
             metallic: self.metal.0.0,
             perceptual_roughness: self.rough.0.0,
             ..default()
         }
     }
-}
-
-pub(super) fn colour(srgb: Srgb, share: f32) -> Color {
-    Color::srgb_from_array(srgb.channels().to_array()).with_alpha(share)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SwitchLook {
-    pub(super) gap_px: Sourced<Positive>,
-    pub(super) above_strip_px: Sourced<Positive>,
-    pub(super) padding_px: Sourced<Positive>,
-    pub(super) side_padding_px: Sourced<Positives>,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +76,6 @@ pub(super) struct LabelLook {
     pub(super) padding_px: Sourced<Positives>,
     pub(super) radius_px: Sourced<Positive>,
     pub(super) ground: Sourced<Srgb>,
-    pub(super) ground_share: Sourced<Share>,
     pub(super) name_px: Sourced<Positive>,
     pub(super) head_px: Sourced<Positive>,
     pub(super) column_px: Sourced<Positive>,

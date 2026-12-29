@@ -10,10 +10,11 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shape::{Aabb3d, RayCast3d};
 use bevy::ui::{ComputedUiRenderTargetInfo, UiScale, UiTransform, Val2};
 
+use super::damage::Models;
 use super::inside::Racks;
 use super::look::{self, colour};
 use super::section::{Cut, Plane, Sectioned};
-use super::{Drawn, Thing, Viewed, card};
+use super::{Drawn, Thing, View, Viewed, armour, card};
 use crate::kind::Kind;
 use crate::render_policy::VisualScope;
 use crate::rounds::RoundRegistry;
@@ -33,6 +34,8 @@ pub(crate) struct Sight(pub(crate) Option<Look>);
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Look {
     pub(crate) line: Ray3d,
+    /// Level, the way the eye faces: a line straight down has no way of its own.
+    pub(crate) ahead: Vec3,
     /// Where the mouse is, the window's logical pixels.
     pub(crate) mouse: Vec2,
 }
@@ -66,8 +69,8 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                point.run_if(resource_changed::<Sight>),
-                name.run_if(resource_changed::<Pointed>),
+                point.run_if(resource_changed::<Sight>.or_else(resource_changed::<View>)),
+                name.run_if(resource_changed::<Pointed>.or_else(resource_changed::<View>)),
                 follow,
             )
                 .chain()
@@ -86,7 +89,7 @@ pub(super) fn plugin(app: &mut App) {
 
 /// Finds what of the tank on view a line meets first.
 #[derive(SystemParam)]
-struct Cast<'w, 's> {
+pub(super) struct Cast<'w, 's> {
     meshes: MeshRayCast<'w, 's>,
     tanks: Query<'w, 's, &'static Kind, With<Viewed>>,
     plane: Res<'w, Plane>,
@@ -120,7 +123,10 @@ impl Cast<'_, '_> {
     /// What `line` meets first of what the section goes through, or of the rest, and how far along.
     fn of(&mut self, cut: bool, line: Ray3d) -> Option<(f32, Option<Thing>)> {
         let kind = self.tanks.iter().next()?;
-        let asked = |mesh| self.drawn.get(mesh).is_ok_and(|(_, is_cut)| is_cut == cut);
+        let asked = |mesh| {
+            let drawn = self.drawn.get(mesh);
+            drawn.is_ok_and(|(drawn, is_cut)| is_cut == cut && !drawn.is_clear())
+        };
         let settings = MeshRayCastSettings::default()
             .with_visibility(RayCastVisibility::Visible)
             .with_filter(&asked);
@@ -156,13 +162,23 @@ fn on_belt(kind: &Kind, frames: &BeltFrames, stands: Affine3A, line: Ray3d) -> O
     met.min_by(f32::total_cmp)
 }
 
-fn point(sight: Res<Sight>, mut cast: Cast, mut pointed: ResMut<Pointed>) {
-    let thing = sight.0.and_then(|look| cast.first(look.line));
-    pointed.set_if_neq(Pointed(thing));
+/// What the mouse is on. In the armour view the label reads it off the steel.
+pub(super) fn point(
+    (sight, view): (Res<Sight>, Res<View>),
+    mut cast: Cast,
+    mut pointed: ResMut<Pointed>,
+) {
+    if *view != View::Armour {
+        let thing = sight.0.and_then(|look| cast.first(look.line));
+        pointed.set_if_neq(Pointed(thing));
+    }
 }
 
-/// Open the card of what is clicked. A click past the tank leaves the open one.
-fn pick(pick: On<Pick>, mut cast: Cast, mut open: ResMut<card::Open>) {
+/// Open the card of what is clicked in the tank as it is drawn. A click past the tank leaves the open one.
+fn pick(pick: On<Pick>, view: Res<View>, mut cast: Cast, mut open: ResMut<card::Open>) {
+    if *view != View::Tank {
+        return;
+    }
     if let Some(thing) = cast.first(pick.0) {
         open.set_if_neq(card::Open::at(thing.spot.part));
     }
@@ -281,12 +297,14 @@ fn show_specimens(
 #[derive(Component)]
 struct Tip;
 
-/// The name's second line: what a shell's place is.
+/// What stands under the name.
 #[derive(Component)]
 struct TipLine;
 
-/// The name of what the mouse is on, beside it. The last child of the screen, so that it lies over the rest.
+/// The name of what the mouse is on, beside it, and the armour's label. The last of the screen's children, so
+/// that they lie over the rest.
 pub(crate) fn tip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    armour::label(screen, fonts);
     let look = &look::get().tip;
     let padding = look.padding_px.0.0;
     screen
@@ -298,10 +316,11 @@ pub(crate) fn tip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 position_type: PositionType::Absolute,
                 left: Val::ZERO,
                 top: Val::ZERO,
+                max_width: Val::Px(look.widest_px.0.0),
                 padding: UiRect::axes(Val::Px(padding.x), Val::Px(padding.y)),
                 ..default()
             },
-            BackgroundColor(colour(look::get().ground.0, look.ground_share.0.0)),
+            BackgroundColor(colour(look::get().ground.0, 1.0)),
         ))
         .with_child((
             Pickable::IGNORE,
@@ -317,11 +336,11 @@ pub(crate) fn tip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         ));
 }
 
-/// Write the name of what is pointed at; for a shell, which it is and how long it takes from there.
+/// Write the name of what is pointed at, and under it what the view has to tell of it.
 fn name(
-    pointed: Res<Pointed>,
+    (pointed, view): (Res<Pointed>, Res<View>),
     tanks: Query<&Kind, With<Viewed>>,
-    racks: Racks,
+    (shells, damage): (Racks, Res<Models>),
     tips: Query<&Children, With<Tip>>,
     mut names: Query<&mut Text>,
     mut lines: Query<&mut TextSpan, With<TipLine>>,
@@ -329,16 +348,24 @@ fn name(
     let (Some(thing), Some(kind)) = (&pointed.0, tanks.iter().next()) else {
         return; // The name is away.
     };
-    let shell = thing.shell.and_then(|place| racks.shell(kind, place));
+    let shell = thing.shell.and_then(|place| shells.shell(kind, place));
     let (said, line) = match (shell, &kind.sheet().main_gun().feed) {
         (Some((shell, group)), Feed::Shells { stowage, racks, .. }) => {
             let name = (RoundRegistry::shipped().name(&stowage[shell].round))
                 .expect("the sheet's gate resolves every stowed round");
-            let secs = racks.groups()[group].load.secs();
-            (name, format!("\n{secs:.1} s to load from here"))
+            let line = if *view == View::Damage {
+                damage.shell(racks, group, shells.lying(kind, group))
+            } else {
+                format!("Load time {:.1} s", racks.groups()[group].load.secs())
+            };
+            (name, Some(line))
         }
-        _ => (&*kind.words().part(&thing.spot.part).name, String::new()),
+        _ => {
+            let line = (thing.volume.as_ref()).map(|node| damage.component(kind, node));
+            (&*kind.words().part(&thing.spot.part).name, line)
+        }
     };
+    let line = line.map_or_else(String::new, |line| format!("\n{line}"));
     for tip in &tips {
         for &child in tip {
             if let Ok(mut text) = names.get_mut(child) {
@@ -353,9 +380,21 @@ fn name(
     }
 }
 
-/// Keep the name beside the mouse.
+/// The name beside the mouse and what stands under it; `None` while it is away.
+#[cfg(test)]
+pub(crate) fn told(world: &mut World) -> Option<(String, String)> {
+    let mut tips = world.query_filtered::<(&Children, &Visibility), With<Tip>>();
+    let (tip, _) = (tips.iter(world)).find(|(_, there)| **there != Visibility::Hidden)?;
+    let name = world.get::<Text>(tip[0]).expect("it holds its name");
+    let name = name.0.clone();
+    let mut lines = world.query_filtered::<&TextSpan, With<TipLine>>();
+    let line = lines.iter(world).next().expect("its name has a line");
+    Some((name, line.trim().to_owned()))
+}
+
+/// Keep the name beside the mouse. Armour has its label there.
 fn follow(
-    (sight, pointed): (Res<Sight>, Res<Pointed>),
+    (sight, pointed, view): (Res<Sight>, Res<Pointed>, Res<View>),
     ui_scale: Res<UiScale>,
     mut tips: Query<
         (
@@ -371,7 +410,7 @@ fn follow(
     let look = &look::get().tip;
     let mouse = sight
         .0
-        .filter(|_| pointed.0.is_some())
+        .filter(|_| pointed.0.is_some() && *view != View::Armour)
         .map(|look| look.mouse);
     for (tip, screen, mut place, mut visibility) in &mut tips {
         let Some(mouse) = mouse else {
@@ -395,25 +434,25 @@ fn follow(
 }
 
 /// Where a label at the mouse finds its place, UI pixels.
-pub(crate) struct Beside {
-    pub(crate) mouse: Vec2,
+pub(super) struct Beside {
+    pub(super) mouse: Vec2,
     /// The label's own.
-    pub(crate) size: Vec2,
+    pub(super) size: Vec2,
     /// The window's lower right corner, less what lies over it there.
-    pub(crate) free: Vec2,
+    pub(super) free: Vec2,
     /// Between the mouse and the label.
-    pub(crate) off: Vec2,
+    pub(super) off: Vec2,
     /// Kept from the window's edges.
-    pub(crate) edge: f32,
+    pub(super) edge: f32,
     /// How much room to spare on the right it wants, once on the left, before it goes back.
-    pub(crate) steady: f32,
+    pub(super) steady: f32,
 }
 
 impl Beside {
     /// The label's upper left corner: right of the mouse and under it; on the left where there is no room
     /// on the right, until there is some to spare, so that it does not jump back and forth; and over the
     /// mouse where there is none under it.
-    pub(crate) fn stands(&self, on_the_left: &mut bool) -> Vec2 {
+    pub(super) fn stands(&self, on_the_left: &mut bool) -> Vec2 {
         let (after, before) = (self.mouse + self.off, self.mouse - self.off - self.size);
         let spare = self.free - self.edge - self.size - after;
         if spare.x < 0.0 {

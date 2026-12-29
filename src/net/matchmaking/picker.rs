@@ -7,9 +7,8 @@
 //! - A group's ping is the range of its locations' medians; groups sort by their lowest median,
 //!   groups without one after every group with one, in the Worker's order. Locations inside a
 //!   group sort the same way.
-//! - The default selection is every location of the best group, applied once every probe has
-//!   finished and only while the player has not touched the selection. With no estimate anywhere
-//!   there is no best group, and nothing is ticked.
+//! - Until the player ticks for themselves, every location of the best group is ticked, from the first
+//!   ping known on. With no estimate anywhere, all of them are, and the Worker picks.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,13 +130,17 @@ pub(super) fn settled(groups: &[GroupView]) -> bool {
     !groups.iter().any(GroupView::measuring)
 }
 
-/// Every location of the best group; empty when no location has an estimate.
+/// Every location of the best group so far, or of all once none has an estimate; empty until then.
 pub(super) fn default_selection(groups: &[GroupView]) -> BTreeSet<String> {
-    groups
-        .first()
-        .filter(|group| group.best_ms().is_some())
-        .map(|group| group.ids().map(str::to_owned).collect())
-        .unwrap_or_default()
+    let measured = groups.first().is_some_and(|best| best.best_ms().is_some());
+    let ticked = match (measured, settled(groups)) {
+        (true, _) => &groups[..1],
+        (false, true) => groups,
+        (false, false) => &[],
+    };
+    (ticked.iter().flat_map(GroupView::ids))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A group's tick box state.
@@ -358,17 +361,22 @@ mod tests {
             "the best group's unmeasured location is ticked with it"
         );
 
-        let pings = fixture()
+        let mut pings: PingTable = fixture()
             .continents
             .iter()
             .flat_map(|c| &c.locations)
             .map(|l| (l.id.clone(), Estimate::Unavailable))
             .collect();
         let groups = super::groups(&fixture(), &pings);
-        assert!(settled(&groups));
+        assert_eq!(
+            default_selection(&groups),
+            pings.keys().cloned().collect(),
+            "a player no region can be measured for joins in any"
+        );
+        pings.remove("Melbourne");
         assert!(
-            default_selection(&groups).is_empty(),
-            "no estimate anywhere ticks nothing"
+            default_selection(&super::groups(&fixture(), &pings)).is_empty(),
+            "one may still answer"
         );
         assert_eq!(
             order(&groups)[0].0,

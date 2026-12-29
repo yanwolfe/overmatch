@@ -163,6 +163,7 @@ mod provenance;
 /// deadlock against its render thread. Mounted once per windowed
 /// root ([`ClientPlugin`] / [`NetClientPlugin`]); headless servers have neither render app nor menu.
 mod quit;
+mod rail;
 /// Streams of random numbers.
 mod random;
 /// `SPIKE_RENDER_COST=<path>` JSONL of Bevy per-pass `elapsed_cpu` / `elapsed_gpu` diagnostics.

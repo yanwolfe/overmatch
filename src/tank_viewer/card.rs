@@ -1,5 +1,5 @@
 //! The card of a part: what it is, its figures and where its shape is from. It stays until it is closed,
-//! another part is clicked or nothing of the part is left.
+//! another part is clicked, nothing of the part is left or the tank is looked at in another way.
 
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use super::look::{self, colour};
 use super::moving::Joint;
 use super::section::{Cut, Plane, Sectioned};
-use super::{Drawn, Opening, Viewed};
+use super::{Drawn, Opening, View, Viewed};
 use crate::kind::Kind;
 use crate::kind::words::{Part, Sure, filled};
 use crate::settings::scroll;
@@ -19,6 +19,7 @@ pub(super) fn plugin(app: &mut App) {
         (
             close.after(Sectioned).run_if(
                 resource_changed::<Opening>
+                    .or_else(resource_changed::<View>)
                     .or_else(any_match_filter::<(With<Joint>, Changed<GlobalTransform>)>),
             ),
             write.run_if(resource_changed::<Open>.or_else(any_match_filter::<Added<Viewed>>)),
@@ -85,9 +86,10 @@ pub(crate) fn card(beside: &mut ChildSpawnerCommands) {
         .observe(scroll);
 }
 
-/// The card goes with the last layer its part is in, and once the section has taken all of the part.
+/// The card goes with the tank as it is drawn, with the last layer its part is in, and once the section has taken
+/// all of the part.
 fn close(
-    (opening, plane): (Res<Opening>, Res<Plane>),
+    (view, opening, plane): (Res<View>, Res<Opening>, Res<Plane>),
     tanks: Query<&Kind, With<Viewed>>,
     drawn: Query<(&Drawn, &GlobalTransform, &Aabb, Has<Cut>)>,
     mut open: ResMut<Open>,
@@ -102,7 +104,7 @@ fn close(
             .is_some_and(|thing| thing.spot.part == *part);
         of && (!cut || plane.leaves(stands, bounds))
     });
-    if !is_left || !opening.shows(kind.words().part(part)) {
+    if *view != View::Tank || !is_left || !opening.shows(kind.words().part(part)) {
         *open = Open::default();
     }
 }
@@ -128,6 +130,60 @@ fn write(
             card.with_children(|card| tell(card, &fonts, part, opened.details, kind));
         }
     }
+}
+
+/// The button that closes a card; the click is its spawner's to watch.
+pub(crate) fn cross<'a>(head: &'a mut ChildSpawnerCommands, fonts: &UiFonts) -> EntityCommands<'a> {
+    let look = &look::get().card;
+    let side = Val::Px(look.close_px.0.0);
+    let mut cross = head.spawn(Node {
+        width: side,
+        height: side,
+        flex_shrink: 0.0,
+        justify_content: JustifyContent::Center,
+        ..default()
+    });
+    cross.with_child((
+        Text::new("×"),
+        font(&fonts.body, look.name_px.0.0),
+        TextColor(colour(look::get().quiet.0, 1.0)),
+    ));
+    cross
+}
+
+/// A row of a card: what it is about, and what it says.
+pub(crate) fn fact(card: &mut ChildSpawnerCommands, fonts: &UiFonts, about: &str, says: &str) {
+    let look = &look::get().card;
+    let text = |text: &str, ink: Color| {
+        (
+            Text::new(text),
+            font(&fonts.body, look.text_px.0.0),
+            TextColor(ink),
+        )
+    };
+    card.spawn((
+        Node {
+            flex_shrink: 0.0,
+            border: UiRect::top(Val::Px(look.line_px.0.0)),
+            padding: UiRect::top(Val::Px(look.row_gap_px.0.0)),
+            ..default()
+        },
+        BorderColor::all(colour(look::get().line.0, 1.0)),
+    ))
+    .with_children(|row| {
+        row.spawn(Node {
+            width: Val::Px(look.row_name_px.0.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_child(text(about, colour(look::get().quiet.0, 1.0)));
+        row.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: Val::ZERO,
+            ..default()
+        })
+        .with_child(text(says, TEXT));
+    });
 }
 
 /// `part`'s card, its figures as `kind` has them.
@@ -157,23 +213,7 @@ fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: 
             font(&fonts.hud, look.name_px.0.0),
             TextColor(TEXT),
         ));
-        let side = Val::Px(look.close_px.0.0);
-        head.spawn((
-            Press::Close,
-            Node {
-                width: side,
-                height: side,
-                flex_shrink: 0.0,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-        ))
-        .observe(press)
-        .with_child((
-            Text::new("×"),
-            font(&fonts.body, look.name_px.0.0),
-            TextColor(quiet),
-        ));
+        cross(head, fonts).insert(Press::Close).observe(press);
     });
     if let Some(about) = about {
         // Its maker's name heads the card, so the part's own follows here.
@@ -181,29 +221,7 @@ fn tell(card: &mut ChildSpawnerCommands, fonts: &UiFonts, part: &Part, details: 
         let named = said(&part.name) + &what.unwrap_or_default();
         card.spawn(text(named, quiet));
         for (name, says) in &about.rows {
-            card.spawn((
-                Node {
-                    flex_shrink: 0.0,
-                    border: UiRect::top(Val::Px(look.line_px.0.0)),
-                    padding: UiRect::top(Val::Px(look.row_gap_px.0.0)),
-                    ..default()
-                },
-                BorderColor::all(colour(look::get().line.0, 1.0)),
-            ))
-            .with_children(|row| {
-                row.spawn(Node {
-                    width: Val::Px(look.row_name_px.0.0),
-                    flex_shrink: 0.0,
-                    ..default()
-                })
-                .with_child(text(said(name), quiet));
-                row.spawn(Node {
-                    flex_grow: 1.0,
-                    flex_basis: Val::ZERO,
-                    ..default()
-                })
-                .with_child(text(said(says), TEXT));
-            });
+            fact(card, fonts, &said(name), &said(says));
         }
     }
     if let Some(line) = &part.line {

@@ -1,7 +1,7 @@
-//! Matchmaking mode: the start screen's controls, which ask the matchmaking Worker for a match.
-//!
-//! Mounted by `net::client` only when the client runs against a Worker (`OVERMATCH_API`, or the
-//! build-time `OVERMATCH_DEFAULT_API`); `OVERMATCH_SERVER` never mounts it.
+//! The start screen's controls, which take a player into a match: one the matchmaking Worker finds
+//! (`OVERMATCH_API`, or the build-time `OVERMATCH_DEFAULT_API`), or the one server they named
+//! (`OVERMATCH_SERVER`), which JOIN connects to at once ([`Servers`]). `net::client` mounts it for
+//! every player; a scripted client has no JOIN and connects by itself.
 //!
 //! - **Flow.** Startup fetches `GET /v1/locations?version=`, then every listed same-city beacon is
 //!   probed ([`ping`]); the picker ([`picker`]) shows continents and locations with ping and match
@@ -24,11 +24,13 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 
 use bevy::prelude::*;
 use lightyear::prelude::client::{Connected, NetcodeClient};
 
 use crate::flow::Flow;
+use crate::garage::Garage;
 
 mod contract;
 mod failure;
@@ -40,7 +42,8 @@ mod ticket;
 mod worker;
 
 use contract::LocationsResponse;
-pub(super) use lobby_ui::connection_failure_label;
+#[cfg(test)]
+pub(super) use lobby_ui::press_join;
 use picker::PingTable;
 pub(super) use ticket::ReadyMatch;
 use ticket::{JoinFlow, Phase, StatusEvent, StatusOutcome};
@@ -93,7 +96,7 @@ impl ServerGone {
             Self::Admission(cause) => cause.message(),
             Self::Matchmaking(_) => "The match's server has stopped. Join another match.".into(),
             Self::Unreachable => {
-                "The match's server does not answer. Try again, or tick another region.".into()
+                "The match's server does not answer. Try again, or join another one.".into()
             }
             Self::StoppedAnswering => {
                 "The server stopped answering. Check your internet connection, then join again."
@@ -128,8 +131,20 @@ pub(super) fn leave_ui_plugin(app: &mut App) {
     leave_ui::plugin(app);
 }
 
+/// Where a player's JOIN leads.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Servers<'a> {
+    /// To a match the Worker at this URL finds.
+    Worker(&'a str),
+    /// To this one, which holds the development key.
+    Named(SocketAddr),
+}
+
+/// What there is to join in.
 #[derive(Debug, Clone, PartialEq)]
 enum Locations {
+    /// The one server the player named; there is no Worker to ask.
+    Named(SocketAddr),
     Loading,
     /// Why there is no list, in the player's words.
     Failed(&'static str),
@@ -142,10 +157,9 @@ struct Lobby {
     locations: Locations,
     pings: PingTable,
     selection: BTreeSet<String>,
-    /// The player changed the selection, so the default is never applied over it.
+    /// The selection is the player's own, of now or kept from an earlier run ([`Garage::regions`]); until
+    /// then it follows the pings ([`tick_for_the_player`]).
     touched: bool,
-    /// The default selection has been applied to the current location list.
-    defaulted: bool,
     /// Continents whose locations are listed.
     expanded: BTreeSet<String>,
     flow: JoinFlow,
@@ -158,7 +172,6 @@ impl Default for Lobby {
             pings: PingTable::new(),
             selection: BTreeSet::new(),
             touched: false,
-            defaulted: false,
             expanded: BTreeSet::new(),
             flow: JoinFlow::default(),
         }
@@ -173,11 +186,27 @@ impl Lobby {
         }
     }
 
-    /// Fetch the location list again; pings and the default are redone for the new list.
+    /// Take the list, ticked as the player `kept` it, where any of that is still listed.
+    fn list(&mut self, response: LocationsResponse, kept: &BTreeSet<String>) {
+        let listed = response.continents.iter().flat_map(|c| &c.locations);
+        self.selection = (listed.map(|location| &location.id))
+            .filter(|id| kept.contains(*id))
+            .cloned()
+            .collect();
+        self.touched = !self.selection.is_empty();
+        self.locations = Locations::Loaded(response);
+    }
+
+    /// What is ticked is the player's choice from now on.
+    fn choose(&mut self, garage: &mut Garage) {
+        self.touched = true;
+        garage.choose_regions(self.selection.clone());
+    }
+
+    /// Fetch the location list again, and measure anew what it holds.
     fn reload(&mut self, link: &WorkerLink) {
         self.locations = Locations::Loading;
         self.pings.clear();
-        self.defaulted = false;
         link.fetch_locations(super::CLIENT_VERSION);
     }
 
@@ -198,40 +227,51 @@ impl Lobby {
     }
 }
 
-/// Mount the lobby against the Worker at `api`.
-pub(super) fn install(app: &mut App, api: &str) {
+/// Mount the lobby.
+pub(super) fn install(app: &mut App, servers: Servers) {
     crate::overlay::look::get();
-    info!(
-        "matchmaking: Worker {api}, version {}",
-        super::CLIENT_VERSION
-    );
-    app.insert_resource(WorkerLink::new(api))
-        .init_resource::<Lobby>()
-        .add_message::<MatchReady>()
-        .add_message::<MatchClosed>()
-        .add_message::<ServerGone>()
-        .add_message::<LeaveMatch>()
-        .add_observer(lobby_ui::clicked)
-        .add_systems(Startup, request_locations)
-        .add_systems(OnEnter(Flow::Lobby), lobby_ui::spawn)
-        .add_systems(
-            Update,
+    let locations = match servers {
+        Servers::Worker(api) => {
+            info!(
+                "matchmaking: Worker {api}, version {}",
+                super::CLIENT_VERSION
+            );
+            app.insert_resource(WorkerLink::new(api))
+                .add_systems(Startup, request_locations);
+            Locations::Loading
+        }
+        Servers::Named(addr) => Locations::Named(addr),
+    };
+    app.insert_resource(Lobby {
+        locations,
+        ..default()
+    })
+    .add_message::<MatchReady>()
+    .add_message::<MatchClosed>()
+    .add_message::<ServerGone>()
+    .add_message::<LeaveMatch>()
+    .add_observer(lobby_ui::clicked)
+    .add_systems(OnEnter(Flow::Lobby), lobby_ui::spawn)
+    .add_systems(
+        Update,
+        (
             (
-                (
-                    receive_replies.before(super::client::RefusalHandling),
-                    take_closed.after(super::client::RefusalHandling),
-                    poll_ticket,
-                )
-                    .chain(),
-                (
-                    lobby_ui::refresh_tank,
-                    lobby_ui::refresh_list,
-                    lobby_ui::refresh_strip,
-                )
-                    .after(poll_ticket)
-                    .run_if(in_state(Flow::Lobby)),
-            ),
-        );
+                receive_replies
+                    .run_if(resource_exists::<WorkerLink>)
+                    .before(super::client::RefusalHandling),
+                take_closed.after(super::client::RefusalHandling),
+                poll_ticket.run_if(resource_exists::<WorkerLink>),
+            )
+                .chain(),
+            (
+                lobby_ui::refresh_list,
+                lobby_ui::refresh_join,
+                lobby_ui::light_rows,
+            )
+                .after(poll_ticket)
+                .run_if(in_state(Flow::Lobby)),
+        ),
+    );
 }
 
 fn request_locations(link: Res<WorkerLink>) {
@@ -241,6 +281,7 @@ fn request_locations(link: Res<WorkerLink>) {
 fn receive_replies(
     link: Res<WorkerLink>,
     time: Res<Time<Real>>,
+    garage: Res<Garage>,
     mut lobby: ResMut<Lobby>,
     mut ready: MessageWriter<MatchReady>,
     mut gone: MessageWriter<ServerGone>,
@@ -256,7 +297,7 @@ fn receive_replies(
                 for location in response.continents.iter().flat_map(|c| &c.locations) {
                     link.probe(&location.id, location.beacon.as_ref());
                 }
-                lobby.locations = Locations::Loaded(response);
+                lobby.list(response, garage.regions());
             }
             Reply::Locations(Err(failure)) => {
                 warn!("matchmaking: locations unavailable: {failure}");
@@ -297,20 +338,17 @@ fn receive_replies(
             }
         }
     }
-    apply_default_selection(&mut lobby);
+    tick_for_the_player(&mut lobby);
 }
 
-/// Once every probe has finished, tick the best continent unless the player already chose.
-fn apply_default_selection(lobby: &mut Lobby) {
-    if lobby.touched || lobby.defaulted {
+/// A join under way keeps what it asked for.
+fn tick_for_the_player(lobby: &mut Lobby) {
+    if lobby.touched || lobby.flow.busy() {
         return;
     }
-    let Some(groups) = lobby.groups() else { return };
-    if !picker::settled(&groups) {
-        return;
+    if let Some(groups) = lobby.groups() {
+        lobby.selection = picker::default_selection(&groups);
     }
-    lobby.selection = picker::default_selection(&groups);
-    lobby.defaulted = true;
 }
 
 fn take_closed(mut closed: MessageReader<MatchClosed>, mut lobby: ResMut<Lobby>) {
@@ -363,50 +401,10 @@ pub(super) fn try_join(world: &mut World, ids: &[&str]) -> bool {
     })
 }
 
-/// Fixture pointer: no window or renderer is needed to deliver an observer event.
-#[cfg(test)]
-fn primary_click(entity: Entity) -> PointerClick {
-    use bevy::camera::NormalizedRenderTarget;
-    use bevy::picking::backend::HitData;
-    use bevy::picking::pointer::{Location, PointerId};
-    PointerClick {
-        entity,
-        pointer: Pointer::new(
-            PointerId::Mouse,
-            Location {
-                target: NormalizedRenderTarget::None {
-                    width: 1,
-                    height: 1,
-                },
-                position: Vec2::ZERO,
-            },
-        ),
-        button: PointerButton::Primary,
-        hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-        duration: std::time::Duration::ZERO,
-        count: 1,
-    }
-}
-
 /// Test seam: what the lobby says of why the last join failed, if it did.
 #[cfg(test)]
 pub(super) fn join_failure(world: &World) -> Option<String> {
     world.resource::<Lobby>().flow.failure().map(str::to_owned)
-}
-
-/// Fixture Worker answer for loopback lifecycle tests: establish the lobby's ready ticket as
-/// well as the client-facing message, so the installed close reader can return it to idle.
-#[cfg(test)]
-pub(super) fn ready_fixture(world: &mut World, ready: ReadyMatch) {
-    // Fixture ticket and clock: no Worker HTTP exchange is needed to exercise a server loss.
-    let flow = &mut world.resource_mut::<Lobby>().flow;
-    let generation = flow.join(0.0).expect("the fixture lobby starts idle");
-    flow.joined(generation, Ok("fixture-ticket".into()), 0.0);
-    assert_eq!(
-        flow.status(generation, StatusOutcome::Ready(ready), 0.0),
-        StatusEvent::Ready(ready)
-    );
-    world.write_message(MatchReady(ready));
 }
 
 #[cfg(test)]
@@ -416,50 +414,63 @@ mod tests {
     use picker::Estimate;
     use ping::PingSummary;
 
-    #[test]
-    fn default_selects_best_continent_and_keeps_all_region_lists_collapsed() {
-        // Fixture continent/location ids and settled RTTs in ms; the best is listed second.
-        let entries = [("slower", 80.0), ("best", 20.0)];
-        let mut lobby = Lobby {
-            locations: Locations::Loaded(LocationsResponse {
-                version: "fixture".into(),
-                continents: entries
-                    .iter()
-                    .map(|(id, _)| Continent {
-                        continent: (*id).into(),
+    /// Fixture: two regions of one place each, the nearer listed second.
+    fn listing() -> LocationsResponse {
+        LocationsResponse {
+            version: "fixture".into(),
+            continents: ["far", "near"]
+                .map(|id| Continent {
+                    continent: id.into(),
+                    matches: 0,
+                    locations: vec![Location {
+                        id: id.into(),
+                        city: id.into(),
+                        country: String::new(),
+                        beacon: None,
                         matches: 0,
-                        locations: vec![Location {
-                            id: (*id).into(),
-                            city: (*id).into(),
-                            country: String::new(),
-                            beacon: None,
-                            matches: 0,
-                        }],
-                    })
-                    .collect(),
-            }),
-            pings: entries
-                .into_iter()
-                .map(|(id, median_ms)| {
-                    (
-                        id.into(),
-                        Estimate::Measured(PingSummary {
-                            median_ms,
-                            spread_ms: 0.0,
-                            samples: 1,
-                        }),
-                    )
+                    }],
                 })
-                .collect(),
-            ..Default::default()
+                .into(),
+        }
+    }
+
+    /// What is ticked once the ping of `id` is known.
+    fn ticked_after(lobby: &mut Lobby, id: &str, median_ms: f64) -> Vec<String> {
+        let summary = PingSummary {
+            median_ms,
+            spread_ms: 0.0,
+            samples: 1,
         };
+        (lobby.pings).insert(id.into(), Estimate::Measured(summary));
+        tick_for_the_player(lobby);
+        lobby.selection.iter().cloned().collect()
+    }
 
-        apply_default_selection(&mut lobby);
+    /// JOIN is lit from the first ping on and leads to the nearest region known, until the player ticks for
+    /// themselves: one that waited for the slowest probe, or took a tick back, would keep them from their match.
+    /// The region lists stay collapsed.
+    #[test]
+    fn the_nearest_region_known_is_ticked_until_the_player_ticks_for_themselves() {
+        let mut lobby = Lobby::default();
+        lobby.list(listing(), &BTreeSet::new());
+        assert_eq!(ticked_after(&mut lobby, "far", 80.0), ["far"]);
+        lobby.flow.join(0.0);
+        assert_eq!(ticked_after(&mut lobby, "near", 20.0), ["far"]);
+        lobby.flow.cancel();
+        assert_eq!(ticked_after(&mut lobby, "near", 20.0), ["near"]);
+        lobby.touched = true;
+        assert_eq!(ticked_after(&mut lobby, "far", 10.0), ["near"]);
+        assert!(lobby.expanded.is_empty());
+    }
 
-        assert_eq!(lobby.selection, BTreeSet::from(["best".into()]));
-        assert!(
-            lobby.expanded.is_empty(),
-            "the server selector leaves every region list collapsed after the default pick"
-        );
+    /// The regions a player ticked in an earlier run are ticked, however near another is; where none of them is
+    /// listed any more, the nearest is: a kept one that still counted would leave JOIN off without a word.
+    #[test]
+    fn kept_regions_are_ticked_while_they_are_listed() {
+        for (kept, ticked) in [("far", "far"), ("gone", "near")] {
+            let mut lobby = Lobby::default();
+            lobby.list(listing(), &BTreeSet::from([kept.into()]));
+            assert_eq!(ticked_after(&mut lobby, "near", 20.0), [ticked]);
+        }
     }
 }

@@ -117,8 +117,7 @@ The Worker learns the state at its next heartbeat; an earlier ticket can arrive
 later. Netcode therefore checks the same authority admission gate both when it
 issues a challenge and when it confirms the response. The local netcode patch
 retains the authenticated refusal through the terminal client state, so the
-joining screen or reconnect overlay shows its cause and stops retries. A
-matchmaking client returns to its lobby with that cause. A new connection after
+client stops its retries and returns to the Garage, which tells the cause. A new connection after
 closure is refused even if it previously occupied this server.
 
 A connected client states its tank first (`src/net/admission/loadout.rs`). A tank outside the
@@ -182,8 +181,8 @@ combatant.
 
 An opaque loading screen covers the view (`Flow::Joining`) until this link's own tank has a
 presented pose, a complete local body, a bound view and a combat or results snapshot. It shows
-LOADING… through asset and tank loading, CONNECTING… through connect attempts, or the refusal's
-cause. Loading leads directly into combat, without a countdown or intermediate waiting screen.
+LOADING… through asset and tank loading, CONNECTING… through connect attempts. A refusal leads
+back to the Garage, which tells its cause. Loading leads directly into combat, without a countdown or intermediate waiting screen.
 A tank that later leaves (results, a respawn) keeps the match on screen.
 
 ## Verification
@@ -191,7 +190,7 @@ A tank that later leaves (results, a respawn) keeps the match on screen.
 The short-duration mode file `src/net/fixtures/battle-short.ron` drives the same
 clock installation and protocol over real loopback UDP without a renderer. The
 probe reads the replicated deadlines and score, checks the matching heartbeat
-states, observes a rendered typed refusal, and keeps the first player connected
+states, observes a typed refusal, and keeps the first player connected
 into the next Battle. A separate challenge-crossing probe closes admission
 between the request and response. Score and deadline-wrap tests pin the boundary
 invariants. The server spawn tests exercise complete tanks and replacement lives: a player

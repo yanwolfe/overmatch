@@ -798,6 +798,11 @@ fn rate(requirement: &Requirement, quality: impl Fn(Part) -> f32) -> f32 {
         .fold(1.0, f32::min)
 }
 
+/// Whether a tank with all its HP pools full does worse at `requirement` once `part` is out of action.
+pub(crate) fn is_worse_without(requirement: &Requirement, part: Part) -> bool {
+    rate(requirement, |other| f32::from(other != part)) < rate(requirement, |_| 1.0)
+}
+
 /// The first of a `Backup`'s members that contributes the most.
 fn best(members: &[Member], quality: impl Fn(Part) -> f32) -> &Member {
     // `max_by` keeps the last of equals.
@@ -1583,6 +1588,41 @@ mod tests {
         assert_eq!(evaluate(&req, &q(&[(Part::Engine, 1.0)])), 1.0);
         // Powered down → falls back to the 0.1 hand path (max, not sum).
         assert!((evaluate(&req, &q(&[])) - 0.1).abs() < 1e-6);
+    }
+
+    /// The player reads what they lose with a component. Fixture: a part of its own, two that share a task, a way
+    /// and a worse one, and two ways as good. Mutants: a member of a pool forgotten, a stand-in at half the rate
+    /// taken for as good, one as good taken for worse.
+    #[test]
+    fn a_tank_is_worse_without_what_nothing_replaces_in_full() {
+        let backup = |stand_in: f32| {
+            Group::Graded(GradedGroup::Backup(vec![
+                (1.0, vec![Part::Gunner, Part::Breech]),
+                (stand_in, vec![Part::BowGunner, Part::Breech]),
+            ]))
+        };
+        let pool = GradedGroup::Pool(vec![
+            (0.5, vec![Part::Loader]),
+            (0.5, vec![Part::Commander]),
+        ]);
+        let task = vec![
+            Group::Single(Part::Engine),
+            Group::Graded(pool),
+            backup(0.5),
+        ];
+        for part in [
+            Part::Engine,
+            Part::Loader,
+            Part::Commander,
+            Part::Breech,
+            Part::Gunner,
+        ] {
+            assert!(is_worse_without(&task, part), "{part:?}");
+        }
+        for part in [Part::BowGunner, Part::Driver] {
+            assert!(!is_worse_without(&task, part), "{part:?}");
+        }
+        assert!(!is_worse_without(&vec![backup(1.0)], Part::Gunner));
     }
 
     #[test]

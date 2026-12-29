@@ -2200,6 +2200,8 @@ impl TankSpec {
     /// An admitted sheet yields the nominal transmission it parsed
     /// ([`TrackSpec::nominal_transmission_params`]), which spawn builds from.
     pub fn validate(&self) -> Result<TransmissionParams, BevyError> {
+        crate::kind::words::legible(&self.display_name)
+            .map_err(|fault| format!("display_name: {fault}"))?;
         // DERIVED: the wire addresses weapon slots with a u8, including slot zero.
         if self.weapons.len() > u8::MAX as usize + 1 {
             return Err(
@@ -4031,6 +4033,18 @@ TankSpec(
                 );
             }
             with(1.0).expect("a full ceiling is a share");
+        }
+    }
+
+    /// The start screen, the kill feed and the nameplates draw the tank's name as the sheet has it, so one the
+    /// game's font lacks a letter of, or an empty one, is refused before a player meets it.
+    #[test]
+    fn validate_refuses_a_tank_name_that_cannot_be_read() {
+        for name in ["", "\u{160}koda"] {
+            let mut spec = fixture();
+            spec.display_name = name.to_owned();
+            let error = spec.validate().unwrap_err().to_string();
+            assert!(error.contains("display_name"), "{name:?}: {error}");
         }
     }
 
