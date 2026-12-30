@@ -38,8 +38,9 @@ import trio  # noqa: E402
 #: Clear of the 18 degrees by which a tube of twenty sides bends, and under a bevel's 30. A tube of
 #: sixteen would be sixteen plates.
 BEND_DEG = 22.0
-#: How far two faces may lean and lie from one plane, and how much of a face may bend out of its own.
-LEAN_DEG, APART_M, FLAT = 3.0, 0.007, 0.9985
+#: How far two faces may lean and lie from one plane, clear of the whole millimetres of a drawing's steps,
+#: and how much of a face may bend out of its own.
+LEAN_DEG, APART_M, FLAT = 3.0, 0.0071, 0.9985
 #: The least surface of a face that is joined to others, of a plate and of a piece that is no fitting, m².
 LEAST_FACE, LEAST_PLATE, LEAST_PIECE = 0.008, 0.02, 0.12
 
@@ -198,7 +199,8 @@ def _standing(js):
             if np.abs(here[1, :3] - first[1, :3]).max() > 1e-4:
                 raise trio.TrioError(
                     f"node {node.get('name')!r} draws mesh {js['meshes'][node['mesh']].get('name')!r} leaning "
-                    "otherwise than the first node that draws it: give it a mesh of its own")
+                    "otherwise than the first node that draws it: stand it like that one, or give it a mesh of "
+                    "its own")
         for child in node.get("children", []):
             walk(child, here)
 
