@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 use serde::Deserialize;
 
-use super::share;
+use super::{positive, share};
 use crate::provenance::Sourced;
 
 /// How much of each a tank has, `0..=1` (`Weather` in the shader).
@@ -37,7 +37,7 @@ impl Weather {
     };
 }
 
-/// How much of each the most weathered tank has.
+/// How much of each the most weathered tank has, `0..=1`, and how deep its shoes are rubbed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Strengths {
@@ -50,6 +50,8 @@ pub(super) struct Strengths {
     stains: Sourced<f32>,
     /// [`super::Polish::share`], whatever a tank's age: what rubs its steel does so every day.
     pub(super) polish: Sourced<f32>,
+    /// [`super::shoe::ShoeFinish::rubbed_to_m`].
+    pub(super) rubbed_to_mm: Sourced<f32>,
 }
 
 impl Strengths {
@@ -71,6 +73,7 @@ impl Strengths {
         share("wash", read.wash.0)?;
         share("stains", read.stains.0)?;
         share("polish", read.polish.0)?;
+        positive("rubbed_to_mm", read.rubbed_to_mm.0)?;
         Ok(read)
     }
 
@@ -103,7 +106,8 @@ mod tests {
             r#"(fading: (0.2, Fixture("fixture")), grime: (0.4, Fixture("fixture")),
                 streaks: (0.6, Fixture("fixture")), pale_edges: (0.8, Fixture("fixture")),
                 plate_tones: (0.9, Fixture("fixture")), wash: (0.5, Fixture("fixture")),
-                stains: (1.0, Fixture("fixture")), polish: (0.7, Fixture("fixture")))"#,
+                stains: (1.0, Fixture("fixture")), polish: (0.7, Fixture("fixture")),
+                rubbed_to_mm: (5.0, Fixture("fixture")))"#,
         )
         .expect("the fixture reads");
         let on = |weathered| {

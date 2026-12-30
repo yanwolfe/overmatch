@@ -44,8 +44,8 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     let px = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
     // The glow over a belt that is pointed at is unlit, and keeps its own colour.
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
-        // The mesh writes a vertex's link in its UVs (`track::belt_draw::repeated_shoes`).
-        dress(&pbr_input, in.instance_index, slot, u32(round(in.uv.x)), in.world_position.xyz, px);
+        // The mesh writes a vertex's link and how rubbed it is in its UVs (`track::belt_draw::repeated_shoes`).
+        dress(&pbr_input, in.instance_index, slot, u32(round(in.uv.x)), in.uv.y, in.world_position.xyz, px);
     }
 }
     pbr_input.material.base_color = alpha_discard(

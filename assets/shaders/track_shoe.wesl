@@ -27,8 +27,16 @@ struct ShoeLook {
 const APART: f32 = 0.37;
 
 // Dress `pbr_input`, on the shoe `link` of the belt that the mesh instance `instance` draws for the tank in
-// `slot`, at `place` in the world, where a pixel is `px` metres wide.
-fn dress(pbr_input: ptr<function, PbrInput>, instance: u32, slot: u32, link: u32, place: vec3<f32>, px: f32) {
+// `slot`, at `place` in the world, `rubbed` so much there, where a pixel is `px` metres wide.
+fn dress(
+    pbr_input: ptr<function, PbrInput>,
+    instance: u32,
+    slot: u32,
+    link: u32,
+    rubbed: f32,
+    place: vec3<f32>,
+    px: f32,
+) {
     let belt = belt_at(instance);
     let world_from_local = mesh_functions::get_world_from_local(instance);
     let local_from_world = mesh_functions::get_local_from_world(instance);
@@ -45,11 +53,11 @@ fn dress(pbr_input: ptr<function, PbrInput>, instance: u32, slot: u32, link: u32
         shoe.second, shoe.relief, at + vec3(0.0, 0.0, APART * f32(link)), level);
     var face = Face(grained.albedo, grained.roughness, grained.metallic,
         (*pbr_input).material.reflectance, uneven(normal, grained.tilt));
-    let lies = on_shoe(slot, link, at, normal);
+    let lies = on_shoe(link, rubbed, at, normal);
     if is_dirty(slot) {
         face = dirtied(face, slot, lies, level);
     }
-    face = polished(face, shoe.polish, by_ground(f32(link), at, lies.rubbed, level));
+    face = polished(face, shoe.polish, by_ground(lies, level));
 
     (*pbr_input).material.base_color = vec4(face.albedo, (*pbr_input).material.base_color.a);
     (*pbr_input).material.perceptual_roughness = face.roughness;

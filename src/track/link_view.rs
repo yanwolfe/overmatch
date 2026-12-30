@@ -148,6 +148,7 @@ use crate::view::{PlayerView, ViewError, ViewProfile};
 
 use super::contact::forces::{material_link, phase_decompose};
 use super::rig_geom::RigGeom;
+use super::shoe_rub::Rub;
 use super::side::{PerSide, Side};
 
 /// Mounted once per binary by the game's `view_plugin` or the sandbox's `link_view` adapter.
@@ -189,6 +190,8 @@ pub(crate) struct TrackShoes {
     /// In list order, never empty. A shoe that comes round again shares its first entry's meshes.
     shoes: Vec<Shoe>,
     finish: ShoeFinish,
+    /// Where they are rubbed bright.
+    rub: Rub,
     /// Per side: mesh space → the canonical pin frame.
     frame: PerSide<LinkFrame>,
 }
@@ -255,9 +258,15 @@ impl TrackShoes {
             crate::kind::folder_file(&kind.id().tank, certificate::TrioMember::View.suffix())
         );
         let gear = kind.running_gear().geometry();
+        let finish = ShoeFinish::of(kind, &VisualLibrary::shipped());
         let shoes = Self {
             shoes,
-            finish: ShoeFinish::of(kind, &VisualLibrary::shipped()),
+            rub: Rub {
+                outer: gear.model.pin_to_outer,
+                inner: gear.model.pin_to_inner,
+                depth: finish.rubbed_to_m,
+            },
+            finish,
             frame: shoe_frames(gear),
         };
         super::belt_draw::certify(&shoes, gear.link_count, meshes);
@@ -351,6 +360,11 @@ impl TrackShoes {
         *self.frame.get(side)
     }
 
+    /// Where the shoes are rubbed bright.
+    pub(crate) fn rub(&self) -> &Rub {
+        &self.rub
+    }
+
     /// What every shoe of the track is drawn in.
     pub(crate) fn finish(&self) -> &ShoeFinish {
         &self.finish
@@ -367,6 +381,7 @@ impl TrackShoes {
         };
         Self {
             shoes: shoes.into_iter().map(shoe).collect(),
+            rub: Rub::FIXTURE,
             finish: ShoeFinish::default(),
             frame: PerSide::default(),
         }
@@ -1177,6 +1192,7 @@ pub(crate) mod tests {
         };
         TrackShoes {
             shoes: chains.into_iter().map(shoe).collect(),
+            rub: Rub::FIXTURE,
             finish: ShoeFinish::default(),
             frame: fixture_frames(),
         }

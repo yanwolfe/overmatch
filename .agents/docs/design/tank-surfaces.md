@@ -269,7 +269,9 @@ the visual library). Two pieces do it, so that whatever else takes paint off loo
 `weather.ron`). Steel that something rubs every day keeps neither paint nor dirt, so this lies over both: the
 teeth and rims the belts run on, by the distance from the hub; the sharp edges that hands and boots use most, as
 wide as the wear's and gone with it far away; and on the shoes (§6) what meets the ground, far more than what meets
-the wheels. Only what takes paint shines so, or the rubber of a road wheel would.
+the wheels. Only what takes paint shines so, or the rubber of a road wheel would. Of a shoe that is its raised
+part, within `rubbed_to_mm` of the farthest face, read off its mesh as a belt's is built
+(`src/track/shoe_rub.rs`): a far shape that has lost its ribs shows their share of the area evenly.
 
 **What eyes must find equal.** A paint only ever works on eyes, so it has to look alike to everyone: no
 setting and no level of detail may change the marks' filtering or their contrast.
