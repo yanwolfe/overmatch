@@ -8,7 +8,6 @@ dark_planks: "dark_planks" (https://polyhaven.com/a/dark_planks) by Poly Haven (
 (Poly Haven `dimensions: [2000, 2000]` mm).
 grey_planks: "wood_planks_grey" (https://polyhaven.com/a/wood_planks_grey) by Poly Haven, brightened. 1.5 x 1.5 m
 (Poly Haven `dimensions: [1500, 1500]` mm).
-log_bark: "Bark012" (https://ambientcg.com/a/Bark012) by ambientCG.
 log_ends: mirrored by `scripts/visuals/log_ends.py` of this repository out of a piece of "TreeEnd002"
 (https://ambientcg.com/a/TreeEnd002) by ambientCG.
 painted_planks: laid by `scripts/visuals/painted_planks.py` of this repository from pieces of

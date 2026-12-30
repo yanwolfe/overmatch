@@ -980,8 +980,10 @@ fn tint(field: &str, srgb: Vec3) -> Result<[f32; 4], String> {
 }
 
 /// Resolution: the least area of its bark's picture a triangle of drawn wood spans, as a share of its
-/// own: under it the bark is one streak, whose direction is the noise of the file's rounding.
-const BARK_SHARE_MIN: f32 = 0.01;
+/// own. A far shape may wear a picture of the whole thing, a tenth as fine as the near one's (0.01). Under this a
+/// triangle a hand wide spans 3 mm of picture, which the file rounds to a tenth of one: the bark is a streak whose
+/// direction is noise.
+const BARK_SHARE_MIN: f32 = 0.001;
 
 /// Which way the bark's picture runs to its right over a triangle of drawn wood, unit, and whether it
 /// is mirrored there. `corners` are each a place, a normal and a place in the picture. Refuses a

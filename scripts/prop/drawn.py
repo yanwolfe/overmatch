@@ -141,6 +141,8 @@ class Patch(NamedTuple):
     triangles: list
     #: The name of its `Surface`; None in a prop that wears one pack.
     wears: str | None = None
+    #: Whether what it lies on hides its back, so that it needs none.
+    lies: bool = False
 
 
 def tube(limb, held, spine, radii, sides, turned=0.0, cut=None, foot_cut=None):
@@ -192,8 +194,8 @@ def both_sides(limb, held, corners, triangles):
 
 
 def backed(patch):
-    """The patch, with a back if it is flat."""
-    if not faces_one_way(patch):
+    """The patch, with a back if it is flat and one can see it."""
+    if patch.lies or not faces_one_way(patch):
         return patch
     two = both_sides(patch.limb, patch.held, patch.corners, patch.triangles)
     return two._replace(wears=patch.wears)
@@ -226,6 +228,17 @@ def joined(limb, held, patches):
         triangles += [tuple(len(corners) + k for k in face) for face in patch.triangles]
         corners += patch.corners
     return Patch(limb, held, corners, triangles)
+
+
+def modelled(name):
+    """The shapes of a thing modelled in Blender, the near one first, each its patches: `parts/<name>.glb`, in the
+    format of `shapes.py`, the thing standing on y = 0 with its front toward +z. A model brings every back that can
+    be seen."""
+    data = (Path(__file__).resolve().parent / "parts" / f"{name}.glb").read_bytes()
+    return [
+        [Patch(part, None, *shape, lies=True) for part, shape in parts.items()]
+        for parts in shapes.read(data)
+    ]
 
 
 def leaning(prop, x, z):
@@ -267,7 +280,7 @@ class Look(NamedTuple):
 class Surface(NamedTuple):
     """What some of a prop's patches wear."""
 
-    #: A `Layer` of `assets/materials/visuals.ron`, and its tints as `Look` has them.
+    #: A `Layer` or a `Sheet` of `assets/materials/visuals.ron`, and its tints as `Look` has them.
     visual: str
     foot_srgb: tuple
     top_srgb: tuple
@@ -319,7 +332,7 @@ def refuse_faults(prop):
     wrong += [
         f"{patch.limb!r} is flat and has no back; make it with `both_sides`"
         for patch in prop.patches()
-        if faces_one_way(patch)
+        if not patch.lies and faces_one_way(patch)
     ]
     wrong += [
         f"{patch.limb!r}: a corner's picture is mirrored on one side alone, or a triangle has none; split it"
@@ -345,7 +358,7 @@ def refuse_faults(prop):
 
 
 #: The least area of its picture a triangle spans, as a share of its own: the game's `BARK_SHARE_MIN`.
-PICTURE_MIN = 0.01
+PICTURE_MIN = 0.001
 
 
 def pictured(corners):

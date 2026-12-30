@@ -50,7 +50,7 @@
 #                                                 `scripts/visuals/<pack>.py`
 #   log_ends                            1024  2k  a slice of the surfaces, mirrored out of one scan by
 #                                                 `scripts/visuals/log_ends.py`
-#   cloth, log_bark, straw              1024  2k  slices of the surfaces, each one scan of ambientCG (`AMBIENT`)
+#   cloth, straw                        1024  2k  slices of the surfaces, each one scan of ambientCG (`AMBIENT`)
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #   <sheet>_sheet                       1024  2k  a `Sheet` of `assets/materials/visuals.ron`, colour and normals
 #
@@ -131,7 +131,7 @@ GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 LIFTED="wood_planks_grey:1.7 cloth:7"
 
 # The packs that are one scan of ambientCG, each as `pack:scan`.
-AMBIENT="cloth:Fabric030 log_bark:Bark012 straw:ThatchedRoof002A"
+AMBIENT="cloth:Fabric030 straw:ThatchedRoof002A"
 
 # The packs a script of ours draws, `scripts/visuals/<pack>.py`, each as `pack:texels`.
 DRAWN_PACKS="woven_rods:512"
@@ -380,7 +380,7 @@ encode_surfaces() {
                 fetch wood_planks_grey disp jpg ;;
             log_ends)
                 fetch_ambient TreeEnd002 Color NormalGL Roughness ;;
-            cloth | log_bark | straw)
+            cloth | straw)
                 stage_ambient "$pack"
                 albedo_sources="$albedo_sources $SRC/${pack}_diff.png"
                 nor_sources="$nor_sources $SRC/${pack}_nor_gl.png"

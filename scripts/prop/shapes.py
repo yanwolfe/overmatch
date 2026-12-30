@@ -119,18 +119,51 @@ def write(near, far, kites=()):
     return file.packed(roots)
 
 
-def kite_uvs(data):
-    """Of each kite in a file's bytes, its corners' places in the twig picture."""
+def _roots(data):
+    """Of a file's bytes, each root's name with its parts, each its name, its columns by their names, a tuple a
+    corner, and its corners' numbers, three a triangle."""
     length = struct.unpack_from("<I", data, 12)[0]
     document, body = json.loads(data[20 : 20 + length]), 28 + length
-    nodes = document["nodes"]
-    twigs = [node for node in nodes if node["name"] == "twigs"]
-    out = []
-    for child in (nodes[k] for node in twigs for k in node["children"]):
-        (primitive,) = document["meshes"][child["mesh"]]["primitives"]
-        accessor = document["accessors"][primitive["attributes"]["TEXCOORD_0"]]
+    widths = {shape: width for width, shape in SHAPES.items()}
+
+    def rows(number):
+        accessor = document["accessors"][number]
+        width, kind = widths[accessor["type"]], {F32: "f", U32: "I"}[accessor["componentType"]]
         start = body + document["bufferViews"][accessor["bufferView"]]["byteOffset"]
-        uvs = struct.unpack_from(f"<{2 * accessor['count']}f", data, start)
-        places = list(zip(uvs[::2], uvs[1::2]))
-        out += [places[k : k + 4] for k in range(0, len(places), 4)]
+        flat = struct.unpack_from(f"<{accessor['count'] * width}{kind}", data, start)
+        return list(zip(*(flat[k::width] for k in range(width))))
+
+    def part(node):
+        (primitive,) = document["meshes"][node["mesh"]]["primitives"]
+        columns = {name: rows(number) for name, number in primitive["attributes"].items()}
+        return node["name"], columns, [number for (number,) in rows(primitive["indices"])]
+
+    nodes = document["nodes"]
+    for root in document["scenes"][0]["nodes"]:
+        yield nodes[root]["name"], [part(nodes[child]) for child in nodes[root]["children"]]
+
+
+def read(data):
+    """The shapes in a file's bytes, the near one first, each a `Shape` by its part's name."""
+    return [
+        {
+            name: Shape(
+                list(zip(columns["POSITION"], columns["NORMAL"], columns["TEXCOORD_0"])),
+                list(zip(numbers[::3], numbers[1::3], numbers[2::3])),
+            )
+            for name, columns, numbers in parts
+        }
+        for root, parts in _roots(data)
+        if root != "twigs"
+    ]
+
+
+def kite_uvs(data):
+    """Of each kite in a file's bytes, its corners' places in the twig picture."""
+    out = []
+    for root, parts in _roots(data):
+        if root == "twigs":
+            for _, columns, _ in parts:
+                places = columns["TEXCOORD_0"]
+                out += [places[k : k + 4] for k in range(0, len(places), 4)]
     return out

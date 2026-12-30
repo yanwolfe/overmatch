@@ -199,13 +199,6 @@
             washes: None,
             comes_off: false,
         )),
-        "log_bark": Layer((
-            pack: "log_bark",
-            metres_per_repeat: (0.8, Taste("material surface appearance: ambientCG publishes no size for Bark012; its ridges are then a finger wide, a young hornbeam's")),
-            tint: ((0.62, 0.55, 0.62), Taste("material surface appearance: the picture is greener and lighter than wet bark")),
-            washes: None,
-            comes_off: false,
-        )),
         "log_ends": Layer((
             pack: "log_ends",
             metres_per_repeat: (0.24, Derived("scripts/visuals/log_ends.py mirrors a square of 700 texels, 0.12 m where the scan's trunk is ASSUMED 0.35 m thick")),

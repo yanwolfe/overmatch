@@ -2,7 +2,6 @@ brick brick_wall_006
 cloth cloth
 dark_planks dark_planks
 grey_planks wood_planks_grey
-log_bark log_bark
 log_ends log_ends
 painted_planks painted_planks
 plaster plaster

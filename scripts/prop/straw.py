@@ -30,6 +30,8 @@ import steady  # noqa: E402
 UP = (0.0, 1.0, 0.0)
 #: How near a corner lies to a plane it is on, m.
 ON_PLANE_M = 1e-7
+#: Where a triangle of the skin spans less of the picture than this share of its own area, stalks show as smears.
+SMEARED = 0.02
 
 
 # ---- Solids ----
@@ -155,7 +157,7 @@ class Skin:
         for limb, held, face in self.faces:
             corners = [(self.at[key], normals[limb, key], grain(self.uv[key])) for key in face]
             share = drawn.pictured(corners)
-            if abs(share) < 2 * drawn.PICTURE_MIN:
+            if abs(share) < SMEARED:
                 laid = [[(at, n, grain(uv(at))) for at, n, _ in corners] for uv in (cut_uv, level_uv)]
                 corners = max(laid, key=lambda one: abs(drawn.pictured(one)))
                 share = drawn.pictured(corners)
