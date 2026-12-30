@@ -121,6 +121,9 @@
         stuff: {
             "Brick": Masonry,
             "Wood": Timber,
+            "Boarding": Timber,
+            "Cordwood": Timber,
+            "Straw": Timber,
             "GreenNorwaySpruce": GreenTimber,
             "GreenSoftBroadleaf": GreenTimber,
             "GreenHardBroadleaf": GreenTimber,

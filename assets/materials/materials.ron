@@ -540,6 +540,113 @@
                     by a measured across-fibre fracture energy of dry spruce"))),
             )),
         ),
+        // Three lumps of loose things, each held as one even matter: boards or logs with the air between them, and
+        // straw. None states units, so what it bears before it packs down is not yet judged.
+        "Boarding": Hard(
+            resistance: Effective((8.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
+                share of its weight, 90 of 448 kg/m³"))),
+            visual: "grey_planks",
+            feedback: (
+                exposed_linear_rgb: ((0.27, 0.22, 0.16), Taste("material contact and fracture effects: wood inside grey boards")),
+                powder_linear_rgb: ((0.34, 0.27, 0.19), Taste("material contact and fracture effects: dry wood ground to powder")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: Some((
+                    dust: (0.3, Taste("material contact and fracture effects: as wood")),
+                    chips: (1.0, Taste("material contact and fracture effects: thin boards break into many splinters")),
+                    chip_length: (8.0, Taste("material contact and fracture effects: long splinters")),
+                )),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.5, Unknown("ASSUMED: as the Wood row's; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (90.0, Derived("a wardrobe, a chest or a wagon's box of 2 to 3 cm boards of 448 kg/m³ (the Wood row): a fifth of its volume is board")),
+                tensile: Some((20000.0, Unknown("ASSUMED: what holds the lump together when it is pulled apart; nothing read for furniture or a box of boards; settled by a test of one"))),
+                fracture_energy: Some((50.0, Unknown("ASSUMED: the work of pulling it apart; nothing read for furniture or a box of boards; settled by a test of one"))),
+                blast: Some((
+                    compressive_strength: Some((40000.0, Unknown("ASSUMED: the pressure under which the lump gives way and packs down; nothing read for furniture or a box of boards; settled by a test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for furniture or a box of boards; settled by a test of one"))),
+                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: straw and wood are both cell wall and air"))),
+                    youngs_modulus: Some((5000000.0, Unknown("ASSUMED: the lump as a whole, by far softer than the wood or stalk in it; nothing read for furniture or a box of boards; settled by a test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for furniture or a box of boards; settled by a test of one"))),
+                )),
+                shear_modulus: Some((2000000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for furniture or a box of boards; settled by a test of one"))),
+                shear_cohesion: Some((20000.0, Unknown("ASSUMED: what holds one half of the lump from sliding on the other; nothing read for furniture or a box of boards; settled by a test of one"))),
+                shear_fracture_energy: Some((100.0, Unknown("ASSUMED: the work of that slide; nothing read for furniture or a box of boards; settled by a test of one"))),
+            )),
+        ),
+        "Cordwood": Hard(
+            resistance: Effective((25.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
+                share of its weight, 280 of 448 kg/m³"))),
+            visual: "log_ends",
+            feedback: (
+                exposed_linear_rgb: ((0.42, 0.32, 0.20), Taste("material contact and fracture effects: split wood")),
+                powder_linear_rgb: ((0.42, 0.33, 0.22), Taste("material contact and fracture effects: dry wood ground to powder")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: Some((
+                    dust: (0.3, Taste("material contact and fracture effects: as wood")),
+                    chips: (1.0, Taste("material contact and fracture effects: bark and splinters")),
+                    chip_length: (4.0, Taste("material contact and fracture effects: splinters and short pieces")),
+                )),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.5, Unknown("ASSUMED: as the Wood row's; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (280.0, Derived("0.62 of a stack of split logs is wood (ASSUMED: a cubic metre stacked is counted 0.6 to 0.7 solid) × 448 kg/m³, the Wood row's, 278 rounded")),
+                tensile: Some((1000.0, Unknown("ASSUMED: what holds the lump together when it is pulled apart; nothing read for a stack of split logs; settled by a test of one"))),
+                fracture_energy: Some((5.0, Unknown("ASSUMED: the work of pulling it apart; nothing read for a stack of split logs; settled by a test of one"))),
+                blast: Some((
+                    compressive_strength: Some((300000.0, Unknown("ASSUMED: the pressure under which the lump gives way and packs down; nothing read for a stack of split logs; settled by a test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for a stack of split logs; settled by a test of one"))),
+                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: straw and wood are both cell wall and air"))),
+                    youngs_modulus: Some((20000000.0, Unknown("ASSUMED: the lump as a whole, by far softer than the wood or stalk in it; nothing read for a stack of split logs; settled by a test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for a stack of split logs; settled by a test of one"))),
+                )),
+                shear_modulus: Some((8000000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for a stack of split logs; settled by a test of one"))),
+                shear_cohesion: Some((3000.0, Unknown("ASSUMED: what holds one half of the lump from sliding on the other; nothing read for a stack of split logs; settled by a test of one"))),
+                shear_fracture_energy: Some((20.0, Unknown("ASSUMED: the work of that slide; nothing read for a stack of split logs; settled by a test of one"))),
+            )),
+        ),
+        "Straw": Hard(
+            resistance: Effective((7.1, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
+                share of its weight, 80 of 448 kg/m³"))),
+            visual: "straw",
+            feedback: (
+                exposed_linear_rgb: ((0.42, 0.32, 0.14), Taste("material contact and fracture effects: straw inside a stack, which no rain reached")),
+                powder_linear_rgb: ((0.45, 0.36, 0.18), Taste("material contact and fracture effects: chaff")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: Some((
+                    dust: (0.5, Taste("material contact and fracture effects: chaff flies")),
+                    chips: (1.0, Taste("material contact and fracture effects: whole wisps come off")),
+                    chip_length: (12.0, Taste("material contact and fracture effects: stalks")),
+                )),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.4, Unknown("ASSUMED: stalks slide on each other and on mud more easily than wood; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (80.0, Unknown("ASSUMED: rye straw a winter in the stack; pressed bales are said to weigh 100 to 150 kg/m³ and loose straw 30 to 50; settled by a weighed stack")),
+                tensile: Some((2000.0, Unknown("ASSUMED: what holds the lump together when it is pulled apart; nothing read for stacked straw; settled by a test of one"))),
+                fracture_energy: Some((20.0, Unknown("ASSUMED: the work of pulling it apart; nothing read for stacked straw; settled by a test of one"))),
+                blast: Some((
+                    compressive_strength: Some((10000.0, Unknown("ASSUMED: the pressure under which the lump gives way and packs down; nothing read for stacked straw; settled by a test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for stacked straw; settled by a test of one"))),
+                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: straw and wood are both cell wall and air"))),
+                    youngs_modulus: Some((200000.0, Unknown("ASSUMED: the lump as a whole, by far softer than the wood or stalk in it; nothing read for stacked straw; settled by a test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for stacked straw; settled by a test of one"))),
+                )),
+                shear_modulus: Some((80000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for stacked straw; settled by a test of one"))),
+                shear_cohesion: Some((5000.0, Unknown("ASSUMED: what holds one half of the lump from sliding on the other; nothing read for stacked straw; settled by a test of one"))),
+                shear_fracture_energy: Some((50.0, Unknown("ASSUMED: the work of that slide; nothing read for stacked straw; settled by a test of one"))),
+            )),
+        ),
         // A living spruce's green wood: the fresh wood's density, its water in it, and its along-grain facts
         // as ForestGALES carries them. A trunk's section, two of its chunks parting across its fibres, reads the
         // green modulus of rupture and the along-grain opening work; the facts across the grain and

@@ -43,6 +43,9 @@
 #   woven_rods                           512  1k  the woven fence, drawn by `scripts/visuals/woven_rods.py`
 #   plaster, shingle, painted_planks    1024  2k  slices of the surfaces, each put together of CC0 scans by
 #                                                 `scripts/visuals/<pack>.py`
+#   log_ends                            1024  2k  a slice of the surfaces, mirrored out of one scan by
+#                                                 `scripts/visuals/log_ends.py`
+#   cloth, log_bark, straw              1024  2k  slices of the surfaces, each one scan of ambientCG (`AMBIENT`)
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #
 # Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but three kinds. One is
@@ -113,8 +116,12 @@ GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 
 # The packs whose colour is brightened, each as `pack:times as much light`. Weathered pine that has stood
 # grey in the sun for years is ASSUMED 0.35 to 0.45 in sRGB when dry, and darker in a wet spring; the boards
-# of `wood_planks_grey` were scanned at a mean of 0.27 (MEASURED), and 1.7 brings them to 0.35.
-LIFTED="wood_planks_grey:1.7"
+# of `wood_planks_grey` were scanned at a mean of 0.27 (MEASURED), and 1.7 brings them to 0.35. The cloth's own dark
+# grey goes to near white, so that the colour a dressing gives it can only darken it.
+LIFTED="wood_planks_grey:1.7 cloth:7"
+
+# The packs that are one scan of ambientCG, each as `pack:scan`.
+AMBIENT="cloth:Fabric030 log_bark:Bark012 straw:ThatchedRoof002A"
 
 # The packs a script of ours draws, `scripts/visuals/<pack>.py`, each as `pack:texels`.
 DRAWN_PACKS="woven_rods:512"
@@ -127,7 +134,7 @@ TARGETS="${*:-ground surfaces $(echo "$BUILDING_PACKS $GARAGE_PACKS $DRAWN_PACKS
 command -v basisu >/dev/null || { echo "need basisu: brew install basis_universal" >&2; exit 1; }
 mkdir -p "$SRC"
 
-# The number pack $1 stands with in the list $2; fails for a pack the list does not hold.
+# What pack $1 stands with in the list $2; fails for a pack the list does not hold.
 size_in() {
     for entry in $2; do
         if [ "${entry%:*}" = "$1" ]; then
@@ -169,6 +176,19 @@ fetch_ambient() {
         curl -sSfL --max-time 900 -o "$SRC/$scan.zip" "https://ambientcg.com/get?file=${scan}_2K-JPG.zip"
         unzip -o -q "$SRC/$scan.zip" "*.jpg" -d "$SRC"
     done
+}
+
+# Pull the pack $1 of `AMBIENT` down and lay its maps out as the drawn packs' are.
+stage_ambient() {
+    scan="$(size_in "$1" "$AMBIENT")"
+    fetch_ambient "$scan" Color NormalGL AmbientOcclusion Roughness
+    scan="$SRC/${scan}_2K-JPG"
+    magick "${scan}_Color.jpg" -colorspace RGB -evaluate multiply "$(size_in "$1" "$LIFTED" || echo 1)" \
+        -colorspace sRGB -depth 8 -define png:color-type=2 "$SRC/$1_diff.png"
+    magick "${scan}_NormalGL.jpg" -depth 8 -define png:color-type=2 "$SRC/$1_nor_gl.png"
+    magick -size 2048x2048 \( "${scan}_AmbientOcclusion.jpg" -colorspace Gray -set colorspace sRGB \) \
+        \( "${scan}_Roughness.jpg" -colorspace Gray -set colorspace sRGB \) xc:black \
+        -set colorspace sRGB -combine -depth 8 -define png:color-type=2 "$SRC/$1_arm.png"
 }
 
 # Poly Haven ships some packs' data maps as 16-BIT PNGs. Bevy would upload those as Rgba16Unorm
@@ -348,6 +368,14 @@ encode_surfaces() {
             shingle)
                 fetch wood_planks_grey diff jpg
                 fetch wood_planks_grey disp jpg ;;
+            log_ends)
+                fetch_ambient TreeEnd002 Color NormalGL Roughness ;;
+            cloth | log_bark | straw)
+                stage_ambient "$pack"
+                albedo_sources="$albedo_sources $SRC/${pack}_diff.png"
+                nor_sources="$nor_sources $SRC/${pack}_nor_gl.png"
+                arm_sources="$arm_sources $SRC/${pack}_arm.png"
+                continue ;;
             *)
                 stage_sources "$pack"
                 albedo_sources="$albedo_sources $(albedo_source "$pack")"
