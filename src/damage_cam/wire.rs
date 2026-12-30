@@ -120,7 +120,9 @@ use crate::damage::FunctionRole;
 use crate::fingerprint::{FNV_OFFSET_BASIS, fingerprint_field, fnv1a_64};
 use crate::rounds::RoundRegistry;
 use crate::spec::{TankSpec, VolumeSpec};
+use crate::tank::belt::belt_name;
 use crate::tank::stowed::shell_name;
+use crate::track::side::Side;
 use crate::{CombatantId, CombatantLife, ShotId};
 
 /// The largest angle (rad) between a unit direction and its octahedral decode. DERIVED: rounding
@@ -191,8 +193,8 @@ enum VolumeWord {
     },
 }
 
-/// One vehicle's names: servos, recoiling barrels, breech blocks, and every ballistic volume and
-/// stowed shell by the name a record gives it.
+/// One vehicle's names: servos, recoiling barrels, breech blocks, and every ballistic volume,
+/// stowed shell and track by the name a record gives it.
 #[derive(Clone, Debug)]
 struct VehicleWords {
     name: String,
@@ -267,6 +269,10 @@ impl VehicleWords {
                 function: None,
             };
             volumes.push((shell_name(place), shell));
+        }
+        for side in Side::ALL {
+            let track = VolumeWord::Armour(PlateClass::External);
+            volumes.push((belt_name(side).to_owned(), track));
         }
         volumes.sort_by(|a, b| a.0.cmp(&b.0));
         let mut servos: Vec<String> = spec.servos.keys().cloned().collect();

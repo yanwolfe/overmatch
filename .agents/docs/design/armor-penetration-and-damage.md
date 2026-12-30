@@ -2165,13 +2165,22 @@ Enforced mechanically, not by eyeball:
 on exposed components adopts the same factor-step gate; the
 lateral-asymmetry kick (§13.5, deliberately omitted). Material near-ties need nothing: `max`
 needs no tie-break for cost, and damage shares a tie by cost (§13.2).
-**Track belt ballistics (RULED IN, 2026-08-07, design pending):** Yan — links, sprockets and
-idlers "should be part of the ballistics, and track links will even have health later."
-Sprocket/idler are rig-mounted and land as ordinary Cast volumes. The BELT is the open design:
-194 links on a dynamic wrap — ballistic volumes extract from static glb nodes, so shootable
-tracks need a belt-geometry→volumes mapping (the collider cousin of the track wrap view),
-plus the future per-link health model. Until it lands, shots pass through the belt run
-unresisted — a known, deliberate gap, not an oversight.
+**The tracks (`src/tank/belt.rs`).** The wheels, the sprocket and the idler are nodes of the model and
+external armour of the sheet. The belt is no node: its shoes move, so each side's is one closed strip
+along the rest line of pins, laid once per kind in the frame the running gear is measured in, and as
+wide as the shoe. It is external armour of `track.substance` and moves no more than the hull. Its
+thickness is DERIVED: a shoe's mass over its width, its pitch and the substance's density, the mean
+where kinds of shoe alternate: 40 mm on the Tiger, 23 mm on the T-34-85. A round and its debris meet
+strip, wheel and hull in the order they reach them.
+
+- **What it leaves out.** Over bumps the drawn lower run is off the rest line by up to the wheels'
+  travel (0.14 to 0.17 m), as the wheels themselves are. A pin and a web cost the same: they differ
+  in reality, but no player can aim at one. A shoe carries no mark, since a mark names a part that
+  stands still.
+- **Rejected:** a moving part a shoe (194 poses a tank and tick for a difference of millimetres); the
+  drawn course (each client eases its own, and the server has none); the shoe's own mesh (solid where
+  the real one is hollow, so 23 to 43 % too heavy, MEASURED).
+- **Still to come (#565):** an HP pool per shoe, and a track that parts when one is emptied.
 
 ## Build status (2026-06-27)
 

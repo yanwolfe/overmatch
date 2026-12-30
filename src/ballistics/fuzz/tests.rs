@@ -86,6 +86,10 @@ fn the_union_field_contract_holds_at_ci_scale() {
                 "{tank}: `{volume}` was crossed but no cost-to-reach was recorded for it",
             );
         }
+        for strip in kind.body().belts().strips() {
+            let crossed = report.presence_census.get(strip.name);
+            assert!(crossed.is_some(), "{tank}: no ray crossed {}", strip.name);
+        }
         assert!(
             report.rays_crossing > report.rays / 10,
             "{tank}: only {} of {} rays met the tank — the generator has drifted off the target",

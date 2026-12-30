@@ -313,8 +313,8 @@ TankSheet(
             "Smoke_Launcher_5": (hp:  14),
             // --- External armour: covers and guards that lie on unbroken plate, and the
             // running gear outside the hull sides. It resists like any armour;
-            // perforating it is not a penetration of the tank (the pen cam's shot verdict). The track
-            // links wear no substance and are not volumes; the skirts are thin sheet and only drawn.
+            // perforating it is not a penetration of the tank (the pen cam's shot verdict). The
+            // tracks are laid from the shoes (`track.shoes`); the skirts are thin sheet and only drawn.
             "Final_Drive_L":           (external: true),
             "Final_Drive_R":           (external: true),
             "Hull_Exhaust_Hood_L":     (external: true),

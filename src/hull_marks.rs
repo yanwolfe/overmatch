@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::ballistics::{ShellStrike, Verdict};
 use crate::provenance::Sourced;
 use crate::tank::SimParts;
+use crate::tank::belt::TrackBelt;
 use crate::tank_surface::{positive, share};
 
 /// Resolution: bound per-vehicle record storage and drawing to the owner's about-50 budget.
@@ -431,16 +432,21 @@ pub(crate) struct MarkBuilder<'w, 's> {
     locals: Query<'w, 's, &'static Transform>,
     names: Query<'w, 's, &'static Name>,
     roots: Query<'w, 's, &'static SimParts, With<HullMarks>>,
+    belts: Query<'w, 's, (), With<TrackBelt>>,
 }
 
 impl MarkBuilder<'_, '_> {
     /// The vehicle root a strike marks, and its mark. `None` when the verdict leaves no mark or
     /// the face is no part of a tank: the environment's, a turret's thrown clear of its hull, or a
-    /// tank's that has left the world. Packing failure violates the bake's coordinate bound or the
-    /// resolved direction invariants and is a bug.
+    /// tank's that has left the world; nor on a track, whose shoes no part stands for. Packing
+    /// failure violates the bake's coordinate bound or the resolved direction invariants and is a
+    /// bug.
     pub(crate) fn mark(&self, strike: &ShellStrike) -> Option<(Entity, HullMark)> {
         let kind = MarkKind::of(strike.verdict)?;
         let struck = strike.struck?; // The environment keeps no hull record.
+        if self.belts.contains(struck.volume) {
+            return None; // The shoe struck moves on, and a mark would stay behind it.
+        }
         let root = struck.tank;
         let parts = match self.roots.get(root) {
             Ok(parts) => parts,
@@ -774,6 +780,24 @@ pub(crate) mod tests {
             );
         }
         assert!(record.iter().any(|(_, mark)| mark.caliber() == 0.0079));
+    }
+
+    /// A track is struck like any plate, but no part of the tank stands for the shoe: the strike
+    /// leaves no mark, and the authority that asks for one runs on.
+    #[test]
+    fn a_strike_on_a_track_leaves_no_mark() {
+        let mut world = World::new();
+        let fixture = fixture_in(&mut world);
+        let volume = world.spawn((TrackBelt, ChildOf(fixture.root))).id();
+        let struck = StruckVolume {
+            volume,
+            ..fixture.struck(Vec3::ZERO)
+        };
+        let hit = strike(Some(struck), Verdict::Through);
+        let built = world
+            .run_system_once(move |builder: MarkBuilder| builder.mark(&hit))
+            .unwrap();
+        assert_eq!(built, None);
     }
 
     /// A strike's contact in the struck volume's frame is recorded in the frame of the PART the

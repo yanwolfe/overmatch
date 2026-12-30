@@ -29,6 +29,7 @@ use crate::spec::versions::Parts;
 use crate::spec::versions::Version;
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
+use crate::tank::belt::Belts;
 use crate::tank::shell_load::ShellLoad;
 use crate::tank_surface::marks::Marks;
 use crate::track::contact::bump_stop::TrackColliders;
@@ -87,7 +88,7 @@ static RUNNING_GEAR: Check = Check {
     stage: Stage::Consumer,
     severity: Severity::Error,
     law: "the declared belt closes around the model's measured wheels over the suspension's whole \
-          travel, and the declared drivetrain turns it",
+          travel, the declared drivetrain turns it, and its shoes make a plate a round can meet",
 };
 static AIM_CHAIN: Check = Check {
     id: "KIND.AIM_CHAIN",
@@ -263,11 +264,13 @@ impl Kind {
         edit(&mut running_gear, &mut drivetrain);
         let friction = blueprint.spec.track.friction();
         let colliders = TrackColliders::new(&running_gear, friction);
+        let belts = Belts::new(&blueprint.spec.track, &running_gear)
+            .unwrap_or_else(|fault| panic!("the refitted gear: {fault}"));
         Self(Arc::new(KindData {
             id: id.clone(),
             place: *place,
             blueprint: blueprint.clone(),
-            body: Body::new(blueprint, colliders),
+            body: Body::new(blueprint, colliders, belts),
             running_gear,
             drivetrain,
             crew_face: *crew_face,
@@ -308,7 +311,14 @@ impl Kind {
         let (running_gear, drivetrain) =
             RunningGear::with_drivetrain(&blueprint, geometry, ride, transmission, inertia);
         let colliders = TrackColliders::new(&running_gear, blueprint.spec.track.friction());
-        let body = Body::new(&blueprint, colliders);
+        let belts = Belts::new(&blueprint.spec.track, &running_gear).map_err(|fault| {
+            refused(
+                &RUNNING_GEAR,
+                fault.to_string(),
+                "correct the named field of the sheet",
+            )
+        })?;
+        let body = Body::new(&blueprint, colliders, belts);
         let crew_face = shapes::crew_face(&blueprint.geometry, &blueprint.spec);
         Ok(Self(Arc::new(KindData {
             id,
