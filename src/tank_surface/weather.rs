@@ -50,8 +50,8 @@ pub(super) struct Strengths {
     stains: Sourced<f32>,
     /// [`super::Polish::share`], whatever a tank's age: what rubs its steel does so every day.
     pub(super) polish: Sourced<f32>,
-    /// [`super::shoe::ShoeFinish::rubbed_to_m`].
-    pub(super) rubbed_to_mm: Sourced<f32>,
+    /// [`rubbed_to_m`].
+    rubbed_to_mm: Sourced<f32>,
 }
 
 impl Strengths {
@@ -91,6 +91,11 @@ impl Strengths {
             stains: self.stains.0 * weathered,
         }
     }
+}
+
+/// How far under its farthest face a track's shoe is still rubbed bright, m (`track::shoe_rub`).
+pub(crate) fn rubbed_to_m() -> f32 {
+    Strengths::shipped().rubbed_to_mm.0 / 1000.0
 }
 
 #[cfg(test)]

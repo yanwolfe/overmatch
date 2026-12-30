@@ -1,6 +1,9 @@
-//! Where what a track's shoes run on keeps them bright: the raised part of each of their two faces, read off
-//! their own meshes as a belt's is built ([`super::belt_draw`]). What it looks like is
-//! `assets/shaders/tank_polish.wesl`'s.
+//! Where what a track's shoes run on keeps them bright: what of their own meshes lies near the two faces the
+//! model states ([`super::marker_model::DerivedModel`]), worked out as a belt's mesh is built
+//! ([`super::belt_draw`]). What it looks like is `assets/shaders/tank_polish.wesl`'s.
+//!
+//! It is read at vertices, so a rib's edges carry a normal for each face that meets there (marked sharp in the
+//! model): across a smooth edge the rub fades over the whole flank.
 
 use bevy::prelude::*;
 
@@ -25,16 +28,12 @@ impl Rub {
     /// hollows is rubbed thinner, what has lost its ribs is rubbed evenly over the face it has left.
     pub(super) fn of(&self, near: &Triangles, drawn: &Triangles, frame: &LinkFrame) -> Vec<f32> {
         let [near, drawn] = [near, drawn].map(|shoe| Shoe::of(shoe, frame));
-        let raised = |shoe: &Shoe| -> Vec<f32> {
-            let vertices = shoe.vertices.iter();
-            vertices.map(|vertex| self.raised(vertex)).collect()
-        };
         let whole: Vec<f32> = drawn
             .vertices
             .iter()
             .map(|vertex| vertex.squarely)
             .collect();
-        let (authored, mut rubbed) = (raised(&near), raised(&drawn));
+        let (authored, mut rubbed) = (self.raised(&near), self.raised(&drawn));
         for face in [Face::Ground, Face::Wheels] {
             let wanted = near.area(face, &authored);
             let has = drawn.area(face, &rubbed);
@@ -53,13 +52,35 @@ impl Rub {
         rubbed
     }
 
-    /// How rubbed `vertex` is by its place alone.
-    fn raised(&self, vertex: &Vertex) -> f32 {
-        let under = match vertex.face {
-            Face::Ground => self.outer + vertex.place.y,
-            Face::Wheels => self.inner - vertex.place.y,
+    /// Why a face of the track whose authored shoes are `shoes` would never be rubbed.
+    pub(super) fn check(&self, shoes: &[Triangles], frame: &LinkFrame) -> Result<(), String> {
+        let shoes: Vec<_> = shoes.iter().map(|shoe| Shoe::of(shoe, frame)).collect();
+        for (face, stated) in [
+            (Face::Ground, "their lowest point"),
+            (Face::Wheels, "the top of `Link_Box`"),
+        ] {
+            let rubbed = |shoe: &Shoe| shoe.area(face, &self.raised(shoe));
+            if shoes.iter().map(rubbed).sum::<f32>() <= 0.0 {
+                return Err(format!(
+                    "no face of the track's shoes lies within {} mm of {stated}, so what runs there would rub \
+                     nothing bright; put it where the shoes have that face",
+                    self.depth * 1000.0
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// How rubbed each vertex of `shoe` is by its place alone.
+    fn raised(&self, shoe: &Shoe) -> Vec<f32> {
+        let raised = |vertex: &Vertex| {
+            let under = match vertex.face {
+                Face::Ground => self.outer + vertex.place.y,
+                Face::Wheels => self.inner - vertex.place.y,
+            };
+            vertex.squarely * (1.0 - smoothstep(0.0, self.depth, under))
         };
-        vertex.squarely * (1.0 - smoothstep(0.0, self.depth, under))
+        shoe.vertices.iter().map(raised).collect()
     }
 }
 
@@ -133,12 +154,19 @@ mod tests {
     use super::super::side::{PerSide, Side};
     use super::*;
 
+    /// FIXTURE: how high the pins lie in the shoes' mesh, m.
+    const PINS: f32 = 0.4;
+
     /// A shoe a metre long of flat strips, each `(height, from, to)`: across the shoe at `height` from the
-    /// pins, looking away from them.
+    /// pins, looking away from them, and last a flank as high as the first, looking aside.
     fn strips(strips: &[(f32, f32, f32)]) -> Mesh {
         let (mut places, mut normals) = (Vec::new(), Vec::new());
-        for &(y, from, to) in strips {
-            let corner = |x, z| [x, y, z];
+        let flank = (strips[0], [1.0, 0.0, 0.0]);
+        let level = strips
+            .iter()
+            .map(|&strip| (strip, [0.0, strip.0.signum(), 0.0]));
+        for ((height, from, to), normal) in level.chain([flank]) {
+            let corner = |x, z| [x, PINS + height, z];
             places.extend([
                 corner(from, 0.0),
                 corner(to, 0.0),
@@ -147,7 +175,7 @@ mod tests {
                 corner(to, 0.0),
                 corner(to, 1.0),
             ]);
-            normals.extend([[0.0, y.signum(), 0.0]; 6]);
+            normals.extend([normal; 6]);
         }
         Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -159,9 +187,9 @@ mod tests {
 
     /// THE GROUND RUBS A SHOE'S RIBS AND NOT ITS HOLLOWS, AND A RUNG WITHOUT THE RIBS SHOWS THEIR SHARE EVENLY.
     /// The player relies on it: rubbed floors read as snow on the tracks, and a far shape that shines whole, or
-    /// not at all, changes the belt's tone as a tank drives past its switch. Mutants: a hollow rubbed like a
-    /// rib; a rung measured by itself or by another shoe of the list; the wheels' face counted with the
-    /// ground's.
+    /// not at all, changes the belt's tone as a tank drives past its switch. Mutants: a hollow or a flank rubbed
+    /// like a rib; a rung measured by itself or by another shoe of the list; the wheels' face counted with the
+    /// ground's; heights read from the mesh's origin and not from the pins.
     #[test]
     fn the_ground_rubs_the_ribs_and_a_far_rung_shows_their_share() {
         let Rub {
@@ -183,10 +211,11 @@ mod tests {
             let rungs = rungs.map(|mesh| PerSide::new(assets.add(mesh.clone()), assets.add(mesh)));
             ("Shoe", rungs.into())
         });
-        let track = TrackShoes::fixture(listed.into());
+        let pins = [1.0, 0.0].map(|z| Vec3::new(0.0, PINS, z));
+        let track = TrackShoes::fixture(listed.into()).pinned(pins);
         let mut cache = BeltMeshes::default();
-        for rung in 0..track.rungs() {
-            let belt = cache.rung_or_build(shares.len(), rung, Side::Right, &track, &mut assets);
+        for (rung, side) in (0..track.rungs()).flat_map(|rung| Side::ALL.map(|side| (rung, side))) {
+            let belt = cache.rung_or_build(shares.len(), rung, side, &track, &mut assets);
             let belt = assets.get(&belt).expect("the cache holds what it built");
             let Some(VertexAttributeValues::Float32x2(read)) = belt.attribute(Mesh::ATTRIBUTE_UV_0)
             else {
@@ -201,15 +230,50 @@ mod tests {
             });
             for share in shares {
                 let wanted: &[f32] = if rung == 0 {
-                    &[1.0, 0.0, 1.0]
+                    &[1.0, 0.0, 1.0, 0.0]
                 } else {
-                    &[share, 1.0]
+                    &[share, 1.0, 0.0]
                 };
                 for &wanted in wanted {
                     let is = strips.next().expect("a strip of the belt");
-                    assert!((is - wanted).abs() < 1e-4, "rung {rung}: {is} for {wanted}");
+                    assert!(
+                        (is - wanted).abs() < 1e-4,
+                        "rung {rung} {side:?}: {is} for {wanted}"
+                    );
                 }
             }
+        }
+    }
+
+    /// A FACE THE MODEL PUTS WHERE ITS SHOES HAVE NONE IS REFUSED: nothing on it would ever shine, and no
+    /// picture says why. Mutant: the check left out, or the ground's face alone checked.
+    #[test]
+    fn a_face_with_nothing_to_rub_is_refused() {
+        let Rub { outer, inner, .. } = Rub::FIXTURE;
+        let track =
+            TrackShoes::fixture(Vec::new()).pinned([1.0, 0.0].map(|z| Vec3::new(0.0, PINS, z)));
+        let shoe = strips(&[(-outer, 0.0, 1.0), (inner, 0.0, 1.0)]);
+        let shoe = [Triangles::of(&shoe).expect("a fixture is drawn")];
+        let check = |rub: Rub| rub.check(&shoe, &track.frame(Side::Right));
+        check(Rub::FIXTURE).expect("both faces are there");
+        for (rub, stated) in [
+            (
+                Rub {
+                    inner: inner + 0.006,
+                    ..Rub::FIXTURE
+                },
+                "Link_Box",
+            ),
+            (
+                Rub {
+                    outer: outer + 0.006,
+                    ..Rub::FIXTURE
+                },
+                "lowest",
+            ),
+        ] {
+            let why = check(rub).expect_err("one of its faces is 6 mm off");
+            assert!(why.contains(stated), "{why}");
         }
     }
 }

@@ -169,5 +169,5 @@ Done once, with the Tiger. The present model is one more source to measure, and 
 - Set values inside a 3D view only. Closing, joining or splitting screen areas in the background crashes Blender and raises a dialog on the owner's screen.
 - `matrix_world` is stale until `view_layer.update()`.
 - A relative library link needs the file saved once first.
-- Mark sharp edges on the mesh; the smooth-by-angle modifier is refused on export.
+- Mark sharp edges on the mesh; the smooth-by-angle modifier is refused on export. The edges of a shoe's ribs too, or the bright steel on them fades down the whole flank (`src/track/shoe_rub.rs`).
 - The same script may number a few points differently each run. Compare shapes, not bytes.

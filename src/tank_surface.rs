@@ -102,6 +102,7 @@ use edges::{EdgeFile, Edges, Listed};
 use seams::{BODIES, Cells, Laid, Placed, SeamFile};
 use wear::Wear;
 use weather::Strengths;
+pub(crate) use weather::rubbed_to_m;
 
 /// A tank's drawn surface: bevy's `StandardMaterial` carrying the lighting parameters and, for a
 /// finish, its look; extended with [`TankSurface`] (the visual's maps, every tank's coat, the rest

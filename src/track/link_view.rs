@@ -146,6 +146,7 @@ use crate::tank_surface::VisualLibrary;
 use crate::tank_surface::shoe::ShoeFinish;
 use crate::view::{PlayerView, ViewError, ViewProfile};
 
+use super::belt_draw::{Triangles, rung_shoes};
 use super::contact::forces::{material_link, phase_decompose};
 use super::rig_geom::RigGeom;
 use super::shoe_rub::Rub;
@@ -258,18 +259,24 @@ impl TrackShoes {
             crate::kind::folder_file(&kind.id().tank, certificate::TrioMember::View.suffix())
         );
         let gear = kind.running_gear().geometry();
-        let finish = ShoeFinish::of(kind, &VisualLibrary::shipped());
         let shoes = Self {
             shoes,
             rub: Rub {
                 outer: gear.model.pin_to_outer,
                 inner: gear.model.pin_to_inner,
-                depth: finish.rubbed_to_m,
+                depth: crate::tank_surface::rubbed_to_m(),
             },
-            finish,
+            finish: ShoeFinish::of(kind, &VisualLibrary::shipped()),
             frame: shoe_frames(gear),
         };
         super::belt_draw::certify(&shoes, gear.link_count, meshes);
+        // The left shoes are their mirrors.
+        let authored: Vec<_> = rung_shoes(&shoes, 0, Side::Right, meshes)
+            .into_iter()
+            .map(|shoe| Triangles::of(shoe).expect("certified above"))
+            .collect();
+        (shoes.rub.check(&authored, &shoes.frame(Side::Right)))
+            .unwrap_or_else(|why| panic!("{:?}: {why}", shoes.file()));
         shoes
     }
 
@@ -384,6 +391,15 @@ impl TrackShoes {
             rub: Rub::FIXTURE,
             finish: ShoeFinish::default(),
             frame: PerSide::default(),
+        }
+    }
+
+    /// These shoes with their pins at `[start, end]` in their meshes.
+    #[cfg(test)]
+    pub(crate) fn pinned(self, [start, end]: [Vec3; 2]) -> Self {
+        Self {
+            frame: frames(start, end, 0.0),
+            ..self
         }
     }
 }

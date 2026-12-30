@@ -469,7 +469,7 @@ impl BeltMeshes {
 }
 
 /// What each of `shoes` draws at `rung` on `side`, in list order.
-fn rung_shoes<'a>(
+pub(super) fn rung_shoes<'a>(
     shoes: &TrackShoes,
     rung: usize,
     side: Side,
@@ -531,7 +531,7 @@ pub(super) struct Triangles<'a> {
 }
 
 impl<'a> Triangles<'a> {
-    fn of(shoe: &'a Mesh) -> Result<Self, String> {
+    pub(super) fn of(shoe: &'a Mesh) -> Result<Self, String> {
         if shoe.primitive_topology() != PrimitiveTopology::TriangleList {
             return Err("not a triangle list".into());
         }
