@@ -22,6 +22,7 @@ class Plot(NamedTuple):
     """A house's ground beside a street: from the road back past the house, between two places along it."""
 
     house: Placed
+    settlement: str
     road: str
     #: 1 for the right of the road, -1 for the left.
     side: int
@@ -77,6 +78,12 @@ class House:
         return min(clear, key=lambda way: sum(math.dist(*one) for one in itertools.pairwise(way)))
 
 
+def way_from_road(walk, plot, house):
+    """What one walks from the road through the fence and round the house to its door, as lines."""
+    road = tuple(walk.at(walk.nearest(*plot.way_in)[0])[0])
+    return [[road, plot.way_in], house.way(plot.way_in, house.door(plot.way_in))]
+
+
 def lay_out(drawing, grid, standing, sizes):
     """The plots, and what is worn on them. A house beside a street has its plot there, one drawn by hand has
     turf round it and a way to the road and to the next such house. `sizes` holds the `Bounds` of each kind of
@@ -93,17 +100,19 @@ def lay_out(drawing, grid, standing, sizes):
     ways, entered = [], []
     for house in houses:
         plot = beside_street.get(house.placed)
-        way_in = plot.way_in if plot else house.at
-        near = [walks[plot.road]] if plot else walks.values()
-        metres, off_m, walk = min(((*one.nearest(*way_in), one) for one in near), key=lambda one: one[1])
-        road = tuple(walk.at(metres)[0])
-        door = house.door(way_in if plot else road)
-        ways.append(house.front(door, rules.doorstep_m))
-        entered += [door, way_in] if plot else [door]
         if plot:
-            ways += [[road, way_in], house.way(way_in, door)]
-        elif off_m < rules.to_road_m:
-            ways.append(house.way(road, door))
+            door = house.door(plot.way_in)
+            entered += [door, plot.way_in]
+            ways += way_from_road(walks[plot.road], plot, house)
+        else:
+            nearest = ((*one.nearest(*house.at), one) for one in walks.values())
+            metres, off_m, walk = min(nearest, key=lambda one: one[1])
+            road = tuple(walk.at(metres)[0])
+            door = house.door(road)
+            entered.append(door)
+            if off_m < rules.to_road_m:
+                ways.append(house.way(road, door))
+        ways.append(house.front(door, rules.doorstep_m))
     for house in alone:
         others = (one for one in alone if one is not house)
         # None where a map has a single such house.

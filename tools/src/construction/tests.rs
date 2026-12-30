@@ -69,9 +69,10 @@ fn two_bakes_write_the_same_bytes_and_the_shipped_file_is_one() {
     }
 }
 
-/// THE JOINT GRAPH HOLDS THE CONSTRUCTION TOGETHER: every joint and anchor has positive area and a
-/// unit normal, every chunk reaches an anchor through joints (one connected graph), and every
-/// anchor is a downward chunk face on the foundation plane, of a chunk that reaches that plane.
+/// THE JOINT GRAPH HOLDS THE CONSTRUCTION TO THE GROUND: every joint and anchor has positive area and
+/// a unit normal, every chunk reaches an anchor through joints, whether things set down together
+/// touch or not, and every anchor is a downward chunk face on the foundation plane, of a chunk that
+/// reaches that plane.
 /// The support law walks from the anchors over the joints; a chunk the graph cannot reach would
 /// fall the moment anything changed, and an anchor above the foundation would hold a wall up in
 /// mid-air.
@@ -113,7 +114,6 @@ fn every_chunk_is_joined_to_the_ground_and_anchors_lie_on_the_foundation() {
                 asset.elements[usize::from(asset.chunks[k].element)].name
             );
         }
-        assert_eq!(ground.len(), 1, "{id}: one connected construction");
         for anchor in &asset.anchors {
             assert!(anchor.area_m2 > 0.0);
             assert_eq!(anchor.centroid[1], asset.foundation_y_m, "{anchor:?}");

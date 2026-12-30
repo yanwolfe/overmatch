@@ -52,8 +52,8 @@ def between(a, b, share):
 
 
 class Solid(NamedTuple):
-    """One convex piece, a component of its own: of wood, cut across its grain into lengths of about
-    `length_m`, or of a matter without one, which goes whole."""
+    """One convex piece: of wood, cut across its grain into lengths of about `length_m`, or of a matter
+    without one, which goes whole."""
 
     name: str
     grain: tuple
@@ -62,6 +62,8 @@ class Solid(NamedTuple):
     faces: list
     length_m: float
     matter: str = "Wood"
+    #: The body it is a part of, all of whose pieces hold by their matter's own strength; None for one of its own.
+    body: str | None = None
 
     def planes(self):
         """Each face's outward normal and how far out it lies."""
@@ -372,7 +374,14 @@ def refuse_faults(prop):
         for patch in (*prop.near, *prop.far)
         if faces_one_way(patch)
     ]
-    for group in joined_groups(solids, prop.joins):
+    wrong += [
+        f"{patch.limb!r}: a corner's picture is mirrored on one side alone, or a triangle has none; split it"
+        for patch in (*prop.near, *prop.far)
+        if not pictured_one_way(patch)
+    ]
+    bodies = {solid.body: solid.name for solid in prop.solids if solid.body}
+    of_one = [(bodies[solid.body], solid.name, None) for solid in prop.solids if solid.body]
+    for group in joined_groups(solids, [*prop.joins, *of_one]):
         if min(corner[1] for name in group for corner in solids[name].corners) > prop.foundation_y_m + 1e-9:
             wrong.append(f"nothing holds up {', '.join(group)}: no join to what stands on the ground")
     if not isinstance(prop.look, Look):
@@ -386,6 +395,27 @@ def refuse_faults(prop):
         ]
     if wrong:
         sys.exit("\n".join(f"{prop.id}: {line}" for line in wrong))
+
+
+#: The least area of its picture a triangle spans, as a share of its own: the game's `BARK_SHARE_MIN`.
+PICTURE_MIN = 0.01
+
+
+def pictured(corners):
+    """The picture's area over a triangle, as a share of its own: under 0 where it lies mirrored."""
+    (a, _, (ua, va)), (b, _, (ub, vb)), (c, _, (uc, vc)) = corners
+    across = cross(add(b, a, -1), add(c, a, -1))
+    return ((uc - ua) * (vb - va) - (ub - ua) * (vc - va)) / math.sqrt(dot(across, across))
+
+
+def pictured_one_way(patch):
+    """Whether every triangle spans its picture, and no corner has it mirrored on one side alone."""
+    hands = {}
+    for triangle in patch.triangles:
+        share = pictured([patch.corners[k] for k in triangle])
+        if abs(share) < PICTURE_MIN or any(hands.setdefault(k, share > 0) != (share > 0) for k in triangle):
+            return False
+    return True
 
 
 def faces_one_way(patch):
@@ -453,7 +483,7 @@ def pieces_text(prop, script):
             "        (",
             f'            name: "{solid.name}",',
             f'            part: "{solid.name}",',
-            f'            component: "{solid.name}",',
+            f'            component: "{solid.body or solid.name}",',
             f'            material: "{solid.matter}",',
             f"            surface_frame: {frame},",
             f"            run: {point(run_of(solid.grain), SOLID_DECIMALS)},",

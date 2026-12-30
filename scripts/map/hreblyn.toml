@@ -557,6 +557,56 @@ construction = "well_curb_1"
 beside = []
 relief_m = [-0.35, 0.35]
 
+[prop_kinds.firewood]
+construction = "firewood_1"
+beside = []
+relief_m = [-0.06, 0.25]
+
+[prop_kinds.wagon]
+construction = "wagon_1"
+beside = []
+relief_m = [-0.1, 0.25]
+
+[prop_kinds.broken_wagon]
+construction = "wagon_2"
+beside = []
+relief_m = [-0.1, 0.25]
+
+[prop_kinds.covered_wagon]
+construction = "covered_wagon_1"
+beside = []
+relief_m = [-0.1, 0.25]
+
+[prop_kinds.carried_out_1]
+construction = "furniture_1"
+beside = []
+relief_m = [-0.08, 0.2]
+
+[prop_kinds.carried_out_2]
+construction = "furniture_2"
+beside = []
+relief_m = [-0.08, 0.2]
+
+[prop_kinds.carried_out_3]
+construction = "furniture_3"
+beside = []
+relief_m = [-0.08, 0.2]
+
+[prop_kinds.yard_table]
+construction = "yard_table_1"
+beside = []
+relief_m = [-0.08, 0.15]
+
+[prop_kinds.straw_stack]
+construction = "straw_stack_1"
+beside = []
+relief_m = [-0.3, 0.35]
+
+[prop_kinds.hay_rest]
+construction = "hay_rest_1"
+beside = []
+relief_m = [-0.12, 0.3]
+
 # A tree is one of its kind's shapes, by lot. Each is a baked construction, whose name is also its id in
 # prototypes.ron, and stands here with how far its twigs reach from the middle of its trunk (measured on its
 # kites). `water_m` is how near to water the kind stands.
@@ -684,6 +734,15 @@ by_hand = [
     { kind = "sweep_well", at = [2, 471], heading_deg = -85 },
     { kind = "sweep_well", at = [390, -596], heading_deg = 78 },
     { kind = "sweep_well", at = [5, -660], heading_deg = 6 },
+    # The village's street, where those who left loaded up: on the verge between the road and the fences.
+    { kind = "covered_wagon", at = [-498.2, 16.9], heading_deg = 5 },
+    { kind = "broken_wagon", at = [-490.2, 93.9], heading_deg = 190 },
+    { kind = "carried_out_1", at = [-515.2, -98.7], heading_deg = 87 },
+    { kind = "carried_out_2", at = [-496.5, 38.7], heading_deg = -84 },
+    { kind = "carried_out_3", at = [-502, -75.2], heading_deg = -91 },
+    { kind = "wagon", at = [-490.8, -367.3], heading_deg = -5 },
+    { kind = "carried_out_1", at = [-493.4, -319.4], heading_deg = -94 },
+    { kind = "broken_wagon", at = [-356.7, -170.5], heading_deg = 103 },
 ]
 
 # Lines of poles. One follows its `stretches` in their order, each from `start` to `end` along a road and
@@ -763,6 +822,24 @@ panels = { stakes = 0.6, leaning_stakes = 0.4 }
 alike = [2, 5]
 broken = []
 gates = ["stakes_gate"]
+
+# What stands in the yards of a street's houses, in this order: of each entry a house has one of `kinds`, by its
+# share, or none by what is left over. It stands at the first of `tries` places drawn by lot that has room in the
+# house's plot and lies `off_way_m` from the way to its door.
+[props.yards]
+tries = 40
+off_way_m = 0.5
+# Before one of the house's walls, its back to it and `off_wall_m` from what the house covers.
+at_walls = [
+    { settlements = ["village", "town"], kinds = { firewood = 0.55 }, off_wall_m = [0.8, 1.1] },
+    { settlements = ["village"], kinds = { yard_table = 0.25 }, off_wall_m = [0.8, 1.4] },
+]
+# So far from the house's middle along the road, to either side, and so far away from the road, along the road give
+# or take `stray_deg`.
+loose = [
+    { settlements = ["village"], kinds = { straw_stack = 0.22, hay_rest = 0.22 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 },
+    { settlements = ["village", "town"], kinds = { wagon = 0.22, broken_wagon = 0.1 }, beside_m = [7, 14], behind_m = [-5, 9], stray_deg = 30 },
+]
 
 [trees]
 from_map_edge_m = 10
@@ -1033,10 +1110,11 @@ short = 0.2
 short_from = 3.5
 
 # Where feet and wheels have pressed the grass down: a step beside the roads, whose verge is where it stands
-# thickest, and wider round the yards.
+# thickest, wider round the yards, and this far round what was set down on it and only rests there.
 [straw.trodden]
 from_road_m = [1.2, 0]
 from_yard_m = [7, 1]
+round_loose_m = 0.4
 ragged = { over_m = 2.5, by = 0.3, seed = 80 }
 
 # The strip of old grass along bare earth. Never a row: its width wanders, never under the spot and a half

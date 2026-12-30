@@ -377,6 +377,30 @@ class Fronts:
 
 
 @dataclass(frozen=True)
+class AtWalls:
+    settlements: list[str]
+    kinds: Mix
+    off_wall_m: Range
+
+
+@dataclass(frozen=True)
+class InYards:
+    settlements: list[str]
+    kinds: Mix
+    beside_m: Range
+    behind_m: Range
+    stray_deg: Angle
+
+
+@dataclass(frozen=True)
+class YardThings:
+    tries: Whole
+    off_way_m: From0
+    at_walls: list[AtWalls]
+    loose: list[InYards]
+
+
+@dataclass(frozen=True)
 class Props:
     from_map_edge_m: From0
     from_road: From0
@@ -386,6 +410,7 @@ class Props:
     by_hand: list[ByHand]
     line: list[PropLine]
     fronts: Fronts
+    yards: YardThings
 
 
 @dataclass(frozen=True)
@@ -598,6 +623,7 @@ class TuftShade:
 class Trodden:
     from_road_m: Fade
     from_yard_m: Fade
+    round_loose_m: From0
     ragged: Waves
 
 
@@ -1008,6 +1034,15 @@ def check_front_names(drawing):
         known(f"{front.settlement}, {front.road}", streets, entry, "streets of the settlements")
         for fence in front.fences:
             known(fence, fronts.fences, entry, "fences")
+    settlements = [one.name for one in drawing.settlement]
+    yards = drawing.props.yards
+    for where, things in (("at_walls", yards.at_walls), ("loose", yards.loose)):
+        for k, thing in enumerate(things):
+            entry = f"props.yards.{where}[{k}]"
+            for kind in thing.kinds:
+                known(kind, drawing.prop_kinds, entry, "prop kinds")
+            for settlement in thing.settlements:
+                known(settlement, settlements, entry, "settlements")
 
 
 def check_tree_names(drawing, lines):
@@ -1199,6 +1234,15 @@ def bounds(drawing):
                 fault = f"has no bounds: {path.name} gives no hulls ({error})"
                 raise WrongDrawing(entry, fault, "bake the construction again") from error
     return sizes
+
+
+def loose(drawing):
+    """The kinds of prop that nothing but their weight holds to the ground: what somebody set down there."""
+    return {
+        name
+        for name, kind in drawing.prop_kinds.items()
+        if ron.load(construction(f"prop_kinds.{name}", kind.construction))["attachments"] == ["resting"]
+    }
 
 
 def construction(entry, name):

@@ -9,7 +9,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import ndimage
 
-from .drawing import TEXELS
+from .drawing import TEXELS, loose
 from .paint import SLOPE_BLUR, to_picture
 from .plane import between, clamp, fade, smooth
 from .room import against, covers, round_props
@@ -63,7 +63,7 @@ class Spots(NamedTuple):
     wet_m: np.ndarray
     #: How far feet and wheels have pressed it down, 0 to 1.
     trodden: np.ndarray
-    #: 1 round every prop, where no scythe comes, to 0 a step away.
+    #: 1 round every prop that stands fast, where no scythe comes, to 0 a step away.
     props: np.ndarray
     #: The share of it that old grass keeps of the mud.
     sedge: np.ndarray
@@ -109,9 +109,12 @@ def look(drawing, grid, ground, props, sizes, painted, strips, sedge):
     road, yard, field, wet = (grid.distance_to(area) for area in (road, yard, field, wet))
     pressed = np.maximum(fade(road, rules.from_road_m), fade(yard, rules.from_yard_m))
     x, z = to_picture(grid.x), to_picture(grid.z)
-    # Nobody treads close along a fence.
-    beside = round_props((x, z), grid.spacing, props, sizes, drawing.straw.foot.prop_m)
+    # Nobody treads close along a fence, and whoever set a thing down trod round it.
+    kinds = loose(drawing)
+    fast, lying = ([one for one in props if (one.kind in kinds) == lies] for lies in (False, True))
+    beside = round_props((x, z), grid.spacing, fast, sizes, drawing.straw.foot.prop_m)
     pressed = clamp(clamp(pressed) + waves(grid, rules.ragged) * (pressed > 0)) * (1 - beside)
+    pressed = np.maximum(pressed, round_props((x, z), grid.spacing, lying, sizes, rules.round_loose_m))
     slope = grid.slope_deg(heights, SLOPE_BLUR)
     within = drawing.straw.mat.arable_within_deg
     arable = clamp(fade(slope, (over_deg + within, over_deg - within)))

@@ -37,8 +37,9 @@ APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.
 PAD_M = 0.02
 # How a thing holds to the ground, by the row of `attachments.ron` its foot has: a bed of mortar, the soil
-# round a post, a tree's roots.
+# round a post, a tree's roots, or nothing but its weight.
 HOLDS = {
+    "resting": "loose",
     "mortared": "laid",
     "dug_in_mud": "dug",
     "staked_in_mud": "dug",
@@ -137,7 +138,7 @@ class Kind(NamedTuple):
     solids: list
     feet: np.ndarray
     toes: np.ndarray
-    #: How it holds: "laid" on a level bed, "dug" into the ground, or "grown" there.
+    #: How it holds: "laid" on a level bed, "dug" into the ground, "grown" there, or "loose" on it.
     holds: str
 
 
