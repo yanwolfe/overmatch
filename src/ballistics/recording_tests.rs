@@ -2817,6 +2817,7 @@ fn a_zero_world_speed_waits_or_meets_a_moving_body_on_its_clock() {
                     &context,
                     &|_| true,
                     0.0,
+                    0,
                     &|_| false,
                 );
                 playing.in_moving_frame(Vec3::NEG_Z * SPEED);

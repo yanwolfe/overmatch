@@ -748,8 +748,7 @@ pub(crate) struct FieldReach {
     /// The box of the tank the throw was made inside ([`Self::of_box`]), where its directions
     /// end; `None` for a throw in the open, whose directions end at `union`.
     bound: Option<TankBox>,
-    /// The union of the pose bounds of the hard colliders within [`FIELD_REACH`] of the throw
-    /// point ([`horizon`]), read on first use: it does not depend on the direction.
+    /// The union of the pose bounds of `hard` ([`horizon`]), read on first use.
     union: OnceCell<(Vec3, Vec3)>,
     /// What [`field_stop`] fills per direction, kept so a throw's directions share its storage.
     scratch: RefCell<StopScratch>,
@@ -784,10 +783,9 @@ impl Reached {
 /// Resolution: how many f32 spacings, at the largest coordinate a [`TankBox`] reads (its body's
 /// position or its own extent), the box is grown by, so a point on its tank's outer face is held
 /// whatever the rounding. DERIVED: such a point reaches the box through at most a handful of
-/// roundings at that magnitude, each within one spacing (the walk's corridor-to-world sum and the
-/// mean of a cone's member exits, parry's rounded bounds centre and half extents, and the
-/// world-to-body subtraction and turn); sixteen leaves room, and moves where an unstopped
-/// direction ends by those spacings alone.
+/// roundings at that magnitude, each within one spacing (the walk's corridor-to-world sum, parry's
+/// rounded bounds centre and half extents, and the world-to-body subtraction and turn); sixteen
+/// leaves room, and moves where an unstopped direction ends by those spacings alone.
 const BOX_SPACINGS: f32 = 16.0;
 
 /// The game's damage model: a tank's box, the bounds of its armour volumes in its body's frame at
@@ -851,25 +849,34 @@ impl TankBox {
 }
 
 impl FieldReach {
-    /// The reach of a field thrown from `at`. Every box a direction queries spans `at` to `at +
-    /// axis × L` with `L ≤` [`FIELD_REACH`] (the presence corridor's, or the witness pass's to a
-    /// stop on that walk, whose crossings lie short of its length), or is the cube of half-side
-    /// [`FIELD_REACH`] about `at` ([`horizon`]); the cube a metre wider holds every one. DERIVED
-    /// from IEEE 754 round-to-nearest, at any magnitude of `at`: each face is an f32 `at + a`
-    /// rounded and the wide cube's `at ± 51 m` rounded, and rounding is monotone, so a face with
-    /// `|a| ≤ 51 m` stays inside. ASSUMED: `|axis_i × L| ≤ 51 m`, which a unit axis meets with a
-    /// metre of room (bevy's `Dir3` panics in debug builds when its length is about 1 % off).
+    /// The reach of the fields thrown from each of `points`, shared: every collider any of them
+    /// reaches. Every box a direction queries spans its point `at` to `at + axis × L` with `L ≤`
+    /// [`FIELD_REACH`] (the presence corridor's, or the witness pass's to a stop on that walk, whose
+    /// crossings lie short of its length); the cube of a half-side a metre longer about `at` holds
+    /// every one. DERIVED from IEEE 754 round-to-nearest, at any magnitude of `at`: each face is an
+    /// f32 `at + a` rounded and the cube's `at ± 51 m` rounded, and rounding is monotone, so a face
+    /// with `|a| ≤ 51 m` stays inside. ASSUMED: `|axis_i × L| ≤ 51 m`, which a unit axis meets with
+    /// a metre of room (bevy's `Dir3` panics in debug builds when its length is about 1 % off).
+    pub(crate) fn of_throws(
+        context: &ResolveContext<'_, '_, '_>,
+        admit: &dyn Fn(Entity) -> bool,
+        points: impl Iterator<Item = Vec3>,
+    ) -> Self {
+        let half = Vec3::splat(FIELD_REACH + 1.0);
+        let (lo, hi) = points.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), at| {
+            (lo.min(at - half), hi.max(at + half))
+        });
+        Self::within(context, admit, ColliderAabb::from_min_max(lo, hi))
+    }
+
+    /// [`Self::of_throws`] of one field.
+    #[cfg(test)]
     pub(crate) fn of_throw(
         context: &ResolveContext<'_, '_, '_>,
         admit: &dyn Fn(Entity) -> bool,
         at: Vec3,
     ) -> Self {
-        let half = Vec3::splat(FIELD_REACH + 1.0);
-        Self::within(
-            context,
-            admit,
-            ColliderAabb::from_min_max(at - half, at + half),
-        )
+        Self::of_throws(context, admit, std::iter::once(at))
     }
 
     /// The colliders `admit` keeps whose broad boxes meet `region`.
@@ -949,6 +956,16 @@ impl FieldReach {
 
     pub(crate) fn hard_count(&self) -> usize {
         self.hard.len()
+    }
+
+    /// The tank whose box bounds the field, if one does.
+    pub(super) fn tank(&self) -> Option<Entity> {
+        self.bound.map(|bounds| bounds.tank)
+    }
+
+    /// Whether a field thrown off `tank` from the world point `at` is bound by this reach's box.
+    pub(super) fn holds(&self, tank: Option<Entity>, at: Vec3) -> bool {
+        (self.bound).is_some_and(|bounds| Some(bounds.tank) == tank && bounds.holds(at))
     }
 
     /// The armour whose broad boxes meet `swept`.
@@ -1310,21 +1327,16 @@ pub(crate) fn field_direction(
 
 /// The reached material horizon along a field direction thrown from `at`: where the line leaves the
 /// box of the tank it was thrown inside ([`FieldReach::of_box`]); for a throw in the open, where it
-/// leaves the union of the bounds of every hard collider the throw admits within [`FIELD_REACH`]
-/// of `at` (its [`FieldReach`], built for `at`), or `at` itself where there is none or the union
-/// lies behind it. Witnesses take no part. The union does not depend on the direction, so a throw
-/// reads it once.
+/// leaves the union of the bounds of every hard collider its [`FieldReach`] holds, or `at` itself
+/// where there is none or the union lies behind it. Witnesses take no part. The union depends on
+/// neither the direction nor the point, so it is read once.
 fn horizon(context: &ResolveContext<'_, '_, '_>, field: &FieldReach, at: Vec3, dir: Dir3) -> Vec3 {
     if let Some(bounds) = field.bound {
         return at + Vec3::from(dir) * bounds.exit(at, dir);
     }
     let (lo, hi) = *field.union.get_or_init(|| {
         let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        let cube = collect::swept_aabb(at, Vec3::from(dir), 0.0, FIELD_REACH);
-        for bounds in field
-            .hard_meeting(cube)
-            .map(|reached| reached.bounds(context))
-        {
+        for bounds in field.hard.iter().map(|reached| reached.bounds(context)) {
             lo = lo.min(bounds.min);
             hi = hi.max(bounds.max);
         }

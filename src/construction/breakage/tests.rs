@@ -3012,7 +3012,7 @@ fn a_field_blow_on_a_dusted_chunk_moves_no_moving_group() {
 /// of 1, `λ` 2, 64 directions, all stopping on one law chunk of the shipped house.
 #[test]
 fn a_wall_crushes_with_the_energy_a_cone_carries() {
-    use crate::ballistics::spall_cone::{AxisRule, ConeShape, FieldDescriptor, field_strength};
+    use crate::ballistics::spall_cone::{ConeShape, FieldDescriptor, field_strength};
     use crate::ballistics::{SpallCone, SpallRay};
     let kind = shipped_house();
     let structure = kind.layout.structure(&kind.asset);
@@ -3020,7 +3020,7 @@ fn a_wall_crushes_with_the_energy_a_cone_carries() {
     let crush = structure.chunks[c].material.crush;
     let carried = 2_700_000.0_f32; // Fixture data: J.
     let strength = field_strength(carried);
-    let spread = ConeShape::new(AxisRule::ExitDirection, 64)
+    let spread = ConeShape::new(64)
         .unwrap()
         .spread(FieldDescriptor::ball(2.0))
         .unwrap();

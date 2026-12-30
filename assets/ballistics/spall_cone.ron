@@ -40,6 +40,16 @@
         H_C·f_k / (q·N), q = 1/2, the field weights' exact normalization). The count changes how
         finely a box's dose is resolved, never the emitted total")),
 
+    // The most one direction of a cone carries, as a share of the smaller of the two pools every
+    // tank shares (`crew_hp`, `shell_hp` in `box_classes.ron`). An exit throws the fewest directions
+    // that keep each within it, all of the same energy.
+    most_of_a_pool: (0.5, Resolution("no direction may empty a pool alone, and at half of one, one
+        direction more or fewer does not decide an outcome. MEASURED on a replay of 1,500 aims a
+        tank: a crew-sized ball's dose 0.5 m behind a plate within 7 HP rms of 600 directions a
+        line. The pools a tank file authors take no part: a machine gun's barrel holds 4 HP, so one
+        fragment may put the gun out of action; bound by it, a shot would throw some 250
+        directions")),
+
     // κ: the share of the energy a round loses across a body that its debris carries out through
     // an exit of the reference steel's strength. A cone carries κ × the exit's strength ratio of
     // that energy and the line deals the body's volumes the rest, so the two spend it once; a

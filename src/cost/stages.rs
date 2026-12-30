@@ -115,8 +115,8 @@ labelled!(
         BeltOwnerTests = "belt_owner_tests",
         BeltPartitionAllocs = "belt_partition_allocs",
         BeltTerrainSamples = "belt_terrain_samples",
-        // The game's damage model: one planned crossing, one field throw, and per throw the
-        // armour its reach holds; per direction the candidates whose geometry was read
+        // The game's damage model: one planned crossing, one field throw, and per list of what
+        // fields can reach the armour it holds; per direction the candidates whose geometry was read
         // and their face crossings.
         MarchCrossings = "march_crossings",
         FieldThrows = "field_throws",

@@ -4,7 +4,7 @@
 //! `assets/ballistics/spall_cone.ron`.
 //! The law the shape serves — strength, profile, shadowing, dose — is design doc §5
 //! (`.agents/docs/design/armor-penetration-and-damage.md`); the throw that applies it is
-//! `throw_spall_cone` in the parent module, and test instruments may override the loaded shape.
+//! `ConeThrows` in the parent module, and test instruments may override the loaded law.
 //!
 //! # Units
 //!
@@ -34,6 +34,9 @@
 //!
 //! # Directions
 //!
+//! A cone is thrown by [`ConeLaw`]: each of its directions is one piece of debris of the ball, drawn
+//! by an even sequence, and all carry the same energy. A burst's ring is thrown in strata:
+//!
 //! `N` directions in equal-solid-angle strata over the field's support `[t_lo, t_hi]` in depth
 //! `t = 1 − cos θ` — the cap `[0, 1 − cos α]`, the sphere `[0, 2]`, the band: direction `k` sits at
 //! `t_k = t_lo + (t_hi − t_lo)(k + ½)/N`, the stratum's midpoint, at golden-angle azimuth
@@ -56,6 +59,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::box_classes::BoxClasses;
 use crate::provenance::Sourced;
 
 /// The shipped shape, embedded so a throw never waits on the asset server (ADR-0014: built from
@@ -310,11 +314,11 @@ impl FieldDescriptor {
     }
 }
 
-/// The cone shape a world's march throws, in place of the shipped one: inserted by a world that
-/// needs another direction count or axis.
+/// The cone law a world's march throws by, in place of the shipped one: inserted by a world that
+/// needs a finer field or another axis.
 #[cfg(test)]
-#[derive(Resource, Clone, Debug)]
-pub(crate) struct SpallLaw(pub ConeShape);
+#[derive(Resource, Clone, Copy, Debug)]
+pub(crate) struct SpallLaw(pub ConeLaw);
 
 /// How the cone's axis is chosen at an exit.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,6 +335,7 @@ pub(crate) enum AxisRule {
 struct ShapeFile {
     axis: Sourced<AxisRule>,
     directions: Sourced<usize>,
+    most_of_a_pool: Sourced<f64>,
     cone_debris_energy_share: Sourced<f32>,
     cone_emitted_hp_per_joule: Sourced<f64>,
     burst: BurstFile,
@@ -373,7 +378,7 @@ impl BurstFields {
         Ok(Self {
             unit,
             ring_half_width: (degrees as f64).to_radians() as f32,
-            ring: ConeShape::new(file.axis.0, burst.ring_directions.0)
+            ring: ConeShape::new(burst.ring_directions.0)
                 .map_err(|err| format!("burst.ring_directions: {err}"))?,
         })
     }
@@ -411,6 +416,103 @@ impl BurstFields {
         (
             FieldDescriptor::ring(ratio, self.ring_half_width),
             &self.ring,
+        )
+    }
+}
+
+/// The game's damage model: how one line's exit throws the energy it carries out: the axis rule and
+/// the most energy one direction carries. Its directions are pieces of debris
+/// ([`Self::direction`]), each of the same energy, so a count changes how finely a dose is resolved
+/// and never what the exit throws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ConeLaw {
+    axis: AxisRule,
+    /// J, positive.
+    most: f64,
+}
+
+/// The step of the even sequence the debris is drawn by ([`ConeLaw::direction`]), one component a
+/// dimension: `1/g`, `1/g²`, `1/g³`, `g` the positive root of `g⁴ = g + 1`, the additive recurrence
+/// that fills a cube evenly at every length.
+const EVEN_STEP: [f64; 3] = [
+    0.819_172_513_396_164_4,
+    0.671_043_606_703_789,
+    0.549_700_477_901_970_1,
+];
+
+impl ConeLaw {
+    /// Read a shape file's cone law, its directions bound by the pools of `classes`. Refuses a
+    /// `most_of_a_pool` outside `(0, 1)`: a direction of a whole pool or more decides an outcome
+    /// alone.
+    pub(crate) fn from_ron(text: &str, classes: &BoxClasses) -> Result<Self, String> {
+        let file: ShapeFile = ron::de::from_str(text).map_err(|err| err.to_string())?;
+        let share = file.most_of_a_pool.0;
+        if !(share > 0.0 && share < 1.0) {
+            return Err(format!(
+                "most_of_a_pool must lie in (0, 1), a share of a pool (got {share})"
+            ));
+        }
+        let unit = cone_energy_from_ron(text)?.unit;
+        Ok(Self {
+            axis: file.axis.0,
+            most: share * f64::from(classes.smallest()) / unit.hp_per_joule(),
+        })
+    }
+
+    /// The shipped law, parsed once. Panics on a malformed file, as [`ConeShape::shipped`] does;
+    /// [`super::sim_plugin`] reads it while the app is built.
+    pub(crate) fn shipped() -> &'static Self {
+        static LAW: std::sync::LazyLock<ConeLaw> = std::sync::LazyLock::new(|| {
+            crate::provenance::shipped("assets/ballistics/spall_cone.ron", || {
+                ConeLaw::from_ron(SPALL_CONE_RON, BoxClasses::shipped())
+            })
+            .unwrap_or_else(|err| {
+                panic!("spall cone: embedded spall_cone.ron's cone law is unusable: {err}")
+            })
+        });
+        &LAW
+    }
+
+    /// A test's own law: `most` J a direction, about an axis chosen by `axis`.
+    #[cfg(test)]
+    pub(crate) fn fixture(axis: AxisRule, most: f64) -> Self {
+        assert!(most > 0.0, "a fixture direction carries energy");
+        Self { axis, most }
+    }
+
+    /// How many directions an exit carrying `energy` joules throws: the fewest that keep each within
+    /// the bound, and never none.
+    pub(crate) fn count(&self, energy: f32) -> u32 {
+        (f64::from(energy) / self.most).ceil().max(1.0) as u32
+    }
+
+    /// The axis of the debris of an exit whose round leaves along `direction`, through a face of
+    /// outward normal `face`.
+    pub(crate) fn axis(&self, face: Vec3, direction: Dir3) -> Dir3 {
+        match self.axis {
+            AxisRule::RearNormalBisector => {
+                Dir3::new(face + Vec3::from(direction)).unwrap_or(direction)
+            }
+            AxisRule::ExitDirection => direction,
+        }
+    }
+
+    /// Where piece `index` of a shot's debris flies, thrown at ratio `ratio` about `axis`: the ball
+    /// law itself ([`FieldLaw::Ball`]). Its velocity is `λ` forward plus a point of the unit ball,
+    /// the `index`-th of one even sequence, so any run of a shot's pieces, whichever exits threw
+    /// them, spreads as the field does.
+    pub(crate) fn direction(ratio: f32, axis: Dir3, index: u32) -> Dir3 {
+        let [volume, height, turn] = EVEN_STEP.map(|step| (0.5 + f64::from(index) * step).fract());
+        let (radius, along) = (libm::cbrt(volume), 2.0 * height - 1.0);
+        let across = radius * (1.0 - along * along).sqrt();
+        let (sin, cos) = libm::sincos(turn * std::f64::consts::TAU);
+        let z = Vec3::from(axis);
+        let x = ConeShape::lateral_axis(z);
+        let velocity = z * (f64::from(ratio) + radius * along) as f32
+            + x * (across * cos) as f32
+            + z.cross(x) * (across * sin) as f32;
+        Dir3::new(velocity).expect(
+            "the game's damage model throws debris forward faster than sideways, so it moves",
         )
     }
 }
@@ -534,10 +636,9 @@ struct Stratum {
     weight: f32,
 }
 
-/// The cone's shape, validated: everything about a cone but its field law.
+/// The strata a field is sampled by, validated: everything about its directions but its law.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ConeShape {
-    axis: AxisRule,
     /// `(cos φ_k, sin φ_k)` of each direction's golden-angle azimuth, in stratum order.
     azimuths: Vec<(f64, f64)>,
 }
@@ -559,9 +660,8 @@ const MAX_DIRECTIONS: usize = 65_536;
 const EMISSION_TOLERANCE: f64 = f32::EPSILON as f64;
 
 impl ConeShape {
-    /// A shape of `directions` strata about an axis chosen by `axis`. Refuses a direction count
-    /// outside `1..=MAX_DIRECTIONS`.
-    pub(crate) fn new(axis: AxisRule, directions: usize) -> Result<Self, String> {
+    /// A shape of `directions` strata. Refuses a direction count outside `1..=MAX_DIRECTIONS`.
+    pub(crate) fn new(directions: usize) -> Result<Self, String> {
         if !(1..=MAX_DIRECTIONS).contains(&directions) {
             return Err(format!(
                 "directions must be in 1..={MAX_DIRECTIONS} (got {directions})"
@@ -573,30 +673,20 @@ impl ConeShape {
                 (libm::cos(phi), libm::sin(phi))
             })
             .collect();
-        Ok(Self { axis, azimuths })
+        Ok(Self { azimuths })
     }
 
     /// Parse and validate a shape file.
     pub(crate) fn from_ron(text: &str) -> Result<Self, String> {
         let file: ShapeFile = ron::de::from_str(text).map_err(|err| err.to_string())?;
-        let directions = file.directions.0;
-        Self::from_file(file, directions)
-    }
-
-    /// Validate `file`'s shape sampled by `directions` strata.
-    fn from_file(file: ShapeFile, directions: usize) -> Result<Self, String> {
-        Self::new(file.axis.0, directions)
+        Self::new(file.directions.0)
     }
 
     /// The shipped shape sampled by `directions` strata in place of its own count: a foreign shape
     /// for the wire's tests.
     #[cfg(test)]
     pub(crate) fn shipped_at(directions: usize) -> Self {
-        let file =
-            crate::provenance::from_shipped_str("assets/ballistics/spall_cone.ron", SPALL_CONE_RON)
-                .expect("the shipped shape parses");
-        Self::from_file(file, directions)
-            .expect("the shipped shape validates at any direction count")
+        Self::new(directions).expect("a shape validates at any fixture count")
     }
 
     /// The shipped shape, parsed once. Panics on a malformed file: a broken authored contract is a
@@ -620,17 +710,6 @@ impl ConeShape {
     /// Each direction's `(cos φ_k, sin φ_k)`, in stratum order.
     pub(crate) fn azimuths(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.azimuths.iter().copied()
-    }
-
-    /// The cone's axis for an exit whose round leaves along `direction`, through a rear face of
-    /// outward normal `face` (`None` at an internal step).
-    pub(crate) fn axis(&self, face: Option<Vec3>, direction: Dir3) -> Dir3 {
-        match (self.axis, face) {
-            (AxisRule::RearNormalBisector, Some(normal)) => {
-                Dir3::new(normal + Vec3::from(direction)).unwrap_or(direction)
-            }
-            _ => direction,
-        }
     }
 
     /// The first lateral axis of a cone about the unit axis `z`: `z × up`, normalized, `up` the
@@ -802,7 +881,7 @@ mod tests {
     }
 
     fn shape(directions: usize) -> ConeShape {
-        ConeShape::new(AxisRule::RearNormalBisector, directions).unwrap()
+        ConeShape::new(directions).unwrap()
     }
 
     fn spread(directions: usize, ratio: f32) -> Spread {
@@ -828,6 +907,7 @@ mod tests {
     fn file(fields: &str) -> String {
         format!(
             r#"({fields}, directions: (24, Fixture("fixture")),
+            most_of_a_pool: (0.5, Fixture("fixture")),
             cone_debris_energy_share: (1.0, Fixture("fixture")),
             cone_emitted_hp_per_joule: (0.5, Fixture("fixture")), {BURST})"#
         )
@@ -841,6 +921,7 @@ mod tests {
     fn burst_file(fields: &str) -> String {
         format!(
             r#"(axis: (ExitDirection, Fixture("fixture")), directions: (24, Fixture("fixture")),
+            most_of_a_pool: (0.5, Fixture("fixture")),
             cone_debris_energy_share: (1.0, Fixture("fixture")),
             cone_emitted_hp_per_joule: (0.5, Fixture("fixture")), burst: ({fields}))"#
         )
@@ -852,8 +933,8 @@ mod tests {
     /// than read past.
     #[test]
     fn a_shape_outside_the_domain_is_refused() {
-        assert!(ConeShape::new(AxisRule::ExitDirection, 0).is_err());
-        assert!(ConeShape::new(AxisRule::ExitDirection, MAX_DIRECTIONS + 1).is_err());
+        assert!(ConeShape::new(0).is_err());
+        assert!(ConeShape::new(MAX_DIRECTIONS + 1).is_err());
         assert!(ConeShape::from_ron(&file(r#"axis: (ExitDirection, Fixture("fixture"))"#)).is_ok());
         for undeclared in [
             r#"axis: (ExitDirection, Fixture("fixture")), half_angle_deg: (25.0, Fixture("fixture"))"#,
@@ -959,6 +1040,81 @@ mod tests {
         }
     }
 
+    /// The share of `pieces` thrown at `ratio` that fly within `mu` = cos θ of the axis.
+    fn within(ratio: f32, pieces: std::ops::Range<u32>, mu: f64) -> f64 {
+        let axis = Dir3::from_xyz(0.3, -0.5, 0.8).unwrap(); // Fixture data.
+        let count = f64::from(pieces.end - pieces.start);
+        let inside = pieces.filter(|&piece| {
+            f64::from(ConeLaw::direction(ratio, axis, piece).dot(Vec3::from(axis))) >= mu
+        });
+        inside.count() as f64 / count
+    }
+
+    /// The pieces of a cone fly as the ball law says, `F(μ) = 1 − μ·D³` of them inside `θ`, at every
+    /// ratio, and so does any run of them wherever a shot stands in its sequence: a box's dose is
+    /// the share of the pieces that reach it. A point drawn on the ball's surface, a radius without
+    /// its cube root, a velocity missing the forward speed or a sequence that repeats in short runs
+    /// fails here. Fixture ratios and depths; 4,096 pieces against the law, runs of 64 against it.
+    #[test]
+    fn the_pieces_of_a_cone_fly_as_the_ball_law_says() {
+        for ratio in RATIOS.into_iter().filter(|&ratio| ratio <= 4.0) {
+            let l2 = f64::from(ratio) * f64::from(ratio);
+            let rim = 1.0 - (1.0 - 1.0 / l2).max(0.0).sqrt();
+            for depth in [0.05, 0.25, 0.5, 0.75].map(|part| part * rim) {
+                let mu = 1.0 - depth;
+                let law = 1.0 - mu * (1.0 - l2 * (1.0 - mu * mu)).max(0.0).powf(1.5);
+                let thrown = within(ratio, 0..4096, mu);
+                assert!(
+                    (thrown - law).abs() < 0.01,
+                    "ratio {ratio}, {mu}: {thrown} against {law}"
+                );
+                for from in [0, 13, 500, 3001] {
+                    let run = within(ratio, from..from + 64, mu);
+                    assert!((run - law).abs() < 0.1, "from {from}: {run} against {law}");
+                }
+            }
+            let all = within(ratio, 0..4096, 1.0 - rim - 1.0e-6);
+            assert_eq!(all, 1.0, "ratio {ratio}: a piece past the rim");
+        }
+    }
+
+    /// No direction of an exit carries more than its share of the smaller pool every tank shares,
+    /// and an exit throws no more directions than that takes, and at least one: a box holding such a
+    /// pool is never emptied by one of them. A bound read from the larger pool, in joules lost
+    /// rather than carried, or typed in fails here. A share of a whole pool or more, or of none, is
+    /// refused before play, naming the field. Fixture shares and pools.
+    #[test]
+    fn no_direction_of_a_cone_empties_a_pool() {
+        let pools = |crew: u32, shell: u32| {
+            BoxClasses::from_ron(&format!(
+                r#"(crew_hp: ({crew}, Fixture("fixture")), shell_hp: ({shell}, Fixture("fixture")))"#
+            ))
+            .unwrap()
+        };
+        let text = |share: &str| {
+            units_file(0.25, 0.002, 0.125)
+                .replace("most_of_a_pool: (0.5", &format!("most_of_a_pool: ({share}"))
+        };
+        let unit = cone_unit_from_ron(&text("0.5")).unwrap();
+        for (classes, share) in [(pools(30, 8), 0.5), (pools(6, 40), 0.25)] {
+            let law = ConeLaw::from_ron(&text(&share.to_string()), &classes).unwrap();
+            let most = share * f64::from(classes.smallest());
+            for energy in [0.001_f32, 100.0, 1.0e4, 1.0e6] {
+                let count = law.count(energy);
+                let each = |count: u32| f64::from(energy) * unit.hp_per_joule() / f64::from(count);
+                assert!(each(count) <= most * (1.0 + 1.0e-9), "{energy} J: {count}");
+                assert!(count == 1 || each(count - 1) > most, "{energy} J: {count}");
+            }
+        }
+        for share in ["0.0", "1.0", "-0.5", "NaN"] {
+            let error = ConeLaw::from_ron(&text(share), &pools(30, 10)).unwrap_err();
+            assert!(
+                error.starts_with("most_of_a_pool must lie in (0, 1)"),
+                "{error}"
+            );
+        }
+    }
+
     /// A burst block is read from the file: its count samples the ring's shape, every burst
     /// field's, its half-width the ring's field, its HP-per-joule unit the emitted HP
     /// `energy × emitted_hp_per_joule`; the shipped one is the shipped file's. A unit that is
@@ -1054,6 +1210,7 @@ mod tests {
     fn units_file(share: f32, cone: f64, burst: f64) -> String {
         format!(
             r#"(axis: (ExitDirection, Fixture("fixture")), directions: (24, Fixture("fixture")),
+            most_of_a_pool: (0.5, Fixture("fixture")),
             cone_debris_energy_share: ({share:?}, Fixture("fixture")),
             cone_emitted_hp_per_joule: ({cone}, Fixture("fixture")),
             burst: (emitted_hp_per_joule: ({burst}, Fixture("fixture")),
@@ -1471,16 +1628,15 @@ mod tests {
     }
 
     /// The axis rule: square on, the bisector is the face normal and the exit direction; oblique,
-    /// it bisects them; at an internal step it is the exit direction.
+    /// it bisects them.
     #[test]
-    fn the_axis_bisects_rear_normal_and_exit_direction_at_genuine_exits_only() {
-        let shape = shape(24);
-        let square = Dir3::Z;
-        assert_eq!(shape.axis(Some(Vec3::Z), square), Dir3::Z);
+    fn the_axis_bisects_rear_normal_and_exit_direction() {
+        let law = ConeLaw::fixture(AxisRule::RearNormalBisector, 1.0);
+        assert_eq!(law.axis(Vec3::Z, Dir3::Z), Dir3::Z);
 
         let normal = Vec3::Z;
         let oblique = Dir3::new(Vec3::new(1.0, 0.0, 1.0)).unwrap();
-        let axis = shape.axis(Some(normal), oblique);
+        let axis = law.axis(normal, oblique);
         let to_normal = axis.angle_between(normal);
         let to_exit = axis.angle_between(Vec3::from(oblique));
         assert!(
@@ -1489,9 +1645,8 @@ mod tests {
         );
         assert!((to_normal + to_exit - std::f32::consts::FRAC_PI_4).abs() < 1.0e-6);
 
-        assert_eq!(shape.axis(None, oblique), oblique);
-        let along = ConeShape::new(AxisRule::ExitDirection, 24).unwrap();
-        assert_eq!(along.axis(Some(normal), oblique), oblique);
+        let along = ConeLaw::fixture(AxisRule::ExitDirection, 1.0);
+        assert_eq!(along.axis(normal, oblique), oblique);
     }
 
     /// The game's damage-model clients rebuild field directions in `damage_cam::wire::decode_cone`;

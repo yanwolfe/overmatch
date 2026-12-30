@@ -11,7 +11,6 @@
 
 use super::*;
 use crate::ballistics::mechanism::{Limits, SolidShot, SolidShotState};
-use crate::ballistics::spall_cone::EMITTED_SHARE;
 use crate::substances::REFERENCE_FACTOR;
 
 // ---------------------------------------------------------------------------------------------
@@ -1147,21 +1146,11 @@ fn different_stacks_on_different_samples_carry_per_boundary_coverage() {
     assert_eq!(event.coverage, 1.0);
     // The plate's internal exit into the ammunition, which the deep sample alone saw, is its own
     // body exit beside the plate's genuine one.
-    let step = event
-        .exits
-        .iter()
-        .find(|exit| {
-            exit.members
-                .iter()
-                .all(|member| member.beyond.face().is_none())
-                && exit
-                    .members
-                    .iter()
-                    .any(|member| member.exited.contains(&volume(1)))
-        })
-        .expect("the interior step must be its own body exit");
-    assert_eq!(step.members.len(), 1);
-    assert_eq!(step.members[0].sample, 1);
+    let steps: Vec<(usize, &[Entity])> = (event.exits.iter())
+        .filter(|exit| exit.beyond.face().is_none())
+        .map(|exit| (exit.sample, exit.exited.as_slice()))
+        .collect();
+    assert_eq!(steps, [(1, [volume(1)].as_slice())]);
     let coverage = |vol: u32| {
         event
             .shares
@@ -1298,10 +1287,10 @@ fn a_wholly_emitted_exchange_retains_zero_without_subtractive_roundoff() {
     let event = &transit.events[0];
     let advanced = advance_through(&round, state, &event.encounters, &Limits { rest: 0.0 });
     let (_, mut carried) = spall_sources(
+        transit.axis,
         &event.exits,
         &advanced.stretches,
         advanced.stop,
-        transit.axis,
     );
     assert!(!carried.is_empty(), "the fixture reaches a body exit");
     // Fixture κ = r = 1, the accepted upper endpoint, on the crossing's reached samples.
@@ -1736,14 +1725,15 @@ fn exits_before_a_stop_throw_and_the_stopped_body_throws_nothing() {
     let plan = finish_at(&transit, &request, AP_88_CAPABILITY).unwrap();
 
     assert!(matches!(plan.outcome, Outcome::Embedded { .. }));
-    assert_eq!(plan.spall.len(), 1, "{:?}", plan.spall);
-    let source = &plan.spall[0];
+    let [step] = walls(&plan)[..] else {
+        panic!("one wall left: {:?}", plan.spall);
+    };
     assert!(
-        source.beyond.face().is_none(),
+        step.iter().all(|source| source.beyond.face().is_none()),
         "an internal step has no face"
     );
     // DERIVED: 20 mm head-on at 1000 per metre.
-    let exit = left(&plan, source);
+    let exit = left(&plan, step);
     assert!((exit.plate_met - 20.0).abs() < 0.05, "{exit:?}");
     let (round, state) = solid(AP_88_CAPABILITY);
     assert!(exit.speed < state.speed as f32 && exit.speed > 0.0);
@@ -1767,19 +1757,21 @@ fn each_exit_has_its_speed_and_the_last_is_the_residual() {
     let plan = finish_at(&transit, &request, AP_88_CAPABILITY).unwrap();
 
     assert!(matches!(plan.outcome, Outcome::Perforated { .. }));
-    let [plate, crew] = plan.spall.as_slice() else {
-        panic!("two exits: {:?}", plan.spall);
+    let [plate, crew] = walls(&plan)[..] else {
+        panic!("two walls left: {:?}", plan.spall);
     };
     let (_, state) = solid(AP_88_CAPABILITY);
     let (behind, out) = (left(&plan, plate), left(&plan, crew));
     assert!(behind.speed > out.speed && behind.speed < state.speed as f32);
     assert_eq!(out.speed, plan.state.speed as f32);
-    assert!(plate.beyond.face().is_none() && crew.beyond.face().is_some());
-    let face = crew.beyond.face().unwrap();
-    assert!(
-        face.dot(crew.direction) > 0.0,
-        "a genuine exit's face normal points out of the body, along the round"
-    );
+    assert!(plate.iter().all(|source| source.beyond.face().is_none()));
+    for source in crew {
+        let face = source.beyond.face().expect("it leaves into air");
+        assert!(
+            face.dot(source.direction) > 0.0,
+            "a genuine exit's face normal points out of the body, along the round"
+        );
+    }
 }
 
 /// A volume table from `(volume, substance, factor)` triples, each of the fixture debris ratio.
@@ -1807,13 +1799,24 @@ fn debris_table(entries: &[(u32, SubstanceId, f32, f32)]) -> VolumeTable {
     }))
 }
 
-/// The round as the last of its lines leaves the body that throws `source`, met head-on.
-fn left(plan: &ResolutionPlan<SolidShotState>, source: &SpallSource) -> FuzeExit {
-    // Metres between the lines' exits from one head-on face: f32 rounding of their positions.
-    const FACE: f64 = 1.0e-6;
+/// Metres between the lines' exits from one head-on face: f32 rounding of their positions.
+const FACE: f64 = 1.0e-6;
+
+/// The round as the last of its lines leaves the wall that throws `wall`, met head-on.
+fn left(plan: &ResolutionPlan<SolidShotState>, wall: &[SpallSource]) -> FuzeExit {
     *(plan.fuze.iter())
-        .rfind(|exit| exit.t <= source.t + FACE)
+        .rfind(|exit| exit.t <= wall[0].t + FACE)
         .expect("a source is thrown from a line's exit")
+}
+
+/// What the lines throw at each face they leave together, met head-on.
+fn walls(plan: &ResolutionPlan<SolidShotState>) -> Vec<&[SpallSource]> {
+    (plan.spall.chunk_by(|a, b| b.t - a.t < FACE)).collect()
+}
+
+/// J thrown at one wall, all its lines together.
+fn thrown(wall: &[SpallSource]) -> f64 {
+    wall.iter().map(|source| f64::from(source.emitted)).sum()
 }
 
 /// A head-on 88 at [`AP_88_CAPABILITY`] through `slabs`.
@@ -1876,6 +1879,61 @@ fn the_fuze_reads_the_thickest_body_each_line_has_left() {
     assert!((met - expected).abs() < 0.01, "{met}, not {expected}");
 }
 
+/// Every line throws its own share of what the round lost, from where that line left the wall. Doses
+/// behind a wall rely on it: a share laid with another line's starts at a wall it never met, or in
+/// the bore between two. Fixture: a tube crossed from the side, its walls 10 mm thick and 180 mm
+/// apart. Lines 0 to 3 miss the near wall and 4 to 7 the far one, 8 to 11 cross both, and 12 runs
+/// along its side in steel all the way, which holds the rest in one crossing.
+#[test]
+fn each_line_throws_its_own_share_from_the_wall_it_left() {
+    const NEAR: f32 = 0.51;
+    const FAR: f32 = 0.7;
+    let volumes = table(&[(1, 1000.0)]);
+    let near = || shell_plate(1, 0, 0, 0.5, f64::from(NEAR));
+    let far = || shell_plate(1, 0, 1, 0.69, f64::from(FAR));
+    let plan = plan_by_line(&volumes, |line| match line {
+        0..4 => far(),
+        4..8 => near(),
+        8..12 => [near(), far()].concat(),
+        _ => plate(1, 0, 0.5, f64::from(FAR)),
+    });
+    let mut left: Vec<Vec<f32>> = vec![Vec::new(); 13];
+    for (exit, source) in plan.crossing.exits.iter().zip(&plan.spall) {
+        left[exit.sample].push(source.position.dot(AXIS));
+    }
+    for (line, depths) in left.iter().enumerate() {
+        let expected: &[f32] = match line {
+            4..8 => &[NEAR],
+            8..12 => &[NEAR, FAR],
+            _ => &[FAR],
+        };
+        assert_eq!(depths.len(), expected.len(), "line {line}: {depths:?}");
+        for (depth, wall) in depths.iter().zip(expected) {
+            assert!((depth - wall).abs() < 1.0e-5, "line {line}: {depths:?}");
+        }
+    }
+    // DERIVED: every line first meets 10 mm of the same steel, so each has a thirteenth of what the
+    // round lost over them; and every line is out at the end, so together they throw the share of
+    // all it lost.
+    let (round, state) = solid(AP_88_CAPABILITY);
+    let lost = |speed: f64| {
+        let share = f64::from(plan.spall[0].field_share());
+        share * 0.5 * f64::from(round.body().mass) * (state.speed.powi(2) - speed.powi(2))
+    };
+    let first = lost(f64::from(plan.fuze[0].speed)) / 13.0;
+    for source in &plan.spall[..12] {
+        let part = f64::from(source.emitted) / first;
+        assert!((part - 1.0).abs() < 1.0e-4, "{part} of a line's share");
+    }
+    let all: f64 = (plan.spall.iter())
+        .map(|source| f64::from(source.emitted))
+        .sum();
+    assert!(
+        (all / lost(plan.state.speed) - 1.0).abs() < 1.0e-4,
+        "{all} J"
+    );
+}
+
 /// Every line's exits lie on the crossing's one clock, whatever each hands off on: a later one is
 /// later for the round, never at a higher speed and never past where the flight is handed back. The
 /// fuze's count relies on it. An exit placed by where it lies along the axis spreads the lines of an
@@ -1915,8 +1973,8 @@ fn a_softer_exit_reduces_debris_and_reference_strength_caps_the_share() {
         let chord = if factor >= 500.0 { 0.05 } else { 0.25 };
         let table = substance_table(&[(1, SubstanceId::fixture(factor), factor)]);
         let plan = plan_through(&table, &[Slab::at(1, 0, 0.5, -AXIS, chord)]);
-        let [cone] = plan.spall.as_slice() else {
-            panic!("one fixture exit: {:?}", plan.spall)
+        let [wall] = walls(&plan)[..] else {
+            panic!("one fixture wall: {:?}", plan.spall)
         };
         let lost =
             0.5 * f64::from(round.body().mass) * (state.speed.powi(2) - plan.state.speed.powi(2));
@@ -1924,15 +1982,14 @@ fn a_softer_exit_reduces_debris_and_reference_strength_caps_the_share() {
             * f64::from(crate::ballistics::spall_cone::cone_energy().debris_share())
             * f64::from((factor / REFERENCE_FACTOR).min(1.0));
         assert!(expected > 0.0);
-        assert!((f64::from(cone.emitted) / expected - 1.0).abs() < 1e-5);
+        assert!((thrown(wall) / expected - 1.0).abs() < 1e-5);
     }
 }
 
 /// Plates of equal factor in contact are one plate, whatever their substances: 50 mm + 50 mm of two
-/// equal-factor substances throws exactly one spall cone, at the far face, as strong as the one
-/// 100 mm of either throws.
+/// equal-factor substances throws at the far face alone, as much as 100 mm of either throws.
 #[test]
-fn equal_factor_plates_in_contact_throw_one_cone_with_the_summed_plate_met() {
+fn equal_factor_plates_in_contact_throw_once_with_the_summed_plate_met() {
     let rha = SubstanceId::fixture(1000.0);
     let probe = SubstanceId::probe();
     let pair = substance_table(&[(1, rha, 1000.0), (2, probe, 1000.0)]);
@@ -1943,36 +2000,34 @@ fn equal_factor_plates_in_contact_throw_one_cone_with_the_summed_plate_met() {
             Slab::at(2, 1, 0.55, -AXIS, 0.05),
         ],
     );
-    let [cone] = split.spall.as_slice() else {
-        panic!("one cone: {:?}", split.spall);
+    let [far] = walls(&split)[..] else {
+        panic!("one wall: {:?}", split.spall);
     };
     assert!(
-        cone.beyond.face().is_some(),
+        far.iter().all(|source| source.beyond.face().is_some()),
         "the far face is a genuine exit"
     );
 
     for (vol, substance) in [(1, rha), (2, probe)] {
         let single = substance_table(&[(vol, substance, 1000.0)]);
         let whole = plan_through(&single, &[Slab::at(vol, 0, 0.5, -AXIS, 0.1)]);
-        let [plate] = whole.spall.as_slice() else {
-            panic!("one cone: {:?}", whole.spall);
+        let [plate] = walls(&whole)[..] else {
+            panic!("one wall: {:?}", whole.spall);
         };
-        assert_eq!(cone.strength(), plate.strength());
-        let (exit, one) = (left(&split, cone), left(&whole, plate));
+        assert_eq!(thrown(far), thrown(plate));
+        let (exit, one) = (left(&split, far), left(&whole, plate));
         assert_eq!((exit.plate_met, exit.speed), (one.plate_met, one.speed));
     }
 }
 
-/// The game's damage model: a cone carries `κ r ½ m (v_entry² − v_exit²)`, its share of the
-/// kinetic energy the round lost crossing the body (strength over [`EMITTED_SHARE`]). A round that loses more energy there
-/// throws the stronger cone,
-/// whatever its mass, calibre or speed: the strengths order as the energies lost. Fixture bodies
-/// and speeds, all perforating one 50 mm fixture plate of the reference factor head-on (a strength
-/// ratio of 1). A strength read from the spend, the speed ratio, the hole's calibre or an HP unit
-/// fails here; every cone's potency, the pen cam's bands and the
-/// energy a construction crushes with rest on it.
+/// The game's damage model: a plate throws `κ r ½ m (v_entry² − v_exit²)`, its share of the
+/// kinetic energy the round lost crossing it, whatever the round's mass, calibre or speed. Fixture
+/// bodies and speeds, all perforating one 50 mm fixture plate of the reference factor head-on (a
+/// strength ratio of 1). A share read from the spend, the speed ratio, the hole's calibre or an HP
+/// unit fails here; every dose behind a plate, the pen cam's bands and the energy a construction
+/// crushes with rest on it.
 #[test]
-fn a_round_that_loses_more_energy_at_a_plate_throws_a_stronger_cone() {
+fn a_plate_throws_its_share_of_the_energy_the_round_lost() {
     let laws = WalkLaws::default();
     let table = substance_table(&[(1, SubstanceId::fixture(REFERENCE_FACTOR), REFERENCE_FACTOR)]);
     let slabs = [Slab::at(1, 0, 0.5, -AXIS, 0.05)];
@@ -1988,58 +2043,43 @@ fn a_round_that_loses_more_energy_at_a_plate_throws_a_stronger_cone() {
         (1.9, 0.036, 1100.0),
         (20.0, 0.122, 700.0),
     ];
-    let mut cones: Vec<(f64, f32)> = rounds
-        .iter()
-        .map(|&(mass, caliber, speed)| {
-            let body = super::super::RoundBody {
-                mass,
-                caliber,
-                nose_factor: 0.5,
-            };
-            let round = SolidShot::bind(body, SubstanceRegistry::shipped_static());
-            let plan = finish(
-                &transit,
-                &request,
-                &round,
-                round.at(speed),
-                &Limits { rest: 0.0 },
-                body.mass,
-            )
-            .unwrap();
-            assert!(
-                matches!(plan.outcome, Outcome::Perforated { .. }),
-                "{mass} kg"
-            );
-            let [cone] = plan.spall.as_slice() else {
-                panic!("one cone: {:?}", plan.spall);
-            };
-            let (v_in, v_out) = (speed as f64, plan.state.speed);
-            let lost = 0.5 * mass as f64 * (v_in * v_in - v_out * v_out);
-            let strength = cone.strength();
-            let share = crate::ballistics::spall_cone::cone_energy().debris_share() as f64;
-            assert!(
-                (strength as f64 * EMITTED_SHARE as f64 / (share * lost) - 1.0).abs() < 1.0e-5,
-                "{mass} kg at {speed} m/s: S = {strength} J against {lost} J lost"
-            );
-            (lost, strength)
-        })
-        .collect();
-    cones.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for pair in cones.windows(2) {
+    for (mass, caliber, speed) in rounds {
+        let body = super::super::RoundBody {
+            mass,
+            caliber,
+            nose_factor: 0.5,
+        };
+        let round = SolidShot::bind(body, SubstanceRegistry::shipped_static());
+        let plan = finish(
+            &transit,
+            &request,
+            &round,
+            round.at(speed),
+            &Limits { rest: 0.0 },
+            body.mass,
+        )
+        .unwrap();
         assert!(
-            pair[0].0 < pair[1].0,
-            "the fixture energies differ: {pair:?}"
+            matches!(plan.outcome, Outcome::Perforated { .. }),
+            "{mass} kg"
         );
+        let [wall] = walls(&plan)[..] else {
+            panic!("one wall: {:?}", plan.spall);
+        };
+        let (v_in, v_out) = (speed as f64, plan.state.speed);
+        let lost = 0.5 * mass as f64 * (v_in * v_in - v_out * v_out);
+        let share = crate::ballistics::spall_cone::cone_energy().debris_share() as f64;
+        let carried = thrown(wall);
         assert!(
-            pair[0].1 < pair[1].1,
-            "more energy lost, a stronger cone: {pair:?}"
+            (carried / (share * lost) - 1.0).abs() < 1.0e-5,
+            "{mass} kg at {speed} m/s: {carried} J against {lost} J lost"
         );
     }
 }
 
-/// The cone's ratio, and so its half-angle, is its rear layer's substance's, the layer the members'
-/// [`ExitMember::rear_factor`] picks: a body of a softer front and a harder rear in contact, of
-/// different debris ratios, throws one cone at the rear's ratio whichever way the ratios run, and a
+/// The cone's ratio, and so its half-angle, is its rear layer's hardest substance's
+/// ([`SampleExit::hardest`]): a body of a softer front and a harder rear in contact, of
+/// different debris ratios, throws at the rear's ratio whichever way the ratios run, and a
 /// plate of either alone throws at its own. A ratio read from the front layer, the greater of the
 /// body's, or one global ratio fails here; the throw's field descriptor rests on it. Fixture
 /// factors and ratios, 50 mm plates head-on.
@@ -2059,29 +2099,28 @@ fn the_cone_ratio_is_the_rear_layers_substance() {
                 Slab::at(2, 1, 0.55, -AXIS, 0.05),
             ],
         );
-        let [cone] = plan.spall.as_slice() else {
+        let [wall] = walls(&plan)[..] else {
             panic!("a step up continues the body: {:?}", plan.spall);
         };
-        assert_eq!(cone.debris_ratio, hard_ratio, "the rear layer's ratio");
+        let ratios = |wall: &[SpallSource], ratio: f32| {
+            wall.iter().all(|source| source.debris_ratio == ratio)
+        };
+        assert!(ratios(wall, hard_ratio), "the rear layer's ratio");
         for row in rows {
             let alone = plan_through(
                 &debris_table(&[row]),
                 &[Slab::at(row.0, 0, 0.5, -AXIS, 0.05)],
             );
-            let [plate] = alone.spall.as_slice() else {
-                panic!("one cone: {:?}", alone.spall);
+            let [plate] = walls(&alone)[..] else {
+                panic!("one wall: {:?}", alone.spall);
             };
-            assert_eq!(
-                plate.debris_ratio, row.3,
-                "a plate alone throws at its own ratio"
-            );
+            assert!(ratios(plate, row.3), "a plate alone throws at its own");
         }
     }
 }
 
 /// Only a step into softer material or air throws; a step into harder or equal material continues
-/// the body, so the cone at the next softer step carries the plate met since the last
-/// throw. Fixture stacks, 50 mm plates in contact, head-on.
+/// the body, so the next softer step throws for everything met since the last. Fixture stacks, 50 mm plates in contact, head-on.
 #[test]
 fn only_a_softer_step_throws() {
     let rha = SubstanceId::fixture(1000.0);
@@ -2107,17 +2146,22 @@ fn only_a_softer_step_throws() {
             Slab::at(4, 2, 0.6, -AXIS, 0.3),
         ],
     );
-    let [steel, crew] = hard_equal.spall.as_slice() else {
-        panic!("two cones: {:?}", hard_equal.spall);
+    let into_air = |wall: &[SpallSource]| {
+        let air = wall[0].beyond.face().is_some();
+        assert!((wall.iter()).all(|source| source.beyond.face().is_some() == air));
+        air
     };
-    assert!(steel.beyond.face().is_none() && crew.beyond.face().is_some());
+    let [steel, crew] = walls(&hard_equal)[..] else {
+        panic!("two walls: {:?}", hard_equal.spall);
+    };
+    assert!(!into_air(steel) && into_air(crew));
     let (steel, crew) = (left(&hard_equal, steel), left(&hard_equal, crew));
     assert!(steel.speed > crew.speed && steel.speed < entry);
     // DERIVED: 100 mm at 1000 per metre, thicker than the 300 mm at 10 per metre behind it.
     assert!((steel.plate_met - 100.0).abs() < 0.1, "{steel:?}");
     assert_eq!(crew.plate_met, steel.plate_met, "the thickest body so far");
 
-    // Soft, then hard: no throw at the step up; one cone at the far face summing both plates.
+    // Soft, then hard: no throw at the step up; one at the far face for both plates.
     let soft_hard = plan_through(
         &volumes,
         &[
@@ -2125,12 +2169,12 @@ fn only_a_softer_step_throws() {
             Slab::at(1, 1, 0.55, -AXIS, 0.05),
         ],
     );
-    let [cone] = soft_hard.spall.as_slice() else {
-        panic!("one cone: {:?}", soft_hard.spall);
+    let [wall] = walls(&soft_hard)[..] else {
+        panic!("one wall: {:?}", soft_hard.spall);
     };
-    assert!(cone.beyond.face().is_some());
+    assert!(into_air(wall));
     // DERIVED: 50 mm at 900 per metre plus 50 mm at 1000 per metre.
-    let far = left(&soft_hard, cone);
+    let far = left(&soft_hard, wall);
     assert!((far.plate_met - 95.0).abs() < 0.1, "{far:?}");
 
     // Hard, softer, hard: a throw at the step down, then one at the far face for what followed it.
@@ -2142,10 +2186,10 @@ fn only_a_softer_step_throws() {
             Slab::at(5, 2, 0.6, -AXIS, 0.05),
         ],
     );
-    let [first, last] = dip.spall.as_slice() else {
-        panic!("two cones: {:?}", dip.spall);
+    let [first, last] = walls(&dip)[..] else {
+        panic!("two walls: {:?}", dip.spall);
     };
-    assert!(first.beyond.face().is_none() && last.beyond.face().is_some());
+    assert!(!into_air(first) && into_air(last));
     let (first, last) = (left(&dip, first), left(&dip, last));
     assert!(first.speed > last.speed && first.speed < entry);
     // DERIVED: 50 mm at 1000 per metre; then 50 mm at 900 plus 50 mm at 1000.
@@ -2222,15 +2266,15 @@ fn a_perforation_charges_every_entity_for_its_own_material() {
         ((dealt + carried) / lost - 1.0).abs() < 1.0e-5,
         "line and fields spend the energy lost once: {dealt} J + {carried} J against {lost} J"
     );
-    let [plate, his_body] = plan.spall.as_slice() else {
-        panic!("the plate's exit and the crewman's: {:?}", plan.spall);
+    let [plate, his_body] = walls(&plan)[..] else {
+        panic!("the plate's exits and the crewman's: {:?}", plan.spall);
     };
     // The crewman is crossed after the plate, at the plate's exit speed: his dose is what his own
     // body keeps of what the round lost behind it, never his cost's share of the whole crossing's
     // energy.
     let behind = left(&plan, plate).speed as f64;
     let his = 0.5 * round.body().mass as f64 * (behind.powi(2) - plan.state.speed.powi(2));
-    let kept = his * (1.0 - his_body.field_share() as f64);
+    let kept = his * (1.0 - his_body[0].field_share() as f64);
     assert!(
         (crew.amount as f64 / kept - 1.0).abs() < 1.0e-3,
         "the crewman's dose is what his body keeps: {} J against {kept} J",
