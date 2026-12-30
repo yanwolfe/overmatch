@@ -4,7 +4,7 @@ name: CI
 # tests must pass. Keeps the tree fmt-clean and clippy-green so drift can't reaccumulate (the
 # release workflow assumes a healthy tree). Two lanes are workflows of their own: the asset door
 # (`assets.yml`), which judges a push's range, and supplemental cross-platform field checks
-# (`field-casts.yml`). The library's field invariants also run in the ordinary tests below.
+# (`field-casts.yml`), run by hand and for a release. Linux runs the same field tests below.
 
 on:
   push:
@@ -71,17 +71,10 @@ jobs:
       - name: cargo deny
         run: cargo deny --locked check -W unmaintained
 
-  # Compile-heavy checks share one matrix but run independently. The limit covers the tests lane on
-  # a cold cache, which a vendored crate's change causes by re-keying it:
-  # - cold compile: 33.5 min (MEASURED, run 45038453936, cut by the limit before its tests ended);
-  # - tests: 17 to 22 min warm (MEASURED, runs 44945564747 and 44895098763); the cold run reached
-  #   its 1400th test in 20.5 min against 13 and 17 min warm, so about 27 min cold (DERIVED:
-  #   22 min x 20.5/17);
-  # - cold lane: about 65 min (DERIVED: 33.5 + 27, plus setup and the cache save); the limit adds
-  #   40 % for runner variance.
-  # Warm, the tests lane takes 28 to 36 min (MEASURED, same two runs: 10 to 14 min compiling the
-  # workspace's own crates, then the tests). A lane the limit cancels saves no cache (rust-cache
-  # saves in its post step, which a cancelled job skips), so too low a limit keeps every run cold.
+  # Compile-heavy checks share one matrix but run independently. The limit covers a cold cache, which a
+  # vendored crate's change causes by re-keying it: 33.5 min of compiling before the first test
+  # (MEASURED, run 45038453936). A lane the limit cancels saves no cache (rust-cache saves in its post
+  # step, which a cancelled job skips), so too low a limit keeps every run cold.
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -123,18 +116,18 @@ jobs:
             pkg-config libasound2-dev libudev-dev \
             libwayland-dev libxkbcommon-dev libx11-dev jq time mesa-vulkan-drivers
 
-      # One entry per cache family, shared by every job of that family on this OS: `shared-key`
-      # replaces the job id rust-cache otherwise puts in the key. clippy is check-only (writes .rmeta,
-      # no codegen); a cache it saves leaves every codegen lane recompiling all deps each run, so the
-      # check-only lane and the codegen lanes never share a family. The vendored crates are cached
+      # One entry, read by every job that compiles on this OS: `shared-key` replaces the job id
+      # rust-cache otherwise puts in the key. The clippy lane alone saves it, because it alone holds
+      # both halves: what clippy checks (.rmeta) and what the asset tools' tests link (codegen). An
+      # entry with one half leaves the other to be compiled in every run. The vendored crates are cached
       # with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content
       # must change the key.
       # Every workflow saves on main alone. No other branch can read what a branch saved, and GitHub
       # keeps 10 GB in all: a gigabyte from each throwaway branch pushed main's own entries out.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ matrix.task == 'clippy' && 'check-only' || 'codegen-dev-tools' }}-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+          save-if: ${{ matrix.task == 'clippy' && github.ref == 'refs/heads/main' }}
 
       # The default dev profile: opt-3 deps run the lib suite ~6.7× faster than the
       # retired opt-0 `ci` profile paid for once at cache-cold. `--locked` builds
@@ -154,6 +147,12 @@ jobs:
         if: matrix.task == 'clippy'
         run: cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings
 
+      # The bakes' determinism and invariants. They link the game library, which the game's own tests
+      # do not: in this lane its compile (8 min, MEASURED, run 52796386944) runs beside theirs.
+      - name: The asset tools' tests
+        if: matrix.task == 'clippy'
+        run: cargo test --locked -p overmatch-tools --features overmatch/dev_ui
+
       # The measure of a far shape, before the Cargo lane so a broken bound fails fast. Stdlib +
       # numpy, no Blender: every named refusal, the branch-and-bound and the convex bounds. The
       # shipped far shapes themselves are measured by the assets workflow's `build.py verify`.
@@ -168,18 +167,10 @@ jobs:
         if: matrix.task == 'tests'
         run: for prop in poles fences well; do python3 "scripts/prop/$prop.py" --check || exit 1; done
 
-      # The same feature set as clippy and lane tests: compiles the sandbox panels and their
-      # required-feature bin targets. Every codegen workflow (`assets.yml`, `field-casts.yml`) builds
-      # this one feature set and shares the one `codegen-dev-tools` family above, so whichever job
-      # saves it saves the whole dep graph.
-      # `--workspace` runs the asset tools' tests too: the bakes' determinism and invariants.
-      # The library, which the tools and the bins link, is compiled before its test build: side by side the
-      # two peak at 15.0 GB on the runner's 16 GB, one after the other at 12.9 GB (MEASURED, 2026-12-28).
+      # Clippy's feature set, so the dependencies are compiled once for both lanes.
       - name: Tests
         if: matrix.task == 'tests'
-        run: |
-          cargo build --locked --workspace --lib --features dev_ui
-          cargo test --locked --workspace --features dev_ui
+        run: cargo test --locked -p overmatch --features dev_ui
 
   # One context that is green iff EVERY lane a push or a PR runs here is green — `fmt` included,
   # because a summary that omits a lane is a summary that can go green over its failure, whatever

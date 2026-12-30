@@ -3923,7 +3923,7 @@ mod tests {
             edges_sha: String::new(),
             mesh_count: 0,
             chains: BTreeMap::new(),
-            open: BTreeMap::new(),
+            years: BTreeMap::new(),
         };
         let model = verify_member(&certificate, asset.root(), id, TrioMember::View);
         let registry = SubstanceRegistry::shipped();

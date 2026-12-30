@@ -18,19 +18,20 @@ use serde::Deserialize;
 use crate::ground_types::GroundTypes;
 use crate::kind::Kind;
 use crate::provenance::Sourced;
-use crate::tank_surface::positive;
+use crate::tank_surface::{positive, share};
 use crate::terrain_blend::{Soil, soil};
 use crate::track::side::Side;
 use crate::track::sim::TrackDrive;
 use crate::track_prints::PrintDepths;
 
-/// How fast dirt comes, goes and dries.
+/// How fast dirt comes, goes and dries, and how much of the wet mud on a tank has.
 #[derive(Resource, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pace {
     gained_m: Sourced<f32>,
     lost_m: Sourced<f32>,
     dries_s: Sourced<f32>,
+    dried: Sourced<f32>,
 }
 
 impl Pace {
@@ -43,6 +44,7 @@ impl Pace {
             positive("gained_m", pace.gained_m.0)?;
             positive("lost_m", pace.lost_m.0)?;
             positive("dries_s", pace.dries_s.0)?;
+            share("dried", pace.dried.0)?;
             Ok(pace)
         };
         read().unwrap_or_else(|error| panic!("{PATH}: {error}"))
@@ -77,7 +79,7 @@ impl Dirt {
 
     /// This dirt after its tank ran `metres` of belt over ground that gives `ground`, in `seconds`.
     fn after(self, ground: &Soil, metres: f32, seconds: f32, pace: &Pace) -> Self {
-        let share = |now: f32, then: f32| {
+        let moved = |now: f32, then: f32| {
             let over = if then > now {
                 pace.gained_m.0
             } else {
@@ -86,24 +88,24 @@ impl Dirt {
             1.0 - (-metres / over).exp()
         };
         let Soil { dust, mud, wet_mud } = self.soil;
-        let of_mud = share(mud.w, ground.mud.w);
+        let of_mud = moved(mud.w, ground.mud.w);
         Self {
             soil: Soil {
-                dust: dust.lerp(ground.dust, share(dust.w, ground.dust.w)),
+                dust: dust.lerp(ground.dust, moved(dust.w, ground.dust.w)),
                 mud: mud.lerp(ground.mud, of_mud),
                 wet_mud: wet_mud.lerp(ground.wet_mud, of_mud),
             },
             // At a pace of its own: fresh mud wets a tank whose dry mud is falling off.
             water: self
                 .water
-                .lerp(ground.mud.w, share(self.water, ground.mud.w))
+                .lerp(ground.mud.w, moved(self.water, ground.mud.w))
                 * (-seconds / pace.dries_s.0).exp(),
         }
     }
 
     /// The share of its mud that is wet. Resolution: in steps no eye tells apart, so that the record of a
     /// tank that stands and dries is written now and then and not every frame.
-    pub(crate) fn wet(&self) -> f32 {
+    fn wet(&self) -> f32 {
         const STEPS: f32 = 255.0;
         if self.soil.mud.w > 0.0 {
             (self.water / self.soil.mud.w * STEPS).round() / STEPS
@@ -112,18 +114,16 @@ impl Dirt {
         }
     }
 
-    /// Its dust and its mud as the shader reads them: rgb the soil's colour, the mud's as wet as it is, a how
-    /// much there is.
-    pub(crate) fn lies(&self) -> [Vec4; 2] {
+    /// Its dust, its mud and its wet mud as the shader reads them: rgb the soil's own colour, dry and then
+    /// wet, a how much of it there is, and of the wet mud the share of the mud that is.
+    pub(crate) fn lies(&self) -> [Vec4; 3] {
         let Soil { dust, mud, wet_mud } = self.soil;
-        let mud = mud.lerp(wet_mud.extend(mud.w), self.wet());
-        [dust, mud].map(|soil| {
-            if soil.w > 0.0 {
-                (soil / soil.w).with_w(soil.w)
-            } else {
-                Vec4::ZERO
-            }
-        })
+        let own = |soil: Vec3, much: f32| if much > 0.0 { soil / much } else { Vec3::ZERO };
+        [
+            own(dust.xyz(), dust.w).extend(dust.w),
+            own(mud.xyz(), mud.w).extend(mud.w),
+            own(wet_mud, mud.w).extend(self.wet()),
+        ]
     }
 }
 
@@ -157,8 +157,9 @@ const CORNERS: usize = 8;
 /// Records of a [`gear`]: `Gear` in `assets/shaders/contact.wesl`.
 pub(crate) const GEAR_RECORDS: usize = 3 + CORNERS / 2;
 
-/// Where the belts of `kind` lie at rest, as the shader reads it, in the hull's frame, m. One side stands
-/// for both: a side's wheels stand a few centimetres off the other's.
+/// Where the belts of `kind` lie at rest, as the shader reads it, in the hull's frame, m, and last what
+/// [`Pace`] says has dried where they bring none. One side stands for both: a side's wheels stand a few
+/// centimetres off the other's.
 pub(crate) fn gear(kind: &Kind) -> [Vec4; GEAR_RECORDS] {
     let (sheet, nodes) = (kind.sheet(), kind.body().geometry());
     let turret = nodes.nodes[nodes.by_name[&sheet.turret.node]].root_position;
@@ -187,7 +188,12 @@ pub(crate) fn gear(kind: &Kind) -> [Vec4; GEAR_RECORDS] {
             high.y,
             (high.x - low.x) / 2.0,
         ),
-        Vec4::new(shoe.pin_to_outer, shoe.pin_to_inner, -rig.hull_rest_y, 0.0),
+        Vec4::new(
+            shoe.pin_to_outer,
+            shoe.pin_to_inner,
+            -rig.hull_rest_y,
+            Pace::shipped().dried.0,
+        ),
     ]
 }
 
@@ -353,28 +359,24 @@ mod tests {
         );
     }
 
-    /// Every colour the shader is told is a soil's own, whatever the amount, the mud's as wet as it is, and
-    /// none is told where there is no dirt: a colour times its amount darkens the tank as it gets dirty, and
-    /// 0 / 0 draws black.
+    /// Every colour the shader is told is a soil's own, dry and wet, whatever the amount, and none is told
+    /// where there is no dirt: a colour times its amount darkens the tank as it gets dirty, and 0 / 0 draws
+    /// black. Mutant: the wet colour told as wet as the mud is, which the shader then mixes a second time.
     #[test]
-    fn the_shader_is_told_the_soil_s_own_colour() {
-        let dirt = Dirt {
+    fn the_shader_is_told_the_soil_s_own_colours() {
+        let near = |one: Vec4, other: Vec4| assert!(one.distance(other) < 1e-6, "{one} {other}");
+        let dusty = Dirt {
             soil: gives(0.25, 0.0),
             water: 0.0,
         };
-        let [dust, mud] = dirt.lies();
-        assert!(
-            dust.distance(Vec4::new(0.4, 0.3, 0.2, 0.25)) < 1e-6,
-            "{dust}"
-        );
-        assert_eq!(mud, Vec4::ZERO);
-        for (water, colour) in [
-            (0.0, Vec3::new(0.1, 0.2, 0.3)),
-            (0.5, Vec3::new(0.05, 0.05, 0.1)),
-        ] {
+        let [dust, mud, wet_mud] = dusty.lies();
+        near(dust, Vec4::new(0.4, 0.3, 0.2, 0.25));
+        assert_eq!([mud, wet_mud], [Vec4::ZERO; 2]);
+        for water in [0.0, 0.5] {
             let soil = gives(0.0, 0.5);
-            let [_, mud] = Dirt { soil, water }.lies();
-            assert!(mud.distance(colour.extend(0.5)) < 1e-6, "{mud}");
+            let [_, mud, wet_mud] = Dirt { soil, water }.lies();
+            near(mud, Vec4::new(0.1, 0.2, 0.3, 0.5));
+            near(wet_mud, Vec4::new(0.05, 0.05, 0.1, water / 0.5));
         }
     }
 

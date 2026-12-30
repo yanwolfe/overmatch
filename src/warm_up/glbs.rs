@@ -14,7 +14,9 @@ use crate::assets::PresentationLoads;
 use crate::kind::{Kind, Look, Looks};
 use crate::rounds::BodyModel;
 use crate::tank::{Proxy, proxy_of};
+use crate::tank_surface::shoe::ShoeFinish;
 use crate::tank_surface::{NAMED, TankSurfaceMaterial};
+use crate::track::link_view::TrackShoes;
 use crate::track::side::Side;
 
 /// A mesh's share of the choice of its pipeline: its topology and vertex attributes.
@@ -169,24 +171,19 @@ impl Glbs<'_> {
         one_of_each(rounds, |authored| key(meshes, authored))
     }
 
-    /// The tanks' track shoes, one of each layout and material among every rung's, each with the
-    /// material a belt draws it in.
-    pub(crate) fn shoes(&self, meshes: &Assets<Mesh>) -> Vec<(Mesh, Handle<StandardMaterial>)> {
-        let shoes = (self.looks.made()).map(|(_, look)| look.shoes());
-        let drawn = shoes.flat_map(|shoes| {
-            let rungs = 0..shoes.rungs();
-            let drawn = rungs.flat_map(move |rung| shoes.rung_meshes(rung, Side::Right));
-            drawn.map(move |mesh| {
-                let mesh = meshes.get(mesh);
-                (
-                    mesh.expect("a look holds every level of its shoes"),
-                    shoes.material(),
-                )
-            })
-        });
-        let drawn = one_of_each(drawn, |(shoe, material)| (layout(shoe), material.id()));
-        let own = |(shoe, material): (&Mesh, &Handle<_>)| (shoe.clone(), material.clone());
-        drawn.into_iter().map(own).collect()
+    /// One of the tanks' track shoes for each finish a belt draws them in: it lays them all out alike.
+    pub(crate) fn shoes(&self, meshes: &Assets<Mesh>) -> Vec<(Mesh, ShoeFinish)> {
+        let tracks = (self.looks.made()).map(|(_, look)| look.shoes());
+        let shoe = |track: &TrackShoes| {
+            let mesh = track.rung_meshes(0, Side::Right).next();
+            let mesh = mesh.and_then(|mesh| meshes.get(mesh));
+            (
+                mesh.expect("a look holds its shoes").clone(),
+                track.finish().clone(),
+            )
+        };
+        let tracks = one_of_each(tracks, |track| track.finish().visual);
+        tracks.into_iter().map(shoe).collect()
     }
 
     /// Every mesh of `scene`.

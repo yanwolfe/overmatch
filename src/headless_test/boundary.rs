@@ -8,7 +8,7 @@ use avian3d::prelude::*;
 const RAMP_GRADE: f32 = 1.0 / 8.0;
 
 struct Bed {
-    app: BootedSim,
+    app: App,
     tank: Entity,
     hulls: Vec<(Collider, ColliderTransform)>,
     droop_feet: Vec<Vec3>,

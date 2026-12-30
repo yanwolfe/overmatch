@@ -1,6 +1,6 @@
-//! What sun and rain have left on a tank's paint (`assets/shaders/tank_weather.wesl`): how much of each,
-//! from one file for all tanks (`assets/materials/weather.ron`) and how weathered the tank's livery says it
-//! is.
+//! What sun, rain and use have left on a tank (`assets/shaders/tank_weather.wesl` and `tank_polish.wesl`):
+//! how much of each, from one file for all tanks (`assets/materials/weather.ron`) and how weathered the
+//! tank's livery says it is.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
@@ -19,6 +19,8 @@ pub(super) struct Weather {
     streaks: f32,
     pale_edges: f32,
     plate_tones: f32,
+    wash: f32,
+    stains: f32,
 }
 
 impl Weather {
@@ -30,6 +32,8 @@ impl Weather {
         streaks: 0.0,
         pale_edges: 0.0,
         plate_tones: 0.0,
+        wash: 0.0,
+        stains: 0.0,
     };
 }
 
@@ -42,6 +46,10 @@ pub(super) struct Strengths {
     streaks: Sourced<f32>,
     pale_edges: Sourced<f32>,
     plate_tones: Sourced<f32>,
+    wash: Sourced<f32>,
+    stains: Sourced<f32>,
+    /// [`super::Polish::share`], whatever a tank's age: what rubs its steel does so every day.
+    pub(super) polish: Sourced<f32>,
 }
 
 impl Strengths {
@@ -60,6 +68,9 @@ impl Strengths {
         share("streaks", read.streaks.0)?;
         share("pale_edges", read.pale_edges.0)?;
         share("plate_tones", read.plate_tones.0)?;
+        share("wash", read.wash.0)?;
+        share("stains", read.stains.0)?;
+        share("polish", read.polish.0)?;
         Ok(read)
     }
 
@@ -73,6 +84,8 @@ impl Strengths {
             streaks: self.streaks.0 * weathered,
             pale_edges: self.pale_edges.0,
             plate_tones: self.plate_tones.0,
+            wash: self.wash.0 * weathered,
+            stains: self.stains.0 * weathered,
         }
     }
 }
@@ -89,15 +102,17 @@ mod tests {
         let all = Strengths::parse(
             r#"(fading: (0.2, Fixture("fixture")), grime: (0.4, Fixture("fixture")),
                 streaks: (0.6, Fixture("fixture")), pale_edges: (0.8, Fixture("fixture")),
-                plate_tones: (0.9, Fixture("fixture")))"#,
+                plate_tones: (0.9, Fixture("fixture")), wash: (0.5, Fixture("fixture")),
+                stains: (1.0, Fixture("fixture")), polish: (0.7, Fixture("fixture")))"#,
         )
         .expect("the fixture reads");
         let on = |weathered| {
             let has = all.on(weathered, Vec3::ONE);
             let worked = [has.pale_edges, has.plate_tones];
-            ([has.fading, has.grime, has.streaks], worked)
+            let aged = [has.fading, has.grime, has.streaks, has.wash, has.stains];
+            (aged, worked)
         };
-        assert_eq!(on(0.0), ([0.0; 3], [0.8, 0.9]));
-        assert_eq!(on(0.5), ([0.1, 0.2, 0.3], [0.8, 0.9]));
+        assert_eq!(on(0.0), ([0.0; 5], [0.8, 0.9]));
+        assert_eq!(on(0.5), ([0.1, 0.2, 0.3, 0.25, 0.5], [0.8, 0.9]));
     }
 }

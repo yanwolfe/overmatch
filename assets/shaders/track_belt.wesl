@@ -67,8 +67,7 @@ fn link_position(belt: Belt, link: u32, position: vec3<f32>) -> vec3<f32> {
     return swing(q, link_dir(span)) + vec3(belt.lateral_x, mid.y, mid.x);
 }
 
-// A mesh-space direction (a normal or a tangent) of link `link` of `belt`, rotated into the belt's
-// frame.
+// A mesh-space normal of link `link` of `belt`, rotated into the belt's frame.
 fn link_direction(belt: Belt, link: u32, direction: vec3<f32>) -> vec3<f32> {
     return swing(belt.correction * direction, link_dir(belt_table[belt.spans + link]));
 }

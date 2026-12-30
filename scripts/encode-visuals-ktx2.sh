@@ -4,12 +4,10 @@
 # and generate the shared marks (`assets/materials/marks.ktx2`): camouflage patterns and turret digits.
 #
 # One codec policy with `scripts/encode-terrain-ktx2.sh` (UASTC 4x4 + zstd, full mip chain; see its
-# header for why KTX2 and why each map kind gets its own flags). A visual ships its relief at 1024² and,
-# unless a tank's paint covers them, two maps more:
+# header for why KTX2 and why each map kind gets its own flags). A visual here ships its relief alone, at
+# 1024², for a tank's paint covers the rest:
 #
 #   <visual>_nor_gl.ktx2  tangent-space normal, OpenGL convention (+Y green toward the image's top)
-#   <visual>_diff.ktx2    albedo, sRGB
-#   <visual>_arm.ktx2     R ambient occlusion, G roughness, B metallic (glTF ORM packing), linear
 #
 # SOURCES stay OUT of the repo (lossless masters): fetched into $VISUALS_SRC (default
 # ~/Downloads/overmatch-visuals-src) and reused when already there. Every pack is CC0; each visual's
@@ -18,18 +16,14 @@
 #   usage: scripts/encode-visuals-ktx2.sh [visual | marks | noise ...]   (default: everything below)
 #   needs: basisu (brew install basis_universal), magick, unzip, python3 with numpy and Pillow
 #
-#   visual           source     pack        maps cut from it
-#   rolled_steel     ambientCG  Metal046A   NormalGL
-#   cast_steel       ambientCG  Metal052C   NormalGL
-#   machined_steel   ambientCG  Metal009    NormalGL
-#   track_steel      ambientCG  Metal046B   NormalGL, Color, Roughness, Metalness
-#
-# An ambientCG pack ships separate maps, so the ARM is packed here: R white (unoccluded: none of
-# these packs ships an AmbientOcclusion), G the pack's Roughness, B its Metalness.
+#   visual           source     pack
+#   rolled_steel     ambientCG  Metal046A
+#   cast_steel       ambientCG  Metal052C
+#   machined_steel   ambientCG  Metal009
 #
 # `marks` is generated, not fetched: one picture whose layers `assets/materials/marks.ron` names, in
 # its order. `scripts/visuals/camo_<pattern>.py` writes a pattern and `scripts/visuals/turret_digits.py`
-# a hand's ten digits, each a linear RGB mask, cut like an ARM map.
+# a hand's ten digits, each a linear RGB mask.
 # `noise` is generated too: `scripts/visuals/surface_noise.py` writes `surface_noise.ktx2` itself,
 # uncompressed, since block codecs have no third dimension.
 set -e
@@ -40,7 +34,7 @@ OUT="assets/materials/visuals"
 MARKS="assets/materials/marks"
 RES=1024
 
-ALL="rolled_steel cast_steel machined_steel track_steel marks noise"
+ALL="rolled_steel cast_steel machined_steel marks noise"
 TARGETS="${*:-$ALL}"
 
 for tool in basisu magick unzip python3; do
@@ -54,19 +48,17 @@ acg_pack() {
         rolled_steel)   echo Metal046A ;;
         cast_steel)     echo Metal052C ;;
         machined_steel) echo Metal009 ;;
-        track_steel)    echo Metal046B ;;
         *)              echo "" ;;
     esac
 }
 
-# Cut one KTX2: $1 = map kind (albedo | nor_gl | arm), $2 = output path, then its source image, or
+# Cut one KTX2: $1 = map kind (nor_gl | mask), $2 = output path, then its source image, or
 # one for each layer.
 encode() {
     kind="$1"; out="$2"; shift 2
     case "$kind" in
-        albedo) codec="-uastc_level 2 -mip_srgb" ;;
         nor_gl) codec="-uastc_level 3 -normal_map -mip_linear -mip_renorm" ;;
-        arm)    codec="-uastc_level 2 -linear -mip_linear" ;;
+        mask)   codec="-uastc_level 2 -linear -mip_linear" ;;
         *) echo "unknown map kind: $kind" >&2; exit 1 ;;
     esac
     [ $# -eq 1 ] || codec="$codec -tex_array"
@@ -81,13 +73,7 @@ to_8bit() {
     magick "$1" -depth 8 -strip "PNG24:$2"
 }
 
-# Whether the library lets paint cover a visual, all but its relief.
-takes_paint() {
-    sed -n "/^ *\"$1\": Maps(/,/takes_paint:/p" assets/materials/visuals.ron | grep -q 'takes_paint: true'
-}
-
-# An ambientCG pack: fetch the 2K PNG zip, cut the normal map and, where no paint covers them, the
-# albedo and the ARM packed here.
+# An ambientCG pack: fetch the 2K PNG zip and cut the normal map.
 cut_acg() {
     visual="$1"; pack="$2"
     zip="$SRC/${pack}_2K-PNG.zip"
@@ -102,15 +88,6 @@ cut_acg() {
     mkdir -p "$OUT/$visual"
     to_8bit "${base}_NormalGL.png" "$work/nor_gl.png"
     encode nor_gl "$OUT/$visual/${visual}_nor_gl.ktx2" "$work/nor_gl.png"
-    if takes_paint "$visual"; then return 0; fi
-    to_8bit "${base}_Color.png" "$work/albedo.png"
-    size="$(magick identify -format '%wx%h' "${base}_Roughness.png")"
-    # Each source's first channel, raw: no colour-space conversion touches a data map.
-    magick \( -size "$size" xc:white -channel R -separate \) \
-        \( "${base}_Roughness.png" -channel R -separate \) \
-        \( "${base}_Metalness.png" -channel R -separate \) +channel -combine -depth 8 -strip "PNG24:$work/arm.png"
-    encode albedo "$OUT/$visual/${visual}_diff.ktx2" "$work/albedo.png"
-    encode arm "$OUT/$visual/${visual}_arm.ktx2" "$work/arm.png"
 }
 
 for target in $TARGETS; do
@@ -126,7 +103,7 @@ for target in $TARGETS; do
             fi
             set -- "$@" "$SRC/$name.png"
         done
-        encode arm "$MARKS.ktx2" "$@"
+        encode mask "$MARKS.ktx2" "$@"
         echo "ktx2  ▸ marks, $# layers — $(du -h "$MARKS.ktx2" | cut -f1)"
         continue
     fi

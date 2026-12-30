@@ -216,8 +216,15 @@ def far_shapes_made():
     return shapes, directory
 
 
-#: A year's picture of the open sky, for a case that reads no cell of it.
-PICTURES = {"1944": b"open sky"}
+#: What is made for a year, for a case that reads none of it.
+YEARS = {"1944": {"open": b"open sky", "seams": b"seams"}}
+def seams_along(height):
+    """The seams and drips of a tank with one seam, along x at `height` on its hull."""
+    corners = _box()[0][_box()[1]].astype(np.float64)
+    ends = np.array([[[-0.5, height, 1.0], [0.5, height, 1.0]]])
+    return build.seams.table(ends, np.zeros(1, int), np.zeros(0, build.seams.DRIP), [corners, corners], np.zeros(3))
+
+
 #: An edge table, for a case that reads no edge of it.
 EDGES = b"edges"
 
@@ -233,7 +240,8 @@ def certificate_over(view_blob, rungs, chains=None):
     }
     cert = TRIO.certificate(TRIO.sha256_bytes(embedded), TRIO.sha256_bytes(sim),
                             TRIO.sha256_bytes(EDGES), mesh_count, chains,
-                            {"1944": {"sha": TRIO.sha256_bytes(PICTURES["1944"])}})
+                            {year: {what + "_sha": TRIO.sha256_bytes(blob) for what, blob in made.items()}
+                             for year, made in YEARS.items()})
     return embedded, sim, cert
 
 
@@ -442,7 +450,7 @@ class CertificateLaw(unittest.TestCase):
 
     def test_a_coherent_trio_has_no_failures(self):
         self.assertEqual(
-            TRIO.coherence(self.cert, self.view, self.sim, EDGES, PICTURES,
+            TRIO.coherence(self.cert, self.view, self.sim, EDGES, YEARS,
                            source_mesh_count=self.cert["mesh_count"]),
             [],
         )
@@ -459,40 +467,43 @@ class CertificateLaw(unittest.TestCase):
 
     def test_a_field_outside_the_schema_is_refused(self):
         self.cert["schema_version"] = 2
-        self.assertIn("schema_version", " ".join(TRIO.coherence(self.cert, self.view, self.sim, EDGES, PICTURES)))
+        self.assertIn("schema_version", " ".join(TRIO.coherence(self.cert, self.view, self.sim, EDGES, YEARS)))
 
     def test_each_of_the_three_hashes_is_detected_when_tampered(self):
         for field in ("view_glb_sha", "sim_glb_sha", "edges_sha"):
             with self.subTest(field=field):
                 tampered = dict(self.cert, **{field: "0" * 64})
-                failures = TRIO.coherence(tampered, self.view, self.sim, EDGES, PICTURES)
+                failures = TRIO.coherence(tampered, self.view, self.sim, EDGES, YEARS)
                 self.assertTrue(any(field in text for text in failures), failures)
 
-    def test_a_picture_that_is_not_the_certified_one_is_detected(self):
-        """The start reads a year's picture by its row, so each has to name the other: one with no
-        row would ship unread, a row with none would stop the start."""
-        self.assertTrue(TRIO.coherence(dict(self.cert, open={"1944": None}), self.view, self.sim, EDGES, {}))
-        for name, pictures in (("other bytes", {"1944": b"open skY"}), ("none", {}),
-                               ("one without a row", dict(PICTURES, **{"1945": b"open sky"}))):
-            with self.subTest(name):
-                failures = TRIO.coherence(self.cert, self.view, self.sim, EDGES, pictures)
-                self.assertTrue(any("picture" in text for text in failures), failures)
+    def test_a_year_s_file_that_is_not_the_certified_one_is_detected(self):
+        """The start reads each by the year's row, so the two have to name each other: a file with no row
+        would ship unread, a row with none would stop the start."""
+        self.assertTrue(TRIO.coherence(dict(self.cert, years={"1944": None}), self.view, self.sim, EDGES, {}))
+        for what, suffix in TRIO.YEAR_SUFFIXES.items():
+            for name, by_year in (("other bytes", {"1944": dict(YEARS["1944"], **{what: b"others"})}),
+                                  ("none", {"1944": {kept: blob for kept, blob in YEARS["1944"].items()
+                                                     if kept != what}}),
+                                  ("one without a row", dict(YEARS, **{"1945": {what: b"another"}}))):
+                with self.subTest(name, what=what):
+                    failures = TRIO.coherence(self.cert, self.view, self.sim, EDGES, by_year)
+                    self.assertTrue(any(suffix in text for text in failures), failures)
 
     def test_a_moved_binary_is_detected_even_when_the_certificate_is_untouched(self):
         moved = bytearray(self.view)
         moved[-1] = (moved[-1] + 1) % 256
-        failures = TRIO.coherence(self.cert, bytes(moved), self.sim, EDGES, PICTURES)
+        failures = TRIO.coherence(self.cert, bytes(moved), self.sim, EDGES, YEARS)
         self.assertTrue(any("view_glb_sha" in text for text in failures), failures)
 
     def test_mesh_count_fires_when_the_source_grows_a_mesh(self):
         failures = TRIO.coherence(
-            self.cert, self.view, self.sim, EDGES, PICTURES, source_mesh_count=self.cert["mesh_count"] + 1,
+            self.cert, self.view, self.sim, EDGES, YEARS, source_mesh_count=self.cert["mesh_count"] + 1,
         )
         self.assertTrue(any("mesh_count" in text for text in failures), failures)
 
     def test_a_chain_naming_a_rung_the_view_does_not_hold_is_detected(self):
         self.cert["chains"]["Hull#0"]["rungs"][0]["mesh"] = "Hull#0_LOD9"
-        failures = TRIO.coherence(self.cert, self.view, self.sim, EDGES, PICTURES)
+        failures = TRIO.coherence(self.cert, self.view, self.sim, EDGES, YEARS)
         self.assertTrue(any("Hull#0_LOD9" in text for text in failures), failures)
 
     def test_a_node_reaching_into_the_rung_range_is_detected(self):
@@ -500,7 +511,7 @@ class CertificateLaw(unittest.TestCase):
         js["nodes"][0]["mesh"] = self.cert["mesh_count"]
         moved = glb_ktx2.glb_bytes(js, binary)
         cert = dict(self.cert, view_glb_sha=TRIO.sha256_bytes(moved))
-        failures = TRIO.coherence(cert, moved, self.sim, EDGES, PICTURES)
+        failures = TRIO.coherence(cert, moved, self.sim, EDGES, YEARS)
         self.assertTrue(any("the certificate declares" in text for text in failures), failures)
 
 
@@ -521,10 +532,10 @@ class CertificateBodyLaw(unittest.TestCase):
     def failures(self, mutate):
         cert = json.loads(json.dumps(self.cert))
         mutate(cert)
-        return TRIO.coherence(cert, self.view, self.sim, EDGES, PICTURES)
+        return TRIO.coherence(cert, self.view, self.sim, EDGES, YEARS)
 
     def test_the_untampered_certificate_passes(self):
-        self.assertEqual(TRIO.coherence(self.cert, self.view, self.sim, EDGES, PICTURES), [])
+        self.assertEqual(TRIO.coherence(self.cert, self.view, self.sim, EDGES, YEARS), [])
 
     def test_an_edited_deviation_that_breaks_the_order_is_seen(self):
         found = self.failures(
@@ -635,19 +646,21 @@ class PublishLaw(unittest.TestCase):
         def watch():
             order.append(sorted(os.listdir(self.dir)))
 
-        TRIO.publish(self.glb, self.view, self.sim, EDGES, PICTURES, self.cert, after_binaries=watch)
-        binaries = ["testbed.1944.open.ktx2", "testbed.edges.bin", "testbed.glb", "testbed.sim.glb"]
+        TRIO.publish(self.glb, self.view, self.sim, EDGES, YEARS, self.cert, after_binaries=watch)
+        binaries = ["testbed.1944.open.ktx2", "testbed.1944.seams.bin", "testbed.edges.bin", "testbed.glb",
+                    "testbed.sim.glb"]
         self.assertEqual(order, [binaries])
         self.assertEqual(sorted(os.listdir(self.dir)), sorted(binaries + ["testbed.lod.json"]))
 
-    def test_the_picture_of_a_year_the_tank_lost_goes(self):
-        TRIO.publish(self.glb, self.view, self.sim, EDGES, {"1943": b"", **PICTURES}, self.cert)
-        self.assertEqual(TRIO.picture_years(self.glb), ["1943", "1944"])
-        TRIO.publish(self.glb, self.view, self.sim, EDGES, PICTURES, self.cert)
-        self.assertEqual(TRIO.picture_years(self.glb), ["1944"])
+    def test_the_files_of_a_year_the_tank_lost_go(self):
+        both = {"1943": YEARS["1944"], **YEARS}
+        TRIO.publish(self.glb, self.view, self.sim, EDGES, both, self.cert)
+        self.assertEqual(TRIO.read_years(self.glb), both)
+        TRIO.publish(self.glb, self.view, self.sim, EDGES, YEARS, self.cert)
+        self.assertEqual(TRIO.read_years(self.glb), YEARS)
 
     def test_an_interrupted_publish_leaves_a_certificate_that_names_bytes_that_are_gone(self):
-        TRIO.publish(self.glb, self.view, self.sim, EDGES, PICTURES, self.cert)
+        TRIO.publish(self.glb, self.view, self.sim, EDGES, YEARS, self.cert)
         next_view, next_sim, next_cert = certificate_over(
             document(), [("Hull#0_LOD1", rung(0.7))]
         )
@@ -660,7 +673,7 @@ class PublishLaw(unittest.TestCase):
             raise Interrupted
 
         with self.assertRaises(Interrupted):
-            TRIO.publish(self.glb, next_view, next_sim, EDGES, PICTURES, next_cert,
+            TRIO.publish(self.glb, next_view, next_sim, EDGES, YEARS, next_cert,
                          after_binaries=interrupt)
         _, sim_path, _, cert_path = TRIO.paths(self.glb)
         with open(self.glb, "rb") as handle:
@@ -671,7 +684,7 @@ class PublishLaw(unittest.TestCase):
             landed_cert = json.load(handle)
         self.assertEqual(landed_view, next_view, "the binaries landed")
         self.assertEqual(landed_cert, self.cert, "the certificate is the one from before")
-        failures = TRIO.coherence(landed_cert, landed_view, landed_sim, EDGES, PICTURES)
+        failures = TRIO.coherence(landed_cert, landed_view, landed_sim, EDGES, YEARS)
         self.assertTrue(any("view_glb_sha" in text for text in failures), failures)
 
     def test_the_paths_derive_from_the_tracked_model(self):
@@ -698,7 +711,7 @@ class VerifyRefusals(unittest.TestCase):
         write_layout(self.root, "testbed")
         self.glb = os.path.join(self.dir, "testbed.glb")
         self.view, self.sim, self.cert = certificate_over(document(), [("Hull#0_LOD1", rung(0.9))])
-        TRIO.publish(self.glb, self.view, self.sim, EDGES, PICTURES, self.cert)
+        TRIO.publish(self.glb, self.view, self.sim, EDGES, YEARS, self.cert)
         self.cert_path = TRIO.paths(self.glb)[-1]
 
     def land(self, cert):
@@ -765,9 +778,9 @@ class VerifyRefusals(unittest.TestCase):
 # ── the shapes a source declares ─────────────────────────────────────────────────────────────────
 
 class FarShapesOfTheSource(unittest.TestCase):
-    """The trio carries the far shapes the source declares and a picture of the open sky for each
-    year, and `verify` holds it to them. The Blender stages and the game are stood in for by what they
-    hand over: the candidate, `far_shapes_made` and `STANDS`."""
+    """The trio carries the far shapes the source declares, and a picture of the open sky and the seams of
+    each year, and `verify` holds it to them. The Blender stages and the game are stood in for by what they
+    hand over: the candidate, `far_shapes_made`, `seams_along` and `STANDS`."""
 
     #: Fixture data: one year of `document`, whose turret is an ammo box, two shoes of a wheel under
     #: it, the right one and its mirror.
@@ -797,19 +810,25 @@ class FarShapesOfTheSource(unittest.TestCase):
     def publish(self, shapes, edges=None):
         view, count, chains = build.assemble(self.source, shapes, self.made)
         sim = TRIO.sim_bytes(view, count)
-        pictures, rows = build.open_sky(view, self.STANDS)
+        pictures, blocks = build.open_sky(view, self.STANDS)
         listed = edges or build.edges.table(view)
-        TRIO.publish(self.glb, view, sim, listed, pictures, TRIO.certificate(
-            *map(TRIO.sha256_bytes, (view, sim, listed)), count, chains, rows))
+        by_year = {year: {"open": pictures[year], "seams": seams_along(0.5)} for year in self.STANDS}
+        TRIO.publish(self.glb, view, sim, listed, by_year, TRIO.certificate(
+            *map(TRIO.sha256_bytes, (view, sim, listed)), count, chains,
+            {year: {"sources": self.STANDS[year]["sources"], **blocks[year],
+                    **{what + "_sha": TRIO.sha256_bytes(blob) for what, blob in by_year[year].items()}}
+             for year in self.STANDS}))
 
-    def verify(self, stands=None):
+    def verify(self, stands=None, seams=None):
         def exported(_root, _blender, _blend, _candidate, out):
             shutil.copytree(self.made, out)
             return self.shapes
 
         with unittest.mock.patch.object(build, "staged_candidate", return_value=self.candidate), \
                 unittest.mock.patch.object(build, "far_shapes", exported), \
-                unittest.mock.patch.object(build, "stances", return_value=stands or self.STANDS):
+                unittest.mock.patch.object(build, "stances", return_value=stands or self.STANDS), \
+                unittest.mock.patch.object(build, "seams_of",
+                                           return_value={"1944": seams or seams_along(0.5)}):
             return build.verify(self.blend, None, self.glb, os.path.dirname(self.glb),
                                 tempfile.mkdtemp(prefix="trio-far-work-"), None, build.Timeline())
 
@@ -870,9 +889,9 @@ class FarShapesOfTheSource(unittest.TestCase):
                     [(row.check.id, row.subject.name) for row in raised.exception.findings],
                     [("build.uncuttable", "{}_LOD1#0".format(chain))])
 
-    def assert_stale(self, stage="far shapes", stands=None):
+    def assert_stale(self, stage="far shapes", stands=None, seams=None):
         with self.assertRaises(build.Refused) as raised:
-            self.verify(stands)
+            self.verify(stands, seams)
         self.assertEqual(raised.exception.stage, stage)
         self.assertEqual({row.check.id for row in raised.exception.findings},
                          {"build.{}-stale".format(stage.replace(" ", "-"))})
@@ -884,6 +903,11 @@ class FarShapesOfTheSource(unittest.TestCase):
         other = TRIO.embed_rungs(document(), [("Hull#0_LOD1", rung(0.5))])[0]
         self.publish(self.shapes, build.edges.table(other))
         self.assertEqual(self.assert_stale("edges"), {"testbed.edges.bin"})
+
+    def test_seams_of_another_model_refuse(self):
+        """No hash tells that the seams were found by an older law: only the file made again."""
+        self.publish(self.shapes)
+        self.assertEqual(self.assert_stale("seams", seams=seams_along(0.52)), {"testbed.1944.seams.bin"})
 
     def test_a_picture_of_a_tank_that_stood_otherwise_refuses(self):
         """No hash tells that the belts or the light's law changed since: only the picture made again."""
@@ -917,13 +941,10 @@ class ShippedTrio(unittest.TestCase):
             self.edges = handle.read()
         with open(self.cert_path, encoding="utf-8") as handle:
             self.cert = json.load(handle)
-        self.pictures = {}
-        for year in TRIO.picture_years(TIGER):
-            with open(TRIO.picture_path(TIGER, year), "rb") as handle:
-                self.pictures[year] = handle.read()
+        self.years = TRIO.read_years(TIGER)
 
     def test_the_trio_is_coherent(self):
-        self.assertEqual(TRIO.coherence(self.cert, self.view, self.sim, self.edges, self.pictures), [])
+        self.assertEqual(TRIO.coherence(self.cert, self.view, self.sim, self.edges, self.years), [])
 
     def test_the_sim_artifact_re_derives_from_the_view_artifact(self):
         self.assertEqual(TRIO.sim_bytes(self.view, self.cert["mesh_count"]), self.sim)

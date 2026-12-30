@@ -2,8 +2,9 @@
 //! (`assets/materials/materials.ron`) draws through ONE generic [`TankSurfaceMaterial`] — the
 //! material's visual from the shared library (`assets/materials/visuals.ron`), then what its tank
 //! wears ([`coat`]), where the visual takes paint: a paint of its kind's livery (`kind::livery`), its
-//! camouflage and the number on its turret, weathered ([`weather`]), worn off where hands and boots go
-//! ([`hands`]) along the sharp edges ([`edges`]); over it all, the dust and mud it has driven through (`tank_dirt`); and what rounds
+//! camouflage and the number on its turret, weathered ([`weather`]) with dirt in its seams ([`seams`]) and
+//! stains where its crew has left them, worn off where hands and boots go ([`wear`]) along the sharp edges
+//! ([`edges`]); over it all, the dust and mud it has driven through (`tank_dirt`); and what rounds
 //! have left, cut through them ([`hits`]). Design, the material table and the library:
 //! `.agents/docs/design/tank-surfaces.md`.
 //!
@@ -20,7 +21,7 @@
 //!   `StandardMaterial` for its surface and takes the tag that names its tank's slot and its rest
 //!   frame ([`tank_slot`]). A primitive whose material names no visual (a proxy, a crew witness), or
 //!   that glTF leaves unnamed, keeps the glb's own, and so does a bare track shoe with all that hangs
-//!   under it (`track::link_view::TrackShoes`): the belt draws the shoe.
+//!   under it, which nothing draws: the belt draws the shoe, in its [`shoe::ShoeFinish`].
 //!
 //! # Invariants
 //!
@@ -70,11 +71,13 @@ use serde::de::{self, Deserializer};
 
 use crate::assets::PresentationLoads;
 use crate::contact_shade;
-use crate::geometry_lod::certificate::{Certificate, TrioMember, verify_member};
+use crate::geometry_lod::certificate::{
+    Certificate, TrioMember, YearFile, verify_member, verify_year,
+};
 use crate::keyed_map::KeyedMap;
 use crate::kind::livery::{Livery, Number};
 use crate::kind::look::WITH_ITS_SCENE;
-use crate::kind::{Kind, Look};
+use crate::kind::{Kind, Look, stance};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::spec::{TankSpec, versions};
@@ -87,14 +90,18 @@ use crate::world::{MapEncoding, MapTiling, required_map, surface_sampler};
 
 pub(crate) mod coat;
 mod edges;
-mod hands;
 mod hits;
 pub(crate) mod marks;
+mod seams;
+pub(crate) mod shoe;
+mod wear;
 mod weather;
 
 use coat::Coats;
 use edges::{EdgeFile, Edges, Listed};
-use hands::Hands;
+use seams::{BODIES, Cells, Laid, Placed, SeamFile};
+use wear::Wear;
+use weather::Strengths;
 
 /// A tank's drawn surface: bevy's `StandardMaterial` carrying the lighting parameters and, for a
 /// finish, its look; extended with [`TankSurface`] (the visual's maps, every tank's coat, the rest
@@ -124,8 +131,12 @@ const FLAG_GRAIN: u32 = 8;
 /// the axis): under 0.06° here, below anything a pixel shows (ASSUMED).
 const UNIFORM_SCALE_TOLERANCE: f32 = 1e-3;
 
-/// The visual bare steel has where a tank's paint is gone.
+/// How far outside the box of its part a stain may lie, m: a place is written to the millimetre.
+const STAIN_OFF: f32 = 0.001;
+
+/// The visual bare steel has where a tank's paint is gone, and where something keeps it bright.
 const UNDER_PAINT: &str = "worn_steel";
+const POLISHED: &str = "polished_steel";
 
 /// Metres from one wooden piece's stretch of wood to the next. Resolution: longer than any piece, so
 /// that no two share one.
@@ -141,6 +152,8 @@ pub(crate) struct Parts {
     walls: Vec<Rect>,
     /// Where each node stands, by its name.
     stands: HashMap<String, Stand>,
+    /// What the tank's `.wear.ron` says has stained the parts this year has.
+    stains: Vec<Placed>,
 }
 
 /// Where a node stands on its tank at rest.
@@ -183,35 +196,38 @@ struct Place {
 struct About<'a, E> {
     /// [`tank_dirt::wheels`].
     wheels: &'a HashMap<&'a str, Vec4>,
-    hands: &'a Hands,
+    wear: &'a Wear,
     /// [`Listed::shapes`].
     shapes: E,
 }
 
 impl Parts {
-    /// Those of `kind` in its view file `file`, which the `certificate` names, and the sharp edges of the
-    /// file. Refuses what [`Self::read`] and [`Self::admit`] do.
+    /// Those of `kind` in its view file `file`, which the `certificate` names, and what lies where on them:
+    /// their sharp edges, seams, drips and stains. Refuses what [`Self::read`] and [`Self::admit`] do.
     pub(crate) fn of(
         document: &gltf::Document,
         file: &str,
         certificate: &Certificate,
         kind: &Kind,
         library: &VisualLibrary,
-    ) -> (Self, EdgeFile) {
+    ) -> (Self, Laid) {
         let (root, tank) = (crate::assets::asset_root(), &kind.id().tank);
         let certified = verify_member(certificate, &root, tank, TrioMember::Edges);
         let edges = EdgeFile::read(certified.path());
         let listed = Listed::of(document, &edges, certificate);
         let about = About {
             wheels: &tank_dirt::wheels(kind),
-            hands: &Hands::shipped(tank),
+            wear: &Wear::shipped(tank),
             shapes: |mesh: &gltf::Mesh, primitive: &gltf::Primitive| listed.shapes(mesh, primitive),
         };
         let (sheet, year, livery) = (kind.sheet(), kind.parts(), kind.livery());
         let parts = Self::read(document, file, sheet, year, livery, library, &about);
         parts.admit(&livery.number, file);
         parts.hold(sheet, file);
-        (parts, edges)
+        let sources = stance::sources(kind, certificate);
+        let (path, _) = verify_year(certificate, &root, kind.id(), &sources, YearFile::Seams);
+        let laid = SeamFile::read(&path).laid(edges.into_table(), &parts.stains);
+        (parts, laid)
     }
 
     /// Read scene 0 of the view file `file`, the shoes of the tank `sheet` and the parts its `year` lacks
@@ -253,7 +269,7 @@ impl Parts {
                  there, or name the part so in the source scene and re-export"
             );
         }
-        for part in about.hands.named() {
+        for part in about.wear.named() {
             assert!(
                 held.contains(part),
                 "{file} holds no node {part:?}, which the tank's `.wear.ron` names; correct the name \
@@ -284,6 +300,10 @@ impl Parts {
         let mut grained = 0;
         let mut walls = Vec::new();
         let mut stands = HashMap::new();
+        // The box each part a stain can lie on fills in its body, by its name, and where the turret stands on
+        // the hull.
+        let mut boxes: HashMap<&str, (Frame, [Vec3; 2])> = HashMap::new();
+        let mut turret = Affine3A::IDENTITY;
         let mut movers = 0;
         // A tank none of whose paints has a pattern needs no second material a visual.
         let patterns = livery.paints().iter().any(|paint| paint.patterned());
@@ -308,6 +328,7 @@ impl Parts {
             };
             let own = Affine3A::from_mat4(crate::track::marker_model::node_matrix(&node));
             let (stand, body, frame) = if name == sheet.turret.node {
+                turret = body * own;
                 (moved(), Affine3A::IDENTITY, Frame::Turret)
             } else if articulated.contains(name) || about.wheels.contains_key(name) {
                 (moved(), body * own, frame.of_its_own())
@@ -348,11 +369,20 @@ impl Parts {
                 let gltf::mesh::Bounds { min, max } = primitive.bounding_box();
                 let corners = [min, max].map(Vec3::from);
                 let fills = filled(corners, body);
+                // No stain lies on what turns with a wheel.
+                if wheel == Vec4::ZERO {
+                    (boxes.entry(name))
+                        .and_modify(|(_, [low, high])| {
+                            *low = low.min(fills[0]);
+                            *high = high.max(fills[1]);
+                        })
+                        .or_insert((frame, fills));
+                }
                 if frame == Frame::Turret && visual.takes_paint() {
                     let [low, high] = fills;
                     walls.push(Rect::from_corners(low.zy(), high.zy()));
                 }
-                let handled = about.hands.on(name);
+                let handled = about.wear.on(name);
                 let shapes = ((about.shapes)(mesh, &primitive).into_iter())
                     .map(|(edges, strays)| (edges.handled(handled), strays))
                     .collect();
@@ -387,11 +417,40 @@ impl Parts {
                     .map(|child| (child, stand, body, frame, patterned, wheel)),
             );
         }
+        let stains = (about.wear.stains.iter())
+            // One of another year's parts is that year's to look at.
+            .filter(|stain| {
+                stands.contains_key(&stain.on) || shoes.contains(stain.on.as_str())
+            })
+            .map(|stain| {
+                let (on, at, by) = (&stain.on, stain.at.0, stain.by.0);
+                let Some(&(frame, [low, high])) = boxes.get(on.as_str()) else {
+                    panic!(
+                        "a stain of the tank's `.wear.ron` lies on {on:?}, which {file} draws no surface of, \
+                         or which turns with a wheel; name another part there"
+                    )
+                };
+                let body = usize::from(frame.rides_turret());
+                let at = if frame.rides_turret() {
+                    turret.inverse().transform_point3(at)
+                } else {
+                    at
+                };
+                let off = at.distance(at.clamp(low, high));
+                assert!(
+                    off <= STAIN_OFF,
+                    "the tank's `.wear.ron` puts {by:?} {off} m outside the box {on:?} fills in {file}; \
+                     correct the place or name the part it lies on"
+                );
+                Placed { body, at, by }
+            })
+            .collect();
         Self {
             worn,
             rows,
             walls,
             stands,
+            stains,
         }
     }
 
@@ -475,11 +534,14 @@ impl Srgb {
         Vec3::from(self.0.map(f32::from)) / 255.0
     }
 
+    fn colour(self) -> Color {
+        let [r, g, b] = self.0;
+        Color::srgb_u8(r, g, b)
+    }
+
     /// Linear RGB, what the shader lights.
     pub(crate) fn linear(self) -> Vec3 {
-        let [r, g, b] = self.0;
-        let linear = Color::srgb_u8(r, g, b).to_linear();
-        Vec3::new(linear.red, linear.green, linear.blue)
+        self.colour().to_linear().to_vec3()
     }
 }
 
@@ -525,6 +587,13 @@ pub(crate) struct Grain {
     /// Wood: metres from one growth ring to the next, the fibres along the piece. `None`: patches.
     #[serde(deserialize_with = "Option::deserialize")]
     ring: Option<Sourced<f32>>,
+}
+
+impl Grain {
+    /// The second colour, linear, and in w its share, as the shader reads them.
+    fn second(&self) -> Vec4 {
+        self.second.0.linear().extend(self.share.0)
+    }
 }
 
 impl Visual {
@@ -632,20 +701,30 @@ impl VisualLibrary {
         self.0.get(key)
     }
 
-    /// Bare steel where a tank's paint is gone: its colour, linear, its roughness in w, and its metallic.
-    fn under_paint(&self) -> (Vec4, f32) {
+    /// The bare steel that every tank shows, `key`: its colour, linear, its roughness in w, and its
+    /// metallic.
+    fn steel(&self, key: &str) -> (Vec4, f32) {
         let Some(Visual::Finish {
             colour,
             roughness,
             metallic,
             ..
-        }) = self.get(UNDER_PAINT)
+        }) = self.get(key)
         else {
-            panic!(
-                "{VISUALS_PATH} carries no `Finish` {UNDER_PAINT:?}, what lies under a tank's paint"
-            )
+            panic!("{VISUALS_PATH} carries no `Finish` {key:?}, which every tank shows")
         };
         (colour.0.linear().extend(roughness.0), metallic.0)
+    }
+
+    /// [`POLISHED`] as the shader reads it.
+    fn polish(&self) -> Polish {
+        let (steel, metallic) = self.steel(POLISHED);
+        Polish {
+            colour: steel.xyz(),
+            roughness: steel.w,
+            metallic,
+            share: Strengths::shipped().polish.0,
+        }
     }
 }
 
@@ -659,6 +738,17 @@ fn shipped_text(file: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // The material
 // ---------------------------------------------------------------------------------------------
+
+/// Steel that something keeps bright (`Polish` in `assets/shaders/tank_polish.wesl`).
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
+pub(crate) struct Polish {
+    /// Linear.
+    colour: Vec3,
+    roughness: f32,
+    metallic: f32,
+    /// How much of it shows where the steel is rubbed most, `0..=1`.
+    share: f32,
+}
 
 /// The visual's scales and grain, one block of [`TankSurface`].
 #[derive(ShaderType, Reflect, Debug, Clone, Default)]
@@ -677,7 +767,14 @@ pub(crate) struct TankSurfaceParams {
     pub flags: u32,
     /// Bare steel where the paint is gone: its colour, linear, its roughness in w, and its metallic.
     pub steel_metallic: f32,
+    /// How far the seams' texture tells one, m.
+    pub seam_reach: f32,
+    /// The lane of the kind's table the places begin at.
+    pub places: u32,
     pub steel: Vec4,
+    pub polish: Polish,
+    /// The hull's and the turret's.
+    pub bodies: [Cells; BODIES],
 }
 
 /// The surface half of [`TankSurfaceMaterial`]. Bindings start at 100, bevy's convention for a
@@ -708,12 +805,15 @@ pub(crate) struct TankSurface {
     /// What each tank wears ([`Coats`]), indexed by the slot of the primitive's tag.
     #[storage(108, read_only)]
     pub coats: Handle<ShaderBuffer>,
-    /// The kind's sharp edges ([`EdgeFile::buffer`]).
+    /// The kind's plates and sharp edges ([`edges`]), then its cells and the places in them ([`Laid`]).
     #[storage(109, read_only)]
-    pub edge_table: Handle<ShaderBuffer>,
+    pub kind_table: Handle<ShaderBuffer>,
     /// What rounds have left on each tank ([`hits::TABLE`]), indexed as the coats are.
     #[storage(110, read_only)]
     pub hits: Handle<ShaderBuffer>,
+    /// How far each spot near a seam of the kind lies from it ([`Laid::seams`]).
+    #[texture(111, dimension = "3d")]
+    pub seams: Handle<Image>,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -736,7 +836,7 @@ impl TankSurface {
     /// Every image the surface binds, the terrain's shadow and the contact shade's aside.
     pub(crate) fn images(&self) -> impl Iterator<Item = &Handle<Image>> {
         let relief = [&self.visual_normal, &self.visual_arm];
-        [&self.visual_albedo, &self.noise, &self.marks]
+        [&self.visual_albedo, &self.noise, &self.marks, &self.seams]
             .into_iter()
             .chain(relief.into_iter().flatten())
     }
@@ -879,14 +979,13 @@ impl VisualLook {
                 grain,
             } => {
                 if let Some(grain) = grain {
-                    params.second = grain.second.0.linear().extend(grain.share.0);
+                    params.second = grain.second();
                     params.relief = grain.relief.0;
                     params.rings_per_metre = grain.ring.as_ref().map_or(0.0, |ring| 1.0 / ring.0);
                     params.flags = FLAG_GRAIN;
                 }
-                let [r, g, b] = colour.0.0;
                 Self {
-                    colour: Color::srgb_u8(r, g, b),
+                    colour: colour.0.colour(),
                     roughness: roughness.0,
                     metallic: metallic.0,
                     surface,
@@ -926,14 +1025,14 @@ impl VisualLook {
     }
 }
 
-/// What every surface of a kind binds, whatever its visual: `rows`, the kind's rest table, its `edges`,
-/// and what all kinds share, `steel` what is under their paint ([`VisualLibrary::under_paint`]) among it.
+/// What every surface of a kind binds, whatever its visual: `rows`, the kind's rest table, what is `laid` on
+/// it, and what all kinds share, the bare steels of the `library` among it.
 /// The buffers stand in their store from the first frame, before any material that binds them: bevy
 /// prepares the two in no set order, and a material prepared first is not drawn that frame.
 fn blank(
     rows: &[RestRow],
-    edges: EdgeFile,
-    (steel, steel_metallic): (Vec4, f32),
+    laid: Laid,
+    library: &VisualLibrary,
     coats: &Coats,
     server: &AssetServer,
     loads: &mut PresentationLoads,
@@ -945,11 +1044,16 @@ fn blank(
         MapEncoding::Linear,
         MapTiling::Repeat,
     );
+    let (steel, steel_metallic) = library.steel(UNDER_PAINT);
     TankSurface {
         params: TankSurfaceParams {
             pieces_per_metre: 1.0 / PIECE,
             steel,
             steel_metallic,
+            polish: library.polish(),
+            seam_reach: laid.reach,
+            places: laid.places,
+            bodies: laid.bodies,
             ..default()
         },
         visual_albedo: server.add(stand_in()),
@@ -959,8 +1063,12 @@ fn blank(
         rest_frames: server.add(rest_table(rows)),
         noise: NOISE,
         coats: coats.buffer().clone(),
-        edge_table: server.add(edges.buffer()),
+        kind_table: server.add(ShaderBuffer::new(
+            laid.table,
+            RenderAssetUsages::RENDER_WORLD,
+        )),
         hits: hits::TABLE,
+        seams: server.add(laid.seams),
         terrain_shadow_field: None,
         terrain_shadow: default(),
         contact_table: contact_shade::TABLE,
@@ -998,11 +1106,11 @@ impl SurfacePlan {
         loads: &mut PresentationLoads,
     ) -> Self {
         let library = VisualLibrary::shipped();
-        let (parts, edges) = Parts::of(document, file, certificate, kind, &library);
+        let (parts, laid) = Parts::of(document, file, certificate, kind, &library);
         let Parts {
             worn, rows, stands, ..
         } = parts;
-        let blank = blank(&rows, edges, library.under_paint(), coats, server, loads);
+        let blank = blank(&rows, laid, &library, coats, server, loads);
         let mut looks = HashMap::new();
         for part in worn.values() {
             looks.entry(part.visual).or_insert_with(|| {
@@ -1292,6 +1400,11 @@ mod tests {
     /// `document` read for the fixture tank in a year that lacks `lacks`, under a pattern that leaves
     /// `part` alone.
     fn read(document: &gltf::Document, part: &str, lacks: &[&str]) -> Parts {
+        read_worn(document, part, lacks, &Wear::none())
+    }
+
+    /// The same of a tank its crew has marked as `wear` says.
+    fn read_worn(document: &gltf::Document, part: &str, lacks: &[&str], wear: &Wear) -> Parts {
         let year = versions::Parts {
             lacks: lacks.iter().map(|part| (*part).to_owned()).collect(),
             ..default()
@@ -1307,7 +1420,7 @@ mod tests {
             &VisualLibrary::shipped(),
             &About {
                 wheels: &tank_dirt::wheels(kind),
-                hands: &Hands::none(),
+                wear,
                 shapes: |_: &gltf::Mesh, _: &gltf::Primitive| {
                     vec![(Edges::default(), 0.0), (Edges::default(), STRAYS)]
                 },
@@ -1320,8 +1433,15 @@ mod tests {
     #[test]
     fn the_shader_reads_the_fields_that_are_written() {
         use crate::vfx::gpu_layout_tests::{shader, typed_lanes, wgsl_lanes};
-        let [surface, edges, weather] =
-            ["tank_surface.wesl", "tank_edges.wesl", "tank_weather.wesl"].map(shader);
+        let [surface, edges, weather, places, polish, belt] = [
+            "tank_surface.wesl",
+            "tank_edges.wesl",
+            "tank_weather.wesl",
+            "tank_places.wesl",
+            "tank_polish.wesl",
+            "track_shoe.wesl",
+        ]
+        .map(shader);
         for (written, source, name) in [
             (typed_lanes::<coat::Coat>(), &surface, "Coat"),
             (
@@ -1332,6 +1452,9 @@ mod tests {
             (typed_lanes::<RestRow>(), &surface, "RestFrame"),
             (typed_lanes::<Edges>(), &edges, "Edges"),
             (typed_lanes::<weather::Weather>(), &weather, "Weather"),
+            (typed_lanes::<Cells>(), &places, "Cells"),
+            (typed_lanes::<Polish>(), &polish, "Polish"),
+            (typed_lanes::<shoe::ShoeLook>(), &belt, "ShoeLook"),
         ] {
             assert_eq!(written, wgsl_lanes(source, name), "{name}");
         }
@@ -1490,6 +1613,66 @@ mod tests {
         refused(json!([{"mesh": 0}]), "Worn", &[], &["node 0", "no name"]);
         let twice = json!([{"name": "Worn", "mesh": 1}]);
         refused(twice, "Worn", &[], &["Worn", paint, "twice"]);
+    }
+
+    /// A STAIN SHOWS WHERE ITS FILE PUTS IT, ON THE BODY OF ITS PART: written in the hull's frame, read in the
+    /// turret's on what rides it, and gone with the part in a year without one. One that names no part of the
+    /// view file, or lies off its own, would show elsewhere or nowhere with nobody hearing why. Mutants: the
+    /// turret's place left out, a box of one primitive alone, a year's lacking part refused.
+    #[test]
+    fn a_stain_lies_on_the_part_it_names() {
+        let paint = material(Visual::takes_paint);
+        let kind = crate::kind::fixture();
+        let turret = kind.sheet().turret.node.as_str();
+        let wheel = tank_dirt::wheels(kind)
+            .into_keys()
+            .next()
+            .expect("it has wheels");
+        let document = view(
+            json!([
+                {"name": "Outer", "children": [1, 3, 4]},
+                {"name": turret, "translation": [0, 2, 0], "children": [2]},
+                {"name": "Roof", "mesh": 0, "translation": [0, 0, 5]},
+                {"name": "Deck", "mesh": 0},
+                {"name": wheel, "mesh": 0},
+            ]),
+            &[&[paint]],
+        );
+        let stained = |on: &str, at: &str, lacks: &[&str]| {
+            let wear = Wear::parse(&format!(
+                r#"(elsewhere: (0.0, Fixture("fixture")), hands: [], stains: [
+                    (on: {on:?}, at: ({at}, Fixture("fixture")), by: (Soot(reach: 0.2), Fixture("fixture")))])"#
+            ))
+            .expect("the fixture parses");
+            let read = || read_worn(&document, "Deck", lacks, &wear).stains;
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+                .map_err(|text| text.downcast_ref::<String>().unwrap().clone())
+        };
+        let soot = |body, at| Placed {
+            body,
+            at,
+            by: wear::By::Soot { reach: 0.2 },
+        };
+        let on_roof = Vec3::new(0.5, 0.5, 5.5);
+        assert_eq!(
+            stained("Roof", "(0.5, 2.5, 5.5)", &[]),
+            Ok(vec![soot(1, on_roof)])
+        );
+        let on_deck = Vec3::new(1.0, 0.0, 0.5);
+        assert_eq!(
+            stained("Deck", "(1.0, 0.0, 0.5)", &[]),
+            Ok(vec![soot(0, on_deck)])
+        );
+        assert_eq!(stained("Roof", "(0.5, 2.5, 5.5)", &["Roof"]), Ok(vec![]));
+        for (on, at, why) in [
+            ("Roof", "(0.5, 0.5, 5.5)", "outside the box"),
+            ("Outer", "(0.5, 0.5, 0.5)", "draws no surface"),
+            (wheel, "(0.5, 0.5, 0.5)", "turns with a wheel"),
+            ("Rof", "(0.5, 0.5, 0.5)", "holds no node"),
+        ] {
+            let refused = stained(on, at, &[]).expect_err(why);
+            assert!(refused.contains(why) && refused.contains(on), "{refused}");
+        }
     }
 
     /// EVERY MARK FINDS THE NODE IT IS ON. A mark names the plate a round struck, or what carries a shell it
@@ -1711,11 +1894,12 @@ mod tests {
     /// What every surface of a kind of no part binds, with what it asked for.
     fn blank_kind(app: &App) -> (TankSurface, PresentationLoads) {
         let mut loads = PresentationLoads::default();
-        let edges = EdgeFile::parse(&[0; 32]).expect("a file of nothing");
-        let steel = VisualLibrary::shipped().under_paint();
+        let laid = SeamFile::parse(&[0; 80]).expect("a file of nothing");
+        let laid = laid.laid(Vec::new(), &[]);
+        let library = VisualLibrary::shipped();
         let world = app.world();
         let (coats, server) = (world.resource(), world.resource());
-        let blank = blank(&[], edges, steel, coats, server, &mut loads);
+        let blank = blank(&[], laid, &library, coats, server, &mut loads);
         (blank, loads)
     }
 

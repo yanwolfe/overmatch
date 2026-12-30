@@ -259,12 +259,12 @@ impl Fuze {
         }
     }
 
-    /// The game's damage model: the round left a body with `plate_met` material-weighted
-    /// reference-mm of real chord, at `speed`, the body owned by
-    /// `tank`. An unarmed `SpendExit` fuze arms when `plate_met` reaches its threshold; an armed one
-    /// whose delay still runs restarts whatever the plate met. Either way the burst then lies
-    /// `speed × delay` metres of path past this exit. A delay that has run out is not restarted,
-    /// and an exit neither arms nor restarts an `Impact` fuze.
+    /// The game's damage model: a sample of the round left a body at `speed`, the disc having met
+    /// `plate_met` ([`super::walk::FuzeExit`]), the body owned by `tank`. An unarmed `SpendExit`
+    /// fuze arms when `plate_met` reaches its threshold; an armed one whose delay still runs
+    /// restarts whatever the plate met. Either way the burst then lies `speed × delay` metres of
+    /// path past this exit. A delay that has run out is not restarted, and an exit neither arms nor
+    /// restarts an `Impact` fuze.
     pub(crate) fn exited(&mut self, plate_met: f32, speed: f32, tank: Option<Entity>) {
         let burst = match *self {
             Self::Inert => return,
@@ -580,8 +580,8 @@ mod tests {
         }
     }
 
-    /// The game's damage model: the fuze arms when one body's plate met reaches the threshold, and the burst
-    /// then lies `speed × delay` of path past that body's exit: the march reads both to place the
+    /// The game's damage model: the fuze arms at the exit where the plate met reaches the threshold,
+    /// and the burst then lies `speed × delay` of path past it: the march reads both to place the
     /// burst. Plate met just under the threshold leaves the round a solid shot, and a round without
     /// a burst never arms.
     #[test]

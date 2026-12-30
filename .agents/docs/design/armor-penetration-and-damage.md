@@ -314,8 +314,8 @@ to **313.509369 m/s**; at **100 m/s** it now perforates **8.8 mm**, whose limit 
 **198.544815** to **72.571091 m/s**. These are labelled illustrations from shipped round data,
 not pass conditions. Fast rounds through already-defeated thin plate retain more speed.
 
-**Arming has one job.** `SpendExit` reads material-weighted real chord in one reached body,
-`sum(chord × resistance factor / disc samples)`, independently of capacity and slope work shares.
+**Arming has one job.** `SpendExit` reads material-weighted real chord (§5a, **The trigger**),
+independently of capacity and slope work shares.
 A normal reference plate therefore arms at the same thickness for every calibre. The march
 regression crosses both sides of a **Fixture** 35 reference-mm threshold with two replica-scaled
 calibres; reading charged work fails at the 36 mm fixture. At the shipped threshold, charging the
@@ -329,8 +329,8 @@ gives. Elsewhere they moved retained speeds, resting places and doses. The recor
 outcomes.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
-Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **nine fields
-(MEASURED)**; s16 throws five including the burst.
+Rust/WGSL counts agree. The most a recorded scene throws is s16's **seven fields (MEASURED)**, its
+burst's among them; s6 throws six.
 A view pictures the eight strongest fields of a record past the budget
 (`picture::pictured_fields`); the doses are the whole record's. No camera-plane solver or shader math changes.
 
@@ -411,6 +411,14 @@ face with the energy lost across both (owner, 2026-10-12), and a step up into ha
 crossed behind it to the same body, since no softer step intervened. Exits reached before the round
 stops still throw; the body the round stops inside throws nothing. A bounce throws nothing.
 
+**What throws one cone** is an open fault (#617). The disc's lines (§13.5) are grouped by the hardest
+substance they leave, by what they step into and by how many such exits each has made before; a group
+throws one cone from its lines' mean exit. That count names no wall: a line that misses a wall the
+others meet is summed with the wrong one, and its share leaves from there: 8 / 11 % of the cones into
+air and 3 / 4 % of the reference-mm met, 15 cm off in the median and 36 / 32 cm at p90 (MEASURED in a
+replay of 4,000 aims at the Tiger / T-34-85, approximate). No count or window in time cures it; each line is
+to throw its own share from its own exit (`.agents/scratch/spall-cone-premise-2026-12-30.md`).
+
 **Accumulate before rounding.** Every nonzero field is walked, recorded and added to each
 receiver's shot tally at its mechanism's unit. The pool rounds the shot's accumulated total;
 no individual field is filtered at the pool quantum. DERIVED fixture counterexample: two fields
@@ -489,7 +497,7 @@ its **field descriptor** (a law id and one `f32`) in the shot record and on the 
 client rebuilds every direction and weight from it (`src/damage_cam/wire.rs`); a ratio below 1, a
 field over the whole sphere, is the same law's closed form, which no shipped field reaches (a plate
 exit's `λ` is at least 1, and every burst is a ring, §5a). The on-axis weight is half the centre weight `(1 + 3λ²)(1 − cos α)`: through RHA (26.2°) the axis
-direction carries about `0.84 S` and the outermost of 64 about `0.05 S`, so an on-axis box takes
+direction carries about `0.83 S` and the outermost of 32 about `0.08 S`, so an on-axis box takes
 about 1.7× what an even profile gave it, one near the rim a graze, one at an average spot the same
 (DERIVED). The even/linear dial (playtest fork F6) retired with it.
 
@@ -502,9 +510,8 @@ of its own), `d_exit`. ENGINEERING ASSUMPTION with MEASURED support (Verolme 199
 golden-angle azimuth, each standing for `1/N` of the cone. Direction `k` carries `s_k = S·f_k`, its
 weight `f_k = (N/2)[F(e_{k+1}) − F(e_k)]` its stratum's exact share of the emission between the
 stratum's edges `e_j = 1 − (1 − cos α) j / N`, so the emitted total `(1/N) Σ s_k` telescopes to
-`S/2` at every `N`: `N` is resolution, never balance. Shipped `N` = 64 (owner, 2026-10-17), the
-throw's cost against its resolution (one throw MEASURED at each count in
-`assets/ballistics/spall_cone.ron`'s provenance). The azimuths are generated once with `libm`; a
+`S/2` at every `N`: `N` is resolution, never balance. Shipped `N` = 32 (owner, 2026-11-10), the
+throw's cost against its resolution (`assets/ballistics/spall_cone.ron`). The azimuths are generated once with `libm`; a
 cone's `μ_k`, `sin θ_k` and `f_k` are built from its `λ` with IEEE arithmetic and `sqrt` alone, so
 their bits match on every shipped target and a decoder rebuilds them from the descriptor.
 
@@ -543,6 +550,13 @@ volume along it is present in order, nested and overlapping ones included. No nu
 ray: the volumes the exit leaves are recognised by identity, so a direction starting inside one of
 them has not entered it and is neither stopped nor dosed by it there. A direction that starts inside
 any other volume has entered it at the throw point.
+
+**A step into another body** is not walked. The round's own line says what its exit opens into
+(`walk::Beyond`), and nothing flies into softer matter in contact: the debris is in it. That body
+takes the whole cone, a hard box as its dose, armour without one, a construction as the energy at
+that point; every recorded direction ends where it is thrown. A cast from there would find the
+body's face at distance zero, or pass it, by the last rounding bit. A shot's record shows a step
+only where it doses a box. The contact is coarser than touch: a welded gap (§13.4) is one.
 
 **Dose.** A box's dose from one cone is `D_b = (1/N) Σ s_i` over the directions that dose it — a
 hard box those stopped in it, a witness every one entering it short of its stop — each direction
@@ -813,19 +827,27 @@ burst block (in the round file, `assets/rounds/<key>.round.ron`) is inert; a sub
 
 **The trigger.** The shell's fuze is built at spawn from its round's burst block (ADR-0014) and
 advanced by the authority's march alone; a replica's march decides no crossing, so its fuze never
-arms. It arms when the round leaves a body (§5, **Which steps throw**) whose material-weighted
-real chord reaches the reference-mm arming threshold, never a sum over bodies or potency work. The delay is
-counted as path from that exit: the burst lies `v × delay` metres past it, `v` the exit speed, so
-the speed the round loses in the air over the delay is not counted (DERIVED). Every body exit
-after that restarts a delay still running from that exit at its speed, whatever that body's plate met,
-and so does a bounce off a face; a bounce never arms. The count runs over every metre the round flies: open
-air, a corridor found clear, the gaps between a crossing's bodies, the approach to a body it stops
-in. A round no body arms flies as a solid shot, bit for bit. The shipped burst rounds arm at 35
-reference-mm (CLAIMED, unverified as 35 mm of plate at normal impact: L.Dv. 487, March 1943, page 487_21,
-which also states the restart) and burst 1.5 ms after the exit (DERIVED: the midpoint of the 1–2 ms
-that page gives the Bd.Z. 5127; it is the Pzgr. 39/1's and 39/43's fuze, and no time is found for
-the Pzgr. 39's own Bd.Z. 5103; the BR-365's MD-5 borrows both figures, no source giving its own), so
-the burst lies 0.38 m past an exit at 250 m/s, 0.6 m at 400 m/s and 0.9 m at 600 m/s (DERIVED).
+arms. It feels each line of the disc (§13.5) by the bodies that line leaves (§5, **Which steps
+throw**), steps into softer matter included. The plate met at an exit is the mean over the whole
+disc of the thickest body each line has left so far in the crossing, thick in material-weighted real
+chord, never in potency work: plates side by side count as one across the face, and two bodies one
+behind the other on a line never add. The first exit at which it reaches the reference-mm arming
+threshold arms the fuze. The delay is counted as path from that exit: the burst lies `v × delay`
+metres past it, `v` the round's speed there, so the speed it loses in the air over the delay is not
+counted (DERIVED). Every line's exit after that restarts a delay still running, whatever the plate
+met, so it runs from the last line out of the last body; a bounce off a face restarts it too, and
+never arms. Each line's progress counts from its own hand-off (§13.5): its first face in the
+crossing, or the crossing's depth for a line that met none. That progress is the crossing's one
+clock, on which the round's speed, its cones' moments and the path handed back are read too, so a
+later exit is later for the round, and the lines leave one flat plate together, however oblique. The
+count runs over every metre the round flies: open air, a corridor found clear, the gaps between a
+crossing's bodies, the approach to a body it stops in. A round no body arms flies as a solid shot,
+bit for bit. The shipped burst rounds arm at 35 reference-mm (CLAIMED, unverified as 35 mm of plate
+at normal impact: L.Dv. 487, March 1943, page 487_21, which also states the restart) and burst 1.5
+ms after the exit (DERIVED: the midpoint of the 1–2 ms that page gives the Bd.Z. 5127; it is the
+Pzgr. 39/1's and 39/43's fuze, and no time is found for the Pzgr. 39's own Bd.Z. 5103; the BR-365's
+MD-5 borrows both figures, no source giving its own), so the burst lies 0.38 m past an exit at 250
+m/s, 0.6 m at 400 m/s and 0.9 m at 600 m/s (DERIVED).
 
 **The burst point.** The round bursts where the count runs out, in open air or a clear corridor,
 inside the tank or past it; the crew boxes the leg to there crosses take their line (§6). A delay
@@ -922,7 +944,8 @@ s13 flies s1's line with the burst round: the upper front plate arms the fuze, a
 driver, bow gunner, gunner, transmission and nine stowed shells; the commander, the loader and
 another shell are reduced. The nose piece flies on past the driver's station and stops in the engine
 bulkhead (MEASURED, from the record). s15
-flies s6's line with the burst round: no body meets the arming threshold, so it stays a solid shot.
+sends the burst round straight down through the hull roof and, the height of the compartment below
+it, the floor: neither meets the arming threshold, so it stays a solid shot.
 s16 (`s16_side_burst`) is a moving burst from the side: the road wheel arms the fuze, the later
 wheel and near hull exits and that of the first stowed shell on its line restart the delay, and the
 round bursts at 441.21872 m/s over the hull floor. It empties the HP pools of the transmission, the
@@ -1823,8 +1846,8 @@ Everything on the wishlist emerges with no class rules:
 - Crew pressed against an inner wall: the steel backface is a body exit into air as far as the
   field is concerned, and the cone it throws doses the crewman leaning on it (§6).
 - Buried steel faces (overlapped plates) are no exits — no seam spall, no seam VFX.
-- A small drop into other steel (RHA→cast) throws a cone the material behind absorbs in
-  millimetres — self-correcting, no suppression rule needed.
+- A small drop into other steel (RHA→cast) throws a cone the material behind absorbs where it is
+  thrown (§5, **A step into another body**) — self-correcting, no suppression rule needed.
 
 ### 13.3 Surface-law amendment — factor-weighted thickness (required for classlessness)
 

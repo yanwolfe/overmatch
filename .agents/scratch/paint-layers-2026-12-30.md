@@ -126,3 +126,32 @@ X's view, the garage's damage model, the armour view and the insides draw materi
 - The page showed whole tanks at rest. How seams look on a hatch swung open is unseen.
 - Dust shifts slightly in landing 1, since the shared look at the sky is taken a little farther off the surface. Before and after will show it.
 - Prices are bounds from read counts, not timings.
+
+## 7. For whoever makes landing 5 (31 December 2026, after landing 4)
+
+**What it is.** The relief of the three painted steels comes from the noise that is read anyway, and their maps go. It stands or falls by the picture: at 2.5 and 5 m, both tanks, before and after. If a difference shows, it does not land, and only the clean-up below does.
+
+**What the shader has at hand.** `spots_at` reads the noise at 1.3, 5.5 and 26 repeats a metre and keeps the value alone; `grain_at` returns the slope in xyz with it, for no further read. `uneven` (`tank_grain.wesl`) turns a normal by such a slope, and `patches` shows the scale: `fine.xyz * (0.004 + 0.053 * relief)`. The maps' own detail is finer (repeats of 0.5 to 1 m at 1024 texels: about 1 mm, against 38 mm for the finest noise), so the change shows closest up, if anywhere: on the cast turret of the T-34 first.
+
+**What goes with it** (D, by reading):
+
+- three `_nor_gl.ktx2`, 2.9 MB (M), their folders and `cc.txt`; the visuals half of `scripts/encode-visuals-ktx2.sh` (the marks' masks stay);
+- `FLAG_MAPS`, `whiteout`, bindings 101, 103 and 104 of `tank_surface.wesl`; `visual_albedo`, `visual_normal`, `visual_arm`, `stand_in` and the arm of `VisualLook::of` that loads maps. **Trap:** binding 101 carries the repeating sampler at 102 that every other read uses; the noise has to carry it instead, as in `BeltShoes`;
+- the tests on packs in `src/tank_surface.rs`, and in `tank-surfaces.md` the pack table and the three-map lines.
+
+**True today whether or not it lands:** since landing 4 no part of a tank wears maps without paint over them. The albedo and ARM reads (bindings 101 and 104) wait only for the constructions' two packs, which no tank wears. The valley's merge gives those a kind of their own (`Visual::Layer`); then `takes_paint: false` has no user, and the field, both bindings and their reads go with no new refusal. So this comes after that merge.
+
+**The valley's merge** meets this change in `src/tank_surface.rs` (its test on byte layouts reads types, `typed_lanes`: take that side; `Polish`, `ShoeLook` and `Cells` then need `Reflect` and a row), in `tank-surfaces.md` (the pack table: `track_steel` is a finish now, `brick` leaves) and in `scripts/hooks/pushed_assets.sh`.
+
+**Left for an issue, on the asset side:** the glbs still carry the shoes' textures (0.8 MB, the Tiger), and UVs and tangents that nothing reads (3.4 MB a tank, M). The text is written: `tmp/art/tiger/paint/ISSUE-uvs-and-tangents.md`.
+
+**Looking at it.**
+
+- `tmp/art/tiger/paint/look5.lines` with `overlay5/`: both tanks drive 40 to 60 m through mud by themselves on each of two ways, three frames in motion, then eight views, five of them the page's own. `look3.lines` with `overlay3/`: both at rest, near and far, one with marks. The mud mask alone is no route: half of it lies under the ponds.
+- The page's own pictures in the same cameras: `tmp/art/tiger/paint/page7/`. `sheet4.sh` and `before4.sh` lay them side by side.
+- `tmp/art/tiger/paint/build.py` puts the game's shaders into the page. It is from before `dried` moved into the gear record and the link into the first UV set, so it needs both.
+- On main mud has no drier colour (`damp_albedo` 1.0): dried mud shows there only from the other soils, and in full once the valley is in.
+
+**Open for the owner's eyes:** dried mud in the game is about 0.4 as light as the page's (0.045 against 0.108, D from the soil a tank carried after the drive). The Tiger's discs read as on the page, the T-34's wheels darker. The page multiplied one dark soil by 2.1; the game takes the valley's own dry colour, without a factor. A lighter one belongs to the valley's mud, not to the tanks.
+
+**Not timed.** Clients to compare on the rented PC: landing 3 (f97355a50) against 168f940b7, and landing 4 against f97355a50.

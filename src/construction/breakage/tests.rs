@@ -2150,6 +2150,7 @@ fn a_burst_or_cone_inside_a_tank_box_loads_no_construction() {
                         axis: Dir3::X,
                         field: FieldDescriptor::ball(0.0),
                         strength: 1.0,
+                        in_contact: false,
                         rays: vec![ray.clone()],
                     }],
                     burst: Some(BurstField {
@@ -3038,6 +3039,7 @@ fn a_wall_crushes_with_the_energy_a_cone_carries() {
         axis: Dir3::NEG_Z,
         field: spread.field(),
         strength,
+        in_contact: false,
         rays,
     };
     let (mut app, _) = composed(false);
@@ -3858,6 +3860,7 @@ fn construction_refuses_a_recorded_cone_without_its_direction_set() {
                     axis: Dir3::Z,
                     field: crate::ballistics::spall_cone::FieldDescriptor::ball(0.0),
                     strength: 1.0,
+                    in_contact: false,
                     rays: Vec::new(),
                 }],
                 burst: None,

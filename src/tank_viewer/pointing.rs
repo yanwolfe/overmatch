@@ -275,9 +275,12 @@ fn show_specimens(
     for mesh in whole.iter().chain([&inside]).chain(&cut) {
         warm_up::show(&mut commands, group, mesh, &glow.handles[0]);
     }
-    for (shoe, _) in glbs.shoes(&meshes) {
+    for (shoe, finish) in glbs.shoes(&meshes) {
         let (belt, table) = belt_draw::specimen(&shoe, &mut buffers);
-        let glowing = belt_draw::belt_material(&glow.pointed, table, &terrain);
+        let glowing = BeltMaterial {
+            base: glow.pointed.clone(),
+            ..belt_draw::belt_material(&finish, table, &terrain)
+        };
         let (belt, glowing) = (meshes.add(belt), belts.add(glowing));
         warm_up::show(&mut commands, group, &belt, &glowing);
     }

@@ -1288,7 +1288,7 @@ mod tests {
         let listed = vec![("A", plain.clone()), ("A", plain), ("B", horned)];
         let mut shoes = Shoes::default();
         let tracks = [listed, vec![("C", other)]].map(|listed| {
-            let track = TrackShoes::fixture(listed, Handle::default());
+            let track = TrackShoes::fixture(listed);
             shoes.bake(&track, &meshes);
             track
         });

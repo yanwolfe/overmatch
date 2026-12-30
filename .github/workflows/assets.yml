@@ -102,15 +102,15 @@ jobs:
             libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6 \
             cmake ninja-build
 
-      # The `codegen-dev-tools` family `ci.yml`'s tests lane saves: same dev profile and feature set,
-      # so one entry serves both.
+      # The entry `ci.yml`'s clippy lane saves: same dev profile and feature set. Saved from here it
+      # would lack what clippy checks.
       # The vendored crates are cached with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`),
       # so a change to their content must change the key.
       - uses: Swatinem/rust-cache@v2
         if: steps.scope.outputs.affected == 'true'
         with:
           shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: false
 
       # The pins are read OUT OF `scripts/toolchain.py`, never restated here: that file is the one
       # declaration, and a version written down in a workflow is a second one that drifts silently.
@@ -246,11 +246,14 @@ jobs:
             --python .agents/blender/test_addon.py
           "${OVERMATCH_BLENDER}" --background --factory-startup \
             --python .agents/blender/test_far_shapes.py
+          "${OVERMATCH_BLENDER}" --background --factory-startup \
+            --python scripts/tank/test_seams.py
 
       # The derivation's laws, mutated one at a time on a real exported/baked pair; the door's own
       # chain and its refusals; the trio the build assembles and takes apart; the picture of the open
       # sky against a box; the finding shape; the coverage table; and the assets
-      # lane's own discovery and selection.
+      # lane's own discovery and selection. The compiler's tests in Rust (`bake::`) run in `ci.yml`,
+      # which every push that touches an asset starts too.
       - name: The derivation, door and build suites
         if: steps.scope.outputs.affected == 'true'
         run: |
@@ -265,10 +268,6 @@ jobs:
           python3 scripts/tank/test_plates.py
           python3 scripts/tank/test_asset_door.py
           sh scripts/hooks/test_pushed_assets.sh
-
-      - name: The Rust consumer contract
-        if: steps.scope.outputs.affected == 'true'
-        run: "cargo test --locked --lib --features dev_ui bake::"
 
       - name: Asset reports
         if: ${{ !cancelled() && steps.scope.outputs.affected == 'true' }}

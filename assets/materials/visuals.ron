@@ -16,7 +16,7 @@
 //   next), as wood along the piece.
 // - `Maps(..)`: a texture pack, KTX2 maps at `<maps>_nor_gl.ktx2` (OpenGL-convention normal) and,
 //   unless it takes paint, which covers them, `<maps>_diff.ktx2` (albedo, sRGB) and `<maps>_arm.ktx2`
-//   (R ambient occlusion, G roughness, B metallic), cut by `scripts/encode-visuals-ktx2.sh`.
+//   (R ambient occlusion, G roughness, B metallic). `scripts/encode-visuals-ktx2.sh` cuts what takes paint.
 //   `metres_per_repeat` is the real-world size one repeat of the pack stands for; the pack's `cc.txt`
 //   names its source and licence.
 // - `Layer(..)`: what a construction wears and no tank does: a slice of the three arrays that
@@ -49,11 +49,16 @@
                 metre per repeat")),
             takes_paint: true,
         ),
-        "track_steel": Maps(
-            maps: "materials/visuals/track_steel/track_steel",
-            metres_per_repeat: (0.5, Taste("material surface appearance: ASSUMED: ambientCG
-                publishes no size for Metal046B")),
-            takes_paint: false,
+        "track_steel": Finish(
+            colour: ("#444446", Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
+            roughness: (0.33, Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
+            metallic: (0.92, Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
+            grain: Some((
+                second: ("#373737", Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
+                share: (0.36, Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
+                relief: (0.5, Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
+                ring: None,
+            )),
         ),
         "rubber": Finish(
             colour: ("#30302F", Taste("material surface appearance: ASSUMED: carbon-black rubber, dusty")),
@@ -72,6 +77,13 @@
                 rain, not a fresh cut")),
             roughness: (0.52, Taste("material surface appearance: ASSUMED: rubbed smooth by hands")),
             metallic: (0.45, Taste("material surface appearance: ASSUMED: a thin film of rust and grease")),
+            grain: None,
+        ),
+        // What the ground keeps bright on a track, a track on its wheels, and hands and boots on an edge.
+        "polished_steel": Finish(
+            colour: ("#BCB7B1", Taste("polished steel: the owner's pick by eye on both tanks, 2026-12-30")),
+            roughness: (0.34, Taste("polished steel: the owner's pick by eye on both tanks, 2026-12-30")),
+            metallic: (0.92, Taste("polished steel: the owner's pick by eye on both tanks, 2026-12-30")),
             grain: None,
         ),
         "blued_steel": Finish(

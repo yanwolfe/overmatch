@@ -239,6 +239,9 @@ is "a trio whose edge table changed is selected" \
 is "a trio one year's picture of which changed is selected" \
    "assets/tiger_1/tiger_1" "$(changed_of assets/tiger_1/tiger_1.1944.open.ktx2)"
 
+is "a trio one year's seams of which changed is selected" \
+   "assets/tiger_1/tiger_1" "$(changed_of assets/tiger_1/tiger_1.1944.seams.bin)"
+
 is "a picture under another root is not the trio's" \
    "" "$(changed_of vendor/assets/tiger_1/tiger_1.1944.open.ktx2)"
 

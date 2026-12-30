@@ -17,19 +17,16 @@ import bevy_pbr::{
 @if(VISIBILITY_RANGE_DITHER)
 import bevy_pbr::render::pbr_functions::visibility_range_dither;
 
-// A belt asks for its tank's contact shade by its block of the table; the others bind none.
-@if(BELT_CONTACT)
-import bevy_pbr::render::pbr_bindings;
+// A belt dresses its shoes and asks for its tank's contact shade by its block of the table; the others do
+// neither.
 @if(BELT_CONTACT)
 import super::contact::{part_open, under_sky};
 @if(BELT_CONTACT)
-import super::track_belt::{belt_at, belt_slot, off_link, on_link};
+import super::surface_noise::surface_sampler;
 @if(BELT_CONTACT)
-import super::surface_noise::noise_level;
+import super::track_belt::belt_slot;
 @if(BELT_CONTACT)
-import super::tank_dirt::{dirtied, is_dirty, on_shoe, Face};
-@if(BELT_CONTACT)
-import bevy_pbr::render::mesh_functions;
+import super::track_shoe::dress;
 
 import super::terrain_shadow::visibility;
 
@@ -45,25 +42,10 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     let slot = belt_slot(in.instance_index);
 @if(BELT_CONTACT) {
     let px = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
-    if is_dirty(slot) && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
-        // The mesh writes a vertex's link in its second UV set (`track::belt_draw::repeated_shoes`).
-        let link = u32(round(in.uv_b.x));
-        let belt = belt_at(in.instance_index);
-        let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
-        let local_from_world = mesh_functions::get_local_from_world(in.instance_index);
-        // Belt from world and back, rotation only: a belt hangs from its tank unscaled.
-        let turned = mat3x3(local_from_world[0].xyz, local_from_world[1].xyz, local_from_world[2].xyz);
-        let lies = on_link(belt, link, (local_from_world * in.world_position).xyz, turned * pbr_input.world_normal);
-        let bumped = on_link(belt, link, vec3(0.0), turned * pbr_input.N)[1];
-        let clean = Face(
-            pbr_input.material.base_color.rgb, pbr_input.material.perceptual_roughness,
-            pbr_input.material.metallic, pbr_input.material.reflectance, bumped);
-        let dirty = dirtied(clean, slot, on_shoe(slot, link, lies[0], lies[1]), noise_level(px));
-        pbr_input.material.base_color = vec4(dirty.albedo, pbr_input.material.base_color.a);
-        pbr_input.material.perceptual_roughness = dirty.roughness;
-        pbr_input.material.metallic = dirty.metallic;
-        pbr_input.material.reflectance = dirty.reflectance;
-        pbr_input.N = normalize((world_from_local * vec4(off_link(belt, link, dirty.normal), 0.0)).xyz);
+    // The glow over a belt that is pointed at is unlit, and keeps its own colour.
+    if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+        // The mesh writes a vertex's link in its UVs (`track::belt_draw::repeated_shoes`).
+        dress(&pbr_input, in.instance_index, slot, u32(round(in.uv.x)), in.world_position.xyz, px);
     }
 }
     pbr_input.material.base_color = alpha_discard(
@@ -74,7 +56,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     apply_decals(&pbr_input);
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
 @if(BELT_CONTACT) {
-    under_sky(&pbr_input, part_open(slot, false, pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));
+    under_sky(&pbr_input, part_open(slot, false, pbr_input.world_position.xyz, pbr_input.N, surface_sampler));
 }
 
     var out: FragmentOutput;

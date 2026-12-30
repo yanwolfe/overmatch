@@ -1087,14 +1087,12 @@ mod tests {
                 let source = super::super::walk::SpallSource {
                     t: 0.0,
                     position: Vec3::ZERO,
-                    face: None,
+                    beyond: super::super::walk::Beyond::Air(Vec3::ZERO),
                     direction: Vec3::ZERO,
                     exited: Vec::new(),
-                    plate_met: 0.0,
                     emitted: energy * (cone_energy().debris_share() * ratio),
                     debris_ratio: RATIO,
                     strength_ratio: ratio,
-                    exit_speed: 0.0,
                 };
                 let share = cone_energy().debris_share();
                 let carried = f64::from(energy * (share * ratio));

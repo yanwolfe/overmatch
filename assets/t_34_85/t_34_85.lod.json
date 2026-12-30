@@ -59,10 +59,11 @@
       ]
     }
   },
-  "open": {
+  "years": {
     "1944": {
-      "sha": "5cf89b7f0c79d45e99f509685df9314fb52b9f5b1f92af9f237fef5ff729e306",
       "sources": "1a727283c9f28abb8f92a51cef0343597fa7b41bb4fb4b8c04843df4d68d52d8",
+      "open_sha": "5cf89b7f0c79d45e99f509685df9314fb52b9f5b1f92af9f237fef5ff729e306",
+      "seams_sha": "789d06d09091ddeb5086ca6b9622a6b96234b97379a882c7587e66101e1d5282",
       "hull": {
         "low_m": [
           -1.65,
@@ -107,8 +108,9 @@
       }
     },
     "1945": {
-      "sha": "249338213c742f06445238ab831cda87ad547de31b30df1b7c91d05559ecb9f6",
       "sources": "f1b2206d85bebbf3932f518d314dacc78c293898503409720395f72a43151ef4",
+      "open_sha": "249338213c742f06445238ab831cda87ad547de31b30df1b7c91d05559ecb9f6",
+      "seams_sha": "691de94f1c50e572626811d5824ed1c8b415ef2e7ca558f986984026ef7bb8f0",
       "hull": {
         "low_m": [
           -1.65,

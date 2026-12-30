@@ -5,29 +5,10 @@ name: Field casts
 # This separate workflow exercises every shipped target without adding a required CI context.
 
 on:
-  # A release tag dispatches it on the tag (`release.yml`), covering every shipped build.
+  # A release tag dispatches it on the tag (`release.yml`), covering every shipped build. By hand
+  # after a change to how a direction is derived (`src/ballistics/field_casts.rs`,
+  # `src/ballistics/spall_cone.rs`): `ci.yml` runs the same tests on Linux with every push.
   workflow_dispatch:
-  # Only a push that can move a cast: the compiler, the dependency graph, the patched crates, the
-  # ballistics module whole (its root file included), the ballistics data the cone embeds
-  # (`spall_cone.rs` carries `assets/ballistics/spall_cone.ron` by `include_str!`), the armaments
-  # loaded by the fixture world, their build-time embedding, and this file.
-  push:
-    branches: [main]
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'vendor/**'
-      - 'src/ballistics.rs'
-      - 'src/ballistics/**'
-      - 'src/guns.rs'
-      - 'src/rounds.rs'
-      - 'assets/ballistics/**'
-      - 'assets/materials/**'
-      - 'assets/rounds/**'
-      - 'assets/guns/**'
-      - 'build.rs'
-      - '.github/workflows/field-casts.yml'
 
 # A newer run on the same ref covers the older tree.
 concurrency:
@@ -47,7 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # Linux runs the same tests with all the others, in `ci.yml`.
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     # A cold Windows build of the lib test binary ran past 45 min (MEASURED 2026-10-22), and a leg
     # cut short saves no cache, so the next cold run is cold again. Let it finish.
@@ -71,17 +53,8 @@ jobs:
 
       - uses: ./.github/actions/rust-toolchain
 
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo timeout 300 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update || echo "apt-get update timed out or failed; installing from the indexes already on the runner image"
-          sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            pkg-config libasound2-dev libudev-dev \
-            libwayland-dev libxkbcommon-dev libx11-dev
-
-      # The `codegen-dev-tools` family `ci.yml`'s tests lane saves: same dev profile and feature set,
-      # so on Linux one entry serves both (rust-cache keys each OS apart). The vendored crates are cached with their mtimes
-      # pinned (`scripts/ci/vendor-outside-root.sh`), so a change to their content must change the key.
+      # One entry for each OS. The vendored crates are cached with their mtimes pinned
+      # (`scripts/ci/vendor-outside-root.sh`), so a change to their content must change the key.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: codegen-dev-tools-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
