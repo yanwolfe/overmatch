@@ -7,8 +7,8 @@
 //!
 //! The template names the entities one instance creates by member id, their index in creation
 //! order: [`ROOT`], then each node in [`Body::nodes`] order, then each armour volume or crew box
-//! primitive in volume order, then each shell by its place's number. Nothing names a collision
-//! proxy's or a track's colliders, which are created after them.
+//! primitive in volume order, then each shell by its place's number, then each track's strip.
+//! Nothing names a collision proxy's or a track's contact colliders, which are created after them.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;

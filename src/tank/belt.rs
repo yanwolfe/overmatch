@@ -17,8 +17,8 @@ use crate::substances::SubstanceRegistry;
 use crate::track::running_gear::RunningGear;
 use crate::track::side::{PerSide, Side};
 
-/// A track's strip on a tank. A mark names a part that stands still, which a shoe is not, so a
-/// strike on one leaves none ([`crate::hull_marks`]).
+/// A track's strip on a tank. The shoe a round strikes moves on, and a mark would stay behind on
+/// the strip, so a strike on one leaves none ([`crate::hull_marks`]).
 #[derive(Component)]
 pub(crate) struct TrackBelt;
 

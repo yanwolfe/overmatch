@@ -1,8 +1,9 @@
 //! The armour view: what a round meets on the outside of the tank on view, in bare steel, and at the mouse
 //! what a piece of it is and how thick ([`label`], [`cut`]).
 //!
-//! A piece is a volume of the sheet as the tank's own model draws it, whose triangles the game's damage model
-//! reads: the view claims no protection that is not there. It hangs beside that drawing, so it moves with it.
+//! A piece is a volume of the sheet as the tank's own model draws it, or a track as `tank::belt` makes it. The
+//! game's damage model reads the same triangles: the view claims no protection that is not there. A piece hangs
+//! beside its drawing, a track on the root, so it moves with what it stands for.
 
 use std::collections::HashMap;
 
@@ -10,7 +11,7 @@ use bevy::gltf::GltfMaterialName;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 
-use super::damage::faceted;
+use super::damage::Models;
 use super::landing::Landing;
 use super::pointing::point;
 use super::{Drawn, Thing, Viewed, When};
@@ -134,7 +135,7 @@ fn show_specimens(
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    let belt = meshes.add(super::inside::layout()); // As `faceted` lays a mesh out.
+    let belt = meshes.add(super::inside::layout()); // As a track is laid out.
     for mesh in glbs.tank_layouts(&meshes).into_iter().chain([belt]) {
         warm_up::show(&mut commands, group, &mesh, &armour.steel);
     }
@@ -147,7 +148,7 @@ fn lay_bare(
     landing: Landing,
     tanks: Query<&Kind, With<Viewed>>,
     armour: Res<Armour>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    models: Res<Models>,
     mut commands: Commands,
 ) {
     let Ok(kind) = tanks.get(ready.entity) else {
@@ -155,46 +156,36 @@ fn lay_bare(
     };
     let plates = armour.of(kind);
     let mut laid = 0;
-    let mut lay = |plate: &plates::Plate, mesh: Mesh3d, place: Transform, on: Entity| {
+    let volumes = landing.volumes(ready.instance_id, kind);
+    for volume in (volumes.into_iter()).chain(models.tracks(kind, ready.entity)) {
+        let is_it =
+            |plate: &&plates::Plate| plate.node == volume.node && plate.substance == volume.matter;
+        let Some(plate) = plates.steel.iter().find(is_it) else {
+            continue; // What no one sees from outside.
+        };
         laid += 1;
-        let steel = armour.others.get(&*plate.substance);
+        let steel = armour.others.get(&*volume.matter);
         commands.spawn((
             Name::new("Bare plate"),
             Drawn {
                 of: Some(Thing::from(plate.spot.clone())),
                 when: When::Bare(plate.class),
             },
-            mesh,
+            volume.mesh,
             MeshMaterial3d(steel.unwrap_or(&armour.steel).clone()),
-            GltfMaterialName(plate.substance.clone()),
-            place,
+            GltfMaterialName(volume.matter),
+            volume.place,
             Visibility::Hidden,
-            ChildOf(on),
+            ChildOf(volume.on),
         ));
-    };
-    for volume in landing.volumes(ready.instance_id, kind) {
-        let is_it =
-            |plate: &&plates::Plate| plate.node == volume.node && plate.substance == volume.matter;
-        let Some(plate) = plates.steel.iter().find(is_it) else {
-            continue; // What no one sees from outside.
-        };
-        lay(plate, volume.mesh, volume.place, volume.on);
-    }
-    let belts = kind.body().belts();
-    for strip in belts.strips() {
-        let plate = (plates.steel.iter().find(|plate| plate.node == strip.name))
-            .expect("each track is a plate");
-        let mesh = meshes.add(faceted(&strip.mesh.positions, &strip.mesh.indices));
-        lay(plate, Mesh3d(mesh), Transform::IDENTITY, ready.entity);
     }
     let file = kind.file();
     assert_eq!(laid, plates.steel.len(), "{file}: each plate is drawn once");
-    let nodes = landing.nodes(ready.instance_id);
+    let mut nodes = landing.nodes(ready.instance_id);
+    let strips = kind.body().belts().strips();
+    nodes.extend(strips.map(|strip| (strip.name, ready.entity)));
     let carrier = |node: &str| {
-        if belts.strips().any(|strip| strip.name == node) {
-            return ready.entity;
-        }
-        *(nodes.get(node)).expect("a volume is a node of the tank's own model")
+        *(nodes.get(node)).expect("a plate is a node of the tank's own model or a track")
     };
     let steel = plates.steel.iter().map(|plate| carrier(&plate.node));
     let air = plates.air.iter().map(|air| carrier(&air.node));

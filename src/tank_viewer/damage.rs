@@ -154,7 +154,7 @@ impl Models {
     }
 
     /// The tracks of a tank of `kind` whose root is `root`.
-    fn tracks(&self, kind: &Kind, root: Entity) -> impl Iterator<Item = VolumeMesh> {
+    pub(super) fn tracks(&self, kind: &Kind, root: Entity) -> impl Iterator<Item = VolumeMesh> {
         let strips = kind.body().belts().strips().zip(&self.of(kind).tracks);
         strips.map(move |(strip, mesh)| VolumeMesh {
             on: root,

@@ -2175,8 +2175,7 @@ strip, wheel and hull in the order they reach them.
 
 - **What it leaves out.** Over bumps the drawn lower run is off the rest line by up to the wheels'
   travel (0.14 to 0.17 m), as the wheels themselves are. A pin and a web cost the same: they differ
-  in reality, but no player can aim at one. A shoe carries no mark, since a mark names a part that
-  stands still.
+  in reality, but no player can aim at one. A shoe carries no mark of a hit.
 - **Rejected:** a moving part a shoe (194 poses a tank and tick for a difference of millimetres); the
   drawn course (each client eases its own, and the server has none); the shoe's own mesh (solid where
   the real one is hollow, so 23 to 43 % too heavy, MEASURED).

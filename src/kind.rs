@@ -29,12 +29,14 @@ use crate::spec::versions::Parts;
 use crate::spec::versions::Version;
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
-use crate::tank::belt::Belts;
+use crate::tank::belt::{Belts, belt_name};
 use crate::tank::shell_load::ShellLoad;
+use crate::tank::stowed::shell_name;
 use crate::tank_surface::marks::Marks;
 use crate::track::contact::bump_stop::TrackColliders;
 use crate::track::rig_geom::RigGeom;
 use crate::track::running_gear::{Drivetrain, RunningGear};
+use crate::track::side::Side;
 
 mod aim_chain;
 mod folders;
@@ -89,6 +91,13 @@ static RUNNING_GEAR: Check = Check {
     severity: Severity::Error,
     law: "the declared belt closes around the model's measured wheels over the suspension's whole \
           travel, the declared drivetrain turns it, and its shoes make a plate a round can meet",
+};
+static NAMES: Check = Check {
+    id: "KIND.NAMES",
+    stage: Stage::Consumer,
+    severity: Severity::Error,
+    law: "a record of a hit knows each volume of a tank by a name of its own, the tracks and the \
+          stowed shells, which are no nodes of the model, included",
 };
 static AIM_CHAIN: Check = Check {
     id: "KIND.AIM_CHAIN",
@@ -292,6 +301,16 @@ impl Kind {
             let sheet = Subject::spec(Path::new(&blueprint.file));
             vec![Finding::new(check, sheet, fault, repair)]
         };
+        let places = blueprint.spec.racks().map_or(0, |(_, places)| places.len());
+        let mut made = (Side::ALL.into_iter().map(|side| belt_name(side).to_owned()))
+            .chain((0..places).map(shell_name));
+        if let Some(name) = made.find(|name| blueprint.spec.volumes.contains_key(name)) {
+            return Err(refused(
+                &NAMES,
+                format!("volumes: {name:?} is the name of a track or a stowed shell"),
+                "give the model's node another name",
+            ));
+        }
         aim_chain::admit(&blueprint.spec, &blueprint.geometry).map_err(|fault| {
             refused(
                 &AIM_CHAIN,
@@ -624,6 +643,7 @@ mod tests {
     use avian3d::prelude::Mass;
 
     use super::*;
+    use crate::spec::VolumeSpec;
     use crate::tank::{TankServos, WeaponGate, WeaponGateState};
 
     /// Tanks of every shipped kind in one world are each built from their own folder and year: the
@@ -748,26 +768,48 @@ mod tests {
         );
     }
 
+    /// `kind` built again from its own files with what was read of them edited.
+    fn rebuilt(kind: &Kind, edit: impl FnOnce(&mut TankAsset)) -> Result<Kind, Vec<Finding>> {
+        let root = crate::assets::asset_root();
+        let model = certified(&root, &kind.id().tank, TrioMember::Sim);
+        let mut asset = read_asset(&model, kind.version(), &SubstanceRegistry::shipped())?;
+        edit(&mut asset);
+        let texts = Arc::clone(&kind.0.texts);
+        Kind::build(kind.id().clone(), kind.place(), texts, &model, asset)
+    }
+
+    /// A volume with the name of a track is refused naming its sheet and the volume: a record looks
+    /// its volumes up by name, and would tell a hit on the one as a hit on the other.
+    #[test]
+    fn a_volume_named_like_a_track_is_refused() {
+        let kind = fixture();
+        let track = belt_name(Side::Left);
+        let refused = rebuilt(kind, |asset| {
+            (asset.spec.volumes).insert(track.to_owned(), VolumeSpec::MainArmour);
+        })
+        .err()
+        .expect("two volumes share a name");
+        assert_eq!(refused[0].check.id, NAMES.id);
+        let report = render(&refused);
+        assert!(
+            report.contains(kind.file()) && report.contains(track),
+            "{report}"
+        );
+    }
+
     /// A tank whose gun hangs from a part no peer is sent the angle of is refused naming its sheet:
     /// a kind built past that gate loads, and clients draw its gun off its true line.
     #[test]
     fn a_gun_hung_from_an_unstreamed_part_is_refused() {
         let kind = fixture();
-        let model = certified(
-            &crate::assets::asset_root(),
-            &kind.id().tank,
-            TrioMember::Sim,
-        );
-        let mut asset = read_asset(&model, kind.version(), &SubstanceRegistry::shipped())
-            .unwrap_or_else(|findings| panic!("{}", render(&findings)));
         let gunner = (kind.sheet().gunner.as_ref()).expect("a shipped tank has a gunner");
-        let yaw = asset.geometry.by_name[&gunner.yaw];
-        let wheel = asset.geometry.roadwheels[0].0;
-        asset.geometry.nodes[yaw].parent = Some(wheel);
-        let texts = Arc::clone(&kind.0.texts);
-        let refused = Kind::build(kind.id().clone(), kind.place(), texts, &model, asset)
-            .err()
-            .expect("no peer is sent a road wheel's travel");
+        let refused = rebuilt(kind, |asset| {
+            let yaw = asset.geometry.by_name[&gunner.yaw];
+            let wheel = asset.geometry.roadwheels[0].0;
+            asset.geometry.nodes[yaw].parent = Some(wheel);
+        })
+        .err()
+        .expect("no peer is sent a road wheel's travel");
         assert_eq!(refused[0].check.id, AIM_CHAIN.id);
         let report = render(&refused);
         assert!(report.contains(kind.file()), "{report}");

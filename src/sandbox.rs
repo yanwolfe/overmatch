@@ -171,8 +171,9 @@ const SPEEDS: [f32; 6] = [1.0, 0.25, 0.06, 0.015, 0.004, 0.001];
 #[derive(Resource, Default)]
 struct SpeedIndex(usize);
 
-/// The armour overlay, F2 (or the panel): the target's armour plates — the union the march walks —
-/// drawn over the whole view, opaque or translucent ([`draw_armour_overlay`]). Off by default.
+/// The armour overlay, F2 (or the panel): the target's armour plates — the union the march walks,
+/// but for the tracks, which no drawing of the tank's stands for and the x-ray shows — drawn over
+/// the whole view, opaque or translucent ([`draw_armour_overlay`]). Off by default.
 /// `Copy + PartialEq` for the panel's write-on-change discipline.
 #[derive(Resource, Default, Clone, Copy, PartialEq)]
 enum ArmourOverlay {

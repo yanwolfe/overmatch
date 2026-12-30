@@ -437,15 +437,14 @@ pub(crate) struct MarkBuilder<'w, 's> {
 
 impl MarkBuilder<'_, '_> {
     /// The vehicle root a strike marks, and its mark. `None` when the verdict leaves no mark or
-    /// the face is no part of a tank: the environment's, a turret's thrown clear of its hull, or a
-    /// tank's that has left the world; nor on a track, whose shoes no part stands for. Packing
-    /// failure violates the bake's coordinate bound or the resolved direction invariants and is a
-    /// bug.
+    /// the face keeps none: the environment's, a [`TrackBelt`]'s, a turret's thrown clear of its
+    /// hull, or a tank's that has left the world. Packing failure violates the bake's coordinate
+    /// bound or the resolved direction invariants and is a bug.
     pub(crate) fn mark(&self, strike: &ShellStrike) -> Option<(Entity, HullMark)> {
         let kind = MarkKind::of(strike.verdict)?;
         let struck = strike.struck?; // The environment keeps no hull record.
         if self.belts.contains(struck.volume) {
-            return None; // The shoe struck moves on, and a mark would stay behind it.
+            return None;
         }
         let root = struck.tank;
         let parts = match self.roots.get(root) {
@@ -782,8 +781,8 @@ pub(crate) mod tests {
         assert!(record.iter().any(|(_, mark)| mark.caliber() == 0.0079));
     }
 
-    /// A track is struck like any plate, but no part of the tank stands for the shoe: the strike
-    /// leaves no mark, and the authority that asks for one runs on.
+    /// A strike on a [`TrackBelt`] leaves no mark, and the authority that asks for one runs on:
+    /// taken for a part's, its volume is found among no tank's parts.
     #[test]
     fn a_strike_on_a_track_leaves_no_mark() {
         let mut world = World::new();

@@ -78,13 +78,13 @@ The two interior rows take paint because their visual does. Nothing draws them t
 so the livery reaches them only in principle. If an interior ever shows (a launched turret's open
 ring), the honest fix is an interior livery, not a second copy of a visual.
 
-**Cast Mild is worn by no mesh yet, Track Steel by spare shoes alone.** Each carries its handbook
+**Cast Mild is worn by no mesh yet, Track Steel by spare shoes and the tracks a round meets.** Each carries its handbook
 facts; neither factor is a tuned fit. Cast Mild's factor is Mild Sheet's declared 800 on purpose: the
 machinery castings this row will take over (sprockets, idlers) are in `MildSteel` today, so moving
 them changes nothing ballistic until a law reads the facts (`balance-lives-in-data`: a declared factor
 far from its facts' strength ratio, ≈ 385 DERIVED here, is a missing factor of the law, not a number
-to tune). Track Steel's factor is UNKNOWN, carried at the same 800; the track links are not ballistic
-volumes today.
+to tune). Track Steel's factor is UNKNOWN, carried at the same 800, and it is what a round pays in a
+track.
 
 ## 3. The visual library
 

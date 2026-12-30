@@ -133,7 +133,7 @@ struct Shell<'a> {
 pub struct TankShapes {
     by_name: HashMap<String, ComponentShape>,
     /// The low and high corners, in the record's frame, of every ballistic primitive of every node
-    /// (armour and components alike) as posed; `None` when the geometry holds none.
+    /// (armour and components alike) as posed, and of the tracks; `None` when there is none.
     bounds: Option<(Vec3, Vec3)>,
     hard: Option<Arc<HardBodies>>,
     /// Its crew stations' mean face at rest ([`Kind::crew_face`]).
@@ -331,7 +331,7 @@ impl TankShapes {
     }
 
     /// The whole tank's bounds in the record's frame, low and high corners: every ballistic
-    /// primitive, posed.
+    /// primitive, posed, and the tracks.
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
         self.bounds
     }
@@ -433,15 +433,15 @@ fn recorded_nodes(geometry: &TankGeometry, moved: impl Fn(&str) -> Option<Moved>
 /// The record's frame from the root's, which the tracks are measured in ([`crate::tank::belt`]). Nothing
 /// moves the hull in the tank.
 pub(crate) fn hull_from_root(geometry: &TankGeometry) -> Affine3A {
-    (geometry.by_name.get(HULL_NODE)).map_or(Affine3A::IDENTITY, |&hull| {
-        let node = &geometry.nodes[hull];
-        Affine3A::from_scale_rotation_translation(
-            node.root_scale,
-            node.root_rotation,
-            node.root_position,
-        )
-        .inverse()
-    })
+    let hull = (geometry.by_name.get(HULL_NODE))
+        .expect("a kind has a gunner, and the bake refuses a gunner's sheet without a hull node");
+    let node = &geometry.nodes[*hull];
+    Affine3A::from_scale_rotation_translation(
+        node.root_scale,
+        node.root_rotation,
+        node.root_position,
+    )
+    .inverse()
 }
 
 /// Every node's root-relative pose with each node that `moved` names moved so: the extraction's own
@@ -523,13 +523,8 @@ mod tests {
         angle: f32,
         rest: Vec3,
     ) -> Vec3 {
-        let hull = geometry
-            .by_name
-            .get(HULL_NODE)
-            .map_or(Affine3A::IDENTITY, |&hull| {
-                let node = &geometry.nodes[hull];
-                Affine3A::from_rotation_translation(node.root_rotation, node.root_position)
-            });
+        let hull = &geometry.nodes[geometry.by_name[HULL_NODE]];
+        let hull = Affine3A::from_rotation_translation(hull.root_rotation, hull.root_position);
         let node = &geometry.nodes[servo];
         let frame = hull.inverse()
             * Affine3A::from_rotation_translation(node.root_rotation, node.root_position);
