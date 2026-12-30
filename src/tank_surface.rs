@@ -1461,11 +1461,14 @@ mod tests {
     }
 
     /// A view file no dress could find, turn or paint is refused by name before play; it would else
-    /// draw wrong with nobody hearing why.
+    /// draw wrong with nobody hearing why. Mutant: a stretched gun let through, for the frame of what rides
+    /// it is its own.
     #[test]
     fn a_view_file_no_dress_can_wear_is_refused_by_name() {
         let paint = material(Visual::takes_paint);
-        let turret = crate::kind::fixture().sheet().turret.node.as_str();
+        let sheet = crate::kind::fixture().sheet();
+        let turret = sheet.turret.node.as_str();
+        let gunner = sheet.gunner.as_ref().expect("a tank has a gunner");
         let under = |parent: &str, scale: [f32; 3]| {
             json!([
                 {"name": parent, "scale": scale, "children": [1]},
@@ -1486,8 +1489,9 @@ mod tests {
         let (even, stretched) = ([2.0; 3], [1.01, 1.0, 1.0]);
         read(&view(under("Outer", even), &[&[paint]]), "Worn", &[]);
         read(&view(under(turret, stretched), &[&[paint]]), "Worn", &[]);
-        let bent = under("Outer", stretched);
-        refused(bent, "Worn", &[], &["Worn", "re-export"]);
+        for bent in ["Outer", gunner.pitch.as_str()] {
+            refused(under(bent, stretched), "Worn", &[], &["Worn", "re-export"]);
+        }
         refused(under("Outer", even), "Wron", &[], &["Wron", "unpatterned"]);
         refused(under("Outer", even), "Worn", &["Lid"], &["Lid", "varies"]);
         refused(under("Worn", even), "Worn", &[], &["Worn", "two nodes"]);

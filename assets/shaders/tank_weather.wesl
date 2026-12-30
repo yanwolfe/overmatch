@@ -127,7 +127,7 @@ fn weathered(painted: Face, much: Weather, rests: Rests, spots: Spots, px: f32, 
     let faces = normalize(n.xz);
     let half = 0.5 * (rests.high - rests.low);
     let off = rests.at.xz - (rests.low + half).xz;
-    let across = off - faces * (dot(off, faces) - min(half.x, half.z));
+    let across = rests.at.xz - faces * (dot(off, faces) - min(half.x, half.z));
     let start = vec3(across.x, rests.high.y, across.y);
     let gusts = grain_at(start, 1.7, 1.7, 14.0, level).w;
     let bands = grain_at(start, 6.5, 6.5, 15.0, level).w;
