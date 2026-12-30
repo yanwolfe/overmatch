@@ -1691,8 +1691,32 @@ pub struct SpallRay {
     /// its doses are the field's energy, never HP: a construction crushes with `strength / N`, a box's
     /// pool reads a dose through its field's unit ([`field_units`]).
     pub strength: f32,
-    /// The doses it addressed (volume, J), in entry order.
-    pub doses: Vec<(Entity, f32)>,
+    /// The boxes it dosed, in entry order.
+    pub doses: Vec<RayDose>,
+}
+
+/// The game's damage model: one box a direction of a field dosed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayDose {
+    pub volume: Entity,
+    /// J.
+    pub energy: f32,
+    /// Metres of flight from where the direction was thrown to where it entered the box.
+    pub along: f32,
+}
+
+impl RayDose {
+    /// `dose` as a field's direction left it.
+    fn of(dose: &mechanism::Dose) -> Self {
+        let mechanism::DoseSource::Field { along } = dose.source else {
+            panic!("the game's damage model: a field's direction leaves field doses alone");
+        };
+        Self {
+            volume: dose.address,
+            energy: dose.amount,
+            along,
+        }
+    }
 }
 
 /// The game's damage model: one emitted spall field, with its origin, axis, descriptor, total
@@ -1948,7 +1972,6 @@ pub struct ImpactMarker;
 /// materials or `Visibility`. Client roots dress them through [`view::plugin`].
 pub fn sim_plugin(app: &mut App) {
     // Validate the game's damage-model laws, pools and field units before play.
-    spall_cone::ConeShape::shipped();
     spall_cone::ConeLaw::shipped();
     spall_cone::cone_unit();
     spall_cone::BurstFields::shipped();
@@ -4299,11 +4322,7 @@ fn walk_field(
         );
         let ray = walked.unwrap_or_else(|error| error.panic());
         dose.add_field(&ray.doses, throw.unit);
-        let doses = ray
-            .doses
-            .iter()
-            .map(|dose| (dose.address, dose.amount))
-            .collect();
+        let doses = ray.doses.iter().map(RayDose::of).collect();
         rays.push(SpallRay {
             direction: ray_dir,
             end: ray.end,
@@ -4405,14 +4424,14 @@ impl<'a> ConeThrows<'a> {
                 let taken = entered.map(|address| mechanism::Dose {
                     address,
                     amount: source.emitted,
-                    source: mechanism::DoseSource::Field,
+                    source: mechanism::DoseSource::Field { along: 0.0 },
                 });
                 dose.add_field(taken.as_slice(), throw.unit);
                 let ray = SpallRay {
                     direction,
                     end: source.position,
                     strength: strength * spall_cone::EMITTED_SHARE,
-                    doses: (taken.iter().map(|dose| (dose.address, dose.amount))).collect(),
+                    doses: taken.iter().map(RayDose::of).collect(),
                 };
                 let inside = world.holding_box(tank, source.position);
                 (direction, inside.map(|bounds| bounds.tank()), vec![ray])
@@ -4755,7 +4774,7 @@ mod tests {
         let field = |amount| Dose {
             address: target,
             amount,
-            source: DoseSource::Field,
+            source: DoseSource::Field { along: 0.0 },
         };
         let points = |fields: &[Dose], lines: &[f32], shocks: &[f32], chords: &[f32]| -> u32 {
             let mut shot = ShotDose::default();
@@ -4840,7 +4859,7 @@ mod tests {
                     .map(|&amount| mechanism::Dose {
                         address: station,
                         amount,
-                        source: mechanism::DoseSource::Field,
+                        source: mechanism::DoseSource::Field { along: 0.0 },
                     })
                     .collect();
                 shot.add_field(&field, fixture);

@@ -234,3 +234,59 @@ eye misses the wide cone of a whole plate in the folded picture.
 | max | 94 / 91 | 108 / 111 | 121 / 129 | 608 / 576 |
 | error of a crew-sized ball's dose, HP rms, 0.5 m | 13 / 11 | 9 / 8 | 7 / 7 | 28 / 35 |
 | 1 m, 2 m | 12 / 10, 8 / 7 | 8 / 7, 6 / 5 | 6 / 6, 5 / 4 | 19 / 20, 8 / 8 |
+
+## As built, 2026-12-30 and 31
+
+The law is way B as accepted, 5 HP a direction. MEASURED below: the game's own march on a hosted machine, one round every
+0.1 m over both tanks from three sides, both rounds, 10,413 hits, the old law beside the new in the same run.
+
+**Three things differ from the page above.**
+
+- A dosed box records *when* the first debris reached it, not which exit and how far: the picture needs only the moment.
+- The picture folds until as many groups are left as it draws beside a burst's field: seven with one, eight without.
+- An exit is about 12 B on the wire, not 9: its energy goes as it is, and its place is told from the exit before it.
+
+**Price** (mean / p99 / worst; the least of three timings a hit on the EPYC 7763, of two on the 9V45).
+
+| | directions a shot | ms a hit, EPYC 7763 | ms a hit, EPYC 9V45 |
+|---|---|---|---|
+| all, new | 50 / 116 / 155 | 3.88 / 16.4 / 49.9 | 2.26 / 9.6 / 29.3 |
+| all, old | 94 / 416 / 896 | 4.49 / 22.1 / 49.1 | 2.48 / 12.3 / 27.5 |
+| running gear, new | 60 / 131 / 152 | 5.15 / 18.2 / 20.7 | 3.01 / 10.7 / 12.1 |
+| running gear, old | 156 / 576 / 768 | 6.61 / 27.4 / 34.6 | 3.67 / 15.3 / 19.5 |
+
+Over one step of 31 ms: 3 hits, 14 before, on the slower machine, none on the faster. All three are the Tiger's engine-deck
+grille, which the law does not touch (#636).
+
+**Wrong if (1), light exits bunch: they do not.** Against forty times as many directions, by HP, rms, new and (old): crew
+stations 4.8 (9.3) with a burst, 3.7 (3.2) without; other parts 5.0 (13.2) and 2.4 (8.1). Sums are unbiased. Independent
+throws of 5 HP would give a crew station up to 6.6 (DERIVED). Stowed shells, the pool the bound is read from (10 HP, so
+two directions fall just short and three empty it): 15,667 emptied in all where the fine cast empties 15,318, 2.3 % too
+many; the old law was 8.6 % over.
+
+**Accepted by the orchestrator:** a crew station hit without a burst is a little coarser than before. The median error is
+1.6 HP instead of 0.8, and 50 instead of 29 of 355 doses of 1 HP or more are missed. A cure would be more directions.
+
+**What moved.** 49 % of the hits change some dose by half an HP or more; 144 crew stations are newly out, 157 no longer. The
+bursts are the same 6,857 and none moved.
+
+**A longer first corridor (#627)** was priced on this law and turned down: 16 m moves a dose in 7 of 10,413 hits, no crew
+station's outcome, and puts 129 instead of 3 hits over a step.
+
+## What is left
+
+- **#636, the engine-deck grille:** up to 50 ms for one hit, with one cone and one burst. Nobody has profiled it by part:
+  the search for faces, the crossing, the debris, the burst.
+- **#630, flight and plate together:** wants a paper first. Drag from the flight nose with its own measured curve, the plate
+  law from fired series, both rounds and the Pzgr. 40 checked against printed tables. Every range changes, so it goes to
+  the owner before a build.
+
+**Traps for whoever goes on**
+
+- A direction's HP bound is read from `box_classes.ron`; a smaller class pool there makes every hit dearer.
+- The 4 HP machine-gun barrels stay outside the bound: one fragment may put one out of action.
+- The sequence runs through the shot, not the exit. Started again at each exit, light exits all throw the same way.
+- A step into a body in contact is a dose and no exit: a reader of the record who counts exits does not see it.
+- The number of pictured fields is the shader's. A rule that reads it in the damage, the record or the wire is a fault.
+- The directions take their roots, sines and cosines from `libm`: the standard library's differ in the last bits from
+  one machine to another.

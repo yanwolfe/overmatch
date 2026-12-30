@@ -2225,7 +2225,7 @@ fn a_perforation_charges_every_entity_for_its_own_material() {
     assert!((crew.line_chord().unwrap() - 0.3).abs() < 1.0e-3);
     let cost = |dose: &Dose| match dose.source {
         DoseSource::Line { cost, .. } => cost,
-        DoseSource::Field => panic!("a line dose"),
+        DoseSource::Field { .. } => panic!("a line dose"),
     };
     assert!(
         (cost(crew) - 3.0).abs() < 0.05,
@@ -3637,7 +3637,7 @@ fn the_mechanism_matches_the_scalar_law_on_reference_steel() {
             .map(|line| &line.dose)
             .map(|deposit| match deposit.source {
                 DoseSource::Line { chord, cost } => (deposit.address, (chord as f64, cost as f64)),
-                DoseSource::Field => panic!("case {case}: a field dose on the line"),
+                DoseSource::Field { .. } => panic!("case {case}: a field dose on the line"),
             })
             .collect();
         assert_eq!(

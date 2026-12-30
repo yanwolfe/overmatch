@@ -2110,7 +2110,11 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
             direction: Dir3::NEG_Z,
             end: z(3.5),
             strength: cone,
-            doses: vec![(ammo, cone)],
+            doses: vec![RayDose {
+                volume: ammo,
+                energy: cone,
+                along: 0.5,
+            }],
         }],
     }];
     let struck = StruckTank::recorded(
@@ -2147,9 +2151,12 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
         panic!("one consequence: {:?}", report.consequences);
     };
     assert_eq!(cookoff.state, ConsequenceState::Cookoff);
+    let thrown = report.spall[0].t;
+    let speed = crate::damage_cam::debris_speed(&report.path, thrown);
     assert_eq!(
-        cookoff.t, report.spall[0].t,
-        "the cone's dose emptied the drained pool"
+        cookoff.t,
+        crate::damage_cam::arrival(thrown, 0.5, speed),
+        "the debris emptied the drained pool where it arrived"
     );
     // The line enters the box 1 m past the mark's entrance, at full speed.
     let entrance = report

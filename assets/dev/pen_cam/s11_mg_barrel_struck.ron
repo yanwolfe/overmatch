@@ -65,6 +65,7 @@
             field: 0.0,
             taken: 1103,
             entered: Some((0.5790005, 1.6054864, -2.3500004)),
+            field_at: None,
         ),
     ],
     consequences: [],

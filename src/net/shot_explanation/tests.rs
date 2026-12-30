@@ -144,11 +144,10 @@ fn stored(client: &App) -> Vec<ShotExplanation> {
 fn each_explanation_reaches_only_its_recipient() {
     let _udp = lock_real_udp_test();
     let mut report = report("s1_through_crew");
-    // Fixture: the record's cone repeated, so the struck player's explanation spans more than one
-    // transport fragment; a one-cone record at the shipped direction count fits in one (MEASURED
-    // in `damage_cam::wire`).
-    let cone = report.spall[0].clone();
-    report.spall.extend(std::iter::repeat_n(cone, 3));
+    // Fixture: a line's exit repeated, so the struck player's explanation spans more than one
+    // transport fragment.
+    let exit = report.spall[0];
+    report.spall.extend(std::iter::repeat_n(exit, 200));
     let vocabulary = vocabulary(&report);
     let struck = TankLife {
         combatant: STRUCK,

@@ -1,8 +1,8 @@
-//! The game's damage model: the spall cone's shape — its axis rule and the directions it is sampled by —, the field law
-//! that weights those directions and sets the cone's half-angle ([`FieldDescriptor`]), the cone's
+//! The game's damage model: how an exit throws its debris ([`ConeLaw`]), the field law and the strata a
+//! field is sampled by ([`FieldDescriptor`], [`ConeShape`]), the cone's
 //! HP-per-joule unit ([`cone_unit`]), and a burst's field data ([`BurstFields`]), read from
 //! `assets/ballistics/spall_cone.ron`.
-//! The law the shape serves — strength, profile, shadowing, dose — is design doc §5
+//! The law these serve — strength, profile, shadowing, dose — is design doc §5
 //! (`.agents/docs/design/armor-penetration-and-damage.md`); the throw that applies it is
 //! `ConeThrows` in the parent module, and test instruments may override the loaded law.
 //!
@@ -99,7 +99,7 @@ impl FieldLaw {
 }
 
 /// A field's law and its one shape number: what a record and the wire carry per cone. With the
-/// shot vocabulary's [`ConeShape`] it rebuilds the cone's directions and weights
+/// shot vocabulary's [`ConeShape`] it rebuilds a burst's directions and weights
 /// ([`ConeShape::spread`]).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct FieldDescriptor {
@@ -334,7 +334,6 @@ pub(crate) enum AxisRule {
 #[serde(deny_unknown_fields)]
 struct ShapeFile {
     axis: Sourced<AxisRule>,
-    directions: Sourced<usize>,
     most_of_a_pool: Sourced<f64>,
     cone_debris_energy_share: Sourced<f32>,
     cone_emitted_hp_per_joule: Sourced<f64>,
@@ -383,8 +382,9 @@ impl BurstFields {
         })
     }
 
-    /// The shipped burst fields, parsed once. Panics on a malformed file, as
-    /// [`ConeShape::shipped`] does; [`super::sim_plugin`] reads them while the app is built.
+    /// The shipped burst fields, parsed once. Panics on a malformed file: a broken authored contract
+    /// is a build defect, as for the substance registry. [`super::sim_plugin`] reads them while the
+    /// app is built, never at the first throw.
     pub(crate) fn shipped() -> &'static Self {
         static FIELDS: std::sync::LazyLock<BurstFields> = std::sync::LazyLock::new(|| {
             crate::provenance::shipped("assets/ballistics/spall_cone.ron", || {
@@ -459,7 +459,7 @@ impl ConeLaw {
         })
     }
 
-    /// The shipped law, parsed once. Panics on a malformed file, as [`ConeShape::shipped`] does;
+    /// The shipped law, parsed once. Panics on a malformed file, as [`BurstFields::shipped`] does;
     /// [`super::sim_plugin`] reads it while the app is built.
     pub(crate) fn shipped() -> &'static Self {
         static LAW: std::sync::LazyLock<ConeLaw> = std::sync::LazyLock::new(|| {
@@ -627,7 +627,7 @@ pub(crate) fn field_strength(energy: f32) -> f32 {
     energy / EMITTED_SHARE
 }
 
-/// One direction of a cone in the cone's own frame: `cos θ`, the two lateral components
+/// One direction of a field in the field's own frame: `cos θ`, the two lateral components
 /// `sin θ cos φ` and `sin θ sin φ`, and its law weight `f`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Stratum {
@@ -643,7 +643,7 @@ pub(crate) struct ConeShape {
     azimuths: Vec<(f64, f64)>,
 }
 
-/// One cone's directions and weights: a [`ConeShape`]'s strata under a [`FieldDescriptor`].
+/// One field's directions and weights: a [`ConeShape`]'s strata under a [`FieldDescriptor`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Spread {
     field: FieldDescriptor,
@@ -674,32 +674,6 @@ impl ConeShape {
             })
             .collect();
         Ok(Self { azimuths })
-    }
-
-    /// Parse and validate a shape file.
-    pub(crate) fn from_ron(text: &str) -> Result<Self, String> {
-        let file: ShapeFile = ron::de::from_str(text).map_err(|err| err.to_string())?;
-        Self::new(file.directions.0)
-    }
-
-    /// The shipped shape sampled by `directions` strata in place of its own count: a foreign shape
-    /// for the wire's tests.
-    #[cfg(test)]
-    pub(crate) fn shipped_at(directions: usize) -> Self {
-        Self::new(directions).expect("a shape validates at any fixture count")
-    }
-
-    /// The shipped shape, parsed once. Panics on a malformed file: a broken authored contract is a
-    /// build defect, as for the substance registry. [`super::sim_plugin`] calls this while the app
-    /// is built, so the file is parsed and validated at startup, never at the first throw.
-    pub(crate) fn shipped() -> &'static Self {
-        static SHAPE: std::sync::LazyLock<ConeShape> = std::sync::LazyLock::new(|| {
-            crate::provenance::shipped("assets/ballistics/spall_cone.ron", || {
-                ConeShape::from_ron(SPALL_CONE_RON)
-            })
-            .unwrap_or_else(|err| panic!("spall cone: embedded spall_cone.ron is unusable: {err}"))
-        });
-        &SHAPE
     }
 
     /// N.
@@ -906,8 +880,7 @@ mod tests {
     /// A fixture shape file whose first fields are `fields`, its cone's HP-per-joule unit 0.5.
     fn file(fields: &str) -> String {
         format!(
-            r#"({fields}, directions: (24, Fixture("fixture")),
-            most_of_a_pool: (0.5, Fixture("fixture")),
+            r#"({fields}, most_of_a_pool: (0.5, Fixture("fixture")),
             cone_debris_energy_share: (1.0, Fixture("fixture")),
             cone_emitted_hp_per_joule: (0.5, Fixture("fixture")), {BURST})"#
         )
@@ -920,14 +893,13 @@ mod tests {
     /// A fixture shape file whose burst block's fields are `fields`, its cone's HP-per-joule unit 0.5.
     fn burst_file(fields: &str) -> String {
         format!(
-            r#"(axis: (ExitDirection, Fixture("fixture")), directions: (24, Fixture("fixture")),
-            most_of_a_pool: (0.5, Fixture("fixture")),
+            r#"(axis: (ExitDirection, Fixture("fixture")), most_of_a_pool: (0.5, Fixture("fixture")),
             cone_debris_energy_share: (1.0, Fixture("fixture")),
             cone_emitted_hp_per_joule: (0.5, Fixture("fixture")), burst: ({fields}))"#
         )
     }
 
-    /// A shape outside its domain is refused at parse, and so is a slot the shape does not declare:
+    /// A shape outside its domain is refused, and so is a slot the file does not declare:
     /// the half-angle is the exit material's, the profile the law's and a direction's passage
     /// through what it meets the resolver's, so a file that authors any of them is refused rather
     /// than read past.
@@ -935,7 +907,7 @@ mod tests {
     fn a_shape_outside_the_domain_is_refused() {
         assert!(ConeShape::new(0).is_err());
         assert!(ConeShape::new(MAX_DIRECTIONS + 1).is_err());
-        assert!(ConeShape::from_ron(&file(r#"axis: (ExitDirection, Fixture("fixture"))"#)).is_ok());
+        assert!(cone_unit_from_ron(&file(r#"axis: (ExitDirection, Fixture("fixture"))"#)).is_ok());
         for undeclared in [
             r#"axis: (ExitDirection, Fixture("fixture")), half_angle_deg: (25.0, Fixture("fixture"))"#,
             r#"axis: (ExitDirection, Fixture("fixture")), profile: (Flat, Fixture("fixture"))"#,
@@ -943,7 +915,7 @@ mod tests {
             r#"axis: (ExitDirection, Fixture("fixture")), passage: (Partial, Fixture("fixture"))"#,
         ] {
             assert!(
-                ConeShape::from_ron(&file(undeclared)).is_err(),
+                cone_unit_from_ron(&file(undeclared)).is_err(),
                 "an unknown field is refused: {undeclared}"
             );
         }
@@ -954,7 +926,6 @@ mod tests {
     #[test]
     fn a_shape_value_without_provenance_is_refused() {
         let sourced = file(r#"axis: (ExitDirection, Fixture("fixture"))"#);
-        assert!(ConeShape::from_ron(&sourced).is_ok());
         assert!(BurstFields::from_ron(&sourced).is_ok());
         assert_eq!(cone_unit_from_ron(&sourced), Ok(FieldUnit(0.5)));
         for (value, bare) in [
@@ -962,7 +933,6 @@ mod tests {
                 r#"axis: (ExitDirection, Fixture("fixture"))"#,
                 "axis: ExitDirection",
             ),
-            (r#"directions: (24, Fixture("fixture"))"#, "directions: 24"),
             (
                 r#"cone_emitted_hp_per_joule: (0.5, Fixture("fixture"))"#,
                 "cone_emitted_hp_per_joule: 0.5",
@@ -982,8 +952,6 @@ mod tests {
         ] {
             let bare = sourced.replacen(value, bare, 1);
             assert_ne!(bare, sourced, "{value}");
-            let error = ConeShape::from_ron(&bare).expect_err(&bare);
-            assert!(error.contains("provenance"), "{bare}: {error}");
             let error = cone_unit_from_ron(&bare).expect_err(&bare);
             assert!(error.contains("provenance"), "{bare}: {error}");
             let error = BurstFields::from_ron(&bare).expect_err(&bare);
@@ -1209,8 +1177,7 @@ mod tests {
     /// `cone` HP per joule lost, and whose burst unit is `burst`.
     fn units_file(share: f32, cone: f64, burst: f64) -> String {
         format!(
-            r#"(axis: (ExitDirection, Fixture("fixture")), directions: (24, Fixture("fixture")),
-            most_of_a_pool: (0.5, Fixture("fixture")),
+            r#"(axis: (ExitDirection, Fixture("fixture")), most_of_a_pool: (0.5, Fixture("fixture")),
             cone_debris_energy_share: ({share:?}, Fixture("fixture")),
             cone_emitted_hp_per_joule: ({cone}, Fixture("fixture")),
             burst: (emitted_hp_per_joule: ({burst}, Fixture("fixture")),
@@ -1649,7 +1616,7 @@ mod tests {
         assert_eq!(along.axis(normal, oblique), oblique);
     }
 
-    /// The game's damage-model clients rebuild field directions in `damage_cam::wire::decode_cone`;
+    /// The game's damage-model clients rebuild field directions in `damage_cam::wire::decode_field`;
     /// the directions and weights must be the same bits on every target: pinned raw IEEE bits of a
     /// few directions for two fixture axes, in [`PINNED_BITS_PATH`]. MEASURED on macOS arm64; a red
     /// run on another target means the generator is not reproducible there. `OVERMATCH_BLESS=1`

@@ -1627,7 +1627,7 @@ fn a_box_dose_is_stable_under_resolution() {
     let cap_dose =
         |radius: f64| f64::from(strength) / 4.0 * (1.0 - d / (d * d + radius * radius).sqrt());
     let geometric_error = (exact - cap_dose(a)).max(cap_dose(2.0f64.sqrt() * a) - exact);
-    for n in [96, 384, 1536, ConeShape::shipped().directions_count()] {
+    for n in [32, 96, 384, 1536] {
         let dose = field_doses_of(&mut app, &boxes, FieldDescriptor::ball(0.0), strength, n)[0];
         // DERIVED: one boundary stratum plus f32 direction/weight/dose rounding slack.
         let allowance = geometric_error
@@ -2117,6 +2117,12 @@ fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
         .expect("the field system runs")
 }
 
+/// What a marched direction dealt, as [`doses_of`] reads a walked one.
+fn dealt(ray: &crate::ballistics::SpallRay) -> Vec<(Entity, f32)> {
+    let doses = ray.doses.iter();
+    doses.map(|dose| (dose.volume, dose.energy)).collect()
+}
+
 fn doses_of(ray: &FieldRay) -> Vec<(Entity, f32)> {
     ray.doses
         .iter()
@@ -2220,7 +2226,7 @@ fn a_field_thrown_inside_a_tank_box_ends_at_the_box() {
     };
     let (mut stopped, mut ended) = (0, 0);
     for (ray, walked) in cone.rays.iter().zip(&own) {
-        assert_eq!(ray.doses, doses_of(walked), "{:?}", ray.direction);
+        assert_eq!(dealt(ray), doses_of(walked), "{:?}", ray.direction);
         let local = turn.inverse() * walked.end;
         if local.cmpgt(lo + 1.0e-3).all() && local.cmplt(hi - 1.0e-3).all() {
             assert_eq!(ray.end, walked.end, "a stop inside the box moved");
@@ -2241,7 +2247,7 @@ fn a_field_thrown_inside_a_tank_box_ends_at_the_box() {
             ended += 1;
         }
     }
-    let thrown = || cone.rays.iter().map(|ray| ray.doses.clone());
+    let thrown = || cone.rays.iter().map(dealt);
     let walked = || open.iter().map(doses_of);
     for target in [tank.neighbour, tank.other] {
         assert_eq!(total(&mut thrown(), target), 0.0, "another body is dosed");
@@ -2275,12 +2281,12 @@ fn a_field_thrown_outside_a_tank_box_walks_the_open() {
     assert_eq!(cone.inside, None);
     for (ray, walked) in cone.rays.iter().zip(&open) {
         assert_eq!(ray.end, walked.end);
-        assert_eq!(ray.doses, doses_of(walked));
+        assert_eq!(dealt(ray), doses_of(walked));
     }
     assert!(
         cone.rays
             .iter()
-            .any(|ray| dose_to(&ray.doses, tank.other) > 0.0),
+            .any(|ray| dose_to(&dealt(ray), tank.other) > 0.0),
         "the fixture's other body lies in the cone"
     );
 }
@@ -2338,7 +2344,7 @@ fn a_nonzero_cone_always_records_its_hp_receivers() {
         for cone in &spall.cones {
             assert!(
                 (cone.rays.iter().flat_map(|ray| &ray.doses))
-                    .any(|(address, energy)| *address == receiver && *energy > 0.0),
+                    .any(|dose| dose.volume == receiver && dose.energy > 0.0),
                 "factor {factor}: the HP-bearing receiver keeps the field contribution"
             );
         }

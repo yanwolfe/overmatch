@@ -9,7 +9,8 @@ use crate::ballistics::pen_cam::{
     FixtureFired, FixtureVolume, Kind, LINE_FROM, THICK, THIN, fixture_fire, fixture_fire_with,
     plate,
 };
-use crate::ballistics::{ArmourMark, RoundBody, VolumeCrossing};
+use crate::ballistics::spall_cone::{AxisRule, ConeLaw, SpallLaw, cone_unit};
+use crate::ballistics::{ArmourMark, RayDose, RoundBody, SpallRay, VolumeCrossing};
 use crate::damage_cam::{BoxDose, RoundEnd, ShotVerdict};
 
 /// Fire the fixture 88 down the head-on line at `volumes`, all one tank's, with its wound rate set
@@ -36,8 +37,8 @@ fn cube(name: &'static str, side: f32, at: Vec3, kind: Kind) -> FixtureVolume {
 }
 
 /// Everything of the shot but the volumes named `witnesses`: the shell's path, end state, plates
-/// and bounces, every armour mark but the witness pass's, every spall direction's strength and
-/// reach, and every other box's dose and state. Debug renders every float to its shortest
+/// and bounces, every armour mark but the witness pass's, every field the shell threw with each
+/// direction's strength, reach and doses, and every other box's dose and state. Debug renders every float to its shortest
 /// round-trip digits, so equal renderings are equal bits.
 fn hard_world(fired: &FixtureFired, witnesses: &[&str]) -> String {
     let witness = |name: &str| witnesses.contains(&name);
@@ -45,11 +46,6 @@ fn hard_world(fired: &FixtureFired, witnesses: &[&str]) -> String {
     report.doses.retain(|dose| !witness(&dose.volume));
     report.components.retain(|state| !witness(&state.name));
     report.consequences.retain(|c| !witness(&c.volume));
-    for cone in &mut report.spall {
-        for fragment in &mut cone.fragments {
-            fragment.hits.retain(|hit| !witness(&hit.volume));
-        }
-    }
     let log: Vec<&ArmourMark> = fired
         .log
         .iter()
@@ -61,7 +57,7 @@ fn hard_world(fired: &FixtureFired, witnesses: &[&str]) -> String {
         report.plates,
         report.ricochets,
         report.path,
-        report.spall,
+        thrown(fired, witnesses),
         report.end,
         report.doses,
         report.components,
@@ -72,6 +68,22 @@ fn hard_world(fired: &FixtureFired, witnesses: &[&str]) -> String {
     )
 }
 
+/// Every field direction of the shell in march order, but for the doses to the volumes named
+/// `witnesses`: where it was thrown and ended, its strength and what it dosed.
+fn thrown(fired: &FixtureFired, witnesses: &[&str]) -> String {
+    let directions = fired.cones.iter().flat_map(|cone| {
+        cone.rays.iter().map(move |ray| {
+            let hard = |dose: &&RayDose| !witnesses.contains(&fired.names[&dose.volume].as_str());
+            let doses: Vec<&RayDose> = ray.doses.iter().filter(hard).collect();
+            format!(
+                "{:?} {:?} {} {doses:?}\n",
+                cone.origin, ray.end, ray.strength
+            )
+        })
+    });
+    directions.collect()
+}
+
 /// The record's dose to `name`, if any.
 fn dose<'a>(fired: &'a FixtureFired, name: &str) -> Option<&'a BoxDose> {
     fired.report.doses.iter().find(|dose| dose.volume == name)
@@ -79,15 +91,10 @@ fn dose<'a>(fired: &'a FixtureFired, name: &str) -> Option<&'a BoxDose> {
 
 /// Every spall direction's dose to `name`, in cone and direction order.
 fn fragment_doses(fired: &FixtureFired, name: &str) -> Vec<f32> {
-    fired
-        .report
-        .spall
-        .iter()
-        .flat_map(|cone| &cone.fragments)
-        .flat_map(|fragment| &fragment.hits)
-        .filter(|hit| hit.volume == name)
-        .map(|hit| hit.damage)
-        .collect()
+    let rays = fired.cones.iter().flat_map(|cone| &cone.rays);
+    let doses = rays.flat_map(|ray| &ray.doses);
+    let doses = doses.filter(|dose| fired.names[&dose.volume] == name);
+    doses.map(|dose| dose.energy).collect()
 }
 
 /// The witness pass's crossings of `name`, one per [`ArmourMark::Wound`] that met it.
@@ -421,8 +428,8 @@ fn a_witness_struck_alone_has_a_report() {
     }
 }
 
-/// The wall case: a cone born inside a witness (a crewman pressed against the plate's inner face)
-/// doses it from the cone's origin, every direction its full thrown share.
+/// The wall case: debris born inside a witness (a crewman pressed against the plate's inner face)
+/// doses it from where it was thrown, every direction of every line's cone its full thrown share.
 #[test]
 fn a_cone_born_inside_a_witness_doses_it_from_its_origin() {
     // The crewman overlaps the plate by 0.1 m, so the plate's exit lies inside it (fixture
@@ -441,24 +448,18 @@ fn a_cone_born_inside_a_witness_doses_it_from_its_origin() {
         ],
         WOUND,
     );
-    assert_eq!(
-        fired.report.spall.len(),
-        1,
-        "the front plate's exit throws one cone"
-    );
-    let cone = &fired.report.spall[0];
-    let weight = 1.0 / cone.fragments.len() as f32;
-    for fragment in &cone.fragments {
-        let hit = fragment
-            .hits
-            .iter()
-            .find(|hit| hit.volume == "crewman")
-            .expect("every direction enters the witness at its origin");
-        assert_eq!(
-            hit.damage,
-            (fragment.strength as f64 * weight as f64) as f32,
-            "the direction's whole share"
-        );
+    assert!(!fired.cones.is_empty(), "the front plate's exits throw");
+    for cone in &fired.cones {
+        for ray in &cone.rays {
+            let dose = (ray.doses.iter())
+                .find(|dose| fired.names[&dose.volume] == "crewman")
+                .expect("every direction enters the witness at its origin");
+            assert_eq!(
+                dose.energy,
+                (ray.strength as f64 * cone.ray_share() as f64) as f32,
+                "the direction's whole share"
+            );
+        }
     }
 }
 
@@ -482,19 +483,22 @@ fn a_witness_takes_the_strength_that_reaches_it() {
             ));
         }
         volumes.extend([crewman(kind), plate("rear", THICK, -3.0, Kind::Main)]);
-        fire_square(&volumes, FIXTURE_88, SPEED_88, WOUND, |_| {})
+        // A tenth of an HP a direction: some hundreds of them (fixture data).
+        let most = 0.1 / cone_unit().hp_per_joule();
+        fire_square(&volumes, FIXTURE_88, SPEED_88, WOUND, |app| {
+            app.insert_resource(SpallLaw(ConeLaw::fixture(AxisRule::ExitDirection, most)));
+        })
     };
+    // Of the front plate's exits alone: a hard box in the crewman's place throws its own.
     let cone_doses = |fired: &FixtureFired| -> Vec<(Option<f32>, Option<f32>)> {
-        fired.report.spall[0]
-            .fragments
-            .iter()
-            .map(|fragment| {
+        let front = fired.cones.iter().filter(|cone| cone.origin.z > -THIN);
+        front
+            .flat_map(|cone| &cone.rays)
+            .map(|ray| {
                 let find = |name: &str| {
-                    fragment
-                        .hits
-                        .iter()
-                        .find(|hit| hit.volume == name)
-                        .map(|hit| hit.damage)
+                    let mut doses = ray.doses.iter();
+                    let dose = doses.find(|dose| fired.names[&dose.volume] == name);
+                    dose.map(|dose| dose.energy)
                 };
                 (find("crewman"), find("module"))
             })
@@ -613,29 +617,24 @@ fn a_direction_with_no_hard_body_ahead_reaches_the_horizon() {
     // The spall and the hard log; the record's path and end go on through a witness the shell
     // meets after its last hard body.
     let spall = |fired: &FixtureFired| {
-        let mut spall = fired.report.spall.clone();
-        for fragment in spall.iter_mut().flat_map(|cone| &mut cone.fragments) {
-            fragment.hits.retain(|hit| hit.volume != "crewman");
-        }
         let log: Vec<&ArmourMark> = fired
             .log
             .iter()
             .filter(|mark| !matches!(mark, ArmourMark::Wound { .. }))
             .collect();
-        format!("{spall:?}\n{log:?}")
+        format!("{}\n{log:?}", thrown(fired, &["crewman"]))
     };
     assert_eq!(spall(&with), spall(&alone));
     assert!(
         dose(&with, "crewman").is_some_and(|dose| dose.field > 0.0),
         "the field reaches the witness"
     );
-    let cone = &alone.report.spall[0];
-    let origin = Vec3::from(cone.origin);
     // The union of the plate's and the wall's bounds lies at least 1.5 m ahead of the plate's exit
     // in every forward direction (DERIVED from the fixture geometry).
-    for fragment in &cone.fragments {
-        let reach = Vec3::from(fragment.end).distance(origin);
-        assert!(reach > 1.0, "{reach} from {origin}");
+    let front = alone.cones.iter().filter(|cone| cone.origin.z > -THIN);
+    let rays = front.flat_map(|cone| cone.rays.iter().map(|ray| (cone.origin, ray)));
+    for (origin, SpallRay { end, .. }) in rays {
+        assert!(end.distance(origin) > 1.0, "{end} from {origin}");
     }
 }
 

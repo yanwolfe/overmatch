@@ -201,7 +201,10 @@ fn assert_round_trip(name: &str, decoded: &PenetrationReport, recorded: &Penetra
 
     assert_eq!(decoded.spall.len(), recorded.spall.len(), "{name}");
     for (d, r) in decoded.spall.iter().zip(&recorded.spall) {
-        assert_field(name, d, r);
+        assert_time(name, d.t, r.t);
+        assert_point(name, d.origin, r.origin);
+        assert_direction(name, d.axis, r.axis);
+        assert_eq!((d.ratio, d.energy), (r.ratio, r.energy), "{name}");
     }
 
     assert_eq!(decoded.burst.is_some(), recorded.burst.is_some(), "{name}");
@@ -214,8 +217,8 @@ fn assert_round_trip(name: &str, decoded: &PenetrationReport, recorded: &Penetra
             "{name}"
         );
         assert_eq!(d.field.is_some(), r.field.is_some(), "{name}");
-        if let (Some(d), Some(r)) = (&d.field, &r.field) {
-            assert_field(name, d, r);
+        if let (Some(df), Some(rf)) = (&d.field, &r.field) {
+            assert_field(name, (d.point, df), (r.point, rf));
         }
     }
 
@@ -234,6 +237,10 @@ fn assert_round_trip(name: &str, decoded: &PenetrationReport, recorded: &Penetra
         assert_eq!(d.entered.is_some(), r.entered.is_some(), "{name}");
         if let (Some(de), Some(re)) = (d.entered, r.entered) {
             assert_point(name, de, re);
+        }
+        assert_eq!(d.field_at.is_some(), r.field_at.is_some(), "{name}");
+        if let (Some(d), Some(r)) = (d.field_at, r.field_at) {
+            assert_time(name, d, r);
         }
     }
 
@@ -254,19 +261,21 @@ fn assert_round_trip(name: &str, decoded: &PenetrationReport, recorded: &Penetra
     assert_eq!(decoded.components, recorded.components, "{name}");
 }
 
-/// One field, a spall cone or a burst's: as decoded against as recorded.
-fn assert_field(name: &str, d: &SpallCone, r: &SpallCone) {
-    assert_time(name, d.t, r.t);
-    assert_point(name, d.origin, r.origin);
+/// A burst's field beside the point it was thrown from: as decoded against as recorded.
+fn assert_field(
+    name: &str,
+    (d_point, d): ([f32; 3], &BurstField),
+    (r_point, r): ([f32; 3], &BurstField),
+) {
     assert_direction(name, d.axis, r.axis);
     assert_eq!(
-        (d.field, d.half_angle_deg, d.strength, d.fragments.len()),
-        (r.field, r.half_angle_deg, r.strength, r.fragments.len()),
+        (d.field, d.strength, d.fragments.len()),
+        (r.field, r.strength, r.fragments.len()),
         "{name}"
     );
-    let (d_origin, r_origin) = (Vec3::from(d.origin), Vec3::from(r.origin));
+    let (d_origin, r_origin) = (Vec3::from(d_point), Vec3::from(r_point));
     for (df, rf) in d.fragments.iter().zip(&r.fragments) {
-        assert_eq!((df.strength, &df.hits), (rf.strength, &rf.hits), "{name}");
+        assert_eq!(df.strength, rf.strength, "{name}");
         let reach = (Vec3::from(rf.end) - r_origin).length();
         let off = (Vec3::from(df.end) - Vec3::from(rf.end)).length();
         assert!(
@@ -296,18 +305,14 @@ fn every_recorded_scenario_round_trips() {
         let read: ShotExplanation = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(read, built.full, "{name}: postcard round trip");
 
-        let wire_fields = built.full.record.cones.iter().chain(
-            built
-                .full
-                .record
-                .burst
-                .iter()
-                .filter_map(|burst| burst.field.as_ref()),
-        );
-        for (wire, cone) in wire_fields.zip(report.fields()) {
-            let origin = Vec3::from(cone.origin);
+        let wire = built.full.record.burst.iter();
+        for (wire, burst) in wire.zip(&report.burst) {
+            let (Some(wire), Some(field)) = (&wire.field, &burst.field) else {
+                continue;
+            };
+            let origin = Vec3::from(burst.point);
             let mut overflow = wire.overflow.iter();
-            for (&reach, fragment) in wire.reaches.iter().zip(&cone.fragments) {
+            for (&reach, fragment) in wire.reaches.iter().zip(&field.fragments) {
                 let mm = if reach == REACH_OVERFLOW {
                     *overflow.next().unwrap()
                 } else {
@@ -373,141 +378,146 @@ fn the_shooter_learns_how_the_gun_stood_only_where_the_shot_met_it() {
     }
 }
 
+/// The first recorded scenario whose burst threw a field.
+fn with_a_burst(records: &[(String, PenetrationReport)]) -> &(String, PenetrationReport) {
+    let threw = |(_, report): &&(String, PenetrationReport)| {
+        (report.burst.as_ref()).is_some_and(|burst| burst.field.is_some())
+    };
+    records.iter().find(threw).expect("a recorded burst field")
+}
+
+/// The first recorded scenario whose lines threw debris.
+fn with_an_exit(records: &[(String, PenetrationReport)]) -> &(String, PenetrationReport) {
+    (records.iter())
+        .find(|(_, report)| !report.spall.is_empty())
+        .expect("a recorded scenario throws debris")
+}
+
 /// A reach past `u16` mm rides the overflow list and comes back to the millimetre.
 #[test]
 fn a_reach_past_u16_millimetres_overflows() {
     let records = records();
     let vocabulary = vocabulary(&records);
-    let (name, mut report) = records
-        .into_iter()
-        .find(|(_, report)| !report.spall.is_empty())
-        .expect("a recorded scenario throws a cone");
-    let cone = &mut report.spall[0];
-    let origin = Vec3::from(cone.origin);
-    let last = cone.fragments.len() - 1;
-    for (ray, far) in [(3, 70.0), (last, 4_000.25)] {
-        let span = Vec3::from(cone.fragments[ray].end) - origin;
-        cone.fragments[ray].end = (origin + span.normalize() * far).to_array();
-    }
-    let built = BuiltExplanation::build(&vocabulary, &recorded(&report)).unwrap();
-    assert_eq!(built.full.record.cones[0].overflow, [70_000, 4_000_250]);
-    let decoded = built.full.decode(&vocabulary).unwrap();
-    assert_round_trip(&name, &decoded, &report);
-}
-
-/// The first recorded scenario that throws a cone.
-fn with_a_cone(records: &[(String, PenetrationReport)]) -> &(String, PenetrationReport) {
-    records
-        .iter()
-        .find(|(_, report)| !report.spall.is_empty())
-        .expect("a recorded scenario throws a cone")
-}
-
-/// `report` with every cone thrown under `field` instead: each ray's direction and strength the
-/// shipped shape's spread by it about the cone's axis, its reach and hits kept.
-fn rethrown(report: &PenetrationReport, field: FieldDescriptor) -> PenetrationReport {
-    let spread = ConeShape::shipped().spread(field).unwrap();
+    let (name, report) = with_a_burst(&records);
     let mut report = report.clone();
-    for cone in &mut report.spall {
-        let origin = Vec3::from(cone.origin);
-        let axis = Dir3::new(Vec3::from(cone.axis)).unwrap();
-        cone.field = field;
-        cone.half_angle_deg = field.half_angle().to_degrees();
-        for (fragment, (direction, weight)) in
-            cone.fragments.iter_mut().zip(spread.directions(axis))
-        {
-            let reach = (Vec3::from(fragment.end) - origin).length();
-            fragment.end = (origin + Vec3::from(direction) * reach).to_array();
-            fragment.strength = cone.strength * weight;
+    let burst = report.burst.as_mut().unwrap();
+    let (origin, field) = (Vec3::from(burst.point), burst.field.as_mut().unwrap());
+    // The recorded reaches past the wire's short ones, which keep their place in the list.
+    let mut want = vec![];
+    let last = field.fragments.len() - 1;
+    for (ray, fragment) in field.fragments.iter_mut().enumerate() {
+        let span = Vec3::from(fragment.end) - origin;
+        let far = match ray {
+            3 => 70.0,
+            _ if ray == last => 4_000.25,
+            _ => span.length().min(60.0),
+        };
+        fragment.end = (origin + span.normalize() * far).to_array();
+        if far > 65.0 {
+            want.push((f64::from(far) * 1000.0) as u32);
         }
     }
-    report
+    let built = BuiltExplanation::build(&vocabulary, &recorded(&report)).unwrap();
+    let wire = built.full.record.burst.as_ref().unwrap();
+    assert_eq!(wire.field.as_ref().unwrap().overflow, want);
+    let decoded = built.full.decode(&vocabulary).unwrap();
+    assert_round_trip(name, &decoded, &report);
 }
 
-/// A cone's field rides the wire: thrown under a wide ratio (1.5, a 41.8° cone) and a narrow one
-/// (4, 14.5°), both fixture data, a cone comes back with its descriptor, its half-angle and every
-/// ray's strength to the bit, and its ray ends within the quanta. A decoder that spread the shape
-/// by any descriptor but the cone's own fails here.
+/// Every exit comes back at its own place, time and energy though the wire tells each from the one
+/// before it and the face it left once: exits of two faces taken in turn, one before contact and
+/// one behind the last, fixture data. A step the wire's range does not hold is refused on both
+/// sides, never wrapped.
 #[test]
-fn a_cone_of_any_ratio_round_trips() {
-    let records = records();
-    let vocabulary = vocabulary(&records);
-    let (name, report) = with_a_cone(&records);
-    for ratio in [1.5, 4.0] {
-        let field = FieldDescriptor::ball(ratio);
-        let report = rethrown(report, field);
-        let built = BuiltExplanation::build(&vocabulary, &recorded(&report))
-            .unwrap_or_else(|err| panic!("{name} at {ratio}: {err}"));
-        assert!(
-            built
-                .full
-                .record
-                .cones
-                .iter()
-                .all(|cone| cone.field == field)
-        );
-        let decoded = built.full.decode(&vocabulary).unwrap();
-        assert_round_trip(name, &decoded, &report);
+fn exits_told_from_one_another_come_back_each_its_own() {
+    let exit = |t: f32, x: f32, ratio: f32| SpallExit {
+        t,
+        origin: [x, 1.25, -0.5 * x],
+        axis: if ratio < 2.0 {
+            [0.0, 0.0, -1.0]
+        } else {
+            [0.6, 0.0, -0.8]
+        },
+        ratio,
+        energy: 1000.0 * ratio + x,
+    };
+    let exits = [
+        exit(-0.000_25, 0.031, 1.5),
+        exit(0.0, -0.019, 2.5),
+        exit(0.004_5, 3.75, 1.5),
+        exit(0.001, -2.0, 2.5),
+    ];
+    let wire = encode_spall(&exits).unwrap();
+    assert_eq!(wire.faces.len(), 2, "a face is told once");
+    for (d, r) in decode_spall(&wire).unwrap().iter().zip(&exits) {
+        assert_time("exit", d.t, r.t);
+        assert_point("exit", d.origin, r.origin);
+        assert_direction("exit", d.axis, r.axis);
+        assert_eq!((d.ratio, d.energy), (r.ratio, r.energy));
     }
+
+    let ends = [exit(0.0, -2.0e6, 1.5), exit(0.0, 2.0e6, 1.5)];
+    assert!(encode_spall(&ends[..1]).is_ok(), "either end alone is told");
+    assert!(encode_spall(&ends).is_err());
+    let mut hostile = wire.clone();
+    hostile.exits[1].t = i32::MIN;
+    assert!(decode_spall(&hostile).is_err(), "a time past the range");
+    let mut hostile = wire;
+    hostile.exits[0].face = 2;
+    assert!(decode_spall(&hostile).is_err(), "a face the spall has not");
 }
 
-/// A cone its law did not throw is refused both ways. The encoder refuses a ray's strength one ulp
-/// off `S·f_k`, a half-angle not its descriptor's, a ratio outside the law's domain, and strengths
-/// thrown under one ratio carried with another's descriptor; the decoder refuses a cone whose
-/// ratio is outside the domain. Each would hand the client rays the authority never threw.
+/// A record off the game's damage model is refused both ways, or the client would draw debris and a
+/// field the authority never threw: an exit whose ratio is outside the ball's domain or whose
+/// energy is negative, and a burst's ray one ulp off its weight or a ratio outside the ring's domain.
 #[test]
-fn a_cone_off_its_law_is_refused() {
+fn a_field_off_its_law_is_refused() {
     let records = records();
     let vocabulary = vocabulary(&records);
-    let (_, report) = with_a_cone(&records);
-    let built = BuiltExplanation::build(&vocabulary, &recorded(report)).unwrap();
-    let spoilers: [fn(&mut SpallCone); 4] = [
-        |cone| {
-            let strength = &mut cone.fragments[5].strength;
+    let builds = |report: &PenetrationReport| {
+        BuiltExplanation::build(&vocabulary, &recorded(report)).map(|built| built.full)
+    };
+    let (_, exited) = with_an_exit(&records);
+    let exits: [fn(&mut SpallExit); 2] = [|exit| exit.ratio = -0.5, |exit| exit.energy = -1.0];
+    for (index, spoil) in exits.into_iter().enumerate() {
+        let mut report = exited.clone();
+        spoil(&mut report.spall[0]);
+        assert!(builds(&report).is_err(), "an exit, spoiler {index}");
+    }
+    let mut explanation = builds(exited).unwrap();
+    explanation.record.spall.faces[0].1 = -0.5;
+    assert!(explanation.decode(&vocabulary).is_err());
+
+    let (_, burst) = with_a_burst(&records);
+    let fields: [fn(&mut BurstField); 2] = [
+        |field| {
+            let strength = &mut field.fragments[5].strength;
             *strength = f32::from_bits(strength.to_bits() + 1);
         },
-        |cone| cone.half_angle_deg += 0.01,
-        |cone| cone.field.ratio = -0.5,
-        |cone| {
-            cone.field.ratio *= 1.01;
-            cone.half_angle_deg = cone.field.half_angle().to_degrees();
-        },
+        |field| field.field.ratio = -0.5,
     ];
-    for (index, spoil) in spoilers.into_iter().enumerate() {
-        let mut report = report.clone();
-        spoil(&mut report.spall[0]);
-        assert!(
-            BuiltExplanation::build(&vocabulary, &recorded(&report)).is_err(),
-            "spoiler {index}"
-        );
+    for (index, spoil) in fields.into_iter().enumerate() {
+        let mut report = burst.clone();
+        spoil(report.burst.as_mut().unwrap().field.as_mut().unwrap());
+        assert!(builds(&report).is_err(), "a burst, spoiler {index}");
     }
-    let mut explanation = built.full;
-    assert!(explanation.decode(&vocabulary).is_ok());
-    explanation.record.cones[0].field.ratio = -0.5;
+    let mut explanation = builds(burst).unwrap();
+    let wire = explanation.record.burst.as_mut().unwrap();
+    wire.field.as_mut().unwrap().field.ratio = -0.5;
     assert!(explanation.decode(&vocabulary).is_err());
 }
 
 /// In the game's damage model every burst field is a ring. Reweighting a recorded burst with
-/// a valid ball descriptor must not let the authority encode the retired option; ordinary plate
-/// cones still use that law. The pen cam relies on the codec enforcing the cause's law as well as
-/// each ray's weight.
+/// a valid ball descriptor must not let the authority encode the retired option. The pen cam
+/// relies on the codec enforcing the cause's law as well as each ray's weight.
 #[test]
 fn a_burst_ball_is_refused_by_the_encoder() {
     let records = records();
     let vocabulary = vocabulary(&records);
-    let (_, report) = records
-        .iter()
-        .find(|(_, report)| {
-            report
-                .burst
-                .as_ref()
-                .is_some_and(|burst| burst.field.is_some())
-        })
-        .expect("a recorded burst field");
+    let (_, report) = with_a_burst(&records);
     let mut report = report.clone();
     let cone = report.burst.as_mut().unwrap().field.as_mut().unwrap();
     cone.field = FieldDescriptor::ball(cone.field.ratio);
-    cone.half_angle_deg = cone.field.half_angle().to_degrees();
     let spread = vocabulary.burst.shape().spread(cone.field).unwrap();
     for (fragment, [.., weight]) in cone.fragments.iter_mut().zip(spread.strata()) {
         fragment.strength = cone.strength * weight;
@@ -524,15 +534,7 @@ fn a_burst_ball_is_refused_by_the_encoder() {
 fn a_burst_ball_is_refused_by_the_decoder() {
     let records = records();
     let vocabulary = vocabulary(&records);
-    let (_, report) = records
-        .iter()
-        .find(|(_, report)| {
-            report
-                .burst
-                .as_ref()
-                .is_some_and(|burst| burst.field.is_some())
-        })
-        .expect("a recorded burst field");
+    let (_, report) = with_a_burst(&records);
     let mut explanation = BuiltExplanation::build(&vocabulary, &recorded(report))
         .unwrap()
         .full;
@@ -556,15 +558,7 @@ fn a_burst_ball_is_refused_by_the_decoder() {
 #[test]
 fn a_burst_ball_is_refused_by_the_record_parser() {
     let records = records();
-    let (_, report) = records
-        .iter()
-        .find(|(_, report)| {
-            report
-                .burst
-                .as_ref()
-                .is_some_and(|burst| burst.field.is_some())
-        })
-        .expect("a recorded burst field");
+    let (_, report) = with_a_burst(&records);
     let mut report = report.clone();
     let text = ron::ser::to_string(&report).unwrap();
     assert_eq!(PenetrationReport::from_ron(&text).unwrap(), report);
@@ -582,17 +576,17 @@ fn a_burst_ball_is_refused_by_the_record_parser() {
     assert_eq!(PenetrationReport::from_ron(&text).unwrap(), report);
 }
 
-/// The fingerprint folds the law a decoder spreads a cone by: another exponent of the ball, or
+/// The fingerprint folds the law a decoder spreads a burst's field by: another exponent of the ball, or
 /// another direction count, folds another, so a client whose law differs refuses an explanation
 /// rather than rebuild other weights from the same descriptor.
 #[test]
 fn the_fingerprint_folds_the_field_law() {
-    let shape = ConeShape::shipped();
-    let base = fold_cone(FNV_OFFSET_BASIS, shape, BALL_EXPONENT);
-    assert_eq!(base, fold_cone(FNV_OFFSET_BASIS, shape, BALL_EXPONENT));
-    assert_ne!(base, fold_cone(FNV_OFFSET_BASIS, shape, BALL_EXPONENT + 1));
-    let wider = ConeShape::shipped_at(shape.directions_count() + 1);
-    assert_ne!(base, fold_cone(FNV_OFFSET_BASIS, &wider, BALL_EXPONENT));
+    let shape = BurstFields::shipped().shape();
+    let base = fold_shape(FNV_OFFSET_BASIS, shape, BALL_EXPONENT);
+    assert_eq!(base, fold_shape(FNV_OFFSET_BASIS, shape, BALL_EXPONENT));
+    assert_ne!(base, fold_shape(FNV_OFFSET_BASIS, shape, BALL_EXPONENT + 1));
+    let wider = ConeShape::new(shape.directions_count() + 1).unwrap();
+    assert_ne!(base, fold_shape(FNV_OFFSET_BASIS, &wider, BALL_EXPONENT));
 }
 
 /// The quanta's bounds hold over a dense sweep: every direction of a Fibonacci sphere, every angle
@@ -769,7 +763,7 @@ fn a_foreign_vocabulary_is_refused() {
     );
     let built = BuiltExplanation::build(&vocabulary, &recorded(&records[0].1)).unwrap();
     let mut other = vocabulary.clone();
-    other.cone = ConeShape::shipped_at(128);
+    other.rounds.push("another round".to_owned());
     other.fingerprint = other.fold();
     assert_ne!(other.fingerprint(), vocabulary.fingerprint());
     assert!(built.full.decode(&other).is_err());
@@ -841,8 +835,8 @@ fn a_non_finite_number_is_refused() {
     let hostile: [fn(&mut Record); 6] = [
         |record| record.speed_mps = f32::NAN,
         |record| record.impact.incidence_deg = f32::INFINITY,
-        |record| record.cones[0].strength = f32::NEG_INFINITY,
-        |record| record.cones[0].field.ratio = f32::INFINITY,
+        |record| record.spall.exits[0].energy = f32::NEG_INFINITY,
+        |record| record.spall.faces[0].1 = f32::INFINITY,
         |record| record.doses[0].field = f32::NAN,
         |record| record.plates[0].cost_mm = f32::NAN,
     ];

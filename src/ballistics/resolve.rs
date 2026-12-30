@@ -1287,10 +1287,12 @@ pub(crate) fn field_direction(
 ) -> Result<FieldRay, WalkError> {
     let (start, stop) = field_stop(context, field, is_box, exited, at, dir)?;
 
-    let dose = |address: Entity| Dose {
+    let dose = |address: Entity, t: f64| Dose {
         address,
         amount: strength * weight,
-        source: DoseSource::Field,
+        source: DoseSource::Field {
+            along: (t - start) as f32,
+        },
     };
     // `reach`: the stop's progress along the walk, infinite for a direction that entered nothing.
     let (end, reach, mut doses) = match stop {
@@ -1299,7 +1301,7 @@ pub(crate) fn field_direction(
             t,
             entered
                 .filter(|_| strength > 0.0)
-                .map(|volume| (t, dose(volume)))
+                .map(|volume| (t, dose(volume, t)))
                 .into_iter()
                 .collect::<Vec<(f64, Dose)>>(),
         ),
@@ -1315,7 +1317,7 @@ pub(crate) fn field_direction(
     for (witness, t) in super::wound::entries_in(context, field, at, dir, ahead)? {
         let t = start + t;
         if t < reach && strength > 0.0 && is_box(witness) {
-            doses.push((t, dose(witness)));
+            doses.push((t, dose(witness, t)));
         }
     }
     doses.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -18,7 +18,7 @@ use crate::bake::{
     Check, Finding, Severity, Stage, Subject, TankAsset, TankBlueprint, by_year, read_asset,
     read_sheet, render,
 };
-use crate::ballistics::spall_cone::{BurstFields, ConeShape};
+use crate::ballistics::spall_cone::BurstFields;
 use crate::damage_cam::shapes;
 use crate::damage_cam::wire::ShotVocabulary;
 use crate::geometry_lod::certificate::{CertifiedModel, TrioMember, certified, member_path};
@@ -525,13 +525,12 @@ pub(crate) fn sheet_named(name: &str) -> Result<TankSpec, String> {
 }
 
 /// The words the shot records of tanks of `kinds` are told in: the kinds' own, the shipped rounds'
-/// and the shapes their fields are thrown in. The game's damage model, game state only.
+/// and the shape a burst is thrown in. The game's damage model, game state only.
 pub(crate) fn shot_vocabulary<'a>(kinds: impl IntoIterator<Item = &'a Kind>) -> ShotVocabulary {
     ShotVocabulary::new(
         (kinds.into_iter())
             .map(|kind| (kind.id().to_string(), kind.body().geometry(), kind.sheet())),
         RoundRegistry::shipped(),
-        ConeShape::shipped(),
         BurstFields::shipped(),
     )
 }
