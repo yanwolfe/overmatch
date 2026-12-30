@@ -329,10 +329,10 @@ gives. Elsewhere they moved retained speeds, resting places and doses. The recor
 outcomes.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
-Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **six fields
+Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **nine fields
 (MEASURED)**; s16 throws five including the burst.
-The live view refuses a record past the budget at plan construction and at direct atlas/shader
-packing; it never silently discards an excess field. No camera-plane solver or shader math changes.
+A view pictures the eight strongest fields of a record past the budget
+(`picture::pictured_fields`); the doses are the whole record's. No camera-plane solver or shader math changes.
 
 The library has no at-rest burst. `a_burst_draws_only_what_flies_on` supplies an at-rest variant
 at the terminal path node and proves that presentation draws no onward nose piece; it is not a
