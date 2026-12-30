@@ -1,4 +1,43 @@
-// The game's damage-model view: the grazing-mark appearance limit.
+// What a mark of each kind looks like, the visual layer of the game's damage model. Lengths without a unit
+// are in half calibres.
 (
     max_stretch: (4.0, Taste("hull marks: cap the geometric 1/cos(obliquity) stretch so near-grazing marks do not smear along the plate")),
+    film_m: (0.005, Taste("hull marks: how much farther than its share of the mark the paint breaks, whatever the calibre, m: paint is a film and breaks by its own thickness")),
+    lift_m: (0.04, Taste("hull marks: how far behind the struck plane a surface still shows the mark, m: a curved plate does, what lies behind it does not")),
+    stands_m: (0.005, Measured("hull marks: how far before the struck plane a surface shows none of the mark, m: the least that a fitting stands off its plate, the clips of the T-34-85's saw, on the models of both tanks. The record's rounding, 1 mm and 0.3 degrees, stays within it over the mark itself")),
+    // A gouge along the bounce.
+    scratch: (
+        rim: (
+            width: (0.85, Taste("hull marks: a gouge's half width")),
+            length: (1.47, Taste("hull marks: a gouge's length in its widths, before the angle stretches it")),
+            follows: (1.0, Taste("hull marks: the share of the angle's stretch a gouge's length takes")),
+            lip: (0.17, Taste("hull marks: how high the metal stands up round a gouge")),
+            bared: (1.3, Taste("hull marks: how far out a gouge breaks the paint, its own size 1")),
+            thrown: (7.0, Taste("hull marks: how far past its rim a gouge throws metal, nearly all of it ahead")),
+        ),
+        deep: (0.42, Taste("hull marks: how deep a gouge is pressed")),
+        shallows: (0.45, Taste("hull marks: the share of a gouge's depth that the flattest shot loses")),
+    ),
+    // A bowl where the armour stopped the round.
+    dent: (
+        rim: (
+            width: (1.15, Taste("hull marks: a bowl's half width")),
+            length: (1.0, Taste("hull marks: a bowl's length in its widths, before the angle stretches it")),
+            follows: (0.4, Taste("hull marks: the share of the angle's stretch a bowl's length takes")),
+            lip: (0.17, Taste("hull marks: how high the metal stands up round a bowl")),
+            bared: (1.7, Taste("hull marks: how far out a bowl breaks the paint, its own size 1")),
+            thrown: (2.7, Taste("hull marks: how far past its rim a bowl throws metal")),
+        ),
+        deep: (0.55, Taste("hull marks: how deep a bowl is pressed")),
+        shallows: (0.35, Taste("hull marks: the share of a bowl's depth that the flattest shot loses")),
+    ),
+    // The way in, which goes on along the shot.
+    hole: (
+        width: (1.04, Taste("hull marks: a hole's half width, a little wider than the round that made it")),
+        length: (1.0, Taste("hull marks: a hole's length in its widths, before the angle stretches it")),
+        follows: (1.0, Taste("hull marks: the share of the angle's stretch a hole's mouth takes: all of it, as a tube cut aslant")),
+        lip: (0.09, Taste("hull marks: how high the metal stands up round a hole")),
+        bared: (1.42, Taste("hull marks: how far out a hole breaks the paint, its own size 1")),
+        thrown: (2.0, Taste("hull marks: how far past its rim a hole throws metal")),
+    ),
 )

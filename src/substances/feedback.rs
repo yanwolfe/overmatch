@@ -1,7 +1,7 @@
 //! The game's damage-model view: the surface facts an impact, a burst and a persistent mark carry.
 //!
 //! These compact values travel with the resolved surface, so a delayed client effect and a late
-//! joiner's decal use the same substance response as the authority. Every hard substance authors
+//! joiner's marks use the same substance response as the authority. Every hard substance authors
 //! them with provenance. Quantisation is DERIVED: linear colour and metallic in units of 1/255,
 //! roughness gain in units of 1/64, a chip's length in units of 1/16. No substance name or body kind
 //! selects a response in logic.
@@ -28,41 +28,42 @@ pub struct SurfaceFeedback {
     pub metallic: u8,
     pub roughness_gain: NonZeroU8,
     pub sparks: bool,
-    /// What a burst throws off a face of it beside the flash; `None` where it throws nothing.
-    pub thrown: Option<ThrownOff>,
+    pub thrown: ThrownOff,
 }
 
-/// A substance's part in the cloud of a burst on its face; the cloud's own law and look are
-/// `vfx::blast`'s.
+/// A substance's part in what a burst on its face throws; the shell's own cloud, its law and its look
+/// are `vfx::blast`'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ThrownOff {
     dust: u8,
-    chips: u8,
-    chip_length: NonZeroU8,
+    chips: Option<Chips>,
+}
+
+/// The chips a burst tears off a substance that gives any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Chips {
+    share: NonZeroU8,
+    length: NonZeroU8,
 }
 
 impl ThrownOff {
-    /// FIXTURE DATA: shares of 255, and a chip's length in sixteenths of its width.
-    #[cfg(test)]
-    pub(crate) fn fixture(dust: u8, chips: u8, chip_length: u8) -> Self {
-        Self {
-            dust,
-            chips,
-            chip_length: NonZeroU8::new(chip_length).expect("positive fixture length"),
-        }
-    }
-
     /// How much of the dust the cloud has room for, in the substance's powder colour, 0..=1.
     pub(crate) fn dust(self) -> f32 {
         f32::from(self.dust) / 255.0
     }
-    /// How many of the chips a burst can throw, 0..=1, in its exposed colour.
-    pub(crate) fn chips(self) -> f32 {
-        f32::from(self.chips) / 255.0
+    pub(crate) fn chips(self) -> Option<Chips> {
+        self.chips
+    }
+}
+
+impl Chips {
+    /// How many of the chips a burst can throw, 0..=1, in the substance's exposed colour.
+    pub(crate) fn share(self) -> f32 {
+        f32::from(self.share.get()) / 255.0
     }
     /// How many times as long as it is wide a chip is, 1..16.
-    pub(crate) fn chip_length(self) -> f32 {
-        f32::from(self.chip_length.get()) / 16.0
+    pub(crate) fn length(self) -> f32 {
+        f32::from(self.length.get()) / 16.0
     }
 }
 
@@ -76,7 +77,23 @@ impl SurfaceFeedback {
             metallic: 255,
             roughness_gain: NonZeroU8::new(64).expect("positive fixture gain"),
             sparks: true,
-            thrown: None,
+            thrown: ThrownOff {
+                dust: 0,
+                chips: None,
+            },
+        }
+    }
+
+    /// FIXTURE DATA: one that throws this: shares of 255, and a chip's length in sixteenths of its width.
+    #[cfg(test)]
+    pub(crate) fn throwing(dust: u8, chips: u8, chip_length: u8) -> Self {
+        let chips = NonZeroU8::new(chips).map(|share| Chips {
+            share,
+            length: NonZeroU8::new(chip_length).expect("positive fixture length"),
+        });
+        Self {
+            thrown: ThrownOff { dust, chips },
+            ..Self::fixture()
         }
     }
 
@@ -96,7 +113,7 @@ pub(super) struct File {
     metallic: Sourced<f32>,
     roughness_gain: Sourced<f32>,
     sparks: Sourced<bool>,
-    thrown: Option<ThrownFile>,
+    thrown: ThrownFile,
 }
 
 #[derive(Deserialize)]
@@ -104,7 +121,8 @@ pub(super) struct File {
 struct ThrownFile {
     dust: Sourced<f32>,
     chips: Sourced<f32>,
-    chip_length: Sourced<f32>,
+    /// Stated where there are chips, and only there.
+    chip_length: Option<Sourced<f32>>,
 }
 
 impl File {
@@ -126,20 +144,25 @@ impl File {
                 "substance {name:?}: feedback.roughness_gain must be in 1/64..=255/64 — author a representable surface response"
             ));
         }
-        let thrown = self.thrown.map(|thrown| {
-            let length = thrown.chip_length.0;
-            if !(1.0..=255.0 / 16.0).contains(&length) {
+        let share = NonZeroU8::new(unit("thrown.chips", self.thrown.chips.0)?);
+        let chips = match (share, self.thrown.chip_length) {
+            (None, None) => None,
+            (Some(share), Some(Sourced(length))) => {
+                if !(1.0..=255.0 / 16.0).contains(&length) {
+                    return Err(format!(
+                        "substance {name:?}: feedback.thrown.chip_length must be in 1..=255/16 (got {length}) — author a chip at least as long as it is wide"
+                    ));
+                }
+                let length = NonZeroU8::new((length * 16.0).round() as u8)
+                    .expect("a chip's length is bounded to positive quantized units");
+                Some(Chips { share, length })
+            }
+            (None, Some(_)) | (Some(_), None) => {
                 return Err(format!(
-                    "substance {name:?}: feedback.thrown.chip_length must be in 1..=255/16 (got {length}) — author a chip at least as long as it is wide"
+                    "substance {name:?}: feedback.thrown.chip_length goes with feedback.thrown.chips that round to 1/255 or more — state both for a substance that gives chips, and chips 0 alone for one that gives none"
                 ));
             }
-            Ok(ThrownOff {
-                dust: unit("thrown.dust", thrown.dust.0)?,
-                chips: unit("thrown.chips", thrown.chips.0)?,
-                chip_length: NonZeroU8::new((length * 16.0).round() as u8)
-                    .expect("a chip's length is bounded to positive quantized units"),
-            })
-        });
+        };
         Ok(SurfaceFeedback {
             exposed: rgb("exposed_linear_rgb", self.exposed_linear_rgb.0)?,
             powder: rgb("powder_linear_rgb", self.powder_linear_rgb.0)?,
@@ -147,7 +170,10 @@ impl File {
             roughness_gain: NonZeroU8::new((gain * 64.0).round() as u8)
                 .expect("the authored gain is bounded to positive quantized units"),
             sparks: self.sparks.0,
-            thrown: thrown.transpose()?,
+            thrown: ThrownOff {
+                dust: unit("thrown.dust", self.thrown.dust.0)?,
+                chips,
+            },
         })
     }
 }
@@ -163,5 +189,28 @@ mod tests {
         let mut wire = serde_json::to_value(SurfaceFeedback::fixture()).unwrap();
         wire["roughness_gain"] = 0.into();
         assert!(serde_json::from_value::<SurfaceFeedback>(wire).is_err());
+    }
+
+    /// A row states a chip's length where it gives chips, and only there: else a number is missing, or one
+    /// stands that nothing reads. Mutant: a length without chips dropped unseen.
+    #[test]
+    fn a_chips_length_goes_with_chips() {
+        let resolved = |chips: &str| {
+            let text = format!(
+                r#"(exposed_linear_rgb: ((0.5, 0.5, 0.5), Fixture("f")), powder_linear_rgb: ((0.5, 0.5, 0.5), Fixture("f")),
+                metallic: (0.0, Fixture("f")), roughness_gain: (1.0, Fixture("f")), sparks: (false, Fixture("f")),
+                thrown: (dust: (0.0, Fixture("f")), {chips}))"#
+            );
+            (ron::from_str::<File>(&text).unwrap()).resolve("Clay")
+        };
+        let (none, some) = (
+            r#"chips: (0.0, Fixture("f"))"#,
+            r#"chips: (0.5, Fixture("f"))"#,
+        );
+        let long = r#"chip_length: Some((2.0, Fixture("f")))"#;
+        for unpaired in [some.to_owned(), format!("{none}, {long}")] {
+            let refused = resolved(&unpaired).unwrap_err();
+            assert!(refused.contains("chip_length"), "{refused}");
+        }
     }
 }

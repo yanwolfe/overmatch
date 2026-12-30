@@ -72,7 +72,7 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 # THE SHARED SURFACE: what the build reads besides a trio's own files. A path in it moving means the
 # build now answers differently about bytes that did not move, so every trio is re-verified:
 #
-#   - `scripts/tank/{build,trio,far_shapes,asset_door,edges,glb_ktx2,openness,report}.py`,
+#   - `scripts/tank/{build,trio,far_shapes,asset_door,edges,glb_ktx2,openness,plates,report}.py`,
 #     `scripts/toolchain.py`, `scripts/lod/measure.py` and `scripts/visuals/volume_ktx2.py` (the build
 #     and its door);
 #   - `scripts/encode-tank-ktx2.sh` and `.agents/blender/export_tank.py` (the door's encoder and source
@@ -97,7 +97,7 @@ assets_changed_trios() {   # <changed-paths-file>; stems on stdin
 # THE SURFACE IS THE BUILD'S OWN DECLARED DEPENDENCIES, NOT A SEPARATE OPINION: `scripts/tank/build.py`'s
 # `PIPELINE_SOURCES` names what can move its artifacts, and `test_pushed_assets.sh` holds every entry of
 # it to this pattern.
-ASSETS_SURFACE='^(assets/materials/|scripts/toolchain\.py$|scripts/encode-tank-ktx2\.sh$|scripts/serial-cargo$|scripts/tank/(build|trio|far_shapes|asset_door|edges|glb_ktx2|openness|report)\.py$|scripts/lod/measure\.py$|scripts/visuals/volume_ktx2\.py$|\.agents/blender/export_tank\.py$|src/(bake|spec|exact|substances)|src/bin/asset_verify\.rs$|src/kind/stance\.rs$|src/track/(circles|derive|link_view|loop_geom|marker_model|oracle|resting|rig_geom|route|running_gear|side|wrap|contact/envelope|contact/forces)\.rs$)'
+ASSETS_SURFACE='^(assets/materials/|scripts/toolchain\.py$|scripts/encode-tank-ktx2\.sh$|scripts/serial-cargo$|scripts/tank/(build|trio|far_shapes|asset_door|edges|glb_ktx2|openness|plates|report)\.py$|scripts/lod/measure\.py$|scripts/visuals/volume_ktx2\.py$|\.agents/blender/export_tank\.py$|src/(bake|spec|exact|substances)|src/bin/asset_verify\.rs$|src/kind/stance\.rs$|src/track/(circles|derive|link_view|loop_geom|marker_model|oracle|resting|rig_geom|route|running_gear|side|wrap|contact/envelope|contact/forces)\.rs$)'
 
 assets_shared_surface() {   # changed paths on stdin
     grep -qE "$ASSETS_SURFACE"

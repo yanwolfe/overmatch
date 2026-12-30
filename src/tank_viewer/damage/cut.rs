@@ -8,7 +8,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 
-use super::Block;
+use super::{Block, faceted};
 use crate::damage_cam::{Stance, shapes};
 use crate::kind::Kind;
 use crate::tank_viewer::section::{self, CutPlane};
@@ -52,30 +52,19 @@ impl CutHull {
     }
 
     fn cut(&self) -> Vec<Kept> {
-        let geometry = self.kind.body().geometry();
-        let stands = shapes::nodes(&self.kind, &self.stance);
         let mut by_matter = BTreeMap::<&str, (Mesh, Option<Mesh>)>::new();
-        for &at in &geometry.ballistic_volumes {
-            let node = &geometry.nodes[at];
-            if !Block::of(&self.kind, &node.name).is_glass() {
-                continue;
-            }
-            for body in &node.primitives {
-                let matter = &body.substance.as_ref().expect("a round meets matter").name;
-                let stands = Transform::from_matrix(stands[at].into());
-                let whole = drawn(&body.positions, &body.indices).transformed_by(stands);
-                let Some((kept, face)) = section::through(whole, matter, self.by) else {
-                    continue; // It is all away.
-                };
-                match by_matter.get_mut(&**matter) {
-                    None => _ = by_matter.insert(matter, (kept, face)),
-                    Some((bodies, faces)) => {
-                        bodies.merge(&kept).expect(ALIKE);
-                        match (faces, face) {
-                            (Some(faces), Some(face)) => faces.merge(&face).expect(ALIKE),
-                            (faces @ None, face) => *faces = face,
-                            (Some(_), None) => (),
-                        }
+        for (matter, whole) in bodies(&self.kind, &self.stance) {
+            let Some((kept, face)) = section::through(whole, matter, self.by) else {
+                continue; // It is all away.
+            };
+            match by_matter.get_mut(matter) {
+                None => _ = by_matter.insert(matter, (kept, face)),
+                Some((bodies, faces)) => {
+                    bodies.merge(&kept).expect(ALIKE);
+                    match (faces, face) {
+                        (Some(faces), Some(face)) => faces.merge(&face).expect(ALIKE),
+                        (faces @ None, face) => *faces = face,
+                        (Some(_), None) => (),
                     }
                 }
             }
@@ -90,6 +79,32 @@ impl CutHull {
 }
 
 const ALIKE: &str = "bodies made alike have the same attributes";
+
+/// Each body of the armour and the running gear of a tank of `kind` that stands so, by its row in `materials.ron`.
+fn bodies<'a>(kind: &'a Kind, stance: &Stance) -> impl Iterator<Item = (&'a str, Mesh)> {
+    let geometry = kind.body().geometry();
+    let stands = shapes::nodes(kind, stance);
+    let volumes = (geometry.ballistic_volumes.iter())
+        .map(move |&at| (&geometry.nodes[at], stands[at]))
+        .filter(move |(node, _)| Block::of(kind, &node.name).is_glass())
+        .flat_map(|(node, stands)| {
+            node.primitives.iter().map(move |body| {
+                let matter = body.substance.as_ref().expect("a round meets matter");
+                (&*matter.name, drawn(&body.positions, &body.indices), stands)
+            })
+        });
+    let root = shapes::hull_from_root(geometry);
+    let tracks = kind.body().belts().strips().map(move |strip| {
+        let whole = faceted(&strip.mesh.positions, &strip.mesh.indices);
+        // As `drawn` lays a body out.
+        let whole = whole.with_removed_attribute(Mesh::ATTRIBUTE_COLOR);
+        (&*kind.sheet().track.substance, whole, root)
+    });
+    (volumes.chain(tracks)).map(|(matter, whole, stands)| {
+        let stands = Transform::from_matrix(stands.into());
+        (matter, whole.transformed_by(stands))
+    })
+}
 
 /// A body as its model draws it: that splits a vertex at every sharp edge.
 fn drawn(positions: &[[f32; 3]], indices: &[u32]) -> Mesh {
@@ -106,9 +121,11 @@ pub(super) fn layout() -> Mesh {
 
 #[cfg(test)]
 mod tests {
+    use bevy::math::Affine3A;
     use bevy::mesh::VertexAttributeValues;
 
     use super::*;
+    use crate::bake::MeshGeometry;
 
     /// Resolution: how far a corner of a cut may lie off its plane, metres: a face lies tenths of a millimetre over it, so
     /// that two materials in one place never flicker.
@@ -161,8 +178,8 @@ mod tests {
     }
 
     /// The armour of a cut tank stands as the record has it, as the components and the path in it do. Fixture: every tank
-    /// with each servo turned by 10°, cut where nothing of it stands, against its volumes posed one by one. Mutants: the
-    /// tank at rest; its volumes on no node.
+    /// with each servo turned by 10°, cut where nothing of it stands, against its volumes posed one by one and its tracks.
+    /// Mutants: the tank at rest; its volumes on no node; no tracks.
     #[test]
     fn a_cut_tank_stands_as_it_was_met() {
         AsyncComputeTaskPool::get_or_init(default);
@@ -176,6 +193,11 @@ mod tests {
             let posed = |stance: &Stance| {
                 let stands = shapes::nodes(kind, stance);
                 let mut by_matter = BTreeMap::<&str, Vec<Vec3>>::new();
+                let mut stand = |matter, body: &MeshGeometry, stands: Affine3A| {
+                    let of_it = corners(&drawn(&body.positions, &body.indices)).into_iter();
+                    let of_it = of_it.map(|place| stands.transform_point3(place));
+                    by_matter.entry(matter).or_default().extend(of_it);
+                };
                 for &at in &geometry.ballistic_volumes {
                     let node = &geometry.nodes[at];
                     if !Block::of(kind, &node.name).is_glass() {
@@ -183,10 +205,12 @@ mod tests {
                     }
                     for body in &node.primitives {
                         let matter = &body.substance.as_ref().expect("a round meets matter").name;
-                        let of_it = corners(&drawn(&body.positions, &body.indices)).into_iter();
-                        let of_it = of_it.map(|place| stands[at].transform_point3(place));
-                        by_matter.entry(matter).or_default().extend(of_it);
+                        stand(matter, body, stands[at]);
                     }
+                }
+                for strip in kind.body().belts().strips() {
+                    let matter = &kind.sheet().track.substance;
+                    stand(matter, &strip.mesh, shapes::hull_from_root(geometry));
                 }
                 by_matter
             };

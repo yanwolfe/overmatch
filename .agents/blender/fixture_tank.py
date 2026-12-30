@@ -223,6 +223,7 @@ LIVERY = """\
         ink: ("#FFFFFF", Taste("turret number: plain white")),
         line: None,
     ),
+    weathered: (0.0, Taste("weathered paint: none")),
     worn: (0.0, Taste("tank wear: none")),
     primer: ("#808080", Taste("tank wear: a plain grey")),
     dirt: (
@@ -242,6 +243,7 @@ WORDS = """\
     parts: {
         "Turret": (name: "Turret", line: "Fixture", sure: 1, how: "Fixture", layers: [Armour], pieces: [["Turret"]]),
         "Wheel": (name: "Road wheel", line: "Fixture", sure: 1, how: "Fixture", layers: [Gear], pieces: [["Wheel_L_Front"], ["Wheel_L_Rear"], ["Wheel_R_Front"], ["Wheel_R_Rear"]]),
+        "Link": (name: "Track link", line: "Fixture", sure: 1, how: "Fixture", layers: [Gear], pieces: [["Link"]]),
         "Driver": (name: "Driver", line: "Fixture", sure: 1, how: "Fixture", layers: [Crew], pieces: [["Driver_Inside"]]),
         "Commander": (name: "Commander", line: "Fixture", sure: 1, how: "Fixture", layers: [Crew], pieces: [["Commander_Inside"]]),
         "Engine": (name: "Engine", line: "Fixture", sure: 1, how: "Fixture", layers: [Drive], pieces: [["Engine_Inside"]]),

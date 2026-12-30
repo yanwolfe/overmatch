@@ -367,9 +367,8 @@ impl TankGeometry {
             .is_some_and(|index| self.nodes[*index].is_ballistic())
     }
 
-    /// Declared collision proxies are the sim's alone and must never render; nor must a compartment. Ballistic plates form
-    /// the rendered body; enclosed component volumes render behind the closed hull. The spec's
-    /// declaration, not mesh appearance, separates a proxy from the picture.
+    /// Declared collision proxies are the sim's alone and never render. What else is not drawn, and why:
+    /// `tank::proxy_of`.
     pub fn is_collision_proxy(&self, name: &str) -> bool {
         self.by_name
             .get(name)
@@ -2090,7 +2089,7 @@ mod tests {
     const SUBSTANCE: &str = "RHA";
     const ART: &str = "Glass";
 
-    const REGISTRY_FIXTURE: &str = r#"SubstanceRegistry(substances: {"Cheese": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))),
+    const REGISTRY_FIXTURE: &str = r#"SubstanceRegistry(substances: {"Cheese": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))),
                 debris_half_angle_deg: (26.2, Fixture("fixture")),
                 facts: Some((density: (1000.0, Fixture("fixture")),
                     flow_strength: (1.0e6, Fixture("fixture")),

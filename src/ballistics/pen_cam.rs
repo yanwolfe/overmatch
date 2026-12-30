@@ -494,7 +494,8 @@ fn bless_scenarios() {
 }
 
 /// Every entity carrying a volume of a node the tank file tags external carries
-/// [`ExternalArmour`], a mixed node's per-substance volumes included, and no other does.
+/// [`ExternalArmour`], a mixed node's per-substance volumes included, as each track does, and no
+/// other does.
 #[test]
 fn external_armour_marks_exactly_the_tagged_volumes() {
     let kind = crate::kind::fixture();
@@ -526,7 +527,8 @@ fn external_armour_marks_exactly_the_tagged_volumes() {
                 .map(|name| name.as_str().to_owned())
         });
         let node = node.expect("a volume is named or under a named node");
-        let expected = matches!(spec.volumes.get(&node), Some(VolumeSpec::External));
+        let track = kind.body().belts().strips().any(|strip| strip.name == node);
+        let expected = track || matches!(spec.volumes.get(&node), Some(VolumeSpec::External));
         assert_eq!(external, expected, "{node}");
         tagged += usize::from(external);
     }

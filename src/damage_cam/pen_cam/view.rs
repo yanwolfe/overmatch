@@ -262,18 +262,32 @@ pub fn pose_stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::damage::FunctionRole;
     use bevy::ecs::system::RunSystemOnce;
 
     /// What the sheet says only stands in for a part is not a part to look at, whether for a
-    /// collision, for a compartment's air or for a shadow: drawn, a barrel would show the plain tube
-    /// inside it that casts its shadow. The hull node, of the same tank, is one.
+    /// collision, for a compartment's air, for a shadow or for what a round meets behind the armour:
+    /// drawn, a barrel would show the plain tube inside it that casts its shadow, and an open turret
+    /// ring the crew's shapes. The hull node, of the same tank, is one, and so is a gun's barrel.
     #[test]
     fn what_stands_in_for_a_part_is_no_part_to_look_at() {
         for kind in crate::kind::shipped_kinds() {
             let sheet = kind.sheet();
             let colliders = sheet.colliders.iter().map(|collider| &collider.node);
+            let is_barrel = |role| {
+                use FunctionRole::{BowMgBarrel, CoaxMgBarrel, GunBarrel};
+                matches!(role, GunBarrel | CoaxMgBarrel | BowMgBarrel)
+            };
+            let enclosed = sheet.volumes.keys().filter(|node| {
+                let component = sheet.volume_on(node).and_then(|(_, of)| of.component());
+                component.is_some_and(|of| match of.function {
+                    Some(function) => !is_barrel(function.role),
+                    None => of.crew.is_some(),
+                })
+            });
             let stand_ins: Vec<&str> = (colliders.chain(sheet.compartments.keys()))
                 .chain(&sheet.shadow_proxies)
+                .chain(enclosed)
                 .map(|node| &**node)
                 .collect();
             let mut world = World::new();

@@ -5,7 +5,7 @@
 // the nodes of the tank's own model that ride there; `off`, the hatch that is only open with it taken off. `lids`: how far a hatch can open beside the gun, a row for each height of it, in 72nds of the
 // turret's circle to the left. `shot`: by seconds, how far the barrel is back, 1 being the sheet's `max_length`, and how far breech and trigger are open and pulled.
 (
-    replaced: ["BowGunner", "Breech", "Breech_Wedge", "Coax_MG_Body", "Commander", "Deck_Screws", "Driver", "Engine", "Engine_Room_L", "Engine_Room_R", "Gunner", "Hull_MG_Body", "Loader", "Transmission", "Turret_Welds", "Welds"],
+    replaced: ["Coax_MG_Body", "Deck_Screws", "Engine_Room_L", "Engine_Room_R", "Hull_MG_Body", "Turret_Welds", "Welds"],
     places: [
         [(count: 32, shell: "88mm_APHE_ring", only: false), (count: 1, shell: "88mm_HE", only: false), (count: 7, shell: "88mm_APHE_ring", only: false), (count: 8, shell: "88mm_APCR", only: false), (count: 16, shell: "88mm_HE", only: false)],
         [(count: 6, shell: "88mm_HE", only: false), (count: 22, shell: "88mm_APHE_ring", only: false)],

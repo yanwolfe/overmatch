@@ -23,8 +23,9 @@ const REACH: f32 = 60.0;
 /// (the bake's manifold gate).
 pub(super) struct Plate {
     pub(super) class: Class,
-    /// Of the tank's model, and its part there.
+    /// Of the tank's model, or a track's name ([`crate::tank::belt`]).
     pub(super) node: String,
+    /// The part of the tank it is; of a track, its first shoe.
     pub(super) spot: Spot,
     /// Its row in `materials.ron`.
     pub(super) substance: String,
@@ -60,31 +61,43 @@ impl Plates {
     pub(super) fn of(kind: &Kind) -> Self {
         let (geometry, sheet) = (kind.body().geometry(), kind.sheet());
         let substances = SubstanceRegistry::shipped_static();
+        let (body, words) = (kind.body(), kind.words());
+        let plate = |class, node: &str, part: &str, substance: &str, shape| {
+            let (spot, _) =
+                (words.piece(kind.id().year, part)).expect("what is outside is a part of the tank");
+            let steel = words::matter(substance)
+                .expect("a kind is refused with something outside of a matter without a word");
+            Plate {
+                class,
+                node: node.to_owned(),
+                name: words.part(&spot.part).name.clone(),
+                spot,
+                substance: substance.to_owned(),
+                steel: steel.into(),
+                body: Body {
+                    shape,
+                    material: (VolumeMaterial::of(substances, substance))
+                        .expect("the substance was resolved against the shipped registry"),
+                },
+            }
+        };
         let nodes = (geometry.ballistic_volumes.iter()).map(|&at| &geometry.nodes[at]);
         let outside = nodes.filter_map(|node| Some((node, Class::of(kind, &node.name)?)));
-        let plates = outside.flat_map(|(node, class)| {
+        let volumes = outside.flat_map(|(node, class)| {
             node.primitives.iter().map(move |part| {
                 let substance = (part.substance.as_ref())
                     .expect("a volume of the sheet wears the registry's substances alone");
-                let steel = words::matter(&substance.name)
-                    .expect("`Words::fit` refuses a volume outside of a matter without a word");
-                let words = kind.words();
-                let (spot, _) = (words.piece(kind.id().year, &node.name))
-                    .expect("what is outside is a part of the tank");
-                Plate {
-                    class,
-                    node: node.name.clone(),
-                    name: words.part(&spot.part).name.clone(),
-                    spot,
-                    substance: substance.name.clone(),
-                    steel: steel.into(),
-                    body: Body {
-                        shape: Shape::of(part, node),
-                        material: (VolumeMaterial::of(substances, &substance.name))
-                            .expect("the substance was resolved against the shipped registry"),
-                    },
-                }
+                (class, node, &*substance.name, Shape::of(part, node))
             })
+        });
+        let volumes = volumes.map(|(class, node, substance, shape)| {
+            plate(class, &node.name, &node.name, substance, shape)
+        });
+        let track = &sheet.track;
+        let belts = body.belts().strips().map(|strip| {
+            let shape = Shape::at(&strip.mesh, Vec3::ZERO, Quat::IDENTITY);
+            let shoe = &track.shoes[0].node;
+            plate(Class::Gear, strip.name, shoe, &track.substance, shape)
         });
         let air = (sheet.compartments.keys()).flat_map(|name| {
             let shapes = Shape::all(&geometry.nodes[geometry.by_name[name]]);
@@ -94,7 +107,7 @@ impl Plates {
             })
         });
         Self {
-            steel: plates.collect(),
+            steel: volumes.chain(belts).collect(),
             air: air.collect(),
         }
     }

@@ -6,19 +6,79 @@
 
 ## The landings
 
-Each stands alone, after the worn edges (#222); #538 is on main. **c waits** for one check: whether loose parts can use the damage model's own march and materials instead of a table of boxes beside it.
+Each stands alone. **a is on main** (fa48aa3fc). **c waits** for one check: whether loose parts can use the damage model's own march and materials instead of a table of boxes beside it.
 
 | | What lands | What goes | On the wire |
 |---|---|---|---|
 | **a** | Marks in the tank's shader, by cells, for the three outcomes | The flat pictures, their painter, their memory | Nothing |
-| **b** | Stuck shells; the shell's row in place of its calibre, with the traits our own shells have: core and carrier, a charge that bursts on the face | The calibre in the record | One change, below |
+| **b** | Stuck shells; what the round is in place of its calibre, with the traits our own shells have: core and carrier, a charge that bursts on the face | The calibre and the colours in the record | Protocol 130, next section |
 | **c** | Outside parts: lost, cut, holed | | A record of its own, below |
 
 HEAT, HESH and APFSDS stay on the page until a tank brings them.
 
-**The wire, b:** a fourth kind, *stuck*, with one byte for how far the round stands out; one byte for the round's row in place of 4 for the calibre. A mark gets 2 bytes smaller. **The wire, c:** beside the marks, a bit for each loose thing, the cuts (4 bytes each) and the holes in sheet (12 each, at most 32). It can wait for its own release; b does not wait for it.
+**The wire, c:** beside the marks, a bit for each loose thing, the cuts (4 bytes each) and the holes in sheet (12 each, at most 32). It can wait for its own release.
 
-**The margin for a stuck shell.** Named `stuck_margin` in `assets/vfx/hull_marks.ron`, a `Taste`: "the share of the armour's resistance a round may lack and still stay in its hole", 0.1 as on the page. The server reads it, since it alone knows how nearly the round failed, and says only the result. How far a round stands out is no number of ours: its own length less how deep it got; with more than 2.6 widths outside it breaks to a stub, as on the page. **To check on hosted fights:** period reports have 2 to 9 % of stopped rounds staying in the plate; far outside that, the margin is wrong.
+## Landing b: stuck shells, and marks by what the round is
+
+30 December 2026, read against main at fa48aa3fc. Not built, nothing timed. Protocol 130.
+
+**What the record says.** A mark names the *body* that made it and the *material* it was made in, each by its row, in place of a calibre and ten bytes of colour. Both ends hold the same rows: the handshake already compares the rounds and the materials files.
+
+- **A body, not a round:** an APCR that has gone through one plate meets the next as its bare core, and a burst shell's nose flies on alone. So the rows are every body the shipped rounds can fly as: whole, core, nose piece. Width, carrier and charge are read from the row, on both ends.
+- **Two new kinds.** *Stuck*, with one signed byte: how far the base stands out of the face, in 32nds of the body's width (2.8 mm for an 88), below zero when it is sunk in the hole. *Burst*: a charge that went off on the face.
+- **The face's normal** becomes two 16-bit numbers on an octahedron, written as four plain bytes: off by at most 0.004 degrees, not 0.4. The far end of a flat gouge's thrown metal is then 0.03 mm out, not 3 mm, and its flecks no longer thin out.
+
+| Bytes of one mark (D) | Now | b |
+|---|---|---|
+| Material | 10 | 1 |
+| Kind; how far a stuck one stands out | 1 | 1; +1 |
+| Part, place, direction, seed | 13 | 13 |
+| Normal | 3 | 4 |
+| Calibre, or the body's row | 4 | 1 |
+| **Together** | **31** | **20; 21 stuck** |
+
+**When a round sticks.** The walk through the armour knows what the round spent and what the whole crossing would have cost. The round sticks when it lacked no more than `stuck_margin` of that, 0.1, a `Taste` in `assets/vfx/hull_marks.ron` that the server alone reads. No chance roll. Base out = the body's length less the depth it reached; the length is derived from its mass, width, density and hit nose, no new number (88 mm AP: 0.25 m; the model drawn in flight, with its cap, has 0.263). Everything else that stops leaves its bowl as now, also:
+
+- a round whose fuze was armed by an earlier plate: it bursts where it lies, so nothing stays;
+- a round held by a face it never entered.
+
+**A burst on the face leaves nothing today:** the march ends such a round before any strike is told, so a tank hit by high explosive stays clean. b tells that strike too, with the struck part, which the burst's own message lacks.
+
+**How it is drawn**
+
+| | In the tank's shader | Beside it |
+|---|---|---|
+| Stuck | A hole 1.10 wide, lip .13, paint 1.5; a steel floor where the base is sunk | The body itself, a mesh, wherever the base stands out |
+| Core with a carrier | A shallow bowl of the carrier's width round the core's mark, as deep as the carrier's share of the mass | |
+| Burst | Bare steel, then soot fading out, scratched by fragments; all in radii of the charge as a ball (88 mm HE: 5 cm; soot to 25 cm) | |
+
+The shader only cuts inward, so what stands out is a turned steel shape, one mesh for each body row: a hollow base and, on a whole round, two copper bands. With more than 2.6 widths outside it has broken off to a stub (page, `Taste`). It is made from the record alone and hangs under the drawn node of the struck part, so it turns with the turret, takes the tank's visibility (X, the sight) and shadow, and is there for who joins late. It is the record's second reader: mark dropped, body gone. The warm-up draws it first.
+
+**What it costs** (D, but for A = assumed)
+
+| | |
+|---|---|
+| Server | One sum, one division and one comparison for each round that stops |
+| Wire | 11 bytes a mark less; a full record about 1,050 bytes, now 1,600 |
+| Card memory | A mark's row 112 to 128 bytes: 51 KB for all tanks. Meshes under 0.2 MB |
+| Shader | Nothing without marks. A mark with a carrier costs up to half as much again (A): fifty of them 0.36 to about 0.5 ms on the GTX 1650, LOW |
+| Bodies | About 580 triangles each, one batch a body row. 2 to 9 % of stopped rounds: one to four on a tank whose record is full; 30 such tanks, 70,000 triangles at most |
+
+**When its part comes off**
+
+| | The stuck body |
+|---|---|
+| Turret thrown off | Goes with it: it hangs under the turret's node |
+| Tank out of action, left standing (#631) | Stays as long as the tank does; the record lives with the tank |
+| New life | A new tank, a clean record |
+| An outside part over the hole (landing c) | Nothing sticks in an outside part: the round goes through it or takes it off. The body sits in the armour behind and is measured from there, so the part can go and the body stays |
+| Track links | Never: the belt is no part of the record and takes no marks |
+
+**Checked by:** a round 9 % short stays and one 11 % short leaves a bowl; an armed one never stays; both ends read every body's row alike and drop the same mark; a body goes with its mark, and off with the turret. Pictures: every round of ours by every outcome, a stub, a sunk base, a turret on the ground, on both tanks. **Hosted fights:** the scripted battle counts stopped and stuck rounds. Period reports have 2 to 9 % staying in the plate; far outside that, look at the penetration law first and at the margin second.
+
+**Beside others:** the soot lies over the paint's layers, so b comes after them in `tank_surface.wesl`. In `src/ballistics` it changes the walk, the resolver and the strike, not `ProjectileMarchWorld`.
+
+**For the owner:** nothing to choose. The margin and the width of the soot are tastes to settle on the pictures.
 
 ## The two points that could have broken it
 
@@ -53,7 +113,7 @@ The engine asks each card for its own full limits, not for the web's 8 (`WgpuSet
 ## Today
 
 - **Recorded for each hit** (`src/hull_marks.rs`): part, place, the shot's direction, the face's normal, the calibre of what marked the face, what the round did, the bare material's colour, a seed. The server keeps up to 50 a tank, sent to everyone; when full, the oldest of the smallest goes.
-- **Drawn** (`src/vfx/hull_marks.rs`): a translucent square with a painted picture, two entities a mark. Nine sets of pictures made at start, 10.2 MB (D). It lies on top of paint, number and dust, knows none of them, and is lit by its own flat normal.
+- **Drawn** before landing a (`src/vfx/hull_marks.rs`, gone with it): a translucent square with a painted picture, two entities a mark. Nine sets of pictures made at start, 10.2 MB (D). It lies on top of paint, number and dust, knows none of them, and is lit by its own flat normal.
 
 ## The design
 
@@ -89,7 +149,7 @@ M = measured, D = derived, A = assumed. Drawing: the smallest card, GTX 1650, on
 | Until a client confirms it, it goes out again each step: at 50 ms there and back, two or three times | 80 to 120 a client |
 | A full record, sent once to who joins late | 1,500 a tank, 45,000 for 30 tanks |
 
-Today each hit sends the whole record: **271 of the 457 kB/s** one client received with 30 tanks firing (M). Sending only the new marks (`park/round-cost`) already gives this design all it needs on the wire: **7 to 30 kB/s** in the same fight (D; its load run is on its way). Two things can shrink a mark to about 19 bytes when shell types come: the round's row for its calibre, and the material's row for its nine bytes of colour and gloss. The handshake already compares the materials file, so both ends hold the same rows.
+Today each hit sends the whole record: **271 of the 457 kB/s** one client received with 30 tanks firing (M). Sending only the new marks (`park/round-cost`) already gives this design all it needs on the wire: **7 to 30 kB/s** in the same fight (D; its load run is on its way). Landing b makes a mark a third smaller.
 
 **To draw, on top of the wear** (D)
 
@@ -102,8 +162,8 @@ Today each hit sends the whole record: **271 of the 457 kB/s** one client receiv
 | The eye half a metre from that machine-gun burst | 3.4 ms | 1.1 ms |
 
 - **Correction.** This note said 0.1 ms with ten marks and under 0.2 with fifty. That left out reading the marks, and the case that they all sit on one part.
-- **The wear adds nothing to a mark's price, nor a mark to the wear's.** The function that turns "how far gone" into colour and gloss runs once a pixel either way; a mark only gives it a larger number.
-- **Memory:** 0.7 MB for 64 tanks (64 bytes a mark, 8 KB of cells a tank), against 10.2 MB of pictures today.
+- **The wear adds nothing to a mark's price, nor a mark to the wear's.** The function that turns "how far gone" into colour and gloss runs at most once a pixel; a mark on a worn place only gives it a larger number, and on an unworn one pays for the call itself.
+- **Memory:** 0.9 MB for 64 tanks (112 bytes a mark, 8 KB of cells a tank), against 10.2 MB of pictures today.
 - **What goes:** the squares, each of which lights its pixels a second time.
 - A mark fades into its pixel's average as it nears a pixel's size: no preset, no distance of its own.
 
@@ -111,8 +171,13 @@ Today each hit sends the whole record: **271 of the 457 kB/s** one client receiv
 
 ## Beside the wear and the ground
 
-- **One number is shared with the wear (#222): how far the surface is gone here**, from paint through primer to steel. Edges and marks each give theirs, the larger counts, and one function turns it into colour, gloss and metal. The wear builds that function and brings the primer's colour, which the game's data lacks; the marks only call it.
-- **Order in the shader:** paint and number, how far gone, the inside of the mark, then dust and mud, which a mark sweeps off round itself. #222's line "hit marks stay on top of the dirt" goes.
+- **One number is shared with the wear (#222): how far the surface is gone here**, from paint through primer to steel. Edges and marks each give theirs, the larger counts, and one function turns it into colour, gloss and metal. The wear brings that function and the primer's colour; the marks only call it:
+  - `stripped(painted, under, gone, soft)` in `assets/shaders/tank_stripped.wesl` (on main since #222). `gone`: up to 0.5 the paint is rubbed, from there primer, from 0.75 bare steel; `soft` is how far a step blends. `worn_off` in `tank_wear.wesl` gives the wear's own `gone`.
+  - Its call in `tank_surface.wesl` stands inside `if paint` and `if used > 0.0`. The marks move it out of the second, so a mark shows on an unworn place. On what has no paint (belts, bare steel) only the inside of the mark is drawn.
+  - Bindings taken there: 100 to 109, 120, 150 to 153.
+  - `the_laws_of_dirt_and_wear_are_valid` (`src/tank_dirt.rs`) compiles these modules without a card; the marks' module joins its list.
+- **A mark is never kept by its row in the rest table.** Since #222 each shape of each primitive has a row of its own, the far shapes included. The moving node's number, which landing a adds to the row, says what a mark belongs to; the rest frame is the same for all of them.
+- **Order in the shader:** paint and number, how far gone, the inside of the mark, then dust and mud, which a mark sweeps off round itself (`dirtied` runs after `stripped`: raise `Lies::rubbed` there, or thin the coat). #222's line "hit marks stay on top of the dirt" goes.
 - **Files:** new `assets/shaders/tank_hits.wesl` and `src/tank_surface/hits.rs`, two calls in `tank_surface.wesl`. The record stays where it is.
 - **The ground** shares only the colour of dust and mud (`ground_types.ron`). A shell's hole in the ground stays the ground's.
 - **Goes in the same change:** `src/vfx/hull_marks.rs` and its painter (1,165 lines, tests included), the 94 values, their material and warm-up specimens, the decal arm of `terrain_shadowed.wesl`.
@@ -145,14 +210,12 @@ A mock-up of the game's visual layer; none of it is in the game. Penetration, sl
 | The charge spreads flat | A wide shallow dish, bare steel, a ring of soot, no hole | HESH |
 | Fins | Their print, where the rod goes in within about 50° | APFSDS |
 
-**Stuck** takes no chance: a round that fails by less than a margin (a tenth on the page, a taste) stays in its hole. **Parts outside** go by size against what hits: small ones are lost, long ones lose the length that was hit, sheet is holed. A rod whose clamp is lost falls, a cable sags from the next one. A cable is cut in every run that lies in the way.
+**Parts outside** go by size against what hits: small ones are lost, long ones lose the length that was hit, sheet is holed. A rod whose clamp is lost falls, a cable sags from the next one. A cable is cut in every run that lies in the way.
 
-**What the record would need** (D; a mark is 30 bytes today):
+**What the record would need for c** (D):
 
 | | Bytes |
 |---|---|
-| The round's row, in place of the calibre | 1 for 4 |
-| Stuck: a fourth kind, and how far it stands out | +1 |
 | A lost part: a bit each, apart from the marks | about 80 a tank on the Tiger, 68 on the T-34-85 (640 and 540 loose pieces, M) |
 | A length cut from a long part | 4 |
 | A hole in sheet, apart from the marks, at most 32 a tank | 12 |

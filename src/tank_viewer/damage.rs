@@ -90,6 +90,8 @@ struct Model {
     components: HashMap<String, Facts>,
     /// The body of the shell in each place of its racks, from its base along X.
     shells: Vec<Handle<Mesh>>,
+    /// Its tracks as a round meets them (`crate::tank::belt`), in the root's frame.
+    tracks: Vec<Handle<Mesh>>,
 }
 
 /// The damage model of each tank of the lineup, by [`Kind::id`], and what it is drawn in.
@@ -149,6 +151,19 @@ impl Models {
             Mesh3d(self.of(kind).shells[number].clone()),
             MeshMaterial3d(self.shell.clone()),
         )
+    }
+
+    /// The tracks of a tank of `kind` whose root is `root`.
+    pub(super) fn tracks(&self, kind: &Kind, root: Entity) -> impl Iterator<Item = VolumeMesh> {
+        let strips = kind.body().belts().strips().zip(&self.of(kind).tracks);
+        strips.map(move |(strip, mesh)| VolumeMesh {
+            on: root,
+            carrier: strip.name.to_owned(),
+            node: strip.name.to_owned(),
+            matter: kind.sheet().track.substance.clone(),
+            mesh: Mesh3d(mesh.clone()),
+            place: Transform::IDENTITY,
+        })
     }
 
     /// What a component of `block` wears while it is whole.
@@ -274,19 +289,22 @@ fn model(kind: &Kind, meshes: &mut Assets<Mesh>) -> Model {
         mesh.clone()
     });
     let shells: Vec<_> = shells.collect();
+    let tracks = (kind.body().belts().strips())
+        .map(|strip| meshes.add(faceted(&strip.mesh.positions, &strip.mesh.indices)));
     let outside = volumes.keys().map(|node| Block::of(kind, node));
     Model {
-        blocks: outside
+        blocks: (outside.chain([Block::Gear]))
             .chain((!shells.is_empty()).then_some(Block::Shell))
             .collect(),
         components: components.collect(),
         shells,
+        tracks: tracks.collect(),
     }
 }
 
 /// A body with an edge between any two faces. Its vertices are those of a tank's inside, white, so that the warm-up
 /// has its specimens ([`super::inside::layout`]).
-fn faceted(positions: &[[f32; 3]], indices: &[u32]) -> Mesh {
+pub(super) fn faceted(positions: &[[f32; 3]], indices: &[u32]) -> Mesh {
     let corners: Vec<_> = indices.iter().map(|&at| positions[at as usize]).collect();
     let all = 0..corners.len() as u32;
     Mesh::new(PrimitiveTopology::TriangleList, default())
@@ -296,7 +314,8 @@ fn faceted(positions: &[[f32; 3]], indices: &[u32]) -> Mesh {
         .with_inserted_indices(Indices::U32(all.collect()))
 }
 
-/// Lay each piece of a tank that lands beside its drawing, out of sight until [`super::show`] comes to it.
+/// Lay each piece of a tank that lands beside its drawing, and its tracks on its root, out of sight until
+/// [`super::show`] comes to it.
 fn lay(
     ready: On<WorldInstanceReady>,
     landing: Landing,
@@ -307,8 +326,10 @@ fn lay(
     let Ok(kind) = tanks.get(ready.entity) else {
         return; // A scene that stands elsewhere.
     };
-    for volume in landing.volumes(ready.instance_id, kind) {
-        let block = Block::of(kind, &volume.node);
+    let volumes = landing.volumes(ready.instance_id, kind).into_iter();
+    let volumes = volumes.map(|volume| (Block::of(kind, &volume.node), volume));
+    let tracks = models.tracks(kind, ready.entity);
+    for (block, volume) in volumes.chain(tracks.map(|track| (Block::Gear, track))) {
         let of = (!block.is_glass()).then(|| {
             let spot = (kind.words().volume(kind.id().year, &volume.node))
                 .expect("`Words::fit` refuses a volume without a name");
@@ -353,11 +374,11 @@ impl DamageSpecimens<'_> {
         meshes: &mut Assets<Mesh>,
     ) {
         let (models, cut) = (&self.models, meshes.add(cut::layout()));
-        for mesh in tanks.iter().chain([&cut]) {
+        let faceted = meshes.add(super::inside::layout());
+        for mesh in tanks.iter().chain([&faceted, &cut]) {
             models.show_glass(commands, group, mesh);
         }
-        let shell = meshes.add(super::inside::layout());
-        for mesh in tanks.iter().chain([&shell]) {
+        for mesh in tanks.iter().chain([&faceted]) {
             warm_up::show(commands, group, mesh, &models.module);
         }
         let (face, material) = section::face_specimen(&self.faces, meshes);
@@ -365,8 +386,8 @@ impl DamageSpecimens<'_> {
     }
 }
 
-/// The specimens for the warm-up: the glass over each layout of a tank's meshes, a component over those, a shell's and what
-/// a section leaves of them.
+/// The specimens for the warm-up: the glass and a component over each layout of a tank's meshes and over that of its
+/// tracks and shells, a component also over what a section leaves of them.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
@@ -375,15 +396,15 @@ fn show_specimens(
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
-    let whole = glbs.tank_layouts(&meshes);
+    let mut whole = glbs.tank_layouts(&meshes);
+    whole.push(meshes.add(super::inside::layout()));
     for mesh in &whole {
         models.show_glass(&mut commands, group, mesh);
     }
     // On the Garage's stand a component casts.
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    let shell = meshes.add(super::inside::layout());
     let cut = section::layouts(&glbs, &mut meshes);
-    for mesh in whole.iter().chain([&shell]).chain(&cut) {
+    for mesh in whole.iter().chain(&cut) {
         warm_up::show(&mut commands, group, mesh, &models.module);
     }
 }

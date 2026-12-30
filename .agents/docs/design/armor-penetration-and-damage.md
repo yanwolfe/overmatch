@@ -329,10 +329,10 @@ gives. Elsewhere they moved retained speeds, resting places and doses. The recor
 outcomes.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
-Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **six fields
+Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **nine fields
 (MEASURED)**; s16 throws five including the burst.
-The live view refuses a record past the budget at plan construction and at direct atlas/shader
-packing; it never silently discards an excess field. No camera-plane solver or shader math changes.
+A view pictures the eight strongest fields of a record past the budget
+(`picture::pictured_fields`); the doses are the whole record's. No camera-plane solver or shader math changes.
 
 The library has no at-rest burst. `a_burst_draws_only_what_flies_on` supplies an at-rest variant
 at the terminal path node and proves that presentation draws no onward nose piece; it is not a
@@ -2165,13 +2165,25 @@ Enforced mechanically, not by eyeball:
 on exposed components adopts the same factor-step gate; the
 lateral-asymmetry kick (§13.5, deliberately omitted). Material near-ties need nothing: `max`
 needs no tie-break for cost, and damage shares a tie by cost (§13.2).
-**Track belt ballistics (RULED IN, 2026-08-07, design pending):** Yan — links, sprockets and
-idlers "should be part of the ballistics, and track links will even have health later."
-Sprocket/idler are rig-mounted and land as ordinary Cast volumes. The BELT is the open design:
-194 links on a dynamic wrap — ballistic volumes extract from static glb nodes, so shootable
-tracks need a belt-geometry→volumes mapping (the collider cousin of the track wrap view),
-plus the future per-link health model. Until it lands, shots pass through the belt run
-unresisted — a known, deliberate gap, not an oversight.
+**The tracks (`src/tank/belt.rs`).** The wheels, the sprocket and the idler are nodes of the model and
+external armour of the sheet. The belt is no node: its shoes move, so each side's is one closed strip
+along the rest line of pins, laid once per kind in the frame the running gear is measured in, and as
+wide as the shoe. It is external armour of `track.substance` and moves no more than the hull. Its
+thickness is DERIVED: a shoe's mass over its width, its pitch and the substance's density, the mean
+where kinds of shoe alternate: 40 mm on the Tiger, 23 mm on the T-34-85. A round and its debris meet
+strip, wheel and hull in the order they reach them.
+
+- **What it leaves out.** Over bumps the drawn lower run is off the rest line by up to the wheels'
+  travel (0.14 to 0.17 m), as the wheels themselves are. A pin and a web cost the same: they differ
+  in reality, but no player can aim at one. A shoe carries no mark of a hit.
+- **Rejected:** a moving part a shoe (194 poses a tank and tick for a difference of millimetres); the
+  drawn course (each client eases its own, and the server has none); the shoe's own mesh (solid where
+  the real one is hollow, so 23 to 43 % too heavy, MEASURED).
+- **Observed, no bar (MEASURED:** a shot every 0.1 m from the side, 88 mm APHE and 85 mm AP). A shell
+  that meets the upper run edge-on goes through half a metre of shoe, and the delay of its fuze is a
+  time: slowed, it bursts nearer the wall it came in by. On the T-34-85, 18 of 2,192 hits newly put a
+  station out of action and 17 no longer do; on the Tiger none newly, and 36 no longer.
+- **Still to come (#565):** an HP pool per shoe, and a track that parts when one is emptied.
 
 ## Build status (2026-06-27)
 

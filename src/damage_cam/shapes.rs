@@ -133,7 +133,7 @@ struct Shell<'a> {
 pub struct TankShapes {
     by_name: HashMap<String, ComponentShape>,
     /// The low and high corners, in the record's frame, of every ballistic primitive of every node
-    /// (armour and components alike) as posed; `None` when the geometry holds none.
+    /// (armour and components alike) as posed, and of the tracks; `None` when there is none.
     bounds: Option<(Vec3, Vec3)>,
     hard: Option<Arc<HardBodies>>,
     /// Its crew stations' mean face at rest ([`Kind::crew_face`]).
@@ -244,10 +244,12 @@ impl TankShapes {
             mesh: stowed.mesh(shell),
             met: met(&shell.name),
         });
+        let belts = kind.body().belts().strips().map(|strip| &strip.mesh);
         let posed = Self::posed(
             kind.body().geometry(),
             components,
             shells,
+            belts,
             moved(spec, stance),
         );
         Self {
@@ -256,12 +258,13 @@ impl TankShapes {
         }
     }
 
-    /// The shapes of `components`, each named beside every node it is on, and of `shells`, with each
-    /// node that `moved` names moved so.
+    /// The shapes of `components`, each named beside every node it is on, of `shells`, and of `belts`
+    /// in the root's frame, with each node that `moved` names moved so.
     fn posed<'a>(
         geometry: &TankGeometry,
         components: impl IntoIterator<Item = (&'a str, &'a str)>,
         shells: impl IntoIterator<Item = Shell<'a>>,
+        belts: impl IntoIterator<Item = &'a MeshGeometry>,
         moved: impl Fn(&str) -> Option<Moved>,
     ) -> Self {
         let poses = recorded_nodes(geometry, moved);
@@ -274,23 +277,23 @@ impl TankShapes {
                 triangles.push([base + t[0], base + t[1], base + t[2]]);
             }
         };
-        for (to_record, node) in poses.iter().zip(&geometry.nodes) {
-            for primitive in &node.primitives {
-                let Some(substance) = &primitive.substance else {
-                    continue;
-                };
-                let posed: Vec<Vec3> = primitive
-                    .positions
-                    .iter()
-                    .map(|p| to_record.transform_point3(Vec3::from(*p)))
-                    .collect();
-                for &p in &posed {
-                    bounds = Some(bounds.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
-                }
-                if matches!(substance.matter, Matter::Witness) {
-                    continue;
-                }
-                stand(posed, &primitive.indices);
+        let primitives = (poses.iter().zip(&geometry.nodes))
+            .flat_map(|(pose, node)| node.primitives.iter().map(move |body| (*pose, body)))
+            .filter_map(|(pose, body)| {
+                let substance = body.substance.as_ref()?;
+                Some((pose, body, !matches!(substance.matter, Matter::Witness)))
+            });
+        let root = hull_from_root(geometry);
+        let belts = belts.into_iter().map(|belt| (root, belt, true));
+        for (to_record, body, hard) in primitives.chain(belts) {
+            let posed: Vec<Vec3> = (body.positions.iter())
+                .map(|p| to_record.transform_point3(Vec3::from(*p)))
+                .collect();
+            for &p in &posed {
+                bounds = Some(bounds.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
+            }
+            if hard {
+                stand(posed, &body.indices);
             }
         }
         let mut by_name = HashMap::new();
@@ -328,7 +331,7 @@ impl TankShapes {
     }
 
     /// The whole tank's bounds in the record's frame, low and high corners: every ballistic
-    /// primitive, posed.
+    /// primitive, posed, and the tracks.
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
         self.bounds
     }
@@ -422,14 +425,23 @@ pub(crate) fn nodes(kind: &Kind, stance: &Stance) -> Vec<Affine3A> {
 
 /// [`posed_nodes`] in the record's frame.
 fn recorded_nodes(geometry: &TankGeometry, moved: impl Fn(&str) -> Option<Moved>) -> Vec<Affine3A> {
-    let mut poses = posed_nodes(geometry, moved);
-    if let Some(&hull) = geometry.by_name.get(HULL_NODE) {
-        let hull_from_root = poses[hull].inverse();
-        for pose in &mut poses {
-            *pose = hull_from_root * *pose;
-        }
-    }
-    poses
+    let to_record = hull_from_root(geometry);
+    let poses = posed_nodes(geometry, moved).into_iter();
+    poses.map(|pose| to_record * pose).collect()
+}
+
+/// The record's frame from the root's, which the tracks are measured in ([`crate::tank::belt`]). Nothing
+/// moves the hull in the tank.
+pub(crate) fn hull_from_root(geometry: &TankGeometry) -> Affine3A {
+    let hull = (geometry.by_name.get(HULL_NODE))
+        .expect("a kind has a gunner, and the bake refuses a gunner's sheet without a hull node");
+    let node = &geometry.nodes[*hull];
+    Affine3A::from_scale_rotation_translation(
+        node.root_scale,
+        node.root_rotation,
+        node.root_position,
+    )
+    .inverse()
 }
 
 /// Every node's root-relative pose with each node that `moved` names moved so: the extraction's own
@@ -511,13 +523,8 @@ mod tests {
         angle: f32,
         rest: Vec3,
     ) -> Vec3 {
-        let hull = geometry
-            .by_name
-            .get(HULL_NODE)
-            .map_or(Affine3A::IDENTITY, |&hull| {
-                let node = &geometry.nodes[hull];
-                Affine3A::from_rotation_translation(node.root_rotation, node.root_position)
-            });
+        let hull = &geometry.nodes[geometry.by_name[HULL_NODE]];
+        let hull = Affine3A::from_rotation_translation(hull.root_rotation, hull.root_position);
         let node = &geometry.nodes[servo];
         let frame = hull.inverse()
             * Affine3A::from_rotation_translation(node.root_rotation, node.root_position);
@@ -790,8 +797,8 @@ mod tests {
     fn nested_servos_compose_parent_yaw_and_child_pitch() {
         let geometry = nested_fixture();
         let (yaw, pitch) = (0.5_f32, -0.35_f32);
-        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], |_| None);
-        let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], |name| match name {
+        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |_| None);
+        let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |name| match name {
             "Servo" => Some(Moved::Turned(ServoRole::Yaw, yaw)),
             "Child" => Some(Moved::Turned(ServoRole::Pitch, pitch)),
             _ => None,
@@ -812,10 +819,10 @@ mod tests {
     #[test]
     fn a_tilted_servo_turns_about_its_own_axis_and_origin() {
         let geometry = tilted_fixture();
-        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], |_| None);
+        let rest = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |_| None);
         for role in [ServoRole::Yaw, ServoRole::Pitch] {
             for angle in [0.6_f32, -0.4] {
-                let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], |name| {
+                let posed = TankShapes::posed(&geometry, [("Box", "Box")], [], [], |name| {
                     (name == "Servo").then_some(Moved::Turned(role, angle))
                 });
                 let (before, after) = (rest.get("Box").unwrap(), posed.get("Box").unwrap());

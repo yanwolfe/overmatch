@@ -31,7 +31,7 @@ impl Diffable for HullMarks {
 
 /// The recorder of an authority with clients; one without has [`crate::hull_marks::plugin`].
 pub(super) fn install_server(app: &mut App) {
-    crate::hull_marks::max_stretch();
+    crate::hull_marks::look();
     app.add_observer(record);
 }
 

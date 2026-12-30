@@ -1,9 +1,8 @@
 //! The scene depth a camera's translucent draws read, copied from that camera's own main pass
-//! instead of drawn a second time by a depth prepass. Four readers sample it: the VFX billboards'
-//! soft-particle fade (`assets/shaders/vfx_billboard.wesl`), the hull marks' `ForwardDecal`
-//! (`vfx/hull_marks.rs`), whose fade is also what hides a mark behind a nearer surface, the clouds of
-//! a blast (`vfx/blast/draw.rs`) and the fields of a hit (`assets/shaders/pen_cam_fields.wesl`),
-//! both looked through as far as the solid scene. All draw in `Transparent3d`.
+//! instead of drawn a second time by a depth prepass. Three readers sample it: the VFX billboards'
+//! soft-particle fade (`assets/shaders/vfx_billboard.wesl`), the clouds of a blast
+//! (`vfx/blast/draw.rs`) and the fields of a hit (`assets/shaders/pen_cam_fields.wesl`), both looked
+//! through as far as the solid scene. All draw in `Transparent3d`.
 //!
 //! # Mechanism (bevy 0.20.1, `bevy_core_pipeline` 0.20.1 and the vendored `bevy_pbr`)
 //!
@@ -272,8 +271,8 @@ mod tests {
     }
 
     /// The copy runs after the main opaque pass has written the depth and before both passes that
-    /// can read it, the transmissive and the transparent (where the billboards and hull marks
-    /// draw): anywhere else it hands the readers a cleared or stale texture. Shown by contradiction:
+    /// can read it, the transmissive and the transparent (where the billboards draw): anywhere else
+    /// it hands the readers a cleared or stale texture. Shown by contradiction:
     /// a reader ordered BEFORE the opaque pass builds alone and builds beside the copy while the
     /// three are otherwise unordered, but not once the copy's edges join them, which order the
     /// opaque pass before the reader through the copy.

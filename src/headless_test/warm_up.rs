@@ -37,8 +37,8 @@ use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
 use crate::track::side::Side;
+use crate::vfx::VfxTrailMaterial;
 use crate::vfx::billboard::VfxBillboardMaterial;
-use crate::vfx::{MarkMaterial, VfxTrailMaterial};
 use crate::view::PlayerView;
 use crate::warm_up::{self, Pipeline, Rig, Specimen};
 use crate::{CombatantId, ShotId};
@@ -54,7 +54,7 @@ where
 }
 
 /// The materials the game's worlds draw with, each of which this module's battle must show.
-const MATERIALS: [Known; 11] = [
+const MATERIALS: [Known; 10] = [
     known::<StandardMaterial>(),
     known::<TankSurfaceMaterial>(),
     known::<BeltMaterial>(),
@@ -63,7 +63,6 @@ const MATERIALS: [Known; 11] = [
     known::<GlassMaterial>(),
     known::<VfxBillboardMaterial>(),
     known::<VfxTrailMaterial>(),
-    known::<MarkMaterial>(),
     // The game's damage model, of a tank in X and on the Garage's stand.
     known::<Glass>(),
     known::<PartLook>(),
@@ -509,9 +508,9 @@ fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
     app.update();
     for (tank, kind) in &tanks {
         let (id, shells) = (kind.id(), kind.body().stowed().shells());
-        // Each volume by its bodies, a body of armour in its three layers.
+        // Each volume by its bodies, a body of armour in its three layers, and each track in as many.
         let geometry = kind.body().geometry();
-        let (mut glass, mut parts) = (0, 0);
+        let (mut glass, mut parts) = (3 * kind.body().belts().strips().len(), 0);
         for &node in &geometry.ballistic_volumes {
             let node = &geometry.nodes[node];
             let (_, volume) = (kind.sheet().volume_on(&node.name)).expect("a volume");

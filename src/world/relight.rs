@@ -20,7 +20,6 @@ use crate::terrain_blend::TerrainMaterial;
 use crate::terrain_grid::HeightGrid;
 use crate::terrain_shadow::{Baked, rebind};
 use crate::track::belt_draw::BeltMaterial;
-use crate::vfx::MarkMaterial;
 
 /// The world's way from one sky to the next.
 #[derive(Default)]
@@ -154,10 +153,6 @@ fn lay(world: &mut World, sky: Sky, worked: Worked) {
     rebind::<BeltMaterial>(world, |belt| {
         let belt = &mut belt.extension;
         (&mut belt.terrain_shadow_field, &mut belt.terrain_shadow)
-    });
-    rebind::<MarkMaterial>(world, |mark| {
-        let mark = &mut mark.base.extension;
-        (&mut mark.terrain_shadow_field, &mut mark.terrain_shadow)
     });
 
     crate::track_prints::set_weather(world, sky.ground_weather());

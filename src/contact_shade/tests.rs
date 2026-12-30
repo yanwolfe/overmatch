@@ -131,10 +131,10 @@ fn each_part_asks_the_block_baked_for_it() {
     let frame = "contact_table.tanks[slot]";
     for said in [
         format!(
-            "if slot == 0u || {frame}.bared != 0u {{\n        return 1.0;\n    }}\n    return open_sky("
+            "if slot == 0u || {frame}.bared != 0u {{\n        return 1.0;\n    }}\n    let hull = {frame}.blocks;"
         ),
         format!("if rides_turret {{\n        return open_in(hull + {turret}u, {frame}.turret,"),
-        format!("let hull = {frame}.blocks;"),
+        format!("return sky_in(hull + select(0u, {turret}u, rides_turret),"),
         format!("    return open_in(hull, {frame}.hull,"),
         format!(
             "let ground = {frame}.blocks + {ground}u;\n    return open_in(ground, {frame}.hull,"

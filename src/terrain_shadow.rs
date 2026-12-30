@@ -1,6 +1,6 @@
 //! The terrain's sun shadow as a baked occlusion field (issue #170): generated once a sky, whose sun
 //! stands still, from the canonical [`HeightGrid`], and bound by every lit
-//! battlefield material as [`TerrainShadow`] — ground, tank surfaces and their belts and hull marks,
+//! battlefield material as [`TerrainShadow`] — ground, tank surfaces and their belts,
 //! constructions and trees — so a ridge shades what stands under it with no terrain caster in the
 //! cascades. Each receiver's fragment runs the receiver law (`assets/shaders/terrain_shadow.wesl`)
 //! and multiplies it into bevy's `directional_shadow_factor`, which bevy multiplies into the sun's
@@ -60,17 +60,8 @@
 use std::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{
-    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
-};
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-    TextureDimension, TextureFormat,
-};
-use bevy::render::storage::ShaderBuffer;
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::tasks::{ParallelSliceMut, TaskPool};
 
 use crate::terrain_grid::{HeightGrid, node_world_coord};
@@ -271,7 +262,7 @@ fn local_relief(grid: &HeightGrid, i: usize, j: usize) -> f32 {
 /// its law at 151 (`assets/shaders/terrain_shadow.wesl`). Each material holds its own copy, made
 /// from this resource, so a receiver made before the world's first field would never see it:
 /// `world::spawn_environment` inserts that before it makes the ground's and the constructions'
-/// materials, the hull marks and the ponds build theirs after that system, and the tank surfaces and
+/// materials, the ponds build theirs after that system, and the tank surfaces and
 /// belts are made when their glb lands. Another sky's field is given to each kind of receiver by name
 /// (`world::relight`, [`rebind`]).
 ///
@@ -350,57 +341,8 @@ pub(crate) fn the_sun_is_the_only_shadow_caster(
     );
 }
 
-/// A `StandardMaterial` in the terrain shadow and its tank's contact shade, and otherwise bevy's own: the
-/// hull marks, under bevy's forward decal. The fragment (`assets/shaders/terrain_shadowed.wesl`) also
-/// draws the track belt, whose extension carries the same four bindings.
-pub(crate) type TerrainShadowedMaterial = ExtendedMaterial<StandardMaterial, TerrainShadowed>;
-
 /// The fragment that draws a `StandardMaterial` look under the terrain shadow.
 pub(crate) const SHADOWED_STANDARD_SHADER: &str = "shaders/terrain_shadowed.wesl";
-
-/// [`TerrainShadowedMaterial`]'s half: [`TerrainShadow`]'s two bindings and
-/// [`contact_shade`](crate::contact_shade)'s.
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-pub(crate) struct TerrainShadowed {
-    #[texture(150, sample_type = "float", filterable = false)]
-    pub(crate) terrain_shadow_field: Option<Handle<Image>>,
-    #[uniform(151)]
-    pub(crate) terrain_shadow: TerrainShadowUniform,
-    #[storage(152, read_only)]
-    pub(crate) contact_table: Handle<ShaderBuffer>,
-    #[texture(153, dimension = "3d")]
-    pub(crate) contact_blocks: Handle<Image>,
-}
-
-impl From<&TerrainShadow> for TerrainShadowed {
-    fn from(shadow: &TerrainShadow) -> Self {
-        Self {
-            terrain_shadow_field: shadow.field.clone(),
-            terrain_shadow: shadow.uniform,
-            contact_table: crate::contact_shade::TABLE,
-            contact_blocks: crate::contact_shade::BLOCKS,
-        }
-    }
-}
-
-impl MaterialExtension for TerrainShadowed {
-    fn fragment_shader() -> ShaderRef {
-        SHADOWED_STANDARD_SHADER.into()
-    }
-
-    fn specialize(
-        _pipeline: &MaterialExtensionPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        // The fragment, where a pass has one, is shared with what binds no contact shade.
-        if let Some(fragment) = &mut descriptor.fragment {
-            fragment.shader_defs.push("MARK_CONTACT".into());
-        }
-        Ok(())
-    }
-}
 
 /// A field baked for one sun, before any material can bind it.
 pub(crate) struct Baked {
@@ -934,7 +876,7 @@ fn check(@builtin(global_invocation_id) id: vec3<u32>) {{
             has_dynamic_offset: false,
             min_binding_size: None,
         };
-        // The materials' own entry (`TerrainShadowed`): the records are not filterable.
+        // The materials' own entry: the records are not filterable.
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[

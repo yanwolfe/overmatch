@@ -677,35 +677,23 @@ impl Plan {
         }
     }
 
-    /// The game's damage-model picture names every omitted field; the shot's dose still includes it.
-    pub fn field_note(&self) -> String {
-        let selected = pictured_fields(&self.cones);
-        if selected.len() == self.cones.len() {
-            return String::new();
-        }
-        let omitted = (0..self.cones.len())
-            .filter(|i| !selected.contains(i))
-            .map(|i| {
-                if self.burst.as_ref().and_then(|burst| burst.cone) == Some(i) {
-                    "burst".to_owned()
-                } else {
-                    format!("spall {}", i + 1)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "Picture: {} of {} fields; omitted: {omitted}. Dose includes all fields.",
-            selected.len(),
-            self.cones.len()
-        )
-    }
-
     /// How selected fields' depth pictures are laid out at the details asked ([`Pictures::of`]): in
     /// [`Self::cones`]' order, from [`Self::bodies`], at the corner's sightings of the record
-    /// ([`super::stage::field_sightings`]).
+    /// ([`super::stage::field_sightings`]). Asked once a record, which is when the log says what they
+    /// leave out.
     pub fn lay(&self) -> Lay {
         let cones = self.cones.clone();
+        let pictured = pictured_fields(&cones);
+        if pictured.len() < cones.len() {
+            let burst = self.burst.as_ref().and_then(|burst| burst.cone);
+            let left_out = (0..cones.len()).filter(|index| !pictured.contains(index));
+            info!(
+                "pen cam: of {} fields, the burst's {burst:?}, the picture leaves out {:?}; \
+                 the dose has them all",
+                cones.len(),
+                left_out.collect::<Vec<_>>(),
+            );
+        }
         let bodies = self.bodies.clone();
         let sightings = if cones.is_empty() {
             Vec::new()
