@@ -90,6 +90,11 @@ fn lay(
             let extent = (!block.is_glass()).then(|| rest.extent(&volume.node, &volume.carrier));
             draw(volume, block, extent);
         }
+        if met.cut.is_none() {
+            for track in models.tracks(kind, tank) {
+                draw(track, Block::Gear, None);
+            }
+        }
         let nodes = landing.nodes(**model);
         let (racks, stowed) = (kind.sheet().racks(), kind.body().stowed());
         for (shell, mesh) in stowed.shells().iter().zip(&models.of(kind).shells) {
