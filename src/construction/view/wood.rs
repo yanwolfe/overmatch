@@ -151,30 +151,43 @@ impl Wood {
 }
 
 impl Limb {
-    /// `file`'s limb under the bark's `tint`, in a kind whose chunks were cut `stretch` times as long
+    /// `file`'s limb in the bark it is to `wear`, in a kind whose chunks were cut `stretch` times as long
     /// along the grain. Refuses, by the limb's name, what [`Faces::wood`], [`Cells::resolve`] and
     /// [`holder`] refuse.
     pub(super) fn resolve(
         file: &DrawnLimb,
-        (tint, stretch): (BarkTint, f32),
+        (wear, stretch): (Wear, f32),
         asset: &ConstructionAsset,
         layout: &Layout,
     ) -> Result<Self, String> {
-        let limb = &file.wood.limb;
-        let faces = Faces::wood("near", std::slice::from_ref(&file.wood), tint)?;
-        let held = match &file.held {
-            HeldBy::Cut(sites) => {
-                let low_m = (faces.positions.iter()).fold(f32::INFINITY, |low, at| low.min(at[1]));
-                let cells = Cells::resolve((limb, low_m), sites, stretch, asset, layout);
-                Held::Cut(cells.map_err(|error| format!("near wood of {limb:?}: held: {error}"))?)
-            }
-            &HeldBy::Hung(at) => Held::Hung(holder(
-                &format!("near wood of {limb:?}"),
-                at.into(),
-                layout,
-            )?),
+        let sites = match &file.held {
+            HeldBy::Cut(sites) => sites,
+            &HeldBy::Hung(at) => return Self::hung(&file.wood, at, wear, layout),
         };
-        Ok(Self { faces, held })
+        let limb = &file.wood.limb;
+        let faces = Faces::wood("near", [(&file.wood, wear)])?;
+        let low_m = (faces.positions.iter()).fold(f32::INFINITY, |low, at| low.min(at[1]));
+        let cells = Cells::resolve((limb, low_m), sites, stretch, asset, layout)
+            .map_err(|error| format!("near wood of {limb:?}: held: {error}"))?;
+        Ok(Self {
+            faces,
+            held: Held::Cut(cells),
+        })
+    }
+
+    /// `patch` in what it is to `wear`, which goes whole with the chunk holding the point `at`. Refuses, by its
+    /// name, what [`Faces::wood`] and [`holder`] refuse.
+    pub(super) fn hung(
+        patch: &DrawnPatch,
+        at: [f32; 3],
+        wear: Wear,
+        layout: &Layout,
+    ) -> Result<Self, String> {
+        let name = format!("near wood of {:?}", patch.limb);
+        Ok(Self {
+            faces: Faces::wood("near", [(patch, wear)])?,
+            held: Held::Hung(holder(&name, at.into(), layout)?),
+        })
     }
 }
 

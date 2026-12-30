@@ -85,6 +85,8 @@ pub enum Pattern {
     Planar(Planar),
     Cells(Cells),
     Lengths(Lengths),
+    /// One chunk: a lump of loose matter, which nothing parts but what crushes it.
+    Whole,
 }
 
 /// Cells through the depth (module doc): appearance and resolution, never strength.
@@ -147,6 +149,7 @@ impl Pattern {
             Self::Planar(planar) => planar.check(),
             Self::Cells(cells) => cells.check(),
             Self::Lengths(lengths) => lengths.check(),
+            Self::Whole => Ok(()),
         }
     }
 }
@@ -212,6 +215,7 @@ pub fn chunks(piece: &Piece, asset: &str) -> Result<Vec<Polyhedron>, String> {
         )),
         Pattern::Planar(planar) => Ok(whole_cells(solid, planar_sites(piece, asset, planar))),
         Pattern::Lengths(lengths) => Ok(whole_cells(solid, length_sites(piece, asset, lengths))),
+        Pattern::Whole => Ok(vec![solid.clone()]),
         Pattern::Cells(rule) => {
             let cells = sited_cells(piece, asset, rule);
             Ok(cells.into_iter().map(|(_, cell)| cell).collect())

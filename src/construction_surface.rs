@@ -1,7 +1,7 @@
 //! Construction surfaces, view only: one material, shared by every construction but those of a kind
-//! drawn in limbs. Its surfaces are layers of three arrays (colour, normals, and occlusion, roughness and
+//! that brings a bark. Its surfaces are layers of three arrays (colour, normals, and occlusion, roughness and
 //! metal), one a visual that `materials/visuals.ron` states as a `Layer` ([`Layer`]); each substance names
-//! its visual, and a dressing may lay another over it. A kind drawn in limbs brings its bark, and the
+//! its visual, and a dressing may lay another over it. A tree or a fence brings its bark, and the
 //! picture of its twigs if it holds any ([`OwnSurface`]), and wears a copy with the bark on the standard
 //! half ([`own`]), over fresh wood of the kind's own colour (`construction_wood.wesl`).
 //! Meshes always carry what a face shows in UV1.x ([`Shown`]) and their hole tag in UV1.y, and a

@@ -1,7 +1,8 @@
-"""Writes a prop the game draws as wood: its solids for the bake, and what is drawn on them.
+"""Writes a prop the game draws by patches: its solids for the bake, and what is drawn on them.
 
-A prop is a `Prop`: convex `Solid`s, which the laws hold and nothing draws, and `Patch`es, the wood a
-player sees, in a near shape and a far one. `files` gives its two texts:
+A prop is a `Prop`: convex `Solid`s, which the laws hold and nothing draws, and `Patch`es, what a
+player sees, in a near shape and a far one. Its `look` is one pack of wood for all of it, or a `Surface` by name
+where its parts are of boards, cloth and straw. `files` gives its two texts:
 `tools/constructions/<id>.pieces.ron`, which the construction bake cuts, and
 `assets/constructions/<id>/<id>.dressing.ron`, which `src/construction/view/wood.rs` draws. Metres of the
 construction frame: +y up, the origin on the ground. Stdlib only.
@@ -51,8 +52,8 @@ def between(a, b, share):
 
 
 class Solid(NamedTuple):
-    """One convex piece of plain wood, a component of its own, cut across its grain into lengths of
-    about `length_m`."""
+    """One convex piece, a component of its own: of wood, cut across its grain into lengths of about
+    `length_m`, or of a matter without one, which goes whole."""
 
     name: str
     grain: tuple
@@ -60,6 +61,7 @@ class Solid(NamedTuple):
     #: Corner numbers, counter-clockwise seen from outside.
     faces: list
     length_m: float
+    matter: str = "Wood"
 
     def planes(self):
         """Each face's outward normal and how far out it lies."""
@@ -146,6 +148,8 @@ class Patch(NamedTuple):
     triangles: list
     #: All the eye misses of it where the other shape leaves it out, m.
     thickness_m: float
+    #: The name of its `Surface`; None in a prop that wears one pack.
+    wears: str | None = None
 
 
 def tube(limb, held, spine, radii, sides, turned=0.0, cut=None, foot_cut=None):
@@ -194,6 +198,19 @@ def both_sides(limb, held, corners, triangles, thickness_m):
     back = [(at, tuple(-n for n in normal), uv) for at, normal, uv in corners]
     turned = [tuple(len(corners) + k for k in (a, c, b)) for a, b, c in triangles]
     return Patch(limb, held, [*corners, *back], [*triangles, *turned], thickness_m)
+
+
+def backed(patch):
+    """The patch, with a back if it is flat."""
+    if not faces_one_way(patch):
+        return patch
+    two = both_sides(patch.limb, patch.held, patch.corners, patch.triangles, patch.thickness_m)
+    return two._replace(wears=patch.wears)
+
+
+def dressed(patches, wears):
+    """The patches, each in the surface that `wears` names for its limb, and flat ones with a back."""
+    return [backed(patch._replace(wears=wears(patch.limb))) for patch in patches]
 
 
 def strip(limb, held, spine, across, widths):
@@ -250,19 +267,35 @@ def gap_m(near, far):
     """How far apart the two shapes are to the eye: the most any patch of either strays from the other
     shape, but no more than its own thickness."""
 
-    def faces(patches):
-        return [[patch.corners[k][0] for k in face] for patch in patches for face in patch.triangles]
+    def balls(patches):
+        """Each face once, though it has a back, with the ball it lies in."""
+        faces = {frozenset(face): face for one in patches for face in placed(one)}.values()
+        middles = [tuple(sum(axis) / 3 for axis in zip(*face)) for face in faces]
+        return [(at, max(math.dist(at, p) for p in face), face) for at, face in zip(middles, faces)]
 
     worst = 0.0
-    for patches, others in ((near, faces(far)), (far, faces(near))):
+    for patches, others in ((near, balls(far)), (far, balls(near))):
         for patch in patches:
+            points = {between(between(a, b, 0.5), c, 1 / 3) for a, b, c in placed(patch)}
+            points |= {p for face in placed(patch) for p in face}
             strayed = 0.0
-            for a, b, c in faces([patch]):
-                middle = between(between(a, b, 0.5), c, 1 / 3)
-                for point in (a, b, c, middle):
-                    strayed = max(strayed, min(from_face(point, face) for face in others))
+            for point in points:
+                least = math.inf
+                for middle, reach, face in others:
+                    if math.dist(point, middle) - reach < least:
+                        least = min(least, from_face(point, face))
+                        if least <= strayed:
+                            break
+                strayed = max(strayed, least)
+                if strayed >= patch.thickness_m:
+                    break
             worst = max(worst, min(strayed, patch.thickness_m))
     return worst
+
+
+def placed(patch):
+    """The corners of each of its faces."""
+    return [tuple(patch.corners[k][0] for k in face) for face in patch.triangles]
 
 
 def from_face(point, face):
@@ -293,6 +326,15 @@ class Look(NamedTuple):
     top_srgb: tuple
 
 
+class Surface(NamedTuple):
+    """What some of a prop's patches wear."""
+
+    #: A `Layer` of `assets/materials/visuals.ron`, and its tints as `Look` has them.
+    visual: str
+    foot_srgb: tuple
+    top_srgb: tuple
+
+
 class Prop(NamedTuple):
     id: str
     foundation_y_m: float
@@ -302,7 +344,8 @@ class Prop(NamedTuple):
     joins: list
     #: Why the solids are cut where they are.
     lengths_why: str
-    look: Look
+    #: A `Look`, or each `Surface` by the name its patches wear.
+    look: Look | dict
     near: list
     far: list
 
@@ -329,9 +372,18 @@ def refuse_faults(prop):
         for patch in (*prop.near, *prop.far)
         if faces_one_way(patch)
     ]
-    if len(groups := joined_groups(solids, prop.joins)) > 1:
-        apart = "; ".join(", ".join(group) for group in groups)
-        wrong.append(f"no join holds these together: {apart}; add the join, or make each a prop of its own")
+    for group in joined_groups(solids, prop.joins):
+        if min(corner[1] for name in group for corner in solids[name].corners) > prop.foundation_y_m + 1e-9:
+            wrong.append(f"nothing holds up {', '.join(group)}: no join to what stands on the ground")
+    if not isinstance(prop.look, Look):
+        worn = {patch.wears for patch in (*prop.near, *prop.far)}
+        wrong += [f"a patch wears {name!r}, and no surface is" for name in worn - set(prop.look)]
+        wrong += [f"nothing wears the surface {name!r}" for name in set(prop.look) - worn]
+        wrong += [
+            f"{patch.limb!r} is a skin; hang it: only one pack of wood is cut open"
+            for patch in prop.near
+            if isinstance(patch.held, str)
+        ]
     if wrong:
         sys.exit("\n".join(f"{prop.id}: {line}" for line in wrong))
 
@@ -391,15 +443,19 @@ def pieces_text(prop, script):
         "    pieces: [",
     ]
     for solid in prop.solids:
-        pitch = labelled(number(solid.length_m, 3), "Resolution", prop.lengths_why)
-        wander = labelled("0.0", "Resolution", "the lowest length ends clear of the ground")
+        frame, pattern = "Upright", "Whole"
+        if solid.matter == "Wood":
+            pitch = labelled(number(solid.length_m, 3), "Resolution", prop.lengths_why)
+            wander = labelled("0.0", "Resolution", "the lowest length ends clear of the ground")
+            frame = f"Grain({point(solid.grain, SOLID_DECIMALS)})"
+            pattern = f"Lengths((pitch_m: {pitch}, wander: {wander}))"
         lines += [
             "        (",
             f'            name: "{solid.name}",',
             f'            part: "{solid.name}",',
             f'            component: "{solid.name}",',
-            '            material: "Wood",',
-            f"            surface_frame: Grain({point(solid.grain, SOLID_DECIMALS)}),",
+            f'            material: "{solid.matter}",',
+            f"            surface_frame: {frame},",
             f"            run: {point(run_of(solid.grain), SOLID_DECIMALS)},",
             "            corners: [",
             *(f"                {point(at, SOLID_DECIMALS)}," for at in solid.corners),
@@ -407,7 +463,7 @@ def pieces_text(prop, script):
             "            faces: [",
             *(f"                {list(face)}," for face in solid.faces),
             "            ],",
-            f"            pattern: Lengths((pitch_m: {pitch}, wander: {wander})),",
+            f"            pattern: {pattern},",
             "        ),",
         ]
     lines += ["    ],", "    joins: ["]
@@ -425,6 +481,8 @@ def patch_text(patch):
 
 
 def dressing_text(prop, script):
+    if not isinstance(prop.look, Look):
+        return laid_text(prop, script)
     solids = {solid.name: solid for solid in prop.solids}
 
     def held(patch):
@@ -460,6 +518,34 @@ def dressing_text(prop, script):
             "",
         ]
     )
+
+
+def laid_text(prop, script):
+    """The dressing of a prop of several surfaces."""
+    lines = [
+        f"// Written by {script}, with this prop's solids. Change that script and run it again.",
+        "(",
+        "    coats: [],",
+        "    crown: Laid(",
+        f"        gap_m: {number(gap_m(prop.near, prop.far), DRAWN_DECIMALS)},",
+        "        surfaces: [",
+    ]
+    for name, surface in prop.look.items():
+        near, far = ([patch for patch in shape if patch.wears == name] for shape in (prop.near, prop.far))
+        lines += [
+            "            (",
+            f'                visual: "{surface.visual}",',
+            f"                foot_srgb: {labelled(point(surface.foot_srgb[0]), *surface.foot_srgb[1:])},",
+            f"                top_srgb: {labelled(point(surface.top_srgb[0]), *surface.top_srgb[1:])},",
+            "                near: [",
+            *(f"                    (hung: {point(p.held)}, drawn: {patch_text(p)})," for p in near),
+            "                ],",
+            "                far: [",
+            *(f"                    {patch_text(p)}," for p in far),
+            "                ],",
+            "            ),",
+        ]
+    return "\n".join([*lines, "        ],", "    ),", ")", ""])
 
 
 def files(prop, script):
