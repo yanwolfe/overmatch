@@ -2687,8 +2687,8 @@ fn friction_holds_a_belt_at_rest_up_to_its_limit() {
 /// tank whose crew is out of action relies on the first to leave the solver, and on the second to end
 /// at a slope's foot and not on its face. Mutants: friction that fades out at rest leaves the belts
 /// creeping on the gentle slope; a stop for want of a crew holds them on the steep one.
-/// Fixture: half the middle gear's governed speed either way, its transmission in action and out of it, on the
-/// level and on slopes of half and one and a half times what holds it.
+/// Fixture: half the middle gear's governed speed either way, its transmission in action and out of
+/// it, on the level and on slopes of half and one and a half times what holds it.
 #[test]
 fn a_tank_with_nobody_at_its_controls_rolls_to_rest_where_friction_holds_it() {
     for (fp, tp) in class_drivetrains() {
