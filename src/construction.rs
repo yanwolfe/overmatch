@@ -307,11 +307,12 @@ pub fn admit_drawn(
     text: &str,
     dressing: &str,
     drawn: &drawn::Drawn,
+    gaps_m: &[f32],
     cuts: &[drawn::ElementCut],
 ) -> Result<Vec<u8>, String> {
     let kind = admitted(id, text)?;
     let undressed = |error: String| format!("its dressing: {error}");
-    let view = view::bake(dressing, drawn, cuts, text, &kind).map_err(undressed)?;
+    let view = view::bake(dressing, drawn, gaps_m, cuts, text, &kind).map_err(undressed)?;
     let (asset, layout, blamed) = (&kind.asset, &kind.layout, view::ShapeFile::Authored);
     view::Dressing::resolve(dressing, Some(&view), text, asset, layout, blamed)
         .map_err(undressed)?;

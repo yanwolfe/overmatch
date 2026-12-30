@@ -3,10 +3,10 @@
 //! where two limbs meet; the bark is the kind's own ([`OwnSurface`]), tinted by the height it grew at
 //! ([`BarkTint`]).
 //!
-//! **Whole**, it has two shapes, near and far, under the same kites, so its twigs hide the same share of
-//! what is behind them in both. One entity draws the one or the other by its mesh handle
-//! ([`select_shapes`]), by the pixels their difference covers in the player's view, through a sight as
-//! without one.
+//! **Whole**, it has a near shape and as many far ones as its view file holds ([`Far`]), under the same
+//! kites, so its twigs hide the same share of what is behind them in all. One entity draws one of them by its
+//! mesh handle ([`select_shapes`]): the coarsest whose difference from the near one is under a pixel in the
+//! player's view, through a sight as without one.
 //!
 //! **Broken**, from its first swapped element on, it and each piece of it draw what their chunks hold of
 //! the near one ([`Wood::part`]), at every distance, so the bark, the limbs and the twigs a player saw
@@ -33,7 +33,7 @@
 //! hangs from.
 
 use super::super::attachments::Attachments;
-use super::super::drawn::{Pieces, Wall, sha256};
+use super::super::drawn::{self, Pieces, Wall, far_name, sha256};
 use super::relief::Field;
 use super::*;
 
@@ -43,10 +43,35 @@ mod cut;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Wood {
     pub(super) near: Vec<Limb>,
-    pub(super) far: Faces,
-    /// How far the far shape strays from the near one, m.
-    pub(super) gap_m: f32,
+    /// From the finest to the coarsest.
+    pub(super) far: Vec<Far>,
     pub(super) cut: Cut,
+}
+
+/// A shape that stands in for the near one.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Far {
+    pub(super) faces: Faces,
+    /// How far it strays from the near one to the eye, m, as the bake measured it.
+    pub(super) gap_m: f32,
+}
+
+impl Far {
+    /// Those of a view file, each part in what it `wears` by its key. Refuses what [`Faces::wood`] refuses.
+    pub(super) fn all(
+        shapes: &[drawn::Far],
+        wears: impl Fn(&str) -> Wear,
+    ) -> Result<Vec<Self>, String> {
+        (shapes.iter().enumerate())
+            .map(|(k, far)| {
+                let parts = (far.parts.iter()).map(|(part, patch)| (&**part, patch, wears(part)));
+                Ok(Self {
+                    faces: Faces::wood(&far_name(k), parts)?,
+                    gap_m: far.gap_m.0,
+                })
+            })
+            .collect()
+    }
 }
 
 /// One part of the near wood and the chunks that hold it.

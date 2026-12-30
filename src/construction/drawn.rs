@@ -9,10 +9,11 @@
 //! A binary glTF of one scene in the construction frame, metres, every node at the origin, every column
 //! finite f32 and every index u32. Its root nodes:
 //!
-//! - `near` and `far`, the two shapes: a child for each part, under the key the dressing hangs and
-//!   clothes it by, with `TEXCOORD_0` in metres of the picture it wears, u to the right and v down. `far`
-//!   states in its extras how far it strays from `near` (`gap_m`); a tree's bake measures that and adds it.
-//! - `twigs`, the kites over both: a child for each limb, four corners a kite, `TEXCOORD_0` in the twig
+//! - `near`, the shape seen from close by, and `far 1`, `far 2` and on, as many as it has, each coarser than
+//!   the one before: in each a child for each part, under the key the dressing hangs and clothes it by, with
+//!   `TEXCOORD_0` in metres of the picture it wears, u to the right and v down. The bake measures how far each
+//!   far one strays from `near` and adds that to its extras (`gap_m`).
+//! - `twigs`, the kites over every shape: a child for each limb, four corners a kite, `TEXCOORD_0` in the twig
 //!   picture and `_BASE` the point it grows from, which the bake moves into the solid that carries it.
 //! - `cut`, which the bake adds: the near parts that break with their solid, dealt out to its chunks
 //!   ([`Pieces`]), and in its extras the hash of what they were cut from (`sources`). `bark` has the
@@ -20,9 +21,8 @@
 //!   those of the two chunks it parts (`_WALL`), and the normal of the bark its edge to the next corner
 //!   runs along, zero inside the wood (`_BARK`).
 //!
-//! Room for more: a further far shape joins as one more root node with a `gap_m` of its own, a part under
-//! one key in every far shape that draws it, which the dressing clothes once; and a prop's own picture sheet
-//! states how many metres it spans, as a bark does, so that `TEXCOORD_0` over it is in metres too.
+//! Room for more: a prop's own picture sheet states how many metres it spans, as a bark does, so that
+//! `TEXCOORD_0` over it is in metres too.
 
 use std::collections::BTreeMap;
 
@@ -36,17 +36,38 @@ use gltf::json::{self, Index};
 use gltf::mesh::{Mode, Semantic};
 use serde::{Deserialize, Serialize};
 
+use crate::checked::Amount;
 use crate::geometry_lod::certificate;
 
-/// The shapes a construction is drawn in (module doc).
+/// The shapes a construction is drawn in, as whoever draws it states them (module doc).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Drawn {
-    pub near: BTreeMap<String, Patch>,
-    pub far: BTreeMap<String, Patch>,
-    /// How far the far shape strays from the near one, m; `None` in a tree's authored file, whose bake
-    /// measures it.
-    pub gap_m: Option<f32>,
+    pub near: Parts,
+    /// Each coarser than the one before.
+    pub far: Vec<Parts>,
     pub kites: Vec<Kite>,
+}
+
+/// One shape: its parts by their keys.
+pub type Parts = BTreeMap<String, Patch>;
+
+/// What the bake makes of a [`Drawn`] and the game reads.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct View {
+    pub(crate) near: Parts,
+    /// Each coarser than the one before.
+    pub(crate) far: Vec<Far>,
+    pub(crate) kites: Vec<Kite>,
+    /// `None` where no near part breaks with its solid.
+    pub(crate) pieces: Option<Pieces>,
+}
+
+/// A shape that stands in for the near one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Far {
+    /// How far it strays from the near one to the eye, m.
+    pub(crate) gap_m: Amount,
+    pub(crate) parts: Parts,
 }
 
 /// The drawn faces of one part.
@@ -134,7 +155,7 @@ pub(crate) struct Wall {
 /// along, `None` inside the wood.
 pub(crate) type Outline = Vec<(Vec3, Option<Vec3>)>;
 
-/// What `far` states of itself.
+/// What a far shape states of itself.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FarExtras {
@@ -155,9 +176,16 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 // ---- Reading ----
 
-/// The shapes a file holds, and its cut pieces where it has them. Refuses what is no such file (module
-/// doc), naming the node and what to give it.
-pub(crate) fn read(bytes: &[u8]) -> Result<(Drawn, Option<Pieces>), String> {
+/// What a file holds, whoever wrote it.
+struct Contents {
+    near: Parts,
+    far: Vec<(Option<FarExtras>, Parts)>,
+    kites: Vec<Kite>,
+    pieces: Option<Pieces>,
+}
+
+/// Refuses what is no such file (module doc), naming the node and what to give it.
+fn contents(bytes: &[u8]) -> Result<Contents, String> {
     let gltf::Gltf { document, blob } =
         gltf::Gltf::from_slice(bytes).map_err(|error| format!("it is no binary glTF: {error}"))?;
     let blob = blob.ok_or("it is no binary glTF: it has no binary chunk")?;
@@ -165,13 +193,18 @@ pub(crate) fn read(bytes: &[u8]) -> Result<(Drawn, Option<Pieces>), String> {
     for node in document.scenes().flat_map(|scene| scene.nodes()) {
         named(&mut roots, &node, node.clone())?;
     }
-    let near = shape(&mut roots, "near", &blob)?;
-    let far = roots.get("far");
-    let gap_m = match far.and_then(|far| far.extras().as_ref()) {
-        Some(extras) => Some(stated::<FarExtras>("far", extras)?.gap_m),
-        None => None,
+    let near = match roots.remove("near") {
+        Some(group) => shape("near", &group, &blob)?,
+        None => Parts::new(),
     };
-    let far = shape(&mut roots, "far", &blob)?;
+    let mut far = Vec::new();
+    while let Some(group) = roots.remove(&far_name(far.len())) {
+        let name = far_name(far.len());
+        let extras = (group.extras().as_ref())
+            .map(|extras| stated(&name, extras))
+            .transpose()?;
+        far.push((extras, shape(&name, &group, &blob)?));
+    }
     let mut kites = Vec::new();
     if let Some(twigs) = roots.remove("twigs") {
         for (limb, node) in children(&twigs)? {
@@ -187,48 +220,71 @@ pub(crate) fn read(bytes: &[u8]) -> Result<(Drawn, Option<Pieces>), String> {
     };
     if let Some(name) = roots.keys().next() {
         return Err(format!(
-            "{name:?}: name each root node `near`, `far`, `twigs` or `cut`"
+            "{name:?}: name each root node `near`, `far 1` and on with none left out, `twigs` or `cut`"
         ));
     }
-    let drawn = Drawn {
+    Ok(Contents {
         near,
         far,
-        gap_m,
         kites,
-    };
-    Ok((drawn, pieces))
+        pieces,
+    })
 }
 
 impl Drawn {
-    /// The shapes of a file no bake has cut yet. Refuses what [`read`] refuses, and a cut.
+    /// The shapes of a file no bake has made. Refuses what [`contents`] refuses, and what the bake adds.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
-        match read(bytes)? {
-            (drawn, None) => Ok(drawn),
-            (_, Some(_)) => Err("cut: leave it out; the bake cuts the near parts".into()),
+        let Contents {
+            near,
+            far,
+            kites,
+            pieces,
+        } = contents(bytes)?;
+        if pieces.is_some() {
+            return Err("cut: leave it out; the bake cuts the near parts".into());
         }
+        let far = (far.into_iter().enumerate())
+            .map(|(k, (extras, parts))| match extras {
+                None => Ok(parts),
+                Some(_) => Err(format!(
+                    "{}: extras: leave `gap_m` out; the bake measures it",
+                    far_name(k)
+                )),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { near, far, kites })
     }
+}
 
-    /// What it costs to draw near and far, in triangles, and the gap between the two. A kite is two
-    /// triangles.
-    pub fn cost(&self) -> String {
-        let wood = |shape: &BTreeMap<String, Patch>| -> usize {
-            shape.values().map(|patch| patch.triangles.len()).sum()
-        };
-        let (near, far, twigs) = (wood(&self.near), wood(&self.far), 2 * self.kites.len());
-        let most = (self.near.iter())
-            .max_by_key(|(_, patch)| patch.triangles.len())
-            .map_or_else(String::new, |(name, patch)| {
-                format!(", {} on {name}", patch.triangles.len())
-            });
-        let gap =
-            (self.gap_m).map_or_else(|| "no gap yet".into(), |gap| format!("a gap of {gap} m"));
-        format!(
-            "drawn near in {} triangles ({twigs} of twigs, {near} of wood{most}), far in {} ({far} of \
-             wood), {gap}",
-            twigs + near,
-            twigs + far,
-        )
+impl View {
+    /// A baked file's. Refuses what [`contents`] refuses, and a far shape whose gap is missing or no distance.
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
+        let Contents {
+            near,
+            far,
+            kites,
+            pieces,
+        } = contents(bytes)?;
+        let far = (far.into_iter().enumerate())
+            .map(|(k, (extras, parts))| {
+                let gap_m = (extras.ok_or("is missing"))
+                    .and_then(|extras: FarExtras| Amount::try_from(extras.gap_m))
+                    .map_err(|must| format!("{}: extras: `gap_m` {must}", far_name(k)))?;
+                Ok::<_, String>(Far { gap_m, parts })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            near,
+            far,
+            kites,
+            pieces,
+        })
     }
+}
+
+/// The name of the far shape at place `k`, from 0.
+pub fn far_name(k: usize) -> String {
+    format!("far {}", k + 1)
 }
 
 /// Enter `node`'s `value` under its name. Refuses a node with none, one whose name is taken, and one that
@@ -260,16 +316,9 @@ fn stated<T: serde::de::DeserializeOwned>(name: &str, extras: &RawValue) -> Resu
     serde_json::from_str(extras.get()).map_err(|error| format!("{name}: extras: {error}"))
 }
 
-/// The parts of the shape `name`, taken from `roots`; none where the file leaves it out.
-fn shape(
-    roots: &mut BTreeMap<String, gltf::Node>,
-    name: &str,
-    blob: &[u8],
-) -> Result<BTreeMap<String, Patch>, String> {
-    let Some(group) = roots.remove(name) else {
-        return Ok(BTreeMap::new());
-    };
-    (children(&group)?.into_iter())
+/// The parts of `group`, the shape called `name`.
+fn shape(name: &str, group: &gltf::Node, blob: &[u8]) -> Result<Parts, String> {
+    (children(group)?.into_iter())
         .map(|(part, node)| {
             let patch = patch_of(&node, blob)
                 .map_err(|error| format!("{name} wood of {part:?}: {error}"))?;
@@ -509,23 +558,36 @@ fn values<T: Item>(accessor: gltf::Accessor, component: DataType, blob: &[u8]) -
 
 // ---- Writing ----
 
-/// The file of `drawn` and `pieces`: one value, one file, byte for byte. What is empty is left out.
-pub(crate) fn write(drawn: &Drawn, pieces: Option<&Pieces>) -> Vec<u8> {
+impl View {
+    /// The file that reads back as this: one value, one file, byte for byte. What is empty is left out.
+    pub(crate) fn write(&self) -> Vec<u8> {
+        let far = self.far.iter().map(|Far { gap_m, parts }| {
+            let gap_m = gap_m.0;
+            (Some(extras(&FarExtras { gap_m })), parts)
+        });
+        write(&self.near, far, &self.kites, self.pieces.as_ref())
+    }
+}
+
+fn write<'a>(
+    near: &Parts,
+    far: impl IntoIterator<Item = (Option<Box<RawValue>>, &'a Parts)>,
+    kites: &[Kite],
+    pieces: Option<&Pieces>,
+) -> Vec<u8> {
     let mut file = File::default();
     let mut roots = Vec::new();
-    let far = drawn.gap_m.map(|gap_m| FarExtras { gap_m });
-    for (name, shape, extras) in [
-        ("near", &drawn.near, None),
-        ("far", &drawn.far, far.as_ref().map(extras)),
-    ] {
+    let far =
+        (far.into_iter().enumerate()).map(|(k, (extras, parts))| (far_name(k), extras, parts));
+    for (name, extras, shape) in [("near".to_owned(), None, near)].into_iter().chain(far) {
         let parts = (shape.iter())
             .map(|(part, patch)| file.patch(part, patch))
             .collect();
-        roots.push(file.group(name, extras, parts));
+        roots.push(file.group(&name, extras, parts));
     }
-    if !drawn.kites.is_empty() {
+    if !kites.is_empty() {
         let mut limbs = BTreeMap::<&str, Vec<&Kite>>::new();
-        for kite in &drawn.kites {
+        for kite in kites {
             limbs.entry(&kite.limb).or_default().push(kite);
         }
         let limbs = (limbs.into_iter())
@@ -807,6 +869,7 @@ impl File {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checked;
 
     /// Fixture: a triangle at height `z`.
     fn patch(z: f32) -> Patch {
@@ -818,18 +881,16 @@ mod tests {
     }
 
     /// Fixture: one of everything a file holds, no two numbers of a kind alike.
-    fn whole() -> (Drawn, Pieces) {
+    fn whole() -> View {
         let kite = |limb: &str, x: f32| Kite {
             limb: limb.into(),
             base: [x, 0.5, 0.25],
             corners: [0.0, 1.0, 2.0, 3.0].map(|y| [x, y, -y]),
             uv: [0.0, 0.25, 0.5, 0.75].map(|u| [u, 1.0 - u]),
         };
-        let drawn = Drawn {
-            near: [("bough".into(), patch(1.0)), ("trunk".into(), patch(2.0))].into(),
-            far: [("trunk".into(), patch(3.0))].into(),
-            gap_m: Some(0.125),
-            kites: vec![kite("bough", 1.0), kite("bough", 2.0), kite("trunk", 3.0)],
+        let far = |gap: f32, z: f32| Far {
+            gap_m: checked::of(gap),
+            parts: [("trunk".into(), patch(z))].into(),
         };
         let surface = |z: f32| Surface {
             corners: (patch(z).corners.into_iter())
@@ -852,30 +913,53 @@ mod tests {
             ],
             triangles: vec![[0, 1, 2]],
         };
-        let pieces = Pieces {
-            sources: "a hash".into(),
-            bark: [(0, surface(4.0)), (7, surface(5.0))].into(),
-            walls: vec![wall([0, 7], 6.0), wall([8, 0], 7.0)],
-        };
-        (drawn, pieces)
+        View {
+            near: [("bough".into(), patch(1.0)), ("trunk".into(), patch(2.0))].into(),
+            far: vec![far(0.125, 3.0), far(0.375, 3.5)],
+            kites: vec![kite("bough", 1.0), kite("bough", 2.0), kite("trunk", 3.0)],
+            pieces: Some(Pieces {
+                sources: "a hash".into(),
+                bark: [(0, surface(4.0)), (7, surface(5.0))].into(),
+                walls: vec![wall([0, 7], 6.0), wall([8, 0], 7.0)],
+            }),
+        }
     }
 
     /// WHAT THE BAKE WRITES IS WHAT THE GAME READS, every number as it was: a column taken for another, or
     /// a corner given to the piece beside it, would show on every tree of a map. What a script draws never
-    /// passes for a cut.
+    /// passes for a bake's, nor the other way round.
     #[test]
     fn a_file_reads_back_as_it_was_written() {
-        let (drawn, pieces) = whole();
-        let authored = write(&drawn, None);
-        assert_eq!(read(&authored), Ok((drawn.clone(), None)));
-        let baked = write(&drawn, Some(&pieces));
-        assert_eq!(read(&baked), Ok((drawn.clone(), Some(pieces))));
-        assert_eq!(Drawn::read(&authored), Ok(drawn));
-        assert!(
-            Drawn::read(&baked)
-                .unwrap_err()
-                .contains("cut: leave it out")
-        );
+        let view = whole();
+        let baked = view.write();
+        assert_eq!(View::read(&baked), Ok(view.clone()));
+        let View {
+            near,
+            far,
+            kites,
+            pieces,
+        } = view;
+        let drawn = Drawn {
+            near,
+            far: far.into_iter().map(|far| far.parts).collect(),
+            kites,
+        };
+        let far = drawn.far.iter().map(|parts| (None, parts));
+        let authored = write(&drawn.near, far, &drawn.kites, None);
+        assert_eq!(Drawn::read(&authored), Ok(drawn.clone()));
+        let refused = View::read(&authored).unwrap_err();
+        assert_eq!(refused, "far 1: extras: `gap_m` is missing");
+        let far = [(Some(extras(&FarExtras { gap_m: 0.1 })), &drawn.far[0])];
+        for (added, words) in [
+            (
+                write(&drawn.near, [], &[], pieces.as_ref()),
+                "cut: leave it out",
+            ),
+            (write(&drawn.near, far, &[], None), "leave `gap_m` out"),
+        ] {
+            let refused = Drawn::read(&added).unwrap_err();
+            assert!(refused.contains(words), "{refused}");
+        }
     }
 
     /// A FILE THAT IS NOT OF THIS FORMAT IS REFUSED BY THE NODE AT FAULT, before anything is drawn of it.
@@ -886,9 +970,9 @@ mod tests {
     /// comes, which deals bark to chunk 0.
     #[test]
     fn a_file_of_another_format_is_refused_naming_its_node() {
-        let (drawn, pieces) = whole();
-        let baked = write(&drawn, Some(&pieces));
-        let refused = |bytes: &[u8]| read(bytes).unwrap_err();
+        let view = whole();
+        let baked = view.write();
+        let refused = |bytes: &[u8]| View::read(bytes).unwrap_err();
         let error = refused(b"(coats: [], crown: Bare)");
         assert!(error.contains("no binary glTF"), "{error}");
         for (sound, fault, words) in [
@@ -908,7 +992,9 @@ mod tests {
                 "\"bough\",\"children\":[0]",
                 "near wood of \"bough\": a node \"bough\" hangs under it",
             ),
-            ("\"gap_m\"", "\"gap_x\"", "far: extras"),
+            ("\"gap_m\"", "\"gap_x\"", "far 1: extras"),
+            ("0.375", "-0.375", "far 2: extras: `gap_m` must be"),
+            ("\"far 1\"", "\"far 3\"", "\"far 2\": name each root node"),
             ("\"sources\"", "\"origins\"", "cut: extras"),
             (
                 "\"bough\"",
@@ -945,10 +1031,10 @@ mod tests {
             let error = refused(&file.to_vec().expect("written to memory"));
             assert!(error.contains(words), "{fault}: {error}");
         }
-        let mut torn = drawn;
-        torn.far.get_mut("trunk").unwrap().triangles[0][2] = 3;
-        let error = refused(&write(&torn, None));
-        let words = "far wood of \"trunk\": triangles[0]: name three of its corners";
+        let mut torn = view;
+        (torn.far[1].parts.get_mut("trunk").unwrap()).triangles[0][2] = 3;
+        let error = refused(&torn.write());
+        let words = "far 2 wood of \"trunk\": triangles[0]: name three of its corners";
         assert!(error.contains(words), "{error}");
     }
 }

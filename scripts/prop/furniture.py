@@ -37,9 +37,8 @@ def odd(name, spread, about=0.0):
 class Faces:
     """Collects one patch. Each face has corners of its own, unless it is part of a `net`."""
 
-    def __init__(self, limb, thickness_m):
-        self.limb, self.thickness_m = limb, thickness_m
-        self.corners, self.triangles = [], []
+    def __init__(self, limb):
+        self.limb, self.corners, self.triangles = limb, [], []
         # Where on its picture the thing was sawn from.
         self.start = (odd(limb + " u", 0.5, 0.5), odd(limb + " v", 0.5, 0.5))
 
@@ -117,7 +116,6 @@ class Faces:
             held,
             [self.corners[k] for k in used],
             [tuple(place[k] for k in face) for face in self.triangles],
-            self.thickness_m,
         )
 
 
@@ -149,7 +147,7 @@ def board(limb, spine, across, wide, thick, faces="tulrse", skew=(0.0, 0.0)):
                 for o in (-1, 1)
             }
         )
-    made = Faces(limb, sorted((max(wides), max(thicks)))[1])
+    made = Faces(limb)
     sides = {
         "t": ((-1, 1), (1, 1)),
         "u": ((-1, -1), (1, -1)),
@@ -189,7 +187,7 @@ def shaped(limb, at, right, up, columns, thick, rims="t", back=False):
 
     wide = max(c[0] for c in columns) - min(c[0] for c in columns)
     high = max(c[2] for c in columns) - min(c[1] for c in columns)
-    made = Faces(limb, min(wide, high))
+    made = Faces(limb)
     grain = right if wide > high else up
     for (x0, low0, high0), (x1, low1, high1) in zip(columns, columns[1:]):
         for z, way in ((thick / 2, out), *(((-thick / 2, tuple(-p for p in out)),) if back else ())):
@@ -233,7 +231,7 @@ def rod(limb, spine, radii, across, sides=3):
         low, high = i * (sides + 1), (i + 1) * (sides + 1)
         for k in range(sides):
             triangles += [(low + k, low + k + 1, high + k + 1), (low + k, high + k + 1, high + k)]
-    return Patch(limb, None, corners, triangles, 2 * max(radii))
+    return Patch(limb, None, corners, triangles)
 
 
 def band(limb, spine, across, wide):
@@ -249,12 +247,12 @@ def band(limb, spine, across, wide):
             corners.append((add(at, side, s * wide), out, (s * wide, down)))
     for a in range(0, 2 * len(spine) - 2, 2):
         triangles += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
-    return Patch(limb, None, corners, triangles, wide)
+    return Patch(limb, None, corners, triangles)
 
 
-def face(limb, points, out, grain, thickness_m):
+def face(limb, points, out, grain):
     """One plane face."""
-    made = Faces(limb, thickness_m)
+    made = Faces(limb)
     made.flat(points, out, grain)
     return made.patch()
 
@@ -262,16 +260,16 @@ def face(limb, points, out, grain, thickness_m):
 # ---- Cloth ----
 
 
-def cloth(limb, rows, out, thickness_m):
+def cloth(limb, rows, out):
     """A cloth lying or hanging through `rows` of points, `out` the side seen."""
-    made = Faces(limb, thickness_m)
+    made = Faces(limb)
     made.net(rows, ("way", out))
     return made.patch()
 
 
-def bag(limb, rings, inside, thickness_m):
+def bag(limb, rings, inside):
     """A soft body through `rings` of points, each running round, about the point `inside`."""
-    made = Faces(limb, thickness_m)
+    made = Faces(limb)
     made.net(rings, ("round", inside), closed=True)
     return made.patch()
 
@@ -652,7 +650,7 @@ def bent_chair(name="bentwood"):
         for a in (math.pi / 4 * (k + 0.5) for k in range(8))
     ]
     near.append(disc(f"{name}: seat", rim, BENT_HIGH, 0.034))
-    far.append(face(f"{name}: seat", [(x, BENT_HIGH - 0.01, z) for x, z in rim[::2]], UP, OVER, 0.034))
+    far.append(face(f"{name}: seat", [(x, BENT_HIGH - 0.01, z) for x, z in rim[::2]], UP, OVER))
     # The hoop that holds the four legs together.
     ring = [
         (0.15 * steady.cos(a), 0.225, 0.16 * steady.sin(a) - 0.015)
@@ -660,16 +658,16 @@ def bent_chair(name="bentwood"):
     ]
     high = 0.022
     rings = [[add(p, UP, high) for p in ring], ring]
-    near.append(bag(f"{name}: hoop", rings, (0.0, 0.225 + high / 2, -0.015), high))
+    near.append(bag(f"{name}: hoop", rings, (0.0, 0.225 + high / 2, -0.015)))
     return Thing(near, far)
 
 
 def disc(limb, rim, top, thick):
     """A round seat: its two faces and its rim."""
-    whole = face(limb, [(x, top, z) for x, z in rim], UP, OVER, thick)
-    under = face(limb, [(x * 0.96, top - thick, z * 0.96) for x, z in rim], DOWN, OVER, thick)
+    whole = face(limb, [(x, top, z) for x, z in rim], UP, OVER)
+    under = face(limb, [(x * 0.96, top - thick, z * 0.96) for x, z in rim], DOWN, OVER)
     ring = [[(x, top, z) for x, z in rim], [(x * 0.96, top - thick, z * 0.96) for x, z in rim]]
-    edge = bag(limb, ring, (0.0, top - thick / 2, 0.0), thick)
+    edge = bag(limb, ring, (0.0, top - thick / 2, 0.0))
     return drawn.joined(limb, None, [whole, under, edge])
 
 
@@ -714,14 +712,14 @@ def chest(name="chest", open_deg=103.0, drape=True):
             at(b[0], inside, b[1], wall),
             at(a[0], inside, a[1], wall),
         ]
-        near.append(face(f"{name}: wall {k}", wall_of, out, run, CHEST_RIM))
-        near.append(face(f"{name}: rim {k}", rim, UP, run, wall))
-        near.append(face(f"{name}: inner wall {k}", inner, tuple(-p for p in out), run, 0.2))
-        far.append(face(f"{name}: wall {k}", wall_of, out, run, CHEST_RIM))
+        near.append(face(f"{name}: wall {k}", wall_of, out, run))
+        near.append(face(f"{name}: rim {k}", rim, UP, run))
+        near.append(face(f"{name}: inner wall {k}", inner, tuple(-p for p in out), run))
+        far.append(face(f"{name}: wall {k}", wall_of, out, run))
     # What nobody had room for, turned over by quick hands.
     heap = [[(x, y, z) for x, y in zip((-0.50, -0.12, 0.2, 0.50), ys)] for z, ys in
             ((-0.23, (0.40, 0.46, 0.38, 0.42)), (0.02, (0.43, 0.60, 0.47, 0.55)), (0.23, (0.39, 0.44, 0.53, 0.40)))]  # fmt: skip
-    near.append(cloth(f"{name}: linen", heap, UP, 0.1))
+    near.append(cloth(f"{name}: linen", heap, UP))
     far.append(near[-1])
     for side in (-1, 1):
         spine = [(side * 0.40, 0.035, -0.30), (side * 0.41, 0.035, 0.31)]
@@ -741,7 +739,7 @@ def chest(name="chest", open_deg=103.0, drape=True):
                 for x, y, z in ((-half, y0, z0), (half, y0, z0), (half, y1, z1), (-half, y1, z1))
             ]
             points = [(x, max(y, 0.0), z) for x, y, z in points]
-            lid.append(face(f"{name}: {limb} {k}", points, skin, ALONG, 0.3))
+            lid.append(face(f"{name}: {limb} {k}", points, skin, ALONG))
     for side in (-1, 1):
         lid.append(
             face(
@@ -749,7 +747,6 @@ def chest(name="chest", open_deg=103.0, drape=True):
                 [(side * (half - 0.012), y, z) for z, y in curve],
                 (side, 0.0, 0.0),
                 OVER,
-                0.1,
             )
         )
     near += put(lid, turn, hinge)
@@ -766,7 +763,7 @@ def chest(name="chest", open_deg=103.0, drape=True):
             ((-0.33, 0.38, 0.315, 0), (-0.10, 0.34, 0.335, 0), (0.12, 0.40, 0.305, 0)),
             ((-0.30, 0.13, 0.33, 0), (-0.14, 0.02, 0.40, 0), (0.15, 0.20, 0.30, 0)),
         )]  # fmt: skip
-        near.append(cloth(f"{name}: drape", rows, (0.0, 0.5, 1.0), 0.45))
+        near.append(cloth(f"{name}: drape", rows, (0.0, 0.5, 1.0)))
         far.append(near[-1])
     return Thing(near, far)
 
@@ -780,9 +777,9 @@ def wardrobe(name="wardrobe"):
     half, high, front = WARDROBE[0] / 2, WARDROBE[1] - 0.07, WARDROBE[2] / 2
     low, top, edge, deep = 0.13, high - 0.10, half - 0.04, -front + 0.02
 
-    def quad(limb, points, out, grain=UP, thick=0.4, shapes=(near, far)):
-        for shape in shapes:
-            shape.append(face(f"{name}: {limb}", points, out, grain, thick))
+    def quad(limb, points, out, grain=UP):
+        for shape in (near, far):
+            shape.append(face(f"{name}: {limb}", points, out, grain))
 
     for side in (-1, 1):
         x = side * half
@@ -796,21 +793,18 @@ def wardrobe(name="wardrobe"):
         "stile",
         [(edge, 0, front), (half, 0, front), (half, high, front), (edge, high, front)],
         OVER,
-        thick=0.04,
     )
     quad(
         "lower rail",
         [(0, 0, front), (edge, 0, front), (edge, low, front), (0, low, front)],
         OVER,
         ALONG,
-        0.13,
     )
     quad(
         "upper rail",
         [(0, top, front), (edge, top, front), (edge, high, front), (0, high, front)],
         OVER,
         ALONG,
-        0.1,
     )
     # Inside it is dark.
     rear = [(-half + 0.02, low, deep), (edge, low, deep), (edge, top, deep), (-half + 0.02, top, deep)]
@@ -907,7 +901,7 @@ def bundle(name="bundle", wide=0.36, high=0.46):
                 )
             )
         rings.append(ring)
-    near = [bag(f"{name}: bag", rings, (0.0, high * 0.4, 0.0), 2 * wide)]
+    near = [bag(f"{name}: bag", rings, (0.0, high * 0.4, 0.0))]
     # The four corners of the sheet stick out of the knot.
     ears = []
     for k in range(4):
@@ -926,7 +920,6 @@ def bundle(name="bundle", wide=0.36, high=0.46):
                     [add(tip, side, -0.012), add(tip, side, 0.012)],
                 ],
                 add(UP, way, -0.3),
-                0.14,
             )
         )
     near.append(drawn.joined(f"{name}: ears", None, ears))
@@ -939,11 +932,11 @@ def bundle(name="bundle", wide=0.36, high=0.46):
             at = drawn.between(ring[int(place)], ring[(int(place) + 1) % sides], place % 1)
             few[-1].append((at[0] * 1.11, at[1], at[2] * 1.11))
     few.append([(0.0, high, 0.0)] * 6)
-    far = [bag(f"{name}: bag", few, (0.0, high * 0.4, 0.0), 2 * wide)]
+    far = [bag(f"{name}: bag", few, (0.0, high * 0.4, 0.0))]
     for one in ears:
         p = [corner[0] for corner in one.corners]
         flat = [drawn.between(p[0], p[1], 0.5), p[2], drawn.between(p[4], p[5], 0.5), p[3]]
-        far.append(cloth(f"{name}: ears", [[flat[1], flat[0]], [flat[2], flat[3]]], UP, 0.14))
+        far.append(cloth(f"{name}: ears", [[flat[1], flat[0]], [flat[2], flat[3]]], UP))
     return Thing(near, far)
 
 
@@ -1009,8 +1002,8 @@ def bowl(name="bowl"):
         [(r * steady.cos(k * math.pi / 3), y, r * steady.sin(k * math.pi / 3)) for k in range(6)]
         for y, r in ((0.075, 0.135), (0.0, 0.07))
     ]
-    wall = bag(f"{name}: bowl", rings, (0.0, 0.04, 0.0), 0.1)
-    floor = face(f"{name}: bowl", rings[1], UP, ALONG, 0.1)
+    wall = bag(f"{name}: bowl", rings, (0.0, 0.04, 0.0))
+    floor = face(f"{name}: bowl", rings[1], UP, ALONG)
     return Thing([wall, floor], [wall, floor])
 
 
@@ -1022,7 +1015,7 @@ def coat(chair, name="coat"):
         [(-0.215, 0.88, -0.295), (0.0, 0.86, -0.29), (0.215, 0.875, -0.295)],
         [(-0.25, 0.42, -0.285), (-0.02, 0.33, -0.32), (0.24, 0.24, -0.29)],
     ]
-    near = cloth(f"{name}: coat", rows, UP, 0.45)
+    near = cloth(f"{name}: coat", rows, UP)
     return Thing([*chair.near, near], [*chair.far, near])
 
 
@@ -1078,7 +1071,7 @@ def group(id_, lumps):
     near, far = (drawn.dressed(shape, worn) for shape in (near, far))
     look = {name: LOOK[name] for name in LOOK if any(patch.wears == name for patch in (*near, *far))}
     solids = [one.solid._replace(matter=one.matter) for one in lumps]
-    return Prop(id_, -SUNK_M, "resting", solids, [], LENGTHS_WHY, look, near, far)
+    return Prop(id_, -SUNK_M, "resting", solids, [], LENGTHS_WHY, look, near, [far])
 
 
 def waiting_for_the_wagon():

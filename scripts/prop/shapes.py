@@ -88,11 +88,11 @@ class _File:
         return struct.pack("<4sII", MAGIC, 2, 12 + len(chunks)) + chunks
 
 
-def write(near, far, gap_m=None, kites=()):
-    """The file's bytes. `near` and `far` are each `Shape` by its part's name; `gap_m` is how far the one
-    strays from the other, None for a tree, whose bake measures it."""
+def write(near, far, kites=()):
+    """The file's bytes. `near` is each `Shape` by its part's name, and `far` one such for every shape that stands
+    in for it farther away, from the finest to the coarsest. How far each strays, the bake measures."""
     file, roots = _File(), []
-    for name, parts in (("near", near), ("far", far)):
+    for name, parts in (("near", near), *((f"far {k}", parts) for k, parts in enumerate(far, 1))):
         children = []
         for part, shape in sorted(parts.items()):
             places, normals, uvs = zip(*shape.corners)
@@ -102,10 +102,7 @@ def write(near, far, gap_m=None, kites=()):
                 "TEXCOORD_0": file.column(uvs),
             }
             children.append(file.mesh(part, columns, shape.triangles))
-        node = {"name": name, "children": children}
-        if name == "far" and gap_m is not None:
-            node["extras"] = {"gap_m": gap_m}
-        roots.append(file.node(node))
+        roots.append(file.node({"name": name, "children": children}))
     if kites:
         children = []
         for limb in sorted({kite.limb for kite in kites}):

@@ -155,7 +155,7 @@ def far_hooks(bare):
 def pole(id_, bare=BARE, torn=True):
     near = [bark(BOWED, 8), *hooks(bare), *(wires() if torn else ())]
     far = [bark((), 5)._replace(held=None), *far_hooks(bare)]
-    return Prop(id_, FOOT_M, "dug_in_mud", [trunk()], [], LENGTHS_WHY, LOOK, near, far)
+    return Prop(id_, FOOT_M, "dug_in_mud", [trunk()], [], LENGTHS_WHY, LOOK, near, [far])
 
 
 def on_a_leg(prop):
@@ -166,7 +166,7 @@ def on_a_leg(prop):
         solids=[*prop.solids, against],
         joins=[("leg", "trunk", "rafter_head_nailed")],
         near=[*prop.near, leg_bark(against, 6)],
-        far=[*prop.far, leg_bark(against, 4)._replace(held=None)],
+        far=[[*shape, leg_bark(against, 4)._replace(held=None)] for shape in prop.far],
     )
 
 

@@ -196,7 +196,7 @@ def woven(id_, broken):
     breaks = [at for at in breaks if at[2] < LONG_M / 2 - 0.05]
     near.append(drawn.joined("rod ends", HELD, list(rod_ends(broken, breaks, dice))))
     far.append(sheet(left_m if broken else None))
-    return Prop(id_, FOOT_M, "staked_in_mud", [web(WEAVE_TO_M, left_m)], [], WHOLE, WOVEN, near, far)
+    return Prop(id_, FOOT_M, "staked_in_mud", [web(WEAVE_TO_M, left_m)], [], WHOLE, WOVEN, near, [far])
 
 
 def sheet(left_m):
@@ -212,7 +212,7 @@ def sheet(left_m):
     for i in range(len(line) - 1):
         a = 2 * i
         triangles += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
-    return drawn.both_sides("weave", None, corners, triangles, 2 * BOW_M)
+    return drawn.both_sides("weave", None, corners, triangles)
 
 
 # ---- Split stakes ----
@@ -237,7 +237,8 @@ def flat(patch, across=(0.0, 0.0, 1.0)):
     for first in (0, ring):
         places = [corner[0] for corner in patch.corners[first : first + ring - 1]]
         middles.append(tuple(sum(place[i] for place in places) / len(places) for i in range(3)))
-    return strip(patch.limb, None, middles, across, [patch.thickness_m * 0.85] * 2)
+    thick = 2 * steady.dist(patch.corners[0][0], middles[0])
+    return strip(patch.limb, None, middles, across, [thick * 0.85] * 2)
 
 
 def rails(from_z, to_z, at_m, x, dice):
@@ -259,7 +260,7 @@ def staked(id_, gone, deg):
     near = [*stakes, *held, post]
     far = [*(flat(one) for one in (*stakes, post)), *(flat(rail, UP) for rail in held)]
     height = sum(SPLIT_TOP_M) / 2
-    prop = Prop(id_, FOOT_M, "staked_in_mud", [web(height, height)], [], WHOLE, SPLIT, near, far)
+    prop = Prop(id_, FOOT_M, "staked_in_mud", [web(height, height)], [], WHOLE, SPLIT, near, [far])
     return leaning(prop, steady.tan(math.radians(deg)), 0.0)
 
 
@@ -282,8 +283,7 @@ def gate_post(z):
 def shut_post(id_):
     """The post that the gate shuts against."""
     solid, skin = gate_post(-GATE_POST_AT_M)
-    far = [skin._replace(held=None)]
-    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [solid], [], WHOLE, SPLIT, [skin], far)
+    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [solid], [], WHOLE, SPLIT, [skin], [])
 
 
 def gate(id_):
@@ -324,7 +324,7 @@ def gate(id_):
     far = [*(flat(bar, UP) for bar in bars), *(flat(stake, way) for stake in stakes), skin._replace(held=None)]
     # StandIn for two hinges: `attachments.ron` has no row for one, so they hold as a post's nailed foot does.
     joins = [("leaf", "post", "post_foot_nailed")]
-    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [post, leaf], joins, WHOLE, SPLIT, near, far)
+    return Prop(id_, GATE_FOOT_M, "dug_in_mud", [post, leaf], joins, WHOLE, SPLIT, near, [far])
 
 
 def fences():

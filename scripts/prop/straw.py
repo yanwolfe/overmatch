@@ -148,7 +148,7 @@ class Skin:
                 skin.face(limb, held, *face)
         return skin
 
-    def patches(self, thickness_m):
+    def patches(self):
         """One patch for each limb on each solid. A corner whose picture lies mirrored on one side is two,
         and a triangle its corners' places give no picture lies on it upright or level."""
         normals, dealt = self.normals(), {}
@@ -163,7 +163,7 @@ class Skin:
         for (limb, held), faces in dealt.items():
             kept = {corner: k for k, corner in enumerate(dict.fromkeys(itertools.chain(*faces)))}
             triangles = [tuple(kept[corner] for corner in face) for face in faces]
-            yield Patch(limb, held, [corner for corner, _ in kept], triangles, thickness_m)
+            yield Patch(limb, held, [corner for corner, _ in kept], triangles)
 
 
 # ---- Tufts ----
@@ -195,7 +195,7 @@ def tufts(rng, limb, held, kind, foot, normal, root, grows, wide_m):
             lit = normal if toward > 0.15 else unit(add(normal, looks, 0.15 - toward))
             triangles.append(tuple(len(corners) + k for k in (0, 1, 2)[::side]))
             corners += [(at, lit, uv) for at, uv in blade]
-    return Patch(limb, held, corners, triangles, STRAW_THICK_M)
+    return Patch(limb, held, corners, triangles)
 
 
 def level_on(normal):
@@ -248,7 +248,6 @@ LUMPS_M, LUMPS_A_METRE = 0.09, 1.7
 #: The scan's stalks for each of ours: straw in a stack clings together in locks.
 GRAIN = 0.45
 #: All the eye misses of a tuft, m.
-STRAW_THICK_M = 0.02
 WET = "old straw at the ground: wet through and rotting"
 WOOD = Surface(
     "grey_planks",
@@ -549,7 +548,7 @@ def heap(limb, held, middle, reach_m, high_m, sides, seed, rings=((0.52, 0.72), 
         for ring in range(len(rings) - 1):
             skin.face(limb, held, (ring, k), (ring + 1, k), (ring, after))
             skin.face(limb, held, (ring, after), (ring + 1, k), (ring + 1, after))
-    return list(skin.patches(high_m))
+    return list(skin.patches())
 
 
 # ---- What frays an outline ----
@@ -848,7 +847,7 @@ def stack():
     solids = stack_solids(skin)
     middles = middles_of(solids)
     near = [
-        *hung(skin.lumpy().patches(0.5), middles),
+        *hung(skin.lumpy().patches(), middles),
         *heap("loose", middles[block(STEP_M, FRONT, True)], HEAP_AT, HEAP_REACH_M, HEAP_HIGH_M, 8, 3),
         *laid_over(places, middles),
         *stack_ends(skin, places, middles),
@@ -858,7 +857,7 @@ def stack():
     look = {
         name: one for name, one in STRAW_LOOK.items() if any(patch.wears == name for patch in (*near, *far))
     }
-    return Prop("straw_stack_1", FOOT_M, "resting", solids, [], LENGTHS_WHY, look, near, far)
+    return Prop("straw_stack_1", FOOT_M, "resting", solids, [], LENGTHS_WHY, look, near, [far])
 
 
 def stack_far(places):
@@ -878,7 +877,7 @@ def stack_far(places):
     )
     skin.face("cut", None, near[0], step[0], step[1], near[1])
     skin.face("cut", None, near[0], *(own(skin, (0, ring)) for ring in reversed(FAR_RINGS)))
-    patches = [patch._replace(held=None) for patch in skin.patches(0.5)]
+    patches = [patch._replace(held=None) for patch in skin.patches()]
     patches += heap("loose", None, HEAP_AT, HEAP_REACH_M, HEAP_HIGH_M, 4, 3, ((1.05, -0.12),))
     for n, (x, front, back) in enumerate(PAIRS):
         for side, lean in ((1, front), (-1, back)):
@@ -892,7 +891,7 @@ def stack_far(places):
                     (head, (0.7 * POLE_THICK_M, 1.0)),
                 )
             ]
-            patches.append(Patch("pole", None, corners, [(0, 1, 2)[::side]], POLE_THICK_M))
+            patches.append(Patch("pole", None, corners, [(0, 1, 2)[::side]]))
     return patches
 
 
@@ -1063,16 +1062,16 @@ def hay_rest():
     middles = middles_of(solids)
     # The pole goes with the tallest quarter.
     near = [
-        *hung(skin.lumpy().patches(0.3), middles),
+        *hung(skin.lumpy().patches(), middles),
         stake(middles[QUARTERS[1]], 5, 3),
         *twigs(middles),
         *hay_ends(skin, middles),
     ]
     far_skin = hay_skin((0, 2, 5), FAR_DEG)
-    far = [patch._replace(held=None) for patch in far_skin.patches(0.3)]
+    far = [patch._replace(held=None) for patch in far_skin.patches()]
     far.append(stake(None, 3, 1))
     near, far = (drawn.dressed(shape, worn) for shape in (near, far))
-    return Prop("hay_rest_1", STANDS[-1][1], "resting", solids, [], LENGTHS_WHY, HAY_LOOK, near, far)
+    return Prop("hay_rest_1", STANDS[-1][1], "resting", solids, [], LENGTHS_WHY, HAY_LOOK, near, [far])
 
 
 if __name__ == "__main__":

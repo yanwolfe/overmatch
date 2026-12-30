@@ -124,7 +124,7 @@ def count(faces):
     return sum(len(face.corners) - 2 for face in faces)
 
 
-def patches(faces, name, held, thickness_m):
+def patches(faces, name, held):
     """The faces as patches that go whole with the solid round `held`: one for each surface, called
     `<name> <surface>`."""
     by_surface = {}
@@ -136,7 +136,7 @@ def patches(faces, name, held, thickness_m):
         for face in own:
             tris += [tuple(len(corners) + k for k in tri) for tri in triangles(face)]
             corners += list(zip(face.corners, face.normals, face.places))
-        out.append(drawn.backed(Patch(f"{name} {surface}", held, corners, tris, thickness_m, surface)))
+        out.append(drawn.backed(Patch(f"{name} {surface}", held, corners, tris, surface)))
     return out
 
 
@@ -278,7 +278,7 @@ BLOCK_M, BLOCK_THICK_M, BLOCK_HIGH_M = (1.02, 0.55), (0.56, 0.47), 0.43
 THROW = 9
 # How deep what lies on the ground has sunk in the mud.
 SUNK_M = 0.06
-# How thick a lump's logs lie, m: all that the eye misses where one shape leaves out what the other draws.
+# How thick a lump's logs lie, m: all that the eye misses of one that is not drawn.
 THICK_M = 0.2
 # What of the logs is drawn: faces that more than this share of all looks at them reach; and of the heap the
 # logs that show this much for each triangle, m2, with faces half as well seen, as they lie more open.
@@ -688,9 +688,9 @@ def firewood():
     near, far = [], []
     for solid, body, own, seen_far in zip(solids, (of_stack[0], of_heap[0]), kept, far_shape()):
         _, centre = solid.volume_and_centre()
-        near += patches([*body, *own], solid.name, centre, THICK_M)
-        far += patches(seen_far, solid.name, None, THICK_M)
-    return Prop("firewood_1", -SUNK_M, "resting", solids, [], LUMP_WHY, LOOK, near, far)
+        near += patches([*body, *own], solid.name, centre)
+        far += patches(seen_far, solid.name, None)
+    return Prop("firewood_1", -SUNK_M, "resting", solids, [], LUMP_WHY, LOOK, near, [far])
 
 
 if __name__ == "__main__":

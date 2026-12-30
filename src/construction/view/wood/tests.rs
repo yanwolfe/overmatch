@@ -2,7 +2,6 @@
 
 use bevy::mesh::VertexAttributeValues;
 
-use super::super::ShapeFile;
 use super::super::tests::{limbed, packs, triangles};
 use super::*;
 use crate::construction::fracture::Material;
@@ -40,7 +39,17 @@ impl Authored {
         let Self {
             dressing, drawn, ..
         } = self;
-        bake(dressing, drawn, &self.cuts, &self.construction, &self.kind)
+        // The gaps are fixture data: the bake measures a shipped kind's.
+        let gaps_m = [0.25, 0.5];
+        let construction = &self.construction;
+        bake(
+            dressing,
+            drawn,
+            &gaps_m,
+            &self.cuts,
+            construction,
+            &self.kind,
+        )
     }
 
     /// Its dressing in the shapes of `view`.
@@ -175,8 +184,7 @@ fn authored_in(foot: f32, hold: &str) -> Authored {
     };
     let drawn = Drawn {
         near: [trunk(0.6), ("bough".to_owned(), bough)].into(),
-        far: [trunk(0.5)].into(),
-        gap_m: Some(0.25),
+        far: vec![[trunk(0.5)].into(), [trunk(0.4)].into()],
         kites: vec![kite],
     };
     let cuts = [
@@ -538,7 +546,7 @@ fn a_cut_of_other_sources_is_refused() {
     let stem = authored();
     let view = stem.baked().expect("a sound cut");
     stem.worn(&view).expect("the cut of its own sources");
-    let (_, pieces) = drawn::read(&view).expect("a view file");
+    let sound = drawn::View::read(&view).expect("a view file");
     let (changed, whole) = ("its sources have changed", "no part break with its solid");
     let moved = Authored {
         construction: format!("{} ", stem.construction),
@@ -565,15 +573,19 @@ fn a_cut_of_other_sources_is_refused() {
     let mut hung = authored();
     hung.dressing = (hung.dressing).replace("Cut", "Hung((-0.25, 1.0, 0.0))");
     for (stem, pieces, words) in [
-        (moved, pieces.as_ref(), changed),
-        (thicker, pieces.as_ref(), changed),
-        (torn, pieces.as_ref(), changed),
-        (rooted, pieces.as_ref(), changed),
-        (stem, None, "it holds no cut"),
-        (hung, pieces.as_ref(), whole),
+        (moved, &sound.pieces, changed),
+        (thicker, &sound.pieces, changed),
+        (torn, &sound.pieces, changed),
+        (rooted, &sound.pieces, changed),
+        (stem, &None, "it holds no cut"),
+        (hung, &sound.pieces, whole),
     ] {
-        let view = drawn::write(&stem.drawn, pieces);
-        let error = stem.worn(&view).expect_err("another cut");
+        let view = drawn::View {
+            near: stem.drawn.near.clone(),
+            pieces: pieces.clone(),
+            ..sound.clone()
+        };
+        let error = stem.worn(&view.write()).expect_err("another cut");
         let named = error.starts_with("stem_fixture.view.glb: cut: ");
         let mended = error.ends_with(super::super::super::BAKE_AGAIN);
         assert!(named && mended && error.contains(words), "{words}: {error}");

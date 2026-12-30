@@ -6,6 +6,7 @@ use crate::construction::{
     Drawing, Spec, asset_path, bake, bake_to, baked, compute_pool, dressing_path, form, fracture,
     view_path,
 };
+use overmatch::construction::drawn::Patch;
 use overmatch::construction::schema::substance_density;
 
 /// The fixture's own file, as a refusal names it.
@@ -63,8 +64,8 @@ fn patch(faces: &[[[f32; 3]; 3]]) -> Patch {
     }
 }
 
-/// Fixture: what [`TREE`] is drawn as: a triangle on each limb, the twig's in the near shape alone, and two
-/// kites.
+/// Fixture: what [`TREE`] is drawn as: a triangle on each limb, two on the twig in the near shape alone, and
+/// two kites.
 fn shapes() -> Drawn {
     let far = [
         (
@@ -82,9 +83,15 @@ fn shapes() -> Drawn {
         ("side", [[0.0, 1.2, 0.1], [0.1, 1.0, 0.1], [1.6, 2.5, 0.45]]),
     ]
     .map(|(limb, face)| (limb.to_owned(), patch(&[face])));
-    let twig = [[-0.51, 4.31, 0.22], [-0.49, 4.37, 0.22], [-1.2, 4.6, 0.5]];
+    let twig = [4.31, 4.41].map(|y| {
+        [
+            [-0.51, y, 0.22],
+            [-0.49, y + 0.06, 0.22],
+            [-1.2, y + 0.29, 0.5],
+        ]
+    });
     let mut near = BTreeMap::from(far.clone());
-    near.insert("twig".into(), patch(&[twig]));
+    near.insert("twig".into(), patch(&twig));
     let kite = |limb: &str, base, corners| Kite {
         limb: limb.into(),
         base,
@@ -93,8 +100,7 @@ fn shapes() -> Drawn {
     };
     Drawn {
         near,
-        far: far.into(),
-        gap_m: None,
+        far: vec![far.into()],
         kites: vec![
             kite(
                 "twig",
@@ -126,10 +132,7 @@ fn spec(tree: &Tree, drawn: Drawn) -> Result<Spec, String> {
     Ok(Spec {
         path: PATH.into(),
         construction,
-        drawing: Some(Drawing {
-            drawn,
-            dressing: Some(dressing),
-        }),
+        drawing: Some(Drawing::new(drawn, Some(dressing))?),
     })
 }
 
@@ -186,7 +189,7 @@ fn a_bent_limb_weighs_what_its_round_one_does() {
     let mut tree = grown();
     tree.limbs.truncate(1);
     let mut drawn = shapes();
-    for shape in [&mut drawn.near, &mut drawn.far] {
+    for shape in std::iter::once(&mut drawn.near).chain(&mut drawn.far) {
         shape.retain(|limb, _| limb == "trunk");
     }
     drawn.kites.clear();
@@ -352,11 +355,11 @@ fn a_limb_that_is_no_chain_of_sections_is_refused_naming_it() {
 }
 
 /// SHAPES THAT ARE NOT THOSE OF THE TREE BESIDE THEM ARE REFUSED NAMING THE LIMB: a part or a kite of no limb,
-/// a solid limb the near shape leaves out, which would break and show nothing, and a gap stated where the bake
-/// measures it. Each case is the fixture's shapes with one fault.
+/// and a solid limb the near shape leaves out, which would break and show nothing. Each case is the fixture's
+/// shapes with one fault.
 #[test]
 fn shapes_of_another_tree_are_refused_naming_the_limb() {
-    let cases: [(fn(&mut Drawn), &[&str]); 5] = [
+    let cases: [(fn(&mut Drawn), &[&str]); 3] = [
         (
             |drawn| drawn.kites[0].limb = "bough".into(),
             &["twigs", "bough"],
@@ -366,14 +369,9 @@ fn shapes_of_another_tree_are_refused_naming_the_limb() {
             &["near", "bough"],
         ),
         (
-            |drawn| drop(drawn.far.insert("bough".into(), Patch::default())),
-            &["far", "bough"],
-        ),
-        (
             |drawn| drop(drawn.near.remove("side")),
             &["(side)", "the near shape leaves it out"],
         ),
-        (|drawn| drawn.gap_m = Some(0.1), &["gap_m"]),
     ];
     for (fault, words) in cases {
         let mut drawn = shapes();
@@ -401,64 +399,6 @@ fn shapes_of_another_growth_are_refused_by_their_hash() {
     );
 }
 
-/// THE FAR SHAPE STANDS IN FROM WHERE ITS WORST LIMB NO LONGER SHOWS: the gap is that of the limb that
-/// strays most, in the near shape or the far one, and a limb one of them leaves out counts its own
-/// thickness, all the eye then misses. The game turns the gap into a distance through the player's
-/// sight. Mutants: a mean over the whole tree, which a stout trunk drawn well would hide a lost limb
-/// in; the near wood alone read, past which a far limb may stand in the open; a twig left out that
-/// counts the metre to the next wood, and keeps the near shape past every fight; the greatest
-/// distance of all, which a tip buried in its bearer sets. Fixture: right triangles a trunk of 0.6 m,
-/// an arm of 0.3 m and a twig of 0.06 m are drawn as, the far trunk 0.05 m before the near one.
-#[test]
-fn the_gap_is_that_of_the_limb_that_strays_most() {
-    let sheet = |x: f32, z: f32, leg: f32| {
-        [(0.0, 0.0), (leg, 0.0), (0.0, leg)].map(|(right, up)| [x + right, up, z])
-    };
-    let wood = |parts: &[(&str, Patch)]| -> BTreeMap<String, Patch> {
-        (parts.iter())
-            .map(|(limb, patch)| ((*limb).to_owned(), patch.clone()))
-            .collect()
-    };
-    let (trunk, lone) = (sheet(0.0, 0.0, 1.0), sheet(9.0, 0.0, 1.0));
-    for (case, near, expected) in [
-        ("a trunk", wood(&[("trunk", patch(&[trunk]))]), 0.05),
-        (
-            "a twig left out",
-            wood(&[("trunk", patch(&[trunk])), ("twig", patch(&[lone]))]),
-            0.06,
-        ),
-        (
-            "an arm left out",
-            wood(&[("trunk", patch(&[trunk])), ("left", patch(&[lone]))]),
-            0.3,
-        ),
-        (
-            "a trunk whose tip, 4 % of it, strays",
-            wood(&[("trunk", patch(&[trunk, sheet(9.0, 0.0, 0.2)]))]),
-            0.05,
-        ),
-        (
-            "a trunk of which a fifth strays",
-            wood(&[("trunk", patch(&[trunk, sheet(9.0, 0.0, 0.5)]))]),
-            0.6,
-        ),
-    ] {
-        let mut drawn = Drawn {
-            near,
-            far: wood(&[("trunk", patch(&[sheet(0.0, 0.05, 1.0)]))]),
-            ..Drawn::default()
-        };
-        for read in ["near", "far"] {
-            let gap = grown().gap(&drawn).unwrap();
-            assert!(
-                (gap - expected).abs() < 1e-6, // The shapes are held in f32.
-                "{case}, in the {read} shape: {gap} m"
-            );
-            std::mem::swap(&mut drawn.near, &mut drawn.far);
-        }
-    }
-}
-
 /// DRAWN WOOD THE GAME WOULD REFUSE NEVER LEAVES THE BAKE, which names its limb and the file it is in: the
 /// bake asks the game's own reader, so a shaper learns of a fault from the tree they grew and no peer from a
 /// map that does not load. Each case is the fixture's side limb with one fault in one shape. Mutants: a
@@ -475,7 +415,7 @@ fn drawn_wood_the_game_refuses_is_refused_at_the_bake() {
         ),
         // No area in the bark's picture.
         (
-            "far",
+            "far 1",
             |side| side.corners[2].2 = side.corners[1].2,
             "triangles[0]: spread it over the bark",
         ),
@@ -486,7 +426,7 @@ fn drawn_wood_the_game_refuses_is_refused_at_the_bake() {
         ),
         // A second triangle past the side from corner 1 to corner 2, the picture folded over it.
         (
-            "far",
+            "far 1",
             |side| {
                 let (first, normal, uv) = side.corners[0];
                 let past = [0, 1, 2]
@@ -501,14 +441,15 @@ fn drawn_wood_the_game_refuses_is_refused_at_the_bake() {
         let mut drawn = shapes();
         let parts = match shape {
             "near" => &mut drawn.near,
-            _ => &mut drawn.far,
+            _ => &mut drawn.far[0],
         };
         fault(parts.get_mut("side").expect("the fixture draws the limb"));
         let spec = spec(&grown(), drawn).expect("the solids are sound");
         let refusal = baked(Path::new(""), &spec).map(|_| ());
         let err = refusal.unwrap_err().to_string();
         assert!(
-            err.contains(&format!("fixture.drawn.glb: {shape} wood of \"side\""))
+            err.contains("fixture.drawn.glb: ")
+                && err.contains(&format!("{shape} wood of \"side\""))
                 && err.contains(words),
             "{words}: {err}"
         );

@@ -18,10 +18,10 @@
 //! Limbs that meet anywhere else are refused by name. A thinner limb makes no solid: its twigs hang
 //! from the limb that bears it.
 //!
-//! What the eye sees of a tree is drawn wood, not these solids: a [`Patch`] of every solid limb and of
-//! any thinner one, in a near shape and a far one, and kites of twigs over both. They were grown with the
+//! What the eye sees of a tree is drawn wood, not these solids: a patch of every solid limb and of
+//! any thinner one, in a near shape and in far ones, and kites of twigs over each. They were grown with the
 //! spec and lie beside it ([`Drawn`]), which it names by their hash, so that no tree is baked in the shapes
-//! of another growth; how far apart the two shapes are is measured here ([`Tree::gap`]).
+//! of another growth.
 //! How the game draws them is told where it does: `src/construction/view/wood.rs`.
 //!
 //! The construction frame of [`overmatch::construction::schema`]: `+Y` up, the origin on the
@@ -31,14 +31,14 @@ use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
 use glam::{DVec2, DVec3};
-use overmatch::construction::drawn::{Drawn, HeldBy, Kite, Patch};
+use overmatch::construction::drawn::{Drawn, HeldBy, Kite};
 use overmatch::construction::schema::SurfaceFrame;
 use serde::{Deserialize, Serialize};
 
 use super::fracture::{Cells, Pattern};
 use super::geom::{Polyhedron, WELD_M, plane_basis};
 use super::spec::{self, Choice, Construction, Join, Piece};
-use super::{PLANE_M, canon, canon3, contact};
+use super::{PLANE_M, canon3, contact};
 
 /// One grown tree.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -143,11 +143,6 @@ const SEAT_M: f64 = 1.0e-3;
 /// points (MEASURED over 16 bearings, level to 65 degrees up); a bend of the bearer nearer than the
 /// limb's radius to where it leaves can take nearly all of it.
 const UNION_SHARE_MIN: f64 = 0.4;
-
-/// Resolution: the share of a limb's wood that must lie within the gap of the other shape's
-/// ([`Tree::gap`]). The rest is its tip and the foot its bearer buries, where the distance between two
-/// surfaces says little of the outline the eye sees.
-const GAP_SHARE: f64 = 0.9;
 
 /// A plane's outward unit normal and its offset, what [`Polyhedron::clip`] keeps the back of.
 type Plane = (DVec3, f64);
@@ -327,52 +322,6 @@ impl Limb {
     }
 }
 
-/// The corners of `patch`'s triangles, m.
-fn faces(patch: &Patch) -> impl Iterator<Item = [DVec3; 3]> {
-    let at = |v: u32| DVec3::from_array(patch.corners[v as usize].0.map(f64::from));
-    (patch.triangles.iter()).map(move |triangle| triangle.map(at))
-}
-
-/// The distance from `p` to the triangle `[a, b, c]`, m; NaN for one with no area.
-fn off([a, b, c]: [DVec3; 3], p: DVec3) -> f64 {
-    let sides = [(a, b), (b, c), (c, a)];
-    let normal = (b - a).cross(c - a);
-    if (sides.iter()).all(|&(from, to)| (to - from).cross(p - from).dot(normal) >= 0.0) {
-        return (p - a).dot(normal).abs() / normal.length();
-    }
-    sides
-        .map(|(from, to)| {
-            let along = to - from;
-            let share = (p - from).dot(along) / along.length_squared();
-            p.distance(from + along * share.clamp(0.0, 1.0))
-        })
-        .into_iter()
-        .fold(f64::INFINITY, f64::min)
-}
-
-/// The distance within which [`GAP_SHARE`] of the area of `faces` lies from `others`, m, read at the
-/// middles of its triangles' sides.
-fn strayed(faces: impl Iterator<Item = [DVec3; 3]>, others: &[[DVec3; 3]]) -> f64 {
-    let mut parts: Vec<(f64, f64)> = faces
-        .flat_map(|[a, b, c]| {
-            let area = (b - a).cross(c - a).length();
-            [(a, b), (b, c), (c, a)].map(|(from, to)| (from.midpoint(to), area))
-        })
-        .map(|(at, area)| {
-            let nearest = (others.iter()).map(|&face| off(face, at));
-            (nearest.fold(f64::INFINITY, f64::min), area)
-        })
-        .collect();
-    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut left = GAP_SHARE * parts.iter().map(|part| part.1).sum::<f64>();
-    let last = parts.iter().find(|part| {
-        left -= part.1;
-        left <= 0.0
-    });
-    last.expect("a patch has a triangle, and GAP_SHARE leaves some of its area out")
-        .0
-}
-
 /// `length`, whose axis runs through the points `clear`, cut clear of the convex `body` by the plane
 /// of the one face of it that leaves most, of those every point lies in front of; `None` where
 /// there is none.
@@ -444,11 +393,10 @@ impl Tree {
     }
 
     /// The tree as a construction, its pieces in the limbs' order; its dressing; and `drawn`, its shapes
-    /// as they were grown, with each kite's base in the solid that carries it and the gap between the two
-    /// shapes. Refuses a limb no limb before it bears, a solid one on a bearer too thin to be solid or
+    /// as they were grown, with each kite's base in the solid that carries it. Refuses a limb no limb before it bears, a solid one on a bearer too thin to be solid or
     /// whose foot stands off it, a bend of a right angle or more, limbs that cross, a union too small to
     /// stand for a limb's own section, an attachment kind the shared list does not hold, a solid limb the
-    /// near shape leaves out, and what [`Self::gap`] and [`Self::named`] refuse.
+    /// near shape leaves out, and what [`Self::named`] refuses.
     pub fn resolve(&self, mut drawn: Drawn) -> Result<(Construction, Dressing, Drawn), String> {
         let bearers = self.bearers()?;
         let mut solids = (self.limbs.iter().enumerate())
@@ -478,7 +426,6 @@ impl Tree {
             }
             canon3(seat(&solids[limb], foot))
         };
-        drawn.gap_m = Some(canon(self.gap(&drawn)?));
         for Kite { limb, base, .. } in &mut drawn.kites {
             let on = self.named(limb).map_err(|err| format!("twigs: {err}"))?;
             *base = hung(on, DVec3::from_array(base.map(f64::from)));
@@ -748,28 +695,6 @@ impl Tree {
     fn named(&self, name: &str) -> Result<usize, String> {
         (self.limbs.iter().position(|limb| limb.name == name))
             .ok_or_else(|| format!("no limb is named {name:?}"))
-    }
-
-    /// How far apart the near and the far shape of `drawn` are to the eye, m: the most any limb of either
-    /// strays from the other shape ([`strayed`]), but no more than its own thickness, which is all the eye
-    /// misses of a limb the other shape leaves out. Refuses shapes that state one, and drawn wood of no limb.
-    fn gap(&self, drawn: &Drawn) -> Result<f64, String> {
-        if drawn.gap_m.is_some() {
-            return Err("far: extras: leave `gap_m` out: a tree's is measured here".into());
-        }
-        let mut gap: f64 = 0.0;
-        for (shape, patches, others) in [
-            ("near", &drawn.near, &drawn.far),
-            ("far", &drawn.far, &drawn.near),
-        ] {
-            let others: Vec<[DVec3; 3]> = others.values().flat_map(faces).collect();
-            for (part, patch) in patches {
-                let limb = self.named(part).map_err(|err| format!("{shape}: {err}"))?;
-                let thickness = 2.0 * self.limbs[limb].rings[0].1;
-                gap = gap.max(strayed(faces(patch), &others).min(thickness));
-            }
-        }
-        Ok(gap)
     }
 }
 

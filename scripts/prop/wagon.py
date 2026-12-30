@@ -53,14 +53,14 @@ def polygon(corners, grain):
     return placed, [(0, k, k + 1) for k in range(1, len(corners) - 1)]
 
 
-def faces(limb, held, polygons, thickness_m):
+def faces(limb, held, polygons):
     """Flat faces as one patch; `polygons` as `(corners, grain)`."""
     corners, triangles = [], []
     for outline, grain in polygons:
         placed, cut = polygon(outline, grain)
         triangles += [tuple(len(corners) + k for k in face) for face in cut]
         corners += placed
-    return Patch(limb, held, corners, triangles, thickness_m)
+    return Patch(limb, held, corners, triangles)
 
 
 def timber(limb, held, sections, sides=ALL_ROUND, ends=(False, False)):
@@ -80,7 +80,7 @@ def timber(limb, held, sections, sides=ALL_ROUND, ends=(False, False)):
     if turned:
         outlines = [(list(reversed(outline)), grain) for outline, grain in outlines]
     a, b, c, _ = sections[0]
-    return faces(limb, held, outlines, max(steady.dist(a, b), steady.dist(b, c)))
+    return faces(limb, held, outlines)
 
 
 class Wheel:
@@ -109,7 +109,7 @@ class Wheel:
     def at(self, turn, radius, out):
         return add(add(self.centre, self.ray(turn), radius), self.out, out)
 
-    def band(self, limb, held, low, high, tilt, thickness_m):
+    def band(self, limb, held, low, high, tilt):
         """A ring of faces between two rims, `(radius, how far out)` each, lit round; `tilt` is its
         normal's share outward from the axle and along it."""
         corners, triangles = [], []
@@ -127,17 +127,17 @@ class Wheel:
             if dot(cross(add(q, p, -1), add(r, p, -1)), corners[a][1]) < 0:
                 face = [(i, k_, j) for i, j, k_ in face]
             triangles += face
-        return Patch(limb, held, corners, triangles, thickness_m)
+        return Patch(limb, held, corners, triangles)
 
     def tyre(self, limb, held):
         half = self.wide_m / 2
         radius, dish = self.radius_m, self.dish_m
-        return self.band(limb, held, (radius, dish - half), (radius, dish + half), (1.0, 0.0), self.deep_m)
+        return self.band(limb, held, (radius, dish - half), (radius, dish + half), (1.0, 0.0))
 
     def felloes(self, limb, held):
         half, deep, dish = self.wide_m / 2, self.deep_m, self.dish_m
         inner, outer = (self.radius_m - deep, dish - half * 0.4), (self.radius_m, dish + half)
-        return self.band(limb, held, inner, outer, (-half * 1.4, deep), deep)
+        return self.band(limb, held, inner, outer, (-half * 1.4, deep))
 
     def spokes(self, limb, held, count, wide_m, hub_radius_m, missing=()):
         polygons = []
@@ -164,7 +164,7 @@ class Wheel:
                     ray,
                 )
             )
-        patch = faces(limb, held, polygons, max(wide_m))
+        patch = faces(limb, held, polygons)
         # Each face is lit as its side away from the cart.
         corners, triangles = [], []
         for at, normal, uv in patch.corners:
@@ -180,16 +180,16 @@ class Wheel:
         """The hub, from `reach[0]` inside the spokes to `reach[1]` outside them, closed at its outer end."""
         saved, self.corners = self.corners, sides
         slope = (radii[0] - radii[1]) / (reach[1] - reach[0])
-        ring = self.band(limb, held, (radii[0], reach[0]), (radii[1], reach[1]), (1.0, slope), 2 * max(radii))
+        ring = self.band(limb, held, (radii[0], reach[0]), (radii[1], reach[1]), (1.0, slope))
         self.corners = saved
         cap = [self.at(k / sides, radii[1] * round_as(sides), reach[1]) for k in range(sides)]
         a, b, c = cap[:3]
         if dot(cross(add(b, a, -1), add(c, a, -1)), self.out) < 0:
             cap.reverse()
-        return [ring, faces(limb, held, [(cap, self.up)], 2 * radii[1])]
+        return [ring, faces(limb, held, [(cap, self.up)])]
 
 
-def cloth(limb, held, rows, thickness_m):
+def cloth(limb, held, rows):
     """A cloth through `rows` of points, as many in each, lit round over its folds."""
     count = len(rows[0])
 
@@ -218,7 +218,7 @@ def cloth(limb, held, rows, thickness_m):
             across += steady.dist(at, row[k - 1]) if k else 0.0
             corners.append((at, unit(sums[i][k]), (across, down)))
     triangles = [tuple(y * count + x for y, x in cell) for cell in cells]
-    return Patch(limb, held, corners, triangles, thickness_m)
+    return Patch(limb, held, corners, triangles)
 
 
 def sewn_on(limb, held, rows, i, k, low, high, askew=0.0, off_m=0.012):
@@ -238,9 +238,7 @@ def sewn_on(limb, held, rows, i, k, low, high, askew=0.0, off_m=0.012):
     outline = [fold[0], at(high, low + askew), fold[1], at(low + askew, high)]
     off = unit(cross(add(fold[1], fold[0], -1), add(outline[3], outline[1], -1)))
     outline = [add(corner, off, off_m) for corner in outline]
-    return faces(
-        limb, held, [(outline[:3], add(s, p, -1)), ([outline[0], *outline[2:]], add(s, p, -1))], off_m
-    )
+    return faces(limb, held, [(half, add(s, p, -1)) for half in (outline[:3], [outline[0], *outline[2:]])])
 
 
 def turned(patches, about, axis, degrees):
@@ -521,7 +519,7 @@ def floor():
             y0, y1 = (FLOOR_Y - (SAG_M if z == 0.0 else DROOP_M) for z in (a, b))
             outline = [(x0, y0, a), (x0, y1, b), (x1, y1, b), (x1, y0, a)]
             z = (a + b) / 2
-            yield faces(f"floor {k} {half(z)}", grip((x0 + x1) / 2, FLOOR_Y, z), [(outline, (0, 0, 1))], 0.03)
+            yield faces(f"floor {k} {half(z)}", grip((x0 + x1) / 2, FLOOR_Y, z), [(outline, (0, 0, 1))])
 
 
 def end_board(name, z, low_m, high_m, tilt_m=0.0):
@@ -657,8 +655,8 @@ def lining_row(k, inset_m=0.0):
 def canvas_patches():
     front, back = canvas()
     hold = {FRONT: grip(0.55, 1.2, -0.7), BACK: grip(0.55, 1.2, 0.7)}
-    yield cloth("front canvas", hold[FRONT], front, 0.6)
-    yield cloth("back canvas", hold[BACK], back, 0.6)
+    yield cloth("front canvas", hold[FRONT], front)
+    yield cloth("back canvas", hold[BACK], back)
     for half_, rows, i, k, low, high, askew in (
         (FRONT, front, 1, 2, 0.12, 0.86, 0.07),
         (BACK, back, 1, 1, 0.20, 0.90, -0.06),
@@ -699,7 +697,7 @@ def finished(id_, near, far, roll_deg, pitch_deg):
     far = [patch._replace(held=None) for patch in far]
     used = {name: LOOK[name] for name in LOOK if any(worn(patch.limb) == name for patch in (*near, *far))}
     near, far = (drawn.dressed(shape, worn) for shape in (near, far))
-    return Prop(id_, -SUNK_M, "resting", halves(), [], LENGTHS_WHY, used, near, far)
+    return Prop(id_, -SUNK_M, "resting", halves(), [], LENGTHS_WHY, used, near, [far])
 
 
 def worn(limb):
@@ -740,7 +738,8 @@ def wagon_2():
     far = far_gear(down, steered) + far_box(right=False) + far_spikes(spikes, None)
     prop = finished("wagon_2", near, far, -2.6, 0.9)
     far = drawn.dressed([lost_board((TOP,))._replace(held=None)], worn)
-    return prop._replace(near=[*prop.near, *drawn.dressed([lost_board()], worn)], far=[*prop.far, *far])
+    near = [*prop.near, *drawn.dressed([lost_board()], worn)]
+    return prop._replace(near=near, far=[[*shape, *far] for shape in prop.far])
 
 
 def lost_board(sides=(RIGHT, TOP, LEFT)):
@@ -773,9 +772,7 @@ def covered_wagon_1():
 def load():
     """What still lies in the front of it: a sack, slumped against the front board and higher than that."""
     spine = [(-0.12, FLOOR_Y + 0.08, -1.05), (-0.10, FLOOR_Y + 0.34, -1.10), (-0.02, FLOOR_Y + 0.58, -1.17)]
-    sack = tube("sack", grip(0.0, 1.0, -1.1), spine, [0.31, 0.30, 0.12], 5, 0.4, unit((0.2, 1.0, -0.3)))
-    # The box hides all but its top.
-    yield sack._replace(thickness_m=0.18)
+    yield tube("sack", grip(0.0, 1.0, -1.1), spine, [0.31, 0.30, 0.12], 5, 0.4, unit((0.2, 1.0, -0.3)))
 
 
 # ---- Far away ----
@@ -796,8 +793,8 @@ def far_wheel(name, side, y, z, radius_m, corners, spokes):
         outlines.append(([add(at, across, by) for at, by in ends], UP))
     half = FELLOE_M[0] / 2
     low, high = (radius_m - FELLOE_M[1], DISH_M - half), (radius_m, DISH_M + half)
-    rim = one.band(f"{name} rim", None, low, high, (0.3, 1.0), 0.06)
-    return [rim, faces(f"{name} spokes", None, outlines, 0.05)]
+    rim = one.band(f"{name} rim", None, low, high, (0.3, 1.0))
+    return [rim, faces(f"{name} spokes", None, outlines)]
 
 
 def far_gear(pole_down_deg, steered_deg, corners=(8, 8), spokes=3):
@@ -838,7 +835,7 @@ def far_box(right=True, open_=True):
     if open_:
         level = ((-0.41, 1.5), (0.41, 1.5), (0.41, -1.5), (-0.41, -1.5))
         outlines.append(([(x, FLOOR_Y - 0.01, z) for x, z in level], AHEAD))
-    return [faces("box", None, outlines, 0.5)]
+    return [faces("box", None, outlines)]
 
 
 def far_spikes(stakes, steered_deg):
@@ -854,7 +851,7 @@ def far_spikes(stakes, steered_deg):
         foot, head = axle_end(side, front, steered_deg or 0.0), side_at(side, 0.62, z, 0.09)
         wide = (0.0, 0.0, 0.045)
         outlines.append(([add(foot, wide), add(foot, wide, -1), head], UP))
-    return [faces("stakes", None, outlines, 0.07)]
+    return [faces("stakes", None, outlines)]
 
 
 def far_canvas():
@@ -867,8 +864,8 @@ def far_canvas():
         row[0], row[-1] = (0.665, 1.24, row[0][2]), (-0.665, 1.22, row[-1][2])
     low = unit((0.0, -1.0, -0.2))
     dark = [(add(between(p, (0.0, 1.5, p[2]), 0.05), (0.0, 0.0, 0.10)), low, (p[0], -p[1])) for p in rows[0]]
-    opening = Patch("lining", None, dark, [(0, k + 1, k) for k in range(1, len(dark) - 1)], 0.2)
-    return [cloth("canvas", None, rows, 0.6), opening]
+    opening = Patch("lining", None, dark, [(0, k + 1, k) for k in range(1, len(dark) - 1)])
+    return [cloth("canvas", None, rows), opening]
 
 
 def wagons():

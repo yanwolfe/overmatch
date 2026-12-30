@@ -20,13 +20,14 @@
 use std::path::{Path, PathBuf};
 
 use glam::{DVec2, DVec3};
-use overmatch::construction::drawn::{self, Drawn, ElementCut};
+use overmatch::construction::drawn::{self, Drawn, ElementCut, Parts};
 use overmatch::construction::schema::{self, ConstructionAsset};
 
 pub mod building;
 pub mod certify;
 pub mod contact;
 pub mod fracture;
+mod gap;
 pub mod geom;
 pub mod spec;
 pub mod tree;
@@ -434,7 +435,12 @@ fn baked(
     let refused = |err: String| BakeError::Admission(format!("{}: {err}", spec.path));
     let asset = bake(&spec.construction, schema::substance_density).map_err(refused)?;
     let id = &spec.construction.id;
-    let Some(Drawing { drawn, dressing }) = &spec.drawing else {
+    let Some(Drawing {
+        drawn,
+        gaps_m,
+        dressing,
+    }) = &spec.drawing
+    else {
         let view = view_path(root, id);
         match view.try_exists() {
             Ok(false) => {}
@@ -470,7 +476,7 @@ fn baked(
         })?,
     };
     let cuts = cuts(&spec.construction).map_err(refused)?;
-    let view = overmatch::construction::admit_drawn(id, &text, &dressing, drawn, &cuts)
+    let view = overmatch::construction::admit_drawn(id, &text, &dressing, drawn, gaps_m, &cuts)
         .map_err(|err| BakeError::Admission(unadmitted(&spec.path, &err)))?;
     let mut files = vec![
         (asset_path(root, id), text.into()),
@@ -544,11 +550,10 @@ type Reader = fn(&str, Option<Shapes>) -> Result<(Construction, Option<Drawing>)
 /// Each authored form's file suffix and its reader.
 const FORMS: [(&str, Reader); 3] = [
     (BUILDING_SUFFIX, |text, shapes| {
-        Ok((Building::from_ron(text)?, shapes.map(Drawing::authored)))
+        Ok((Building::from_ron(text)?, authored(shapes)?))
     }),
     (PIECES_SUFFIX, |text, shapes| {
-        let construction = ConstructionSpec::from_ron(text)?;
-        Ok((construction, shapes.map(Drawing::authored)))
+        Ok((ConstructionSpec::from_ron(text)?, authored(shapes)?))
     }),
     (TREE_SUFFIX, |text, shapes| {
         let tree = tree::Tree::from_ron(text)?;
@@ -562,25 +567,54 @@ const FORMS: [(&str, Reader); 3] = [
             ));
         }
         let (construction, dressing, drawn) = tree.resolve(drawn)?;
-        let dressing = Some(dressing);
-        Ok((construction, Some(Drawing { drawn, dressing })))
+        Ok((construction, Some(Drawing::new(drawn, Some(dressing))?)))
     }),
 ];
 
 /// What a construction is drawn as where that is not its hulls.
 pub struct Drawing {
-    pub drawn: Drawn,
+    drawn: Drawn,
+    /// How far each far shape strays from the near one ([`gap::gaps`]).
+    gaps_m: Vec<f32>,
     /// The dressing the bake writes, a tree's; `None` where it is authored.
-    pub dressing: Option<tree::Dressing>,
+    dressing: Option<tree::Dressing>,
 }
 
 impl Drawing {
-    fn authored((drawn, _): Shapes) -> Self {
-        Self {
+    /// Refuses what [`gap::gaps`] refuses.
+    fn new(drawn: Drawn, dressing: Option<tree::Dressing>) -> Result<Self, String> {
+        let gaps_m = gap::gaps(&drawn).map_err(|err| format!("`<id>{DRAWN_SUFFIX}`: {err}"))?;
+        Ok(Self {
             drawn,
-            dressing: None,
-        }
+            gaps_m,
+            dressing,
+        })
     }
+
+    /// What it costs to draw each shape, in triangles, a kite two of them, and how far each strays.
+    pub fn cost(&self) -> String {
+        let Drawn { near, far, kites } = &self.drawn;
+        let twigs = 2 * kites.len();
+        let wood =
+            |shape: &Parts| -> usize { shape.values().map(|patch| patch.triangles.len()).sum() };
+        let most = (near.iter())
+            .max_by_key(|(_, patch)| patch.triangles.len())
+            .map_or_else(String::new, |(name, patch)| {
+                format!(", {} on {name}", patch.triangles.len())
+            });
+        let far: String = (far.iter().zip(&self.gaps_m))
+            .map(|(shape, gap)| format!("; {gap} m off in {}", twigs + wood(shape)))
+            .collect();
+        format!(
+            "drawn near in {} triangles ({twigs} of twigs{most}){far}",
+            twigs + wood(near)
+        )
+    }
+}
+
+/// What a construction whose dressing is authored is drawn as in the `shapes` beside its spec, if any.
+fn authored(shapes: Option<Shapes>) -> Result<Option<Drawing>, String> {
+    (shapes.map(|(drawn, _)| Drawing::new(drawn, None))).transpose()
 }
 
 /// One spec under [`SPECS_DIR`]: its path under the repository root, its construction, and what that is

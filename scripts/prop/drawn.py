@@ -1,7 +1,7 @@
 """Writes a prop the game draws by patches: its solids for the bake, and what is drawn on them.
 
 A prop is a `Prop`: convex `Solid`s, which the laws hold and nothing draws, and `Patch`es, what a
-player sees, in a near shape and a far one. Its `look` is one pack of wood for all of it, or a `Surface` by name
+player sees, in a near shape and in far ones. Its `look` is one pack of wood for all of it, or a `Surface` by name
 where its parts are of boards, cloth and straw. `files` gives its three files:
 `tools/constructions/<id>.pieces.ron`, its solids, and `<id>.drawn.glb` beside it (`shapes.py`), its patches,
 both of which the construction bake cuts; and `assets/constructions/<id>/<id>.dressing.ron`, which says what
@@ -131,7 +131,7 @@ def log(name, foot, top, foot_thick_m, top_thick_m, length_m, foot_cut=None, top
 
 
 class Patch(NamedTuple):
-    """One limb's drawn wood. `held`: None in the far shape; the solid it is the skin of, by name; or the
+    """One limb's drawn wood. `held`: None in a far shape; the solid it is the skin of, by name; or the
     point of a solid it hangs from and goes whole with."""
 
     limb: str
@@ -139,8 +139,6 @@ class Patch(NamedTuple):
     #: (place, normal, place in the picture: metres of wood, down the picture with the grain).
     corners: list
     triangles: list
-    #: All the eye misses of it where the other shape leaves it out, m.
-    thickness_m: float
     #: The name of its `Surface`; None in a prop that wears one pack.
     wears: str | None = None
 
@@ -182,22 +180,22 @@ def tube(limb, held, spine, radii, sides, turned=0.0, cut=None, foot_cut=None):
             inside = add(at, spine[end], -1)
             corners.append((at, face, (dot(inside, right), -way * dot(inside, up))))
         triangles += [(base, base + k, base + k + 1) for k in range(1, sides - 1)]
-    return Patch(limb, held, corners, triangles, 2 * max(radii))
+    return Patch(limb, held, corners, triangles)
 
 
-def both_sides(limb, held, corners, triangles, thickness_m):
+def both_sides(limb, held, corners, triangles):
     """A flat patch and its back. The game draws a triangle from the side it faces alone, and lights each
     corner by its one normal, so the back has corners of its own."""
     back = [(at, tuple(-n for n in normal), uv) for at, normal, uv in corners]
     turned = [tuple(len(corners) + k for k in (a, c, b)) for a, b, c in triangles]
-    return Patch(limb, held, [*corners, *back], [*triangles, *turned], thickness_m)
+    return Patch(limb, held, [*corners, *back], [*triangles, *turned])
 
 
 def backed(patch):
     """The patch, with a back if it is flat."""
     if not faces_one_way(patch):
         return patch
-    two = both_sides(patch.limb, patch.held, patch.corners, patch.triangles, patch.thickness_m)
+    two = both_sides(patch.limb, patch.held, patch.corners, patch.triangles)
     return two._replace(wears=patch.wears)
 
 
@@ -218,7 +216,7 @@ def strip(limb, held, spine, across, widths):
     for i in range(len(spine) - 1):
         a = 2 * i
         triangles += [(a, a + 1, a + 3), (a, a + 3, a + 2)]
-    return both_sides(limb, held, corners, triangles, max(widths))
+    return both_sides(limb, held, corners, triangles)
 
 
 def joined(limb, held, patches):
@@ -227,7 +225,7 @@ def joined(limb, held, patches):
     for patch in patches:
         triangles += [tuple(len(corners) + k for k in face) for face in patch.triangles]
         corners += patch.corners
-    return Patch(limb, held, corners, triangles, max(patch.thickness_m for patch in patches))
+    return Patch(limb, held, corners, triangles)
 
 
 def leaning(prop, x, z):
@@ -252,61 +250,8 @@ def leaning(prop, x, z):
     return prop._replace(
         solids=[solid(one) for one in prop.solids],
         near=[patch(one) for one in prop.near],
-        far=[patch(one) for one in prop.far],
+        far=[[patch(one) for one in shape] for shape in prop.far],
     )
-
-
-def gap_m(near, far):
-    """How far apart the two shapes are to the eye: the most any patch of either strays from the other
-    shape, but no more than its own thickness."""
-
-    def balls(patches):
-        """Each face once, though it has a back, with the ball it lies in."""
-        faces = {frozenset(face): face for one in patches for face in placed(one)}.values()
-        middles = [tuple(sum(axis) / 3 for axis in zip(*face)) for face in faces]
-        return [(at, max(steady.dist(at, p) for p in face), face) for at, face in zip(middles, faces)]
-
-    worst = 0.0
-    for patches, others in ((near, balls(far)), (far, balls(near))):
-        for patch in patches:
-            points = {between(between(a, b, 0.5), c, 1 / 3) for a, b, c in placed(patch)}
-            points |= {p for face in placed(patch) for p in face}
-            strayed = 0.0
-            for point in points:
-                least = math.inf
-                for middle, reach, face in others:
-                    if steady.dist(point, middle) - reach < least:
-                        least = min(least, from_face(point, face))
-                        if least <= strayed:
-                            break
-                strayed = max(strayed, least)
-                if strayed >= patch.thickness_m:
-                    break
-            worst = max(worst, min(strayed, patch.thickness_m))
-    return worst
-
-
-def placed(patch):
-    """The corners of each of its faces."""
-    return [tuple(patch.corners[k][0] for k in face) for face in patch.triangles]
-
-
-def from_face(point, face):
-    """The distance of a point from a triangle."""
-    a, b, c = face
-    normal = cross(add(b, a, -1), add(c, a, -1))
-    normal = unit(normal)
-    sides = [
-        dot(cross(normal, add(q, p, -1)), add(point, p, -1)) for p, q in ((a, b), (b, c), (c, a))
-    ]
-    if min(sides) >= 0:
-        return abs(dot(normal, add(point, a, -1)))
-    best = math.inf
-    for p, q in ((a, b), (b, c), (c, a)):
-        side = add(q, p, -1)
-        share = min(1.0, max(0.0, dot(add(point, p, -1), side) / dot(side, side)))
-        best = min(best, steady.dist(point, between(p, q, share)))
-    return best
 
 
 # ---- The files ----
@@ -339,8 +284,15 @@ class Prop(NamedTuple):
     lengths_why: str
     #: A `Look`, or each `Surface` by the name its patches wear.
     look: Look | dict
+    #: Its patches as they look from close by.
     near: list
+    #: The shapes that stand in for them farther away, each its patches, from the finest to the coarsest. The
+    #: bake measures how far each strays from the near one, and the game picks by that.
     far: list
+
+    def patches(self):
+        """Those of every shape."""
+        return [patch for shape in (self.near, *self.far) for patch in shape]
 
 
 def refuse_faults(prop):
@@ -366,12 +318,12 @@ def refuse_faults(prop):
             wrong.append(f"{patch.limb!r} hangs from {point(patch.held)}, which lies in no solid")
     wrong += [
         f"{patch.limb!r} is flat and has no back; make it with `both_sides`"
-        for patch in (*prop.near, *prop.far)
+        for patch in prop.patches()
         if faces_one_way(patch)
     ]
     wrong += [
         f"{patch.limb!r}: a corner's picture is mirrored on one side alone, or a triangle has none; split it"
-        for patch in (*prop.near, *prop.far)
+        for patch in prop.patches()
         if not pictured_one_way(patch)
     ]
     bodies = {solid.body: solid.name for solid in prop.solids if solid.body}
@@ -380,7 +332,7 @@ def refuse_faults(prop):
         if min(corner[1] for name in group for corner in solids[name].corners) > prop.foundation_y_m + 1e-9:
             wrong.append(f"nothing holds up {', '.join(group)}: no join to what stands on the ground")
     if not isinstance(prop.look, Look):
-        worn = {patch.wears for patch in (*prop.near, *prop.far)}
+        worn = {patch.wears for patch in prop.patches()}
         wrong += [f"a patch wears {name!r}, and no surface is" for name in worn - set(prop.look)]
         wrong += [f"nothing wears the surface {name!r}" for name in set(prop.look) - worn]
         wrong += [
@@ -523,8 +475,7 @@ def drawn_file(prop):
             for name, patch in keyed(patches).items()
         }
 
-    gap = round(gap_m(prop.near, prop.far), DRAWN_DECIMALS)
-    return shapes.write(shape(prop.near), shape(prop.far), gap)
+    return shapes.write(shape(prop.near), [shape(far) for far in prop.far])
 
 
 def dressing_text(prop, script):
@@ -533,9 +484,9 @@ def dressing_text(prop, script):
         "(",
         "    coats: [],",
     ]
-    near, far = keyed(prop.near), keyed(prop.far)
+    near = keyed(prop.near)
     if not isinstance(prop.look, Look):
-        return "\n".join([*head, *laid_lines(prop.look, near, far), ")", ""])
+        return "\n".join([*head, *laid_lines(prop, near), ")", ""])
     look = prop.look
     foot, top = (
         labelled(point(value), label, reason) for value, label, reason in (look.foot_srgb, look.top_srgb)
@@ -561,10 +512,13 @@ def dressing_text(prop, script):
     )
 
 
-def laid_lines(surfaces, near, far):
+def laid_lines(prop, near):
     """The crown of a prop of several surfaces."""
-    lines = ["    crown: Laid(", "        surfaces: ["]
-    for worn, surface in surfaces.items():
+    lines, far = ["    crown: Laid(", "        surfaces: ["], {}
+    for name, patch in (named for shape in prop.far for named in keyed(shape).items()):
+        if far.setdefault(name, patch).wears != patch.wears:
+            sys.exit(f"{prop.id}: {name!r} wears one surface in one far shape and another in the next")
+    for worn, surface in prop.look.items():
         lines += [
             "            (",
             f'                visual: "{surface.visual}",',
@@ -607,7 +561,6 @@ def main(props, script):
             else:
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_bytes(data)
-        count = [sum(len(patch.triangles) for patch in shape) for shape in (prop.near, prop.far)]
-        gap = gap_m(prop.near, prop.far)
-        print(f"{prop.id}: {count[0]} triangles near, {count[1]} far, {gap * 100:.1f} cm apart")
+        near, *far = (sum(len(patch.triangles) for patch in shape) for shape in (prop.near, *prop.far))
+        print(f"{prop.id}: {near} triangles near, far {', '.join(map(str, far)) or 'none'}")
     return 1 if stale else 0

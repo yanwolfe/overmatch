@@ -2,7 +2,7 @@
 // Our own shape, measured from photographs, none of them included.
 (
     id: "linden_3",
-    drawn_sha256: "ca2fc4802ce394662e814a54be0cc096c93dc6a079f81a334dd476299aaa6a39",
+    drawn_sha256: "17b416eb874af6db994b21551a7db6ca1ce2f6a1f2cc829917668f2cd170e28b",
     foundation_y_m: -0.57,
     foundation_attachment: "broadleaf_root_plate",
     material: "GreenSoftBroadleaf",

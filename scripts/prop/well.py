@@ -192,7 +192,7 @@ def curb():
     near, solids = [*logs(at_x, boards, dice), *lid(at_x, dice)], [board[0] for board in boards]
     # StandIn for boards on edge in the soil: `attachments.ron` has no row for them, so they hold as a round post
     # does.
-    return Prop("well_curb_1", FOOT_M, "dug_in_mud", solids, joins, WHOLE, LOOK, near, shape)
+    return Prop("well_curb_1", FOOT_M, "dug_in_mud", solids, joins, WHOLE, LOOK, near, [shape])
 
 
 def sweep():
@@ -216,8 +216,8 @@ def sweep():
         *weights(butt, way),
         *hanging(tip, way),
     ]
-    shapes = near, list(far(butt, tip, way, near))
-    return Prop("sweep_well_1", FOOT_M, "dug_in_mud", [post, solid], joins, LENGTHS_WHY, LOOK, *shapes)
+    shape = list(far(butt, tip, way, near))
+    return Prop("sweep_well_1", FOOT_M, "dug_in_mud", [post, solid], joins, LENGTHS_WHY, LOOK, near, [shape])
 
 
 if __name__ == "__main__":

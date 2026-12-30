@@ -61,7 +61,7 @@ fn bake(root: &Path, name: &str) -> Result<(), BakeError> {
         if unchanged { " (unchanged)" } else { "" },
     );
     if let Some(drawing) = &spec.drawing {
-        println!("{id}: {}", drawing.drawn.cost());
+        println!("{id}: {}", drawing.cost());
     }
     Ok(())
 }

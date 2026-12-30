@@ -80,7 +80,7 @@ use super::breakage::{
     Breakage, Event, HOLES_PER_CHUNK, Hole, Layout, Piece, Record, Recorded, ReplicaSet, Shape,
     on_face, open_ends,
 };
-use super::drawn::{self, Corner, Drawn, ElementCut, HeldBy, Patch, Surface};
+use super::drawn::{self, Corner, Drawn, ElementCut, HeldBy, Parts, Patch, Surface};
 use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::checked::Amount;
@@ -105,7 +105,7 @@ pub(crate) mod pressed;
 mod relief;
 mod wood;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
-use wood::{Cut, Limb, Sheath, Wood};
+use wood::{Cut, Far, Limb, Sheath, Wood};
 
 /// `<id>.dressing.ron` as authored or baked (module doc).
 #[derive(Debug, Deserialize)]
@@ -178,7 +178,7 @@ struct SurfaceFile {
     /// whole with the chunk there, since a cut one would bare wood where there may be straw. This changes
     /// once straw and boards are cut between solids.
     near: KeyedMap<[f32; 3]>,
-    /// By their keys, those of the far shape.
+    /// By their keys, those of the far shapes, one key for a part in all of them.
     far: Vec<String>,
 }
 
@@ -323,7 +323,7 @@ impl Dressing {
     /// limbs, a crown without the view file that draws it, a view file its crown is not drawn by, kites on a
     /// crown that has no twigs, and what [`coats`], [`Card::resolve`], [`Twigs::resolve`], [`Limb::resolve`],
     /// [`refuse_bricks`], [`joinery::Joinery::resolve`] and [`tint`] refuse; and, naming the file `blamed` for
-    /// it, what [`drawn::read`], [`paired`], [`top_m`], [`Faces::wood`], [`Sheath::all`],
+    /// it, what [`drawn::View::read`], [`paired`], [`top_m`], [`Faces::wood`], [`Sheath::all`],
     /// [`Kite::resolve`] and [`Cut::resolve`] refuse.
     pub(crate) fn resolve(
         text: &str,
@@ -335,14 +335,8 @@ impl Dressing {
     ) -> Result<Self, String> {
         let file: DressingFile = ron::from_str(text).map_err(|error| error.to_string())?;
         let refused = |error: String| blamed.refused(&asset.id, &error);
-        let mut view = view.map(drawn::read).transpose().map_err(refused)?;
-        let mut shapes = || {
-            let (drawn, pieces) = view.take().ok_or_else(|| refused("there is none".into()))?;
-            let gap_m = (drawn.gap_m).ok_or_else(|| refused("far: extras: no `gap_m`".into()))?;
-            let gap_m = Amount::try_from(gap_m)
-                .map_err(|must| refused(format!("far: extras: `gap_m` {must}")))?;
-            Ok::<_, String>((drawn, gap_m.0, pieces))
-        };
+        let mut view = (view.map(drawn::View::read).transpose()).map_err(refused)?;
+        let mut shapes = || view.take().ok_or_else(|| refused("there is none".into()));
         let limb = |part: &str, patch: &Patch, held: HeldBy, wear: Wear| {
             let faces = Faces::wood("near", [(part, patch, wear)]).map_err(refused)?;
             Limb::resolve(part, faces, held, layout)
@@ -370,24 +364,21 @@ impl Dressing {
                         "coats: a kind drawn in limbs wears its crown's bark; author none".into(),
                     );
                 }
-                let (drawn, gap_m, pieces) = shapes()?;
+                let shapes = shapes()?;
                 let barked = Wear {
                     shown: Shown::Bark,
                     tint: BarkTint {
                         foot: tint("crown.bark_foot_srgb", bark_foot_srgb.0)?.into(),
                         top: tint("crown.bark_top_srgb", bark_top_srgb.0)?.into(),
-                        top_m: top_m(&drawn).map_err(refused)?,
+                        top_m: top_m(&shapes.near).map_err(refused)?,
                     },
                 };
-                let near = held(near, &drawn).map_err(refused)?;
+                let near = held(near, &shapes.near).map_err(refused)?;
                 let sheaths = Sheath::all(&near, asset, layout).map_err(refused)?;
-                let cut = Cut::resolve(pieces, &sheaths, (construction, barked), asset, layout)
-                    .map_err(refused)?;
-                let far = drawn
-                    .far
-                    .iter()
-                    .map(|(part, patch)| (&**part, patch, barked));
-                let kites = (drawn.kites.iter())
+                let wears = (construction, barked);
+                let cut =
+                    Cut::resolve(shapes.pieces, &sheaths, wears, asset, layout).map_err(refused)?;
+                let kites = (shapes.kites.iter())
                     .map(|kite| Kite::resolve(kite, layout))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(refused)?;
@@ -400,8 +391,7 @@ impl Dressing {
                         near: (near.iter())
                             .map(|&(part, patch, held)| limb(part, patch, held, barked))
                             .collect::<Result<_, String>>()?,
-                        far: Faces::wood("far", far).map_err(refused)?,
-                        gap_m,
+                        far: Far::all(&shapes.far, |_| barked).map_err(refused)?,
                         cut,
                     },
                     twigs: match twigs {
@@ -419,11 +409,11 @@ impl Dressing {
                         "coats: a crown that is laid on covers its matter; author none".into(),
                     );
                 }
-                let (drawn, gap_m, pieces) = shapes()?;
-                if !drawn.kites.is_empty() {
+                let shapes = shapes()?;
+                if !shapes.kites.is_empty() {
                     return Err(refused("twigs: a crown that is laid on has none".into()));
                 }
-                let top_m = top_m(&drawn).map_err(refused)?;
+                let top_m = top_m(&shapes.near).map_err(refused)?;
                 let (mut near, mut far) = (Vec::new(), Vec::new());
                 for (k, one) in surfaces.iter().enumerate() {
                     let tint = |field: &str, srgb: &Sourced<Vec3>| {
@@ -444,17 +434,17 @@ impl Dressing {
                     near.extend(hung.map(|(part, &at)| (&**part, (HeldBy::Hung(at), wear))));
                     far.extend(one.far.iter().map(|part| (&**part, wear)));
                 }
-                let near = paired("near", near, &drawn.near).map_err(refused)?;
-                let far = paired("far", far, &drawn.far).map_err(refused)?;
+                let near = paired("near", near, &shapes.near).map_err(refused)?;
+                let parts = shapes.far.iter().flat_map(|far| far.parts.keys());
+                let far = stated("far", far, parts).map_err(refused)?;
                 Crown::Limbs(Box::new(Limbs {
                     brings: None,
                     wood: Wood {
                         near: (near.into_iter())
                             .map(|(part, patch, (held, wear))| limb(part, patch, held, wear))
                             .collect::<Result<_, String>>()?,
-                        far: Faces::wood("far", far).map_err(refused)?,
-                        gap_m,
-                        cut: Cut::whole(pieces, asset, layout).map_err(refused)?,
+                        far: Far::all(&shapes.far, |part| far[part]).map_err(refused)?,
+                        cut: Cut::whole(shapes.pieces, asset, layout).map_err(refused)?,
                     },
                     twigs: None,
                 }))
@@ -533,13 +523,15 @@ impl ShapeFile {
     }
 }
 
-/// The view file of `kind`, whose own text is `construction`: `drawn`, and what the bake adds to it, the
-/// parts that `text`, its dressing file, says break with their solid, dealt out to its chunks. `cuts` is how
-/// the bake cut each of its elements into those. Refuses what [`paired`], [`Sheath::all`] and
-/// [`wood::dealt`] refuse; [`Dressing::resolve`] checks the rest.
+/// The view file of `kind`, whose own text is `construction`: `drawn`, and what the bake adds to it: how far
+/// each of its far shapes strays from its near one (`gaps_m`), and the parts that `text`, its dressing file,
+/// says break with their solid, dealt out to its chunks. `cuts` is how the bake cut each of its elements into
+/// those. Refuses a gap that is no distance and what [`paired`], [`Sheath::all`] and [`wood::dealt`] refuse;
+/// [`Dressing::resolve`] checks the rest.
 pub(super) fn bake(
     text: &str,
     drawn: &Drawn,
+    gaps_m: &[f32],
     cuts: &[ElementCut],
     construction: &str,
     kind: &ConstructionKind,
@@ -549,7 +541,7 @@ pub(super) fn bake(
     let file: DressingFile = ron::from_str(text).map_err(|error| error.to_string())?;
     let pieces = match &file.crown {
         CrownFile::Limbs { near, .. } => {
-            let near = held(near, drawn).map_err(refused)?;
+            let near = held(near, &drawn.near).map_err(refused)?;
             let sheaths = Sheath::all(&near, asset, layout).map_err(refused)?;
             wood::dealt(&sheaths, cuts, construction, asset, layout).map_err(refused)?
         }
@@ -558,42 +550,68 @@ pub(super) fn bake(
         | CrownFile::Laid { .. }
         | CrownFile::Joinery(_) => None,
     };
-    Ok(drawn::write(drawn, pieces.as_ref()))
+    assert_eq!(drawn.far.len(), gaps_m.len(), "one gap a far shape");
+    let far = (drawn.far.iter().zip(gaps_m).enumerate())
+        .map(|(k, (parts, &gap_m))| {
+            let gap_m = Amount::try_from(gap_m)
+                .map_err(|must| refused(format!("{}: its gap {must}", drawn::far_name(k))))?;
+            let parts = parts.clone();
+            Ok::<_, String>(drawn::Far { gap_m, parts })
+        })
+        .collect::<Result<_, _>>()?;
+    let view = drawn::View {
+        near: drawn.near.clone(),
+        far,
+        kites: drawn.kites.clone(),
+        pieces,
+    };
+    Ok(view.write())
 }
 
-/// Each near part of `drawn` with what `near` says holds it.
-fn held<'a>(near: &'a KeyedMap<HeldBy>, drawn: &'a Drawn) -> Result<Paired<'a, HeldBy>, String> {
+/// Each part of `drawn`, a near shape, with what `near` says holds it.
+fn held<'a>(near: &'a KeyedMap<HeldBy>, drawn: &'a Parts) -> Result<Paired<'a, HeldBy>, String> {
     let near = near.0.iter().map(|(part, &held)| (&**part, held));
-    paired("near", near, &drawn.near)
+    paired("near", near, drawn)
 }
 
-/// The parts of the shape `shape` as the view file `drawn` holds them, each with what the dressing has
-/// `stated` of it. Refuses a part the dressing states twice, and one that either of the two leaves out.
+/// The parts `drawn` of the shape `shape`, each with what the dressing has `told` of it. Refuses what
+/// [`stated`] refuses.
 fn paired<'a, T>(
     shape: &str,
-    stated: impl IntoIterator<Item = (&'a str, T)>,
-    drawn: &'a BTreeMap<String, Patch>,
+    told: impl IntoIterator<Item = (&'a str, T)>,
+    drawn: &'a Parts,
 ) -> Result<Paired<'a, T>, String> {
+    let mut told = stated(shape, told, drawn.keys())?;
+    Ok((drawn.iter())
+        .map(|(part, patch)| {
+            let told = told.remove(&**part).expect("`stated` has every part");
+            (&**part, patch, told)
+        })
+        .collect())
+}
+
+/// What the dressing has `told` of each of the parts `drawn` in `shape`, by its key. Refuses a part the
+/// dressing states twice, and one that either of the two leaves out.
+fn stated<'a, T>(
+    shape: &str,
+    told: impl IntoIterator<Item = (&'a str, T)>,
+    drawn: impl IntoIterator<Item = &'a String>,
+) -> Result<BTreeMap<&'a str, T>, String> {
+    let drawn: BTreeSet<&str> = drawn.into_iter().map(|part| &**part).collect();
+    let refused = |part: &str, fault: &str| Err(format!("{shape} wood of {part:?}: {fault}"));
     let mut parts = BTreeMap::new();
-    for (part, stated) in stated {
-        let patch = (drawn.get(part)).ok_or_else(|| {
-            format!("{shape} wood of {part:?}: the dressing names it, and no shape file draws it")
-        })?;
-        if parts.insert(part, (patch, stated)).is_some() {
-            return Err(format!(
-                "{shape} wood of {part:?}: the dressing names it twice"
-            ));
+    for (part, told) in told {
+        if !drawn.contains(part) {
+            return refused(part, "the dressing names it, and no shape file draws it");
+        }
+        if parts.insert(part, told).is_some() {
+            return refused(part, "the dressing names it twice");
         }
     }
-    if let Some(part) = drawn.keys().find(|part| !parts.contains_key(part.as_str())) {
-        return Err(format!(
-            "{shape} wood of {part:?}: the dressing does not name it"
-        ));
+    match drawn.iter().find(|part| !parts.contains_key(*part)) {
+        Some(part) => refused(part, "the dressing does not name it"),
+        None => Ok(parts),
     }
-    let parts = parts.into_iter();
-    Ok(parts
-        .map(|(part, (patch, stated))| (part, patch, stated))
-        .collect())
 }
 
 /// Refuses matter that does not tear in a kind drawn in limbs: whatever a break or a hole bares of one is
@@ -695,9 +713,9 @@ fn bounds(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     })
 }
 
-/// How high the near wood of `drawn` reaches. Refuses a kind that draws none above the ground.
-fn top_m(drawn: &Drawn) -> Result<f32, String> {
-    let top_m = (drawn.near.values().flat_map(|patch| &patch.corners))
+/// How high the shape `near` reaches. Refuses one that draws nothing above the ground.
+fn top_m(near: &Parts) -> Result<f32, String> {
+    let top_m = (near.values().flat_map(|patch| &patch.corners))
         .map(|&([_, y, _], ..)| y)
         .fold(0.0, f32::max);
     if top_m <= 0.0 {
@@ -1296,7 +1314,7 @@ impl Limbs {
         (self.twigs.iter()).flat_map(|twigs| twigs.kites.iter().map(move |kite| (kite, twigs.tint)))
     }
 
-    /// `wood`, their near or their far shape, under every kite.
+    /// `wood`, one of their shapes, under every kite.
     fn whole(&self, mut wood: Faces) -> Mesh {
         for (kite, tint) in self.kites() {
             wood.kite(kite, tint, Vec3::ZERO);
@@ -1316,14 +1334,13 @@ impl Limbs {
     }
 }
 
-/// The two shapes a kind drawn in limbs draws while it stands whole, on its [`View`], whose
-/// `Mesh3d` is one of them ([`select_shapes`]).
+/// The shapes a kind drawn in limbs draws while it stands whole, on its [`View`], whose `Mesh3d` is one of
+/// them ([`select_shapes`]).
 #[derive(Component, Debug, Clone)]
 pub(crate) struct Shapes {
     near: Handle<Mesh>,
-    far: Handle<Mesh>,
-    /// [`Wood::gap_m`].
-    gap_m: f32,
+    /// Each with its [`Far::gap_m`], from the finest to the coarsest.
+    far: Vec<(f32, Handle<Mesh>)>,
     /// The box of what the near one draws, construction frame, `(min, max)`.
     bounds: (Vec3, Vec3),
 }
@@ -1337,27 +1354,29 @@ impl Shapes {
     ) -> Option<Self> {
         let limbs = kind.dressing().limbs()?;
         let wood = &limbs.wood;
+        if wood.far.is_empty() {
+            return None;
+        }
         let bark = wood.near().positions;
         let bark = bark.iter().map(|&at| Vec3::from_array(at));
         let kites = (limbs.kites()).flat_map(|(kite, _)| kite.card.corners.iter().copied());
         Some(Self {
             near: near.clone(),
-            far: meshes.add(limbs.whole(wood.far.clone())),
-            gap_m: wood.gap_m,
+            far: (wood.far.iter())
+                .map(|far| (far.gap_m, meshes.add(limbs.whole(far.faces.clone()))))
+                .collect(),
             bounds: bounds(bark.chain(kites)),
         })
     }
 
-    /// The one to draw for `view` from `eye`, construction frame: the far one from where the gap
-    /// between them fits the view's budget at the nearest point of the tree's box.
+    /// The one to draw for `view` from `eye`, construction frame: the coarsest whose gap fits the view's
+    /// budget at the nearest point of the box.
     fn seen(&self, view: ViewProfile, eye: Vec3) -> &Handle<Mesh> {
         let (lo, hi) = self.bounds;
         let nearest_m = eye.distance(eye.clamp(lo, hi));
-        if nearest_m < view.switch_distance_m(self.gap_m, 0.0) {
-            &self.near
-        } else {
-            &self.far
-        }
+        (self.far.iter().rev())
+            .find(|(gap_m, _)| nearest_m >= view.switch_distance_m(*gap_m, 0.0))
+            .map_or(&self.near, |(_, mesh)| mesh)
     }
 }
 
@@ -2572,6 +2591,7 @@ pub(crate) mod tests {
 
     use super::wood::tests::{DRAWN, stem, tear_m};
     use super::*;
+    use crate::checked;
     use crate::construction::fracture::Block;
     use crate::construction::tests::{
         material_renamed, shipped_house, shipped_house_with, shipped_kinds,
@@ -4009,7 +4029,7 @@ pub(crate) mod tests {
     /// Fixture: the drawn wood of a `kind` none of whose limbs is solid: a triangle near and one far, both
     /// clear of every fixture construction; and what its dressing says holds the near one, its first law
     /// chunk.
-    fn hung(kind: &ConstructionKind) -> (String, Drawn) {
+    fn hung(kind: &ConstructionKind) -> (String, drawn::View) {
         let [x, y, z] = kind.asset.chunks[kind.layout.chunks[0] as usize].centroid;
         let wood = |z: f32| {
             let corner = |x: f32, y: f32| ([x, y, z], [0.0, 0.0, 1.0], [x, -y]);
@@ -4019,11 +4039,15 @@ pub(crate) mod tests {
             };
             BTreeMap::from([("twig".to_owned(), patch)])
         };
-        let drawn = Drawn {
+        let far = drawn::Far {
+            gap_m: checked::of(0.25),
+            parts: wood(99.25),
+        };
+        let drawn = drawn::View {
             near: wood(99.0),
-            far: wood(99.25),
-            gap_m: Some(0.25),
+            far: vec![far],
             kites: Vec::new(),
+            pieces: None,
         };
         (format!("\"twig\": Hung(({x:?}, {y:?}, {z:?}))"), drawn)
     }
@@ -4060,7 +4084,7 @@ pub(crate) mod tests {
         kind: &ConstructionKind,
         leaf: Leaf,
         leaves: &[(Vec3, [Vec3; 4])],
-    ) -> (String, Option<Drawn>) {
+    ) -> (String, Option<drawn::View>) {
         let (crown, drawn) = match leaf {
             Leaf::Card => {
                 let point = |p: Vec3| format!("({:?}, {:?}, {:?})", p.x, p.y, p.z);
@@ -4086,9 +4110,9 @@ pub(crate) mod tests {
     fn resolve(
         kind: &ConstructionKind,
         text: &str,
-        drawn: Option<&Drawn>,
+        drawn: Option<&drawn::View>,
     ) -> Result<Dressing, String> {
-        let view = drawn.map(|drawn| drawn::write(drawn, None));
+        let view = drawn.map(drawn::View::write);
         let (asset, layout) = (&kind.asset, &kind.layout);
         Dressing::resolve(text, view.as_deref(), "", asset, layout, ShapeFile::Baked)
     }
@@ -4398,8 +4422,8 @@ pub(crate) mod tests {
     /// not there or has another, a crown without its tint, limbs without their bark, either of its tints, what
     /// holds them or a word on twigs, twigs without their picture or their tint, a coat beside bark, a tint off
     /// the sRGB range, and a file that leaves out its coats or its crown are refused naming the field. So are
-    /// limbs with no shape file, one that states no gap, and one that draws a part or kites the dressing leaves
-    /// out, or none it names. A default would draw a new kind bare, or as another, with nothing said. Limbs
+    /// limbs with no shape file, and one that draws a part or kites the dressing leaves out, or none it names.
+    /// A default would draw a new kind bare, or as another, with nothing said. Limbs
     /// without twigs bring no picture. Colours are fixture data.
     #[test]
     fn a_dressing_that_leaves_out_what_its_kind_wears_is_refused() {
@@ -4419,7 +4443,7 @@ pub(crate) mod tests {
         let tints = BARK_TINTS.join(", ");
         let foot = Vec3::from_array(kind.asset.chunks[kind.layout.chunks[0] as usize].centroid);
         let (x, y) = (Vec3::X * 0.1, Vec3::Y * 0.1);
-        let leafy = Drawn {
+        let leafy = drawn::View {
             kites: vec![kite(foot, [foot, foot + x, foot + x + y, foot + y])],
             ..wood.clone()
         };
@@ -4472,14 +4496,10 @@ pub(crate) mod tests {
             let error = resolve(&kind, &text, None).unwrap_err();
             assert!(error.contains(field), "{text}: {error}");
         }
-        let gapless = Drawn {
-            gap_m: None,
-            ..leafy.clone()
-        };
         let stick = ("stick".to_owned(), leafy.near["twig"].clone());
         let mut more = leafy.clone();
         more.near.extend([stick.clone()]);
-        let other = Drawn {
+        let other = drawn::View {
             near: [stick].into(),
             ..leafy.clone()
         };
@@ -4503,7 +4523,6 @@ pub(crate) mod tests {
             (grown.clone(), Some(&wood), "crown.twigs"),
             (bare, Some(&leafy), "crown.twigs"),
             (grown.clone(), None, ".view.glb: there is none"),
-            (grown.clone(), Some(&gapless), "`gap_m`"),
             (
                 grown.clone(),
                 Some(&more),
@@ -4534,10 +4553,12 @@ pub(crate) mod tests {
     }
 
     /// EVERY PART OF A THING PUT TOGETHER SHOWS ITS OWN SURFACE, near and far, under its own tint, in the material
-    /// that all constructions share ([`Look::worn_by`]). Kites, which no surface of it wears, are refused, as is
-    /// a shape that cannot be drawn, by the view file and what mends it. Mutants: the first surface taken for all,
-    /// which draws a wagon's canvas as planks; the kites passed over, which loses them unsaid. Fixture: the
-    /// shipped house of timber, a triangle of each of two layers on it.
+    /// that all constructions share ([`Look::worn_by`]), and a part has one surface in every far shape that
+    /// draws it. Kites, which no surface of it wears, are refused, as is a shape that cannot be drawn, by the view
+    /// file and what mends it. Mutants: the first surface taken for all, which draws a wagon's canvas as planks;
+    /// the kites passed over, which loses them unsaid; a far shape asked for every part the dressing names, which
+    /// leaves the coarsest none to drop. Fixture: the shipped house of timber, a triangle of each of two layers
+    /// on it, the second alone in the coarser far shape.
     #[test]
     fn a_laid_crown_wears_each_surface_in_its_own_layer() {
         let kind = timber((*shipped_house()).clone());
@@ -4549,11 +4570,16 @@ pub(crate) mod tests {
             triangles: vec![[0, 1, 2]],
         };
         let shape = BTreeMap::from(worn.map(|(visual, _)| (visual.to_owned(), patch.clone())));
-        let drawn = Drawn {
+        let far = |gap: f32, parts: Parts| drawn::Far {
+            gap_m: checked::of(gap),
+            parts,
+        };
+        let coarsest = BTreeMap::from([("plaster".to_owned(), patch)]);
+        let drawn = drawn::View {
             near: shape.clone(),
-            far: shape,
-            gap_m: Some(0.1),
+            far: vec![far(0.1, shape), far(0.2, coarsest)],
             kites: Vec::new(),
+            pieces: None,
         };
         let surfaces = worn.map(|(visual, grey)| {
             let srgb = format!("(({grey}, {grey}, {grey}), Fixture(\"tint\"))");
@@ -4569,13 +4595,15 @@ pub(crate) mod tests {
         let laid = resolve(&kind, &text, Some(&drawn)).expect("a laid crown");
         let at = Vec3::new(x, y, z);
         let (right, up) = (Vec3::X * 0.1, Vec3::Y * 0.1);
-        let kited = Drawn {
+        let kited = drawn::View {
             kites: vec![kite(at, [at, at + right, at + right + up, at + up])],
             ..drawn.clone()
         };
         let mut turned = drawn;
-        (turned.far.get_mut("plaster").expect("a part")).triangles[0].swap(0, 1);
-        for (drawn, words) in [(kited, "twigs: "), (turned, "far wood of \"plaster\"")] {
+        let patch = turned.far[1].parts.get_mut("plaster");
+        patch.expect("a part").triangles[0].swap(0, 1);
+        let words = "far 2 wood of \"plaster\"";
+        for (drawn, words) in [(kited, "twigs: "), (turned, words)] {
             let error = resolve(&kind, &text, Some(&drawn)).expect_err("a fault in its shapes");
             let named = error.starts_with(&format!("{}.view.glb: {words}", kind.asset.id));
             let mended = error.ends_with(super::super::BAKE_AGAIN);
@@ -4583,8 +4611,13 @@ pub(crate) mod tests {
         }
         assert_eq!(laid.brings(), None);
         let wood = &laid.limbs().expect("drawn as limbs are").wood;
-        for shape in [wood.near(), wood.far.clone()] {
-            for (k, (visual, grey)) in worn.into_iter().enumerate() {
+        for (shape, worn) in [
+            (wood.near(), &worn[..]),
+            (wood.far[0].faces.clone(), &worn[..]),
+            (wood.far[1].faces.clone(), &worn[1..]),
+        ] {
+            assert_eq!(shape.packs.len(), 3 * worn.len());
+            for (k, &(visual, grey)) in worn.iter().enumerate() {
                 let layer = Layer::of_visual(visual).expect("a layer");
                 let shown = Shown::Laid {
                     coat: layer,
@@ -4706,7 +4739,11 @@ pub(crate) mod tests {
                 meshes.get(&shapes.near).unwrap().clone(),
                 Vec3::ZERO,
             ),
-            ("far", meshes.get(&shapes.far).unwrap().clone(), Vec3::ZERO),
+            (
+                "far",
+                meshes.get(&shapes.far[0].1).unwrap().clone(),
+                Vec3::ZERO,
+            ),
             (
                 "broken",
                 broken_mesh(&kind, &broken, &mut Sections::default()),
@@ -4748,13 +4785,14 @@ pub(crate) mod tests {
         (kind, shapes)
     }
 
-    /// A WHOLE TREE DRAWS ITS FAR SHAPE ONLY WHERE THE DIFFERENCE FITS THE PIXEL BUDGET, IN A SIGHT AS
-    /// OUT OF IT, AND LOSES NO TWIG BY IT. A gunner looks at trees from 500 m through a sight that
+    /// A WHOLE TREE DRAWS THE COARSEST SHAPE WHOSE DIFFERENCE FITS THE PIXEL BUDGET, IN A SIGHT AS OUT OF
+    /// IT, AND LOSES NO TWIG BY IT. A gunner looks at trees from 500 m through a sight that
     /// draws them larger: a law of metres would show them the crude shape, and a tree thinner of twigs
     /// far away would hide a tank from one player and not from the other. The distance is that of the
     /// tree's box, so a crown over the eye is near. Expected from the angle
     /// the gap spans; fields, budgets and the pose are fixture data. Mutants: the distance to the
-    /// tree's foot; the far shape without its kites; a broken tree given a whole one's mesh.
+    /// tree's foot; the first shape that fits, which leaves the coarser ones undrawn; a far shape without
+    /// its kites; a broken tree given a whole one's mesh.
     #[test]
     fn a_whole_tree_draws_the_shape_its_pixels_ask_for() {
         use crate::view::ViewFacts;
@@ -4766,9 +4804,12 @@ pub(crate) mod tests {
             .map(|(kite, _)| kite.card.corners[0])
             .collect();
         let meshes = world.resource::<Assets<Mesh>>();
-        for shape in [&shapes.near, &shapes.far] {
+        let [(gap, far), (wider, coarsest)] = &shapes.far[..] else {
+            panic!("premise: the fixture has two far shapes");
+        };
+        for shape in [&shapes.near, far, coarsest] {
             let twigs = leaf_faces(meshes.get(shape).unwrap(), &firsts, Vec3::ZERO);
-            assert_eq!(twigs, [1], "the same kite on both shapes");
+            assert_eq!(twigs, [1], "the same kite on every shape");
         }
         let pose = Transform::from_xyz(40.0, 3.0, -70.0).with_rotation(Quat::from_rotation_y(0.7));
         let (lo, hi) = shapes.bounds;
@@ -4782,11 +4823,11 @@ pub(crate) mod tests {
         let eye = world.spawn((PlayerView, GlobalTransform::IDENTITY)).id();
         let mut schedule = Schedule::default();
         schedule.add_systems(select_shapes);
-        // The shape drawn where the gap covers `px` pixels, on the box's middle line.
-        let mut drawn = |world: &mut World, field: f32, budget: f32, px: f32| {
+        // The shape drawn where `gap` covers `px` pixels, on the box's middle line.
+        let mut drawn = |world: &mut World, (field, budget): (f32, f32), gap: f32, px: f32| {
             let facts = ViewFacts::new(field, LINES).expect("a measured view");
             world.insert_resource(ViewProfile::of(facts, budget));
-            let off = shapes.gap_m * LINES / (2.0 * (field / 2.0).tan() * px);
+            let off = gap * LINES / (2.0 * (field / 2.0).tan() * px);
             let at = lo.midpoint(hi).with_x(hi.x + off);
             let at = GlobalTransform::from_translation(pose.transform_point(at));
             world.entity_mut(eye).insert(at);
@@ -4797,27 +4838,27 @@ pub(crate) mod tests {
                 .0
                 .clone()
         };
-        let (bare, sight) = (std::f32::consts::FRAC_PI_4, 0.3);
-        for (field, budget, px, shape) in [
-            (bare, 1.0, 0.99, &shapes.far),
-            (bare, 1.0, 1.01, &shapes.near),
-            (sight, 1.0, 0.99, &shapes.far),
-            (sight, 1.0, 1.01, &shapes.near),
-            (bare, 2.0, 1.98, &shapes.far),
-            (bare, 2.0, 2.02, &shapes.near),
-        ] {
-            assert_eq!(
-                drawn(&mut world, field, budget, px),
-                *shape,
-                "a gap of {px} pixels, {budget} allowed, in a field of {field}"
-            );
+        let bare = (std::f32::consts::FRAC_PI_4, 1.0);
+        for view in [bare, (0.3, 1.0), (bare.0, 2.0)] {
+            for (gap, px, shape) in [
+                (gap, 1.01, &shapes.near),
+                (gap, 0.99, far),
+                (wider, 1.01, far),
+                (wider, 0.99, coarsest),
+            ] {
+                assert_eq!(
+                    drawn(&mut world, view, *gap, px * view.1),
+                    *shape,
+                    "{gap} m apart over {px} of the budget, field and budget {view:?}"
+                );
+            }
         }
         let broken = OwnMesh {
             cracks: None,
             sections: Sections::default(),
         };
         world.entity_mut(tree).insert(broken);
-        assert_eq!(drawn(&mut world, bare, 1.0, 0.1), shapes.near, "left alone");
+        assert_eq!(drawn(&mut world, bare, *gap, 1.01), *coarsest, "left alone");
     }
 
     /// A TREE'S FIRST HIT CHANGES NOTHING IT DRAWS, AND WHAT GOES TAKES ITS OWN WOOD: with an element

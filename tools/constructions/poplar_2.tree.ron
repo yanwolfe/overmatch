@@ -2,7 +2,7 @@
 // Our own shape, measured from photographs, none of them included.
 (
     id: "poplar_2",
-    drawn_sha256: "5dfc6e8fc588c17f4644821df6c99c3209467caf093a67fc5a3cb74984d395d6",
+    drawn_sha256: "f4ceaf4fc09fcae74d9e6a70f375c41a1bd9cd8482718aeb573f8cd446455ce8",
     foundation_y_m: -0.2,
     foundation_attachment: "broadleaf_root_plate",
     material: "GreenSoftBroadleaf",
