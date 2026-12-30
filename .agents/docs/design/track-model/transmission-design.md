@@ -877,7 +877,7 @@ non-engage tick is unchanged.
 ## Bounded drivetrain rows
 
 The game's tank driving model solves crank speed and both belt speeds together in `advance_rows`.
-The engine remains an explicit torque law; the sampled ground's affine slope augments each belt's
+The engine's fuel remains an explicit torque law; the sampled ground's affine slope augments each belt's
 inertia. The gearbox reaches the belts by one of two paths: the main clutch drives their mean and a
 tie holds their difference, or a clutch a side drives each belt. The steering mechanism orders the
 path each tick ([Steering mechanisms](#steering-mechanisms)), and one assembler turns either into rows
@@ -907,7 +907,17 @@ stays closed both ways with no fuel or idle catch; belt rollback may motor the c
 backward crank cannot combust, so the Driver cannot buy a gear cut against a price that assumes
 forward combustion. This changes no clutch or launch-lever order.
 
-The crank guards bound the sum of actual coupling impulses in the block. Each clutch and the
+Friction that resists motion holds at rest up to its limit, so it is a bounded row and never a force
+set before the solve. The engine's drag at the starting crank speed bounds a row on the crank alone:
+it stops the crank, and through a closed clutch it holds the belts by that torque times the ratio. The
+ground's rolling resistance bounds a row on each belt by what the hull has left of it
+([architecture section 5a](architecture.md#5a-ground-under-a-contact-146)); where a side stop acts, the
+two add into one row. So a tank with nobody at its controls rolls to rest and stays wherever the slope
+asks less than these bear, and goes on where it asks more. Nothing in the drivetrain asks whether a
+crew is there, or which row held: a belt is held when it ends the interval at rest.
+
+The crank guards bound the sum of actual coupling impulses in the block. The engine's own friction
+stands outside that sum. Each clutch and the
 steering tie retain their own friction rating; no unused steering capacity is reserved from
 the clutch. Above two side clutches the main clutch is in series with both, so its rating tightens
 that same bound on their sum; it is no second limit. `block::ImpulseLimit` bounds a linear combination of row impulses, independently of
@@ -1028,8 +1038,8 @@ asked for, never past it, and the side stops slow the hull with that share of th
   asks for a third); Brake intent asks for all of it; so does a released Driver whose hull still rolls
   along its gear below first gear's idle speed.
 - **Asked by the slope**: the foot gives back what pushes the hull on, so a released tank slows on a
-  slope as on the level and parks on any its brakes hold. What pushes is the resistance the Driver
-  feels less the rolling delivered in it
+  slope as on the level and parks on any that its brakes, its engine and the ground hold. What pushes
+  is the resistance the Driver feels less the rolling delivered in it
   ([architecture section 5a](architecture.md#5a-ground-under-a-contact-146)), where that points along
   travel: a slope down, or another hull's shove. Its share is of what the whole pedal brakes under the
   tick's order, since a turn on side clutches lets one belt off. It adds to a key's share, and asks

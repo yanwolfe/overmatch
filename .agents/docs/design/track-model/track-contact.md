@@ -175,8 +175,8 @@ settled pass. Avian's rest test reads motion only, and a body that starts from r
 acceleration below `SleepThreshold`'s 0.15 m/s over `TimeToSleep`'s 0.5 s, 0.3 m/s² (DERIVED),
 would sleep before reaching the threshold. Each pass judges at Settle what motion cannot show,
 the drivetrain adds its own verdict (`track::contact::BeltHold`), and Close zeroes the timer of a
-tank either finds not at rest (`track::contact`): drive demand, a belt its brake does not hold, a
-brake meeting a stop beyond its capacity, every gripping patch at or past its budget, a sampled
+tank either finds not at rest (`track::contact`): drive demand, a belt that turned, whether or not
+something was braking it, every gripping patch at or past its budget, a sampled
 support that can move (a body not static), or standing matter that returned less than it was
 asked, since matter that gives holds nothing at rest. A tank creeping past its grip limit keeps
 creeping: `contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges
@@ -196,7 +196,7 @@ nothing it carries, and a joint per tank and support, which would carry the link
 on cost. The drivetrain is no part of the rest: a sleeping tank's hull and contacts stand still, but
 its transmission steps each tick on its last pass's belt load (`track::contact::Traction`) and the
 solver's faces' last force on its belts (`track::sim::DrivetrainStep`), with the belts at rest
-(`track::sim::wake_driven_tanks`). A step that holds both belts and slides no brake is staged and
+(`track::sim::wake_driven_tanks`). A step that holds both belts, by whatever holds them, is staged and
 commits once after the physics substeps, even after a late island wake
 (`track::sim::commit_drivetrains`), so a repaired engine spools up under the resting hull; any
 other step is discarded and wakes the tank, whose pass runs that step from the same state. A tank

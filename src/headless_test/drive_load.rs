@@ -10,8 +10,9 @@ use crate::track::transmission::{
 };
 
 /// Independent force-balance inverse for a freely motoring, unclamped drivetrain.
-/// The positive root includes the ground law's linear rolling fade; a root beyond the
-/// crank/clutch guards or inside the discrete crank-stop cap is outside this class.
+/// Rolling resistance is whole at every speed, the hull's share and the belts' together, so where
+/// it and the engine's own friction outweigh the grade nothing coasts. A root beyond the
+/// crank/clutch guards is outside this class.
 pub(crate) fn coast_equilibrium(
     tp: &crate::track::transmission::TransmissionParams,
     gear: u8,
@@ -28,21 +29,14 @@ pub(crate) fn coast_equilibrium(
     let rolling_load = weight * rolling * angle.cos();
     let coulomb = k * anchor * base;
     let slope = anchor * (1.0 - base) * k * k / mid;
-    let fade = crate::track::contact::forces::ROLLING_FADE_SPEED;
-    let full_root = (grade - coulomb - rolling_load) / slope;
-    let speed = if full_root >= fade {
-        full_root
-    } else {
-        (grade - coulomb) / (slope + rolling_load / fade)
-    };
+    let speed = (grade - coulomb - rolling_load) / slope;
     let omega = speed * k;
     let torque = anchor * (base + (1.0 - base) * omega / mid);
     (speed.is_finite()
         && speed > 0.0
         && omega < tp.overrev_rpm() * RPM_TO_RAD
-        && torque < tp.clutch_capacity
-        && torque <= tp.engine_inertia * omega / crate::sim_tick::SIM_STEP.solver_dt())
-    .then_some(speed)
+        && torque < tp.clutch_capacity)
+        .then_some(speed)
 }
 
 /// `n`, minimum, median, 95th percentile and maximum of `values`, or `none`.
@@ -254,8 +248,8 @@ pub(super) fn place(
 }
 
 /// The ledger closes on an incline: a rolling hull feels `W sin θ + c_rr W cos θ` along its
-/// heading whether it gains or loses speed, the gear law's one reading of the world. Parked, the contact law's
-/// rolling fade leaves the grade alone. Each cut the launch and the rolling entry pay keeps its
+/// heading whether it gains or loses speed, the gear law's one reading of the world. Parked, the
+/// rolling resistance is the belts' and the hull feels the grade alone. Each cut the launch and the rolling entry pay keeps its
 /// construction's rules ([`Cuts`]). Fixture: uninterrupted 10 and 20 degree ramp planes and a
 /// third at nine tenths of the base ground's launch limit, parked then a rolling entry; a launch
 /// owes progress only on a grade its ground and drivetrain can carry. Extending the faces isolates
@@ -856,8 +850,8 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
                 let p = report(&app, tank);
                 if tick == 0 {
                     let tp = kind_of(app.world(), tank).drivetrain().trans();
-                    // The parked ledger holds the grade alone: rolling resistance fades out at rest
-                    // and meets the hull as it moves.
+                    // The parked ledger holds the grade alone: at rest the rolling resistance is the
+                    // belts', which the launch must overcome as well.
                     let resistance = rolling
                         + sensed_resistance(&app, tank)
                             .expect("the settled park has filled the Driver's ledger");

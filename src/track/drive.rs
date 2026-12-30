@@ -22,6 +22,17 @@ pub struct DriveTarget {
     pub supply: super::transmission::DriveSupply,
 }
 
+impl DriveTarget {
+    /// The game's damage model: the axes staffed controls serve. A lever left out has nobody to work
+    /// it, and a brake hold releases both.
+    pub(crate) fn axes(&self) -> DriveAxes {
+        match self.intent {
+            DriveIntent::Axes(axes) if self.supply.control_authority => axes,
+            DriveIntent::Axes(_) | DriveIntent::Brake => DriveAxes::default(),
+        }
+    }
+}
+
 /// Requested control action; `DriveSupply::control_authority` determines who can act.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum DriveIntent {

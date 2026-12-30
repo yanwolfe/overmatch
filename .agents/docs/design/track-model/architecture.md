@@ -538,14 +538,17 @@ sinking over time; it changes neither ride height nor cosmetic prints. No per-ta
 or bog rule is introduced. When rolling exceeds μ, maximum grip cannot sustain translation outside the rolling fade:
 DERIVED the crossover is `p_ref (μ-hard)/(r_ground-hard)` for a ground above `hard`.
 
-Rolling acts on the hull at each contact, opposite its longitudinal motion relative to the
-support: `F_rr = -long_dir rolling(p) N clamp(v_contact / ROLLING_FADE_SPEED, -1, 1)`.
-It is separate from the belt reaction, which sums only longitudinal grip. The engine therefore
-feels drag through traction; above the fade, steady straight pull is
-`min(engine pull, μ N) - rolling(p) N`. An arbitrarily strong engine cannot overcome drag above
-grip. Inside the fade a crawl remains possible, with equilibrium speed
-`ROLLING_FADE_SPEED min(engine pull, μ N) / (rolling(p) N)` on uniform flat support.
-A spinning belt on a stationary hull creates no rolling drag. Solid recipients read `hard`.
+Rolling resists motion with `rolling(p) N`, whole at every speed, and holds that much at rest. The
+hull meets it at each contact, opposite its longitudinal motion relative to the support:
+`F_rr = -long_dir rolling(p) N clamp(v_contact / ROLLING_FADE_SPEED, -1, 1)`. What the hull does not
+meet, `rolling(p) N - |F_rr|`, is the belt's, a bounded row of the drivetrain's block
+([bounded rows](transmission-design.md#bounded-drivetrain-rows)): the hull's force is set once a step
+and cannot stop a body, and the row can. The belt reaction stays separate and sums only longitudinal
+grip. Past the fade the engine feels the drag through traction, and steady straight pull is
+`min(engine pull, μ N) - rolling(p) N`; from rest it feels the drag on the belts, and pulls away only
+with more than that. An arbitrarily strong engine cannot overcome drag above grip: its belts spin,
+and the hull crawls at `ROLLING_FADE_SPEED μ / rolling(p)` on uniform flat support.
+A spinning belt under a stationary hull meets the drag itself. Solid recipients read `hard`.
 The Driver reads no coefficient: rolling reaches it inside the resistance it feels and as
 the contacts' whole rolling budget (below).
 
@@ -557,7 +560,7 @@ cannot balance gravity, so the hull accelerates. This statement assumes the brak
 the belts locked; brake-limited slides have another budget. The band and this creep remain
 provisional for a later owner decision; they are not an extra material law.
 
-The fade regularizes a hull damper, not a belt damper. DERIVED for a supported scalar hull:
+The fade regularizes the hull's share alone. DERIVED for a supported scalar hull:
 `c dt / M = rolling(p) g dt / ROLLING_FADE_SPEED`; explicit integration is monotone below one
 and stable below two. This replaces the retired belt-inertia slope calculation; it is not a
 certificate for every coupled contact mode or arbitrarily large pressure. At mud's
@@ -586,11 +589,9 @@ delivered, at a stall no less than the stall's bound, plus their whole rolling, 
 steering puts it on the crank. Steering gears add their detent share of the belt push difference,
 `s κ ΔR`; a turn on side clutches leaves the crank the outer belt's part and what the held belt's
 clutch drives of the inner's ([Steering mechanisms](transmission-design.md#steering-mechanisms)). The whole rolling
-replaces the delivered share because the contact law fades rolling to nothing at rest
-(`ROLLING_FADE_SPEED`, 0.25 m/s, a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
-moves, and a gear priced against that reading settles in an equilibrium the fade makes (MEASURED
-when the Driver priced `R` alone, 4° at 0.3 pedal: third's slip pull of 53,619 N met a reading of
-53,620 N at 0.150 m/s, and the hull crept there). A gear *holds* what it pulls on the pedal's own
+replaces the delivered share because the hull hands its rolling to the belts as it slows
+(`ROLLING_FADE_SPEED`, 0.25 m/s, a Resolution constant): inside the fade the hull reads part of what
+the gear meets. A gear *holds* what it pulls on the pedal's own
 fuel, the clutch capping its torque and the grip budget its push. A slipping clutch holds the
 crank at the launch rpm, so a gear below its launch speed holds its slip pull. The engaged gear's
 held clutch keeps the crank on the shaft as the hull slows, lugging down to the idle guard, so it

@@ -836,10 +836,11 @@ fn slope_per_second(values: &[f32]) -> f32 {
 ///   seconds 4 to 8 is at least `g sin θ − C(θ) − c_rr g cos θ`, to within 1 % of the static
 ///   excess `g sin θ − C(θ)`, and the hull moves downhill over the window. That holds where the
 ///   bound is positive. Where it is not, the slope lies in the band between the hold limit and
-///   that limit plus rolling resistance: the law gives no rolling resistance at rest, and its fade
-///   admits a steady creep there ([`crate::track::contact::forces::ROLLING_FADE_SPEED`], DERIVED), a band
-///   awaiting the owner's decision. A bound that is not positive admits hold, creep and stop
-///   alike, so such a row has no verdict.
+///   that limit plus rolling resistance: a hull sliding on locked belts meets rolling resistance
+///   only through its fade, which admits a steady creep there
+///   ([`crate::track::contact::forces::ROLLING_FADE_SPEED`], DERIVED), a band awaiting the owner's
+///   decision. A bound that is not positive admits hold, creep and stop alike, so such a row has no
+///   verdict.
 fn slope_hold(card: &mut Card) {
     let spec = driven_sheet();
     let tr = &spec.track.powertrain.transmission;
