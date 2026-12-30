@@ -97,6 +97,10 @@ impl PresentationClock {
 /// What the construction pieces and the tanks did in one tick's step, as this machine draws it: told
 /// once a step, as the [`PresentationClock`] enters it, whatever the frame rate. A step left out was
 /// not seen.
+#[cfg_attr(
+    not(feature = "audio"),
+    expect(dead_code, reason = "only the sound reads it")
+)]
 #[derive(Message, Clone, Debug)]
 pub(crate) struct StepShown {
     /// The tick the step ends on.

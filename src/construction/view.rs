@@ -204,6 +204,10 @@ impl Dressing {
     }
 
     /// The area of the cards law chunk `c` carries, one side of each, m².
+    #[cfg_attr(
+        not(feature = "audio"),
+        expect(dead_code, reason = "only the sound of a falling crown asks")
+    )]
     pub(crate) fn leaves_m2(&self, c: usize) -> f32 {
         let Crown::Cards { cards, .. } = &self.crown else {
             return 0.0;

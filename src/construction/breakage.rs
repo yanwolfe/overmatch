@@ -2553,6 +2553,10 @@ impl Hole {
     /// What a round crushed of `block`, whose chunk's centroid is `centroid`: the middle of it, and how
     /// much, m³. It is [`holes_of`] read backwards, to the millimetre a hole is kept to. `None` of a
     /// blast's dish: that matter was thrown out whole.
+    #[cfg_attr(
+        not(feature = "audio"),
+        expect(dead_code, reason = "only the sound asks what a round spent")
+    )]
     pub(crate) fn crushed(&self, centroid: Vec3, block: &Block) -> Option<(Vec3, f32)> {
         if self.from == self.to {
             return None;

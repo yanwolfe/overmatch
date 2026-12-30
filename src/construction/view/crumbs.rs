@@ -85,6 +85,10 @@ impl BreakShown {
     }
 }
 
+#[cfg_attr(
+    not(feature = "audio"),
+    expect(dead_code, reason = "of dust and holes only the sound asks which")
+)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Broke {
     /// This baked joint of the layout.
@@ -132,6 +136,10 @@ impl Broke {
 }
 
 /// A crumb came down on something.
+#[cfg_attr(
+    not(feature = "audio"),
+    expect(dead_code, reason = "only the sound reads it")
+)]
 #[derive(Message, Clone, Copy, Debug)]
 pub(crate) struct CrumbLanded {
     /// The chunk it is of, and that one's construction's root.
