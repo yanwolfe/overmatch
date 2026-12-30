@@ -251,19 +251,8 @@ impl Attachments {
     }
 
     /// A table entry may name either a joint kind or a root plate.
-    pub(crate) fn holds_kind(&self, name: &str) -> Result<(), String> {
+    pub fn holds_kind(&self, name: &str) -> Result<(), String> {
         self.kind(name).map(|_| ())
-    }
-
-    /// The game's environment destruction model has no ground-side material for a friction
-    /// pair. A foundation therefore requires a bonded kind; rest is admitted only between parts.
-    pub fn holds_anchor(&self, name: &str) -> Result<(), String> {
-        match self.kind(name)? {
-            Kind::Joint(Bond::Resting) => Err(format!(
-                "kind {name:?} in {ATTACHMENTS_PATH} is resting but the ground states no friction pair; author a bonded foundation attachment"
-            )),
-            _ => Ok(()),
-        }
     }
 
     /// The game's environment destruction model resolves each whole footprint once. Each
@@ -293,7 +282,6 @@ impl Attachments {
                 return Ok(hold);
             }
             let name = &asset.attachments[usize::from(anchor.attachment)];
-            self.holds_anchor(name).map_err(|err| format!("anchor on chunk {}: {err}", anchor.chunk))?;
             let (area, mass, weighted) = footprints[&component];
             let bond = match self.kind(name)? {
                 Kind::Joint(bond) => Ok(bond),
@@ -660,23 +648,18 @@ mod tests {
         }
     }
 
-    /// The game's environment destruction model cannot resolve a ground rest's friction
-    /// without a ground-side material. Bakers and loaders must refuse it, while internal rests remain valid.
+    /// In the game's environment destruction model a thing may rest on the ground, as one part of it on another: by
+    /// its weight and friction alone. A mutant that bonds either stands a wagon rooted, or a rafter glued.
     #[test]
-    fn a_ground_rest_without_a_material_pair_is_refused_before_play() {
+    fn a_thing_may_rest_on_the_ground_and_its_parts_on_each_other() {
         let list = Attachments::from_ron(r#"{"fixture": Resting}"#, registry()).unwrap();
-        assert_eq!(list.holds("fixture"), Ok(()));
-        let error = list.holds_anchor("fixture").unwrap_err();
-        for part in ["fixture", ATTACHMENTS_PATH, "ground", "bonded"] {
-            assert!(error.contains(part), "{error}");
-        }
-        let asset = footprint();
         let masonry = [Material::of(registry(), "Brick").unwrap()];
-        let error = super::super::breakage::Layout::of(&asset, &masonry, &list).unwrap_err();
-        assert!(
-            error.contains("anchor on chunk") && error.contains("bonded"),
-            "{error}"
-        );
+        let asset = footprint();
+        let layout = super::super::breakage::Layout::of(&asset, &masonry, &list).unwrap();
+        assert!(!layout.joints.is_empty());
+        for joint in &layout.joints {
+            assert_eq!(joint.bond, Bond::Resting, "{joint:?}");
+        }
         let mut internal = asset;
         internal.anchors.clear();
         let mut upper = internal.elements[0].clone();

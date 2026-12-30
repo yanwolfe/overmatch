@@ -140,7 +140,7 @@ impl Join {
 /// Refuses an anchor or join kind the shared list does not hold and a pair of part names joined twice.
 pub(super) fn check_holds(foundation_attachment: &str, joins: &[Join]) -> Result<(), String> {
     Attachments::shipped_static()
-        .holds_anchor(foundation_attachment)
+        .holds_kind(foundation_attachment)
         .map_err(|err| format!("foundation_attachment: {err}"))?;
     for (k, join) in joins.iter().enumerate() {
         if join.parts.0.trim().is_empty() || join.parts.1.trim().is_empty() {
