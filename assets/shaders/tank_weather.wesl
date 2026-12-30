@@ -1,7 +1,7 @@
 // What sun and rain leave on a tank's paint, over its number and under what wears, strikes or dirties it:
-// no two plates are of one tone, it fades, takes on grime, pales along its edges and streaks where water
-// runs down. All of it is read where the part rests on its tank, so it moves with the part and knows which way is up. Design:
-// `.agents/docs/design/tank-surfaces.md`.
+// each plate has its tone, it fades, takes on grime, pales along its edges and streaks where water runs
+// down. All of it is read where the part rests on its tank, so it moves with the part and knows which way
+// is up. Design: `.agents/docs/design/tank-surfaces.md`.
 //
 // The bare numbers here are TASTE, judged by eye on both tanks; one that is not says so. How much of each
 // a tank has is `Weather`'s. Whatever makes a paint lighter stops at 1: none gives back more light than it
@@ -100,7 +100,7 @@ fn weathered(painted: Face, much: Weather, rests: Rests, spots: Spots, px: f32, 
         out.albedo = min(
             out.albedo * exp2(light) * mix(vec3(1.0), vec3(1.04, 0.99, 0.90), saturate(-light)), vec3(1.0));
     }
-    // The middle of a large plate has less going on than a small one.
+    // A large plate has less going on than a small one.
     let calm = 1.0 - 0.6 * smoothstep(0.3, 2.0, rests.plate.size);
 
     // Fading: the sun takes the paint's colour and its shine, most where it faces the open sky.

@@ -71,11 +71,11 @@ class Table(unittest.TestCase):
 
     def test_a_table_is_held_to_its_model(self):
         self.assertEqual(edges.faults(self.view, self.table), [])
-        records, tones, rows, _, _ = edges.parts(self.table)
+        records, kept, rows, _, _ = edges.parts(self.table)
         edges_at = len(self.table) - 16
         other = bytearray(self.table)
         other[edges_at] ^= 0xFF
-        rows_at = 32 + records.nbytes + tones.nbytes
+        rows_at = 32 + records.nbytes + kept.nbytes
 
         def told(field, value):
             wrong = rows.copy()
@@ -84,7 +84,7 @@ class Table(unittest.TestCase):
 
         for name, broken in (("another edge", other), ("no lists", told("list", 0)),
                              ("one plate for all", told("plate", 0)),
-                             ("no such plate", told("plate", len(tones))),
+                             ("no such plate", told("plate", len(kept))),
                              ("cut short", self.table[:-16]), ("empty", b"")):
             with self.subTest(name):
                 self.assertTrue(edges.faults(self.view, bytes(broken)))

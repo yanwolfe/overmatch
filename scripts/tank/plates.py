@@ -4,14 +4,20 @@ No two plates of a tank were painted at one time, from one distance, out of one 
 of its own (`assets/shaders/tank_weather.wesl`). A plate is what a fitter would call one, whatever
 meshes it was modelled in:
 
-    A FACE is all that bends by less than `BEND_DEG` from triangle to triangle.
+    A FACE is all of one mesh that bends by less than `BEND_DEG` from triangle to triangle.
     A PLATE is the flat faces of one material that touch in one plane: a cast hatch in a rolled roof is
     another plate, and no stand-in nobody draws joins two, for none wears a drawn part's material.
     A FITTING is a whole piece too small to be one: a bolt, a hinge, a grip.
-    A bevel, a face too small as well, belongs to the largest plate it runs along.
+    A bevel, a face too small as well, belongs to the largest plate it runs along, and so do the folds of
+    a hose to one another.
 
 All of it is read from the view artifact with every part at rest, a mesh that several nodes draw where
-the first of them stands. A far shape's triangle belongs to the plate it stands in for.
+the first of them stands. A far shape's triangle belongs to the plate it stands in for. The file holds the
+parts of every year at once, in each other's places: so nothing bends on from one mesh into another. Flat
+ones in one plane do join, and the plate's size counts both.
+
+The paint is to stay as it is until the tank changes, so neither the order of the triangles nor the last
+bit of a sum has a say in any of it.
 """
 
 from __future__ import annotations
@@ -29,7 +35,8 @@ import trio  # noqa: E402
 
 # Taste: what reads as one plate, on both shipped tanks.
 
-#: Clear of the 18 degrees by which a tube of twenty sides bends, and under a bevel's 30.
+#: Clear of the 18 degrees by which a tube of twenty sides bends, and under a bevel's 30. A tube of
+#: sixteen would be sixteen plates.
 BEND_DEG = 22.0
 #: How far two faces may lean and lie from one plane, and how much of a face may bend out of its own.
 LEAN_DEG, APART_M, FLAT = 3.0, 0.007, 0.9985
@@ -42,8 +49,9 @@ LEAST_FACE, LEAST_PLATE, LEAST_PIECE = 0.008, 0.02, 0.12
 WELD_M = 0.00025
 #: Edge of the cells faces are asked for touching by, m: two that meet in neighbouring cells do.
 TOUCH_M = 0.02
-#: How many bevels deep a plate's edge may be.
-BEVELS = 4
+#: Added to a place before it is rounded, m, so that no middle of a drawing's numbers lies where two steps
+#: meet.
+OFF_M = 0.00032
 
 #: What the table says of a plate: the lowest and the highest it reaches over the origin of the part a
 #: triangle is on, m; its tone, −1 to 1; its surface, m², below 0 on a fitting.
@@ -51,13 +59,19 @@ PLATE = np.dtype([("low", "<f4"), ("high", "<f4"), ("tone", "<f4"), ("size", "<f
 
 
 def neighbours(faces):
-    """The pairs of `faces` (`[n, 3 corner numbers]`) with a side in common: `(one, other, that side)`."""
+    """Every pair of `faces` (`[n, 3 corner numbers]`) with a side in common: `(one, other, that side)`."""
     sides = np.sort(np.concatenate([faces[:, [1, 2]], faces[:, [2, 0]], faces[:, [0, 1]]]), axis=1)
     owner = np.tile(np.arange(len(faces)), 3)
     order = np.lexsort((owner, sides[:, 1], sides[:, 0]))
     sides, owner = sides[order], owner[order]
-    twin = np.flatnonzero((sides[1:] == sides[:-1]).all(1))
-    return owner[twin], owner[twin + 1], sides[twin]
+    pairs = []
+    # Bodies that touch along a side have four faces there.
+    for apart_by in range(1, len(owner) + 1):
+        twin = np.flatnonzero((sides[apart_by:] == sides[:-apart_by]).all(1))
+        pairs.append((owner[twin], owner[twin + apart_by], sides[twin]))
+        if not len(twin):
+            break
+    return tuple(np.concatenate(part) for part in zip(*pairs))
 
 
 def joined(count, one, other):
@@ -97,9 +111,9 @@ def facing(corners):
     return normals / np.maximum(twice, 1e-12)[:, None], twice / 2.0
 
 
-def fall(corners, material):
-    """`(the plate of each of the triangles corners, whether it is a fitting)`; `material` numbers what
-    each is made of."""
+def fall(corners, mesh, material):
+    """`(the plate of each of the triangles corners, whether it is a fitting)`; `mesh` and `material` number
+    the mesh each is of and what it is made of."""
     count = len(corners)
     normals, area = facing(corners)
 
@@ -109,7 +123,7 @@ def fall(corners, material):
     def middles(group, of):
         return np.column_stack([total(group, area * of[:, axis]) for axis in range(3)])
 
-    grid = np.column_stack([np.repeat(material, 3),
+    grid = np.column_stack([np.repeat(mesh, 3), np.repeat(material, 3),
                             np.round(corners.reshape(-1, 3) / WELD_M).astype(np.int64)])
     one, other, _ = neighbours(np.unique(grid, axis=0, return_inverse=True)[1].reshape(-1, 3))
     # A sliver has no normal to speak of.
@@ -126,28 +140,40 @@ def fall(corners, material):
     flat = np.flatnonzero(~fitting & ((size > LEAST_FACE) & (length > FLAT * size))[face])
     points, of = openness.strewn(corners[flat], TOUCH_M)
     a, b = touching(points, face[flat][of])
-    level = ((mean[a] * mean[b]).sum(1) > np.cos(np.radians(LEAN_DEG))) \
-        & (np.abs(((middle[a] - middle[b]) * mean[a]).sum(1)) < APART_M) & (material[a] == material[b])
+    between = middle[a] - middle[b]
+    off = np.maximum(np.abs((between * mean[a]).sum(1)), np.abs((between * mean[b]).sum(1)))
+    level = ((mean[a] * mean[b]).sum(1) > np.cos(np.radians(LEAN_DEG))) & (off < APART_M) \
+        & (material[a] == material[b])
     plate = np.where(fitting, piece, joined(count, a[level], b[level])[face])
 
     one, other = np.concatenate([one, other]), np.concatenate([other, one])
-    for _ in range(BEVELS):
+    while True:
         size = total(plate, area)
-        bevel = ~fitting[one] & (size[plate[one]] < LEAST_PLATE) & (size[plate[other]] > size[plate[one]])
+        middle = middles(plate, corners.mean(1)) / np.maximum(size, 1e-12)[:, None]
+        # From the least to the largest; two that are alike, as left and right are, by where they lie.
+        rank = np.empty(count, int)
+        rank[np.lexsort((*np.round(middle + OFF_M, 3).T, np.round(size, 6)))] = np.arange(count)
+        bevel = ~fitting[one] & (size[plate[one]] < LEAST_PLATE) & (rank[plate[other]] > rank[plate[one]])
+        if not bevel.any():
+            return plate, fitting
         mine, larger = plate[one[bevel]], plate[other[bevel]]
-        order = np.argsort(size[larger], kind="stable")
+        order = np.argsort(rank[larger])
         to = np.arange(count)
         to[mine[order]] = larger[order]
+        # One that goes to another that goes on itself goes the whole way.
+        while (to[to] != to).any():
+            to = to[to]
         plate = to[plate]
-    return plate, fitting
 
 
 def tones(middle):
-    """The tone of a plate with its `middle` there, −1 to 1: by no rule, no two alike side by side or
-    left and right, and the same again until the plate itself is changed."""
-    seed = middle.copy()
-    seed[:, 0] = np.abs(seed[:, 0]) + 0.37 * (seed[:, 0] < 0)
-    return (np.sin(np.round(seed, 2) @ [12.99, 78.23, 37.72]) * 437.58) % 1 * 2 - 1
+    """The tone of a plate with its `middle` there, −1 to 1: by no rule, and no two alike side by side or
+    left and right."""
+    across = np.round(np.abs(middle[:, 0]) + OFF_M, 2)
+    left = (middle[:, 0] < 0) & (across > 0)
+    up, along = np.round(middle[:, 1:] + OFF_M, 2).T
+    seed = 12.99 * (across + 0.37 * left) + 78.23 * up + 37.72 * along
+    return (np.sin(seed) * 437.58) % 1 * 2 - 1
 
 
 def apart(held, of_held, made, of_made):
@@ -160,14 +186,19 @@ def apart(held, of_held, made, of_made):
 
 
 def _standing(js):
-    """The place of the first node that draws each mesh, all at rest: `{mesh: 3x4 matrix}`."""
+    """The place of the first node that draws each mesh, all at rest: `{mesh: 3x4 matrix}`. Another that
+    draws it may not lean: its plates would reach to other heights than the table says."""
     places = {}
 
     def walk(index, parent):
         node = js["nodes"][index]
         here = openness.under(parent, node)
         if "mesh" in node:
-            places.setdefault(node["mesh"], here)
+            first = places.setdefault(node["mesh"], here)
+            if np.abs(here[1, :3] - first[1, :3]).max() > 1e-4:
+                raise trio.TrioError(
+                    f"node {node.get('name')!r} draws mesh {js['meshes'][node['mesh']].get('name')!r} leaning "
+                    "otherwise than the first node that draws it: give it a mesh of its own")
         for child in node.get("children", []):
             walk(child, here)
 
@@ -206,7 +237,7 @@ def cut(view_blob):
             corners.append(openness.placed(place, own[name, nth].reshape(-1, 3)).reshape(-1, 3, 3))
     of = np.repeat(np.arange(len(keys)), [len(part) for part in corners])
     corners = np.concatenate(corners)
-    plate, fitting = fall(corners, np.array(materials)[of])
+    plate, fitting = fall(corners, np.array(meshes)[of], np.array(materials)[of])
 
     _, plate = np.unique(plate, return_inverse=True)
     count = plate.max() + 1
@@ -228,11 +259,11 @@ def cut(view_blob):
     ends = np.cumsum(np.bincount(of, minlength=len(keys)))
     plates = dict(zip(keys, np.split(row.reshape(-1), ends[:-1])))
 
+    drawn = {f"{name}#{nth}": (name, nth) for name, nth in keys}
     for index, mesh in enumerate(js["meshes"]):
         if index not in places:
-            name, _, nth = mesh["name"].rpartition("_LOD")[0].rpartition("#")
-            if (name, int(nth or 0)) not in own:
+            near = drawn.get(mesh["name"].rpartition("_LOD")[0])
+            if near is None:
                 raise trio.TrioError(f"no node draws mesh {mesh['name']!r} and it is no part's far shape")
-            near = name, int(nth)
             plates[mesh["name"], 0] = plates[near][_stood_in_for(own[mesh["name"], 0], own[near])]
     return rows, plates

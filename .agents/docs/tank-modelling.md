@@ -109,6 +109,7 @@ A cast turret has no planes to compute. The owner's eye and hands shape it, in t
 - Collision outlines for hull and turret, and the barrel's shadow: a few closed convex pieces each.
 - The compartments: closed, coarse shapes of the air the crew and the engine sit in, wearing no substance. `compartments.py` in overmatch-art makes them from the plates' inner faces, by a table of the tank's own; an edge may lie up to 15 mm in the steel. Then run `air_gaps.py` there: where a shape is missing before a plate, a line of sight counts on through plates behind it. One missing shape over the Tiger's front sponsons made 214 to 427 mm of a side with about 80 (MEASURED).
 - A piece of bare wood is a part of its own, or shares one only with pieces that lie the same way: the game draws the grain along the part's longest side.
+- A round part you walk up to has 17 sides or more. The paint gives each plate a tone of its own, and a wall that bends by over 22 degrees from side to side counts as so many plates: 16 sides are 16 stripes. Small ones, under 0.12 m² in all, are free of it.
 - One UV layer on every mesh, painted or not: the far shapes are measured only on parts that have one.
 - A far shape for each road wheel and each track shoe, the parts that repeat most; the rest is drawn as built at every distance. See below.
 - A `Dimensions` text saying where the added parts sit and why.

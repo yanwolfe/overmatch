@@ -209,7 +209,7 @@ of a shot have none of it.
 
 | Layer | What it is | Follows |
 |---|---|---|
-| plate tones | no two plates alike: each lighter or darker, paler toward its top, darker toward its foot | the plate a triangle belongs to (below), the way the face looks |
+| plate tones | each plate a little lighter or darker than the next, paler toward its top, darker toward its foot | the plate a triangle belongs to (below), the way the face looks |
 | fading | paler, greyer, duller | how far the face looks up, how open its sky is |
 | grime | the tank's own soil, rubbed in | hollows most, flat tops next, a little all over |
 | rain streaks | pale soil and dark dirt, carried down in threads | walls: how far below its part's top a point lies, and across the way it faces |
@@ -225,7 +225,7 @@ of a shot have none of it.
   one material that touch in one plane are one, a bevel belongs to the plate it is cut from, a small piece is
   one fitting (a bolt, a hinge, a grip), somewhat lighter and with half the pale edge. The table of edges holds
   a number a triangle, read with its list, and 16 bytes a plate: how high it reaches, its tone, its size.
-  MEASURED: 2 510 plates on the Tiger, 1 856 on the T-34, counted once for each mesh they run over.
+  MEASURED: 2 465 plates on the Tiger, 1 842 on the T-34, counted once for each mesh they run over.
 - **What turns** has met every side of its turn: it takes one constant for its sky, no plate tones, no streaks
   and no pale edges.
 - **One noise for all:** three reads, over a metre, a hand and a fingertip, that the worn edges break up by
@@ -246,7 +246,7 @@ the visual library). Two pieces do it, so that whatever else takes paint off loo
 - **How near the edge is** comes from the model. The build lists, for each triangle of each shape, the sharp
   edges nearest somewhere on it (`<tank>.edges.bin`, `scripts/tank/edges.py`): outward ones of 28 degrees and
   more, within 25 mm, as ends on a grid of their own mesh. The shader knows its triangle by number and takes
-  the least of their distances. MEASURED: 2.4 and 2.5 MB for the two tanks, a fifth of it the plates; half
+  the least of their distances. MEASURED: 2.5 MB for each of the two tanks, a fifth of it the plates; half
   the lists hold two edges or fewer.
   Far shapes have lists of their own, since their edges lie elsewhere by up to 46 mm.
 - **Turned down:** curvature baked to a picture, which needs an unwrap and is blurred at the 5 mm a rubbed edge
@@ -325,7 +325,8 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under
   patches, 3 on bare wood. Paint adds 3 of the noise, which the weather and the worn edges share, 1 of the open
   sky, and 3 of the noise where rain streaks run; and from buffers the triangle's row, its plate and, up to
-  60 mm a pixel, the edges it lists. Dirt adds 2 of the noise, and takes the sky the paint has read; a tank without any asks for none.
+  60 mm a pixel, the edges it lists. Dirt adds 2 of the noise, and takes the sky the paint has read; a tank
+  without any asks for none.
 - **What to leave out first** on a card that cannot hold its frame rate: the rain streaks. Upper bounds, DERIVED
   for a GTX 1650 on LOW with tanks over 30 % of the picture, none timed: streaks 0.09 ms; fading, grime and
   pale edges 0.18 ms together, which the worn edges then get for nothing; plate tones 0.03 ms.
@@ -365,8 +366,8 @@ bare. The view draws them from that alone, so whoever joins late sees what the o
 ## 9. Not built yet
 
 - **Zimmerit,** the stack's layer 2.
-- **The rest of layer 6,** approved on a page of both tanks: a wash along the plates' seams, each plate a
-  shade of its own, soot, fuel and rust where they come out, polished steel where boots go, and dried mud.
+- **The rest of layer 6,** approved on a page of both tanks: a wash along the plates' seams, soot, fuel and
+  rust where they come out, polished steel where boots go, and dried mud.
 - **Other markings:** crosses, stars, unit signs. And the Garage's icon of a tank, which shows its first
   paint.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene

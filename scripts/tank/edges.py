@@ -230,7 +230,7 @@ def _filled(section):
 def table(view_blob):
     """The bytes of the edge table of this view artifact."""
     records, rows, entries, ends = [], [], [], []
-    tones, plate_of = plates.cut(view_blob)
+    kept, plate_of = plates.cut(view_blob)
     for name, primitives in _meshes(view_blob):
         edges = sharp_edges(np.concatenate(primitives))
         if len(edges) > 1 << 16:
@@ -254,9 +254,9 @@ def table(view_blob):
     if len(entries) >= ENTRIES:
         raise trio.TrioError(f"{len(entries)} entries, and a row counts to {ENTRIES}")
     ends = np.concatenate(ends)
-    counts = [len(records), len(tones), len(rows), len(entries), len(ends)]
+    counts = [len(records), len(kept), len(rows), len(entries), len(ends)]
     return b"".join(map(_filled, (
-        np.array(counts, "<u4"), np.array(records, RECORD), tones, np.array(rows, ROW),
+        np.array(counts, "<u4"), np.array(records, RECORD), kept, np.array(rows, ROW),
         np.array(entries, "<u2"), ends)))
 
 
@@ -278,11 +278,11 @@ def faults(view_blob, blob):
     edges, a distance it gives wrong at a place no list was made for, and triangles on another plate.
     Empty is the pass."""
     try:
-        records, held_plates, rows, entries, packed = parts(blob)
+        records, shipped, rows, entries, packed = parts(blob)
     except ValueError as error:
         return [str(error)]
     found, asked_of, off = [], 0, 0
-    tones, plate_of = plates.cut(view_blob)
+    made, plate_of = plates.cut(view_blob)
     surface = other = 0.0
     records = iter(records)
     for name, primitives in _meshes(view_blob):
@@ -294,7 +294,7 @@ def faults(view_blob, blob):
             own = rows[record["row"]:record["row"] + len(corners)]
             _, area = plates.facing(corners)
             surface += area.sum()
-            other += area[plates.apart(held_plates, own["plate"], tones, plate_of[name, nth])].sum()
+            other += area[plates.apart(shipped, own["plate"], made, plate_of[name, nth])].sum()
             if not len(edges):
                 continue
             held = packed[record["edge"]:record["edge"] + len(edges)]["ends"]
@@ -318,7 +318,7 @@ def faults(view_blob, blob):
                     off += int((np.minimum(given, REACH_M) - true > 0.002).sum())
     if next(records, None) is not None:
         found.append("it has records of meshes the model has not")
-    if other > 0.005 * surface:
+    if other > 0.001 * surface:
         found.append(f"{other:.2f} of {surface:.2f} m² are on other plates than the model's")
     if asked_of and off / asked_of > 0.001:
         found.append(f"at {off} of {asked_of} places beside an edge the lists are over 2 mm off")
