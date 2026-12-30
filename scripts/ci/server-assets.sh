@@ -32,8 +32,8 @@
 #                                    it panics without it
 #
 # WHAT IS DELIBERATELY ABSENT, each proven client-only by the plugin that loads it: `<id>.glb`,
-# the 64 MB view artifact, and `<id>.edges.bin`, `<id>.wear.ron` and `<id>.<year>.open.ktx2`, where a
-# tank wears and the shade it lies in (kind::look::plugin, mounted only by the client roots);
+# the 64 MB view artifact, and `<id>.edges.bin`, `<id>.wear.ron`, `<id>.<year>.open.ktx2` and
+# `<id>.<year>.seams.bin`, where a tank wears and holds dirt and the shade it lies in (kind::look::plugin, mounted only by the client roots);
 # `photographs/`, shown in the Garage (photographs::plugin, mounted only by garage::plugin);
 # `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
 # server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the

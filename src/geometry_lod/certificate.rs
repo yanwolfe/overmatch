@@ -15,9 +15,9 @@
 //! repeat it (ADR-0035): [`CertifiedModel`], which only the check makes, is all a tank is read from.
 //!
 //! EACH SIDE FINGERPRINTS WHAT IT READS. The dedicated server opens only `<id>.sim.glb`, so it
-//! verifies `sim_glb_sha`; a client opens both models, their sharp edges and its years' pictures of the
-//! open sky, and verifies them all. [`TrioMember`] is that choice, made by the composition root rather
-//! than probed for.
+//! verifies `sim_glb_sha`; a client opens both models, their sharp edges and what is made for each year
+//! ([`YearFile`]), and verifies them all. [`TrioMember`] is that choice, made by the composition root
+//! rather than probed for.
 //!
 //! A CHAIN ABSENT FROM THE CERTIFICATE IS NOT A FAILURE — that primitive renders at source detail.
 //! Coverage is the build's own (`mesh_count` is its tripwire), and a runtime refusal there would
@@ -55,19 +55,21 @@ pub(crate) struct Certificate {
     pub(crate) mesh_count: usize,
     /// Per unique source primitive, keyed `<meshName>#<primitiveIndex>`.
     pub(crate) chains: BTreeMap<String, Chain>,
-    /// Per year of the tank's sheet, its picture of the open sky.
-    pub(crate) open: BTreeMap<u16, Open>,
+    /// Per year of the tank's sheet, what is made for it.
+    pub(crate) years: BTreeMap<u16, Year>,
 }
 
-/// One year's `<id>.<year>.open.ktx2`: how much of the sky each spot on and round the tank sees, a 3D
-/// picture of three blocks of cells one over the other (`scripts/tank/openness.py`).
+/// What is made for one year of a tank ([`YearFile`]), and where the blocks of its picture of the open sky
+/// lie: three of them, one over the other (`scripts/tank/openness.py`).
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Open {
-    /// sha256 of the picture.
-    sha: String,
+pub(crate) struct Year {
     /// The [`crate::kind::stance::sources`] it was made from.
     sources: String,
+    /// sha256 of [`YearFile::Open`].
+    open_sha: String,
+    /// sha256 of [`YearFile::Seams`].
+    seams_sha: String,
     /// Fixed to the hull, over all that is drawn of it, its belts and wheels included.
     pub(crate) hull: Block,
     /// Fixed to the turret's node.
@@ -148,6 +150,15 @@ impl TrioMember {
     }
 }
 
+/// A shipped artifact made for each year of a tank, a client's alone.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum YearFile {
+    /// `<id>.<year>.open.ktx2` — how much of the sky each spot on and round the tank sees, a 3D picture.
+    Open,
+    /// `<id>.<year>.seams.bin` — where dirt gathers in lines and rain drips (`scripts/tank/seams.py`).
+    Seams,
+}
+
 /// `assets/<id>/<id>.lod.json`.
 pub(crate) fn certificate_path(root: &Path, id: &str) -> PathBuf {
     root.join(folder_file(id, ".lod.json"))
@@ -182,7 +193,7 @@ pub(crate) fn parse(text: &str, path: &Path) -> Certificate {
     let certificate: Certificate = serde_json::from_str(text).unwrap_or_else(|err| {
         panic!(
             "geometry_lod: the certificate {} is malformed ({err}). It carries exactly \
-             view_glb_sha, sim_glb_sha, edges_sha, mesh_count, chains and open — rebuild the trio rather \
+             view_glb_sha, sim_glb_sha, edges_sha, mesh_count, chains and years — rebuild the trio rather \
              than editing it",
             path.display(),
         )
@@ -237,7 +248,7 @@ fn validate(certificate: &Certificate, path: &Path) {
             previous = rung.deviation_mm;
         }
     }
-    for (year, open) in &certificate.open {
+    for (year, open) in &certificate.years {
         let mut layer = 0;
         for (name, block) in [
             ("hull", &open.hull),
@@ -292,30 +303,39 @@ pub(crate) fn verify_member(
     CertifiedModel(path)
 }
 
-/// Where year `id`'s picture of the open sky lies and its row, once the certificate names its bytes; or
-/// abort naming it. `sources` is what one made now would be made from ([`crate::kind::stance::sources`]).
-pub(crate) fn verify_open<'a>(
+/// Where `file` of year `id` lies and the year's row, once the certificate names its bytes; or abort naming
+/// it. `sources` is what one made now would be made from ([`crate::kind::stance::sources`]).
+pub(crate) fn verify_year<'a>(
     certificate: &'a Certificate,
     root: &Path,
     id: &KindId,
     sources: &str,
-) -> (PathBuf, &'a Open) {
-    let path = root.join(folder_file(&id.tank, &format!(".{}.open.ktx2", id.year)));
+    file: YearFile,
+) -> (PathBuf, &'a Year) {
+    let suffix = match file {
+        YearFile::Open => "open.ktx2",
+        YearFile::Seams => "seams.bin",
+    };
+    let path = root.join(folder_file(&id.tank, &format!(".{}.{suffix}", id.year)));
     let stale = |why: &str| -> ! {
         panic!(
-            "geometry_lod: {}, how much of the sky {id} hides, {why} — make it with {}",
+            "geometry_lod: {}, a file of {id}, {why} — make it with {}",
             path.display(),
             rebuild_command(&id.tank),
         )
     };
-    let Some(open) = certificate.open.get(&id.year) else {
+    let Some(year) = certificate.years.get(&id.year) else {
         stale("was never made: the certificate has no row for the year")
     };
-    if open.sources != sources {
+    if year.sources != sources {
         stale("is stale: the model, or the sheet's belts, turret or drawn parts, changed since")
     }
-    verify_bytes(&path, &open.sha, root, &id.tank);
-    (path, open)
+    let recorded = match file {
+        YearFile::Open => &year.open_sha,
+        YearFile::Seams => &year.seams_sha,
+    };
+    verify_bytes(&path, recorded, root, &id.tank);
+    (path, year)
 }
 
 /// Hold the bytes at `path` to the sha256 tank `id`'s certificate records, or abort naming both.
@@ -445,13 +465,14 @@ mod tests {
             trio.write(TrioMember::View, b"view bytes");
             trio.write(TrioMember::Sim, b"sim bytes");
             trio.write(TrioMember::Edges, b"edges");
-            std::fs::write(trio.picture(), b"open sky").unwrap();
+            std::fs::write(trio.of_year("open.ktx2"), b"open sky").unwrap();
+            std::fs::write(trio.of_year("seams.bin"), b"seams").unwrap();
             trio.write_certificate(&trio.certificate_text());
             trio
         }
 
-        fn picture(&self) -> PathBuf {
-            self.root.join("t/t.1944.open.ktx2")
+        fn of_year(&self, suffix: &str) -> PathBuf {
+            self.root.join(format!("t/t.1944.{suffix}"))
         }
 
         fn write(&self, member: TrioMember, bytes: &[u8]) {
@@ -474,7 +495,7 @@ mod tests {
             format!(
                 r#"{{"view_glb_sha": "{}", "sim_glb_sha": "{}", "edges_sha": "{}",
                     "mesh_count": 1, "chains": {{"M#0": {chain}}},
-                    "open": {{"1944": {{"sha": "{}", "sources": "today's",
+                    "years": {{"1944": {{"sources": "today's", "open_sha": "{}", "seams_sha": "{}",
                         "hull": {{"low_m": [-2, 0, -3], "cell_m": 0.05, "cells": [80, 40, 120],
                                   "first_layer": 0}},
                         "turret": {{"low_m": [-1, 0, -5], "cell_m": 0.05, "cells": [40, 30, 130],
@@ -484,7 +505,8 @@ mod tests {
                 sha256_file(&member_path(&self.root, "t", TrioMember::View)).unwrap(),
                 sha256_file(&member_path(&self.root, "t", TrioMember::Sim)).unwrap(),
                 sha256_file(&member_path(&self.root, "t", TrioMember::Edges)).unwrap(),
-                sha256_file(&self.picture()).unwrap(),
+                sha256_file(&self.of_year("open.ktx2")).unwrap(),
+                sha256_file(&self.of_year("seams.bin")).unwrap(),
             )
         }
 
@@ -568,34 +590,40 @@ mod tests {
         trio.read();
     }
 
-    /// A PICTURE OF THE OPEN SKY that is not today's stops the start, naming the file: its shade would
-    /// lie beside the wheels it belongs to, which nobody reads as an error. Mutants: any one of the
-    /// checks taken out.
+    /// WHAT WAS MADE FOR A YEAR AND IS NOT TODAY'S stops the start, naming the file: its shade or its dirt
+    /// would lie beside the parts it belongs to, which nobody reads as an error. Mutants: any one of the
+    /// checks taken out; one file held to the other's hash.
     #[test]
-    fn a_picture_that_is_not_today_s_aborts() {
-        let trio = Trio::new("open");
-        let refusal = |year: u16, sources: &str| {
-            let tank = "t".to_owned();
-            let read = || {
-                verify_open(&trio.read(), &trio.root, &KindId { tank, year }, sources);
+    fn a_year_s_file_that_is_not_today_s_aborts() {
+        for (file, suffix) in [
+            (YearFile::Open, "open.ktx2"),
+            (YearFile::Seams, "seams.bin"),
+        ] {
+            let trio = Trio::new(suffix);
+            let refusal = |year: u16, sources: &str| {
+                let tank = "t".to_owned();
+                let read = || {
+                    let id = KindId { tank, year };
+                    verify_year(&trio.read(), &trio.root, &id, sources, file);
+                };
+                let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+                refusal.map_err(|text| text.downcast_ref::<String>().unwrap().clone())
             };
-            let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
-            refusal.map_err(|text| text.downcast_ref::<String>().unwrap().clone())
-        };
-        let refused = |year: u16, sources: &str, why: &str| {
-            let text = refusal(year, sources).expect_err(why);
-            assert!(
-                text.contains(&format!("t.{year}.open.ktx2")) && text.contains(why),
-                "{text}"
-            );
-        };
-        assert_eq!(refusal(1944, "today's"), Ok(()));
-        refused(1945, "today's", "no row");
-        refused(1944, "tomorrow's", "is stale");
-        std::fs::write(trio.picture(), b"open skY").unwrap();
-        refused(1944, "today's", "hashes to");
-        std::fs::remove_file(trio.picture()).unwrap();
-        refused(1944, "today's", "could not be read");
+            let refused = |year: u16, sources: &str, why: &str| {
+                let text = refusal(year, sources).expect_err(why);
+                assert!(
+                    text.contains(&format!("t.{year}.{suffix}")) && text.contains(why),
+                    "{text}"
+                );
+            };
+            assert_eq!(refusal(1944, "today's"), Ok(()));
+            refused(1945, "today's", "no row");
+            refused(1944, "tomorrow's", "is stale");
+            std::fs::write(trio.of_year(suffix), b"another").unwrap();
+            refused(1944, "today's", "hashes to");
+            std::fs::remove_file(trio.of_year(suffix)).unwrap();
+            refused(1944, "today's", "could not be read");
+        }
     }
 
     /// A CHAIN THAT PARSES AND MEANS NOTHING. Every one of these reproduces both recorded hashes
@@ -683,7 +711,7 @@ mod tests {
     }
 
     /// THE SHIPPED TRIOS. The ones that matter: every tank folder's certificate describes the two
-    /// artifacts beside it and each year's picture, byte for byte, and passes [`validate`].
+    /// artifacts beside it and each year's files, byte for byte, and passes [`validate`].
     #[test]
     fn every_shipped_trio_is_coherent() {
         let root = crate::assets::asset_root();
@@ -699,7 +727,9 @@ mod tests {
         for kind in crate::kind::shipped_kinds() {
             let certificate = load(&root, &kind.id().tank);
             let sources = crate::kind::stance::sources(kind, &certificate);
-            verify_open(&certificate, &root, kind.id(), &sources);
+            for file in [YearFile::Open, YearFile::Seams] {
+                verify_year(&certificate, &root, kind.id(), &sources, file);
+            }
         }
     }
 

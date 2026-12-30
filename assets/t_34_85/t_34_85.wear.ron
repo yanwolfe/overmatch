@@ -1,6 +1,11 @@
-// How often hands and boots are on each part of this vehicle, 0 never .. 1 at every mounting
-// (`src/tank_surface/hands.rs`). VIEW ONLY: the dedicated server never reads it. How much of it shows is how
-// worn the tank is (`t_34_85.livery.ron`).
+// Where its crew and its work have marked this vehicle (`src/tank_surface/wear.rs`). VIEW ONLY: the dedicated
+// server never reads it. How much of it shows is how worn and how weathered the tank is
+// (`t_34_85.livery.ron`).
+//
+// `hands`: how often hands and boots are on each part, 0 never .. 1 at every mounting.
+// `stains`: a place each `on` a drawn part, in metres where the vehicle's parts rest: x right, y up, z to the
+// rear. It marks all of the hull, or all of the turret, that lies within its reach. `worn` is on the scale of
+// the hands; a run is so `wide` and thins to a third over `long`, down the face.
 //
 // One scale of four: 1.0 at every mounting, 0.8 a lid or a rim everyone who goes in passes, 0.6 handled at a
 // halt, 0.4 now and then. `elsewhere` is every part no line names.
@@ -24,5 +29,64 @@
             often: (0.6, Taste("handled paint: hinges, the box by the way up, the tow hooks"))),
         (parts: ["Commander_Cupola", "Engine_Hatch", "Stowage_Box_R", "Stern_Hatch_Fittings"],
             often: (0.4, Taste("handled paint: what is opened now and then"))),
+    ],
+    stains: [
+        (on: "Fender_Middle_L", at: ((-1.42, 1.114, 0.11), Measured("the drill: up from the third road wheel; the point is the fender above the axle of Wheel_L_2")),
+            by: (Boots(reach: 0.30, worn: 1.0), Taste("trodden paint: two men's way"))),
+        (on: "Hull_Side_Upper_L", at: ((-1.10, 1.362, 0.11), Derived("the slope between that spot and the deck, below Grab_Rails_L")),
+            by: (Boots(reach: 0.24, worn: 0.8), Taste("trodden paint: two men's way"))),
+        (on: "Hull_Deck_Side_L", at: ((-0.80, 1.684, 0.75), Derived("the first level deck beside the turret, by the rear end of Turret_Grab_Rails")),
+            by: (Boots(reach: 0.25, worn: 0.8), Taste("trodden paint: two men's way"))),
+        (on: "Turret_Roof", at: ((-0.42, 2.394, 0.30), Derived("behind Commander_Hatch: its hinges stand on the front, so the open lid lies the other way")),
+            by: (Boots(reach: 0.30, worn: 0.8), Taste("trodden paint: two men's way"))),
+        (on: "Fender_Middle_R", at: ((1.42, 1.114, 0.11), Measured("the drill: up from the third road wheel; the point is the fender above the axle of Wheel_R_2")),
+            by: (Boots(reach: 0.30, worn: 0.6), Taste("trodden paint: one man's way"))),
+        (on: "Hull_Side_Upper_R", at: ((1.10, 1.362, 0.11), Derived("the slope between that spot and the deck, below Grab_Rails_R")),
+            by: (Boots(reach: 0.24, worn: 0.6), Taste("trodden paint: one man's way"))),
+        (on: "Hull_Deck_Side_R", at: ((0.80, 1.684, 0.75), Derived("the first level deck beside the turret, by the rear end of Turret_Grab_Rails")),
+            by: (Boots(reach: 0.25, worn: 0.6), Taste("trodden paint: one man's way"))),
+        (on: "Turret_Roof", at: ((0.66, 2.394, 0.12), Derived("between Loader_Hatch and the edge of the roof")),
+            by: (Boots(reach: 0.20, worn: 0.6), Taste("trodden paint: one man's way"))),
+        (on: "Hull_Bow_Upper", at: ((-0.24, 1.123, -2.24), Measured("the drill: a knee on the armour before the front hatch; the point lies between Spare_Shoes and Driver_Hatch")),
+            by: (Boots(reach: 0.17, worn: 0.8), Taste("trodden paint: two men's way"))),
+        (on: "Engine_Hatch", at: ((0.0, 1.692, 1.20), Derived("the part of the hatch the turret does not cover with the gun ahead")),
+            by: (Boots(reach: 0.26, worn: 0.4), Taste("trodden paint: work on the engine"))),
+        (on: "Fuel_Tank_L_Rear", at: ((-1.238, 1.710, 1.855), Derived("the filler plug's own middle")),
+            by: (Boots(reach: 0.10, worn: 0.8), Taste("rubbed paint: a can and a funnel around a plug"))),
+        (on: "Fuel_Tank_R_Front", at: ((1.238, 1.710, 0.835), Derived("the filler plug's own middle")),
+            by: (Boots(reach: 0.10, worn: 0.8), Taste("rubbed paint: a can and a funnel around a plug"))),
+        (on: "Fuel_Tank_R_Rear", at: ((1.238, 1.710, 1.848), Derived("the filler plug's own middle")),
+            by: (Boots(reach: 0.10, worn: 0.8), Taste("rubbed paint: a can and a funnel around a plug"))),
+
+        (on: "Exhaust_Pipe_L", at: ((-0.490, 1.200, 2.860), Derived("just outside the pipe's open end")),
+            by: (Soot(reach: 0.16), Taste("soot: dark over the mouth, gone within three spans of it"))),
+        (on: "Exhaust_Pipe_R", at: ((0.490, 1.200, 2.860), Derived("just outside the pipe's open end")),
+            by: (Soot(reach: 0.16), Taste("soot: dark over the mouth, gone within three spans of it"))),
+
+        // Baryatinsky, "Sredniy tank T-34-85", Bronekollektsiya 4/1999: two outer drums of 90 l hold
+        // fuel and one of 90 l oil, none of them joined to the engine; which side holds the oil is
+        // not said. Both stain alike.
+        (on: "Fuel_Tank_L_Rear", at: ((-1.238, 1.703, 1.855), Derived("under the filler plug")),
+            by: (Fuel(wide: 0.06, long: 0.30), Taste("spilled fuel: a can's slop, no two alike"))),
+        (on: "Fuel_Tank_R_Front", at: ((1.238, 1.703, 0.835), Derived("under the filler plug")),
+            by: (Fuel(wide: 0.07, long: 0.34), Taste("spilled fuel: a can's slop, no two alike"))),
+        (on: "Fuel_Tank_R_Rear", at: ((1.238, 1.703, 1.848), Derived("under the filler plug")),
+            by: (Fuel(wide: 0.05, long: 0.22), Taste("spilled fuel: a can's slop, no two alike"))),
+
+        // Bare or burnt steel, and the paint below it.
+        (on: "Hull_Bow_Upper", at: ((-0.310, 0.861, -2.690), Derived("under the lower edge of Spare_Shoes, which are unpainted")),
+            by: (Rust(wide: 0.03, long: 0.09), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Bow_Upper", at: ((0.020, 0.861, -2.690), Derived("under the lower edge of Spare_Shoes")),
+            by: (Rust(wide: 0.04, long: 0.12), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Bow_Upper", at: ((0.330, 0.861, -2.690), Derived("under the lower edge of Spare_Shoes")),
+            by: (Rust(wide: 0.03, long: 0.08), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Stern_Upper", at: ((-0.500, 1.077, 2.723), Derived("under Exhaust_Cover_L, whose paint the heat takes")),
+            by: (Rust(wide: 0.035, long: 0.12), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Stern_Upper", at: ((0.500, 1.077, 2.723), Derived("under Exhaust_Cover_R")),
+            by: (Rust(wide: 0.035, long: 0.10), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Upper_L", at: ((-1.168, 1.214, -0.640), Derived("under the front clip of Saw, whose blade is bare steel")),
+            by: (Rust(wide: 0.028, long: 0.07), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Upper_L", at: ((-1.168, 1.214, -0.060), Derived("under the rear clip of Saw")),
+            by: (Rust(wide: 0.024, long: 0.05), Taste("rust stains: a short tear, no two alike"))),
     ],
 )

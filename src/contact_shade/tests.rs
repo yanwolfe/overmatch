@@ -108,8 +108,8 @@ fn each_part_asks_the_block_baked_for_it() {
         |low: f32| format!("(low_m: ({low}, 0, 0), cell_m: 1, cells: (1, 1, 1), first_layer: 0)");
     let lows = [1.0, 2.0, 3.0];
     let [hull, turret, ground] = lows.map(block);
-    let open: Open = ron::from_str(&format!(
-        r#"(sha: "", sources: "", hull: {hull}, turret: {turret}, ground: {ground})"#
+    let year: Year = ron::from_str(&format!(
+        r#"(sources: "", open_sha: "", seams_sha: "", hull: {hull}, turret: {turret}, ground: {ground})"#
     ))
     .expect("the fixture reads");
     let mut shade = ContactShade {
@@ -118,7 +118,7 @@ fn each_part_asks_the_block_baked_for_it() {
     };
     let kind = crate::kind::shipped_kinds().next().expect("a tank ships");
     for _ in 0..2 {
-        shade.add(kind, &open, 0);
+        shade.add(kind, &year, 0);
     }
     let first = BLOCKS_AT + shade.kinds[1].first as usize * BLOCK_RECORDS;
     let [hull, turret, ground] = lows.map(|low| {

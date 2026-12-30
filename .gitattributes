@@ -36,6 +36,9 @@ assets/materials/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 assets/**/*.open.ktx2 filter=lfs diff=lfs merge=lfs -text
 # The sharp edges near each triangle of a tank (assets/<id>/<id>.edges.bin, made by the same build).
 assets/**/*.edges.bin filter=lfs diff=lfs merge=lfs -text
+# Where dirt gathers and rain drips on a tank, a file a year (assets/<id>/<id>.<year>.seams.bin, made by the
+# same build).
+assets/**/*.seams.bin filter=lfs diff=lfs merge=lfs -text
 # The effects' clouds: films of small 3D pictures (assets/vfx/clouds/, made by scripts/vfx/cloud/make.py).
 assets/vfx/clouds/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # The Garage's photographs (assets/photographs/cc.txt).

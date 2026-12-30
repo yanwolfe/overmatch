@@ -310,6 +310,7 @@ pub(crate) mod gpu_layout_tests {
             "tank_dirt.wesl",
             "tank_edges.wesl",
             "tank_hits.wesl",
+            "tank_places.wesl",
             "tank_stripped.wesl",
             "tank_wear.wesl",
             "tank_weather.wesl",

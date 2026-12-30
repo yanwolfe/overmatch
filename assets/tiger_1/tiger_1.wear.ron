@@ -1,6 +1,11 @@
-// How often hands and boots are on each part of this vehicle, 0 never .. 1 at every mounting
-// (`src/tank_surface/hands.rs`). VIEW ONLY: the dedicated server never reads it. How much of it shows is how
-// worn the tank is (`tiger_1.livery.ron`).
+// Where its crew and its work have marked this vehicle (`src/tank_surface/wear.rs`). VIEW ONLY: the dedicated
+// server never reads it. How much of it shows is how worn and how weathered the tank is
+// (`tiger_1.livery.ron`).
+//
+// `hands`: how often hands and boots are on each part, 0 never .. 1 at every mounting.
+// `stains`: a place each `on` a drawn part, in metres where the vehicle's parts rest: x right, y up, z to the
+// rear. It marks all of the hull, or all of the turret, that lies within its reach. `worn` is on the scale of
+// the hands; a run is so `wide` and thins to a third over `long`, down the face.
 //
 // One scale of four: 1.0 at every mounting, 0.8 a lid or a rim everyone who goes in passes, 0.6 handled at a
 // halt, 0.4 now and then. `elsewhere` is every part no line names.
@@ -18,5 +23,58 @@
         (parts: ["Commander_Cupola", "Hull_Cap_Fan_L", "Hull_Cap_Fan_R", "Hull_Engine_Hatch", "Hull_Engine_Cover", "Jack",
                 "Starting_Crank", "Turret_Bin", "Turret_Escape_Hatch"],
             often: (0.4, Taste("handled paint: what is opened or taken down now and then"))),
+    ],
+    stains: [
+        // The way up. No drill for this vehicle's crew was found; the parts welded on for it show it.
+        (on: "Hull_UFP_Lower", at: ((-0.64, 1.348, -2.60), Derived("behind Deck_Rail, above Nose_Step: the step and the rail stand on the left of the bow only")),
+            by: (Boots(reach: 0.30, worn: 1.0), Taste("trodden paint: every man of the crew lands here"))),
+        (on: "Hull_UFP_Lower", at: ((0.10, 1.375, -2.48), Derived("the way from there to the radio operator's hatch, under the gun")),
+            by: (Boots(reach: 0.24, worn: 0.4), Taste("trodden paint: one man's way"))),
+        (on: "Hull_Top", at: ((-0.32, 1.800, -1.62), Derived("the open roof between Hull_Hatch_L and Hull_Hatch_R, beside the gun")),
+            by: (Boots(reach: 0.27, worn: 0.8), Taste("trodden paint: the way to the turret"))),
+        (on: "Hull_Top", at: ((-1.22, 1.800, -1.30), Derived("outboard of Hull_Hatch_L: its hinge stands on the inner side, so the open lid leaves this side free")),
+            by: (Boots(reach: 0.24, worn: 0.6), Taste("trodden paint: where the driver steps out"))),
+        (on: "Hull_Top", at: ((1.22, 1.800, -1.30), Derived("outboard of Hull_Hatch_R, as on the left")),
+            by: (Boots(reach: 0.24, worn: 0.6), Taste("trodden paint: where the radio operator steps out"))),
+        (on: "Hull_Top", at: ((-1.27, 1.800, 0.35), Derived("the roof between turret and edge, on the cupola's side")),
+            by: (Boots(reach: 0.28, worn: 0.8), Taste("trodden paint: two of the three turret men pass here"))),
+        (on: "Hull_Top", at: ((1.27, 1.800, 0.45), Derived("the roof between turret and edge, on the loader's side")),
+            by: (Boots(reach: 0.26, worn: 0.4), Taste("trodden paint: one man's way"))),
+        (on: "Hull_Engine_Cover", at: ((0.0, 1.866, 2.00), Derived("the middle of Hull_Engine_Hatch, behind the turret's bin and between the air hoses")),
+            by: (Boots(reach: 0.28, worn: 0.4), Taste("trodden paint: work on the engine"))),
+        (on: "Hull_Cap_Intake_L", at: ((-1.007, 1.864, 1.341), Derived("the cap's own middle")),
+            by: (Boots(reach: 0.16, worn: 0.6), Taste("rubbed paint: cans, a funnel and knees around a filler"))),
+        (on: "Hull_Cap_Intake_R", at: ((1.007, 1.864, 1.341), Derived("the cap's own middle")),
+            by: (Boots(reach: 0.16, worn: 0.6), Taste("rubbed paint: cans, a funnel and knees around a filler"))),
+        (on: "Turret_Top", at: ((0.10, 2.628, 0.62), Derived("between Commander_Hatch and Loader_Hatch")),
+            by: (Boots(reach: 0.26, worn: 0.8), Taste("trodden paint: both turret hatches open onto it"))),
+        (on: "Turret_Top", at: ((0.62, 2.627, 0.66), Derived("behind Loader_Hatch: its hinges stand on the front edge, so the open lid lies before it")),
+            by: (Boots(reach: 0.22, worn: 0.4), Taste("trodden paint: one man's way"))),
+
+        (on: "Exhaust_Cap_L", at: ((-0.372, 1.899, 3.070), Measured("STT Preliminary Report 19, Pz.Kw.VI (Tiger), 1943, p. 9: two upright silencers on the tail plate, open at the top under a hinged flap; the point is the underside of ours")),
+            by: (Soot(reach: 0.17), Taste("soot: dark over the mouth, gone within three spans of it"))),
+        (on: "Exhaust_Cap_R", at: ((0.372, 1.899, 3.070), Measured("STT Preliminary Report 19, p. 9, as on the left")),
+            by: (Soot(reach: 0.17), Taste("soot: dark over the mouth, gone within three spans of it"))),
+
+        (on: "Hull_Cap_Intake_L", at: ((-1.007, 1.808, 1.341), Measured("STT Preliminary Report 19, p. 9: the filler caps are reached on each side by removing a circular bullet-proof screwed cover; the modelled fillers stand under this one")),
+            by: (Fuel(wide: 0.09, long: 0.30), Taste("spilled fuel: a can's slop, a little more on the side that is filled first"))),
+        (on: "Hull_Cap_Intake_R", at: ((1.007, 1.808, 1.341), Measured("STT Preliminary Report 19, p. 9, as on the left")),
+            by: (Fuel(wide: 0.08, long: 0.26), Taste("spilled fuel: a can's slop"))),
+
+        // Bare or chafed steel, and the paint below it.
+        (on: "Hull_Side_Lower_L", at: ((-0.960, 0.900, -2.980), Derived("the eye in the plate's nose that Shackle_Front_L chafes")),
+            by: (Rust(wide: 0.04, long: 0.10), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Lower_R", at: ((0.960, 0.900, -2.980), Derived("the eye in the plate's nose that Shackle_Front_R chafes")),
+            by: (Rust(wide: 0.04, long: 0.12), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Lower_L", at: ((-0.960, 0.950, 2.850), Derived("the eye in the plate's tail that Shackle_Rear_L chafes")),
+            by: (Rust(wide: 0.04, long: 0.10), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Lower_R", at: ((0.960, 0.950, 2.850), Derived("the eye in the plate's tail that Shackle_Rear_R chafes")),
+            by: (Rust(wide: 0.04, long: 0.10), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Upper_L", at: ((-1.570, 1.634, -0.558), Derived("under a clip of Track_Cable_Clips: the wire rope the clip holds is bare steel, and water leaves it there")),
+            by: (Rust(wide: 0.03, long: 0.09), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Upper_L", at: ((-1.570, 1.634, 0.358), Derived("under the next clip")),
+            by: (Rust(wide: 0.03, long: 0.07), Taste("rust stains: a short tear, no two alike"))),
+        (on: "Hull_Side_Upper_L", at: ((-1.570, 1.634, 1.283), Derived("under the next clip")),
+            by: (Rust(wide: 0.026, long: 0.08), Taste("rust stains: a short tear, no two alike"))),
     ],
 )
