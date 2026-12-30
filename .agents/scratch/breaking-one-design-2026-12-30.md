@@ -155,7 +155,7 @@ DERIVED from those:
 
 ## 9. Read by the orchestrator, 30 December
 
-Accepted as the one design; building starts on the owner's yes. Four notes for whoever builds:
+Accepted as the one design, and approved by the owner on 30 December ("Yes, build it this way"). Notes for whoever builds:
 
 - **Lime is not asked now.** #413 measured lime together with resting weight heard at 68, 96 and 82 of 159 t in place, against the 126 to 133 t reckoned here. The question goes to the owner at landing 4, with drives in both mortars to compare, not before.
 - **A hull stopped by a long wall met end on, at a crawl, is fair.** The owner has said that a tank may stall against a load greater than its push. No question.
