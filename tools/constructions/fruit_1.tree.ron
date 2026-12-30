@@ -2,6 +2,7 @@
 // Our own shape, measured from photographs, none of them included.
 (
     id: "fruit_1",
+    drawn_sha256: "2361162d5dba75ee2904c299a6bd63c3b11a26d560c6f187fcc27962c4d9b43d",
     foundation_y_m: -0.2,
     foundation_attachment: "broadleaf_root_plate",
     material: "GreenHardBroadleaf",

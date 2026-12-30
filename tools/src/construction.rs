@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use glam::{DVec2, DVec3};
-use overmatch::construction::drawn::{Drawn, ElementCut};
+use overmatch::construction::drawn::{self, Drawn, ElementCut};
 use overmatch::construction::schema::{self, ConstructionAsset};
 
 pub mod building;
@@ -425,7 +425,8 @@ impl std::error::Error for BakeError {
 }
 
 /// The files of `spec`'s bake under `root` and their bytes, admitted by the game's gate; its
-/// construction.
+/// construction. Refuses a view file there of a spec with no shapes beside it, which the game would go on
+/// drawing.
 fn baked(
     root: &Path,
     spec: &Spec,
@@ -434,6 +435,24 @@ fn baked(
     let asset = bake(&spec.construction, schema::substance_density).map_err(refused)?;
     let id = &spec.construction.id;
     let Some(Drawing { drawn, dressing }) = &spec.drawing else {
+        let view = view_path(root, id);
+        match view.try_exists() {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(BakeError::Admission(format!(
+                    "{}: nothing it could be baked from is left: restore `{SPECS_DIR}/{id}{DRAWN_SUFFIX}`, \
+                     or delete it too",
+                    view.display()
+                )));
+            }
+            Err(source) => {
+                return Err(BakeError::Io {
+                    path: view,
+                    operation: "look for shapes baked before",
+                    source,
+                });
+            }
+        }
         let text = admitted(&asset, &spec.path).map_err(BakeError::Admission)?;
         within_budget(&spec.path, &text).map_err(BakeError::Admission)?;
         return Ok((asset, vec![(asset_path(root, id), text.into())]));
@@ -516,23 +535,32 @@ pub fn view_path(root: &Path, id: &str) -> PathBuf {
     overmatch::construction::view_file(&root.join("assets"), id)
 }
 
+/// The shapes beside a spec, and the sha256 of their file.
+type Shapes = (Drawn, String);
+
 /// Reads a spec's text and the shapes beside it.
-type Reader = fn(&str, Option<Drawn>) -> Result<(Construction, Option<Drawing>), String>;
+type Reader = fn(&str, Option<Shapes>) -> Result<(Construction, Option<Drawing>), String>;
 
 /// Each authored form's file suffix and its reader.
 const FORMS: [(&str, Reader); 3] = [
-    (BUILDING_SUFFIX, |text, drawn| {
-        Ok((Building::from_ron(text)?, drawn.map(Drawing::authored)))
+    (BUILDING_SUFFIX, |text, shapes| {
+        Ok((Building::from_ron(text)?, shapes.map(Drawing::authored)))
     }),
-    (PIECES_SUFFIX, |text, drawn| {
+    (PIECES_SUFFIX, |text, shapes| {
         let construction = ConstructionSpec::from_ron(text)?;
-        Ok((construction, drawn.map(Drawing::authored)))
+        Ok((construction, shapes.map(Drawing::authored)))
     }),
-    (TREE_SUFFIX, |text, drawn| {
+    (TREE_SUFFIX, |text, shapes| {
         let tree = tree::Tree::from_ron(text)?;
-        let drawn = drawn.ok_or_else(|| {
+        let (drawn, sha256) = shapes.ok_or_else(|| {
             format!("a tree is drawn in shapes: put them beside it, as `<id>{DRAWN_SUFFIX}`")
         })?;
+        if tree.drawn_sha256 != sha256 {
+            return Err(format!(
+                "drawn_sha256: `<id>{DRAWN_SUFFIX}` beside it has {sha256}: the two are of different \
+                 growths; take both files of one"
+            ));
+        }
         let (construction, dressing, drawn) = tree.resolve(drawn)?;
         let dressing = Some(dressing);
         Ok((construction, Some(Drawing { drawn, dressing })))
@@ -547,7 +575,7 @@ pub struct Drawing {
 }
 
 impl Drawing {
-    fn authored(drawn: Drawn) -> Self {
+    fn authored((drawn, _): Shapes) -> Self {
         Self {
             drawn,
             dressing: None,
@@ -634,15 +662,18 @@ pub fn read_spec(root: &Path, name: &str) -> Result<Spec, BakeError> {
     let file = root.join(&path);
     let text = std::fs::read_to_string(&file).map_err(|source| io(file, "read spec", source))?;
     let file = root.join(SPECS_DIR).join(format!("{stem}{DRAWN_SUFFIX}"));
-    let drawn = match std::fs::read(&file) {
-        Ok(bytes) => Some(Drawn::read(&bytes).map_err(|err| {
-            BakeError::Admission(format!("{SPECS_DIR}/{stem}{DRAWN_SUFFIX}: {err}"))
-        })?),
+    let shapes = match std::fs::read(&file) {
+        Ok(bytes) => {
+            let drawn = Drawn::read(&bytes).map_err(|err| {
+                BakeError::Admission(format!("{SPECS_DIR}/{stem}{DRAWN_SUFFIX}: {err}"))
+            })?;
+            Some((drawn, drawn::sha256(&bytes)))
+        }
         // The reader says whether its form needs one.
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(source) => return Err(io(file, "read shapes", source)),
     };
-    let (construction, drawing) = read(&text, drawn).map_err(refused)?;
+    let (construction, drawing) = read(&text, shapes).map_err(refused)?;
     if stem != construction.id {
         return Err(refused(format!(
             "id {:?} is not the file's stem",

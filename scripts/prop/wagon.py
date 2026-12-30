@@ -26,6 +26,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
 from drawn import Patch, Prop, Solid, Surface, add, between, cross, dot, round_as, strip, tube, unit  # noqa: E402
+import steady  # noqa: E402
 
 #: The sides of a sawn timber, by the two ways its sections are given in.
 UNDER, RIGHT, TOP, LEFT = range(4)
@@ -79,7 +80,7 @@ def timber(limb, held, sections, sides=ALL_ROUND, ends=(False, False)):
     if turned:
         outlines = [(list(reversed(outline)), grain) for outline, grain in outlines]
     a, b, c, _ = sections[0]
-    return faces(limb, held, outlines, max(math.dist(a, b), math.dist(b, c)))
+    return faces(limb, held, outlines, max(steady.dist(a, b), steady.dist(b, c)))
 
 
 class Wheel:
@@ -103,7 +104,7 @@ class Wheel:
     def ray(self, turn):
         """The way out from the axle, `turn` of a full turn round."""
         angle = self.turned + 2 * math.pi * turn
-        return add(tuple(math.cos(angle) * p for p in self.along), self.up, math.sin(angle))
+        return add(tuple(steady.cos(angle) * p for p in self.along), self.up, steady.sin(angle))
 
     def at(self, turn, radius, out):
         return add(add(self.centre, self.ray(turn), radius), self.out, out)
@@ -112,7 +113,7 @@ class Wheel:
         """A ring of faces between two rims, `(radius, how far out)` each, lit round; `tilt` is its
         normal's share outward from the axle and along it."""
         corners, triangles = [], []
-        scale, wide = round_as(self.corners), math.dist(low, high)
+        scale, wide = round_as(self.corners), steady.dist(low, high)
         for k in range(self.corners + 1):
             turn = k / self.corners
             normal = unit(add(tuple(tilt[0] * p for p in self.ray(turn)), self.out, tilt[1]))
@@ -147,7 +148,7 @@ class Wheel:
             turn = k / count
             ray = self.ray(turn)
             across = add(
-                tuple(math.cos(turn_out) * p for p in cross(self.out, ray)), self.out, math.sin(turn_out)
+                tuple(steady.cos(turn_out) * p for p in cross(self.out, ray)), self.out, steady.sin(turn_out)
             )
             foot = self.at(turn, hub_radius_m * 0.8, 0.0)
             head = self.at(turn, self.radius_m - self.deep_m * 0.85, self.dish_m)
@@ -194,7 +195,7 @@ def cloth(limb, held, rows, thickness_m):
 
     def crossed(i, k):
         """Whether a cell is cut from its first corner, along the shorter fold, so that no sag is cut across."""
-        return math.dist(rows[i][k], rows[i + 1][k + 1]) <= math.dist(rows[i][k + 1], rows[i + 1][k])
+        return steady.dist(rows[i][k], rows[i + 1][k + 1]) <= steady.dist(rows[i][k + 1], rows[i + 1][k])
 
     sums = [[(0.0, 0.0, 0.0)] * count for _ in rows]
     cells = []
@@ -211,10 +212,10 @@ def cloth(limb, held, rows, thickness_m):
     down = 0.0
     middle = count // 2
     for i, row in enumerate(rows):
-        down -= math.dist(row[middle], rows[i - 1][middle]) if i else 0.0
+        down -= steady.dist(row[middle], rows[i - 1][middle]) if i else 0.0
         across = 0.0
         for k, at in enumerate(row):
-            across += math.dist(at, row[k - 1]) if k else 0.0
+            across += steady.dist(at, row[k - 1]) if k else 0.0
             corners.append((at, unit(sums[i][k]), (across, down)))
     triangles = [tuple(y * count + x for y, x in cell) for cell in cells]
     return Patch(limb, held, corners, triangles, thickness_m)
@@ -224,7 +225,7 @@ def sewn_on(limb, held, rows, i, k, low, high, askew=0.0, off_m=0.012):
     """A patch sewn on the cell of a `cloth` between its rows `i` and columns `k` and the next: from the share
     `low` of it to `high` both ways, folded where the cell folds, `off_m` off it, two corners `askew`."""
     p, q, r, s = rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], rows[i + 1][k]
-    if math.dist(p, r) > math.dist(q, s):
+    if steady.dist(p, r) > steady.dist(q, s):
         # Count the cell from its other corner, so that it folds from the first to the third.
         p, q, r, s = q, r, s, p
 
@@ -251,7 +252,7 @@ def turned(patches, about, axis, degrees):
         flat = add(v, axis, -along)
         round_ = cross(axis, flat)
         return tuple(
-            along * a + math.cos(angle) * f + math.sin(angle) * r for a, f, r in zip(axis, flat, round_)
+            along * a + steady.cos(angle) * f + steady.sin(angle) * r for a, f, r in zip(axis, flat, round_)
         )
 
     def place(at):
@@ -378,7 +379,7 @@ def wheel(name, side, y, z, sizes, turned_deg, missing=(), wobble_deg=0.0):
     """One wheel: iron tyre, felloes, spokes and hub, in the axle's own place: z from the axle."""
     radius_m, corners, spokes = sizes
     lean = math.radians(CAMBER_DEG + wobble_deg)
-    out = (side * math.cos(lean), math.sin(lean) * -1, 0.0)
+    out = (side * steady.cos(lean), steady.sin(lean) * -1, 0.0)
     one = Wheel((side * WHEEL_X, y, 0.0), out, radius_m, corners, FELLOE_M, DISH_M, turned_deg)
     at = grip(side * WHEEL_X, y, z)
     hub = one.hub(f"{name} hub", at, HUB_M, HUB_REACH_M)
@@ -508,7 +509,7 @@ def axle_end(side, front, steered_deg=0.0):
     if not front:
         return x, y, AXLE_Z
     turn = math.radians(steered_deg)
-    return x * math.cos(turn), y, -AXLE_Z - x * math.sin(turn)
+    return x * steady.cos(turn), y, -AXLE_Z - x * steady.sin(turn)
 
 
 def floor():
@@ -622,7 +623,7 @@ def hung_between(a, b, gone, seed):
         x, y, z = between(p, q, gone)
         share = max(0.0, (y - 1.3) / 1.03)
         fold = FOLD_M * (1 if (k + seed) % 2 else -1)
-        inward = sunk * HANG_M[1] * math.sin(math.pi * min(1.0, max(0.0, (y - 1.0) / 1.3)))
+        inward = sunk * HANG_M[1] * steady.sin(math.pi * min(1.0, max(0.0, (y - 1.0) / 1.3)))
         points.append((x - math.copysign(inward + fold, x), y - sunk * HANG_M[0] * share**1.5, z))
     return points
 
@@ -783,7 +784,7 @@ def load():
 def far_wheel(name, side, y, z, radius_m, corners, spokes):
     """A rim of one ring of faces, sloped so that it shows from the side and from the end, and a few spokes
     across the whole wheel, each as wide as the ones it stands for."""
-    out = unit((side * math.cos(math.radians(CAMBER_DEG)), -math.sin(math.radians(CAMBER_DEG)), 0.0))
+    out = unit((side * steady.cos(math.radians(CAMBER_DEG)), -steady.sin(math.radians(CAMBER_DEG)), 0.0))
     one = Wheel((side * WHEEL_X, y, z), out, radius_m, corners, FELLOE_M, DISH_M)
     outlines = []
     for k in range(spokes):
@@ -806,7 +807,7 @@ def far_gear(pole_down_deg, steered_deg, corners=(8, 8), spokes=3):
         parts += far_wheel(f"front {side}", side, y, 0.0, FRONT_WHEEL_M, corners[0], spokes)
     ends = [oblong((x, 0.55, 0.0), UP, AHEAD, 0.36, 0.1) for x in (-0.70, 0.70)]
     parts.append(timber("front axle", None, ends, (TOP,)))
-    drop = math.tan(math.radians(pole_down_deg))
+    drop = steady.tan(math.radians(pole_down_deg))
     spine = [(0.0, 0.53 - drop * z, -z) for z in (0.0, POLE_TIP_M)]
     parts.append(tube("pole", None, spine, [0.06, 0.045], 3, 0.5))
     parts = moved(turned(parts, (0.0, 0.0, 0.0), UP, steered_deg), (0.0, 0.0, -AXLE_Z))

@@ -2,6 +2,7 @@
 // Our own shape, measured from photographs, none of them included.
 (
     id: "willow_3",
+    drawn_sha256: "fe3464d7df48fe8e757f580f7e23018761941acaa5bd59969db25e5e4bed6f57",
     foundation_y_m: -0.2,
     foundation_attachment: "broadleaf_root_plate",
     material: "GreenSoftBroadleaf",

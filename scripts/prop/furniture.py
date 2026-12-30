@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
 from drawn import Patch, Prop, Surface, add, between, cross, dot, prism, tube, unit  # noqa: E402
+import steady  # noqa: E402
 
 
 def odd(name, spread, about=0.0):
@@ -72,7 +73,7 @@ class Faces:
             # The shorter diagonal, so that a fold stays a fold.
             pairs = (
                 ((a, b, c), (a, c, d))
-                if math.dist(p[0], p[2]) <= math.dist(p[1], p[3])
+                if steady.dist(p[0], p[2]) <= steady.dist(p[1], p[3])
                 else ((a, b, d), (b, c, d))
             )
             for face in pairs:
@@ -91,10 +92,10 @@ class Faces:
         # The picture: metres round and down, in the middle of each row.
         round_m = [0.0]
         for k in range(wrap):
-            round_m.append(round_m[-1] + max(math.dist(row[k], row[(k + 1) % count]) for row in rows))
+            round_m.append(round_m[-1] + max(steady.dist(row[k], row[(k + 1) % count]) for row in rows))
         down_m = [0.0]
         for a, b in zip(rows, rows[1:]):
-            down_m.append(down_m[-1] + sum(math.dist(p, q) for p, q in zip(a, b)) / count)
+            down_m.append(down_m[-1] + sum(steady.dist(p, q) for p, q in zip(a, b)) / count)
         u, v = self.start
         columns = wrap + 1
         for i, row in enumerate(rows):
@@ -223,10 +224,10 @@ def rod(limb, spine, radii, across, sides=3):
     for i, (at, way, radius) in enumerate(zip(spine, ways, radii)):
         right = unit(add(across, way, -dot(across, way)))
         up = cross(way, right)
-        down -= math.dist(spine[i - 1], at) if i else 0.0
+        down -= steady.dist(spine[i - 1], at) if i else 0.0
         for k in range(sides + 1):
             angle = 2 * math.pi * k / sides
-            out = add(tuple(math.cos(angle) * p for p in right), up, math.sin(angle))
+            out = add(tuple(steady.cos(angle) * p for p in right), up, steady.sin(angle))
             corners.append((add(at, out, radius), out, (round_m * k / sides, down)))
     for i in range(len(spine) - 1):
         low, high = i * (sides + 1), (i + 1) * (sides + 1)
@@ -243,7 +244,7 @@ def band(limb, spine, across, wide):
     for i, (at, way) in enumerate(zip(spine, ways)):
         side = unit(cross(way, across))
         out = unit(cross(side, way))
-        down -= math.dist(spine[i - 1], at) if i else 0.0
+        down -= steady.dist(spine[i - 1], at) if i else 0.0
         for s in (-0.5, 0.5):
             corners.append((add(at, side, s * wide), out, (s * wide, down)))
     for a in range(0, 2 * len(spine) - 2, 2):
@@ -283,7 +284,7 @@ STRAIGHT = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 def turning(axis, degrees):
     """A turn about `axis`: where the three axes go."""
     axis = unit(axis)
-    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    c, s = steady.cos(math.radians(degrees)), steady.sin(math.radians(degrees))
 
     def turned(p):
         aside = cross(axis, p)
@@ -366,7 +367,7 @@ def resting(patches, down):
     if chosen is None:
         raise ValueError("it lies on no side near that one")
     axis = cross(chosen, (0.0, -1.0, 0.0))
-    angle = math.degrees(math.acos(max(-1.0, min(1.0, -chosen[1]))))
+    angle = math.degrees(steady.acos(max(-1.0, min(1.0, -chosen[1]))))
     return (
         turning(axis, angle)
         if dot(axis, axis) > 1e-12
@@ -426,7 +427,7 @@ def within(point, corners, normal):
     angles = []
     for corner in corners:
         way = add(corner, point, -1)
-        angles.append(math.atan2(dot(way, second), dot(way, first)))
+        angles.append(steady.atan2(dot(way, second), dot(way, first)))
     angles.sort()
     gaps = [b - a for a, b in zip(angles, [*angles[1:], angles[0] + 2 * math.pi])]
     return max(gaps) < math.pi
@@ -647,28 +648,20 @@ def bent_chair(name="bentwood"):
         near.append(tube(f"{name}: leg {side}", None, leg, [0.018, 0.016, 0.012], 3, cut=DOWN))
         far.append(sheet(f"{name}: leg {side}", [leg[0], leg[2]], (1.0, 0.0, -side), 0.032))
     rim = [
-        (BENT_SEAT * math.cos(a), BENT_SEAT * math.sin(a) - 0.005)
+        (BENT_SEAT * steady.cos(a), BENT_SEAT * steady.sin(a) - 0.005)
         for a in (math.pi / 4 * (k + 0.5) for k in range(8))
     ]
     near.append(disc(f"{name}: seat", rim, BENT_HIGH, 0.034))
     far.append(face(f"{name}: seat", [(x, BENT_HIGH - 0.01, z) for x, z in rim[::2]], UP, OVER, 0.034))
     # The hoop that holds the four legs together.
     ring = [
-        (0.15 * math.cos(a), 0.225, 0.16 * math.sin(a) - 0.015)
-        for a in (math.pi / 3 * (k + 0.5) for k in range(7))
+        (0.15 * steady.cos(a), 0.225, 0.16 * steady.sin(a) - 0.015)
+        for a in (math.pi / 3 * (k + 0.5) for k in range(6))
     ]
-    near.append(hoop_of(f"{name}: hoop", ring, 0.022))
+    high = 0.022
+    rings = [[add(p, UP, high) for p in ring], ring]
+    near.append(bag(f"{name}: hoop", rings, (0.0, 0.225 + high / 2, -0.015), high))
     return Thing(near, far)
-
-
-def hoop_of(limb, spine, high):
-    """A hoop lying level, as a band seen from the side."""
-    return cloth(
-        limb,
-        [[add(p, UP, high) for p in spine], spine],
-        unit((spine[0][0] + spine[1][0], 0.0, spine[0][2] + spine[1][2])),
-        high,
-    )
 
 
 def disc(limb, rim, top, thick):
@@ -874,7 +867,7 @@ def bed_end(name, high, peak, columns=7):
     outline = []
     for k in range(columns):
         x = (k - middle) / middle
-        rise = max(0.0, math.cos(x * math.pi / 2 * 1.02)) ** 1.6
+        rise = max(0.0, steady.cos(x * math.pi / 2 * 1.02)) ** 1.6
         outline.append((0.455 * x, 0.30, high - 0.10 + (peak - high + 0.10) * rise))
     near.append(shaped(f"{name}: board", (0.0, 0.0, 0.0), ALONG, UP, outline, 0.024))
     few = [(-0.50, 0.30, high - 0.03), (0.0, 0.30, peak), (0.50, 0.30, high - 0.03)]
@@ -908,9 +901,9 @@ def bundle(name="bundle", wide=0.36, high=0.46):
             r *= (0.87 if k % 2 else 1.06) if n == 2 else 1.0
             ring.append(
                 (
-                    r * math.cos(angle),
+                    r * steady.cos(angle),
                     high * share + odd(f"{name} {n} {k} y", 0.025 if n in (1, 2) else 0.0),
-                    r * math.sin(angle),
+                    r * steady.sin(angle),
                 )
             )
         rings.append(ring)
@@ -919,7 +912,7 @@ def bundle(name="bundle", wide=0.36, high=0.46):
     ears = []
     for k in range(4):
         angle = math.pi / 2 * k + odd(f"{name} ear {k}", 0.35, 0.4)
-        way, side = (math.cos(angle), 0.0, math.sin(angle)), (-math.sin(angle), 0.0, math.cos(angle))
+        way, side = (steady.cos(angle), 0.0, steady.sin(angle)), (-steady.sin(angle), 0.0, steady.cos(angle))
         reach, droop = odd(f"{name} ear {k} long", 0.04, 0.21), odd(f"{name} ear {k} low", 0.06, 0.02)
         root = (0.0, high - 0.01, 0.0)
         middle = add(add(root, way, reach * 0.5), UP, odd(f"{name} ear {k} up", 0.03, 0.09))
@@ -1013,7 +1006,7 @@ def bench(name="bench"):
 def bowl(name="bowl"):
     """An enamel bowl somebody ate from."""
     rings = [
-        [(r * math.cos(k * math.pi / 3), y, r * math.sin(k * math.pi / 3)) for k in range(6)]
+        [(r * steady.cos(k * math.pi / 3), y, r * steady.sin(k * math.pi / 3)) for k in range(6)]
         for y, r in ((0.075, 0.135), (0.0, 0.07))
     ]
     wall = bag(f"{name}: bowl", rings, (0.0, 0.04, 0.0), 0.1)

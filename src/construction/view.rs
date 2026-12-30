@@ -142,6 +142,7 @@ enum CoatSide {
 #[serde(deny_unknown_fields)]
 enum CrownFile {
     Bare,
+    /// Its one kind, `fir_1`, stands on no map the game loads ([`crate::map::MAP_ID`]).
     Cards {
         srgb: Sourced<Vec3>,
         cards: Vec<CardFile>,
@@ -176,7 +177,7 @@ struct SurfaceFile {
     /// By their keys, the parts of the near shape that wear it, each with the point it hangs from: it goes
     /// whole with the chunk there, since a cut one would bare wood where there may be straw.
     near: KeyedMap<[f32; 3]>,
-    /// Those of the far shape.
+    /// By their keys, those of the far shape.
     far: Vec<String>,
 }
 
@@ -318,10 +319,11 @@ impl Dressing {
 
     /// The coats and crown that `text`, a dressing file, declares for the construction `asset` laid out as
     /// `layout`, whose own text is `construction`, in the shapes of its `view` file. Refuses a coat beside
-    /// limbs, a crown without the view file that draws it, a view file its crown is not drawn by, and what
-    /// [`drawn::read`], [`coats`], [`Card::resolve`], [`Twigs::resolve`], [`top_m`], [`paired`],
-    /// [`Limb::resolve`], [`Sheath::all`], [`Cut::resolve`], [`Faces::wood`], [`refuse_bricks`],
-    /// [`joinery::Joinery::resolve`] and [`tint`] refuse.
+    /// limbs, a crown without the view file that draws it, a view file its crown is not drawn by, kites on a
+    /// crown that has no twigs, and what [`coats`], [`Card::resolve`], [`Twigs::resolve`], [`Limb::resolve`],
+    /// [`Sheath::all`], [`refuse_bricks`], [`joinery::Joinery::resolve`] and [`tint`] refuse; and, naming the
+    /// view file and what mends it, what [`drawn::read`], [`paired`], [`top_m`], [`Faces::wood`],
+    /// [`Kite::resolve`] and [`Cut::resolve`] refuse.
     pub(crate) fn resolve(
         text: &str,
         view: Option<&[u8]>,
@@ -339,6 +341,10 @@ impl Dressing {
             let gap_m = Amount::try_from(gap_m)
                 .map_err(|must| refused(format!("far: extras: `gap_m` {must}")))?;
             Ok::<_, String>((drawn, gap_m.0, pieces))
+        };
+        let limb = |part: &str, patch: &Patch, held: HeldBy, wear: Wear| {
+            let faces = Faces::wood("near", [(part, patch, wear)]).map_err(refused)?;
+            Limb::resolve(part, faces, held, layout)
         };
         let crown = match &file.crown {
             CrownFile::Bare => Crown::Bare,
@@ -369,10 +375,10 @@ impl Dressing {
                     tint: BarkTint {
                         foot: tint("crown.bark_foot_srgb", bark_foot_srgb.0)?.into(),
                         top: tint("crown.bark_top_srgb", bark_top_srgb.0)?.into(),
-                        top_m: top_m(&drawn)?,
+                        top_m: top_m(&drawn).map_err(refused)?,
                     },
                 };
-                let near = held(near, &drawn)?;
+                let near = held(near, &drawn).map_err(refused)?;
                 let sheaths = Sheath::all(&near, asset, layout)?;
                 let cut = Cut::resolve(pieces, &sheaths, (construction, barked), asset, layout)
                     .map_err(refused)?;
@@ -380,6 +386,10 @@ impl Dressing {
                     .far
                     .iter()
                     .map(|(part, patch)| (&**part, patch, barked));
+                let kites = (drawn.kites.iter())
+                    .map(|kite| Kite::resolve(kite, layout))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(refused)?;
                 Crown::Limbs(Box::new(Limbs {
                     brings: Some(OwnSurface {
                         bark: bark.clone(),
@@ -387,15 +397,15 @@ impl Dressing {
                     }),
                     wood: Wood {
                         near: (near.iter())
-                            .map(|part| Limb::resolve(part, barked, layout))
+                            .map(|&(part, patch, held)| limb(part, patch, held, barked))
                             .collect::<Result<_, String>>()?,
-                        far: Faces::wood("far", far)?,
+                        far: Faces::wood("far", far).map_err(refused)?,
                         gap_m,
                         cut,
                     },
                     twigs: match twigs {
-                        Some(twigs) => Some(Twigs::resolve(twigs, &drawn.kites, layout)?),
-                        None if drawn.kites.is_empty() => None,
+                        Some(twigs) => Some(Twigs::resolve(twigs, kites)?),
+                        None if kites.is_empty() => None,
                         None => {
                             return Err("crown.twigs: its view file draws some; dress them".into());
                         }
@@ -409,7 +419,10 @@ impl Dressing {
                     );
                 }
                 let (drawn, gap_m, pieces) = shapes()?;
-                let top_m = top_m(&drawn)?;
+                if !drawn.kites.is_empty() {
+                    return Err(refused("twigs: a crown that is laid on has none".into()));
+                }
+                let top_m = top_m(&drawn).map_err(refused)?;
                 let (mut near, mut far) = (Vec::new(), Vec::new());
                 for (k, one) in surfaces.iter().enumerate() {
                     let tint = |field: &str, srgb: &Sourced<Vec3>| {
@@ -430,15 +443,15 @@ impl Dressing {
                     near.extend(hung.map(|(part, &at)| (&**part, (HeldBy::Hung(at), wear))));
                     far.extend(one.far.iter().map(|part| (&**part, wear)));
                 }
+                let near = paired("near", near, &drawn.near).map_err(refused)?;
+                let far = paired("far", far, &drawn.far).map_err(refused)?;
                 Crown::Limbs(Box::new(Limbs {
                     brings: None,
                     wood: Wood {
-                        near: (paired("near", near, &drawn.near)?.into_iter())
-                            .map(|(part, patch, (held, wear))| {
-                                Limb::resolve(&(part, patch, held), wear, layout)
-                            })
+                        near: (near.into_iter())
+                            .map(|(part, patch, (held, wear))| limb(part, patch, held, wear))
                             .collect::<Result<_, String>>()?,
-                        far: Faces::wood("far", paired("far", far, &drawn.far)?)?,
+                        far: Faces::wood("far", far).map_err(refused)?,
                         gap_m,
                         cut: Cut::whole(pieces, asset, layout).map_err(refused)?,
                     },
@@ -681,16 +694,14 @@ impl BarkTint {
 
 impl Twigs {
     /// Refuses twigs of no kite, whose picture would be loaded for nothing and draw their limbs in the
-    /// cut-out material, and what [`Kite::resolve`] and [`tint`] refuse.
-    fn resolve(file: &TwigsFile, kites: &[drawn::Kite], layout: &Layout) -> Result<Self, String> {
+    /// cut-out material, and what [`tint`] refuses.
+    fn resolve(file: &TwigsFile, kites: Vec<Kite>) -> Result<Self, String> {
         if kites.is_empty() {
             return Err("crown.twigs: its view file draws no kite; author None".into());
         }
         Ok(Self {
             tint: tint("crown.twigs.srgb", file.srgb.0)?,
-            kites: (kites.iter())
-                .map(|kite| Kite::resolve(kite, layout))
-                .collect::<Result<_, String>>()?,
+            kites,
         })
     }
 }
@@ -955,19 +966,14 @@ fn bark_right(corners: [(Vec3, Vec3, Vec2); 3]) -> Result<(Vec3, bool), &'static
     Ok((right.normalize(), spanned > 0.0))
 }
 
-/// `patch` with its picture's frame at each corner. Refuses a corner that is not finite or whose normal is
-/// not unit, what [`bark_right`] refuses, and a corner whose triangles run the picture different ways.
+/// `patch` with its picture's frame at each corner. Refuses a corner whose normal is not unit, what
+/// [`bark_right`] refuses, and a corner whose triangles run the picture different ways.
 fn framed(patch: &Patch) -> Result<Surface, String> {
     let corners: Vec<(Vec3, Vec3, Vec2)> = (patch.corners.iter())
         .map(|&(at, normal, uv)| (at.into(), normal.into(), uv.into()))
         .collect();
-    let sound = |&(at, normal, uv): &(Vec3, Vec3, Vec2)| {
-        at.is_finite() && normal.is_normalized() && uv.is_finite()
-    };
-    if let Some(k) = corners.iter().position(|corner| !sound(corner)) {
-        return Err(format!(
-            "corners[{k}]: author a finite place, a unit normal and a finite place in the bark"
-        ));
+    if let Some(k) = (corners.iter()).position(|(_, normal, _)| !normal.is_normalized()) {
+        return Err(format!("corners[{k}]: author a unit normal"));
     }
     // Per corner: the picture's right, summed over its triangles, and whether it is mirrored.
     let mut frames = vec![(Vec3::ZERO, None); corners.len()];
@@ -4505,8 +4511,10 @@ pub(crate) mod tests {
     }
 
     /// EVERY PART OF A THING PUT TOGETHER SHOWS ITS OWN SURFACE, near and far, under its own tint, in the material
-    /// that all constructions share ([`Look::worn_by`]). A mutant that takes the first surface for all draws a
-    /// wagon's canvas as planks. Fixture: the shipped house of timber, a triangle of each of two layers on it.
+    /// that all constructions share ([`Look::worn_by`]). Kites, which no surface of it wears, are refused, as is
+    /// a shape that cannot be drawn, by the view file and what mends it. Mutants: the first surface taken for all,
+    /// which draws a wagon's canvas as planks; the kites passed over, which loses them unsaid. Fixture: the
+    /// shipped house of timber, a triangle of each of two layers on it.
     #[test]
     fn a_laid_crown_wears_each_surface_in_its_own_layer() {
         let kind = timber((*shipped_house()).clone());
@@ -4536,6 +4544,20 @@ pub(crate) mod tests {
             surfaces.join(", ")
         );
         let laid = resolve(&kind, &text, Some(&drawn)).expect("a laid crown");
+        let at = Vec3::new(x, y, z);
+        let (right, up) = (Vec3::X * 0.1, Vec3::Y * 0.1);
+        let kited = Drawn {
+            kites: vec![kite(at, [at, at + right, at + right + up, at + up])],
+            ..drawn.clone()
+        };
+        let mut turned = drawn;
+        (turned.far.get_mut("plaster").expect("a part")).triangles[0].swap(0, 1);
+        for (drawn, words) in [(kited, "twigs: "), (turned, "far wood of \"plaster\"")] {
+            let error = resolve(&kind, &text, Some(&drawn)).expect_err("a fault in its shapes");
+            let named = error.starts_with(&format!("{}.view.glb: {words}", kind.asset.id));
+            let mended = error.ends_with(super::super::BAKE_AGAIN);
+            assert!(named && mended, "{words}: {error}");
+        }
         assert_eq!(laid.brings(), None);
         let wood = &laid.limbs().expect("drawn as limbs are").wood;
         for shape in [wood.near(), wood.far.clone()] {
@@ -4610,9 +4632,8 @@ pub(crate) mod tests {
     /// one fault.
     #[test]
     fn wood_that_cannot_be_drawn_is_refused_by_its_limb() {
-        let cases: [(fn(&mut Patch), &str); 6] = [
+        let cases: [(fn(&mut Patch), &str); 5] = [
             (|patch| patch.corners[1].1 = [0.0, 0.0, 2.0], "corners[1]"),
-            (|patch| patch.corners[2].0[0] = f32::NAN, "corners[2]"),
             (|patch| patch.triangles[0].swap(0, 1), "counter-clockwise"),
             (|patch| patch.corners[2].2 = [2.0, 0.0], "bark's picture"),
             // A corner no triangle names.

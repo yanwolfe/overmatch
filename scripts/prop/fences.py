@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
 from drawn import Look, Prop, add, leaning, log, prism, round_as, strip, tube  # noqa: E402
+import steady  # noqa: E402
 
 SCRIPT = "scripts/prop/fences.py"
 UP = (0.0, 1.0, 0.0)
@@ -95,7 +96,7 @@ HELD = (0.0, 0.3, 0.0)
 def band(k, spine, lay, dice):
     """One bundle of rods along `spine`, as a strip whose picture, the `lay`-th, shows them side by side."""
     flat = strip(f"rods {k}", None, spine, UP, [BAND_M] * len(spine))
-    lean, start = math.tan(math.radians(ROUND_DEG)), PICTURE_LONG_M * dice.random()
+    lean, start = steady.tan(math.radians(ROUND_DEG)), PICTURE_LONG_M * dice.random()
     corners = []
     for number, (at, normal, (_, down)) in enumerate(flat.corners):
         side = number % 2
@@ -259,7 +260,7 @@ def staked(id_, gone, deg):
     far = [*(flat(one) for one in (*stakes, post)), *(flat(rail, UP) for rail in held)]
     height = sum(SPLIT_TOP_M) / 2
     prop = Prop(id_, FOOT_M, "staked_in_mud", [web(height, height)], [], WHOLE, SPLIT, near, far)
-    return leaning(prop, math.tan(math.radians(deg)), 0.0)
+    return leaning(prop, steady.tan(math.radians(deg)), 0.0)
 
 
 # ---- The gate ----
@@ -290,7 +291,7 @@ def gate(id_):
     dice, at = random.Random(id_), GATE_POST_AT_M
     post, skin = gate_post(at)
     turned = math.radians(90 - OPEN_DEG)
-    way = (-math.cos(turned), 0.0, -math.sin(turned))
+    way = (-steady.cos(turned), 0.0, -steady.sin(turned))
     # Its end lies flat against the post's side toward the yard.
     face = -max(out for normal, out in post.planes() if normal[0] < -0.99)
     half = WEB_THICK_M / 2

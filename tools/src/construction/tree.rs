@@ -20,7 +20,8 @@
 //!
 //! What the eye sees of a tree is drawn wood, not these solids: a [`Patch`] of every solid limb and of
 //! any thinner one, in a near shape and a far one, and kites of twigs over both. They were grown with the
-//! spec and lie beside it ([`Drawn`]); how far apart the two shapes are is measured here ([`Tree::gap`]).
+//! spec and lie beside it ([`Drawn`]), which it names by their hash, so that no tree is baked in the shapes
+//! of another growth; how far apart the two shapes are is measured here ([`Tree::gap`]).
 //! How the game draws them is told where it does: `src/construction/view/wood.rs`.
 //!
 //! The construction frame of [`overmatch::construction::schema`]: `+Y` up, the origin on the
@@ -44,6 +45,8 @@ use super::{PLANE_M, canon, canon3, contact};
 #[serde(deny_unknown_fields)]
 pub struct Tree {
     pub id: String,
+    /// The sha256 of the file of its shapes, grown with it.
+    pub drawn_sha256: String,
     /// The foundation plane's height, m: every limb on the ground stands on it.
     pub foundation_y_m: f64,
     pub foundation_attachment: String,
@@ -749,8 +752,7 @@ impl Tree {
 
     /// How far apart the near and the far shape of `drawn` are to the eye, m: the most any limb of either
     /// strays from the other shape ([`strayed`]), but no more than its own thickness, which is all the eye
-    /// misses of a limb the other shape leaves out. Refuses shapes that state one, drawn wood of no limb,
-    /// and a corner that is nowhere.
+    /// misses of a limb the other shape leaves out. Refuses shapes that state one, and drawn wood of no limb.
     fn gap(&self, drawn: &Drawn) -> Result<f64, String> {
         if drawn.gap_m.is_some() {
             return Err("far: extras: leave `gap_m` out: a tree's is measured here".into());
@@ -763,12 +765,6 @@ impl Tree {
             let others: Vec<[DVec3; 3]> = others.values().flat_map(faces).collect();
             for (part, patch) in patches {
                 let limb = self.named(part).map_err(|err| format!("{shape}: {err}"))?;
-                let nowhere = |(at, ..): &([f32; 3], _, _)| !at.iter().all(|x| x.is_finite());
-                if let Some(k) = patch.corners.iter().position(nowhere) {
-                    return Err(format!(
-                        "{shape} wood of {part:?}: corners[{k}]: give it a finite place"
-                    ));
-                }
                 let thickness = 2.0 * self.limbs[limb].rings[0].1;
                 gap = gap.max(strayed(faces(patch), &others).min(thickness));
             }

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import shapes
+import steady
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -90,7 +91,7 @@ class Solid(NamedTuple):
 def round_as(sides):
     """How far out the corners of a flat-sided pole lie, for each metre of a round one's radius of the
     same area."""
-    return math.sqrt(2 * math.pi / (sides * math.sin(2 * math.pi / sides)))
+    return math.sqrt(2 * math.pi / (sides * steady.sin(2 * math.pi / sides)))
 
 
 def prism(name, foot, top, length_m, grain):
@@ -115,7 +116,7 @@ def log(name, foot, top, foot_thick_m, top_thick_m, length_m, foot_cut=None, top
     for at, thick in ((foot, foot_thick_m), (top, top_thick_m)):
         out = round_as(8) * thick / 2
         turns = [2 * math.pi * (k + 0.5) / 8 for k in range(8)]
-        rings.append([add(add(at, right, out * math.cos(a)), up, out * math.sin(a)) for a in turns])
+        rings.append([add(add(at, right, out * steady.cos(a)), up, out * steady.sin(a)) for a in turns])
     edges = [(a, add(b, a, -1)) for a, b in zip(*rings)]
     for ring, cut in enumerate((foot_cut, top_cut)):
         if cut:
@@ -157,10 +158,10 @@ def tube(limb, held, spine, radii, sides, turned=0.0, cut=None, foot_cut=None):
     for i, (at, way, radius) in enumerate(zip(spine, ahead, radii)):
         right = unit(add(first, way, -dot(first, way)))
         up = cross(way, right)
-        down -= math.dist(spine[i - 1], at) if i else 0.0
+        down -= steady.dist(spine[i - 1], at) if i else 0.0
         for k in range(sides + 1):
             angle = turned + 2 * math.pi * k / sides
-            out = add(tuple(math.cos(angle) * p for p in right), up, math.sin(angle))
+            out = add(tuple(steady.cos(angle) * p for p in right), up, steady.sin(angle))
             rim = add(at, out, radius)
             face = {0: foot_cut, len(spine) - 1: cut}.get(i)
             if face:
@@ -211,7 +212,7 @@ def strip(limb, held, spine, across, widths):
     for i, at in enumerate(spine):
         low, high = spine[max(i - 1, 0)], spine[min(i + 1, len(spine) - 1)]
         normal = unit(cross(across, add(high, low, -1)))
-        down -= math.dist(spine[i - 1], at) if i else 0.0
+        down -= steady.dist(spine[i - 1], at) if i else 0.0
         for side in (-0.5, 0.5):
             corners.append((add(at, across, side * widths[i]), normal, (side * widths[i], down)))
     for i in range(len(spine) - 1):
@@ -263,7 +264,7 @@ def gap_m(near, far):
         """Each face once, though it has a back, with the ball it lies in."""
         faces = {frozenset(face): face for one in patches for face in placed(one)}.values()
         middles = [tuple(sum(axis) / 3 for axis in zip(*face)) for face in faces]
-        return [(at, max(math.dist(at, p) for p in face), face) for at, face in zip(middles, faces)]
+        return [(at, max(steady.dist(at, p) for p in face), face) for at, face in zip(middles, faces)]
 
     worst = 0.0
     for patches, others in ((near, balls(far)), (far, balls(near))):
@@ -274,7 +275,7 @@ def gap_m(near, far):
             for point in points:
                 least = math.inf
                 for middle, reach, face in others:
-                    if math.dist(point, middle) - reach < least:
+                    if steady.dist(point, middle) - reach < least:
                         least = min(least, from_face(point, face))
                         if least <= strayed:
                             break
@@ -304,7 +305,7 @@ def from_face(point, face):
     for p, q in ((a, b), (b, c), (c, a)):
         side = add(q, p, -1)
         share = min(1.0, max(0.0, dot(add(point, p, -1), side) / dot(side, side)))
-        best = min(best, math.dist(point, between(p, q, share)))
+        best = min(best, steady.dist(point, between(p, q, share)))
     return best
 
 
@@ -418,8 +419,8 @@ def faces_one_way(patch):
     for face in patch.triangles:
         a, b, c = (patch.corners[k][0] for k in face)
         out = cross(add(b, a, -1), add(c, a, -1))
-        facing, area = add(facing, out), area + math.hypot(*out)
-    return math.hypot(*facing) > area / 2
+        facing, area = add(facing, out), area + steady.hypot(*out)
+    return steady.hypot(*facing) > area / 2
 
 
 def joined_groups(names, joins):
@@ -453,7 +454,7 @@ def labelled(value, label, reason):
 def run_of(grain):
     """The way a piece is laid seen from above, x and z: that of its grain, any for one that is plumb."""
     x, _, z = grain
-    level = math.hypot(x, z)
+    level = steady.hypot(x, z)
     return (1.0, 0.0) if level < 10**-SOLID_DECIMALS else (x / level, z / level)
 
 

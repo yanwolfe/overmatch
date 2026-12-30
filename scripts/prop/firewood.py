@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
 from drawn import Patch, Prop, Solid, Surface, add, cross, dot, unit  # noqa: E402
+import steady  # noqa: E402
 
 
 class Face(NamedTuple):
@@ -72,10 +73,10 @@ def loft(rings, sides, ends=(None, None), smooth=(), closed=True):
     faces = []
     downs = [0.0]
     for a, b in zip(rings, rings[1:]):
-        downs.append(downs[-1] - math.dist(middle(a), middle(b)))
+        downs.append(downs[-1] - steady.dist(middle(a), middle(b)))
     across = [0.0]
     for k in range(count):
-        across.append(across[-1] + math.dist(rings[0][k], rings[0][(k + 1) % count]))
+        across.append(across[-1] + steady.dist(rings[0][k], rings[0][(k + 1) % count]))
     for i in range(last):
         for k in range(count if closed else count - 1):
             if sides[k] is None:
@@ -114,7 +115,7 @@ def ring(centre, right, up, outline):
 def triangles(face):
     """Its corners' numbers, as a fan; a warped four is split along its shorter way across."""
     c = face.corners
-    if len(c) == 4 and math.dist(c[1], c[3]) < math.dist(c[0], c[2]):
+    if len(c) == 4 and steady.dist(c[1], c[3]) < steady.dist(c[0], c[2]):
         return [(1, 2, 3), (1, 3, 0)]
     return [(0, k, k + 1) for k in range(1, len(c) - 1)]
 
@@ -148,7 +149,7 @@ def eyes(count_, lowest):
     for k in range(count_):
         y = lowest + (1 - lowest) * (k + 0.5) / count_
         turn = k * math.pi * (3 - math.sqrt(5))
-        out.append((math.sqrt(1 - y * y) * math.cos(turn), y, math.sqrt(1 - y * y) * math.sin(turn)))
+        out.append((math.sqrt(1 - y * y) * steady.cos(turn), y, math.sqrt(1 - y * y) * steady.sin(turn)))
     return out
 
 
@@ -160,7 +161,7 @@ def seen(bodies, looks=eyes(40, 0.02)):
     for faces in bodies:
         points = [p for face in faces for p in face.corners]
         centre = middle(points)
-        reach = max(math.dist(centre, p) for p in points)
+        reach = max(steady.dist(centre, p) for p in points)
         tris = [[face.corners[k] for k in tri] for face in faces for tri in triangles(face)]
         skins.append((centre, reach, tris))
     out = []
@@ -277,9 +278,13 @@ BLOCK_M, BLOCK_THICK_M, BLOCK_HIGH_M = (1.02, 0.55), (0.56, 0.47), 0.43
 THROW = 9
 # How deep what lies on the ground has sunk in the mud.
 SUNK_M = 0.06
-# What of the logs is drawn: faces that more than this share of all looks at them reach; and of the heap
-# the logs that show this much for each triangle, m2, with faces half as well seen, as they lie more open.
-LEAST, HEAP_WORTH_M2 = 0.2, 0.0101
+# How thick a lump's logs lie, m: all that the eye misses where one shape leaves out what the other draws.
+THICK_M = 0.2
+# What of the logs is drawn: faces that more than this share of all looks at them reach; and of the heap the
+# logs that show this much for each triangle, m2, with faces half as well seen, as they lie more open.
+# Resolution, for what a triangle costs: it shows a pixel halfway to where the far shape takes over. There
+# THICK_M is one pixel (260 m off, on 1080 lines through 45 degrees, DERIVED), so halfway a pixel is half that.
+LEAST, HEAP_WORTH_M2 = 0.2, (THICK_M / 2) ** 2
 
 SCRIPT = "scripts/prop/firewood.py"
 LUMP_WHY = "a lump of split logs is one piece: it is crushed to loose logs, never cut"
@@ -346,9 +351,9 @@ def outline(kind, size, rng):
 def set_down(points, side):
     """The outline turned so that it lies on its `side`-th side, across its middle."""
     a, b = points[side], points[(side + 1) % len(points)]
-    turn = -math.atan2(b[1] - a[1], b[0] - a[0])
+    turn = -steady.atan2(b[1] - a[1], b[0] - a[0])
     points = [
-        (x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn)) for x, y in points
+        (x * steady.cos(turn) - y * steady.sin(turn), x * steady.sin(turn) + y * steady.cos(turn)) for x, y in points
     ]
     low = min(y for _, y in points)
     mid = (min(x for x, _ in points) + max(x for x, _ in points)) / 2
@@ -366,7 +371,7 @@ def top_at(points, x):
 
 def lie(ground, x, z, turn, points, length):
     """How a log of that end comes to lie there: its middle and its ways, or None where it would slide."""
-    along = (math.cos(turn), 0.0, -math.sin(turn))
+    along = (steady.cos(turn), 0.0, -steady.sin(turn))
     right = cross(UP, along)
     wide = min(a for a, _ in points), max(a for a, _ in points)
     steps = [length * (k / 10 - 0.5) for k in range(11)]
@@ -393,7 +398,7 @@ def log(ground, place, points, sides, length, rng, old=""):
     for end in (-0.5, 0.5):
         twist, size = rng.uniform(-0.07, 0.07), rng.uniform(0.88, 1.06)
         askew = rng.uniform(-0.18, 0.18), rng.uniform(-0.15, 0.15)
-        cos, sin = size * math.cos(twist), size * math.sin(twist)
+        cos, sin = size * steady.cos(twist), size * steady.sin(twist)
         cut = [(a * cos - b * sin, a * sin + b * cos) for a, b in points]
         corners = ring(add(at, along, end * length), right, up, cut)
         rings.append([add(c, along, askew[0] * a + askew[1] * b) for c, (a, b) in zip(corners, cut)])
@@ -462,7 +467,7 @@ def boards():
         ((-0.98, y + 0.015, -0.17), 0.05, 0.05, 0.62, 0.25, 0.028),
         ((-0.86, y + 0.045, -0.36), -0.09, -0.02, 0.55, 0.22, 0.025),
     ):
-        along = unit((math.cos(turn), slope, -math.sin(turn)))
+        along = unit((steady.cos(turn), slope, -steady.sin(turn)))
         right = unit(add(cross(UP, along), UP, 0.12))
         up = cross(along, right)
         section = [(-wide / 2, 0), (wide / 2, 0), (wide / 2, thick), (-wide / 2, thick)]
@@ -483,9 +488,9 @@ def heap(ground, rng):
 
     def lacks(x, z):
         # The chopper kicks what falls about the block back to the heap.
-        if math.dist((x, z), BLOCK_M) < 0.46:
+        if steady.dist((x, z), BLOCK_M) < 0.46:
             return -1.0
-        away = math.hypot((x - HEAP_M[0]) / HEAP_WIDE_M[0], (z - HEAP_M[1]) / HEAP_WIDE_M[1])
+        away = steady.hypot((x - HEAP_M[0]) / HEAP_WIDE_M[0], (z - HEAP_M[1]) / HEAP_WIDE_M[1])
         return HEAP_HIGH_M * (1 - away) - ground.at(x, z)
 
     for _ in range(400):
@@ -515,7 +520,7 @@ def block():
     for y, thick in ((-SUNK_M, BLOCK_THICK_M[0]), (BLOCK_HIGH_M, BLOCK_THICK_M[1])):
         points = []
         for k, w in enumerate(wide):
-            a, b = (thick / 2 * f(math.pi * (2 * k + 0.6) / 7) for f in (math.cos, math.sin))
+            a, b = (thick / 2 * f(math.pi * (2 * k + 0.6) / 7) for f in (steady.cos, steady.sin))
             points.append((x + a * w, y + (0.12 * a - 0.08 * b if y > 0 else 0.0), z - b * w))
         rings.append(points)
     return loft(rings, ["bark"] * 7, (None, "old end"), smooth=range(7))
@@ -534,13 +539,13 @@ def on_the_block(rng):
 def round_():
     """A round not split yet, rolled against the block."""
     turn, thick, length = 2.35, 0.25, 0.44
-    along = (math.cos(turn), 0.0, -math.sin(turn))
+    along = (steady.cos(turn), 0.0, -steady.sin(turn))
     right = cross(UP, along)
     at = (BLOCK_M[0] - 0.62, thick / 2 - SUNK_M, BLOCK_M[1] + 0.22)
     rings = []
     for s, size in ((-0.5, 1.05), (0.5, 0.95)):
         turns = [math.pi * (k + 0.2) / 3 for k in range(6)]
-        points = [(size * thick / 2 * math.cos(t), size * thick / 2 * math.sin(t)) for t in turns]
+        points = [(size * thick / 2 * steady.cos(t), size * thick / 2 * steady.sin(t)) for t in turns]
         rings.append(ring(add(at, along, s * length), right, UP, points))
     return loft(rings, ["bark"] * 6, ("end", "end"), smooth=range(6))
 
@@ -550,17 +555,17 @@ def chips(rng):
     out = []
     for k in range(7):
         turn, away = 2.4 * k + rng.uniform(-0.4, 0.4), 0.34 + 0.06 * k
-        x, z = BLOCK_M[0] - 0.12 + away * math.cos(turn), BLOCK_M[1] + 0.12 + 0.6 * away * math.sin(turn)
+        x, z = BLOCK_M[0] - 0.12 + away * steady.cos(turn), BLOCK_M[1] + 0.12 + 0.6 * away * steady.sin(turn)
         size, lies = rng.uniform(0.09, 0.16), rng.uniform(0, math.pi)
         corners = [
             (
-                x + size * w * math.cos(lies + a),
+                x + size * w * steady.cos(lies + a),
                 0.012 + rng.uniform(0, 0.02),
-                z - size * w * math.sin(lies + a),
+                z - size * w * steady.sin(lies + a),
             )
             for a, w in ((0.0, 0.7), (2.6, 0.6), (3.7, 0.55))
         ]
-        out.append([flat("split", corners, (math.cos(lies), 0.0, -math.sin(lies)))])
+        out.append([flat("split", corners, (steady.cos(lies), 0.0, -steady.sin(lies)))])
     return out
 
 
@@ -632,12 +637,12 @@ def far_shape():
     ]
 
     turns = [2 * math.pi * k / 7 for k in range(7)]
-    foot = [(HEAP_M[0] + 0.88 * math.cos(t), -SUNK_M, HEAP_M[1] - 0.62 * math.sin(t)) for t in turns]
+    foot = [(HEAP_M[0] + 0.88 * steady.cos(t), -SUNK_M, HEAP_M[1] - 0.62 * steady.sin(t)) for t in turns]
     shoulder = [
         (
-            HEAP_M[0] + 0.42 * math.cos(t + 0.3),
-            0.45 + 0.1 * math.sin(5 * t),
-            HEAP_M[1] - 0.32 * math.sin(t + 0.3),
+            HEAP_M[0] + 0.42 * steady.cos(t + 0.3),
+            0.45 + 0.1 * steady.sin(5 * t),
+            HEAP_M[1] - 0.32 * steady.sin(t + 0.3),
         )
         for t in turns
     ]
@@ -651,7 +656,7 @@ def far_shape():
     x, z = BLOCK_M
     rings = [
         [
-            (x + r * math.cos(t), y, z - r * math.sin(t))
+            (x + r * steady.cos(t), y, z - r * steady.sin(t))
             for t in (0.4, 0.4 + math.pi * 2 / 3, 0.4 + math.pi * 4 / 3)
         ]
         for y, r in ((-SUNK_M, 0.31), (BLOCK_HIGH_M, 0.27))
@@ -683,8 +688,8 @@ def firewood():
     near, far = [], []
     for solid, body, own, seen_far in zip(solids, (of_stack[0], of_heap[0]), kept, far_shape()):
         _, centre = solid.volume_and_centre()
-        near += patches([*body, *own], solid.name, centre, 0.2)
-        far += patches(seen_far, solid.name, None, 0.2)
+        near += patches([*body, *own], solid.name, centre, THICK_M)
+        far += patches(seen_far, solid.name, None, THICK_M)
     return Prop("firewood_1", -SUNK_M, "resting", solids, [], LUMP_WHY, LOOK, near, far)
 
 

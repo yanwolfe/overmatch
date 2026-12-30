@@ -1231,6 +1231,41 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
     );
 }
 
+/// A VIEW FILE WHOSE SHAPES ARE GONE IS REFUSED BY ITS NAME, AND NOTHING IS WRITTEN: no bake could renew it, and
+/// the game would go on drawing it. Mutant: a spec with no shapes beside it baked past what lies in its folder.
+#[test]
+fn a_view_file_without_its_shapes_is_refused() {
+    compute_pool();
+    let cube = box_piece(
+        "cube",
+        "fixture",
+        "Brick",
+        "Upright",
+        DVec3::ZERO,
+        DVec3::ONE,
+        &uncut(),
+    );
+    let spec = Spec {
+        path: "tools/constructions/fixture.pieces.ron".into(),
+        construction: ConstructionSpec::from_ron(&construction(&[cube], "")).unwrap(),
+        drawing: None,
+    };
+    let root = std::env::temp_dir().join(format!("overmatch-bake-orphan-{}", std::process::id()));
+    assert!(!root.exists(), "the fixture output root must start absent");
+    let view = view_path(&root, &spec.construction.id);
+    std::fs::create_dir_all(view.parent().unwrap()).unwrap();
+    std::fs::write(&view, "").unwrap();
+    let result = bake_to(&root, &spec);
+    let written = asset_path(&root, &spec.construction.id).exists();
+    std::fs::remove_dir_all(&root).unwrap();
+    let err = result.map(|_| ()).unwrap_err().to_string();
+    assert!(
+        err.contains(&view.display().to_string()) && err.contains("fixture.drawn.glb"),
+        "{err}"
+    );
+    assert!(!written, "a refused bake wrote its construction");
+}
+
 /// Command startup preserves the filesystem cause when the input directory is absent.
 #[test]
 fn spec_enumeration_retains_io_error_kinds() {

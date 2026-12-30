@@ -33,10 +33,9 @@
 //! hangs from.
 
 use super::super::attachments::Attachments;
-use super::super::drawn::{Pieces, Wall};
+use super::super::drawn::{Pieces, Wall, sha256};
 use super::relief::Field;
 use super::*;
-use crate::geometry_lod::certificate::sha256;
 
 mod cut;
 
@@ -134,11 +133,12 @@ impl Wood {
 }
 
 impl Limb {
-    /// The part `part` drawn as `patch` in what it is to `wear`. Refuses, by its name, what
-    /// [`Faces::wood`] and [`holder`] refuse.
+    /// The part `part`, which draws `faces`, held as the dressing states. Refuses, by its name, what
+    /// [`holder`] refuses.
     pub(super) fn resolve(
-        &(part, patch, held): &(&str, &Patch, HeldBy),
-        wear: Wear,
+        part: &str,
+        faces: Faces,
+        held: HeldBy,
         layout: &Layout,
     ) -> Result<Self, String> {
         let held = match held {
@@ -148,10 +148,7 @@ impl Limb {
                 Held::Hung(holder(&name, at.into(), layout)?)
             }
         };
-        Ok(Self {
-            faces: Faces::wood("near", [(part, patch, wear)])?,
-            held,
-        })
+        Ok(Self { faces, held })
     }
 }
 
@@ -234,7 +231,9 @@ fn air(asset: &ConstructionAsset, layout: &Layout) -> usize {
 }
 
 /// The hash of what a kind's `sheaths` are cut from: the text of its `construction`, each part as it is
-/// drawn, and how its wood tears.
+/// drawn, and how its wood tears. How the bake cut the solids ([`ElementCut`]) comes in by that text, all the
+/// game has of it: the chunks' hulls are the cells the drawn wood is dealt out to, so another cut is another
+/// text.
 fn sources(construction: &str, sheaths: &[Sheath]) -> String {
     let mut bytes = construction.as_bytes().to_vec();
     for sheath in sheaths {
@@ -247,7 +246,7 @@ fn sources(construction: &str, sheaths: &[Sheath]) -> String {
         let corners = sheath.patch.triangles.iter().flatten();
         bytes.extend(corners.flat_map(|v| v.to_le_bytes()));
     }
-    sha256(&bytes[..]).expect("bytes in memory are read to their end")
+    sha256(&bytes)
 }
 
 /// The pieces the bake ships of a kind's `sheaths`, `cuts` being how it cut each of the elements; `None`

@@ -25,6 +25,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
 from drawn import Patch, Prop, Solid, Surface, add, between, cross, dot, joined, tube, unit  # noqa: E402
+import steady  # noqa: E402
 
 UP = (0.0, 1.0, 0.0)
 #: How near a corner lies to a plane it is on, m.
@@ -45,7 +46,7 @@ def cell(name, planes, length_m, grain=UP):
             continue
         at = tuple((o1 * p + o2 * q + o3 * r) / size for p, q, r in zip(a, b, c))
         inside = all(dot(n, at) <= o + ON_PLANE_M for n, o in planes)
-        if inside and all(math.dist(at, other) > 1e-5 for other in corners):
+        if inside and all(steady.dist(at, other) > 1e-5 for other in corners):
             corners.append(at)
     faces = []
     for n, o in planes:
@@ -56,7 +57,7 @@ def cell(name, planes, length_m, grain=UP):
         right = unit(add(corners[on[0]], middle, -1))
         up = cross(n, right)
         on.sort(
-            key=lambda k: math.atan2(
+            key=lambda k: steady.atan2(
                 dot(add(corners[k], middle, -1), up), dot(add(corners[k], middle, -1), right)
             )
         )
@@ -135,7 +136,7 @@ class Skin:
             key = "between", *sorted((a, b), key=repr)
             return skin.corner(
                 key,
-                add(at, by, min(LUMPS_M, 0.1 * math.dist(self.at[a], self.at[b]))),
+                add(at, by, min(LUMPS_M, 0.1 * steady.dist(self.at[a], self.at[b]))),
                 between((*self.uv[a], 0), (*self.uv[b], 0), 0.5)[:2],
             )
 
@@ -206,12 +207,12 @@ def level_on(normal):
 def turned(way, axis, deg):
     """A way across `axis`, turned about it."""
     angle = math.radians(deg)
-    return add(tuple(math.cos(angle) * p for p in way), cross(axis, way), math.sin(angle))
+    return add(tuple(steady.cos(angle) * p for p in way), cross(axis, way), steady.sin(angle))
 
 
 def polyline(points, share):
     """The point a share of the way along a line of points."""
-    lengths = [math.dist(a, b) for a, b in zip(points, points[1:])]
+    lengths = [steady.dist(a, b) for a, b in zip(points, points[1:])]
     left = share * sum(lengths)
     for a, b, length in zip(points, points[1:], lengths):
         if left <= length:
@@ -224,7 +225,7 @@ def noise(x, y, seed):
     """A smooth wander from -1 to 1, one swing over a metre or two of `x` and `y`."""
 
     def at(i, j):
-        value = math.sin(i * 127.1 + j * 311.7 + seed * 74.7) * 43758.5453
+        value = steady.sin(i * 127.1 + j * 311.7 + seed * 74.7) * 43758.5453
         return 2 * (value - math.floor(value)) - 1
 
     i, j = math.floor(x), math.floor(y)
@@ -358,7 +359,7 @@ def block(x, row, low):
 
 
 def bump(at, middle, wide):
-    return math.exp(-(((at - middle) / wide) ** 2))
+    return steady.exp(-(((at - middle) / wide) ** 2))
 
 
 def round_the_stack():
@@ -378,7 +379,7 @@ def ring_corner(place, ring):
     out, inner, row = place
     height, share = RINGS[ring]
     way = unit((out[0] - inner[0], 0.0, out[1] - inner[1]))
-    reach = math.dist(out, inner) * share
+    reach = steady.dist(out, inner) * share
     along = out[0] + 0.37 * out[1]
     if height is None:
         # The hipped end's middle runs up to the ridge itself.
@@ -409,11 +410,11 @@ def weathered(skin, places, rings, crest):
     places of `crest`. Gives the ridge's end over the cut."""
     round_m = 0.0
     for k, place in enumerate(places):
-        round_m += math.dist(place[0], places[k - 1][0]) if k else 0.0
+        round_m += steady.dist(place[0], places[k - 1][0]) if k else 0.0
         up_m, below = 0.0, None
         for ring in rings:
             at = ring_corner(place, ring)
-            up_m += math.dist(at, below) if below else 0.0
+            up_m += steady.dist(at, below) if below else 0.0
             below = at
             skin.corner((k, ring), at, (round_m, -up_m))
     for k, (place, following) in enumerate(zip(places, places[1:])):
@@ -537,9 +538,9 @@ def heap(limb, held, middle, reach_m, high_m, sides, seed, rings=((0.52, 0.72), 
             angle = -2 * math.pi * (k + 0.5 * ring) / sides
             reach = reach_m * share * rng.uniform(0.82, 1.15)
             at = (
-                x + 1.1 * reach * math.cos(angle),
+                x + 1.1 * reach * steady.cos(angle),
                 high * high_m * rng.uniform(0.8, 1.15),
-                z + reach * math.sin(angle),
+                z + reach * steady.sin(angle),
             )
             skin.corner((ring, k), at, (at[0], -at[2]))
     for k in range(sides):
@@ -559,7 +560,7 @@ def bristle(rng, limb, held, at, normal, kind, wide_m, lift_deg, root, sunk_m=0.
     face."""
     normal, lift = unit(normal), math.radians(lift_deg)
     root = unit(add(root, normal, -dot(root, normal)))
-    grows = add(tuple(math.cos(lift) * p for p in cross(root, normal)), normal, math.sin(lift))
+    grows = add(tuple(steady.cos(lift) * p for p in cross(root, normal)), normal, steady.sin(lift))
     return tufts(rng, limb, held, kind, add(at, normal, -sunk_m), normal, root, grows, wide_m)
 
 
@@ -569,7 +570,7 @@ def fin(rng, held, at, normal, wide_m, stands_deg=(30, 62)):
     normal, turn = unit(normal), rng.choice((0, 180)) + rng.uniform(-25, 25)
     up, stands = turned(cross(normal, level_on(normal)), normal, turn), math.radians(rng.uniform(*stands_deg))
     down = up if up[1] < 0 else tuple(-p for p in up)
-    grows = add(tuple(math.cos(stands) * p for p in down), normal, math.sin(stands))
+    grows = add(tuple(steady.cos(stands) * p for p in down), normal, steady.sin(stands))
     return tufts(rng, "tufts", held, "wisp", add(at, normal, -0.05), normal, up, grows, wide_m)
 
 
@@ -599,7 +600,7 @@ def crown_ends(rng, middles):
         middle = between(low, high, 0.5)
         at = (middle[0], min(middle[1], ridge_m(middle[0])), middle[2] - 0.05 * side)
         held = middles[block(min(x, CUT_M - 0.1), MIDDLE, False)]
-        yield bristle(rng, "tufts", held, at, UP, "fringe", math.dist(low, high), rng.uniform(15, 60), root)
+        yield bristle(rng, "tufts", held, at, UP, "fringe", steady.dist(low, high), rng.uniform(15, 60), root)
         x, side = x + rng.uniform(0.45, 0.65), -side
 
 
@@ -618,7 +619,7 @@ def stack_ends(skin, places, middles):
         left = rng.uniform(0.0, step)
         for k, (place, following) in enumerate(zip(places, places[1:])):
             row, x = row_between(place, following), (place[0][0] + following[0][0]) / 2
-            low, high = (math.dist(skin.at[k, r], skin.at[k + 1, r]) for r in (ring, ring + 1))
+            low, high = (steady.dist(skin.at[k, r], skin.at[k + 1, r]) for r in (ring, ring + 1))
             length = low * (1 - share) + high * share
             while left < length:
                 v = min(0.95, max(0.05, share + rng.uniform(-0.35, 0.35) * (ring > 0)))
@@ -659,7 +660,7 @@ def brow(rng, held_of, run, count):
         out = unit(cross(root, (0.0, -1.0, 0.0)))
         out = out if out[0] + out[2] > 0 else tuple(-p for p in out)
         root = root if dot(cross(root, out), UP) < 0 else tuple(-p for p in root)
-        size = sum(map(math.dist, run, run[1:])) / count
+        size = sum(map(steady.dist, run, run[1:])) / count
         yield bristle(
             rng,
             "tufts",
@@ -744,7 +745,7 @@ def pole_ends(places, n, x, lean, side):
     knot = (x, ridge_m(x) + 0.16, 0.0)
     line = roof_line(places, min(x + 0.5 * lean * POLE_M, STEP_M - 0.05), FRONT if side > 0 else BACK)
     slope = max((at[1] - knot[1]) / abs(at[2]) for at in line[1:])
-    way = unit((lean * math.hypot(1.0, slope), slope, side))
+    way = unit((lean * steady.hypot(1.0, slope), slope, side))
     return add(knot, way, -0.24), add(knot, way, POLE_M - 0.24 + 0.2 * noise(n, side, 2))
 
 
@@ -825,7 +826,7 @@ def stack_solids(skin):
                     way = (
                         (n[2] > 0) - (n[2] < 0)
                         if number > 1 or top
-                        else round(math.atan2(n[2], n[0]) / (math.pi / 4))
+                        else round(steady.atan2(n[2], n[0]) / (math.pi / 4))
                     )
                     sides.setdefault((abs(n[0]) > 0.9, top, way), []).append((a, b, c))
                 solids.append(wrapped(name, planes, sides.values()))
@@ -925,11 +926,11 @@ def hay_at(deg, ring):
     gone, angle = eaten(deg), math.radians(deg)
     reach, y = r0 + (r1 - r0) * gone, y0 + (y1 - y0) * gone
     if ring:
-        x, z = 2.4 * math.cos(angle), 2.4 * math.sin(angle)
+        x, z = 2.4 * steady.cos(angle), 2.4 * steady.sin(angle)
         reach *= 1 + 0.17 * noise(x, z, 31 + ring)
         y += 0.13 * noise(x + 4, z, 40 + ring) * (ring < 5) * min(1.0, y / 0.5)
     stake = stake_at(max(y, 0.0)) if ring < 2 else (0.0, 0.0, 0.0)
-    return stake[0] + reach * math.cos(angle), y, stake[2] + reach * math.sin(angle)
+    return stake[0] + reach * steady.cos(angle), y, stake[2] + reach * steady.sin(angle)
 
 
 def stake_at(y):
@@ -949,7 +950,7 @@ def hay_skin(rings, places):
         down = 0.0
         for n, ring in enumerate(rings):
             at = hay_at(deg % 360, ring)
-            down += math.dist(at, skin.at[k, rings[n - 1]]) if n else 0.0
+            down += steady.dist(at, skin.at[k, rings[n - 1]]) if n else 0.0
             skin.corner((k, ring), at, (8.0 * deg / 360, down))
     for k, (deg, after) in enumerate(zip(places, places[1:])):
         for ring, below in zip(rings, rings[1:]):
@@ -962,7 +963,7 @@ def hay_skin(rings, places):
                     skin.corner(
                         ("cut", *key),
                         skin.at[key],
-                        (skin.at[key][1], math.hypot(skin.at[key][0], skin.at[key][2])),
+                        (skin.at[key][1], steady.hypot(skin.at[key][0], skin.at[key][2])),
                     )
                     for key in corners
                 ]
@@ -977,15 +978,15 @@ def hay_solids(skin):
         a, b = (math.radians(90 * (q + n)) for n in (0, 1))
         planes = [
             ((0.0, -1.0, 0.0), -STANDS[-1][1]),
-            ((math.sin(a), 0.0, -math.cos(a)), 0.0),
-            ((-math.sin(b), 0.0, math.cos(b)), 0.0),
+            ((steady.sin(a), 0.0, -steady.cos(a)), 0.0),
+            ((-steady.sin(b), 0.0, steady.cos(b)), 0.0),
         ]
         planes = [(tuple(round(p, 12) for p in n), o) for n, o in planes]
         sides = {}
         for _, triangle in on[name]:
             middle = tuple(sum(p[i] for p in triangle) / 3 for i in range(3))
-            half = math.degrees(math.atan2(middle[2], middle[0])) % 90 > 45
-            sides.setdefault((half, math.hypot(middle[0], middle[2]) > 1.05), []).append(triangle)
+            half = math.degrees(steady.atan2(middle[2], middle[0])) % 90 > 45
+            sides.setdefault((half, steady.hypot(middle[0], middle[2]) > 1.05), []).append(triangle)
         # Over the pole's collar: the most the quarter reaches up.
         planes.append((UP, max(p[1] for _, triangle in on[name] for p in triangle) - 0.1))
         solids.append(wrapped(name, planes, sides.values()))
@@ -1044,11 +1045,11 @@ def twigs(middles):
     for deg, long_m in TWIGS:
         angle = math.radians(deg)
         line = [stake_at(1.74), *(hay_at(deg, ring) for ring in (1, 2, 3, 4))]
-        line[0] = add(line[0], (math.cos(angle), 0.0, math.sin(angle)), 0.07)
+        line[0] = add(line[0], (steady.cos(angle), 0.0, steady.sin(angle)), 0.07)
         spine = [
             add(
                 polyline(line, share * long_m / 2.4),
-                (0.6 * math.cos(angle), 0.8, 0.6 * math.sin(angle)),
+                (0.6 * steady.cos(angle), 0.8, 0.6 * steady.sin(angle)),
                 0.04,
             )
             for share in (0.0, 0.55, 1.0)

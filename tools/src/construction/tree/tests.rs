@@ -3,7 +3,7 @@ use std::path::Path;
 use super::*;
 use crate::construction::tests::assert_bond_kinds;
 use crate::construction::{
-    Drawing, Spec, asset_path, bake, bake_to, baked, compute_pool, dressing_path, fracture,
+    Drawing, Spec, asset_path, bake, bake_to, baked, compute_pool, dressing_path, form, fracture,
     view_path,
 };
 use overmatch::construction::schema::substance_density;
@@ -16,6 +16,7 @@ const PATH: &str = "tools/constructions/fixture.tree.ron";
 /// parses them, and it takes no `Fixture`.
 pub(in crate::construction) const TREE: &str = r#"(
     id: "fixture",
+    drawn_sha256: "the shapes' hash",
     foundation_y_m: -0.2,
     foundation_attachment: "broadleaf_root_plate",
     material: "GreenSoftBroadleaf",
@@ -351,12 +352,11 @@ fn a_limb_that_is_no_chain_of_sections_is_refused_naming_it() {
 }
 
 /// SHAPES THAT ARE NOT THOSE OF THE TREE BESIDE THEM ARE REFUSED NAMING THE LIMB: a part or a kite of no limb,
-/// a solid limb the near shape leaves out, which would break and show nothing, a corner that is nowhere,
-/// over which no gap can be measured, and a gap stated where the bake measures it. Each case is the fixture's
-/// shapes with one fault.
+/// a solid limb the near shape leaves out, which would break and show nothing, and a gap stated where the bake
+/// measures it. Each case is the fixture's shapes with one fault.
 #[test]
 fn shapes_of_another_tree_are_refused_naming_the_limb() {
-    let cases: [(fn(&mut Drawn), &[&str]); 6] = [
+    let cases: [(fn(&mut Drawn), &[&str]); 5] = [
         (
             |drawn| drawn.kites[0].limb = "bough".into(),
             &["twigs", "bough"],
@@ -373,10 +373,6 @@ fn shapes_of_another_tree_are_refused_naming_the_limb() {
             |drawn| drop(drawn.near.remove("side")),
             &["(side)", "the near shape leaves it out"],
         ),
-        (
-            |drawn| drawn.near.get_mut("trunk").unwrap().corners[0].0[0] = f32::NAN,
-            &["near wood of \"trunk\"", "corners[0]"],
-        ),
         (|drawn| drawn.gap_m = Some(0.1), &["gap_m"]),
     ];
     for (fault, words) in cases {
@@ -388,6 +384,21 @@ fn shapes_of_another_tree_are_refused_naming_the_limb() {
             "{words:?}: {err}"
         );
     }
+}
+
+/// A TREE IS BAKED IN THE SHAPES IT WAS GROWN WITH ALONE: those of another growth, whose limbs have the same
+/// names, are refused naming the hash they have. Mutant: the limbs' names taken for proof, which hangs new bark
+/// on the old solids.
+#[test]
+fn shapes_of_another_growth_are_refused_by_their_hash() {
+    let (_, read) = form("fixture.tree.ron").expect("a tree's file");
+    read(TREE, Some((shapes(), "the shapes' hash".into()))).expect("its own shapes");
+    let other = read(TREE, Some((shapes(), "another's".into())));
+    let err = other.map(|_| ()).unwrap_err();
+    assert!(
+        err.contains("drawn_sha256") && err.contains("another's"),
+        "{err}"
+    );
 }
 
 /// THE FAR SHAPE STANDS IN FROM WHERE ITS WORST LIMB NO LONGER SHOWS: the gap is that of the limb that

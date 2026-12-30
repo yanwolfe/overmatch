@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
 from drawn import Look, Prop, add, joined, log, prism, round_as, strip, tube  # noqa: E402
+import steady  # noqa: E402
 
 SCRIPT = "scripts/prop/well.py"
 UP, DOWN = (0.0, 1.0, 0.0), (0.0, -1.0, 0.0)
@@ -57,7 +58,7 @@ LOOK = Look(
 
 def beam():
     """The beam's solid, which lies on the post at its own middle of weight, so that it stands at rest."""
-    way = (math.cos(math.radians(STANDS_DEG)), math.sin(math.radians(STANDS_DEG)), 0.0)
+    way = (steady.cos(math.radians(STANDS_DEG)), steady.sin(math.radians(STANDS_DEG)), 0.0)
 
     def lying(rest):
         """With the point `rest` of its line, m from the butt, over the post's middle."""

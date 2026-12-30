@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
 from drawn import Look, Prop, add, joined, leaning, log, round_as, strip, tube  # noqa: E402
+import steady  # noqa: E402
 
 SCRIPT = "scripts/prop/poles.py"
 
@@ -135,7 +136,7 @@ def wires():
             turn = math.radians(first + (last - first) * gone**2.2)
             # Shorter pieces toward the end, where it curls tighter.
             step = 2 * length_m / WIRE_PIECES * (1 - 0.9 * gone) / 1.1
-            way = (math.copysign(0.12, at[0]), math.sin(turn), ahead * math.cos(turn))
+            way = (math.copysign(0.12, at[0]), steady.sin(turn), ahead * steady.cos(turn))
             at = add(at, way, step)
             spine.append(at)
             widths.append(WIRE_THICK_M[0] + (WIRE_THICK_M[1] - WIRE_THICK_M[0]) * piece / WIRE_PIECES)
@@ -171,7 +172,7 @@ def on_a_leg(prop):
 
 def between_ways(prop, deg):
     """The pole leaning so far, half along its line and half across it."""
-    aside = math.tan(math.radians(deg)) * math.sqrt(0.5)
+    aside = steady.tan(math.radians(deg)) * math.sqrt(0.5)
     return leaning(prop, aside, aside)
 
 

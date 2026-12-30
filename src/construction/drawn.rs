@@ -7,11 +7,11 @@
 //! # The file
 //!
 //! A binary glTF of one scene in the construction frame, metres, every node at the origin, every column
-//! f32 and every index u32. Its root nodes:
+//! finite f32 and every index u32. Its root nodes:
 //!
 //! - `near` and `far`, the two shapes: a child for each part, under the key the dressing hangs and
-//!   clothes it by, with `TEXCOORD_0` in metres of bark, u to the right and v down. `far` states in its
-//!   extras how far it strays from `near` (`gap_m`); a tree's bake measures that and adds it.
+//!   clothes it by, with `TEXCOORD_0` in metres of the picture it wears, u to the right and v down. `far`
+//!   states in its extras how far it strays from `near` (`gap_m`); a tree's bake measures that and adds it.
 //! - `twigs`, the kites over both: a child for each limb, four corners a kite, `TEXCOORD_0` in the twig
 //!   picture and `_BASE` the point it grows from, which the bake moves into the solid that carries it.
 //! - `cut`, which the bake adds: the near parts that break with their solid, dealt out to its chunks
@@ -20,12 +20,13 @@
 //!   those of the two chunks it parts (`_WALL`), and the normal of the bark its edge to the next corner
 //!   runs along, zero inside the wood (`_BARK`).
 //!
-//! A further far shape joins as one more root node with a `gap_m` of its own, and a prop's own picture
-//! sheet is named where the dressing names what a part wears: neither changes what is here.
+//! Room for more: a further far shape joins as one more root node with a `gap_m` of its own, a part under
+//! one key in every far shape that draws it, which the dressing clothes once; and a prop's own picture sheet
+//! states how many metres it spans, as a bark does, so that `TEXCOORD_0` over it is in metres too.
 
 use std::collections::BTreeMap;
 
-use bevy::math::{Vec2, Vec3, Vec4};
+use bevy::math::{Mat4, Vec2, Vec3, Vec4};
 use gltf::accessor::{DataType, Item, Iter};
 use gltf::json::accessor::{ComponentType, GenericComponentType, Type};
 use gltf::json::extras::{Extras, RawValue};
@@ -34,6 +35,8 @@ use gltf::json::validation::USize64;
 use gltf::json::{self, Index};
 use gltf::mesh::{Mode, Semantic};
 use serde::{Deserialize, Serialize};
+
+use crate::geometry_lod::certificate;
 
 /// The shapes a construction is drawn in (module doc).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -49,9 +52,9 @@ pub struct Drawn {
 /// The drawn faces of one part.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Patch {
-    /// Each a place, its unit normal and its place in the bark. Where two parts meet both have one normal,
-    /// so that light runs on across the join. A limb's round closes without a seam where it spans whole
-    /// repeats of the bark's picture.
+    /// Each a place, its unit normal and its place in the picture it wears, m. Where two parts meet both have
+    /// one normal, so that light runs on across the join. A limb's round closes without a seam where it spans
+    /// whole repeats of the bark's picture.
     pub corners: Vec<([f32; 3], [f32; 3], [f32; 2])>,
     /// Each three of the corners, counter-clockwise seen from outside.
     pub triangles: Vec<[u32; 3]>,
@@ -145,6 +148,11 @@ struct CutExtras {
     sources: String,
 }
 
+/// The sha256 of `bytes`, as the files that name others by it state it.
+pub fn sha256(bytes: &[u8]) -> String {
+    certificate::sha256(bytes).expect("bytes in memory are read to their end")
+}
+
 // ---- Reading ----
 
 /// The shapes a file holds, and its cut pieces where it has them. Refuses what is no such file (module
@@ -223,9 +231,15 @@ impl Drawn {
     }
 }
 
-/// Enter `node`'s `value` under its name. Refuses a node with none, and one whose name is taken.
+/// Enter `node`'s `value` under its name. Refuses a node with none, one whose name is taken, and one that
+/// moves its corners.
 fn named<T>(into: &mut BTreeMap<String, T>, node: &gltf::Node, value: T) -> Result<(), String> {
     let name = (node.name()).ok_or_else(|| format!("node {} has no name", node.index()))?;
+    if node.transform().matrix() != Mat4::IDENTITY.to_cols_array_2d() {
+        return Err(format!(
+            "{name:?} is moved, turned or scaled: apply that to its corners"
+        ));
+    }
     match into.insert(name.to_owned(), value) {
         Some(_) => Err(format!("{name:?} is the name of two nodes; make them one")),
         None => Ok(()),
@@ -317,12 +331,15 @@ fn bark_of(node: &gltf::Node, blob: &[u8]) -> Result<BTreeMap<usize, Surface>, S
     let normals = mesh.column::<[f32; 3]>(Semantic::Normals)?;
     let tangents = mesh.column::<[f32; 4]>(Semantic::Tangents)?;
     let uvs = mesh.column::<[f32; 2]>(Semantic::TexCoords(0))?;
-    let chunks = mesh.column::<f32>(Semantic::Extras("CHUNK".into()))?;
+    let chunks = (mesh.column::<f32>(Semantic::Extras("CHUNK".into()))?)
+        .into_iter()
+        .map(number)
+        .collect::<Result<Vec<_>, _>>()?;
     let mut bark = BTreeMap::<usize, Surface>::new();
     // Each corner's place among its chunk's.
     let mut own = Vec::with_capacity(chunks.len());
     for (v, &chunk) in chunks.iter().enumerate() {
-        let corners = &mut bark.entry(chunk as usize).or_default().corners;
+        let corners = &mut bark.entry(chunk).or_default().corners;
         own.push(corners.len() as u32);
         corners.push(Corner {
             at: mesh.places[v].into(),
@@ -336,7 +353,7 @@ fn bark_of(node: &gltf::Node, blob: &[u8]) -> Result<BTreeMap<usize, Surface>, S
         if chunk != other || chunk != third {
             return Err(format!("the triangle {triangle:?} lies in two chunks"));
         }
-        let surface = (bark.get_mut(&(chunk as usize))).expect("each corner's chunk is entered");
+        let surface = (bark.get_mut(&chunk)).expect("each corner's chunk is entered");
         surface.triangles.push(triangle.map(|v| own[v as usize]));
     }
     Ok(bark)
@@ -350,8 +367,8 @@ fn walls_of(node: &gltf::Node, blob: &[u8]) -> Result<Vec<Wall>, String> {
     let mut walls: Vec<Wall> = Vec::new();
     // Each corner's wall and its place in that one's outline.
     let mut own = Vec::with_capacity(numbers.len());
-    for (v, numbers) in numbers.into_iter().enumerate() {
-        let [wall, one, other] = numbers.map(|number| number as usize);
+    for (v, [wall, one, other]) in numbers.into_iter().enumerate() {
+        let (wall, one, other) = (number(wall)?, number(one)?, number(other)?);
         if wall == walls.len() {
             walls.push(Wall {
                 chunks: [one, other],
@@ -379,6 +396,36 @@ fn walls_of(node: &gltf::Node, blob: &[u8]) -> Result<Vec<Wall>, String> {
         walls[wall].triangles.push(corners.map(|(_, k)| k));
     }
     Ok(walls)
+}
+
+/// The number of a chunk or a wall that a column states as `value`. Refuses one that is none, which a cast
+/// would turn into another's.
+fn number(value: f32) -> Result<usize, String> {
+    if value >= 0.0 && value.fract() == 0.0 {
+        Ok(value as usize)
+    } else {
+        Err(format!("{value} is the number of no chunk or wall"))
+    }
+}
+
+/// What a column of f32 holds of one corner.
+trait Entry: Item {
+    fn finite(&self) -> bool;
+}
+
+impl Entry for f32 {
+    fn finite(&self) -> bool {
+        self.is_finite()
+    }
+}
+
+impl<const N: usize> Entry for [f32; N]
+where
+    [f32; N]: Item,
+{
+    fn finite(&self) -> bool {
+        self.iter().all(|x| x.is_finite())
+    }
 }
 
 /// A node's mesh as it is read.
@@ -417,7 +464,7 @@ impl<'a> Mesh<'a> {
     }
 
     /// Its column `semantic`, one entry a corner.
-    fn column<T: Item>(&self, semantic: Semantic) -> Result<Vec<T>, String> {
+    fn column<T: Entry>(&self, semantic: Semantic) -> Result<Vec<T>, String> {
         let column = column(&self.primitive, &semantic, self.blob)?;
         if column.len() != self.places.len() {
             return Err(format!("{}: one entry a corner", semantic.to_string()));
@@ -426,14 +473,22 @@ impl<'a> Mesh<'a> {
     }
 }
 
-fn column<T: Item>(
+/// `primitive`'s column `semantic`. Refuses one that is not of finite f32.
+fn column<T: Entry>(
     primitive: &gltf::Primitive,
     semantic: &Semantic,
     blob: &[u8],
 ) -> Result<Vec<T>, String> {
-    (primitive.get(semantic))
+    let column: Vec<T> = (primitive.get(semantic))
         .and_then(|accessor| values(accessor, DataType::F32, blob))
-        .ok_or_else(|| format!("{}: give it as f32", semantic.to_string()))
+        .ok_or_else(|| format!("{}: give it as f32", semantic.to_string()))?;
+    match column.iter().position(|entry| !entry.finite()) {
+        Some(v) => Err(format!(
+            "{}[{v}]: give it a finite value",
+            semantic.to_string()
+        )),
+        None => Ok(column),
+    }
 }
 
 /// `accessor`'s values; `None` where it has none, holds others than `T`s of `component`, or runs past `blob`.
@@ -817,9 +872,10 @@ mod tests {
     }
 
     /// A FILE THAT IS NOT OF THIS FORMAT IS REFUSED BY THE NODE AT FAULT, before anything is drawn of it.
-    /// Each case is the fixture's file with one name in its document changed for another as long, or its
-    /// wood with one fault. Mutant: a node of another name passed over, which draws a tree without its far
-    /// shape.
+    /// Each case is the fixture's file with one name in its document changed or a node of it moved, one
+    /// number in its columns changed, or its wood with one fault. Mutants: a node of another name passed over,
+    /// which draws a tree without its far shape; a node's transform passed over, which draws a part where
+    /// nobody put it; a number cast as it comes, which deals bark to chunk 0.
     #[test]
     fn a_file_of_another_format_is_refused_naming_its_node() {
         let (drawn, pieces) = whole();
@@ -829,6 +885,16 @@ mod tests {
         assert!(error.contains("no binary glTF"), "{error}");
         for (sound, fault, words) in [
             ("\"near\"", "\"nigh\"", "\"nigh\": name each root node"),
+            (
+                "\"near\"",
+                "\"near\",\"translation\":[0.0,0.5,0.0]",
+                "\"near\" is moved",
+            ),
+            (
+                "\"bough\"",
+                "\"bough\",\"scale\":[2.0,2.0,2.0]",
+                "\"bough\" is moved",
+            ),
             ("\"gap_m\"", "\"gap_x\"", "far: extras"),
             ("\"sources\"", "\"origins\"", "cut: extras"),
             (
@@ -839,16 +905,31 @@ mod tests {
             ("\"walls\"", "\"wells\"", "cut: \"wells\": name it"),
             ("\"_CHUNK\"", "\"_CHINK\"", "\"bark\": _CHUNK"),
         ] {
-            let mut bytes = baked.clone();
-            let places: Vec<usize> = (bytes.windows(sound.len()).enumerate())
-                .filter(|(_, at)| *at == sound.as_bytes())
-                .map(|(k, _)| k)
-                .collect();
-            assert!(!places.is_empty(), "premise: the document says {sound}");
-            for k in places {
-                bytes[k..k + sound.len()].copy_from_slice(fault.as_bytes());
+            let mut file = gltf::binary::Glb::from_slice(&baked).expect("a binary glTF");
+            let document = std::str::from_utf8(&file.json).expect("a document is UTF-8");
+            assert!(document.contains(sound), "premise: it says {sound}");
+            file.json = document.replace(sound, fault).into_bytes().into();
+            let error = refused(&file.to_vec().expect("written to memory"));
+            assert!(error.contains(words), "{fault}: {error}");
+        }
+        for (sound, fault, words) in [
+            (2.0, f32::NAN, "near wood of \"trunk\": POSITION[0]"),
+            (4.0, f32::INFINITY, "cut: \"bark\": POSITION[0]"),
+            (7.0, -7.0, "cut: \"bark\": -7 is the number of no chunk"),
+            (8.0, 8.5, "cut: \"walls\": 8.5 is the number of no chunk"),
+        ] {
+            let mut file = gltf::binary::Glb::from_slice(&baked).expect("a binary glTF");
+            let mut columns = file.bin.expect("its columns").into_owned();
+            let (numbers, []) = columns.as_chunks_mut::<4>() else {
+                panic!("premise: every column is of four bytes a number");
+            };
+            for number in numbers {
+                if *number == f32::to_le_bytes(sound) {
+                    *number = fault.to_le_bytes();
+                }
             }
-            let error = refused(&bytes);
+            file.bin = Some(columns.into());
+            let error = refused(&file.to_vec().expect("written to memory"));
             assert!(error.contains(words), "{fault}: {error}");
         }
         let mut torn = drawn;

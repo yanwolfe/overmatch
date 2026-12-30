@@ -2,8 +2,8 @@
 `tools/constructions/<id>.drawn.glb`, beside the spec of its solids.
 
 `src/construction/drawn.rs` states the format and is what reads it. Whoever draws a construction writes the
-file with `write`: a prop's script through `drawn.py`, and what grows a tree. Metres of the construction
-frame. One value, one file, byte for byte. Stdlib only.
+file with `write`: a prop's script through `drawn.py`, and what grows a tree, which states the file's sha256 in
+its spec (`drawn_sha256`). Metres of the construction frame. One value, one file, byte for byte. Stdlib only.
 """
 
 from __future__ import annotations

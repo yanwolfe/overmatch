@@ -527,9 +527,10 @@ fn wood_the_construction_does_not_hold_is_refused() {
 }
 
 /// A CUT IS OF THE FILES IT SHIPS WITH, OR THE KIND IS REFUSED ON LOAD, by its view file and what mends it:
-/// one made for another text of the construction or of other drawn wood, one left out, and one for a kind
-/// whose every part goes whole. Mutants: a source left out of the hash, which breaks a changed tree along
-/// its old chunks; a file with no cut taken for a tree that never breaks.
+/// one made for another text of the construction, of other drawn wood, of wood that tears another way or that
+/// held by no roots, one left out, and one for a kind whose every part goes whole. Mutants: any one source left
+/// out of the hash, which breaks a changed tree along its old chunks or its old splinters; a file with no cut
+/// taken for a tree that never breaks.
 #[test]
 fn a_cut_of_other_sources_is_refused() {
     let stem = authored();
@@ -546,11 +547,26 @@ fn a_cut_of_other_sources_is_refused() {
         "trunk".into(),
         tube(Vec3::ZERO, Vec3::Y, 4.2, DRAWN[1][1].x + 0.01),
     );
+    let tear = |stem: &Authored| {
+        let near = [("trunk", &stem.drawn.near["trunk"], HeldBy::Cut)];
+        let sheaths = Sheath::all(&near, &stem.kind.asset, &stem.kind.layout).expect("a trunk");
+        sheaths[0].tear
+    };
+    // Its text left as it was: the tear reads the relief list too, which that does not hold.
+    let mut torn = authored();
+    for length in &mut torn.kind.asset.elements[..2] {
+        length.surface_frame = SurfaceFrame::Grain([0.0, 1.0, 0.1]);
+    }
+    assert_ne!(tear(&torn), tear(&stem), "premise: it tears another way");
+    let mut rooted = authored();
+    rooted.kind.asset.attachments[0] = "broadleaf_root_plate".into();
     let mut hung = authored();
     hung.dressing = (hung.dressing).replace("Cut", "Hung((-0.25, 1.0, 0.0))");
     for (stem, pieces, words) in [
         (moved, pieces.as_ref(), changed),
         (thicker, pieces.as_ref(), changed),
+        (torn, pieces.as_ref(), changed),
+        (rooted, pieces.as_ref(), changed),
         (stem, None, "it holds no cut"),
         (hung, pieces.as_ref(), whole),
     ] {
