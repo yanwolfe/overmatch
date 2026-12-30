@@ -286,7 +286,7 @@ fn model(kind: &Kind, meshes: &mut Assets<Mesh>) -> Model {
 
 /// A body with an edge between any two faces. Its vertices are those of a tank's inside, white, so that the warm-up
 /// has its specimens ([`super::inside::layout`]).
-fn faceted(positions: &[[f32; 3]], indices: &[u32]) -> Mesh {
+pub(super) fn faceted(positions: &[[f32; 3]], indices: &[u32]) -> Mesh {
     let corners: Vec<_> = indices.iter().map(|&at| positions[at as usize]).collect();
     let all = 0..corners.len() as u32;
     Mesh::new(PrimitiveTopology::TriangleList, default())
