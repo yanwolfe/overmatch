@@ -338,9 +338,9 @@ impl Parts {
                     )
                 });
                 assert!(
-                    !matches!(visual, Visual::Layer(_)),
+                    !matches!(visual, Visual::Layer(_) | Visual::Sheet(_)),
                     "materials/materials.ron material {material:?}, which {file} wears, names visual \
-                     {key:?}, a layer of the constructions' arrays; name a pack or a finish of \
+                     {key:?}, which only a construction wears; name a pack or a finish of \
                      {VISUALS_PATH}"
                 );
                 require_uniform_frame(rest, file, name);
@@ -503,6 +503,8 @@ pub(crate) enum Visual {
     },
     /// A layer of the arrays the constructions wear, which no tank does.
     Layer(crate::construction_surface::LayerSpec),
+    /// A picture made for props, which no tank wears either.
+    Sheet(crate::construction_surface::SheetSpec),
     /// No maps and no paint: a colour, two factors, and a grain over them.
     Finish {
         colour: Sourced<Srgb>,
@@ -560,8 +562,8 @@ impl Visual {
                     metres_per_repeat.0,
                 )
             }
-            // Its own types hold what it states.
-            Self::Layer(_) => Ok(()),
+            // Their own types hold what they state.
+            Self::Layer(_) | Self::Sheet(_) => Ok(()),
             Self::Finish {
                 roughness,
                 metallic,
@@ -871,7 +873,9 @@ impl VisualLook {
                     surface,
                 }
             }
-            Visual::Layer(_) => unreachable!("`Parts::read` refuses a tank that wears a layer"),
+            Visual::Layer(_) | Visual::Sheet(_) => {
+                unreachable!("`Parts::read` refuses a tank that wears what constructions do")
+            }
             Visual::Finish {
                 colour,
                 roughness,
@@ -1589,7 +1593,7 @@ mod tests {
         let (blank, mut loads) = blank_kind(&app);
         // A layer is a construction's: no tank wears one (`Parts::read`).
         let library = VisualLibrary::shipped();
-        let worn = |visual: &&Visual| !matches!(visual, Visual::Layer(_));
+        let worn = |visual: &&Visual| !matches!(visual, Visual::Layer(_) | Visual::Sheet(_));
         for visual in library.0.values().filter(worn) {
             VisualLook::of(visual, &blank, app.world().resource(), &mut loads);
         }

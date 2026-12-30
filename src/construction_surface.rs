@@ -1,7 +1,7 @@
 //! Construction surfaces, view only: one material, shared by every construction but those of a kind
 //! that brings a bark. Its surfaces are layers of three arrays (colour, normals, and occlusion, roughness and
-//! metal), one a visual that `materials/visuals.ron` states as a `Layer` ([`Layer`]); each substance names
-//! its visual, and a dressing may lay another over it. A tree or a fence brings its bark, and the
+//! metal), one a visual that `materials/visuals.ron` states as a `Layer`, and the sheets made for props, one a
+//! `Sheet` there ([`sheets`]); each substance names its visual, and a dressing may lay another over it. A tree or a fence brings its bark, and the
 //! picture of its twigs if it holds any ([`OwnSurface`]), and wears a copy with the bark on the standard
 //! half ([`own`]), over fresh wood of the kind's own colour (`construction_wood.wesl`).
 //! Meshes always carry what a face shows in UV1.x ([`Shown`]) and their hole tag in UV1.y, and a
@@ -18,6 +18,9 @@
 //! normal maps use that same frame. The shared material is opaque; a cut-out and a holed copy
 //! enable the discard path in both the main pass and the prepass used for shadows.
 
+/// The pictures made for props.
+mod sheets;
+
 use std::path::Path;
 
 use bevy::math::Affine2;
@@ -32,7 +35,10 @@ use crate::assets::{PresentationLoads, require_text};
 use crate::checked::{Albedo, Fraction, Positive, Positives, Tint};
 use crate::provenance::Sourced;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
+use crate::view::ViewProfile;
 use crate::world::{MapEncoding, MapTiling, required_map};
+
+pub(crate) use sheets::{SheetSpec, Sheets};
 
 /// The constructions' material: bevy's `StandardMaterial`, which holds a kind's own bark and else no map,
 /// extended with [`Surface`] (the layers).
@@ -54,8 +60,8 @@ const LAYERS: &str = "constructions/surfaces/surfaces";
 /// admit a dressing by its layers, and the server ships neither.
 const CUT: &str = include_str!("../assets/constructions/surfaces/layers.txt");
 
-/// Resolution: the most layers there may be, a power of two: what [`SurfaceParams::layers`] holds and how
-/// [`Shown::code`] parts its two. `construction_bindings.wesl` states it again.
+/// Resolution: the most layers and sheets there may be, a power of two: what [`SurfaceParams::layers`] holds and
+/// how [`Shown::code`] parts its two. `construction_bindings.wesl` states it again.
 const LAYERS_MAX: usize = 16;
 
 /// Resolution: how many colours a visual that has any gives the constructions that wear it: what a layer's
@@ -79,7 +85,7 @@ pub(crate) struct LayerSpec {
     comes_off: bool,
 }
 
-/// A layer of the arrays: a visual the constructions wear.
+/// A visual the constructions wear, by its place in the [`Palette`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(try_from = "String")]
 pub(crate) struct Layer(u8);
@@ -93,13 +99,17 @@ impl TryFrom<String> for Layer {
 }
 
 impl Layer {
-    /// That of the visual `key`. Refuses one that is no layer.
+    /// That of the visual `key`. Refuses one that is no layer and no sheet.
     pub(crate) fn of_visual(key: &str) -> Result<Self, String> {
-        (palette().iter())
-            .position(|(visual, _)| visual == key)
+        let Palette { layers, sheets } = palette();
+        let layers = layers.iter().map(|(visual, _)| visual);
+        (layers.chain(sheets.iter().map(|(visual, _)| visual)))
+            .position(|visual| visual == key)
             .map(|at| Self(u8::try_from(at).expect("`palette_of` admits `LAYERS_MAX` at most")))
             .ok_or_else(|| {
-                format!("materials/visuals.ron visual {key:?} is no Layer; name one that is")
+                format!(
+                    "materials/visuals.ron visual {key:?} is no Layer and no Sheet; name one that is"
+                )
             })
     }
 
@@ -112,16 +122,30 @@ impl Layer {
         })
     }
 
-    /// Its [`LayerSpec::tint`].
+    /// Its [`LayerSpec::tint`]; a sheet is painted as it is seen.
     pub(crate) fn tint(self) -> Vec3 {
-        palette()[usize::from(self.0)].1.tint.0.0
+        (palette().layers.get(usize::from(self.0))).map_or(Vec3::ONE, |(_, spec)| spec.tint.0.0)
     }
 }
 
-/// The layers of `visuals`, the text of `visuals.ron`, in the order of the arrays that `cut` says of. Refuses
-/// arrays cut from anything else than the visuals state, and more layers than [`LAYERS_MAX`].
-fn palette_of(visuals: &str, cut: &str) -> Result<Vec<(String, LayerSpec)>, String> {
+/// All that the constructions wear, by its visual, the layers first.
+#[derive(Debug)]
+struct Palette {
+    /// In the order of the arrays.
+    layers: Vec<(String, LayerSpec)>,
+    sheets: Vec<(String, SheetSpec)>,
+}
+
+/// That of `visuals`, the text of `visuals.ron`, its layers in the order of the arrays that `cut` says of. Refuses
+/// arrays cut from anything else than the visuals state, and more than [`LAYERS_MAX`] in all.
+fn palette_of(visuals: &str, cut: &str) -> Result<Palette, String> {
     let library = crate::tank_surface::VisualLibrary::parse(visuals)?;
+    let sheets: Vec<_> = (library.iter())
+        .filter_map(|(key, visual)| match visual {
+            crate::tank_surface::Visual::Sheet(spec) => Some((key.to_owned(), spec.clone())),
+            _ => None,
+        })
+        .collect();
     let mut stated: std::collections::BTreeMap<&str, &LayerSpec> = (library.iter())
         .filter_map(|(key, visual)| match visual {
             crate::tank_surface::Visual::Layer(spec) => Some((key, spec)),
@@ -142,21 +166,20 @@ fn palette_of(visuals: &str, cut: &str) -> Result<Vec<(String, LayerSpec)>, Stri
             None => Ok(layers),
         })
         .map_err(|error| format!("{error}; run `scripts/encode-terrain-ktx2.sh surfaces`"))?;
-    if layers.len() > LAYERS_MAX {
+    let all = layers.len() + sheets.len();
+    if all > LAYERS_MAX {
         return Err(format!(
-            "{} visuals are Layers, and a face can name {LAYERS_MAX}; raise LAYERS_MAX",
-            layers.len()
+            "{all} visuals are Layers or Sheets, and a face can name {LAYERS_MAX}; raise LAYERS_MAX"
         ));
     }
-    Ok(layers)
+    Ok(Palette { layers, sheets })
 }
 
-fn palette() -> &'static [(String, LayerSpec)] {
-    static PALETTE: std::sync::LazyLock<Vec<(String, LayerSpec)>> =
-        std::sync::LazyLock::new(|| {
-            palette_of(include_str!("../assets/materials/visuals.ron"), CUT)
-                .unwrap_or_else(|err| panic!("materials/visuals.ron: {err}"))
-        });
+fn palette() -> &'static Palette {
+    static PALETTE: std::sync::LazyLock<Palette> = std::sync::LazyLock::new(|| {
+        palette_of(include_str!("../assets/materials/visuals.ron"), CUT)
+            .unwrap_or_else(|err| panic!("materials/visuals.ron: {err}"))
+    });
     &PALETTE
 }
 
@@ -233,12 +256,14 @@ fn stated<T: serde::de::DeserializeOwned>(assets: &Path, path: &str) -> T {
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
-/// What the shader reads of a layer, laid out as `assets/shaders/construction_bindings.wesl` declares it.
+/// What the shader reads of a layer or a sheet, laid out as `assets/shaders/construction_bindings.wesl` declares it.
 #[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
 pub(crate) struct LayerParams {
     pub per_m: f32,
     /// [`LayerSpec::comes_off`].
     pub comes_off: u32,
+    /// [`SheetSpec::roughness`]; 0 on a layer, which has a picture of it.
+    pub roughness: f32,
     /// What its picture's albedo is multiplied by in each of [`LayerSpec::washes`]: that and its tint.
     pub washes: [Vec4; WASHES],
     /// Its visual's break records ([`crate::construction::view::break_params`]).
@@ -252,9 +277,20 @@ impl LayerParams {
         Self {
             per_m: spec.metres_per_repeat.0.0.recip(),
             comes_off: u32::from(spec.comes_off),
+            roughness: 0.0,
             washes: washes
                 .map_or([tint; WASHES], |washes| washes.map(|wash| tint * wash.0))
                 .map(|light| light.extend(0.0)),
+            breaks: crate::construction::view::break_params(visual),
+        }
+    }
+
+    fn of_sheet((visual, spec): &(String, SheetSpec)) -> Self {
+        Self {
+            per_m: spec.side_m.0.0.recip(),
+            comes_off: 0,
+            roughness: spec.roughness.0.0,
+            washes: [Vec4::ONE; WASHES],
             breaks: crate::construction::view::break_params(visual),
         }
     }
@@ -318,7 +354,9 @@ pub(crate) struct SurfaceParams {
     pub coat_damp: Vec3,
     pub coat_plinth: Vec3,
     pub coat_splash: Vec3,
-    /// The arrays' layers in their order; empty past the last.
+    /// Where the sheets begin in `layers`.
+    pub sheets_from: u32,
+    /// The arrays' layers in their order, then the sheets; empty past the last.
     pub layers: [LayerParams; LAYERS_MAX],
 }
 
@@ -348,6 +386,11 @@ pub(crate) struct Surface {
     /// twig wears.
     #[texture(106)]
     pub twigs: Option<Handle<Image>>,
+    /// The sheets' colours and normals ([`Sheets`]).
+    #[texture(108, dimension = "2d_array")]
+    pub sheet_albedo: Handle<Image>,
+    #[texture(109, dimension = "2d_array")]
+    pub sheet_normal: Handle<Image>,
     /// Where soles have been on a fallen piece ([`crate::construction::view::pressed`]); its `no_soles` where none has,
     /// which nothing reads.
     #[storage(107, read_only)]
@@ -514,21 +557,25 @@ fn barked_half(
     }
 }
 
-/// The material the constructions share: the arrays of the layers through the surface sampler (repeat,
-/// trilinear, anisotropic), under the world's terrain shadow.
+/// The material the constructions share: the arrays of the layers and of the `sheets` through the surface sampler
+/// (repeat, trilinear, anisotropic), under the world's terrain shadow.
 pub(crate) fn material(
     server: &AssetServer,
     loads: &mut PresentationLoads,
     buffers: &mut Assets<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
+    sheets: &Sheets,
 ) -> ConstructionMaterial {
     let [albedo, normal, arm] = pack(server, loads, LAYERS);
+    let [sheet_albedo, sheet_normal] = sheets.arrays.clone();
     let twig_look = crate::vfx::construction_twigs();
     let wood_look = crate::vfx::construction_wood();
     let coat_look = crate::vfx::construction_coat();
     let mut layers = [LayerParams::default(); LAYERS_MAX];
-    for (at, layer) in layers.iter_mut().zip(palette()) {
-        *at = LayerParams::of(layer);
+    let worn = (palette().layers.iter().map(LayerParams::of))
+        .chain(palette().sheets.iter().map(LayerParams::of_sheet));
+    for (at, worn) in layers.iter_mut().zip(worn) {
+        *at = worn;
     }
     ConstructionMaterial {
         base: StandardMaterial::default(),
@@ -581,6 +628,7 @@ pub(crate) fn material(
                 coat_damp: coat_look.damp_linear,
                 coat_plinth: coat_look.plinth_linear,
                 coat_splash: coat_look.splash_linear,
+                sheets_from: palette().layers.len() as u32,
                 layers,
             },
             albedo,
@@ -588,6 +636,8 @@ pub(crate) fn material(
             arm,
             holes: buffers.add(no_holes()),
             twigs: None,
+            sheet_albedo,
+            sheet_normal,
             pressed: buffers.add(crate::construction::view::pressed::no_soles()),
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
@@ -671,6 +721,8 @@ pub(crate) fn unit_box(top_tangent: BoxAxis, layers: &[Layer; 6]) -> Mesh {
 /// the render app, which the dedicated server does not have.
 pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<ConstructionMaterial>::default());
+    let drawn = resource_exists::<Sheets>.and_then(resource_exists::<ViewProfile>);
+    app.add_systems(Update, sheets::lay.run_if(drawn));
 }
 
 #[cfg(test)]
@@ -737,6 +789,7 @@ pub(crate) mod tests {
             &mut loads,
             &mut Assets::default(),
             &TerrainShadow::default(),
+            &Sheets::load(&server, &mut PresentationLoads::default(), &default()),
         );
         let root = std::env::temp_dir().join(format!("overmatch-bark-{}", std::process::id()));
         let kinds = [
@@ -938,11 +991,14 @@ pub(crate) mod tests {
                  tint: ((1.0, 1.0, 1.0), Fixture(\"a test's\")), washes: None, comes_off: false)),"
             )
         };
+        let sheet = "\"on_props\": Sheet((maps: \"a\", side_m: (1.0, Fixture(\"a test's\")), \
+                     roughness: (1.0, Fixture(\"a test's\")))),";
         let (one, other) = (layer("one", "a"), layer("other", "b"));
         let read = |rows: &str, cut: &str| palette_of(&format!("(visuals: {{{rows}}})"), cut);
-        let both = read(&format!("{one}{other}"), "other b\none a\n").expect("what was cut");
-        let keys: Vec<&str> = both.iter().map(|(key, _)| key.as_str()).collect();
+        let all = read(&format!("{one}{sheet}{other}"), "other b\none a\n").expect("what was cut");
+        let keys: Vec<&str> = all.layers.iter().map(|(key, _)| key.as_str()).collect();
         assert_eq!(keys, ["other", "one"], "in the arrays' order");
+        assert_eq!(all.sheets[0].0, "on_props", "which no array is cut from");
         for (rows, cut, named) in [
             (one.clone(), "one a\nother b\n", "other"),
             (format!("{one}{other}"), "one a\n", "other"),
@@ -953,10 +1009,11 @@ pub(crate) mod tests {
             assert!(error.contains(named), "{cut:?}: {error}");
             assert!(error.contains("encode-terrain-ktx2.sh surfaces"), "{error}");
         }
-        let many: Vec<String> = (0..=LAYERS_MAX).map(|k| format!("l{k}")).collect();
+        let many: Vec<String> = (0..LAYERS_MAX).map(|k| format!("l{k}")).collect();
         let rows: String = many.iter().map(|key| layer(key, "a")).collect();
         let cut: String = many.iter().map(|key| format!("{key} a\n")).collect();
-        let error = read(&rows, &cut).expect_err("one too many");
+        read(&rows, &cut).expect("as many as a face can name");
+        let error = read(&format!("{rows}{sheet}"), &cut).expect_err("one too many");
         assert!(error.contains("LAYERS_MAX"), "{error}");
     }
 
@@ -1017,36 +1074,45 @@ pub(crate) mod tests {
             .unwrap_or_else(|err| panic!("{path} failed to transcode: {err:?}"))
     }
 
-    /// THE SHIPPED MAPS ARE WHAT THE MATERIALS BIND. Each of the three arrays, a slice a layer, and each of the
-    /// three maps of every bark a shipped kind wears is a real KTX2 (not a Git LFS pointer) that bevy's own
-    /// loader transcodes, with a full mip chain, and a bark states its size: a map that fails to load
+    /// THE SHIPPED MAPS ARE WHAT THE MATERIALS BIND. Each of the three arrays, a slice a layer, each of the
+    /// three maps of every bark a shipped kind wears and each of a sheet's two is a real KTX2 (not a Git LFS
+    /// pointer) that bevy's own loader transcodes, with a full mip chain, a bark states its size, and the sheets
+    /// are of one, as `sheets::array_of` needs them: a map that fails to load
     /// leaves every construction undrawn while its collider stands, and one without mips shimmers at
     /// every range a tank sees a house from. Pinned against `CompressedImageFormats::BC`, as the
     /// terrain's maps are: the transcode target follows the caller's flags, not the test machine.
     #[test]
     fn the_shipped_construction_maps_are_mipmapped_ktx2() {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        let mut packs = vec![(LAYERS, palette().len())];
+        let mut packs = vec![(LAYERS, palette().layers.len())];
         for OwnSurface { bark, .. } in shipped_own() {
             stated::<Bark>(&assets, bark);
             packs.push((bark, 1));
         }
+        let size_of = |maps: &str, map: &str, srgb, slices| {
+            let path = map_file(maps, map);
+            let descriptor = shipped_picture(&path, srgb).texture_descriptor;
+            let size = UVec2::new(descriptor.size.width, descriptor.size.height);
+            assert_eq!(
+                descriptor.mip_level_count,
+                size.max_element().ilog2() + 1,
+                "{path} carries a full mip chain",
+            );
+            let held = descriptor.size.depth_or_array_layers as usize;
+            assert_eq!(held, slices, "{path}: its slices");
+            size
+        };
         for (maps, slices) in packs {
-            let sizes = [("diff", true), ("nor_gl", false), ("arm", false)].map(|(map, srgb)| {
-                let path = map_file(maps, map);
-                let descriptor = shipped_picture(&path, srgb).texture_descriptor;
-                let size = UVec2::new(descriptor.size.width, descriptor.size.height);
-                assert_eq!(
-                    descriptor.mip_level_count,
-                    size.max_element().ilog2() + 1,
-                    "{path} carries a full mip chain",
-                );
-                let held = descriptor.size.depth_or_array_layers as usize;
-                assert_eq!(held, slices, "{path}: its slices");
-                size
-            });
+            let sizes = [("diff", true), ("nor_gl", false), ("arm", false)]
+                .map(|(map, srgb)| size_of(maps, map, srgb, slices));
             assert_eq!(sizes, [sizes[0]; 3], "{maps}: the size of its three maps");
         }
+        let sheets = palette().sheets.iter().flat_map(|(_, sheet)| {
+            [("diff", true), ("nor_gl", false)]
+                .map(|(map, srgb)| size_of(&sheet.maps, map, srgb, 1))
+        });
+        let sizes: std::collections::BTreeSet<_> = sheets.map(|size| size.to_array()).collect();
+        assert!(sizes.len() == 1, "every sheet is cut alike: {sizes:?}");
     }
 
     /// The share of the kite `corners` (foot, right, tip, left; v down) that one level of `side` × `side`

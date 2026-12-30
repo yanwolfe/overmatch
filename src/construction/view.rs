@@ -3370,6 +3370,8 @@ pub(crate) mod tests {
                 arm: default(),
                 holes: shared_buffer.clone(),
                 twigs: None,
+                sheet_albedo: default(),
+                sheet_normal: default(),
                 pressed: shared_buffer,
                 terrain_shadow_field: None,
                 terrain_shadow: default(),

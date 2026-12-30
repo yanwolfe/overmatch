@@ -38,7 +38,7 @@ use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use crate::Layer;
 use crate::construction::breakage::{Breakage, Site};
 use crate::construction::view::{Shapes, joinery};
-use crate::construction_surface::{ConstructionMaterial, OwnSurface};
+use crate::construction_surface::{ConstructionMaterial, OwnSurface, Sheets};
 use crate::map::{InstanceRecord, MapManifest, Prototype};
 use crate::terrain_grid::HeightGrid;
 
@@ -137,6 +137,7 @@ pub(crate) struct ViewAssets<'a> {
     pub(crate) materials: &'a mut Assets<StandardMaterial>,
     pub(crate) glass: &'a mut Assets<joinery::GlassMaterial>,
     pub(crate) construction_materials: &'a mut Assets<ConstructionMaterial>,
+    pub(crate) images: &'a Assets<Image>,
     pub(crate) buffers: &'a mut Assets<bevy::render::storage::ShaderBuffer>,
     pub(crate) terrain_shadow: &'a crate::terrain_shadow::TerrainShadow,
 }
@@ -174,15 +175,23 @@ pub(crate) struct ScatterScene {
 }
 
 impl ScatterView {
-    fn new(meshes: &mut Assets<Mesh>, assets: &mut ViewAssets<'_>, manifest: &MapManifest) -> Self {
+    fn new(
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        assets: &mut ViewAssets<'_>,
+        manifest: &MapManifest,
+    ) -> Self {
         manifest.constructions.dress(&assets.root);
         let library = &manifest.prototypes;
+        let sheets = Sheets::load(assets.server, assets.loads, assets.images);
         let surface = crate::construction_surface::material(
             assets.server,
             assets.loads,
             assets.buffers,
             assets.terrain_shadow,
+            &sheets,
         );
+        commands.insert_resource(sheets);
         let brought: BTreeSet<&OwnSurface> = (manifest.constructions.kinds())
             .filter_map(|kind| kind.dressing().brings())
             .collect();
@@ -252,7 +261,7 @@ pub(crate) fn spawn(
     clearance::check(manifest, grid);
     let view = view_assets
         .as_mut()
-        .map(|assets| ScatterView::new(meshes, assets, manifest));
+        .map(|assets| ScatterView::new(commands, meshes, assets, manifest));
     let instances = resolve(&manifest.instances, &manifest.prototypes);
     let site = |placement: &Placement| {
         let Placement {
@@ -504,6 +513,7 @@ mod tests {
         let mut materials = Assets::<StandardMaterial>::default();
         let mut glass = Assets::<joinery::GlassMaterial>::default();
         let mut loads = crate::assets::PresentationLoads::default();
+        let images = Assets::<Image>::default();
         let world = app.world_mut();
         world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             world.resource_scope(
@@ -524,6 +534,7 @@ mod tests {
                                     materials: &mut materials,
                                     glass: &mut glass,
                                     construction_materials: &mut constructions,
+                                    images: &images,
                                     buffers: &mut buffers,
                                     terrain_shadow: &terrain_shadow,
                                 }),

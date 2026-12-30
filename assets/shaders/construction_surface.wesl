@@ -15,8 +15,8 @@
 // Otherwise bevy's own mesh vertex stage (`bevy_pbr/src/render/mesh.wesl`) for an unskinned,
 // unmorphed mesh, which a construction always is.
 //
-// ONE LAYER IS READ, WHATEVER THE FACE SHOWS. Where a coat has come off (`construction_coat.wesl`) or a hole
-// bares what is under it, the layer is chosen before the arrays are read, so a pixel costs three fetches. The
+// ONE LAYER OR SHEET IS READ, WHATEVER THE FACE SHOWS. Where a coat has come off (`construction_coat.wesl`) or a hole
+// bares what is under it, the layer is chosen before the arrays are read, so a pixel costs three fetches at most. The
 // choice is not uniform across a quad, so they are `textureSampleGrad` with the UV's gradients taken outside of
 // every branch. A hole is asked for after a bark's maps, whose derivatives a discard would break.
 //
@@ -56,6 +56,8 @@ import super::construction_bindings::{
     layer_albedo,
     layer_arm,
     layer_normal,
+    sheet_albedo,
+    sheet_normal,
     shown_of,
     surface,
     surface_sampler,
@@ -224,12 +226,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
 }
         let per_m = surface.layers[layer].per_m;
         let uv = in.uv * per_m;
-        let albedo = textureSampleGrad(
-            layer_albedo, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
-        let tangent_normal = textureSampleGrad(
-            layer_normal, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
-        let arm = textureSampleGrad(
-            layer_arm, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
+        var albedo: vec3<f32>;
+        var tangent_normal: vec3<f32>;
+        var arm: vec3<f32>;
+        if layer >= surface.sheets_from {
+            let sheet = layer - surface.sheets_from;
+            albedo = textureSampleGrad(
+                sheet_albedo, surface_sampler, uv, sheet, ddx * per_m, ddy * per_m).rgb;
+            tangent_normal = textureSampleGrad(
+                sheet_normal, surface_sampler, uv, sheet, ddx * per_m, ddy * per_m).rgb;
+            arm = vec3(1.0, surface.layers[layer].roughness, 0.0);
+        } else {
+            albedo = textureSampleGrad(
+                layer_albedo, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
+            tangent_normal = textureSampleGrad(
+                layer_normal, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
+            arm = textureSampleGrad(
+                layer_arm, surface_sampler, uv, layer, ddx * per_m, ddy * per_m).rgb;
+        }
         light *= surface.layers[layer].washes[number % WASHES].rgb;
         pbr_input.material.base_color = vec4(albedo * light, 1.0);
         let double_sided = (pbr_input.material.flags

@@ -5,7 +5,7 @@ import constants::MATERIAL_BIND_GROUP;
 // shader may declare a binding once. The hole table, the table of a pressed piece and the terrain shadow are
 // declared beside what reads them (`construction_holes.wesl`, `construction_pressed.wesl`, `terrain_shadow.wesl`).
 
-// The most layers there may be: `LAYERS_MAX` in `src/construction_surface.rs`.
+// The most layers and sheets there may be: `LAYERS_MAX` in `src/construction_surface.rs`.
 const LAYERS_MAX: u32 = 16u;
 
 // The colours of a layer: `WASHES` in `src/construction_surface.rs`.
@@ -17,6 +17,8 @@ struct LayerParams {
     per_m: f32,
     // 1 where it comes off the matter it is laid on (`construction_coat.wesl`).
     comes_off: u32,
+    // A sheet's, which brings no picture of it.
+    roughness: f32,
     // What its picture's linear albedo is multiplied by, one for a construction by its number.
     washes: array<vec4<f32>, WASHES>,
     // How a break in its matter is drawn: (mortar linear rgb, joint width m, zero without units), (courses
@@ -82,7 +84,9 @@ struct SurfaceParams {
     coat_damp: vec3<f32>,
     coat_plinth: vec3<f32>,
     coat_splash: vec3<f32>,
-    // The arrays' layers in their order; empty past the last.
+    // Where the sheets begin in `layers`.
+    sheets_from: u32,
+    // The arrays' layers in their order, then the sheets; empty past the last.
     layers: array<LayerParams, LAYERS_MAX>,
 }
 
@@ -94,10 +98,13 @@ struct SurfaceParams {
 // One channel of coverage, the picture of a kind that holds twigs, read by `construction_twigs.wesl`
 // alone.
 @group(MATERIAL_BIND_GROUP) @binding(106) var twig_picture: texture_2d<f32>;
+// The pictures made for props, a slice a sheet.
+@group(MATERIAL_BIND_GROUP) @binding(108) var sheet_albedo: texture_2d_array<f32>;
+@group(MATERIAL_BIND_GROUP) @binding(109) var sheet_normal: texture_2d_array<f32>;
 
 // What a face shows, out of UV1.x (`Shown` in `src/construction_surface.rs`).
 struct Shown {
-    // The layer on it, and that of the matter under it: one on a face without a coat.
+    // The layer or sheet on it, and that of the matter under it: one on a face without a coat.
     coat: u32,
     bare: u32,
     // At most one holds: a break in that matter, a kind's own bark, a kite of its twigs.

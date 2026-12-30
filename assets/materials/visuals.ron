@@ -24,6 +24,10 @@
 //   one is added, dropped or moved). The `tint` is what its picture's linear albedo is multiplied by; `washes`
 //   are eight colours over that, each house in one of them, or `None`; and what `comes_off` does so in patches,
 //   from the matter it is laid on (`assets/shaders/construction_coat.wesl`).
+// - `Sheet(..)`: a picture made for props, which any prop's part may wear by this name where its UVs lie on it:
+//   `<maps>_diff.ktx2` and `<maps>_nor_gl.ktx2`, cut by `scripts/encode-terrain-ktx2.sh <name>_sheet`. `side_m`
+//   is what one side of it covers, so that a UV is in metres as on a layer; `roughness` is one for all that is on
+//   it. The folder's `cc.txt` names its sources and licences.
 //
 // Every number carries its provenance (`src/provenance.rs`), and every colour too.
 (
@@ -248,6 +252,21 @@
             tint: ((1.75, 1.45, 0.92), Taste("material surface appearance: the picture is grey-green water reed; rye straw a winter old is gold under grey")),
             washes: None,
             comes_off: false,
+        )),
+        "chest_cloth": Sheet((
+            maps: "constructions/sheets/chest_cloth/chest_cloth",
+            side_m: (2.04, Derived("the root of the area of all the parts on it over the share of it they cover")),
+            roughness: (0.95, Taste("material surface appearance: homespun linen and wool")),
+        )),
+        "chest_wood": Sheet((
+            maps: "constructions/sheets/chest_wood/chest_wood",
+            side_m: (4.64, Derived("the root of the area of all the parts on it over the share of it they cover")),
+            roughness: (0.8, Taste("material surface appearance: oil paint gone dull, on boards")),
+        )),
+        "firewood": Sheet((
+            maps: "constructions/sheets/firewood/firewood",
+            side_m: (1.89, Derived("the root of the area of all the near parts on it over the share of it they would cover side by side")),
+            roughness: (0.9, Taste("material surface appearance: split wood and bark")),
         )),
         // Neither Poly Haven nor ambientCG carries a glass pack (their APIs, queried 2026-10-31), and
         // a vision block's glass has no relief to map.

@@ -216,6 +216,18 @@ pub(crate) fn required_map(
     encoding: MapEncoding,
     tiling: MapTiling,
 ) -> Handle<Image> {
+    load_map(asset_server, loads, path, encoding, tiling, default())
+}
+
+/// [`required_map`], held in the worlds that `kept` names.
+pub(crate) fn load_map(
+    asset_server: &AssetServer,
+    loads: &mut PresentationLoads,
+    path: &str,
+    encoding: MapEncoding,
+    tiling: MapTiling,
+    kept: bevy::asset::RenderAssetUsages,
+) -> Handle<Image> {
     use bevy::image::{ImageLoaderSettings, ImageSampler};
     let is_srgb = matches!(encoding, MapEncoding::Srgb);
     let sampler = surface_sampler(tiling);
@@ -224,6 +236,7 @@ pub(crate) fn required_map(
         .with_settings(move |settings: &mut ImageLoaderSettings| {
             settings.is_srgb = is_srgb;
             settings.sampler = ImageSampler::Descriptor(sampler.clone());
+            settings.asset_usage = kept;
         })
         .load(path.to_owned());
     loads.0.push((path.to_owned(), map.clone().untyped()));
@@ -425,6 +438,7 @@ pub(crate) fn spawn_environment(
                         materials: &mut materials,
                         glass: &mut glass,
                         construction_materials: &mut construction_materials,
+                        images: &images,
                         buffers,
                         terrain_shadow,
                     },
@@ -788,8 +802,13 @@ mod tests {
             let layers = &wall.extension;
             [&layers.albedo, &layers.normal, &layers.arm]
         });
+        let sheets = world.resource::<crate::construction_surface::Sheets>();
         let curve = &world.resource::<TonemappingLuts>().agx;
-        let worn = ground.into_iter().chain(walls).chain([curve]);
+        let worn = ground
+            .into_iter()
+            .chain(walls)
+            .chain(sheets.read())
+            .chain([curve]);
         let loads = &world.resource::<PresentationLoads>().0;
         for map in worn {
             assert!(

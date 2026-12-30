@@ -1181,7 +1181,8 @@ fn read_displays(
 /// silhouette deviation a simplified mesh may project to before the next-finer level has to be
 /// used. Lower is crisper and costs more triangles.
 ///
-/// [`LodPixelBudget`] carries the applied value; `geometry_lod` reads it.
+/// [`LodPixelBudget`] carries the applied value; `geometry_lod` reads it, and by it the pictures made for props
+/// go to the card with or without their finest levels (`construction_surface::sheets`).
 ///
 /// # Consumer contract
 ///

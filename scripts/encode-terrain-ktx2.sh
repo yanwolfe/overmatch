@@ -1,8 +1,9 @@
 #!/bin/sh
 # encode-terrain-ktx2.sh — re-encode the surface packs into the KTX2 files the game actually ships:
 # the played map's ground (`assets/maps/<id>/derived/ground_*.ktx2`), the constructions' surfaces
-# (`assets/constructions/surfaces/surfaces_*.ktx2`) and packs (`assets/constructions/<pack>/<pack>_*.ktx2`), the Garage's (`assets/garage/<pack>/<pack>_*.ktx2`) and the
-# trees' barks (`assets/trees/<kind>/bark_*.ktx2`).
+# (`assets/constructions/surfaces/surfaces_*.ktx2`), packs (`assets/constructions/<pack>/<pack>_*.ktx2`) and
+# props' sheets (`assets/constructions/sheets/<sheet>/<sheet>_*.ktx2`), the Garage's packs
+# (`assets/garage/<pack>/<pack>_*.ktx2`) and the trees' barks (`assets/trees/<kind>/bark_*.ktx2`).
 #
 # WHY KTX2 AND NOT PNG/JPG: bevy's PNG/JPG loaders produce a texture with ONE mip level. A ground
 # texture tiled every few metres, sampled at grazing angles across the whole horizon, then misses
@@ -12,12 +13,16 @@
 #
 # SOURCES stay OUT of the repo (they are lossless masters, ~200 MB): this script fetches them from
 # Poly Haven's CDN into $TERRAIN_SRC (default ~/Downloads/overmatch-terrain-src) and reuses
-# whatever is already there. Everything is CC0 — see each pack's `cc.txt` in the asset folder.
+# whatever is already there. Everything but some sheets is CC0 — see each pack's `cc.txt` in the asset folder.
 # A bark is a pack of our own, put together from such scans by the script that grows its kind, so it cannot
 # be fetched: copy its three masters into $TERRAIN_SRC from `trees/` in the repository overmatch-art, as
 # `<kind>_bark_{diff,nor_gl,rough}_2k.jpg`.
 #
-#   usage: scripts/encode-terrain-ktx2.sh [pack | ground | surfaces | <kind>_bark ...]   (default: all but the barks)
+# A sheet, a picture made for props, is our own too: copy its two from `props/` there, as
+# `<sheet>_sheet_{diff,nor_gl}_2k.png`, with a colour on every texel or the mips draw in what is bare.
+#
+#   usage: scripts/encode-terrain-ktx2.sh [pack | ground | surfaces | <kind>_bark | <sheet>_sheet ...]
+#          (default: all but the barks and the sheets)
 #   needs: basisu (brew install basis_universal), magick (only for 16-bit source normalization),
 #          python3 (reads the ground's packs from the played map's `surface.ron`, the surfaces' from
 #          `assets/materials/visuals.ron`), uv (evens a scan, draws a pack)
@@ -47,6 +52,10 @@
 #                                                 `scripts/visuals/log_ends.py`
 #   cloth, log_bark, straw              1024  2k  slices of the surfaces, each one scan of ambientCG (`AMBIENT`)
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
+#   <sheet>_sheet                       1024  2k  a `Sheet` of `assets/materials/visuals.ron`, colour and normals
+#
+# Every sheet is cut alike, because the game lays them all into two arrays
+# (`src/construction_surface/sheets.rs`).
 #
 # Every pack's albedo ships as Poly Haven's `diff`, and every pack as it was scanned but three kinds. One is
 # the wood that is too dark for its place (`LIFTED`). One is a ground pack whose `scan` is `Evened` in
@@ -108,6 +117,7 @@ for visual, look in ron.load(sys.argv[1])["visuals"].items():
 PY
 )"
 SURFACE_RES=1024
+SHEET_RES=1024
 
 # The packs cut as standalone maps, each as `pack:texels`: the scatter constructions' into
 # `assets/constructions/<pack>/`, the Garage's into `assets/garage/<pack>/`.
@@ -417,11 +427,25 @@ encode_bark() {
     echo "ktx2  ▸ $1 at $side — $(du -ch "$out"/bark_*.ktx2 | tail -1 | cut -f1)"
 }
 
+# One sheet of props: colour and normals.
+encode_sheet() {
+    sheet="${1%_sheet}"
+    out="assets/constructions/sheets/$sheet"
+    mkdir -p "$out"
+    for map in diff nor_gl; do
+        [ -f "$SRC/$1_${map}_2k.png" ] || { echo "copy $1_${map}_2k.png into $SRC first (above)" >&2; exit 1; }
+    done
+    encode albedo "$SHEET_RES" "$out/${sheet}_diff.ktx2" "$SRC/$1_diff_2k.png"
+    encode nor_gl "$SHEET_RES" "$out/${sheet}_nor_gl.ktx2" "$SRC/$1_nor_gl_2k.png"
+    echo "ktx2  ▸ $1 at ${SHEET_RES}² — $(du -ch "$out"/*.ktx2 | tail -1 | cut -f1)"
+}
+
 for target in $TARGETS; do
     case "$target" in
         ground) encode_ground ;;
         surfaces) encode_surfaces ;;
         *_bark) encode_bark "$target" ;;
+        *_sheet) encode_sheet "$target" ;;
         *)
             if size_in "$target" "$DRAWN_PACKS" >/dev/null; then
                 encode_drawn "$target"
