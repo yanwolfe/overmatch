@@ -272,6 +272,7 @@ jobs:
           python3 scripts/tank/test_build.py
           python3 scripts/tank/test_openness.py
           python3 scripts/tank/test_edges.py
+          python3 scripts/tank/test_plates.py
           python3 scripts/tank/test_asset_door.py
           python3 scripts/prop/test_prop.py
           sh scripts/hooks/test_pushed_assets.sh

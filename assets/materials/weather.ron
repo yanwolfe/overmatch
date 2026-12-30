@@ -5,9 +5,11 @@
 //   grime       soil rubbed into it, most in the hollows
 //   streaks     what rain has carried down the sides
 //   pale_edges  thin paint along every sharp edge, new tank or old
+//   plate_tones each plate a little lighter or darker than the next, and lighter toward its top, new or old
 (
     fading: (0.6, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
     grime: (0.6, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
     streaks: (0.9, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
     pale_edges: (0.7, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+    plate_tones: (0.7, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
 )

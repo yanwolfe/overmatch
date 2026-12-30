@@ -35,7 +35,7 @@ import bevy_pbr::render::{
 import super::contact::{open_toward, part_open, sky_at_rest, under_sky};
 import super::surface_noise::{grain_at, lost, noise_at, noise_level, surface_sampler};
 import super::tank_dirt::{dirtied, is_dirty, on_body, on_wheel, Face, Lies};
-import super::tank_edges::{to_edge, Edges, REACH};
+import super::tank_edges::{plate_of, row_of, to_edge, Edges, REACH};
 import super::tank_hits::{opened, struck_at};
 import super::tank_stripped::{stripped, Under};
 import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
@@ -409,15 +409,17 @@ fn fragment(
         if tag.frame == FRAME_TURRET {
             albedo = numbered(albedo, slot, p, n, dpx, dpy);
         }
+        let own = row_of(row.edges, triangle);
         var edge = REACH;
         if px < PALE_GONE {
-            edge = to_edge(row.edges, triangle, local.xyz);
+            edge = to_edge(row.edges, own, local.xyz);
         }
         let open = select(open_toward(sky, faces), TURNING_OPEN, turns);
         let spots = spots_at(rests, level);
         let painted = weathered(
             Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal), coats[slot].weather,
-            Rests(rests, faces, row.low, row.high, turns, open, edge, row.edges.handled), spots, px, level);
+            Rests(rests, faces, row.low, row.high, plate_of(own, row.body_y.w), turns, open, edge, row.edges.handled),
+            spots, px, level);
         albedo = painted.albedo;
         roughness = painted.roughness;
         let under = Under(coats[slot].primer, surface.steel.rgb, surface.steel.a, surface.steel_metallic);

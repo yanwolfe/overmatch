@@ -20,7 +20,7 @@ WHAT `build` DOES, IN ORDER
    Blender. A part that declares none is drawn whole at every distance;
 4. those appended to the candidate as additional mesh records, the rungs — the view artifact;
 5. that one's near triangles, welded by position — the sim artifact;
-6. the sharp edges near each triangle of the view artifact (`edges.py`);
+6. the sharp edges near each triangle of the view artifact, and the plate it belongs to (`edges.py`);
 7. how much of the sky each spot on and round the tank sees, one picture a year (`openness.py`), from
    the view artifact and the way the game says that year stands at rest;
 8. the certificate;
@@ -32,7 +32,7 @@ hashes AND every constructive law its certificate body must satisfy — the trac
 certified rung records STRIPPED held against the rebuilt candidate by the door's own
 section-by-section comparison, the sim artifact re-derived from the tracked view glb and compared
 byte for byte, `mesh_count` against the meshes the source actually produces, the far shapes the
-source declares, exported and measured again, against the ones that ship, the sharp edges against what
+source declares, exported and measured again, against the ones that ship, the edge table against what
 the view artifact needs, and each year's picture of the open sky against one made now. Those comparisons are the staleness check. It writes nothing.
 
 Exit is non-zero exactly when a stage refused.
@@ -75,6 +75,7 @@ FAR_SHAPES = os.path.join("scripts", "tank", "far_shapes.py")
 #: every tank trio when an entry moves.
 PIPELINE_SOURCES = (
     "build.py", "trio.py", "asset_door.py", "edges.py", "far_shapes.py", "glb_ktx2.py", "openness.py",
+    "plates.py",
     "../lod/measure.py", "../visuals/volume_ktx2.py", "../toolchain.py",
     "../encode-tank-ktx2.sh", "../serial-cargo", "../../.agents/blender/export_tank.py",
     # How a tank stands at rest, which each picture of the open sky is made from.
@@ -129,8 +130,8 @@ EDGES_STALE = Check(
     id="build.edges-stale",
     stage=Stage.DERIVATION,
     severity=Severity.ERROR,
-    law="a tank ships the sharp edges of its view artifact, each triangle's list true to the places it "
-        "is asked at",
+    law="a tank ships the sharp edges and the plates of its view artifact, each triangle's list true to "
+        "the places it is asked at and each triangle on its own plate",
 )
 
 

@@ -1716,7 +1716,7 @@ mod tests {
     /// What every surface of a kind of no part binds, with what it asked for.
     fn blank_kind(app: &App) -> (TankSurface, PresentationLoads) {
         let mut loads = PresentationLoads::default();
-        let edges = EdgeFile::parse(&[0; 16]).expect("a file of nothing");
+        let edges = EdgeFile::parse(&[0; 32]).expect("a file of nothing");
         let steel = VisualLibrary::shipped().under_paint();
         let world = app.world();
         let (coats, server) = (world.resource(), world.resource());

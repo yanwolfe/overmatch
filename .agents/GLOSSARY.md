@@ -203,7 +203,8 @@ _Avoid_: ambient occlusion map (that is a texture over a surface), contact shade
 
 **Edge table** (`<id>.edges.bin`):
 For each triangle of a tank's view artifact, the sharp edges near it, from which the shader takes how far a
-point is from the nearest. Made by the build.
+point is from the nearest, and the **plate** it belongs to: what a fitter would call one, whatever meshes it
+was modelled in. Made by the build.
 _Avoid_: curvature map (a baked picture, turned down), wear map (how worn a part is stands in `<id>.wear.ron`)
 
 **Contact shade**:
