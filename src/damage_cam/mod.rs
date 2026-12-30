@@ -60,17 +60,6 @@ pub enum ShotVerdict {
     NonPen,
 }
 
-/// How the pen cam frames a verdict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PenCamFrame {
-    /// The hull drawn see-through around the path inside it.
-    SeeThroughHull,
-    /// The struck plate cut along the path.
-    PlateSlice,
-    /// The tank from outside; a damaged component is tinted.
-    Outside,
-}
-
 /// One event of a shot's path, as the verdict reads it. Crossings and bounces are in path order;
 /// [`Self::Dosed`]'s place among them is not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,15 +110,6 @@ impl ShotVerdict {
         } else {
             Self::NonPen
         })
-    }
-
-    /// The frame the pen cam opens on for this verdict.
-    pub fn frame(self) -> PenCamFrame {
-        match self {
-            Self::Penetration => PenCamFrame::SeeThroughHull,
-            Self::NonPen => PenCamFrame::PlateSlice,
-            Self::Ricochet | Self::Damaged => PenCamFrame::Outside,
-        }
     }
 }
 

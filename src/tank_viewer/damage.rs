@@ -3,17 +3,19 @@
 //! aboard, each told at the mouse with its HP and what needs it ([`needs`]).
 //!
 //! A component is a volume of the sheet as the tank's own model draws it; a shell is the body a round meets in
-//! its place (`crate::tank::stowed`). A tank on view is whole; one in a battle is drawn as it stands ([`live`]).
+//! its place (`crate::tank::stowed`). A tank on view is whole; one in a battle, or in the picture of a hit, is drawn as it
+//! stands ([`live`]), and may be cut ([`cut`]).
 
 use std::collections::{BTreeSet, HashMap};
 
+use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfMaterialName;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 
 use super::landing::{Landing, VolumeMesh};
-use super::section::Faceless;
+use super::section::{self, Faceless, Faces};
 use super::{Drawn, Thing, Viewed, When, armour, look};
 use crate::bake::MeshGeometry;
 use crate::ballistics::box_classes::BoxClasses;
@@ -25,11 +27,13 @@ use crate::spec::{ComponentSpec, VolumeSpec};
 use crate::tank::loading::Racks;
 use crate::warm_up;
 
+mod cut;
 mod glass;
 mod live;
 mod needs;
 mod part;
 
+pub(crate) use cut::CutHull;
 pub(crate) use glass::Glass;
 pub(crate) use live::DrawnAsMet;
 pub(crate) use part::{PartLook, Standing};
@@ -157,6 +161,13 @@ impl Models {
         }
     }
 
+    /// Lay a specimen of `mesh` in each glass under `group`, for the warm-up.
+    fn show_glass(&self, commands: &mut Commands, group: Entity, mesh: &Handle<Mesh>) {
+        for glass in [&self.backing, &self.veil, &self.glass] {
+            warm_up::show(commands, group, mesh, glass);
+        }
+    }
+
     /// Spawn the pieces that draw `volume` of `block` beside it, `more` on each: of armour its backing, its veil and its
     /// glass, of a component itself, whole.
     fn draw<B: Bundle>(
@@ -206,6 +217,7 @@ pub(crate) fn damage_model(app: &mut App) {
     app.add_plugins((
         MaterialPlugin::<Glass>::default(),
         MaterialPlugin::<PartLook>::default(),
+        section::faces,
         live::plugin,
     ))
     .add_systems(Startup, forge)
@@ -319,6 +331,40 @@ fn lay(
     }
 }
 
+/// The share of its colour a hit's field keeps once the hit has played.
+pub(crate) fn fields_keep() -> f32 {
+    look::get().damage.fields_keep.0.0
+}
+
+/// For the warm-up of a view of its own, as the picture of a hit is: a damage model, whole and cut.
+#[derive(SystemParam)]
+pub(crate) struct DamageSpecimens<'w> {
+    models: Res<'w, Models>,
+    faces: Res<'w, Faces>,
+}
+
+impl DamageSpecimens<'_> {
+    /// Lay under `group` what a view of tanks whose meshes have the layouts of `tanks` draws of their damage models.
+    pub(crate) fn show(
+        &self,
+        commands: &mut Commands,
+        group: Entity,
+        tanks: &[Handle<Mesh>],
+        meshes: &mut Assets<Mesh>,
+    ) {
+        let (models, cut) = (&self.models, meshes.add(cut::layout()));
+        for mesh in tanks.iter().chain([&cut]) {
+            models.show_glass(commands, group, mesh);
+        }
+        let shell = meshes.add(super::inside::layout());
+        for mesh in tanks.iter().chain([&shell]) {
+            warm_up::show(commands, group, mesh, &models.module);
+        }
+        let (face, material) = section::face_specimen(&self.faces, meshes);
+        warm_up::show(commands, group, &face, &material);
+    }
+}
+
 /// The specimens for the warm-up: the glass over each layout of a tank's meshes, a component over those, a shell's and what
 /// a section leaves of them.
 fn show_specimens(
@@ -331,14 +377,12 @@ fn show_specimens(
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
     let whole = glbs.tank_layouts(&meshes);
     for mesh in &whole {
-        for glass in [&models.backing, &models.veil, &models.glass] {
-            warm_up::show(&mut commands, group, mesh, glass);
-        }
+        models.show_glass(&mut commands, group, mesh);
     }
     // On the Garage's stand a component casts.
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
     let shell = meshes.add(super::inside::layout());
-    let cut = super::section::layouts(&glbs, &mut meshes);
+    let cut = section::layouts(&glbs, &mut meshes);
     for mesh in whole.iter().chain([&shell]).chain(&cut) {
         warm_up::show(&mut commands, group, mesh, &models.module);
     }

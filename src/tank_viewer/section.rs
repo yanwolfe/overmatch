@@ -34,9 +34,10 @@ use crate::warm_up;
 mod cut;
 mod face;
 
-pub(super) use cut::CutPlane;
+pub(crate) use cut::CutPlane;
 use cut::{Face, Stays, Step};
-use face::{Faces, Worn};
+pub(super) use face::Faces;
+use face::Worn;
 
 /// Resolution: so far off the tank the plane stands before it comes in and once it is through, metres, so that
 /// no face of the tank lies in it.
@@ -49,7 +50,6 @@ pub(super) struct Sectioned;
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Plane>()
         .init_resource::<Cutting>()
-        .add_systems(Startup, face::forge)
         .add_observer(show_specimens)
         .add_systems(
             SpawnScene,
@@ -59,6 +59,11 @@ pub(super) fn plugin(app: &mut App) {
                 cut_up.after(lay).after(super::show).in_set(Sectioned),
             ),
         );
+}
+
+/// What a cut face is drawn in, on view and in a battle.
+pub(super) fn faces(app: &mut App) {
+    app.add_systems(Startup, face::forge);
 }
 
 /// The player moved the plane, a mesh has come, or the tank has gone.
@@ -169,15 +174,19 @@ fn lay(
     let Some((near, far)) = reach else {
         return; // The tank has not landed yet.
     };
-    let (across, up) = from.out().any_orthonormal_pair();
-    let lines = look::get().section.lines_per_metre.0.0;
     plane.set_if_neq(Plane {
         by: Some(CutPlane {
             out: *out,
             at: (far + CLEAR).lerp(near - CLEAR, depth),
         }),
-        lines: tank.rotation() * (across + up).normalize() * lines,
+        lines: tank.rotation() * lines(*from.out()),
     });
+}
+
+/// The way across the lines on the face of a cut that looks `out`, as long as there are lines to a metre.
+fn lines(out: Vec3) -> Vec3 {
+    let (across, up) = out.any_orthonormal_pair();
+    (across + up).normalize() * look::get().section.lines_per_metre.0.0
 }
 
 /// On a body the plane takes something of, in place of its own mesh.
@@ -529,6 +538,35 @@ pub(crate) fn put_back(body: &mut EntityCommands, whole: Handle<Mesh>) {
     body.insert((Mesh3d(whole), ViewVisibility::HIDDEN));
 }
 
+/// What `by` leaves of the closed `body` of `material`, which stands in the plane's own frame, and the face cut into it;
+/// `None` where it takes all of it.
+pub(super) fn through(body: Mesh, material: &str, by: CutPlane) -> Option<(Mesh, Option<Mesh>)> {
+    let places = (body.attribute(Mesh::ATTRIBUTE_POSITION))
+        .and_then(VertexAttributeValues::as_float3)
+        .expect("a drawn mesh has places");
+    let places: Vec<Vec3> = places.iter().copied().map(Vec3::from).collect();
+    let kept = match cut::cut(&body, &places, by) {
+        Stays::Whole => return Some((body, None)),
+        Stays::Nothing => return None,
+        Stays::Part(kept) => *kept,
+    };
+    // Between two bodies of one mesh the plane meets no steel.
+    let face = (!kept.rim.is_empty()).then(|| Face::within(&kept.rim, by));
+    let face = face.filter(|face| !face.triangles.is_empty()).map(|face| {
+        let over = face::over(Some(material));
+        face::mesh(&[face], by, over, Affine3A::IDENTITY, lines(by.out))
+    });
+    Some((kept.mesh, face))
+}
+
+/// One cut face and what it is drawn in, for the warm-up.
+pub(super) fn face_specimen(
+    faces: &Faces,
+    meshes: &mut Assets<Mesh>,
+) -> (Handle<Mesh>, Handle<StandardMaterial>) {
+    (meshes.add(face::specimen()), faces.of(None).material)
+}
+
 /// The specimens for the warm-up: a cut face, and what stays of each layout a tank's painted meshes have. All else that
 /// is cut keeps its layout.
 fn show_specimens(
@@ -539,8 +577,8 @@ fn show_specimens(
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    let face = meshes.add(face::specimen());
-    warm_up::show(&mut commands, group, &face, &faces.of(None).material);
+    let (face, material) = face_specimen(&faces, &mut meshes);
+    warm_up::show(&mut commands, group, &face, &material);
     for (authored, surface) in glbs.tank_body(&meshes) {
         if let Some(surface) = surface {
             let kept = numbered(&meshes, &authored.mesh);

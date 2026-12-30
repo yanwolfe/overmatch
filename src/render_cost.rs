@@ -55,9 +55,8 @@
 //!   `ui` hides every UI root, which removes the UI's extraction and drawing but not its layout. An
 //!   unknown name refuses startup, so a typo cannot read as a free feature. Never part of a shipped
 //!   measurement: the picture changes.
-//!   `inset_half`, `inset_masks`, `inset_bloom` price the pen cam corner's parts while it shows
-//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size (the mask views follow,
-//!   keyed by size), no mask cameras, no bloom on its camera.
+//!   `inset_half`, `inset_bloom` price the pen cam corner's parts while it shows
+//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size, no bloom on its camera.
 //!   `terrain_macro` skips the terrain shader's per-pixel macro tint and `terrain_layers` draws the
 //!   base pack only (skips the painted-layer loop), both through shader defs on the terrain
 //!   material (`terrain_blend::TerrainAblate`); the picture changes (flatter ground).
@@ -112,10 +111,8 @@ pub(crate) struct Ablate {
     terrain_casters: bool,
     construction_casters: bool,
     tank_casters: bool,
-    /// The pen cam inset's target at half size, its masks with it.
+    /// The pen cam inset's target at half size.
     pub(crate) inset_half: bool,
-    /// No mask cameras for the pen cam inset.
-    pub(crate) inset_masks: bool,
     inset_bloom: bool,
     /// The terrain shader's macro tint skipped (`TERRAIN_NO_MACRO`).
     terrain_macro: bool,
@@ -150,7 +147,6 @@ impl Ablate {
                 "construction-casters" => ablate.construction_casters = true,
                 "tank-casters" => ablate.tank_casters = true,
                 "inset_half" => ablate.inset_half = true,
-                "inset_masks" => ablate.inset_masks = true,
                 "inset_bloom" => ablate.inset_bloom = true,
                 "terrain_macro" => ablate.terrain_macro = true,
                 "terrain_layers" => ablate.terrain_layers = true,
@@ -210,7 +206,7 @@ impl std::fmt::Display for RenderControlError {
             Self::Ablation(value) => (
                 "SPIKE_ABLATE",
                 value,
-                "bloom, env_light, sky, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_masks, inset_bloom, terrain_macro or terrain_layers",
+                "bloom, env_light, sky, depth_prepass, ui, terrain-casters, construction-casters, tank-casters, inset_half, inset_bloom, terrain_macro or terrain_layers",
             ),
         };
         write!(f, "{name}={value:?}: expected {expected}")
@@ -868,8 +864,8 @@ mod tests {
         assert!(
             ablate.bloom && ablate.env_light && ablate.ui && ablate.sky && !ablate.depth_prepass
         );
-        let ablate = Ablate::parse("inset_half,inset_masks,inset_bloom").expect("inset levers");
-        assert!(ablate.inset_half && ablate.inset_masks && ablate.inset_bloom && !ablate.bloom);
+        let ablate = Ablate::parse("inset_half,inset_bloom").expect("inset levers");
+        assert!(ablate.inset_half && ablate.inset_bloom && !ablate.bloom);
         let terrain = Ablate::parse("terrain_macro")
             .expect("terrain lever")
             .terrain_ablate();

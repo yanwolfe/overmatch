@@ -587,9 +587,9 @@ pool: a crew station whose face lies wholly in knockout is knocked out; one whol
 shows a lost point and keeps its pool, short of the last half pool unit below `T_mid`, which
 converts to the whole pool; one wholly in nothing shows no lost point, though its pool keeps the
 dose. A box only partly inside a field takes that intensity over that part
-alone. Knockout takes the field teal and reduced the deep teal (`timeline::FIELD`, `FIELD_DIM`;
-relative luminance 0.50 and 0.12, DERIVED, so they part in every colour vision type), nothing no
-colour; neither is the state scale's red. Along a direction the intensity reaches mid at
+alone. Knockout takes the field's sand and reduced the dark one (`timeline::FIELD`, `FIELD_DIM`;
+relative luminance 0.83 and 0.23, DERIVED, so they part in every colour vision type), nothing no
+colour; neither has a hue, so what a field reached keeps its own colours behind it. Along a direction the intensity reaches mid at
 `sqrt(u s / (Ω T_mid))` and the floor `sqrt(T_mid / T_floor)` ≈ 5.5 times farther (DERIVED); s1's
 strongest direction (440 HP points per steradian) reaches mid at 1.73 m and the floor at 9.5 m,
 past every reach of the shipped records (3.6 m at most). A weak field falls to the floor before its
@@ -603,13 +603,13 @@ neighbouring tank or a construction, which the pen cam does not draw. Nine shipp
 such directions, 124 in all, drawn on to 5.6 m at most (MEASURED).
 
 A direction's strength is the field's law, read where the point lies
-(`src/damage_cam/pen_cam/look.rs`, `law`; the shader's `law`): `S` times the law's weight
+(`src/damage_cam/pen_cam/fields.rs`, `law`; the shader's `law`): `S` times the law's weight
 averaged over a window one stratum wide about the direction's depth `t = 1 − cos θ`, held to the
 support, `(t_hi − t_lo)/2 · share(a, b)/(b − a)`, `share` the law's closed-form share between the
 window's ends. At a stratum's centre the window is the stratum and the strength is the record's own
 `S f_k` (MEASURED over every shipped record: within 2.7·10⁻⁵ `S` in f32); between centres it runs
 continuously. The law's density read at a stratum's centre (`FieldDescriptor::weight_at`) is not
-the record's `f_k`: it lies up to 3.1·10⁻³ `S` off it (MEASURED), so the look takes the mean.
+the record's `f_k`: it lies up to 3.1·10⁻³ `S` off it (MEASURED), so the drawing takes the mean.
 
 The pen cam reads each field's reach from a **depth picture**
 (`src/damage_cam/pen_cam/picture.rs`): the struck tank's hard bodies, posed for the record, drawn
@@ -667,18 +667,20 @@ edge (DERIVED, the bilinear read; held over 6,000 seeded seams by
 at most a texel, under a pixel of the live target (DERIVED); MEASURED on the CPU read over 6,000
 random seams, the jog is at most 0.64 pitch.
 
-The fields draw as **one volume** (`assets/shaders/pen_cam_look.wgsl`, `visible`, `peak` and
+The fields draw as **one volume** (`assets/shaders/pen_cam_fields.wesl`, `visible`, `peak` and
 `strongest`) on the back faces of a box about every field's reach, coloured by **density**: a
 pixel takes the colour of the strongest band the search finds on its eye ray, at that band's one
-opacity (knockout 0.5, reduced 0.2; TUNED), knockout over reduced over nothing. A knockout core
+opacity (knockout 0.5, reduced 0.2; TUNED), knockout over reduced over nothing; once the hit has
+played both thin to the share the look keeps (`tank_viewer.ron`, `fields_keep`), so that what they
+reached shows through them. A knockout core
 reads inside its reduced shell, and a long run of the ray through a weak band never reads as dense
 as a short one through a strong band: no term depends on the ray's length inside a band. The
 ray's visible part starts at the camera's near plane and at nothing else, so a field's origin
 between the eye and that plane colours nothing, and an orthographic view with a negative near draws
-what lies between that plane and its camera's; it ends at its pixel's nearest scene surface in the
-part mask and at the cut. Its **peak**, the greatest summed intensity the search finds along it,
+what lies between that plane and its camera's; it ends at the nearest solid surface the view itself has
+drawn at the pixel (`src/scene_depth.rs`) and at the cut. Its **peak**, the greatest summed intensity the search finds along it,
 sets the colour. The search takes each field's point nearest its origin on its stretch; then each
-field's stretch in 64 equal steps, ends included, however short the part mask or the cut leaves it;
+field's stretch in 64 equal steps, ends included, however short a surface or the cut leaves it;
 then 8 golden-section steps about the best sample, one of its stretch's steps either side; it stops
 once the sum is past the mid's window, where the colour no longer changes. It skips no sample. A
 skip bounded by each field's greatest law weight over `r²` was not conservative: the law's f32
@@ -689,7 +691,7 @@ instrument resolves: paired medians of +0.48, −0.71, −2.22 and +0.76 ms a fr
 frames, −0.12 ms their median (MEASURED, s14's glass frame at 4.5 s, 1920×1080, against the search
 that skipped). Each band's edge fades in density, never in thickness: its presence is a smoothstep
 in its held level, `log2` of the peak held to half an octave either side of its threshold, over one
-pixel's change of that held level, as the painting's edges fade.
+pixel's change of that held level.
 
 How wide that fade runs on screen is a local estimate, not a promise. For an isolated field of one
 strength in every direction, under parallel eye rays and with a peak no clip moves, the peak falls
@@ -699,7 +701,7 @@ and half an octave either side holds a whole pixel's change from `n ≥ 2√2/ln
 nearer, the level leaves the window within a pixel and the edge is harder. Holding the level
 narrows the fade as well: radial samples 4.1 and 3.1 px out differ by 0.807 octave, but by 0.5
 once held where the outer lies on the threshold (DERIVED). A field whose strength turns with
-direction, a support's edge, a front, the part mask, the cut or a shadow sets an edge the `1/d²`
+direction, a support's edge, a front, a surface, the cut or a shadow sets an edge the `1/d²`
 law does not describe, and the fade there follows that edge's own change across the pixel.
 
 The search never overstates: each sample is the sum where it lies, so a shadow it steps over
@@ -730,42 +732,31 @@ search still skipped samples by the bound above, which left 241 at 64 steps):
 | 96 equal steps a stretch | 150 |
 | 384 equal steps along the whole ray | 169 |
 
-Steps of a fixed length stair-step a band's edge wherever it crosses a short stretch (a clip of
-the part mask, a chord near a ball's rim): they cross it in one or two, read its ends alone and
+Steps of a fixed length stair-step a band's edge wherever it crosses a short stretch (a clip by
+a surface, a chord near a ball's rim): they cross it in one or two, read its ends alone and
 step over the lit sliver between shadows there. Colouring by thickness drew the same stairs
 (MEASURED, s14's glass frame at 7680×4320).
 
-The fields are also **painted** on the components' surfaces (a playtest fork,
-`.agents/scratch/playtest-forks/field-footprints.md`): a point takes the band of the summed
-intensity there, at opacity 0.6 (TUNED), its band edges a pixel wide, by the rule its
-component's role gives. A hard component (every role but crew) is painted where a field meets
-it: on a face turned to the field's origin, on the support, inside the front, within each
-texel's reach, its tolerance and 1 cm (TUNED), and within the field's longest recorded reach and
-that 1 cm, where the volume ends. A crew station, a witness (ADR-0040), is painted
-wherever its surface lies inside a field, the volume's own test, whichever way the face turns, so
-its far faces read the field it stands in. The hull glass and every surface no component claims
-are never painted. The glass, victim and outside frames paint. The slice does not, nor does the
-x-ray, whose parts wear their own state in colours that a second one would cover. Mechanism and entry points:
-`src/damage_cam/pen_cam/look.rs`, module doc. The calibration stays provisional until the
-scenarios re-recorded under the ball are seen (owner, 2026-10-23, night).
+A field is drawn as its volume alone and paints no surface it meets (settled, #619:
+`.agents/scratch/playtest-forks/field-footprints.md`): the components wear their state in colours that a
+band over them would cover. Mechanism and entry points: `src/damage_cam/pen_cam/fields.rs`, module doc.
+The calibration stays provisional until the scenarios re-recorded under the ball are seen (owner,
+2026-10-23, night).
 
-**Draw order.** Every view that draws the tank's body as a look of the pen cam's own (the corner's
-glass frames, the kill cam's lesson, the slice) draws the body, the main armour, external armour and
-detail, behind everything else. The scene, the components with their state fills and outlines, the
-round's own model and the fields' volume, is ordered by depth among itself: a component or the
-round in front of a field hides it, a field in front of either blends over it. The volume blends
-one colour a pixel, its strongest band's, over what lies behind it. The fields'
-painting lies on a component's own surface (its mesh's, its state fill's), so it is ordered as the
-component is. The round keeps its own materials and is drawn whole, in the slice too. The fields'
-depth pictures are drawn off screen, once per record and screen size, read only once their drawing
-has been submitted, and take no part in the order. Each layer is one surface deep. Every depth the
-order compares is the eye depth, one convention in both projections: the distance from the eye in
-perspective, the distance along the camera's forward in orthographic. The outside view (a damaged
-tank seen whole) keeps the body in front and the volume unbounded. The x-ray (X) draws the record over
-the tank viewer's damage model on the battlefield (`tank_viewer::DrawnAsMet`): a field ends at the
-depth the player's camera has drawn, so a part and anything of the world in front of it hide it, and
-it is drawn before the armour's glass, which lies over it. The trail and the rings are
-outside the order. Mechanism and entry points: `src/damage_cam/pen_cam/look.rs`, module doc.
+**The tank, and the draw order.** Every view but a bounce's shows the struck tank as the tank viewer's
+damage model (`tank_viewer::DrawnAsMet`), the x-ray (X) on the live tank, the corner and the kill cam's
+lesson on a copy posed as the record says: the armour as glass, each component solid in its own colours as
+it stands at the moment. The slice's armour is cut by its plane, the cut face opaque, and what stands
+before the plane is left out. A bounce shows the tank as built, from
+outside. The components, the cut faces, the round's own model and a burst's pieces are ordered by depth;
+a field ends at the depth its view has drawn, so whatever solid stands in front of it hides it, and it
+is drawn before the armour's glass, which lies over it. The volume blends one colour a pixel, its strongest
+band's, over what lies behind it. The round is drawn whole, in the slice too. The fields' depth pictures are
+drawn off screen, once per record and screen size, read only once their drawing has been submitted, and take
+no part in the order. Every depth the order compares is the eye depth, one convention in both projections:
+the distance from the eye in perspective, the distance along the camera's forward in orthographic. The trail
+and the rings are outside the order. Mechanism and entry points: `src/damage_cam/pen_cam/stage.rs`, module
+doc.
 
 **Data.** The axis rule, `N` and the cone's emitted-HP-per-joule unit live in
 `assets/ballistics/spall_cone.ron`, parsed and validated while the app is built (ADR-0014: built from data, synchronously). A cone's ratio is

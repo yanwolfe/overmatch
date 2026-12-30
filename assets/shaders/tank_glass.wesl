@@ -17,7 +17,10 @@ struct Tint {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(in.world_normal);
-    let square = abs(dot(normal, normalize(view.world_position - in.world_position.xyz)));
+    // An orthographic eye's rays are all alike.
+    let is_orthographic = view.clip_from_view[3][3] == 1.0;
+    let to_eye = select(view.world_position - in.world_position.xyz, view.world_from_view[2].xyz, is_orthographic);
+    let square = abs(dot(normal, normalize(to_eye)));
     let hides = tint.colour.w + tint.edge.x * pow(saturate(1.0 - square), tint.edge.y);
     return vec4(tint.colour.rgb * mix(tint.edge.z, 1.0, abs(normal.y)), saturate(hides));
 }

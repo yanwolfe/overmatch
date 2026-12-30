@@ -349,7 +349,7 @@ fn log_run(victim: Res<Victim>, time: Res<Time<Real>>, mut running: Local<bool>)
     *running = now;
 }
 
-/// Hand the camera back on the player's own profile, the lesson's mask owner gone, if the kill cam
+/// Hand the camera back on the player's own profile, the lesson's viewer no more, if the kill cam
 /// holds it.
 fn release(
     captive: &mut CameraCaptive,
@@ -649,6 +649,7 @@ pub(super) fn drive(
             rig.exhibits.0.push(Exhibit {
                 plan,
                 stance: report.stance.clone(),
+                cut: None,
             });
         }
         info!(

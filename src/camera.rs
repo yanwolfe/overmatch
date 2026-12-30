@@ -15,7 +15,7 @@
 //! * a captor, while [`CameraCaptive`] holds (the kill cam's lesson and killer beats): its writer
 //!   runs in [`CaptiveCameraPlaced`] and all three of the player's stand aside.
 //!
-//! Every writer's edges, which anything copying the camera (the pen cam's mask cameras) relies on:
+//! Every writer's edges, which anything reading the camera in the frame relies on:
 //!
 //! * a pose written as `Transform` runs after `PhysicsSystems::Writeback` (it reads the tank's
 //!   pose) and before `TransformSystems::Propagate`; the gunner's, written as `GlobalTransform`
@@ -25,9 +25,6 @@
 //! * a profile ([`CameraProfile`](crate::render_policy::CameraProfile)) is resolved into
 //!   `RenderLayers` after [`CaptiveCameraPlaced`] (`render_policy`), so a captor's profile draws on
 //!   the frame it is set.
-//!
-//! The copiers order after all three sets: `look::follow_lens` before `CameraUpdateSystems`,
-//! `look::follow_pose` before `UpdateFrusta`.
 
 use std::sync::Arc;
 

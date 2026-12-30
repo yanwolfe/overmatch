@@ -23,12 +23,12 @@
 //!   waiting on its impact, is dropped; of several presented together only the newest opens.
 //! * **What it draws.** The struck tank's stage view, of the tank the record names, under
 //!   the record's plan over that tank's shapes ([`TankShapes`]); a component the
-//!   shooter's projection does not list is the base layout, untinted.
+//!   shooter's projection does not list stands whole.
 //! * **Teardown.** The slot's entities exist from an arrival until the slot closes with nothing
 //!   queued, a new life of that combatant (a tank's knockout or absence ends one; a free
 //!   shooter's never ends), a change of the corner setting, or a [`CloseCorner`] (the network
-//!   client's disconnect). Every one goes at once ([`Rig::teardown`]): the cameras, lights, stage
-//!   view, UI and the images they own; the corner's mask set follows a frame later (`look::own`).
+//!   client's disconnect). Every one goes at once ([`Rig::teardown`]): the camera, lights, stage
+//!   view, UI and the images they own.
 //!
 //! No input reaches the corner. While the player's tank is knocked out the slot holds nothing and
 //! its rig is the kill cam's ([`killcam`]); a player firing as a free shooter has no kill cam.
@@ -46,7 +46,6 @@ pub(crate) use self::killcam::{GameDeathScreen, KillCamGate, KillCamGateSet};
 pub(crate) use self::xray::scripted_xray_plugin;
 pub(crate) use self::xray::{XRay, XRaySubject};
 use super::hud::{self, CornerImages, Glyphs};
-use super::look;
 use super::picture::RecordAtlas;
 use super::plan::Plan;
 use super::stage::{self, Stage};
@@ -106,7 +105,6 @@ fn wire(app: &mut App) {
                 (view::prepare_stage, view::pose_stage, hud::layout)
                     .chain()
                     .run_if(resource_exists::<StageView>),
-                look::own,
                 hud::detail,
                 super::present().run_if(resource_exists::<StageView>),
                 // The x-ray reads this frame's kill cam run, so after its drive.
@@ -253,8 +251,7 @@ impl Slot {
     }
 }
 
-/// The corner's entities and the presentation resources they feed. The corner's mask set is not
-/// among them: `look::own` releases it once the corner no longer shows a frame that needs one.
+/// The corner's entities and the presentation resources they feed.
 #[derive(SystemParam)]
 pub(crate) struct Rig<'w, 's> {
     commands: Commands<'w, 's>,
@@ -282,7 +279,7 @@ impl Rig<'_, '_> {
     fn ready(&mut self, state: &mut Slot, vehicle: &str) -> bool {
         if !state.rigged {
             *self.stage = Stage::default();
-            stage::spawn_inset(&mut self.commands, &mut self.images, &mut self.stage);
+            stage::spawn_inset(&mut self.commands, &mut self.images);
             hud::spawn_corner(&mut self.commands, &mut self.images);
             state.rigged = true;
         }
@@ -446,12 +443,17 @@ fn drive(
         if floor.is_some_and(|floor| recency < floor) {
             continue;
         }
-        let shapes = TankShapes::met(rig.kind(&vehicle), &entry.report);
+        let tank = rig.kind(&vehicle);
+        let shapes = TankShapes::met(tank, &entry.report);
+        let stance = entry.report.stance.clone();
         let mut plan = Plan::new(&entry.report, &shapes);
+        let cut = (plan.kind == CornerKind::Slice)
+            .then(|| stage::Cut::begin(tank, &plan, &stance, &shapes));
         rig.pictures.share(recency.key, &mut plan);
         let exhibit = Exhibit {
-            stance: entry.report.stance.clone(),
+            stance,
             plan: Arc::new(plan),
+            cut,
         };
         let now = state.clock(&time);
         state.serials += 1;
@@ -544,7 +546,7 @@ mod tests {
     use crate::command::Bindings;
     use crate::damage_cam::PenetrationReport;
     use crate::damage_cam::delivery::tests::{SHOOTER, STRUCK, recorded, report, vocabulary};
-    use crate::damage_cam::pen_cam::look::{LookMaterial, Masks};
+    use crate::damage_cam::pen_cam::fields::FieldsMaterial;
     use crate::damage_cam::pen_cam::stage::StageCamera;
     use crate::damage_cam::wire::{BuiltExplanation, ShotVocabulary};
     use crate::tank_viewer::{DrawnAsMet, Standing};
@@ -587,9 +589,7 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
             .init_asset::<super::super::material::GlowMaterial>()
-            .init_asset::<super::super::material::OutlineMaterial>()
-            .init_asset::<super::super::material::SliceMaterial>()
-            .init_asset::<super::super::look::LookMaterial>()
+            .init_asset::<FieldsMaterial>()
             .init_resource::<Time>()
             .init_resource::<Time<Real>>()
             .init_resource::<ShotExplanations>()
@@ -681,17 +681,19 @@ mod tests {
             return;
         }
         commands.entity(staged.root).with_children(|scene| {
-            scene.spawn((Name::new(view::HULL_NODE), Transform::IDENTITY));
+            scene.spawn((
+                Name::new(crate::damage_cam::shapes::HULL_NODE),
+                Transform::IDENTITY,
+            ));
             for name in staged.kind.sheet().articulated_nodes() {
                 scene.spawn((Name::new(name.to_owned()), Transform::IDENTITY));
             }
         });
     }
 
-    /// How long `report`'s corner runs in its verdict's frame ([`stage::pace`]); a component's
-    /// shape never times a record, so no tank's shapes are needed.
+    /// How long `report`'s corner runs in its verdict's frame ([`stage::pace`]).
     fn corner_length(report: &PenetrationReport) -> f32 {
-        let plan = Plan::new(report, &crate::damage_cam::shapes::TankShapes::default());
+        let plan = Plan::new(report, &super::super::plan::tests::shapes(report));
         stage::pace(&plan, plan.kind).duration
     }
 
@@ -1064,7 +1066,7 @@ mod tests {
     }
 
     /// Closing the corner of every frame, by its end or by a disconnect, leaves bevy's shared
-    /// default image stored: a frame without masks owns no image to remove.
+    /// default image stored: every material without an image of its own reads it.
     #[test]
     fn closing_the_corner_keeps_the_shared_default_image() {
         for name in ["s1_through_crew", "s2_stopped_mantlet", "s3_ricochet"] {
@@ -1357,16 +1359,15 @@ mod tests {
 
     /// How `component` of `tank` is drawn.
     fn stands(app: &App, tank: Entity, component: &str) -> Option<Standing> {
-        let DrawnAsMet(standings) = app.world().get(tank).expect("the x-ray draws it");
-        standings.get(component).copied()
+        let met: &DrawnAsMet = app.world().get(tank).expect("the x-ray draws it");
+        met.standings.get(component).copied()
     }
 
-    /// The x-ray's footprint: its elements, the viewer with a mask set, images and look materials
-    /// stored, and every entity but the resources'.
-    fn xray_census(app: &mut App) -> (usize, Option<Entity>, usize, usize, usize) {
-        let viewer = app.world().resource::<Masks>().viewer();
+    /// The x-ray's footprint: its elements, images and field volumes stored, and every entity but the
+    /// resources'.
+    fn xray_census(app: &mut App) -> (usize, usize, usize, usize) {
         let images = app.world().resource::<Assets<Image>>().len();
-        let looks = app.world().resource::<Assets<LookMaterial>>().len();
+        let volumes = app.world().resource::<Assets<FieldsMaterial>>().len();
         let world = app.world_mut();
         let items = world
             .query_filtered::<(), With<xray::XRayItem>>()
@@ -1376,11 +1377,11 @@ mod tests {
             .query_filtered::<(), Without<bevy::ecs::resource::IsResource>>()
             .iter(world)
             .count();
-        (items, viewer, images, looks, all)
+        (items, images, volumes, all)
     }
 
     /// X draws the player's live tank as its damage model and no other tank, the record's elements
-    /// under the live hull, and gives no camera a mask set. The player relies on it: X on another's
+    /// under the live hull. The player relies on it: X on another's
     /// tank shows them what they may not see. Mutant: every tank, or one that is nobody's.
     #[test]
     fn x_draws_the_players_own_tank_alone_as_its_damage_model() {
@@ -1397,7 +1398,6 @@ mod tests {
         run(&mut app, 0.2);
         assert!(app.world().resource::<XRay>().on);
         assert_eq!(drawn_as_met(&mut app), [player]);
-        assert_eq!(xray_census(&mut app).1, None, "no mask set");
         let world = app.world_mut();
         let mut items = world.query_filtered::<&ChildOf, With<xray::XRayItem>>();
         assert!(items.iter(world).len() > 0, "the record's elements");
@@ -1405,7 +1405,7 @@ mod tests {
     }
 
     /// Every deactivation — the key, a knockout, the gunner's optic, the tank gone — ends the damage
-    /// model and leaves nothing of the x-ray: no element, no image and no look material beyond what
+    /// model and leaves nothing of the x-ray: no element, no image and no field volume beyond what
     /// stood before.
     #[test]
     fn every_deactivation_leaves_nothing_of_the_xray() {
@@ -1432,16 +1432,16 @@ mod tests {
                     app.insert_resource(crate::sight::SightMode::Gunner);
                 }
                 _ => {
-                    let stood = xray_census(&mut app).4;
+                    let stood = xray_census(&mut app).3;
                     app.world_mut().despawn(player);
                     // The x-ray's own went with the tank; the rest is the tank's.
-                    gone = stood - xray_census(&mut app).4 - items;
+                    gone = stood - xray_census(&mut app).3 - items;
                 }
             }
             run(&mut app, 0.2);
             assert!(drawn_as_met(&mut app).is_empty(), "{ending}");
             let mut left = before;
-            left.4 -= gone;
+            left.3 -= gone;
             assert_eq!(xray_census(&mut app), left, "{ending}");
             assert!(app.world().resource::<XRay>().on == (ending != "key"));
         }
@@ -1542,15 +1542,15 @@ mod tests {
             assert!(jobs.queued() <= 1, "the record rendered twice");
             jobs.submit_all();
             let mut volumes = app.world_mut().query_filtered::<
-                (&MeshMaterial3d<LookMaterial>, Has<xray::XRayItem>),
+                (&MeshMaterial3d<FieldsMaterial>, Has<xray::XRayItem>),
                 With<stage::FieldVolume>,
             >();
             let world = app.world();
-            let looks = world.resource::<Assets<LookMaterial>>();
+            let stored = world.resource::<Assets<FieldsMaterial>>();
             let atlases: Vec<_> = volumes
                 .iter(world)
                 .filter_map(|(m, in_xray)| {
-                    Some((in_xray, looks.get(&m.0)?.pictures.as_ref()?.id()))
+                    Some((in_xray, stored.get(&m.0)?.pictures.as_ref()?.id()))
                 })
                 .collect();
             if atlases.iter().any(|(x, _)| *x) && atlases.iter().any(|(x, _)| !*x) {
@@ -1565,27 +1565,6 @@ mod tests {
             together > 0,
             "the corner and the x-ray never drew the record together"
         );
-    }
-
-    /// The game's damage-model view reads mask depths directly; a tone-mapping pass
-    /// would transform those values before the look shader samples them.
-    #[test]
-    fn mask_depth_cameras_bypass_tonemapping() {
-        use super::super::look::MaskCamera;
-        use bevy::core_pipeline::tonemapping::Tonemapping;
-
-        let (mut app, ..) = world_xray_app();
-        let (shooter, _, vocabulary, report) = explained("s1_through_crew", 1200);
-        stage_ready(&mut app, &report);
-        let kind = CornerKind::of(report.impact.verdict);
-        assert!(look::body_behind(kind), "fixture data: it needs masks");
-        receive(&mut app, shooter, &vocabulary);
-        run(&mut app, 0.5 * corner_length(&report));
-        let world = app.world_mut();
-        let mut cameras = world.query_filtered::<&Tonemapping, With<MaskCamera>>();
-        let modes: Vec<_> = cameras.iter(world).copied().collect();
-        assert_eq!(modes.len(), 2, "the corner owns both depth masks");
-        assert!(modes.iter().all(|mode| *mode == Tonemapping::None));
     }
 
     /// `name`'s record of another tank's round striking the player's first life: the player's
@@ -1645,9 +1624,9 @@ mod tests {
         let plan = app.world().resource::<xray::XRayState>().plan();
         let plan = plan.expect("built");
         assert!(plan.line.points.len() < 2 && plan.cones.is_empty());
-        let DrawnAsMet(standings) = app.world().get(player).unwrap();
-        assert_eq!(standings.len(), modelled().count());
-        let mut all = standings.values();
+        let met: &DrawnAsMet = app.world().get(player).unwrap();
+        assert_eq!(met.standings.len(), modelled().count());
+        let mut all = met.standings.values();
         assert!(all.all(|standing| *standing == Standing::Whole));
         let reduced = reduce(&mut app, None);
         step(&mut app);
@@ -1680,7 +1659,7 @@ mod tests {
             .iter()
             .map(|(_, _, pipeline)| pipeline.material)
             .collect();
-        assert_eq!(materials.len(), 2, "the look and the glow: {materials:?}");
+        assert_eq!(materials.len(), 2, "the fields and the glow: {materials:?}");
     }
 
     /// A record plays once, from the moment it first shows: a record that lands while the x-ray is

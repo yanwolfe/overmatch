@@ -5,12 +5,7 @@
 //! path nose first with a thin trail behind it, a ring where it crossed each plate or glanced off a
 //! face, the record's fields (each spall cone, and a burst's) as one translucent volume in the
 //! potency bands of their summed intensity, bounded where their directions stopped
-//! ([`look::volume`], and by the plane in the slice) and painted on the components' surfaces by
-//! each component's role ([`look::Footprint`]; never the hull glass or the slice), and each
-//! component's real mesh on the state
-//! scale ([`look::component`]): filled red from the bottom up to the share of its whole HP pool
-//! gone, rising at its reach time from its state before the shot to its state after it, one
-//! knocked out charcoal and hatched.
+//! ([`fields::volume`], and by the plane in the slice).
 //! The shell rests where the record ends; a round the record has leave the tank runs on past the
 //! path's last node along its last leg for the rest of the play ([`shell_share`]). A round that
 //! bursts breaks up at the burst's record time: only a ring's nose piece flies on, the model
@@ -24,40 +19,42 @@
 //! Rebuilt when the corner's record or frame changes; animated every frame from the corner's clock
 //! alone, so a scrub lands on the same picture.
 //!
-//! Frames: the see-through hull (the base look, [`look`], in the corner and in the kill cam's
-//! lesson alike), the plate slice (the tank's own materials, everything on the eye's side of a
-//! vertical plane through the chord dissolved away), and the outside view (the tank as built).
+//! Frames: a ricochet shows the tank as built, from outside. Every other shows it as its damage
+//! model, as the x-ray and the garage do (`crate::tank_viewer`): the armour glass, each component as
+//! it stands at the moment, from its state before the shot to its state after it as the picture
+//! reaches it ([`standing`]). In the plate slice the armour is cut by a vertical plane through the
+//! chord ([`Cut`]). A damaged frame is no outside view: what the shot reduced lies behind the plate.
 //!
-//! [`spawn_glass`] is the entry point that draws a record over a tank: it takes the tank's hull
-//! entity (whose frame is the record's) and the tank's own meshes of the components the record
-//! names ([`component_meshes`]), and spawns every record element under them, tagged for their
-//! owner; [`spawn_record`] alone draws it over a tank that another draws. [`Playing`] plays them
-//! from a clock: the corner's here ([`animate`]), the x-ray's in the game.
+//! [`spawn_record`] draws a record over a tank that another draws: under an entity whose frame is
+//! the record's, tagged for its owner. [`Playing`] plays it from a clock: the corner's here
+//! ([`animate`]), the x-ray's in the game.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bevy::camera::ScalingMode;
-use bevy::camera::{Hdr, RenderTarget};
-use bevy::ecs::query::QueryFilter;
+use bevy::camera::{CameraOutputMode, Hdr, RenderTarget};
 use bevy::ecs::system::SystemParam;
-use bevy::mesh::VertexAttributeValues;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
-use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
-use super::look::{self, FieldPrint, Footprint, Layer, LookMaterial, MaskSet, Masks, Stand};
-use super::material::{GlowMaterial, OutlineMaterial, SliceCut, SliceMaterial, SliceParams};
+use super::fields::{self, FieldPrint, FieldsMaterial};
+use super::material::GlowMaterial;
 use super::picture::{PictureDetail, PictureJobs, Pictures, ViewPictures};
 use super::plan::{BoxPlan, BurstPlan, Plan, Reach};
-use super::potency::Potency;
 use super::timeline::{self, CornerKind};
-use super::view::{Proxy, StageView, StowedMesh, ViewMesh};
-use super::{Corner, CornerRig, Exhibits, Knobs, WorldViewer};
-use crate::damage_cam::Role;
+use super::view::StageView;
+use super::{Corner, CornerRig, Exhibits, Knobs};
+use crate::damage_cam::Stance;
+use crate::damage_cam::shapes::TankShapes;
+use crate::kind::Kind;
 use crate::render_policy::{CameraProfile, LightProfile, VisualScope};
 use crate::rounds::BodyModel;
-use crate::tank_viewer::Standing;
+use crate::scene_depth::MainPassDepth;
+use crate::spec::VolumeSpec;
+use crate::tank_viewer::{CutHull, CutPlane, DrawnAsMet, Standing, fields_keep};
 
 /// The corner's clear colour.
 const BACKGROUND: Color = Color::srgb_u8(0x0F, 0x13, 0x18);
@@ -81,8 +78,6 @@ const FRAME_CALIBRES: f32 = 80.0;
 /// glow.
 const RING_THICKNESS: f32 = 0.12;
 const RING_GLOW: f32 = 2.0;
-/// The slice's cut face.
-const CUT: Color = Color::srgb_u8(0xC8, 0xCD, 0xD3);
 /// The corner camera's vertical field (deg) in perspective.
 const CORNER_FOV_DEG: f32 = 30.0;
 /// The outside view frames this much of each leg either side of the contact (m). This and every
@@ -118,14 +113,13 @@ pub struct StageCamera;
 #[derive(Component)]
 pub(super) struct StageShell;
 
-/// A piece of the round's burst, riding direction `ray` of the burst's field, cone `cone`. `cut`
-/// is the slice plane (unit normal toward the eye, a point on it): the piece is never drawn on the
-/// eye's side, where the slice cuts the field away.
+/// A piece of the round's burst, riding direction `ray` of the burst's field, cone `cone`. It is
+/// never drawn where `cut`, the slice's plane, takes the field away.
 #[derive(Component)]
 pub(super) struct Piece {
     cone: usize,
     ray: usize,
-    cut: Option<(Vec3, Vec3)>,
+    cut: Option<CutPlane>,
 }
 
 /// Everything [`rebuild`] spawns for one record.
@@ -147,57 +141,33 @@ pub(super) struct MarkItem {
     at_arc: f32,
 }
 
-/// The record's fields' one volume, on the box about their reach ([`look::field_bounds`]).
+/// The record's fields' one volume, on the box about their reach ([`fields::bounds`]).
 #[derive(Component)]
 pub(super) struct FieldVolume;
 
-/// A copy of one mesh of component `index` of the plan, over the tank's own, tinted by its dose.
-#[derive(Component)]
-pub(super) struct BoxTint {
-    index: usize,
+/// What a slice takes of the struck tank: its armour and running gear cut by the plane, and the
+/// components and shells that stand before it, by name. Nothing else is cut open.
+#[derive(Clone)]
+pub struct Cut {
+    plane: CutPlane,
+    hull: Arc<CutHull>,
+    away: HashSet<String>,
 }
 
-/// A [`BoxTint`] as [`Playing::fills`] plays it: the mesh it covers and is a child of, the one
-/// material it is drawn in, its outline's or its fill's, and whether it shows.
-type Tint = (
-    &'static BoxTint,
-    &'static Mesh3d,
-    &'static ChildOf,
-    Option<&'static MeshMaterial3d<OutlineMaterial>>,
-    Option<&'static MeshMaterial3d<LookMaterial>>,
-    &'static mut Visibility,
-);
-
-/// One of a tank's own meshes that belongs to a component the record names.
-#[derive(Clone, Debug)]
-pub struct ComponentMesh {
-    /// Index into [`Plan::boxes`].
-    pub index: usize,
-    /// The mesh's entity in the tank's hierarchy: the tint is drawn as its child.
-    pub entity: Entity,
-    pub mesh: Handle<Mesh>,
-}
-
-/// Which of a tank's meshes belong to which of the plan's components. Each mesh comes with the
-/// names of its node chain, nearest first; it belongs to the component its nearest named node of
-/// the plan's names is, so a component nested in another is its own.
-pub fn component_meshes<'a>(
-    plan: &Plan,
-    meshes: impl IntoIterator<Item = (Entity, &'a [String], Handle<Mesh>)>,
-) -> Vec<ComponentMesh> {
-    meshes
-        .into_iter()
-        .filter_map(|(entity, names, mesh)| {
-            let index = names
-                .iter()
-                .find_map(|name| plan.boxes.iter().position(|b| b.name == *name))?;
-            Some(ComponentMesh {
-                index,
-                entity,
-                mesh,
-            })
-        })
-        .collect()
+impl Cut {
+    /// Begin to cut the tank of `kind` that a hit under `plan` met standing so, its components and
+    /// shells `shapes`. The hit took HP from none of them: the verdict of one that did is no slice's.
+    pub(super) fn begin(kind: &Kind, plan: &Plan, stance: &Stance, shapes: &TankShapes) -> Self {
+        let plane = slice_plane(plan);
+        let away = (shapes.iter())
+            .filter(|(_, shape)| plane.takes(shape.center()))
+            .map(|(name, _)| name.to_owned());
+        Self {
+            plane,
+            hull: CutHull::begin(kind.share(), stance.clone(), plane),
+            away: away.collect(),
+        }
+    }
 }
 
 /// What the stage is built for; a change rebuilds it.
@@ -212,19 +182,11 @@ pub(super) struct StageKey {
 #[derive(Resource, Default)]
 pub struct Stage {
     key: Option<StageKey>,
-    /// Whether the built stage predates a change it depends on: the masks its materials are made
-    /// against, or the round's meshes landing ([`round_landed`]).
+    /// Whether the built stage predates a change it depends on: another stage view, or another
+    /// round's material.
     stale: bool,
-    /// The slice plane: unit normal toward the eye, and a point on it.
-    plane: Option<(Vec3, Vec3)>,
-    /// The slice's material for each of the tank's own materials on each layer: a material the
-    /// body and a component share takes one for each.
-    slices: HashMap<(AssetId<StandardMaterial>, Layer), Handle<SliceMaterial>>,
-    camera: Option<Entity>,
     /// The hull the built stage is drawn under: its frame is the record's, its up the tank's.
     hull: Option<Entity>,
-    /// The mask set the built stage's look is drawn against: its viewer's.
-    masks: MaskSet,
     /// The round's own material, which a burst's pieces wear ([`shell_material`]).
     round_material: Handle<StandardMaterial>,
     /// The game's damage-model view: preloaded scenes/materials by authored model identity, and
@@ -232,11 +194,8 @@ pub struct Stage {
     round_models: HashMap<&'static str, (Handle<WorldAsset>, Handle<StandardMaterial>)>,
     round_model: Option<&'static str>,
     /// The built record's depth pictures as the stage draws them ([`Plan::show`]), which its
-    /// volume, its state fills and its painting read; held while the stage shows the record.
+    /// volume reads; held while the stage shows the record.
     pictures: ViewPictures,
-    /// The materials of the tank's component meshes the built frame paints the fields on
-    /// ([`look::Footprint::of_mesh`]); the state fills are painted beside them ([`Playing::fill`]).
-    painted: Vec<Handle<LookMaterial>>,
     /// The along-shot frames' eye distance ([`shot_distance`]), one solve per record, never per
     /// frame: [`animate`] solves it before it frames and re-solves only when the record differs.
     /// `None` (a stage [`animate`] never ran on, as the tests' `Stage::default()`) makes [`framing`] solve on the
@@ -283,11 +242,21 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Stage>();
 }
 
-/// A camera drawing `profile`'s channels as the corner shows them, through `lens`, into a
-/// placeholder image: the corner's or the warm-up's.
+/// Leave the corner's image as opaque as it was cleared: the interface lays it by its alpha, in which
+/// the damage model's glass keeps a tally of its own (`tank_viewer::Glass`).
+const OPAQUE: BlendState = BlendState {
+    color: BlendComponent::REPLACE,
+    alpha: BlendComponent {
+        src_factor: BlendFactor::Zero,
+        dst_factor: BlendFactor::One,
+        operation: BlendOperation::Add,
+    },
+};
+
+/// A camera drawing the stage as the corner shows it, through `lens`, into a placeholder image: the
+/// corner's or the warm-up's.
 pub(super) fn inset_camera(
     images: &mut Assets<Image>,
-    profile: CameraProfile,
     is_active: bool,
     lens: Projection,
 ) -> impl Bundle + use<> {
@@ -298,31 +267,35 @@ pub(super) fn inset_camera(
             order: -1,
             is_active,
             clear_color: ClearColorConfig::Custom(BACKGROUND),
+            output_mode: CameraOutputMode::Write {
+                blend_state: Some(OPAQUE),
+                clear_color: ClearColorConfig::Custom(Color::BLACK),
+            },
             ..default()
         },
         RenderTarget::Image(placeholder.into()),
         Hdr,
+        MainPassDepth,
         Bloom::NATURAL,
         lens,
-        profile,
+        CameraProfile::PenCamInset,
         crate::render_scale::NativeResolution,
     )
 }
 
 /// The inset camera, inactive, into a placeholder image until the corner's layout sizes one; the
 /// stage's two key lights; the shell, hidden.
-pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>, stage: &mut Stage) {
+pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>) {
     let lens = Projection::Perspective(PerspectiveProjection {
         fov: CORNER_FOV_DEG.to_radians(),
         ..default()
     });
-    let camera = commands.spawn((
-        inset_camera(images, CameraProfile::PenCamInset, false, lens),
+    commands.spawn((
+        inset_camera(images, false, lens),
         Transform::from_xyz(6.0, 4.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
         StageCamera,
         CornerRig,
     ));
-    stage.camera = Some(camera.id());
     for (illuminance, toward) in [
         (3500.0, Vec3::new(0.4, 1.0, 0.3)),
         (1200.0, Vec3::new(-0.6, 0.3, -0.5)),
@@ -338,15 +311,13 @@ pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>, stage: &
             CornerRig,
         ));
     }
-    commands
-        .spawn((
-            Transform::IDENTITY,
-            Visibility::Hidden,
-            VisualScope::PEN_CAM_STAGE,
-            StageShell,
-            CornerRig,
-        ))
-        .observe(round_landed);
+    commands.spawn((
+        Transform::IDENTITY,
+        Visibility::Hidden,
+        VisualScope::PEN_CAM_STAGE,
+        StageShell,
+        CornerRig,
+    ));
 }
 
 /// The game's damage-model view: instance the body's authored scene when the record changes.
@@ -409,30 +380,6 @@ pub(super) fn shell_material(
     asset_server.load(format!("{}#{label}/std", model.scene))
 }
 
-/// The round's meshes have landed: the stage is built again, so they get their mask copies.
-fn round_landed(_ready: On<WorldInstanceReady>, mut stage: ResMut<Stage>) {
-    stage.invalidate();
-}
-
-/// The round's model on the stage, for [`rebuild`] to copy into the part mask.
-#[derive(SystemParam)]
-pub struct StageRound<'w, 's> {
-    shells: Query<'w, 's, Entity, With<StageShell>>,
-    children: Query<'w, 's, &'static Children>,
-    /// Not the copies a rebuild despawns, which hang under the round's meshes.
-    meshes: Query<'w, 's, &'static Mesh3d, Without<StageItem>>,
-}
-
-impl StageRound<'_, '_> {
-    /// Each of the round's meshes, with its mesh.
-    fn meshes(&self) -> impl Iterator<Item = (Entity, Handle<Mesh>)> + '_ {
-        self.shells
-            .iter()
-            .flat_map(|shell| self.children.iter_descendants(shell))
-            .filter_map(|entity| Some((entity, self.meshes.get(entity).ok()?.0.clone())))
-    }
-}
-
 /// The round on the stage as [`animate`] places it: the shell model and a burst's pieces.
 #[derive(SystemParam)]
 pub struct StageRoundPose<'w, 's> {
@@ -445,7 +392,6 @@ pub struct StageRoundPose<'w, 's> {
             Without<LineSeg>,
             Without<MarkItem>,
             Without<FieldVolume>,
-            Without<BoxTint>,
             Without<StageCamera>,
         ),
     >,
@@ -463,17 +409,15 @@ pub struct StageRoundPose<'w, 's> {
             Without<LineSeg>,
             Without<MarkItem>,
             Without<FieldVolume>,
-            Without<BoxTint>,
             Without<StageCamera>,
         ),
     >,
 }
 
-/// Rebuild the stage when the corner's record or frame changes, its look against the mask set of
-/// the camera drawing it: the inset's in the corner, the main camera's in the kill cam's lesson.
+/// Rebuild the stage when the corner's record or frame changes.
 #[expect(
     clippy::too_many_arguments,
-    reason = "rebuilds the stage from the corner, exhibits, view, round and the viewer's masks into the mesh store and four material stores"
+    reason = "rebuilds the stage from the corner, the exhibits and the view into the mesh store and two material stores"
 )]
 pub fn rebuild(
     mut commands: Commands,
@@ -482,16 +426,9 @@ pub fn rebuild(
     mut stage: ResMut<Stage>,
     items: Query<Entity, With<StageItem>>,
     view: Res<StageView>,
-    tank: Query<(Entity, &ViewMesh, &Mesh3d, Has<StowedMesh>), Without<Proxy>>,
-    round: StageRound,
-    main: Query<Entity, With<WorldViewer>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut glows: ResMut<Assets<GlowMaterial>>,
-    mut outlines: ResMut<Assets<OutlineMaterial>>,
-    standard: Res<Assets<StandardMaterial>>,
-    mut slices: ResMut<Assets<SliceMaterial>>,
-    mut looks: ResMut<Assets<LookMaterial>>,
-    masks: Res<Masks>,
+    mut volumes: ResMut<Assets<FieldsMaterial>>,
 ) {
     let key = corner.showing.map(|showing| StageKey {
         turn: showing.turn,
@@ -512,305 +449,106 @@ pub fn rebuild(
     stage.key = key.clone();
     stage.stale = false;
     stage.hull = Some(hull);
-    stage.painted.clear();
-    let viewer = corner.showing.and_then(|showing| match showing.surface {
-        super::Surface::Corner => stage.camera,
-        super::Surface::World => super::pending_viewer(main.single()),
-    });
-    stage.masks = viewer
-        .and_then(|viewer| masks.of(viewer))
-        .cloned()
-        .unwrap_or_default();
-    let masks = stage.masks.clone();
     for entity in &items {
         commands.entity(entity).despawn();
     }
-    // Every frame dresses the stage's meshes afresh; with none on show they hold no frame's
-    // materials, and so none of the masks.
-    for (entity, ..) in &tank {
-        commands.entity(entity).remove::<(
-            MeshMaterial3d<StandardMaterial>,
-            MeshMaterial3d<GlowMaterial>,
-            MeshMaterial3d<SliceMaterial>,
-            MeshMaterial3d<LookMaterial>,
-        )>();
-    }
+    // The damage model of the turn before, which may be cut otherwise; `animate` puts this one's.
+    commands.entity(view.root).remove::<DrawnAsMet>();
     let Some(key) = key else {
         return; // No record on show.
     };
     let Some(exhibit) = exhibits.0.get(key.record) else {
         return; // The record on show has left the exhibits.
     };
-    let plan = &*exhibit.plan;
-    let kind = key.kind;
-    stage.plane = (kind == CornerKind::Slice).then(|| slice_plane(plan));
-    let components = component_meshes(
-        plan,
-        tank.iter()
-            .map(|(entity, mesh, handle, _)| (entity, mesh.names.as_slice(), handle.0.clone())),
-    );
-    let roles: HashMap<Entity, Role> = components
-        .iter()
-        .map(|component| (component.entity, plan.boxes[component.index].role))
-        .collect();
-    // One material per tier and painting rule: a component's mesh paints by its component's role.
-    let mut tier_materials: HashMap<
-        (super::view::Tier, Option<Footprint>),
-        (Handle<LookMaterial>, Layer),
-    > = HashMap::new();
-    let hull_mask = looks.add(look::hull_mask(&masks));
-    // The slice's part mask holds each component's kept side alone, as the slice draws it.
-    let cut_mask = stage.plane.map(|plane| {
-        let mut material = look::hull_mask(&masks);
-        material.set_cut(Some(plane));
-        looks.add(material)
-    });
-
-    // The tank, dressed for the frame.
-    for (entity, mesh, handle, stowed) in &tank {
-        let mut e = commands.entity(entity);
-        if stowed && !roles.contains_key(&entity) {
-            e.insert(Visibility::Hidden); // The record does not say whether a shell lay there.
-            continue;
-        }
-        match kind {
-            CornerKind::Glass => {
-                let role = roles.get(&entity).copied();
-                let rule = Footprint::of_mesh(mesh.tier, role);
-                let entry = tier_materials.entry((mesh.tier, rule)).or_insert_with(|| {
-                    let draw = look::hull(mesh.tier, role, &masks, plan.potency.as_ref());
-                    (looks.add(draw.material), draw.layer)
-                });
-                let (material, layer) = (entry.0.clone(), entry.1);
-                e.insert((MeshMaterial3d(material), Visibility::Inherited));
-                commands.spawn((
-                    mask_copy(handle.0.clone(), hull_mask.clone(), layer),
-                    StageItem,
-                    ChildOf(entity),
-                ));
-            }
-            CornerKind::Slice => {
-                let layer = Layer::of(mesh.tier);
-                let (normal, point) = stage
-                    .plane
-                    .expect("a slice frame set its plane from its plan above");
-                let params = SliceParams {
-                    plane: normal.extend(normal.dot(point)),
-                    cut_color: LinearRgba::from(CUT).to_vec4(),
-                    params: Vec4::new(0.0, 8.0, 0.3, (layer == Layer::Body) as u8 as f32),
-                };
-                let material = stage
-                    .slices
-                    .entry((mesh.original.id(), layer))
-                    .or_insert_with(|| {
-                        let original = standard.get(&mesh.original).expect(
-                            "the game's damage-model stage retains each glTF material through its strong original handle after scene dependencies load"
-                        );
-                        slices.add(slice_material(original, params))
-                    })
-                    .clone();
-                if let Some(mut slice) = slices.get_mut(&material) {
-                    slice.extension.params = params;
-                    slice.extension.part_mask = Some(masks.part.clone());
-                }
-                e.insert((MeshMaterial3d(material), Visibility::Inherited));
-                if let (Layer::Scene, Some(cut_mask)) = (layer, &cut_mask) {
-                    commands.spawn((
-                        mask_copy(handle.0.clone(), cut_mask.clone(), Layer::Scene),
-                        StageItem,
-                        ChildOf(entity),
-                    ));
-                }
-            }
-            CornerKind::Ricochet | CornerKind::Damaged => {
-                e.insert((MeshMaterial3d(mesh.original.clone()), Visibility::Inherited));
-            }
-        }
-    }
-    if look::body_behind(kind) {
-        round_copies(&mut commands, round.meshes(), &hull_mask, StageItem);
-    }
-    stage.painted = tier_materials
-        .into_iter()
-        .filter(|((_, rule), _)| rule.is_some())
-        .map(|(_, (material, _))| material)
-        .collect();
-
-    spawn_glass(
+    let as_built = if shows_inside(key.kind) {
+        VisualScope::DORMANT_PROXY
+    } else {
+        VisualScope::PEN_CAM_STAGE
+    };
+    commands.entity(view.root).insert(as_built);
+    spawn_record(
         &mut commands,
         &mut meshes,
         &mut glows,
-        &mut outlines,
-        plan,
-        kind,
+        &mut volumes,
+        &exhibit.plan,
+        key.kind,
         hull,
-        stage.plane,
-        &components,
-        LookCtx {
-            looks: &mut looks,
-            masks: &masks,
-        },
+        exhibit.cut_in(key.kind).map(|cut| cut.plane),
         &stage.round_material,
         (StageItem, VisualScope::PEN_CAM_STAGE),
     );
 }
 
-/// A tank's material `original` as the slice draws it, both faces, cut by `params`, its viewer's
-/// part mask still to come.
-pub(super) fn slice_material(original: &StandardMaterial, params: SliceParams) -> SliceMaterial {
-    let mut base = original.clone();
-    base.cull_mode = None;
-    base.double_sided = true;
-    SliceMaterial {
-        base,
-        extension: SliceCut {
-            params,
-            part_mask: None,
-        },
+/// Whether frame `kind` shows the struck tank as its damage model, and not as it is built.
+fn shows_inside(kind: CornerKind) -> bool {
+    kind != CornerKind::Ricochet
+}
+
+/// How component `b` stands once `rise` of its fill has run: 0 before the picture reaches it, exactly
+/// 1 once [`timeline::BOX_FILL_S`] has passed since. A component this shot took HP from rises from its state before the shot
+/// (untouched, or red to [`BoxPlan::pool_lost_before`]) to its state after it
+/// ([`BoxPlan::pool_lost`]); one whose HP pool the shot emptied rises red to the top and is out
+/// of action once the rise completes. One the shot took no HP from holds its state throughout:
+/// out of action from the start when lost before the shot.
+pub fn standing(b: &BoxPlan, rise: f32) -> Standing {
+    let after = Standing::of(b.lost, b.pool_lost());
+    if !b.struck() || rise >= 1.0 {
+        return after;
+    }
+    let before = b.pool_lost_before();
+    let share = before + (b.pool_lost() - before) * rise;
+    if share > 0.0 {
+        Standing::Reduced(share)
+    } else {
+        Standing::Whole
     }
 }
 
-/// A copy of the mesh `mesh` for the mask camera of `layer` alone (the body's the hull mask, the
-/// scene's the part mask), drawn with `material` (the masks' [`look::hull_mask`]), at its source's
-/// own pose: spawned as the source's child.
-fn mask_copy(mesh: Handle<Mesh>, material: Handle<LookMaterial>, layer: Layer) -> impl Bundle {
-    (
-        Mesh3d(mesh),
-        MeshMaterial3d(material),
-        Transform::IDENTITY,
-        mask_scope(layer),
-    )
-}
-
-/// The mask camera a copy of a mesh of `layer` is drawn for: the body's the hull mask, the scene's
-/// the part mask.
-fn mask_scope(layer: Layer) -> VisualScope {
-    match layer {
-        Layer::Body => VisualScope::PEN_CAM_HULL_MASK,
-        Layer::Scene => VisualScope::PEN_CAM_PART_MASK,
+/// Every component of the struck tank, of `kind`, as it stands at the moment, and each shell that
+/// the record names, but for what `cut` takes away. A shooter's record names only what the
+/// shot reduced: the rest stands whole, so no earlier damage reaches the shooter.
+fn standings(kind: &Kind, cut: Option<&Cut>, playing: &Playing) -> HashMap<String, Standing> {
+    let volumes = kind.sheet().volumes.iter();
+    let components = volumes.filter(|(_, volume)| matches!(volume, VolumeSpec::Component(_)));
+    let mut standings: HashMap<_, _> = components
+        .map(|(name, _)| (name.clone(), Standing::Whole))
+        .collect();
+    standings.extend(playing.standings());
+    if let Some(cut) = cut {
+        standings.retain(|name, _| !cut.away.contains(name));
     }
+    standings
 }
 
-/// The round's mask copies, one under each of its meshes (`meshes`, each with its mesh), on
-/// [`Layer::ROUND`]'s side, each carrying `tag`. `material` is the viewer's masks' material
-/// uncut: the round is drawn whole in every frame, the slice's included. A copy takes its mesh's
-/// pose and visibility, so a hidden round bounds no field.
-fn round_copies(
-    commands: &mut Commands,
-    meshes: impl IntoIterator<Item = (Entity, Handle<Mesh>)>,
-    material: &Handle<LookMaterial>,
-    tag: impl Bundle + Clone,
-) {
-    for (entity, mesh) in meshes {
-        commands.spawn((
-            mask_copy(mesh, material.clone(), Layer::ROUND),
-            tag.clone(),
-            ChildOf(entity),
-        ));
-    }
-}
-
-/// What drawing a record in the base look needs: the material store and the viewer's masks.
-struct LookCtx<'a> {
-    pub looks: &'a mut Assets<LookMaterial>,
-    pub masks: &'a MaskSet,
-}
-
-/// The box frame `kind` draws `plan`'s fields on ([`look::field_bounds`]): every frame's but the
+/// The box frame `kind` draws `plan`'s fields on ([`fields::bounds`]): every frame's but the
 /// ricochet's, where the record threw any and its struck tank has a potency ([`Plan::potency`]:
 /// with no crew station its bands would promise nothing). The volume is spawned and the pictures
 /// shown under the one condition.
 pub(super) fn field_box(plan: &Plan, kind: CornerKind) -> Option<(Vec3, Vec3)> {
-    look::field_bounds(&plan.cones)
-        .filter(|_| kind != CornerKind::Ricochet && plan.potency.is_some())
-}
-
-/// Draw `plan`'s record over a tank in frame `kind` ([`spawn_record`]) and `components`, the tank's
-/// own meshes of the components the record names, on the state scale: each tint a copy of one,
-/// spawned under it. The state fills read the record's depth pictures as the volume does.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "draws one plan: the spawn sinks, the plan and its frame, the parent and clip, the components, the look, the round's material and the owner's tag are separate inputs"
-)]
-fn spawn_glass(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    glows: &mut Assets<GlowMaterial>,
-    outlines: &mut Assets<OutlineMaterial>,
-    plan: &Plan,
-    kind: CornerKind,
-    hull: Entity,
-    clip: Option<(Vec3, Vec3)>,
-    components: &[ComponentMesh],
-    look_ctx: LookCtx,
-    round_material: &Handle<StandardMaterial>,
-    tag: impl Bundle + Clone,
-) {
-    spawn_record(
-        commands,
-        meshes,
-        glows,
-        look_ctx.looks,
-        plan,
-        kind,
-        hull,
-        clip,
-        Some(look_ctx.masks),
-        round_material,
-        tag.clone(),
-    );
-    for component in components {
-        let index = component.index;
-        let b = &plan.boxes[index];
-        let Some(mut fill) = look::component(b, kind, look_ctx.masks, plan.potency.as_ref()) else {
-            continue;
-        };
-        use bevy::camera::primitives::MeshAabb;
-        let center = meshes
-            .get(&component.mesh)
-            .and_then(|mesh| mesh.get_aabb())
-            .map_or(Vec3::ZERO, |aabb| Vec3::from(aabb.center));
-        let mut outline =
-            OutlineMaterial::new(timeline::STATE_RED.into(), look::STATE_OUTLINE_PX, center);
-        fill.set_fade(0.0);
-        outline.set_fade(0.0);
-        let tint = || {
-            (
-                Mesh3d(component.mesh.clone()),
-                Transform::IDENTITY,
-                Visibility::Hidden,
-                BoxTint { index },
-                tag.clone(),
-                ChildOf(component.entity),
-            )
-        };
-        commands.spawn((tint(), MeshMaterial3d(look_ctx.looks.add(fill))));
-        commands.spawn((tint(), MeshMaterial3d(outlines.add(outline))));
-    }
+    fields::bounds(&plan.cones).filter(|_| kind != CornerKind::Ricochet && plan.potency.is_some())
 }
 
 /// Draw `plan`'s record in frame `kind`: the trail, the rings, the fields and a burst's pieces,
-/// under `hull`, an entity whose frame is the record's (the struck hull's). `clip` is the slice
-/// plane (unit normal toward the eye, a point on it) the fields and the pieces are cut by. The
-/// fields end at `masks`' surfaces, and with none at the view's own ([`look::volume`]). The pieces
+/// under `hull`, an entity whose frame is the record's (the struck hull's). `cut` is the slice's
+/// plane, which takes the fields and the pieces with the tank. The pieces
 /// wear `round_material`, the round's own ([`shell_material`]). Everything spawned carries `tag`,
 /// its owner's marker and the channel it draws on, and is hidden until [`Playing`] places it; the
 /// volume reads the record's depth pictures as the view draws them, set each frame
 /// ([`Playing::drawing`]).
 #[expect(
     clippy::too_many_arguments,
-    reason = "draws one plan: the spawn sinks, the plan and its frame, the parent and clip, what ends the fields, the round's material and the owner's tag are separate inputs"
+    reason = "draws one plan: the spawn sinks, the plan and its frame, the parent and the cut, the round's material and the owner's tag are separate inputs"
 )]
 pub(super) fn spawn_record(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     glows: &mut Assets<GlowMaterial>,
-    looks: &mut Assets<LookMaterial>,
+    volumes: &mut Assets<FieldsMaterial>,
     plan: &Plan,
     kind: CornerKind,
     hull: Entity,
-    clip: Option<(Vec3, Vec3)>,
-    masks: Option<&MaskSet>,
+    cut: Option<CutPlane>,
     round_material: &Handle<StandardMaterial>,
     tag: impl Bundle + Clone,
 ) {
@@ -898,13 +636,11 @@ pub(super) fn spawn_record(
         );
     }
 
-    // The fields: one volume on the box about their reach, cut by the slice plane in the slice.
+    // The fields: one volume on the box about their reach.
     if let (Some((lo, hi)), Some(potency)) = (field_box(plan, kind), &plan.potency) {
-        let mut material = look::volume(potency, masks, kind, clip);
-        material.set_fade(0.0);
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::from_corners(lo, hi))),
-            MeshMaterial3d(looks.add(material)),
+            MeshMaterial3d(volumes.add(fields::volume(potency, cut))),
             Transform::from_translation(0.5 * (lo + hi)),
             Visibility::Hidden,
             FieldVolume,
@@ -913,17 +649,14 @@ pub(super) fn spawn_record(
         ));
     }
 
-    // A burst's pieces: one mesh and the round's material shared by all, no light, each on the
-    // round's side of the draw order where the frame draws the body behind, as the round is.
+    // A burst's pieces: one mesh and the round's material shared by all, no light.
     if let Some(index) = plan.burst.as_ref().and_then(|burst| burst.cone)
         && plan.body.is_some()
         && kind != CornerKind::Ricochet
     {
         let shard = meshes.add(Tetrahedron::default());
-        let masks = masks.filter(|_| look::body_behind(kind));
-        let mask = masks.map(|masks| looks.add(look::hull_mask(masks)));
         for ray in piece_rays(plan.cones[index].rays.len()) {
-            let mut piece = commands.spawn((
+            commands.spawn((
                 Mesh3d(shard.clone()),
                 MeshMaterial3d(round_material.clone()),
                 Transform::IDENTITY,
@@ -931,14 +664,11 @@ pub(super) fn spawn_record(
                 Piece {
                     cone: index,
                     ray,
-                    cut: clip,
+                    cut,
                 },
                 tag.clone(),
                 ChildOf(hull),
             ));
-            if let Some(mask) = &mask {
-                piece.with_child(mask_copy(shard.clone(), mask.clone(), Layer::ROUND));
-            }
         }
     }
 }
@@ -970,7 +700,7 @@ fn ring_across(point: Vec3, travel: Vec3, radius: f32) -> Transform {
 /// The slice plane: vertical through the stopping chord, its normal horizontal and toward the
 /// side from which the round travels left to right. A near-vertical chord is cut through the
 /// chord and the struck face's normal instead.
-fn slice_plane(plan: &Plan) -> (Vec3, Vec3) {
+fn slice_plane(plan: &Plan) -> CutPlane {
     let d = plan.chord_direction();
     let point = plan.stop.unwrap_or(plan.impact_point);
     let vertical = d.y.abs() > SLICE_VERTICAL_FALLBACK_DEG.to_radians().cos();
@@ -985,23 +715,26 @@ fn slice_plane(plan: &Plan) -> (Vec3, Vec3) {
     if (-normal).cross(Vec3::Y).dot(d) < 0.0 {
         normal = -normal;
     }
-    (normal, point)
+    CutPlane {
+        out: normal,
+        at: normal.dot(point),
+    }
 }
 
-/// The corner time at which the record reaches record time `t` (s) in frame `kind`: the nose stands
-/// at the drawn span's start at the frame's travel start, and the record runs on from there at
-/// [`timeline::REPLAY_SLOWDOWN`].
-fn corner_at(plan: &Plan, kind: CornerKind, t: f32) -> f32 {
-    kind.travel_start() + (t - plan.line.time_at(plan.start_arc)) * timeline::REPLAY_SLOWDOWN
+/// The corner time at which the record reaches record time `t` (s): the nose stands at the drawn
+/// span's start once the frame has opened, and the record runs on from there at
+/// [`timeline::REPLAY_SLOWDOWN`]. Every frame plays the one clock.
+fn corner_at(plan: &Plan, t: f32) -> f32 {
+    timeline::OPEN_S + (t - plan.line.time_at(plan.start_arc)) * timeline::REPLAY_SLOWDOWN
 }
 
 /// The arc length of the shell's nose at corner time `c`: the record's own arc at the record time
 /// `c` stands for ([`corner_at`]), so it crosses each leg at that leg's record speed scaled and
 /// stops where the record's path ends; a round that left runs on past the path's last node along
 /// its last leg at that leg's speed ([`super::plan::Polyline::arc_at_time`]). Reduce motion puts it
-/// at the span's end when the travel starts.
-fn head_arc(plan: &Plan, kind: CornerKind, c: f32, reduce: bool) -> f32 {
-    let from = kind.travel_start();
+/// at the span's end once the frame has opened.
+fn head_arc(plan: &Plan, c: f32, reduce: bool) -> f32 {
+    let from = timeline::OPEN_S;
     if reduce {
         return if c >= from {
             plan.end_arc
@@ -1019,41 +752,41 @@ fn head_arc(plan: &Plan, kind: CornerKind, c: f32, reduce: bool) -> f32 {
 }
 
 /// The corner time at which the nose reaches arc `s`.
-fn time_at_arc(plan: &Plan, kind: CornerKind, s: f32, reduce: bool) -> f32 {
+fn time_at_arc(plan: &Plan, s: f32, reduce: bool) -> f32 {
     if reduce {
-        return kind.travel_start();
+        return timeline::OPEN_S;
     }
-    corner_at(plan, kind, plan.line.time_at(s.max(plan.start_arc)))
+    corner_at(plan, plan.line.time_at(s.max(plan.start_arc)))
 }
 
 /// The corner time at which cone `index` is thrown: its record time.
-fn cone_start(plan: &Plan, kind: CornerKind, index: usize, reduce: bool) -> f32 {
+fn cone_start(plan: &Plan, index: usize, reduce: bool) -> f32 {
     if reduce {
-        return kind.travel_start();
+        return timeline::OPEN_S;
     }
-    corner_at(plan, kind, plan.cones[index].t)
+    corner_at(plan, plan.cones[index].t)
 }
 
 /// How far (m) cone `index`'s front has run from its origin at corner time `c`, negative before the
 /// cone is thrown: its own speed ([`super::plan::Cone::speed`]) over the record time since it was
 /// thrown, so on screen it runs at that speed over [`timeline::REPLAY_SLOWDOWN`], whatever the
 /// line's length.
-fn front_radius(plan: &Plan, kind: CornerKind, index: usize, c: f32) -> f32 {
-    let dt = (c - cone_start(plan, kind, index, false)) / timeline::REPLAY_SLOWDOWN;
+fn front_radius(plan: &Plan, index: usize, c: f32) -> f32 {
+    let dt = (c - cone_start(plan, index, false)) / timeline::REPLAY_SLOWDOWN;
     plan.cones[index].front(dt)
 }
 
 /// The corner time at which component `b`'s fill starts, in every frame: the nose's entry, or the
 /// moment the dosing cone's front has run the distance the plan gives at that front's own speed;
 /// never for a component the picture does not reach.
-fn box_start(plan: &Plan, kind: CornerKind, b: &BoxPlan, reduce: bool) -> f32 {
+fn box_start(plan: &Plan, b: &BoxPlan, reduce: bool) -> f32 {
     match b.reached_at {
-        Some(Reach::Line(arc)) => time_at_arc(plan, kind, arc, reduce),
+        Some(Reach::Line(arc)) => time_at_arc(plan, arc, reduce),
         Some(Reach::Cone { cone, distance }) => {
             if reduce {
-                cone_start(plan, kind, cone, true)
+                cone_start(plan, cone, true)
             } else {
-                cone_start(plan, kind, cone, false)
+                cone_start(plan, cone, false)
                     + plan.cones[cone].run_time(distance) * timeline::REPLAY_SLOWDOWN
             }
         }
@@ -1061,20 +794,29 @@ fn box_start(plan: &Plan, kind: CornerKind, b: &BoxPlan, reduce: bool) -> f32 {
     }
 }
 
-/// `plan`'s corner times in frame `kind`: its travel from the frame's travel start to the nose at
-/// the drawn span's end, its settle — that, each cone's front at its longest reach, a burst's
-/// break-up (with a field or without one) and each of its pieces gone, and each dosed component's
-/// fill complete — and the hold and length that follow ([`timeline::Pace`]). A plan with no line
-/// travels nowhere.
+/// `plan`'s corner times in frame `kind`: its travel, its settle — everything [`arrived`] and, where
+/// the frame draws fields, those thinned — and the hold and length that follow ([`timeline::Pace`]).
 pub(super) fn pace(plan: &Plan, kind: CornerKind) -> timeline::Pace {
-    let travel_end = if plan.line.points.len() < 2 {
-        kind.travel_start()
+    let thinning = field_box(plan, kind).map_or(0.0, |_| timeline::FIELD_THIN_S);
+    timeline::Pace::new(kind, travel_end(plan), arrived(plan) + thinning)
+}
+
+/// The corner time at which the nose reaches the drawn span's end. A plan with no line travels
+/// nowhere.
+fn travel_end(plan: &Plan) -> f32 {
+    if plan.line.points.len() < 2 {
+        timeline::OPEN_S
     } else {
-        time_at_arc(plan, kind, plan.end_arc, false)
-    };
+        time_at_arc(plan, plan.end_arc, false)
+    }
+}
+
+/// The corner time by which every element of `plan` has arrived: the nose at the drawn span's end,
+/// each cone's front at its longest reach, a burst's break-up (with a field or without one) and
+/// each of its pieces gone, and each dosed component's fill complete.
+fn arrived(plan: &Plan) -> f32 {
     let cones = plan.cones.iter().enumerate().map(|(index, cone)| {
-        cone_start(plan, kind, index, false)
-            + cone.run_time(cone.max_reach()) * timeline::REPLAY_SLOWDOWN
+        cone_start(plan, index, false) + cone.run_time(cone.max_reach()) * timeline::REPLAY_SLOWDOWN
     });
     let pieces = plan
         .burst
@@ -1082,53 +824,52 @@ pub(super) fn pace(plan: &Plan, kind: CornerKind) -> timeline::Pace {
         .filter_map(|burst| burst.cone)
         .flat_map(|index| {
             piece_rays(plan.cones[index].rays.len())
-                .map(move |ray| piece_stop(plan, kind, index, ray) + PIECE_FADE_S)
+                .map(move |ray| piece_stop(plan, index, ray) + PIECE_FADE_S)
         });
     let boxes = plan
         .boxes
         .iter()
-        .map(|b| box_start(plan, kind, b, false) + timeline::BOX_FILL_S)
+        .map(|b| box_start(plan, b, false) + timeline::BOX_FILL_S)
         .filter(|t| t.is_finite());
     let bursts = plan
         .burst
         .iter()
-        .map(|burst| burst_start(plan, kind, burst, false));
-    let settle = cones
+        .map(|burst| burst_start(plan, burst, false));
+    cones
         .chain(pieces)
         .chain(bursts)
         .chain(boxes)
-        .fold(travel_end, f32::max);
-    timeline::Pace::new(kind, travel_end, settle)
+        .fold(travel_end(plan), f32::max)
 }
 
 /// The corner time at which `burst` breaks the shell up: its record time, or under reduce motion
-/// the travel start, where every element shows whole.
-fn burst_start(plan: &Plan, kind: CornerKind, burst: &BurstPlan, reduce: bool) -> f32 {
+/// the frame's opening, where every element shows whole.
+fn burst_start(plan: &Plan, burst: &BurstPlan, reduce: bool) -> f32 {
     if reduce {
-        kind.travel_start()
+        timeline::OPEN_S
     } else {
-        corner_at(plan, kind, burst.t)
+        corner_at(plan, burst.t)
     }
 }
 
 /// The share of the shell model's length drawn at corner time `c`, `None` while none is: the
-/// whole model from the travel start; from a burst on ([`burst_start`]) only the nose piece where
+/// whole model from the frame's opening; from a burst on ([`burst_start`]) only the nose piece where
 /// one flies on, at its share of the round ([`BurstPlan::nose`]), and nothing where none does (a
 /// round that burst at rest). A round the record has leave the tank runs on past its
 /// path's last node ([`head_arc`]) and no frame follows it, so nothing hides it in flight: its
 /// bound is the play's end, the corner's or the lesson's (the x-ray's clock stops at the hold, and
 /// the shell with it). Under reduce motion a round that left is never drawn, since it would stand
 /// parked in the air at the span's end. A plan with no line ([`Plan::bare`]) draws no shell.
-fn shell_share(plan: &Plan, kind: CornerKind, c: f32, reduce: bool) -> Option<f32> {
+fn shell_share(plan: &Plan, c: f32, reduce: bool) -> Option<f32> {
     if plan.body.is_none()
-        || c < kind.travel_start()
+        || c < timeline::OPEN_S
         || plan.line.points.len() < 2
         || (reduce && plan.left())
     {
         return None;
     }
     match &plan.burst {
-        Some(burst) if c >= burst_start(plan, kind, burst, reduce) => burst.nose,
+        Some(burst) if c >= burst_start(plan, burst, reduce) => burst.nose,
         _ => Some(1.0),
     }
 }
@@ -1258,10 +999,9 @@ fn piece_rays(count: usize) -> impl Iterator<Item = usize> {
 
 /// The corner time at which the piece on direction `ray` of cone `index` stops: its front reaches
 /// the direction's drawn reach.
-fn piece_stop(plan: &Plan, kind: CornerKind, index: usize, ray: usize) -> f32 {
+fn piece_stop(plan: &Plan, index: usize, ray: usize) -> f32 {
     let cone = &plan.cones[index];
-    cone_start(plan, kind, index, false)
-        + cone.run_time(cone.rays[ray].reach) * timeline::REPLAY_SLOWDOWN
+    cone_start(plan, index, false) + cone.run_time(cone.rays[ray].reach) * timeline::REPLAY_SLOWDOWN
 }
 
 /// The drawn extent of the trail leg between arcs `from` and `to`, cut at the trail's end: the
@@ -1285,13 +1025,12 @@ fn inset_active(showing: &super::Showing) -> bool {
     showing.surface == super::Surface::Corner
 }
 
-/// One record's elements as a frame plays them: `plan` in frame `kind` at corner time `c`, under
+/// One record's elements as a frame plays them: `plan` at corner time `c`, under
 /// reduce motion or not, with the shell's head and the trail's end derived once. The corner plays
 /// its stage through it ([`animate`]) and the x-ray its record over the live tank; each hands
 /// it its own elements, so one clock never reaches the other's.
 pub(super) struct Playing<'a> {
     plan: &'a Plan,
-    kind: CornerKind,
     c: f32,
     reduce: bool,
     /// The record's depth pictures as the view draws them and their atlas ([`Self::drawing`]).
@@ -1303,13 +1042,12 @@ pub(super) struct Playing<'a> {
 }
 
 impl<'a> Playing<'a> {
-    pub(super) fn new(plan: &'a Plan, kind: CornerKind, c: f32, reduce: bool) -> Self {
-        let head = head_arc(plan, kind, c, reduce);
-        let share = shell_share(plan, kind, c, reduce);
+    pub(super) fn new(plan: &'a Plan, c: f32, reduce: bool) -> Self {
+        let head = head_arc(plan, c, reduce);
+        let share = shell_share(plan, c, reduce);
         let end = trail_end(plan, head, share);
         let mut playing = Self {
             plan,
-            kind,
             c,
             reduce,
             pictures: None,
@@ -1319,7 +1057,7 @@ impl<'a> Playing<'a> {
             line_fade: 1.0,
         };
         if reduce {
-            playing.line_fade = playing.fade_from(kind.travel_start());
+            playing.line_fade = playing.fade_from(timeline::OPEN_S);
         }
         playing
     }
@@ -1329,16 +1067,6 @@ impl<'a> Playing<'a> {
     /// draws no field.
     pub(super) fn drawing(self, pictures: Option<&'a (Arc<Pictures>, Handle<Image>)>) -> Self {
         Self { pictures, ..self }
-    }
-
-    /// The struck tank's potency, the frame's fields' rate and thresholds ([`Plan::potency`]).
-    pub(super) fn potency(&self) -> Option<&'a Potency> {
-        self.plan.potency.as_ref()
-    }
-
-    /// The atlas the frame's fields are read from.
-    pub(super) fn atlas(&self) -> Option<&'a Handle<Image>> {
-        self.pictures.map(|(_, atlas)| atlas)
     }
 
     /// An element's fade-in from corner time `start`: short, longer under reduce motion.
@@ -1383,25 +1111,17 @@ impl<'a> Playing<'a> {
     /// ([`piece_stop`]). A shard of [`PIECE_CALIBRES`] at the record's calibre, its length along
     /// the direction. Never under reduce motion, nor on the eye's side of the slice plane.
     fn piece_pose(&self, piece: &Piece) -> Option<Transform> {
-        let (plan, kind, c) = (self.plan, self.kind, self.c);
-        if self.reduce || c < cone_start(plan, kind, piece.cone, false) {
+        let (plan, c) = (self.plan, self.c);
+        if self.reduce || c < cone_start(plan, piece.cone, false) {
             return None;
         }
         let cone = &plan.cones[piece.cone];
         let ray = &cone.rays[piece.ray];
-        let at =
-            cone.origin + ray.direction * front_radius(plan, kind, piece.cone, c).min(ray.reach);
-        if piece
-            .cut
-            .is_some_and(|(normal, point)| (at - point).dot(normal) > 0.0)
-        {
+        let at = cone.origin + ray.direction * front_radius(plan, piece.cone, c).min(ray.reach);
+        if piece.cut.is_some_and(|cut| cut.takes(at)) {
             return None;
         }
-        let gone = timeline::progress(
-            c,
-            piece_stop(plan, kind, piece.cone, piece.ray),
-            PIECE_FADE_S,
-        );
+        let gone = timeline::progress(c, piece_stop(plan, piece.cone, piece.ray), PIECE_FADE_S);
         if gone >= 1.0 {
             return None;
         }
@@ -1453,7 +1173,7 @@ impl<'a> Playing<'a> {
         visibility: &mut Mut<Visibility>,
         glows: &mut Assets<GlowMaterial>,
     ) {
-        let fade = self.fade_from(time_at_arc(self.plan, self.kind, mark.at_arc, self.reduce));
+        let fade = self.fade_from(time_at_arc(self.plan, mark.at_arc, self.reduce));
         if let Some(mut m) = glows.get_mut(&material.0) {
             m.set_fade(fade);
         }
@@ -1466,20 +1186,21 @@ impl<'a> Playing<'a> {
 
     /// The fields' volume (the spall cones' and a burst's): the fields `prints` in world space under
     /// the record frame ([`Self::prints`]; hidden without them), each field's front run out from
-    /// its origin, or under reduce motion each whole field faded in.
+    /// its origin, or under reduce motion each whole field faded in; thinned at the end
+    /// ([`Self::fields_keep`]).
     pub(super) fn fields(
         &self,
-        look: &MeshMaterial3d<LookMaterial>,
+        volume: &MeshMaterial3d<FieldsMaterial>,
         visibility: &mut Mut<Visibility>,
         prints: Option<&[FieldPrint]>,
-        looks: &mut Assets<LookMaterial>,
+        volumes: &mut Assets<FieldsMaterial>,
     ) {
-        let (plan, kind, c) = (self.plan, self.kind, self.c);
+        let (plan, c) = (self.plan, self.c);
         let fade = (0..plan.cones.len())
             .map(|index| {
                 if self.reduce {
-                    self.fade_from(cone_start(plan, kind, index, true))
-                } else if front_radius(plan, kind, index, c) > 0.0 {
+                    self.fade_from(cone_start(plan, index, true))
+                } else if front_radius(plan, index, c) > 0.0 {
                     1.0
                 } else {
                     0.0
@@ -1490,23 +1211,29 @@ impl<'a> Playing<'a> {
             visibility.set_if_neq(Visibility::Hidden);
             return;
         };
-        if let Some(mut m) = looks.get_mut(&look.0) {
-            m.pictures = self.atlas().cloned();
+        if let Some(mut m) = volumes.get_mut(&volume.0) {
+            m.pictures = self.pictures.map(|(_, atlas)| atlas.clone());
             if let Some(potency) = &plan.potency {
                 m.set_fields(prints, potency);
             }
-            m.set_fade(fade);
+            m.set_fade(fade * self.fields_keep());
         }
         visibility.set_if_neq(Visibility::Inherited);
     }
 
+    /// The share of their colour the fields keep: all of it until everything has [`arrived`], then
+    /// thinned over [`timeline::FIELD_THIN_S`] to the hold's.
+    fn fields_keep(&self) -> f32 {
+        let thinned = timeline::progress(self.c, arrived(self.plan), timeline::FIELD_THIN_S);
+        1.0_f32.lerp(fields_keep(), timeline::ease_standard(thinned))
+    }
+
     /// Selected fields in world space under the record frame `hull`: its origin, its picture's frame,
     /// pitch and faces, its strength and law, and its front run out from the origin, or under
-    /// reduce motion its longest reach once it is thrown and negative before. The volume
-    /// ([`Self::fields`]) and the painting ([`look::paint_fields`], [`Self::fill`]) read the same.
+    /// reduce motion its longest reach once it is thrown and negative before.
     /// `None` without the pictures ([`Self::drawing`]).
     pub(super) fn prints(&self, hull: &GlobalTransform) -> Option<Vec<FieldPrint>> {
-        let (plan, kind, c) = (self.plan, self.kind, self.c);
+        let (plan, c) = (self.plan, self.c);
         let (pictures, _) = self.pictures?;
         let linear = hull.affine().matrix3;
         let unit = |v: Vec3| {
@@ -1521,13 +1248,13 @@ impl<'a> Playing<'a> {
                 let cone = &plan.cones[index];
                 let scale = (linear * picture.axis).length();
                 let front = if self.reduce {
-                    if c >= cone_start(plan, kind, index, true) {
+                    if c >= cone_start(plan, index, true) {
                         picture.longest
                     } else {
                         -1.0
                     }
                 } else {
-                    front_radius(plan, kind, index, c)
+                    front_radius(plan, index, c)
                 };
                 FieldPrint {
                     origin: hull.transform_point(cone.origin),
@@ -1542,7 +1269,7 @@ impl<'a> Playing<'a> {
                     scale,
                     longest: picture.longest,
                     strength: cone.strength,
-                    law: look::law_lane(cone.field, cone.strata),
+                    law: fields::law_lane(cone.field, cone.strata),
                 }
             })
             .collect();
@@ -1552,153 +1279,42 @@ impl<'a> Playing<'a> {
     /// How far component `b`'s fill has risen from its state before the shot to its state after
     /// it: nothing until the picture reaches it, whole [`timeline::BOX_FILL_S`] later.
     pub(super) fn rise(&self, b: &BoxPlan) -> f32 {
-        let start = box_start(self.plan, self.kind, b, self.reduce);
-        let run = if self.reduce {
-            self.fade_from(start)
-        } else {
-            timeline::progress(self.c, start, timeline::BOX_FILL_S)
-        };
-        // Whole exactly when its run is: the ease's solve lands within a tolerance of its end.
-        if run >= 1.0 || self.reduce {
-            run
-        } else {
-            timeline::ease_enter(run)
+        let start = box_start(self.plan, b, self.reduce);
+        if self.reduce {
+            return self.fade_from(start);
         }
+        // From the very moment that [`pace`] settles at, where a clock may stop.
+        if self.c >= start + timeline::BOX_FILL_S {
+            return 1.0;
+        }
+        timeline::ease_enter(timeline::progress(self.c, start, timeline::BOX_FILL_S))
     }
 
-    /// Every component's state fill and outline ([`Self::fill`]), a reduced one's level measured
-    /// up the record frame `hull` (the tank's) on the component's own `meshes` at the `poses` they
-    /// were last drawn at. The plan's shapes give no height: they hold the pose of the shot, or of
-    /// rest without one, and the servos move on.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the tints, where their meshes stand, the frame they rise in, the fields they are painted by and the two stores"
-    )]
-    fn fills<F: QueryFilter>(
-        &self,
-        tints: &mut Query<Tint, F>,
-        poses: &Query<&GlobalTransform>,
-        meshes: &Assets<Mesh>,
-        hull: &GlobalTransform,
-        prints: &[FieldPrint],
-        outlines: &mut Assets<OutlineMaterial>,
-        looks: &mut Assets<LookMaterial>,
-    ) {
-        let mut stands = HashMap::<usize, Stand>::new();
-        let up = *hull.up();
-        for (tint, mesh, part, _, look, _) in tints.iter() {
-            let b = &self.plan.boxes[tint.index];
-            let reduced = matches!(look::standing(b, self.rise(b)), Standing::Reduced(_));
-            // One of the two tints on each mesh measures it.
-            if look.is_none() || !reduced {
-                continue;
-            }
-            // Not loaded, so not drawn.
-            let Some(mesh) = meshes.get(&mesh.0) else {
-                continue;
-            };
-            let vertices = mesh
-                .attribute(Mesh::ATTRIBUTE_POSITION)
-                .and_then(VertexAttributeValues::as_float3)
-                .expect("a tank's glTF mesh keeps its f32x3 positions in the main world");
-            // The part's pose, not the tint's: a tint just spawned under it has none yet.
-            let pose = poses
-                .get(part.parent())
-                .expect("a tint hangs on the drawn mesh it covers, which has a pose")
-                .affine();
-            // A vertex's height is linear in the mesh's own frame: `base + along.v`.
-            let along = pose.matrix3.transpose() * Vec3A::from(up);
-            let base = pose.translation.dot(Vec3A::from(up));
-            let stand = stands.entry(tint.index).or_insert(Stand {
-                up,
-                low: f32::INFINITY,
-                high: f32::NEG_INFINITY,
-            });
-            for &vertex in vertices {
-                let height = base + along.dot(Vec3A::from(vertex));
-                stand.low = stand.low.min(height);
-                stand.high = stand.high.max(height);
-            }
-        }
-        for (tint, _, _, outline, look, mut visibility) in tints {
-            let stand = stands.get(&tint.index).copied();
-            self.fill(
-                tint,
-                outline,
-                look,
-                &mut visibility,
-                stand,
-                prints,
-                outlines,
-                looks,
-            );
-        }
-    }
-
-    /// A component's state fill and its outline, as it stands at the moment
-    /// ([`look::standing`]): its state before the shot until the picture reaches it, then rising
-    /// over [`timeline::BOX_FILL_S`] to its state after it, within its `stand`
-    /// ([`LookMaterial::set_standing`]). Shown while it is not whole; the outline whole
-    /// wherever the component was not before the shot, else fading in with the rise. The fill is
-    /// painted by the fields `prints` ([`Self::prints`], none without the frame).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one tint's two materials and visibility, the two stores, the stand it rises in and the fields it is painted by"
-    )]
-    fn fill(
-        &self,
-        tint: &BoxTint,
-        outline: Option<&MeshMaterial3d<OutlineMaterial>>,
-        look: Option<&MeshMaterial3d<LookMaterial>>,
-        visibility: &mut Mut<Visibility>,
-        stand: Option<Stand>,
-        prints: &[FieldPrint],
-        outlines: &mut Assets<OutlineMaterial>,
-        looks: &mut Assets<LookMaterial>,
-    ) {
-        let b = &self.plan.boxes[tint.index];
-        let rise = self.rise(b);
-        let (before, now) = (look::standing(b, 0.0), look::standing(b, rise));
-        if let Some(mut m) = outline.and_then(|m| outlines.get_mut(&m.0)) {
-            m.set_fade(if before == Standing::Whole { rise } else { 1.0 });
-        }
-        if let Some(mut m) = look.and_then(|m| looks.get_mut(&m.0)) {
-            m.set_fade((now != Standing::Whole) as u8 as f32);
-            m.set_standing(now, stand);
-            m.pictures = self.atlas().cloned();
-            if let Some(potency) = &self.plan.potency {
-                m.set_fields(prints, potency);
-            }
-        }
-        visibility.set_if_neq(if now == Standing::Whole {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
+    /// Every component the record names, by name, as it stands at the moment.
+    pub(super) fn standings(&self) -> impl Iterator<Item = (String, Standing)> {
+        (self.plan.boxes.iter()).map(|b| (b.name.clone(), standing(b, self.rise(b))))
     }
 }
 
 /// Animate the stage from the corner's clock and frame the corner camera.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one query per disjoint stage element plus four material stores, the queries kept disjoint by their `Without` filters"
+    reason = "one query per disjoint stage element plus two material stores, the queries kept disjoint by their `Without` filters"
 )]
 pub fn animate(
     corner: Res<Corner>,
     knobs: Res<Knobs>,
-    (exhibits, detail, mut images, mut jobs, meshes): (
+    (exhibits, detail, mut images, mut jobs): (
         Res<Exhibits>,
         Res<PictureDetail>,
         ResMut<Assets<Image>>,
         ResMut<PictureJobs>,
-        Res<Assets<Mesh>>,
     ),
     mut stage: ResMut<Stage>,
+    (view, met, mut commands): (Res<StageView>, Query<&DrawnAsMet>, Commands),
     hulls: Query<&GlobalTransform>,
     mut glows: ResMut<Assets<GlowMaterial>>,
-    mut outlines: ResMut<Assets<OutlineMaterial>>,
-    mut slices: ResMut<Assets<SliceMaterial>>,
-    mut looks: ResMut<Assets<LookMaterial>>,
+    mut fields: ResMut<Assets<FieldsMaterial>>,
     mut lines: Query<
         (
             &LineSeg,
@@ -1715,30 +1331,15 @@ pub fn animate(
     >,
     mut marks: Query<
         (&MarkItem, &MeshMaterial3d<GlowMaterial>, &mut Visibility),
-        (
-            With<StageItem>,
-            Without<LineSeg>,
-            Without<FieldVolume>,
-            Without<BoxTint>,
-        ),
+        (With<StageItem>, Without<LineSeg>, Without<FieldVolume>),
     >,
     mut volumes: Query<
-        (&MeshMaterial3d<LookMaterial>, &mut Visibility),
+        (&MeshMaterial3d<FieldsMaterial>, &mut Visibility),
         (
             With<StageItem>,
             With<FieldVolume>,
             Without<LineSeg>,
             Without<MarkItem>,
-            Without<BoxTint>,
-        ),
-    >,
-    mut boxes: Query<
-        Tint,
-        (
-            With<StageItem>,
-            Without<LineSeg>,
-            Without<MarkItem>,
-            Without<FieldVolume>,
         ),
     >,
     mut camera: Query<
@@ -1786,7 +1387,7 @@ pub fn animate(
         plan.show(&mut stage.pictures, detail, &mut images, &mut jobs);
     }
     let drawn = stage.pictures.drawn().cloned();
-    let playing = Playing::new(plan, kind, c, knobs.reduce_motion).drawing(drawn.as_ref());
+    let playing = Playing::new(plan, c, knobs.reduce_motion).drawing(drawn.as_ref());
 
     match playing.shell() {
         Some(want) => {
@@ -1811,43 +1412,20 @@ pub fn animate(
     // The fields are taken in the hull's frame, and drawn once their pictures are written.
     let hull = stage.hull.and_then(|hull| hulls.get(hull).ok());
     let prints = hull.and_then(|hull| playing.prints(hull));
-    for (look, mut visibility) in &mut volumes {
-        playing.fields(look, &mut visibility, prints.as_deref(), &mut looks);
+    for (volume, mut visibility) in &mut volumes {
+        playing.fields(volume, &mut visibility, prints.as_deref(), &mut fields);
     }
-    for handle in &stage.painted {
-        look::paint_fields(
-            &mut looks,
-            handle,
-            prints.as_deref().unwrap_or_default(),
-            playing.atlas(),
-            playing.potency(),
-        );
-    }
-    // With no hull the tank's stage view has not landed, and every tint hangs in that view.
-    if let Some(hull) = hull {
-        playing.fills(
-            &mut boxes,
-            &hulls,
-            &meshes,
-            hull,
-            prints.as_deref().unwrap_or_default(),
-            &mut outlines,
-            &mut looks,
-        );
-    }
-
-    // The slice's reveal.
-    if let Some((normal, point)) = stage.plane {
-        let (from, to) = timeline::SLICE_REVEAL;
-        let removal = timeline::ease_enter(timeline::progress(c, from, to - from));
-        for handle in stage.slices.values() {
-            if let Some(mut m) = slices.get_mut(handle) {
-                m.extension.params.plane = normal.extend(normal.dot(point));
-                m.extension.params.params.x = removal;
-            }
+    if shows_inside(kind) {
+        let cut = exhibit.cut_in(kind);
+        let standings = standings(&view.kind, cut, &playing);
+        if met.get(view.root).ok().map(|met| &met.standings) != Some(&standings) {
+            commands.entity(view.root).insert(DrawnAsMet {
+                standings,
+                scope: VisualScope::PEN_CAM_STAGE,
+                cut: cut.map(|cut| Arc::clone(&cut.hull)),
+            });
         }
     }
-
     stage.fit_shot(showing.turn, showing.record, plan);
     let (want, want_projection) = framing(plan, kind, c, &knobs, &stage);
     if *eye != want {
@@ -1870,17 +1448,8 @@ pub(super) fn field_sightings(plan: &Plan) -> Vec<(Transform, Projection)> {
         .map(|k| along_shot(plan, turn * k as f32, far))
         .collect();
     if plan.verdict.map(CornerKind::of) == Some(CornerKind::Slice) {
-        let stage = Stage {
-            plane: Some(slice_plane(plan)),
-            ..default()
-        };
-        sightings.push(framing(
-            plan,
-            CornerKind::Slice,
-            0.0,
-            &Knobs::default(),
-            &stage,
-        ));
+        let (knobs, stage) = (Knobs::default(), Stage::default());
+        sightings.push(framing(plan, CornerKind::Slice, 0.0, &knobs, &stage));
     }
     sightings
 }
@@ -1929,7 +1498,7 @@ fn framing(
         CornerKind::Glass => along_shot(plan, motion(timeline::ORBIT_DEG_S, 0.0), far()),
         CornerKind::Damaged => along_shot(plan, motion(timeline::DRIFT_DEG_S, hold_from), far()),
         CornerKind::Slice => {
-            let (normal, _) = stage.plane.unwrap_or((Vec3::X, Vec3::ZERO));
+            let normal = slice_plane(plan).out;
             let up = (Vec3::Y - normal * normal.y)
                 .try_normalize()
                 .unwrap_or_else(|| normal.any_orthonormal_vector());
@@ -2212,7 +1781,6 @@ fn enclose(points: &[Vec3]) -> (Vec3, f32) {
 #[cfg(test)]
 mod tests {
     use super::super::hud::ASPECT;
-    use super::super::material::Blend;
     use super::super::picture::tests::DETAIL;
     use super::super::plan::LEG_EPS_M;
     use super::super::plan::tests::Library;
@@ -2331,6 +1899,7 @@ mod tests {
             exhibits.0.push(super::super::Exhibit {
                 plan: Arc::new(plan),
                 stance: Default::default(),
+                cut: None,
             });
         }
         let mut app = App::new();
@@ -2440,18 +2009,18 @@ mod tests {
             let plan = Plan::new(&report, &shapes);
             assert_eq!(plan.body, rounds.body_model(key).unwrap());
             if plan.body.is_none() {
-                assert!(Playing::new(&plan, plan.kind, 2.0, false).shell().is_none());
+                assert!(Playing::new(&plan, 2.0, false).shell().is_none());
             }
         }
         report.synthetic = true;
         report.round = "unregistered synthetic probe".into();
         let plan = Plan::new(&report, &shapes);
         assert!(plan.body.is_none());
-        assert!(Playing::new(&plan, plan.kind, 2.0, false).shell().is_none());
+        assert!(Playing::new(&plan, 2.0, false).shell().is_none());
     }
 
-    /// For every record: the shell sets off from the drawn span's start at its frame's travel
-    /// start, reaches the span's end at its pace's travel end, and is drawn nose first on the line
+    /// For every record: the shell sets off from the drawn span's start once the frame
+    /// has opened, reaches the span's end at its pace's travel end, and is drawn nose first on the line
     /// at the record's calibre, along its body at the share of it drawn; a round the record has
     /// rest keeps its nose on the record's last point to the end of the frame, drawn whole or, past
     /// a burst, as what of it the record has fly on (`a_burst_draws_only_what_flies_on`), and one
@@ -2464,23 +2033,22 @@ mod tests {
             let plan = &record.plan;
             let kind = plan.kind;
             let pace = pace(plan, kind);
-            let (from, to) = (pace.travel_start, pace.travel_end);
+            let (from, to) = (timeline::OPEN_S, pace.travel_end);
             let name = record.stem.as_str();
-            assert_eq!(from, kind.travel_start(), "{name}");
             assert!(
-                (head_arc(plan, kind, from, false) - plan.start_arc).abs() < 1e-5,
+                (head_arc(plan, from, false) - plan.start_arc).abs() < 1e-5,
                 "{name}"
             );
             assert!(
-                (head_arc(plan, kind, to, false) - plan.end_arc).abs() < 1e-3,
+                (head_arc(plan, to, false) - plan.end_arc).abs() < 1e-3,
                 "{name}"
             );
             let samples = 16;
             let step = (to - from) / samples as f32;
             for k in 0..=samples {
                 let c = from + step * k as f32;
-                let head = head_arc(plan, kind, c, false);
-                let Some(share) = shell_share(plan, kind, c, false) else {
+                let head = head_arc(plan, c, false);
+                let Some(share) = shell_share(plan, c, false) else {
                     continue;
                 };
                 let pose = shell_transform(plan, head, share);
@@ -2517,7 +2085,7 @@ mod tests {
             let last = *plan.line.points.last().unwrap();
             match record.report.end {
                 RoundEnd::Left { .. } => {
-                    assert!(shell_share(plan, kind, to, true).is_none(), "{name}");
+                    assert!(shell_share(plan, to, true).is_none(), "{name}");
                 }
                 RoundEnd::Rest { .. } => {
                     // The whole shell, or what of it a burst left flying.
@@ -2527,16 +2095,16 @@ mod tests {
                     });
                     for reduce in [false, true] {
                         let end = pace.duration;
-                        let share = shell_share(plan, kind, end, reduce);
+                        let share = shell_share(plan, end, reduce);
                         assert!(same_share(share, left), "{name}: {share:?}, not {left:?}");
-                        let nose = plan.line.at(head_arc(plan, kind, end, reduce));
+                        let nose = plan.line.at(head_arc(plan, end, reduce));
                         assert!(nose.distance(last) < 1e-4, "{name}");
                     }
                 }
             }
             for s in [plan.contact_arc, plan.end_arc] {
-                let at = time_at_arc(plan, kind, s, false);
-                assert!((head_arc(plan, kind, at, false) - s).abs() < 1e-3, "{name}");
+                let at = time_at_arc(plan, s, false);
+                assert!((head_arc(plan, at, false) - s).abs() < 1e-3, "{name}");
             }
         }
     }
@@ -2549,7 +2117,7 @@ mod tests {
     /// lesson and the x-ray place the shell by this. Each leaving record plays as recorded and cut
     /// 5 cm past the point it left (fixture data), its last node then well inside the frame, so
     /// neither a nose clamped to the last node nor a shell hidden there passes. The trail
-    /// [`spawn_glass`] lays runs on to the shell's tail, so a trail that stops at the last node
+    /// [`spawn_record`] lays runs on to the shell's tail, so a trail that stops at the last node
     /// fails too.
     #[test]
     fn a_round_that_left_runs_on_past_its_last_node() {
@@ -2580,47 +2148,42 @@ mod tests {
                 let line = &plan.line;
                 let n = line.points.len() - 1;
                 let (direction, speed) = (line.leg_direction(n), line.leg_speed(n).unwrap());
-                for kind in [CornerKind::Glass, plan.kind] {
-                    let reached = time_at_arc(plan, kind, line.length(), false);
-                    for k in 1..=8 {
-                        let c = reached + 0.25 * k as f32;
-                        let share = shell_share(plan, kind, c, false);
-                        if plan.body.is_none() {
-                            assert!(share.is_none(), "{name}: no authored body is drawn");
-                            continue;
-                        }
-                        let share = share.unwrap_or_else(|| panic!(
+                let reached = time_at_arc(plan, line.length(), false);
+                for k in 1..=8 {
+                    let c = reached + 0.25 * k as f32;
+                    let share = shell_share(plan, c, false);
+                    if plan.body.is_none() {
+                        assert!(share.is_none(), "{name}: no authored body is drawn");
+                        continue;
+                    }
+                    let share = share.unwrap_or_else(|| panic!(
                             "{name} {played}: an authored body is hidden at {c} s, past its last node"
                         ));
-                        let head = head_arc(plan, kind, c, false);
-                        let run = (c - reached) / timeline::REPLAY_SLOWDOWN * speed;
-                        assert!(
-                            (head - line.length() - run).abs() < 1e-3,
-                            "{name} {played}: {} m past the last node, not {run}",
-                            head - line.length()
-                        );
-                        let pose = shell_transform(plan, head, share);
-                        let nose = line.points[n] + direction * (head - line.length());
-                        assert!(
-                            pose.translation.distance(nose) < POSITION_TOL_M,
-                            "{name} {played}: the nose is off the last leg"
-                        );
-                        assert!(
-                            (pose.rotation * Vec3::NEG_Z).dot(direction) > 1.0 - 1e-5,
-                            "{name} {played}: the body is off the last leg"
-                        );
-                    }
+                    let head = head_arc(plan, c, false);
+                    let run = (c - reached) / timeline::REPLAY_SLOWDOWN * speed;
                     assert!(
-                        shell_share(plan, kind, reached + 1.0, true).is_none(),
-                        "{name}"
+                        (head - line.length() - run).abs() < 1e-3,
+                        "{name} {played}: {} m past the last node, not {run}",
+                        head - line.length()
+                    );
+                    let pose = shell_transform(plan, head, share);
+                    let nose = line.points[n] + direction * (head - line.length());
+                    assert!(
+                        pose.translation.distance(nose) < POSITION_TOL_M,
+                        "{name} {played}: the nose is off the last leg"
+                    );
+                    assert!(
+                        (pose.rotation * Vec3::NEG_Z).dot(direction) > 1.0 - 1e-5,
+                        "{name} {played}: the body is off the last leg"
                     );
                 }
+                assert!(shell_share(plan, reached + 1.0, true).is_none(), "{name}");
             }
             let plan = &record.plan;
-            let (mut app, _) = staged(&library, index, plan.kind, Vec3::ZERO);
-            let c = time_at_arc(plan, plan.kind, plan.line.length(), false) + 0.5;
-            let head = head_arc(plan, plan.kind, c, false);
-            let (tail_arc, tail) = trail_end(plan, head, shell_share(plan, plan.kind, c, false));
+            let mut app = staged(&library, index, plan.kind);
+            let c = time_at_arc(plan, plan.line.length(), false) + 0.5;
+            let head = head_arc(plan, c, false);
+            let (tail_arc, tail) = trail_end(plan, head, shell_share(plan, c, false));
             assert!(tail_arc > plan.line.length(), "{name}");
             let world = app.world_mut();
             let mut segs = world.query::<&LineSeg>();
@@ -2647,7 +2210,6 @@ mod tests {
         let mut spread: f32 = 1.0;
         for record in &library.records {
             let plan = &record.plan;
-            let kind = plan.kind;
             let name = record.stem.as_str();
             let mut speeds: Vec<f32> = Vec::new();
             for pair in record.report.path.windows(2) {
@@ -2662,13 +2224,9 @@ mod tests {
                 if hi - lo < 1e-2 {
                     continue;
                 }
-                let (c0, c1) = (
-                    time_at_arc(plan, kind, lo, false),
-                    time_at_arc(plan, kind, hi, false),
-                );
+                let (c0, c1) = (time_at_arc(plan, lo, false), time_at_arc(plan, hi, false));
                 let (ca, cb) = (c0 + 0.25 * (c1 - c0), c0 + 0.75 * (c1 - c0));
-                let shown =
-                    (head_arc(plan, kind, cb, false) - head_arc(plan, kind, ca, false)) / (cb - ca);
+                let shown = (head_arc(plan, cb, false) - head_arc(plan, ca, false)) / (cb - ca);
                 let want = speed / timeline::REPLAY_SLOWDOWN;
                 assert!(
                     (shown - want).abs() <= 1e-3 * want,
@@ -2869,10 +2427,10 @@ mod tests {
             let last = *plan.line.points.last().unwrap();
             for kind in [CornerKind::Glass, plan.kind] {
                 let pace = pace(plan, kind);
-                let bursts = corner_of(plan, kind, burst.t);
+                let bursts = corner_of(plan, burst.t);
                 let before = bursts - 1e-3;
-                if before >= kind.travel_start() {
-                    let drawn = shell_share(plan, kind, before, false);
+                if before >= timeline::OPEN_S {
+                    let drawn = shell_share(plan, before, false);
                     assert!(
                         same_share(drawn, Some(1.0)),
                         "{name}: {drawn:?} before the burst"
@@ -2881,7 +2439,7 @@ mod tests {
                 let samples = 16;
                 for k in 0..=samples {
                     let c = bursts + (pace.duration - bursts) * k as f32 / samples as f32;
-                    let shell = Playing::new(plan, kind, c, false).shell();
+                    let shell = Playing::new(plan, c, false).shell();
                     let Some(share) = flies_on else {
                         assert!(
                             shell.is_none(),
@@ -2890,7 +2448,7 @@ mod tests {
                         continue;
                     };
                     let pose = shell.unwrap_or_else(|| panic!("{name}: no nose piece at {c} s"));
-                    let head = head_arc(plan, kind, c, false);
+                    let head = head_arc(plan, c, false);
                     assert!(
                         pose.translation.distance(plan.line.at(head)) < POSITION_TOL_M,
                         "{name}: the nose piece is off the line at {c} s"
@@ -2902,7 +2460,7 @@ mod tests {
                     );
                 }
                 if flies_on.is_some() {
-                    let parked = Playing::new(plan, kind, pace.duration, false).shell();
+                    let parked = Playing::new(plan, pace.duration, false).shell();
                     let nose = parked.map_or(Vec3::INFINITY, |pose| pose.translation);
                     assert!(
                         nose.distance(last) < 1e-4,
@@ -2927,11 +2485,10 @@ mod tests {
         );
     }
 
-    /// The corner time at which record time `t` plays in frame `kind`, from the test's own reading
-    /// of the clock: the drawn span's start at the frame's travel start, then
-    /// [`timeline::REPLAY_SLOWDOWN`].
-    fn corner_of(plan: &Plan, kind: CornerKind, t: f32) -> f32 {
-        kind.travel_start() + (t - plan.line.time_at(plan.start_arc)) * timeline::REPLAY_SLOWDOWN
+    /// The corner time at which record time `t` plays, from the test's own reading of the clock: the
+    /// drawn span's start once the frame has opened, then [`timeline::REPLAY_SLOWDOWN`].
+    fn corner_of(plan: &Plan, t: f32) -> f32 {
+        timeline::OPEN_S + (t - plan.line.time_at(plan.start_arc)) * timeline::REPLAY_SLOWDOWN
     }
 
     /// A burst's pieces ride its field: each on a recorded direction
@@ -2965,72 +2522,70 @@ mod tests {
                 .expect("the field is drawn");
             let cone = &plan.cones[index];
             let origin = Vec3::from(field.origin);
-            for kind in [CornerKind::Glass, plan.kind] {
-                let thrown = corner_of(plan, kind, field.t);
-                let settle = pace(plan, kind).settle;
-                for ray in piece_rays(cone.rays.len()) {
-                    let piece = Piece {
-                        cone: index,
-                        ray,
-                        cut: None,
+            let thrown = corner_of(plan, field.t);
+            let settle = pace(plan, plan.kind).settle;
+            for ray in piece_rays(cone.rays.len()) {
+                let piece = Piece {
+                    cone: index,
+                    ray,
+                    cut: None,
+                };
+                let direction = cone.rays[ray].direction;
+                let reach = cone.rays[ray].reach;
+                let rides = |f: &crate::damage_cam::Fragment| {
+                    let recorded = Vec3::from(f.end).distance(origin);
+                    recorded <= reach + POSITION_TOL_M
+                        && Vec3::from(f.end).distance(origin + direction * recorded)
+                            < POSITION_TOL_M
+                };
+                assert!(
+                    field.fragments.iter().any(rides),
+                    "{name}: piece {ray} rides no recorded direction"
+                );
+                let pose = |c: f32| Playing::new(plan, c, false).piece_pose(&piece);
+                assert!(
+                    pose(thrown - 1e-3).is_none(),
+                    "{name}: piece {ray} before the burst"
+                );
+                let stops = thrown + reach / burst.sideways_mps * timeline::REPLAY_SLOWDOWN;
+                assert!(
+                    stops + PIECE_FADE_S <= settle + 1e-4,
+                    "{name}: piece {ray} outlasts the settle"
+                );
+                let samples = 32;
+                let span = stops + PIECE_FADE_S + 0.1 - thrown;
+                let mut drawn = 0;
+                for k in 0..=samples {
+                    let c = thrown + span * k as f32 / samples as f32;
+                    let Some(pose) = pose(c) else {
+                        assert!(
+                            c >= stops + PIECE_FADE_S - 1e-4,
+                            "{name}: piece {ray} hidden at {c} s, before it is gone"
+                        );
+                        continue;
                     };
-                    let direction = cone.rays[ray].direction;
-                    let reach = cone.rays[ray].reach;
-                    let rides = |f: &crate::damage_cam::Fragment| {
-                        let recorded = Vec3::from(f.end).distance(origin);
-                        recorded <= reach + POSITION_TOL_M
-                            && Vec3::from(f.end).distance(origin + direction * recorded)
-                                < POSITION_TOL_M
-                    };
                     assert!(
-                        field.fragments.iter().any(rides),
-                        "{name}: piece {ray} rides no recorded direction"
+                        c < stops + PIECE_FADE_S + 1e-4,
+                        "{name}: piece {ray} lingers"
                     );
-                    let pose = |c: f32| Playing::new(plan, kind, c, false).piece_pose(&piece);
+                    let t = field.t + (c - thrown) / timeline::REPLAY_SLOWDOWN;
+                    let front = burst.sideways_mps * (t - field.t);
+                    let want = origin + direction * front.min(reach);
                     assert!(
-                        pose(thrown - 1e-3).is_none(),
-                        "{name}: piece {ray} before the burst"
+                        pose.translation.distance(want) < POSITION_TOL_M,
+                        "{name}: piece {ray} at {c} s stands {} m off the front",
+                        pose.translation.distance(want)
                     );
-                    let stops = thrown + reach / burst.sideways_mps * timeline::REPLAY_SLOWDOWN;
                     assert!(
-                        stops + PIECE_FADE_S <= settle + 1e-4,
-                        "{name}: piece {ray} outlasts the settle"
+                        pose.translation.distance(origin) <= reach + POSITION_TOL_M,
+                        "{name}: piece {ray} past its end"
                     );
-                    let samples = 32;
-                    let span = stops + PIECE_FADE_S + 0.1 - thrown;
-                    let mut drawn = 0;
-                    for k in 0..=samples {
-                        let c = thrown + span * k as f32 / samples as f32;
-                        let Some(pose) = pose(c) else {
-                            assert!(
-                                c >= stops + PIECE_FADE_S - 1e-4,
-                                "{name}: piece {ray} hidden at {c} s, before it is gone"
-                            );
-                            continue;
-                        };
-                        assert!(
-                            c < stops + PIECE_FADE_S + 1e-4,
-                            "{name}: piece {ray} lingers"
-                        );
-                        let t = field.t + (c - thrown) / timeline::REPLAY_SLOWDOWN;
-                        let front = burst.sideways_mps * (t - field.t);
-                        let want = origin + direction * front.min(reach);
-                        assert!(
-                            pose.translation.distance(want) < POSITION_TOL_M,
-                            "{name}: piece {ray} at {c} s stands {} m off the front",
-                            pose.translation.distance(want)
-                        );
-                        assert!(
-                            pose.translation.distance(origin) <= reach + POSITION_TOL_M,
-                            "{name}: piece {ray} past its end"
-                        );
-                        drawn += 1;
-                    }
-                    assert!(
-                        drawn > samples / 2,
-                        "{name}: piece {ray} drawn {drawn} times"
-                    );
+                    drawn += 1;
                 }
+                assert!(
+                    drawn > samples / 2,
+                    "{name}: piece {ray} drawn {drawn} times"
+                );
             }
             if (burst.sideways_mps - burst.speed_mps).abs() > 1.0 {
                 differ += 1;
@@ -3055,8 +2610,8 @@ mod tests {
             let Some(index) = plan.burst.as_ref().and_then(|b| b.cone) else {
                 continue;
             };
-            let (normal, point) = slice_plane(plan);
-            let thrown = cone_start(plan, CornerKind::Slice, index, false);
+            let plane = slice_plane(plan);
+            let thrown = cone_start(plan, index, false);
             for ray in piece_rays(plan.cones[index].rays.len()) {
                 let whole = Piece {
                     cone: index,
@@ -3064,16 +2619,16 @@ mod tests {
                     cut: None,
                 };
                 let sliced = Piece {
-                    cut: Some((normal, point)),
+                    cut: Some(plane),
                     ..whole
                 };
                 for k in 0..=16 {
                     let c = thrown + 0.05 * k as f32;
-                    let playing = Playing::new(plan, CornerKind::Slice, c, false);
+                    let playing = Playing::new(plan, c, false);
                     match (playing.piece_pose(&whole), playing.piece_pose(&sliced)) {
                         (Some(_), Some(pose)) => {
                             assert!(
-                                (pose.translation - point).dot(normal) <= 0.0,
+                                !plane.takes(pose.translation),
                                 "{}: piece {ray} on the eye's side",
                                 record.stem
                             );
@@ -3090,7 +2645,7 @@ mod tests {
     }
 
     /// Under reduce motion a burst throws no piece at any time, and the shell shows what the burst
-    /// leaves from the travel start on: the nose piece parked at the path's end, or nothing (as
+    /// leaves from the frame's opening on: the nose piece parked at the path's end, or nothing (as
     /// for any round that left).
     #[test]
     fn reduce_motion_draws_no_piece() {
@@ -3104,12 +2659,12 @@ mod tests {
             let name = record.stem.as_str();
             for kind in [CornerKind::Glass, plan.kind] {
                 let pace = pace(plan, kind);
-                let left = shell_share(plan, kind, kind.travel_start(), true);
+                let left = shell_share(plan, timeline::OPEN_S, true);
                 let want = flies_on(&record.report).filter(|_| !plan.left());
                 assert!(same_share(left, want), "{name}: {left:?}, not {want:?}");
                 for k in 0..=32 {
                     let c = pace.duration * k as f32 / 32.0;
-                    let playing = Playing::new(plan, kind, c, true);
+                    let playing = Playing::new(plan, c, true);
                     for ray in piece_rays(plan.cones[index].rays.len()) {
                         let piece = Piece {
                             cone: index,
@@ -3128,10 +2683,6 @@ mod tests {
         assert!(bursts > 0, "a record bursts with a field");
     }
 
-    /// The real [`rebuild`] throws a burst's pieces as an even subset of its field's directions, at
-    /// most [`PIECES_MAX`], each hidden until played, all on one mesh and the stage's round
-    /// material ([`shell_material`]): never a mesh or a material per piece. A field whose every
-    /// direction ended where it was thrown (a round that burst at rest inside a plate) throws none.
     /// A burst settles its corner even without a field (one below the pool quantum throws none):
     /// the hold never comes before the shell breaks up, so the x-ray, whose clock stops at the
     /// hold, never freezes the whole shell. Mutant: the settle counting a burst only through its
@@ -3153,7 +2704,7 @@ mod tests {
         let burst = plan.burst.as_mut().unwrap();
         burst.cone = None;
         burst.t += last / timeline::REPLAY_SLOWDOWN + 1.0;
-        let breakup = burst_start(&plan, kind, plan.burst.as_ref().unwrap(), false);
+        let breakup = burst_start(&plan, plan.burst.as_ref().unwrap(), false);
         assert!(
             breakup > last,
             "fixture: the burst comes after everything else"
@@ -3161,6 +2712,10 @@ mod tests {
         assert!(pace(&plan, kind).settle >= breakup);
     }
 
+    /// The real [`rebuild`] throws a burst's pieces as an even subset of its field's directions, at
+    /// most [`PIECES_MAX`], each hidden until played, all on one mesh and the stage's round
+    /// material ([`shell_material`]): never a mesh or a material per piece. A field whose every
+    /// direction ended where it was thrown (a round that burst at rest inside a plate) throws none.
     #[test]
     fn a_bursts_pieces_share_one_mesh_and_the_rounds_material() {
         let library = Library::load();
@@ -3171,7 +2726,7 @@ mod tests {
             };
             let count = record.plan.cones[cone].rays.len();
             let name = record.stem.as_str();
-            let (mut app, _) = staged(&library, index, record.plan.kind, Vec3::ZERO);
+            let mut app = staged(&library, index, record.plan.kind);
             let world = app.world_mut();
             let round = world.resource::<Stage>().round_material.id();
             let mut pieces = world.query::<(
@@ -3442,7 +2997,7 @@ mod tests {
     fn the_shot_fit_is_solved_once_per_record() {
         let index = 0;
         let library = Library::load();
-        let (mut app, _) = staged(&library, index, CornerKind::Glass, Vec3::ZERO);
+        let mut app = staged(&library, index, CornerKind::Glass);
         let (lo, hi) = app.world().resource::<Exhibits>().0[index]
             .plan
             .tank_bounds
@@ -3504,18 +3059,11 @@ mod tests {
         corner.showing.as_mut().expect("a frame on show").c = pace(plan, kind).hold_from;
     }
 
-    /// The stage over record `index` in frame `kind`, built by the real [`rebuild`] once: each of
-    /// the tank's component shapes stands in for its view mesh, authored a metre back from where
-    /// the record has it under a parent a metre forward along `offset`, so only the chain carries
-    /// it into the record's frame. `library` is loaded once by the caller. Returns the app and each
-    /// shape's entity, name and bounds' corners in the record's frame.
-    fn staged(
-        library: &Library,
-        index: usize,
-        kind: CornerKind,
-        offset: Vec3,
-    ) -> (App, Vec<(Entity, String, [Vec3; 8])>) {
-        staged_on(library, index, kind, offset, super::super::Surface::Corner)
+    /// The stage over record `index` in frame `kind`, built by the real [`rebuild`] once, on a tank
+    /// whose model never lands: what is drawn of it is the tank viewer's to lay. `library` is loaded
+    /// once by the caller.
+    fn staged(library: &Library, index: usize, kind: CornerKind) -> App {
+        staged_on(library, index, kind, super::super::Surface::Corner)
     }
 
     /// [`staged`] on `surface`: the corner, or the world as the kill cam's lesson draws it.
@@ -3523,59 +3071,26 @@ mod tests {
         library: &Library,
         index: usize,
         kind: CornerKind,
-        offset: Vec3,
         surface: super::super::Surface,
-    ) -> (App, Vec<(Entity, String, [Vec3; 8])>) {
-        use bevy::camera::primitives::MeshAabb;
-        let record = &library.records[index];
-        let shapes = TankShapes::met(library.tank, &record.report);
+    ) -> App {
         let mut app = App::new();
-        let mut meshes = Assets::<Mesh>::default();
-        let mut standard = Assets::<StandardMaterial>::default();
-        let original = standard.add(StandardMaterial::default());
+        app.add_plugins(TaskPoolPlugin::default());
+        let mut exhibits = library.exhibits();
+        if kind == CornerKind::Slice {
+            let report = &library.records[index].report;
+            let shapes = TankShapes::met(library.tank, report);
+            let shown = &mut exhibits.0[index];
+            let cut = Cut::begin(library.tank, &shown.plan, &report.stance, &shapes);
+            shown.cut = Some(cut);
+        }
         let world = app.world_mut();
         let root = world.spawn(Transform::IDENTITY).id();
         let hull = world.spawn((Transform::IDENTITY, ChildOf(root))).id();
-        let parent = world
-            .spawn((Transform::from_translation(offset), ChildOf(root)))
-            .id();
-        let mut placed = Vec::new();
-        let stowed = library.tank.body().stowed().shells();
-        for (name, shape) in shapes.iter() {
-            if stowed.iter().any(|shell| shell.name == name)
-                && record.report.component(name).is_none()
-            {
-                continue; // Not drawn, as `rebuild` hides it.
-            }
-            let mesh = crate::damage_cam::shapes::ComponentShape {
-                positions: shape.positions.iter().map(|p| *p - offset).collect(),
-                indices: shape.indices.clone(),
-            }
-            .mesh();
-            let Some(aabb) = mesh.get_aabb() else {
-                continue;
-            };
-            let local = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
-            let entity = world
-                .spawn((
-                    ViewMesh {
-                        names: vec![name.to_owned()],
-                        original: original.clone(),
-                        tier: super::super::view::Tier::Component,
-                    },
-                    Mesh3d(meshes.add(mesh)),
-                    aabb,
-                    Transform::IDENTITY,
-                    ChildOf(parent),
-                ))
-                .id();
-            placed.push((entity, name.to_owned(), corners(local).map(|p| p + offset)));
-        }
-        let mut view = StageView::standing_in(root);
+        let view = StageView::standing_in(library.tank.share(), root, Some(hull));
         // A strong handle of its own, so a piece drawn with any other material is told apart.
+        let mut standard = Assets::<StandardMaterial>::default();
         let round_material = standard.add(StandardMaterial::default());
-        view.hull = Some(hull);
-        app.insert_resource(library.exhibits())
+        app.insert_resource(exhibits)
             .insert_resource(Corner {
                 showing: Some(super::super::Showing {
                     record: index,
@@ -3594,81 +3109,129 @@ mod tests {
                 ..default()
             })
             .insert_resource(view)
-            .insert_resource(meshes)
+            .insert_resource(Assets::<Mesh>::default())
             .insert_resource(Assets::<GlowMaterial>::default())
-            .insert_resource(Assets::<OutlineMaterial>::default())
+            .insert_resource(Assets::<FieldsMaterial>::default())
             .insert_resource(standard)
-            .insert_resource(Assets::<SliceMaterial>::default())
-            .insert_resource(Assets::<LookMaterial>::default())
             .insert_resource(Assets::<Image>::default())
             .insert_resource(PictureDetail {
                 corner: Some(DETAIL),
                 world: Some(DETAIL),
                 xray: None,
             })
-            .init_resource::<Masks>()
             .add_systems(Update, rebuild);
         super::super::picture::jobs(&mut app);
         app.update();
-        (app, placed)
+        app
     }
 
-    /// The slice dissolves everything on the eye's side of its plane, a mesh lying wholly on that
-    /// side included: the real [`rebuild`] over every slice record gives every one of the tank's
-    /// component meshes the slice material, never the glass, whether the plane cuts it or misses
-    /// it; at least one record has a mesh wholly on the eye's side.
+    /// What of the struck tank `app`'s stage shows: its own drawing's scope, and its damage model.
+    fn tank_on(app: &App) -> (Option<VisualScope>, Option<DrawnAsMet>) {
+        let world = app.world();
+        let root = world.resource::<StageView>().root;
+        (world.get(root).copied(), world.get(root).cloned())
+    }
+
+    /// Every frame but a bounce's shows the struck tank as its damage model and not as it is built,
+    /// each of its components as the record leaves it, whole where the record names none; the slice
+    /// alone is cut. The viewer takes what is not red for whole. A bounce after another frame shows
+    /// the tank as it is built again. Fixture: every record as its shooter has it, naming only what
+    /// the shot took HP from. Mutants: the components of the record alone; both drawings; the frame
+    /// before left standing.
     #[test]
-    fn the_slice_dissolves_what_its_plane_misses() {
-        let library = Library::load();
-        let (mut wholly, mut cut) = (0, 0);
+    fn every_frame_but_a_bounce_shows_the_damage_model() {
+        let mut reports = super::super::plan::tests::records();
+        for (_, report) in &mut reports {
+            let doses = &report.doses;
+            (report.components).retain(|named| doses.iter().any(|dose| dose.volume == named.name));
+        }
+        let library = Library::of(reports);
+        let volumes = library.tank.sheet().volumes.iter();
+        let components: Vec<_> = volumes
+            .filter(|(_, volume)| matches!(volume, VolumeSpec::Component(_)))
+            .map(|(name, _)| name)
+            .collect();
+        let (mut whole, mut reduced, mut out) = (0, 0, 0);
         for (index, record) in library.records.iter().enumerate() {
-            if record.plan.kind != CornerKind::Slice {
-                continue;
+            let plan = &record.plan;
+            for kind in [CornerKind::Glass, CornerKind::Damaged, CornerKind::Slice] {
+                let at = format!("{} {kind:?}", record.stem);
+                let mut app = staged(&library, index, kind);
+                held(&mut app, plan, kind);
+                app.update();
+                let (scope, met) = tank_on(&app);
+                assert_eq!(scope, Some(VisualScope::DORMANT_PROXY), "{at}");
+                let met = met.unwrap_or_else(|| panic!("{at}: no damage model"));
+                assert_eq!(met.scope, VisualScope::PEN_CAM_STAGE, "{at}");
+                assert_eq!(met.cut.is_some(), kind == CornerKind::Slice, "{at}");
+                for &name in &components {
+                    let named = plan.boxes.iter().find(|b| b.name == *name);
+                    let want =
+                        named.map_or(Standing::Whole, |b| Standing::of(b.lost, b.pool_lost()));
+                    match met.standings.get(name) {
+                        Some(&stands) => assert_eq!(stands, want, "{at}: {name}"),
+                        None => assert_eq!(kind, CornerKind::Slice, "{at}: {name} is left out"),
+                    }
+                    match want {
+                        Standing::Whole => whole += 1,
+                        Standing::Reduced(_) => reduced += 1,
+                        Standing::Out => out += 1,
+                    }
+                }
+                let mut corner = app.world_mut().resource_mut::<Corner>();
+                let showing = corner.showing.as_mut().expect("a frame on show");
+                (showing.kind, showing.turn) = (CornerKind::Ricochet, 1);
+                app.update();
+                let (scope, met) = tank_on(&app);
+                assert_eq!(
+                    scope,
+                    Some(VisualScope::PEN_CAM_STAGE),
+                    "{at}, then a bounce"
+                );
+                assert!(met.is_none(), "{at}, then a bounce");
             }
-            let (normal, point) = slice_plane(&record.plan);
-            let (app, placed) = staged(&library, index, CornerKind::Slice, normal);
-            let world = app.world();
-            for (entity, name, corners) in placed {
-                let glass = world.get::<MeshMaterial3d<GlowMaterial>>(entity);
-                let sliced = world.get::<MeshMaterial3d<SliceMaterial>>(entity).is_some();
-                assert!(sliced && glass.is_none(), "{}: {name}", record.stem);
-                if corners.iter().all(|p| (*p - point).dot(normal) > 0.0) {
-                    wholly += 1;
-                } else {
-                    cut += 1;
+        }
+        assert!(
+            whole > 0 && reduced > 0 && out > 0,
+            "{whole} whole, {reduced} reduced, {out} out of action"
+        );
+    }
+
+    /// A slice leaves out each component that stands before its plane and no other: the viewer sees the
+    /// chord. Fixture: every record, cut. Mutants: nothing left out; the other side.
+    #[test]
+    fn a_slice_leaves_out_what_stands_before_its_plane() {
+        let library = Library::load();
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(Default::default);
+        let (mut before, mut behind) = (0, 0);
+        for record in &library.records {
+            let (tank, report, name) = (library.tank, &record.report, &record.stem);
+            let shapes = TankShapes::met(tank, report);
+            let plane = slice_plane(&record.plan);
+            let left_out = Cut::begin(tank, &record.plan, &report.stance, &shapes).away;
+            for (part, shape) in shapes.iter() {
+                let mut sides = shape.positions.iter().map(|&at| plane.takes(at));
+                if sides.clone().all(|taken| taken) {
+                    assert!(left_out.contains(part), "{name}: {part} hides the chord");
+                    before += 1;
+                } else if !sides.any(|taken| taken) {
+                    assert!(!left_out.contains(part), "{name}: {part} hides nothing");
+                    behind += 1;
                 }
             }
         }
-        assert!(wholly > 0 && cut > 0, "{wholly} wholly beyond, {cut} cut");
-    }
-
-    /// Whether `color` (linear) is within a small distance of one of the state scale's colours.
-    fn on_state_scale(color: Vec3) -> bool {
-        [
-            timeline::STATE_UNTOUCHED,
-            timeline::STATE_RED,
-            timeline::STATE_DEAD,
-            timeline::STATE_LINE,
-        ]
-        .into_iter()
-        .any(|c| {
-            let c = LinearRgba::from(c);
-            color.distance(Vec3::new(c.red, c.green, c.blue)) < 0.05
-        })
+        assert!(before > 0 && behind > 0, "{before} before, {behind} behind");
     }
 
     /// Every record's fields as the real [`rebuild`] and [`animate`] draw them at the record's hold,
     /// in every frame, the corner's and the kill cam's lesson on the world alike: one volume,
     /// blended, on a box that holds every field out to its longest reach, reading the record's
     /// depth pictures from the one atlas the stage draws ([`ViewPictures::drawn`]); its bands
-    /// parted at the struck tank's thresholds and coloured from the band law alone — the knockout
-    /// band the field teal, the reduced band the deep teal, both more blue than red and off the
-    /// state scale, the knockout band the brighter — each band at one opacity, its edge over one
+    /// parted at the struck tank's thresholds and coloured from the band law alone, the knockout
+    /// band the brighter, each band at one opacity, its edge over one
     /// window, across every record, so the colour says the band of the fields' summed intensity
     /// and nothing else. Outside the slice the volume is uncut; in the slice it is cut by the
-    /// slice plane. Where its frame draws the body behind,
-    /// it is bounded by its viewer's part mask ([`the_x_ray_draws_the_body_behind`]). At least one
-    /// record throws a field in each. A box short of a field's reach clips that field's far side; a
+    /// slice plane. At least one record throws a field in each. A box short of a field's reach clips that field's far side; a
     /// volume per field draws an overlap twice, in neither field's band.
     #[test]
     fn the_fields_are_one_volume_in_their_bands() {
@@ -3677,14 +3240,11 @@ mod tests {
         let (mut looked, mut sliced) = (0, 0);
         let mut opacities: Vec<Vec3> = Vec::new();
         let potency = (library.tank.crew_face())
-            .map(Potency::of_crew_face)
+            .map(super::super::potency::Potency::of_crew_face)
             .expect("the struck tank has crew");
         let luminance = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
         let colour = |band: Band| LinearRgba::from(band.colour()).to_vec3();
         let (knockout, reduced) = (colour(Band::Knockout), colour(Band::Reduced));
-        for c in [knockout, reduced] {
-            assert!(c.z > c.x && !on_state_scale(c), "{c}");
-        }
         assert!(luminance(reduced) < luminance(knockout));
         for (index, record) in library.records.iter().enumerate() {
             let kind = record.plan.kind;
@@ -3695,21 +3255,20 @@ mod tests {
                 (kind, super::super::Surface::Corner),
                 (CornerKind::Glass, super::super::Surface::World),
             ] {
-                let (mut app, _) = staged_on(&library, index, kind, Vec3::X, surface);
+                let mut app = staged_on(&library, index, kind, surface);
                 held(&mut app, &record.plan, kind);
                 app.update();
                 app.world().resource::<PictureJobs>().submit_all();
                 app.update();
                 let world = app.world_mut();
-                let fields: Vec<(Handle<Mesh>, Transform, Handle<LookMaterial>)> = world
-                    .query_filtered::<(&Mesh3d, &Transform, &MeshMaterial3d<LookMaterial>), With<FieldVolume>>()
+                let drawn: Vec<(Handle<Mesh>, Transform, Handle<FieldsMaterial>)> = world
+                    .query_filtered::<(&Mesh3d, &Transform, &MeshMaterial3d<FieldsMaterial>), With<FieldVolume>>()
                     .iter(world)
                     .map(|(mesh, pose, m)| (mesh.0.clone(), *pose, m.0.clone()))
                     .collect();
-                assert_eq!(fields.len(), 1, "{} {surface:?}", record.stem);
+                assert_eq!(drawn.len(), 1, "{} {surface:?}", record.stem);
                 let slice = kind == CornerKind::Slice;
-                let cut = world.resource::<Stage>().plane;
-                assert_eq!(cut.is_some(), slice, "{} {surface:?}", record.stem);
+                let cut = slice.then(|| slice_plane(&record.plan));
                 let (pictures, atlas) = world
                     .resource::<Stage>()
                     .pictures
@@ -3726,10 +3285,10 @@ mod tests {
                     "{}",
                     record.stem
                 );
-                let looks = world.resource::<Assets<LookMaterial>>();
+                let volumes = world.resource::<Assets<FieldsMaterial>>();
                 let meshes = world.resource::<Assets<Mesh>>();
                 let images = world.resource::<Assets<Image>>();
-                for (mesh, pose, handle) in &fields {
+                for (mesh, pose, handle) in &drawn {
                     use bevy::camera::primitives::MeshAabb;
                     let aabb = meshes.get(mesh).and_then(|m| m.get_aabb()).unwrap();
                     let (lo, hi) = (
@@ -3746,12 +3305,7 @@ mod tests {
                             record.stem
                         );
                     }
-                    let m = looks.get(handle).unwrap();
-                    assert!(
-                        m.is_volume() && m.blend == Blend::Blended,
-                        "{}",
-                        record.stem
-                    );
+                    let m = volumes.get(handle).unwrap();
                     let read = m
                         .pictures
                         .as_ref()
@@ -3767,15 +3321,9 @@ mod tests {
                     assert_eq!(m.params.bands, potency.lanes(), "{}", record.stem);
                     assert_eq!(m.params.knockout.truncate(), knockout, "{}", record.stem);
                     assert_eq!(m.params.reduced.truncate(), reduced, "{}", record.stem);
-                    match cut {
-                        Some((normal, point)) => {
-                            assert_eq!(m.params.mode.y, 1.0, "{}", record.stem);
-                            assert_eq!(m.params.plane, normal.extend(normal.dot(point)));
-                        }
-                        None => assert_eq!(m.params.mode.y, 0.0, "{}", record.stem),
-                    }
-                    let bounded = look::body_behind(kind) as u8 as f32;
-                    assert_eq!(m.params.volume.w, bounded, "{}", record.stem);
+                    let want = fields::volume(&potency, cut).params;
+                    assert_eq!(m.params.volume.w, want.volume.w, "{}", record.stem);
+                    assert_eq!(m.params.plane, want.plane, "{}", record.stem);
                     opacities.push(Vec3::new(
                         m.params.knockout.w,
                         m.params.reduced.w,
@@ -3799,128 +3347,11 @@ mod tests {
         );
     }
 
-    /// The fields are painted on the components alone, each by its role's rule: once the real
-    /// [`animate`] has played a record to its hold, every look material on a component's surface
-    /// (its mesh's in the glass, its state fill there and in the outside view) carries its role's
-    /// painting lane ([`Footprint::of`]: a crew station a witness, every
-    /// other component hard) and the fields' lanes, read from the volume's own pictures; every other
-    /// look material on the stage (the hull glass, a mesh no component claims, the masks')
-    /// carries no painting, no field lane and no picture. Every record that throws a field, in each
-    /// frame that paints, with a body mesh of each body tier beside the components. The corner
-    /// relies on it: painted hull glass covers the tank in the bands; a crew station painted hard
-    /// shows bare faces inside the field; a painted surface off the volume's pictures draws a field
-    /// the volume does not.
-    #[test]
-    fn the_fields_are_painted_on_the_components_alone() {
-        let library = Library::load();
-        let (mut painted, mut glass, mut bare, mut rules) = (0, 0, 0, Vec::new());
-        for (index, record) in library.records.iter().enumerate() {
-            let plan = &record.plan;
-            if plan.cones.is_empty() || plan.kind == CornerKind::Ricochet {
-                continue;
-            }
-            for kind in [CornerKind::Glass, CornerKind::Damaged] {
-                let at = format!("{} {kind:?}", record.stem);
-                let (mut app, placed) = staged(&library, index, kind, Vec3::ZERO);
-                let body = with_body(&mut app);
-                held(&mut app, plan, kind);
-                app.update();
-                app.world().resource::<PictureJobs>().submit_all();
-                app.update();
-                let world = app.world_mut();
-                let volume = world
-                    .query_filtered::<&MeshMaterial3d<LookMaterial>, With<FieldVolume>>()
-                    .single(world)
-                    .expect("one volume")
-                    .0
-                    .id();
-                let role = |name: &str| plan.boxes.iter().find(|b| b.name == name).map(|b| b.role);
-                let worn = |entity: Entity| {
-                    world
-                        .get::<MeshMaterial3d<LookMaterial>>(entity)
-                        .map(|m| m.0.id())
-                };
-                let mut rule: HashMap<AssetId<LookMaterial>, Option<Footprint>> = placed
-                    .iter()
-                    .filter_map(|(entity, name, _)| {
-                        Some((worn(*entity)?, role(name).map(Footprint::of)))
-                    })
-                    .collect();
-                let hull_glass: Vec<_> = body.iter().filter_map(|entity| worn(*entity)).collect();
-                if kind != CornerKind::Damaged {
-                    assert_eq!(
-                        hull_glass.len(),
-                        body.len(),
-                        "{at}: the body wears no glass"
-                    );
-                }
-                for id in &hull_glass {
-                    rule.insert(*id, None);
-                }
-                let mut fills = world.query::<(&BoxTint, &MeshMaterial3d<LookMaterial>)>();
-                for (tint, m) in fills.iter(world) {
-                    rule.insert(m.0.id(), Some(Footprint::of(plan.boxes[tint.index].role)));
-                }
-                // The materials worn on the stage: one an earlier build left in the store, worn by
-                // nothing, draws nothing.
-                let mut on_stage: Vec<_> = world
-                    .query::<&MeshMaterial3d<LookMaterial>>()
-                    .iter(world)
-                    .map(|m| m.0.id())
-                    .filter(|id| *id != volume)
-                    .collect();
-                on_stage.sort_unstable();
-                on_stage.dedup();
-                let looks = world.resource::<Assets<LookMaterial>>();
-                let atlas = looks.get(volume).and_then(|m| {
-                    (m.params.fields.x > 0.0)
-                        .then(|| m.pictures.clone())
-                        .flatten()
-                });
-                assert!(atlas.is_some(), "{at}: the volume holds no field");
-                for id in on_stage {
-                    let m = looks.get(id).expect("a worn material is in the store");
-                    match rule.get(&id).copied().flatten() {
-                        Some(want) => {
-                            assert_eq!(m.params.foot, want.lane(), "{at}: the rule");
-                            assert!(
-                                m.params.fields.x > 0.0 && m.pictures == atlas,
-                                "{at}: a component's surface reads no field or another's pictures"
-                            );
-                            if !rules.contains(&want) {
-                                rules.push(want);
-                            }
-                            painted += 1;
-                        }
-                        None => {
-                            let reads = m.is_painted()
-                                || m.params.fields.x > 0.0
-                                || m.params.prints.iter().any(|lane| *lane != Vec4::ZERO)
-                                || m.pictures.is_some();
-                            assert!(
-                                !reads,
-                                "{at}: a surface off the components reads the fields"
-                            );
-                            glass += hull_glass.contains(&id) as usize;
-                            bare += 1;
-                        }
-                    }
-                }
-            }
-        }
-        assert!(
-            painted > 0 && glass > 0 && bare > glass,
-            "{painted} painted, {glass} hull glass, {bare} bare"
-        );
-        assert_eq!(rules.len(), 2, "both rules painted: {rules:?}");
-    }
-
     /// The fields wait for their pictures: until the atlas's job is submitted
-    /// ([`PictureJobs::rendered`]) the real [`animate`] at a record's hold keeps the volume hidden
-    /// and paints no surface; once it is submitted the volume shows and the components are
-    /// painted. Before the render world writes it the atlas holds nothing, and a view drawing the
-    /// fields from it then fails here. Fixture: the first record that throws a field, in the
-    /// glass.
+    /// ([`PictureJobs::rendered`]) the real [`animate`] at a record's hold keeps the volume hidden;
+    /// once it is submitted the volume shows with its fields. Before the render world writes it the
+    /// atlas holds nothing, and a view drawing the fields from it then fails here. Fixture: the
+    /// first record that throws a field, in the glass.
     #[test]
     fn the_fields_wait_for_their_pictures() {
         let library = Library::load();
@@ -3931,220 +3362,46 @@ mod tests {
             .find(|(_, r)| !r.plan.cones.is_empty() && r.plan.kind != CornerKind::Ricochet)
             .expect("a record throws a field");
         let kind = CornerKind::Glass;
-        let (mut app, _) = staged(&library, index, kind, Vec3::ZERO);
+        let mut app = staged(&library, index, kind);
         held(&mut app, &record.plan, kind);
         let read = |app: &mut App| {
             let world = app.world_mut();
-            let shown = world
-                .query_filtered::<&Visibility, With<FieldVolume>>()
-                .single(world)
-                .is_ok_and(|v| *v != Visibility::Hidden);
-            let painted = world
-                .resource::<Assets<LookMaterial>>()
-                .iter()
-                .filter(|(_, m)| m.params.fields.x > 0.0)
-                .count();
-            (shown, painted)
+            let mut volumes = world.query_filtered::<
+                (&Visibility, &MeshMaterial3d<FieldsMaterial>),
+                With<FieldVolume>,
+            >();
+            let (visibility, volume) = volumes.single(world).expect("one volume");
+            let stored = world.resource::<Assets<FieldsMaterial>>();
+            let fields = stored.get(&volume.0).expect("its material").params.volume.z;
+            (*visibility != Visibility::Hidden, fields > 0.0)
         };
         app.update();
-        assert_eq!(
-            read(&mut app),
-            (false, 0),
-            "the fields read an unsubmitted atlas"
-        );
+        assert_eq!(read(&mut app), (false, false), "an unsubmitted atlas");
         app.world().resource::<PictureJobs>().submit_all();
         app.update();
-        let (shown, painted) = read(&mut app);
-        assert!(
-            shown && painted > 1,
-            "submitted: shown {shown}, {painted} painted"
-        );
+        assert_eq!(read(&mut app), (true, true), "a submitted one");
     }
 
-    /// One body mesh per body tier beside `app`'s staged components, all wearing the components'
-    /// own material, and the stage built again over them. Fixture cubes: the draw order reads a
-    /// mesh's tier, never its shape.
-    fn with_body(app: &mut App) -> Vec<Entity> {
-        use super::super::view::Tier;
-        let world = app.world_mut();
-        let cube = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Cuboid::new(1.0, 1.0, 1.0));
-        let original = world
-            .resource_mut::<Assets<StandardMaterial>>()
-            .add(StandardMaterial::default());
-        let body = [Tier::Armour, Tier::External, Tier::Detail]
-            .map(|tier| {
-                world
-                    .spawn((
-                        ViewMesh {
-                            names: Vec::new(),
-                            original: original.clone(),
-                            tier,
-                        },
-                        Mesh3d(cube.clone()),
-                        Transform::IDENTITY,
-                    ))
-                    .id()
-            })
-            .to_vec();
-        world.resource_mut::<Stage>().invalidate();
-        app.update();
-        body
-    }
-
-    /// The mask channels `entity`'s children are copied into, each with its copy's material.
-    fn mask_copies(world: &World, entity: Entity) -> Vec<(VisualScope, Handle<LookMaterial>)> {
-        let masks = [
-            VisualScope::PEN_CAM_HULL_MASK,
-            VisualScope::PEN_CAM_PART_MASK,
-        ];
-        world
-            .get::<Children>(entity)
-            .into_iter()
-            .flat_map(|children| children.iter())
-            .filter_map(|child| {
-                let scope = *world.get::<VisualScope>(child)?;
-                let material = world.get::<MeshMaterial3d<LookMaterial>>(child)?;
-                masks.contains(&scope).then(|| (scope, material.0.clone()))
-            })
-            .collect()
-    }
-
-    /// Every frame that draws the body behind puts each of the tank's meshes on its tier's side of
-    /// the draw order as the real [`rebuild`] dresses it, in the corner's glass, the kill
-    /// cam's lesson on the world and the slice: a body mesh (main armour, external armour,
-    /// detail) wears the body's glass, discarded where the part mask holds a component, and is
-    /// copied into the hull mask alone, or in the slice wears the tank's own material, discarded
-    /// likewise on the cut's kept side, and is copied into no mask; a component wears the opaque
-    /// grey tested against the part mask, or in the slice the tank's own material, and is copied
-    /// into the part mask alone, in the slice with the cut. Every volume is bounded by its viewer's
-    /// part mask, and every outline sorts after the body's glass and before the volumes. The corner
-    /// relies on it: a body mesh on the scene's side covers the components with glass, a component
-    /// on the body's side bounds no field and hides behind the glass, and a volume without the
-    /// bound draws over a component in front of it.
+    /// The fields keep all of their colour until everything has arrived, and in the hold, where every
+    /// view rests, only the look's share. The viewer relies on the first to see the bands and on the
+    /// second to see what the fields reached. Mutants: a thinning while a front still runs; none.
     #[test]
-    fn the_x_ray_draws_the_body_behind() {
-        use super::super::Surface;
+    fn the_fields_thin_once_the_hit_has_played() {
         let library = Library::load();
-        // Records checked, and outlines checked, per frame; the order is per mesh, never per
-        // record, so a few records cover it.
-        let (mut checked, mut outlined) = ([0; 3], 0);
-        for (index, record) in library.records.iter().enumerate() {
-            if record.plan.cones.is_empty() || !record.plan.boxes.iter().any(|b| b.struck()) {
-                continue;
+        let plans = library.records.iter().map(|record| &*record.plan);
+        let mut thinned = 0;
+        for plan in plans.filter(|plan| field_box(plan, CornerKind::Glass).is_some()) {
+            let keep = |c: f32| Playing::new(plan, c, false).fields_keep();
+            for index in 0..plan.cones.len() {
+                let run = plan.cones[index].run_time(plan.cones[index].max_reach());
+                let reached = cone_start(plan, index, false) + run * timeline::REPLAY_SLOWDOWN;
+                assert!(keep(reached) > 1.0 - 1.0e-3);
             }
-            if checked.iter().all(|n| *n >= 3) {
-                break;
-            }
-            for (frame, (kind, surface)) in [
-                (CornerKind::Glass, Surface::Corner),
-                (CornerKind::Glass, Surface::World),
-                (CornerKind::Slice, Surface::Corner),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let (mut app, placed) = staged_on(&library, index, kind, Vec3::X, surface);
-                let body = with_body(&mut app);
-                let world = app.world_mut();
-                let (masks, plane) = {
-                    let stage = world.resource::<Stage>();
-                    (stage.masks.clone(), stage.plane)
-                };
-                let at = |what: &str| format!("{} {kind:?} {surface:?}: {what}", record.stem);
-                let looks = world.resource::<Assets<LookMaterial>>();
-                let slices = world.resource::<Assets<SliceMaterial>>();
-                let worn = |entity: Entity| {
-                    world
-                        .get::<MeshMaterial3d<LookMaterial>>(entity)
-                        .and_then(|m| looks.get(&m.0))
-                };
-                let sliced = |entity: Entity| {
-                    world
-                        .get::<MeshMaterial3d<SliceMaterial>>(entity)
-                        .and_then(|m| slices.get(&m.0))
-                };
-                let meshes = body
-                    .iter()
-                    .map(|entity| (*entity, Layer::Body, "body".to_owned()))
-                    .chain(
-                        placed
-                            .iter()
-                            .map(|(entity, name, _)| (*entity, Layer::Scene, name.clone())),
-                    );
-                for (entity, layer, name) in meshes {
-                    let copies = mask_copies(world, entity);
-                    let into = match layer {
-                        Layer::Body => VisualScope::PEN_CAM_HULL_MASK,
-                        Layer::Scene => VisualScope::PEN_CAM_PART_MASK,
-                    };
-                    if kind == CornerKind::Slice {
-                        let slice = sliced(entity).unwrap_or_else(|| panic!("{}", at(&name)));
-                        let behind = (layer == Layer::Body) as u8 as f32;
-                        assert_eq!(slice.extension.params.params.w, behind, "{}", at(&name));
-                        assert_eq!(slice.extension.part_mask.as_ref(), Some(&masks.part));
-                        match layer {
-                            Layer::Body => assert!(copies.is_empty(), "{}", at(&name)),
-                            Layer::Scene => {
-                                assert_eq!(copies.len(), 1, "{}", at(&name));
-                                assert_eq!(copies[0].0, into, "{}", at(&name));
-                                let (normal, point) = plane.unwrap();
-                                let copy = looks.get(&copies[0].1).unwrap();
-                                assert_eq!(copy.params.mode.y, 1.0, "{}", at(&name));
-                                assert_eq!(copy.params.plane, normal.extend(normal.dot(point)));
-                            }
-                        }
-                    } else {
-                        let m = worn(entity).unwrap_or_else(|| panic!("{}", at(&name)));
-                        let (z, blend) = match layer {
-                            Layer::Body => (0.0, Blend::Blended),
-                            Layer::Scene => (1.0, Blend::Opaque),
-                        };
-                        assert!(!m.is_volume(), "{}", at(&name));
-                        assert_eq!((m.params.mode.z, m.blend), (z, blend), "{}", at(&name));
-                        assert_eq!(m.part_mask.as_ref(), Some(&masks.part), "{}", at(&name));
-                        assert_eq!(copies.len(), 1, "{}", at(&name));
-                        assert_eq!(copies[0].0, into, "{}", at(&name));
-                    }
-                }
-                let volumes: Vec<Handle<LookMaterial>> = world
-                    .query_filtered::<&MeshMaterial3d<LookMaterial>, With<FieldVolume>>()
-                    .iter(world)
-                    .map(|m| m.0.clone())
-                    .collect();
-                let looks = world.resource::<Assets<LookMaterial>>();
-                assert!(!volumes.is_empty(), "{}", at("volumes"));
-                for handle in &volumes {
-                    let m = looks.get(handle).unwrap();
-                    assert_eq!(m.params.volume.w, 1.0, "{}", at("volume"));
-                    assert_eq!(m.part_mask.as_ref(), Some(&masks.part), "{}", at("volume"));
-                    assert_eq!(m.depth_bias(), look::VOLUME_SORT_BIAS);
-                }
-                let outlines: Vec<Handle<OutlineMaterial>> = world
-                    .query::<&MeshMaterial3d<OutlineMaterial>>()
-                    .iter(world)
-                    .map(|m| m.0.clone())
-                    .collect();
-                let store = world.resource::<Assets<OutlineMaterial>>();
-                for handle in &outlines {
-                    let outline = store.get(handle).unwrap();
-                    assert_eq!(outline.alpha_mode(), AlphaMode::Blend, "{}", at("outline"));
-                    let bias = outline.depth_bias();
-                    assert!(
-                        bias > 0.0 && bias < look::VOLUME_SORT_BIAS,
-                        "{}",
-                        at("outline")
-                    );
-                }
-                checked[frame] += 1;
-                outlined += outlines.len();
-            }
+            let hold = keep(pace(plan, CornerKind::Glass).hold_from);
+            assert!((hold - fields_keep()).abs() < 1.0e-3, "{hold}");
+            thinned += 1;
         }
-        assert!(
-            checked.iter().all(|n| *n > 0) && outlined > 0,
-            "{checked:?}"
-        );
+        assert!(thinned > 0 && fields_keep() < 1.0);
     }
 
     /// A stand-in for a round's mesh: with tangents, which no other mesh a stage test draws has.
@@ -4154,157 +3411,23 @@ mod tests {
             .expect("a cuboid has what tangents are made from")
     }
 
-    /// A stand-in for the round's model beside `app`'s stage, as a glTF instance has it: two
-    /// meshes down a node chain under the shell, each in its own standard material, and the stage
-    /// built again. Fixture meshes ([`round_mesh`]): the order reads that a mesh is the round's,
-    /// never its shape. Returns each mesh with its material.
-    fn with_round(app: &mut App) -> Vec<(Entity, Handle<StandardMaterial>)> {
+    /// A stand-in for the round's model beside `app`'s stage, down a node under the shell as a glTF
+    /// instance has it. Fixture mesh ([`round_mesh`]).
+    fn with_round(app: &mut App) {
         let world = app.world_mut();
         let mesh = world.resource_mut::<Assets<Mesh>>().add(round_mesh());
-        let shell = world
-            .spawn((Transform::IDENTITY, Visibility::Inherited, StageShell))
-            .id();
-        let mut parent = world.spawn((Transform::IDENTITY, ChildOf(shell))).id();
-        let mut round = Vec::new();
-        for z in [0.0, 0.2] {
-            let material = world
-                .resource_mut::<Assets<StandardMaterial>>()
-                .add(StandardMaterial::default());
-            parent = world
-                .spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
-                    Transform::from_xyz(0.0, 0.0, z),
-                    ChildOf(parent),
-                ))
-                .id();
-            round.push((parent, material));
-        }
-        world.resource_mut::<Stage>().invalidate();
-        app.update();
-        round
-    }
-
-    /// The round's model is on the scene side of the draw order in every frame that draws the body
-    /// behind, as the real [`rebuild`] dresses it, built twice: in the corner's glass, the
-    /// kill cam's lesson on the world and the slice, each of its meshes keeps its own
-    /// material and carries exactly one mask copy of its own mesh, in the part mask, drawn with its
-    /// viewer's masks' material uncut, the slice's included, where the round is drawn whole. The
-    /// outside frames copy it into no mask. The corner, the lesson and the slice rely on it:
-    /// without the copy a field behind the round draws over it and the body's glass covers it, a
-    /// copy in the hull mask bounds no field, a cut copy leaves the round's near half unbounded,
-    /// and a rebuild that copies the copies leaves strays in the part mask.
-    #[test]
-    fn the_round_is_on_the_scene_side() {
-        use super::super::Surface;
-        let library = Library::load();
-        let index = library
-            .records
-            .iter()
-            .position(|record| !record.plan.cones.is_empty())
-            .expect("a record with a spall cone");
-        for (kind, surface) in [
-            (CornerKind::Glass, Surface::Corner),
-            (CornerKind::Glass, Surface::World),
-            (CornerKind::Slice, Surface::Corner),
-            (CornerKind::Damaged, Surface::Corner),
-            (CornerKind::Ricochet, Surface::Corner),
-        ] {
-            let (mut app, _) = staged_on(&library, index, kind, Vec3::X, surface);
-            let round = with_round(&mut app);
-            app.world_mut().resource_mut::<Stage>().invalidate();
-            app.update();
-            let world = app.world_mut();
-            let at = format!("{kind:?} {surface:?}");
-            let cuboid = world.get::<Mesh3d>(round[0].0).unwrap().0.clone();
-            let copied = world
-                .query_filtered::<&Mesh3d, With<MeshMaterial3d<LookMaterial>>>()
-                .iter(world)
-                .filter(|mesh| mesh.0 == cuboid)
-                .count();
-            let behind = look::body_behind(kind);
-            assert_eq!(copied, if behind { round.len() } else { 0 }, "{at}");
-            let uncut = look::hull_mask(&world.resource::<Stage>().masks);
-            let looks = world.resource::<Assets<LookMaterial>>();
-            for (mesh, material) in &round {
-                let own = world.get::<MeshMaterial3d<StandardMaterial>>(*mesh);
-                assert_eq!(own.map(|m| &m.0), Some(material), "{at}: its own material");
-                let copies = mask_copies(world, *mesh);
-                if !behind {
-                    assert!(copies.is_empty(), "{at}");
-                    continue;
-                }
-                assert_eq!(copies.len(), 1, "{at}");
-                assert_eq!(copies[0].0, VisualScope::PEN_CAM_PART_MASK, "{at}");
-                let copy = looks.get(&copies[0].1).unwrap();
-                assert_eq!(copy.params.mode, uncut.params.mode, "{at}: uncut");
-                assert_eq!(copy.hull_mask, uncut.hull_mask, "{at}");
-                assert_eq!(copy.part_mask, uncut.part_mask, "{at}");
-            }
-        }
-    }
-
-    /// The round's model lands after the stage is built, a glTF scene instancing late: the real
-    /// [`spawn_inset`]'s round, instanced by the real spawner, marks the stage for a rebuild, so
-    /// its meshes get their mask copies. The corner and the lesson rely on it: a round landing
-    /// after its record went on show would bound no field until the record or frame changed.
-    #[test]
-    fn the_round_landing_rebuilds_the_stage() {
-        use bevy::world_serialization::WorldSerializationPlugin;
-        let mut app = App::new();
-        app.add_plugins((
-            TaskPoolPlugin::default(),
-            AssetPlugin::default(),
-            WorldSerializationPlugin,
-        ))
-        .init_asset::<Image>()
-        .init_asset::<StandardMaterial>()
-        .init_resource::<Stage>()
-        .add_systems(
-            Startup,
-            |mut commands: Commands,
-             mut images: ResMut<Assets<Image>>,
-             mut stage: ResMut<Stage>| {
-                spawn_inset(&mut commands, &mut images, &mut stage);
-            },
-        );
-        app.update();
-        let world = app.world_mut();
-        let shell = world
-            .query_filtered::<Entity, With<StageShell>>()
-            .single(world)
-            .expect("the inset's round");
-        let mut model = World::new();
-        model.spawn(Transform::IDENTITY);
-        let model = world
-            .resource_mut::<Assets<WorldAsset>>()
-            .add(WorldAsset::new(model));
-        world.entity_mut(shell).insert(WorldAssetRoot(model));
-        world.resource_mut::<Stage>().stale = false;
-        let mut frames = 0;
-        while !app.world().resource::<Stage>().stale && frames < 8 {
-            app.update();
-            frames += 1;
-        }
-        assert!(
-            app.world().resource::<Stage>().stale,
-            "after {frames} frames"
-        );
-        let world = app.world();
-        assert!(
-            world
-                .get::<Children>(shell)
-                .is_some_and(|children| !children.is_empty()),
-            "the model is instanced under the round"
-        );
+        let mut standard = world.resource_mut::<Assets<StandardMaterial>>();
+        let material = standard.add(StandardMaterial::default());
+        let shell = world.spawn((Transform::IDENTITY, StageShell)).id();
+        world.spawn((Mesh3d(mesh), MeshMaterial3d(material), ChildOf(shell)));
     }
 
     /// Everything the real [`rebuild`] draws, over every record in each frame the corner shows it in
     /// and in the kill cam's lesson, the round's model with it, is among what the warm-up's `draw`
-    /// makes of the same meshes: the same view and kind of lens, vertex layout, material, blend and
-    /// key. The player relies on it ([`super::super::warm`]). Fixture: one part's shape stands in
-    /// for every mesh of the tank, [`round_mesh`] for the round's, and default materials for the
-    /// glbs' own. Which meshes `draw` is given of the real glbs is not held here.
+    /// makes: the same view and kind of lens, vertex layout, material, blend and key. The player
+    /// relies on it ([`super::super::warm`]). Fixture: [`round_mesh`] stands in for the round's, a
+    /// default material for the glb's own. Which meshes `draw` is given of the real glbs is not held
+    /// here, nor the tank's damage model (`crate::headless_test::warm_up`).
     #[test]
     fn everything_the_stage_draws_is_in_the_warm_up() {
         use std::collections::HashSet;
@@ -4313,9 +3436,7 @@ mod tests {
         use super::super::warm::{self, View};
 
         let library = with_prior_damage();
-        let shapes = TankShapes::met(library.tank, &library.records[0].report);
-        let (_, part) = shapes.iter().next().expect("a tank has parts");
-        let warm = warm::tests::warmed(&part.mesh(), &round_mesh());
+        let warm = warm::tests::warmed(&Mesh::from(Cuboid::default()), &round_mesh());
         let mut materials = HashSet::new();
         let shown = [
             (Surface::Corner, CornerKind::Glass),
@@ -4332,7 +3453,7 @@ mod tests {
                 {
                     continue;
                 }
-                let (mut app, _) = staged_on(&library, index, kind, Vec3::ZERO, surface);
+                let mut app = staged_on(&library, index, kind, surface);
                 with_round(&mut app);
                 let world = app.world_mut();
                 let (view, lens) = match surface {
@@ -4340,13 +3461,7 @@ mod tests {
                     Surface::Corner => {
                         let stage = world.resource::<Stage>();
                         let (_, lens) = framing(&record.plan, kind, 0.0, &Knobs::default(), stage);
-                        let orthographic = matches!(lens, Projection::Orthographic(_));
-                        let view = if orthographic {
-                            View::Slice
-                        } else {
-                            View::Corner
-                        };
-                        (view, lens)
+                        (View::Inset, lens)
                     }
                 };
                 let drawn = warm::tests::drawn::<()>(world, view, &lens);
@@ -4361,8 +3476,8 @@ mod tests {
         }
         assert_eq!(
             materials.len(),
-            5,
-            "the glow, the outline, the slice, the look and the glb's own: {materials:?}"
+            3,
+            "the glow, the fields and the glb's own: {materials:?}"
         );
     }
 
@@ -4390,330 +3505,61 @@ mod tests {
         Library::of(reports)
     }
 
-    /// Component `index` of `plan` as the real [`Playing::fill`] leaves it in frame `kind` at
-    /// corner time `c`, over the material [`look::component`] builds for it: its fill's lanes and
-    /// its outline's fade while shown, `None` while hidden or where the frame does not draw it.
-    fn fill_at(
-        plan: &Plan,
-        kind: CornerKind,
-        index: usize,
-        c: f32,
-    ) -> Option<(look::LookParams, f32)> {
-        let masks = MaskSet::default();
-        let mut looks = Assets::<LookMaterial>::default();
-        let mut outlines = Assets::<OutlineMaterial>::default();
-        let fill = look::component(&plan.boxes[index], kind, &masks, plan.potency.as_ref())?;
-        let look = MeshMaterial3d(looks.add(fill));
-        let outline = MeshMaterial3d(outlines.add(OutlineMaterial::new(
-            timeline::STATE_RED.into(),
-            look::STATE_OUTLINE_PX,
-            Vec3::ZERO,
-        )));
-        let mut world = World::new();
-        let entity = world.spawn(Visibility::Hidden).id();
-        let mut visibility = world.get_mut::<Visibility>(entity).unwrap();
-        Playing::new(plan, kind, c, false).fill(
-            &BoxTint { index },
-            Some(&outline),
-            Some(&look),
-            &mut visibility,
-            None,
-            &[],
-            &mut outlines,
-            &mut looks,
-        );
-        (*visibility == Visibility::Inherited).then(|| {
-            (
-                looks.get(&look.0).unwrap().params,
-                outlines.get(&outline.0).unwrap().params.color.w,
-            )
-        })
-    }
-
-    /// A state fill's lanes, read back as the place on the state scale they draw: out of action
-    /// where the hatch is on, else reduced to the level.
-    fn read_standing(params: &look::LookParams) -> Standing {
-        if params.mode.w > 0.5 {
-            Standing::Out
-        } else {
-            Standing::Reduced(params.state.w)
-        }
-    }
-
-    /// A state scale colour, opaque, as a fill's lanes carry it.
-    fn lanes(color: Color) -> Vec4 {
-        let c = LinearRgba::from(color);
-        Vec4::new(c.red, c.green, c.blue, 1.0)
-    }
-
-    /// Every component the real [`rebuild`] draws, in the glass and in the outside view, played by
-    /// the real [`Playing::fill`] to the record's settle, is on the one state scale under a red
-    /// outline: a reduced one opaque red to the share of its whole pool gone, prior damage included,
-    /// over the untouched grey; one out of action charcoal and hatched. Both draw exactly the components the shot took HP from. Over the records with
-    /// damage before the shot (fixture data), at least one of each. The shooter relies on the frame
-    /// never showing earlier damage of a component the shot missed, and every viewer on the fill
-    /// reading the whole pool: this shot's share of what remained reads a component that had lost half its
-    /// pool and lost a quarter more as half gone.
-    #[test]
-    fn a_component_reads_the_share_of_its_pool_gone() {
-        use bevy::ecs::system::RunSystemOnce;
-        let library = with_prior_damage();
-        let (mut reduced, mut out) = (0, 0);
-        for (index, record) in library.records.iter().enumerate() {
-            let shapes = TankShapes::met(library.tank, &record.report);
-            for kind in [CornerKind::Glass, CornerKind::Damaged] {
-                let (mut app, _) = staged(&library, index, kind, Vec3::X);
-                let plan = record.plan.clone();
-                let settle = pace(&plan, kind).settle;
-                app.world_mut()
-                    .run_system_once(
-                        move |mut boxes: Query<(
-                            &BoxTint,
-                            Option<&MeshMaterial3d<OutlineMaterial>>,
-                            Option<&MeshMaterial3d<LookMaterial>>,
-                            &mut Visibility,
-                        )>,
-                              mut outlines: ResMut<Assets<OutlineMaterial>>,
-                              mut looks: ResMut<Assets<LookMaterial>>| {
-                            let playing = Playing::new(&plan, kind, settle, false);
-                            for (tint, outline, look, mut visibility) in &mut boxes {
-                                playing.fill(
-                                    tint,
-                                    outline,
-                                    look,
-                                    &mut visibility,
-                                    None,
-                                    &[],
-                                    &mut outlines,
-                                    &mut looks,
-                                );
-                            }
-                        },
-                    )
-                    .unwrap();
-                let world = app.world_mut();
-                let outlined: Vec<(usize, Vec4)> = world
-                    .query::<(&BoxTint, &MeshMaterial3d<OutlineMaterial>)>()
-                    .iter(world)
-                    .map(|(tint, m)| {
-                        let outlines = world.resource::<Assets<OutlineMaterial>>();
-                        (tint.index, outlines.get(&m.0).unwrap().params.color)
-                    })
-                    .collect();
-                let mut tints =
-                    world.query::<(&BoxTint, &MeshMaterial3d<LookMaterial>, &Visibility)>();
-                let looks = world.resource::<Assets<LookMaterial>>();
-                let mut drawn = Vec::new();
-                for (tint, material, visibility) in tints.iter(world) {
-                    let b = &record.plan.boxes[tint.index];
-                    let m = looks.get(&material.0).unwrap();
-                    let name = format!("{} {kind:?} {}", record.stem, b.name);
-                    drawn.push(tint.index);
-                    assert_eq!(*visibility, Visibility::Inherited, "{name}: hidden");
-                    assert!(
-                        outlined.iter().any(|(index, color)| *index == tint.index
-                            && *color == lanes(timeline::STATE_RED)),
-                        "{name}: no whole red outline"
-                    );
-                    assert_eq!(m.blend, Blend::Opaque, "{name}: not opaque");
-                    assert_eq!(m.params.rest, lanes(timeline::STATE_UNTOUCHED), "{name}");
-                    let share = b.pool_lost();
-                    if b.lost || share >= 1.0 {
-                        assert_eq!(m.params.color, lanes(timeline::STATE_DEAD), "{name}");
-                        assert_eq!(
-                            m.params.state.w, 1.0,
-                            "{name}: an out-of-action fill is whole"
-                        );
-                        assert!(m.params.mode.w > 0.5, "{name}: out of action and unhatched");
-                        out += 1;
-                        continue;
-                    }
-                    assert_eq!(m.params.color, lanes(timeline::STATE_RED), "{name}");
-                    assert_eq!(m.params.state.w, share, "{name}");
-                    assert!(m.params.mode.w < 0.5, "{name}: reduced and hatched");
-                    reduced += 1;
-                }
-                drawn.sort_unstable();
-                drawn.dedup();
-                let want: Vec<usize> = (0..record.plan.boxes.len())
-                    .filter(|&i| {
-                        let b = &record.plan.boxes[i];
-                        b.struck() && shapes.get(&b.name).is_some()
-                    })
-                    .collect();
-                assert_eq!(drawn, want, "{} {kind:?}", record.stem);
-            }
-        }
-        assert!(
-            reduced > 0 && out > 0,
-            "{reduced} reduced, {out} out of action"
-        );
-    }
-
-    /// A fill is measured on its part as it stands, wherever the servos have carried it since the
-    /// plan was made: with the tank on a slope and every part lifted and turned in it (fixture
-    /// poses), the real [`animate`] colours every vertex of a component out of action, and stands a
-    /// reduced one's level the share of its pool gone from its lowest vertex to its highest along
-    /// the tank's up. The kill cam's lesson
-    /// relies on it: it plays on the tank where it was hit, so heights taken from the plan's shapes
-    /// leave a raised barrel hatched at its breech end alone.
-    #[test]
-    fn a_fill_is_measured_on_the_part_as_it_stands() {
-        let library = with_prior_damage();
-        let kind = CornerKind::Glass;
-        let slope = Quat::from_euler(EulerRot::XYZ, 0.3, 0.7, -0.2);
-        let tank = GlobalTransform::from(Transform::from_xyz(4.0, 2.0, -3.0).with_rotation(slope));
-        let part =
-            tank * Transform::from_xyz(0.0, 1.5, 0.0).with_rotation(Quat::from_rotation_x(0.6));
-        let up = *tank.up();
-        let (mut reduced, mut out) = (0, 0);
-        for (index, record) in library.records.iter().enumerate() {
-            let (mut app, parts) = staged(&library, index, kind, Vec3::ZERO);
-            held(&mut app, &record.plan, kind);
-            let world = app.world_mut();
-            let hull = world.resource::<Stage>().hull.expect("a rebuilt stage");
-            world.entity_mut(hull).insert(tank);
-            for (entity, ..) in &parts {
-                world.entity_mut(*entity).insert(part);
-            }
-            app.update();
-            let world = app.world_mut();
-            let mut fills = world.query::<(&BoxTint, &Mesh3d, &MeshMaterial3d<LookMaterial>)>();
-            for (tint, mesh, material) in fills.iter(world) {
-                let b = &record.plan.boxes[tint.index];
-                let name = format!("{} {}", record.stem, b.name);
-                let looks = world.resource::<Assets<LookMaterial>>();
-                let params = looks.get(&material.0).unwrap().params;
-                let level = look::fill_level(&params);
-                let (low, high) = world
-                    .resource::<Assets<Mesh>>()
-                    .get(&mesh.0)
-                    .and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3())
-                    .expect("a stand-in mesh's positions")
-                    .iter()
-                    .map(|&vertex| part.transform_point(Vec3::from(vertex)).dot(up))
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), height| {
-                        (low.min(height), high.max(height))
-                    });
-                if b.lost || b.pool_lost() >= 1.0 {
-                    assert!(level >= high, "{name}: coloured to {level} of {high}");
-                    out += 1;
-                } else {
-                    assert_eq!(params.state.truncate(), up, "{name}: not up the tank");
-                    let want = low + (high - low) * b.pool_lost();
-                    assert!(
-                        (level - want).abs() < POSITION_TOL_M,
-                        "{name}: level {level}, not {want} of {low}..{high}"
-                    );
-                    reduced += 1;
-                }
-            }
-        }
-        assert!(
-            reduced > 0 && out > 0,
-            "{reduced} reduced, {out} out of action"
-        );
-    }
-
     /// A component the shot took HP from, and that had lost some before it, reads its share
     /// before the shot from the first frame until the picture reaches it, never less from then
-    /// on, and its state after the shot once its fill completes, outline whole throughout, in
-    /// every frame that draws it (damage before the shot: fixture data). Every viewer relies on
-    /// it: a fill that rises from nothing shows a reduced component untouched until it is struck.
+    /// on, and its state after the shot once its fill completes (damage before the shot: fixture
+    /// data). One this shot empties stands reduced, short of whole, until then and out of action from
+    /// that moment on. Every viewer relies on it: a fill that rises from nothing shows a reduced
+    /// component untouched until it is struck, and out of action from the start hides how far the
+    /// shot took it.
     #[test]
     fn a_struck_component_rises_from_its_state_before_the_shot() {
         let library = with_prior_damage();
-        let mut rose = 0;
+        let (mut rose, mut emptied) = (0, 0);
         for record in &library.records {
             let plan = &*record.plan;
-            for kind in [CornerKind::Glass, CornerKind::Damaged] {
-                let settle = pace(plan, kind).settle;
-                for (index, b) in plan.boxes.iter().enumerate() {
-                    if !b.struck() {
-                        continue;
-                    }
-                    let name = format!("{} {kind:?} {}", record.stem, b.name);
-                    let before = Standing::Reduced(b.pool_lost_before());
-                    let start = box_start(plan, kind, b, false);
-                    let at = |c: f32| {
-                        let (params, outline) = fill_at(plan, kind, index, c)
-                            .unwrap_or_else(|| panic!("{name}: hidden at {c}"));
-                        assert_eq!(outline, 1.0, "{name}: a faded outline at {c}");
-                        read_standing(&params)
-                    };
-                    for c in [0.0, 0.5 * start, start] {
-                        assert_eq!(at(c), before, "{name} at {c}, reached at {start}");
-                    }
-                    for k in 1..=16 {
-                        let c = start + timeline::BOX_FILL_S * k as f32 / 16.0;
-                        let now = at(c);
-                        assert!(
-                            now.fill() >= before.fill(),
-                            "{name} at {c}: {now:?} below {before:?}"
-                        );
-                    }
-                    let after = Standing::of(b.lost, b.pool_lost());
-                    assert_eq!(at(settle), after, "{name} settled");
-                    rose += 1;
+            let settle = pace(plan, plan.kind).settle;
+            for b in plan.boxes.iter().filter(|b| b.struck()) {
+                let name = format!("{} {}", record.stem, b.name);
+                let before = Standing::Reduced(b.pool_lost_before());
+                let start = box_start(plan, b, false);
+                let at = |c: f32| standing(b, Playing::new(plan, c, false).rise(b));
+                for c in [0.0, 0.5 * start, start] {
+                    assert_eq!(at(c), before, "{name} at {c}, reached at {start}");
                 }
+                let mut last = before;
+                for k in 1..16 {
+                    let c = start + timeline::BOX_FILL_S * k as f32 / 16.0;
+                    let now = at(c);
+                    assert!(
+                        matches!(now, Standing::Reduced(share) if share < 1.0)
+                            && now.fill() >= last.fill(),
+                        "{name} at {c}: {now:?} after {last:?}"
+                    );
+                    last = now;
+                }
+                let after = Standing::of(b.lost, b.pool_lost());
+                for c in [start + timeline::BOX_FILL_S, settle] {
+                    assert_eq!(at(c), after, "{name} at {c}");
+                }
+                rose += 1;
+                emptied += usize::from(b.lost);
             }
         }
-        assert!(rose > 0, "a struck component");
-    }
-
-    /// A component this shot empties reads red and unhatched, its level never falling, until its
-    /// fill completes, and out of action (charcoal, hatched, whole) from that moment on, in every
-    /// frame that draws it. Every viewer relies on it to see the rise before the knockout: out of
-    /// action from the start hides how far the shot took it.
-    #[test]
-    fn a_component_the_shot_empties_is_knocked_out_when_its_rise_completes() {
-        let library = with_prior_damage();
-        let mut emptied = 0;
-        for record in &library.records {
-            let plan = &*record.plan;
-            for kind in [CornerKind::Glass, CornerKind::Damaged] {
-                for (index, b) in plan.boxes.iter().enumerate() {
-                    if !(b.struck() && b.lost) {
-                        continue;
-                    }
-                    let name = format!("{} {kind:?} {}", record.stem, b.name);
-                    let start = box_start(plan, kind, b, false);
-                    let done = start + timeline::BOX_FILL_S;
-                    let at = |c: f32| {
-                        fill_at(plan, kind, index, c)
-                            .unwrap_or_else(|| panic!("{name}: hidden at {c}"))
-                            .0
-                    };
-                    let mut level = 0.0;
-                    for c in [0.0, start, start + 0.1, start + 0.2, done - 0.01] {
-                        let params = at(c);
-                        assert_eq!(params.color, lanes(timeline::STATE_RED), "{name} at {c}");
-                        assert!(params.mode.w < 0.5, "{name}: hatched at {c}");
-                        assert!(params.state.w >= level, "{name}: falls at {c}");
-                        level = params.state.w;
-                    }
-                    assert!(level < 1.0, "{name}: whole before its rise completes");
-                    for c in [done, done + 1.0] {
-                        let params = at(c);
-                        assert_eq!(params.color, lanes(timeline::STATE_DEAD), "{name} at {c}");
-                        assert!(params.mode.w > 0.5, "{name}: unhatched at {c}");
-                        assert_eq!(params.state.w, 1.0, "{name} at {c}");
-                    }
-                    emptied += 1;
-                }
-            }
-        }
-        assert!(emptied > 0, "a component the shot empties");
+        assert!(
+            rose > emptied && emptied > 0,
+            "{rose} rose, {emptied} emptied"
+        );
     }
 
     /// The on-screen speed (m per corner-second) of cone `index`'s front, read across the middle
     /// of its run.
-    fn front_speed(plan: &Plan, kind: CornerKind, index: usize) -> f32 {
-        let start = cone_start(plan, kind, index, false);
+    fn front_speed(plan: &Plan, index: usize) -> f32 {
+        let start = cone_start(plan, index, false);
         let cone = &plan.cones[index];
         let run = cone.run_time(cone.max_reach()) * timeline::REPLAY_SLOWDOWN;
         let (a, b) = (start + 0.25 * run, start + 0.75 * run);
-        (front_radius(plan, kind, index, b) - front_radius(plan, kind, index, a)) / (b - a)
+        (front_radius(plan, index, b) - front_radius(plan, index, a)) / (b - a)
     }
 
     /// For a spall cone thrown at record time `t`: the record's speed (m/s) on the path leg
@@ -4749,91 +3595,77 @@ mod tests {
             folded.spall[0].t >= source_time,
             "a cone cannot precede its source crossing"
         );
-        for kind in [CornerKind::Glass, folded_plan.kind] {
-            let shown = front_speed(&folded_plan, kind, 0);
-            let scaled = exit / timeline::REPLAY_SLOWDOWN;
-            assert!(
-                (shown - scaled).abs() <= 1e-3 * scaled,
-                "the folded fixture's front follows its source's {exit} m/s exit"
-            );
-        }
+        let shown = front_speed(&folded_plan, 0);
+        let scaled = exit / timeline::REPLAY_SLOWDOWN;
+        assert!(
+            (shown - scaled).abs() <= 1e-3 * scaled,
+            "the folded fixture's front follows its source's {exit} m/s exit"
+        );
         let mut inside = folded.clone();
         inside.spall[0].t = 0.25 * source_time + 0.75 * folded.spall[0].t;
         let inside_plan = Plan::new(&inside, &TankShapes::default());
-        assert!(
-            (front_speed(&inside_plan, CornerKind::Glass, 0) - exit / timeline::REPLAY_SLOWDOWN)
-                .abs()
-                < 1e-3
-        );
+        assert!((front_speed(&inside_plan, 0) - exit / timeline::REPLAY_SLOWDOWN).abs() < 1e-3);
         let library = Library::load();
         for record in &library.records {
             let (plan, report) = (&record.plan, &record.report);
             let name = record.stem.as_str();
-            for kind in [CornerKind::Glass, plan.kind] {
-                for (index, cone) in plan.cones.iter().enumerate() {
-                    let start = cone_start(plan, kind, index, false);
-                    assert!(
-                        front_radius(plan, kind, index, start - 0.01) < 0.0,
-                        "{name}"
-                    );
-                    let want = match report.spall.get(index) {
-                        Some(c) => {
-                            assert_eq!(cone.t, c.t, "{name} cone {index}");
-                            exit_speed(report, c.t)
-                        }
-                        None => {
-                            let b = report
-                                .burst
-                                .as_ref()
-                                .expect("a cone past the spall is the burst's");
-                            assert_eq!(cone.t, b.t, "{name} burst");
-                            b.sideways_mps
-                        }
-                    };
-                    if !want.is_finite() || want <= 0.0 {
-                        assert_eq!(
-                            front_radius(plan, kind, index, start),
-                            cone.max_reach(),
-                            "{name}: no outgoing timed leg"
-                        );
-                        continue;
+            for (index, cone) in plan.cones.iter().enumerate() {
+                let start = cone_start(plan, index, false);
+                assert!(front_radius(plan, index, start - 0.01) < 0.0, "{name}");
+                let want = match report.spall.get(index) {
+                    Some(c) => {
+                        assert_eq!(cone.t, c.t, "{name} cone {index}");
+                        exit_speed(report, c.t)
                     }
-                    assert!(
-                        front_radius(plan, kind, index, start).abs() < 1e-5,
-                        "{name}"
-                    );
-                    if cone.max_reach() <= 0.0 {
-                        continue;
+                    None => {
+                        let b = report
+                            .burst
+                            .as_ref()
+                            .expect("a cone past the spall is the burst's");
+                        assert_eq!(cone.t, b.t, "{name} burst");
+                        b.sideways_mps
                     }
-                    let shown = front_speed(plan, kind, index);
-                    let scaled = want / timeline::REPLAY_SLOWDOWN;
-                    assert!(
-                        (shown - scaled).abs() <= 1e-3 * scaled,
-                        "{name} cone {index}: {shown} m per corner-s for {want} m/s"
+                };
+                if !want.is_finite() || want <= 0.0 {
+                    assert_eq!(
+                        front_radius(plan, index, start),
+                        cone.max_reach(),
+                        "{name}: no outgoing timed leg"
                     );
+                    continue;
                 }
-                for b in &plan.boxes {
-                    if let Some(Reach::Cone { cone, distance }) = b.reached_at {
-                        let at = box_start(plan, kind, b, false);
-                        let field = &plan.cones[cone];
-                        let radius = front_radius(plan, kind, cone, at);
-                        if field.speed.is_finite() && field.speed > 0.0 {
-                            assert!((radius - distance).abs() < 1e-3, "{name}: {}", b.name);
-                        } else {
-                            assert!(
-                                radius >= distance,
-                                "{name}: {} is reached by the instantaneous front",
-                                b.name
-                            );
-                            assert_eq!(at, cone_start(plan, kind, cone, false));
-                        }
+                assert!(front_radius(plan, index, start).abs() < 1e-5, "{name}");
+                if cone.max_reach() <= 0.0 {
+                    continue;
+                }
+                let shown = front_speed(plan, index);
+                let scaled = want / timeline::REPLAY_SLOWDOWN;
+                assert!(
+                    (shown - scaled).abs() <= 1e-3 * scaled,
+                    "{name} cone {index}: {shown} m per corner-s for {want} m/s"
+                );
+            }
+            for b in &plan.boxes {
+                if let Some(Reach::Cone { cone, distance }) = b.reached_at {
+                    let at = box_start(plan, b, false);
+                    let field = &plan.cones[cone];
+                    let radius = front_radius(plan, cone, at);
+                    if field.speed.is_finite() && field.speed > 0.0 {
+                        assert!((radius - distance).abs() < 1e-3, "{name}: {}", b.name);
+                    } else {
+                        assert!(
+                            radius >= distance,
+                            "{name}: {} is reached by the instantaneous front",
+                            b.name
+                        );
+                        assert_eq!(at, cone_start(plan, cone, false));
                     }
                 }
             }
         }
     }
 
-    /// The game's damage-model fill starts at the earliest recorded arrival in every view.
+    /// The game's damage-model fill starts at the earliest recorded arrival.
     /// A generic fixture's later-listed front overtakes its first front and the line, so choosing
     /// list order or preferring the line fails independently of the shipped demo outcomes.
     #[test]
@@ -4844,7 +3676,7 @@ mod tests {
         let unit = crate::ballistics::POOL_UNITS_PER_HP;
         fixture.components = vec![crate::damage_cam::ComponentState {
             name: name.into(),
-            role: Role::Module,
+            role: crate::damage_cam::Role::Module,
             count: 10,
             held: 10 * unit,
         }];
@@ -4877,60 +3709,57 @@ mod tests {
                 .map(|r| (r.stem.as_str(), r.plan.as_ref(), &r.report)),
         );
         for (name, plan, report) in cases {
-            for kind in [CornerKind::Glass, plan.kind] {
-                for b in &plan.boxes {
-                    let Some(dose) = report.doses.iter().find(|d| d.volume == b.name) else {
-                        continue;
-                    };
-                    let by_line = dose.entered.filter(|_| dose.line > 0.0).map(|entered| {
-                        let arc = plan.line.arc_of(Vec3::from(entered));
-                        time_at_arc(plan, kind, arc, false)
-                    });
-                    let by_field: Vec<f32> = report
-                        .fields()
-                        .enumerate()
-                        .filter_map(|(index, field)| {
-                            let origin = Vec3::from(field.origin);
-                            let dosed = |fragment: &&crate::damage_cam::Fragment| {
-                                fragment
-                                    .hits
-                                    .iter()
-                                    .any(|hit| hit.volume == b.name && hit.damage > 0.0)
-                            };
-                            let reach = field
-                                .fragments
+            for b in &plan.boxes {
+                let Some(dose) = report.doses.iter().find(|d| d.volume == b.name) else {
+                    continue;
+                };
+                let by_line = dose.entered.filter(|_| dose.line > 0.0).map(|entered| {
+                    let arc = plan.line.arc_of(Vec3::from(entered));
+                    time_at_arc(plan, arc, false)
+                });
+                let by_field: Vec<f32> = report
+                    .fields()
+                    .enumerate()
+                    .filter_map(|(index, field)| {
+                        let origin = Vec3::from(field.origin);
+                        let dosed = |fragment: &&crate::damage_cam::Fragment| {
+                            fragment
+                                .hits
                                 .iter()
-                                .filter(dosed)
-                                .map(|fragment| Vec3::from(fragment.end).distance(origin))
-                                .reduce(f32::min)?;
-                            let run = plan.cones[index].run_time(reach);
-                            let from = cone_start(plan, kind, index, false);
-                            Some(from + run * timeline::REPLAY_SLOWDOWN)
-                        })
-                        .collect();
-                    let first_front = by_field.iter().copied().reduce(f32::min);
-                    let Some(earliest) = by_line.into_iter().chain(first_front).reduce(f32::min)
-                    else {
-                        continue;
-                    };
-                    let start = box_start(plan, kind, b, false);
-                    assert!(
-                        (start - earliest).abs() < 1e-4,
-                        "{name} {kind:?} {}: fills at {start}, reached at {earliest}",
-                        b.name
-                    );
-                    if by_field
-                        .first()
-                        .is_some_and(|&listed| listed > earliest + 1e-3)
-                        && by_line.is_none_or(|line| line > earliest + 1e-3)
-                    {
-                        later_field += 1;
-                    }
-                    if let (Some(line), Some(front)) = (by_line, first_front)
-                        && front < line - 1e-3
-                    {
-                        front_first += 1;
-                    }
+                                .any(|hit| hit.volume == b.name && hit.damage > 0.0)
+                        };
+                        let reach = field
+                            .fragments
+                            .iter()
+                            .filter(dosed)
+                            .map(|fragment| Vec3::from(fragment.end).distance(origin))
+                            .reduce(f32::min)?;
+                        let run = plan.cones[index].run_time(reach);
+                        let from = cone_start(plan, index, false);
+                        Some(from + run * timeline::REPLAY_SLOWDOWN)
+                    })
+                    .collect();
+                let first_front = by_field.iter().copied().reduce(f32::min);
+                let Some(earliest) = by_line.into_iter().chain(first_front).reduce(f32::min) else {
+                    continue;
+                };
+                let start = box_start(plan, b, false);
+                assert!(
+                    (start - earliest).abs() < 1e-4,
+                    "{name} {}: fills at {start}, reached at {earliest}",
+                    b.name
+                );
+                if by_field
+                    .first()
+                    .is_some_and(|&listed| listed > earliest + 1e-3)
+                    && by_line.is_none_or(|line| line > earliest + 1e-3)
+                {
+                    later_field += 1;
+                }
+                if let (Some(line), Some(front)) = (by_line, first_front)
+                    && front < line - 1e-3
+                {
+                    front_first += 1;
                 }
             }
         }
@@ -4977,31 +3806,28 @@ mod tests {
                 Plan::new(&report, &TankShapes::met(library.tank, &report))
             };
             let (short, long) = (cut(0.25), cut(0.75));
-            for kind in [CornerKind::Glass, base.kind] {
-                let from = |plan: &Plan, i: usize| cone_start(plan, kind, i, false);
-                assert!(
-                    from(&long, 0) - from(&short, 0) > 0.05,
-                    "{name}: a longer approach throws later"
-                );
-                for index in 0..base.cones.len() {
-                    for k in 0..=16 {
-                        let x = 0.05 * k as f32;
-                        let a = front_radius(&short, kind, index, from(&short, index) + x);
-                        let b = front_radius(&long, kind, index, from(&long, index) + x);
-                        assert!(
-                            (a - b).abs() < 1e-3,
-                            "{name} cone {index} at +{x}: {a} vs {b}"
-                        );
-                    }
+            let from = |plan: &Plan, i: usize| cone_start(plan, i, false);
+            assert!(
+                from(&long, 0) - from(&short, 0) > 0.05,
+                "{name}: a longer approach throws later"
+            );
+            for index in 0..base.cones.len() {
+                for k in 0..=16 {
+                    let x = 0.05 * k as f32;
+                    let a = front_radius(&short, index, from(&short, index) + x);
+                    let b = front_radius(&long, index, from(&long, index) + x);
+                    assert!(
+                        (a - b).abs() < 1e-3,
+                        "{name} cone {index} at +{x}: {a} vs {b}"
+                    );
                 }
-                for (bs, bl) in short.boxes.iter().zip(&long.boxes) {
-                    if let Some(Reach::Cone { cone, .. }) = bs.reached_at {
-                        let after = |plan: &Plan, b: &BoxPlan| {
-                            box_start(plan, kind, b, false) - from(plan, cone)
-                        };
-                        let (a, b) = (after(&short, bs), after(&long, bl));
-                        assert!((a - b).abs() < 1e-3, "{name} {}: {a} vs {b}", bs.name);
-                    }
+            }
+            for (bs, bl) in short.boxes.iter().zip(&long.boxes) {
+                if let Some(Reach::Cone { cone, .. }) = bs.reached_at {
+                    let after =
+                        |plan: &Plan, b: &BoxPlan| box_start(plan, b, false) - from(plan, cone);
+                    let (a, b) = (after(&short, bs), after(&long, bl));
+                    assert!((a - b).abs() < 1e-3, "{name} {}: {a} vs {b}", bs.name);
                 }
             }
             compared += 1;
@@ -5056,32 +3882,5 @@ mod tests {
             }
         }
         assert!(late > 0 && early > 0, "late {late}, early {early}");
-    }
-
-    /// Each of a tank's meshes belongs to the component its nearest named node of the plan's
-    /// names is: a component nested in another is its own, a component of several meshes owns
-    /// each, a mesh under no component belongs to none. The names are the first record's own.
-    #[test]
-    fn each_mesh_belongs_to_its_nearest_component() {
-        let library = Library::load();
-        let plan = &library.records[0].plan;
-        let (outer, inner) = (plan.boxes[0].name.clone(), plan.boxes[1].name.clone());
-        let none = "a node no component names".to_owned();
-        let e = |i: u32| Entity::from_raw_u32(i).unwrap();
-        let chains: Vec<(Entity, Vec<String>)> = vec![
-            (e(1), vec![outer.clone()]),
-            (e(2), vec![none.clone(), outer.clone()]),
-            (e(3), vec![inner.clone(), outer.clone()]),
-            (e(4), vec![none.clone(), inner, none.clone(), outer]),
-            (e(5), vec![none]),
-        ];
-        let found = component_meshes(
-            plan,
-            chains
-                .iter()
-                .map(|(entity, names)| (*entity, names.as_slice(), Handle::default())),
-        );
-        let got: Vec<(Entity, usize)> = found.iter().map(|m| (m.entity, m.index)).collect();
-        assert_eq!(got, [(e(1), 0), (e(2), 0), (e(3), 1), (e(4), 1)]);
     }
 }

@@ -1011,12 +1011,16 @@ fn shipped_noise() -> Image {
     image
 }
 
+/// On the root of a tank that an instrument shows in its model's own materials: [`dress`] leaves it.
+#[derive(Component)]
+pub(crate) struct Undressed;
+
 /// Dress a tank's view as it lands (module doc): the entities of its scene alone, for the game hangs
 /// primitives of its own under a root too.
 fn dress(
     landed: On<WorldInstanceReady>,
     scenes: Res<WorldInstanceSpawner>,
-    tanks: Query<Option<(&Look, &Slot)>, With<Kind>>,
+    tanks: Query<Option<(&Look, &Slot)>, (With<Kind>, Without<Undressed>)>,
     primitives: Query<(&ChildOf, &MeshMaterial3d<StandardMaterial>)>,
     nodes: Query<&Name>,
     mut commands: Commands,

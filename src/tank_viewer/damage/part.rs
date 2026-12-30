@@ -2,7 +2,7 @@
 //! it is, with less HP marked, out of action marked otherwise. The game's damage model, game state only.
 //!
 //! A module or a shell fills with red from below by the share of its HP gone and is charcoal under a red hatch when
-//! out of action. A crew member is one tint, paler with less HP and charcoal when out of action.
+//! out of action. A crew member is one tint, paler with less HP and grey when out of action.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -33,7 +33,8 @@ impl Standing {
         }
     }
 
-    /// The share of its height that the red reaches.
+    /// The share of its HP gone, all of it when out of action.
+    #[cfg(test)]
     pub(crate) fn fill(self) -> f32 {
         match self {
             Self::Whole => 0.0,

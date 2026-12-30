@@ -1,6 +1,6 @@
 # X in battle, on the tank viewer (#619)
 
-A video game's damage model, game state only. A design; landing 1 is built, landing 2 is not. Labels: READ (in code or data today), MEASURED,
+A video game's damage model, game state only. A design, built in its two landings. Labels: READ (in code or data today), MEASURED,
 DERIVED (arithmetic here), ASSUMED.
 
 ## The answer
@@ -22,7 +22,7 @@ go for the Garage). In the game so far, all whole: `tmp/orchestrator/out/look-ga
 
 | | whole | less HP | out of action |
 |---|---|---|---|
-| Crew | green | the whole figure paler | dark grey |
+| Crew | green | the whole figure paler | grey |
 | Module | blue | red from below up to the share of HP gone, a light line there | charcoal under a red hatch |
 | Shell | brass | not known to the client | gone from its place |
 | Armour, running gear | glass | no HP | no HP |
@@ -82,8 +82,9 @@ timing and fields as today, over the new picture.
   extra camera's picture. The corner's camera gets the same with landing 2.
 - **Fields no longer paint the parts they reach.** That trial (`playtest-forks/field-footprints.md`) dates from grey
   parts. On green and blue ones it would lay a second colour over the state, which already says what the hit did.
-- **The fields' teal is close to the crew's green.** The first pictures of landing 1 show both; if they merge, the fields
-  change colour, not the crew.
+- **A field is sand, near the path's warm white:** what a hit does has no hue, what the tank is keeps its own. SEEN on one
+  hit in three colours: the teal it was mixes with the crew's green, a violet turns the shells' brass to red.
+- **A field thins once the hit has played,** so that what it reached reads behind it; the path and the rings stay.
 
 **With X off** nothing opens by itself, in the sight neither: Yan decided so on 18 October, when X took this over from the
 corner, and again on 29 December.
@@ -92,10 +93,12 @@ corner, and again on 29 December.
 - X never works on another tank, friend or enemy.
 - **The corner** opens for the player's own hits, one frame a verdict, as decided in October:
   - went through: the damage model in glass, path and fields in it;
-  - stopped: the section view, cut along the path, so the struck plate shows its thickness and the round in it;
-  - bounced, or reduced something outside: the tank as it is drawn.
+  - stopped: the armour cut along the path, so the struck plate shows its thickness and the round in it;
+  - stopped, but it reduced something: the damage model, whole. READ: what a round reduces without going through lies
+    behind the plate, hit by what the plate threw off, and the tank as it is drawn shows none of it;
+  - bounced: the tank as it is drawn.
 - **Only parts this hit took HP from show a state.** The server sends the shooter no other part's (READ,
-  `wire.rs::shooter_view`). All others wear the plain tint, which here means "not reached by this hit", not "whole".
+  `wire.rs::shooter_view`). All others wear their whole look, which here means "nothing taken by this hit", not "whole".
   Shells the record does not name are not drawn, since even their absence would tell something.
 - **The kill cam's slow replay** is the own tank with the full record: same picture, same four beats.
 

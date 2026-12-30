@@ -28,8 +28,6 @@
 //! | `ViewSubjectBody`  | the body whose view the local camera currently occupies             |
 //! | `ShadowOnly`       | invisible caster geometry standing in for something expensive       |
 //! | `PenCamStage`      | the pen cam inset's own stage: the struck tank as the record draws it |
-//! | `PenCamHullMask`   | the stage's hull as the glass looks' mask camera draws it           |
-//! | `PenCamPartMask`   | the stage's components and round as the part mask camera draws them |
 //! | `Garage`           | the start screen's room and the picked tank standing in it          |
 //!
 //! `ViewSubjectBody` is deliberately NOT called `Self` or `Local`: the channel means "the body this
@@ -54,8 +52,8 @@
 //! alone, so the room stands wherever its own axes put it, whatever the map has there. The pen cam
 //! inset ([`CameraProfile::PenCamInset`]) draws `PenCamStage` alone, so the record's picture never
 //! sees the battlefield. One battlefield view draws the stage: the victim kill cam's lesson
-//! ([`CameraProfile::KillCamLesson`]) lays the record's glass over the live world in place of the
-//! body it rides, which is how that body "turns to glass" — one camera's mask changing.
+//! ([`CameraProfile::KillCamLesson`]) draws the struck tank's damage model in the live world in place
+//! of the body it rides, which is how that body "turns to glass" — one camera's mask changing.
 //!
 //! # Shadows depend on the LIGHT's mask
 //!
@@ -100,10 +98,6 @@ enum Channel {
     ShadowOnly,
     /// The pen cam inset's stage, drawn by that inset alone.
     PenCamStage,
-    /// The stage's hull, drawn into the glass looks' hull mask (distance and normal) alone.
-    PenCamHullMask,
-    /// The stage's components and round, drawn into the glass looks' part mask alone.
-    PenCamPartMask,
     /// The Garage: its room and the picked tank, drawn by the Garage's camera alone.
     Garage,
 }
@@ -116,9 +110,7 @@ impl Channel {
             Self::ViewSubjectBody => 1,
             Self::ShadowOnly => 2,
             Self::PenCamStage => 3,
-            Self::PenCamHullMask => 4,
-            Self::PenCamPartMask => 5,
-            Self::Garage => 6,
+            Self::Garage => 4,
         }
     }
 
@@ -146,8 +138,6 @@ pub(crate) fn is_channel_layer(layer: usize) -> bool {
         Channel::ViewSubjectBody,
         Channel::ShadowOnly,
         Channel::PenCamStage,
-        Channel::PenCamHullMask,
-        Channel::PenCamPartMask,
         Channel::Garage,
     ];
     // A new channel fails this match until it is listed in `every`.
@@ -156,8 +146,6 @@ pub(crate) fn is_channel_layer(layer: usize) -> bool {
         | Channel::ViewSubjectBody
         | Channel::ShadowOnly
         | Channel::PenCamStage
-        | Channel::PenCamHullMask
-        | Channel::PenCamPartMask
         | Channel::Garage => (),
     };
     every.into_iter().any(|channel| channel.bit() == layer)
@@ -274,8 +262,8 @@ impl VisualScope {
         shadow: ShadowRole::CastAndReceive,
     };
 
-    /// A shadow proxy whose [`CasterSwap`] is on the detail side: drawn by no camera, seen by no
-    /// light.
+    /// Drawn by no camera, seen by no light: a shadow proxy whose [`CasterSwap`] is on the detail
+    /// side, and a tank's own model on a stage where its damage model is drawn in its place.
     pub(crate) const DORMANT_PROXY: Self = Self {
         channel: Some(Channel::ShadowOnly),
         shadow: ShadowRole::Neither,
@@ -284,18 +272,6 @@ impl VisualScope {
     /// The pen cam inset's stage: drawn by the inset alone, in no shadow pass.
     pub(crate) const PEN_CAM_STAGE: Self = Self {
         channel: Some(Channel::PenCamStage),
-        shadow: ShadowRole::Neither,
-    };
-
-    /// A copy of a stage hull mesh for the hull mask camera alone.
-    pub(crate) const PEN_CAM_HULL_MASK: Self = Self {
-        channel: Some(Channel::PenCamHullMask),
-        shadow: ShadowRole::Neither,
-    };
-
-    /// A copy of a stage component's or the round's mesh for the part mask camera alone.
-    pub(crate) const PEN_CAM_PART_MASK: Self = Self {
-        channel: Some(Channel::PenCamPartMask),
         shadow: ShadowRole::Neither,
     };
 
@@ -356,10 +332,6 @@ pub(crate) enum CameraProfile {
     PenCamInset,
     /// The victim kill cam's lesson: the world, the pen cam stage in place of the body it rides.
     KillCamLesson,
-    /// The pen cam glass looks' hull mask: the stage hull's copies alone.
-    PenCamHullMask,
-    /// The pen cam glass looks' part mask: the copies of the stage's components and round alone.
-    PenCamPartMask,
     /// The start screen: the Garage and nothing of the battlefield.
     Garage,
 }
@@ -386,8 +358,6 @@ impl CameraProfile {
             Self::KillCamLesson => {
                 Channel::mask(&[Channel::BattlefieldWorld, Channel::PenCamStage])
             }
-            Self::PenCamHullMask => Channel::mask(&[Channel::PenCamHullMask]),
-            Self::PenCamPartMask => Channel::mask(&[Channel::PenCamPartMask]),
             Self::Garage => Channel::mask(&[Channel::Garage]),
         }
     }
