@@ -2689,7 +2689,7 @@ fn friction_holds_a_belt_at_rest_up_to_its_limit() {
 /// The game's damage model: a tank with nobody at its controls, still rolling, comes to rest where
 /// its engine's friction and the ground's rolling hold it, and past what they hold it goes on. Every
 /// tank whose crew is out of action relies on the first to leave the solver, and on the second to end
-/// at a slope's foot and not on its face. Mutants: friction that fades out at rest leaves the belts
+/// at a slope's foot and not on its face. Mutants: rolling that fades out at rest leaves the belts
 /// creeping on the gentle slope; a stop for want of a crew holds them on the steep one.
 /// Fixture: half the middle gear's governed speed either way, its transmission in action and out of
 /// it, on the level and on slopes of half and one and a half times what holds it.
