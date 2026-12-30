@@ -292,7 +292,39 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   patches, 3 on bare wood. Dirt adds 2 of the noise, and 1 of the open sky on the body; a tank without any
   asks for none. Worn paint adds 2 of the noise and, from buffers, the edges a triangle lists.
 
-## 8. Not built yet
+## 8. What rounds leave
+
+The visual layer of the game's damage model (`src/tank_surface/hits.rs`, `assets/shaders/tank_hits.wesl`; what
+each kind of mark looks like, `assets/vfx/hull_marks.ron`). The record is the server's: up to 50 marks a
+tank, each a place on a part, the shot's way, the face's, the calibre and what the struck steel looks like
+bare. The view draws them from that alone, so whoever joins late sees what the others see.
+
+- **In the surface, not on it.** The tank's own shader cuts the mark, in the rest frame the paint lies in.
+  So a mark bends with a curved plate and is in its tank's shade, dirt and light like all that lies beside it.
+  Turned down: pictures laid on the plate, one draw and nine sets of maps, which hung in the air off a curved
+  plate, were lit apart from it and had no true depth; and moving the mesh, which the plates are too coarse
+  for.
+- **Depth without a mesh.** The eye's ray is followed from the plate to the bowl or the wall of the hole, both
+  of one formula, so no steps show at any angle. Where marks overlap, the deepest counts.
+- **The struck face alone.** What stands before it, a bolt, a strip or the saw, keeps its own face: the thinnest
+  fitting on either tank stands 5 mm off its plate (MEASURED on their models), and there a mark has ended.
+  Behind the struck plane it goes on for 4 cm, as far as a curved plate falls away under one. A road wheel's
+  far shape lies up to 13 mm (Tiger) and 46 mm (T-34-85) off its near one, by the certificate, and is given that
+  much more on both sides.
+- **The angle makes the shape.** A shot straight in leaves a round mark; a flat one a long one, shallower, its
+  lip and its thrown metal ahead of it. How far the paint breaks has a part that does not grow with the
+  calibre, since paint is a film.
+- **Paint gives way as it does to wear** (`tank_stripped.wesl`): bright steel within, primer at the broken
+  edge. The dirt is shaken off round it. Steel does not dull with time: the record holds none, and steel does
+  not rust within a match.
+- **What a pixel costs.** What moves as one is cut into cells of 25 cm, and a table a tank says which marks
+  reach into each. A pixel far from every mark reads one number; one near a mark works out that mark, and
+  asks the noise twice, thrice inside it and in the metal thrown round it. DERIVED: 13.8 KB a tank, 0.9 MB for all slots, of which a new mark sends
+  its own tank's part.
+- **Not marked:** wood, which has a frame of its own, and the belts. Seen by no one yet, for no wooden part is
+  armour.
+
+## 9. Not built yet
 
 - **Zimmerit,** the stack's layer 2, **and wear at a place** (soot and fuel where they come out, a sill or a
   step inside a part): layer 6 has what is worn along edges.

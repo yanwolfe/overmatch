@@ -113,8 +113,7 @@ mod headless_test;
 /// `GamePlugin` and the sandbox; each reprojects through the camera it declared `view::PlayerView`.
 mod hud;
 /// Hull marks, the visual layer of the game's damage model: the authority's per-vehicle record of
-/// the scratches, dents and holes rounds leave, replicated to every client. The decals that draw
-/// it are `vfx::hull_marks`.
+/// the scratches, dents and holes rounds leave, replicated to every client. `tank_surface::hits` draws it.
 mod hull_marks;
 /// A data file's table keyed by name, refusing a duplicated key at parse.
 mod keyed_map;
@@ -199,7 +198,7 @@ pub mod sandbox;
 /// `construction::spawn` builds complete bodies for the game's environment destruction model.
 mod scatter;
 /// Copy the player's main-pass depth into Bevy's prepass texture after opaque rendering for
-/// soft sprites/hull marks, avoiding a second scene draw. `camera` mounts it and spawns its marker.
+/// soft sprites, avoiding a second scene draw. `camera` mounts it and spawns its marker.
 mod scene_depth;
 /// Persisted graphics (`video.ron` in platform config), sole render-knob reconciler and Esc page.
 /// Each windowed root mounts `settings::plugin(PageEntry::…)` once, bringing `render_scale` and

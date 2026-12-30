@@ -34,8 +34,8 @@ use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
 use crate::track::side::Side;
+use crate::vfx::VfxTrailMaterial;
 use crate::vfx::billboard::VfxBillboardMaterial;
-use crate::vfx::{MarkMaterial, VfxTrailMaterial};
 use crate::view::PlayerView;
 use crate::warm_up::{self, Pipeline, Rig, Specimen};
 use crate::{CombatantId, ShotId};
@@ -51,7 +51,7 @@ where
 }
 
 /// The materials the game's worlds draw with, each of which this module's battle must show.
-const MATERIALS: [Known; 10] = [
+const MATERIALS: [Known; 9] = [
     known::<StandardMaterial>(),
     known::<TankSurfaceMaterial>(),
     known::<BeltMaterial>(),
@@ -59,7 +59,6 @@ const MATERIALS: [Known; 10] = [
     known::<ConstructionMaterial>(),
     known::<VfxBillboardMaterial>(),
     known::<VfxTrailMaterial>(),
-    known::<MarkMaterial>(),
     // The game's damage model, of a tank in X and on the Garage's stand.
     known::<Glass>(),
     known::<PartLook>(),

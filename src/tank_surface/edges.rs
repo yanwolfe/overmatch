@@ -148,8 +148,13 @@ impl<'a> Listed<'a> {
         }
     }
 
-    /// Those of `primitive` of `mesh`, then those of its far shapes, nearest first.
-    pub(super) fn shapes(&self, mesh: &gltf::Mesh, primitive: &gltf::Primitive) -> Vec<Edges> {
+    /// Those of `primitive` of `mesh`, then those of its far shapes, nearest first, and how far each shape
+    /// lies off the near one at most, m.
+    pub(super) fn shapes(
+        &self,
+        mesh: &gltf::Mesh,
+        primitive: &gltf::Primitive,
+    ) -> Vec<(Edges, f32)> {
         let name = mesh.name().unwrap_or_default();
         let (first, _) = self.meshes[name];
         let near = (self.file).of(first + primitive.index(), triangles(primitive));
@@ -162,9 +167,9 @@ impl<'a> Listed<'a> {
                     rung.mesh
                 )
             });
-            self.file.of(first, triangles)
+            (self.file.of(first, triangles), rung.deviation_mm / 1000.0)
         });
-        std::iter::once(near).chain(far).collect()
+        std::iter::once((near, 0.0)).chain(far).collect()
     }
 }
 

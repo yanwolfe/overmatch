@@ -412,41 +412,18 @@ mod tests {
         }
     }
 
-    /// WHAT LIES ON A TANK AND WHAT TAKES ITS PAINT OFF ARE WGSL. Nothing but a client that draws tells a
-    /// shader that does not compile, and every tank is then missing. The modules' own text, their imports
-    /// taken out.
+    /// WHAT LIES ON A TANK, WHAT TAKES ITS PAINT OFF AND WHAT ROUNDS LEAVE ARE WGSL. Nothing but a client
+    /// that draws tells a shader that does not compile, and every tank is then missing. The modules' own
+    /// text, their imports taken out.
     #[test]
-    fn the_laws_of_dirt_and_wear_are_valid() {
+    fn the_laws_of_dirt_wear_and_marks_are_valid() {
         use wgpu::naga;
 
-        let own = |file| crate::vfx::gpu_layout_tests::shader(file);
-        let contact = own("contact.wesl");
-        let at = contact.find("struct Tank {").expect("the table's structs");
-        let (table, _) = contact[at..]
-            .split_once("fn under_sky")
-            .expect("the light's half");
-        let laws = [
-            "surface_noise.wesl",
-            "tank_dirt.wesl",
-            "tank_edges.wesl",
-            "tank_stripped.wesl",
-            "tank_wear.wesl",
-        ];
-        let source: String = std::iter::once(table.to_owned())
-            .chain(laws.map(own))
-            .collect::<String>()
-            .lines()
-            .filter(|line| !line.starts_with("import "))
-            .flat_map(|line| [line, "\n"])
-            .collect();
-        let source = source.replace("@group(MATERIAL_BIND_GROUP)", "@group(0)");
-        let module = naga::front::wgsl::parse_str(&source)
-            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         )
-        .validate(&module)
+        .validate(&crate::vfx::gpu_layout_tests::surface_laws())
         .expect("the law validates");
     }
 }

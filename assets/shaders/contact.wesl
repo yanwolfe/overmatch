@@ -2,7 +2,7 @@ import constants::MATERIAL_BIND_GROUP;
 
 // The contact shade (`src/contact_shade.rs`, which owns the table and the texture): how much of the
 // sky's light the tanks leave to a point, and what that does to its light. One law for the ground,
-// the tanks' surfaces, their belts, the marks on them and the Garage's floor.
+// the tanks' surfaces, their belts and the Garage's floor.
 
 import bevy_pbr::render::pbr_lighting::perceptualRoughnessToRoughness;
 import bevy_pbr::render::pbr_types::PbrInput;

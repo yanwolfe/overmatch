@@ -253,106 +253,6 @@ pub(super) fn trail() -> &'static TrailLook {
     &load().trail
 }
 
-look_table! { pub(super) MarksLook {
-    depth_fade_m: f32 => positive,
-    hole_core: f32 => finite,
-    dent_bowl: f32 => finite,
-    scratch_width: f32 => finite,
-    hole_depth: f32 => finite,
-    dent_depth: f32 => finite,
-    scratch_depth: f32 => finite,
-    core: Vec3 => finite,
-    paint_edge: Vec3 => finite,
-    exposed_luma: f32 => finite,
-    exposed_grain: f32 => finite,
-    exposed_metallic: f32 => finite,
-    exposed_roughness: f32 => positive,
-    roughness_grain: f32 => positive,
-    grain_relief: f32 => finite,
-    paint_roughness: f32 => positive,
-    hole_distortion: f32 => finite,
-    hole_edge_frequency: f32 => finite,
-    hole_lip: f32 => finite,
-    hole_ring_radius: f32 => finite,
-    hole_ring_distortion: f32 => finite,
-    hole_ring_frequency: f32 => finite,
-    hole_ring_offset: f32 => finite,
-    grain_frequency: f32 => finite,
-    hole_wall_luma: f32 => finite,
-    hole_wall_fade: f32 => finite,
-    hole_ring_feather: f32 => positive,
-    hole_lip_inner_luma: f32 => fraction,
-    dent_bowl_luma: f32 => fraction,
-    dent_flake_rho: (f32, f32) => finite,
-    core_metallic: f32 => finite,
-    core_roughness: f32 => positive,
-    hole_ring_luma: f32 => finite,
-    hole_ring_grain: f32 => finite,
-    hole_ring_metallic: f32 => finite,
-    hole_ring_roughness: f32 => positive,
-    hole_roughness_grain: f32 => positive,
-    hole_lip_depth: f32 => finite,
-    dent_distortion: f32 => finite,
-    dent_edge_frequency: f32 => finite,
-    dent_rim_height: f32 => finite,
-    dent_rim_radius: f32 => finite,
-    dent_rim_width: f32 => finite,
-    dent_bare_radius: f32 => finite,
-    dent_bare_distortion: f32 => finite,
-    dent_bare_frequency: f32 => finite,
-    dent_bare_offset: f32 => finite,
-    dent_flake_frequency: f32 => finite,
-    dent_flake_threshold: f32 => finite,
-    dent_crack_outer: f32 => finite,
-    dent_crack_distortion: f32 => finite,
-    dent_crack_frequency: f32 => finite,
-    dent_fine_crack_frequency: f32 => finite,
-    dent_crack_sharpness: f32 => positive,
-    dent_fine_crack_sharpness: f32 => positive,
-    dent_crack_floor: f32 => finite,
-    dent_crack_alpha: f32 => fraction,
-    dent_bowl_outer: f32 => finite,
-    dent_bowl_alpha: f32 => fraction,
-    dent_bowl_fade: f32 => finite,
-    dent_bowl_roughness: f32 => positive,
-    scratch_start: f32 => finite,
-    scratch_end: f32 => finite,
-    scratch_taper: f32 => finite,
-    scratch_edge_frequency: f32 => finite,
-    scratch_edge_distortion: f32 => finite,
-    scratch_streak_x: f32 => finite,
-    scratch_streak_y: f32 => finite,
-    scratch_depth_taper: f32 => finite,
-    scratch_luma: f32 => finite,
-    scratch_grain: f32 => finite,
-    scratch_alpha_edge: f32 => finite,
-    scratch_metallic: f32 => finite,
-    scratch_roughness: f32 => positive,
-    scratch_roughness_grain: f32 => positive,
-    scratch_lip: f32 => finite,
-    scratch_lip_alpha: f32 => fraction,
-    scratch_lip_height: f32 => finite,
-    scratch_chip_reach: f32 => finite,
-    scratch_chip_frequency: f32 => finite,
-    scratch_chip_threshold: f32 => finite,
-    chip_edge: f32 => finite,
-    chip_alpha: f32 => fraction,
-    chip_height: f32 => finite,
-    chip_reach: f32 => finite,
-    chip_frequency: f32 => finite,
-    chip_threshold: f32 => finite,
-    noise_turn_rad: f32 => finite,
-    noise_lacunarity: f32 => finite,
-    dent_crack_inner: f32 => finite,
-    dent_crack_ring_frequency: f32 => finite,
-    dent_crack_fade: f32 => finite,
-    scratch_taper_power: f32 => finite,
-    hole_wall_gain: f32 => finite,
-}}
-pub(super) fn marks() -> &'static MarksLook {
-    &load().marks
-}
-
 look_table! { pub(crate) DiagramLook {
     lead_m: f32 => nonnegative,
     run_out_m: f32 => nonnegative,
@@ -391,7 +291,6 @@ pub(super) struct VfxLook {
     impact: ImpactLook,
     muzzle: MuzzleLook,
     trail: TrailLook,
-    marks: MarksLook,
     diagram: DiagramLook,
     construction_cracks: ConstructionCracks,
     rubble_dust: RubbleDustLook,
@@ -403,24 +302,7 @@ pub(super) fn load() -> &'static VfxLook {
 }
 
 fn parse(text: &str) -> Result<VfxLook, String> {
-    let look: VfxLook = from_shipped_str(FILE, text)?;
-
-    // These shape radii define a finite decal footprint and nonzero parallax normalization.
-    for (field, value) in [
-        ("marks.hole_core", look.marks.hole_core),
-        ("marks.dent_bowl", look.marks.dent_bowl),
-        ("marks.scratch_width", look.marks.scratch_width),
-        ("marks.hole_depth", look.marks.hole_depth),
-        ("marks.dent_depth", look.marks.dent_depth),
-        ("marks.scratch_depth", look.marks.scratch_depth),
-    ] {
-        if value <= 0.0 || value >= 1.0 {
-            return Err(format!(
-                "{FILE}: {field} must be in (0,1); author a shape inside its decal square"
-            ));
-        }
-    }
-    Ok(look)
+    from_shipped_str(FILE, text)
 }
 
 #[cfg(test)]

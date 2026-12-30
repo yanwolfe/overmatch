@@ -1,7 +1,7 @@
 //! The game's damage-model view: the surface facts an impact, a burst and a persistent mark carry.
 //!
 //! These compact values travel with the resolved surface, so a delayed client effect and a late
-//! joiner's decal use the same substance response as the authority. Every hard substance authors
+//! joiner's marks use the same substance response as the authority. Every hard substance authors
 //! them with provenance. Quantisation is DERIVED: linear colour and metallic in units of 1/255,
 //! roughness gain in units of 1/64, a chip's length in units of 1/16. No substance name or body kind
 //! selects a response in logic.

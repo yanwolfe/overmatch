@@ -9,8 +9,6 @@ pub(crate) mod billboard;
 mod blast;
 mod ember;
 mod ground;
-/// The decals that draw each vehicle's replicated hull marks.
-mod hull_marks;
 mod impact;
 pub(crate) mod look;
 pub(crate) use look::{ConstructionCracks, construction_cracks, diagram};
@@ -21,8 +19,6 @@ mod scatter_hit;
 mod tracer;
 mod trail;
 
-#[cfg(test)]
-pub(crate) use hull_marks::MarkMaterial;
 #[cfg(test)]
 pub(crate) use trail::{TrailHarnessSet, TrailStationMeshEvidence, VfxTrailMaterial};
 
@@ -111,7 +107,6 @@ pub fn plugin(app: &mut App) {
         tracer::plugin,
         // The scatter-crossing read: rides `impact`'s terrain effects, so it mounts after it.
         scatter_hit::plugin,
-        hull_marks::plugin,
         rubble_dust::plugin,
     ));
     app.init_resource::<crate::assets::PresentationLoads>()
@@ -226,6 +221,7 @@ pub(crate) mod gpu_layout_tests {
 
     use bevy::math::Vec4;
     use bevy::render::render_resource::ShaderType;
+    use wgpu::naga;
 
     use super::{billboard::VfxParams, trail::TrailParams};
 
@@ -300,6 +296,99 @@ pub(crate) mod gpu_layout_tests {
             .join("assets/shaders")
             .join(file);
         std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+    }
+
+    /// The laws of a tank's surface as one module, with the contact shade's table which they read.
+    pub(crate) fn surface_laws() -> naga::Module {
+        let contact = shader("contact.wesl");
+        let at = contact.find("struct Tank {").expect("the table's structs");
+        let (table, _) = contact[at..]
+            .split_once("fn under_sky")
+            .expect("the light's half");
+        let laws = [
+            "surface_noise.wesl",
+            "tank_dirt.wesl",
+            "tank_edges.wesl",
+            "tank_hits.wesl",
+            "tank_stripped.wesl",
+            "tank_wear.wesl",
+        ];
+        let source: String = std::iter::once(table.to_owned())
+            .chain(laws.map(shader))
+            .collect::<String>()
+            .lines()
+            .filter(|line| !line.starts_with("import "))
+            .flat_map(|line| [line, "\n"])
+            .collect();
+        let source = source.replace("@group(MATERIAL_BIND_GROUP)", "@group(0)");
+        naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)))
+    }
+
+    /// What `module` reads in `bytes`, a struct `name` laid for it, in the words of a derived `Debug` of the
+    /// Rust struct: the two are the same text where names, types and places agree.
+    pub(crate) fn as_the_shader_reads(module: &naga::Module, name: &str, bytes: &[u8]) -> String {
+        let (_, laid) = (module.types.iter())
+            .find(|(_, ty)| ty.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no `struct {name}` in the shader"));
+        let naga::TypeInner::Struct { span, .. } = laid.inner else {
+            panic!("`{name}` is a struct");
+        };
+        assert_eq!(
+            bytes.len(),
+            span as usize,
+            "`{name}` is as long as it is laid"
+        );
+        read(module, laid, bytes)
+    }
+
+    fn read(module: &naga::Module, ty: &naga::Type, bytes: &[u8]) -> String {
+        let scalar = |kind, at: usize| {
+            let word = bytes[at..at + 4].try_into().expect("four bytes");
+            match kind {
+                naga::ScalarKind::Float => format!("{:?}", f32::from_le_bytes(word)),
+                naga::ScalarKind::Uint => format!("{:?}", u32::from_le_bytes(word)),
+                other => panic!("no table holds a {other:?}"),
+            }
+        };
+        let of = |ty: naga::Handle<naga::Type>, at: u32| {
+            read(module, &module.types[ty], &bytes[at as usize..])
+        };
+        match &ty.inner {
+            naga::TypeInner::Scalar(is) => scalar(is.kind, 0),
+            naga::TypeInner::Vector { size, scalar: is } => {
+                let unsigned = if is.kind == naga::ScalarKind::Uint {
+                    "U"
+                } else {
+                    ""
+                };
+                let lanes: Vec<_> = (0..*size as usize)
+                    .map(|n| scalar(is.kind, 4 * n))
+                    .collect();
+                format!("{unsigned}Vec{}({})", lanes.len(), lanes.join(", "))
+            }
+            naga::TypeInner::Array {
+                base,
+                size: naga::ArraySize::Constant(count),
+                stride,
+            } => {
+                let all: Vec<_> = (0..count.get())
+                    .map(|nth| of(*base, nth * stride))
+                    .collect();
+                format!("[{}]", all.join(", "))
+            }
+            naga::TypeInner::Struct { members, .. } => {
+                let fields: Vec<_> = (members.iter())
+                    .map(|field| {
+                        let name = field.name.as_deref().expect("WGSL names every field");
+                        format!("{name}: {}", of(field.ty, field.offset))
+                    })
+                    .collect();
+                let name = ty.name.as_deref().expect("WGSL names every struct");
+                format!("{name} {{ {} }}", fields.join(", "))
+            }
+            other => panic!("no table holds a {other:?}"),
+        }
     }
 
     /// The uniform-layout LAW: each vfx uniform's WGSL block and its Rust struct declare the same

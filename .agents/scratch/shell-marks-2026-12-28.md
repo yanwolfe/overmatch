@@ -16,7 +16,7 @@ Each stands alone, after the worn edges (#222); #538 is on main. **c waits** for
 
 HEAT, HESH and APFSDS stay on the page until a tank brings them.
 
-**The wire, b:** a fourth kind, *stuck*, with one byte for how far the round stands out; one byte for the round's row in place of 4 for the calibre. A mark gets 2 bytes smaller. **The wire, c:** beside the marks, a bit for each loose thing, the cuts (4 bytes each) and the holes in sheet (12 each, at most 32). It can wait for its own release; b does not wait for it.
+**The wire, b:** a fourth kind, *stuck*, with one byte for how far the round stands out; one byte for the round's row in place of 4 for the calibre. A mark gets 2 bytes smaller. One of them goes to the face's normal: its three snorm8 bytes are off by up to 0.3 degrees (DERIVED), 3 mm at the far end of a flat gouge's thrown metal, where a fitting that stands 5 mm off the plate is told from it. **The wire, c:** beside the marks, a bit for each loose thing, the cuts (4 bytes each) and the holes in sheet (12 each, at most 32). It can wait for its own release; b does not wait for it.
 
 **The margin for a stuck shell.** Named `stuck_margin` in `assets/vfx/hull_marks.ron`, a `Taste`: "the share of the armour's resistance a round may lack and still stay in its hole", 0.1 as on the page. The server reads it, since it alone knows how nearly the round failed, and says only the result. How far a round stands out is no number of ours: its own length less how deep it got; with more than 2.6 widths outside it breaks to a stub, as on the page. **To check on hosted fights:** period reports have 2 to 9 % of stopped rounds staying in the plate; far outside that, the margin is wrong.
 
@@ -53,7 +53,7 @@ The engine asks each card for its own full limits, not for the web's 8 (`WgpuSet
 ## Today
 
 - **Recorded for each hit** (`src/hull_marks.rs`): part, place, the shot's direction, the face's normal, the calibre of what marked the face, what the round did, the bare material's colour, a seed. The server keeps up to 50 a tank, sent to everyone; when full, the oldest of the smallest goes.
-- **Drawn** (`src/vfx/hull_marks.rs`): a translucent square with a painted picture, two entities a mark. Nine sets of pictures made at start, 10.2 MB (D). It lies on top of paint, number and dust, knows none of them, and is lit by its own flat normal.
+- **Drawn** before landing a (`src/vfx/hull_marks.rs`, gone with it): a translucent square with a painted picture, two entities a mark. Nine sets of pictures made at start, 10.2 MB (D). It lies on top of paint, number and dust, knows none of them, and is lit by its own flat normal.
 
 ## The design
 
@@ -102,8 +102,8 @@ Today each hit sends the whole record: **271 of the 457 kB/s** one client receiv
 | The eye half a metre from that machine-gun burst | 3.4 ms | 1.1 ms |
 
 - **Correction.** This note said 0.1 ms with ten marks and under 0.2 with fifty. That left out reading the marks, and the case that they all sit on one part.
-- **The wear adds nothing to a mark's price, nor a mark to the wear's.** The function that turns "how far gone" into colour and gloss runs once a pixel either way; a mark only gives it a larger number.
-- **Memory:** 0.7 MB for 64 tanks (64 bytes a mark, 8 KB of cells a tank), against 10.2 MB of pictures today.
+- **The wear adds nothing to a mark's price, nor a mark to the wear's.** The function that turns "how far gone" into colour and gloss runs at most once a pixel; a mark on a worn place only gives it a larger number, and on an unworn one pays for the call itself.
+- **Memory:** 0.9 MB for 64 tanks (112 bytes a mark, 8 KB of cells a tank), against 10.2 MB of pictures today.
 - **What goes:** the squares, each of which lights its pixels a second time.
 - A mark fades into its pixel's average as it nears a pixel's size: no preset, no distance of its own.
 
@@ -111,8 +111,13 @@ Today each hit sends the whole record: **271 of the 457 kB/s** one client receiv
 
 ## Beside the wear and the ground
 
-- **One number is shared with the wear (#222): how far the surface is gone here**, from paint through primer to steel. Edges and marks each give theirs, the larger counts, and one function turns it into colour, gloss and metal. The wear builds that function and brings the primer's colour, which the game's data lacks; the marks only call it.
-- **Order in the shader:** paint and number, how far gone, the inside of the mark, then dust and mud, which a mark sweeps off round itself. #222's line "hit marks stay on top of the dirt" goes.
+- **One number is shared with the wear (#222): how far the surface is gone here**, from paint through primer to steel. Edges and marks each give theirs, the larger counts, and one function turns it into colour, gloss and metal. The wear brings that function and the primer's colour; the marks only call it:
+  - `stripped(painted, under, gone, soft)` in `assets/shaders/tank_stripped.wesl` (on main since #222). `gone`: up to 0.5 the paint is rubbed, from there primer, from 0.75 bare steel; `soft` is how far a step blends. `worn_off` in `tank_wear.wesl` gives the wear's own `gone`.
+  - Its call in `tank_surface.wesl` stands inside `if paint` and `if used > 0.0`. The marks move it out of the second, so a mark shows on an unworn place. On what has no paint (belts, bare steel) only the inside of the mark is drawn.
+  - Bindings taken there: 100 to 109, 120, 150 to 153.
+  - `the_laws_of_dirt_and_wear_are_valid` (`src/tank_dirt.rs`) compiles these modules without a card; the marks' module joins its list.
+- **A mark is never kept by its row in the rest table.** Since #222 each shape of each primitive has a row of its own, the far shapes included. The moving node's number, which landing a adds to the row, says what a mark belongs to; the rest frame is the same for all of them.
+- **Order in the shader:** paint and number, how far gone, the inside of the mark, then dust and mud, which a mark sweeps off round itself (`dirtied` runs after `stripped`: raise `Lies::rubbed` there, or thin the coat). #222's line "hit marks stay on top of the dirt" goes.
 - **Files:** new `assets/shaders/tank_hits.wesl` and `src/tank_surface/hits.rs`, two calls in `tank_surface.wesl`. The record stays where it is.
 - **The ground** shares only the colour of dust and mud (`ground_types.ron`). A shell's hole in the ground stays the ground's.
 - **Goes in the same change:** `src/vfx/hull_marks.rs` and its painter (1,165 lines, tests included), the 94 values, their material and warm-up specimens, the decal arm of `terrain_shadowed.wesl`.

@@ -249,7 +249,7 @@ pub(crate) fn window_view(settings: Settings) -> impl Bundle {
             ..Bloom::NATURAL
         },
         // Copied from this camera's main pass rather than drawn by a prepass, for the readers that
-        // `scene_depth` names: without it every sprite is hard-edged and no hull mark draws.
+        // `scene_depth` names: without it every sprite is hard-edged.
         crate::scene_depth::MainPassDepth,
     )
 }

@@ -1,8 +1,8 @@
 // A `StandardMaterial` look that receives the terrain shadow (`src/terrain_shadow.rs`): bevy's own
-// forward fragment (`bevy_pbr`'s `render/pbr.wesl`, its forward branch, forward decals included)
-// with the field's visibility multiplied into the sun's shadow. It draws the track belt
-// (`BeltShoes`) and the hull marks (`TerrainShadowed` under bevy's forward decal). The forward-only
-// game runs no meshlet, deferred or OIT pass, so their branches are not carried.
+// forward fragment (`bevy_pbr`'s `render/pbr.wesl`, its forward branch) with the field's visibility
+// multiplied into the sun's shadow. It draws the track belt (`BeltShoes`) and the crumbs of small
+// rubble. The forward-only game runs no meshlet, deferred or OIT pass and lays no forward decal, so
+// their branches are not carried.
 
 import bevy_pbr::{
     render::{
@@ -17,14 +17,10 @@ import bevy_pbr::{
 @if(VISIBILITY_RANGE_DITHER)
 import bevy_pbr::render::pbr_functions::visibility_range_dither;
 
-@if(FORWARD_DECAL)
-import bevy_pbr::decal::forward::get_forward_decal_info;
-
-// What hangs on a tank asks for its contact shade, a belt (`BeltShoes`) by its block of the table and a
-// mark (`TerrainShadowed`) by its tag; the crumbs of small rubble bind none.
-@if(BELT_CONTACT || MARK_CONTACT)
+// A belt asks for its tank's contact shade by its block of the table; the others bind none.
+@if(BELT_CONTACT)
 import bevy_pbr::render::pbr_bindings;
-@if(BELT_CONTACT || MARK_CONTACT)
+@if(BELT_CONTACT)
 import super::contact::{part_open, under_sky};
 @if(BELT_CONTACT)
 import super::track_belt::{belt_at, belt_slot, off_link, on_link};
@@ -34,8 +30,6 @@ import super::surface_noise::noise_level;
 import super::tank_dirt::{dirtied, is_dirty, on_shoe, Face};
 @if(BELT_CONTACT)
 import bevy_pbr::render::mesh_functions;
-@if(MARK_CONTACT)
-import super::tank_tag::{rides_turret, tank_tag};
 
 import super::terrain_shadow::visibility;
 
@@ -45,13 +39,6 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
 
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
-
-@if(FORWARD_DECAL)
-    let forward_decal_info = get_forward_decal_info(in);
-@if(FORWARD_DECAL)
-    in.world_position = forward_decal_info.world_position;
-@if(FORWARD_DECAL)
-    in.uv = forward_decal_info.uv;
 
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 @if(BELT_CONTACT)
@@ -89,10 +76,6 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
 @if(BELT_CONTACT) {
     under_sky(&pbr_input, part_open(slot, false, pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));
 }
-@if(MARK_CONTACT) {
-    let tag = tank_tag(in.instance_index);
-    under_sky(&pbr_input, part_open(tag.slot, rides_turret(tag), pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));
-}
 
     var out: FragmentOutput;
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
@@ -101,9 +84,6 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         out.color = pbr_input.material.base_color;
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-
-@if(FORWARD_DECAL)
-    out.color.a = min(forward_decal_info.alpha, out.color.a);
 
     return out;
 }

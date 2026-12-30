@@ -72,14 +72,14 @@ impl Look {
         Self(Arc::clone(&self.0))
     }
 
-    /// `shoes` alone, read from no view glb.
+    /// `shoes` and `surfaces` alone, read from no view glb.
     #[cfg(test)]
-    pub(crate) fn fixture(shoes: TrackShoes) -> Self {
+    pub(crate) fn fixture(shoes: TrackShoes, surfaces: Surfaces) -> Self {
         Self(Arc::new(KindLook {
             scene: Handle::default(),
             shoes,
             chains: Chains::default(),
-            surfaces: Surfaces::default(),
+            surfaces,
         }))
     }
 }

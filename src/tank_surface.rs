@@ -3,8 +3,9 @@
 //! material's visual from the shared library (`assets/materials/visuals.ron`), then what its tank
 //! wears ([`coat`]), where the visual takes paint: a paint of its kind's livery (`kind::livery`), its
 //! camouflage and the number on its turret, worn off where hands and boots go ([`hands`]) along the sharp
-//! edges ([`edges`]); over it all, the dust and mud it has driven through (`tank_dirt`). Design, the
-//! material table and the library: `.agents/docs/design/tank-surfaces.md`.
+//! edges ([`edges`]); over it all, the dust and mud it has driven through (`tank_dirt`); and what rounds
+//! have left, cut through them ([`hits`]). Design, the material table and the library:
+//! `.agents/docs/design/tank-surfaces.md`.
 //!
 //! VIEW ONLY (ADR-0014). Nothing here is sim state: the dedicated server never reads the library,
 //! never builds the material, and parses a material's visual key as text and nothing more.
@@ -87,6 +88,7 @@ use crate::world::{MapEncoding, MapTiling, required_map, surface_sampler};
 pub(crate) mod coat;
 mod edges;
 mod hands;
+mod hits;
 pub(crate) mod marks;
 
 use coat::Coats;
@@ -136,6 +138,28 @@ pub(crate) struct Parts {
     rows: Vec<RestRow>,
     /// What each painted part in the turret's own frame covers of its side: along (Z) and up (Y), m.
     walls: Vec<Rect>,
+    /// Where each node stands, by its name.
+    stands: HashMap<String, Stand>,
+}
+
+/// Where a node stands on its tank at rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Stand {
+    /// What it moves with: 0 the hull, and a number each for what the tank file moves.
+    mover: u32,
+    /// From its own frame to the rest frame of that.
+    rest: Affine3A,
+}
+
+/// The mover of a primitive whose row holds a frame no mark is given in, a piece of wood ([`along`]).
+const NO_MOVER: u32 = u32::MAX;
+
+impl Stand {
+    /// The top of a view file.
+    const HULL: Self = Self {
+        mover: 0,
+        rest: Affine3A::IDENTITY,
+    };
 }
 
 struct Part {
@@ -159,8 +183,8 @@ struct About<'a, E> {
     /// [`tank_dirt::wheels`].
     wheels: &'a HashMap<&'a str, Vec4>,
     hands: &'a Hands,
-    /// The edges of each shape of a primitive, the near one's first.
-    edges: E,
+    /// [`Listed::shapes`].
+    shapes: E,
 }
 
 impl Parts {
@@ -180,18 +204,19 @@ impl Parts {
         let about = About {
             wheels: &tank_dirt::wheels(kind),
             hands: &Hands::shipped(tank),
-            edges: |mesh: &gltf::Mesh, primitive: &gltf::Primitive| listed.shapes(mesh, primitive),
+            shapes: |mesh: &gltf::Mesh, primitive: &gltf::Primitive| listed.shapes(mesh, primitive),
         };
         let (sheet, year, livery) = (kind.sheet(), kind.parts(), kind.livery());
         let parts = Self::read(document, file, sheet, year, livery, library, &about);
         parts.admit(&livery.number, file);
+        parts.hold(sheet, file);
         (parts, edges)
     }
 
     /// Read scene 0 of the view file `file`, the shoes of the tank `sheet` and the parts its `year` lacks
     /// apart, for `livery`. Refuses, before any view stands, what a dress could not find, turn or paint
     /// and a part that is missing, naming the file and the fix.
-    fn read<E: Fn(&gltf::Mesh, &gltf::Primitive) -> Vec<Edges>>(
+    fn read<E: Fn(&gltf::Mesh, &gltf::Primitive) -> Vec<(Edges, f32)>>(
         document: &gltf::Document,
         file: &str,
         sheet: &TankSpec,
@@ -247,31 +272,46 @@ impl Parts {
 
         let (mut worn, mut rows) = (BTreeMap::new(), Vec::new());
         // One for each of the primitive's shapes, the far ones after the near.
-        let mut row = |rest, wheel, shapes: Vec<Edges>| {
+        let mut row = |stand: Stand, wheel, shapes: Vec<(Edges, f32)>| {
             let near = rows.len();
-            rows.extend((shapes.into_iter()).map(|edges| RestRow::of(rest, wheel, edges)));
+            rows.extend(shapes.into_iter().map(|(edges, strays)| RestRow {
+                strays,
+                ..RestRow::of(stand, wheel, edges)
+            }));
             near as u32
         };
         let mut grained = 0;
         let mut walls = Vec::new();
+        let mut stands = HashMap::new();
+        let mut movers = 0;
         // A tank none of whose paints has a pattern needs no second material a visual.
         let patterns = livery.paints().iter().any(|paint| paint.patterned());
         let mut stack: Vec<_> = (scene.nodes())
-            .map(|node| (node, Affine3A::IDENTITY, Frame::Hull, patterns, Vec4::ZERO))
+            .map(|node| (node, Stand::HULL, Frame::Hull, patterns, Vec4::ZERO))
             .collect();
         while let Some((node, above, frame, patterned, wheel)) = stack.pop() {
             let name = node.name().expect("checked above");
             if shoes.contains(name) || year.lacks.contains(name) {
                 continue;
             }
-            let (rest, frame) = if name == sheet.turret.node {
-                (Affine3A::IDENTITY, Frame::Turret)
+            let mut moved = || {
+                movers += 1;
+                Stand {
+                    mover: movers,
+                    rest: Affine3A::IDENTITY,
+                }
+            };
+            let (stand, frame) = if name == sheet.turret.node {
+                (moved(), Frame::Turret)
             } else if articulated.contains(name) || about.wheels.contains_key(name) {
-                (Affine3A::IDENTITY, frame.of_its_own())
+                (moved(), frame.of_its_own())
             } else {
                 let own = crate::track::marker_model::node_matrix(&node);
-                (above * Affine3A::from_mat4(own), frame)
+                let rest = above.rest * Affine3A::from_mat4(own);
+                (Stand { rest, ..above }, frame)
             };
+            let rest = stand.rest;
+            stands.insert(name.to_owned(), stand);
             let patterned = patterned && !unpatterned.contains(name);
             let wheel = about.wheels.get(name).copied().unwrap_or(wheel);
             for (mesh, primitive) in (node.mesh().iter())
@@ -299,18 +339,21 @@ impl Parts {
                     walls.push(side(corners, rest));
                 }
                 let handled = about.hands.on(name);
-                let shapes = ((about.edges)(mesh, &primitive).into_iter())
-                    .map(|edges| edges.handled(handled))
+                let shapes = ((about.shapes)(mesh, &primitive).into_iter())
+                    .map(|(edges, strays)| (edges.handled(handled), strays))
                     .collect();
                 let place = if visual.runs_along() {
-                    let lies = along(corners, rest, grained);
+                    let lies = Stand {
+                        mover: NO_MOVER,
+                        rest: along(corners, rest, grained),
+                    };
                     grained += 1;
                     Place {
                         frame: frame.of_its_own(),
                         row: row(lies, wheel, shapes),
                     }
                 } else {
-                    let row = row(rest, wheel, shapes);
+                    let row = row(stand, wheel, shapes);
                     Place { frame, row }
                 };
                 let part = Part {
@@ -327,10 +370,28 @@ impl Parts {
             }
             stack.extend(
                 node.children()
-                    .map(|child| (child, rest, frame, patterned, wheel)),
+                    .map(|child| (child, stand, frame, patterned, wheel)),
             );
         }
-        Self { worn, rows, walls }
+        Self {
+            worn,
+            rows,
+            walls,
+            stands,
+        }
+    }
+
+    /// Refuse a view file without a node a round can strike: a plate of `sheet`, or what carries a shell of
+    /// its racks. A mark names one of the two.
+    fn hold(&self, sheet: &TankSpec, file: &str) {
+        let racks = (sheet.racks().into_iter()).flat_map(|(_, places)| places);
+        for node in sheet.volumes.keys().chain(racks.map(|place| &place.on)) {
+            assert!(
+                self.stands.contains_key(node),
+                "{file} holds no node {node:?}, which a round can strike, so its marks could not be drawn; \
+                 name it so in the source scene and re-export"
+            );
+        }
     }
 
     /// Refuse a turret number that no one painted part of the turret is large enough to hold where it
@@ -631,6 +692,9 @@ pub(crate) struct TankSurface {
     /// The kind's sharp edges ([`EdgeFile::buffer`]).
     #[storage(109, read_only)]
     pub edge_table: Handle<ShaderBuffer>,
+    /// What rounds have left on each tank ([`hits::TABLE`]), indexed as the coats are.
+    #[storage(110, read_only)]
+    pub hits: Handle<ShaderBuffer>,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -665,28 +729,35 @@ impl MaterialExtension for TankSurface {
     }
 }
 
-/// One row of the rest table: the rows of the 3×4 transform from a primitive's mesh-local frame to
-/// its part's rest frame, what [`tank_dirt::wheels`] says of the wheel it is on, 0 on what is none, and
-/// its sharp edges. A far shape's row is its near one's with edges of its own, and follows it.
+/// One row of the rest table, for one shape of a primitive; its far shapes' follow its near one's.
 #[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RestRow {
+    /// The rows of the 3×4 transform from its mesh-local frame to its part's rest frame.
     x: Vec4,
     y: Vec4,
     z: Vec4,
+    /// What [`tank_dirt::wheels`] says of the wheel it is on, 0 on what is none.
     wheel: Vec4,
     edges: Edges,
+    /// [`Stand::mover`].
+    mover: u32,
+    /// How far it lies off the near shape at most, m: a mark is found on it all the same.
+    strays: f32,
 }
 
 impl RestRow {
-    fn of(rest: Affine3A, wheel: Vec4, edges: Edges) -> Self {
-        let m = rest.matrix3;
-        let t = rest.translation;
+    /// Of a near shape.
+    fn of(stand: Stand, wheel: Vec4, edges: Edges) -> Self {
+        let m = stand.rest.matrix3;
+        let t = stand.rest.translation;
         Self {
             x: m.row(0).extend(t.x),
             y: m.row(1).extend(t.y),
             z: m.row(2).extend(t.z),
             wheel,
             edges,
+            mover: stand.mover,
+            strays: 0.0,
         }
     }
 }
@@ -853,6 +924,7 @@ fn blank(
         noise: NOISE,
         coats: coats.buffer().clone(),
         edge_table: server.add(edges.buffer()),
+        hits: hits::TABLE,
         terrain_shadow_field: None,
         terrain_shadow: default(),
         contact_table: contact_shade::TABLE,
@@ -871,6 +943,10 @@ pub(crate) struct SurfacePlan {
     worn: BTreeMap<(String, String), Part>,
     /// The look of each visual a part wears, by its key.
     looks: HashMap<&'static str, VisualLook>,
+    /// As [`Parts::stands`].
+    stands: HashMap<String, Stand>,
+    /// How far any far shape lies off its near one at most, m.
+    strays: f32,
 }
 
 impl SurfacePlan {
@@ -887,7 +963,9 @@ impl SurfacePlan {
     ) -> Self {
         let library = VisualLibrary::shipped();
         let (parts, edges) = Parts::of(document, file, certificate, kind, &library);
-        let Parts { worn, rows, .. } = parts;
+        let Parts {
+            worn, rows, stands, ..
+        } = parts;
         let blank = blank(&rows, edges, library.under_paint(), coats, server, loads);
         let mut looks = HashMap::new();
         for part in worn.values() {
@@ -896,7 +974,12 @@ impl SurfacePlan {
                 VisualLook::of(visual, &blank, server, loads)
             });
         }
-        Self { worn, looks }
+        Self {
+            worn,
+            looks,
+            stands,
+            strays: rows.iter().map(|row| row.strays).fold(0.0, f32::max),
+        }
     }
 
     /// The surfaces of `scene`, the kind's own of the file the plan was read from.
@@ -940,7 +1023,11 @@ impl SurfacePlan {
             self.worn.len(),
             "bevy spawns every primitive of the file it was read from"
         );
-        Surfaces(worn)
+        Surfaces {
+            worn,
+            stands: self.stands.clone(),
+            strays: self.strays,
+        }
     }
 
     /// A plan of no part.
@@ -949,6 +1036,8 @@ impl SurfacePlan {
         Self {
             worn: BTreeMap::new(),
             looks: HashMap::new(),
+            stands: HashMap::new(),
+            strays: 0.0,
         }
     }
 }
@@ -956,10 +1045,17 @@ impl SurfacePlan {
 /// Why a primitive's node has a name.
 pub(crate) const NAMED: &str = "bevy's glTF loader names every node";
 
-/// The surfaces of a kind, held in its [`Look`]: what each primitive that wears one takes for the
-/// glb's own material, by its node's name and that material.
+/// The surfaces of a kind, held in its [`Look`].
 #[derive(Default)]
-pub(crate) struct Surfaces(HashMap<(String, AssetId<StandardMaterial>), Surface>);
+pub(crate) struct Surfaces {
+    /// What each primitive that wears one takes for the glb's own material, by its node's name and that
+    /// material.
+    worn: HashMap<(String, AssetId<StandardMaterial>), Surface>,
+    /// As [`Parts::stands`].
+    stands: HashMap<String, Stand>,
+    /// How far any far shape lies off its near one at most, m.
+    strays: f32,
+}
 
 /// A primitive's surface, and where the primitive rests.
 pub(crate) struct Surface {
@@ -970,7 +1066,12 @@ pub(crate) struct Surface {
 impl Surfaces {
     /// What the primitive in `original` under the node `node` takes; `None` for one that keeps it.
     pub(crate) fn of(&self, node: &str, original: AssetId<StandardMaterial>) -> Option<&Surface> {
-        self.0.get(&(node.to_owned(), original))
+        self.worn.get(&(node.to_owned(), original))
+    }
+
+    /// Where the node `node` stands; `None` for one the view file lacks.
+    fn stand(&self, node: &str) -> Option<Stand> {
+        self.stands.get(node).copied()
     }
 }
 
@@ -1063,14 +1164,17 @@ fn show_specimens(
 
 /// Mounted by `kind::look::plugin`, whose looks hold the surfaces.
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<TankSurfaceMaterial>::default())
-        .init_resource::<TerrainShadow>()
-        .init_resource::<Coats>()
-        .add_systems(Startup, lay_noise)
-        // Before the render world is told which assets changed this frame.
-        .add_systems(PostUpdate, coat::write.before(AssetEventSystems))
-        .add_observer(dress)
-        .add_observer(show_specimens);
+    app.add_plugins((
+        MaterialPlugin::<TankSurfaceMaterial>::default(),
+        hits::plugin,
+    ))
+    .init_resource::<TerrainShadow>()
+    .init_resource::<Coats>()
+    .add_systems(Startup, lay_noise)
+    // Before the render world is told which assets changed this frame.
+    .add_systems(PostUpdate, coat::write.before(AssetEventSystems))
+    .add_observer(dress)
+    .add_observer(show_specimens);
 }
 
 #[cfg(test)]
@@ -1146,6 +1250,9 @@ mod tests {
         Livery::parse(&text, marks::Marks::shipped()).expect("the fixture loads")
     }
 
+    /// Fixture: how far the one far shape of every primitive lies off its near one, m.
+    const STRAYS: f32 = 0.02;
+
     /// `document` read for the fixture tank in a year that lacks `lacks`, under a pattern that leaves
     /// `part` alone.
     fn read(document: &gltf::Document, part: &str, lacks: &[&str]) -> Parts {
@@ -1165,7 +1272,9 @@ mod tests {
             &About {
                 wheels: &tank_dirt::wheels(kind),
                 hands: &Hands::none(),
-                edges: |_: &gltf::Mesh, _: &gltf::Primitive| vec![Edges::default()],
+                shapes: |_: &gltf::Mesh, _: &gltf::Primitive| {
+                    vec![(Edges::default(), 0.0), (Edges::default(), STRAYS)]
+                },
             },
         )
     }
@@ -1183,7 +1292,7 @@ mod tests {
                 "TankSurfaceParams",
             ),
             (
-                rust_lanes(&RestRow::of(Affine3A::IDENTITY, Vec4::ZERO, default())),
+                rust_lanes(&RestRow::of(Stand::HULL, Vec4::ZERO, default())),
                 "RestFrame",
             ),
         ] {
@@ -1202,8 +1311,9 @@ mod tests {
     /// what lies at a place on the turret must not lie at the gun's same numbers; the pattern leaves the
     /// running gear, where it would flicker, and the livery's parts alone, with what hangs from them;
     /// a piece of wood has a frame of its own, and a wheel, the belt's end wheels too, rests at its hub,
-    /// round which its dirt goes, and all it carries know it. What wears no visual and all that hangs under
-    /// a shoe keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
+    /// round which its dirt goes, and all it carries know it. What moves apart has a number apart, which
+    /// a mark on it is found by, and a far shape says how far it strays, or a mark on it would be lost there. What wears no visual and all that hangs under a shoe keeps the glb's
+    /// material, and a part the year lacks takes none, for its scene has no such node.
     /// The dress and the shader rely on each. Mutants: a frame read through the turret, one of the two
     /// lists dropped, a shoe's or a lacking part's child dressed, a sprocket left in the hull's frame.
     #[test]
@@ -1239,24 +1349,42 @@ mod tests {
         let found = |node: &str, material: &str| {
             let part = parts.worn.get(&(node.to_owned(), material.to_owned()))?;
             let Place { frame, row } = part.place;
-            Some((parts.rows[row as usize], frame, part.patterned))
+            let [near, far] = [0, 1].map(|shape| parts.rows[row as usize + shape]);
+            assert_eq!(
+                far,
+                RestRow {
+                    strays: STRAYS,
+                    ..near
+                },
+                "{node}'s far shape"
+            );
+            Some((near, frame, part.patterned))
         };
-        let on = |y, z, wheel| {
+        let moves = |node: &str| parts.stands[node].mover;
+        let on = |with, y, z, wheel| {
             let rest = Affine3A::from_translation(Vec3::new(0.0, y, z));
-            RestRow::of(rest, wheel, Edges::default())
+            let mover = moves(with);
+            RestRow::of(Stand { mover, rest }, wheel, Edges::default())
         };
-        let at = |y, z| on(y, z, Vec4::ZERO);
+        let at = |y, z| on("Outer", y, z, Vec4::ZERO);
         let wheels = tank_dirt::wheels(crate::kind::fixture());
+        let apart: HashSet<u32> = ["Outer", turret, wheel, sprocket, gun].map(moves).into();
+        assert_eq!((apart.len(), moves("Outer")), (5, Stand::HULL.mover));
         let (hull, turret) = (Frame::Hull, Frame::Turret);
         assert_eq!(found("Outer", paint), Some((at(1.0, 0.0), hull, true)));
-        assert_eq!(found("Cupola", paint), Some((at(0.0, 3.0), turret, true)));
+        let cupola = on(sheet.turret.node.as_str(), 0.0, 3.0, Vec4::ZERO);
+        assert_eq!(found("Cupola", paint), Some((cupola, turret, true)));
         assert_eq!(found("Shovel", paint), Some((at(1.0, 2.0), hull, true)));
         assert_eq!(found("Clip", paint), Some((at(1.0, 0.0), hull, false)));
         for (node, rests, frame) in [
-            (wheel, on(0.0, 0.0, wheels[wheel]), Frame::OnHull),
-            ("Cap", on(0.0, 0.0, wheels[wheel]), Frame::OnHull),
-            (sprocket, on(0.0, 0.0, wheels[sprocket]), Frame::OnHull),
-            (gun, at(0.0, 0.0), Frame::OnTurret),
+            (wheel, on(wheel, 0.0, 0.0, wheels[wheel]), Frame::OnHull),
+            ("Cap", on(wheel, 0.0, 0.0, wheels[wheel]), Frame::OnHull),
+            (
+                sprocket,
+                on(sprocket, 0.0, 0.0, wheels[sprocket]),
+                Frame::OnHull,
+            ),
+            (gun, on(gun, 0.0, 0.0, Vec4::ZERO), Frame::OnTurret),
         ] {
             let (rest, its, _) = found(node, paint).expect("it is painted");
             assert_eq!((rest, its), (rests, frame), "{node}");
@@ -1305,6 +1433,40 @@ mod tests {
         refused(json!([{"mesh": 0}]), "Worn", &[], &["node 0", "no name"]);
         let twice = json!([{"name": "Worn", "mesh": 1}]);
         refused(twice, "Worn", &[], &["Worn", paint, "twice"]);
+    }
+
+    /// EVERY MARK FINDS THE NODE IT IS ON. A mark names the plate a round struck, or what carries a shell it
+    /// struck in a rack; a view file without one would stop the game at the first round there, not before
+    /// play. Mutant: the plates alone looked at.
+    #[test]
+    fn a_view_file_without_a_node_a_round_can_strike_is_refused() {
+        let sheet = crate::kind::fixture().sheet();
+        let (_, places) = sheet.racks().expect("fixture data: a tank with racks");
+        let rack = &places[0].on;
+        let plate = (sheet.volumes.keys()).find(|plate| *plate != rack);
+        let plate = plate.expect("a tank has plates");
+        let paint = material(Visual::takes_paint);
+        let mut parts = read(
+            &view(json!([{"name": "Worn", "mesh": 0}]), &[&[paint]]),
+            "Worn",
+            &[],
+        );
+        let struck = (sheet.volumes.keys()).chain(places.iter().map(|place| &place.on));
+        (parts.stands).extend(struck.map(|node| (node.clone(), Stand::HULL)));
+        parts.hold(sheet, "fixture.glb");
+        for node in [plate, rack] {
+            parts.stands.remove(node);
+            let refused = std::panic::catch_unwind(|| parts.hold(sheet, "fixture.glb"));
+            let refused = refused.expect_err("a node a round can strike is missing");
+            let message = refused
+                .downcast_ref::<String>()
+                .expect("a formatted refusal");
+            assert!(
+                message.contains("fixture.glb") && message.contains(&format!("{node:?}")),
+                "{message}"
+            );
+            parts.stands.insert(node.clone(), Stand::HULL);
+        }
     }
 
     /// A NUMBER STANDS ON ONE PAINTED PART OF THE TURRET. The shader writes it on the turret alone, so
@@ -1565,6 +1727,8 @@ mod tests {
         let plan = SurfacePlan {
             worn: worn.into(),
             looks: [("fixture", look)].into(),
+            stands: HashMap::new(),
+            strays: 0.0,
         };
         let mut standard = Assets::<StandardMaterial>::default();
         let glb = standard.add(StandardMaterial::default());
