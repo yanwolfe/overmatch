@@ -22,7 +22,7 @@
         bends_per_width: (0.6, Taste("sky's cloud: under one, so that a roll bends whole and is not torn")),
         ends: (10.0, Taste("sky's cloud: rolls that crowd toward the horizon, and not into lines")),
     ),
-    exposure_ev100: (10.9, Taste("battlefield lighting: exposure ev100; chosen by the owner on 2026-12-30, on the paint page")),
+    exposure_ev100: (10.9, Taste("battlefield lighting: exposure ev100; chosen by the owner")),
     contrast: (1.35, Taste("battlefield lighting: contrast; as under the low sun after rain")),
     visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
     ground_wetness: (0.6, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; no sun to dry it, and no rain since yesterday")),

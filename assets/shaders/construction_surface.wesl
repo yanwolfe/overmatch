@@ -274,9 +274,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
         pbr_input.world_position = vec4(wall_at, 1.0);
         pbr_input.world_normal = wall_normal;
         pbr_input.N = wall_normal;
-        // What light comes in is thrown from wall to wall, each time as much of it as their matter keeps not.
-        let kept = pbr_input.material.base_color.rgb * (1.0 - wall_open);
-        pbr_input.diffuse_occlusion = wall_open / (1.0 - kept);
+        // The share of the light on a wall that meets a wall again: thrown back, and not out of the mouth. Each
+        // round leaves that share of the one before: open x (1 + back + back^2 + ...) = open / (1 - back).
+        let back = pbr_input.material.base_color.rgb * (1.0 - wall_open);
+        pbr_input.diffuse_occlusion = wall_open / (1.0 - back);
         pbr_input.specular_occlusion = wall_open;
         pbr_input.V = pbr_functions::calculate_view(
             pbr_input.world_position, pbr_input.is_orthographic);
