@@ -1957,8 +1957,20 @@ pub struct BodyExit {
     pub members: Vec<ExitMember>,
 }
 
-/// A body exit the round reached: where it throws its spall cone from, and the round's state across
-/// the body it left (design doc §5).
+/// One sample's exit from a body, as the round's fuze feels it (design doc §5a, "The trigger").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FuzeExit {
+    /// Progress of the exit.
+    pub t: f64,
+    /// Reference-mm of real chord times resistance factor: the mean over the whole disc of the
+    /// thickest body each sample has left so far in the crossing, zero for one that has left none.
+    /// It reads geometry, independently of the potency law's capacity and slope work shares.
+    pub plate_met: f32,
+    /// The round's speed (m/s) there.
+    pub speed: f32,
+}
+
+/// A body exit the round reached, and what its spall cone is thrown by (design doc §5).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpallSource {
     /// Mean progress of the reached members' exits.
@@ -1977,10 +1989,6 @@ pub struct SpallSource {
     /// only an unreached member leaves is not among them: the round never left it, and a direction
     /// starting inside it enters it there.
     pub exited: Vec<Entity>,
-    /// The game's damage model: disc-mean reference-mm of material met across this body,
-    /// integrating real chord times resistance factor. The fuze reads this geometry, independently
-    /// of the potency law's capacity and slope work shares.
-    pub plate_met: f32,
     /// Outgoing joules read from the addressed exchanges, never recomputed from the loss.
     pub emitted: f32,
     /// `λ`, the field law's ratio of the cone thrown here: the debris ratio of the body's last layer
@@ -1993,8 +2001,6 @@ pub struct SpallSource {
     /// production from the crossed construction and material; the resistance factor keeps its
     /// own material-data provenance.
     pub strength_ratio: f32,
-    /// The round's speed (m/s) where the latest reached member left it.
-    pub exit_speed: f32,
 }
 
 impl SpallSource {
@@ -3302,6 +3308,8 @@ pub struct ResolutionPlan<S> {
     /// One per body exit the round reached, in order: every exit before a stop throws, and the body
     /// the round stops inside throws nothing.
     pub spall: Vec<SpallSource>,
+    /// Every body exit a sample reached, in order of progress.
+    pub fuze: Vec<FuzeExit>,
     /// The transit crossing the plan resolved ([`DiscWalk::first_crossing`]), corridor-relative.
     pub crossing: DiscEvent,
 }
@@ -3387,8 +3395,8 @@ pub(crate) fn finish<M: Mechanism>(
         },
     };
 
+    let fuze = fuze_exits(mechanism, &event.exits, &advanced.stretches, advanced.stop);
     let (mut spall, carried_out) = spall_sources(
-        mechanism,
         &event.exits,
         &advanced.stretches,
         advanced.stop,
@@ -3433,6 +3441,7 @@ pub(crate) fn finish<M: Mechanism>(
         cost_spent,
         deposits,
         spall,
+        fuze,
         crossing: crossing.into_owned(),
         motion: advanced
             .stretches
@@ -3511,6 +3520,25 @@ struct Stretch<S> {
     /// `(volume, sample, joules)`: the energy the round lost in each volume along each sample over
     /// the encounter ([`Effect::Line`]).
     lines: Vec<(Entity, usize, f64)>,
+}
+
+impl ExitMember {
+    /// The round came at least this far before it stopped at `stop`, if it did: a body it stops
+    /// inside is not left.
+    fn reached(&self, stop: Option<f64>) -> bool {
+        stop.is_none_or(|rest| self.end <= rest)
+    }
+
+    /// The stretches the sample was inside the body over, with their indices. Body boundaries are
+    /// run ends or factor drops on their sample, each a change of substance set, so they are
+    /// interfaces and every stretch lies wholly inside or wholly outside.
+    fn within<'a, S>(
+        &'a self,
+        stretches: &'a [Stretch<S>],
+    ) -> impl Iterator<Item = (usize, &'a Stretch<S>)> {
+        (stretches.iter().enumerate())
+            .filter(|(_, stretch)| self.start <= stretch.start && stretch.start < self.end)
+    }
 }
 
 /// The encounters a mechanism advances through: each run of encounters joined across no interface
@@ -3597,21 +3625,51 @@ fn advance_through<M: Mechanism>(
     }
 }
 
-/// The spall sources of the body exits the round reached ([`SpallSource`]).
-///
-/// A member is reached when its exit lies at or before the rest point; a body the round stops inside
-/// throws nothing. Body boundaries are run ends or factor drops on their sample, each a change of
-/// substance set, so they are interfaces and every stretch lies wholly inside or wholly outside a
-/// member's body: a stretch belongs to it when its start does. Plate met integrates real chord and
-/// sample resistance; the energy partition reads the independently addressed work in each stretch.
+/// Every body exit a sample of the round reached, in order ([`FuzeExit`]).
+fn fuze_exits<M: Mechanism>(
+    mechanism: &M,
+    exits: &[BodyExit],
+    stretches: &[Stretch<M::State>],
+    stop: Option<f64>,
+) -> Vec<FuzeExit> {
+    let mut reached: Vec<&ExitMember> = (exits.iter().flat_map(|exit| &exit.members))
+        .filter(|exit| exit.reached(stop))
+        .collect();
+    reached.sort_by(|a, b| a.end.total_cmp(&b.end).then(a.sample.cmp(&b.sample)));
+    let mut thickest: BTreeMap<usize, f64> = BTreeMap::new();
+    reached
+        .into_iter()
+        .map(|exit| {
+            let mut plate = 0.0f64;
+            let mut last = None;
+            for (_, stretch) in exit.within(stretches) {
+                let (_, factor) = (stretch.resisted.iter())
+                    .find(|(sample, _)| *sample == exit.sample)
+                    .expect("a sample is present throughout the body it leaves");
+                plate += (stretch.end - stretch.start) * f64::from(*factor);
+                last = Some(stretch);
+            }
+            let last = last.expect("a body the round has left was advanced through");
+            let most = thickest.entry(exit.sample).or_default();
+            *most = most.max(plate);
+            FuzeExit {
+                t: exit.end,
+                plate_met: (thickest.values().sum::<f64>() / last.disc as f64) as f32,
+                speed: mechanism.speed(last.after) as f32,
+            }
+        })
+        .collect()
+}
+
+/// The spall sources of the body exits the round reached ([`SpallSource`]); a body the round stops
+/// inside throws nothing.
 ///
 /// Also returns, per `(stretch index, sample)` inside a reached body, the share of the energy lost
 /// there that the body's field carries out ([`SpallSource::field_share`]): the line keeps the
 /// rest, so line and field together spend exactly the energy lost.
-fn spall_sources<M: Mechanism>(
-    mechanism: &M,
+fn spall_sources<S>(
     exits: &[BodyExit],
-    stretches: &[Stretch<M::State>],
+    stretches: &[Stretch<S>],
     stop: Option<f64>,
     direction: Vec3,
 ) -> (Vec<SpallSource>, BTreeMap<(usize, usize), (f64, usize)>) {
@@ -3621,38 +3679,13 @@ fn spall_sources<M: Mechanism>(
         let reached: Vec<&ExitMember> = exit
             .members
             .iter()
-            .filter(|member| stop.is_none_or(|rest| member.end <= rest))
+            .filter(|member| member.reached(stop))
             .collect();
         if reached.is_empty() {
             continue;
         }
-        let mut plate_met = 0.0f64;
-        let mut covered = Vec::new();
-        for member in &reached {
-            for (index, stretch) in stretches.iter().enumerate() {
-                if !(member.start <= stretch.start && stretch.start < member.end) {
-                    continue;
-                }
-                covered.push((index, member.sample));
-                let own = stretch
-                    .resisted
-                    .iter()
-                    .find(|(sample, _)| *sample == member.sample)
-                    .expect("the game's damage-model reached exit sample is present throughout its body")
-                    .1;
-                plate_met += (stretch.end - stretch.start) * f64::from(own) / stretch.disc as f64;
-            }
-        }
-        let last = reached
-            .iter()
-            .map(|m| m.end)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let exit_state = stretches
-            .iter()
-            .rev()
-            .find(|stretch| stretch.start < last)
-            .map(|stretch| stretch.after)
-            .expect("the game's damage-model reached body exit belongs to an advanced stretch");
+        let covered = (reached.iter())
+            .flat_map(|member| (member.within(stretches)).map(|(index, _)| (index, member.sample)));
         let count = reached.len();
         let faces: Vec<Vec3> = reached.iter().filter_map(|m| m.beyond.face()).collect();
         let beyond = match faces.as_slice() {
@@ -3670,7 +3703,6 @@ fn spall_sources<M: Mechanism>(
             beyond,
             direction,
             exited: exited.into_iter().collect(),
-            plate_met: plate_met as f32,
             emitted: 0.0,
             debris_ratio: reached
                 .iter()
@@ -3684,7 +3716,6 @@ fn spall_sources<M: Mechanism>(
                     .map(|member| member.rear_factor)
                     .fold(0.0, f32::max),
             ),
-            exit_speed: mechanism.speed(exit_state) as f32,
         };
         let share = f64::from(source.field_share());
         for pair in covered {

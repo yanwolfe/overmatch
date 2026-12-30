@@ -1817,6 +1817,9 @@ pub(crate) struct Bite {
     /// One spall source per body exit the round reached, embedded or through, positions in WORLD
     /// ([`walk::SpallSource`]).
     pub spall: Vec<SpallSource>,
+    /// Every body exit a sample reached, in order of progress along the transit: what the fuze
+    /// reads.
+    pub fuze: Vec<walk::FuzeExit>,
     /// Direction of travel and speed (m/s) at the entrance.
     pub incoming: Dir3,
     pub speed_in: f32,
@@ -1848,14 +1851,6 @@ pub(crate) struct Bite {
 }
 
 impl Bite {
-    /// Metres of path from the flight's position to `point` (WORLD) on the crossing: the approach
-    /// to the axis hand-off, then the transit along the ray to `point`'s place on its axis. At the
-    /// rest or resume point it is [`Self::travel`], to rounding.
-    pub(crate) fn path_to(&self, point: Vec3) -> f32 {
-        let transit = &self.legs[1];
-        self.approach + (point - transit.from).dot(*transit.axis)
-    }
-
     fn verdict(&self) -> TerminalVerdict {
         match self.end {
             BiteEnd::Embedded { .. } => TerminalVerdict::Stopped,
@@ -2308,6 +2303,7 @@ fn bite(
                 ..source
             })
             .collect(),
+        fuze: plan.fuze,
         travel: approach + flown,
         approach,
         motion: plan.motion,

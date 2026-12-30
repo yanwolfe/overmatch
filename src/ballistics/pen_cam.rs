@@ -1623,15 +1623,29 @@ const BURST_TOLERANCE: f32 = 1.0e-3;
 /// An armed round bursts `exit speed × delay` of path past the exit of the body that armed it: the
 /// field's origin and the nose piece's start. The nose flies on from there at the burst's speed as
 /// an inert round of its own mass and width, nothing else of the round. A mutant that counts the
-/// delay from the entrance, flies the nose at the whole round's mass, or ends the round at a burst in flight fails here. The fixture trigger is below the
-/// thin plate's material-weighted real chord.
+/// delay from the entrance, flies the nose at the whole round's mass, or ends the round at a burst
+/// in flight fails here. The fixture trigger is below the thin plate's material-weighted real chord.
 #[test]
 fn an_armed_round_bursts_its_delay_past_the_arming_exit() {
+    bursts_its_delay_past_one_plate(0.0);
+}
+
+/// Through an oblique plate the same: the whole round leaves it at one moment. A mutant that takes
+/// each line's exit by where it lies along the axis counts from up to 25 mm further on (DERIVED:
+/// the 88's 44 mm radius at the fixture's 0.5 rad).
+#[test]
+fn an_oblique_plate_does_not_move_the_burst() {
+    bursts_its_delay_past_one_plate(0.5);
+}
+
+/// The front plate, turned by `tilt` rad from square, arms the round.
+fn bursts_its_delay_past_one_plate(tilt: f32) {
     let burst = fixture_burst();
-    let fired = fire_fused(
-        &[plate("front", THIN, 0.0, Kind::Main)],
-        burst::Fuze::of(Some(burst)),
-    );
+    let front = plate("front", THIN, 0.0, Kind::Main);
+    let turned = [(front, 0, Quat::from_rotation_y(tilt))];
+    let fired = fixture_fire(&turned, LINE_FROM, Vec3::NEG_Z, 0, |projectile| {
+        projectile.fuze = burst::Fuze::of(Some(burst));
+    });
     let ends = crossing_ends(&fired.log);
     assert_eq!(ends.len(), 1, "one crossing");
     let (exit, exit_speed) = exit_of(ends[0]);

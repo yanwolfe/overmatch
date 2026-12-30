@@ -64,7 +64,8 @@ function of the set alone), leaving that line's volumes, about the members' mean
 Main joins come-back exits with for-good ones in 2,542 of 14,991 / 3,086 of 18,596 cones into air
 (M; A 2,480 / 3,025) and throws 131 / 175 from inside a body it does not leave (M; A 136 / 180):
 every direction ends at its origin (D, `first_solid`), so the cone is gone or lands whole in one
-box. C: none of either, by construction. At 10 to 12.5 µs a direction (M, Mac, `spall_cone.ron`)
+box. C: none of the second; of the first the replay found none only because it asked with C's own
+count (corrected below, "The count names no wall"). At 10 to 12.5 µs a direction (M, Mac, `spall_cone.ron`)
 main's mean shot casts 1.3 to 2.0 ms, its worst 9 to 11 ms of a 31.25 ms tick (D): A saves a tenth,
 C nothing, B a third. The share of the host's 2.3 to 4.3 ms is unmeasured.
 
@@ -92,9 +93,10 @@ on a line. (4) The camera's mirror test, its near-plane exclusion gone.
 **Recorded shots.** All re-record: origins move from a mean to a line's exit (bits on a flat plate,
 centimetres on a stepped one). s6 loses its step cone (2 lines into rubber, no box; M). s10 keeps
 two cones, dealt anew: 10 near-wall exits with 3 for-good ones, then 10; now 10, then 13 (M). A
-burst lies up to r·tan(incidence) further on, the delay running from the last line's exit (D: 20 mm
-at 25°, 76 mm at 60°). s15 on s6's line reads 33.4 of 35 at the wheels (M; main 17.9, the attempt
-35.2), too near to hold a verdict: it takes the attempt's line, 25.0 and 25.0 (M).
+burst behind one flat plate stays where it is, however oblique: every line's progress counts from
+its own hand-off, so all leave it together (corrected with the landing; the paper first read the
+exits by their place along the axis). s15 on s6's line reads 33.4 of 35 at the wheels (M; main 17.9,
+the attempt 35.2), too near to hold a verdict: it takes the attempt's line, 25.0 and 25.0 (M).
 
 **Wrong if.** (1) The fuze blends bodies met by different lines in one crossing, never two on one
 line: bursts behind thin parts side by side that read wrong in play would say a body of the disc
@@ -119,3 +121,29 @@ C, in its three landings on one lane from main, handed over together: three comm
 again once, at the end, and compared once after the first commit (paper, "Wrong if" 4). The fuze's wider reading
 goes in and is named in the hand-over with the aims it moves, not asked beforehand. If a reader finds a fault in the
 premise itself again, it stops there and goes to the owner; it is not mended a fourth time.
+
+## Correction, the same day: the count names no wall
+
+Section 2's "how many more times that line leaves the same volumes" is a count on the line. Counted from the last,
+it is right for a line that misses the near wall and wrong for one that misses the far wall. The counterexample is
+test (2)'s tube turned round: lines 0 to 6 leave both walls, lines 7 to 11 the near one alone, line 12 is steel all
+the way. The near-wall exits of lines 7 to 11 have count 0, as every far-wall exit has, so all 13 make one cone, and
+five shares leave from the far wall, 0.19 m past the only wall those lines met. Where the central line is one of the
+five, the far wall's loss leaves from the near wall.
+
+MEASURED by the reader of the built commit (4,000 aims a tank on the paper's replay, the round stopped at about 160
+reference-mm; a share counts where a wall more than 5 cm nearer was there to be thrown from; stepped blocks count as
+walls, so approximate):
+
+| | Tiger | T-34-85 |
+|---|---|---|
+| cones into air holding another wall's share | 503 of 11,642 (4.3 %) | 1,385 of 16,876 (8.2 %) |
+| of the reference-mm met by the lines thrown | 1.1 % | 2.2 % |
+| distance off, median / p90 | 133 / 302 mm | 128 / 251 mm |
+| cones, counted from the front instead | 794 | 1,626 |
+| cones, by the key the game holds (hardest substance left, what is entered, front count) | 808 of 10,444 (7.7 %) | 1,647 of 15,637 (10.5 %) |
+| cones, by a window in time instead | 507 | 1,048 |
+
+The step and the fuze do not rest on the count and landed without the cone. The built cone is kept as
+`park/cone-lines-by-wall`: evidence, not a base. Decided by the orchestrator: B with its two jobs parted. Every line
+throws its own share from its own exit; no rule names a wall for the damage.

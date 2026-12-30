@@ -3893,10 +3893,10 @@ fn function_on_contact(
 /// AUTHORITY: advance the fuze over a decided crossing (design doc §5a, "The trigger"). The count
 /// runs over every metre of the crossing's path. A corridor found clear is open path. A bounce
 /// flies its way in, then meets a body: an armed fuze restarts from it. A bite flies from the
-/// flight's position to each body exit it reached in turn ([`resolve::Bite::path_to`]), which arms
-/// the fuze at the threshold or restarts an armed one, then on to where the flight resumes or the
-/// round came to rest. A delay that runs out on the way is restarted by nothing after it
-/// ([`burst::Fuze::exited`]): it is due where the crossing hands the flight back.
+/// flight's position to each sample's body exits in turn ([`resolve::Bite::fuze`]): the first to
+/// reach the threshold arms the fuze and each later one restarts it. Then on to where the flight
+/// resumes or the round came to rest. A delay that runs out on the way is restarted by nothing
+/// after it ([`burst::Fuze::exited`]): it is due where the crossing hands the flight back.
 fn advance_fuze(fuze: &mut burst::Fuze, decision: &resolve::Decision) {
     match decision {
         resolve::Decision::Clear { travel, .. } => fuze.flown(*travel),
@@ -3906,13 +3906,13 @@ fn advance_fuze(fuze: &mut burst::Fuze, decision: &resolve::Decision) {
         }
         resolve::Decision::Bite(bite) => {
             let mut flown = 0.0;
-            for source in &bite.spall {
-                let at = bite.path_to(source.position).max(flown);
+            for exit in &bite.fuze {
+                let at = bite.approach + exit.t as f32;
                 fuze.flown(at - flown);
                 flown = at;
-                fuze.exited(source.plate_met, source.exit_speed, bite.owner);
+                fuze.exited(exit.plate_met, exit.speed, bite.owner);
             }
-            fuze.flown((bite.travel - flown).max(0.0));
+            fuze.flown(bite.travel - flown);
         }
     }
 }
@@ -4764,11 +4764,9 @@ mod tests {
                 beyond: walk::Beyond::Air(Vec3::NEG_Z),
                 direction: Vec3::NEG_Z,
                 exited: Vec::new(),
-                plate_met: 0.0,
                 emitted: 2_700_000.0 * (spall_cone::cone_energy().debris_share() * ratio),
                 debris_ratio: 2.4,
                 strength_ratio: ratio,
-                exit_speed: 0.0,
             };
             let strength = source.strength();
             let doses: Vec<f32> = spread
