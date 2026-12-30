@@ -3,7 +3,7 @@
 //! ([`super::belt_draw`]). What it looks like is `assets/shaders/tank_polish.wesl`'s.
 //!
 //! It is read at vertices, so a rib's edges carry a normal for each face that meets there (marked sharp in the
-//! model): across a smooth edge the rub fades over the whole flank.
+//! model): across a smooth edge, or down a flank that leans, the rub fades over the whole flank.
 
 use bevy::prelude::*;
 
@@ -52,23 +52,25 @@ impl Rub {
         rubbed
     }
 
-    /// Why a face of the track whose authored shoes are `shoes` would never be rubbed.
+    /// Why the wheels cannot run where [`Self::inner`] says on a track whose authored shoes are `shoes`: a box of
+    /// its own states it, where [`Self::outer`] is the shoes' own lowest vertex. A guide horn stands over the
+    /// face and is none.
     pub(super) fn check(&self, shoes: &[Triangles], frame: &LinkFrame) -> Result<(), String> {
-        let shoes: Vec<_> = shoes.iter().map(|shoe| Shoe::of(shoe, frame)).collect();
-        for (face, stated) in [
-            (Face::Ground, "their lowest point"),
-            (Face::Wheels, "the top of `Link_Box`"),
-        ] {
-            let rubbed = |shoe: &Shoe| shoe.area(face, &self.raised(shoe));
-            if shoes.iter().map(rubbed).sum::<f32>() <= 0.0 {
-                return Err(format!(
-                    "no face of the track's shoes lies within {} mm of {stated}, so what runs there would rub \
-                     nothing bright; put it where the shoes have that face",
-                    self.depth * 1000.0
-                ));
-            }
+        let met = |shoe: &Triangles| {
+            let shoe = Shoe::of(shoe, frame);
+            let there = |vertex: &Vertex| (self.inner - vertex.place.y).abs() < self.depth;
+            let share = |vertex: &Vertex| if there(vertex) { vertex.squarely } else { 0.0 };
+            let shares: Vec<f32> = shoe.vertices.iter().map(share).collect();
+            shoe.area(Face::Wheels, &shares)
+        };
+        if shoes.iter().map(met).sum::<f32>() > 0.0 {
+            return Ok(());
         }
-        Ok(())
+        Err(format!(
+            "no face of the track's shoes lies within {} mm of the top of `Link_Box`, which says where the \
+             wheels run on them; put its top on that face",
+            self.depth * 1000.0
+        ))
     }
 
     /// How rubbed each vertex of `shoe` is by its place alone.
@@ -245,35 +247,30 @@ mod tests {
         }
     }
 
-    /// A FACE THE MODEL PUTS WHERE ITS SHOES HAVE NONE IS REFUSED: nothing on it would ever shine, and no
-    /// picture says why. Mutant: the check left out, or the ground's face alone checked.
+    /// A `Link_Box` THAT STANDS OFF THE FACE THE WHEELS RUN ON IS REFUSED: over it, the face loses its shine and
+    /// no picture says why. Mutants: the check left out; a guide horn's top taken for the face.
     #[test]
-    fn a_face_with_nothing_to_rub_is_refused() {
+    fn a_wheels_face_where_the_shoes_have_none_is_refused() {
         let Rub { outer, inner, .. } = Rub::FIXTURE;
-        let track =
-            TrackShoes::fixture(Vec::new()).pinned([1.0, 0.0].map(|z| Vec3::new(0.0, PINS, z)));
-        let shoe = strips(&[(-outer, 0.0, 1.0), (inner, 0.0, 1.0)]);
-        let shoe = [Triangles::of(&shoe).expect("a fixture is drawn")];
-        let check = |rub: Rub| rub.check(&shoe, &track.frame(Side::Right));
-        check(Rub::FIXTURE).expect("both faces are there");
-        for (rub, stated) in [
-            (
-                Rub {
-                    inner: inner + 0.006,
-                    ..Rub::FIXTURE
-                },
-                "Link_Box",
-            ),
-            (
-                Rub {
-                    outer: outer + 0.006,
-                    ..Rub::FIXTURE
-                },
-                "lowest",
-            ),
-        ] {
-            let why = check(rub).expect_err("one of its faces is 6 mm off");
-            assert!(why.contains(stated), "{why}");
+        let pins = [1.0, 0.0].map(|z| Vec3::new(0.0, PINS, z));
+        let frame = (TrackShoes::fixture(Vec::new()).pinned(pins)).frame(Side::Right);
+        let horned = strips(&[
+            (-outer, 0.0, 1.0),
+            (inner, 0.0, 1.0),
+            (inner + 0.1, 0.4, 0.5),
+        ]);
+        let shoe = [Triangles::of(&horned).expect("a fixture is drawn")];
+        let check = |inner| {
+            let rub = Rub {
+                inner,
+                ..Rub::FIXTURE
+            };
+            rub.check(&shoe, &frame)
+        };
+        check(inner).expect("the wheels run on the face");
+        for off in [-0.006, 0.006] {
+            check(inner + off)
+                .expect_err("the box's top is 6 mm off the face, past the 5 mm rubbed");
         }
     }
 }
