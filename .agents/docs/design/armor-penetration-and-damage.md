@@ -329,8 +329,8 @@ gives. Elsewhere they moved retained speeds, resting places and doses. The recor
 outcomes.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
-Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **nine fields
-(MEASURED)**; s16 throws five including the burst.
+Rust/WGSL counts agree. The most a recorded scene throws is s16's **seven fields (MEASURED)**, its
+burst's among them; s6 throws six.
 A view pictures the eight strongest fields of a record past the budget
 (`picture::pictured_fields`); the doses are the whole record's. No camera-plane solver or shader math changes.
 
