@@ -34,6 +34,7 @@ use super::shade::{Shade, ShadeMaterial};
 use super::stand::{Belts, OnStand};
 use super::yard::{RainMaterial, YardMaterial};
 use super::{Choice, Garage, REST, Step};
+use crate::bake::MeshGeometry;
 use crate::ballistics::box_classes::BoxClasses;
 use crate::battle_mode::Lineup;
 use crate::checked::Span;
@@ -1004,9 +1005,9 @@ fn the_room_opens_on_the_side_the_player_looks_from() {
 /// they left its turret, with the shade under it, and nothing else of it; the next tank they pick shows its own;
 /// under TANK the tank is back, whole. The label names the plate the mouse is on, and Total beside its figures is no
 /// less than they are, and there only where the line comes into the tank. Mutants: a tank left standing in its
-/// armour, plates of the tank before, running gear left out, a crew station that shows, a shade hidden with the tank,
-/// a line of sight read in the room's frame or past a turret at rest, the two figures of Total for each other, one
-/// of the line before.
+/// armour, plates of the tank before, running gear or a track left out, a crew station that shows, a shade hidden
+/// with the tank, a line of sight read in the room's frame or past a turret at rest, the two figures of Total for
+/// each other, one of the line before.
 #[test]
 fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mouse() {
     let _lease = lease();
@@ -1018,14 +1019,28 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
     let kinds: Vec<Kind> = lineup.kinds().map(Kind::share).collect();
     for kind in &kinds {
         bring(&mut app, kind);
-        let geometry = kind.body().geometry();
-        let outside: Vec<_> = (geometry.ballistic_volumes.iter())
-            .map(|&node| &geometry.nodes[node])
-            .filter(|node| kind.words().piece(kind.id().year, &node.name).is_some())
-            .flat_map(|node| node.primitives.iter().map(move |part| (node, part)))
-            .collect();
         let world = app.world_mut();
         let tank = single::<With<OnStand>>(world);
+        let stands = stands(world, tank);
+        // Each volume a player has a name for, and each track by its first shoe's.
+        let (geometry, sheet) = (kind.body().geometry(), kind.sheet());
+        let called = |node: &str| {
+            let (spot, _) = kind.words().piece(kind.id().year, node)?;
+            Some(&*kind.words().part(&spot.part).name)
+        };
+        let mut outside: Vec<(GlobalTransform, Collider, &str)> = Vec::new();
+        for &node in &geometry.ballistic_volumes {
+            let node = &geometry.nodes[node];
+            let Some(name) = called(&node.name) else {
+                continue;
+            };
+            let bodies = node.primitives.iter().map(MeshGeometry::trimesh_collider);
+            outside.extend(bodies.map(|body| (stands[&node.name], body, name)));
+        }
+        let track = called(&sheet.track.shoes[0].node).expect("a shoe has its name");
+        let at = *world.get::<GlobalTransform>(tank).expect("it stands");
+        let belts = kind.body().belts().strips();
+        outside.extend(belts.map(|strip| (at, strip.mesh.trimesh_collider(), track)));
         let (plates, shade, rest) = seen(world, tank, is_bare);
         assert_eq!(plates, outside.len(), "{}: its plates", kind.id());
         assert_eq!((shade, rest), (1, 0), "{}: its shade alone", kind.id());
@@ -1033,26 +1048,20 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
         let eye = single::<With<EyeCamera>>(world);
         let (camera, from) = (world.get::<Camera>(eye), world.get::<GlobalTransform>(eye));
         let (camera, from) = (camera.unwrap().clone(), *from.unwrap());
-        let stands = stands(world, tank);
-        let meets = |node: &str, part: &crate::bake::MeshGeometry, line: Ray3d| {
-            meets(stands[node], &part.trimesh_collider(), line)
-        };
         let first = |line: Ray3d| {
             (outside.iter())
-                .filter_map(|(node, part)| {
-                    let far = meets(&node.name, part, line)?;
-                    let (spot, _) = kind.words().piece(kind.id().year, &node.name)?;
-                    Some((far, &*kind.words().part(&spot.part).name))
-                })
+                .filter_map(|(at, body, name)| Some((meets(*at, body, line)?, *name)))
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, name)| name)
         };
         // Whether it meets a compartment.
         let comes_in = |line: Ray3d| {
-            let mut air = (kind.sheet().compartments.keys())
+            let mut air = (sheet.compartments.keys())
                 .map(|name| &geometry.nodes[geometry.by_name[name]])
                 .flat_map(|node| node.primitives.iter().map(move |part| (node, part)));
-            air.any(|(node, part)| meets(&node.name, part, line).is_some())
+            air.any(|(node, part)| {
+                meets(stands[&node.name], &part.trimesh_collider(), line).is_some()
+            })
         };
         // The mouse on a grid over the window.
         let size = camera
@@ -1112,10 +1121,10 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
 }
 
 /// Under DAMAGE MODEL the player sees all a round meets in the picked tank, where it is on the tank as they left its
-/// turret: each volume of its sheet and each shell aboard, with the shade under it, and nothing else of it. The mouse
-/// goes through its armour, and names the crew station, the module or the shell behind it with its HP. Mutants:
-/// a volume left out, a shell drawn where none lies or only once the inside has loaded, the tank's own drawing left
-/// standing, a mouse that stops at the armour, one that tells the drawn part.
+/// turret: each volume of its sheet, each track and each shell aboard, with the shade under it, and nothing else of
+/// it. The mouse goes through its armour, and names the crew station, the module or the shell behind it with its HP.
+/// Mutants: a volume or a track left out, a shell drawn where none lies or only once the inside has loaded, the
+/// tank's own drawing left standing, a mouse that stops at the armour, one that tells the drawn part.
 #[test]
 fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it() {
     let _lease = lease();
@@ -1136,12 +1145,13 @@ fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it
         // The colliders a round is marched against, by the name and the HP a player reads; armour has none.
         let (geometry, sheet) = (kind.body().geometry(), kind.sheet());
         let mut inside: Vec<(GlobalTransform, Collider, Option<&str>, u32)> = Vec::new();
-        let mut pieces = 0;
+        // Glass is its front, its veil and its backing.
+        let mut pieces = 3 * kind.body().belts().strips().len();
         for &node in &geometry.ballistic_volumes {
             let node = &geometry.nodes[node];
             let (whole, volume) = sheet.volume_on(&node.name).expect("a round meets volumes");
             let Some(component) = volume.component() else {
-                pieces += 3 * node.primitives.len(); // The glass, its veil and its backing.
+                pieces += 3 * node.primitives.len();
                 continue;
             };
             pieces += node.primitives.len();
@@ -1162,7 +1172,7 @@ fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it
             }
         }
         let (met, shade, rest) = seen(world, tank, is_met);
-        assert_eq!(met, pieces, "{}: its volumes and shells", kind.id());
+        assert_eq!(met, pieces, "{}: its volumes, tracks and shells", kind.id());
         assert_eq!((shade, rest), (1, 0), "{}: its shade alone", kind.id());
 
         let eye = single::<With<EyeCamera>>(world);
@@ -1541,19 +1551,20 @@ fn the_armour_stands_as_the_turret_was_left() {
             .expect("it stands")
             .affine();
         for (&plate, stood) in &rest {
-            let node = world
+            let on = world
                 .get::<ChildOf>(plate)
                 .expect("it hangs in the tank")
                 .parent();
-            let node = world
-                .get::<Name>(node)
-                .expect("a node has its name")
-                .as_str();
-            if !matches!(kind.sheet().volumes[node], VolumeSpec::MainArmour) {
-                continue; // A sprocket is turned to its belt.
-            }
-            let node = &geometry.nodes[geometry.by_name[node]];
-            let at = Affine3A::from_rotation_translation(node.root_rotation, node.root_position);
+            let at = if on == tank {
+                Affine3A::IDENTITY // A track.
+            } else {
+                let node = world.get::<Name>(on).expect("a node has its name").as_str();
+                if !matches!(kind.sheet().volumes[node], VolumeSpec::MainArmour) {
+                    continue; // A sprocket is turned to its belt.
+                }
+                let node = &geometry.nodes[geometry.by_name[node]];
+                Affine3A::from_rotation_translation(node.root_rotation, node.root_position)
+            };
             assert!(stood.abs_diff_eq(stands * at, 1e-3), "{id} comes straight");
         }
         open_up(&mut app, kind);
