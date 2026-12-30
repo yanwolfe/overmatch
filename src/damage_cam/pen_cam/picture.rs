@@ -2208,8 +2208,8 @@ pub(super) mod tests {
         let (own, _) = a.drawn().expect("the corner draws the pictures");
         assert_eq!(own.details, vec![small], "a view's ask kept after it went");
     }
-    /// The game's damage-model view keeps the greatest HP potency, whether spall or burst;
-    /// players get named omissions and unchanged dose. Mutants: first eight; an empty note.
+    /// The game's damage-model view keeps the greatest HP potency, whether spall or burst, and the dose
+    /// stays whole. Mutant: the first eight.
     #[test]
     fn nine_live_fields_draw_the_most_potent_without_changing_dose() {
         let records = super::super::plan::tests::records();
@@ -2282,16 +2282,6 @@ pub(super) mod tests {
                     .collect::<Vec<_>>()
             );
             assert_eq!(plan.lay()(&[]).indices, expected);
-            let note = plan.field_note();
-            let omitted = if expected[0] == 1 {
-                "spall 1"
-            } else if is_burst {
-                "burst"
-            } else {
-                "spall 9"
-            };
-            assert!(note.contains(&format!("omitted: {omitted}.")), "{note}");
-            assert!(note.contains("Dose includes all fields."), "{note}");
             assert_eq!(plan.cones.len(), report.fields().count());
             for b in &plan.boxes {
                 if let Some(dose) = report.doses.iter().find(|d| d.volume == b.name) {
@@ -2300,10 +2290,5 @@ pub(super) mod tests {
                 }
             }
         }
-        assert!(
-            super::super::plan::Plan::new(base, &Default::default())
-                .field_note()
-                .is_empty()
-        );
     }
 }

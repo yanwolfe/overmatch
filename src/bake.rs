@@ -367,9 +367,8 @@ impl TankGeometry {
             .is_some_and(|index| self.nodes[*index].is_ballistic())
     }
 
-    /// Declared collision proxies are the sim's alone and must never render; nor must a compartment. Ballistic plates form
-    /// the rendered body; enclosed component volumes render behind the closed hull. The spec's
-    /// declaration, not mesh appearance, separates a proxy from the picture.
+    /// Declared collision proxies are the sim's alone and never render. What else is not drawn, and why:
+    /// `tank::proxy_of`.
     pub fn is_collision_proxy(&self, name: &str) -> bool {
         self.by_name
             .get(name)

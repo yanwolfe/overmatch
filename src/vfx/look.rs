@@ -258,7 +258,6 @@ look_table! { pub(crate) DiagramLook {
     run_out_m: f32 => nonnegative,
     reach_calibres: f32 => positive,
     line_floor: f32 => fraction,
-    field_note_px: f32 => positive,
 }}
 pub(crate) fn diagram() -> &'static DiagramLook {
     &load().diagram
@@ -334,7 +333,6 @@ mod tests {
             "run_out_m",
             "reach_calibres",
             "line_floor",
-            "field_note_px",
             "half_width_m",
             "standoff_m",
             "color_srgb",

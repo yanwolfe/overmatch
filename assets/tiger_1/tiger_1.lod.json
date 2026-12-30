@@ -88,8 +88,8 @@
   },
   "open": {
     "1942": {
-      "sha": "cedb87f86b087396082c490845605f2dbe67a95091e3816227a45b969fb8da8b",
-      "sources": "1baa8e8cfbed173f68f7aa593c4b9211fbdc4ae157b6917cac7ec50cef443fa8",
+      "sha": "8a51c19daa9d2133fd6d2788d8a1e653f06c12efeca4ac7440a185a5461db7cb",
+      "sources": "e1141d8ce0571d69b0f830c2d159e9db267adce9bae9af235dc0cc9b915e019b",
       "hull": {
         "low_m": [
           -2.016,
@@ -107,13 +107,13 @@
       "turret": {
         "low_m": [
           -1.459,
-          -0.925,
+          -0.138,
           -5.4205
         ],
         "cell_m": 0.05,
         "cells": [
           59,
-          46,
+          30,
           143
         ],
         "first_layer": 46
@@ -130,7 +130,7 @@
           19,
           67
         ],
-        "first_layer": 92
+        "first_layer": 76
       }
     }
   }

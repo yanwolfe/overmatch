@@ -150,7 +150,8 @@ fn stand(
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
-            visibility.set_if_neq(Visibility::Inherited);
+            // Its node is hidden where the shape is no drawing (`tank::proxy_of`).
+            visibility.set_if_neq(Visibility::Visible);
             if part.standing != standing {
                 worn.0 = match standing {
                     Standing::Whole => models.whole(block).clone(),

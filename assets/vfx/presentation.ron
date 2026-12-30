@@ -18,7 +18,6 @@
         run_out_m: (1.5, Taste("damage-model diagram: ASSUMED metres of outgoing line beyond the tank")),
         reach_calibres: (20.0, Taste("damage-model diagram: ASSUMED framing reach in calibres")),
         line_floor: (0.35, Taste("damage-model diagram: ASSUMED minimum line brightness for legibility")),
-        field_note_px: (16.0, Taste("damage-model diagram: ASSUMED omission note font size in logical pixels")),
     ),
     impact: (
         debris_gravity: ((0.0, -9.81, 0.0), Derived("conventional standard gravity 9.80665 m/s2, rounded to 9.81; downward world Y")),

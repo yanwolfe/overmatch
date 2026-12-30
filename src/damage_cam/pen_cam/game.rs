@@ -886,65 +886,6 @@ mod tests {
         }
     }
 
-    /// The game's damage-model player sees named omissions on the shipped corner path,
-    /// after network admission. Mutants: discard the note, or leave its node hidden.
-    #[test]
-    fn a_live_ninth_field_is_named_in_the_corner() {
-        let (mut app, _) = corner_app(Settings::default());
-        let mut report = report("s1_through_crew");
-        let last = super::super::picture::PICTURE_FIELDS;
-        let mut strongest = report.spall[0].clone();
-        // Fixture: nine admitted fields, the record's own first, the last strongest.
-        report.spall.resize(last, strongest.clone());
-        strongest.strength *= 2.0;
-        for fragment in &mut strongest.fragments {
-            fragment.strength *= 2.0;
-        }
-        report.spall.push(strongest);
-        let weakest = (0..report.spall.len())
-            .min_by(|&a, &b| {
-                report.spall[a]
-                    .strength
-                    .total_cmp(&report.spall[b].strength)
-            })
-            .expect("nine fields");
-        let note = format!("omitted: spall {}. Dose includes all fields.", weakest + 1);
-        let vocabulary = vocabulary(&report);
-        let record = recorded(
-            &report,
-            SHOOTER,
-            1200,
-            TankLife {
-                combatant: STRUCK,
-                life: CombatantLife(0),
-            },
-        );
-        let explanation = BuiltExplanation::build(&vocabulary, &record)
-            .unwrap()
-            .projections()
-            .into_iter()
-            .find(|(_, e)| e.audience == Audience::Shooter)
-            .unwrap()
-            .1;
-        stage_ready(&mut app, &report);
-        receive(&mut app, explanation, &vocabulary);
-        let mut named = false;
-        for _ in 0..(1.0 / STEP_S) as usize {
-            step(&mut app);
-            let world = app.world_mut();
-            named |= world
-                .query::<(&Text, &Visibility)>()
-                .iter(world)
-                .any(|(text, visibility)| {
-                    text.0.contains(&note) && *visibility == Visibility::Inherited
-                });
-        }
-        assert!(
-            named,
-            "an admitted ninth field must be named on the player's corner"
-        );
-    }
-
     /// `Off` opens nothing; `Through only` opens the penetration and not the non-penetration.
     #[test]
     fn the_setting_admits_by_verdict() {

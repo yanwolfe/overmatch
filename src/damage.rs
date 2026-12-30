@@ -233,6 +233,16 @@ pub enum FunctionRole {
     BowMgBarrel,
 }
 
+impl FunctionRole {
+    /// Whether the module stands behind the closed armour: all but a gun's barrel.
+    pub(crate) const fn is_enclosed(self) -> bool {
+        match self {
+            Self::Engine | Self::Transmission | Self::Breech => true,
+            Self::GunBarrel | Self::CoaxMgBarrel | Self::BowMgBarrel => false,
+        }
+    }
+}
+
 /// The game's damage model: what a module's HP pool lets it supply its consumers, declared on the
 /// module's own volume (`supply` beside its `function` in the tank sheet) and read by
 /// [`module_quality`]. `Held` supplies its held share; `Whole` supplies all of it until the module
