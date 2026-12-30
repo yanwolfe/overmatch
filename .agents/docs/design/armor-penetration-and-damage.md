@@ -2179,6 +2179,10 @@ strip, wheel and hull in the order they reach them.
 - **Rejected:** a moving part a shoe (194 poses a tank and tick for a difference of millimetres); the
   drawn course (each client eases its own, and the server has none); the shoe's own mesh (solid where
   the real one is hollow, so 23 to 43 % too heavy, MEASURED).
+- **Observed, no bar (MEASURED:** a shot every 0.1 m from the side, 88 mm APHE and 85 mm AP). A shell
+  that meets the upper run edge-on goes through half a metre of shoe, and the delay of its fuze is a
+  time: slowed, it bursts nearer the wall it came in by. On the T-34-85, 18 of 2,192 hits newly put a
+  station out of action and 17 no longer do; on the Tiger none newly, and 36 no longer.
 - **Still to come (#565):** an HP pool per shoe, and a track that parts when one is emptied.
 
 ## Build status (2026-06-27)
