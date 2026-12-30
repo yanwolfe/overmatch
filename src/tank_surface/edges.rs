@@ -1,6 +1,7 @@
-//! A tank's sharp edges, listed by triangle (`<tank>.edges.bin`, `scripts/tank/edges.py`), as the shader
-//! reads them (`assets/shaders/tank_edges.wesl`): the file's rows, entries and edges in one buffer of the
-//! kind, and for each primitive an [`Edges`] in its row of the rest table.
+//! A tank's sharp edges, listed by triangle, and the plate of each (`<tank>.edges.bin`,
+//! `scripts/tank/edges.py`), as the shader reads them (`assets/shaders/tank_edges.wesl`): the file's plates,
+//! rows, entries and edges in one buffer of the kind, and for each primitive an [`Edges`] in its row of the
+//! rest table.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -41,7 +42,8 @@ pub(crate) struct EdgeFile {
 
 /// Bytes of a section's lane, which every section is filled up to.
 const LANE: usize = 16;
-/// Lanes of a record.
+/// Lanes of the counts, and of a record.
+const COUNTS: usize = 2;
 const RECORD: usize = 2;
 
 impl EdgeFile {
@@ -63,11 +65,16 @@ impl EdgeFile {
                 [0, 4, 8, 12].map(|at| u32::from_le_bytes(word(at)))
             })
             .collect();
-        let &[records, rows, entries, edges] = lanes.first().ok_or("it is empty")?;
-        // Where each section begins in the table, in lanes: the rows first.
-        let entries_at = rows.div_ceil(4);
+        let Some((counts, _)) = lanes.split_first_chunk::<COUNTS>() else {
+            return Err("it is shorter than its counts".to_owned());
+        };
+        let [[records, plates, rows, entries], [edges, ..]] = *counts;
+        // Where each section begins in the table, in lanes: the plates first, so that a plate's
+        // number is its lane.
+        let rows_at = plates;
+        let entries_at = rows_at + rows.div_ceil(2);
         let edges_at = entries_at + entries.div_ceil(8);
-        let table_at = 1 + RECORD * records as usize;
+        let table_at = COUNTS + RECORD * records as usize;
         let holds = table_at + (edges_at + edges) as usize;
         if lanes.len() != holds {
             return Err(format!(
@@ -81,7 +88,7 @@ impl EdgeFile {
             let edges = Edges {
                 corner: Vec3::new(x, y, z),
                 step,
-                row,
+                row: 2 * rows_at + row,
                 entry: 8 * entries_at,
                 edge: edges_at + edge,
                 handled: 0.0,
@@ -89,7 +96,9 @@ impl EdgeFile {
             (edges, triangles)
         };
         Ok(Self {
-            records: lanes[1..table_at].chunks(RECORD).map(record).collect(),
+            records: (lanes[COUNTS..table_at].chunks(RECORD))
+                .map(record)
+                .collect(),
             table: lanes[table_at..].to_vec(),
         })
     }
@@ -148,8 +157,13 @@ impl<'a> Listed<'a> {
         }
     }
 
-    /// Those of `primitive` of `mesh`, then those of its far shapes, nearest first.
-    pub(super) fn shapes(&self, mesh: &gltf::Mesh, primitive: &gltf::Primitive) -> Vec<Edges> {
+    /// Those of `primitive` of `mesh`, then those of its far shapes, nearest first, and how far each shape
+    /// lies off the near one at most, m.
+    pub(super) fn shapes(
+        &self,
+        mesh: &gltf::Mesh,
+        primitive: &gltf::Primitive,
+    ) -> Vec<(Edges, f32)> {
         let name = mesh.name().unwrap_or_default();
         let (first, _) = self.meshes[name];
         let near = (self.file).of(first + primitive.index(), triangles(primitive));
@@ -162,9 +176,9 @@ impl<'a> Listed<'a> {
                     rung.mesh
                 )
             });
-            self.file.of(first, triangles)
+            (self.file.of(first, triangles), rung.deviation_mm / 1000.0)
         });
-        std::iter::once(near).chain(far).collect()
+        std::iter::once((near, 0.0)).chain(far).collect()
     }
 }
 
@@ -172,22 +186,25 @@ impl<'a> Listed<'a> {
 mod tests {
     use super::*;
 
-    /// THE SHADER FINDS A TRIANGLE'S OWN EDGES: row to entry to edge, as `to_edge` in `tank_edges.wesl`
-    /// walks them. The build checks the file and not where this module says its sections begin. Fixture:
-    /// two primitives, one triangle and one edge each. Mutant: a section's start off by a lane, or counted
-    /// in another section's size.
+    /// THE SHADER FINDS A TRIANGLE'S OWN EDGES AND ITS PLATE: row to entry to edge, and row to plate, as
+    /// `to_edge` and `plate_of` in `tank_edges.wesl` walk them. The build checks the file and not where this
+    /// module says its sections begin. Fixture: two primitives, one edge and one plate each. Mutant: a
+    /// section's start off by a lane, or counted in another section's size.
     #[test]
-    fn a_row_leads_to_its_own_edge() {
-        let lanes: [[u32; 4]; 11] = [
-            [2, 5, 9, 2],
-            // Four triangles of the first primitive, one of the second.
+    fn a_row_leads_to_its_own_edge_and_plate() {
+        let lanes: [[u32; 4]; 14] = [
+            [2, 2, 3, 9],
+            [2, 0, 0, 0],
+            // Two triangles of the first primitive, one of the second.
             [0, 0, 0, 1f32.to_bits()],
-            [0, 4, 0, 1],
+            [0, 2, 0, 1],
             [0, 0, 0, 1f32.to_bits()],
-            [4, 1, 1, 1],
-            // Rows: the first entry, and how many.
+            [2, 1, 1, 1],
+            [33; 4],
+            [44; 4],
+            // Rows: the first entry and how many, and the plate.
             [1 << 24, 0, 0, 0],
-            [8 | 1 << 24, 0, 0, 0],
+            [8 | 1 << 24, 1, 0, 0],
             // Entries: each names the first edge of its mesh.
             [0; 4],
             [0; 4],
@@ -197,14 +214,16 @@ mod tests {
         let words = lanes.as_flattened().iter();
         let bytes: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
         let file = EdgeFile::parse(&bytes).expect("it is laid out as the build writes it");
-        let edge = |nth: usize, triangle: u32| {
-            let edges = file.of(nth, [4, 1][nth]);
-            let row = edges.row + triangle;
-            let list = file.table[row as usize / 4][row as usize % 4];
+        let edge_and_plate = |nth: usize, triangle: u32| {
+            let edges = file.of(nth, [2, 1][nth]);
+            let row = (edges.row + triangle) as usize;
+            let [list, plate] = [0, 1].map(|word| file.table[row / 2][2 * (row % 2) + word]);
             let entry = edges.entry + (list & 0x00ff_ffff);
             let two = file.table[entry as usize / 8][entry as usize / 2 % 4];
-            file.table[(edges.edge + (two >> (16 * (entry % 2)) & 0xffff)) as usize]
+            let edge = edges.edge + (two >> (16 * (entry % 2)) & 0xffff);
+            [edge, plate].map(|lane| file.table[lane as usize])
         };
-        assert_eq!([edge(0, 0), edge(1, 0)], [[11; 4], [22; 4]]);
+        let led = [edge_and_plate(0, 0), edge_and_plate(1, 0)];
+        assert_eq!(led, [[[11; 4], [33; 4]], [[22; 4], [44; 4]]]);
     }
 }

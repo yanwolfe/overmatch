@@ -26,6 +26,7 @@ use crate::kind::Kind;
 use crate::kind::livery::WornPaint;
 use crate::kind::words::{Layer, Part, Spot};
 use crate::tank::loading::ShellSupply;
+use crate::tank::proxy_of;
 use crate::track::link_view::ShoeBelt;
 
 mod armour;
@@ -366,8 +367,8 @@ fn take_up(
             continue; // A node.
         };
         let name = names.get(node.parent()).expect("a glb's node has a name");
-        if apart.contains(name.as_str()) {
-            continue;
+        if apart.contains(name.as_str()) || proxy_of(kind, name).is_some() {
+            continue; // Nothing a player sees.
         }
         let when = if inside.replaces(name) {
             When::Closed

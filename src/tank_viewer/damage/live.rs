@@ -90,6 +90,11 @@ fn lay(
             let extent = (!block.is_glass()).then(|| rest.extent(&volume.node, &volume.carrier));
             draw(volume, block, extent);
         }
+        if met.cut.is_none() {
+            for track in models.tracks(kind, tank) {
+                draw(track, Block::Gear, None);
+            }
+        }
         let nodes = landing.nodes(**model);
         let (racks, stowed) = (kind.sheet().racks(), kind.body().stowed());
         for (shell, mesh) in stowed.shells().iter().zip(&models.of(kind).shells) {
@@ -150,7 +155,8 @@ fn stand(
                 visibility.set_if_neq(Visibility::Hidden);
                 continue;
             };
-            visibility.set_if_neq(Visibility::Inherited);
+            // Its node is hidden where the shape is no drawing (`tank::proxy_of`).
+            visibility.set_if_neq(Visibility::Visible);
             if part.standing != standing {
                 worn.0 = match standing {
                     Standing::Whole => models.whole(block).clone(),

@@ -1078,7 +1078,7 @@ fn select_belt_rungs(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     use super::*;
@@ -1143,7 +1143,7 @@ mod tests {
             ]
             .map(|(name, mesh, hidden)| (name.to_owned(), mesh, hidden))
         };
-        let look = Look::fixture(shoes);
+        let look = Look::fixture(shoes, default());
         assert_eq!(landed(Some(look)), expected(true));
         assert_eq!(landed(None), expected(false));
     }
@@ -1243,7 +1243,10 @@ mod tests {
 
     /// Shoes reduced by `chains`, one distinct empty mesh per shoe, side and level: only which handle
     /// a belt wears is under test.
-    fn fixture_shoes(assets: &mut Assets<Mesh>, chains: Vec<Option<Chain>>) -> TrackShoes {
+    pub(crate) fn fixture_shoes(
+        assets: &mut Assets<Mesh>,
+        chains: Vec<Option<Chain>>,
+    ) -> TrackShoes {
         let mut fresh = || {
             assets.add(Mesh::new(
                 PrimitiveTopology::TriangleList,
@@ -1270,13 +1273,13 @@ mod tests {
     /// The look of a tank of one shoe, reduced more than once.
     fn fixture_look(assets: &mut Assets<Mesh>) -> Look {
         let chain = chain(0.3, &[3.0, 9.0, 27.0]);
-        Look::fixture(fixture_shoes(assets, vec![Some(chain)]))
+        Look::fixture(fixture_shoes(assets, vec![Some(chain)]), default())
     }
 
     /// The look of a tank of one shoe, reduced once, to `deviation_mm`.
     fn one_switch_look(assets: &mut Assets<Mesh>, deviation_mm: f32) -> Look {
         let chain = chain(0.3, &[deviation_mm]);
-        Look::fixture(fixture_shoes(assets, vec![Some(chain)]))
+        Look::fixture(fixture_shoes(assets, vec![Some(chain)]), default())
     }
 
     /// Where each of the rungs of `look`'s belts takes over in the corpus view, nearest first.

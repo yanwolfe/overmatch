@@ -9,8 +9,8 @@
 //! What pushes the earth: the filler along the ground's normal, the round's own energy along the normal
 //! and, by the cosine of its angle to the ground, onward. So a flat solid shot throws its earth forward.
 //!
-//! A burst on hard matter throws what the substance states ([`ThrownOff`]): its dust in the shell's soot,
-//! and its chips. One that states nothing gives the flash alone. How the matter breaks is not drawn here.
+//! A burst on hard matter throws the shell's own soot, and in it the dust and chips the substance states
+//! ([`crate::substances::SurfaceFeedback::thrown`]), which may be none. How the matter breaks is not drawn here.
 //!
 //! Lumps are as large as makes all of them together what the blast digs out: a crater's volume goes with
 //! the energy, so a lump's width goes with the size like every other length.
@@ -23,7 +23,6 @@ use bevy::render::render_resource::ShaderType;
 
 use crate::ballistics::{BurstFace, ShellBurst};
 use crate::sky::Sky;
-use crate::substances::ThrownOff;
 use crate::terrain_grid::HeightGrid;
 
 use super::ViewRng;
@@ -41,7 +40,7 @@ const MOST_CLOUDS: usize = 16;
 const HILLS_M: f32 = 3000.0;
 /// Resolution: two films stand for every slope. A face within this of level, degrees, takes the one poured
 /// on the ground, laid into it; a steeper one the wall's, upright. From behind, the wall's shows its flat
-/// back at 0 and 8° and no longer at 20° (seen on the design's page); our roofs are steeper.
+/// back at 0 and 8° and no longer at 20° (seen on the design's page).
 const LEVEL_DEG: f32 = 20.0;
 /// Resolution: a jet of dust is drawn in this many pieces, each half as long again as its share of the way,
 /// so that they run into one another.
@@ -243,28 +242,25 @@ impl Blaster<'_> {
         (self.blasts).add(&self.time, contact.at, size, bits, Kind::Cloud(cloud));
     }
 
-    /// What a burst throws off a face of hard matter beside its flash.
-    fn throw_off(
-        &mut self,
-        burst: &ShellBurst,
-        face: &BurstFace,
-        thrown: ThrownOff,
-        dice: &mut ViewRng,
-    ) {
+    /// What a burst on a face of hard matter throws beside its flash.
+    fn throw_off(&mut self, burst: &ShellBurst, face: &BurstFace, dice: &mut ViewRng) {
         let (look, at, size) = (look(), burst.position, size_of(burst.blast_j));
         let normal = *outward(face);
         let shaded = |linear: [f32; 3]| Vec3::from(linear) * look.burst.lumps_shade;
         let powder = shaded(face.feedback.powder_linear());
+        let thrown = face.feedback.thrown;
         let (own, dust) = (look.burst.smoke_share, thrown.dust());
-        let chips = Torn {
-            at,
-            normal,
-            way: normal,
-            size,
-            share: thrown.chips(),
-            colour: shaded(face.feedback.exposed_linear()),
-        };
-        let bits = self.tear(&chips, &look.chips, thrown.chip_length(), dice);
+        let bits = thrown.chips().map_or_else(Vec::new, |chips| {
+            let torn = Torn {
+                at,
+                normal,
+                way: normal,
+                size,
+                share: chips.share(),
+                colour: shaded(face.feedback.exposed_linear()),
+            };
+            self.tear(&torn, &look.chips, chips.length(), dice)
+        });
         let (pour, axes, rises) = if normal.y.abs() > LEVEL_DEG.to_radians().cos() {
             (Pour::Earth, laid(normal, normal, dice), normal)
         } else {
@@ -571,10 +567,8 @@ fn burst(
     mut dice: ResMut<ViewRng>,
     mut commands: Commands,
 ) {
-    if let Some(face) = &burst.face
-        && let Some(thrown) = face.feedback.thrown
-    {
-        blaster.throw_off(&burst, face, thrown, &mut dice);
+    if let Some(face) = &burst.face {
+        blaster.throw_off(&burst, face, &mut dice);
     }
     let look = &look().flash;
     let size = size_of(burst.blast_j);
@@ -714,6 +708,7 @@ pub(super) fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::substances::SurfaceFeedback;
     use crate::terrain_grid::FIXTURE_EXTENT;
     use bevy::ecs::system::RunSystemOnce;
 
@@ -768,18 +763,12 @@ mod tests {
             .collect()
     }
 
-    /// FIXTURE DATA: a shell of 1.5 MJ bursts at `height` on a face that throws off `thrown`.
-    fn burst_on(app: &mut App, height: f32, normal: Vec3, thrown: Option<ThrownOff>) {
+    /// FIXTURE DATA: a shell of 1.5 MJ bursts at `height` on a face of this `feedback`.
+    fn burst_on(app: &mut App, height: f32, normal: Vec3, feedback: SurfaceFeedback) {
         app.world_mut().trigger(ShellBurst {
             position: Vec3::Y * height,
             blast_j: 1.5e6,
-            face: Some(BurstFace {
-                normal,
-                feedback: crate::substances::SurfaceFeedback {
-                    thrown,
-                    ..crate::substances::SurfaceFeedback::fixture()
-                },
-            }),
+            face: Some(BurstFace { normal, feedback }),
         });
         app.world_mut().flush();
     }
@@ -795,12 +784,8 @@ mod tests {
             let rises = (degrees as f32).to_radians();
             let normal = Vec3::new(0.6 * rises.cos(), rises.sin(), 0.8 * rises.cos());
             app.world_mut().resource_mut::<Blasts>().clear();
-            burst_on(
-                &mut app,
-                5.0,
-                normal,
-                Some(ThrownOff::fixture(255, 255, 16)),
-            );
+            let all_dust = SurfaceFeedback::throwing(255, 255, 16);
+            burst_on(&mut app, 5.0, normal, all_dust);
             let all = clouds(&app);
             let [(cloud, _)] = all[..] else {
                 panic!("{degrees}: {} clouds", all.len());
@@ -822,15 +807,16 @@ mod tests {
         }
     }
 
-    /// A substance decides what a burst on it throws: one that states nothing gives the flash alone, one
-    /// without dust the shell's own soot, one that is all dust its own colour, one between the two both by
-    /// how much of each there is, and chips by its share, in its own colour and length. Mutants: a cloud
-    /// for every face; dust in the colour of soot; soot that dust takes the place of by its bare share.
+    /// A substance decides what a burst on it throws beside the shell's own soot: one without dust and
+    /// chips gives the soot alone, all that is drawn on armour; one that is all dust gives its own colour,
+    /// one between the two both by how much of each there is, and chips by its share, in its own
+    /// colour and length. Mutants: no cloud where a face gives nothing; dust in the colour of soot; soot
+    /// that dust takes the place of by its bare share.
     #[test]
     fn a_burst_on_a_face_throws_what_the_substance_states() {
-        let thrown = |thrown: Option<ThrownOff>| {
+        let thrown = |struck: SurfaceFeedback| {
             let mut app = battlefield();
-            burst_on(&mut app, 5.0, Vec3::X, thrown);
+            burst_on(&mut app, 5.0, Vec3::X, struck);
             let all = clouds(&app);
             let soil: Vec<_> = all.iter().map(|(cloud, _)| cloud.soil).collect();
             (
@@ -840,16 +826,15 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
         };
-        assert_eq!(thrown(None).0, []);
         let soot = look().burst.smoke_linear;
-        let (own, none) = thrown(Some(ThrownOff::fixture(0, 0, 16)));
+        let (own, none) = thrown(SurfaceFeedback::fixture());
         assert_eq!((own, none.len()), (vec![soot], 0));
-        let (dust, all) = thrown(Some(ThrownOff::fixture(255, 255, 16)));
+        let (dust, all) = thrown(SurfaceFeedback::throwing(255, 255, 16));
         let shaded = |linear: [f32; 3]| Vec3::from(linear) * look().burst.lumps_shade;
-        let struck = crate::substances::SurfaceFeedback::fixture();
+        let struck = SurfaceFeedback::fixture();
         let powder = shaded(struck.powder_linear());
         assert!(dust[0].abs_diff_eq(powder, 1e-6), "{dust:?} of {powder}");
-        let (mixed, few) = thrown(Some(ThrownOff::fixture(51, 85, 48)));
+        let (mixed, few) = thrown(SurfaceFeedback::throwing(51, 85, 48));
         // Dust fills a fifth of the cloud's room, and the shell's smoke its share of what is left.
         let smoke = look().burst.smoke_share * 0.8;
         let between = (powder * 0.2 + soot * smoke) / (0.2 + smoke);
@@ -905,7 +890,7 @@ mod tests {
         struck.normal = Vec3::new(-0.25, 1.0, 0.0).normalize();
         struck.at.y = under;
         throw(&mut app, struck);
-        let whole = Some(ThrownOff::fixture(255, 255, 16));
+        let whole = SurfaceFeedback::throwing(255, 255, 16);
         burst_on(&mut app, under + 5.0, Vec3::X, whole);
         for (what, (_, bits)) in ["clods", "chips"].iter().zip(clouds(&app)) {
             assert!(bits.len() > 100, "{what}: {}", bits.len());
@@ -977,8 +962,8 @@ mod tests {
             jets(&app)
         };
         let mut before_a_wall = battlefield();
-        let all_dust = ThrownOff::fixture(255, 255, 16);
-        burst_on(&mut before_a_wall, 5.0, Vec3::X, Some(all_dust));
+        let all_dust = SurfaceFeedback::throwing(255, 255, 16);
+        burst_on(&mut before_a_wall, 5.0, Vec3::X, all_dust);
         assert!(of_ground(Vec3::NEG_Y, 0.0).is_empty() && jets(&before_a_wall).is_empty());
         let (steep, flat) = (Vec3::NEG_Y, Vec3::new(1.0, -0.1, 0.0).normalize());
         let ways = |arriving: Vec3| -> Vec<Vec3> {

@@ -30,7 +30,8 @@ assets/trees/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # (assets/garage/<pack>/<pack>_{diff,nor_gl,arm}.ktx2).
 assets/garage/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # Materials: the shared visual library's packs and the marks a livery names, KTX2 like a
-# terrain pack (assets/materials/visuals/<visual>/<visual>_{diff,nor_gl,arm}.ktx2,
+# terrain pack (assets/materials/visuals/<visual>/<visual>_{nor_gl,diff,arm}.ktx2, the
+# first alone where paint covers the rest, and
 # assets/materials/marks.ktx2, built by scripts/encode-visuals-ktx2.sh).
 assets/materials/**/*.ktx2 filter=lfs diff=lfs merge=lfs -text
 # A tank's pictures of the open sky, one a year (assets/<id>/<id>.<year>.open.ktx2, made by

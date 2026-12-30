@@ -6,7 +6,7 @@ Subject: a video game's vehicle; game state only. Run in the repository's root, 
 
 The model: metres, Y up, nose to -Z, as <tank>.glb. Joints stand where the pack's rig has them, unturned, named as in the game. Under a joint hangs one mesh for each part and each joint a piece of it moves with, `<Part>_Inside`, `_on_<Joint>` for the joints after its first,
 and `_<year>` where the years' shapes differ; its colours are in the vertices, and its materials are SHINE, by how a thing shines; what wears a material of the game that takes a tank's paint is `coat`, and has no colour of its own. One shell of each round lies along +X, its base at the origin, under the round's name; where each lies is the sheet's to say.
-Beside it, the inside's own sheet: `replaced`, the game's nodes that the inside draws better (each that has a `_Look`, each that only a round meets, and what show.REPLACED names: what the inside cuts otherwise), `places`, the shell the tank's drawings put in each of the sheet's places, and `moving`, what its joints follow (src/tank_viewer/moving.rs), from the packs' rigs. The words: as src/kind/words.rs reads them.
+Beside it, the inside's own sheet: `replaced`, the game's nodes that the inside draws better (each that has a `_Look`, and what show.REPLACED names: what the inside cuts otherwise), `places`, the shell the tank's drawings put in each of the sheet's places, and `moving`, what its joints follow (src/tank_viewer/moving.rs), from the packs' rigs. The words: as src/kind/words.rs reads them.
 What is wrong stops it, with every fault named; nothing is written then."""
 import itertools, json, pathlib, re, struct, sys
 import numpy as np
@@ -16,6 +16,7 @@ SHINE = dict(paint=(0., .55), steel=(.6, .42), cloth=(0., .85), glass=(0., .12),
              coat=(0., .9))                                             # the tank's own paint, which the game gives it (COAT in src/tank_viewer/inside.rs)
 LAYERS = dict(armour='Armour', fittings='Fittings', gear='Gear', drive='Drive', cooling='Cooling', gun='Gun', shells='Shells', crew='Crew')
 LETTERS = {*map(chr, range(0x20, 0x7f)), *'…—–°×±'}                     # src/tests/ui_ascii.rs
+INSIDE = {ron.Call(f, ()) for f in ('Engine', 'Transmission', 'Breech')}
 BAD, NOTE = [], []
 UP = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)                # the pack's X right, Y nose, Z up -> the game's
 
@@ -96,14 +97,20 @@ def sheet_years(sheet, year):
     return on, off - on, met
 
 
-def in_view(game, sheet, off):
-    """The nodes the game draws in a year: not those of another year's makes, nor its shadows, collision shapes, compartments and marker, `Link_Box` (src/track/marker_model.rs)."""
-    shared = sheet['shared']; proxies = {*shared['shadow_proxies'], *(c['node'] for c in shared['colliders']), *shared['compartments'], 'Link_Box'}
+def enclosed(volumes):
+    """The components behind the closed armour, which the game never draws (`tank::proxy_of`)."""
+    def there(v): return there(volumes[v['part_of']]) if 'part_of' in v else 'crew' in v or v.get('function') in INSIDE
+    return {n for n, v in volumes.items() if there(v)}
+
+
+def in_view(game, sheet, off, met):
+    """The nodes the game draws in a year: not those of another year's makes, nor its shadows, collision shapes, compartments, what stands enclosed, and marker, `Link_Box` (src/track/marker_model.rs)."""
+    shared = sheet['shared']; proxies = {*shared['shadow_proxies'], *(c['node'] for c in shared['colliders']), *shared['compartments'], *enclosed(met), 'Link_Box'}
     def there(n): return n is None or n not in off and there(game[n][0])
     return {n for n, (_, _, mesh) in game.items() if mesh and there(n) and n not in proxies}
 def gather(pack, game, sheet, coated):
     """One year: {(part, joint): Shape} of what only the inside has, {part: the game's nodes in it}, the nodes it draws better."""
-    y = pack.year; _, off, met = sheet_years(sheet, y); drawn = in_view(game, sheet, off); shapes, nodes, better = {}, {}, set(pack.tank['replaced'])
+    y = pack.year; _, off, met = sheet_years(sheet, y); drawn = in_view(game, sheet, off, met); shapes, nodes, better = {}, {}, set(pack.tank['replaced'])
     if lost := better - drawn: BAD.append(f'{y}: show.REPLACED names what the game does not draw: {sorted(lost)}')
     for g in pack.tank['meshes']:
         if g['layer'] == 'round' or g['part'] == 'Shell': continue
@@ -118,7 +125,6 @@ def gather(pack, game, sheet, coated):
                 better.add(stood)
                 if met.get(stood, {}).get('main'): nodes.setdefault(part, set()).add(stood)          # the armour label names every main plate
     named = {n for q in nodes.values() for n in q}
-    better |= {n for n in drawn - named if n in met}                    # a shape for rounds alone, such as a box of shells
     if lost := {n for n, v in met.items() if v.get('main')} - named: BAD.append(f'{y}: main plates in no part: {sorted(lost)}')
     if lost := drawn - better - named: BAD.append(f'{y}: the game draws these and no part has them: {sorted(lost)}')
     return {k: s.done() for k, s in shapes.items()}, nodes, better
@@ -380,7 +386,7 @@ def main():
     coated = painted(); got = {p.year: gather(p, game, sheet, coated) for p in packs}; better = sorted({n for _, _, q in got.values() for n in q}); said = figures(sheet['shared'], game)
 
     glb = Glb(); joints = Joints(packs, game, glb)
-    may_open = {k: v for p in packs for k, v in p.tank['open'].items()}; crew = {g['part'] for p in packs for g in p.tank['meshes'] if g['layer'] == 'crew'}
+    may_open = {k: v for p in packs for k, v in p.tank['open'].items()}; crew = {g['part'] for p in packs for g in p.tank['meshes'] if g['group'] == 'crew'}
     if cut := sorted({*may_open} - crew): BAD.append(f'show.OPEN: {cut} are not of the crew, the one layer that the Garage never cuts')
     named, count = draw_parts(glb, joints, got, may_open)
     shells, lies = lay_shells(glb, joints, packs[0], racks, sheet['shared']); count |= shells

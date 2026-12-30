@@ -39,20 +39,29 @@ pub struct ViewServo;
 /// What a view node stands in for, where it is not a part to look at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Proxy {
-    /// The shape of something no one sees: what the tank collides by, a compartment's air.
+    /// The shape of something no one sees: what the tank collides by, a compartment's air, what a round
+    /// meets behind the closed armour.
     Unseen,
     /// A cheap caster of the shadow of the assembly it hangs in.
     Shadow,
 }
 
 /// The [`Proxy`] of the view node `name`. The sheet decides, never a name suffix, and nothing else
-/// is hidden: the ballistic plates are the vehicle's drawn body, and enclosed component volumes stay
-/// because the closed hull occludes them. A node declared both ways is a caster.
+/// is hidden: the ballistic plates are the vehicle's drawn body. An enclosed component is left out
+/// though its armour hides it, for a turret that comes off opens the ring. A node declared both ways
+/// is a caster.
 pub(crate) fn proxy_of(kind: &Kind, name: &str) -> Option<Proxy> {
-    if kind.sheet().shadow_proxies.iter().any(|node| node == name) {
+    let sheet = kind.sheet();
+    let component = (sheet.volume_on(name)).and_then(|(_, volume)| volume.component());
+    let is_enclosed = component.is_some_and(|component| {
+        let function = component.function;
+        component.crew.is_some() || function.is_some_and(|function| function.role.is_enclosed())
+    });
+    if sheet.shadow_proxies.iter().any(|node| node == name) {
         Some(Proxy::Shadow)
-    } else if kind.body().geometry().is_collision_proxy(name)
-        || kind.sheet().compartments.contains_key(name)
+    } else if is_enclosed
+        || kind.body().geometry().is_collision_proxy(name)
+        || sheet.compartments.contains_key(name)
     {
         Some(Proxy::Unseen)
     } else {
@@ -61,7 +70,7 @@ pub(crate) fn proxy_of(kind: &Kind, name: &str) -> Option<Proxy> {
 }
 
 /// Join a tank's instantiated GLB view to its already-complete sim skeleton by node name. This
-/// hides its kind's declared collision proxies and compartments, binds declared shadow proxies to the assemblies
+/// hides what no one sees of it, binds declared shadow proxies to the assemblies
 /// they stand in for, seeds moving parts from current sim pose, and repairs a turret view whose sim
 /// part detached before presentation arrived. It never creates simulation state.
 #[expect(

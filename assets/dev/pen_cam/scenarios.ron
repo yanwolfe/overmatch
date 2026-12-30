@@ -63,7 +63,7 @@
         ),
         (
             name: "s6_overpen",
-            shows: "an 88 down through the deck, the floor of the sponson and two road wheels and out, clear of every station and module: nothing is dosed",
+            shows: "an 88 down through the deck, the floor of the sponson, the track, two road wheels and the track again and out, clear of every station and module: nothing is dosed",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (1.4, 5.0, -1.4),

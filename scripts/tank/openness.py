@@ -101,13 +101,14 @@ def _rotation(quaternion):
     ])
 
 
-def _place(node):
-    """A glTF node's transform, as a 3x4 matrix."""
+def under(parent, node):
+    """Where a glTF node stands whose parent stands at `parent`: a 3x4 matrix each."""
     turn = _rotation(node.get("rotation", (0, 0, 0, 1))) * node.get("scale", (1, 1, 1))
-    return np.column_stack([turn, node.get("translation", (0, 0, 0))])
+    return np.column_stack([parent[:, :3] @ turn,
+                            parent[:, :3] @ np.array(node.get("translation", (0, 0, 0))) + parent[:, 3]])
 
 
-def _placed(matrix, points):
+def placed(matrix, points):
     """`points` under `matrix`, to a micrometre: a platform's own matrix product may differ in its last
     bit."""
     return np.round((points @ matrix[:, :3].T + matrix[:, 3]) * 2**20) / 2**20
@@ -128,16 +129,15 @@ def drawn(view_glb, stance):
 
     def walk(index, parent, part):
         node = nodes[index]
-        own = _place(node)
-        place = np.column_stack([parent[:, :3] @ own[:, :3], parent[:, :3] @ own[:, 3] + parent[:, 3]])
-        places[node.get("name")] = place
+        here = under(parent, node)
+        places[node.get("name")] = here
         if node.get("name") in stance["undrawn"]:
             return
         part = "turret" if node.get("name") == stance["turret"] else part
         if "mesh" in node:
-            parts[part].append(_placed(place, meshes[node["mesh"]]).reshape(-1, 3, 3))
+            parts[part].append(placed(here, meshes[node["mesh"]]).reshape(-1, 3, 3))
         for child in node.get("children", []):
-            walk(child, place, part)
+            walk(child, here, part)
 
     for root in js["scenes"][js.get("scene", 0)]["nodes"]:
         walk(root, np.eye(3, 4), "hull")
@@ -145,7 +145,7 @@ def drawn(view_glb, stance):
     shoes = []
     for shoe in stance["shoes"]:
         pose = np.array(shoe["pose"], dtype=np.float64).reshape(4, 3).T
-        corners = _placed(pose, meshes[shoe_mesh[shoe["node"]]]).reshape(-1, 3, 3)
+        corners = placed(pose, meshes[shoe_mesh[shoe["node"]]]).reshape(-1, 3, 3)
         # A left shoe is its right one mirrored, which turns its triangles inside out.
         shoes.append(corners if np.linalg.det(pose[:, :3]) > 0 else corners[:, ::-1])
     parts["hull"] += shoes

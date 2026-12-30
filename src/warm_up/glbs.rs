@@ -87,12 +87,20 @@ pub(crate) struct Glbs<'w> {
     scenes: Res<'w, Assets<WorldAsset>>,
 }
 
+/// Whether the node is drawn of a tank as built.
+fn is_seen(kind: &Kind, node: &Name) -> bool {
+    proxy_of(kind, node) != Some(Proxy::Unseen)
+}
+
 impl Glbs<'_> {
-    /// One of the tanks' meshes of each layout, their levels of detail included.
+    /// One of the tanks' meshes of each layout, as built and as the damage model, their levels of detail
+    /// included.
     pub(crate) fn tank_layouts(&self, meshes: &Assets<Mesh>) -> Vec<Handle<Mesh>> {
         let drawn = self.looks.made().flat_map(|(kind, look)| {
-            let drawn = self.tank_scene(kind, look).into_iter();
-            drawn.flat_map(move |(.., authored)| levels(look, authored))
+            let is_met = |node: &Name| kind.sheet().volumes.contains_key(node.as_str());
+            let mut drawn: Vec<_> = self.tank_meshes(look).collect();
+            drawn.retain(|(_, node, _)| is_met(node) || is_seen(kind, node));
+            (drawn.into_iter()).flat_map(move |(.., authored)| levels(look, authored))
         });
         let drawn = drawn.map(|authored| authored.mesh);
         one_of_each(drawn, |mesh| layout_of(meshes, mesh))
@@ -138,17 +146,21 @@ impl Glbs<'_> {
         dressed
     }
 
-    /// Every mesh of a tank's scene that is ever drawn, with its entity there and its node's name: one that
-    /// stands in for something no one sees is hidden as the scene lands.
+    /// Every mesh of a tank's scene that is drawn of a tank as built: one that stands in for something no
+    /// one sees is hidden as the scene lands.
     fn tank_scene(&self, kind: &Kind, look: &Look) -> Vec<(Entity, &Name, Authored)> {
-        let scene = &self.scenes.get(look.scene()).expect(LOADED).world;
-        (drawn(scene).into_iter())
-            .map(|(mesh, node, authored)| {
-                let node = scene.get::<Name>(node).expect(NAMED);
-                (mesh, node, authored)
-            })
-            .filter(|(_, node, _)| proxy_of(kind, node) != Some(Proxy::Unseen))
+        (self.tank_meshes(look))
+            .filter(|(_, node, _)| is_seen(kind, node))
             .collect()
+    }
+
+    /// Every mesh of a tank's scene, with its entity there and its node's name.
+    fn tank_meshes(&self, look: &Look) -> impl Iterator<Item = (Entity, &Name, Authored)> {
+        let scene = &self.scenes.get(look.scene()).expect(LOADED).world;
+        (drawn(scene).into_iter()).map(|(mesh, node, authored)| {
+            let node = scene.get::<Name>(node).expect(NAMED);
+            (mesh, node, authored)
+        })
     }
 
     /// The rounds' scenes, one mesh of each layout and material.

@@ -123,8 +123,8 @@ pub(crate) enum TrioMember {
     /// `<id>.sim.glb` — the near triangles, welded by position, and material names. The ballistic
     /// walk's file, on the server and on the client alike.
     Sim,
-    /// `<id>.edges.bin` — the sharp edges near each triangle of the view artifact
-    /// (`scripts/tank/edges.py`), a client's alone.
+    /// `<id>.edges.bin` — the sharp edges near each triangle of the view artifact, and the plate it
+    /// belongs to (`scripts/tank/edges.py`), a client's alone.
     Edges,
 }
 

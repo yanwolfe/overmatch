@@ -5,9 +5,8 @@
 //! The tank build works out once how open each spot on and round a tank is (`scripts/tank/openness.py`).
 //! [`lay`] stacks the pictures of every kind this client can show into one 3D texture, and
 //! [`write_table`] tells each frame where the shown tanks stand. The ground, the tanks' surfaces, their
-//! belts, the marks on them and the patch on the Garage's floor bind both, the table at 152 and the
-//! texture at 153, and ask one shader, `assets/shaders/contact.wesl`. It dims what comes from the sky
-//! and never the sun.
+//! belts and the patch on the Garage's floor bind both, the table at 152 and the texture at 153, and ask
+//! one shader, `assets/shaders/contact.wesl`. It dims what comes from the sky and never the sun.
 //!
 //! A tank's record of the table also says how dirty it is (`crate::tank_dirt`), for its surfaces and belts
 //! read it there.

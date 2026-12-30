@@ -2,8 +2,8 @@
 
 **Status:** built: the shared visual library, the material table's visual column, the livery data, one
 generic tank surface material (epic #177), what each part wears (#525), paints to pick from with a
-number on every turret (#562, #553), and dust and mud from driving and paint worn at the edges (#222). Later stages are listed at
-the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behind this doc:
+number on every turret (#562, #553), and what driving, use, sun and rain leave on it (#222). Later stages are
+listed at the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research behind this doc:
 `.agents/scratch/tank-texturing/scout-2026-10-30.md` (survey, pipeline constraints) and
 `.agents/scratch/tank-texturing/tiger-materials-2026-10-30.md` (what the fixture tank's parts were).
 
@@ -28,7 +28,7 @@ the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. Research b
   3. paint: one colour and a sheen;
   4. camouflage: one shared pattern plus a palette;
   5. markings: the number on the turret;
-  6. wear and dirt.
+  6. weather, wear and dirt, in this order.
 
   Everything above the visual is data. Blender sets only the materials and, later, an unwrap.
 - **Era-agnostic.** The library and the material list serve any era and any tank. The Tiger is the
@@ -78,19 +78,19 @@ The two interior rows take paint because their visual does. Nothing draws them t
 so the livery reaches them only in principle. If an interior ever shows (a launched turret's open
 ring), the honest fix is an interior livery, not a second copy of a visual.
 
-**Cast Mild is worn by no mesh yet, Track Steel by spare shoes alone.** Each carries its handbook
+**Cast Mild is worn by no mesh yet, Track Steel by spare shoes and the tracks a round meets.** Each carries its handbook
 facts; neither factor is a tuned fit. Cast Mild's factor is Mild Sheet's declared 800 on purpose: the
 machinery castings this row will take over (sprockets, idlers) are in `MildSteel` today, so moving
 them changes nothing ballistic until a law reads the facts (`balance-lives-in-data`: a declared factor
 far from its facts' strength ratio, ≈ 385 DERIVED here, is a missing factor of the law, not a number
-to tune). Track Steel's factor is UNKNOWN, carried at the same 800; the track links are not ballistic
-volumes today.
+to tune). Track Steel's factor is UNKNOWN, carried at the same 800, and it is what a round pays in a
+track.
 
 ## 3. The visual library
 
 `assets/materials/visuals.ron`, view-only (the dedicated server never reads it). Maps live in
-`assets/materials/visuals/<visual>/<visual>_{diff,nor_gl,arm}.ktx2`, 1024², UASTC 4×4 + zstd with a
-full mip chain, cut by `scripts/encode-visuals-ktx2.sh` (the terrain's codec policy; loose KTX2
+`assets/materials/visuals/<visual>/<visual>_{nor_gl,diff,arm}.ktx2`, of which a visual that takes paint has
+the first alone; 1024², UASTC 4×4 + zstd with a full mip chain, cut by `scripts/encode-visuals-ktx2.sh` (the terrain's codec policy; loose KTX2
 outside the glb, the terrain's way, because the glb door accepts no texture outside the glTF slots,
 scout §1.4). Each folder's `cc.txt` names the source.
 
@@ -113,9 +113,9 @@ instead of patches, round a pith beside the piece, its fibres along the piece's 
 
 ambientCG publishes no real-world size, so those repeats are ASSUMED. Memory, DERIVED: a 1024² map
 transcodes to 1 B/texel (BC7 or ASTC 4×4), +⅓ for mips ≈ 1.33 MiB, paid once per map in use,
-whatever the number of tanks. A visual that takes paint loads its normal and ARM maps (≈ 2.7 MiB):
-paint covers its albedo, which never loads (§7). One that does not loads all three (≈ 4 MiB). The
-fixture tank wears three painted visuals (rolled, cast, machined): ≈ 8 MiB. The marks (§5) are four
+whatever the number of tanks. A visual that takes paint is its normal map (≈ 1.3 MiB), for paint covers the
+rest of it (§7); one that does not has all three (≈ 4 MiB). The fixture tank wears three painted visuals
+(rolled, cast, machined): ≈ 4 MiB. The marks (§5) are four
 layers, ≈ 5.3 MiB, and the noise ≈ 9.1 MiB, each once for every tank.
 
 ## 4. Worked example: the Tiger I
@@ -163,6 +163,7 @@ the file, so no paint and no number reaches the simulation.
   of a tank may wear any of them. Another paint is a data edit: no code and no asset change.
 - `unpatterned`, the parts of this tank no pattern is sprayed on, whatever the paint.
 - `number`, where the number stands on both sides of the turret, in whose hand and which colours.
+- `weathered`, how much sun and rain have left on its paint, 0 new to 1 all there is.
 - `worn`, how worn its paint is where hands and boots go, 0 new to 1 years in the field, and `primer`, the
   colour under it.
 - `dirt`, what the tank carries before it has driven anywhere: the soil's colour, dry and wet, and how much
@@ -196,13 +197,46 @@ hull's, the turret's, or one of its own on either. The shader finds the tank's r
 and lean already worked out. So tanks of a kind share their materials whatever they wear, a pick writes
 one record, and the shader decides nothing. A material per paint was the alternative: up to twice the
 materials for each paint worn, tanks of one kind no longer drawn together, and a second dress for a
-repaint. DERIVED: 160 bytes a tank, 10 KB for all slots, written only when a tank appears or its paint
+repaint. DERIVED: 208 bytes a tank, 13 KB for all slots, written only when a tank appears or its paint
 changes.
 
 **The number is thrown on straight from the side**, on what stands in the turret's own frame and faces
 the side it lies on: the mantlet and the inside of the wall get none. A livery whose number no one
 painted part of the turret can hold is refused as the view file is read. MEASURED on both shipped models,
 both sides: the whole row lies on the bare wall, with no hatch, port, hook or handle under it.
+
+**What sun and rain leave** (`assets/shaders/tank_weather.wesl`, one function from the paint as sprayed to the
+paint as it is). It lies over the number and under all that breaks or covers paint, so bare steel and the hole
+of a shot have none of it.
+
+| Layer | What it is | Follows |
+|---|---|---|
+| plate tones | each plate a little lighter or darker than the next, paler toward its top, darker toward its foot | the plate a triangle belongs to (below), the way the face looks |
+| fading | paler, greyer, duller | how far the face looks up, how open its sky is |
+| grime | the tank's own soil, rubbed in | hollows most, flat tops next, a little all over |
+| rain streaks | pale soil and dark dirt, carried down in threads | walls: how far below its part's top a point lies, and across the way it faces |
+| pale edges | thin paint, dried first | the edge lists (below), wider with the pixel so that they hold past 30 m |
+
+- **How much** of each is one file for all tanks (`assets/materials/weather.ron`), times the tank's one number,
+  `weathered`. The plate tones and the pale edges leave that number out: they come from the spray gun, not
+  from age.
+- **Where a part rests** is what every layer reads: the row of a part (§7) holds its way to the frame of the
+  hull, or of the turret it rides, every part at rest, and the box it fills there. So a raised gun keeps its
+  streaks, and the open sky is read as it was baked, once for all layers and the dirt.
+- **What a plate is** the build says (`scripts/tank/plates.py`), by the plate and not by the mesh: flat faces of
+  one material that touch in one plane are one, a bevel belongs to the plate it is cut from, a small piece is
+  one fitting (a bolt, a hinge, a grip), somewhat lighter and with half the pale edge. The table of edges holds
+  a number a triangle, read with its list, and 16 bytes a plate: how high it reaches, its tone, its size.
+  MEASURED: 2 465 plates on the Tiger, 1 842 on the T-34, counted once for each mesh they run over.
+- **What turns** has met every side of its turn: it takes one constant for its sky, no plate tones, no streaks
+  and no pale edges.
+- **One noise for all:** three reads, over a metre, a hand and a fingertip, that the worn edges break up by
+  too. Streaks add three of their own, on walls alone.
+- **Turned down:** joining plates whatever they are made of, by which a cast hatch melts into its rolled roof
+  and the boxes nobody draws glue the deck together; a picture of streaks a plate, which needs an unwrap; a
+  record a moving part, found by a table of its own, where the row a pixel has already read has room; and a
+  streak followed up its wall to the part's top by the slope at the pixel, which is right on straight walls
+  and turns to spots on a drum that lies on its side.
 
 **Where the paint is worn.** `assets/<tank>/<tank>.wear.ron` says how often each part is handled, a lid's
 grip at every mounting and a side plate hardly ever; the livery says how worn the tank is; the shader
@@ -214,8 +248,8 @@ the visual library). Two pieces do it, so that whatever else takes paint off loo
 - **How near the edge is** comes from the model. The build lists, for each triangle of each shape, the sharp
   edges nearest somewhere on it (`<tank>.edges.bin`, `scripts/tank/edges.py`): outward ones of 28 degrees and
   more, within 25 mm, as ends on a grid of their own mesh. The shader knows its triangle by number and takes
-  the least of their distances. MEASURED: 1.8 and 1.9 MB for the two tanks; half the lists hold two edges
-  or fewer.
+  the least of their distances. MEASURED: 2.5 MB for each of the two tanks, a fifth of it the plates; half
+  the lists hold two edges or fewer.
   Far shapes have lists of their own, since their edges lie elsewhere by up to 46 mm.
 - **Turned down:** curvature baked to a picture, which needs an unwrap and is blurred at the 5 mm a rubbed edge
   is wide; and distances written into the corners of the mesh, which cost 81 % more corners.
@@ -242,7 +276,8 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   rain wets, which says how the ground is drawn. Wet mud is as dark as water makes its own soil
   (`dust.damp_albedo`).
 - **Where it lies** follows from the place, with nothing baked for it: how near the belts are, how high it
-  stands, how far it looks up, and how open its sky is (the contact shade's own pictures). The belt is
+  stands, how far it looks up, and how open its sky is (the contact shade's own pictures), all of it with the
+  part at rest, so dirt stays on a gun that rises and a lid that opens. The belt is
   its line at rest, cut to its few corners that say most (`tank_dirt::CORNERS`).
 - **What turns has no up and no down.** A wheel's dirt goes by the distance from its hub, muddy at the rim
   and cleaner inside, a raised wheel's like the others, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
@@ -270,8 +305,7 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   material (`geometry_lod`).
 - **Loading.** The marks and the maps of every kind a client can show are asked for at startup and
   are among what the loading screen waits for: bevy draws nothing of a material whose images are not
-  yet on the GPU, and the swap happens the frame the view lands. A painted visual never loads its
-  pack's albedo: paint covers it whole.
+  yet on the GPU, and the swap happens the frame the view lands.
 - **Projection.** The plates' UVs are collapsed (scout §1.2), so the shader projects triplanar,
   never through UVs. The projection frame is the vehicle's **rest frame up to the nearest moving
   part**: each primitive's mesh-local position through its node chain, stopping below the first node
@@ -283,22 +317,60 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **One face.** Every part is a closed solid, so its back faces are never drawn; the exporter refuses
   a part whose material draws them (`L1.BACK_FACES`).
 - **Layers.** A visual that takes paint: the colour of the paint the tank wears, matte by its sheen,
-  metallic 0, the camouflage mixed over it by the pattern's coverage, and the number over both, as matte
-  as the paint; the visual's normal and AO still show through.
+  metallic 0, the camouflage mixed over it by the pattern's coverage, the number over both, as matte
+  as the paint, and the weather over all three (§5); the visual's relief still shows through.
   A visual that does not: its own albedo, roughness and metallic. The tank's dirt (§6) lies over either.
   The camouflage leaves alone what
   turns with the running gear and the parts the livery names (`unpatterned`), each with what hangs
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.
-- **Cost.** Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 2 maps
-  under paint (normal, ARM) plus 1 pattern, or 3 maps without paint; an edge blending two projections
+- **Cost.** Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 1 map
+  under paint (its relief) plus 1 pattern, or 3 maps without paint; an edge blending two projections
   reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under
-  patches, 3 on bare wood. Dirt adds 2 of the noise, and 1 of the open sky on the body; a tank without any
-  asks for none. Worn paint adds 2 of the noise and, from buffers, the edges a triangle lists.
+  patches, 3 on bare wood. Paint adds 3 of the noise, which the weather and the worn edges share, 1 of the open
+  sky, and 3 of the noise where rain streaks run; and from buffers the triangle's row, its plate and, up to
+  60 mm a pixel, the edges it lists. Dirt adds 2 of the noise, and takes the sky the paint has read; a tank
+  without any asks for none.
+- **What to leave out first** on a card that cannot hold its frame rate: the rain streaks. Upper bounds, DERIVED
+  for a GTX 1650 on LOW with tanks over 30 % of the picture, none timed: streaks 0.09 ms; fading, grime and
+  pale edges 0.18 ms together, which the worn edges then get for nothing; plate tones 0.03 ms.
 
-## 8. Not built yet
+## 8. What rounds leave
 
-- **Zimmerit,** the stack's layer 2, **and wear at a place** (soot and fuel where they come out, a sill or a
-  step inside a part): layer 6 has what is worn along edges.
+The visual layer of the game's damage model (`src/tank_surface/hits.rs`, `assets/shaders/tank_hits.wesl`; what
+each kind of mark looks like, `assets/vfx/hull_marks.ron`). The record is the server's: up to 50 marks a
+tank, each a place on a part, the shot's way, the face's, the calibre and what the struck steel looks like
+bare. The view draws them from that alone, so whoever joins late sees what the others see.
+
+- **In the surface, not on it.** The tank's own shader cuts the mark, in the rest frame the paint lies in.
+  So a mark bends with a curved plate and is in its tank's shade, dirt and light like all that lies beside it.
+  Turned down: pictures laid on the plate, one draw and nine sets of maps, which hung in the air off a curved
+  plate, were lit apart from it and had no true depth; and moving the mesh, which the plates are too coarse
+  for.
+- **Depth without a mesh.** The eye's ray is followed from the plate to the bowl or the wall of the hole, both
+  of one formula, so no steps show at any angle. Where marks overlap, the deepest counts.
+- **The struck face alone.** What stands before it, a bolt, a strip or the saw, keeps its own face: the thinnest
+  fitting on either tank stands 5 mm off its plate (MEASURED on their models), and there a mark has ended.
+  Behind the struck plane it goes on for 4 cm, as far as a curved plate falls away under one. A road wheel's
+  far shape lies up to 13 mm (Tiger) and 46 mm (T-34-85) off its near one, by the certificate, and is given that
+  much more on both sides.
+- **The angle makes the shape.** A shot straight in leaves a round mark; a flat one a long one, shallower, its
+  lip and its thrown metal ahead of it. How far the paint breaks has a part that does not grow with the
+  calibre, since paint is a film.
+- **Paint gives way as it does to wear** (`tank_stripped.wesl`): bright steel within, primer at the broken
+  edge. The dirt is shaken off round it. Steel does not dull with time: the record holds none, and steel does
+  not rust within a match.
+- **What a pixel costs.** What moves as one is cut into cells of 25 cm, and a table a tank says which marks
+  reach into each. A pixel far from every mark reads one number; one near a mark works out that mark, and
+  asks the noise twice, thrice inside it and in the metal thrown round it. DERIVED: 13.8 KB a tank, 0.9 MB for all slots, of which a new mark sends
+  its own tank's part.
+- **Not marked:** wood, which has a frame of its own, and the belts. Seen by no one yet, for no wooden part is
+  armour.
+
+## 9. Not built yet
+
+- **Zimmerit,** the stack's layer 2.
+- **The rest of layer 6,** approved on a page of both tanks: a wash along the plates' seams, soot, fuel and
+  rust where they come out, polished steel where boots go, and dried mud.
 - **Other markings:** crosses, stars, unit signs. And the Garage's icon of a tank, which shows its first
   paint.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene

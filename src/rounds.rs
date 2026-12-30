@@ -1246,14 +1246,14 @@ pub(crate) mod tests {
     /// A reference steel, one burst core worn by no volume, `"Fixture core"`, and one hard
     /// substance that is a burst core too, `"Fixture hard core"`: fixture data.
     const FIXTURE_SUBSTANCES: &str = r#"(substances: {
-        "GunSteel": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))),
+        "GunSteel": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))),
             debris_half_angle_deg: (26.2, Fixture("x")), facts: Some((
                 density: (7800.0, Fixture("x")), flow_strength: (1.18e9, Fixture("x")),
                 youngs_modulus: (190.0e9, Fixture("x")), poisson_ratio: (0.29, Fixture("x"))))),
         "Fixture core": Unworn(burst: Some((density: (1650.0, Fixture("x")),
             speed_constant_mps: (2680.0, Fixture("x")),
             chemical_energy_j_per_kg: (4.184e6, Fixture("x"))))),
-        "Fixture hard core": Hard(resistance: Effective((200.0, Fixture("x"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))),
+        "Fixture hard core": Hard(resistance: Effective((200.0, Fixture("x"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))),
             debris_half_angle_deg: (26.2, Fixture("x")), facts: None,
             burst: Some((density: (1650.0, Fixture("x")),
                 speed_constant_mps: (2680.0, Fixture("x")),

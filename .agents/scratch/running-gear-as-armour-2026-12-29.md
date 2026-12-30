@@ -96,9 +96,11 @@ a Ferdinand's track and an 85 mm one takes out 0.75 m of it [2]; a T-34 trial sa
 [3]. So the rate is of the right size, and no trial fixes it.
 
 Three rules make it hold:
-- **A crater costs nothing, a hole does.** A round narrower than the shoe is thick that does not go through leaves the
-  pool alone (`VolumeCrossing.perforated` exists). It cuts no section. Without this, 45 to 100 bullets on one shoe of
-  a standing tank would part it.
+- **A hit counts by the depth it cuts.** A link holds by its section, so a round that stops in it doses its energy times
+  the share of the shoe's thickness it went through; one that goes through, all it lost. The walk knows where a round
+  stops. By this a machine gun needs about 230 bullets on one Tiger shoe at 100 m, and an 85 mm explosive shell three
+  hits (DERIVED, `tmp/art/track`). Rejected: "a crater costs nothing" with a limit at the round's width against the
+  shoe's thickness. It made that shell take 41, its nose piece being 0.7 mm too narrow.
 - **Fragments count by their energy**, at steel's rate, not at the crew's burst unit. That unit gives 218 HP a
   direction at any distance (DERIVED), so any burst nearby would throw a track. By energy it is 2 HP.
 - **A hit across two shoes** goes to the shoe under the round's axis (Resolution).
@@ -150,7 +152,7 @@ READ: the T-34-85 has one node, `Spare_Shoes`, on the upper bow plate. No round 
 spare links at all**; its turret racks are a modelling decision first.
 
 **The sheet lists places for the tank's own shoes**, by part and pose. Each is a plate worked out as in section 2,
-with the same pool and the same crater rule. Whether it stands off or lies on is not authored: the walk finds it. On
+with the same pool and the same rule of depth. Whether it stands off or lies on is not authored: the walk finds it. On
 the T-34-85 the gap to the bow plate is about 12 mm (MEASURED on the shape file), so it is a plate standing off.
 - **Hit and not emptied:** it stays, reduced. **Emptied:** it is gone until the tank's next life, one public bit a
   link; the falling piece is the client's. No mend: there is nothing to hang back.

@@ -1,0 +1,121 @@
+# What throws a spall cone? The premise (#617)
+
+The game's damage model, game state only; code on main at 024fe1264. **M** = MEASURED in a replay
+of the walk on the shipped sim meshes (`p617_*.js`, session scratchpad; 4,000 aims at each tank's
+silhouette, written Tiger / T-34-85; geometry only, no round stops), **D** = DERIVED, **A** =
+ASSUMED. A cone throws 32 directions (`spall_cone.ron`; the design doc's 64 is stale).
+
+## 1. Base truths
+
+- **A line is the only fact.** On one line faces pair by identity: its bodies, where each ends,
+  which volumes end there and what lies beyond (softer matter in contact, or air) are exact. A hair
+  of overlap at a seam adds a substance to the body's list, main's key, yet changes no exit's
+  volumes (D, `body_exits`); dropping every layer under 10 µm changed them in 7 of 8,000 aims (M).
+- **The round is its 13 lines.** "A body exit of the disc" is a sum we make, not a thing. One sum
+  serves three readers today (seam, fuze, cone); each mend broke it for another.
+- **A face** is where a line passes from a body into air. Into softer matter in contact nothing
+  flies: the debris is in what the line enters. Main casts 32 directions to find that out, from a
+  point outside that matter for 652 of 1,011 / 678 of 1,053 such cones (M).
+- **The fuze** feels all 13 lines: each line's own body, never a body of the disc.
+- **A player perceives** (a) burst or none: 7,490 HP emitted against a reference cone's 396.5 (D,
+  design doc); (b) a box in contact taking a whole cone or none; (c) a cone into air, where moving
+  the origin a disc radius changes a crew-sized face's dose by 8.5 to 27.6 HP rms of 41 to 340 HP
+  (M, 2 m to 0.5 m) and 32 directions' own sampling error is 8.8 to 10.7 (M); (d) eight pictured
+  fields, one point each. Which lines share a cone is below perception, unless the cone starts where
+  no line left or a share leaves from the wrong wall.
+
+Grouping should move no HP. It gives the picture a point and the casts a budget: resolution, like
+N. It must never state what no line states.
+
+## 2. Three ways
+
+**A. Hand-over at the seam** (least change; the attempt's first commit without its hair rule).
+Main's groups, two edits: the key reads the rear layer's substance, not every substance the body
+crossed; a step's cone is not cast, each member's share goes to the first box that member enters.
+
+**B. Every line throws** (no grouping). Step as A. An exit into air throws 3 directions, the line's
+own strata of a 39-stratum cone, from its own point. Fuze as C.
+
+**C. Lines are facts; a cone is a sum over equal lines.** *Step:* as A. *Fuze:* at each line's body
+exit, plate met is the disc mean of the thickest body each line has left so far in the crossing; the
+first exit to reach the threshold arms, each later one restarts the delay. *Cone into air:* an exit
+has three identities: the volumes that end there, air beyond, and how many more times that line
+leaves the same volumes in the crossing. Lines equal in all three sum into one cone, thrown from the
+exit of the set's central line (nearest the set's mean on the disc, ties to the lower index: a
+function of the set alone), leaving that line's volumes, about the members' mean normal.
+
+| | A | B | C |
+|---|---|---|---|
+| deletes | substance list in the key, cast at a step | `BodyExit`, groups, mean origin | `BodyExit`, front ordinals, mean origin, plate met per group |
+| adds | `Beyond`, uncast rays | strata by line; a fold in record, wire, camera | `Beyond`, uncast rays, `FuzeExit`, central line |
+| casts a shot, mean / p99 / max (M; main 128 / 480 / 896, 157 / 480 / 672) | 115 / 416 / 896, 143 / 416 / 576 | 87 / 231 / 486, 96 / 225 / 369 | 126 / 480 / 928, 154 / 448 / 576 |
+| bound a line exit | 32 | 3 | 32 |
+| camera | today's; an origin can lie in a bore | 29 / 32 line cones a shot (M) for 8 slots | today's, 3.9 / 4.8 cones a shot (M; main 3.7 / 4.6), each on a face; a step shows only where it doses a box |
+| seam | uncast | exact | exact |
+| stepped rear | one cone at the mean, on neither step | each line its step | one cone, on the central line's step |
+| bored barrel | origin off every face, 241 of 241 aims (M) | exact | near-wall cone and for-good cone |
+| two wheels; two arms | one group over both; arms by front ordinal | exact | a cone a wheel; arms counted from the last |
+| plates side by side | two substances: two halves, neither arms | whole face | two cones; fuze reads the whole face |
+| plate over two boxes | each member's box | each line's box | each line's box |
+| spaced pair, 5 cm | two exits, never summed | same | same |
+| grazing line | joins by front ordinal: the wrong wall | its own | joins what it leaves for good |
+| last bit | may put a line out of its group: 1/13 leaves the fuze | compares nothing across lines | may give a line its own cone; fuze unmoved |
+
+Main joins come-back exits with for-good ones in 2,542 of 14,991 / 3,086 of 18,596 cones into air
+(M; A 2,480 / 3,025) and throws 131 / 175 from inside a body it does not leave (M; A 136 / 180):
+every direction ends at its origin (D, `first_solid`), so the cone is gone or lands whole in one
+box. C: none of either, by construction. At 10 to 12.5 µs a direction (M, Mac, `spall_cone.ron`)
+main's mean shot casts 1.3 to 2.0 ms, its worst 9 to 11 ms of a 31.25 ms tick (D): A saves a tenth,
+C nothing, B a third. The share of the host's 2.3 to 4.3 ms is unmeasured.
+
+## 3. Choice: C
+
+**Numbers.** HP hangs on the fuze, the seam and the lost or misplaced share; none needs a body of
+the disc. C's reading arms 19 / 68 aims that main does not, and a crossing earlier in 64 / 113,
+never later or fewer (M; D: a main group holds at most one body a line): half are volumes side by
+side, half one volume in pieces (T-34 turret ring beside the hull side: 67.2, main's best group
+28.1). The attempt armed 9 Tiger aims that no line's single body supports (M). B's exactness into
+air is below perception and costs record, wire and camera a fold; its gain is a third of the casts.
+
+**Lines (A; three landings, in this order).** Step: `walk::Beyond` +18, `field_ends_at_its_origin`
++27, `throw_spall_cone` +8, `picture.rs` −6. Fuze: `FuzeExit` +10, `spall_sources` +20,
+`resolve::Bite` +14, `advance_fuze` ±6, `SpallSource` −8. Cone: `BodyExit` −17, `body_exits` −25
++18, `spall_sources` −60 +55, `exit_coverage` −6 (unread). About +50 net outside tests.
+
+**Tests.** (1) Seam: lines the 16 smallest steps apart; every direction ends at the origin and the
+box beyond takes the cone. Mutant: cast it. (2) A tube with one line through the wall only: each
+origin is bit-equal to a member's exit, no cone holds two exits of one line, that line's share
+leaves with the far cone. Mutants: the mean point; counting from the front. (3) Fuze: two plates
+tiling the face arm as one would; two arms on one line never add. Mutants: a mean per group; a sum
+on a line. (4) The camera's mirror test, its near-plane exclusion gone.
+
+**Recorded shots.** All re-record: origins move from a mean to a line's exit (bits on a flat plate,
+centimetres on a stepped one). s6 loses its step cone (2 lines into rubber, no box; M). s10 keeps
+two cones, dealt anew: 10 near-wall exits with 3 for-good ones, then 10; now 10, then 13 (M). A
+burst lies up to r·tan(incidence) further on, the delay running from the last line's exit (D: 20 mm
+at 25°, 76 mm at 60°). s15 on s6's line reads 33.4 of 35 at the wheels (M; main 17.9, the attempt
+35.2), too near to hold a verdict: it takes the attempt's line, 25.0 and 25.0 (M).
+
+**Wrong if.** (1) The fuze blends bodies met by different lines in one crossing, never two on one
+line: bursts behind thin parts side by side that read wrong in play would say a body of the disc
+exists. (2) A hit must cost a third less: B. (3) An eye wants a gash along a plate as more than one
+cone: the farthest member lies 0.65 / 0.51 m from the origin at p99 (M; median 54 / 58 mm), as in
+main. (4) The replay stops no round: the first landing's recorded shots are the check.
+
+## 4. The attempt (4715b630b)
+
+Keep: from 51d250fe6 `walk::Beyond`, `field_ends_at_its_origin` and its use in `throw_spall_cone`,
+the test `every_fragment_at_a_seam_starts_in_the_body_beyond`, the mirror test's lost exclusion;
+from 3a267082a the deletion of `exit_coverage`; from 4715b630b s15's line. Throw away:
+`Layer::sliver` and `hair` (a line's identities need no tolerance), the substance-and-ordinal key,
+`one_face`, `along_face`, `clusters` over exits, `BodyExit::cones`, the body-whole plate met,
+`associated`, and their walk tests, records and doc text.
+
+Owner's to decide: nothing before landing; the fuze's wider reading is a law change to judge in play.
+
+## Decided by the orchestrator, the same day
+
+C, in its three landings on one lane from main, handed over together: three commits, the recorded shots made
+again once, at the end, and compared once after the first commit (paper, "Wrong if" 4). The fuze's wider reading
+goes in and is named in the hand-over with the aims it moves, not asked beforehand. If a reader finds a fault in the
+premise itself again, it stops there and goes to the owner; it is not mended a fourth time.

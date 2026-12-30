@@ -28,6 +28,7 @@ use crate::kind::words::{Layer, Spot};
 use crate::kind::{Kind, folder_file};
 use crate::render_policy::VisualScope;
 use crate::spec::{Feed, ShellPlace};
+use crate::tank::proxy_of;
 use crate::track::link_view::view_document;
 use crate::warm_up;
 
@@ -185,7 +186,8 @@ impl Inside {
                 "{glb} was made for another model: {node:?} stands elsewhere in the tank's own"
             ));
         }
-        let (outside, inside) = (drawn(&model, &default()), drawn(&document, &default()));
+        let (mut outside, inside) = (drawn(&model, &default()), drawn(&document, &default()));
+        outside.retain(|node| years.iter().all(|kind| proxy_of(kind, node).is_none()));
         if let Some(node) = (written.replaced.iter()).find(|&node| !outside.contains(&**node)) {
             refuse(format!("replaced: the tank's model draws no {node:?}"));
         }
@@ -219,7 +221,8 @@ impl Inside {
             told.extend(spots.keys().map(|&node| node.to_owned()));
             let apart: HashSet<&str> = sheet.own_material_nodes().collect();
             let wordless = (drawn(&model, &kind.parts().lacks).into_iter())
-                .filter(|&node| !apart.contains(node) && !written.replaced.contains(node))
+                .filter(|&node| outside.contains(node) && !apart.contains(node))
+                .filter(|&node| !written.replaced.contains(node))
                 .chain(sheet.track.shoes.iter().map(|shoe| &*shoe.node))
                 .find(|node| !spots.contains_key(node));
             if let Some(node) = wordless {

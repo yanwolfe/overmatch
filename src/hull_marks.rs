@@ -21,8 +21,7 @@
 //!
 //! The authority builds each mark with the [`MarkBuilder`] and records it: the single-player
 //! composition through [`plugin`], the dedicated server through `net::hull_marks`, which also sends
-//! it. The view — decals, textures, what changed since the last frame — is `vfx::hull_marks`,
-//! mounted by every windowed composition.
+//! it. The view is the tank's own surface (`tank_surface::hits`), in every composition that shows tanks.
 
 pub(crate) mod demo;
 
@@ -34,39 +33,107 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::ballistics::{ShellStrike, Verdict};
+use crate::provenance::Sourced;
 use crate::tank::SimParts;
+use crate::tank::belt::TrackBelt;
+use crate::tank_surface::{positive, share};
 
-/// Resolution: bound per-vehicle record storage and decal work to the owner's about-50 budget.
+/// Resolution: bound per-vehicle record storage and drawing to the owner's about-50 budget.
 pub(crate) const MARK_CAP: usize = 50;
 
-fn stretch_from_ron(text: &str) -> Result<f32, String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Look {
-        max_stretch: crate::provenance::Sourced<f32>,
-    }
-    let look: Look = ron::from_str(text).map_err(|err| {
-        format!("max_stretch: {err}; author (ratio, Taste(\"appearance reason\"))")
-    })?;
-    let stretch = look.max_stretch.0;
-    if !stretch.is_finite() || stretch < 1.0 {
-        return Err(
-            "max_stretch must be finite and at least one; author a grazing-mark stretch ratio"
-                .to_string(),
-        );
-    }
-    Ok(stretch)
+const LOOK: &str = "assets/vfx/hull_marks.ron";
+
+/// What a mark of each kind looks like. The record reads `max_stretch`, the shader all of it
+/// (`tank_surface::hits`). Lengths without a unit are in half calibres.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MarkLook {
+    max_stretch: Sourced<f32>,
+    /// How much farther than its share of the mark the paint breaks, m.
+    pub(crate) film_m: Sourced<f32>,
+    /// How far behind the struck plane a surface still shows the mark, m.
+    pub(crate) lift_m: Sourced<f32>,
+    /// How far before the struck plane a surface shows none of it, m.
+    pub(crate) stands_m: Sourced<f32>,
+    pub(crate) scratch: Bowl,
+    pub(crate) dent: Bowl,
+    pub(crate) hole: Rim,
 }
 
-/// The game's damage-model view's grazing-mark Taste, admitted before recording or drawing.
-pub(crate) fn max_stretch() -> f32 {
-    static STRETCH: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| {
-        crate::provenance::shipped("assets/vfx/hull_marks.ron", || {
-            stretch_from_ron(include_str!("../assets/vfx/hull_marks.ron"))
+/// A mark pressed into the metal.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Bowl {
+    pub(crate) rim: Rim,
+    pub(crate) deep: Sourced<f32>,
+    /// The share of its depth that the flattest shot loses.
+    pub(crate) shallows: Sourced<f32>,
+}
+
+/// A mark's outline and what lies round it.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Rim {
+    /// Half its width.
+    pub(crate) width: Sourced<f32>,
+    /// Its length in its widths, of a shot straight in.
+    pub(crate) length: Sourced<f32>,
+    /// The share of the [`stretch`] its length takes.
+    pub(crate) follows: Sourced<f32>,
+    /// How high the metal stands up round it.
+    pub(crate) lip: Sourced<f32>,
+    /// How far out the paint is broken, its own size 1.
+    pub(crate) bared: Sourced<f32>,
+    /// How far past it metal is thrown.
+    pub(crate) thrown: Sourced<f32>,
+}
+
+impl Rim {
+    fn check(&self, kind: &str) -> Result<(), String> {
+        for (field, value) in [
+            ("width", &self.width),
+            ("length", &self.length),
+            ("lip", &self.lip),
+            ("bared", &self.bared),
+            ("thrown", &self.thrown),
+        ] {
+            positive(&format!("{kind}.{field}"), value.0)?;
+        }
+        share(&format!("{kind}.follows"), self.follows.0).map(drop)
+    }
+}
+
+impl MarkLook {
+    fn parse(text: &str) -> Result<Self, String> {
+        let look: Self = ron::from_str(text).map_err(|error| error.to_string())?;
+        if !look.max_stretch.0.is_finite() || look.max_stretch.0 < 1.0 {
+            return Err(
+                "max_stretch must be finite and at least one; author a grazing-mark stretch ratio"
+                    .to_owned(),
+            );
+        }
+        positive("film_m", look.film_m.0)?;
+        positive("lift_m", look.lift_m.0)?;
+        positive("stands_m", look.stands_m.0)?;
+        look.hole.check("hole")?;
+        for (kind, bowl) in [("scratch", &look.scratch), ("dent", &look.dent)] {
+            bowl.rim.check(kind)?;
+            positive(&format!("{kind}.deep"), bowl.deep.0)?;
+            share(&format!("{kind}.shallows"), bowl.shallows.0)?;
+        }
+        Ok(look)
+    }
+}
+
+/// The shipped look, admitted before a mark is recorded or drawn.
+pub(crate) fn look() -> &'static MarkLook {
+    static SHIPPED: std::sync::LazyLock<MarkLook> = std::sync::LazyLock::new(|| {
+        crate::provenance::shipped(LOOK, || {
+            MarkLook::parse(include_str!("../assets/vfx/hull_marks.ron"))
         })
-        .unwrap_or_else(|err| panic!("assets/vfx/hull_marks.ron: {err}"))
+        .unwrap_or_else(|error| panic!("{error}"))
     });
-    *STRETCH
+    &SHIPPED
 }
 
 /// Which mark a strike leaves.
@@ -74,14 +141,14 @@ pub(crate) fn max_stretch() -> f32 {
 pub(crate) enum MarkKind {
     /// A gouge along the bounce.
     Scratch,
-    /// A bowl with crazed paint, no core.
+    /// A bowl where the armour stopped the round.
     Dent,
-    /// A dark core, a lip and an exposed-substrate ring.
+    /// The way in, which goes on along the shot.
     Hole,
 }
 
 impl MarkKind {
-    /// Every kind, in declaration order.
+    #[cfg(test)]
     pub(crate) const ALL: [Self; 3] = [Self::Scratch, Self::Dent, Self::Hole];
 
     /// The mark a strike leaves, from its public verdict at the face alone, so every observer's
@@ -103,10 +170,10 @@ impl MarkKind {
 
 /// How far a mark stretches along the shot's in-plane direction: 1 / cos θ, θ the obliquity
 /// between the round's travel `along` and the face normal `normal` (both unit), clamped at
-/// [`max_stretch`] — which also answers a travel parallel to the face, where 1 / cos θ has no
+/// [`MarkLook::max_stretch`] — which also answers a travel parallel to the face, where 1 / cos θ has no
 /// value.
 pub(crate) fn stretch(along: Vec3, normal: Vec3) -> f32 {
-    let max = max_stretch();
+    let max = look().max_stretch.0;
     let cos = along.dot(normal).abs();
     if cos * max <= 1.0 { max } else { 1.0 / cos }
 }
@@ -115,9 +182,13 @@ pub(crate) fn stretch(along: Vec3, normal: Vec3) -> f32 {
 /// strike square to the face has none, and its mark is round; any direction on the face is
 /// returned then.
 pub(crate) fn in_plane(along: Vec3, normal: Vec3) -> Vec3 {
-    (along - normal * along.dot(normal))
-        .try_normalize()
-        .unwrap_or_else(|| normal.any_orthonormal_vector())
+    /// Resolution: what is left of a shorter component is rounding, and may point out of the face.
+    const SQUARE: f32 = 1e-3;
+    let across = along - normal * along.dot(normal);
+    if across.length() < SQUARE {
+        return normal.any_orthonormal_vector();
+    }
+    across.normalize()
 }
 
 /// The game's damage-model view: an exact, finite positive calibre in metres. The bits give
@@ -200,7 +271,7 @@ impl PackedDirection {
 }
 
 /// One mark, packed for the wire. Positions are in the struck part's frame, so the mark rides the
-/// part; the view re-derives everything else (size, stretch, roll, material) from these fields.
+/// part; the view derives everything else (its shape, its size, how far the paint breaks) from these fields.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HullMark {
     pub(crate) feedback: crate::substances::SurfaceFeedback,
@@ -216,8 +287,7 @@ pub(crate) struct HullMark {
     pub(crate) normal: PackedDirection,
     /// The round's exact calibre, metres; no presentation-size ceiling or invented minimum.
     pub(crate) caliber: MarkCaliber,
-    /// Hashed from the shot and the strike's ordinal in it; the view takes the mark's roll and
-    /// texture variant from it.
+    /// Hashed from the shot and the strike's ordinal in it; the view takes the mark's outline from it.
     pub(crate) seed: u16,
 }
 
@@ -322,6 +392,7 @@ impl HullMarks {
     }
 
     /// Marks ever recorded on this vehicle, the dropped included.
+    #[cfg(test)]
     pub(crate) fn recorded(&self) -> u32 {
         self.recorded
     }
@@ -338,24 +409,18 @@ impl HullMarks {
     }
 }
 
-/// The index [`HullMark::part`] gives the part named `name`: its place among `parts`' names,
-/// sorted. `None` for a name the table does not hold, or past `u16`.
-pub(crate) fn part_index(parts: &SimParts, name: &str) -> Option<u16> {
+/// The names of `parts` in [`HullMark::part`] order: sorted.
+pub(crate) fn names_in_index_order(parts: &SimParts) -> Vec<&str> {
     let mut names: Vec<&str> = parts.0.keys().map(String::as_str).collect();
     names.sort_unstable();
-    let index = names.binary_search(&name).ok()?;
-    u16::try_from(index).ok()
+    names
 }
 
-/// The part entities in [`HullMark::part`] order: `parts` sorted by name.
-pub(crate) fn parts_in_index_order(parts: &SimParts) -> Vec<Entity> {
-    let mut named: Vec<(&str, Entity)> = parts
-        .0
-        .iter()
-        .map(|(name, &entity)| (name.as_str(), entity))
-        .collect();
-    named.sort_unstable_by_key(|&(name, _)| name);
-    named.into_iter().map(|(_, entity)| entity).collect()
+/// The index [`HullMark::part`] gives the part named `name`. `None` for a name the table does not hold, or
+/// past `u16`.
+pub(crate) fn part_index(parts: &SimParts, name: &str) -> Option<u16> {
+    let index = names_in_index_order(parts).binary_search(&name).ok()?;
+    u16::try_from(index).ok()
 }
 
 /// Everything the authority reads to turn a [`ShellStrike`] into a [`HullMark`]: the part the
@@ -367,16 +432,20 @@ pub(crate) struct MarkBuilder<'w, 's> {
     locals: Query<'w, 's, &'static Transform>,
     names: Query<'w, 's, &'static Name>,
     roots: Query<'w, 's, &'static SimParts, With<HullMarks>>,
+    belts: Query<'w, 's, (), With<TrackBelt>>,
 }
 
 impl MarkBuilder<'_, '_> {
     /// The vehicle root a strike marks, and its mark. `None` when the verdict leaves no mark or
-    /// the face is no part of a tank: the environment's, a turret's thrown clear of its hull, or a
-    /// tank's that has left the world. Packing failure violates the bake's coordinate bound or the
-    /// resolved direction invariants and is a bug.
+    /// the face keeps none: the environment's, a [`TrackBelt`]'s, a turret's thrown clear of its
+    /// hull, or a tank's that has left the world. Packing failure violates the bake's coordinate
+    /// bound or the resolved direction invariants and is a bug.
     pub(crate) fn mark(&self, strike: &ShellStrike) -> Option<(Entity, HullMark)> {
         let kind = MarkKind::of(strike.verdict)?;
         let struck = strike.struck?; // The environment keeps no hull record.
+        if self.belts.contains(struck.volume) {
+            return None;
+        }
         let root = struck.tank;
         let parts = match self.roots.get(root) {
             Ok(parts) => parts,
@@ -447,7 +516,7 @@ fn seed(strike: &ShellStrike) -> u16 {
 /// The recorder of an authority with no clients: each strike's mark is written to the struck root's
 /// record.
 pub(crate) fn plugin(app: &mut App) {
-    max_stretch();
+    look();
     app.add_observer(record);
 }
 
@@ -473,26 +542,28 @@ pub(crate) mod tests {
         ballistics::{StruckFace, StruckVolume},
     };
 
-    /// The game's damage-model view refuses a missing provenance, nonfinite or shrinking
-    /// grazing clamp before play. The law and record both rely on a finite ratio at least one.
+    /// A LOOK NO SHADER CAN DRAW IS REFUSED BEFORE PLAY, naming the field. The record compares marks by
+    /// the stretch and the shader divides by every length, so one that is missing, not a number or not
+    /// positive would drop the wrong mark or paint a tank with holes in the light.
     #[test]
-    fn the_mark_stretch_taste_is_required_and_admitted_before_play() {
-        assert_eq!(
-            stretch_from_ron(r#"(max_stretch: (4.0, Fixture("fixture")))"#),
-            Ok(4.0)
-        );
-        for text in [
-            "(max_stretch: 4.0)",
-            "(max_stretch: (0.5, Fixture(\"fixture\")))",
-            "(max_stretch: (NaN, Fixture(\"fixture\")))",
-            "(max_stretch: (inf, Fixture(\"fixture\")))",
+    fn a_look_the_marks_cannot_be_drawn_by_is_refused_by_name() {
+        let shipped = include_str!("../assets/vfx/hull_marks.ron");
+        assert!(MarkLook::parse(shipped).is_ok());
+        for (field, was, now) in [
+            ("max_stretch", "max_stretch: (4.0", "max_stretch: (0.5"),
+            ("max_stretch", "max_stretch: (4.0", "max_stretch: (NaN"),
+            ("film_m", "film_m: (0.005", "film_m: (inf"),
+            ("hole.width", "width: (1.04", "width: (0.0"),
+            ("dent.deep", "deep: (0.55", "deep: (-0.55"),
+            ("scratch.shallows", "shallows: (0.45", "shallows: (1.45"),
         ] {
-            let error = stretch_from_ron(text).unwrap_err();
-            assert!(error.contains("max_stretch"), "{error}");
+            assert_eq!(shipped.matches(was).count(), 1, "{was}");
+            let error = MarkLook::parse(&shipped.replace(was, now)).expect_err(now);
+            assert!(error.contains(field), "{error}");
         }
     }
 
-    /// The decal reader needs the authored physical size, including values beyond a byte of
+    /// The view needs the authored physical size, including values beyond a byte of
     /// millimetres. Serde must also refuse nonpositive or nonfinite network values at its edge.
     #[test]
     fn mark_calibre_round_trips_without_saturation_and_refuses_invalid_input() {
@@ -532,8 +603,6 @@ pub(crate) mod tests {
     /// mixed-substance node's is.
     pub(crate) struct Fixture {
         pub(crate) root: Entity,
-        pub(crate) turret: Entity,
-        pub(crate) plate: Entity,
         pub(crate) collider: Entity,
     }
 
@@ -577,12 +646,7 @@ pub(crate) mod tests {
                 .map(|(name, entity)| (name.to_owned(), entity))
                 .collect();
         world.entity_mut(root).insert(SimParts(parts));
-        Fixture {
-            root,
-            turret,
-            plate,
-            collider,
-        }
+        Fixture { root, collider }
     }
 
     impl Fixture {
@@ -634,7 +698,7 @@ pub(crate) mod tests {
         assert_eq!(MarkKind::of(Verdict::Struck), None);
     }
 
-    /// A mark stretches by 1 / cos θ along the shot, and never past [`max_stretch`] — including a
+    /// A mark stretches by 1 / cos θ along the shot, and never past [`MarkLook::max_stretch`] — including a
     /// travel parallel to the face, where 1 / cos θ has no value. The view sizes every mark by it;
     /// a mutant that drops the clamp smears a grazing mark metres down the plate (or divides by
     /// zero), one that inverts it shrinks the oblique marks.
@@ -647,21 +711,23 @@ pub(crate) mod tests {
         };
         assert!((at(0.0) - 1.0).abs() < 1e-6, "square on: round");
         assert!(
-            (at(60.0) - 2.0_f32.min(max_stretch())).abs() < 1e-4,
+            (at(60.0) - 2.0_f32.min(look().max_stretch.0)).abs() < 1e-4,
             "{}",
             at(60.0)
         );
-        assert!((at(75.0) - (1.0 / 75f32.to_radians().cos()).min(max_stretch())).abs() < 1e-4);
+        assert!(
+            (at(75.0) - (1.0 / 75f32.to_radians().cos()).min(look().max_stretch.0)).abs() < 1e-4
+        );
         assert_eq!(
             stretch(Vec3::X, normal),
-            max_stretch(),
+            look().max_stretch.0,
             "a travel along the face"
         );
         let mut last = 0.0;
         for degrees in 0..=90 {
             let value = at(degrees as f32);
             assert!(
-                value >= last && value <= max_stretch(),
+                value >= last && value <= look().max_stretch.0,
                 "{degrees}°: {value}"
             );
             last = value;
@@ -669,8 +735,7 @@ pub(crate) mod tests {
     }
 
     /// Past [`MARK_CAP`], equal-footprint marks evict the oldest, and serials keep counting, so a
-    /// mark keeps its serial for as long as it is held. The view keys its decals on that serial:
-    /// a mutant that drops the newest, or that renumbers the held marks from zero, leaves a client
+    /// mark keeps its serial for as long as it is held. A mutant that drops the newest leaves a client
     /// drawing marks the server no longer holds.
     #[test]
     fn the_cap_drops_the_oldest() {
@@ -714,6 +779,24 @@ pub(crate) mod tests {
             );
         }
         assert!(record.iter().any(|(_, mark)| mark.caliber() == 0.0079));
+    }
+
+    /// A strike on a [`TrackBelt`] leaves no mark, and the authority that asks for one runs on:
+    /// taken for a part's, its volume is found among no tank's parts.
+    #[test]
+    fn a_strike_on_a_track_leaves_no_mark() {
+        let mut world = World::new();
+        let fixture = fixture_in(&mut world);
+        let volume = world.spawn((TrackBelt, ChildOf(fixture.root))).id();
+        let struck = StruckVolume {
+            volume,
+            ..fixture.struck(Vec3::ZERO)
+        };
+        let hit = strike(Some(struck), Verdict::Through);
+        let built = world
+            .run_system_once(move |builder: MarkBuilder| builder.mark(&hit))
+            .unwrap();
+        assert_eq!(built, None);
     }
 
     /// A strike's contact in the struck volume's frame is recorded in the frame of the PART the

@@ -10,12 +10,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{ShaderType, encase};
 use bevy::render::storage::ShaderBuffer;
 
+use super::weather::{Strengths, Weather};
 use crate::CombatantId;
 use crate::kind::Kind;
 use crate::kind::livery::{Livery, PATTERN_COLOURS, TurretNumber, WornPaint};
 use crate::tank_slot::{SLOTS, Slot};
 
-/// A tank's paint, its number and how worn both are (`Coat` in `assets/shaders/tank_surface.wesl`).
+/// A tank's paint, its number and how weathered and worn both are (`Coat` in
+/// `assets/shaders/tank_surface.wesl`).
 #[derive(ShaderType, Reflect, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Coat {
     /// As [`Paint::coat`](crate::kind::livery::Paint::coat).
@@ -40,6 +42,7 @@ pub(crate) struct Coat {
     worn: f32,
     /// As [`Livery::primer`].
     primer: Vec3,
+    weather: Weather,
 }
 
 impl Coat {
@@ -57,9 +60,15 @@ impl Coat {
         hand: 0,
         worn: 0.0,
         primer: Vec3::ZERO,
+        weather: Weather::NONE,
     };
 
-    fn of(livery: &Livery, worn: WornPaint, number: Option<TurretNumber>) -> Self {
+    fn of(
+        livery: &Livery,
+        weather: &Strengths,
+        worn: WornPaint,
+        number: Option<TurretNumber>,
+    ) -> Self {
         let paint = (livery.paint(worn))
             .expect("the Garage picks from the list, and the wire's door refuses a place past it");
         let painted = Self {
@@ -69,6 +78,7 @@ impl Coat {
             pattern: paint.pattern,
             worn: livery.worn,
             primer: livery.primer,
+            weather: weather.on(livery.weathered, livery.soil),
             ..Self::BARE
         };
         let Some(number) = number else {
@@ -99,6 +109,7 @@ fn table(worn: &[Coat]) -> ShaderBuffer {
 #[derive(Resource)]
 pub(crate) struct Coats {
     worn: Vec<Coat>,
+    weather: Strengths,
     buffer: Handle<ShaderBuffer>,
 }
 
@@ -107,7 +118,11 @@ impl FromWorld for Coats {
         let worn = vec![Coat::BARE; SLOTS];
         let mut buffers = world.resource_mut::<Assets<ShaderBuffer>>();
         let buffer = buffers.add(table(&worn));
-        Self { worn, buffer }
+        Self {
+            worn,
+            weather: Strengths::shipped(),
+            buffer,
+        }
     }
 }
 
@@ -138,7 +153,7 @@ pub(super) fn write(
     }
     for (slot, kind, &worn, combatant) in &changed {
         let number = combatant.map(|&combatant| TurretNumber::of(combatant));
-        coats.worn[slot.index()] = Coat::of(kind.livery(), worn, number);
+        coats.worn[slot.index()] = Coat::of(kind.livery(), &coats.weather, worn, number);
     }
     let mut buffer = buffers
         .get_mut(&coats.buffer)
@@ -179,21 +194,23 @@ mod tests {
             let buffers = world.resource::<Assets<ShaderBuffer>>();
             buffers.get(buffer).expect("held").buffer_size()
         };
+        let weather = Strengths::shipped();
+        let coat = |paint, number| Coat::of(livery, &weather, paint, number);
         let whole = size(&world);
         assert_eq!(whole, SLOTS as u64 * Coat::min_size().get());
 
         let (garage, fielded) = (shown(&mut world, first), shown(&mut world, second));
         world.entity_mut(fielded).insert(CombatantId(7));
         world.run_system(write).expect("the system runs");
-        assert_eq!(record(&world, garage), Coat::of(livery, first, None));
+        assert_eq!(record(&world, garage), coat(first, None));
         let number = TurretNumber::of(CombatantId(7));
-        let numbered = Coat::of(livery, second, Some(number));
+        let numbered = coat(second, Some(number));
         assert_eq!(record(&world, fielded), numbered);
         assert!(numbered.height > 0.0);
 
         world.entity_mut(garage).insert(second);
         world.run_system(write).expect("the system runs");
-        assert_eq!(record(&world, garage), Coat::of(livery, second, None));
+        assert_eq!(record(&world, garage), coat(second, None));
         assert_eq!(world.resource::<Coats>().worn[0], Coat::BARE);
         assert_eq!(size(&world), whole);
     }

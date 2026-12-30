@@ -4,7 +4,7 @@ takes apart.
     <id>.glb               the view artifact — scene, textures, and every rung as an additional mesh
                            record
     <id>.sim.glb           the sim artifact — rung-0 triangles and material names, nothing else
-    <id>.edges.bin         the sharp edges near each triangle of the view artifact (`edges.py`)
+    <id>.edges.bin         the sharp edges near each triangle of the view artifact, and its plate (`edges.py`)
     <id>.<year>.open.ktx2  one year's picture of the open sky (`openness.py`)
     <id>.lod.json          the certificate, which names the others
 
