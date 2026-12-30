@@ -6,6 +6,7 @@
         "Cast": "cast steel",
         "GunSteel": "gun steel",
         "MildSteel": "mild steel",
+        "TrackSteel": "manganese steel",
         "Rubber": "rubber",
     },
 )

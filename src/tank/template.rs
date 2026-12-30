@@ -7,8 +7,8 @@
 //!
 //! The template names the entities one instance creates by member id, their index in creation
 //! order: [`ROOT`], then each node in [`Body::nodes`] order, then each armour volume or crew box
-//! primitive in volume order, then each shell by its place's number. Nothing names a collision
-//! proxy's or a track's colliders, which are created after them.
+//! primitive in volume order, then each shell by its place's number, then each track's strip.
+//! Nothing names a collision proxy's or a track's contact colliders, which are created after them.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use std::sync::Arc;
 use avian3d::prelude::{AngularInertia, Collider, CollisionLayers, Friction, LayerMask};
 use bevy::prelude::*;
 
+use super::belt::Belts;
 use super::gunner::GunnerView;
 use super::integrity::authored_attachment;
 use super::loading::{WeaponGate, WeaponGateState};
@@ -65,6 +66,7 @@ pub(crate) struct Body {
     /// In the extractor's name-sorted order.
     volumes: Vec<VolumeEntry>,
     stowed: StowedShells,
+    belts: Belts,
     armour: ArmourTemplate,
     proxies: Vec<ProxyEntry>,
     /// Each road wheel station and its side, in the bake's order.
@@ -191,9 +193,13 @@ struct RootBody {
 }
 
 impl Body {
-    /// Prepare the kind `blueprint` describes, its track shapes `track_colliders`. Every refusal
-    /// names the blueprint's file.
-    pub(crate) fn new(blueprint: &TankBlueprint, track_colliders: TrackColliders) -> Self {
+    /// Prepare the kind `blueprint` describes, its track shapes `track_colliders` and `belts`. Every
+    /// refusal names the blueprint's file.
+    pub(crate) fn new(
+        blueprint: &TankBlueprint,
+        track_colliders: TrackColliders,
+        belts: Belts,
+    ) -> Self {
         let (file, geometry, spec) = (&blueprint.file, &*blueprint.geometry, &*blueprint.spec);
         let rig = resolve_rig_nodes(file, geometry, spec);
         let needed = needed_nodes(geometry, &rig);
@@ -292,8 +298,8 @@ impl Body {
                 volume
             })
             .collect();
-        let stowed = StowedShells::new(spec, |node| at(geometry.by_name[node]), shell_matter);
-        let armour = armour_template(&rig, &nodes, &at, &parts, &stowed);
+        let stowed = StowedShells::new(spec, |node| at(geometry.by_name[node]), hard_matter);
+        let armour = armour_template(&rig, &nodes, &at, &parts, &stowed, &belts);
         let turret_body = TurretBody {
             mass: spec.turret.mass.0,
             angular_inertia: spec.turret.angular_inertia(),
@@ -382,6 +388,7 @@ impl Body {
             weapons,
             volumes,
             stowed,
+            belts,
             armour,
             proxies,
             roadwheels: geometry
@@ -408,6 +415,10 @@ impl Body {
 
     pub(crate) fn stowed(&self) -> &StowedShells {
         &self.stowed
+    }
+
+    pub(crate) fn belts(&self) -> &Belts {
+        &self.belts
     }
 
     /// The model's nodes and the surfaces the simulation reads of them.
@@ -612,6 +623,7 @@ impl Body {
             }
         }
         self.stowed.spawn(commands, root, &mut members);
+        self.belts.spawn(commands, root, &mut members);
         self.armour.instantiate(&members).insert(commands, root);
         for proxy in &self.proxies {
             spawn_proxy_parts(
@@ -1025,9 +1037,9 @@ fn hard_substance(
     }
 }
 
-/// The walk's reading of a shell of `substance`.
-fn shell_matter(substance: &str) -> BallisticVolume {
-    const CERTIFIED: &str = "the bake certified the shell's hard substance (`L2.SPEC`)";
+/// The walk's reading of a body the sheet names the `substance` of: a shell, a track.
+pub(super) fn hard_matter(substance: &str) -> BallisticVolume {
+    const CERTIFIED: &str = "the bake certified the sheet's hard substances (`L2.SPEC`)";
     let registry = crate::substances::SubstanceRegistry::shipped_static();
     let hard = registry.hard(substance).expect(CERTIFIED);
     let id = registry.id(substance).expect(CERTIFIED);
@@ -1036,14 +1048,15 @@ fn shell_matter(substance: &str) -> BallisticVolume {
 
 /// The tank's armour set ([`ArmourTemplate`]): its nodes, the frames among them (each servo, each
 /// recoiling barrel, each breech block, and the turret assembly a launch detaches), its volumes'
-/// primitives, `parts` as `(member id, node index in nodes, shape, surfaces, role)`, and the shells
-/// in its racks.
+/// primitives, `parts` as `(member id, node index in nodes, shape, surfaces, role)`, the shells
+/// in its racks and its tracks.
 fn armour_template(
     rig: &RigNodes,
     nodes: &[NodeEntry],
     at: &dyn Fn(usize) -> usize,
     parts: &[(usize, usize, Collider, BallisticSurfaces, Role<usize>)],
     stowed: &StowedShells,
+    belts: &Belts,
 ) -> ArmourTemplate {
     let frames: HashSet<usize> =
         rig.servo_nodes
@@ -1076,8 +1089,10 @@ fn armour_template(
         role: *role,
         there: true,
     });
-    let shells = stowed.parts(1 + nodes.len() + parts.len(), |member| member - 1);
-    ArmourTemplate::build(ROOT, &armour_nodes, volumes.chain(shells))
+    let first_shell = 1 + nodes.len() + parts.len();
+    let shells = stowed.parts(first_shell, |member| member - 1);
+    let tracks = belts.parts(first_shell + stowed.shells().len());
+    ArmourTemplate::build(ROOT, &armour_nodes, volumes.chain(shells).chain(tracks))
 }
 
 /// Collision proxy `node_name`'s hulls for `primitive`: one convex hull per loose part, on the
@@ -1215,12 +1230,13 @@ mod tests {
     fn body_on(spec: TankSpec) -> Body {
         let gear = crate::kind::fixture().running_gear();
         let colliders = TrackColliders::new(gear, spec.track.friction());
+        let belts = Belts::new(&spec.track, gear).expect("the fixture kind's own track");
         let geometry = fixture_geometry(&fixture_sheet());
         let blueprint = TankBlueprint::new(
             "fixture.tank.ron".into(),
             crate::bake::TankAsset::fixture(spec, geometry),
         );
-        Body::new(&blueprint, colliders)
+        Body::new(&blueprint, colliders, belts)
     }
 
     /// A structural node and a yaw actuator are distinct roles. Complete construction

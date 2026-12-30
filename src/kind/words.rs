@@ -307,9 +307,16 @@ impl Words {
     }
 
     /// Refuses, in one of `years`, all of one tank: a node in two pieces, armour that is in none, a component
-    /// without a name, a volume in a piece that is of a matter without a word, and a figure the sheet lacks. What
-    /// is no volume is held against the models a client draws (`crate::tank_viewer`).
+    /// without a name, a volume in a piece or a track that is of a matter without a word, a track whose first shoe
+    /// is in no piece, and a figure the sheet lacks. What else is no volume is held against the models a client
+    /// draws (`crate::tank_viewer`).
     pub(super) fn fit(&self, years: &[Kind]) -> Result<(), String> {
+        let worded = |what: &str, substance: &str| match matter(substance) {
+            Some(_) => Ok(()),
+            None => Err(format!(
+                "the {what} is of {substance}, which has no word in assets/materials/words.ron"
+            )),
+        };
         for kind in years {
             let (year, sheet) = (kind.id().year, kind.sheet());
             let mut named = BTreeSet::new();
@@ -341,15 +348,16 @@ impl Words {
                 }
                 let worn = &geometry.nodes[geometry.by_name[node]].primitives;
                 for substance in worn.iter().filter_map(|part| part.substance.as_ref()) {
-                    if matter(&substance.name).is_none() {
-                        return Err(format!(
-                            "the volume {node:?} is of {}, which has no word in \
-                             assets/materials/words.ron",
-                            substance.name
-                        ));
-                    }
+                    worded(&format!("volume {node:?}"), &substance.name)?;
                 }
             }
+            let shoe = &sheet.track.shoes[0].node;
+            if !named.contains(shoe.as_str()) {
+                return Err(format!(
+                    "parts: {shoe:?}, the track's first shoe, is in no piece in {year}"
+                ));
+            }
+            worded("track", &sheet.track.substance)?;
         }
         Ok(())
     }
