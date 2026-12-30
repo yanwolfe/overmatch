@@ -26,7 +26,7 @@ use super::gun::Hands;
 use super::mix::mix;
 use crate::Layer as Collides;
 use crate::construction::ConstructionKind;
-use crate::construction::breakage::{AdmittedPiece, Breakage, Piece, Record};
+use crate::construction::breakage::{AdmittedPiece, Breakage, Event as Cause, Piece, Record};
 use crate::construction::fracture::{Block, Fate, Joint};
 use crate::construction::view::crumbs::{BreakShown, Broke, CrumbLanded, Gave};
 use crate::construction::view::{PieceDressed, ShownShape, ViewSet};
@@ -49,8 +49,8 @@ use law::{Bends, Crash, Gathering, Happened, On, Power, Stuff, What};
 const TICK_S: f32 = SIM_STEP.timestep.as_secs_f32();
 
 /// Resolution: the least a contact is told by, J, and the least step in a piece's speed, m/s. Under
-/// them are the solver's own trembling and what a piece's weight does to it in a step as it lies or
-/// slides, g·dt·√(1 + μ²): 0.37 at the roughest, brick, μ 0.65 (DERIVED).
+/// them are the solver's own trembling and what slows a piece that slides, μ·g·dt in a step: 0.20 at
+/// the roughest, brick, μ 0.65 (DERIVED).
 const LEAST_J: f32 = 3.0;
 const LEAST_MPS: f32 = 0.4;
 /// Resolution: how near a hull a piece is struck by it, and how near the ground it lands on that, m:
@@ -298,6 +298,7 @@ struct Drawn<'w, 's> {
         ),
     >,
     ground: Option<Res<'w, HeightGrid>>,
+    record: Res<'w, Record>,
 }
 
 /// A piece as it lies: only what is dressed has been admitted, and is this world's.
@@ -313,9 +314,10 @@ impl Drawn<'_, '_> {
     }
 
     /// The tanks that lost enough in `step` to have rammed something, and those `near` something,
-    /// which is asked of each by its middle and its reach.
+    /// which is asked of each by its middle and its reach. The player's own is the first: of a piece
+    /// between two hulls, it is the one they hear.
     fn hulls(&self, step: &StepShown, near: impl Fn(Vec3, f32) -> bool) -> Vec<Hull<'_>> {
-        (step.tanks.iter())
+        let mut hulls: Vec<_> = (step.tanks.iter())
             .filter_map(|&way| {
                 // It may have left, or its rig still loads.
                 let (kind, at, colliders, own) = self.tanks.get(way.tank).ok()?;
@@ -348,7 +350,9 @@ impl Drawn<'_, '_> {
                     .collect();
                 Some(hull)
             })
-            .collect()
+            .collect();
+        hulls.sort_by_key(|hull| !hull.own);
+        hulls
     }
 
     /// One of these blocks lies on the terrain.
@@ -367,8 +371,37 @@ impl Drawn<'_, '_> {
         })
     }
 
-    /// Where `hull` touches a construction that stands, and which chunk of it.
-    fn stands_against(&self, hull: &Hull) -> Option<(Entity, Stuff, Vec3)> {
+    /// Chunk `c` of the construction `of` stood until the step to `tick`: what gave way in that one
+    /// held whatever struck it, and may be drawn broken by now.
+    fn stood(
+        &self,
+        (of, construction): (Entity, u16),
+        (c, fate): (usize, Fate),
+        tick: u32,
+    ) -> bool {
+        let before = |then: u32| tick.wrapping_sub(then) as i32 > 0;
+        let mut births = (self.pieces.iter())
+            .filter(|(_, piece, dressed, _)| {
+                dressed.construction == of && piece.chunks.binary_search(&(c as u16)).is_ok()
+            })
+            .map(|(_, piece, ..)| piece.born)
+            .peekable();
+        match fate {
+            Fate::Standing => true,
+            Fate::Fallen => births.peek().is_some() && !births.any(before),
+            Fate::Dust => {
+                let mut since = (self.record.entries.iter().rev())
+                    .take_while(|entry| !before(entry.tick))
+                    .filter(|entry| entry.construction == construction);
+                since
+                    .any(|entry| matches!(entry.event, Cause::Dust(gone) if usize::from(gone) == c))
+                    && !births.any(before)
+            }
+        }
+    }
+
+    /// Where `hull` touches what stood until the step to `tick`, and which chunk of it.
+    fn stood_against(&self, hull: &Hull, tick: u32) -> Option<(Entity, Stuff, Vec3)> {
         (self.constructions.iter()).find_map(|(root, breakage, at, shown)| {
             let (kind, frame) = (&breakage.kind, at.to_isometry());
             let (low, high) = kind.bounds();
@@ -376,12 +409,12 @@ impl Drawn<'_, '_> {
             if off_m > hull.reach() + low.distance(high) / 2.0 {
                 return None;
             }
-            (kind.layout.blocks.iter().enumerate())
-                .filter(|&(c, _)| shown.is_none_or(|shown| shown.0.fate[c] == Fate::Standing))
-                .find_map(|(c, block)| {
-                    let at = hull.touches((frame, std::iter::once(block)))?;
-                    Some((root, stuff_of(kind, c), at))
-                })
+            (kind.layout.blocks.iter().enumerate()).find_map(|(c, block)| {
+                let at = hull.touches((frame, std::iter::once(block)))?;
+                let fate = shown.map_or(Fate::Standing, |shown| shown.0.fate[c]);
+                self.stood((root, breakage.construction), (c, fate), tick)
+                    .then(|| (root, stuff_of(kind, c), at))
+            })
         })
     }
 }
@@ -554,7 +587,8 @@ impl Heard {
             let hull = hulls.iter().find(|hull| hull.way.tank == tank);
             let loses = hull.map_or(0.0, |hull| {
                 self.rolls_over(hull, &lie);
-                self.rams(hull, 2.0 * was, at_hulls.get(&tank), drawn)
+                let stood = (drawn, step.tick);
+                self.rams(hull, 2.0 * was, at_hulls.get(&tank), stood)
             });
             self.loses_j
                 .insert(tank, was + (loses - was) * LOSS_FOLLOWS);
@@ -573,8 +607,9 @@ impl Heard {
         at_hulls: &mut EntityHashMap<AtHull>,
     ) -> f32 {
         let (of, at) = (body.piece.construction, Vec3::from(way.from.translation));
-        // All that something other than its weight did to it.
-        let struck = mps - was + Vec3::Y * G * TICK_S;
+        // What something did to it, but for bearing its weight.
+        let mut struck = mps - was + Vec3::Y * G * TICK_S;
+        struck.y -= struck.y.clamp(0.0, G * TICK_S);
         let joules = 0.5 * body.kg * struck.length_squared();
         let contact = struck.length() > LEAST_MPS && joules > LEAST_J;
 
@@ -632,17 +667,23 @@ impl Heard {
     }
 
     /// What a tank loses on what it touches, but for what it gave the pieces: a blow, as far as it is
-    /// over what `lasts`. What stands may take all of it. A loose piece, so much lighter than a tank,
+    /// over what `lasts`. What `stood` may take all of it. A loose piece, so much lighter than a tank,
     /// has as much crushed as it is given, m·Δv²/2 (DERIVED): the rest the tank lost by itself, in a
     /// change of gear or uphill. Gives all that is heard of it, J.
-    fn rams(&mut self, hull: &Hull, lasts: f32, at_hull: Option<&AtHull>, drawn: &Drawn) -> f32 {
+    fn rams(
+        &mut self,
+        hull: &Hull,
+        lasts: f32,
+        at_hull: Option<&AtHull>,
+        (drawn, tick): (&Drawn, u32),
+    ) -> f32 {
         let carried_j = at_hull.map_or(0.0, |felt| felt.carried_j);
         let left_j = (hull.lost_j() - carried_j).max(0.0);
-        let stands = (ram_heard_j(left_j) > RAMS_J)
-            .then(|| drawn.stands_against(hull))
+        let stood = (ram_heard_j(left_j) > RAMS_J)
+            .then(|| drawn.stood_against(hull, tick))
             .flatten();
-        let ((of, stuff, at), lost_j) = match (stands, at_hull) {
-            (Some(stands), _) => (stands, left_j),
+        let ((of, stuff, at), lost_j) = match (stood, at_hull) {
+            (Some(stood), _) => (stood, left_j),
             (None, Some(felt)) => ((felt.of, felt.stuff, felt.at), left_j.min(carried_j)),
             (None, None) => return 0.0,
         };
@@ -772,11 +813,10 @@ fn crushing_j(breakage: &Breakage, c: usize) -> f32 {
 /// Takes in what is shown since the last picture, and sounds every step of it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the one system of what breaks: its state, the record it is of, three kinds of news, what is drawn, the ears and the two ways to sound"
+    reason = "the one system of what breaks: its state, three kinds of news, what is drawn, the ears, the view and the two ways to sound"
 )]
 fn hear(
     mut heard: ResMut<Heard>,
-    record: Res<Record>,
     mut steps: MessageReader<StepShown>,
     mut breaks: MessageReader<BreakShown>,
     mut crumbs: MessageReader<CrumbLanded>,
@@ -787,10 +827,10 @@ fn hear(
     mut beds: Told,
 ) {
     let heard = &mut *heard;
-    if heard.generation != record.generation {
+    if heard.generation != drawn.record.generation {
         // A new world, or the next ledger, whose breaks are presented again from its start.
         *heard = Heard {
-            generation: record.generation,
+            generation: drawn.record.generation,
             ..default()
         };
     }
@@ -1045,6 +1085,7 @@ mod tests {
     use super::super::studio::{Studio, peak, peaks};
     use super::*;
     use crate::battle_mode::Lineup;
+    use crate::construction::breakage::Entry;
     use crate::construction::tests::shipped_house;
 
     /// A house over flat ground, and what is heard of it step by step.
@@ -1058,6 +1099,7 @@ mod tests {
         fn new() -> Self {
             let mut world = World::new();
             world.init_resource::<Heard>();
+            world.init_resource::<Record>();
             world.insert_resource(super::super::hill::tests::ground(&[]));
             let house = (Breakage::new(shipped_house(), 0), Transform::default());
             let house = world.spawn(house).id();
@@ -1134,7 +1176,8 @@ mod tests {
 
     /// WHAT STOPS A PIECE IS HEARD WITH THE ENERGY IT TOOK, ONCE, and a piece that only falls is not
     /// heard. Everything a player tells a brick from a wall by comes from this one number. Mutants:
-    /// gravity taken for a blow, a stop that names no piece missed, a blow in every step it lies.
+    /// gravity taken for a blow, a stop that names no piece missed, a blow in every step it lies, its
+    /// weight counted with one, with which what a tank carries knocks at every bump.
     #[test]
     fn a_blow_has_the_energy_it_took() {
         let mut yard = Yard::new();
@@ -1149,8 +1192,7 @@ mod tests {
         let [blow] = yard.step(&[])[..] else {
             panic!("one blow");
         };
-        // What stopped it also bore its weight in that step.
-        let ought = 0.5 * yard.kg(piece) * (mps + G * TICK_S).powi(2);
+        let ought = 0.5 * yard.kg(piece) * mps.powi(2);
         assert!(
             (blow.joules / ought - 1.0).abs() < 0.01,
             "{blow:?}, {ought}"
@@ -1160,6 +1202,8 @@ mod tests {
             "{blow:?}"
         );
         assert_eq!(yard.step(&[]), []);
+        // What it lies on goes over a bump, at 0.3 m/s.
+        assert_eq!(yard.step(&[(piece, at, at + Vec3::Y * 0.3 * TICK_S)]), []);
     }
 
     /// A PIECE THAT SLIDES TO A STOP IS NOT STRUCK, on the roughest matter a building is made of: what
@@ -1273,12 +1317,86 @@ mod tests {
             assert!(blows.iter().all(struck), "{blows:?}");
             let heard = blows.last().map_or(0.0, |blow| blow.joules);
             let ought = ram_heard_j(rams * lost_j);
-            // The piece's weight in the step is counted with what it was given.
             assert!((heard - ought).abs() <= 0.02 * ought, "{blows:?}, {ought}");
             assert_eq!(
                 blows.len(),
                 usize::from(gives > 0.0) + usize::from(rams > 0.0)
             );
+        }
+    }
+
+    /// WHAT GIVES WAY UNDER A TANK HELD IT UNTIL THEN, and is heard to: the picture that tells of the
+    /// step may show it broken already, and always does offline. Mutants: what stands after the step
+    /// asked, with which the blow that breaks a wall is lost; all that ever stood, with which a tank
+    /// that slows in a gap rams the wall that was there.
+    #[test]
+    fn what_gives_way_under_a_tank_held_it() {
+        for (fate, ago, held) in [
+            (Fate::Fallen, 0, true),
+            (Fate::Fallen, 1, false),
+            (Fate::Dust, 0, true),
+            (Fate::Dust, 1, false),
+        ] {
+            let mut yard = Yard::new();
+            let at = yard.house().kind.layout.blocks[0].center();
+            let tank = yard.tank(at);
+            // The step to come is the one it is told of.
+            let gone = yard.tick + 1 - ago;
+            let mut shape = yard.house().shape();
+            shape.fate[0] = fate;
+            // Fixture: a tank as large as the wall may touch no other chunk.
+            for other in &mut shape.fate[1..] {
+                *other = Fate::Dust;
+            }
+            if fate == Fate::Fallen {
+                let piece = yard.piece(&[0]);
+                yard.world.get_mut::<Piece>(piece).unwrap().born = gone;
+            } else {
+                let (construction, event) = (0, Cause::Dust(0));
+                yard.world.resource_mut::<Record>().entries.push(Entry {
+                    construction,
+                    event,
+                    tick: gone,
+                });
+            }
+            yard.world.entity_mut(yard.house).insert(ShownShape(shape));
+            let stays = Isometry3d::from_translation(at);
+            let drove = |mps| Drove {
+                tank,
+                from: stays,
+                to: stays,
+                mps,
+            };
+            let blows = yard.drives(&[], &[drove([4.0, 3.0])]);
+            assert_eq!(blows.len(), usize::from(held), "{fate:?}, {ago}: {blows:?}");
+        }
+    }
+
+    /// OF A PIECE BETWEEN TWO TANKS THE PLAYER HEARS THEIR OWN, whichever is told of first: the steel
+    /// about them is heard for it alone. A mutant that gives it to the first leaves their hull silent.
+    #[test]
+    fn a_piece_between_two_hulls_strikes_the_players_own() {
+        for own in [0, 1] {
+            let mut yard = Yard::new();
+            let piece = yard.piece(&[0]);
+            let lies = yard.world.get::<Transform>(piece).unwrap().translation;
+            let tanks = [yard.tank(lies), yard.tank(lies)];
+            (yard.world.entity_mut(tanks[1 - own])).remove::<Controlled>();
+            let stays = Isometry3d::from_translation(lies);
+            let drove = tanks.map(|tank| Drove {
+                tank,
+                from: stays,
+                to: stays,
+                mps: [0.0; 2],
+            });
+            yard.drives(&[], &drove);
+            let blows = yard.drives(&[(piece, lies, lies + Vec3::X * 3.0 * TICK_S)], &drove);
+            let [What::Struck { on, .. }] =
+                blows.iter().map(|blow| blow.what).collect::<Vec<_>>()[..]
+            else {
+                panic!("one blow: {blows:?}");
+            };
+            assert_eq!(on, On::Hull { own: true });
         }
     }
 

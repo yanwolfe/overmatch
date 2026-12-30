@@ -296,21 +296,18 @@ pub(super) enum What {
 }
 
 impl What {
-    /// The two make one sound, if they are near. What a piece lies on is told by the louder.
+    /// The two make one sound, if they are near. What a piece lies on, and whether a crown is on it, are
+    /// told by the louder.
     fn joins(self, other: Self) -> bool {
         self.kind() == other.kind()
     }
 
     fn kind(self) -> Self {
         match self {
-            Self::Struck {
+            Self::Struck { stuff, on, .. } => Self::Struck {
                 stuff,
-                on: On::Earth,
-                leafy,
-            } => Self::Struck {
-                stuff,
-                on: On::Hard,
-                leafy,
+                on: if on == On::Earth { On::Hard } else { on },
+                leafy: false,
             },
             other => other,
         }
@@ -471,7 +468,8 @@ mod tests {
 
     /// CONTACTS NEAR EACH OTHER ARE ONE SOUND WITH THE ENERGY OF ALL, where the largest is: a wall
     /// pushed over is many contacts in a step, and as many recordings of them would be noise.
-    /// Mutants: energies lost, a sound for each, two that are far apart or long after joined.
+    /// Mutants: energies lost, a sound for each, two that are far apart or long after joined, a tree
+    /// and the tank that rams it played as two.
     #[test]
     fn near_contacts_are_one_sound() {
         let mut gathering = Gathering::default();
@@ -484,6 +482,17 @@ mod tests {
         assert_eq!(first, [struck(1.0, 42.0), struck(9.0, 5.0)]);
         assert_eq!(gathering.take(vec![struck(1.0, 7.0)]), []);
         assert_eq!(gathering.take(Vec::new()), [struck(1.0, 7.0)]);
+
+        let tree = |leafy, joules| Happened {
+            what: What::Struck {
+                stuff: Stuff::GreenTimber,
+                on: HULL,
+                leafy,
+            },
+            ..struck(0.0, joules)
+        };
+        gathering.take(vec![tree(true, 30.0), tree(false, 10.0)]);
+        assert_eq!(gathering.take(Vec::new()), [tree(true, 40.0)]);
     }
 
     /// WHAT GOES ON IS NOT BLOW UPON BLOW: a wall ground along a hull is struck in every step, and is

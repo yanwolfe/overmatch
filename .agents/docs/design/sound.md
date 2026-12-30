@@ -168,7 +168,7 @@ The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) f
 |---|---|
 | A joint that parts, or cracks and holds | what the substance takes to open over the joint's area |
 | A piece that is struck, or lands | what the step in its speed took, its own weight left out |
-| A tank that rams | what it lost in the step while its hull touches something that stands, less what the pieces carried off; on a loose piece, no more than it gave that |
+| A tank that rams | what it lost in the step while its hull touches something that stood until then, less what the pieces carried off; on a loose piece, no more than it gave that |
 | A round through a wall | the hole's volume, times what the substance takes to crush: the hole was made from that (`Hole::crushed`) |
 | Matter crushed to rubble | what opening all its joints takes |
 | Dragged along; leaves in the air; small rubble landing | weight, friction and speed over what bears it, the ground or a tank's deck; the air's drag; each drawn brick's own landing |
@@ -179,6 +179,7 @@ The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) f
 - **The hull is thick steel, struck.** Recordings that held a note were turned down as "too much like a bell and not a hefty chunk of metal": all in use have fallen by 20 dB within 0.3 s (MEASURED). It is heard for the player's own tank alone.
 - **Two stand-ins, for laws the game does not have:** what rolling over rubble costs a tank, and the branches of a tree.
 - A piece is known by its middle, so a long beam that comes down on one end sounds too soft.
+- What a tank pushes over rubble that lies still, and not over the ground, passes for carried by the tank and is not heard to grind: what bears a piece is not told.
 - Not done: the burst of an explosive round, what it throws off a wall's far side and the earth it throws (`effects` owns the first and the last); a hill or a house in the way; the answer of the walls around.
 
 ## How to build it

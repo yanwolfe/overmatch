@@ -464,4 +464,51 @@ mod tests {
         loudest((0.0, true), SHUTS_IN_S);
         assert_eq!(loudest((0.0, false), 0.5), 0.0);
     }
+
+    /// A PLACE LOUDER THAN THE LEAST THAT IS HEARD TAKES ITS NODE, ONCE THAT HAS SHUT, and sounds from
+    /// where it is itself. Mutants: one that waits until the least has faded, four seconds in which the
+    /// nearest wall comes down unheard; one that takes the node at once; one that moves there from the
+    /// last place.
+    #[test]
+    fn the_least_gives_its_node_to_what_is_louder() {
+        let mut studio = Studio::sounding(100);
+        let world = studio.app.world_mut();
+        world.run_system_once(fit).unwrap();
+        let sites: Vec<Entity> = (0..=LOUDEST).map(|_| world.spawn_empty().id()).collect();
+        // Fixture: all so near that none is softer for its way, and each louder than the one before.
+        let at = |n: usize| Vec3::X * n as f32;
+        // The places that sound after `seconds` in which the first `many` go on, and where from.
+        let mut sound = |many: usize, seconds: f32| {
+            for _ in 0..(seconds / TICK_S).round() as usize {
+                let going = (sites.iter().enumerate().take(many)).map(|(n, &site)| {
+                    let mut goes_on = GoesOn::default();
+                    goes_on.add(Power::Dragged(Stuff::Masonry), 1e4 * (n + 1) as f32, at(n));
+                    (site, goes_on)
+                });
+                let going = EntityHashMap::from_iter(going);
+                let world = studio.app.world_mut();
+                world
+                    .run_system_once_with(|In(going), mut told: Told| told.take(going), going)
+                    .unwrap();
+                studio.roll(TICK_S);
+            }
+            let world = studio.app.world_mut();
+            let mut nodes = world.query::<(&BedsNode, &Slot)>();
+            let mut from: Vec<(usize, f32)> = (nodes.iter(world))
+                .filter(|(node, _)| !node.shut && node.watts != [0.0; BEDS])
+                .map(|(_, slot)| {
+                    let site = slot.site.expect("what sounds is somewhere");
+                    let n = sites.iter().position(|&one| one == site).unwrap();
+                    let place = world.get::<Transform>(slot.place).unwrap().translation;
+                    (n, place.distance(at(n)))
+                })
+                .collect();
+            from.sort_unstable_by_key(|&(n, _)| n);
+            assert!(from.iter().all(|&(_, off_m)| off_m < 1e-3), "{from:?}");
+            from.into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+        };
+        assert_eq!(sound(LOUDEST, 0.25), [0, 1, 2, 3]);
+        assert_eq!(sound(LOUDEST + 1, SHUTS_IN_S / 2.0), [1, 2, 3]);
+        assert_eq!(sound(LOUDEST + 1, SHUTS_IN_S), [1, 2, 3, 4]);
+    }
 }
