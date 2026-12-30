@@ -168,7 +168,7 @@ The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) f
 |---|---|
 | A joint that parts, or cracks and holds | what the substance takes to open over the joint's area |
 | A piece that is struck, or lands | what the step in its speed took, its own weight left out |
-| A tank that rams | what it lost in the step while its hull touches something, less what the pieces carried off |
+| A tank that rams | what it lost in the step while its hull touches something that stands, less what the pieces carried off; on a loose piece, no more than it gave that |
 | A round through a wall | the hole's volume, times what the substance takes to crush: the hole was made from that (`Hole::crushed`) |
 | Matter crushed to rubble | what opening all its joints takes |
 | Dragged along; leaves in the air; small rubble landing | weight, friction and speed over what bears it, the ground or a tank's deck; the air's drag; each drawn brick's own landing |

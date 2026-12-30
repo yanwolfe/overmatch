@@ -632,19 +632,21 @@ impl Heard {
     }
 
     /// What a tank loses on what it touches, but for what it gave the pieces: a blow, as far as it is
-    /// over what `lasts`. Gives all that is heard of it, J.
+    /// over what `lasts`. What stands may take all of it. A loose piece, so much lighter than a tank,
+    /// has as much crushed as it is given, m·Δv²/2 (DERIVED): the rest the tank lost by itself, in a
+    /// change of gear or uphill. Gives all that is heard of it, J.
     fn rams(&mut self, hull: &Hull, lasts: f32, at_hull: Option<&AtHull>, drawn: &Drawn) -> f32 {
         let carried_j = at_hull.map_or(0.0, |felt| felt.carried_j);
-        let joules = ram_heard_j((hull.lost_j() - carried_j).max(0.0));
-        let touches = at_hull.map(|felt| (felt.of, felt.stuff, felt.at));
-        let touches = touches.or_else(|| {
-            (joules > RAMS_J)
-                .then(|| drawn.stands_against(hull))
-                .flatten()
-        });
-        let Some((of, stuff, at)) = touches else {
-            return 0.0;
+        let left_j = (hull.lost_j() - carried_j).max(0.0);
+        let stands = (ram_heard_j(left_j) > RAMS_J)
+            .then(|| drawn.stands_against(hull))
+            .flatten();
+        let ((of, stuff, at), lost_j) = match (stands, at_hull) {
+            (Some(stands), _) => (stands, left_j),
+            (None, Some(felt)) => ((felt.of, felt.stuff, felt.at), left_j.min(carried_j)),
+            (None, None) => return 0.0,
         };
+        let joules = ram_heard_j(lost_j);
         if joules - lasts > RAMS_J {
             let what = What::Struck {
                 stuff,
@@ -1222,20 +1224,32 @@ mod tests {
         assert_eq!(yard.step(&[(part, x(3), x(4))]), []);
     }
 
-    /// A TANK IS HEARD TO RAM WHAT IT TOUCHES, by what it lost and did not give the pieces it struck, and
-    /// one that brakes in the open is not. Mutants: a blow for every braked tank, a loss counted whole
-    /// beside what a piece carries off.
+    /// A TANK IS HEARD TO RAM WHAT IT TOUCHES, by what it lost and did not give the pieces it struck, on
+    /// a loose one by no more than it gave that. Mutants: a blow for every braked tank; a loss counted
+    /// whole beside what a piece carries off; one counted whole on a beam dragged along, with which
+    /// each change of gear is a blow.
     #[test]
     fn a_tank_is_heard_to_ram_what_it_touches() {
         let hull = On::Hull { own: true };
         let struck = |blow: &Happened| matches!(blow.what, What::Struck { on, .. } if on == hull);
-        for (away_m, gives) in [(0.0, 0.0), (0.0, 0.5), (200.0, 0.0)] {
+        // Of what the tank loses: how much it gives a piece it pushes, and how much is heard besides.
+        let (wall, loose, open) = ((0.0, 0.0), (200.0, 200.0), (0.0, 200.0));
+        for (places, gives, rams) in [
+            (wall, 0.0, 1.0),
+            (wall, 0.5, 0.5),
+            (loose, 0.0, 0.0),
+            (loose, 0.25, 0.25),
+            (open, 0.0, 0.0),
+        ] {
+            let (piece_m, tank_m) = places;
             let mut yard = Yard::new();
             let piece = yard.piece(&[0]);
-            let lies = yard.world.get::<Transform>(piece).unwrap().translation;
             let block = &yard.house().kind.layout.blocks[0];
             let beside = Vec3::X * ((block.max.x - block.min.x) / 2.0 + 1.5);
-            let at = block.center() + beside + Vec3::X * away_m;
+            let at = block.center() + beside + Vec3::X * tank_m;
+            let mut pose = yard.world.get_mut::<Transform>(piece).unwrap();
+            pose.translation.x += piece_m;
+            let lies = pose.translation;
             let tank = yard.tank(at);
             let drove = |mps| {
                 let from = Isometry3d::from_translation(at);
@@ -1246,26 +1260,24 @@ mod tests {
                     mps,
                 }
             };
-            // Fixture: a tank that goes at 4 m/s loses 60 kJ.
+            // Fixture: a tank that goes at 4 m/s, and pushes a piece along at 1 m/s, loses 60 kJ.
             let kg = yard.world.get::<Kind>(tank).unwrap().sheet().mass;
             let (was, lost_j) = (4.0_f32, 60_000.0);
             let is = (was * was - 2.0 * lost_j / kg).sqrt();
-            assert_eq!(yard.drives(&[], &[drove([was, was])]), []);
-            let mps = (2.0 * gives * lost_j / yard.kg(piece)).sqrt();
-            let went = (piece, lies, lies + Vec3::X * mps * TICK_S);
-            let blows = yard.drives(&[went], &[drove([was, is])]);
+            let goes = |mps: f32| [(piece, lies, lies + Vec3::X * mps * TICK_S)];
+            for _ in 0..4 {
+                yard.drives(&goes(1.0), &[drove([was, was])]);
+            }
+            let mps = 1.0 + (2.0 * gives * lost_j / yard.kg(piece)).sqrt();
+            let blows = yard.drives(&goes(mps), &[drove([was, is])]);
             assert!(blows.iter().all(struck), "{blows:?}");
             let heard = blows.last().map_or(0.0, |blow| blow.joules);
-            let ought = if away_m == 0.0 {
-                ram_heard_j((1.0 - gives) * lost_j)
-            } else {
-                0.0
-            };
+            let ought = ram_heard_j(rams * lost_j);
             // The piece's weight in the step is counted with what it was given.
             assert!((heard - ought).abs() <= 0.02 * ought, "{blows:?}, {ought}");
             assert_eq!(
                 blows.len(),
-                usize::from(gives > 0.0) + usize::from(ought > 0.0)
+                usize::from(gives > 0.0) + usize::from(rams > 0.0)
             );
         }
     }
