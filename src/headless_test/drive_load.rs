@@ -185,7 +185,7 @@ impl Cuts {
 /// Fixture: the shipped tank booted on an uninterrupted plane rising at `angle` (rad) toward −Z,
 /// placed parked in first on it and settled for 128 undriven ticks, which build the grip strain a
 /// placement resets. Returns the app, the tank and the plane's rotation.
-fn settled_on_grade(angle: f32) -> (BootedSim, Entity, Quat) {
+fn settled_on_grade(angle: f32) -> (App, Entity, Quat) {
     let mut app = booted_driving_grid(driving_plane(angle));
     start_fixed_clock(&mut app);
     app.update(); // Initialize the physics body before the fixture teleports it.
@@ -212,7 +212,7 @@ fn report(app: &App, tank: Entity) -> TransmissionReport {
 /// Fixture placement resets the complete rig, never a production spawn path. The rest height,
 /// gear speeds and crank speed are construction data; pose and entry gear are fixture choices.
 pub(super) fn place(
-    app: &mut BootedSim,
+    app: &mut App,
     tank: Entity,
     position: Vec3,
     rotation: Quat,

@@ -218,7 +218,7 @@ struct WorldForce {
 
 /// One booted scenario: the shipped plugin, the controlled tank alone, and the fixtures.
 struct Bed {
-    app: BootedSim,
+    app: App,
     tank: Entity,
     rest_y: f32,
     pieces: Vec<Entity>,
@@ -1308,7 +1308,7 @@ fn walls(card: &mut Card) {
     let belt_lanes = {
         let bed = Bed::on_ground(base_ground(), flat());
         lanes(bed.geom())
-    }; // The bed drops here, releasing the boot lease each push takes.
+    };
     let mut rows = vec![wall_push("full width, 10 m", None)];
     for (side, lo, hi) in belt_lanes {
         let case = format!("{side:?} belt lane only, x {lo:.3} .. {hi:.3} m");
@@ -1445,8 +1445,6 @@ fn curb_and_ledge(card: &mut Card) {
         ("travel_m", f(begin.z - hull.position.z)),
     ]);
 
-    drop(bed); // Releases the boot lease the next scenario takes.
-
     // A 1 m ledge whose edge runs under the right shoe's centre line; parked there.
     let mut bed = Bed::on_ground(ground, flat());
     let centre = bed.geom().grip_columns(Side::Right)[1].0;
@@ -1536,8 +1534,6 @@ fn ride(card: &mut Card) {
         ("vertical_speed_rms_m_s", f(vy_rms)),
         ("energy_by_half_second_j", Value::Null),
     ]);
-
-    drop(bed); // Releases the boot lease the next scenario takes.
 
     // The kick: parked on level ground, a pitch and heave impulse; 4 s with no input.
     let mut bed = Bed::on_ground(ground, flat());
@@ -2522,7 +2518,6 @@ fn a_resting_tank_wakes_for_a_round_a_moving_body_and_a_falling_piece() {
         (bed.hull().position - before).dot(push) > 0.0,
         "the struck hull did not move"
     );
-    drop(bed); // One booted app at a time (`BOOT_LEASE`).
 
     let strikers: [(&str, fn(&mut Bed, (Vec3, Vec3))); 2] = [
         ("a moving body", |bed, (lo, hi)| {

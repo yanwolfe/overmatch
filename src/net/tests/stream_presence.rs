@@ -224,9 +224,6 @@ mod tests {
         use crate::tank::{Muzzle, Tank};
         use avian3d::prelude::{Collider, ColliderOf};
 
-        let _lease = crate::headless_test::BOOT_LEASE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut app = client_gameplay_app();
         let rest = fixture_pose(0.0, 0.0, 0.0);
         let roots: Vec<_> = [Vec3::new(0.0, 2.0, 0.0), Vec3::new(20.0, 2.0, 0.0)]
@@ -333,9 +330,6 @@ mod tests {
         const BEARING: f32 = 0.4;
         const FIRST: u32 = 100;
         const LAST: u32 = 130;
-        let _lease = crate::headless_test::BOOT_LEASE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut app = client_gameplay_app();
         let rest = fixture_pose(0.0, 0.0, 0.0);
         let turn = |tick: u32| RATE * (tick - FIRST) as f32;
@@ -439,9 +433,6 @@ mod tests {
         // Resolution: f32 composition error is a few unit-vector ulps; one stale frame of the
         // fixture turret is 0.0074 rad (DERIVED: 0.02 rad per tick over 0.37 ticks).
         const TOLERANCE: f32 = 1e-5;
-        let _lease = crate::headless_test::BOOT_LEASE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for controlled in [false, true] {
             let mut app = client_gameplay_app_with(|app| {
                 app.add_plugins(crate::kind::look::plugin);
