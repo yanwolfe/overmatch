@@ -514,8 +514,12 @@ fn a_chunk_that_draws_no_wood_shows_no_hole() {
 /// A HOLE IN A TREE OPENS IN ITS BARK, WHICH STANDS OFF THE HULL THE ROUND WAS CUT IN: a channel's end
 /// and a dish on the hull reach out to where the chunk's drawn wood ends, an end inside stays, and the
 /// planes the hole's wall is drawn within lie there too, on the standing tree and on a fallen piece: that
-/// of the trunk's torn end at its longest splinter.
-/// Mutant: the hull's own planes and ends, which leave whole bark over a hole in the wood under it.
+/// of the trunk's torn end at its longest splinter. Toward a chunk drawn with it, across a wall neither
+/// draws, it has no plane to be seen through, and that chunk's holes follow its own, so a round's channel
+/// runs on.
+/// Mutants: the hull's own planes and ends, which leave whole bark over a hole in the wood under it; every
+/// plane on the standing tree, through whose holes the eye sees the inside of its bark; its own holes
+/// alone, whose channel ends in lit wood where the next chunk begins.
 #[test]
 fn a_hole_in_a_tree_opens_in_its_bark() {
     let kind = stem();
@@ -525,34 +529,53 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
         radius: 60,
     };
     // Millimetres from the chunk's centroid (−0.25, 1, 0) to its hull's sides at x −0.5 and z 0.5, to
-    // the cut at x 0, and to a round at rest inside.
+    // the cut at x 0, and to a round at rest inside. The first goes on through the chunk past the cut,
+    // whose centroid is (0.25, 1, 0).
     let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
     holes[0] = vec![
         hole([-250, 0, 100], [250, 0, 100]),
         hole([-250, 0, 0], [50, 0, 0]),
         hole([0, 0, 500], [0, 0, 500]),
     ];
+    holes[1] = vec![hole([-250, 0, 100], [250, 0, 100])];
     let ends = [
         [Vec3::new(-0.6, 1.0, 0.1), Vec3::new(0.0, 1.0, 0.1)],
         [Vec3::new(-0.6, 1.0, 0.0), Vec3::new(-0.2, 1.0, 0.0)],
         [Vec3::new(-0.25, 1.0, 0.5), Vec3::new(-0.25, 1.0, 0.6)],
+        [Vec3::new(0.0, 1.0, 0.1), Vec3::new(0.6, 1.0, 0.1)],
     ];
     let [lo, hi] = DRAWN[0];
     let origin = Vec3::new(0.7, 1.1, -0.4);
     let whole = Shape::intact(&kind.layout);
-    for (table, origin) in [
-        (hole_table(&kind, &whole, &holes), Vec3::ZERO),
-        (piece_hole_table(&kind, &[0], &holes, origin), origin),
+    // The chunk's neighbours stand along the cut at x 0 and on the trunk's torn end.
+    let beside = [Vec3::X, Vec3::Y];
+    for (table, origin, hidden, ends) in [
+        (
+            hole_table(&kind, &whole, &holes),
+            Vec3::ZERO,
+            &beside[..],
+            &ends[..],
+        ),
+        (
+            piece_hole_table(&kind, &[0], &holes, origin),
+            origin,
+            &[],
+            &ends[..3],
+        ),
     ] {
         let table = table.expect("a chunk with holes");
-        let (records, planes) = table[table[0].x as usize..].split_at(2 * ends.len());
+        let [first, count, sides] = [table[0].x, table[0].y, table[0].z].map(|n| n as usize);
+        assert_eq!(count, ends.len());
+        let (records, planes) = table[first..][..2 * count + sides].split_at(2 * count);
         for (record, end) in records.iter().zip(ends.iter().flatten()) {
             let at = record.truncate() + origin;
             assert!(at.abs_diff_eq(*end, 1e-5), "{at}, not {end}");
         }
-        assert_eq!(planes.len(), 6, "a box's");
+        assert_eq!(planes.len(), 6 - hidden.len(), "a box's, less those hidden");
         for plane in planes {
             let n = plane.truncate();
+            let hidden = hidden.iter().any(|side| n.dot(*side) > 0.5);
+            assert!(!hidden, "{plane} opens on a chunk drawn with it");
             let farthest = n.dot(Vec3::select(n.cmpgt(Vec3::ZERO), hi, lo) - origin);
             let splinter = if n.y > 0.5 { tear_m(&kind) } else { 0.0 };
             assert!(
@@ -623,4 +646,34 @@ fn a_forked_section_is_cut_prong_by_prong() {
         assert_eq!(walls.len(), parts, "under {plane}");
         assert!((drawn - m2).abs() < 1e-5, "{drawn} m², not {m2}");
     }
+}
+
+/// A WALL GOES ROUND A POCKET OF AIR: where a section's plane grazes a groove of the bark, a loop inside
+/// another bounds air, and the walls fill what lies between the two. Mutant: a wall for each loop by itself,
+/// which spans the pocket with wood.
+#[test]
+fn a_wall_leaves_a_pocket_bare() {
+    let square = |half: f32| [[-half, -half], [half, -half], [half, half], [-half, half]];
+    let outline = |corners: [[f32; 2]; 4]| -> Outline {
+        (corners.iter().map(|&[x, y]| (Vec3::new(x, y, 0.0), None))).collect()
+    };
+    let mut pocket = square(0.5);
+    pocket.reverse();
+    let section = Section {
+        normal: Vec3::Z,
+        loops: vec![outline(square(1.0)), outline(pocket)],
+    };
+    let mut drawn = 0.0;
+    for wall in section.walls([0, 1]) {
+        for corners in &wall.triangles {
+            let [a, b, c] = corners.map(|v| wall.outline[v].0);
+            drawn += (b - a).cross(c - a).dot(wall.normal) / 2.0;
+            let middle = (a + b + c) / 3.0;
+            assert!(
+                middle.abs().max_element() > 0.5,
+                "wood in the pocket at {middle}"
+            );
+        }
+    }
+    assert!((drawn - 3.0).abs() < 1e-5, "{drawn} m², not 3");
 }

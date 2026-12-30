@@ -8,9 +8,11 @@ import constants::MATERIAL_BIND_GROUP;
 //
 // THE TABLE (binding 105 of the material group, one `vec4` per record, mesh-local metres): record
 // `c` for law chunk `c` is its header `(first, holes, planes, 0)`, then from record `first` its
-// holes, two records each (`(from, radius)`, `(to, 0)`: the capsule of radius `radius` about the
-// segment), then its hull's planes (`(n, o)`: a point `x` is inside when `n · x ≤ o`), of a tree each
-// moved to where the wood drawn on the hull ends (`construction::view::table`). A face
+// holes and, of a tree, those of the chunks drawn with it that it meets, two records each
+// (`(from, radius)`, `(to, 0)`: the capsule of radius `radius` about the segment), then its hull's
+// planes (`(n, o)`: a point `x` is inside when `n · x ≤ o`), of a tree each moved to where the wood
+// drawn on the hull ends, and none where the hull meets a chunk drawn with it
+// (`construction::view::table`). A face
 // carries `c + 1` in its second UV's `y`, 0 on a whole element, which holds no hole. A construction
 // without a hole may bind a table shorter than its chunks (`construction_surface::no_holes`): a chunk past
 // its end has none.
@@ -38,6 +40,8 @@ struct HoleHit {
     // INNER_WALL only: the wall's point and its unit normal, facing into the hole, world frame.
     at: vec3<f32>,
     normal: vec3<f32>,
+    // INNER_WALL only: the share of the open air's light that comes in through the mouth as far as that point.
+    open: f32,
 }
 
 // The span `(t_in, t_out)` of the ray `p + t d` inside the capsule of radius `r` about `a`–`b`;
@@ -179,6 +183,9 @@ fn hole_at(world_position: vec3<f32>, tag: f32, instance_index: u32) -> HoleHit 
         let inward = closest_on_segment(leave, start.xyz, end) - leave;
         hit.at = (mesh_functions::get_world_from_local(instance_index) * vec4(leave, 1.0)).xyz;
         hit.normal = normalize(mesh_functions::mesh_normal_local_to_world(inward, instance_index));
+        // A round mouth as wide as the hole, seen from as far in as the eye sees: a disc's form factor.
+        let mouth = start.w * start.w;
+        hit.open = mouth / (mouth + t * t);
     }
     return hit;
 }

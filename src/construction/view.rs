@@ -1241,12 +1241,15 @@ pub(crate) fn piece_hole_table(
 
 /// A hole table (the layout is `assets/shaders/construction_holes.wesl`'s), mesh-local metres: one
 /// header per slot, a slot being a face tag − 1 that names the law chunk it draws, or none; then
-/// each named chunk's holes, at most [`HOLES_PER_CHUNK`], and its hull's planes, all drawn
+/// each named chunk's holes, [`HOLES_PER_CHUNK`] at most, and its hull's planes, all drawn
 /// `offset` back from the asset frame. `None` when no named chunk shows a hole.
 ///
 /// A tree's bark stands off its chunk's hull, to either side of it. There each plane lies where the
 /// chunk's drawn wood ends that way, and a hole that opens on the hull opens on the bark
-/// ([`through_bark`]). A chunk that draws no wood of its own there shows no hole ([`wood`]).
+/// ([`through_bark`]). A chunk that draws no wood of its own there shows no hole ([`wood`]). Nor does a
+/// tree draw the wall between two chunks drawn together, and what lies behind it is the inside of its
+/// bark: the plane there is left out, and the other's holes follow its own, so a round's channel runs on
+/// into the dark. One through both is then seen through from neither side.
 fn table(
     kind: &ConstructionKind,
     slots: impl ExactSizeIterator<Item = Option<usize>>,
@@ -1255,43 +1258,77 @@ fn table(
 ) -> Option<Vec<Vec4>> {
     let (asset, layout) = (&kind.asset, &kind.layout);
     let cut = kind.dressing.limbs().map(|limbs| limbs.wood.cut(kind));
+    let slots: Vec<Option<usize>> = slots.collect();
     let headers = slots.len();
     let mut table = vec![Vec4::ZERO; headers];
-    for (slot, c) in slots.enumerate() {
-        let Some((c, holes)) = c.and_then(|c| Some((c, holes.get(c)?))) else {
-            continue;
-        };
-        if holes.is_empty() {
-            continue;
-        }
+    let hull = |c: usize| -> Vec<(Vec3, f32)> {
+        (layout.blocks[c].planes.iter())
+            .map(|&(n, o)| (n, o - n.dot(offset)))
+            .collect()
+    };
+    // Empty for a chunk of a kind not drawn in limbs, whose hull is what is drawn.
+    let wood = |c: usize| -> Vec<Vec3> {
+        (cut.into_iter().flat_map(|cut| cut.drawn(c)))
+            .map(|p| p - offset)
+            .collect()
+    };
+    let channels = |c: usize, planes: &[(Vec3, f32)], drawn: &[Vec3]| -> Vec<[Vec4; 2]> {
         let centroid = Vec3::from_array(asset.chunks[layout.chunks[c] as usize].centroid) - offset;
         let at = |mm: [i16; 3]| centroid + Vec3::from_array(mm.map(f32::from)) / 1000.0;
-        let kept = &holes[..holes.len().min(HOLES_PER_CHUNK)];
-        let planes: Vec<(Vec3, f32)> = (layout.blocks[c].planes.iter())
-            .map(|&(n, o)| (n, o - n.dot(offset)))
-            .collect();
-        // Empty for a chunk of a kind not drawn in limbs, whose hull is what is drawn.
-        let drawn: Vec<Vec3> = (cut.into_iter().flat_map(|cut| cut.drawn(c)))
-            .map(|p| p - offset)
-            .collect();
+        (holes.get(c).into_iter().flatten())
+            .map(|hole| {
+                let mut ends = (at(hole.from), at(hole.to));
+                if !drawn.is_empty() {
+                    ends = through_bark(planes, drawn, ends);
+                }
+                [
+                    ends.0.extend(f32::from(hole.radius) / 1000.0),
+                    ends.1.extend(0.0),
+                ]
+            })
+            .collect()
+    };
+    for (slot, &c) in slots.iter().enumerate() {
+        let Some(c) = c.filter(|&c| holes.get(c).is_some_and(|holes| !holes.is_empty())) else {
+            continue;
+        };
+        let (planes, drawn) = (hull(c), wood(c));
         if cut.is_some() && drawn.is_empty() {
             continue;
         }
+        // The chunks it hides a wall with, and where it meets each. A joint's centroid lies inside the
+        // face it joins, so on no other plane of the hull.
+        let beside: Vec<(usize, Vec3)> = (cut.into_iter())
+            .flat_map(|cut| layout.joints.iter().map(move |joint| (cut, joint)))
+            .filter_map(|(cut, joint)| {
+                let beside = match joint.b {
+                    Side::Chunk(b) if joint.a == c => b,
+                    Side::Chunk(b) if b == c => joint.a,
+                    _ => return None,
+                };
+                (slots.contains(&Some(beside)) && cut.walled(c, beside))
+                    .then_some((beside, joint.centroid - offset))
+            })
+            .collect();
+        let open: Vec<Vec4> = (planes.iter())
+            .filter(|&&(n, o)| {
+                !(beside.iter()).any(|(_, at)| (n.dot(*at) - o).abs() < CRACK_FACE_TOLERANCE_M)
+            })
+            .map(|&(n, o)| n.extend(farthest(&drawn, n).unwrap_or(o)))
+            .collect();
+        let mut cut_here = channels(c, &planes, &drawn);
+        for &(b, _) in &beside {
+            cut_here.extend(channels(b, &hull(b), &wood(b)));
+        }
+        cut_here.truncate(HOLES_PER_CHUNK);
         table[slot] = Vec4::new(
             table.len() as f32,
-            kept.len() as f32,
-            planes.len() as f32,
+            cut_here.len() as f32,
+            open.len() as f32,
             0.0,
         );
-        for hole in kept {
-            let mut ends = (at(hole.from), at(hole.to));
-            if !drawn.is_empty() {
-                ends = through_bark(&planes, &drawn, ends);
-            }
-            table.push(ends.0.extend(f32::from(hole.radius) / 1000.0));
-            table.push(ends.1.extend(0.0));
-        }
-        table.extend((planes.iter()).map(|&(n, o)| n.extend(farthest(&drawn, n).unwrap_or(o))));
+        table.extend(cut_here.into_iter().flatten());
+        table.extend(open);
     }
     (table.len() > headers).then_some(table)
 }

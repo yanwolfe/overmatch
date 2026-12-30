@@ -637,6 +637,11 @@ impl Cut {
             .chain(walls.flat_map(|wall| wall.outline.iter().map(|&(at, _)| at)))
     }
 
+    /// Whether a wall lies between chunks `a` and `b`, which hide it from each other where both are drawn.
+    pub(super) fn walled(&self, a: usize, b: usize) -> bool {
+        (self.walls.iter()).any(|wall| wall.chunks == [a, b] || wall.chunks == [b, a])
+    }
+
     /// Where the walls between chunks `a` and `b` meet the bark: each edge, and the outward normal of
     /// the bark along it.
     pub(super) fn rims(
@@ -862,16 +867,34 @@ impl Section {
         }
     }
 
-    /// The walls it makes between `chunks`, the first under its plane.
+    /// The walls it makes between `chunks`, the first under its plane, an outline each. A loop that turns
+    /// clockwise bounds air, as where the plane grazes a groove of the bark: the section is parted
+    /// through its middle, so that no outline runs round it.
     fn walls(self, chunks: [usize; 2]) -> impl Iterator<Item = Wall> {
         let normal = self.normal;
-        self.loops.into_iter().filter_map(move |outline| {
+        let (u, v) = plane_axes(normal);
+        let mut parts = vec![self.clone()];
+        for outline in &self.loops {
+            let from = outline[0].0;
+            let round: Vec3 = (outline.iter().zip(outline.iter().cycle().skip(1)))
+                .map(|((p, _), (q, _))| (p - from).cross(q - from))
+                .sum();
+            if round.dot(normal) < 0.0 {
+                let middle = outline.iter().map(|&(p, _)| p).sum::<Vec3>() / outline.len() as f32;
+                let line = u.extend(-u.dot(middle));
+                parts = (parts.into_iter())
+                    .flat_map(|part| [part.clone().under(line), part.under(-line)])
+                    .flatten()
+                    .collect();
+            }
+        }
+        let loops = parts.into_iter().flat_map(|part| part.loops);
+        loops.filter_map(move |outline| {
             let next = |k: usize| outline[(k + 1) % outline.len()].0;
             let outline: Outline = (outline.iter().enumerate())
                 .filter(|&(k, &(at, _))| at.distance(next(k)) >= CRACK_EDGE_MIN_M)
                 .map(|(_, &corner)| corner)
                 .collect();
-            let (u, v) = plane_axes(normal);
             let flat: Vec<Vec2> = (outline.iter())
                 .map(|&(at, _)| Vec2::new(at.dot(u), at.dot(v)))
                 .collect();

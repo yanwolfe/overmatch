@@ -708,7 +708,9 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     let sizes = vec3(1.0, finer, finer * finer);
     let per_metre = blend.snow_fray.w * sizes;
     let spanned = place.pixel * per_metre;
-    let fray = blend.snow_fray.xyz * vec3(shown(spanned.x), shown(spanned.y), shown(spanned.z));
+    // Where some of it is trodden it ends in slush, broken up at the finest size, a hand wide.
+    let frays = blend.snow_fray.xyz + vec3(0.0, 0.0, blend.churned_edge.w * place.snow_trodden);
+    let fray = frays * vec3(shown(spanned.x), shown(spanned.y), shown(spanned.z));
 
     // A field's ridges are all alike, so a patch of the fray that lay over several would bare each of them at the
     // same place, and the field would stand in rows of dots. They thaw one by one. So as far as the furrows are
@@ -731,12 +733,11 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     let crevices = dot(place.ground, blend.crevices * place.pixel / (place.pixel + blend.crevices_m))
         / max(dot(place.ground, blend.ploughed), 1e-6);
     let lost = dot(kept_by_patches, place.patches.lost)
-        + PATCH_VARIANCE * (dot(blend.snow_fray.xyz, blend.snow_fray.xyz) - dot(fray, fray))
+        + PATCH_VARIANCE * (dot(frays, frays) - dot(fray, fray))
         + 0.5 * (trough * trough + shade * shade) * (1.0 - place.furrows.shown * place.furrows.shown)
         + place.furrows.ploughed * crevices
         + blend.snow_keeps.w * blend.snow_keeps.w * mud.share * mud.share * mud.lumps.lost;
-    // Where some of it is trodden it ends in slush, grey and wet.
-    let edge = mix(blend.snow_edge.x, blend.churned_edge.w, place.snow_trodden);
+    let edge = blend.snow_edge.x;
     let half = widened(edge, lost);
     let bar = 1.0 - left + edge;
     let kept = -blend.snow_patches.z * place.straw.grown;

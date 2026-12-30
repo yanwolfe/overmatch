@@ -99,10 +99,8 @@ impl GroundLook {
                 "0 up to what the narrow gain leaves of 1",
             ));
         }
-        for (field, half) in [("snow.edge", &snow.edge), ("snow.slush", &snow.slush)] {
-            if half.0.0 > 0.5 {
-                return Err(outside(file, field, &half.0.0, "0..0.5"));
-            }
+        if snow.edge.0.0 > 0.5 {
+            return Err(outside(file, "snow.edge", &snow.edge.0.0, "0..0.5"));
         }
         Ok(look)
     }
@@ -226,9 +224,8 @@ pub(super) struct Water {
 pub(super) struct Snow {
     pub(super) albedo: Sourced<Albedo>,
     pub(super) roughness: Sourced<Share>,
-    /// At most 0.5, and `slush` too.
+    /// At most 0.5.
     pub(super) edge: Sourced<Positive>,
-    pub(super) slush: Sourced<Positive>,
     pub(super) buries: Sourced<Share>,
     pub(super) trodden: Sourced<Positive>,
     pub(super) north: Sourced<Amount>,
@@ -238,6 +235,7 @@ pub(super) struct Snow {
     pub(super) wide: Sourced<Amount>,
     pub(super) narrow: Sourced<Amount>,
     pub(super) fray: Sourced<Amount>,
+    pub(super) slush: Sourced<Amount>,
     pub(super) fray_m: Sourced<Positive>,
     pub(super) fray_roughness: Sourced<Share>,
     pub(super) small: Sourced<Amount>,
@@ -324,7 +322,6 @@ pub(super) mod tests {
         albedo: ((0.6, 0.7, 0.8), Taste("fixture")),
         roughness: (0.85, Taste("fixture")),
         edge: (0.07, Taste("fixture")),
-        slush: (0.2, Taste("fixture")),
         buries: (0.6, Taste("fixture")),
         trodden: (0.4, Taste("fixture")),
         north: (3.0, Taste("fixture")),
@@ -334,6 +331,7 @@ pub(super) mod tests {
         wide: (0.3, Taste("fixture")),
         narrow: (0.4, Taste("fixture")),
         fray: (0.2, Taste("fixture")),
+        slush: (0.2, Taste("fixture")),
         fray_m: (2.0, Taste("fixture")),
         fray_roughness: (0.48, Taste("fixture")),
         small: (0.1, Taste("fixture")),
@@ -365,7 +363,6 @@ pub(super) mod tests {
             ("water.pools_from: ", "(0.8, 1.0)", "(0.0, 1.0)"),
             ("water.pools_level_deg: ", "(4.0, 8.0)", "(-4.0, 8.0)"),
             ("snow.edge: ", "edge: (0.07", "edge: (0.6"),
-            ("snow.slush: ", "slush: (0.2", "slush: (0.6"),
             ("churned.lumps_gone: ", "(0.2, 0.65)", "(0.2, 1.1)"),
             ("churned.light.gaps: ", "(-0.35, -0.02)", "(-1.35, -0.02)"),
             ("churned.banks_deg: ", "(9.0, 21.0)", "(9.0, 91.0)"),

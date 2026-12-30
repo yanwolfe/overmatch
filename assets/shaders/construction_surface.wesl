@@ -167,6 +167,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     var walled = false;
     var wall_at = vec3(0.0);
     var wall_normal = vec3(0.0);
+    var wall_open = 1.0;
     // The share of the wood that a track has covered with mud, bark and break alike.
     var mud = 0.0;
 @if(MAY_DISCARD) {
@@ -184,6 +185,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
     walled = hole.kind == INNER_WALL;
     wall_at = hole.at;
     wall_normal = hole.normal;
+    wall_open = hole.open;
 }
 
     if surface.barked == 1u {
@@ -272,6 +274,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceO
         pbr_input.world_position = vec4(wall_at, 1.0);
         pbr_input.world_normal = wall_normal;
         pbr_input.N = wall_normal;
+        // What light comes in is thrown from wall to wall, each time as much of it as their matter keeps not.
+        let kept = pbr_input.material.base_color.rgb * (1.0 - wall_open);
+        pbr_input.diffuse_occlusion = wall_open / (1.0 - kept);
+        pbr_input.specular_occlusion = wall_open;
         pbr_input.V = pbr_functions::calculate_view(
             pbr_input.world_position, pbr_input.is_orthographic);
     }
