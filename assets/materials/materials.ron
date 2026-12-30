@@ -117,8 +117,8 @@
 //     its declared factor is `MildSteel`'s class, so moving a part here changes nothing ballistic
 //     until a law reads the facts. Still NOT `Cast`: that is armour-grade.
 //   - `TrackSteel`: cast track-link steel, the Hadfield manganese class (ASSUMED; no source states
-//     a given vehicle's track alloy). Worn by spare shoes; the laid track draws through its own
-//     belt material. A tank sheet's `track.substance` names it: a round meets the laid track as a
+//     a given vehicle's track alloy). Worn by spare shoes. A tank sheet's `track.substance` names
+//     it: the laid track is drawn in its visual, a round meets that track as a
 //     plate of it (`src/tank/belt.rs`), and its friction is the track's side of every pair, the
 //     belt on the ground or a piece, and its bump stops and side plates.
 //   - `EngineBlock` = 150: homogenized box — grey cast iron ~0.4x RHA, ~30-40% metal fraction

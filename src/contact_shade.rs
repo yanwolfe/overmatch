@@ -56,7 +56,7 @@ const LAYERS: u32 = 2048;
 
 // The table's parts in turn: two words a cell, a bit for each slot, then a `Tank` a slot, then the
 // `Block`s, three a kind.
-const GEAR_AT: usize = 9;
+const GEAR_AT: usize = 10;
 const TANK_RECORDS: usize = GEAR_AT + tank_dirt::GEAR_RECORDS;
 const BLOCK_RECORDS: usize = 2;
 const TANKS_AT: usize = ACROSS * ACROSS / 2;
@@ -271,12 +271,7 @@ fn write_table(
         let at = TANKS_AT + slot * TANK_RECORDS;
         table[at..at + 3].copy_from_slice(&from_world(hull));
         table[at + 3..at + 6].copy_from_slice(&from_world(turret));
-        table[at + 6] = [
-            blocks.first,
-            u32::from(bared.has(node.tank)),
-            dirt.wet().to_bits(),
-            0,
-        ];
+        table[at + 6] = [blocks.first, u32::from(bared.has(node.tank)), 0, 0];
         table[at + 7..at + GEAR_AT].copy_from_slice(&dirt.lies().map(record));
         table[at + GEAR_AT..at + TANK_RECORDS].copy_from_slice(&blocks.gear);
         if in_a_match && drawn.get() {

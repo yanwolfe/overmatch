@@ -21,7 +21,7 @@
 //!   `StandardMaterial` for its surface and takes the tag that names its tank's slot and its rest
 //!   frame ([`tank_slot`]). A primitive whose material names no visual (a proxy, a crew witness), or
 //!   that glTF leaves unnamed, keeps the glb's own, and so does a bare track shoe with all that hangs
-//!   under it (`track::link_view::TrackShoes`): the belt draws the shoe.
+//!   under it, which nothing draws: the belt draws the shoe, in its [`shoe::ShoeFinish`].
 //!
 //! # Invariants
 //!
@@ -93,6 +93,7 @@ mod edges;
 mod hits;
 pub(crate) mod marks;
 mod seams;
+pub(crate) mod shoe;
 mod wear;
 mod weather;
 
@@ -100,6 +101,7 @@ use coat::Coats;
 use edges::{EdgeFile, Edges, Listed};
 use seams::{BODIES, Cells, Laid, Placed, SeamFile};
 use wear::Wear;
+use weather::Strengths;
 
 /// A tank's drawn surface: bevy's `StandardMaterial` carrying the lighting parameters and, for a
 /// finish, its look; extended with [`TankSurface`] (the visual's maps, every tank's coat, the rest
@@ -132,8 +134,9 @@ const UNIFORM_SCALE_TOLERANCE: f32 = 1e-3;
 /// How far outside the box of its part a stain may lie, m: a place is written to the millimetre.
 const STAIN_OFF: f32 = 0.001;
 
-/// The visual bare steel has where a tank's paint is gone.
+/// The visual bare steel has where a tank's paint is gone, and where something keeps it bright.
 const UNDER_PAINT: &str = "worn_steel";
+const POLISHED: &str = "polished_steel";
 
 /// Metres from one wooden piece's stretch of wood to the next. Resolution: longer than any piece, so
 /// that no two share one.
@@ -525,11 +528,14 @@ impl Srgb {
         Vec3::from(self.0.map(f32::from)) / 255.0
     }
 
+    fn colour(self) -> Color {
+        let [r, g, b] = self.0;
+        Color::srgb_u8(r, g, b)
+    }
+
     /// Linear RGB, what the shader lights.
     pub(crate) fn linear(self) -> Vec3 {
-        let [r, g, b] = self.0;
-        let linear = Color::srgb_u8(r, g, b).to_linear();
-        Vec3::new(linear.red, linear.green, linear.blue)
+        self.colour().to_linear().to_vec3()
     }
 }
 
@@ -575,6 +581,13 @@ pub(crate) struct Grain {
     /// Wood: metres from one growth ring to the next, the fibres along the piece. `None`: patches.
     #[serde(deserialize_with = "Option::deserialize")]
     ring: Option<Sourced<f32>>,
+}
+
+impl Grain {
+    /// The second colour, linear, and in w its share, as the shader reads them.
+    fn second(&self) -> Vec4 {
+        self.second.0.linear().extend(self.share.0)
+    }
 }
 
 impl Visual {
@@ -680,20 +693,30 @@ impl VisualLibrary {
         self.0.get(key)
     }
 
-    /// Bare steel where a tank's paint is gone: its colour, linear, its roughness in w, and its metallic.
-    fn under_paint(&self) -> (Vec4, f32) {
+    /// The bare steel that every tank shows, `key`: its colour, linear, its roughness in w, and its
+    /// metallic.
+    fn steel(&self, key: &str) -> (Vec4, f32) {
         let Some(Visual::Finish {
             colour,
             roughness,
             metallic,
             ..
-        }) = self.get(UNDER_PAINT)
+        }) = self.get(key)
         else {
-            panic!(
-                "{VISUALS_PATH} carries no `Finish` {UNDER_PAINT:?}, what lies under a tank's paint"
-            )
+            panic!("{VISUALS_PATH} carries no `Finish` {key:?}, which every tank shows")
         };
         (colour.0.linear().extend(roughness.0), metallic.0)
+    }
+
+    /// [`POLISHED`] as the shader reads it.
+    fn polish(&self) -> Polish {
+        let (steel, metallic) = self.steel(POLISHED);
+        Polish {
+            colour: steel.xyz(),
+            roughness: steel.w,
+            metallic,
+            share: Strengths::shipped().polish.0,
+        }
     }
 }
 
@@ -707,6 +730,17 @@ fn shipped_text(file: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // The material
 // ---------------------------------------------------------------------------------------------
+
+/// Steel that something keeps bright (`Polish` in `assets/shaders/tank_polish.wesl`).
+#[derive(ShaderType, Reflect, Debug, Clone, Copy, Default)]
+pub(crate) struct Polish {
+    /// Linear.
+    colour: Vec3,
+    roughness: f32,
+    metallic: f32,
+    /// How much of it shows where the steel is rubbed most, `0..=1`.
+    share: f32,
+}
 
 /// The visual's scales and grain, one block of [`TankSurface`].
 #[derive(ShaderType, Reflect, Debug, Clone, Default)]
@@ -730,6 +764,7 @@ pub(crate) struct TankSurfaceParams {
     /// The lane of the kind's table the places begin at.
     pub places: u32,
     pub steel: Vec4,
+    pub polish: Polish,
     /// The hull's and the turret's.
     pub bodies: [Cells; BODIES],
 }
@@ -935,14 +970,13 @@ impl VisualLook {
                 grain,
             } => {
                 if let Some(grain) = grain {
-                    params.second = grain.second.0.linear().extend(grain.share.0);
+                    params.second = grain.second();
                     params.relief = grain.relief.0;
                     params.rings_per_metre = grain.ring.as_ref().map_or(0.0, |ring| 1.0 / ring.0);
                     params.flags = FLAG_GRAIN;
                 }
-                let [r, g, b] = colour.0.0;
                 Self {
-                    colour: Color::srgb_u8(r, g, b),
+                    colour: colour.0.colour(),
                     roughness: roughness.0,
                     metallic: metallic.0,
                     surface,
@@ -983,13 +1017,13 @@ impl VisualLook {
 }
 
 /// What every surface of a kind binds, whatever its visual: `rows`, the kind's rest table, what is `laid` on
-/// it, and what all kinds share, `steel` what is under their paint ([`VisualLibrary::under_paint`]) among it.
+/// it, and what all kinds share, the bare steels of the `library` among it.
 /// The buffers stand in their store from the first frame, before any material that binds them: bevy
 /// prepares the two in no set order, and a material prepared first is not drawn that frame.
 fn blank(
     rows: &[RestRow],
     laid: Laid,
-    (steel, steel_metallic): (Vec4, f32),
+    library: &VisualLibrary,
     coats: &Coats,
     server: &AssetServer,
     loads: &mut PresentationLoads,
@@ -1001,11 +1035,13 @@ fn blank(
         MapEncoding::Linear,
         MapTiling::Repeat,
     );
+    let (steel, steel_metallic) = library.steel(UNDER_PAINT);
     TankSurface {
         params: TankSurfaceParams {
             pieces_per_metre: 1.0 / PIECE,
             steel,
             steel_metallic,
+            polish: library.polish(),
             seam_reach: laid.reach,
             places: laid.places,
             bodies: laid.bodies,
@@ -1065,7 +1101,7 @@ impl SurfacePlan {
         let Parts {
             worn, rows, stands, ..
         } = parts;
-        let blank = blank(&rows, laid, library.under_paint(), coats, server, loads);
+        let blank = blank(&rows, laid, &library, coats, server, loads);
         let mut looks = HashMap::new();
         for part in worn.values() {
             looks.entry(part.visual).or_insert_with(|| {
@@ -1417,6 +1453,12 @@ mod tests {
                 "Weather",
             ),
             (rust_lanes(&Cells::default()), "tank_places.wesl", "Cells"),
+            (rust_lanes(&Polish::default()), "tank_polish.wesl", "Polish"),
+            (
+                rust_lanes(&shoe::ShoeLook::default()),
+                "track_shoe.wesl",
+                "ShoeLook",
+            ),
         ] {
             let read = wgsl_lanes(&shader(file), name).into_iter();
             assert_eq!(read.map(|(field, _)| field).collect::<Vec<_>>(), rust);
@@ -1856,10 +1898,10 @@ mod tests {
         let mut loads = PresentationLoads::default();
         let laid = SeamFile::parse(&[0; 80]).expect("a file of nothing");
         let laid = laid.laid(Vec::new(), &[]);
-        let steel = VisualLibrary::shipped().under_paint();
+        let library = VisualLibrary::shipped();
         let world = app.world();
         let (coats, server) = (world.resource(), world.resource());
-        let blank = blank(&[], laid, steel, coats, server, &mut loads);
+        let blank = blank(&[], laid, &library, coats, server, &mut loads);
         (blank, loads)
     }
 

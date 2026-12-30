@@ -1,6 +1,6 @@
-//! What sun and rain have left on a tank's paint (`assets/shaders/tank_weather.wesl`): how much of each,
-//! from one file for all tanks (`assets/materials/weather.ron`) and how weathered the tank's livery says it
-//! is.
+//! What sun, rain and use have left on a tank (`assets/shaders/tank_weather.wesl` and `tank_polish.wesl`):
+//! how much of each, from one file for all tanks (`assets/materials/weather.ron`) and how weathered the
+//! tank's livery says it is.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
@@ -48,6 +48,8 @@ pub(super) struct Strengths {
     plate_tones: Sourced<f32>,
     wash: Sourced<f32>,
     stains: Sourced<f32>,
+    /// [`super::Polish::share`], whatever a tank's age: what rubs its steel does so every day.
+    pub(super) polish: Sourced<f32>,
 }
 
 impl Strengths {
@@ -68,6 +70,7 @@ impl Strengths {
         share("plate_tones", read.plate_tones.0)?;
         share("wash", read.wash.0)?;
         share("stains", read.stains.0)?;
+        share("polish", read.polish.0)?;
         Ok(read)
     }
 
@@ -100,7 +103,7 @@ mod tests {
             r#"(fading: (0.2, Fixture("fixture")), grime: (0.4, Fixture("fixture")),
                 streaks: (0.6, Fixture("fixture")), pale_edges: (0.8, Fixture("fixture")),
                 plate_tones: (0.9, Fixture("fixture")), wash: (0.5, Fixture("fixture")),
-                stains: (1.0, Fixture("fixture")))"#,
+                stains: (1.0, Fixture("fixture")), polish: (0.7, Fixture("fixture")))"#,
         )
         .expect("the fixture reads");
         let on = |weathered| {
