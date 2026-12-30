@@ -624,7 +624,7 @@ def hung_between(a, b, gone, seed):
         share = max(0.0, (y - 1.3) / 1.03)
         fold = FOLD_M * (1 if (k + seed) % 2 else -1)
         inward = sunk * HANG_M[1] * steady.sin(math.pi * min(1.0, max(0.0, (y - 1.0) / 1.3)))
-        points.append((x - math.copysign(inward + fold, x), y - sunk * HANG_M[0] * share**1.5, z))
+        points.append((x - math.copysign(inward + fold, x), y - sunk * HANG_M[0] * steady.pow(share, 1.5), z))
     return points
 
 

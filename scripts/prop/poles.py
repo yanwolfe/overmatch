@@ -133,7 +133,7 @@ def wires():
         spine, widths = [at], [WIRE_THICK_M[0]]
         for piece in range(1, WIRE_PIECES + 1):
             gone = (piece - 0.5) / WIRE_PIECES
-            turn = math.radians(first + (last - first) * gone**2.2)
+            turn = math.radians(first + (last - first) * steady.pow(gone, 2.2))
             # Shorter pieces toward the end, where it curls tighter.
             step = 2 * length_m / WIRE_PIECES * (1 - 0.9 * gone) / 1.1
             way = (math.copysign(0.12, at[0]), steady.sin(turn), ahead * steady.cos(turn))

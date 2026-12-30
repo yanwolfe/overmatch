@@ -175,7 +175,8 @@ struct SurfaceFile {
     foot_srgb: Sourced<Vec3>,
     top_srgb: Sourced<Vec3>,
     /// By their keys, the parts of the near shape that wear it, each with the point it hangs from: it goes
-    /// whole with the chunk there, since a cut one would bare wood where there may be straw.
+    /// whole with the chunk there, since a cut one would bare wood where there may be straw. This changes
+    /// once straw and boards are cut between solids.
     near: KeyedMap<[f32; 3]>,
     /// By their keys, those of the far shape.
     far: Vec<String>,
@@ -321,8 +322,8 @@ impl Dressing {
     /// `layout`, whose own text is `construction`, in the shapes of its `view` file. Refuses a coat beside
     /// limbs, a crown without the view file that draws it, a view file its crown is not drawn by, kites on a
     /// crown that has no twigs, and what [`coats`], [`Card::resolve`], [`Twigs::resolve`], [`Limb::resolve`],
-    /// [`Sheath::all`], [`refuse_bricks`], [`joinery::Joinery::resolve`] and [`tint`] refuse; and, naming the
-    /// view file and what mends it, what [`drawn::read`], [`paired`], [`top_m`], [`Faces::wood`],
+    /// [`refuse_bricks`], [`joinery::Joinery::resolve`] and [`tint`] refuse; and, naming the file `blamed` for
+    /// it, what [`drawn::read`], [`paired`], [`top_m`], [`Faces::wood`], [`Sheath::all`],
     /// [`Kite::resolve`] and [`Cut::resolve`] refuse.
     pub(crate) fn resolve(
         text: &str,
@@ -330,10 +331,10 @@ impl Dressing {
         construction: &str,
         asset: &ConstructionAsset,
         layout: &Layout,
+        blamed: ShapeFile,
     ) -> Result<Self, String> {
         let file: DressingFile = ron::from_str(text).map_err(|error| error.to_string())?;
-        let refused =
-            |error: String| format!("{}.view.glb: {error}; {}", asset.id, super::BAKE_AGAIN);
+        let refused = |error: String| blamed.refused(&asset.id, &error);
         let mut view = view.map(drawn::read).transpose().map_err(refused)?;
         let mut shapes = || {
             let (drawn, pieces) = view.take().ok_or_else(|| refused("there is none".into()))?;
@@ -379,7 +380,7 @@ impl Dressing {
                     },
                 };
                 let near = held(near, &drawn).map_err(refused)?;
-                let sheaths = Sheath::all(&near, asset, layout)?;
+                let sheaths = Sheath::all(&near, asset, layout).map_err(refused)?;
                 let cut = Cut::resolve(pieces, &sheaths, (construction, barked), asset, layout)
                     .map_err(refused)?;
                 let far = drawn
@@ -513,6 +514,25 @@ impl Dressing {
     }
 }
 
+/// The file at fault for a fault in a construction's shapes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ShapeFile {
+    /// The one the game reads, which the bake makes.
+    Baked,
+    /// The one the bake reads, whose maker must draw it otherwise: `tools/constructions/<id>.drawn.glb`.
+    Authored,
+}
+
+impl ShapeFile {
+    /// `error` in the shapes of the construction `id`.
+    fn refused(self, id: &str, error: &str) -> String {
+        match self {
+            Self::Baked => format!("{id}.view.glb: {error}; {}", super::BAKE_AGAIN),
+            Self::Authored => format!("{id}.drawn.glb: {error}"),
+        }
+    }
+}
+
 /// The view file of `kind`, whose own text is `construction`: `drawn`, and what the bake adds to it, the
 /// parts that `text`, its dressing file, says break with their solid, dealt out to its chunks. `cuts` is how
 /// the bake cut each of its elements into those. Refuses what [`paired`], [`Sheath::all`] and
@@ -525,11 +545,13 @@ pub(super) fn bake(
     kind: &ConstructionKind,
 ) -> Result<Vec<u8>, String> {
     let (asset, layout) = (&kind.asset, &kind.layout);
+    let refused = |error: String| ShapeFile::Authored.refused(&asset.id, &error);
     let file: DressingFile = ron::from_str(text).map_err(|error| error.to_string())?;
     let pieces = match &file.crown {
         CrownFile::Limbs { near, .. } => {
-            let sheaths = Sheath::all(&held(near, drawn)?, asset, layout)?;
-            wood::dealt(&sheaths, cuts, construction, asset, layout)?
+            let near = held(near, drawn).map_err(refused)?;
+            let sheaths = Sheath::all(&near, asset, layout).map_err(refused)?;
+            wood::dealt(&sheaths, cuts, construction, asset, layout).map_err(refused)?
         }
         CrownFile::Bare
         | CrownFile::Cards { .. }
@@ -4067,7 +4089,8 @@ pub(crate) mod tests {
         drawn: Option<&Drawn>,
     ) -> Result<Dressing, String> {
         let view = drawn.map(|drawn| drawn::write(drawn, None));
-        Dressing::resolve(text, view.as_deref(), "", &kind.asset, &kind.layout)
+        let (asset, layout) = (&kind.asset, &kind.layout);
+        Dressing::resolve(text, view.as_deref(), "", asset, layout, ShapeFile::Baked)
     }
 
     /// The outline in the twig picture `path` of each spray that a shipped kind's kites wear, each once:

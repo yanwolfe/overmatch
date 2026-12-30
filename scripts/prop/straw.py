@@ -181,7 +181,7 @@ def tufts(rng, limb, held, kind, foot, normal, root, grows, wide_m):
     for k in range(count):
         along = wide_m * ((k + 0.5) / count - 0.5 + rng.uniform(-0.45, 0.45) / count)
         # Most are short, and a few hang far out.
-        reach = short_m + (long_m - short_m) * rng.random() ** 2
+        reach = short_m + (long_m - short_m) * steady.pow(rng.random(), 2)
         middle = add(foot, root, along)
         tip = add(add(middle, grows, reach), root, rng.uniform(-spread, spread) * reach)
         blade = [
@@ -359,7 +359,7 @@ def block(x, row, low):
 
 
 def bump(at, middle, wide):
-    return steady.exp(-(((at - middle) / wide) ** 2))
+    return steady.exp(-steady.pow((at - middle) / wide, 2))
 
 
 def round_the_stack():

@@ -437,8 +437,15 @@ struct Mesh<'a> {
 }
 
 impl<'a> Mesh<'a> {
-    /// Refuses a node of no mesh, or of one that is not the triangles of corners it has.
+    /// Refuses a node with others under it, which nothing reads, and one of no mesh, or of a mesh that is
+    /// not the triangles of corners it has.
     fn of(node: &gltf::Node<'a>, blob: &'a [u8]) -> Result<Self, String> {
+        if let Some(under) = node.children().next() {
+            return Err(format!(
+                "a node {:?} hangs under it: put its triangles in the part's own mesh",
+                under.name().unwrap_or_default()
+            ));
+        }
         let mut primitives = node.mesh().into_iter().flat_map(|mesh| mesh.primitives());
         let (Some(primitive), None) = (primitives.next(), primitives.next()) else {
             return Err("give the node one mesh of one primitive".into());
@@ -875,7 +882,8 @@ mod tests {
     /// Each case is the fixture's file with one name in its document changed or a node of it moved, one
     /// number in its columns changed, or its wood with one fault. Mutants: a node of another name passed over,
     /// which draws a tree without its far shape; a node's transform passed over, which draws a part where
-    /// nobody put it; a number cast as it comes, which deals bark to chunk 0.
+    /// nobody put it; a node under a part passed over, which loses what it draws unsaid; a number cast as it
+    /// comes, which deals bark to chunk 0.
     #[test]
     fn a_file_of_another_format_is_refused_naming_its_node() {
         let (drawn, pieces) = whole();
@@ -894,6 +902,11 @@ mod tests {
                 "\"bough\"",
                 "\"bough\",\"scale\":[2.0,2.0,2.0]",
                 "\"bough\" is moved",
+            ),
+            (
+                "\"bough\"",
+                "\"bough\",\"children\":[0]",
+                "near wood of \"bough\": a node \"bough\" hangs under it",
             ),
             ("\"gap_m\"", "\"gap_x\"", "far: extras"),
             ("\"sources\"", "\"origins\"", "cut: extras"),

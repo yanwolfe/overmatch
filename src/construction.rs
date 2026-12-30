@@ -312,7 +312,8 @@ pub fn admit_drawn(
     let kind = admitted(id, text)?;
     let undressed = |error: String| format!("its dressing: {error}");
     let view = view::bake(dressing, drawn, cuts, text, &kind).map_err(undressed)?;
-    view::Dressing::resolve(dressing, Some(&view), text, &kind.asset, &kind.layout)
+    let (asset, layout, blamed) = (&kind.asset, &kind.layout, view::ShapeFile::Authored);
+    view::Dressing::resolve(dressing, Some(&view), text, asset, layout, blamed)
         .map_err(undressed)?;
     Ok(view)
 }
@@ -361,8 +362,9 @@ impl ConstructionLibrary {
                     Err(error) => panic!("construction: {}: {error}", shapes.display()),
                 };
                 crate::provenance::shipped(&path.display().to_string(), || {
-                    let (asset, layout) = (&kind.asset, &kind.layout);
-                    view::Dressing::resolve(&dressing, view.as_deref(), text, asset, layout)
+                    let (asset, layout, blamed) =
+                        (&kind.asset, &kind.layout, view::ShapeFile::Baked);
+                    view::Dressing::resolve(&dressing, view.as_deref(), text, asset, layout, blamed)
                 })
                 .unwrap_or_else(|err| panic!("construction: {err}"))
             });

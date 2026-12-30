@@ -154,7 +154,7 @@ def weave(broken, dice):
         for i, z in enumerate((ends[0], *STAKES_AT_M, ends[1])):
             side = 1 if (i + k) % 2 == 0 else -1
             bow = side * BOW_M * (END_BOWS[ends.index(z)] if z in ends else 1.0)
-            spine.append((bow, y + dice.gauss(0, STRAY_M), z))
+            spine.append((bow, y + steady.gauss(dice, STRAY_M), z))
         if broken:
             # Under a line from the top where it broke to the height that is left at the end.
             share = (WEAVE_TO_M - y) / (WEAVE_TO_M - BROKEN_TO_M)
@@ -185,7 +185,7 @@ def woven(id_, broken):
     for i, (z, thick, tops) in enumerate(uprights):
         short = 0.3 if broken and z >= STAKES_AT_M[-2] else 0.0
         stray = 0.03 if thick == STAKE_THICK_M else 0.08
-        top = (dice.gauss(0, stray), dice.uniform(*tops) - short, z + dice.gauss(0, stray))
+        top = (steady.gauss(dice, stray), dice.uniform(*tops) - short, z + steady.gauss(dice, stray))
         foot = (0.0, -0.3, z)
         cut = drawn.unit((dice.uniform(-1, 1), 1.0, dice.uniform(-1, 1)))
         radii = [thick / 2 * round_as(3), thick / 2]
@@ -221,7 +221,7 @@ def sheet(left_m):
 def split(k, z, dice):
     """One split stake: three-sided, thinner toward its top, cut off at a slant."""
     x = 0.012
-    top = (x + dice.gauss(0, 0.012), dice.uniform(*SPLIT_TOP_M), z + dice.gauss(0, 0.022))
+    top = (x + steady.gauss(dice, 0.012), dice.uniform(*SPLIT_TOP_M), z + steady.gauss(dice, 0.022))
     cut = drawn.unit((dice.uniform(-0.5, 0.5), 1.0, dice.choice((-1, 1)) * dice.uniform(0.3, 1.4)))
     thick = SPLIT_THICK_M * dice.uniform(0.85, 1.2)
     radii = [thick / 2, thick * 0.42]
@@ -242,7 +242,7 @@ def flat(patch, across=(0.0, 0.0, 1.0)):
 
 def rails(from_z, to_z, at_m, x, dice):
     for k, y in enumerate(at_m):
-        ends = [(x, y + dice.gauss(0, 0.02), z) for z in (from_z, to_z)]
+        ends = [(x, y + steady.gauss(dice, 0.02), z) for z in (from_z, to_z)]
         yield tube(f"rail {k}", (0.0, y, 0.0), ends, [RAIL_THICK_M / 2] * 2, 3, 0.4)
 
 
@@ -315,7 +315,7 @@ def gate(id_):
     count = 11
     for k in range(count):
         along = 0.14 + k * (LEAF_LONG_M - 0.24) / (count - 1)
-        low, high = leaf_at(along, 0.0, 0.02), leaf_at(along + dice.gauss(0, 0.02), 1.0, 0.02)
+        low, high = leaf_at(along, 0.0, 0.02), leaf_at(along + steady.gauss(dice, 0.02), 1.0, 0.02)
         high = add(high, UP, dice.uniform(-0.07, 0.07))
         cut = drawn.unit((dice.uniform(-1, 1), 1.0, 0.0))
         thick = SPLIT_THICK_M * dice.uniform(0.8, 1.05)

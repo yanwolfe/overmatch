@@ -284,7 +284,7 @@ THICK_M = 0.2
 # logs that show this much for each triangle, m2, with faces half as well seen, as they lie more open.
 # Resolution, for what a triangle costs: it shows a pixel halfway to where the far shape takes over. There
 # THICK_M is one pixel (260 m off, on 1080 lines through 45 degrees, DERIVED), so halfway a pixel is half that.
-LEAST, HEAP_WORTH_M2 = 0.2, (THICK_M / 2) ** 2
+LEAST, HEAP_WORTH_M2 = 0.2, steady.pow(THICK_M / 2, 2)
 
 SCRIPT = "scripts/prop/firewood.py"
 LUMP_WHY = "a lump of split logs is one piece: it is crushed to loose logs, never cut"

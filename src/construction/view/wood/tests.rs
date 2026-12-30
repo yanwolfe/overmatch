@@ -2,6 +2,7 @@
 
 use bevy::mesh::VertexAttributeValues;
 
+use super::super::ShapeFile;
 use super::super::tests::{limbed, packs, triangles};
 use super::*;
 use crate::construction::fracture::Material;
@@ -51,6 +52,7 @@ impl Authored {
             &self.construction,
             asset,
             layout,
+            ShapeFile::Baked,
         )
     }
 

@@ -867,7 +867,7 @@ def bed_end(name, high, peak, columns=7):
     outline = []
     for k in range(columns):
         x = (k - middle) / middle
-        rise = max(0.0, steady.cos(x * math.pi / 2 * 1.02)) ** 1.6
+        rise = steady.pow(max(0.0, steady.cos(x * math.pi / 2 * 1.02)), 1.6)
         outline.append((0.455 * x, 0.30, high - 0.10 + (peak - high + 0.10) * rise))
     near.append(shaped(f"{name}: board", (0.0, 0.0, 0.0), ALONG, UP, outline, 0.024))
     few = [(-0.50, 0.30, high - 0.03), (0.0, 0.30, peak), (0.50, 0.30, high - 0.03)]

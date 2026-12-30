@@ -459,10 +459,10 @@ fn the_gap_is_that_of_the_limb_that_strays_most() {
     }
 }
 
-/// DRAWN WOOD THE GAME WOULD REFUSE NEVER LEAVES THE BAKE, which names its limb: the bake asks the
-/// game's own reader, so a shaper learns of a fault from the tree they grew and no peer from a map
-/// that does not load. Each case is the fixture's side limb with one fault in one shape. Mutant: a
-/// dressing written without the reader's word.
+/// DRAWN WOOD THE GAME WOULD REFUSE NEVER LEAVES THE BAKE, which names its limb and the file it is in: the
+/// bake asks the game's own reader, so a shaper learns of a fault from the tree they grew and no peer from a
+/// map that does not load. Each case is the fixture's side limb with one fault in one shape. Mutants: a
+/// dressing written without the reader's word; the view file blamed, which the bake has not written.
 #[test]
 fn drawn_wood_the_game_refuses_is_refused_at_the_bake() {
     compute_pool();
@@ -508,7 +508,8 @@ fn drawn_wood_the_game_refuses_is_refused_at_the_bake() {
         let refusal = baked(Path::new(""), &spec).map(|_| ());
         let err = refusal.unwrap_err().to_string();
         assert!(
-            err.contains(&format!("{shape} wood of \"side\"")) && err.contains(words),
+            err.contains(&format!("fixture.drawn.glb: {shape} wood of \"side\""))
+                && err.contains(words),
             "{words}: {err}"
         );
     }
