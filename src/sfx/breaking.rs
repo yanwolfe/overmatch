@@ -238,16 +238,9 @@ impl Hull<'_> {
         })
     }
 
-    /// `body` at `pose` is near, and none of it hangs lower than the axles: this may bear it.
-    fn may_bear(&self, body: &Body, pose: Isometry3d) -> bool {
-        let off_m = pose.translation.distance(self.pose.translation);
-        let stations = &self.kind.running_gear().geometry().stations;
-        let axles_y = (stations.get(Side::Left).iter())
-            .map(|station| station.centre.y)
-            .fold(f32::INFINITY, f32::min);
-        let (frame, mut blocks) = body.at(self.pose.inverse() * pose);
-        off_m < self.reach() + body.reach
-            && blocks.all(|block| (block.points.iter()).all(|&point| (frame * point).y > axles_y))
+    /// `body` at `at` is near enough to lie on it.
+    fn may_bear(&self, body: &Body, at: Vec3) -> bool {
+        at.distance(self.pose.translation.into()) < self.reach() + body.reach
     }
 
     /// How fast it takes along what lies still on it at `at`, m/s.
@@ -587,9 +580,9 @@ impl Heard {
 
         let carried = (1.0 + (mps.y - was.y) / (G * TICK_S)).clamp(0.0, 1.0);
         let rests = rests + (carried - rests) * RESTS_FOLLOWS;
-        // It lies on what it slides over least: what stands still, or a tank that may bear it.
+        // Off the ground it lies on what it slides over least: what stands still, or a tank near it.
         let along = (hulls.iter())
-            .filter(|hull| hull.may_bear(body, way.from))
+            .filter(|hull| hull.may_bear(body, at) && !drawn.grounded(body.at(way.from)))
             .map(|hull| (mps - hull.carries(at)).xz().length())
             .fold(mps.xz().length(), f32::min);
         let drags = along > DRAGS.0 && rests > DRAGS.1;
@@ -1277,28 +1270,28 @@ mod tests {
         }
     }
 
-    /// WHAT A TANK CARRIES SLIDES OVER THE TANK, AND WHAT IT PUSHES OVER THE GROUND. Mutants: every slide
-    /// told by how fast the piece goes in the world, with which a beam that lies still on a turret
-    /// grinds for as long as the tank drives; the tank's turning left out; what is pushed along taken
-    /// for carried, with which a wall before the bow makes no sound.
+    /// WHAT A TANK CARRIES IS HEARD TO SLIDE AS FAST AS IT SLIDES OVER THE TANK, WHAT IT PUSHES OVER
+    /// THE GROUND AS FAST AS IT GOES. Mutants: a piece's speed in the world, with which a roof on the
+    /// deck grinds for as long as the tank drives; a tank's speed at its middle, with which one far
+    /// from that grinds as the tank turns; one that hangs low before the bow taken for pushed; one
+    /// taken for carried that lies on the ground, with which a wall before the bow makes no sound.
     #[test]
     fn what_a_tank_carries_slides_over_the_tank_and_what_it_pushes_over_the_ground() {
-        for (carried, slides_mps) in [(true, 0.0), (true, 1.0), (false, 0.0)] {
+        for (off_ground_m, slides_mps) in [(2.0, 0.0), (2.0, 1.0), (0.3, 0.0), (0.0, 0.0)] {
             let mut yard = Yard::new();
             let piece = yard.piece(&[0]);
             // Fixture: a tank that goes at 5 m/s and turns half a radian a second, and a piece two
-            // metres before its middle, on its deck or at its soles.
-            let from = Isometry3d::from_translation(Vec3::Y * 20.0);
+            // metres before its middle, this far over the ground.
+            let ground_m = (yard.world.resource::<HeightGrid>()).height_at(0.0, 2.0);
+            let from = Isometry3d::from_xyz(0.0, ground_m + 1.0, 0.0);
             let to = Isometry3d::new(
-                Vec3::new(5.0 * TICK_S, 20.0, 0.0),
+                Vec3::new(5.0 * TICK_S, ground_m + 1.0, 0.0),
                 Quat::from_rotation_y(0.5 * TICK_S),
             );
             let tank = yard.tank(from.translation.into());
-            let rest_y = (yard.world.get::<Kind>(tank).unwrap().running_gear())
-                .geometry()
-                .hull_rest_y;
-            let over_m = if carried { 1.5 } else { -rest_y };
-            let lies = Vec3::new(0.0, 20.0 + over_m, 2.0);
+            let middle = yard.world.get::<Transform>(piece).unwrap().translation;
+            let low_m = middle.y - yard.house().kind.layout.blocks[0].min.y;
+            let lies = Vec3::new(0.0, ground_m + off_ground_m + low_m, 2.0);
             let then = to * from.inverse() * lies + Vec3::X * slides_mps * TICK_S;
             let mut pose = yard.world.get_mut::<Transform>(piece).unwrap();
             *pose = Transform::from_translation(lies);
@@ -1320,7 +1313,12 @@ mod tests {
             let dragged = site.and_then(|site| site.of(Power::Dragged(body.stuff)));
             let watts = dragged.map_or(0.0, |(watts, _)| watts);
             let goes_mps = (then - lies).xz().length() / TICK_S;
-            let ought = body.friction * body.kg * G * if carried { slides_mps } else { goes_mps };
+            let over_mps = if off_ground_m > 0.0 {
+                slides_mps
+            } else {
+                goes_mps
+            };
+            let ought = body.friction * body.kg * G * over_mps;
             assert!((watts - ought).abs() <= 0.02 * ought, "{watts}, {ought}");
         }
     }
