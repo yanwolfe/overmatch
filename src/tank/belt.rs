@@ -2,7 +2,7 @@
 //! shoes' steel along the belt's rest line of pins. The strip never moves: the server knows no other
 //! course, and which shoe lies at a place of it is the belt's phase alone
 //! ([`crate::track::contact::forces::material_link`]). The law:
-//! `.agents/docs/design/armor-penetration-and-damage.md`, "Running gear and tracks".
+//! `.agents/docs/design/armor-penetration-and-damage.md`, "The tracks".
 
 use avian3d::prelude::Collider;
 use bevy::prelude::*;
@@ -87,7 +87,7 @@ impl Belts {
         // DERIVED: a shoe's mass as one plate over the face it shows, the mean of the shoes the belt
         // repeats. The model's own shoe is solid where the real one is hollow.
         let plate_m = track.link_mass() / (geometry.model.width * geometry.pitch * density as f32);
-        let strip = |side| {
+        let strip = |side| -> Result<BeltStrip, BeltFault> {
             let [(inboard, _), _, (outboard, _)] = geometry.grip_columns(side);
             let across = [inboard.min(outboard), inboard.max(outboard)];
             let mesh = strip(gear.rest_line(side), plate_m, across)
@@ -154,7 +154,7 @@ fn strip(line: &[Vec2], plate_m: f32, across: [f32; 2]) -> Option<MeshGeometry> 
         })
         .collect();
     let [inner, outer] =
-        [-1.0, 1.0].map(|way| (line.iter().zip(&steps)).map(move |(at, step)| at + step * way));
+        [-1.0_f32, 1.0].map(|way| (line.iter().zip(&steps)).map(move |(at, step)| at + step * way));
     let [inner, outer]: [Vec<Vec2>; 2] = [inner.collect(), outer.collect()];
     let runs_on = |face: &[Vec2]| {
         (0..count).all(|at| (face[(at + 1) % count] - face[at]).dot(along(at)) > 0.0)
