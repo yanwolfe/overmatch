@@ -9,7 +9,7 @@
 // What turns has met every side of its turn, so nothing on it tells up from down: a wheel's dirt goes by
 // its distance from the hub, wherever it stands, and every shoe is as dirty as one on the ground.
 
-import super::contact::{contact_table, open_sky};
+import super::contact::contact_table;
 import super::surface_noise::{grain_at, lost};
 
 // What the light reads of a surface. `normal`: of unit length, in the frame of `Lies::at`.
@@ -89,33 +89,25 @@ fn thrown(slot: u32, y: f32, z: f32) -> vec2<f32> {
     return vec2(smoothstep(top, top + 0.2, y), 1.0 + 0.45 * smoothstep(0.58, 1.04, out));
 }
 
-// The body of the tank in `slot`, now at `place` in the world facing `normal`; `at` and `smooth_normal`
-// are the same two in the part's own frame.
+// The body of the tank in `slot`, resting at `rests` in the frame of the hull or of the turret it rides:
+// its dirt stays with a part that moves. `up`: how far it faces up there, −1..1. `open`: the share of the
+// sky over it. `at` and `normal`: its place and its smooth normal in the part's own frame.
 fn on_body(
     slot: u32,
     rides_turret: bool,
-    place: vec3<f32>,
-    normal: vec3<f32>,
+    rests: vec3<f32>,
+    up: f32,
+    open: f32,
     at: vec3<f32>,
-    smooth_normal: vec3<f32>,
-    filtering: sampler,
+    normal: vec3<f32>,
 ) -> Lies {
-    var rows = contact_table.tanks[slot].hull;
-    var stands = vec3<f32>(0.0);
-    if rides_turret {
-        rows = contact_table.tanks[slot].turret;
-        stands = contact_table.tanks[slot].gear.turret;
-    }
-    // With the turret forward: the dirt stays with it as it turns.
-    let on_hull = vec4<f32>(place, 1.0) * rows + stands;
-    let up = dot(normal, rows[1].xyz);
-    let open = open_sky(slot, rides_turret, place, rows[1].xyz, filtering);
+    let on_hull = rests + select(vec3<f32>(0.0), contact_table.tanks[slot].gear.turret, rides_turret);
     let mud = contact_table.tanks[slot].mud.a;
     let far = thrown(slot, on_hull.y, on_hull.z);
     var lies: Lies;
     lies.at = at;
     lies.nth = 0.0;
-    lies.normal = smooth_normal;
+    lies.normal = normal;
     lies.broad = 2.6;
     lies.fine = 16.0;
     lies.weight = 1.0;

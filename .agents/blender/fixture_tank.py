@@ -223,6 +223,7 @@ LIVERY = """\
         ink: ("#FFFFFF", Taste("turret number: plain white")),
         line: None,
     ),
+    weathered: (0.0, Taste("weathered paint: none")),
     worn: (0.0, Taste("tank wear: none")),
     primer: ("#808080", Taste("tank wear: a plain grey")),
     dirt: (

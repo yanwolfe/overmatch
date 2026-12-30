@@ -312,6 +312,7 @@ pub(crate) mod gpu_layout_tests {
             "tank_hits.wesl",
             "tank_stripped.wesl",
             "tank_wear.wesl",
+            "tank_weather.wesl",
         ];
         let source: String = std::iter::once(table.to_owned())
             .chain(laws.map(shader))

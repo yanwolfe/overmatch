@@ -1,0 +1,13 @@
+// How much sun and rain have left on a tank's paint, 0 nothing .. 1 all the shader draws, one for all tanks
+// (`src/tank_surface/weather.rs`; the look, `assets/shaders/tank_weather.wesl`). VIEW ONLY. The first three
+// are times how weathered the tank is (`weathered` in its livery).
+//   fading      paler, greyer and duller, most where the paint faces the sky
+//   grime       soil rubbed into it, most in the hollows
+//   streaks     what rain has carried down the sides
+//   pale_edges  thin paint along every sharp edge, new tank or old
+(
+    fading: (0.6, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+    grime: (0.6, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+    streaks: (0.9, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+    pale_edges: (0.7, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+)
