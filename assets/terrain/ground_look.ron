@@ -84,7 +84,8 @@
         reflectance: (0.354, Derived("water, n = 1.33: it mirrors 0.0201 of what stands straight above it, ((n - 1) / (n + 1))^2, and the shader 0.16 r^2")),
     ),
     // Snow lies where what keeps it adds up to more than a bar. The bar stands at 1 where no snow is left,
-    // and the match's `snow_left` times the pack's `keeps_snow` lowers it, to 0. What adds up: `north` times
+    // and the match's `snow_left` times the `keeps_snow` of the packs painted there lowers it, to 0. None is
+    // left where a sole has been, nor where wheels and feet have churned the mud. What adds up: `north` times
     // the sine of a slope to the north (a slope to the south takes as much away), `hollows` times how far the
     // place lies in a hollow of the land, 1 in a ditch or at the foot of a bank and -1 on a ridge, `wide`
     // and `narrow` times a patch each, -1 to 1, `fray` times a finer noise of three sizes, whose patches lie
@@ -92,9 +93,8 @@
     // between the straw's tufts and -1 on them, or a small patch where no straw stands, `troughs` times the
     // depth in a furrow, 0 on its crest and 1 in its trough, `furrow_north` times the rise over run of a
     // furrow's side to the north (one to the south takes as much away), and `crevices` times how much darker a
-    // dip in the soil is than the mean of its pack (`occlusion` in `surface.ron`). So with half of it left, a
-    // None lies where a sole has been, nor where wheels and feet have churned the mud.
-    //
+    // dip in the soil is than the mean of its pack (`occlusion` in `surface.ron`), or, in churned mud, how low a
+    // place lies between the lumps. So with half of it left, a
     // `north` of 2.6 alone whitens a slope of 11 degrees, and on level ground that none of the others helps no
     // snow lies.
     //
@@ -103,8 +103,9 @@
         albedo: ((0.42, 0.435, 0.455), Taste("last snow: a thin wet crust that lets the soil through, a little blue; a brighter one lies on a field like paint")),
         roughness: (0.85, Taste("last snow: wet, but no mirror")),
         edge: (0.04, Taste("last snow: half the width of a patch's edge, in the bar's units")),
+        slush: (0.14, Taste("last snow: the same where nearly all of it is trodden, so there it ends grey and wet")),
         buries: (0.6, Taste("last snow: how far it evens out the soil's relief")),
-        trodden: (0.3, Taste("last snow: how far a place is churned that has none left; the ways of a yard are churned so far")),
+        trodden: (0.3, Taste("last snow: how far a place is churned that has none left, on a bank too; the ways of a yard are churned so far")),
         north: (2.6, Taste("last snow: how well a slope to the north keeps it, over the sine of the slope")),
         hollows: (0.4, Taste("last snow: how well a hollow of the land keeps it, so it lies in ditches and at the foot of banks and leaves the ridges")),
         hollow_reach_m: ((6.0, 25.0), Taste("last snow: metres to each side of a place that a ditch or a bank, and a dell, are seen against")),

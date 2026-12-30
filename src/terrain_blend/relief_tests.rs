@@ -11,12 +11,13 @@ fn helpers() -> String {
     include_str!("../../assets/shaders/noise.wesl").to_owned() + &own
 }
 
-/// Ground that shows `ground` of each pack, in the plane of the normal `plane`, with nothing on it: every
+/// Ground that is and shows `ground` of each pack, in the plane of the normal `plane`, with nothing on it: every
 /// other field of its `Place` is 0, for a test to set by name.
 const BARE: &str = "
 fn bare(ground: vec4<f32>, plane: vec3<f32>) -> Place {
     var place = Place();
     place.ground = ground;
+    place.keeps_snow = dot(ground, blend.snow_left);
     place.plane = plane;
     return place;
 }
@@ -315,6 +316,53 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             assert_eq!(untouched[0] > 0.0, some, "{snow_left} left, keeps {keeps}");
         }
     }
+}
+
+/// ON CHURNED MUD THE LAST SNOW LIES BETWEEN THE LUMPS, and covers as much of it where they are too fine to draw;
+/// none is left where feet have taken it all. Mutants: the soil's picture for the lumps; what is not drawn of
+/// them left out of the snow's edge; churned mud that keeps all of its snow.
+#[test]
+fn snow_on_churned_mud_lies_between_its_lumps() {
+    let mut params = look(0.0, 1.0);
+    params.snow_patches = Vec4::ZERO.with_w(params.snow_patches.w);
+    params.snow_fray = Vec4::ZERO.with_w(params.snow_fray.w);
+    // The share under snow in the gaps, on the lumps, on all of it, and where no lump is drawn; then the most of it
+    // where all is trodden.
+    let [[gaps, lumps, near, far], [most, ..]] = evaluate_look(
+        "let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.0), 0.5, level, 0.5, 0.2);
+    let ploughed = vec4(0.0, 1.0, 0.0, 0.0);
+    var low = vec2(0.0);
+    var high = vec2(0.0);
+    var afar = 0.0;
+    for (var k = 0u; k < 4096u; k++) {
+        let p = (vec2(f32(k % 64u), f32(k / 64u)) + 0.5) * 0.618;
+        var place = bare(ploughed, level);
+        place.hollow = blend.snow_edge.x / blend.snow_keeps.y; // Half of it lies under snow.
+        place.churned = churned_at(p, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+        let near = vec2(snowy_ground(soil, place).albedo.r / blend.snow.r, 1.0);
+        let stands = place.churned.lumps.stands;
+        low += near * f32(stands < 0.0);
+        high += near * f32(stands >= 0.0);
+        place.churned = churned_at(p, 100.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+        afar += snowy_ground(soil, place).albedo.r / blend.snow.r / 4096.0;
+    }
+    result[0] = vec4(low.x / low.y, high.x / high.y, (low.x + high.x) / 4096.0, afar);
+    var trodden = bare(ploughed, level);
+    trodden.hollow = 1.0;
+    trodden.snow_trodden = 1.0;
+    result[1] = vec4(snowy_ground(soil, trodden).albedo.r, 0.0, 0.0, 0.0);",
+        &params,
+        2,
+    )[..] else {
+        panic!("two results");
+    };
+    assert!(
+        gaps > 0.6 && lumps < 0.4,
+        "{gaps} in the gaps, {lumps} on the lumps"
+    );
+    assert!((far - near).abs() < 0.1, "{far} from afar, {near} near by");
+    assert_eq!(most, 0.0);
 }
 
 /// SNOW COVERS AS MUCH OF A FIELD FROM AFAR AS NEAR BY, as a pool does, whichever of the noises that place

@@ -681,7 +681,12 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         [wet.shine_roughness.0.0, churned.fresh_kpa.0.0],
     );
     let [coarse, fine] = churned.edge_m.0;
-    params.churned_edge = Vec4::new(1.0 / coarse.0, 1.0 / fine.0, churned.frays.0.0, 0.0);
+    params.churned_edge = Vec4::new(
+        1.0 / coarse.0,
+        1.0 / fine.0,
+        churned.frays.0.0,
+        look.snow.slush.0.0,
+    );
 
     let water = &look.water;
     params.damp_albedo = lane(&|pack| pack.damp_albedo);

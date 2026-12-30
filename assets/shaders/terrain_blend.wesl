@@ -130,7 +130,7 @@ struct TerrainBlendParams {
     churned_water: vec4<f32>,
     // xy: `shines_from`, z: `shine_roughness`, w: `fresh_kpa`.
     churned_shine: vec4<f32>,
-    // The two noises that fray its edge, xy: periods per metre, z: how far. w: unused.
+    // The two noises that fray its edge, xy: periods per metre, z: how far. w: the snow's `slush`.
     churned_edge: vec4<f32>,
     // x: `track_gain`, y: `damp_roughness`, z: `clod_gain`. w: unused.
     wet: vec4<f32>,
@@ -579,6 +579,11 @@ struct Look {
 struct Place {
     // What shows of each pack once they have met by their height, slot order. It adds up to 1.
     ground: vec4<f32>,
+    // How much of the last snow the packs painted here keep today, 0..1, and how much of that wheels and feet have
+    // taken. By the paint and not by what shows: snow lies over turf and earth alike and thins out from the one to
+    // the other, where the edge between their pictures would cut it off.
+    keeps_snow: f32,
+    snow_trodden: f32,
     // The normal of the ground's own plane, no relief in it.
     plane: vec3<f32>,
     // `hollow_of`.
@@ -680,21 +685,23 @@ fn wet_ground(look: Look, place: Place) -> Look {
 }
 
 // THE LAST SNOW lies where what keeps it passes a bar, by the law `assets/terrain/ground_look.ron` tells.
-// North is -Z. None is left where a sole has been or wheels have churned the mud, and with none left the ground is
-// unchanged.
+// North is -Z. None is left where a sole has been or where wheels and feet have taken it all, and with none left the
+// ground is unchanged.
 fn snowy_ground(look: Look, place: Place) -> Look {
-    let left = dot(place.ground, blend.snow_left) * (1.0 - place.footprint)
-        * saturate(1.0 - blend.snow_patches.w * place.churned.share);
+    let left = place.keeps_snow * (1.0 - place.snow_trodden) * (1.0 - place.footprint);
     if left <= 0.0 {
         return look;
     }
     let trough = 0.5 * blend.snow_keeps.z * place.furrows.ploughed;
     let shade = blend.snow_edge.w * place.furrows.southing;
+    // Churned mud has gaps between its lumps for the crevices of a picture.
+    let mud = place.churned;
+    let dip = mix(place.crevice, -mud.lumps.stands, mud.share);
     var lies = -blend.snow_keeps.x * place.plane.z
         + blend.snow_keeps.y * place.hollow
         + trough * (1.0 + place.furrows.wave)
         - blend.snow_edge.w * place.furrows.slope.z
-        + blend.snow_keeps.w * place.crevice
+        + blend.snow_keeps.w * dip
         + dot(blend.snow_patches.xyz, place.patches.value);
 
     let finer = blend.snow_edge.z;
@@ -726,8 +733,10 @@ fn snowy_ground(look: Look, place: Place) -> Look {
     let lost = dot(kept_by_patches, place.patches.lost)
         + PATCH_VARIANCE * (dot(blend.snow_fray.xyz, blend.snow_fray.xyz) - dot(fray, fray))
         + 0.5 * (trough * trough + shade * shade) * (1.0 - place.furrows.shown * place.furrows.shown)
-        + place.furrows.ploughed * crevices;
-    let edge = blend.snow_edge.x;
+        + place.furrows.ploughed * crevices
+        + blend.snow_keeps.w * blend.snow_keeps.w * mud.share * mud.share * mud.lumps.lost;
+    // Where some of it is trodden it ends in slush, grey and wet.
+    let edge = mix(blend.snow_edge.x, blend.churned_edge.w, place.snow_trodden);
     let half = widened(edge, lost);
     let bar = 1.0 - left + edge;
     let kept = -blend.snow_patches.z * place.straw.grown;
@@ -1153,13 +1162,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The mud of the roads and yards. No sole flattens it all: its lumps lie between the ruts and fall into them.
     var churned = Churned();
+    var snow_trodden = 0.0;
 @if(!TERRAIN_NO_CHURNED) {
-    // None lies on a bank, where the pale earth is a cut and no way.
-    let banks = blend.churned_shares.zw;
-    var worked = pattern_share(dot(shows, blend.toned - blend.tufted))
-        * (1.0 - smoothstep(banks.x, banks.y, length(geometric_normal.xz)));
-    if worked > 0.0 {
-        worked *= textureSampleLevel(worked_texture, masks_sampler, mask_uv, 0.0).g;
+    var worked = 0.0;
+    let earth = dot(painted, blend.toned - blend.tufted);
+    if earth > 0.0 {
+        worked = textureSampleLevel(worked_texture, masks_sampler, mask_uv, 0.0).g;
+        snow_trodden = saturate(blend.snow_patches.w * earth * worked);
+        // None lies on a bank, where the pale earth is a cut and no way.
+        let banks = blend.churned_shares.zw;
+        worked *= pattern_share(dot(shows, blend.toned - blend.tufted))
+            * (1.0 - smoothstep(banks.x, banks.y, length(geometric_normal.xz)));
     }
     if worked > 0.0 {
         // Out of the near store a rut is where the world layer holds more than round about.
@@ -1192,7 +1205,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blended_occlusion,
         blend.pool_fill.z,
     );
-    let place = Place(shows, geometric_normal, hollow_of(mask.a),
+    let place = Place(shows, dot(painted, blend.snow_left), snow_trodden, geometric_normal, hollow_of(mask.a),
         mix(trodden, churned.lies, churned.share), footprint, patches, straw, furrows, clods, churned, crevice,
         world_xz, pixel);
 @if(!TERRAIN_NO_WET) {
