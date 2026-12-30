@@ -829,8 +829,8 @@ in. A round no body arms flies as a solid shot, bit for bit. The shipped burst r
 reference-mm (CLAIMED, unverified as 35 mm of plate at normal impact: L.Dv. 487, March 1943, page 487_21,
 which also states the restart) and burst 1.5 ms after the exit (DERIVED: the midpoint of the 1–2 ms
 that page gives the Bd.Z. 5127; it is the Pzgr. 39/1's and 39/43's fuze, and no time is found for
-the Pzgr. 39's own Bd.Z. 5103), so the burst lies 0.38 m past an exit at 250 m/s, 0.6 m at 400 m/s
-and 0.9 m at 600 m/s (DERIVED).
+the Pzgr. 39's own Bd.Z. 5103; the BR-365's MD-5 borrows both figures, no source giving its own), so
+the burst lies 0.38 m past an exit at 250 m/s, 0.6 m at 400 m/s and 0.9 m at 600 m/s (DERIVED).
 
 **The burst point.** The round bursts where the count runs out, in open air or a clear corridor,
 inside the tank or past it; the crew boxes the leg to there crosses take their line (§6). A delay
@@ -869,6 +869,7 @@ of the round goes on past the burst but the nose piece. The shipped rounds are t
 | round | flies on | casing | `v_s` | `½ M v_s²` |
 |---|---|---|---|---|
 | 8.8 cm Pzgr. 39 | its solid nose, 4.1 kg | 4.34 kg | 314 m/s | 214 kJ |
+| BR-365 | its solid nose, 4.9 kg | 3.69 kg | 362 m/s | 242 kJ |
 | 8.8 cm Sprgr. L/4.5 | its fuze, 0.44 kg | 7.45 kg | 813 m/s | 2,463 kJ |
 | O-365K | its fuze, 0.37 kg | 7.63 kg | 748 m/s | 2,137 kJ |
 
