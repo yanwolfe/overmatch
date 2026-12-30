@@ -46,17 +46,18 @@ It asks the slope of the face, never what the thing is. The 20° is a `Resolutio
 | Chip colour | inside of a brick | fresh wood | | `exposed_linear_rgb`, there today |
 
 - What is not dust is the shell's own soot, as over ground that lifts nothing.
-- **What a burst throws off a face is optional in the data.** The steels leave it out for now, so armour keeps today's flash alone, with no rule for armour in the code. A black cloud there hides the tank that was hit, which is play and not only look: Yan sees it first. The page shows it ("Explosive shell, tank"; `tmp/art/effects/wall-tank.jpg`), and one row per steel turns it on. MEASURED there, share hidden:
+- **Every substance states what a burst throws off its face.** Steel states no dust and no chips, so the shell's own soot is all that is drawn there: a black cloud on armour, by the same path as on brick, with no rule for armour in the code. It blinds the struck tank and hides part of it, and that is wanted (the owner, 2026-12-30): smoke hides by being there, and nothing softens it. MEASURED in the game's hosted pictures, by how much of the view's detail is gone in the struck tank's own sight, hit square in front:
 
-| s after the hit | 0.3 | 0.6 | 1 | 2 | 3 | 4 | 5 | 6 | 8 |
+| s after the hit | 0.3 | 0.6 | 1 | 2 | 2.5 | 3 | 3.5 | 4 | 5 |
 |---|---|---|---|---|---|---|---|---|---|
-| Tank hit on its side, seen from 150 m | 73 | 89 | 91 | 92 | 90 | 86 | 67 | 41 | 8 % |
-| Its own sight, hit on the front | 100 | 100 | 100 | 100 | 100 | 99 | 70 | 34 | 5 % |
-| Its own sight, hit on the side | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 % |
+| Tiger, by the 85 mm explosive shell | 91 | 94 | 100 | 100 | 100 | 88 | 59 | 36 | 13 % |
+| T-34-85, by the 88 mm explosive shell | 97 | 99 | 93 | 100 | 100 | 77 | 49 | 23 | 6 % |
+
+  Hit in the side, the sight stays clear (the page, `craters.md`, section 6). From outside, the cloud covers the nose, not the tank.
 - **There is no plaster in the game** (READ: no substance, no wall, no picture of it). The page shows it, as the third wall. In the game it is one more row in `materials.ron` on the day a house wears it, and nothing here changes then.
 
 ## 4. How the player's machine learns the face
-The server walks into the body to ask whether the fuze goes off (`entry_force`, READ), so it already holds the face and its substance. It hands them on: `PathImpact` gets one more kind, *burst on a face* (normal, feedback; its place is where the path resumes), and the local event `ShellBurst` gets `face`, absent in the open and on the ground. A shell that bursts while it lies in a wall already sends its face, as a stop. About 25 bytes, once a shell (DERIVED). What a substance throws rides in its surface answer, so every bounce, way through, stop and mark on a hull carries it too: 1 byte for steel, 4 for brick or wood. It stays there because the next landing, hits by material, reads it from just those.
+The server walks into the body to ask whether the fuze goes off (`entry_force`, READ), so it already holds the face and its substance. It hands them on: `PathImpact` gets one more kind, *burst on a face* (normal, feedback; its place is where the path resumes), and the local event `ShellBurst` gets `face`, absent in the open and on the ground. A shell that bursts while it lies in a wall already sends its face, as a stop. About 25 bytes, once a shell (DERIVED). What a substance throws rides in its surface answer, so every bounce, way through, stop and mark on a hull carries it too: 2 bytes for steel, 4 for brick or wood. It stays there because the next landing, hits by material, reads it from just those.
 `PROTOCOL_REV` moves by one, after `reloading`'s 127. The blast's energy still never crosses: the player's machine has it from the round.
 
 ## 5. What is drawn
@@ -85,6 +86,7 @@ Weight: 48 MiB on the card, MEASURED. On LOW too, for now: its own level would b
 
 ## Against this design
 - **A burst in the open** (a long delay, past the wall) still draws its flash alone. It needs a round cloud of its own; I would do it with "Hits by material".
+- **A burst inside a hull** (#638) shows its flash through closed plates, and a round that comes to rest in an inner part would lay a small cloud against it. MEASURED: of four armour-piercing rounds through the two tanks' sides three burst between the parts and one past the far side, each with the flash alone.
 - The film knows no ground: dust that slides down the face passes into the ground and does not spread there.
 - It knows one wall, the same for every hit. Beside a corner nearer than 3.5 m the smoke still follows a wall that is not there; on a higher wall the smoke that rolls over the top is lost inside it, and someone behind that wall may see it come out. Through a hole that opens at once, and from behind a floor's edge, one looks at the cloud's flat back.
 - **It hides the breaking.** MEASURED on the page, the share of the house that is covered, mean of four bursts:

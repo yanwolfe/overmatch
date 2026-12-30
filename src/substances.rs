@@ -59,7 +59,7 @@
 //! picks a winner: both sides always state [`PAIR_RULE`].
 
 mod feedback;
-pub use feedback::{SurfaceFeedback, ThrownOff};
+pub use feedback::SurfaceFeedback;
 
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};
@@ -1390,7 +1390,7 @@ mod tests {
     fn with(extra: &str) -> String {
         format!(
             r#"(substances: {{
-                "Ref": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: Some((
+                "Ref": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: Some((
                         density: (7850.0, Fixture("fixture")),
                         flow_strength: (1.0e9, Fixture("fixture")),
                         youngs_modulus: (205.0e9, Fixture("fixture")),
@@ -1402,7 +1402,7 @@ mod tests {
 
     /// The fixture rows' head, up to their bulk facts: hard matter of no law's interest here.
     const FIXTURE: &str = r#""Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
-                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),"#;
+                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")),"#;
 
     /// A look differs from its matter only to the eye. The bake, the x-ray and the exporter hold a
     /// glb's material name and ask [`SubstanceRegistry::matter_of`]: a look answers with its matter,
@@ -1505,13 +1505,13 @@ mod tests {
         assert_eq!(registry.visual("not a substance"), None);
 
         let parsed = SubstanceRegistry::from_ron(&with(
-            r#""Mild": Hard(resistance: Effective((800.0, Fixture("fixture"))), visual: "cast", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
+            r#""Mild": Hard(resistance: Effective((800.0, Fixture("fixture"))), visual: "cast", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
         ))
         .expect("a hard row naming a visual parses");
         assert_eq!(parsed.visual("Mild"), Some("cast"));
         for refused in [
             r#""Mild": Hard(resistance: Effective((800.0, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
-            r#""Mild": Hard(resistance: Effective((800.0, Fixture("fixture"))), visual: " ", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
+            r#""Mild": Hard(resistance: Effective((800.0, Fixture("fixture"))), visual: " ", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
         ] {
             let err = SubstanceRegistry::from_ron(&with(refused))
                 .expect_err("a hard row without a visual must not parse");
@@ -1527,7 +1527,7 @@ mod tests {
     fn a_rows_friction_is_optional_and_in_domain() {
         let row = |extra: &str| {
             with(&format!(
-                r#""Clay": Hard(resistance: Effective((20.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None{extra}),"#
+                r#""Clay": Hard(resistance: Effective((20.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None{extra}),"#
             ))
         };
         let bare = SubstanceRegistry::from_ron(&row("")).unwrap();
@@ -1566,7 +1566,7 @@ mod tests {
         let bulk = r#"bulk: Some((density: (1800.0, Fixture("fixture"))))"#;
         let row = |extra: &str| {
             with(&format!(
-                r#""Clay": Hard(resistance: Effective((20.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), {extra}),"#
+                r#""Clay": Hard(resistance: Effective((20.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), {extra}),"#
             ))
         };
         let registry = SubstanceRegistry::from_ron(&row(&format!("facts: None, {bulk}")))
@@ -2088,7 +2088,7 @@ mod tests {
     fn a_hard_row_may_state_burst_facts_too() {
         let hard = |burst: &str| {
             with(&format!(
-                r#""Filler": Hard(resistance: Effective((200.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None{burst}),"#
+                r#""Filler": Hard(resistance: Effective((200.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None{burst}),"#
             ))
         };
         let plain = SubstanceRegistry::from_ron(&hard("")).expect("a hard row without burst facts");
@@ -2145,7 +2145,7 @@ mod tests {
     #[test]
     fn an_unknown_field_fails_the_parse() {
         let err = SubstanceRegistry::from_ron(&with(
-            r#""Steel": Hard(resistance: Effective((900.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None, hardness: 3.0),"#,
+            r#""Steel": Hard(resistance: Effective((900.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None, hardness: 3.0),"#,
         ))
         .expect_err("deny_unknown_fields must reject a stray key");
         assert!(matches!(err, SubstanceError::Parse(_)));
@@ -2155,10 +2155,10 @@ mod tests {
     #[test]
     fn a_number_without_provenance_fails_the_parse() {
         let bare_factor = with(
-            r#""Cast": Hard(resistance: Effective(900.0), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
+            r#""Cast": Hard(resistance: Effective(900.0), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
         );
         let bare_fact = with(
-            r#""Mild": Hard(resistance: Effective((800.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),
+            r#""Mild": Hard(resistance: Effective((800.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")),
                 facts: Some((density: 7900.0, flow_strength: (0.4e9, Fixture("fixture")),
                 youngs_modulus: (190.0e9, Fixture("fixture")), poisson_ratio: (0.29, Fixture("fixture"))))),"#,
         );
@@ -2174,8 +2174,8 @@ mod tests {
     #[test]
     fn a_duplicated_substance_name_fails_the_parse() {
         let err = SubstanceRegistry::from_ron(&with(
-            r#""Cast": Hard(resistance: Effective((900.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),
-               "Cast": Hard(resistance: Effective((10.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
+            r#""Cast": Hard(resistance: Effective((900.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),
+               "Cast": Hard(resistance: Effective((10.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
         ))
         .expect_err("a duplicate key must not silently overwrite");
         assert!(err.to_string().contains("Cast"), "{err}");
@@ -2189,7 +2189,7 @@ mod tests {
     fn a_factor_that_is_not_positive_fails_the_parse() {
         for factor in ["-50.0", "0.0", "-0.0"] {
             let text = with(&format!(
-                r#""Rubber": Hard(resistance: Effective(({factor}, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
+                r#""Rubber": Hard(resistance: Effective(({factor}, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#,
             ));
             let path = std::path::Path::new("assets/materials/materials.ron");
             let err = SubstanceRegistry::from_ron_at(path, &text).expect_err(factor);
@@ -2209,7 +2209,7 @@ mod tests {
     fn a_non_finite_factor_fails_the_parse() {
         for literal in ["NaN", "inf", "-inf"] {
             let err = SubstanceRegistry::from_ron(&with(&format!(
-                r#""Flesh": Hard(resistance: Effective(({literal}, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#
+                r#""Flesh": Hard(resistance: Effective(({literal}, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None),"#
             )))
             .unwrap_err();
             assert!(
@@ -2228,7 +2228,7 @@ mod tests {
     fn a_debris_half_angle_outside_the_quarter_turn_is_refused() {
         let entry = |degrees: &str| {
             with(&format!(
-                r#""Odd": Hard(resistance: Effective((500.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: ({degrees}, Fixture("fixture")), facts: None),"#
+                r#""Odd": Hard(resistance: Effective((500.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: ({degrees}, Fixture("fixture")), facts: None),"#
             ))
         };
         let ratio = |degrees: &str| {
@@ -2254,7 +2254,7 @@ mod tests {
             );
         }
         let missing = SubstanceRegistry::from_ron(&with(
-            r#""Odd": Hard(resistance: Effective((500.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), facts: None),"#,
+            r#""Odd": Hard(resistance: Effective((500.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), facts: None),"#,
         ))
         .expect_err("a hard entry states its debris half-angle");
         assert!(
@@ -2291,7 +2291,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(", ");
             let err = SubstanceRegistry::from_ron(&with(&format!(
-                r#""Odd": Hard(resistance: Effective((500.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: Some(({facts}))),"#
+                r#""Odd": Hard(resistance: Effective((500.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: Some(({facts}))),"#
             )))
             .expect_err("facts out of domain must not parse");
             assert!(
@@ -2306,19 +2306,19 @@ mod tests {
     #[test]
     fn the_reference_is_exactly_one_entry_with_facts() {
         let factless = SubstanceRegistry::from_ron(
-            r#"(substances: { "Ref": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None) })"#,
+            r#"(substances: { "Ref": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None) })"#,
         )
         .expect_err("a reference without facts must not parse");
         assert!(factless.to_string().contains("Ref"), "{factless}");
 
         let none = SubstanceRegistry::from_ron(
-            r#"(substances: { "Cast": Hard(resistance: Effective((900.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None) })"#,
+            r#"(substances: { "Cast": Hard(resistance: Effective((900.0, Fixture("fixture"))), visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: None) })"#,
         )
         .expect_err("a registry without a reference must not load");
         assert!(matches!(none, SubstanceError::Reference(_)), "{none}");
 
         let two = SubstanceRegistry::from_ron(&with(
-            r#""Other": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: Some((
+            r#""Other": Hard(resistance: Reference, visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture")), thrown: (dust: (0.0, Fixture("fixture")), chips: (0.0, Fixture("fixture")))), debris_half_angle_deg: (26.2, Fixture("fixture")), facts: Some((
                 density: (7800.0, Fixture("fixture")),
                 flow_strength: (1.18e9, Fixture("fixture")),
                 youngs_modulus: (190.0e9, Fixture("fixture")),
