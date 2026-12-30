@@ -24,9 +24,9 @@ struct Rests {
     at: vec3<f32>,
     // The way it faces.
     normal: vec3<f32>,
-    // The lowest and the highest place of its part.
-    low: f32,
-    top: f32,
+    // The box its part fills there.
+    low: vec3<f32>,
+    high: vec3<f32>,
     // Whether it goes round with a wheel, and so has met every side of its turn.
     turns: bool,
     // How much of the sky it sees, 0..1.
@@ -75,7 +75,8 @@ fn weathered(painted: Face, much: Weather, rests: Rests, spots: Spots, px: f32, 
     let n = rests.normal;
     // DERIVED: a face of a wheel looks up for a third of its turn.
     let up = select(n.y, 0.32 * length(n.yz), rests.turns);
-    // How much less of the sky it sees than a free face that looks its way: a hollow, a corner.
+    // How deep in a hollow or a corner it lies: what it has lost of its sky, of which a wall and an underside
+    // are let off a part.
     let nook = saturate(1.0 - rests.open / max(0.5 + 0.5 * select(n.y, 0.0, rests.turns), 0.12));
 
     // Fading: the sun takes the paint's colour and its shine, most where it faces the open sky.
@@ -102,29 +103,32 @@ fn weathered(painted: Face, much: Weather, rests: Rests, spots: Spots, px: f32, 
     // Pale edges: along an edge paint is thin and dries first. The line is wider than a real one, or it
     // would be gone from a few metres off, and covers less of a pixel that outgrows it.
     let wide = clamp(0.8 * px, 0.004, 0.009);
-    let line = smoothstep(2.2 * wide, 0.6 * wide, rests.edge + 0.004 * spots.fine)
+    let line = (1.0 - smoothstep(0.6 * wide, 2.2 * wide, rests.edge + 0.004 * spots.fine))
         * saturate(0.75 + 0.5 * spots.middle + 0.3 * spots.fine);
     let pale = saturate(much.pale_edges * line * min(1.0, 0.016 / max(px, 1e-4))
         * (0.75 + 0.45 * smoothstep(0.3, 0.8, rests.handled)) * (0.55 + 0.45 * smoothstep(-0.3, 0.5, n.y)))
         * (1.0 - smoothstep(PALE_WHOLE, PALE_GONE, px));
-    out.albedo = mix(
-        out.albedo, 2.1 * mix(out.albedo, grey_of(out.albedo) * vec3(1.08, 1.0, 0.82), 0.5), pale);
+    // No paint gives back more light than it gets.
+    let dried = min(2.1 * mix(out.albedo, grey_of(out.albedo) * vec3(1.08, 1.0, 0.82), 0.5), vec3(1.0));
+    out.albedo = mix(out.albedo, dried, pale);
     out.roughness = mix(out.roughness, 0.8, pale);
 
     // Streaks: rain carries what lies on top of a part down its sides, in threads of unlike length that
     // thin out as they fall. A low part has no wall for one to gather on.
     let upright = sqrt(max(1.0 - n.y * n.y, 0.0));
     let runs = much.streaks * smoothstep(0.30, 0.75, upright) * smoothstep(-0.75, -0.25, n.y)
-        * smoothstep(0.15, 0.55, rests.top - rests.low);
+        * smoothstep(0.15, 0.55, rests.high.y - rests.low.y);
     if runs <= 0.0 {
         return out;
     }
-    let fallen = (rests.top - rests.at.y) / max(upright, 0.25);
-    // Where the water came from, the same all the way down: the place across the way the face looks, and
-    // that way itself, so that a round wall's streaks differ.
+    let fallen = (rests.high.y - rests.at.y) / max(upright, 0.25);
+    // Where the water came from, the same all the way down: the place across the way the wall faces, and round
+    // a round part, as wide as its box, that way itself.
     let faces = normalize(n.xz);
-    let across = rests.at.xz - faces * dot(rests.at.xz, faces) + 0.5 * faces;
-    let start = vec3(across.x, 0.37, across.y);
+    let half = 0.5 * (rests.high - rests.low);
+    let off = rests.at.xz - (rests.low + half).xz;
+    let across = off - faces * (dot(off, faces) - min(half.x, half.z));
+    let start = vec3(across.x, rests.high.y, across.y);
     let gusts = grain_at(start, 1.7, 1.7, 14.0, level).w;
     let bands = grain_at(start, 6.5, 6.5, 15.0, level).w;
     let threads = grain_at(start, 24.0, 24.0, 16.0, level).w;
@@ -133,7 +137,8 @@ fn weathered(painted: Face, much: Weather, rests: Rests, spots: Spots, px: f32, 
     let soiled = smoothstep(-0.05, 1.05, 0.80 * bands + 0.30 * threads + thins);
     let washed = smoothstep(0.05, 0.75, 0.75 * threads - 0.55 * bands + thins);
     // They gather where something above lets the water go, and leave the stretches between alone.
-    let gathers = runs * (0.25 + 0.75 * smoothstep(-0.10, 0.30, gusts)) * smoothstep(1.35, 0.35, fallen / long);
+    let gathers = runs * (0.25 + 0.75 * smoothstep(-0.10, 0.30, gusts))
+        * (1.0 - smoothstep(0.35, 1.35, fallen / long));
     out.albedo = mix(out.albedo, much.soil * 1.10, 0.48 * gathers * soiled);
     out.albedo = mix(out.albedo, much.soil * vec3(0.27, 0.25, 0.23), 0.60 * gathers * washed);
     out.roughness = mix(out.roughness, 0.95, 0.6 * gathers * max(soiled, washed));

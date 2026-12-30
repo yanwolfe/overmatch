@@ -211,20 +211,22 @@ of a shot have none of it.
 |---|---|---|
 | fading | paler, greyer, duller | how far the face looks up, how open its sky is |
 | grime | the tank's own soil, rubbed in | hollows most, flat tops next, a little all over |
-| rain streaks | pale soil and dark dirt, carried down in threads | walls: how far below its part's top a point lies |
+| rain streaks | pale soil and dark dirt, carried down in threads | walls: how far below its part's top a point lies, and across the way it faces |
 | pale edges | thin paint, dried first | the edge lists (below), wider with the pixel so that they hold past 30 m |
 
 - **How much** of each is one file for all tanks (`assets/materials/weather.ron`), times the tank's one number,
   `weathered`. The pale edges leave that number out: they come from the spray gun, not from age.
 - **Where a part rests** is what every layer reads: the row of a part (§7) holds its way to the frame of the
-  hull, or of the turret it rides, every part at rest. So a raised gun keeps its streaks, and the open sky is
+  hull, or of the turret it rides, every part at rest, and the box it fills there. So a raised gun keeps its streaks, and the open sky is
   read as it was baked, once for all layers and the dirt.
 - **What turns** has met every side of its turn: it takes one constant for its sky, no streaks and no pale
   edges.
 - **One noise for all:** three reads, over a metre, a hand and a fingertip, that the worn edges break up by
   too. Streaks add three of their own, on walls alone.
-- **Turned down:** a picture of streaks a plate, which needs an unwrap; and a record a moving part, found
-  by a table of its own, where the row a pixel has already read has room.
+- **Turned down:** a picture of streaks a plate, which needs an unwrap; a record a moving part, found
+  by a table of its own, where the row a pixel has already read has room; and a streak followed up its wall
+  to the part's top by the slope at the pixel, which is right on straight walls and turns to spots on a drum
+  that lies on its side.
 
 **Where the paint is worn.** `assets/<tank>/<tank>.wear.ron` says how often each part is handled, a lid's
 grip at every mounting and a side plate hardly ever; the livery says how worn the tank is; the shader

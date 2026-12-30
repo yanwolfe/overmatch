@@ -81,8 +81,13 @@ to_8bit() {
     magick "$1" -depth 8 -strip "PNG24:$2"
 }
 
-# An ambientCG pack: fetch the 2K PNG zip, cut the normal map and, for the one visual no paint covers,
-# the albedo and the ARM packed here.
+# Whether the library lets paint cover a visual, all but its relief.
+takes_paint() {
+    sed -n "/^ *\"$1\": Maps(/,/takes_paint:/p" assets/materials/visuals.ron | grep -q 'takes_paint: true'
+}
+
+# An ambientCG pack: fetch the 2K PNG zip, cut the normal map and, where no paint covers them, the
+# albedo and the ARM packed here.
 cut_acg() {
     visual="$1"; pack="$2"
     zip="$SRC/${pack}_2K-PNG.zip"
@@ -97,7 +102,7 @@ cut_acg() {
     mkdir -p "$OUT/$visual"
     to_8bit "${base}_NormalGL.png" "$work/nor_gl.png"
     encode nor_gl "$OUT/$visual/${visual}_nor_gl.ktx2" "$work/nor_gl.png"
-    [ "$visual" = track_steel ] || return 0
+    if takes_paint "$visual"; then return 0; fi
     to_8bit "${base}_Color.png" "$work/albedo.png"
     size="$(magick identify -format '%wx%h' "${base}_Roughness.png")"
     # Each source's first channel, raw: no colour-space conversion touches a data map.

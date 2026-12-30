@@ -81,9 +81,16 @@ mod tests {
     /// the number out, edges that fade with it.
     #[test]
     fn a_new_tank_has_pale_edges_alone() {
-        let [new, old] = [0.0, 1.0].map(|age| Strengths::shipped().on(age, Vec3::ONE));
-        assert_eq!([new.fading, new.grime, new.streaks], [0.0; 3]);
-        assert!(old.fading.min(old.grime).min(old.streaks) > 0.0);
-        assert_eq!(new.pale_edges, old.pale_edges);
+        let all = Strengths::parse(
+            r#"(fading: (0.2, Fixture("fixture")), grime: (0.4, Fixture("fixture")),
+                streaks: (0.6, Fixture("fixture")), pale_edges: (0.8, Fixture("fixture")))"#,
+        )
+        .expect("the fixture reads");
+        let on = |weathered| {
+            let has = all.on(weathered, Vec3::ONE);
+            [has.fading, has.grime, has.streaks, has.pale_edges]
+        };
+        assert_eq!(on(0.0), [0.0, 0.0, 0.0, 0.8]);
+        assert_eq!(on(0.5), [0.1, 0.2, 0.3, 0.8]);
     }
 }

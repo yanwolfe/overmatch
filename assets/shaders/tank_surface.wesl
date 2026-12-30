@@ -94,18 +94,18 @@ struct Coat {
 // part's rest frame. `wheel`: on a wheel, its hub in the hull's frame and the radius its belt runs on
 // (m), all 0 on what is none. `edges`: the primitive's own sharp edges. `mover`: what it moves with, the
 // hull 0. `strays`: how far this shape of it lies off the near one, m. `body_x` and on: as `x`, to the frame
-// of the hull, or of the turret for what rides it, every part at rest. `low`, `top`: how low and how high it
-// reaches there, m.
+// of the hull, or of the turret for what rides it, every part at rest. `low`, `high`: the corners of the box
+// it fills there, m.
 struct RestFrame {
     x: vec4<f32>,
     y: vec4<f32>,
     z: vec4<f32>,
     wheel: vec4<f32>,
     edges: Edges,
+    low: vec3<f32>,
     mover: u32,
+    high: vec3<f32>,
     strays: f32,
-    low: f32,
-    top: f32,
     body_x: vec4<f32>,
     body_y: vec4<f32>,
     body_z: vec4<f32>,
@@ -417,7 +417,7 @@ fn fragment(
         let spots = spots_at(rests, level);
         let painted = weathered(
             Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal), coats[slot].weather,
-            Rests(rests, faces, row.low, row.top, turns, open, edge, row.edges.handled), spots, px, level);
+            Rests(rests, faces, row.low, row.high, turns, open, edge, row.edges.handled), spots, px, level);
         albedo = painted.albedo;
         roughness = painted.roughness;
         let under = Under(coats[slot].primer, surface.steel.rgb, surface.steel.a, surface.steel_metallic);

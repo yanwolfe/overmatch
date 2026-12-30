@@ -137,7 +137,7 @@ pub(crate) struct Parts {
     worn: BTreeMap<(String, String), Part>,
     /// The rest table.
     rows: Vec<RestRow>,
-    /// What each painted part in the turret's own frame covers of its side ([`side`]).
+    /// What each painted part in the turret's own frame covers of its side, along (Z) and up (Y), m.
     walls: Vec<Rect>,
     /// Where each node stands, by its name.
     stands: HashMap<String, Stand>,
@@ -273,11 +273,11 @@ impl Parts {
 
         let (mut worn, mut rows) = (BTreeMap::new(), Vec::new());
         // One for each of the primitive's shapes, the far ones after the near.
-        let mut row = |stand: Stand, body, covers, wheel, shapes: Vec<(Edges, f32)>| {
+        let mut row = |stand: Stand, body, fills, wheel, shapes: Vec<(Edges, f32)>| {
             let near = rows.len();
             rows.extend(shapes.into_iter().map(|(edges, strays)| RestRow {
                 strays,
-                ..RestRow::of(stand, body, covers, wheel, edges)
+                ..RestRow::of(stand, body, fills, wheel, edges)
             }));
             near as u32
         };
@@ -338,11 +338,13 @@ impl Parts {
                     )
                 });
                 require_uniform_frame(rest, file, name);
+                require_uniform_frame(body, file, name);
                 let gltf::mesh::Bounds { min, max } = primitive.bounding_box();
                 let corners = [min, max].map(Vec3::from);
-                let covers = side(corners, body);
+                let fills = filled(corners, body);
                 if frame == Frame::Turret && visual.takes_paint() {
-                    walls.push(covers);
+                    let [low, high] = fills;
+                    walls.push(Rect::from_corners(low.zy(), high.zy()));
                 }
                 let handled = about.hands.on(name);
                 let shapes = ((about.shapes)(mesh, &primitive).into_iter())
@@ -356,10 +358,10 @@ impl Parts {
                     grained += 1;
                     Place {
                         frame: frame.of_its_own(),
-                        row: row(lies, body, covers, wheel, shapes),
+                        row: row(lies, body, fills, wheel, shapes),
                     }
                 } else {
-                    let row = row(stand, body, covers, wheel, shapes);
+                    let row = row(stand, body, fills, wheel, shapes);
                     Place { frame, row }
                 };
                 let part = Part {
@@ -413,14 +415,17 @@ impl Parts {
     }
 }
 
-/// What the box `corners` of a primitive covers seen from the side of the body that `body` takes it to:
-/// along (Z) and up (Y), m.
-fn side([low, high]: [Vec3; 2], body: Affine3A) -> Rect {
-    (0..8).fold(Rect::EMPTY, |covers, corner| {
-        let pick = BVec3::new(corner & 1 != 0, corner & 2 != 0, corner & 4 != 0);
-        let at = body.transform_point3(Vec3::select(pick, high, low));
-        covers.union_point(at.zy())
-    })
+/// The box that a primitive in the box between `corners` fills once `body` has taken it to its body: its low
+/// and its high corner.
+fn filled([low, high]: [Vec3; 2], body: Affine3A) -> [Vec3; 2] {
+    (0..8).fold(
+        [Vec3::INFINITY, Vec3::NEG_INFINITY],
+        |[least, most], corner| {
+            let pick = BVec3::new(corner & 1 != 0, corner & 2 != 0, corner & 4 != 0);
+            let at = body.transform_point3(Vec3::select(pick, high, low));
+            [least.min(at), most.max(at)]
+        },
+    )
 }
 
 /// Refuse a worn frame the shader cannot transform normals through.
@@ -745,13 +750,14 @@ pub(crate) struct RestRow {
     /// What [`tank_dirt::wheels`] says of the wheel it is on, 0 on what is none.
     wheel: Vec4,
     edges: Edges,
+    /// The low corner of the box the near shape fills in the frame of its body, m.
+    low: Vec3,
     /// [`Stand::mover`].
     mover: u32,
+    /// The high corner of that box.
+    high: Vec3,
     /// How far it lies off the near shape at most, m: a mark is found on it all the same.
     strays: f32,
-    /// How low and how high the near shape reaches on its body, m.
-    low: f32,
-    top: f32,
     /// As `x` to `z`, to the frame of its body: the hull, or the turret for what rides it, every part at
     /// rest.
     body_x: Vec4,
@@ -760,8 +766,8 @@ pub(crate) struct RestRow {
 }
 
 impl RestRow {
-    /// Of a near shape, which `body` takes to its body, where it covers `covers` of the side ([`side`]).
-    fn of(stand: Stand, body: Affine3A, covers: Rect, wheel: Vec4, edges: Edges) -> Self {
+    /// Of a near shape, which `body` takes to its body and the box between `low` and `high` there.
+    fn of(stand: Stand, body: Affine3A, [low, high]: [Vec3; 2], wheel: Vec4, edges: Edges) -> Self {
         let rows = |of: Affine3A| {
             [0, 1, 2].map(|nth| of.matrix3.row(nth).extend(of.translation.to_array()[nth]))
         };
@@ -772,10 +778,10 @@ impl RestRow {
             z,
             wheel,
             edges,
+            low,
             mover: stand.mover,
+            high,
             strays: 0.0,
-            low: covers.min.y,
-            top: covers.max.y,
             body_x,
             body_y,
             body_z,
@@ -1316,7 +1322,7 @@ mod tests {
                 rust_lanes(&RestRow::of(
                     Stand::HULL,
                     Affine3A::IDENTITY,
-                    Rect::EMPTY,
+                    [Vec3::ZERO; 2],
                     Vec4::ZERO,
                     default(),
                 )),
@@ -1346,13 +1352,13 @@ mod tests {
     /// a piece of wood has a frame of its own, and a wheel, the belt's end wheels too, rests at its hub,
     /// round which its dirt goes, and all it carries know it. What moves apart has a number apart, which
     /// a mark on it is found by, and a far shape says how far it strays, or a mark on it would be lost there.
-    /// Each knows where it rests on the hull or the turret, and how high it reaches there: the weather and the
+    /// Each knows where it rests on the hull or the turret, and the box it fills there: the weather and the
     /// dirt of a raised gun or an open hatch stay where they were laid. What wears no visual and all that hangs
     /// under a shoe keeps the glb's material, and a part the year lacks takes none, for its scene has no such
     /// node.
     /// The dress and the shader rely on each. Mutants: a frame read through the turret, one of the two
     /// lists dropped, a shoe's or a lacking part's child dressed, a sprocket left in the hull's frame, a
-    /// gun's place on the turret lost.
+    /// gun's place on the turret lost, a turn taken before the way to it.
     #[test]
     fn a_view_file_tells_each_worn_part_its_frame_and_whether_it_is_patterned() {
         let sheet = crate::kind::fixture().sheet();
@@ -1377,9 +1383,10 @@ mod tests {
             {"name": "Clip", "mesh": 0},
             {"name": "Canisters", "children": [11]},
             {"name": "Canister", "mesh": 0},
-            {"name": gun, "mesh": 0, "translation": [0, 0, 5]},
+            {"name": gun, "mesh": 0, "translation": [0, 0, 5], "children": [15]},
             {"name": "Cap", "mesh": 0},
             {"name": sprocket, "mesh": 0, "translation": [0, 0, 4]},
+            {"name": "Sleeve", "mesh": 0, "translation": [0, 0, 1], "rotation": [0, 1, 0, 0]},
         ]);
         let meshes: [&[&str]; 3] = [&[paint], &["not a material"], &[paint, wood]];
         let parts = read(&view(nodes, &meshes), "Clips", &["Canisters"]);
@@ -1402,9 +1409,10 @@ mod tests {
         let on = |with, [rests, lies]: [(f32, f32); 2], wheel| {
             let [rest, body] =
                 [rests, lies].map(|(y, z)| Affine3A::from_translation(Vec3::new(0.0, y, z)));
-            let covers = Rect::new(lies.1, lies.0, lies.1 + 1.0, lies.0 + 1.0);
+            let low = Vec3::from(body.translation);
             let mover = moves(with);
-            RestRow::of(Stand { mover, rest }, body, covers, wheel, Edges::default())
+            let fills = [low, low + Vec3::ONE];
+            RestRow::of(Stand { mover, rest }, body, fills, wheel, Edges::default())
         };
         let at = |y, z| on("Outer", [(y, z); 2], Vec4::ZERO);
         let wheels = tank_dirt::wheels(crate::kind::fixture());
@@ -1439,11 +1447,15 @@ mod tests {
             assert_eq!((rest, its), (rests, frame), "{node}");
         }
         assert!(!found(wheel, paint).expect("a wheel is painted").2);
+        // Turned half round on the gun, a metre before it.
+        let (sleeve, ..) = found("Sleeve", paint).expect("it is painted");
+        let fills = [Vec3::new(-1.0, 0.0, 5.0), Vec3::new(0.0, 1.0, 6.0)];
+        assert_eq!([sleeve.low, sleeve.high], fills);
         let (lies, frame, patterned) = found("Shovel", wood).expect("wood wears a surface");
         assert!(lies != at(1.0, 2.0) && frame == Frame::OnHull && !patterned);
         assert_eq!(
             parts.worn.len(),
-            9,
+            10,
             "no witness, no shoe, no lacking part and nothing under one"
         );
     }
@@ -1584,16 +1596,18 @@ mod tests {
         }
         let asked: HashSet<String> = loads.0.into_iter().map(|(path, _)| path).collect();
         let root = crate::assets::asset_root();
-        for map in (asked.iter()).filter(|map| map.starts_with("materials/visuals/")) {
-            let folder = Path::new(map).parent().expect("a pack has a folder");
-            for file in std::fs::read_dir(root.join(folder)).expect("the pack is there") {
-                let beside = folder.join(file.expect("it is readable").file_name());
-                let beside = beside.to_str().expect("our names are plain");
-                assert!(
-                    !beside.ends_with(".ktx2") || asked.contains(beside),
-                    "{beside} is never drawn"
-                );
-            }
+        let within = |folder: &Path| {
+            (std::fs::read_dir(root.join(folder)).expect("the library's folders are there"))
+                .map(|entry| folder.join(entry.expect("it is readable").file_name()))
+                .collect::<Vec<_>>()
+        };
+        let packs = within(Path::new("materials/visuals")).into_iter();
+        for file in packs.flat_map(|pack| within(&pack)) {
+            let file = file.to_str().expect("our names are plain");
+            assert!(
+                !file.ends_with(".ktx2") || asked.contains(file),
+                "{file} is never drawn"
+            );
         }
         assert!(asked.len() > 1, "the library ships packs beside the marks");
         for path in asked {

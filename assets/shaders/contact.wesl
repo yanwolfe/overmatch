@@ -157,7 +157,7 @@ fn part_open(
 // `sky_in` for a part of the tank in `slot` as it was baked, whole and every part at rest: at `place`
 // facing `facing` in the frame of the hull, or of the turret for what rides it. What lies on a part goes
 // by this, wherever the part has moved to. Farther off the surface than the shade, or the cells' own
-// steps would show in the grime as dashes.
+// steps would show in the grime as dashes, and within the block's margin (`scripts/tank/openness.py`).
 fn sky_at_rest(
     slot: u32,
     rides_turret: bool,
