@@ -209,24 +209,32 @@ of a shot have none of it.
 
 | Layer | What it is | Follows |
 |---|---|---|
+| plate tones | no two plates alike: each lighter or darker, paler toward its top, darker toward its foot | the plate a triangle belongs to (below), the way the face looks |
 | fading | paler, greyer, duller | how far the face looks up, how open its sky is |
 | grime | the tank's own soil, rubbed in | hollows most, flat tops next, a little all over |
 | rain streaks | pale soil and dark dirt, carried down in threads | walls: how far below its part's top a point lies, and across the way it faces |
 | pale edges | thin paint, dried first | the edge lists (below), wider with the pixel so that they hold past 30 m |
 
 - **How much** of each is one file for all tanks (`assets/materials/weather.ron`), times the tank's one number,
-  `weathered`. The pale edges leave that number out: they come from the spray gun, not from age.
+  `weathered`. The plate tones and the pale edges leave that number out: they come from the spray gun, not
+  from age.
 - **Where a part rests** is what every layer reads: the row of a part (§7) holds its way to the frame of the
-  hull, or of the turret it rides, every part at rest, and the box it fills there. So a raised gun keeps its streaks, and the open sky is
-  read as it was baked, once for all layers and the dirt.
-- **What turns** has met every side of its turn: it takes one constant for its sky, no streaks and no pale
-  edges.
+  hull, or of the turret it rides, every part at rest, and the box it fills there. So a raised gun keeps its
+  streaks, and the open sky is read as it was baked, once for all layers and the dirt.
+- **What a plate is** the build says (`scripts/tank/plates.py`), by the plate and not by the mesh: flat faces of
+  one material that touch in one plane are one, a bevel belongs to the plate it is cut from, a small piece is
+  one fitting (a bolt, a hinge, a grip), somewhat lighter and with half the pale edge. The table of edges holds
+  a number a triangle, read with its list, and 16 bytes a plate: how high it reaches, its tone, its size.
+  MEASURED: 2 510 plates on the Tiger, 1 856 on the T-34, counted once for each mesh they run over.
+- **What turns** has met every side of its turn: it takes one constant for its sky, no plate tones, no streaks
+  and no pale edges.
 - **One noise for all:** three reads, over a metre, a hand and a fingertip, that the worn edges break up by
   too. Streaks add three of their own, on walls alone.
-- **Turned down:** a picture of streaks a plate, which needs an unwrap; a record a moving part, found
-  by a table of its own, where the row a pixel has already read has room; and a streak followed up its wall
-  to the part's top by the slope at the pixel, which is right on straight walls and turns to spots on a drum
-  that lies on its side.
+- **Turned down:** joining plates whatever they are made of, by which a cast hatch melts into its rolled roof
+  and the boxes nobody draws glue the deck together; a picture of streaks a plate, which needs an unwrap; a
+  record a moving part, found by a table of its own, where the row a pixel has already read has room; and a
+  streak followed up its wall to the part's top by the slope at the pixel, which is right on straight walls
+  and turns to spots on a drum that lies on its side.
 
 **Where the paint is worn.** `assets/<tank>/<tank>.wear.ron` says how often each part is handled, a lid's
 grip at every mounting and a side plate hardly ever; the livery says how worn the tank is; the shader
@@ -238,8 +246,8 @@ the visual library). Two pieces do it, so that whatever else takes paint off loo
 - **How near the edge is** comes from the model. The build lists, for each triangle of each shape, the sharp
   edges nearest somewhere on it (`<tank>.edges.bin`, `scripts/tank/edges.py`): outward ones of 28 degrees and
   more, within 25 mm, as ends on a grid of their own mesh. The shader knows its triangle by number and takes
-  the least of their distances. MEASURED: 1.8 and 1.9 MB for the two tanks; half the lists hold two edges
-  or fewer.
+  the least of their distances. MEASURED: 2.4 and 2.5 MB for the two tanks, a fifth of it the plates; half
+  the lists hold two edges or fewer.
   Far shapes have lists of their own, since their edges lie elsewhere by up to 46 mm.
 - **Turned down:** curvature baked to a picture, which needs an unwrap and is blurred at the 5 mm a rubbed edge
   is wide; and distances written into the corners of the mesh, which cost 81 % more corners.
@@ -316,11 +324,11 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   under paint (its relief) plus 1 pattern, or 3 maps without paint; an edge blending two projections
   reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under
   patches, 3 on bare wood. Paint adds 3 of the noise, which the weather and the worn edges share, 1 of the open
-  sky, and 3 of the noise where rain streaks run; and from buffers the edges a triangle lists, up to 60 mm a
-  pixel. Dirt adds 2 of the noise, and takes the sky the paint has read; a tank without any asks for none.
+  sky, and 3 of the noise where rain streaks run; and from buffers the triangle's row, its plate and, up to
+  60 mm a pixel, the edges it lists. Dirt adds 2 of the noise, and takes the sky the paint has read; a tank without any asks for none.
 - **What to leave out first** on a card that cannot hold its frame rate: the rain streaks. Upper bounds, DERIVED
   for a GTX 1650 on LOW with tanks over 30 % of the picture, none timed: streaks 0.09 ms; fading, grime and
-  pale edges 0.18 ms together, which the worn edges then get for nothing.
+  pale edges 0.18 ms together, which the worn edges then get for nothing; plate tones 0.03 ms.
 
 ## 8. What rounds leave
 

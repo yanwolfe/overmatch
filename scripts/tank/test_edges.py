@@ -63,22 +63,28 @@ class Table(unittest.TestCase):
 
     def test_a_short_list_lies_in_one_read(self):
         """The shader reads eight entries at once."""
-        _, rows, _, _ = edges.parts(self.table)
-        first, count = rows & edges.ENTRIES - 1, rows >> 24
+        lists = edges.parts(self.table)[2]["list"]
+        first, count = lists & edges.ENTRIES - 1, lists >> 24
         short = (count > 0) & (count <= edges.ABREAST)
         self.assertTrue(short.any())
         self.assertTrue((first // 8 == (first + count - 1) // 8)[short].all())
 
     def test_a_table_is_held_to_its_model(self):
         self.assertEqual(edges.faults(self.view, self.table), [])
-        records, rows, entries, _ = edges.parts(self.table)
+        records, tones, rows, _, _ = edges.parts(self.table)
         edges_at = len(self.table) - 16
         other = bytearray(self.table)
         other[edges_at] ^= 0xFF
-        rows_at = 16 + records.nbytes
-        emptied = bytearray(self.table)
-        emptied[rows_at:rows_at + rows.nbytes] = bytes(rows.nbytes)
-        for name, broken in (("another edge", other), ("no lists", emptied),
+        rows_at = 32 + records.nbytes + tones.nbytes
+
+        def told(field, value):
+            wrong = rows.copy()
+            wrong[field] = value
+            return self.table[:rows_at] + wrong.tobytes() + self.table[rows_at + rows.nbytes:]
+
+        for name, broken in (("another edge", other), ("no lists", told("list", 0)),
+                             ("one plate for all", told("plate", 0)),
+                             ("no such plate", told("plate", len(tones))),
                              ("cut short", self.table[:-16]), ("empty", b"")):
             with self.subTest(name):
                 self.assertTrue(edges.faults(self.view, bytes(broken)))

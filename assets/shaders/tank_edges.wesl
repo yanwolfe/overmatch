@@ -1,9 +1,9 @@
-// The nearest sharp edge of a tank's part, from the lists the tank build made of its triangles
-// (`scripts/tank/edges.py` says how they lie; `src/tank_surface/edges.rs` binds them).
+// The nearest sharp edge of a tank's part and the plate a triangle belongs to, from the table the tank build
+// made of its triangles (`scripts/tank/edges.py` says how it lies; `src/tank_surface/edges.rs` binds it).
 
 import constants::MATERIAL_BIND_GROUP;
 
-// The rows, the entries and the edges of the kind's file, one after another.
+// The plates, the rows, the entries and the edges of the kind's file, one after another.
 @group(MATERIAL_BIND_GROUP) @binding(109) var<storage, read> edge_table: array<vec4<u32>>;
 
 // Where one primitive's part of the table lies.
@@ -19,15 +19,39 @@ struct Edges {
     handled: f32,
 }
 
+// A plate of the tank, whatever meshes it was modelled in (`scripts/tank/plates.py`).
+struct Plate {
+    // The lowest and the highest it reaches, m.
+    low: f32,
+    high: f32,
+    // Its own tone, −1..1.
+    tone: f32,
+    // Its surface, m², below 0 on a fitting: a bolt, a hinge, a grip.
+    size: f32,
+}
+
+// A triangle's row: its first entry and how many more, and its plate.
+fn row_of(part: Edges, triangle: u32) -> vec2<u32> {
+    let row = part.row + triangle;
+    let two = edge_table[row >> 1u];
+    return select(two.xy, two.zw, (row & 1u) == 1u);
+}
+
+// The plate a triangle's `row` names. The table measures it from the origin of the mesh, which lies `foot`
+// over that of the frame its heights are asked in.
+fn plate_of(row: vec2<u32>, foot: f32) -> Plate {
+    let plate = bitcast<vec4<f32>>(edge_table[row.y]);
+    return Plate(plate.x + foot, plate.y + foot, plate.z, plate.w);
+}
+
 // How far a list answers, m (`REACH_M` in `scripts/tank/edges.py`).
 const REACH: f32 = 0.025;
 
-// Metres from `at`, in its mesh's own frame on its triangle `triangle`, to the nearest sharp edge of its
-// part; `REACH` where none is as near. The mesh's metres are the part's: the exporter refuses a scaled
+// Metres from `at`, in its mesh's own frame on the triangle of `row`, to the nearest sharp edge of its part;
+// `REACH` where none is as near. The mesh's metres are the part's: the exporter refuses a scaled
 // node (`L1.AUTHORED_SCALE`).
-fn to_edge(part: Edges, triangle: u32, at: vec3<f32>) -> f32 {
-    let row = part.row + triangle;
-    let list = edge_table[row >> 2u][row & 3u];
+fn to_edge(part: Edges, row: vec2<u32>, at: vec3<f32>) -> f32 {
+    let list = row.x;
     let first = part.entry + (list & 0x00ffffffu);
     let place = at - part.corner;
     var nearest = REACH * REACH;

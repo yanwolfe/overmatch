@@ -18,6 +18,7 @@ pub(super) struct Weather {
     grime: f32,
     streaks: f32,
     pale_edges: f32,
+    plate_tones: f32,
 }
 
 impl Weather {
@@ -28,6 +29,7 @@ impl Weather {
         grime: 0.0,
         streaks: 0.0,
         pale_edges: 0.0,
+        plate_tones: 0.0,
     };
 }
 
@@ -39,6 +41,7 @@ pub(super) struct Strengths {
     grime: Sourced<f32>,
     streaks: Sourced<f32>,
     pale_edges: Sourced<f32>,
+    plate_tones: Sourced<f32>,
 }
 
 impl Strengths {
@@ -56,11 +59,12 @@ impl Strengths {
         share("grime", read.grime.0)?;
         share("streaks", read.streaks.0)?;
         share("pale_edges", read.pale_edges.0)?;
+        share("plate_tones", read.plate_tones.0)?;
         Ok(read)
     }
 
     /// What a tank `weathered` so much has, 0 new .. 1 all there is, that has lived in `soil`. Its edges are
-    /// pale whatever its age: paint is thin there from the spray gun on.
+    /// pale and no two plates alike whatever its age: both come from the spray gun.
     pub(super) fn on(&self, weathered: f32, soil: Vec3) -> Weather {
         Weather {
             soil,
@@ -68,6 +72,7 @@ impl Strengths {
             grime: self.grime.0 * weathered,
             streaks: self.streaks.0 * weathered,
             pale_edges: self.pale_edges.0,
+            plate_tones: self.plate_tones.0,
         }
     }
 }
@@ -76,21 +81,23 @@ impl Strengths {
 mod tests {
     use super::*;
 
-    /// A TANK FRESH FROM THE WORKS HAS PALE EDGES AND NOTHING ELSE. How weathered a tank is stands in one
-    /// number of its livery, and paint is thin at an edge from the first day. Mutants: a layer that leaves
-    /// the number out, edges that fade with it.
+    /// A TANK FRESH FROM THE WORKS HAS WHAT THE SPRAY GUN LEFT AND NOTHING ELSE. How weathered a tank is
+    /// stands in one number of its livery; paint is thin at an edge and no two plates are of one tone from
+    /// the first day. Mutants: a layer that leaves the number out, edges or tones that go with it.
     #[test]
-    fn a_new_tank_has_pale_edges_alone() {
+    fn a_new_tank_has_pale_edges_and_plate_tones_alone() {
         let all = Strengths::parse(
             r#"(fading: (0.2, Fixture("fixture")), grime: (0.4, Fixture("fixture")),
-                streaks: (0.6, Fixture("fixture")), pale_edges: (0.8, Fixture("fixture")))"#,
+                streaks: (0.6, Fixture("fixture")), pale_edges: (0.8, Fixture("fixture")),
+                plate_tones: (0.9, Fixture("fixture")))"#,
         )
         .expect("the fixture reads");
         let on = |weathered| {
             let has = all.on(weathered, Vec3::ONE);
-            [has.fading, has.grime, has.streaks, has.pale_edges]
+            let worked = [has.pale_edges, has.plate_tones];
+            ([has.fading, has.grime, has.streaks], worked)
         };
-        assert_eq!(on(0.0), [0.0, 0.0, 0.0, 0.8]);
-        assert_eq!(on(0.5), [0.1, 0.2, 0.3, 0.8]);
+        assert_eq!(on(0.0), ([0.0; 3], [0.8, 0.9]));
+        assert_eq!(on(0.5), ([0.1, 0.2, 0.3], [0.8, 0.9]));
     }
 }
