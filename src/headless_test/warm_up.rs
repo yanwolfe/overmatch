@@ -1,7 +1,7 @@
 //! What a match draws against what the warm-up drew before it ([`crate::warm_up`]).
 
 use std::any::type_name;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 
@@ -492,10 +492,12 @@ fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
         .query_filtered::<Entity, With<Tank>>()
         .iter(world)
         .collect();
-    let before: Vec<_> = tanks.iter().map(|&tank| seen(&mut app, tank)).collect();
+    let before: HashMap<Entity, _> = (tanks.into_iter())
+        .map(|tank| (tank, seen(&mut app, tank)))
+        .collect();
     let tanks = draw_as_met(app.world_mut(), &[Standing::Whole]);
     app.update();
-    for ((tank, kind), before) in tanks.iter().zip(before) {
+    for (tank, kind) in &tanks {
         let (id, shells) = (kind.id(), kind.body().stowed().shells());
         // Each volume by its bodies, a body of armour in its three layers.
         let geometry = kind.body().geometry();
@@ -529,7 +531,7 @@ fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
         }
         app.world_mut().entity_mut(*tank).remove::<DrawnAsMet>();
         app.update();
-        assert_eq!(seen(&mut app, *tank), before, "{id}: as it was");
+        assert_eq!(seen(&mut app, *tank), before[tank], "{id}: as it was");
     }
 }
 
