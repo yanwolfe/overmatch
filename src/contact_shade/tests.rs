@@ -50,12 +50,12 @@ fn the_shader_reads_the_table_as_it_is_written() {
         records(&[("hull", 0), ("turret", 3), ("blocks", 6)])
     );
     assert_eq!(tank[3], ("bared".to_owned(), 6 * RECORD_BYTES + 4));
-    assert_eq!(tank[4], ("wet".to_owned(), 6 * RECORD_BYTES + 8));
     assert_eq!(
-        tank[5..],
+        tank[4..],
         records(&[
             ("dust", 7),
             ("mud", 8),
+            ("wet_mud", 9),
             ("gear", GEAR_AT),
             ("whole", TANK_RECORDS)
         ])
@@ -73,6 +73,7 @@ fn the_shader_reads_the_table_as_it_is_written() {
         ("outer", lanes(6, 0)),
         ("inner", lanes(6, 1)),
         ("ground", lanes(6, 2)),
+        ("dried", lanes(6, 3)),
         ("whole", lanes(tank_dirt::GEAR_RECORDS, 0)),
     ]) {
         assert_eq!(*member, (name.to_owned(), at));
@@ -250,8 +251,7 @@ fn a_drawn_tank_darkens_the_ground_this_frame_stands_it_on() {
     assert!(hull.distance(at) < 1e-3, "the hull's frame: {hull}");
     // Its dirt and its belts lie where the shader looks for them.
     let own = &table[TANKS_AT + slot * TANK_RECORDS..][..TANK_RECORDS];
-    assert!(dirt.wet() > 0.0, "fixture: mud, half of it wet");
-    assert_eq!(own[6][2], dirt.wet().to_bits());
+    assert!(dirt.lies()[2].w > 0.0, "fixture: mud, half of it wet");
     assert_eq!(own[7..GEAR_AT], dirt.lies().map(record));
     assert_eq!(own[GEAR_AT..], tank_dirt::gear(kind).map(record));
     let on_turret = found(&table, 3, (stands * turned).transform_point(at));

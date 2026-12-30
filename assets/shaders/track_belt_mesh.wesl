@@ -19,9 +19,6 @@ fn vertex(vertex_in: Vertex, @location(15) link: u32) -> VertexOutput {
 @if(VERTEX_NORMALS) {
     vertex.normal = link_direction(belt, link, vertex.normal);
 }
-@if(VERTEX_TANGENTS) {
-    vertex.tangent = vec4<f32>(link_direction(belt, link, vertex.tangent.xyz), vertex.tangent.w);
-}
 }
 
     return placed_vertex(vertex, vertex_in.instance_index);

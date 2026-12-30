@@ -9,17 +9,17 @@ import bevy_pbr::render::pbr_types::PbrInput;
 
 // One shown tank, at its slot. `hull` and `turret`: the rows that take a place in the world into the
 // hull's and the turret node's frames. `blocks`: its kind's hull block; the turret's and the ground's
-// follow it. `bared`: not 0 while the tank is not whole, as it was baked. `wet`: the share of its mud
-// that is. `dust` and `mud`: rgb the colour, linear, the mud's as wet as it is, a how much of it lies on the
-// tank, 0 to 1.
+// follow it. `bared`: not 0 while the tank is not whole, as it was baked. `dust` and `mud`: rgb the dry
+// colour, linear, a how much of it lies on the tank, 0 to 1. `wet_mud`: rgb the mud's colour where it is
+// wet, a the share of it that is.
 struct Tank {
     hull: mat3x4<f32>,
     turret: mat3x4<f32>,
     blocks: u32,
     bared: u32,
-    wet: f32,
     dust: vec4<f32>,
     mud: vec4<f32>,
+    wet_mud: vec4<f32>,
     gear: Gear,
 }
 
@@ -43,6 +43,8 @@ struct Gear {
     inner: f32,
     // The height of level ground.
     ground: f32,
+    // How much of the tank's wet mud has dried where they bring none, 0 to 1.
+    dried: f32,
 }
 
 // One block of the texture, in the frame it is fixed to: its lowest corner (m), its cells per metre,

@@ -681,7 +681,7 @@ fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) 
 /// or it would show what another's record says. Mutant: a view resource that holds one tank's, a cache
 /// keyed by what two kinds share, a scene handed on with every year's parts, or a dress that drops the
 /// tag. What two tanks of one link count would share is held by
-/// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
+/// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_or_eviction`: the
 /// shipped counts differ.
 #[test]
 fn two_kinds_in_one_world_are_each_drawn_as_their_own() {

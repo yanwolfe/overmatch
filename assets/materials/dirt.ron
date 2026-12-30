@@ -3,8 +3,10 @@
 //   gained_m   metres of belt run over a dirtier ground in which two thirds of the difference come on
 //   lost_m     the same over a cleaner one, as the dirt falls off
 //   dries_s    seconds in which two thirds of the wet mud on a tank dry
+//   dried      how much of its wet mud has dried all the same where the belts bring none, 0 to 1
 (
     gained_m: (25.0, Taste("tank dirt: ASSUMED: a tank through a puddle comes out muddy, not splashed")),
     lost_m: (300.0, Taste("tank dirt: ASSUMED: mud goes with it past the next house, not across the map")),
     dries_s: (240.0, Taste("tank dirt: ASSUMED: minutes, where real mud takes hours, so a match shows it")),
+    dried: (0.8, Taste("tank dirt: the owner's pick by eye on both tanks, 2026-12-30: old pale mud under fresh dark mud")),
 )

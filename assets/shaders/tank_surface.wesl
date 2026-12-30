@@ -3,8 +3,8 @@ import constants::MATERIAL_BIND_GROUP;
 // The tank surface (`src/tank_surface.rs`, `TankSurfaceMaterial`): a material's visual, then what its
 // tank wears where the visual takes paint — paint, camouflage and the number on the turret, weathered
 // (`tank_weather.wesl`), worn off along the edges (`tank_wear.wesl`) and broken round the marks of its
-// hits (`tank_hits.wesl`) — then the tank's dirt (`tank_dirt.wesl`) and the metal those hits have moved, through bevy's standard PBR
-// lighting.
+// hits (`tank_hits.wesl`) — then the tank's dirt (`tank_dirt.wesl`), the steel that hands and the belts keep
+// bright (`tank_polish.wesl`) and the metal those hits have moved, through bevy's standard PBR lighting.
 // Design: `.agents/docs/design/tank-surfaces.md`.
 //
 // TRIPLANAR IN THE REST FRAME, NEVER THROUGH UVS. A position is projected from the fragment's
@@ -33,11 +33,13 @@ import bevy_pbr::render::{
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 import super::contact::{open_toward, part_open, sky_at_rest, under_sky};
-import super::surface_noise::{grain_at, lost, noise_at, noise_level, surface_sampler};
+import super::surface_noise::{grain_at, noise_at, noise_level, surface_sampler};
 import super::tank_dirt::{dirtied, is_dirty, on_body, on_wheel, Face, Lies};
 import super::tank_edges::{plate_of, row_of, to_edge, Edges, REACH};
+import super::tank_grain::{patches, uneven, Grained};
 import super::tank_hits::{opened, struck_at};
 import super::tank_places::{cell_at, stained_at, to_seam, Cells, Stained};
+import super::tank_polish::{by_belt, by_hands, polished, Polish};
 import super::tank_stripped::{stripped, Under};
 import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
 import super::tank_wear::{worn_off, DRAWN, MELTED};
@@ -66,6 +68,7 @@ struct TankSurfaceParams {
     // The lane of the kind's table the places begin at.
     places: u32,
     steel: vec4<f32>,
+    polish: Polish,
     // The hull's and the turret's.
     bodies: array<Cells, 2>,
 }
@@ -173,37 +176,7 @@ fn whiteout(t: vec3<f32>, n: vec3<f32>, axis: u32) -> vec3<f32> {
     }
 }
 
-struct Grained {
-    albedo: vec3<f32>,
-    roughness: f32,
-    metallic: f32,
-    // What the relief adds to the normal, along the axes of the position.
-    tilt: vec3<f32>,
-}
-
-// The bare numbers of the two grains are TASTE, judged by eye on both tanks: how a patch and a ring
-// are drawn. What tells one visual from another is in `visuals.ron`.
-
-// Patches of the second colour over the first, and an uneven surface.
-fn patches(first: Grained, p: vec3<f32>, level: f32) -> Grained {
-    const BROAD: f32 = 1.6;
-    const FINE: f32 = 24.0;
-    let broad = grain_at(p, BROAD, BROAD, 0.0, level);
-    let fine = grain_at(p, FINE, FINE, 2.0, level);
-    // What the reads average away widens the edge between the two colours by the same variance
-    // (five times, a smoothstep's own being a fifth of its half width squared), so the second colour
-    // holds its authored share at every distance: within 0.05 for shares of 0.2 to 0.8, MEASURED.
-    let edge = sqrt(0.048 + 0.103 * lost(level + log2(BROAD)) + 0.120 * lost(level + log2(FINE)));
-    let share = smoothstep(-edge, edge,
-        (surface.second.a - 0.5) * 0.62 + 0.45 * broad.w + 0.49 * fine.w);
-    var out: Grained;
-    out.albedo = mix(first.albedo, surface.second.rgb, share) * (1.0 + 0.16 * fine.w);
-    out.roughness = clamp(
-        first.roughness + 0.12 * share * (1.0 - first.roughness) + 0.05 * fine.w, 0.0, 1.0);
-    out.metallic = first.metallic * (1.0 - 0.35 * share);
-    out.tilt = fine.xyz * (0.004 + 0.053 * surface.relief);
-    return out;
-}
+// The bare numbers of the wood are TASTE, as `tank_grain.wesl` says of its own.
 
 // Bare wood, `p` in the piece's own frame, its length along Z: a tree's growth rings round a pith
 // beside the piece, drawn out along its length. `px` is the pixel's size in metres.
@@ -366,12 +339,12 @@ fn fragment(
         if surface.rings_per_metre > 0.0 {
             grained = wood(first, p, n, px, level);
         } else {
-            grained = patches(first, p, level);
+            grained = patches(first, surface.second, surface.relief, p, level);
         }
         albedo = grained.albedo;
         roughness = grained.roughness;
         metallic = grained.metallic;
-        normal = normalize(n - (grained.tilt - n * dot(grained.tilt, n)));
+        normal = uneven(n, grained.tilt);
     }
 
     let turns = row.wheel.w > 0.0;
@@ -381,6 +354,8 @@ fn fragment(
         sky = sky_at_rest(tag.slot, rides_turret(tag), rests, faces, surface_sampler);
     }
 
+    // How bright its steel is kept, which only what takes paint is: a road wheel's rubber is not.
+    var rubbed = 0.0;
     if paint {
         let slot = tag.slot;
         albedo = coats[slot].paint.rgb;
@@ -445,11 +420,16 @@ fn fragment(
         let under = Under(coats[slot].primer, surface.steel.rgb, surface.steel.a, surface.steel_metallic);
         let worn = coats[slot].worn;
         // Boots wear an edge as hands do.
-        let used = worn * max(handled, 0.8 * stained.trodden) * (1.0 - smoothstep(DRAWN, MELTED, px));
+        let near = 1.0 - smoothstep(DRAWN, MELTED, px);
+        let used = worn * max(handled, 0.8 * stained.trodden) * near;
+        if turns {
+            rubbed = by_belt(row.wheel.w, p, level);
+        }
         var gone = 0.0;
         if used > 0.0 {
             let off = worn_off(used, worn, edge, spots, level);
             gone = off.x;
+            rubbed = max(rubbed, near * by_hands(handled, stained.trodden, edge, p, level));
             let face = stripped(painted, under, off.x, off.y);
             albedo = face.albedo;
             roughness = face.roughness;
@@ -479,6 +459,15 @@ fn fragment(
         metallic = soiled.metallic;
         pbr_input.material.reflectance = soiled.reflectance;
         normal = soiled.normal;
+    }
+
+    if rubbed > 0.0 {
+        let bright = polished(
+            Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal), surface.polish, rubbed);
+        albedo = bright.albedo;
+        roughness = bright.roughness;
+        metallic = bright.metallic;
+        pbr_input.material.reflectance = bright.reflectance;
     }
 
     if struck.touched {

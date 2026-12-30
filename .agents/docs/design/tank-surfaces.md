@@ -28,7 +28,7 @@ listed at the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. 
   3. paint: one colour and a sheen;
   4. camouflage: one shared pattern plus a palette;
   5. markings: the number on the turret;
-  6. weather, wear and dirt, in this order.
+  6. weather, wear, dirt and what is kept bright, in this order.
 
   Everything above the visual is data. Blender sets only the materials and, later, an unwrap.
 - **Era-agnostic.** The library and the material list serve any era and any tank. The Tiger is the
@@ -78,7 +78,7 @@ The two interior rows take paint because their visual does. Nothing draws them t
 so the livery reaches them only in principle. If an interior ever shows (a launched turret's open
 ring), the honest fix is an interior livery, not a second copy of a visual.
 
-**Cast Mild is worn by no mesh yet, Track Steel by spare shoes and the tracks a round meets.** Each carries its handbook
+**Cast Mild is worn by no mesh yet, Track Steel by spare shoes and the belts.** Each carries its handbook
 facts; neither factor is a tuned fit. Cast Mild's factor is Mild Sheet's declared 800 on purpose: the
 machinery castings this row will take over (sprockets, idlers) are in `MildSteel` today, so moving
 them changes nothing ballistic until a law reads the facts (`balance-lives-in-data`: a declared factor
@@ -99,9 +99,8 @@ scout §1.4). Each folder's `cc.txt` names the source.
 | `rolled_steel` | ambientCG Metal046A | CC0 | 1.0 m ASSUMED | yes |
 | `cast_steel` | ambientCG Metal052C | CC0 | 0.5 m ASSUMED | yes |
 | `machined_steel` | ambientCG Metal009 | CC0 | 0.5 m ASSUMED | yes |
-| `track_steel` | ambientCG Metal046B (the track link's own source) | CC0 | 0.5 m ASSUMED | no |
 | `brick` | Poly Haven brick_wall_006 (the constructions' wall pack, shared) | CC0 | 3.0 m MEASURED | no |
-| `rubber` and every look's visual | a finish: no picture (below) | — | — | no |
+| `track_steel`, `rubber` and every look's visual | a finish: no picture (below) | — | — | no |
 
 **A finish** has no picture: a colour and two factors, and over them a grain, a second colour on a
 share of the surface and a relief, drawn from one noise texture that repeats in three directions
@@ -133,7 +132,7 @@ JSON, 2026-12-27).
 | engine, transmission (2) | `EngineBlock` | cast | interior |
 | stowed shells (one a place, from the sheet) | `Ammunition` | machined | interior |
 | crew stations (5) | `Flesh` (witness) | none | — |
-| track link | `Mat_Track_Link` (not a material) | — | **unverified** (C: cast steel; pins forged). `TrackSteel` once the link wears a material; the belt keeps its own textured look until then |
+| track link | `TrackSteel`, by the sheet (`track.substance`) | track steel | **unverified** (C: cast steel; pins forged). The link's own `Mat_Track_Link` is drawn nowhere |
 | exhaust pipes (2) | `BurntSteel`, of mild steel | burnt steel | GAP: judged by eye |
 | shovel's blade, cleaning rods (3) | `ToolSteel`, of mild steel | tool steel | GAP: judged by eye |
 | wooden handles, the jack's block (4) | `BareWood`, of wood | bare wood | GAP: judged by eye |
@@ -219,7 +218,7 @@ of a shot have none of it.
 
 - **How much** of each is one file for all tanks (`assets/materials/weather.ron`), times the tank's one number,
   `weathered`. The plate tones and the pale edges leave that number out: they come from the spray gun, not
-  from age.
+  from age. So does the polish (below), which every day renews.
 - **Where a part rests** is what every layer reads: the row of a part (§7) holds its way to the frame of the
   hull, or of the turret it rides, every part at rest, and the box it fills there. So a raised gun keeps its
   streaks, and the open sky is read as it was baked, once for all layers and the dirt.
@@ -266,6 +265,12 @@ the visual library). Two pieces do it, so that whatever else takes paint off loo
 - **Far away** the wear melts into the paint as a pixel grows to the size of a flake: whole up to 8 mm a
   pixel, nothing from 20 mm.
 
+**What is kept bright** (`assets/shaders/tank_polish.wesl`; `polished_steel` in the visual library, how much in
+`weather.ron`). Steel that something rubs every day keeps neither paint nor dirt, so this lies over both: the
+teeth and rims the belts run on, by the distance from the hub; the sharp edges that hands and boots use most, as
+wide as the wear's and gone with it far away; and on the shoes (§6) what meets the ground, far more than what meets
+the wheels. Only what takes paint shines so, or the rubber of a road wheel would.
+
 **What eyes must find equal.** A paint only ever works on eyes, so it has to look alike to everyone: no
 setting and no level of detail may change the marks' filtering or their contrast.
 
@@ -291,9 +296,17 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **What turns has no up and no down.** A wheel's dirt goes by the distance from its hub, muddy at the rim
   and cleaner inside, a raised wheel's like the others, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
   something runs on them, they are rubbed clean again.
-- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it. All of it
-  dries together, with time: a film drawn dry at once makes a tank in the wet look clean. On what turns the flecks are finer and weigh less, so that the
+- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it. A film dries
+  with the clods beside it: drawn dry at once, it makes a tank in the wet look clean. On what turns the flecks are finer and weigh less, so that the
   distance from the hub says more than they do. Without the film a half-dirty wheel looks like camouflage.
+- **Old mud and fresh.** The belts keep bringing wet mud, close beside them and as deep as they stand in it; what
+  lies farther off came earlier and has dried pale (`dried` in `dirt.ron`). Both colours are the soil's own.
+  Without it a tank in the wet is one dark brown all over. When it stands, all of it dries with time.
+- **The belts** wear the visual of the substance the sheet says the track is of, as every part does its own, a
+  finish read in the shoe's own frame (`assets/shaders/track_shoe.wesl`), each shoe at another stretch of the
+  noise; then this dirt, then what the ground keeps bright (§5). Turned down: the material in the model, which
+  each file drew its own way, one of them in one flat colour; and a pack of maps, which on both tanks' shoes no
+  eye told from the finish and which would bind three textures more.
 - **Where it is kept:** in the tank's record of the contact table, which its surfaces and its belts bind
   already, so no new texture and no material a tank. A cut tank's copies read the same record.
 
@@ -334,7 +347,9 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.
 - **Cost.** Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 1 map
   under paint (its relief) plus 1 pattern, or 3 maps without paint; an edge blending two projections
-  reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under
+  reads twice that; a pixel inside a digit reads 1 more. What is kept bright reads the noise once more, on such
+  edges, teeth and rims alone. A shoe reads 2 of the noise for its grain, 1 where it is kept bright, and its
+  dirt's 2. A finish reads no projection: 2 of the noise under
   patches, 3 on bare wood. Paint adds 3 of the noise, which the weather and the worn edges share, 1 of the open
   sky, 3 of the noise where rain streaks run, 1 of the seams near one, and 1 of the noise where fuel or
   rust runs and 2 at a drip; and from buffers the triangle's row, its plate, its cell, each place that cell lists
@@ -381,8 +396,6 @@ bare. The view draws them from that alone, so whoever joins late sees what the o
 ## 9. Not built yet
 
 - **Zimmerit,** the stack's layer 2.
-- **The rest of layer 6,** approved on a page of both tanks: steel polished by the ground, by teeth and by hands,
-  and dried mud.
 - **Other markings:** crosses, stars, unit signs. And the Garage's icon of a tank, which shows its first
   paint.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene
