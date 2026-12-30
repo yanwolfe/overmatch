@@ -122,28 +122,24 @@ struct RestFrame {
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: TankSurfaceParams;
-@group(MATERIAL_BIND_GROUP) @binding(101) var visual_albedo: texture_2d<f32>;
 // The one sampler of the extension, `surface_sampler` at 102 (repeat, trilinear, anisotropic): every map,
-// the marks and the noise read through it. Bevy takes it from the image at 101, which a surface always
-// binds: the visual's albedo, or a stand-in carrying the same sampler where the surface draws none
-// (`src/tank_surface.rs`). Every sampler a material declares counts against the 16 a stage gets
-// (MEASURED: wgpu's default `max_samplers_per_shader_stage`, wgpu-types 30 `limits.rs`).
+// the marks and the noise read through it. Bevy takes it from the marks, the image at 105. Every sampler a
+// material declares counts against the 16 a stage gets (MEASURED: wgpu's default
+// `max_samplers_per_shader_stage`, wgpu-types 30 `limits.rs`).
 @group(MATERIAL_BIND_GROUP) @binding(103) var visual_normal: texture_2d<f32>;
-@group(MATERIAL_BIND_GROUP) @binding(104) var visual_arm: texture_2d<f32>;
 // The patterns and hands every livery names, one a layer (`assets/materials/marks.ron`).
 @group(MATERIAL_BIND_GROUP) @binding(105) var marks: texture_2d_array<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(106) var<storage, read> rest_frames: array<RestFrame>;
 // One a slot.
 @group(MATERIAL_BIND_GROUP) @binding(108) var<storage, read> coats: array<Coat>;
 
-// The visual ships maps (`Maps` in `visuals.ron`); without, the standard half's factors are its look.
-const FLAG_MAPS: u32 = 1u;
-// The visual takes the tank's paint.
-const FLAG_PAINT: u32 = 2u;
+// The visual takes the tank's paint, over its relief (`Maps` in `visuals.ron`); without, the standard half's
+// factors are its look.
+const FLAG_PAINT: u32 = 1u;
 // The part wears its tank's pattern, where its paint has one.
-const FLAG_PATTERNED: u32 = 4u;
+const FLAG_PATTERNED: u32 = 2u;
 // The visual carries a grain (`Grain` in `visuals.ron`).
-const FLAG_GRAIN: u32 = 8u;
+const FLAG_GRAIN: u32 = 4u;
 
 // A projection weighing less than this is skipped and the rest renormalised. ASSUMED.
 const SKIP: f32 = 0.02;
@@ -300,13 +296,10 @@ fn fragment(
     var albedo = pbr_input.material.base_color.rgb;
     var roughness = pbr_input.material.perceptual_roughness;
     var metallic = pbr_input.material.metallic;
-    var occlusion = 1.0;
     var normal = n;
 
-    if (flags & FLAG_MAPS) != 0u {
+    if paint {
         let s = surface.repeats_per_metre;
-        var sampled_albedo = vec3(0.0);
-        var arm = vec3(0.0);
         var blended = vec3(0.0);
         for (var axis = 0u; axis < 3u; axis++) {
             let w = weights[axis];
@@ -316,19 +309,8 @@ fn fragment(
             let uv = project(p, axis) * s;
             let ddx = project(dpx, axis) * s;
             let ddy = project(dpy, axis) * s;
-            // Paint covers all of a visual but its relief.
-            if !paint {
-                sampled_albedo += w * textureSampleGrad(visual_albedo, surface_sampler, uv, ddx, ddy).rgb;
-                arm += w * textureSampleGrad(visual_arm, surface_sampler, uv, ddx, ddy).rgb;
-            }
             let t = textureSampleGrad(visual_normal, surface_sampler, uv, ddx, ddy).rgb * 2.0 - 1.0;
             blended += w * whiteout(t, n, axis);
-        }
-        if !paint {
-            albedo *= sampled_albedo;
-            occlusion = arm.r;
-            roughness *= arm.g;
-            metallic *= arm.b;
         }
         normal = normalize(blended);
     }
@@ -480,7 +462,7 @@ fn fragment(
         pbr_input.material.reflectance = cut.reflectance;
         normal = cut.normal;
         let open = mix(1.0, struck.open, struck.inside);
-        occlusion *= open;
+        pbr_input.diffuse_occlusion *= open;
         pbr_input.specular_occlusion *= open;
         pbr_input.directional_shadow_factor *= mix(1.0, struck.sunlit, struck.inside);
     }
@@ -488,7 +470,6 @@ fn fragment(
     pbr_input.material.base_color = vec4(albedo, pbr_input.material.base_color.a);
     pbr_input.material.perceptual_roughness = roughness;
     pbr_input.material.metallic = metallic;
-    pbr_input.diffuse_occlusion *= occlusion;
     pbr_input.N = normalize(transpose(local_m3) * (transpose(rest_from_local) * normal));
 
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);

@@ -89,8 +89,8 @@ track.
 ## 3. The visual library
 
 `assets/materials/visuals.ron`, view-only (the dedicated server never reads it). Maps live in
-`assets/materials/visuals/<visual>/<visual>_{nor_gl,diff,arm}.ktx2`, of which a visual that takes paint has
-the first alone; 1024², UASTC 4×4 + zstd with a full mip chain, cut by `scripts/encode-visuals-ktx2.sh` (the terrain's codec policy; loose KTX2
+`assets/materials/visuals/<visual>/<visual>_nor_gl.ktx2`: a visual that takes paint is its relief alone, for
+paint covers the rest of it; 1024², UASTC 4×4 + zstd with a full mip chain, cut by `scripts/encode-visuals-ktx2.sh` (the terrain's codec policy; loose KTX2
 outside the glb, the terrain's way, because the glb door accepts no texture outside the glTF slots,
 scout §1.4). Each folder's `cc.txt` names the source.
 
@@ -112,8 +112,7 @@ instead of patches, round a pith beside the piece, its fibres along the piece's 
 
 ambientCG publishes no real-world size, so those repeats are ASSUMED. Memory, DERIVED: a 1024² map
 transcodes to 1 B/texel (BC7 or ASTC 4×4), +⅓ for mips ≈ 1.33 MiB, paid once per map in use,
-whatever the number of tanks. A visual that takes paint is its normal map (≈ 1.3 MiB), for paint covers the
-rest of it (§7); one that does not has all three (≈ 4 MiB). The fixture tank wears three painted visuals
+whatever the number of tanks. The fixture tank wears three painted visuals
 (rolled, cast, machined): ≈ 4 MiB. The marks (§5) are four
 layers, ≈ 5.3 MiB, and the noise ≈ 9.1 MiB, each once for every tank.
 
@@ -346,7 +345,7 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **Layers.** A visual that takes paint: the colour of the paint the tank wears, matte by its sheen,
   metallic 0, the camouflage mixed over it by the pattern's coverage, the number over both, as matte
   as the paint, and the weather over all three (§5); the visual's relief still shows through.
-  A visual that does not: its own albedo, roughness and metallic. The tank's dirt (§6) lies over either.
+  A visual that does not: its own colour, roughness and metallic. The tank's dirt (§6) lies over either.
   The camouflage leaves alone what
   turns with the running gear and the parts the livery names (`unpatterned`), each with what hangs
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.

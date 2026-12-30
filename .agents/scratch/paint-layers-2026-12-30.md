@@ -129,17 +129,15 @@ X's view, the garage's damage model, the armour view and the insides draw materi
 
 ## 7. For whoever makes landing 5 (31 December 2026, after landing 4)
 
-**What it is.** The relief of the three painted steels comes from the noise that is read anyway, and their maps go. It stands or falls by the picture: at 2.5 and 5 m, both tanks, before and after. If a difference shows, it does not land, and only the clean-up below does.
+**What it is.** The relief of the three painted steels comes from the noise that is read anyway, and their maps go. It stands or falls by the picture: at 2.5 and 5 m, both tanks, before and after. If a difference shows, it does not land.
 
 **What the shader has at hand.** `spots_at` reads the noise at 1.3, 5.5 and 26 repeats a metre and keeps the value alone; `grain_at` returns the slope in xyz with it, for no further read. `uneven` (`tank_grain.wesl`) turns a normal by such a slope, and `patches` shows the scale: `fine.xyz * (0.004 + 0.053 * relief)`. The maps' own detail is finer (repeats of 0.5 to 1 m at 1024 texels: about 1 mm, against 38 mm for the finest noise), so the change shows closest up, if anywhere: on the cast turret of the T-34 first.
 
 **What goes with it** (D, by reading):
 
 - three `_nor_gl.ktx2`, 2.9 MB (M), their folders and `cc.txt`; the visuals half of `scripts/encode-visuals-ktx2.sh` (the marks' masks stay);
-- `FLAG_MAPS`, `whiteout`, bindings 101, 103 and 104 of `tank_surface.wesl`; `visual_albedo`, `visual_normal`, `visual_arm`, `stand_in` and the arm of `VisualLook::of` that loads maps. **Trap:** binding 101 carries the repeating sampler at 102 that every other read uses; the noise has to carry it instead, as in `BeltShoes`;
-- the tests on packs in `src/tank_surface.rs`, and in `tank-surfaces.md` the pack table and the three-map lines.
-
-**True today whether or not it lands:** since landing 4 no part of a tank wears maps without paint over them. The albedo and ARM reads (bindings 101 and 104) wait only for the constructions' two packs, which no tank wears. The valley's merge gives those a kind of their own (`Visual::Layer`); then `takes_paint: false` has no user, and the field, both bindings and their reads go with no new refusal. So this comes after that merge.
+- `whiteout` and binding 103 of `tank_surface.wesl`; `visual_normal` and the loading of a map in `VisualLook::of`. The marks carry the repeating sampler at 102 that every read uses;
+- the tests on packs in `src/tank_surface.rs`, and in `tank-surfaces.md` the pack table.
 
 **The valley's merge** meets this change in `src/tank_surface.rs` (its test on byte layouts reads types, `typed_lanes`: take that side; `Polish`, `ShoeLook` and `Cells` then need `Reflect` and a row), in `tank-surfaces.md` (the pack table: `track_steel` is a finish now, `brick` leaves) and in `scripts/hooks/pushed_assets.sh`.
 
