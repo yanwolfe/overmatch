@@ -43,6 +43,7 @@ pub(crate) mod surface_motion;
 // placed on, so the 1.08 M-triangle shoe pool can stop being re-submitted into every cascade. Pure
 // geometry + the mode knob; `view` owns the entities.
 pub(crate) mod shadow_proxy;
+pub(crate) mod shoe_rub;
 pub mod side;
 pub mod sim;
 pub mod terrain;

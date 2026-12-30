@@ -3,7 +3,7 @@
 // boots. The bare numbers here are TASTE, judged by eye on both tanks: where and how unevenly it shines.
 
 import super::surface_noise::grain_at;
-import super::tank_dirt::Face;
+import super::tank_dirt::{Face, Lies};
 
 // What it looks like, its colour linear, and how much of that shows where it is rubbed most, 0..1.
 struct Polish {
@@ -44,13 +44,12 @@ fn by_hands(handled: f32, trodden: f32, edge: f32, p: vec3<f32>, level: f32) -> 
     return often * saturate(0.55 + 0.9 * grain_at(p, 9.0, 9.0, 23.0, level).w);
 }
 
-// How rubbed the shoe `link` is at `at` in its own frame, y from the line of its pins toward the wheels,
-// where what it runs on takes `off` of its dirt, 0..1: its high places, and by the ground far more than by
-// the wheels.
-fn by_ground(link: f32, at: vec3<f32>, off: f32, level: f32) -> f32 {
-    if off <= 0.0 {
+// How bright a shoe is rubbed where it lies as `lies` says (`on_shoe`): by the ground far more than by the
+// wheels.
+fn by_ground(lies: Lies, level: f32) -> f32 {
+    if lies.rubbed <= 0.0 {
         return 0.0;
     }
-    return off * select(0.25, 0.85, at.y < 0.0)
-        * smoothstep(-0.45, 0.45, grain_at(at, 14.0, 14.0, 24.0 + link, level).w);
+    return lies.rubbed * select(0.25, 0.85, lies.normal.y < 0.0)
+        * smoothstep(-0.45, 0.45, grain_at(lies.at, 14.0, 14.0, 24.0 + lies.nth, level).w);
 }

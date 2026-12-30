@@ -158,17 +158,10 @@ fn on_wheel(slot: u32, hub: vec3<f32>, rim: f32, at: vec3<f32>, normal: vec3<f32
     return lies;
 }
 
-// The shoe `link` of a belt of the tank in `slot`: `at` and `normal` in the shoe's own frame, x across
-// the tank from its middle and y from the line of its pins toward the inner face.
-fn on_shoe(slot: u32, link: u32, at: vec3<f32>, normal: vec3<f32>) -> Lies {
+// The shoe `link` of a belt, `rubbed` so much (`src/track/shoe_rub.rs`): `at` and `normal` in the shoe's own
+// frame, x across the tank from its middle and y from the line of its pins toward the inner face.
+fn on_shoe(link: u32, rubbed: f32, at: vec3<f32>, normal: vec3<f32>) -> Lies {
     let flat = abs(normal.y);
-    let inner = contact_table.tanks[slot].gear.inner;
-    let outer = contact_table.tanks[slot].gear.outer;
-    // The two faces something runs on: the wheels on the inner one, the ground on the other.
-    let face = max(
-        smoothstep(inner - 0.02, inner - 0.006, at.y),
-        smoothstep(outer - 0.02, outer - 0.006, -at.y),
-    );
     var lies: Lies;
     lies.at = at;
     lies.nth = f32(link);
@@ -184,7 +177,7 @@ fn on_shoe(slot: u32, link: u32, at: vec3<f32>, normal: vec3<f32>) -> Lies {
     lies.dips = 1.0;
     lies.above = 0.0;
     lies.ends = 1.0;
-    lies.rubbed = face * smoothstep(0.8, 0.97, flat);
+    lies.rubbed = rubbed;
     return lies;
 }
 

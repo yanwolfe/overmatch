@@ -5,11 +5,11 @@
 //!
 //! A belt's mesh is its rung's shoes laid link after link, in the order its sheet lists them
 //! ([`repeated_shoes`]): the authored triangles untouched, every vertex tagged with the link it
-//! belongs to ([`ATTRIBUTE_RECORD`]). The vertex shader (`shaders/track_belt_mesh.wesl`, placing through
-//! `shaders/track_belt.wesl`) reads that link's span from the belt's block of the shared table and
-//! places the vertex rigidly, as [`BeltFrames::pose`] places the shoe on the CPU: the frame's
-//! correction, the swing about the belt's lateral axis onto the chord, the anchor. A shoe is never
-//! stretched or bent.
+//! belongs to ([`ATTRIBUTE_RECORD`]) and how rubbed it is ([`super::shoe_rub`]). The vertex shader
+//! (`shaders/track_belt_mesh.wesl`, placing through `shaders/track_belt.wesl`) reads that link's span from
+//! the belt's block of the shared table and places the vertex rigidly, as [`BeltFrames::pose`] places the
+//! shoe on the CPU: the frame's correction, the swing about the belt's lateral axis onto the chord, the
+//! anchor. A shoe is never stretched or bent.
 //!
 //! The material is a `StandardMaterial` of the shoes' finish ([`ShoeFinish`]) extended by [`BeltShoes`], so
 //! the belt rides every phase that material rides: opaque, depth prepass and shadow. The extension supplies a
@@ -434,8 +434,7 @@ impl BeltMeshes {
         if let Some(built) = slot {
             return built.clone();
         }
-        let mesh = repeated_shoes(&rung_shoes(shoes, rung, side, meshes), count)
-            .expect("every rung's repeatability is certified before any mesh is built");
+        let mesh = laid(shoes, rung, side, count, meshes);
         let handle = meshes.add(mesh);
         *slot = Some(handle.clone());
         handle
@@ -510,12 +509,25 @@ pub(crate) fn certify(shoes: &TrackShoes, count: usize, meshes: &Assets<Mesh>) -
     }
 }
 
+/// The mesh of a belt of `count` links of `shoes` at `rung` on `side`, which are [`certify`]'s.
+fn laid(shoes: &TrackShoes, rung: usize, side: Side, count: usize, meshes: &Assets<Mesh>) -> Mesh {
+    let [near, drawn] = [0, rung].map(|rung| {
+        repeatable(&rung_shoes(shoes, rung, side, meshes), count)
+            .expect("every rung's repeatability is certified before any mesh is built")
+    });
+    let frame = shoes.frame(side);
+    let rubbed: Vec<_> = (near.iter().zip(&drawn))
+        .map(|(near, drawn)| shoes.rub().of(near, drawn, &frame))
+        .collect();
+    repeated_shoes(&drawn, &rubbed, count)
+}
+
 /// What a belt takes of a shoe's mesh: its triangles, and a normal at each of their vertices. What else the
 /// mesh carries (UVs, tangents) dressed it in the model's own material, which no belt draws.
-struct Triangles<'a> {
-    places: &'a [[f32; 3]],
-    normals: &'a [[f32; 3]],
-    corners: Vec<u32>,
+pub(super) struct Triangles<'a> {
+    pub(super) places: &'a [[f32; 3]],
+    pub(super) normals: &'a [[f32; 3]],
+    pub(super) corners: Vec<u32>,
 }
 
 impl<'a> Triangles<'a> {
@@ -604,40 +616,38 @@ fn canonical_reach(shoes: &[Triangles], origin: Vec3) -> Result<f32, String> {
     Ok(reach)
 }
 
-/// `count` links wearing the `drawn` shoes in turn ([`worn_by`]), link after link, nothing transformed, each
-/// tagged with its link: in [`ATTRIBUTE_RECORD`] and, for the fragment stage, which bevy hands no attribute
-/// of ours, in the UVs. Render-world only: no CPU reader needs the stack.
-fn repeated_shoes(drawn: &[&Mesh], count: usize) -> Result<Mesh, String> {
-    let shoes = repeatable(drawn, count)?;
+/// `count` links wearing `shoes` in turn ([`worn_by`]), link after link, nothing transformed, each tagged with
+/// its link in [`ATTRIBUTE_RECORD`]. The fragment stage, which bevy hands no attribute of ours, reads the UVs:
+/// the link again, and how `rubbed` the vertex is. Render-world only: no CPU reader needs the stack.
+fn repeated_shoes(shoes: &[Triangles], rubbed: &[Vec<f32>], count: usize) -> Mesh {
     let (mut places, mut normals) = (Vec::new(), Vec::new());
     let (mut links, mut corners) = (Vec::<u32>::new(), Vec::new());
+    let mut read_by_fragments = Vec::new();
     for link in 0..count {
-        let shoe = &shoes[worn_by(link, shoes.len())];
+        let worn = worn_by(link, shoes.len());
+        let shoe = &shoes[worn];
         let first = places.len() as u32;
         corners.extend(shoe.corners.iter().map(|corner| first + corner));
         places.extend_from_slice(shoe.places);
         normals.extend_from_slice(shoe.normals);
         links.resize(places.len(), link as u32);
+        read_by_fragments.extend(rubbed[worn].iter().map(|&rubbed| [link as f32, rubbed]));
     }
-    let read_by_fragments: Vec<[f32; 2]> = links.iter().map(|&link| [link as f32, 0.0]).collect();
-    let belt = Mesh::new(
+    Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
-    );
-    Ok(belt
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, read_by_fragments)
-        .with_inserted_attribute(ATTRIBUTE_RECORD, links)
-        .with_inserted_indices(Indices::U32(corners)))
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, read_by_fragments)
+    .with_inserted_attribute(ATTRIBUTE_RECORD, links)
+    .with_inserted_indices(Indices::U32(corners))
 }
 
 /// The mesh a belt of `count` links draws at rung 0, for one that reads it: [`repeated_shoes`]' own is the
 /// renderer's alone.
 pub(crate) fn readable(belt: &ShoeBelt, count: usize, meshes: &Assets<Mesh>) -> Mesh {
-    let shoes = rung_shoes(belt.shoes(), 0, belt.side(), meshes);
-    let mut mesh = repeated_shoes(&shoes, count)
-        .expect("every rung's repeatability is certified before a belt is drawn");
+    let mut mesh = laid(belt.shoes(), 0, belt.side(), count, meshes);
     mesh.asset_usage = RenderAssetUsages::default();
     mesh
 }
@@ -666,7 +676,9 @@ pub(crate) fn specimen(
     shoe: &Mesh,
     buffers: &mut Assets<ShaderBuffer>,
 ) -> (Mesh, Handle<ShaderBuffer>) {
-    let belt = repeated_shoes(&[shoe], 1).expect("a shoe is certified for its whole belt");
+    let shoe = Triangles::of(shoe).expect("a shoe is certified for its whole belt");
+    let rubbed = vec![0.0; shoe.places.len()];
+    let belt = repeated_shoes(&[shoe], &[rubbed], 1);
     let table = buffers.add(ShaderBuffer::new(
         vec![0u8; (HEADER_RECORDS as usize + 1) * RECORD_BYTES],
         RenderAssetUsages::RENDER_WORLD,

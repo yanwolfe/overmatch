@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
+use super::weather::Strengths;
 use super::{Grain, Polish, Visual, VisualLibrary};
 use crate::kind::Kind;
 use crate::substances::SubstanceRegistry;
@@ -27,6 +28,8 @@ pub(crate) struct ShoeFinish {
     pub(crate) visual: &'static str,
     pub(crate) base: StandardMaterial,
     pub(crate) look: ShoeLook,
+    /// How far under its farthest face a shoe is still rubbed bright, m (`track::shoe_rub`).
+    pub(crate) rubbed_to_m: f32,
 }
 
 impl ShoeFinish {
@@ -65,6 +68,7 @@ impl ShoeFinish {
                 polish: library.polish(),
                 relief: grain.relief.0,
             },
+            rubbed_to_m: Strengths::shipped().rubbed_to_mm.0 / 1000.0,
         }
     }
 }
