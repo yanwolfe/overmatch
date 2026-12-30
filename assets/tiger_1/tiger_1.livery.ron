@@ -89,6 +89,8 @@
             colour photograph or a unit's order settles it")),
         line: Some(("#D2CCBB", StandIn("a pale line picked by eye, as the ink"))),
     ),
+    weathered: (1.0, Taste("weathered paint: the owner's pick by eye, 2026-12-30: all of it, some months in the
+        field")),
     worn: (0.55, Taste("tank wear: ASSUMED: some months in the field")),
     primer: ("#472A21", StandIn("a red-brown picked by eye; the primer was red oxide, READ
         (`.agents/scratch/factory-and-field-paint-2026-12-26.md`), its shade not. A sourced sample settles it")),

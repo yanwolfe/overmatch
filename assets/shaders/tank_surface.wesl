@@ -1,9 +1,9 @@
 import constants::MATERIAL_BIND_GROUP;
 
 // The tank surface (`src/tank_surface.rs`, `TankSurfaceMaterial`): a material's visual, then what its
-// tank wears where the visual takes paint — paint, camouflage and the number on the turret, worn off
-// along the edges (`tank_wear.wesl`) and broken round the marks of its hits (`tank_hits.wesl`) — then
-// the tank's dirt (`tank_dirt.wesl`) and the metal those hits have moved, through bevy's standard PBR
+// tank wears where the visual takes paint — paint, camouflage and the number on the turret, weathered
+// (`tank_weather.wesl`), worn off along the edges (`tank_wear.wesl`) and broken round the marks of its
+// hits (`tank_hits.wesl`) — then the tank's dirt (`tank_dirt.wesl`) and the metal those hits have moved, through bevy's standard PBR
 // lighting.
 // Design: `.agents/docs/design/tank-surfaces.md`.
 //
@@ -32,14 +32,15 @@ import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
 };
-import super::contact::{part_open, under_sky};
+import super::contact::{open_toward, part_open, sky_at_rest, under_sky};
 import super::surface_noise::{grain_at, lost, noise_at, noise_level, surface_sampler};
 import super::tank_dirt::{dirtied, is_dirty, on_body, on_wheel, Face, Lies};
-import super::tank_edges::{to_edge, Edges};
+import super::tank_edges::{to_edge, Edges, REACH};
 import super::tank_hits::{opened, struck_at};
 import super::tank_stripped::{stripped, Under};
 import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
 import super::tank_wear::{worn_off, DRAWN, MELTED};
+import super::tank_weather::{spots_at, weathered, Rests, Weather, PALE_GONE, TURNING_OPEN};
 import super::terrain_shadow::visibility;
 
 enable primitive_index;
@@ -86,20 +87,28 @@ struct Coat {
     worn: f32,
     // The colour of the primer under its paint.
     primer: vec3<f32>,
+    weather: Weather,
 }
 
 // One rest frame: the rows of the rigid 3×4 transform from a primitive's mesh-local frame to its
 // part's rest frame. `wheel`: on a wheel, its hub in the hull's frame and the radius its belt runs on
 // (m), all 0 on what is none. `edges`: the primitive's own sharp edges. `mover`: what it moves with, the
-// hull 0. `strays`: how far this shape of it lies off the near one, m.
+// hull 0. `strays`: how far this shape of it lies off the near one, m. `body_x` and on: as `x`, to the frame
+// of the hull, or of the turret for what rides it, every part at rest. `low`, `high`: the corners of the box
+// it fills there, m.
 struct RestFrame {
     x: vec4<f32>,
     y: vec4<f32>,
     z: vec4<f32>,
     wheel: vec4<f32>,
     edges: Edges,
+    low: vec3<f32>,
     mover: u32,
+    high: vec3<f32>,
     strays: f32,
+    body_x: vec4<f32>,
+    body_y: vec4<f32>,
+    body_z: vec4<f32>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(100) var<uniform> surface: TankSurfaceParams;
@@ -277,12 +286,9 @@ fn fragment(
     let local_from_world = mesh_functions::get_local_from_world(in.instance_index);
     let tag = tank_tag(in.instance_index);
     let row = rest_frames[tag.row];
-    let local = (local_from_world * in.world_position).xyz;
-    let p = vec3(
-        dot(row.x, vec4(local, 1.0)),
-        dot(row.y, vec4(local, 1.0)),
-        dot(row.z, vec4(local, 1.0)),
-    );
+    let local = local_from_world * in.world_position;
+    let p = vec3(dot(row.x, local), dot(row.y, local), dot(row.z, local));
+    let rests = vec3(dot(row.body_x, local), dot(row.body_y, local), dot(row.body_z, local));
     let dpx = dpdx(p);
     let dpy = dpdy(p);
     // Rest from local, rotation only (the rows are rigid), and the normal's way back to world:
@@ -290,7 +296,9 @@ fn fragment(
     let rest_from_local = transpose(mat3x3(row.x.xyz, row.y.xyz, row.z.xyz));
     let world_m3 = mat3x3(world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
     let local_m3 = mat3x3(local_from_world[0].xyz, local_from_world[1].xyz, local_from_world[2].xyz);
-    let n = normalize(rest_from_local * (transpose(world_m3) * pbr_input.world_normal));
+    let local_n = transpose(world_m3) * pbr_input.world_normal;
+    let n = normalize(rest_from_local * local_n);
+    let faces = normalize(local_n * mat3x3(row.body_x.xyz, row.body_y.xyz, row.body_z.xyz));
 
     // How sharply the projections hand over around an edge: the weight of an axis is the eighth power
     // of the normal's component along it. ASSUMED: a fillet of a few degrees blends, a flat plate reads
@@ -328,20 +336,20 @@ fn fragment(
             let uv = project(p, axis) * s;
             let ddx = project(dpx, axis) * s;
             let ddy = project(dpy, axis) * s;
-            // The albedo is the bare visual's: paint covers it whole.
+            // Paint covers all of a visual but its relief.
             if !paint {
                 sampled_albedo += w * textureSampleGrad(visual_albedo, surface_sampler, uv, ddx, ddy).rgb;
+                arm += w * textureSampleGrad(visual_arm, surface_sampler, uv, ddx, ddy).rgb;
             }
-            arm += w * textureSampleGrad(visual_arm, surface_sampler, uv, ddx, ddy).rgb;
             let t = textureSampleGrad(visual_normal, surface_sampler, uv, ddx, ddy).rgb * 2.0 - 1.0;
             blended += w * whiteout(t, n, axis);
         }
         if !paint {
             albedo *= sampled_albedo;
+            occlusion = arm.r;
+            roughness *= arm.g;
+            metallic *= arm.b;
         }
-        occlusion = arm.r;
-        roughness *= arm.g;
-        metallic *= arm.b;
         normal = normalize(blended);
     }
 
@@ -357,6 +365,13 @@ fn fragment(
         roughness = grained.roughness;
         metallic = grained.metallic;
         normal = normalize(n - (grained.tilt - n * dot(grained.tilt, n)));
+    }
+
+    let turns = row.wheel.w > 0.0;
+    let dirty = is_dirty(tag.slot);
+    var sky = vec4(0.0);
+    if !turns && (paint || dirty) {
+        sky = sky_at_rest(tag.slot, rides_turret(tag), rests, faces, surface_sampler);
     }
 
     if paint {
@@ -394,13 +409,23 @@ fn fragment(
         if tag.frame == FRAME_TURRET {
             albedo = numbered(albedo, slot, p, n, dpx, dpy);
         }
-        let painted = Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal);
+        var edge = REACH;
+        if px < PALE_GONE {
+            edge = to_edge(row.edges, triangle, local.xyz);
+        }
+        let open = select(open_toward(sky, faces), TURNING_OPEN, turns);
+        let spots = spots_at(rests, level);
+        let painted = weathered(
+            Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal), coats[slot].weather,
+            Rests(rests, faces, row.low, row.high, turns, open, edge, row.edges.handled), spots, px, level);
+        albedo = painted.albedo;
+        roughness = painted.roughness;
         let under = Under(coats[slot].primer, surface.steel.rgb, surface.steel.a, surface.steel_metallic);
         let worn = coats[slot].worn;
         let used = worn * row.edges.handled * (1.0 - smoothstep(DRAWN, MELTED, px));
         var gone = 0.0;
         if used > 0.0 {
-            let off = worn_off(used, worn, to_edge(row.edges, triangle, local), p, level);
+            let off = worn_off(used, worn, edge, spots, level);
             gone = off.x;
             let face = stripped(painted, under, off.x, off.y);
             albedo = face.albedo;
@@ -415,22 +440,22 @@ fn fragment(
         }
     }
 
-    if is_dirty(tag.slot) {
+    if dirty {
         var lies: Lies;
-        if row.wheel.w > 0.0 {
+        if turns {
             lies = on_wheel(tag.slot, row.wheel.xyz, row.wheel.w, p, n);
         } else {
-            lies = on_body(
-                tag.slot, rides_turret(tag), in.world_position.xyz, pbr_input.world_normal, p, n, surface_sampler);
+            let over = open_toward(sky, vec3(0.0, 1.0, 0.0));
+            lies = on_body(tag.slot, rides_turret(tag), rests, faces.y, over, p, n);
         }
         lies.rubbed = max(lies.rubbed, struck.swept);
         let clean = Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal);
-        let dirty = dirtied(clean, tag.slot, lies, level);
-        albedo = dirty.albedo;
-        roughness = dirty.roughness;
-        metallic = dirty.metallic;
-        pbr_input.material.reflectance = dirty.reflectance;
-        normal = dirty.normal;
+        let soiled = dirtied(clean, tag.slot, lies, level);
+        albedo = soiled.albedo;
+        roughness = soiled.roughness;
+        metallic = soiled.metallic;
+        pbr_input.material.reflectance = soiled.reflectance;
+        normal = soiled.normal;
     }
 
     if struck.touched {

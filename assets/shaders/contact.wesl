@@ -71,24 +71,16 @@ struct Contact {
 const ACROSS: u32 = 128u;
 const CELLS_PER_M: f32 = 0.25;
 
-// The open share at `place` facing `normal`, both the world's, by `block`, into whose frame `rows`
-// take them; asked `off` cells off the surface. Outside the block is open. The clamp keeps the read
-// off the block's neighbours, so any filtering sampler does.
-fn open_in(
-    block: u32,
-    rows: mat3x4<f32>,
-    place: vec3<f32>,
-    normal: vec3<f32>,
-    off: f32,
-    filtering: sampler,
-) -> f32 {
-    let facing = vec4<f32>(normal, 0.0) * rows;
+// What `block` holds of the sky over `place`, in its own frame, asked `off` cells along `facing` off the
+// surface: `b` in rgb and `a`. Outside the block is open. The clamp keeps the read off the block's
+// neighbours, so any filtering sampler does.
+fn sky_in(block: u32, place: vec3<f32>, facing: vec3<f32>, off: f32, filtering: sampler) -> vec4<f32> {
     let size = contact_table.blocks[block].size;
-    let cell = (vec4<f32>(place, 1.0) * rows - contact_table.blocks[block].low)
-        * contact_table.blocks[block].cells_per_m + facing * off;
+    let cell = (place - contact_table.blocks[block].low) * contact_table.blocks[block].cells_per_m
+        + facing * off;
     let within = min(cell, size - cell);
     if min(within.x, min(within.y, within.z)) < 0.0 {
-        return 1.0;
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     let texel = clamp(cell, vec3<f32>(0.5), size - vec3<f32>(0.5))
         + vec3<f32>(0.0, contact_table.blocks[block].first_layer, 0.0);
@@ -98,7 +90,26 @@ fn open_in(
         texel.xzy / vec3<f32>(textureDimensions(contact_blocks)),
         0.0,
     );
-    return saturate(share.a + dot(share.rgb * 2.0 - vec3<f32>(1.0), facing));
+    return vec4<f32>(share.rgb * 2.0 - vec3<f32>(1.0), share.a);
+}
+
+// The open share of `sky`, `sky_in`'s, for what faces `facing` in the same frame.
+fn open_toward(sky: vec4<f32>, facing: vec3<f32>) -> f32 {
+    return saturate(sky.a + dot(sky.rgb, facing));
+}
+
+// The open share at `place` facing `normal`, both the world's, by `block`, into whose frame `rows`
+// take them; asked `off` cells off the surface.
+fn open_in(
+    block: u32,
+    rows: mat3x4<f32>,
+    place: vec3<f32>,
+    normal: vec3<f32>,
+    off: f32,
+    filtering: sampler,
+) -> f32 {
+    let facing = vec4<f32>(normal, 0.0) * rows;
+    return open_toward(sky_in(block, vec4<f32>(place, 1.0) * rows, facing, off, filtering), facing);
 }
 
 // What the tank in `slot` leaves the ground at `place` facing `normal`.
@@ -136,22 +147,26 @@ fn part_open(
     if slot == 0u || contact_table.tanks[slot].bared != 0u {
         return 1.0;
     }
-    return open_sky(slot, rides_turret, place, normal, filtering);
-}
-
-// The same of a tank as if it were whole.
-fn open_sky(
-    slot: u32,
-    rides_turret: bool,
-    place: vec3<f32>,
-    normal: vec3<f32>,
-    filtering: sampler,
-) -> f32 {
     let hull = contact_table.tanks[slot].blocks;
     if rides_turret {
         return open_in(hull + 1u, contact_table.tanks[slot].turret, place, normal, 0.5, filtering);
     }
     return open_in(hull, contact_table.tanks[slot].hull, place, normal, 0.5, filtering);
+}
+
+// `sky_in` for a part of the tank in `slot` as it was baked, whole and every part at rest: at `place`
+// facing `facing` in the frame of the hull, or of the turret for what rides it. What lies on a part goes
+// by this, wherever the part has moved to. Farther off the surface than the shade, or the cells' own
+// steps would show in the grime as dashes, and within the block's margin (`scripts/tank/openness.py`).
+fn sky_at_rest(
+    slot: u32,
+    rides_turret: bool,
+    place: vec3<f32>,
+    facing: vec3<f32>,
+    filtering: sampler,
+) -> vec4<f32> {
+    let hull = contact_table.tanks[slot].blocks;
+    return sky_in(hull + select(0u, 1u, rides_turret), place, facing, 1.7, filtering);
 }
 
 // Leave the surface `open` of the sky's light, and never touch the sun's. What light gets in goes on

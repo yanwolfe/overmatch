@@ -14,11 +14,11 @@
 //   or `None`: a `second` colour on a `share` of the surface and a `relief`, drawn from the one shared
 //   noise (`surface_noise.ktx2`), in patches or, with `ring` (metres from one growth ring to the
 //   next), as wood along the piece.
-// - `Maps(..)`: a texture pack, three KTX2 maps at `<maps>_diff.ktx2` (albedo, sRGB),
-//   `<maps>_nor_gl.ktx2` (OpenGL-convention normal) and `<maps>_arm.ktx2` (R ambient occlusion,
-//   G roughness, B metallic), cut by `scripts/encode-visuals-ktx2.sh`. `metres_per_repeat` is the
-//   real-world size one repeat of the pack stands for; the pack's `cc.txt` names its source and
-//   licence.
+// - `Maps(..)`: a texture pack, KTX2 maps at `<maps>_nor_gl.ktx2` (OpenGL-convention normal) and,
+//   unless it takes paint, which covers them, `<maps>_diff.ktx2` (albedo, sRGB) and `<maps>_arm.ktx2`
+//   (R ambient occlusion, G roughness, B metallic), cut by `scripts/encode-visuals-ktx2.sh`.
+//   `metres_per_repeat` is the real-world size one repeat of the pack stands for; the pack's `cc.txt`
+//   names its source and licence.
 //
 // Every number carries its provenance (`src/provenance.rs`), and every colour too.
 (
