@@ -37,10 +37,11 @@ import super::surface_noise::{grain_at, lost, noise_at, noise_level, surface_sam
 import super::tank_dirt::{dirtied, is_dirty, on_body, on_wheel, Face, Lies};
 import super::tank_edges::{plate_of, row_of, to_edge, Edges, REACH};
 import super::tank_hits::{opened, struck_at};
+import super::tank_places::{cell_at, stained_at, to_seam, Cells, Stained};
 import super::tank_stripped::{stripped, Under};
 import super::tank_tag::{rides_turret, tank_tag, FRAME_TURRET};
 import super::tank_wear::{worn_off, DRAWN, MELTED};
-import super::tank_weather::{spots_at, weathered, Rests, Weather, PALE_GONE, TURNING_OPEN};
+import super::tank_weather::{spots_at, weathered, Rests, Weather, LINES_GONE, TURNING_OPEN};
 import super::terrain_shadow::visibility;
 
 enable primitive_index;
@@ -60,7 +61,13 @@ struct TankSurfaceParams {
     flags: u32,
     // Bare steel where the paint is gone: its colour, linear, its roughness in a, and its metallic.
     steel_metallic: f32,
+    // How far the seams' texture tells one, m.
+    seam_reach: f32,
+    // The lane of the kind's table the places begin at.
+    places: u32,
     steel: vec4<f32>,
+    // The hull's and the turret's.
+    bodies: array<Cells, 2>,
 }
 
 // What one tank wears (`src/tank_surface/coat.rs`), colours linear.
@@ -411,20 +418,34 @@ fn fragment(
         }
         let own = row_of(row.edges, triangle);
         var edge = REACH;
-        if px < PALE_GONE {
+        if px < LINES_GONE {
             edge = to_edge(row.edges, own, local.xyz);
         }
         let open = select(open_toward(sky, faces), TURNING_OPEN, turns);
         let spots = spots_at(rests, level);
+        var seam = surface.seam_reach;
+        var stained = Stained(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        if !turns {
+            let cells = surface.bodies[u32(rides_turret(tag))];
+            let cell = cell_at(cells, rests);
+            if px < LINES_GONE {
+                seam = to_seam(cell, cells, rests, surface.seam_reach);
+            }
+            stained = stained_at(
+                cell, surface.places, cells, rests, faces, spots.middle, spots.fine, px, level);
+        }
+        let handled = row.edges.handled;
         let painted = weathered(
             Face(albedo, roughness, metallic, pbr_input.material.reflectance, normal), coats[slot].weather,
-            Rests(rests, faces, row.low, row.high, plate_of(own, row.body_y.w), turns, open, edge, row.edges.handled),
+            Rests(rests, faces, row.low, row.high, plate_of(own, row.body_y.w), turns, open, edge, handled, seam,
+                stained),
             spots, px, level);
         albedo = painted.albedo;
         roughness = painted.roughness;
         let under = Under(coats[slot].primer, surface.steel.rgb, surface.steel.a, surface.steel_metallic);
         let worn = coats[slot].worn;
-        let used = worn * row.edges.handled * (1.0 - smoothstep(DRAWN, MELTED, px));
+        // Boots wear an edge as hands do.
+        let used = worn * max(handled, 0.8 * stained.trodden) * (1.0 - smoothstep(DRAWN, MELTED, px));
         var gone = 0.0;
         if used > 0.0 {
             let off = worn_off(used, worn, edge, spots, level);

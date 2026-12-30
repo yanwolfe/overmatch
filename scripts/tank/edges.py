@@ -222,11 +222,6 @@ def _packed(edges):
     return low, step, out
 
 
-def _filled(section):
-    blob = section.tobytes()
-    return blob + bytes(-len(blob) % 16)
-
-
 def table(view_blob):
     """The bytes of the edge table of this view artifact."""
     records, rows, entries, ends = [], [], [], []
@@ -255,7 +250,7 @@ def table(view_blob):
         raise trio.TrioError(f"{len(entries)} entries, and a row counts to {ENTRIES}")
     ends = np.concatenate(ends)
     counts = [len(records), len(kept), len(rows), len(entries), len(ends)]
-    return b"".join(map(_filled, (
+    return b"".join(map(trio.filled, (
         np.array(counts, "<u4"), np.array(records, RECORD), kept, np.array(rows, ROW),
         np.array(entries, "<u2"), ends)))
 

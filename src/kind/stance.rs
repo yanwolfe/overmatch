@@ -1,9 +1,10 @@
 //! How a tank stands at rest on flat ground, told to the build that works out how much of the sky each
-//! spot on and round it sees (`scripts/tank/openness.py`, ADR-0035).
+//! spot on and round it sees (`scripts/tank/openness.py`, ADR-0035) and where dirt gathers on it
+//! (`scripts/tank/seams.py`).
 //!
 //! The build asks for it here (`asset_verify --stance`), as it asks for [`crate::canon_lists`], so the
 //! belts' law and what a client hides are written once. A client works [`sources`] out again before
-//! play and refuses a picture made of anything else.
+//! play and refuses what was made of anything else.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -17,6 +18,7 @@ use crate::bake::{Finding, Subject, registry_at};
 use crate::geometry_lod::certificate::{self, Certificate, sha256};
 use crate::spec::SideValues;
 use crate::tank::proxy_of;
+use crate::tank_dirt;
 use crate::track::link_view::worn_by;
 use crate::track::resting;
 use crate::track::side::Side;
@@ -27,12 +29,13 @@ use crate::track::side::Side;
 /// ```json
 /// {"1944": {"ground_y": -0.01, "turret": "Turret_Yaw", "undrawn": ["Hull_Collider"],
 ///           "shoes": [{"node": "Link", "pose": [1, 0, 0, 0, 1, 0, 0, 0, 1, 1.2, 0, 0]}],
+///           "wheels": ["Wheel_L1"],
 ///           "sources": "5d41…"}}
 /// ```
 ///
 /// All of it is in the model's frame. `turret` is the node that turns on the hull. An `undrawn` node
-/// takes along all that hangs from it. A shoe is the mesh of `node` under `pose`, an affine's columns;
-/// a left one's is a mirror.
+/// takes along all that hangs from it, and so does one of the `wheels`, which turn. A shoe is the mesh of
+/// `node` under `pose`, an affine's columns; a left one's is a mirror.
 pub fn stances(sheet: &Path, registry: Option<&Path>) -> Result<String, Vec<Finding>> {
     let refused = |fault: String| {
         let repair = "name the sheet of a tank's folder, `<id>/<id>.tank.ron`";
@@ -78,6 +81,7 @@ fn stance(kind: &Kind, certificate: &Certificate) -> serde_json::Value {
         "turret": kind.sheet().turret.node,
         "undrawn": undrawn(kind),
         "shoes": shoes.collect::<Vec<_>>(),
+        "wheels": tank_dirt::wheels(kind).into_keys().collect::<BTreeSet<_>>(),
         "sources": sources(kind, certificate),
     })
 }
@@ -98,8 +102,8 @@ fn undrawn(kind: &Kind) -> BTreeSet<&str> {
     stand_ins.chain(shoes).chain(lacking).collect()
 }
 
-/// A digest of all that [`stances`] and the picture made from it are read from: the view glb and these
-/// lines of the sheet, as JSON. An edit of any other line asks for no new picture. The poses themselves
+/// A digest of all that [`stances`] and what is made from it are read from: the view glb and these
+/// lines of the sheet, as JSON. An edit of any other line asks for nothing new. The poses themselves
 /// stay out, for their last bits are each platform's own; the laws that make them are the build's to
 /// hold (`PIPELINE_SOURCES`, `scripts/tank/build.py`).
 pub(crate) fn sources(kind: &Kind, certificate: &Certificate) -> String {

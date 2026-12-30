@@ -104,6 +104,11 @@ impl Frame {
         }
     }
 
+    /// Whether what rests in it turns with the turret.
+    pub(crate) fn rides_turret(self) -> bool {
+        matches!(self, Self::Turret | Self::OnTurret)
+    }
+
     /// As the shader reads them (`tank_tag.wesl`).
     fn bits(self) -> u32 {
         match self {

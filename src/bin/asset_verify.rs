@@ -11,7 +11,7 @@
 //! file and hands the path to `export_tank.py --canon`.
 //!
 //! `--stance <id>.tank.ron` tells the build how each year of the tank stands at rest
-//! (`overmatch::stances`), one JSON document on stdout for `scripts/tank/openness.py`.
+//! (`overmatch::stances`), one JSON document on stdout for `scripts/tank/build.py`.
 //!
 //! `--registry <materials.ron>` names the substance data every direction is read against. The door
 //! passes the registry beside the model — which, in the lanes that verify a REVISION rather than the

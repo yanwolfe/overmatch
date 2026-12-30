@@ -1,15 +1,13 @@
 //! A tank's sharp edges, listed by triangle, and the plate of each (`<tank>.edges.bin`,
 //! `scripts/tank/edges.py`), as the shader reads them (`assets/shaders/tank_edges.wesl`): the file's plates,
-//! rows, entries and edges in one buffer of the kind, and for each primitive an [`Edges`] in its row of the
-//! rest table.
+//! rows, entries and edges first in the kind's one table, and for each primitive an [`Edges`] in its row of
+//! the rest table.
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
-use bevy::render::storage::ShaderBuffer;
 
 use crate::geometry_lod::certificate::Certificate;
 use crate::geometry_lod::chain_key;
@@ -34,7 +32,7 @@ impl Edges {
 }
 
 /// A read file.
-pub(crate) struct EdgeFile {
+pub(super) struct EdgeFile {
     /// By primitive, meshes in the view file's order, and how many triangles each has.
     records: Vec<(Edges, u32)>,
     table: Vec<[u32; 4]>,
@@ -46,6 +44,19 @@ const LANE: usize = 16;
 const COUNTS: usize = 2;
 const RECORD: usize = 2;
 
+/// The whole lanes of a file.
+pub(super) fn lanes(bytes: &[u8]) -> Result<Vec<[u32; 4]>, String> {
+    let (lanes, []) = bytes.as_chunks::<LANE>() else {
+        return Err(format!("{} bytes are no whole lanes", bytes.len()));
+    };
+    let word = |lane: &[u8; LANE], at| {
+        u32::from_le_bytes([lane[at], lane[at + 1], lane[at + 2], lane[at + 3]])
+    };
+    Ok((lanes.iter())
+        .map(|lane| [0, 4, 8, 12].map(|at| word(lane, at)))
+        .collect())
+}
+
 impl EdgeFile {
     /// The file at `path`, whose bytes the certificate has named. Panics on one that is not laid out as
     /// the build writes it.
@@ -56,15 +67,7 @@ impl EdgeFile {
     }
 
     pub(super) fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let (lanes, []) = bytes.as_chunks::<LANE>() else {
-            return Err(format!("{} bytes are no whole lanes", bytes.len()));
-        };
-        let lanes: Vec<[u32; 4]> = (lanes.iter())
-            .map(|lane| {
-                let word = |at: usize| [lane[at], lane[at + 1], lane[at + 2], lane[at + 3]];
-                [0, 4, 8, 12].map(|at| u32::from_le_bytes(word(at)))
-            })
-            .collect();
+        let lanes = lanes(bytes)?;
         let Some((counts, _)) = lanes.split_first_chunk::<COUNTS>() else {
             return Err("it is shorter than its counts".to_owned());
         };
@@ -114,9 +117,9 @@ impl EdgeFile {
         edges
     }
 
-    /// What every surface of the kind binds.
-    pub(super) fn buffer(self) -> ShaderBuffer {
-        ShaderBuffer::new(self.table, RenderAssetUsages::RENDER_WORLD)
+    /// What the kind's table begins with.
+    pub(super) fn into_table(self) -> Vec<[u32; 4]> {
+        self.table
     }
 }
 

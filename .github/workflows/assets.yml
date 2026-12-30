@@ -255,6 +255,8 @@ jobs:
             --python .agents/blender/test_addon.py
           "${OVERMATCH_BLENDER}" --background --factory-startup \
             --python .agents/blender/test_far_shapes.py
+          "${OVERMATCH_BLENDER}" --background --factory-startup \
+            --python scripts/tank/test_seams.py
 
       # The derivation's laws, mutated one at a time on a real exported/baked pair; the door's own
       # chain and its refusals; the trio the build assembles and takes apart; the picture of the open

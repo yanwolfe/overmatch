@@ -190,11 +190,11 @@ What happens closer than a shape's band, including closer than the source's own 
 The guarantee is positional only. Silhouette IS covered (silhouette error is surface deviation). Light is not: normals, UVs and a defaulted tangent can be wrong over a whole triangle while its surface lies within the budget.
 
 **Build** (the one command):
-`scripts/tank/build.py` — one command per tank, a `.blend` in and its shipped artifacts out (view glb, sim artifact, edge table, a picture of the open sky per year, certificate); the asset door is its certification step.
+`scripts/tank/build.py` — one command per tank, a `.blend` in and its shipped artifacts out (view glb, sim artifact, edge table, a picture of the open sky and a seam file per year, certificate); the asset door is its certification step.
 _Avoid_: export, generate (those are stages inside it, not the command)
 
 **Certificate** (`<id>.lod.json`):
-The per-tank record of what was measured — `view_glb_sha`, `sim_glb_sha` and `edges_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`, and per year where its picture of the open sky lies. Carries no metre distances for a rung: the runtime derives those from certified deviation and the active view profile. Only a picture's row says what it was made from (`sources`), which a client compares with its sheet; whether the models are stale is `build.py verify`'s re-export compare.
+The per-tank record of what was measured — `view_glb_sha`, `sim_glb_sha` and `edges_sha`, `mesh_count`, and per source primitive a bounding `radius_m` with ordered `rungs[{mesh, deviation_mm}]`, and per year the hashes of its picture of the open sky and of its seam file, and where the picture's blocks lie. Carries no metre distances for a rung: the runtime derives those from certified deviation and the active view profile. Only a year's row says what its files were made from (`sources`), which a client compares with its sheet; whether the models are stale is `build.py verify`'s re-export compare.
 _Avoid_: manifest (the retired global `lod_manifest.json` was one; a certificate is per tank)
 
 **Picture of the open sky** (`<id>.<year>.open.ktx2`):
@@ -206,6 +206,17 @@ For each triangle of a tank's view artifact, the sharp edges near it, from which
 point is from the nearest, and the **plate** it belongs to: what a fitter would call one, whatever meshes it
 was modelled in. Made by the build.
 _Avoid_: curvature map (a baked picture, turned down), wear map (how worn a part is stands in `<id>.wear.ron`)
+
+**Seam file** (`<id>.<year>.seams.bin`):
+Where dirt gathers on one year of a tank in lines, its **seams** (an inward corner, the line where two pieces run
+into each other, a rim that all but touches another piece), as a distance in small bricks of cells; and its
+**drips**, where rain washes dirt off a fitting and down the wall. Made by the build with the tank at rest.
+_Avoid_: weld (a seam is any line that holds dirt), panel line (a modeller's word for a groove)
+
+**Stain** (`stains` in `<id>.wear.ron`):
+A place written by hand where boots, soot, spilled fuel or rust mark a tank's paint, in metres on the resting
+tank, with the part it lies on.
+_Avoid_: decal (nothing is laid on the surface), mark (a round's)
 
 **Contact shade**:
 What a tank takes of the sky's light from its own nooks and from the ground under and beside it, read from the picture of the open sky (`src/contact_shade.rs`). It dims the sky's light and its reflections, never the sun's.

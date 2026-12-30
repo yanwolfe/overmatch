@@ -4,8 +4,8 @@
     python3 scripts/tank/build.py verify assets/<id>/<id>.blend
     python3 scripts/tank/build.py lint   assets/<id>/<id>.blend
 
-A `.blend` goes in; `<id>.glb`, `<id>.sim.glb`, `<id>.edges.bin`, a `<id>.<year>.open.ktx2` for each
-year of the tank and `<id>.lod.json` come out. The asset door
+A `.blend` goes in; `<id>.glb`, `<id>.sim.glb`, `<id>.edges.bin`, a `<id>.<year>.open.ktx2` and a
+`<id>.<year>.seams.bin` for each year of the tank and `<id>.lod.json` come out. The asset door
 (`scripts/tank/asset_door.py`) is this build's CERTIFICATION STEP rather than a second entrance: it
 cuts the candidate from the stored source, runs the consumer contract, the texture derivation and
 the contract again, and hands back bytes nothing has published yet. Every one of its checks is
@@ -23,8 +23,10 @@ WHAT `build` DOES, IN ORDER
 6. the sharp edges near each triangle of the view artifact, and the plate it belongs to (`edges.py`);
 7. how much of the sky each spot on and round the tank sees, one picture a year (`openness.py`), from
    the view artifact and the way the game says that year stands at rest;
-8. the certificate;
-9. a STAGED publish: the binaries land, and the certificate last, so an interruption leaves a
+8. where dirt gathers on it in lines and rain drips down its walls, one file a year, found by
+   `scripts/tank/seams.py` inside Blender;
+9. the certificate;
+10. a STAGED publish: the binaries land, and the certificate last, so an interruption leaves a
    certificate naming bytes that are not there and every reader says so.
 
 WHAT `verify` DOES. The same door chain, and then: the tracked trio's own coherence — its
@@ -33,7 +35,8 @@ certified rung records STRIPPED held against the rebuilt candidate by the door's
 section-by-section comparison, the sim artifact re-derived from the tracked view glb and compared
 byte for byte, `mesh_count` against the meshes the source actually produces, the far shapes the
 source declares, exported and measured again, against the ones that ship, the edge table against what
-the view artifact needs, and each year's picture of the open sky against one made now. Those comparisons are the staleness check. It writes nothing.
+the view artifact needs, and each year's picture of the open sky and its seams against ones made now.
+Those comparisons are the staleness check. It writes nothing.
 
 Exit is non-zero exactly when a stage refused.
 """
@@ -60,6 +63,7 @@ import glb_ktx2  # noqa: E402
 import measure  # noqa: E402
 import openness  # noqa: E402
 import report  # noqa: E402
+import seams  # noqa: E402
 import trio as TRIO  # noqa: E402
 from asset_door import Refused  # noqa: E402
 from report import Check, Finding, Severity, Stage, Subject, SubjectKind  # noqa: E402
@@ -68,6 +72,8 @@ MODES = ("build", "verify", "lint")
 
 #: The Blender half: what exports and measures the far shapes a source declares.
 FAR_SHAPES = os.path.join("scripts", "tank", "far_shapes.py")
+#: What finds a tank's seams and drips there.
+SEAMS = os.path.join("scripts", "tank", "seams.py")
 
 #: What can move ANY of the artifacts — the build's declared dependency list, relative to this
 #: directory. Read only by `scripts/hooks/test_pushed_assets.sh`, by text: its coverage row holds
@@ -75,10 +81,10 @@ FAR_SHAPES = os.path.join("scripts", "tank", "far_shapes.py")
 #: every tank trio when an entry moves.
 PIPELINE_SOURCES = (
     "build.py", "trio.py", "asset_door.py", "edges.py", "far_shapes.py", "glb_ktx2.py", "openness.py",
-    "plates.py",
+    "plates.py", "seams.py",
     "../lod/measure.py", "../visuals/volume_ktx2.py", "../toolchain.py",
     "../encode-tank-ktx2.sh", "../serial-cargo", "../../.agents/blender/export_tank.py",
-    # How a tank stands at rest, which each picture of the open sky is made from.
+    # How a tank stands at rest, which what is made for each year is made from.
     "../../src/kind/stance.rs", "../../src/track/circles.rs", "../../src/track/derive.rs",
     "../../src/track/link_view.rs", "../../src/track/loop_geom.rs",
     "../../src/track/marker_model.rs", "../../src/track/oracle.rs", "../../src/track/resting.rs",
@@ -94,8 +100,8 @@ TRIO_INCOHERENT = Check(
     id="build.trio-incoherent",
     stage=Stage.DERIVATION,
     severity=Severity.ERROR,
-    law="the certificate names the bytes beside it: view_glb_sha, sim_glb_sha, edges_sha and each year's sha "
-        "hash the tracked binaries, mesh_count is the number of meshes the source produces, and "
+    law="the certificate names the bytes beside it: view_glb_sha, sim_glb_sha, edges_sha and the hashes of "
+        "each year hash the tracked binaries, mesh_count is the number of meshes the source produces, and "
         "every rung a chain names is a mesh record in the view artifact no scene node references",
 )
 
@@ -123,6 +129,14 @@ OPEN_SKY_STALE = Check(
     severity=Severity.ERROR,
     law="each year of a tank ships one picture of how much of the sky it hides, made from its view "
         "artifact and the way the game stands that year at rest",
+)
+
+
+SEAMS_STALE = Check(
+    id="build.seams-stale",
+    stage=Stage.DERIVATION,
+    severity=Severity.ERROR,
+    law="each year of a tank ships the seams and the drips of what is drawn of it that year",
 )
 
 
@@ -246,34 +260,52 @@ def stances(spec: str, root: str, work: str, registry: str) -> Dict[str, dict]:
 
 
 def open_sky(view_blob: bytes, years: Dict[str, dict]):
-    """`(each year's picture, the certificate's row for it)`."""
-    pictures, rows = {}, {}
-    for year, stance in years.items():
-        pictures[year], blocks = openness.bake(view_blob, stance)
-        rows[year] = {"sha": TRIO.sha256_bytes(pictures[year]), "sources": stance["sources"],
-                      **blocks}
-    return pictures, rows
+    """`(each year's picture, where its blocks lie)`."""
+    made = {year: openness.bake(view_blob, stance) for year, stance in years.items()}
+    return {year: picture for year, (picture, _) in made.items()}, \
+        {year: blocks for year, (_, blocks) in made.items()}
 
 
-def stale_pictures(tracked: Dict[str, bytes], cert: dict, view_blob: bytes, years: Dict[str, dict],
+def stale_pictures(tracked: Dict[str, dict], cert: dict, view_blob: bytes, years: Dict[str, dict],
                    label: str) -> List[Finding]:
-    """The tracked pictures and their rows, beside the model `label`, against ones made now."""
-    pictures, rows = open_sky(view_blob, years)
+    """The tracked years' rows and pictures, beside the model `label`, against ones made now."""
+    pictures, blocks = open_sky(view_blob, years)
 
     def moved(year):
-        if year not in rows:
+        if year not in years:
             return "the tank has no such year"
-        if year not in cert["open"]:
+        if year not in cert["years"]:
             return "the year has no picture"
-        apart = sorted(field for field in set(rows[year]) | set(cert["open"][year]) if field != "sha"
-                       and rows[year].get(field) != cert["open"][year].get(field))
+        now = {"sources": years[year]["sources"], **blocks[year]}
+        apart = sorted(field for field in set(now) | set(cert["years"][year]) if not field.endswith("_sha")
+                       and now.get(field) != cert["years"][year].get(field))
         if apart:
             return "its row differs from a new one at {}".format(", ".join(apart))
-        return openness.difference(tracked[year], pictures[year])
+        return openness.difference(tracked[year]["open"], pictures[year])
 
-    found = ((year, moved(year)) for year in sorted(set(rows) | set(cert["open"])))
-    return [finding(OPEN_SKY_STALE, Subject(SubjectKind.FILE, TRIO.picture_path(label, year)),
+    found = ((year, moved(year)) for year in sorted(set(years) | set(cert["years"])))
+    return [finding(OPEN_SKY_STALE, Subject(SubjectKind.FILE, TRIO.year_path(label, year, "open")),
                     what, REBUILD) for year, what in found if what]
+
+
+# ── the seams ────────────────────────────────────────────────────────────────────────────────────
+
+def seams_of(root: str, blender: str, view_blob: bytes, years: Dict[str, dict], work: str) -> Dict[str, bytes]:
+    """Each year's file of seams and drips."""
+    view, told, out = (os.path.join(work, name) for name in ("seams.glb", "seams.json", "seams"))
+    with open(view, "wb") as handle:
+        handle.write(view_blob)
+    with open(told, "w", encoding="utf-8") as handle:
+        json.dump(years, handle)
+    asset_door.run_stage("seams", [
+        blender, "--background", "--factory-startup", "--python", os.path.join(root, SEAMS), "--",
+        "--glb", view, "--stances", told, "--out", out,
+    ], root)
+    made = {}
+    for year in years:
+        with open(os.path.join(out, year + TRIO.YEAR_SUFFIXES["seams"]), "rb") as handle:
+            made[year] = handle.read()
+    return made
 
 
 # ── assembling the trio ──────────────────────────────────────────────────────────────────────────
@@ -377,11 +409,18 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         TRIO.publish(os.path.join(folder, os.path.basename(glb)), view_blob, sim_blob, edges_blob,
                      {}, certificate({}))
         years = stances(staged_spec, root, work, asset_door.registry_of(blend))
-        pictures, rows = open_sky(view_blob, years)
+        pictures, blocks = open_sky(view_blob, years)
+
+    with timeline.stage("seams"):
+        lines = seams_of(root, blender, view_blob, years, work)
 
     with timeline.stage("publish"):
-        published = TRIO.publish(glb, view_blob, sim_blob, edges_blob, pictures, certificate(rows))
-    for path in (*published, *(TRIO.picture_path(glb, year) for year in pictures)):
+        by_year = {year: {"open": pictures[year], "seams": lines[year]} for year in years}
+        rows = {year: {"sources": years[year]["sources"],
+                       **{what + "_sha": TRIO.sha256_bytes(blob) for what, blob in made.items()},
+                       **blocks[year]} for year, made in by_year.items()}
+        published = TRIO.publish(glb, view_blob, sim_blob, edges_blob, by_year, certificate(rows))
+    for path in (*published, *(TRIO.year_path(glb, year, what) for year in years for what in by_year[year])):
         print("build ▸ published {} — {:.1f} MB, sha256 {}".format(
             os.path.relpath(path, root), os.path.getsize(path) / 1e6, TRIO.sha256_file(path),
         ), flush=True)
@@ -419,13 +458,10 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
         edges_blob = handle.read()
     with open(cert_path, "rb") as handle:
         cert = json.loads(handle.read().decode())
-    pictures = {}
-    for year in TRIO.picture_years(glb):
-        with open(TRIO.picture_path(glb, year), "rb") as handle:
-            pictures[year] = handle.read()
+    by_year = TRIO.read_years(glb)
 
     with timeline.stage("certificate"):
-        failures = TRIO.coherence(cert, view_blob, sim_blob, edges_blob, pictures)
+        failures = TRIO.coherence(cert, view_blob, sim_blob, edges_blob, by_year)
         findings += [
             finding(TRIO_INCOHERENT, Subject(SubjectKind.FILE, os.path.relpath(cert_path, root)),
                     text, REBUILD)
@@ -500,9 +536,18 @@ def verify(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
 
     with timeline.stage("open sky"):
         years = stances(spec, root, work, asset_door.registry_of(blend))
-        findings += stale_pictures(pictures, cert, view_blob, years, label)
+        findings += stale_pictures(by_year, cert, view_blob, years, label)
     if findings:
         raise Refused("open sky", findings)
+
+    with timeline.stage("seams"):
+        for year, made in seams_of(root, blender, view_blob, years, work).items():
+            what = seams.difference(by_year[year]["seams"], made)
+            if what:
+                findings.append(finding(
+                    SEAMS_STALE, Subject(SubjectKind.FILE, TRIO.year_path(label, year, "seams")), what, REBUILD))
+    if findings:
+        raise Refused("seams", findings)
     print("build ▸ compare: {} carries the rebuilt candidate under {} chain(s) naming {} rung(s)"
           .format(os.path.relpath(view_path, root), len(cert["chains"]),
                   sum(len(chain["rungs"]) for chain in cert["chains"].values())), flush=True)

@@ -50,6 +50,14 @@ holds the lists to the model by the distances they give, since another machine's
 otherwise. The server neither ships nor opens it. Amended 2026-12-30 (#222): it also names the plate each
 triangle belongs to (`scripts/tank/plates.py`), so that no two plates are painted alike.
 
+Amended 2026-12-30 (#222): a second artifact for each year, `<id>.<year>.seams.bin`: how far each spot near a
+seam of the resting tank is from it, and where rain drips off a fitting (`scripts/tank/seams.py`, run inside
+Blender for its search tree). It rests on the same stance as the picture of the open sky, so the certificate's
+field `open` becomes `years`: per year one `sources` and the sha256 of both files, `open_sha` and `seams_sha`,
+which a client checks as before. `verify` makes the file again and holds the tracked one to it: no more than two
+in a thousand of the cells near a seam may differ by more than 1.5 mm, and one drip in a hundred, which another
+machine's last bits stay well within. The server neither ships nor opens it.
+
 ## Decision
 
 One command per tank — the **build** (`scripts/tank/build.py`; the asset door becomes its

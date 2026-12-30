@@ -86,10 +86,11 @@
       ]
     }
   },
-  "open": {
+  "years": {
     "1942": {
-      "sha": "8a51c19daa9d2133fd6d2788d8a1e653f06c12efeca4ac7440a185a5461db7cb",
       "sources": "e1141d8ce0571d69b0f830c2d159e9db267adce9bae9af235dc0cc9b915e019b",
+      "open_sha": "8a51c19daa9d2133fd6d2788d8a1e653f06c12efeca4ac7440a185a5461db7cb",
+      "seams_sha": "0a9603c31551999c3cd04b8ba1586384a1bc12920f01fcd0aa03259ff0c9507a",
       "hull": {
         "low_m": [
           -2.016,
