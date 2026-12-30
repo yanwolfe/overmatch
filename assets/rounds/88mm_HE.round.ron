@@ -3,9 +3,8 @@
 // the game's damage model: it bursts as every burst round does, as the ring, with today's fragment
 // cone; a blast with no direction is a later slice. Source keys (TM53, Brit43, E9-369A, HEA12) and
 // where the sources disagree: .agents/scratch/rounds-research/kwk36-rounds-2026-10-30.md. Its
-// muzzle speed is the gun's (assets/guns/kwk36_l56.gun.ron). No source gives the casing, so the
-// cavity and the base parts are ASSUMED, and with them the DERIVED nose piece, which flies on from
-// a burst in flight as the ring law has every nose piece do.
+// muzzle speed is the gun's (assets/guns/kwk36_l56.gun.ron). The filler reaches up to the fuze, so
+// all of the shell but its fuze and its base is casing, and only the fuze flies on.
 // The file's fields are `src/rounds.rs`'s module doc.
 (
     nose: None,
@@ -40,11 +39,14 @@
         core_substance: ("Amatol60_40", Measured("CITED TM53 p.445: amatol 60/40, poured")),
         core_mass: (0.9072, Derived("CITED TM53 p.445: 2 lb = 0.9072 kg (0.4536 kg/lb); chosen
             over Brit43 pp.91-92's 1.9 lb cast amatol (0.86 kg) with the shell's mass")),
-        base_mass: (0.3, Unknown("ASSUMED: the base parts behind the cavity; no source gives them.
-            Settled by a sourced mass of the parts behind the cavity")),
-        cavity_diameter: (0.065, Unknown("ASSUMED: no source gives the cavity; with the core it
-            DERIVES a 0.171 m cavity, about two calibres. Settled by a sourced cavity drawing")),
-        filler_setback: (0.178, Derived("DERIVED cylinder-equivalent estimate rounded to 0.178 m: half the 0.171 m cavity plus the derived nose mass 4.409 kg divided by body-steel density 7800 kg/m3 and full-calibre area. ASSUMED axial geometry; no sourced axial drawing. This author datum locates the filler centre behind the tip, independently of the fuze delay")),
+        ahead_mass: (0.440, Measured("the fuze A.Z. 23/28: L.Dv. 487, page 487_08. The filler reaches
+            up to it, so nothing else lies ahead")),
+        ahead_width: (0.0603, Measured("the fuze's widest, 2.375 in: TM 9-1985-3 p.571")),
+        base_mass: (0.5, Derived("the drawing of this shell, TM 9-1985-3 fig. 434, p.445: 11 mm of steel
+            behind the cavity, over the full calibre at 7,800 kg/m3. Check on the parts: the 7.45 kg of
+            casing they leave is the drawn wall, 88 mm round a 55 mm cavity 262 mm long, 7.6 kg")),
+        filler_setback: (0.25, Derived("the middle of the cavity in the same drawing, 121 to 383 mm
+            behind the tip, scaled from the shell's 15.51 in over all (p.437)")),
     )),
     effects: (
         impact: (Layered, Taste("round impact effects: ASSUMED: provisional authored contact-read

@@ -29,8 +29,9 @@
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)
 #   <id>/<id>.lod.json               geometry_lod::certificate::load, which panics without it
-#   <id>/<id>.{tank,livery}.ron      kind::Kinds::load refuses a tank's folder without either; their
-#                                    text is the binary's own
+#   <id>/<id>.{tank,livery,words,history}.ron
+#                                    kind::Kinds::load refuses a tank's folder without any of them;
+#                                    their text is the binary's own
 #   terrain/ground_types.ron         crate::ground_types::GroundTypes::load_shipped, the friction
 #                                    the terrain collider carries (world::spawn_environment);
 #                                    it panics without it
@@ -38,6 +39,7 @@
 # WHAT IS DELIBERATELY ABSENT, each proven client-only by the plugin that loads it: `<id>.glb`,
 # the 64 MB view artifact, and `<id>.edges.bin`, `<id>.wear.ron` and `<id>.<year>.open.ktx2`, where a
 # tank wears and the shade it lies in (kind::look::plugin, mounted only by the client roots);
+# `photographs/`, shown in the Garage (photographs::plugin, mounted only by garage::plugin);
 # `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
 # server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the
 # terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the
@@ -72,7 +74,7 @@ while IFS= read -r stem; do stems+=("$stem"); done <<< "$trios"
 paths=()
 for stem in "${stems[@]}"; do
   paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron"
-    "${stem}.livery.ron" "${stem}.words.ron")
+    "${stem}.livery.ron" "${stem}.words.ron" "${stem}.history.ron")
 done
 # Each listing is checked before its output is consumed; process substitutions hide failures.
 maps=$(find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \

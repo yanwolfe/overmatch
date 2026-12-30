@@ -15,7 +15,7 @@ use crate::ballistics::{BallisticSurfaces, Shape};
 use crate::geometry_lod::certificate::CertifiedModel;
 use crate::kind::Kind;
 use crate::spec::versions::{self, Parts, Version};
-use crate::spec::{Compartment, NodeReference, NodeRole, TankSpec};
+use crate::spec::{Compartment, NodeReference, NodeRole, TankSpec, VolumeSpec};
 use crate::substances::{Matter, SubstanceRegistry};
 use crate::tank::{Barrel, DeckStop, Overtopped, Tank, TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
@@ -52,8 +52,8 @@ static L2_ROLE_COHERENCE: Check = Check {
     law: "a mesh is either wholly a substance solid or wholly art; a substance solid wears matter, \
           never an unworn substance; a declared collider is not armour and carries usable mesh data; \
           a compartment's bound is air alone, and the middle of every crew box lies in one of the crew's; \
-          every declared component is a ballistic node, and a roadwheel station is one or holds \
-          a declared hard volume beneath it; an exhaust has a place of its own",
+          every declared component is a ballistic node, and a roadwheel station and a breech block \
+          are one or hold a declared hard volume beneath them; an exhaust has a place of its own",
 };
 static L2_WITNESS_ROLE: Check = Check {
     id: "L2.WITNESS_ROLE",
@@ -1293,6 +1293,7 @@ fn capture_tank_geometry(
     findings.extend(declared_roles_resolve(&geometry, spec, &refused_at_capture));
     findings.extend(aim_chain_contract(path, &geometry, spec));
     findings.extend(collider_substances(spec, registry));
+    findings.extend(shell_substance(spec, registry));
     findings.extend(witness_roles(&geometry, spec));
     findings.extend(component_substances(&geometry, spec));
     if report::has_error(&findings) {
@@ -1501,6 +1502,19 @@ fn collider_substances(spec: &TankSpec, registry: &SubstanceRegistry) -> Vec<Fin
         .collect()
 }
 
+/// The stowed shells' substance, where it is no hard matter: a round and its debris meet each shell as
+/// that matter.
+fn shell_substance(spec: &TankSpec, registry: &SubstanceRegistry) -> Option<Finding> {
+    let (shell, _) = spec.racks()?;
+    let error = registry.hard(&shell.substance).err()?;
+    Some(Finding::new(
+        &L2_SPEC,
+        Subject::door("fire_mode.shell").element("substance"),
+        error.to_string(),
+        "name a hard substance of `assets/materials/materials.ron`",
+    ))
+}
+
 /// Capture inputs: the substance registry ([`classify`]), whether the armour's buffers are still to
 /// [prove](manifold_gate), declared proxies/armour/compartments and resolved buffers.
 struct MeshCapture<'a> {
@@ -1684,10 +1698,8 @@ fn witness_roles(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
     let mut findings = Vec::new();
     for &index in &geometry.ballistic_volumes {
         let node = &geometry.nodes[index];
-        let crew = spec
-            .volumes
-            .get(&node.name)
-            .and_then(|volume| volume.component())
+        let crew = (spec.volume_on(&node.name))
+            .and_then(|(_, volume)| volume.component())
             .and_then(|component| component.crew);
         let (mut witness, mut hard) = (Vec::new(), Vec::new());
         for substance in node.primitives.iter().filter_map(|p| p.substance.as_ref()) {
@@ -1721,24 +1733,21 @@ fn witness_roles(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
     findings
 }
 
-/// `L2.COMPONENT_SUBSTANCE`, by node.
+/// `L2.COMPONENT_SUBSTANCE`, by component, over its own node and every node that is more of it.
 fn component_substances(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
-    geometry
-        .ballistic_volumes
-        .iter()
-        .map(|&index| &geometry.nodes[index])
-        .filter(|node| {
-            spec.volumes
-                .get(&node.name)
-                .and_then(|volume| volume.component())
-                .is_some()
-        })
-        .filter_map(|node| {
-            let substances: Vec<&str> = node.substance_groups().into_keys().collect();
+    let mut worn: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for &index in &geometry.ballistic_volumes {
+        let node = &geometry.nodes[index];
+        if let Some((name, VolumeSpec::Component(_))) = spec.volume_on(&node.name) {
+            (worn.entry(name).or_default()).extend(node.substance_groups().into_keys());
+        }
+    }
+    worn.into_iter()
+        .filter_map(|(name, substances)| {
             (substances.len() > 1).then(|| {
                 Finding::new(
                     &L2_COMPONENT_SUBSTANCE,
-                    Subject::node(&node.name),
+                    Subject::node(name),
                     format!("declared a component and wearing substances {substances:?}"),
                     "author the volume in one substance, or split the object so each substance \
                      is its own node and declare the component on one of them",
@@ -1824,8 +1833,14 @@ fn declared_roles_resolve(
             ),
             // Every volumes key has a Volume reference, which owns missing-matter diagnostics.
             NodeRole::Roadwheel if !ballistic && spec.volumes.contains_key(name) => None,
-            NodeRole::Roadwheel if !station_has_solid(geometry, index) => {
+            NodeRole::Roadwheel if !carries_solid(geometry, index) => {
                 Some("neither the station nor its descendants hold declared hard volumes; declare their `volumes` keys under this station frame".to_string())
+            }
+            NodeRole::Weapon
+                if spec.blocks().any(|block| block.node == name)
+                    && !carries_solid(geometry, index) =>
+            {
+                Some("neither the breech block nor its descendants hold a declared hard volume, so a round would meet nothing that moves; declare the block's shape `part_of` the breech".to_string())
             }
             NodeRole::Collider if node.primitives.iter().any(|p| p.indices.is_empty()) => {
                 Some("its mesh data is unindexed".to_string())
@@ -1895,9 +1910,10 @@ fn declared_roles_resolve(
     findings
 }
 
-/// The game's damage model: declared hard volumes belong to a station through the authored
-/// parent chain. The station may be a bare frame; mesh shape and names never infer membership.
-fn station_has_solid(geometry: &TankGeometry, station: usize) -> bool {
+/// The game's damage model: declared hard volumes belong to a wheel's station or a breech block
+/// through the authored parent chain. It may be a bare frame; mesh shape and names never infer
+/// membership.
+fn carries_solid(geometry: &TankGeometry, frame: usize) -> bool {
     geometry.ballistic_volumes.iter().any(|&solid| {
         if !geometry.nodes[solid].primitives.iter().any(|primitive| {
             primitive
@@ -1909,7 +1925,7 @@ fn station_has_solid(geometry: &TankGeometry, station: usize) -> bool {
         }
         let mut ancestor = Some(solid);
         while let Some(index) = ancestor {
-            if index == station {
+            if index == frame {
                 return true;
             }
             ancestor = geometry.nodes[index].parent;
@@ -2307,7 +2323,7 @@ mod tests {
                         muzzle: "Muzzle",
                         bore_length: (1.0, Fixture("fixture construction")),
                         gun: "kwk36_l56",
-                        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], places: [(count: (1, Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
+                        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], shell: (radius: (0.05, Fixture("fixture")), substance: "Ammunition"), places: [(racks: ([(on: "BodyYaw", places: [((0.0, 0.0, 0.0), (0.5, 0.0, 0.0))])], Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
                         fire: [],
                         load: [],
                     ),
@@ -2852,7 +2868,7 @@ mod tests {
         bore_length: (1.0, Fixture("fixture construction")),
         barrel: "Recoil",
         gun: "kwk36_l56",
-        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], places: [(count: (1, Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
+        fire_mode: Single(stowage: [(round: "88mm_AP", count: (1, Fixture("fixture")))], shell: (radius: (0.05, Fixture("fixture")), substance: "Ammunition"), places: [(racks: ([(on: "Turret_Yaw", places: [((0.0, 0.0, 0.0), (0.5, 0.0, 0.0))])], Fixture("fixture")), load_secs: (1.0, Fixture("fixture")))]),
         recoil: (kick: 1.0, stiffness: 1.0, damping: 1.0, max_length: (1.0, Fixture("fixture"))),
         fire: [],
         load: [],
@@ -2908,6 +2924,7 @@ mod tests {
                     "track.powertrain.transmission.engine.exhaust.nodes",
                     "Exhaust"
                 ),
+                ("weapons[\"Main\"].fire_mode.places", "Turret_Yaw"),
             ]
         );
 
@@ -3050,6 +3067,34 @@ mod tests {
             "unrelated hard matter cannot supply the station's construction: {}",
             render(&findings)
         );
+    }
+
+    /// The game's damage model: a breech block carries the shape a round meets shut or open. One
+    /// that carries none moves nothing, while its sheet says the breech opens.
+    #[test]
+    fn a_breech_block_that_carries_no_volume_is_refused() {
+        let (mut nodes, sheet) = two_part_turret();
+        let sheet = sheet.replace(
+            "fire_mode: Single(",
+            r#"fire_mode: Single(block: (node: "Block", opens: ((0.0, -0.1, 0.0), Fixture("falls"))), "#,
+        );
+        let sheet = declaring(&sheet, "Wedge");
+        nodes.push(Node::new("Block").child_of("SightPitch"));
+        nodes.push(
+            (Node::new("Wedge").child_of("SightPitch")).holding(solid(SUBSTANCE, [0.0, 3.0, 0.0])),
+        );
+        let refused = |id: &str, nodes: &[Node]| {
+            let findings = verify(id, nodes, &sheet);
+            let about = |finding: &&Finding| finding.subject.name == "Block";
+            findings
+                .iter()
+                .filter(about)
+                .map(|f| f.check.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(refused("bare-block", &nodes), ["L2.ROLE_COHERENCE"]);
+        nodes.last_mut().expect("pushed").parent = Some("Block".into());
+        assert_eq!(refused("carrying-block", &nodes), [""; 0]);
     }
 
     /// L2.ROLE_COHERENCE — a declared role the resolved node cannot play is refused by name.

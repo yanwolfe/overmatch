@@ -357,6 +357,26 @@ def triangles(blob, mesh_count):
     }
 
 
+def unclosed(blob):
+    """`(mesh name, primitive, edges)` of every primitive with an edge that no other triangle runs back
+    along, corner on corner to the last bit."""
+    import numpy as np
+
+    out = []
+    for (name, index), corners in triangles(blob, None).items():
+        # Two zeros are one place.
+        places = np.frombuffer(corners, "<f4").reshape(-1, 3) + 0.0
+        _, corner = np.unique(places, axis=0, return_inverse=True)
+        first = corner.reshape(-1, 3)
+        then = np.roll(first, -1, axis=1)
+        side = (np.minimum(first, then) * (corner.max() + 1) + np.maximum(first, then)).reshape(-1)
+        _, side = np.unique(side, return_inverse=True)
+        runs = np.bincount(side.reshape(-1), np.sign(then - first).reshape(-1))
+        if runs.any():
+            out.append((name, index, int(np.count_nonzero(runs))))
+    return out
+
+
 # ── the certificate ──────────────────────────────────────────────────────────────────────────────
 
 def sha256_bytes(blob):

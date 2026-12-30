@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use super::{
-    Ammo, CrewStation, DamageConsequences, FunctionRole, TankKnockedOut, TankVolumes, VolumeFacets,
+    CrewStation, DamageConsequences, FunctionRole, TankKnockedOut, TankVolumes, VolumeFacets,
 };
 use crate::ballistics::ComponentHealth;
 use crate::command::{ConsumeCommandEdges, ParsedTankCommand};
@@ -131,9 +131,9 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-/// Only function-bearing, non-ammunition, non-crew pools are repairable modules: the one
-/// definition the repair systems and the status panel (`crew_ui`) share.
-pub(crate) type Modules = (With<FunctionRole>, Without<Ammo>, Without<CrewStation>);
+/// Only function-bearing, non-crew pools are repairable modules: the one definition the repair
+/// systems and the status panel (`crew_ui`) share.
+pub(crate) type Modules = (With<FunctionRole>, Without<CrewStation>);
 
 fn toggle_repairs(
     tanks: Query<(&TankVolumes, &ParsedTankCommand, Has<TankKnockedOut>)>,
@@ -149,7 +149,7 @@ fn toggle_repairs(
                 .is_ok_and(|(_, repair)| repair.elapsed.is_some())
         });
         for volume in volumes.iter() {
-            // Armor, crew and ammunition are legitimate non-module volumes.
+            // Armor, crew and stowed shells are legitimate non-module volumes.
             if let Ok((health, mut repair)) = modules.get_mut(volume) {
                 repair.elapsed = (!cancelling && health.held() < health.capacity()).then_some(0.0);
             }
@@ -448,16 +448,13 @@ mod tests {
         assert!(world.get::<ComponentHealth>(modules[0]).unwrap().is_empty());
     }
 
-    /// The game's damage model: only module functions return; ammunition, crew and functionless
-    /// pools stay empty, even when the ammunition or crew pool also names a function, as a tank
-    /// sheet may. Dropping either exclusion from [`Modules`] refills a pool here.
+    /// The game's damage model: only module functions return; crew and functionless pools stay
+    /// empty, even when the crew pool also names a function, as a tank sheet may. Dropping either
+    /// condition of [`Modules`] refills a pool here.
     #[test]
-    fn ammunition_crew_and_functionless_pools_never_return() {
+    fn crew_and_functionless_pools_never_return() {
         let (mut world, tank, _) = fixture();
         let pools = [
-            world
-                .spawn((Ammo, FunctionRole::Engine, VolumeOf(tank)))
-                .id(),
             world
                 .spawn((CrewStation::Driver, FunctionRole::Engine, VolumeOf(tank)))
                 .id(),

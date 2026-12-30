@@ -349,7 +349,7 @@ fn log_run(victim: Res<Victim>, time: Res<Time<Real>>, mut running: Local<bool>)
     *running = now;
 }
 
-/// Hand the camera back on the player's own profile, the lesson's mask owner gone, if the kill cam
+/// Hand the camera back on the player's own profile, the lesson's viewer no more, if the kill cam
 /// holds it.
 fn release(
     captive: &mut CameraCaptive,
@@ -624,7 +624,7 @@ pub(super) fn drive(
         let report = &record.stored.report;
         // The lesson's record, for the stage the slot keeps.
         let plan = report.vehicle.as_deref().map(|vehicle| {
-            let shapes = TankShapes::of(rig.kind(vehicle), &report.servo_deg);
+            let shapes = TankShapes::met(rig.kind(vehicle), report);
             let mut plan = Plan::new(report, &shapes);
             let key = ExplanationKey::of(&record.stored.explanation);
             rig.pictures.share(key, &mut plan);
@@ -648,7 +648,8 @@ pub(super) fn drive(
         if let Some(plan) = plan {
             rig.exhibits.0.push(Exhibit {
                 plan,
-                servo_deg: report.servo_deg.clone(),
+                stance: report.stance.clone(),
+                cut: None,
             });
         }
         info!(

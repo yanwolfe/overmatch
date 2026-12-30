@@ -1,9 +1,9 @@
-//! Looking at a tank: its layers there or not, a section through it, what lies inside it, what moves, and
-//! what each part of it is.
+//! Looking at a tank: as it is drawn, as the armour a round meets or as the game's damage model ([`View`]), its
+//! layers there or not, a section through it, what lies inside it, what moves, and what each part of it is.
 //!
 //! It knows no tank and no screen. Whoever shows a tank puts [`Viewed`] and [`Carried`] on its root beside
-//! its `Kind`, lays out [`panel`], [`card`] and [`tip`], writes the player's line of sight to [`Sight`] and
-//! tells a click as [`Pick`]. One tank is on view at a time.
+//! its `Kind`, lays out [`views`], [`panel`], [`card`] and [`tip`], writes the player's line of sight to
+//! [`Sight`], tells a click as [`Pick`] and moves the eye at [`ResetView`]. One tank is on view at a time.
 //!
 //! - What a part is, and which layers it is in, is the tank's own data (`kind::words`).
 //! - A closed tank is drawn as its own model has it, and nothing of its inside. With a layer off, a
@@ -11,6 +11,9 @@
 //!   nodes it draws better.
 //! - The player lays its turret and gun and has the rest move ([`moving`]). Nothing hides or turns see-through
 //!   by itself.
+//!
+//! A tank in a battle, or in the picture of a hit, is drawn as its damage model where [`DrawnAsMet`] is on its root
+//! ([`damage_model`]), with no viewer mounted.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -25,20 +28,39 @@ use crate::kind::words::{Layer, Part, Spot};
 use crate::tank::loading::ShellSupply;
 use crate::track::link_view::ShoeBelt;
 
+mod armour;
 mod card;
+mod damage;
 mod inside;
+mod landing;
 mod look;
 mod moving;
 mod panel;
 mod pointing;
 mod section;
 mod stowage;
+mod view;
 
-pub(crate) use card::card;
+use armour::Class;
+#[cfg(test)]
+pub(crate) use armour::Says;
+pub(crate) use card::{card, cross, fact};
+use damage::Block;
+pub(crate) use damage::{
+    CutHull, DamageSpecimens, DrawnAsMet, Standing, damage_model, fields_keep,
+};
+#[cfg(test)]
+pub(crate) use damage::{Glass, PartLook};
 use inside::Insides;
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;
-pub(crate) use pointing::{Beside, Look, Pick, Sight, Sighted, tip};
+#[cfg(test)]
+pub(crate) use pointing::told;
+pub(crate) use pointing::{Look, Pick, Sight, Sighted, tip};
+pub(crate) use section::CutPlane;
+#[cfg(test)]
+pub(crate) use section::{put_back, take_off};
+pub(crate) use view::{ResetView, View, views};
 
 /// The root of the tank on view, which carries its [`Kind`].
 #[derive(Component)]
@@ -53,30 +75,52 @@ pub(crate) struct Carried(pub(crate) ShellSupply);
 #[derive(Component)]
 struct Landed;
 
+/// What the player can take away by itself, of each view its own.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Row {
+    Layer(Layer),
+    Armour(Class),
+    Damage(Block),
+}
+
+impl Row {
+    fn view(self) -> View {
+        match self {
+            Self::Layer(_) => View::Tank,
+            Self::Armour(_) => View::Armour,
+            Self::Damage(_) => View::Damage,
+        }
+    }
+}
+
 /// What the player has taken away.
 #[derive(Resource, Default)]
 struct Opening {
-    /// The layers that are not there.
-    off: BTreeSet<Layer>,
+    off: BTreeSet<Row>,
     section: section::Section,
     /// A hatch is open, or about to be.
     ajar: bool,
 }
 
 impl Opening {
-    fn shows(&self, part: &Part) -> bool {
-        part.layers.iter().any(|layer| !self.off.contains(layer))
+    fn has(&self, row: Row) -> bool {
+        !self.off.contains(&row)
     }
 
-    /// Whether the tank's inside can be seen.
+    fn shows(&self, part: &Part) -> bool {
+        part.layers.iter().any(|&layer| self.has(Row::Layer(layer)))
+    }
+
+    /// Whether the tank's inside can be seen as it is drawn.
     fn is_open(&self) -> bool {
-        self.ajar || !self.off.is_empty() || self.section.depth > 0.0
+        let bare = self.off.iter().any(|row| row.view() == View::Tank);
+        self.ajar || bare || self.section.depth > 0.0
     }
 
     /// Whether the tank is bared ([`Bared`]).
     fn is_bared(&self) -> bool {
         let outside = [Layer::Armour, Layer::Gear];
-        outside.iter().any(|layer| self.off.contains(layer)) || self.section.depth > 0.0
+        !outside.iter().all(|&layer| self.has(Row::Layer(layer))) || self.section.depth > 0.0
     }
 }
 
@@ -98,24 +142,32 @@ impl Bared<'_, '_> {
     }
 }
 
-/// What the player points at and what lights up as one: a piece of a part, or one shell.
+/// What the player points at and what lights up as one: a piece of a part, one shell, or one volume of the damage
+/// model.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Thing {
     spot: Spot,
     /// The place the shell lies in.
     shell: Option<Entity>,
+    /// The component of the sheet, by its node.
+    volume: Option<String>,
 }
 
 impl From<Spot> for Thing {
     fn from(spot: Spot) -> Self {
-        Self { spot, shell: None }
+        Self {
+            spot,
+            shell: None,
+            volume: None,
+        }
     }
 }
 
 /// A drawn mesh of the tank on view.
 #[derive(Component)]
 struct Drawn {
-    /// `None` for a stand-in in the closed hull, which has no words.
+    /// `None` for what the player reads nothing of: a stand-in in the closed hull, and what the damage model view
+    /// lets them look through.
     of: Option<Thing>,
     when: When,
 }
@@ -125,20 +177,34 @@ impl Drawn {
         let thing = self.of.as_ref()?;
         Some(kind.words().part(&thing.spot.part))
     }
+
+    /// Whether the player looks through it, and the mouse with them.
+    fn is_clear(&self) -> bool {
+        matches!(self.when, When::Met(block) if block.is_glass())
+    }
 }
 
+/// In which view it is drawn, and when there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum When {
+    /// These three as [`View::Tank`].
     Always,
     /// The model's own node, drawn better in the inside.
     Closed,
     /// The inside.
     Opened,
+    /// As [`View::Armour`].
+    Bare(Class),
+    /// As [`View::Damage`].
+    Met(Block),
 }
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<Opening>()
         .add_plugins((
+            view::plugin,
+            armour::plugin,
+            damage::plugin,
             inside::plugin,
             moving::plugin,
             panel::plugin,
@@ -157,21 +223,40 @@ pub(crate) fn plugin(app: &mut App) {
         )
         .add_systems(
             SpawnScene,
-            show.after(Moved)
-                .run_if(resource_changed::<Opening>.or_else(any_match_filter::<Added<Drawn>>)),
+            show.after(Moved).run_if(
+                (resource_changed::<Opening>)
+                    .or_else(resource_changed::<View>)
+                    .or_else(any_match_filter::<Added<Drawn>>),
+            ),
         );
 }
 
 /// Take a layer away, as the player does.
 #[cfg(test)]
 pub(crate) fn open(world: &mut World) {
-    world.resource_mut::<Opening>().off.insert(Layer::Armour);
+    let armour = Row::Layer(Layer::Armour);
+    world.resource_mut::<Opening>().off.insert(armour);
+}
+
+/// Whether `mesh` is a piece of the armour view.
+#[cfg(test)]
+pub(crate) fn is_bare(mesh: EntityRef) -> bool {
+    (mesh.get::<Drawn>()).is_some_and(|drawn| matches!(drawn.when, When::Bare(_)))
+}
+
+/// Whether `mesh` is a piece of the damage model view.
+#[cfg(test)]
+pub(crate) fn is_met(mesh: EntityRef) -> bool {
+    (mesh.get::<Drawn>()).is_some_and(|drawn| matches!(drawn.when, When::Met(_)))
 }
 
 /// The mouse goes on what `mesh` is of; whether that is a thing with words.
 #[cfg(test)]
 pub(crate) fn point_at(world: &mut World, mesh: Entity) -> bool {
-    let thing = (world.get::<Drawn>(mesh)).and_then(|drawn| drawn.of.clone());
+    let is_piece = world.get::<section::Piece>(mesh).is_some();
+    let body = world.get::<ChildOf>(mesh).filter(|_| is_piece);
+    let body = body.map_or(mesh, ChildOf::parent);
+    let thing = (world.get::<Drawn>(body)).and_then(|drawn| drawn.of.clone());
     let told = thing.is_some();
     world.insert_resource(pointing::Pointed(thing));
     told
@@ -183,6 +268,47 @@ pub(crate) fn cut_to(world: &mut World, depth: f32) {
     let mut opening = world.resource_mut::<Opening>();
     opening.off.clear();
     opening.section.depth = depth;
+}
+
+/// Of each body that the section has taken something of, what is drawn of it.
+#[cfg(test)]
+pub(crate) fn cuts(world: &mut World) -> HashMap<Entity, Vec<AssetId<Mesh>>> {
+    let mut bodies = world.query::<(Entity, &section::Cut)>();
+    let drawn = |&piece: &Entity| world.get::<Mesh3d>(piece).expect("it is drawn").id();
+    (bodies.iter(world))
+        .map(|(body, cut)| (body, cut.pieces.iter().map(drawn).collect()))
+        .collect()
+}
+
+/// Open the card of the part of `kind` that `body` is of, if that is armour, of which the section at its end leaves
+/// nothing: it goes as far as armour and running gear reach. Whether it is.
+#[cfg(test)]
+pub(crate) fn open_card(world: &mut World, kind: &Kind, body: Entity) -> bool {
+    let drawn = world.get::<Drawn>(body).expect("it is drawn");
+    let is_armour = (drawn.part(kind)).is_some_and(|part| part.layers.contains(&Layer::Armour));
+    let of = drawn.of.as_ref().filter(|_| is_armour);
+    let Some(part) = of.map(|thing| thing.spot.part.clone()) else {
+        return false;
+    };
+    world.insert_resource(card::Open::at(part));
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn has_card(world: &World) -> bool {
+    world.resource::<card::Open>().part().is_some()
+}
+
+/// Whether the next cut is still being made.
+#[cfg(test)]
+pub(crate) fn is_cutting(world: &World) -> bool {
+    world.resource::<section::Cutting>().is_on()
+}
+
+/// Where the section goes through the world.
+#[cfg(test)]
+pub(crate) fn cut_plane(world: &World) -> Option<impl PartialEq + std::fmt::Debug + use<>> {
+    world.resource::<section::Plane>().by
 }
 
 /// Turn the turret `traverse` degrees to the left and the gun `elevation` up.
@@ -271,26 +397,31 @@ fn take_up_belt(
     commands.entity(add.entity).insert(Drawn { of, when });
 }
 
+/// The pieces of the other views show in a tank that is hidden: it draws more than what a player can point at.
 fn show(
-    opening: Res<Opening>,
-    tanks: Query<&Kind, With<Viewed>>,
+    (view, opening): (Res<View>, Res<Opening>),
+    mut tanks: Query<(&Kind, &mut Visibility), (With<Viewed>, Without<Drawn>)>,
     mut drawn: Query<(&Drawn, &mut Visibility)>,
 ) {
-    let Some(kind) = tanks.iter().next() else {
+    let Some((kind, mut tank)) = tanks.iter_mut().next() else {
         return; // It has just gone, and its meshes with it.
     };
+    tank.set_if_neq(match *view {
+        View::Tank => Visibility::Inherited,
+        View::Armour | View::Damage => Visibility::Hidden,
+    });
     for (drawn, mut visibility) in &mut drawn {
-        let its_time = match drawn.when {
-            When::Always => true,
-            When::Closed => !opening.is_open(),
-            When::Opened => opening.is_open(),
+        let in_layers =
+            |its_time: bool| its_time && (drawn.part(kind)).is_none_or(|part| opening.shows(part));
+        let in_row = |row: Row| *view == row.view() && opening.has(row);
+        let (there, shown) = match drawn.when {
+            When::Always => (in_layers(true), Visibility::Inherited),
+            When::Closed => (in_layers(!opening.is_open()), Visibility::Inherited),
+            When::Opened => (in_layers(opening.is_open()), Visibility::Inherited),
+            When::Bare(class) => (in_row(Row::Armour(class)), Visibility::Visible),
+            When::Met(block) => (in_row(Row::Damage(block)), Visibility::Visible),
         };
-        let there = its_time && (drawn.part(kind)).is_none_or(|part| opening.shows(part));
-        visibility.set_if_neq(if there {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        visibility.set_if_neq(if there { shown } else { Visibility::Hidden });
     }
 }
 
@@ -303,7 +434,7 @@ mod tests {
     #[test]
     fn what_is_off_inside_does_not_bare_a_tank() {
         let without = |layer| Opening {
-            off: BTreeSet::from([layer]),
+            off: BTreeSet::from([Row::Layer(layer)]),
             ..default()
         };
         let crew = without(Layer::Crew);

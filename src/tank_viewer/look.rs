@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use bevy::prelude::*;
 use serde::Deserialize;
 
-use crate::checked::{Positive, Positives, Share};
+use crate::checked::{Positive, Positives, Share, Toward};
 use crate::kind::words::{Layer, legible};
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::substances::SubstanceRegistry;
@@ -33,15 +33,18 @@ pub(super) struct ViewerLook {
     pub(super) ground: Sourced<Srgb>,
     pub(super) quiet: Sourced<Srgb>,
     pub(super) line: Sourced<Srgb>,
+    pub(super) views: ViewsLook,
     pub(super) tip: TipLook,
     pub(super) panel: PanelLook,
     pub(super) section: SectionLook,
+    pub(super) damage: DamageLook,
     pub(super) moving: MovingLook,
     pub(super) card: CardLook,
 }
 
 impl ViewerLook {
-    /// Refuses a layer in two rows, a name the font cannot draw and a face for a material nothing is drawn in.
+    /// Refuses a layer in two rows, a name the font cannot draw, a face for a material nothing is drawn in and a
+    /// glass for one no volume is of.
     /// That no part is in a layer without a row is held against each tank (`super::inside`).
     fn checked(self) -> Result<Self, String> {
         let layers = &self.panel.layers;
@@ -56,25 +59,38 @@ impl ViewerLook {
         if let Some((name, _)) = self.section.faces.iter().find(|(name, _)| !drawn(name)) {
             return Err(format!("section.faces: nothing is drawn in {name:?}"));
         }
+        let worn = |name: &str| materials.hard(name).is_ok();
+        if let Some((name, _)) = self.damage.others.iter().find(|(name, _)| !worn(name)) {
+            return Err(format!("damage.others: no volume is of {name:?}"));
+        }
         Ok(self)
     }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ViewsLook {
+    pub(super) gap_px: Sourced<Positive>,
+    pub(super) under_px: Sourced<Positive>,
+    pub(super) padding_px: Sourced<Positive>,
+    pub(super) side_padding_px: Sourced<Positives>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct TipLook {
-    pub(super) ground_share: Sourced<Share>,
     pub(super) padding_px: Sourced<Positives>,
     pub(super) name_px: Sourced<Positive>,
     pub(super) line_px: Sourced<Positive>,
     pub(super) off_mouse_px: Sourced<Positives>,
     pub(super) edge_px: Sourced<Positive>,
+    pub(super) widest_px: Sourced<Positive>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PanelLook {
-    /// From the outside in.
+    /// Of the tank as it is drawn, from the outside in.
     pub(super) layers: Vec<(Layer, String)>,
     pub(super) ground_share: Sourced<Share>,
     pub(super) width_px: Sourced<Positive>,
@@ -96,21 +112,39 @@ pub(super) struct PanelLook {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SectionLook {
-    face: Sourced<Srgb>,
-    faces: Vec<(String, Sourced<Srgb>)>,
+    pub(super) face: Sourced<Srgb>,
+    /// Of what is no steel. Where bodies of two materials share a place the later one's face shows.
+    pub(super) faces: Vec<(String, Sourced<Srgb>)>,
     pub(super) lines_per_metre: Sourced<Positive>,
-    line_width: Sourced<Share>,
+    pub(super) line_width: Sourced<Share>,
     pub(super) lines_share: Sourced<Share>,
 }
 
-impl SectionLook {
-    /// [`crate::tank_cut::TankCut::face`] of what is of `material`.
-    pub(super) fn face(&self, material: Option<&str>) -> Vec4 {
-        let own = (self.faces.iter()).find(|(of, _)| Some(&**of) == material);
-        let face = own.map_or(self.face.0, |(_, face)| face.0);
-        let face = colour(face, 1.0).to_linear().to_vec3();
-        face.extend(self.line_width.0.0)
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DamageLook {
+    pub(super) armour: Sourced<Srgb>,
+    /// Of what is no steel, by its row in `materials.ron`.
+    pub(super) others: Vec<(String, Sourced<Srgb>)>,
+    pub(super) behind: Sourced<Share>,
+    pub(super) square_on: Sourced<Share>,
+    pub(super) edges: Sourced<Share>,
+    pub(super) edges_narrow: Sourced<Positive>,
+    pub(super) upright: Sourced<Share>,
+    pub(super) module: Sourced<Srgb>,
+    pub(super) crew: Sourced<Srgb>,
+    pub(super) shell: Sourced<Srgb>,
+    pub(super) light_from: Sourced<Toward>,
+    pub(super) gone: Sourced<Srgb>,
+    pub(super) gone_line: Sourced<Srgb>,
+    pub(super) line_px: Sourced<Positive>,
+    pub(super) out: Sourced<Srgb>,
+    pub(super) hatch_px: Sourced<Positive>,
+    pub(super) hatch_share: Sourced<Share>,
+    pub(super) crew_pale: Sourced<Srgb>,
+    pub(super) crew_pale_from: Sourced<Share>,
+    pub(super) crew_out: Sourced<Srgb>,
+    pub(super) fields_keep: Sourced<Share>,
 }
 
 #[derive(Deserialize)]

@@ -54,9 +54,8 @@
 //!   `ui` hides every UI node, which removes the UI's extraction and drawing but not its layout
 //!   (`scripts/perf/run-night-battery.sh`). An unknown name refuses startup, so a typo cannot read as a
 //!   free feature. Never part of a shipped measurement: the picture changes.
-//!   `inset_half`, `inset_masks`, `inset_bloom` price the pen cam corner's parts while it shows
-//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size (the mask views follow,
-//!   keyed by size), no mask cameras, no bloom on its camera.
+//!   `inset_half`, `inset_bloom` price the pen cam corner's parts while it shows
+//!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size, no bloom on its camera.
 //!   `terrain_patches`, `terrain_furrows`, `terrain_churned`, `terrain_wet` and `terrain_snow` each take one
 //!   of the laws of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
 //!   everywhere, whatever the mask paints, all through shader defs on the terrain material
@@ -113,10 +112,8 @@ pub(crate) struct Ablate {
     terrain_casters: bool,
     construction_casters: bool,
     tank_casters: bool,
-    /// The pen cam inset's target at half size, its masks with it.
+    /// The pen cam inset's target at half size.
     pub(crate) inset_half: bool,
-    /// No mask cameras for the pen cam inset.
-    pub(crate) inset_masks: bool,
     inset_bloom: bool,
     /// The terrain material's shader-def levers; read when `world` builds the material.
     pub(crate) terrain: TerrainAblate,
@@ -125,7 +122,7 @@ pub(crate) struct Ablate {
 }
 
 /// The names `SPIKE_ABLATE` takes, each with what it changes.
-static LEVERS: [(&str, fn(&mut Ablate)); 18] = [
+static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
     ("bloom", |ablate| ablate.bloom = true),
     ("env_light", |ablate| ablate.env_light = true),
     ("depth_prepass", |ablate| ablate.depth_prepass = true),
@@ -136,7 +133,6 @@ static LEVERS: [(&str, fn(&mut Ablate)); 18] = [
     }),
     ("tank-casters", |ablate| ablate.tank_casters = true),
     ("inset_half", |ablate| ablate.inset_half = true),
-    ("inset_masks", |ablate| ablate.inset_masks = true),
     ("inset_bloom", |ablate| ablate.inset_bloom = true),
     ("terrain_patches", |ablate| ablate.terrain.patches = true),
     ("terrain_furrows", |ablate| ablate.terrain.furrows = true),

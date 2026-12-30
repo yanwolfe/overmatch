@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "d21ec8cda55aaa4edd12bc2aa861e818433e4aff",
-    sha256: "9051b7765114dbd30bec6ca0bdc2cdb87ad85e50b31574f2d742716efc787d4b",
+    commit: "f920b57dc1411266ab2e2305205bede2ef236884",
+    sha256: "f6fddca8850d9b473a0f8bf35034d828b826e220bf06c46f36eac8ef43892d9c",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -356,6 +356,174 @@
         // A turret setting out, and halting.
         traverse_knock: (file: "halt", takes: 3, from: [
             Sonniss("WR_INT_Turret_Movements_Short_Troop_Area_POV_Mono"),
+        ]),
+        // Masonry struck, or landing, by how much of it: a brick, a lump, a piece of wall, a whole wall.
+        brick_small: (file: "brick_small", takes: 10, from: [
+            Sonniss("Rock_Hit_and_Bounce_Dirt_RBDII_06"),
+            Sonniss("brick_impact_debris_02"),
+            Sonniss("Debris_Brick_RBD_02"),
+            Sonniss("Brick_bricks_shuffle_impact_several_many_moving_laying_cement_hit_fall_10"),
+            Sonniss("PM_RI_Source_53_Rocks_Impact_Hit_Single_Stone"),
+            Sonniss("Tatak_ROCKS_Single_Rock_Impact_on_Stones"),
+            Sonniss("Drop_Rock_On_Rock_Debris_RBD_03"),
+            Sonniss("044315_-_Lay_Brick_15"),
+        ]),
+        brick_middle: (file: "brick_middle", takes: 9, from: [
+            Sonniss("PM_SB_SOURCE_16_Impact_brick_rock_dirt_gravel_single_hit"),
+            Sonniss("PM_SB_SOURCE_61_Impact_brick_rock_dirt_gravel_single_hit"),
+            Sonniss("PM_RI_Source_53_Rocks_Impact_Hit_Single_Stone"),
+            Sonniss("boulder_impact_on_stones_14"),
+            Sonniss("rock_impact_medium_26"),
+            Sonniss("Drop_Rock_On_Rock_Debris_RBD_03"),
+            Sonniss("Smash_Rock_On_Debris_RBD_04"),
+            Sonniss("Collapsed_Stone_House_-_Rock_Single_Large_Impacts_-_1_Meter._Rock,Large,Impact,Single,Land,Various_04"),
+        ]),
+        brick_large: (file: "brick_large", takes: 9, from: [
+            Sonniss("Collapsed_Stone_House_-_Rock_Single_Large_Impacts_-_1_Meter._Rock,Large,Impact,Single,Land,Various_04"),
+            Sonniss("PM_SB_DESIGNED_IMPACT_116_Impact_brick_rock_dirt_gravel_designed_multi_LFE"),
+            Sonniss("PM_SB_DESIGNED_IMPACT_48_Impact_brick_rock_dirt_gravel_designed_multi_LFE"),
+            Sonniss("soil_and_dirt_debris_heavy_13"),
+            Sonniss("Eradicated_Tree_-_Stones_Large_Impacts_Debris_-_1_Meter._Debris,Stones,Soil,Impact,Rock,Impact,Fall,Various_04"),
+        ]),
+        brick_wall: (file: "brick_wall", takes: 5, from: [
+            Sonniss("rock_tumble_down_debris_long_06"),
+            Sonniss("rockslide_02"),
+            Sonniss("dirt_collapse_05"),
+            Sonniss("Bluezone_BC0271_debris_falling_rock_dust_002"),
+            Sonniss("Tatak_ROCKS_Falling_Heavy_Dusty_Debris"),
+        ]),
+        // Timber that breaks, creaks, and is struck.
+        timber_crack: (file: "timber_crack", takes: 8, from: [
+            Sonniss("wood_breaking_cracking_snapping_breaking_peeling_bones_break_snap_crack_13"),
+            Sonniss("Destruction_Wooden_2"),
+            Sonniss("Impacts_Soft_-_Short,_Crack"),
+            Sonniss("Small_Wood_Pile,_Smash"),
+            Sonniss("BROKEN_-_DESIGNED_-_WOOD_Break_Small"),
+        ]),
+        timber_creak: (file: "timber_creak", takes: 4, from: [
+            Sonniss("Bluezone_BC0254_wood_creaking_tree_005"),
+            Sonniss("Bluezone_BC0269_creature_wood_texture_crack_heavy_rumble_006"),
+        ]),
+        timber_small: (file: "timber_small", takes: 6, from: [
+            Sonniss("Drop_Soft_-_Single_Plank,_Drop_02"),
+            Sonniss("Dropping_WoodPile_79"),
+            Sonniss("Dropping_WoodPanel_Multi_6"),
+            Sonniss("impact_wood_debris_fall_hit_02"),
+            Sonniss("Impacts_Hard_-_Short_Wobbly_Tail_01"),
+            Sonniss("Bluezone_BC0254_wood_falling_log_002_006"),
+        ]),
+        timber_middle: (file: "timber_middle", takes: 8, from: [
+            Sonniss("BeechPlank_3x27x100cm_EndDropped30cmOntoMDF_SureSM57_Close"),
+            Sonniss("PineBlock_8x22x100cm_FaceDropped100cmOntoMDF_BeyerdynamicTG137c_Medium"),
+        ]),
+        timber_large: (file: "timber_large", takes: 7, from: [
+            Sonniss("BROKEN_-_CK_-_BEAM_Wood_Ceiling_Drop_On_Concrete"),
+            Sonniss("WoodenFence_Thud_Multi_1"),
+        ]),
+        // A green tree: its trunk's first crack, how it tears and cracks on, how it lands and its crown with it; a branch.
+        trunk_crack: (file: "trunk_crack", takes: 6, from: [
+            Sonniss("tree_falling_04"),
+            Sonniss("tree_bark_rotten_rip_03"),
+            Sonniss("Bluezone_BC0254_wood_crushing_branches_001_001"),
+            Sonniss("tree_dead_tree_limb_impact_05"),
+        ]),
+        trunk_tears: (file: "trunk_tears", takes: 3, from: [
+            Sonniss("tree_falling_04"),
+        ]),
+        trunk_cracks_on: (file: "trunk_cracks_on", takes: 16, from: [
+            Sonniss("tree_falling_04"),
+            Sonniss("tree_dead_tree_limb_impact_05"),
+            Sonniss("BROKEN_-_DESIGNED_-_WOOD_Break_Small"),
+        ]),
+        trunk: (file: "trunk", takes: 4, from: [
+            Sonniss("tree_falling_04"),
+            Sonniss("Woodshed_-_Rock_and_Wood_Large_Impacts_-_1_Meter._Rock,Wood,Large,Impact,Roll,Various_02"),
+            Sonniss("BROKEN_-_CK_-_BEAM_Wood_Ceiling_Drop_On_Concrete"),
+        ]),
+        crown_lands: (file: "crown_lands", takes: 5, from: [
+            Sonniss("tree_falling_04"),
+            Sonniss("RUSTLE_Studio_performed_green_leaves_twigs_brush_moves.LR"),
+            Sonniss("Bluezone_BC0254_wood_crushing_branches_001_001"),
+        ]),
+        branch_small: (file: "branch_small", takes: 14, from: [
+            CC0(766034),
+            CC0(766038),
+            CC0(766032),
+        ]),
+        branch_large: (file: "branch_large", takes: 9, from: [
+            CC0(636855),
+        ]),
+        // What a blow brings with it: the ground, the weight, the tank's hull and its steel.
+        on_earth: (file: "on_earth", takes: 7, from: [
+            Sonniss("Multiple_Rock_Hit_Dirt_RBDII_07"),
+            Sonniss("Rock_Hit_and_Bounce_Dirt_RBDII_06"),
+            Sonniss("soil_and_dirt_debris_heavy_13"),
+        ]),
+        weight_lands: (file: "weight", takes: 7, from: [
+            Sonniss("PM_RI_Source_92_Rocks_Impact_Hit_Single_Stone"),
+            Sonniss("Woodshed_-_Rock_and_Wood_Large_Impacts_-_1_Meter._Rock,Wood,Large,Impact,Roll,Various_02"),
+            Sonniss("soil_and_dirt_debris_heavy_13"),
+            Sonniss("Collapsed_Stone_House_-_Rock_Single_Large_Impacts_-_1_Meter._Rock,Large,Impact,Single,Land,Various_04"),
+            Sonniss("Eradicated_Tree_-_Stones_Large_Impacts_Debris_-_1_Meter._Debris,Stones,Soil,Impact,Rock,Impact,Fall,Various_04"),
+        ]),
+        hull_thud: (file: "hull_thud", takes: 4, from: [
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("Cromwell_t9_Var_SFX_Loaders_Hatch_XY_RSM191"),
+        ]),
+        hull_clank: (file: "hull_clank", takes: 5, from: [
+            Sonniss("Cromwell_t9_Var_SFX_Loaders_Hatch_XY_RSM191"),
+            Sonniss("tiger_ii_t29_var_sfx_hatch_close_slam_and_open_tracking_MKH60"),
+            Sonniss("SKOT_t23_Var_SFX_Tail_Door_Close_MKH8060"),
+            Sonniss("Metal_Plate_Hit_02_06"),
+        ]),
+        // What goes on, each a loop: dragged, falling small, under belts, a tree on the ground and in the air, and what scrapes along a hull.
+        masonry_dragged: (file: "masonry_dragged", takes: 1, from: [
+            Sonniss("Tatak_ROCKS_Rock_Roll_Movement"),
+        ]),
+        timber_dragged: (file: "timber_dragged", takes: 1, from: [
+            Sonniss("Bluezone_BC0269_creature_wood_texture_crack_heavy_rumble_006"),
+            Sonniss("tree_bark_rotten_rip_03"),
+            Sonniss("Destruction_Wooden_2"),
+            Sonniss("wood_breaking_cracking_snapping_breaking_peeling_bones_break_snap_crack_13"),
+            Sonniss("Bluezone_BC0254_wood_crushing_branches_001_001"),
+        ]),
+        rubble_light: (file: "rubble_light", takes: 2, from: [
+            Sonniss("Tatak_ROCKS_Pebbles_Dust_Tumbling_Rolling_Debris"),
+            Sonniss("Scree_Rock_RBD_06"),
+        ]),
+        rubble_heavy: (file: "rubble_heavy", takes: 2, from: [
+            Sonniss("Tatak_ROCKS_Falling_Heavy_Dusty_Debris"),
+            Sonniss("rock_tumble_down_debris_long_06"),
+        ]),
+        crumble: (file: "crumble", takes: 1, from: [
+            Sonniss("Crumbling_Rock_Slide_RBDII_07"),
+        ]),
+        twigs: (file: "twigs", takes: 2, from: [
+            CC0(569472),
+            CC0(569480),
+            CC0(569477),
+            CC0(569482),
+            CC0(569470),
+        ]),
+        bark: (file: "bark", takes: 2, from: [
+            Sonniss("HeavyWood_Sliding_on_ForestFloor_01_04"),
+            Sonniss("Body_Drag_on_FarmLane_02_06"),
+            Sonniss("LargeWoodenObject_Sliding_01_04"),
+        ]),
+        crackle: (file: "crackle", takes: 1, from: [
+            CC0(437362),
+        ]),
+        crown: (file: "crown", takes: 1, from: [
+            Sonniss("RUSTLE_Studio_performed_green_leaves_twigs_brush_moves.LR"),
+        ]),
+        foliage: (file: "foliage", takes: 1, from: [
+            Sonniss("RUSTLE_Outdoor_bush_green_foliage_susurrate_LOOP.LR"),
+        ]),
+        hull_on_masonry: (file: "hull_masonry", takes: 1, from: [
+            Sonniss("Metal_Scrape_Medium_Harsh_NT4_Fienup_002"),
+        ]),
+        hull_on_timber: (file: "hull_timber", takes: 1, from: [
+            CC0(469024),
         ]),
     ),
 )

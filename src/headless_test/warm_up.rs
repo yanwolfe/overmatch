@@ -1,7 +1,7 @@
 //! What a match draws against what the warm-up drew before it ([`crate::warm_up`]).
 
 use std::any::type_name;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 
@@ -19,18 +19,20 @@ use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction::view::joinery::GlassMaterial;
 use crate::construction_surface::ConstructionMaterial;
+use crate::damage_cam::Stance;
 use crate::garage::{RainMaterial, ShadeMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
 use crate::grass::TuftMaterial;
 use crate::kind::{Look, Looks};
 use crate::ponds::PondMaterial;
-use crate::render_policy::{self, CameraProfile, LightProfile};
+use crate::render_policy::{self, CameraProfile, LightProfile, VisualScope};
+use crate::scene_depth::MainPassDepth;
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
-use crate::tank_cut::CutMaterial;
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_surface::coat::Coats;
+use crate::tank_viewer::{CutHull, CutPlane, DrawnAsMet, Glass, PartLook, Standing};
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
@@ -52,7 +54,7 @@ where
 }
 
 /// The materials the game's worlds draw with, each of which this module's battle must show.
-const MATERIALS: [Known; 9] = [
+const MATERIALS: [Known; 11] = [
     known::<StandardMaterial>(),
     known::<TankSurfaceMaterial>(),
     known::<BeltMaterial>(),
@@ -62,14 +64,16 @@ const MATERIALS: [Known; 9] = [
     known::<VfxBillboardMaterial>(),
     known::<VfxTrailMaterial>(),
     known::<MarkMaterial>(),
+    // The game's damage model, of a tank in X and on the Garage's stand.
+    known::<Glass>(),
+    known::<PartLook>(),
 ];
 
 /// What it does not draw, each of which its own test must show: the Garage's (`garage::room_tests`), and the
 /// ponds' and the straw's (`ponds::tests`, `grass::tests`), which not every map has.
-const ELSEWHERE: [Known; 6] = [
+const ELSEWHERE: [Known; 5] = [
     known::<YardMaterial>(),
     known::<RainMaterial>(),
-    known::<CutMaterial>(),
     known::<ShadeMaterial>(),
     known::<PondMaterial>(),
     known::<TuftMaterial>(),
@@ -211,6 +215,7 @@ pub(crate) fn drawn_battle() -> App {
             crate::track::view_plugin,
             crate::vfx::plugin,
             crate::damage_cam::pen_cam::materials,
+            crate::sight::body_plugin,
             warm_up::glbs::plugin,
         ))
         .insert_resource(Lineup::of_every_shipped_kind());
@@ -328,6 +333,7 @@ fn fire_every_round(app: &mut App) {
 /// the Garage draw, which are held against their specimens beside them, and the optic's glass, UI nodes.
 #[test]
 fn a_battle_draws_nothing_the_warm_up_lacks() {
+    use Standing::{Out, Reduced, Whole};
     let _lease = BOOT_LEASE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -396,6 +402,9 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         if tick == settled {
             fire_every_round(&mut app);
         }
+        if tick == settled + crate::sim_tick::seconds(1) / 2 {
+            draw_as_met(app.world_mut(), &[Whole, Reduced(0.5), Out]);
+        }
         app.update();
         let world = app.world_mut();
         for (mesh, asked) in shown(world, camera) {
@@ -426,6 +435,180 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
                 .any(|asked| asked.pipeline.material == material),
             "this battle drew no {material}, so it holds nothing about it"
         );
+    }
+}
+
+/// The game's damage model: draw each tank as its own, its components and shells standing as each of
+/// `standings` in turn. The tanks.
+fn draw_as_met(world: &mut World, standings: &[Standing]) -> Vec<(Entity, Kind)> {
+    let tanks: Vec<(Entity, Kind)> = world
+        .query_filtered::<(Entity, &Kind), With<Tank>>()
+        .iter(world)
+        .map(|(tank, kind)| (tank, kind.share()))
+        .collect();
+    for (tank, kind) in &tanks {
+        let volumes = kind.sheet().volumes.iter();
+        let components = volumes.filter(|(_, volume)| volume.component().is_some());
+        let shells = kind
+            .body()
+            .stowed()
+            .shells()
+            .iter()
+            .map(|shell| &shell.name);
+        let names = components.map(|(name, _)| name).chain(shells).cloned();
+        let met = DrawnAsMet {
+            standings: names.zip(standings.iter().copied().cycle()).collect(),
+            scope: VisualScope::WORLD_EFFECT,
+            cut: None,
+        };
+        world.entity_mut(*tank).insert(met);
+    }
+    tanks
+}
+
+/// X DRAWS A TANK AS WHAT A ROUND MEETS OF IT, the game's damage model, and nothing of its own model: every
+/// component and shell stands on the tank, one that has none of its shells left shows none, and the
+/// shadow is the tank's own. The player judges by it what a hit can reach. With X off the tank is as
+/// it was. Mutants: a volume that no piece draws; the tank's own plate left over its parts; a piece
+/// that casts too; a piece left behind.
+#[test]
+fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
+    let _lease = BOOT_LEASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = drawn_battle();
+    load(&mut app);
+    // Every mesh of `tank` that the player's view draws, with its material and whether it casts.
+    let seen = |app: &mut App, tank: Entity| -> Vec<(Entity, String, bool)> {
+        let world = app.world_mut();
+        let camera = world
+            .query_filtered::<Entity, With<PlayerView>>()
+            .single(world)
+            .expect("one player's view");
+        let nodes: HashSet<Entity> = under(world, tank).into_iter().collect();
+        let mut seen: Vec<_> = shown(world, camera)
+            .into_iter()
+            .filter(|(mesh, asked)| nodes.contains(mesh) && asked.seen)
+            .map(|(mesh, _)| {
+                let material = worn(world, mesh).expect("a shown mesh wears one");
+                (mesh, material, render_policy::casts_shadow(world, mesh))
+            })
+            .collect();
+        seen.sort_unstable();
+        seen
+    };
+    let world = app.world_mut();
+    let tanks: Vec<Entity> = world
+        .query_filtered::<Entity, With<Tank>>()
+        .iter(world)
+        .collect();
+    let before: HashMap<Entity, _> = (tanks.into_iter())
+        .map(|tank| (tank, seen(&mut app, tank)))
+        .collect();
+    let tanks = draw_as_met(app.world_mut(), &[Standing::Whole]);
+    app.update();
+    for (tank, kind) in &tanks {
+        let (id, shells) = (kind.id(), kind.body().stowed().shells());
+        // Each volume by its bodies, a body of armour in its three layers.
+        let geometry = kind.body().geometry();
+        let (mut glass, mut parts) = (0, 0);
+        for &node in &geometry.ballistic_volumes {
+            let node = &geometry.nodes[node];
+            let (_, volume) = (kind.sheet().volume_on(&node.name)).expect("a volume");
+            match volume.component() {
+                Some(_) => parts += node.primitives.len(),
+                None => glass += 3 * node.primitives.len(),
+            }
+        }
+        assert!(parts > 0 && glass > 0, "{id}: fixture data");
+        for lying in [shells.len(), 0] {
+            if lying == 0 {
+                let mut tank = app.world_mut().entity_mut(*tank);
+                let mut met = tank.get::<DrawnAsMet>().expect("it is on").clone();
+                (met.standings).retain(|name, _| shells.iter().all(|shell| shell.name != *name));
+                tank.insert(met);
+                app.update();
+            }
+            let drawn = seen(&mut app, *tank);
+            let of = |material: &str| {
+                let worn = drawn.iter().filter(|(_, worn, _)| worn.contains(material));
+                worn.count()
+            };
+            let counts = (of("PartLook"), of("Glass"), drawn.len());
+            let whole = (parts + lying, glass, parts + lying + glass);
+            assert_eq!(counts, whole, "{id}, {lying} shells: {drawn:?}");
+            assert!(drawn.iter().all(|(_, _, casts)| !casts), "{id}");
+        }
+        app.world_mut().entity_mut(*tank).remove::<DrawnAsMet>();
+        app.update();
+        assert_eq!(seen(&mut app, *tank), before[tank], "{id}: as it was");
+    }
+}
+
+/// THE PICTURE OF A HIT DRAWS A CUT TANK AS THE CUT LEFT IT, the game's damage model, and draws nothing of
+/// it the warm-up lacks: its armour is none of the whole tank's, every component stands in it, and
+/// what the plane goes through shows its cut face. The player sees into the hull by it, and at a
+/// match's first hit without a freeze. The camera keeps the depth it has drawn, at which a field ends.
+/// Mutants: the whole armour over the cut one; no face; a specimen of the inset's gone.
+#[test]
+fn a_cut_tank_in_the_picture_of_a_hit_is_what_the_cut_left() {
+    let _lease = BOOT_LEASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = drawn_battle();
+    load(&mut app);
+    app.world_mut().spawn(Rig::fixture());
+    app.update();
+    let world = app.world_mut();
+    let (inset, _) = world
+        .query::<(Entity, &CameraProfile)>()
+        .iter(world)
+        .find(|(_, profile)| **profile == CameraProfile::PenCamInset)
+        .expect("the warm-up draws as the inset does");
+    assert!(world.entity(inset).contains::<MainPassDepth>());
+    let warm = warm(world, inset);
+    let tanks = draw_as_met(world, &[Standing::Whole]);
+    for (tank, kind) in &tanks {
+        let mut tank = world.entity_mut(*tank);
+        let mut met = tank.get::<DrawnAsMet>().expect("it is on").clone();
+        met.scope = VisualScope::PEN_CAM_STAGE;
+        let middle = CutPlane {
+            out: Vec3::X,
+            at: 0.1, // Fixture: through the hull, off its middle.
+        };
+        met.cut = Some(CutHull::begin(kind.share(), Stance::default(), middle));
+        tank.insert(met);
+    }
+    app.update();
+    let world = app.world_mut();
+    for (tank, kind) in &tanks {
+        let id = kind.id();
+        let components = world
+            .get::<DrawnAsMet>(*tank)
+            .expect("it is on")
+            .standings
+            .len();
+        let nodes: HashSet<Entity> = under(world, *tank).into_iter().collect();
+        let (mut glass, mut parts, mut faces) = (0, 0, 0);
+        for (mesh, asked) in shown(world, inset) {
+            if !asked.seen || !nodes.contains(&mesh) {
+                continue;
+            }
+            let covered = warm.iter().any(|specimen| specimen.covers(&asked));
+            assert!(covered, "{id}: no specimen has {asked:?}");
+            let worn = worn(world, mesh).expect("a shown mesh wears one");
+            if worn.contains("Glass") {
+                let of = world.get::<Mesh3d>(mesh).expect("it is a mesh");
+                assert_eq!(of.0.path(), None, "{id}: armour of the whole tank");
+                glass += 1;
+            } else if worn.contains("PartLook") {
+                parts += 1;
+            } else {
+                faces += 1;
+            }
+        }
+        assert!(glass > 0 && faces > 0, "{id}: {glass} glass, {faces} faces");
+        assert!(parts >= components, "{id}: {parts} of {components}");
     }
 }
 

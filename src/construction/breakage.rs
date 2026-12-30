@@ -2584,6 +2584,39 @@ fn holes_of(
     channels.chain(dishes).collect()
 }
 
+impl Hole {
+    /// What a round crushed of `block`, whose chunk's centroid is `centroid`: the middle of it, and how
+    /// much, m³. It is [`holes_of`] read backwards, to the millimetre a hole is kept to. `None` of a
+    /// blast's dish: that matter was thrown out whole.
+    #[cfg_attr(
+        not(feature = "audio"),
+        expect(dead_code, reason = "only the sound asks what a round spent")
+    )]
+    pub(crate) fn crushed(&self, centroid: Vec3, block: &Block) -> Option<(Vec3, f32)> {
+        if self.from == self.to {
+            return None;
+        }
+        let m = |mm: [i16; 3]| centroid + Vec3::from(mm.map(f32::from)) / 1000.0;
+        let (from, to) = (m(self.from), m(self.to));
+        // The ends lie past the faces ([`open_ends`]).
+        let (mut enters, mut leaves) = (0.0_f32, 1.0_f32);
+        for &(normal, offset) in &block.planes {
+            let (out, over) = (normal.dot(from) - offset, normal.dot(to - from));
+            if over < 0.0 {
+                enters = enters.max(-out / over);
+            } else if over > 0.0 {
+                leaves = leaves.min(-out / over);
+            }
+        }
+        let leaves = leaves.max(enters);
+        let radius = f32::from(self.radius) / 1000.0;
+        let long = (leaves - enters) * from.distance(to);
+        // Cut as wide as the narrower of a cylinder and a ball that hold it: the larger of the two.
+        let volume = std::f32::consts::PI * radius * radius * long.max(4.0 / 3.0 * radius);
+        Some((from.lerp(to, enters.midpoint(leaves)), volume))
+    }
+}
+
 /// Resolution: endpoints within a millimetre of a rounded hull face use the full along-face
 /// opening. This bounds the f32 baked-plane tolerance, never a material or hole-size choice.
 const ON_FACE_M: f32 = 1e-3;

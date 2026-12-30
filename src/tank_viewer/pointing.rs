@@ -10,15 +10,15 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shape::{Aabb3d, RayCast3d};
 use bevy::ui::{ComputedUiRenderTargetInfo, UiScale, UiTransform, Val2};
 
+use super::damage::Models;
 use super::inside::Racks;
 use super::look::{self, colour};
-use super::section::{Cut, Plane, Sectioned};
-use super::{Drawn, Thing, Viewed, card};
+use super::section::{Cut, Piece, Plane, Sectioned};
+use super::{Drawn, Thing, View, Viewed, armour, card};
 use crate::kind::Kind;
 use crate::render_policy::VisualScope;
 use crate::rounds::RoundRegistry;
 use crate::spec::Feed;
-use crate::tank_cut::{CutMaterial, Cuts, TankCut};
 use crate::terrain_shadow::TerrainShadow;
 use crate::track::belt_draw::{self, BeltMaterial};
 use crate::track::link_view::BeltFrames;
@@ -33,6 +33,8 @@ pub(crate) struct Sight(pub(crate) Option<Look>);
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Look {
     pub(crate) line: Ray3d,
+    /// Level, the way the eye faces: a line straight down has no way of its own.
+    pub(crate) ahead: Vec3,
     /// Where the mouse is, the window's logical pixels.
     pub(crate) mouse: Vec2,
 }
@@ -66,8 +68,8 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                point.run_if(resource_changed::<Sight>),
-                name.run_if(resource_changed::<Pointed>),
+                point.run_if(resource_changed::<Sight>.or_else(resource_changed::<View>)),
+                name.run_if(resource_changed::<Pointed>.or_else(resource_changed::<View>)),
                 follow,
             )
                 .chain()
@@ -78,25 +80,27 @@ pub(super) fn plugin(app: &mut App) {
             light.after(super::show).after(Sectioned).run_if(
                 (resource_changed::<Pointed>)
                     .or_else(resource_changed::<card::Open>)
-                    .or_else(resource_changed::<Plane>)
-                    .or_else(any_match_filter::<Or<(Added<Drawn>, Added<Cut>)>>),
+                    .or_else(any_match_filter::<Redrawn>),
             ),
         );
 }
 
+/// A body of the tank on view that has come, or is drawn as another mesh than in the last frame.
+type Redrawn = (With<Drawn>, Or<(Added<Drawn>, Added<Mesh3d>, Changed<Cut>)>);
+
 /// Finds what of the tank on view a line meets first.
 #[derive(SystemParam)]
-struct Cast<'w, 's> {
+pub(super) struct Cast<'w, 's> {
     meshes: MeshRayCast<'w, 's>,
     tanks: Query<'w, 's, &'static Kind, With<Viewed>>,
     plane: Res<'w, Plane>,
-    drawn: Query<'w, 's, (&'static Drawn, Has<Cut>), Without<BeltFrames>>,
+    drawn: Query<'w, 's, &'static Drawn>,
+    pieces: Query<'w, 's, (&'static ChildOf, &'static Piece)>,
     belts: Query<
         'w,
         's,
         (
             &'static Drawn,
-            Has<Cut>,
             &'static BeltFrames,
             &'static GlobalTransform,
             &'static InheritedVisibility,
@@ -106,39 +110,41 @@ struct Cast<'w, 's> {
 
 impl Cast<'_, '_> {
     fn first(&mut self, line: Ray3d) -> Option<Thing> {
-        let whole = self.of(false, line);
-        let cut = self.plane.0.and_then(|plane| {
-            let (from, to) = plane.leaves(line)?;
-            let (at, thing) = self.of(true, Ray3d::new(line.get_point(from), line.direction))?;
-            let at = from + at;
-            (at < to).then_some((at, thing))
-        });
-        let nearer = |(one, _): &(f32, _), (other, _): &(f32, _)| one.total_cmp(other);
-        (whole.into_iter().chain(cut)).min_by(nearer)?.1
-    }
-
-    /// What `line` meets first of what the section goes through, or of the rest, and how far along.
-    fn of(&mut self, cut: bool, line: Ray3d) -> Option<(f32, Option<Thing>)> {
         let kind = self.tanks.iter().next()?;
-        let asked = |mesh| self.drawn.get(mesh).is_ok_and(|(_, is_cut)| is_cut == cut);
+        // What is drawn of a cut body is the body.
+        let of = |mesh| {
+            let (body, is_face) = match self.pieces.get(mesh) {
+                Ok((body, piece)) => (body.parent(), *piece == Piece::Face),
+                Err(_) => (mesh, false),
+            };
+            let drawn = self.drawn.get(body).ok()?;
+            (is_face || !drawn.is_clear()).then_some(drawn)
+        };
+        let asked = |mesh| of(mesh).is_some();
         let settings = MeshRayCastSettings::default()
             .with_visibility(RayCastVisibility::Visible)
             .with_filter(&asked);
         let mesh = (self.meshes.cast_ray(line, &settings).first())
-            .map(|(mesh, hit)| (hit.distance, self.drawn.get(*mesh).expect("filtered").0));
+            .map(|(mesh, hit)| (hit.distance, of(*mesh).expect("filtered")));
+        let left = match self.plane.by {
+            Some(plane) => plane.leaves(line),
+            None => Some((0.0, f32::INFINITY)),
+        };
         let belts = (self.belts.iter())
-            .filter(|&(_, is_cut, .., visible)| is_cut == cut && visible.get())
-            .filter_map(|(drawn, _, frames, stands, _)| {
-                Some((on_belt(kind, frames, stands.affine(), line)?, drawn))
+            .filter(|(.., visible)| visible.get())
+            .filter_map(|(drawn, frames, stands, _)| {
+                let (from, to) = left?;
+                let line = Ray3d::new(line.get_point(from), line.direction);
+                let at = from + on_belt(kind, frames, stands.affine(), line)?;
+                (at < to).then_some((at, drawn))
             });
-        let (at, drawn) =
-            (belts.chain(mesh)).min_by(|(one, _), (other, _)| one.total_cmp(other))?;
-        Some((at, drawn.of.clone()))
+        let nearest = (belts.chain(mesh)).min_by(|(one, _), (other, _)| one.total_cmp(other));
+        nearest?.1.of.clone()
     }
 }
 
 /// How far along `line` it meets a shoe of a belt that stands at `stands`, by the box of the track's
-/// measures round each: the shoes are placed on the GPU, and no mesh lies there.
+/// measures round each: the shoes are placed on the GPU, and no mesh of theirs lies there.
 fn on_belt(kind: &Kind, frames: &BeltFrames, stands: Affine3A, line: Ray3d) -> Option<f32> {
     let shoe = &kind.running_gear().geometry().model;
     let half = Vec3::new(shoe.width, 0.0, shoe.pitch) / 2.0;
@@ -156,13 +162,23 @@ fn on_belt(kind: &Kind, frames: &BeltFrames, stands: Affine3A, line: Ray3d) -> O
     met.min_by(f32::total_cmp)
 }
 
-fn point(sight: Res<Sight>, mut cast: Cast, mut pointed: ResMut<Pointed>) {
-    let thing = sight.0.and_then(|look| cast.first(look.line));
-    pointed.set_if_neq(Pointed(thing));
+/// What the mouse is on. In the armour view the label reads it off the steel.
+pub(super) fn point(
+    (sight, view): (Res<Sight>, Res<View>),
+    mut cast: Cast,
+    mut pointed: ResMut<Pointed>,
+) {
+    if *view != View::Armour {
+        let thing = sight.0.and_then(|look| cast.first(look.line));
+        pointed.set_if_neq(Pointed(thing));
+    }
 }
 
-/// Open the card of what is clicked. A click past the tank leaves the open one.
-fn pick(pick: On<Pick>, mut cast: Cast, mut open: ResMut<card::Open>) {
+/// Open the card of what is clicked in the tank as it is drawn. A click past the tank leaves the open one.
+fn pick(pick: On<Pick>, view: Res<View>, mut cast: Cast, mut open: ResMut<card::Open>) {
+    if *view != View::Tank {
+        return;
+    }
     if let Some(thing) = cast.first(pick.0) {
         open.set_if_neq(card::Open::at(thing.spot.part));
     }
@@ -193,22 +209,20 @@ struct Lit;
 
 /// Light up the thing at the mouse, and the part whose card is open.
 fn light(
-    (pointed, open, plane, glow): (Res<Pointed>, Res<card::Open>, Res<Plane>, Res<Glow>),
-    drawn: Query<(
-        Entity,
-        &Drawn,
-        Has<Cut>,
+    (pointed, open, glow): (Res<Pointed>, Res<card::Open>, Res<Glow>),
+    drawn: Query<(Entity, &Drawn, Option<&Cut>)>,
+    meshes: Query<(
         &Mesh3d,
         Option<(&MeshTag, &Aabb, &MeshMaterial3d<BeltMaterial>)>,
     )>,
     lit: Query<Entity, With<Lit>>,
-    (mut belts, mut plain): (ResMut<Assets<BeltMaterial>>, ResMut<Assets<CutMaterial>>),
+    mut belts: ResMut<Assets<BeltMaterial>>,
     mut commands: Commands,
 ) {
     for lit in &lit {
         commands.entity(lit).despawn();
     }
-    for (entity, drawn, is_cut, mesh, belt) in &drawn {
+    for (body, drawn, cut) in &drawn {
         let Some(thing) = &drawn.of else {
             continue;
         };
@@ -219,61 +233,53 @@ fn light(
         } else {
             continue;
         };
-        let mut over = commands.spawn((
-            Lit,
-            mesh.clone(),
-            Transform::IDENTITY,
-            Visibility::Inherited,
-            VisualScope::GLOW,
-            ChildOf(entity),
-        ));
-        let (glowing, cut) = ([&glow.pointed, &glow.open][nth], plane.0.filter(|_| is_cut));
-        let Some((tag, bounds, worn)) = belt else {
-            match cut {
-                Some(cut) => over.insert(MeshMaterial3d(plain.add(glowing.cut_by(cut)))),
-                None => over.insert(MeshMaterial3d(glow.handles[nth].clone())),
+        for &entity in cut.map_or(std::slice::from_ref(&body), |cut| &cut.pieces) {
+            let (mesh, belt) = meshes.get(entity).expect("what is drawn has its mesh");
+            let mut over = commands.spawn((
+                Lit,
+                mesh.clone(),
+                Transform::IDENTITY,
+                Visibility::Inherited,
+                VisualScope::GLOW,
+                ChildOf(entity),
+            ));
+            let Some((tag, bounds, worn)) = belt else {
+                over.insert(MeshMaterial3d(glow.handles[nth].clone()));
+                continue;
             };
-            continue;
-        };
-        let worn = belts.get(&worn.0).expect("a belt holds its material");
-        let glowing = BeltMaterial {
-            base: glowing.clone(),
-            extension: worn.extension.clone(),
-        };
-        let glowing = match cut {
-            Some(cut) => glowing.cut_by(cut),
-            None => glowing,
-        };
-        let glowing = MeshMaterial3d(belts.add(glowing));
-        over.insert((glowing, tag.clone(), *bounds, NoAutoAabb));
+            let worn = belts.get(&worn.0).expect("a belt holds its material");
+            let glowing = BeltMaterial {
+                base: [&glow.pointed, &glow.open][nth].clone(),
+                extension: worn.extension.clone(),
+            };
+            let glowing = MeshMaterial3d(belts.add(glowing));
+            over.insert((glowing, tag.clone(), *bounds, NoAutoAabb));
+        }
     }
 }
 
-/// The glow over each layout of a tank's meshes, of its inside's and of its belts, whole and cut.
+/// The glow over each layout of a tank's meshes, of its inside's and of its belts.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
     (glow, terrain): (Res<Glow>, Res<TerrainShadow>),
     mut meshes: ResMut<Assets<Mesh>>,
-    (mut belts, mut plain): (ResMut<Assets<BeltMaterial>>, ResMut<Assets<CutMaterial>>),
+    mut belts: ResMut<Assets<BeltMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut commands: Commands,
 ) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
     let inside = meshes.add(super::inside::layout());
-    let cut = plain.add(glow.pointed.cut_by(TankCut::SPECIMEN));
-    for mesh in glbs.tank_layouts(&meshes).iter().chain([&inside]) {
+    let cut = super::section::layouts(&glbs, &mut meshes);
+    let whole = glbs.tank_layouts(&meshes);
+    for mesh in whole.iter().chain([&inside]).chain(&cut) {
         warm_up::show(&mut commands, group, mesh, &glow.handles[0]);
-        warm_up::show(&mut commands, group, mesh, &cut);
     }
     for (shoe, _) in glbs.shoes(&meshes) {
         let (belt, table) = belt_draw::specimen(&shoe, &mut buffers);
-        let belt = meshes.add(belt);
         let glowing = belt_draw::belt_material(&glow.pointed, table, &terrain);
-        let cut = glowing.cut_by(TankCut::SPECIMEN);
-        for glowing in [glowing, cut] {
-            warm_up::show(&mut commands, group, &belt, &belts.add(glowing));
-        }
+        let (belt, glowing) = (meshes.add(belt), belts.add(glowing));
+        warm_up::show(&mut commands, group, &belt, &glowing);
     }
 }
 
@@ -281,12 +287,14 @@ fn show_specimens(
 #[derive(Component)]
 struct Tip;
 
-/// The name's second line: what a shell's place is.
+/// What stands under the name.
 #[derive(Component)]
 struct TipLine;
 
-/// The name of what the mouse is on, beside it. The last child of the screen, so that it lies over the rest.
+/// The name of what the mouse is on, beside it, and the armour's label. The last of the screen's children, so
+/// that they lie over the rest.
 pub(crate) fn tip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+    armour::label(screen, fonts);
     let look = &look::get().tip;
     let padding = look.padding_px.0.0;
     screen
@@ -298,10 +306,11 @@ pub(crate) fn tip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 position_type: PositionType::Absolute,
                 left: Val::ZERO,
                 top: Val::ZERO,
+                max_width: Val::Px(look.widest_px.0.0),
                 padding: UiRect::axes(Val::Px(padding.x), Val::Px(padding.y)),
                 ..default()
             },
-            BackgroundColor(colour(look::get().ground.0, look.ground_share.0.0)),
+            BackgroundColor(colour(look::get().ground.0, 1.0)),
         ))
         .with_child((
             Pickable::IGNORE,
@@ -317,11 +326,11 @@ pub(crate) fn tip(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
         ));
 }
 
-/// Write the name of what is pointed at; for a shell, which it is and how long it takes from there.
+/// Write the name of what is pointed at, and under it what the view has to tell of it.
 fn name(
-    pointed: Res<Pointed>,
+    (pointed, view): (Res<Pointed>, Res<View>),
     tanks: Query<&Kind, With<Viewed>>,
-    racks: Racks,
+    (shells, damage): (Racks, Res<Models>),
     tips: Query<&Children, With<Tip>>,
     mut names: Query<&mut Text>,
     mut lines: Query<&mut TextSpan, With<TipLine>>,
@@ -329,16 +338,24 @@ fn name(
     let (Some(thing), Some(kind)) = (&pointed.0, tanks.iter().next()) else {
         return; // The name is away.
     };
-    let shell = thing.shell.and_then(|place| racks.shell(kind, place));
+    let shell = thing.shell.and_then(|place| shells.shell(kind, place));
     let (said, line) = match (shell, &kind.sheet().main_gun().feed) {
-        (Some((shell, group)), Feed::Shells { stowage, racks }) => {
+        (Some((shell, group)), Feed::Shells { stowage, racks, .. }) => {
             let name = (RoundRegistry::shipped().name(&stowage[shell].round))
                 .expect("the sheet's gate resolves every stowed round");
-            let secs = racks.groups()[group].load.secs();
-            (name, format!("\n{secs:.1} s to load from here"))
+            let line = if *view == View::Damage {
+                damage.shell(racks, group, shells.lying(kind, group))
+            } else {
+                format!("Load time {:.1} s", racks.groups()[group].load.secs())
+            };
+            (name, Some(line))
         }
-        _ => (&*kind.words().part(&thing.spot.part).name, String::new()),
+        _ => {
+            let line = (thing.volume.as_ref()).map(|node| damage.component(kind, node));
+            (&*kind.words().part(&thing.spot.part).name, line)
+        }
     };
+    let line = line.map_or_else(String::new, |line| format!("\n{line}"));
     for tip in &tips {
         for &child in tip {
             if let Ok(mut text) = names.get_mut(child) {
@@ -353,9 +370,21 @@ fn name(
     }
 }
 
-/// Keep the name beside the mouse.
+/// The name beside the mouse and what stands under it; `None` while it is away.
+#[cfg(test)]
+pub(crate) fn told(world: &mut World) -> Option<(String, String)> {
+    let mut tips = world.query_filtered::<(&Children, &Visibility), With<Tip>>();
+    let (tip, _) = (tips.iter(world)).find(|(_, there)| **there != Visibility::Hidden)?;
+    let name = world.get::<Text>(tip[0]).expect("it holds its name");
+    let name = name.0.clone();
+    let mut lines = world.query_filtered::<&TextSpan, With<TipLine>>();
+    let line = lines.iter(world).next().expect("its name has a line");
+    Some((name, line.trim().to_owned()))
+}
+
+/// Keep the name beside the mouse. Armour has its label there.
 fn follow(
-    (sight, pointed): (Res<Sight>, Res<Pointed>),
+    (sight, pointed, view): (Res<Sight>, Res<Pointed>, Res<View>),
     ui_scale: Res<UiScale>,
     mut tips: Query<
         (
@@ -371,7 +400,7 @@ fn follow(
     let look = &look::get().tip;
     let mouse = sight
         .0
-        .filter(|_| pointed.0.is_some())
+        .filter(|_| pointed.0.is_some() && *view != View::Armour)
         .map(|look| look.mouse);
     for (tip, screen, mut place, mut visibility) in &mut tips {
         let Some(mouse) = mouse else {
@@ -395,25 +424,25 @@ fn follow(
 }
 
 /// Where a label at the mouse finds its place, UI pixels.
-pub(crate) struct Beside {
-    pub(crate) mouse: Vec2,
+pub(super) struct Beside {
+    pub(super) mouse: Vec2,
     /// The label's own.
-    pub(crate) size: Vec2,
+    pub(super) size: Vec2,
     /// The window's lower right corner, less what lies over it there.
-    pub(crate) free: Vec2,
+    pub(super) free: Vec2,
     /// Between the mouse and the label.
-    pub(crate) off: Vec2,
+    pub(super) off: Vec2,
     /// Kept from the window's edges.
-    pub(crate) edge: f32,
+    pub(super) edge: f32,
     /// How much room to spare on the right it wants, once on the left, before it goes back.
-    pub(crate) steady: f32,
+    pub(super) steady: f32,
 }
 
 impl Beside {
     /// The label's upper left corner: right of the mouse and under it; on the left where there is no room
     /// on the right, until there is some to spare, so that it does not jump back and forth; and over the
     /// mouse where there is none under it.
-    pub(crate) fn stands(&self, on_the_left: &mut bool) -> Vec2 {
+    pub(super) fn stands(&self, on_the_left: &mut bool) -> Vec2 {
         let (after, before) = (self.mouse + self.off, self.mouse - self.off - self.size);
         let spare = self.free - self.edge - self.size - after;
         if spare.x < 0.0 {

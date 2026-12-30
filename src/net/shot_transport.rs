@@ -180,6 +180,7 @@ fn queue_path(
             ("stopped", Some(ordinal))
         }
         Some(crate::ballistics::path::PathImpact::Ground { .. }) => ("ground", None),
+        Some(crate::ballistics::path::PathImpact::Burst(_)) => ("burst", None),
         None => ("state", None),
     };
     crate::shot_trace::record(

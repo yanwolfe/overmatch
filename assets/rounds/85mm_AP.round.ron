@@ -1,18 +1,45 @@
 // Subject: the game's damage model and its view, game state only.
-// The BR-365, the T-34-85's armour-piercing tracer round, as a solid shot. The real one carries a
-// filler and an MD-5 fuze (T-34 manual, 1944, S-53 appendix, wio.ru/tank/manual/t34manual9-6.htm);
-// no page read gives the filler's mass, its cavity or the fuze's delay, so the burst is not authored.
+// The BR-365, the T-34-85's armour-piercing tracer round, with its MD-5 base fuze (T-34 manual, 1944,
+// S-53 appendix, wio.ru/tank/manual/t34manual9-6.htm). It bursts as the ring: the steel round its
+// cavity is driven, and the solid nose ahead of it flies on. DERIVED at load from the data below:
+// 3.69 kg of casing at 362 m/s, 242 kJ.
+// Its construction is from two examinations of the real shell: FMAM-2284, Picatinny Arsenal, 1953
+// (archive.org/details/DTIC_AD0017093), and the dimensioned section in DST-1160Z-029-94, fig. 2-44
+// (bulletpicker.com/pdf/DST-1160Z-029-94.pdf), "the section" below. The 0.164 kg of filler in web
+// tables fits neither.
 // The file's fields are `src/rounds.rs`'s module doc.
 (
     nose: None,
     penetrator: None,
-    burst: None,
-    fuze: None,
+    fuze: Some((
+        trigger: (SpendExit(arming_spend: 35.0), StandIn("the Pzgr. 39's fuze's; no source read gives the
+            plate that sets the MD-5 off")),
+        modes: [
+            (name: ("delay", Measured("FMAM-2284 section 3b: the fuze's flame passes through a delay
+                    charge")),
+                delay_s: (0.0015, StandIn("the Pzgr. 39's fuze's; no source read gives the MD-5's time"))),
+        ],
+        default_mode: ("delay", Derived("the fuze's one mode")),
+    )),
+    burst: Some((
+        core_substance: ("88mm_burst_core", StandIn("RDX, aluminium and wax, 72.2, 21.7 and 6.1 per cent
+            (FMAM-2284, laboratory report p. 3); the 88 mm shell's cyclonite with wax stands in until
+            the mixture has a row of sourced burst facts")),
+        core_mass: (0.068, Measured("0.15 lb weighed in one shell, FMAM-2284 section 2b; DST-1160Z-029-94
+            prints 0.07 kg")),
+        ahead_mass: (4.9, Derived("the section: an ogive 111.63 mm long and 84.84 mm across, then 50.73 mm
+            of cylinder up to the cavity, 162.36 mm behind the tip, at 7,800 kg/m3")),
+        ahead_width: (0.085, Derived("the section: the solid nose is as wide as the shell")),
+        base_mass: (0.54, Derived("the section: the 14.7 mm of tapering base behind the cavity, 0.42 kg,
+            and the fuze's 0.122 kg (0.27 lb, FMAM-2284 section 3d). Check: the parts drawn sum to 8.9 kg of
+            the 9.2")),
+        filler_setback: (0.207, Derived("the section: the middle of the cavity, 162.36 mm behind the tip
+            and 89.03 mm long")),
+    )),
     name: ("BR-365", Measured("T-34 manual, 1944, S-53 appendix, Ammunition
         (wio.ru/tank/manual/t34manual9-6.htm): the armour-piercing tracer round of the 85 mm tank gun")),
-    round_type: ("APCBC", StandIn("the manual says only armour-piercing with tracer, and the table has
-        no uncapped main-gun type, so the capped one stands in; settled by a sourced drawing of the
-        round's nose")),
+    round_type: ("AP_SHELL", Measured("FMAM-2284 section 2a: no armour-piercing cap; the section shows
+        one body up to its point")),
     core: ("GunSteel", Unknown("provisional material selection: a quenched-and-tempered alloy-steel
         body. The rigid regime reads no core fact. Settled by a sourced body-alloy specification")),
     mass: (9.2, Measured("T-34-85 service manual, 1949, p. 17 (archive.org/details/nikita_201905):

@@ -1885,8 +1885,8 @@ fn apply_settings(
     settings: Res<Settings>,
     shadow_controls: Option<Res<crate::render_cost::ShadowControls>>,
     mut shadow_map: ResMut<DirectionalLightShadowMap>,
-    // The pen cam's inset and masks keep their own (`CameraProfile::takes_player_settings`), since
-    // the masks must not multisample; so do the lights of its stage, which casts nothing.
+    // The pen cam's inset keeps its own (`CameraProfile::takes_player_settings`): a small picture
+    // of thin lines; so do the lights of its stage, which casts nothing.
     // `Bloom` is optional: `SPIKE_ABLATE=bloom` removes it (`render_cost`).
     mut cameras: Query<(&mut Msaa, Option<&mut Bloom>, Option<&CameraProfile>), With<Camera3d>>,
     mut lights: Query<(

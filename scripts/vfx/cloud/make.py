@@ -4,13 +4,13 @@
 # ///
 """The film of a cloud for the game's visual effects: simulates it, packs it and stamps it.
 
-    uv run scripts/vfx/cloud/make.py earth --browser <a headless Chrome>
+    uv run scripts/vfx/cloud/make.py <earth or wall> --browser <a headless Chrome>
 
-`<pour>.js` says what is poured in, `fluid.js` moves it on the graphics card and `film.html` runs both
-in a browser, unseen. Written to `assets/vfx/clouds/`: `<pour>.<picture>.ktx2`, `heaps.ktx2` (the lumps
-too fine for any film) and `<pour>.ron`, which says how the film lies in its pictures and holds the
-sha256 of each and of every script that made them. The game refuses a picture that differs; a test
-compares the scripts, so any change to one asks for the film anew.
+`<pour>.js` says what is poured in and thrown (`clods.js`), `fluid.js` moves it on the graphics card and
+`film.html` runs it all in a browser, unseen. Written to `assets/vfx/clouds/`: `<pour>.<picture>.ktx2`,
+`heaps.ktx2` (the lumps too fine for any film) and `<pour>.ron`, which says how the film lies in its
+pictures and holds the sha256 of each and of every script that made them. The game refuses a picture that
+differs; a test compares the scripts, so any change to one asks for the film anew.
 
 A graphics card's arithmetic differs from card to card, so another run gives another film, alike and not
 the same: the files are the truth. About a minute on a laptop's card, then one for packing.
@@ -41,6 +41,8 @@ UNSEEN = 2
 #: Resolution: voxels a side of a block that is stepped over whole when it is empty.
 BLOCK = 8
 LIMIT_S = 900
+#: Resolution: a cloud whose smoke grows again by this share of its most, once it fades, is seen to pulse.
+PULSES = 0.01
 
 
 def filmed(pour: str, browser: str) -> dict[str, bytes]:
@@ -144,6 +146,13 @@ def bounds(seen: np.ndarray) -> list[float]:
     return [round(float(share), 4) for share in low + high]
 
 
+def dense(smoke: np.ndarray, full: float) -> float:
+    """How thick the smoke of a frame is, per metre: half of it is thicker. `full` is a voxel's at 255."""
+    share = np.sort((smoke.astype(np.float64) / 255).ravel()) ** 2
+    whole = np.cumsum(share)
+    return float(share[np.searchsorted(whole, whole[-1] / 2)]) * full if whole[-1] else 0.0
+
+
 def heaps() -> np.ndarray:
     """Rounded heaps of four sizes that repeat without a seam: 1 in the middle of a heap, 0 between."""
     side = 96
@@ -188,6 +197,17 @@ def written(name: str, picture: np.ndarray, vk_format: int, sizes: int) -> str:
     return hashlib.sha256(file).hexdigest()
 
 
+def refuse_a_pulse(smoke: np.ndarray, times: list[float]) -> None:
+    """All of a cloud's smoke, moment by moment, grows once and fades once. Air whose pressure was not
+    brought to rest swells and shrinks like a spring, and the smoke with it."""
+    most = int(smoke.argmax())
+    fell = (np.maximum.accumulate(smoke[:most + 1]) - smoke[:most + 1]) / smoke[most]
+    grew = (smoke[most:] - np.minimum.accumulate(smoke[most:])) / smoke[most]
+    off = np.concatenate([fell, grew[1:]])
+    if off.max() > PULSES:
+        sys.exit(f"the smoke pulses, by {off.max():.1%} at {times[int(off.argmax())]:.2f} s: more `RELAXED` steps in fluid.js")
+
+
 def main() -> None:
     ask = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ask.add_argument("pour", help="the name of a pour beside this script, without .js")
@@ -218,6 +238,9 @@ def main() -> None:
     burning_down = -(-burning // across)
     glow = glow[:, :burning_down * y]
 
+    refuse_a_pulse(np.array([((frame(now, i)[..., 0] / 255.0) ** 2).sum() * about["grown"][i] ** 2
+                             for i in range(count)]), about["times"])
+
     seen = thickness.max(-1) > UNSEEN
     seen[:, :burning_down * y] |= glow.max(-1) > UNSEEN
     # Two voxels wider: what a smoothed reading touches, on the level of half the size as well.
@@ -239,7 +262,7 @@ def main() -> None:
         "heaps.ktx2": written("heaps.ktx2", lumps, R8, 6),
     }
     scripts = {name: hashlib.sha256((HERE / name).read_bytes()).hexdigest()
-               for name in ("blocks.py", f"{pour}.js", "film.html", "fluid.js", "make.py")}
+               for name in ("blocks.py", f"{pour}.js", "clods.js", "film.html", "fluid.js", "make.py")}
 
     def listed(values) -> str:
         return "[" + ", ".join(f"{value:.6g}" if value % 1 else f"{value:.1f}" for value in values) + "]"
@@ -249,6 +272,7 @@ def main() -> None:
 
     frames = "".join(
         f"        (at_s: {about['times'][i]:.6g}, grown: {about['grown'][i]:.4f}, "
+        f"dense: {dense(frame(now, i)[..., 0], about['thickest'] / about['grown'][i]):.4g}, "
         f"holds: ({three(box[:3])}, {three(box[3:])})),\n"
         for i, box in ((i, bounds(frame(seen, i))) for i in range(count)))
 
@@ -264,7 +288,8 @@ def main() -> None:
 // that arrives from +x +y +z and from -x -y -z, as square roots; then the share of soil, and the heat.
 // filled: whether a block of `block` voxels a side holds anything. heaps.ktx2 is every film's.
 // size_m: the box at its largest; `foot`, 0..1, is the place in it that stays still. A frame's box is
-// `grown` of that, and `holds` is the part of it, 0..1, where there is anything.
+// `grown` of that, `holds` is the part of it, 0..1, where there is anything, and half of its smoke is
+// thicker than `dense` a metre.
 // Made in {version} on {about['card']}, with {' '.join(FLAGS[2:])}.
 (
     made_from: {{

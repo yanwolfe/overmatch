@@ -1,0 +1,14 @@
+// The period photographs beside what the Garage tells of a tank (`src/photographs.rs`), each <name>.jpg here, by the
+// names the tanks' histories give them. Where each is from, on which terms, and what was changed: cc.txt here.
+{
+    "barns": (shows: "Russia, June 1943. Tiger 334 in the yellow factory coat", credit: "Bundesarchiv, Bild 101I-022-2948-05 / Wolff, Paul Dr. / CC BY-SA 3.0 Germany, cropped"),
+    "bridge": (shows: "On the Angrapa, East Prussia, autumn 1944", credit: "Bundesarchiv, Bild 183-J28092 / Bruetting / CC BY-SA 3.0 Germany, cropped"),
+    "enns": (shows: "On the Enns near Liezen, Austria, 11 May 1945", credit: "J. M. Heslop, US Army Signal Corps, SC 337126 / US National Archives. Public domain, cropped"),
+    "field": (shows: "Russia, June 1943", credit: "Bundesarchiv, Bild 101I-022-2935-10A / Wolff/Altvater / CC BY-SA 3.0 Germany, cropped"),
+    "hills": (shows: "Tunisia, January 1943", credit: "Bundesarchiv, Bild 101I-554-0872-35 / Pirath, Helmuth / CC BY-SA 3.0 Germany, cropped"),
+    "kharkiv": (shows: "Kharkiv, 1943. Tiger S21: patches over the yellow, wheels in one colour", credit: "Bundesarchiv, Bild 101I-704-0129-08 / Bauer-Altvater / CC BY-SA 3.0 Germany, cropped"),
+    "krad": (shows: "Tunisia, January 1943. The two air filters on the hull rear", credit: "Bundesarchiv, Bild 101I-557-1018-30A / Appel / CC BY-SA 3.0 Germany, cropped"),
+    "side": (shows: "Northern Russia, June 1943. Tall cupola, smoke launchers, air filters", credit: "Bundesarchiv, Bild 101I-698-0038-04 / Schmidt-Scheeder, Georg / CC BY-SA 3.0 Germany, cropped"),
+    "turret": (shows: "East Prussia, October 1944", credit: "Bundesarchiv, Bild 101I-464-0384I-34 / Kleiner / CC BY-SA 3.0 Germany, cropped"),
+    "vuosalmi": (shows: "Vuosalmi, Karelia, 9 August 1944", credit: "SA-kuva, cropped"),
+}

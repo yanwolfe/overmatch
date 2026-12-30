@@ -357,7 +357,7 @@ impl Before {
         for Work { stood, beats } in were {
             if stood.job == Job::Refill
                 && (main.as_ref())
-                    .is_some_and(|gun| gun.supply.ready() == gun.racks.groups()[0].places)
+                    .is_some_and(|gun| gun.supply.ready(gun.racks) == gun.racks.groups()[0].places)
             {
                 heard.push((stood.job, once(Does::Full, 0.0, &law().rack_full)));
             }
@@ -669,7 +669,7 @@ mod tests {
             heard.extend(turret.look());
         }
         assert_eq!(
-            turret.supply().ready(),
+            turret.supply().ready(turret.gun.racks()),
             turret.gun.racks().groups()[0].places
         );
         assert_eq!(count(&heard, Does::Slam), 4);

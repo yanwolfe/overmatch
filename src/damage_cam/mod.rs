@@ -31,7 +31,7 @@ mod validation;
 pub(crate) mod wire;
 pub use validation::{ReportLoadError, ValidationError};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -58,17 +58,6 @@ pub enum ShotVerdict {
     /// Everything else: stopped by armour or external armour, or through external armour alone
     /// and flown on.
     NonPen,
-}
-
-/// How the pen cam frames a verdict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PenCamFrame {
-    /// The hull drawn see-through around the path inside it.
-    SeeThroughHull,
-    /// The struck plate cut along the path.
-    PlateSlice,
-    /// The tank from outside; a damaged component is tinted.
-    Outside,
 }
 
 /// One event of a shot's path, as the verdict reads it. Crossings and bounces are in path order;
@@ -122,15 +111,23 @@ impl ShotVerdict {
             Self::NonPen
         })
     }
+}
 
-    /// The frame the pen cam opens on for this verdict.
-    pub fn frame(self) -> PenCamFrame {
-        match self {
-            Self::Penetration => PenCamFrame::SeeThroughHull,
-            Self::NonPen => PenCamFrame::PlateSlice,
-            Self::Ricochet | Self::Damaged => PenCamFrame::Outside,
-        }
-    }
+/// How a tank's moving parts stood when a shot struck it, by the names of their nodes in the tank
+/// file: at the end of the tick of first contact. A part that moves within that tick, as a barrel
+/// or a breech block does in one, may have been met on its way there.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Stance {
+    /// Every servo: the sim's own angle (degrees), the turn about the servo's axis from its authored
+    /// rest rotation, composed as [`crate::tank::servo_pose`] composes it. A simulated report names
+    /// every declared servo: the codec and the record file edge ([`PenetrationReport::load`]) refuse
+    /// one that does not. A synthetic local clip may omit angles to show authored rest poses.
+    pub servo_deg: BTreeMap<String, f32>,
+    /// Every recoiling barrel: how far back from battery it stood (m). Named as the servos are.
+    pub recoil_m: BTreeMap<String, f32>,
+    /// The breech blocks that stood open; every other stood shut.
+    pub open_blocks: BTreeSet<String>,
 }
 
 /// A finished shot against one tank, in causal order.
@@ -140,12 +137,7 @@ pub struct PenetrationReport {
     /// The struck vehicle, as data calls it ([`crate::kind::KindId`]); `None` on a hand-authored clip.
     #[serde(default)]
     pub vehicle: Option<String>,
-    /// Every servo of the struck tank at the shot, by its node name in the tank file: the sim's own
-    /// servo angle (degrees), the turn about the servo's axis from its authored rest rotation,
-    /// composed as [`crate::tank::servo_pose`] composes it. A simulated report names every declared
-    /// servo: the codec and the record file edge ([`Self::load`]) refuse one that does not. A
-    /// synthetic local clip may omit angles to show authored rest poses.
-    pub servo_deg: BTreeMap<String, f32>,
+    pub stance: Stance,
     /// The round fired: a key in the round registry (`assets/rounds/`). A synthetic clip may name a
     /// round the registry does not hold.
     pub round: String,
@@ -178,7 +170,8 @@ pub struct PenetrationReport {
     #[serde(default)]
     pub doses: Vec<BoxDose>,
     pub consequences: Vec<Consequence>,
-    /// The struck tank's components (crew and module volumes) as they stood at the shot.
+    /// The struck tank's components as they stood at the shot: every crew and module volume, and of its
+    /// stowed shells those the shot dosed.
     pub components: Vec<ComponentState>,
 }
 
@@ -212,6 +205,8 @@ pub struct Projectile {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Impact {
+    /// Where the round touched the face: beside [`PenetrationReport::path`], which its axis flew, by
+    /// up to its radius where it clipped an edge.
     pub point: [f32; 3],
     /// Outward surface normal at `point`.
     pub normal: [f32; 3],
@@ -454,12 +449,12 @@ impl PenetrationReport {
     }
 
     /// A record file, admitted as [`Self::from_ron`] admits its text and, for a simulated record,
-    /// against the servos its vehicle's tank file declares (`validation::check_vehicle_servos`).
+    /// against the servos, barrels and breech blocks its vehicle's tank file declares
+    /// (`validation::check_stance`).
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let report = Self::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        validation::check_vehicle_servos(&report)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        validation::check_stance(&report).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(report)
     }
 

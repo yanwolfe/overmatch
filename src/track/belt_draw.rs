@@ -39,8 +39,8 @@
 //! The rejected adapter is custom instancing (bevy 0.20.1's `custom_shader_instancing` example):
 //! it queues its own phase item with its own pipeline, so it would have to rebuild, for the shoe,
 //! what the material pipeline already gives every mesh — the bindless `StandardMaterial` bind
-//! group, the opaque, prepass and shadow phases, visibility, and the x-ray's look and mask
-//! materials. The repeated mesh costs a shoe's vertices once per link in GPU memory instead.
+//! group, the opaque, prepass and shadow phases, and visibility. The repeated mesh costs a shoe's
+//! vertices once per link in GPU memory instead.
 //!
 //! # What the repeated meshes cost, and when they are built
 //!
@@ -96,11 +96,10 @@ use bevy::render::render_resource::{
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
-use super::link_view::{BeltFrames, TrackShoes, worn_by};
+use super::link_view::{BeltFrames, ShoeBelt, TrackShoes, worn_by};
 use super::side::{PerSide, Side};
 use crate::contact_shade;
 use crate::render_policy::VisualScope;
-use crate::tank_cut::{self, Cuts, IsCut, TankCut};
 use crate::tank_slot::Slot;
 use crate::tank_surface;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
@@ -134,7 +133,6 @@ const PAGE_RECORDS: u32 = 8192;
 
 /// The belt's half of its material: the table page its belts' blocks live in.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-#[bind_group_data(IsCut)]
 pub(crate) struct BeltShoes {
     /// Every belt's block on this page, at the record its `MeshTag` names: [`HEADER_RECORDS`]
     /// placement constants, then one span `(a.z, a.y, b.z, b.y)` per material link.
@@ -144,9 +142,6 @@ pub(crate) struct BeltShoes {
     #[texture(107, dimension = "3d")]
     #[sampler(102)]
     pub(crate) noise: Handle<Image>,
-    /// The plane that takes a part of the tank away; none on the material a belt is spawned in.
-    #[uniform(120)]
-    pub(crate) cut: TankCut,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub(crate) terrain_shadow_field: Option<Handle<Image>>,
@@ -172,10 +167,6 @@ impl MaterialExtension for BeltShoes {
         MESH_SHADER.into()
     }
 
-    fn prepass_fragment_shader() -> ShaderRef {
-        tank_cut::PREPASS_SHADER.into()
-    }
-
     fn deferred_vertex_shader() -> ShaderRef {
         MESH_SHADER.into()
     }
@@ -184,31 +175,13 @@ impl MaterialExtension for BeltShoes {
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        key: MaterialExtensionKey<Self>,
+        _key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        key.bind_group_data.specialize(descriptor);
         // The fragment, where a pass has one, is shared with what binds no contact shade.
         if let Some(fragment) = &mut descriptor.fragment {
             fragment.shader_defs.push("BELT_CONTACT".into());
         }
         bind_record_attribute(descriptor, layout)
-    }
-}
-
-impl From<&BeltShoes> for IsCut {
-    fn from(shoes: &BeltShoes) -> Self {
-        Self::from(&shoes.cut)
-    }
-}
-
-impl Cuts for BeltMaterial {
-    type Copy = Self;
-
-    fn cut_by(&self, cut: TankCut) -> Self {
-        let mut copy = self.clone();
-        copy.base = tank_cut::opened(&self.base);
-        copy.extension.cut = cut;
-        copy
     }
 }
 
@@ -372,7 +345,6 @@ pub(crate) fn belt_material(
         extension: BeltShoes {
             table,
             noise: tank_surface::NOISE,
-            cut: TankCut::default(),
             terrain_shadow_field: terrain_shadow.field.clone(),
             terrain_shadow: terrain_shadow.uniform,
             contact_table: contact_shade::TABLE,
@@ -694,6 +666,16 @@ fn repeated_shoes(shoes: &[&Mesh], count: usize) -> Result<Mesh, String> {
     belt.insert_attribute(ATTRIBUTE_RECORD, links);
     belt.asset_usage = RenderAssetUsages::RENDER_WORLD;
     Ok(belt)
+}
+
+/// The mesh a belt of `count` links draws at rung 0, for one that reads it: [`repeated_shoes`]' own is the
+/// renderer's alone.
+pub(crate) fn readable(belt: &ShoeBelt, count: usize, meshes: &Assets<Mesh>) -> Mesh {
+    let shoes = rung_shoes(belt.shoes(), 0, belt.side(), meshes);
+    let mut mesh = repeated_shoes(&shoes, count)
+        .expect("every rung's repeatability is certified before a belt is drawn");
+    mesh.asset_usage = RenderAssetUsages::default();
+    mesh
 }
 
 /// The belts' specimens for the warm-up: every kind's shoes at each rung, casting, as a belt does

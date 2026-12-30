@@ -1,6 +1,6 @@
 // Hot gas, smoke and thrown soil in a box of cells, on the graphics card: the film of a cloud for the
-// game's visual effects (`make.py`). Metres, seconds, thousands of kelvin above the air. y is up, and
-// the ground is the floor of the box.
+// game's visual effects (`make.py`). Metres, seconds, thousands of kelvin above the air. y leads away
+// from the face that was struck: the ground, or a wall.
 //
 // A step carries speed and matter along (MacCormack's scheme, kept within what stood around), pours in
 // and pushes, then takes the divergence out by Jacobi steps. Matter is smoke, soil, heat and fuel.
@@ -21,18 +21,43 @@ struct Now {
     spreads: f32, calms: f32,
     drag: f32,
     // Per second: what is lost close to the box's sides, or the box would show.
-    lost_at_walls: f32,
+    lost_at_sides: f32,
     // The source, a ball: how fast it swells per second, how uneven it is and how firmly it holds.
     swells: f32, uneven: f32, grip: f32,
+    // s: clods shed no dust before.
+    sheds_from: f32,
     at: vec3f, radius: f32,
     speed: vec3f, spread: f32,
     // Smoke, soil, heat and fuel per second.
     pours: vec4f,
+    // Which way things fall.
+    down: vec3f,
+    // The face, which nothing passes: the layer of cells it lies under, the middle and half of its width
+    // along x, and its end along z, m.
+    face_layer: f32, face_middle: f32, face_half: f32, face_end: f32,
 }
 @group(0) @binding(0) var<uniform> now: Now;
 
 fn last() -> vec3i { return vec3i(now.cells) - 1; }
 fn outside(cell: vec3i) -> bool { return any(cell < vec3i(0)) || any(cell > last()); }
+
+// Whether the face is there at a place along x and z, in cells.
+fn faced(p: vec2f) -> bool {
+    let at = p * now.cell_m;
+    return abs(at.x - now.face_middle) < now.face_half && at.y < now.face_end;
+}
+fn before(layer: f32) -> bool { return layer >= now.face_layer; }
+// Whether the face lies between two cells.
+fn parted(a: vec3i, b: vec3i) -> bool {
+    return before(f32(a.y)) != before(f32(b.y)) && faced(vec2f(a.xz) + 0.5);
+}
+// Nothing flows into the face.
+fn held(cell: vec3i, speed: vec3f) -> vec3f {
+    var y = speed.y;
+    if parted(cell, cell - vec3i(0, 1, 0)) { y = max(y, 0.0); }
+    if parted(cell, cell + vec3i(0, 1, 0)) { y = min(y, 0.0); }
+    return vec3f(speed.x, y, speed.z);
+}
 
 fn hash(p: vec3f) -> vec3f {
     let q = vec3f(dot(p, vec3f(127.1, 311.7, 74.7)), dot(p, vec3f(269.5, 183.3, 246.1)),
@@ -60,6 +85,25 @@ fn stirring(p: vec3f) -> vec3f {
     let z = three(p + vec3f(0.0, 0.0, e)) - three(p - vec3f(0.0, 0.0, e));
     return vec3f(y.z - z.y, z.x - x.z, x.y - y.x) / (2.0 * e);
 }
+// How far a place, 0..1 along each axis of a box, is from the nearest of its sides that is not ground.
+fn from_side(share: vec3f) -> f32 {
+    let side = min(min(min(share.x, 1.0 - share.x), min(share.z, 1.0 - share.z)), 1.0 - share.y);
+    return select(side, min(side, share.y), now.face_layer > 0.0);
+}
+// How much of what lies at p, m, the film keeps. Clods that leave the box shed dust up to its very side,
+// where it would end in a line: it thins to nothing there, unevenly. Smoke lies flat on the face, and past
+// the end of a real one that would show from behind as a slab: near the face's end it thins toward the
+// face, unevenly.
+fn thinned(p: vec3f) -> f32 {
+    let wide = 0.06 + 0.1 * clamp(0.5 + 1.1 * noise(p * 0.5), 0.0, 1.0);
+    let kept = smoothstep(0.0, wide, from_side(p / (now.cells * now.cell_m)));
+    let off = p.y - now.face_layer * now.cell_m;
+    if off < 0.0 { return kept; }
+    let near_end = smoothstep(now.face_end - 1.8, now.face_end - 0.9, p.z)
+        * (1.0 - smoothstep(now.face_end, now.face_end + 0.8, p.z));
+    let deep = 0.3 + 1.5 * clamp(0.5 + 1.1 * noise(p * 0.85), 0.0, 1.0);
+    return kept * mix(1.0, smoothstep(0.0, 1.0, off / deep), near_end);
+}
 // Hot smoke is seen through.
 fn sooty(heat: f32) -> f32 { return 1.0 - 0.82 * smoothstep(0.45, 1.3, heat); }
 `;
@@ -73,13 +117,13 @@ ${FROM}
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) cell: vec3u) {
     if outside(vec3i(cell)) { return; }
-    let origin = came_from(cell, ${way}.0);
+    let origin = this_side(cell, came_from(cell, ${way}.0));
     let found = textureSampleLevel(carried, even, origin / now.cells, 0.0);
     textureStore(result, cell, select(vec4f(0.0), found, within(origin)));
 }`;
 
-// Where what is in a cell now stood a step ago, in cells; and whether that is in the box. Below the
-// floor counts, since nothing comes through it.
+// Where what is in a cell now stood a step ago, in cells; the same on the cell's side of the face, since
+// nothing comes through it; and whether that is in the box.
 const FROM = /*wgsl*/ `
 fn came_from(cell: vec3u, way: f32) -> vec3f {
     let here = vec3f(cell) + 0.5;
@@ -87,9 +131,12 @@ fn came_from(cell: vec3u, way: f32) -> vec3f {
     let half_way = here - 0.5 * k * textureLoad(speeds, cell, 0).xyz;
     return here - k * textureSampleLevel(speeds, even, half_way / now.cells, 0.0).xyz;
 }
-fn within(p: vec3f) -> bool {
-    return all(p.xz >= vec2f(0.5)) && all(p <= now.cells - 0.5);
-}`;
+fn this_side(cell: vec3u, p: vec3f) -> vec3f {
+    if !faced(p.xz) { return p; }
+    let nearest = select(min(p.y, now.face_layer - 0.5), max(p.y, now.face_layer + 0.5), before(f32(cell.y)));
+    return vec3f(p.x, nearest, p.z);
+}
+fn within(p: vec3f) -> bool { return all(p >= vec3f(0.5)) && all(p <= now.cells - 0.5); }`;
 
 // What the way there and back lost is put back, within what stood around the place it came from.
 const CORRECT = NOW + /*wgsl*/ `
@@ -104,15 +151,17 @@ ${FROM}
 fn main(@builtin(global_invocation_id) cell: vec3u) {
     if outside(vec3i(cell)) { return; }
     let origin = came_from(cell, 1.0);
-    if !within(origin) {
+    if !within(this_side(cell, origin)) {
         textureStore(result, cell, vec4f(0.0));
         return;
     }
     var least = vec4f(1e9);
     var most = vec4f(-1e9);
     for (var k = 0; k < 8; k++) {
-        let near = vec3i(floor(origin - 0.5)) + vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-        let found = textureLoad(carried, clamp(near, vec3i(0), last()), 0);
+        let corner = vec3i(floor(origin - 0.5)) + vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        var near = clamp(corner, vec3i(0), last());
+        if parted(near, vec3i(cell)) { near.y = i32(now.face_layer) - select(1, 0, before(f32(cell.y))); }
+        let found = textureLoad(carried, near, 0);
         least = min(least, found);
         most = max(most, found);
     }
@@ -158,7 +207,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var matter_beside = -6.0 * textureLoad(matters, id, 0);
     var speed_beside = -6.0 * textureLoad(speeds, id, 0).xyz;
     for (var k = 0; k < 6; k++) {
-        let near = clamp(cell + beside[k], vec3i(0), last());
+        var near = clamp(cell + beside[k], vec3i(0), last());
+        if parted(cell, near) { near = cell; }
         matter_beside += textureLoad(matters, near, 0);
         speed_beside += textureLoad(speeds, near, 0).xyz;
     }
@@ -174,7 +224,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let some = clamp((matter.x + matter.y + matter.z) * 4.0, 0.0, 1.0);
         speed += now.dt * now.swirl * now.cell_m * held * some;
     }
-    speed.y += now.dt * (now.lift * matter.z - now.weight * matter.y);
+    speed -= now.dt * (now.lift * matter.z - now.weight * matter.y) * now.down;
     if matter.x + matter.y + matter.z > 0.003 {
         let coarse = stirring(place * 1.3 + vec3f(0.0, -now.t * 0.8, 0.0));
         let fine = stirring(place * 3.4 + vec3f(5.0, -now.t * 1.7, 0.0));
@@ -188,15 +238,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     matter.y *= exp(-now.dt * now.soil_fades);
     speed *= exp(-now.dt * now.drag);
 
-    let share = place / (now.cells * now.cell_m);
-    let wall = min(min(min(share.x, 1.0 - share.x), min(share.z, 1.0 - share.z)), 1.0 - share.y);
-    matter *= exp(-now.dt * now.lost_at_walls * (1.0 - smoothstep(0.0, 0.17, wall)));
+    let side = from_side(place / (now.cells * now.cell_m));
+    matter *= exp(-now.dt * now.lost_at_sides * (1.0 - smoothstep(0.0, 0.17, side)));
 
     let off = place - now.at;
     let lumpy = 0.5 + 0.5 * clamp(
         noise(place * 1.75 / max(now.radius, 0.05) + vec3f(now.t * 40.0, 0.0, 0.0)) * 2.2, -1.0, 1.0);
     let full = (1.0 - smoothstep(0.45, 1.0, length(off) / now.radius)) * mix(1.0, lumpy, now.uneven);
-    if full > 0.0 {
+    if full > 0.0 && before(f32(cell.y)) {
         let out = now.speed + normalize(off + 1e-5) * now.spread;
         speed = mix(speed, out, 1.0 - exp(-now.dt * now.grip * full));
         matter += now.pours * now.dt * full;
@@ -210,7 +259,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         matter.y += mass;
         speed = mix(speed, vec3f(dust.yzw) / 65536.0 / mass, share_of_it * 0.7);
     }
-    if cell.y == 0 { speed.y = max(speed.y, 0.0); }
+    speed = held(cell, speed);
     textureStore(pushed, id, vec4f(clamp(speed, vec3f(-900.0), vec3f(900.0)), 0.0));
     textureStore(mixed, id, matter);
 }`;
@@ -218,40 +267,43 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 const DIVERGENCE = NOW + /*wgsl*/ `
 @group(0) @binding(1) var speeds: texture_3d<f32>;
 @group(0) @binding(2) var result: texture_storage_3d<r32float, write>;
-fn at(cell: vec3i) -> vec3f {
-    let speed = textureLoad(speeds, clamp(cell, vec3i(0), last()), 0).xyz;
-    return select(speed, speed * vec3f(1.0, -1.0, 1.0), cell.y < 0);
+fn beside(cell: vec3i, step: vec3i) -> vec3f {
+    if parted(cell, cell + step) { return textureLoad(speeds, cell, 0).xyz * vec3f(1.0, -1.0, 1.0); }
+    return textureLoad(speeds, clamp(cell + step, vec3i(0), last()), 0).xyz;
 }
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     let cell = vec3i(id);
     if outside(cell) { return; }
-    let parts = (at(cell + ${X}).x - at(cell - ${X}).x + at(cell + ${Y}).y - at(cell - ${Y}).y
-        + at(cell + ${Z}).z - at(cell - ${Z}).z) * 0.5 / now.cell_m;
+    let parts = (beside(cell, ${X}).x - beside(cell, -${X}).x + beside(cell, ${Y}).y - beside(cell, -${Y}).y
+        + beside(cell, ${Z}).z - beside(cell, -${Z}).z) * 0.5 / now.cell_m;
     let off = length((vec3f(id) + 0.5) * now.cell_m - now.at) / now.radius;
-    let swells = now.swells * (1.0 - smoothstep(0.5, 1.0, off));
+    let swells = select(0.0, now.swells * (1.0 - smoothstep(0.5, 1.0, off)), before(f32(cell.y)));
     textureStore(result, id, vec4f(parts - swells, 0.0, 0.0, 0.0));
 }`;
 
-// Pressure: the same as the lowest cell's below the floor, none outside the other sides.
+// Pressure: the same as the cell's own behind the face, none outside the box.
 const PRESSURE = /*wgsl*/ `
 @group(0) @binding(1) var pressures: texture_3d<f32>;
-fn at(cell: vec3i) -> f32 {
-    let above = vec3i(cell.x, max(cell.y, 0), cell.z);
-    return select(textureLoad(pressures, above, 0).x, 0.0, outside(above));
+fn beside(cell: vec3i, step: vec3i) -> f32 {
+    if parted(cell, cell + step) { return textureLoad(pressures, cell, 0).x; }
+    return select(textureLoad(pressures, cell + step, 0).x, 0.0, outside(cell + step));
 }`;
 
+// One Jacobi step with Chebyshev's weight on it: `result` holds the pressures of the step before the last.
 const RELAX = NOW + PRESSURE + /*wgsl*/ `
 @group(0) @binding(2) var divergences: texture_3d<f32>;
-@group(0) @binding(3) var result: texture_storage_3d<r32float, write>;
+@group(0) @binding(3) var<uniform> weight: vec4f;
+@group(0) @binding(4) var result: texture_storage_3d<r32float, read_write>;
 @compute @workgroup_size(4, 4, 4)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     let cell = vec3i(id);
     if outside(cell) { return; }
-    let around = at(cell + ${X}) + at(cell - ${X}) + at(cell + ${Y}) + at(cell - ${Y})
-        + at(cell + ${Z}) + at(cell - ${Z});
+    let around = beside(cell, ${X}) + beside(cell, -${X}) + beside(cell, ${Y}) + beside(cell, -${Y})
+        + beside(cell, ${Z}) + beside(cell, -${Z});
     let here = textureLoad(divergences, id, 0).x * now.cell_m * now.cell_m;
-    textureStore(result, id, vec4f((around - here) / 6.0, 0.0, 0.0, 0.0));
+    let earlier = textureLoad(result, id).x;
+    textureStore(result, id, vec4f(mix(earlier, (around - here) / 6.0, weight.x), 0.0, 0.0, 0.0));
 }`;
 
 const PROJECT = NOW + PRESSURE + /*wgsl*/ `
@@ -261,10 +313,9 @@ const PROJECT = NOW + PRESSURE + /*wgsl*/ `
 fn main(@builtin(global_invocation_id) id: vec3u) {
     let cell = vec3i(id);
     if outside(cell) { return; }
-    let slope = vec3f(at(cell + ${X}) - at(cell - ${X}), at(cell + ${Y}) - at(cell - ${Y}),
-        at(cell + ${Z}) - at(cell - ${Z})) * 0.5 / now.cell_m;
-    var speed = textureLoad(speeds, id, 0).xyz - slope;
-    if cell.y == 0 { speed.y = max(speed.y, 0.0); }
+    let slope = vec3f(beside(cell, ${X}) - beside(cell, -${X}), beside(cell, ${Y}) - beside(cell, -${Y}),
+        beside(cell, ${Z}) - beside(cell, -${Z})) * 0.5 / now.cell_m;
+    let speed = held(cell, textureLoad(speeds, id, 0).xyz - slope);
     textureStore(result, id, vec4f(speed, 0.0));
 }`;
 
@@ -282,20 +333,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let steps = clamp(i32(ceil(length(clod.speed) * now.dt / now.cell_m / 0.7)), 1, 12);
     let dt = now.dt / f32(steps);
     for (var i = 0; i < steps; i++) {
-        clod.speed.y -= dt * 9.81;
+        clod.speed += dt * 9.81 * now.down;
         clod.speed *= exp(-dt * clod.drag * length(clod.speed));
         clod.at += dt * clod.speed;
-        if clod.at.y < 0.0 {
+        if clod.at.y < now.face_layer * now.cell_m && faced(clod.at.xz / now.cell_m) {
             clod.mass = 0.0;
             break;
         }
-        let dust = clod.mass * dt * (0.25 + 0.16 * length(clod.speed));
+        let dust = select(0.0, clod.mass * dt * (0.25 + 0.16 * length(clod.speed)), now.t >= now.sheds_from);
         clod.mass -= clod.mass * dt * 0.55;
         let place = clod.at / now.cell_m - 0.5;
         for (var k = 0; k < 8; k++) {
             let corner = vec3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
             let cell = vec3i(floor(place)) + corner;
-            if outside(cell) { continue; }
+            if outside(cell) || (faced(vec2f(cell.xz) + 0.5) && !before(f32(cell.y))) { continue; }
             let share = mix(1.0 - fract(place), fract(place), vec3f(corner));
             // Whole numbers, because only those can be added up by many at once.
             let part = dust * share.x * share.y * share.z * 65536.0;
@@ -378,9 +429,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let matter = textureSampleLevel(matters, even, place, 0.0);
         let here = matter.x * sooty(matter.z) * seen.smoke + matter.y * seen.soil;
         let hot = max(matter.z - 0.55, 0.0);
-        let glows = hot * hot * seen.glow * (0.15 + matter.x + matter.w);
-        stops += here;
-        soil += matter.y * seen.soil;
+        // A frame's own box ends in no line either: film.html leaves it a twentieth to spare.
+        let kept = thinned(place * now.cells * now.cell_m) * smoothstep(0.0, 0.05, from_side(share));
+        let glows = kept * hot * hot * seen.glow * (0.15 + matter.x + matter.w);
+        stops += kept * here;
+        soil += kept * matter.y * seen.soil;
         glow += glows;
         heat += glows * matter.z;
         ${fine ? "" : /*wgsl*/ `
@@ -411,12 +464,17 @@ export async function card() {
     return { device, name: `${adapter.info.vendor} ${adapter.info.architecture}` };
 }
 
+/// Resolution: Jacobi steps to a step's pressure. With twice as many no sum over the cloud moves by a hundredth
+/// (MEASURED on the earth's).
+const RELAXED = 100;
+/// Resolution: what they may leave of a wave of pressure.
+const UNRELAXED = 0.05;
 const TILES = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
 const volume = (device, size, format, usage = TILES) =>
     device.createTexture({ size, format, dimension: "3d", usage });
 
-/// A box of `cells`, each `cell_m` across, with `clods` on their way through it.
-export function box(device, cells, cell_m, clods) {
+/// A box of `cells`, each `cell_m` across, with a `face` in it and `clods` on their way through it.
+export function box(device, cells, cell_m, face, clods) {
     const field = (format = "rgba16float") => volume(device, cells, format);
     let speed = field(), speed_next = field(), matter = field(), matter_next = field();
     let pressure = field("r32float"), pressure_next = field("r32float");
@@ -431,7 +489,7 @@ export function box(device, cells, cell_m, clods) {
     const count = cells[0] * cells[1] * cells[2];
     const shed = device.createBuffer({ size: count * 16, usage: STORAGE | COPY_DST });
     const thrown = buffer(clods, STORAGE);
-    const now = device.createBuffer({ size: 160, usage: UNIFORM | COPY_DST });
+    const now = device.createBuffer({ size: 192, usage: UNIFORM | COPY_DST });
     const even = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const pipeline = (code) => device.createComputePipeline({
         layout: "auto", compute: { module: device.createShaderModule({ code }), entryPoint: "main" },
@@ -453,6 +511,14 @@ export function box(device, cells, cell_m, clods) {
         pass.dispatchWorkgroups(...groups);
         pass.end();
     };
+    // Plain Jacobi steps hardly touch the widest waves of pressure. What is left of them pushes the air in the
+    // next step as a spring would, and the whole cloud swells and shrinks. Chebyshev's weights for so many
+    // steps bring all waves those can reach down to a share of `UNRELAXED`, and wider ones as far as they can;
+    // weights for wider waves than that would turn some round, by so much that they grow.
+    const reach = 1 / Math.cosh(Math.acosh(1 / UNRELAXED) / RELAXED);
+    const weights = [1];
+    for (let last = 2; weights.length < RELAXED;) weights.push(last = 1 / (1 - (reach * reach * last) / 4));
+    const relaxing = weights.map((weight) => buffer(new Float32Array([weight, 0, 0, 0]), UNIFORM));
     let t = 0;
     const set = (air, dt) => {
         const none = { at: [0, 0, 0], radius: 0.001, speed: [0, 0, 0], spread: 0, pours: [0, 0, 0, 0],
@@ -462,8 +528,9 @@ export function box(device, cells, cell_m, clods) {
         device.queue.writeBuffer(now, 0, new Float32Array([...cells, cell_m, dt, t, air.seed, air.lift,
             air.weight, air.swirl, air.stir, air.cools, air.cools_glowing, air.smoke_fades, air.soil_fades,
             air.burns, air.heat_per_fuel, air.smoke_per_fuel, air.spreads, air.calms, air.drag,
-            air.lost_at_walls, source.swells, source.uneven, source.grip, 0, 0, 0, ...source.at,
-            source.radius, ...source.speed, source.spread, ...source.pours]));
+            air.lost_at_sides, source.swells, source.uneven, source.grip, air.sheds_from, 0, 0, ...source.at,
+            source.radius, ...source.speed, source.spread, ...source.pours, ...face.down, face.layer,
+            face.middle, face.half, face.end, 0]));
     };
     return {
         get t() { return t; },
@@ -482,8 +549,8 @@ export function box(device, cells, cell_m, clods) {
             run(encoder, pushes, [speed, matter, whirl, shed, speed_next, matter_next]);
             [speed, speed_next, matter, matter_next] = [speed_next, speed, matter_next, matter];
             run(encoder, diverges, [speed, divergence]);
-            for (let i = 0; i < air.relaxed; i++) {
-                run(encoder, relaxes, [pressure, divergence, pressure_next]);
+            for (const weight of relaxing) {
+                run(encoder, relaxes, [pressure, divergence, weight, pressure_next]);
                 [pressure, pressure_next] = [pressure_next, pressure];
             }
             run(encoder, projects, [pressure, speed, speed_next]);

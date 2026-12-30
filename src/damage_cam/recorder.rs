@@ -38,9 +38,9 @@ use avian3d::prelude::{Position, Rotation};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 
-use super::PenetrationReport;
 use super::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
 use super::wire::TankLife;
+use super::{PenetrationReport, Stance};
 use crate::ballistics::{
     ArmourMark, BurstField, ComponentHealth, FireShell, PenetrationMarks, Projectile as Flying,
     ShellPath, ShotDose, SpallCone, SpallMarks,
@@ -144,8 +144,8 @@ struct Struck {
     /// `None` until [`pose_struck`], in the same tick; one march step can log it before or after a
     /// framed one.
     frames: Vec<(usize, Option<HullFrame>)>,
-    /// `None` until [`pose_struck`] reads the live tank's servos.
-    servo_deg: Option<BTreeMap<String, f32>>,
+    /// `None` until [`pose_struck`] reads it off the live tank.
+    stance: Option<Stance>,
     done: bool,
 }
 
@@ -270,7 +270,7 @@ impl MarchRecorder<'_, '_> {
                         from: index,
                         boxes,
                         frames: Vec::new(),
-                        servo_deg: None,
+                        stance: None,
                         done: false,
                     });
                     recorder.open += 1;
@@ -280,7 +280,7 @@ impl MarchRecorder<'_, '_> {
             let struck = &mut recording.struck[at];
             if let Some(frame) = marks.frames.get(&(index, tank)) {
                 struck.frames.push((index, Some(*frame)));
-                recorder.unposed |= struck.servo_deg.is_none();
+                recorder.unposed |= struck.stance.is_none();
             } else if !matches!(struck.frames.last(), Some((_, None))) {
                 struck.frames.push((index, None));
                 recorder.unposed = true;
@@ -370,7 +370,7 @@ fn keep_spent(
 }
 
 /// The game's damage model: fill every frame this tick's marks left open and read each struck
-/// tank's servo angles the first time.
+/// tank's stance the first time.
 fn pose_struck(world: &mut World) {
     world.resource_mut::<ShotRecorder>().unposed = false;
     let mut live = world.query::<&ShotRecording>();
@@ -386,35 +386,34 @@ fn pose_struck(world: &mut World) {
         )
         .flat_map(|recording| &recording.struck)
     {
-        if struck.servo_deg.is_none() || struck.frames.iter().any(|(_, frame)| frame.is_none()) {
-            *tanks.entry(struck.tank).or_default() |= struck.servo_deg.is_none();
+        if struck.stance.is_none() || struck.frames.iter().any(|(_, frame)| frame.is_none()) {
+            *tanks.entry(struck.tank).or_default() |= struck.stance.is_none();
         }
     }
-    let posed: Vec<(Entity, Option<HullFrame>, Option<BTreeMap<String, f32>>)> = tanks
+    let posed: Vec<(Entity, Option<HullFrame>, Option<Stance>)> = tanks
         .into_iter()
-        .map(|(tank, needs_angles)| {
+        .map(|(tank, needs_stance)| {
             let frame = hull_frame(world, tank);
-            // The game's damage model captures angles once at the living strike. A later frame
+            // The game's damage model captures the stance once at the living strike. A later frame
             // placement must not read a mechanism that may have detached after that strike.
-            let angles = if needs_angles {
-                record::servo_angles(world, tank)
+            let stance = if needs_stance {
+                record::stance(world, tank)
             } else {
                 None
             };
-            (tank, frame, angles)
+            (tank, frame, stance)
         })
         .collect();
     let pose = |struck: &mut Struck| {
-        let Some((_, frame, servo_deg)) = posed.iter().find(|(tank, ..)| *tank == struck.tank)
-        else {
+        let Some((_, frame, stance)) = posed.iter().find(|(tank, ..)| *tank == struck.tank) else {
             return;
         };
         for (_, slot) in &mut struck.frames {
             *slot = slot.or(*frame);
         }
-        if let Some(servo_deg) = servo_deg {
-            struck.servo_deg.get_or_insert_with(|| servo_deg.clone());
-        } // Captured angles stay in place; a despawned tank supplies no new pose.
+        if let Some(stance) = stance {
+            struck.stance.get_or_insert_with(|| stance.clone());
+        } // A captured stance stays in place; a despawned tank supplies no new one.
     };
     let mut live = world.query::<&mut ShotRecording>();
     for mut recording in live.iter_mut(world) {
@@ -500,8 +499,8 @@ fn recorded(
         .collect::<Option<_>>()
         .expect("the game's damage model poses every mark on a live tank in the tick that logs it");
     let hull = frames.first().map(|(_, frame)| frame.pose());
-    let servo_deg = struck
-        .servo_deg
+    let stance = struck
+        .stance
         .as_ref()
         .expect("the game's damage model poses every live struck tank before finishing its record")
         .clone();
@@ -509,7 +508,7 @@ fn recorded(
         struck.tank,
         struck.from,
         frames,
-        servo_deg,
+        stance,
         struck.boxes.clone(),
     );
     let mut report = record::report_from(world, &tank, log, &recording.facts)?;
@@ -600,7 +599,7 @@ mod tests {
             from: 0,
             boxes: Vec::new(),
             frames: Vec::new(),
-            servo_deg: None,
+            stance: None,
             done,
         };
         let mut recording = ShotRecording {
@@ -675,7 +674,10 @@ mod tests {
             gun: tank,
             muzzle: tank,
         });
-        let angles = BTreeMap::from([("fixture servo".to_owned(), 42.0)]);
+        let stance = Stance {
+            servo_deg: BTreeMap::from([("fixture servo".to_owned(), 42.0)]),
+            ..default()
+        };
         let shell = world
             .spawn(ShotRecording {
                 facts: ShotFacts::default(),
@@ -690,7 +692,7 @@ mod tests {
                         (0, Some(HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))),
                         (1, None),
                     ],
-                    servo_deg: Some(angles.clone()),
+                    stance: Some(stance.clone()),
                     done: false,
                 }],
             })
@@ -701,7 +703,7 @@ mod tests {
         );
         pose_struck(&mut world);
         let struck = &world.get::<ShotRecording>(shell).unwrap().struck[0];
-        assert_eq!(struck.servo_deg.as_ref(), Some(&angles));
+        assert_eq!(struck.stance.as_ref(), Some(&stance));
         assert!(
             struck.frames[1].1.is_some(),
             "the later hull frame is filled"

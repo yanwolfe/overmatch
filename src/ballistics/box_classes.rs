@@ -1,12 +1,12 @@
-//! The one HP pool every crew station of every tank shares ([`BoxClasses::crew_hp`]), read from
-//! `assets/ballistics/box_classes.ron`: the tank file parse fills it in and refuses to read it from
-//! a tank file (`src/spec.rs`). Every other pool is the plain `hp` its tank file authors, and
-//! nothing here derives one. Design doc §6.
+//! The HP pools every tank shares, read from `assets/ballistics/box_classes.ron`: a crew station's
+//! ([`BoxClasses::crew_hp`]), which the tank file parse fills in and refuses to read from a tank
+//! file (`src/spec.rs`), and a stowed shell's ([`BoxClasses::shell_hp`]). Every other pool is the
+//! plain `hp` its tank file authors, and nothing here derives one. Design doc §6.
 //!
 //! The pen cam's potency bands part at this pool over a crew station's face
 //! ([`BoxClasses::potency_thresholds`], design doc §5, "Potency colour"). The face is no datum of
-//! this file: it is the struck tank's crew box, measured from its sim geometry by the caller
-//! (`damage_cam::shapes::TankShapes::crew_face`), so the box's size has one source.
+//! this file: it is the struck tank's, measured from its sim geometry by the caller
+//! (`Kind::crew_face`), so a crew member's size has one source.
 
 use serde::Deserialize;
 
@@ -21,12 +21,14 @@ const BOX_CLASSES_RON: &str = include_str!("../../assets/ballistics/box_classes.
 #[serde(deny_unknown_fields)]
 struct ClassFile {
     crew_hp: Sourced<u32>,
+    shell_hp: Sourced<u32>,
 }
 
-/// The shared crew pool, validated.
+/// The shared pools, validated.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BoxClasses {
     crew_hp: u32,
+    shell_hp: u32,
 }
 
 /// The pen cam's potency band thresholds, HP points per m² of a crew station's face.
@@ -42,30 +44,25 @@ pub(crate) struct PotencyThresholds {
 }
 
 impl BoxClasses {
-    /// Parse and validate a class file, refusing a crew pool of zero (a station with no pool) or
-    /// past [`crate::ballistics::MAX_POOL_POINTS`] (one no pool holds).
+    /// Parse and validate a class file, refusing a pool of zero (a box with no pool) or past
+    /// [`crate::ballistics::MAX_POOL_POINTS`] (one no pool holds).
     pub(crate) fn from_ron(text: &str) -> Result<Self, String> {
         let file: ClassFile = ron::de::from_str(text).map_err(|err| err.to_string())?;
-        let classes = Self {
-            crew_hp: file.crew_hp.0,
+        let pool = |field: &str, Sourced(points): Sourced<u32>| {
+            let most = crate::ballistics::MAX_POOL_POINTS;
+            (1..=most)
+                .contains(&points)
+                .then_some(points)
+                .ok_or_else(|| format!("{field} must be from 1 to {most} (got {points})"))
         };
-        if classes.crew_hp == 0 {
-            return Err("crew_hp must be at least 1 (got 0)".to_owned());
-        }
-        if classes.crew_hp > crate::ballistics::MAX_POOL_POINTS {
-            return Err(format!(
-                "crew_hp must be at most {} (got {})",
-                crate::ballistics::MAX_POOL_POINTS,
-                classes.crew_hp
-            ));
-        }
-        Ok(classes)
+        Ok(Self {
+            crew_hp: pool("crew_hp", file.crew_hp)?,
+            shell_hp: pool("shell_hp", file.shell_hp)?,
+        })
     }
 
     fn from_shipped_ron(text: &str) -> Result<Self, String> {
-        crate::provenance::shipped("assets/ballistics/box_classes.ron", || {
-            Self::from_ron(text).map_err(|err| format!("crew_hp: {err}"))
-        })
+        crate::provenance::shipped("assets/ballistics/box_classes.ron", || Self::from_ron(text))
     }
 
     /// The shipped file, parsed once. Panics on a malformed file: a broken authored contract is a
@@ -82,6 +79,11 @@ impl BoxClasses {
     /// The HP pool of every crew station of every tank, in whole HP points.
     pub(crate) fn crew_hp(&self) -> u32 {
         self.crew_hp
+    }
+
+    /// The HP pool of a shell lying in a rack, in whole HP points.
+    pub(crate) fn shell_hp(&self) -> u32 {
+        self.shell_hp
     }
 
     /// The thresholds the pen cam's potency bands part at for crew stations of mean face
@@ -112,22 +114,21 @@ mod tests {
         );
         assert!(error.contains("Fixture provenance is test-only"), "{error}");
         assert!(error.contains("replace this field's label"), "{error}");
-        assert!(error.contains("crew_hp"), "{error}");
     }
 
-    /// A fixture file: a crew pool of 30 HP, then `rest`.
+    /// A fixture file: a crew pool of 30 HP, a shell's of 7, then `rest`.
     fn file(rest: &str) -> String {
-        format!(r#"(crew_hp: (30, Fixture("fixture")){rest})"#)
+        format!(r#"(crew_hp: (30, Fixture("fixture")), shell_hp: (7, Fixture("fixture")){rest})"#)
     }
 
     /// A value authored without its provenance, an unknown entry (a retired per-m² class or crew
-    /// face among them), a zero crew pool or one no pool holds is refused at parse, naming what is
-    /// wrong. A pool or a face read from this file again, a station left with no pool, or one
+    /// face among them), a zero pool or one no pool holds is refused at parse, naming what is
+    /// wrong. A pool or a face read from this file again, a box left with no pool, or one
     /// saturated silently, fails here.
     #[test]
     fn a_malformed_class_file_is_refused() {
         let classes = BoxClasses::from_ron(&file("")).expect("a sourced file parses");
-        assert_eq!(classes.crew_hp(), 30);
+        assert_eq!((classes.crew_hp(), classes.shell_hp()), (30, 7));
         let error = BoxClasses::from_ron("(crew_hp: 30)").expect_err("a bare value is refused");
         assert!(error.contains("provenance"), "{error}");
         for retired in [
@@ -137,13 +138,14 @@ mod tests {
         ] {
             assert!(BoxClasses::from_ron(&file(retired)).is_err(), "{retired}");
         }
-        let error = BoxClasses::from_ron(&file("").replace("(30", "(0"))
-            .expect_err("a zero pool is refused");
-        assert!(error.contains("crew_hp"), "{error}");
-        let past = (crate::ballistics::MAX_POOL_POINTS + 1).to_string();
-        let error = BoxClasses::from_ron(&file("").replace("30", &past))
-            .expect_err("a pool no pool holds is refused");
-        assert!(error.contains("crew_hp"), "{error}");
+        let past = crate::ballistics::MAX_POOL_POINTS + 1;
+        for (pool, named) in [("30", "crew_hp"), ("7", "shell_hp")] {
+            for points in [0, past] {
+                let edited = file("").replacen(&format!("({pool}"), &format!("({points}"), 1);
+                let error = BoxClasses::from_ron(&edited).expect_err("no pool holds that");
+                assert!(error.contains(named), "{error}");
+            }
+        }
     }
 
     /// The potency thresholds are the crew pool and the display's edge over the face asked for

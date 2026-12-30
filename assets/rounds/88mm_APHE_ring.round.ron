@@ -1,9 +1,7 @@
 // Subject: the game's damage model and its view, game state only.
 // The 8.8 cm Pzgr. 39 with its burst core, bursting as every burst round does, as the ring: the
-// Pzgr. 39's body with its burst core. DERIVED at load from the data below and the body's GunSteel
-// density: a cavity of 68.5 cm³ and 70.0 mm length; a wall of 2.786 kg and a nose of 6.971 kg;
-// v_s 534.4 m/s (the wall driven) and 397.7 kJ of driven-mass energy. No source gives the nose's
-// mass: DERIVED, provisional.
+// steel round its cavity is driven, and the solid nose ahead of it flies on. DERIVED at load from
+// the data below: 4.34 kg of casing at 314 m/s, 214 kJ.
 // The file's fields are `src/rounds.rs`'s module doc.
 (
     nose: None,
@@ -41,21 +39,19 @@
     burst: Some((
         core_substance: ("88mm_burst_core", Derived("the burst core's substance in materials.ron,
             cyclonite/wax 90/10 by TM 9-1985-3 p.448")),
-        core_mass: (0.113, Derived("CITED TM 9-1985-3 p.448: 1/4 lb of cyclonite/wax 90/10 in
-            blocks, the one entry that names the Kw.K. 36; 0.25 lb x 0.4536 kg/lb = 0.1134 kg,
-            rounded to 0.113. The 0.060 kg of TTT30 and TM 9-1985-3 p.438 is the Flak 41's
-            Pzgr. Patr. 39, a 'small cavity' round, not this gun's")),
-        base_mass: (0.33, Unknown("UNVERIFIED: HEA12 p.19 gives 11.5 oz = 0.326 kg for the Bd.Z.
-            5127 with its tracer, the Pzgr. 39/1 and 39/43's fuze. This round carries the Bd.Z. 5103
-            or 5103/1 (TM 9-1985-3 p.448), whose mass no source read gives; the 5127's stands in.
-            Settled by a sourced mass of the declared fuze and base assembly")),
-        cavity_diameter: (0.0353, Derived("No source gives this round's cavity. The cylinder that
-            holds the filler: V = 0.113 kg / 1650 kg/m3 = 68.5 cm3 (the mass CITED above; the
-            density the burst core substance carries in materials.ron, DERIVED there and ASSUMED to
-            hold for cyclonite/wax 90/10), over an ASSUMED cavity length of 70 mm (no source gives
-            it; a slender base cavity, longer than it is wide), d = sqrt(4 V / (pi L)) = 35.29 mm, authored
-            as 35.3 mm. The burst law re-derives the length from d, the mass and the density: 70.0 mm")),
-        filler_setback: (0.182, Derived("DERIVED cylinder-equivalent estimate rounded to 0.182 m: half the 0.070 m cavity plus the derived nose mass 6.971 kg divided by body-steel density 7800 kg/m3 and full-calibre area. ASSUMED axial geometry; no sourced axial drawing. This author datum locates the filler centre behind the tip, independently of the fuze delay")),
+        core_mass: (0.060, Derived("the round figure inside the texts' 59 to 64 g: 59 g (Wikipedia, 8.8 cm
+            KwK 36), 60 g for the Flak 41's Pzgr. 39 (TTT30; TM 9-1985-3 p.438), 64 g of cyclonite
+            with wax (a collectors' account of a sectioned shell,
+            forum.cartridgecollectors.org/t/66030). Check: the cavity drawn in TM 9-1985-3 fig. 438 is
+            about 32 cm3 and holds 52 g. That page's own text says 1/4 lb, 113 g, which needs 68 cm3")),
+        ahead_mass: (4.1, Derived("the drawing of this shell, TM 9-1985-3 fig. 438, p.448, scaled from the
+            88 mm body: the steel ahead of the cavity is what the 10.2 kg leave beside the 4.3 kg round
+            the cavity and the 1.7 kg behind it, at 7,800 kg/m3")),
+        ahead_width: (0.088, Derived("the same drawing: the solid nose is as wide as the shell")),
+        base_mass: (1.7, Derived("the same drawing: the 36 mm of the shell behind the cavity, its fuze
+            included, over the full calibre at 7,800 kg/m3")),
+        filler_setback: (0.27, Derived("the same drawing: the middle of the cavity's volume, which widens
+            from its point 204 mm behind the tip to 25.7 mm across at 300 mm, where the fuze stands")),
     )),
     effects: (
         impact: (Layered, Taste("round impact effects: ASSUMED: provisional authored contact-read

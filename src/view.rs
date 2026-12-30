@@ -28,12 +28,14 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::near_blur::Pupil;
+use crate::scene_depth::{self, MainPassDepth};
 
 /// The player's camera: game orbit or sandbox free-fly, never an overlay/UI/spotter camera.
 /// Separate from [`crate::render_policy::CameraProfile`]: channel policy must not be imposed on
 /// every composition merely to identify its view; sandbox overlays use raw layers.
 ///
-/// It is a sharp view until one of its writers gives it a [`Pupil`].
+/// It keeps the depth of the solid scene it draws ([`MainPassDepth`]), at which smoke and a hit's fields
+/// end. It is a sharp view until one of its writers gives it a [`Pupil`].
 ///
 /// Inserting the marker supplies `Camera3d`, whose required `Projection` and `Camera` →
 /// `Transform`/`GlobalTransform` serve both this reader and `track::link_view`. The composition
@@ -41,7 +43,7 @@ use crate::near_blur::Pupil;
 /// Cardinality is a world invariant: zero defers reading; multiple declarations are a
 /// contradiction reported by [`ViewError`].
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[require(Camera3d, Pupil = Pupil::PINHOLE)]
+#[require(Camera3d, MainPassDepth, Pupil = Pupil::PINHOLE)]
 pub(crate) struct PlayerView;
 
 /// Declaration cardinality or unsupported projection. [`PlayerView`]'s required camera components
@@ -291,7 +293,7 @@ pub(crate) fn track_view_facts(
 /// reaches the same gate; keeping facts absent (no `Default`/`init_resource`) prevents guessed LOD.
 /// The gate controls scheduling, not declaration correctness.
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(
+    app.add_plugins(scene_depth::plugin).add_systems(
         Update,
         // LOD facts must consume this frame's applied render scale and window mode; both
         // geometry ladders derive their distances from these facts in the same Update.

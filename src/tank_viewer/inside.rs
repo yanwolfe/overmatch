@@ -12,8 +12,11 @@ use bevy::gltf::{Gltf, GltfMaterial, GltfMaterialName, GltfMesh, GltfNode};
 use bevy::mesh::PrimitiveTopology;
 use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
+use bevy::world_serialization::WorldInstanceReady;
 use serde::Deserialize;
 
+use super::damage::{Block, Models};
+use super::landing::Landing;
 use super::moving::{Moving, MovingFile};
 use super::stowage::{self, Place, Run};
 use super::{Carried, Drawn, Landed, Opening, Thing, Viewed, When, look, spots};
@@ -24,7 +27,7 @@ use crate::kind::livery::WornPaint;
 use crate::kind::words::{Layer, Spot};
 use crate::kind::{Kind, folder_file};
 use crate::render_policy::VisualScope;
-use crate::spec::Feed;
+use crate::spec::{Feed, ShellPlace};
 use crate::track::link_view::view_document;
 use crate::warm_up;
 
@@ -35,6 +38,7 @@ pub(super) struct Stowed;
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(Startup, read)
         .add_observer(show_specimen)
+        .add_observer(make_room)
         .add_systems(
             SpawnScene,
             (
@@ -52,8 +56,7 @@ pub(super) fn plugin(app: &mut App) {
 struct InsideFile {
     /// Nodes of the tank's own model.
     replaced: BTreeSet<String>,
-    /// For each group of the sheet, in the order they fill. The place `nn` of the group `g` is the node
-    /// `Place_g_nn`, its X from a shell's base to its nose.
+    /// For each group of the sheet, in the order its places fill, the kinds the drawings show there.
     places: Vec<Vec<Run>>,
     moving: MovingFile,
 }
@@ -63,9 +66,8 @@ pub(super) struct Inside {
     /// The drawing's path under the asset root.
     glb: String,
     replaced: BTreeSet<String>,
+    /// By the sheet's numbers.
     places: Vec<Place>,
-    /// Of `places`, by node.
-    at: HashMap<String, usize>,
     pub(super) moving: Moving,
 }
 
@@ -238,30 +240,32 @@ impl Inside {
         }
         // One text for all the years, as the words are: so is what a tank carries.
         let places = match &years[0].sheet().main_gun().feed {
-            Feed::Shells { stowage, racks } => {
+            Feed::Shells { stowage, racks, .. } => {
                 stowage::room(&written.places, stowage, racks).unwrap_or_else(|fault| refuse(fault))
             }
             Feed::Belts { .. } => Vec::new(),
         };
-        let named = (written.places.iter().enumerate()).flat_map(|(group, runs)| {
-            let count = runs.iter().map(|run| run.count).sum::<u16>();
-            (0..count).map(move |nth| format!("Place_{group}_{nth:02}"))
-        });
-        let at: HashMap<String, usize> = named.zip(0..).collect();
-        let nodes: HashSet<&str> = document.nodes().filter_map(|node| node.name()).collect();
-        if let Some(place) = at.keys().find(|place| !nodes.contains(&***place)) {
-            refuse(format!("{glb} has no node {place:?}"));
+        let nodes: HashSet<&str> = model.nodes().filter_map(|node| node.name()).collect();
+        let mut carriers = (racks(&years[0]).iter()).map(|place| &*place.on);
+        if let Some(node) = carriers.find(|node| !nodes.contains(node)) {
+            refuse(format!(
+                "the sheet's racks are on {node:?}, which the tank's model has not"
+            ));
         }
-        let moving = Moving::read(written.moving, &model, &document, &at)
-            .unwrap_or_else(|fault| refuse(fault));
+        let moving =
+            Moving::read(written.moving, &model, &document).unwrap_or_else(|fault| refuse(fault));
         Self {
             glb,
             replaced: written.replaced,
             places,
-            at,
             moving,
         }
     }
+}
+
+/// Where a shell can lie in `kind`, by the sheet's numbers.
+fn racks(kind: &Kind) -> &[ShellPlace] {
+    kind.sheet().racks().map_or(&[], |(_, places)| places)
 }
 
 /// With no tank on view its drawing is let go, and the next one opens whole.
@@ -283,18 +287,22 @@ const COAT: &str = "Inside_Coat";
 #[derive(Component)]
 pub(super) struct Hung {
     /// Each kind of shell, by its place in the sheet's stowage.
-    shells: Vec<(Spot, Vec<Dressed>)>,
+    shells: Vec<Vec<Dressed>>,
     /// What [`COAT`] is drawn in.
     coat: Handle<StandardMaterial>,
 }
 
-/// On a node a shell can lie in: which of [`Inside`]'s places it is.
+/// Where a shell can lie, from its base along X: which of [`Inside`]'s places it is.
 #[derive(Component)]
 struct Room(usize);
 
-/// On a node a shell lies in: its kind.
-#[derive(Component)]
-struct Holds(usize);
+/// On a [`Room`] a shell lies in.
+#[derive(Component, PartialEq, Clone, Copy)]
+struct Holds {
+    kind: usize,
+    /// Its drawing is there, not its body alone.
+    is_drawn: bool,
+}
 
 /// The kind of shell the entity a [`Thing`] names holds, and the group it lies in.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -307,7 +315,15 @@ impl Racks<'_, '_> {
     /// The kind of the shell in `place` and the group it lies in, each by its place in the sheet's list.
     pub(super) fn shell(&self, kind: &Kind, place: Entity) -> Option<(usize, usize)> {
         let (room, holds) = self.rooms.get(place).ok()?;
-        Some((holds.0, self.insides.of(kind).places[room.0].group))
+        Some((holds.kind, self.insides.of(kind).places[room.0].group))
+    }
+
+    /// How many shells lie in `group`.
+    pub(super) fn lying(&self, kind: &Kind, group: usize) -> usize {
+        let places = &self.insides.of(kind).places;
+        (self.rooms.iter())
+            .filter(|(room, _)| places[room.0].group == group)
+            .count()
     }
 }
 
@@ -324,6 +340,23 @@ struct Drawing<'w> {
 
 const LOADED: &str = "a loaded file's assets are in their stores";
 
+/// Room for each shell in a tank that lands.
+fn make_room(
+    ready: On<WorldInstanceReady>,
+    landing: Landing,
+    tanks: Query<&Kind, With<Viewed>>,
+    mut commands: Commands,
+) {
+    let Ok(kind) = tanks.get(ready.entity) else {
+        return; // A scene that stands elsewhere.
+    };
+    let nodes = landing.nodes(ready.instance_id);
+    for (nth, place) in racks(kind).iter().enumerate() {
+        let carrier = ChildOf(nodes[&*place.on]);
+        commands.spawn((Room(nth), place.stands, Visibility::default(), carrier));
+    }
+}
+
 /// Hang the inside in the tank on view, once both have landed; ask for it at the player's first look.
 fn hang(
     tanks: Query<(Entity, &Kind), (With<Viewed>, With<Landed>, Without<Hung>)>,
@@ -331,7 +364,8 @@ fn hang(
     mut insides: ResMut<Insides>,
     mut drawing: Drawing,
     children: Query<&Children>,
-    joints: Query<&Name, Without<Mesh3d>>,
+    // A mesh may share its node's name, and one the section has cut has put its own by.
+    joints: Query<&Name, (Without<Mesh3d>, Without<Drawn>)>,
     mut commands: Commands,
 ) {
     for (root, kind) in &tanks {
@@ -368,7 +402,7 @@ fn hang(
             .map(|stowed| {
                 let node = &glb.named_nodes[&*stowed.round];
                 let node = graft.nodes.get(node).expect(LOADED);
-                (graft.spots[&*stowed.round].clone(), graft.dressed(node))
+                graft.dressed(node)
             })
             .collect();
         let below: HashSet<AssetId<GltfNode>> = (glb.nodes.iter())
@@ -427,9 +461,6 @@ impl Graft<'_> {
             );
             commands.spawn(hung).id()
         });
-        if let Some(&place) = self.inside.at.get(&node.name) {
-            commands.entity(entity).insert(Room(place));
-        }
         let moving = &self.inside.moving;
         if let Some(joint) = moving.joint(&node.name, node.transform) {
             commands.entity(entity).insert(joint);
@@ -484,10 +515,12 @@ impl Graft<'_> {
 
 /// A mesh of the inside under `parent`, out of sight until `super::show` comes to it.
 fn lying(dressed: Dressed, of: Thing, parent: Entity) -> impl Bundle {
-    let when = When::Opened;
+    (dressed, under(parent, of, When::Opened))
+}
+
+fn under(parent: Entity, of: Thing, when: When) -> impl Bundle {
     let of = Some(of);
     (
-        dressed,
         Drawn { of, when },
         Transform::IDENTITY,
         Visibility::Hidden,
@@ -495,33 +528,39 @@ fn lying(dressed: Dressed, of: Thing, parent: Entity) -> impl Bundle {
     )
 }
 
-/// Lay the shells aboard in their places.
+/// The shells aboard have changed, or the drawing they are drawn from has come.
+type Restowed = Or<(Changed<Carried>, Added<Landed>, Added<Hung>)>;
+
+/// Lay the shells aboard in their places: each the body a round meets, and as it is drawn once the inside is there.
 fn stow(
-    tanks: Query<(&Kind, &Carried, &Hung), Or<(Changed<Carried>, Added<Hung>)>>,
-    insides: Res<Insides>,
+    tanks: Query<(&Kind, &Carried, Option<&Hung>), (With<Landed>, Restowed)>,
+    (insides, models): (Res<Insides>, Res<Models>),
     rooms: Query<(Entity, &Room, Option<&Holds>)>,
     mut commands: Commands,
 ) {
     for (kind, carried, hung) in &tanks {
         let lies = stowage::lie(&insides.of(kind).places, &carried.0);
+        let (spots, stowage) = (spots(kind), kind.sheet().main_gun().stowage());
         for (place, room, holds) in &rooms {
-            let shell = lies[room.0];
-            if holds.map(|holds| holds.0) == shell {
+            let is_drawn = hung.is_some();
+            let holding = lies[room.0].map(|kind| Holds { kind, is_drawn });
+            if holds.copied() == holding {
                 continue;
             }
             let mut there = commands.entity(place);
             there.despawn_children().remove::<Holds>();
-            let Some(shell) = shell else {
+            let Some(holding) = holding else {
                 continue;
             };
-            there.insert(Holds(shell));
-            let (spot, meshes) = &hung.shells[shell];
-            for dressed in meshes {
-                let of = Thing {
-                    spot: spot.clone(),
-                    shell: Some(place),
-                };
-                commands.spawn(lying(dressed.clone(), of, place));
+            there.insert(holding);
+            let of = Thing {
+                shell: Some(place),
+                ..Thing::from(spots[&*stowage[holding.kind].round].clone())
+            };
+            let met = under(place, of.clone(), When::Met(Block::Shell));
+            commands.spawn((models.body(kind, room.0), met));
+            for dressed in hung.iter().flat_map(|hung| &hung.shells[holding.kind]) {
+                commands.spawn(lying(dressed.clone(), of.clone(), place));
             }
         }
     }

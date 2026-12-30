@@ -19,7 +19,7 @@
 //! [`server_wall_plugin`] on the dedicated server, which reads the same plan file so that it fires
 //! the wall shots its capture clients frame. [`offline_corner_plugin`] replays a recorded hit
 //! through the offline shooter's corner for shader evidence, without changing simulated game state.
-//! [`garage_plugin`] tours the Garage on the windowed matchmaking client.
+//! [`garage_plugin`] tours the Garage on the windowed client.
 //!
 //! The plan's `frames.scale_factor` sets the target's UI ratio (ASSUMED default 2, as on a
 //! retina window), so HUD evidence can also request an ordinary scale-1 window. Every capture run seeds the view RNG (cosmetic effect
@@ -538,9 +538,17 @@ fn raise_impacts(
                     outcome: crate::ballistics::ImpactOutcome::Struck,
                 });
                 if let Some(blast_j) = cue.blast_j {
+                    let face = match cue.surface {
+                        crate::ballistics::ImpactSurface::Terrain { .. } => None,
+                        crate::ballistics::ImpactSurface::Material(feedback) => {
+                            let normal = hit.normal;
+                            Some(crate::ballistics::BurstFace { normal, feedback })
+                        }
+                    };
                     commands.trigger(crate::ballistics::ShellBurst {
                         position,
                         blast_j,
+                        face,
                     });
                 }
             }

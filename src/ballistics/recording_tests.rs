@@ -15,9 +15,11 @@ use bevy::time::TimeUpdateStrategy;
 
 use super::march_tests::FIXTURE_88;
 use super::*;
-use crate::damage::{Ammo, CrewStation, EmptiedPools, KnockoutHit, KnockoutReason, TankKnockedOut};
+use crate::damage::{
+    Ammo, Bursts, CrewStation, EmptiedPools, KnockoutHit, KnockoutReason, TankKnockedOut,
+};
 use crate::damage_cam::recorder::{RecordedShot, ShotRecorder, ShotRecording};
-use crate::damage_cam::{ConsequenceState, PenetrationReport, ShotVerdict};
+use crate::damage_cam::{ConsequenceState, PenetrationReport, ShotVerdict, Stance};
 use crate::spec::FireMechanism;
 use crate::tank::Rig;
 
@@ -48,6 +50,7 @@ enum Kind {
     Plate,
     /// A crew box of a soft hard substance with this HP pool: a layer of the walk.
     Crew(u32),
+    /// A stowed shell with this HP pool, its place by its order among the tank's.
     Ammo(u32),
     /// A crew box as the shipped crew representation (ADR-0040) with this HP pool: dosed at the
     /// round's crew line rate, no layer of the walk.
@@ -68,8 +71,8 @@ enum ChildPose {
 }
 
 /// The game's sim composition minus the tank asset: the march, the damage consequences and the
-/// recorder, on the fixed tick after the physics step. `client` adds the net client's
-/// replica marker.
+/// recorder, on the fixed tick after the physics step. Every stowed shell whose pool is emptied
+/// bursts, unless a test sets another chance. `client` adds the net client's replica marker.
 fn recording_world(client: bool) -> App {
     recording_world_under(client, ChildPose::Avian)
 }
@@ -88,7 +91,8 @@ fn recording_world_under(client: bool, pose: ChildPose) -> App {
         sim_plugin,
         crate::damage::plugin,
         crate::damage_cam::recorder::plugin,
-    ));
+    ))
+    .insert_resource(Bursts::new(1.0));
     if client {
         app.insert_resource(ClientReplica);
     }
@@ -170,6 +174,7 @@ fn tank(
         gun: root,
         muzzle: root,
     });
+    let mut shells = 0;
     let spawned = volumes
         .iter()
         .map(|&(name, size, centre, kind)| {
@@ -193,7 +198,8 @@ fn tank(
                     volume.insert((hard(SOFT), ComponentHealth::full(hp), CrewStation::Gunner));
                 }
                 Kind::Ammo(hp) => {
-                    volume.insert((hard(SOFT), ComponentHealth::full(hp), Ammo));
+                    volume.insert((hard(SOFT), ComponentHealth::full(hp), Ammo(shells)));
+                    shells += 1;
                 }
                 Kind::Witness(hp) => {
                     volume.insert((
@@ -208,6 +214,8 @@ fn tank(
             volume.id()
         })
         .collect();
+    let shells = shells.try_into().expect("a fixture lists a few");
+    (app.world_mut().entity_mut(root)).insert(crate::tank::WeaponGate::with_shells(shells));
     crate::ballistics::armour_set::fixture(app.world_mut(), root);
     // The one knockout rule wants two crew members in action (`damage::mark_dead_tanks`).
     // Seats no round reaches make up the count: one beside listed crew boxes, two with none, so a
@@ -339,7 +347,7 @@ fn impact_burst(delay: f32) -> burst::Burst {
         delay,
         ..burst::fixture_inputs()
     };
-    burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap()
+    burst::Burst::derived(FIXTURE_88, &inputs).unwrap()
 }
 
 /// Nothing recorded is left open, and the tick's log of emptied pools is closed: either would
@@ -647,6 +655,49 @@ fn a_shared_crossing_opens_each_tank_when_the_round_reaches_it() {
     );
 }
 
+/// The game's damage model: a round's path through a tank is decided at its first contact and
+/// played over the ticks it takes, so its line can reach a shell that the plate's cone emptied a
+/// tick before. That shell is lost once, and the place where it lay takes nothing more: the tank's
+/// count of shells relies on it, and the record, which has a pool lose no more than it held. A
+/// mutant that fills an empty place's pool, or takes every emptied pool for a lost shell, fails.
+/// The firing distance (a tick ends between the plate and the shell) and the pools are fixture data.
+#[test]
+fn a_shell_gone_before_the_rounds_line_comes_is_lost_once() {
+    let mut app = recording_world(false);
+    app.insert_resource(Bursts::new(0.0)).add_systems(
+        FixedPostUpdate,
+        crate::tank::stowed::lay
+            .after(SimPhase::ColliderPoses)
+            .before(SimPhase::ProjectileMarch),
+    );
+    let [plate, _, rear] = plated(DEEP, Kind::Ammo(ONE));
+    let (root, volumes) = tank(&mut app, Vec3::ZERO, 0.0, Vec3::ZERO, &[plate, rear]);
+    settle(&mut app);
+    fire(
+        &mut app,
+        Vec3::new(0.0, 0.0, 2.0 * TICK_DISTANCE + 0.5),
+        FireMechanism::Single,
+    );
+    let mut recorded = run(&mut app, 2);
+    let mut rounds = app
+        .world_mut()
+        .query_filtered::<&Transform, With<Projectile>>();
+    let z = rounds.single(app.world()).unwrap().translation.z;
+    assert!((-0.3..1.0).contains(&z), "fixture: between the two ({z})");
+    assert_eq!(hp(&app, volumes[1]), 0, "fixture: the cone reached it");
+    recorded.extend(run(&mut app, 8));
+    let [RecordedShot { report, .. }] = recorded.as_slice() else {
+        panic!("one record: {}", recorded.len());
+    };
+    let dose = report.doses.iter().find(|dose| dose.volume == "rear");
+    assert!(dose.unwrap().line > 0.0, "fixture: the line reached it");
+    assert_eq!(at_shot(report, "rear"), ONE_UNITS);
+    assert_eq!(lost(report, "rear"), ONE_UNITS);
+    let gate = app.world().get::<crate::tank::WeaponGate>(root).unwrap();
+    // One was in the gun.
+    assert_eq!(gate.shells().unwrap().left(), [1]);
+}
+
 /// Despawn every recorded shell that has struck armour, in the tick it struck.
 fn despawn_struck(
     shells: Query<(Entity, &PenetrationMarks), With<ShotRecording>>,
@@ -782,6 +833,7 @@ fn a_round_into_a_husk_records_nothing_with_or_without_its_turret() {
     assert_eq!(knockout.len(), 1, "the knockout shot records");
     let posed: Vec<&str> = knockout[0]
         .report
+        .stance
         .servo_deg
         .keys()
         .map(String::as_str)
@@ -824,7 +876,7 @@ fn an_armed_round_keeps_its_record_open_until_it_bursts() {
         delay: 0.05,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     let from = Vec3::new(0.0, 0.0, 30.0);
     fire_round(
         &mut app,
@@ -867,7 +919,7 @@ fn a_burst_between_two_plates_of_one_step_keeps_its_record() {
         delay: 0.002,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     fire_round(
         &mut app,
         Vec3::Z * 1.5 * TICK_DISTANCE,
@@ -1007,8 +1059,9 @@ fn a_nose_piece_records_the_second_tank_it_meets() {
 }
 
 /// Two rounds in one tick into a tank with one crewman: the knockout names the record of the round
-/// whose own deposition emptied the crew station, not the other's. A round that empties the
-/// ammunition decides a cook-off.
+/// whose own deposition emptied the crew station, not the other's. A round that empties a stowed
+/// shell's pool decides a cook-off where the shell bursts, and where it does not leaves the tank in
+/// and the record saying the shell is lost.
 #[test]
 fn the_knockout_names_the_deciding_round() {
     let mut app = recording_world(false);
@@ -1059,28 +1112,39 @@ fn the_knockout_names_the_deciding_round() {
             .all(|consequence| consequence.volume != "crew")
     );
 
-    let mut app = recording_world(false);
-    let (root, _) = tank(
-        &mut app,
-        Vec3::ZERO,
-        0.0,
-        Vec3::ZERO,
-        &plated(DEEP, Kind::Ammo(ONE)),
-    );
-    settle(&mut app);
-    fire_along(
-        &mut app,
-        Vec3::new(0.0, 0.0, 30.0),
-        Dir3::NEG_Z,
-        FireMechanism::Single,
-        Some(shot_of(1)),
-    );
-    let recorded = run(&mut app, 8);
-    assert_eq!(recorded.len(), 1);
-    assert_eq!(
-        knocked_out_by(&app, root, &recorded),
-        Some((0, KnockoutReason::Cookoff))
-    );
+    for (chance, knockout, state) in [
+        (
+            1.0,
+            Some((0, KnockoutReason::Cookoff)),
+            ConsequenceState::Cookoff,
+        ),
+        (0.0, None, ConsequenceState::Lost),
+    ] {
+        let mut app = recording_world(false);
+        app.insert_resource(Bursts::new(chance));
+        let (root, _) = tank(
+            &mut app,
+            Vec3::ZERO,
+            0.0,
+            Vec3::ZERO,
+            &plated(DEEP, Kind::Ammo(ONE)),
+        );
+        settle(&mut app);
+        fire_along(
+            &mut app,
+            Vec3::new(0.0, 0.0, 30.0),
+            Dir3::NEG_Z,
+            FireMechanism::Single,
+            Some(shot_of(1)),
+        );
+        let recorded = run(&mut app, 8);
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(knocked_out_by(&app, root, &recorded), knockout);
+        let shell = (recorded[0].report.consequences.iter())
+            .find(|consequence| consequence.volume == "rear")
+            .expect("the round emptied the shell's pool");
+        assert_eq!(shell.state, state);
+    }
 }
 
 /// The game's match score from a real round: a keyed round whose own deposition empties the one
@@ -1295,7 +1359,7 @@ fn an_unrecorded_machine_gun_round_credits_its_shooter() {
 }
 
 /// The game's damage model: the scoreboard credits the first keyed shot to empty a shared
-/// ammunition HP pool in one tick, independently of ECS insertion order. Fixture shots share a
+/// shell's HP pool in one tick, independently of ECS insertion order. Fixture shots share a
 /// trajectory; source identity, then weapon and fire tick, declares their settlement order.
 #[test]
 fn simultaneous_shots_credit_the_same_source_in_either_insertion_order() {
@@ -1356,8 +1420,8 @@ fn simultaneous_shots_credit_the_same_source_in_either_insertion_order() {
 }
 
 /// The game's damage model: a later round can cause a cook-off on a crew-loss husk, but the
-/// scoreboard and pen cam must retain the first round's one knockout. The offset ammunition
-/// box is fixture geometry keeping the two deciding depositions in separate shots.
+/// scoreboard and pen cam must retain the first round's one knockout. The offset stowed
+/// shell is fixture geometry keeping the two deciding depositions in separate shots.
 #[test]
 fn a_later_cookoff_on_a_crew_loss_husk_cannot_credit_a_second_knockout() {
     use crate::net::score::Scoreboard;
@@ -1940,14 +2004,14 @@ fn a_round_that_strikes_a_tank_again_records_each_encounter() {
 }
 
 /// An emptying is timed at the deposit that took the pool's last point, though another round
-/// drained the pool between the shot's marks: the shot doses an ammunition box at one mark, the
+/// drained the pool between the shot's marks: the shot doses a stowed shell at one mark, the
 /// pool is drained, and at the next mark a spall cone's dose empties it before the line reaches
 /// it. Fixture log and doses (J), hull frame = world.
 #[test]
 fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
+    use crate::damage::CookedOff;
     use crate::damage_cam::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
     use bevy::ecs::system::RunSystemOnce;
-    use std::collections::BTreeMap;
 
     let mut world = World::new();
     let tank = world.spawn_empty().id();
@@ -1956,7 +2020,8 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
             Name::new("ammo"),
             VolumeOf(tank),
             ComponentHealth::full(100),
-            Ammo,
+            Ammo(0),
+            CookedOff,
         ))
         .id();
     let plate = world.spawn((Name::new("plate"), VolumeOf(tank))).id();
@@ -2051,7 +2116,7 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
         tank,
         0,
         vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
-        BTreeMap::new(),
+        Stance::default(),
         vec![(ammo, 100 * POOL_UNITS_PER_HP)],
     );
     let facts = ShotFacts {
@@ -2161,6 +2226,102 @@ fn a_record_names_the_struck_life_its_ticks_and_the_hull_pose() {
     );
 }
 
+/// The game's damage model: a round that clips an edge is recorded on the line it flew, and past what
+/// it met last it flies on, though the face points the march resolved lie beside that line. A path
+/// through those points would bend, and one that looked for the moved point among them would stop at
+/// the crew station. The wall is the struck tank's own, or a house's the round leaves on its way to
+/// the tank. Fixture log: a round along +X, its face points 3 cm beside its line.
+#[test]
+fn a_round_that_clips_an_edge_is_recorded_on_its_line_and_flies_on() {
+    use crate::damage_cam::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
+    use bevy::ecs::system::RunSystemOnce;
+
+    const BESIDE: Vec3 = Vec3::new(0.0, 0.03, 0.0);
+    for (is_the_tanks, places) in [
+        (true, &[0.0, 1.0, 1.1, 2.0, 2.5, 9.0][..]),
+        (false, &[1.1, 2.0, 2.5, 9.0][..]),
+    ] {
+        let mut world = World::new();
+        let (tank, house) = (world.spawn_empty().id(), world.spawn_empty().id());
+        let owner = if is_the_tanks { tank } else { house };
+        let wall = world.spawn((Name::new("wall"), VolumeOf(owner))).id();
+        let station = world
+            .spawn((
+                Name::new("station"),
+                VolumeOf(tank),
+                ComponentHealth::full(30),
+            ))
+            .id();
+        let through = |volume, entry: f32, end: f32| VolumeCrossing {
+            volume,
+            entry: Vec3::X * entry,
+            end: Vec3::X * end,
+            chord: end - entry,
+            cost: 100.0,
+            energy: 1000.0,
+            perforated: true,
+        };
+        let marks = [
+            ArmourMark::Crossing {
+                entrance: Vec3::X + BESIDE,
+                normal: Vec3::NEG_X,
+                incoming: Vec3::X,
+                speed_in: SPEED,
+                volumes: vec![through(wall, 1.0, 1.1)],
+                end: CrossingEnd::Exit {
+                    at: Vec3::X * 1.1 + BESIDE,
+                    speed: SPEED,
+                },
+                cones: 0,
+            },
+            ArmourMark::Wound {
+                incoming: Vec3::X,
+                speed: SPEED,
+                volumes: vec![through(station, 2.0, 2.5)],
+            },
+        ];
+        let shell = world.spawn(ShotDose::default()).id();
+        world
+            .run_system_once(
+                move |mut shot: Query<&mut ShotDose>, mut health: Query<&mut ComponentHealth>| {
+                    let mut shot = shot.single_mut().unwrap();
+                    shot.add(station, 100.0);
+                    shot.settle(&mut health, 1);
+                },
+            )
+            .unwrap();
+        let from = usize::from(!is_the_tanks);
+        let struck = StruckTank::recorded(
+            tank,
+            from,
+            vec![(from, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
+            Stance::default(),
+            vec![(station, 30 * POOL_UNITS_PER_HP)],
+        );
+        // As the march logs it: the launch, each face point it resolved, and where its step ended.
+        let path = [0.0, 1.0, 1.1, 9.0].map(|along| Vec3::X * along);
+        let path = [path[0], path[1] + BESIDE, path[2] + BESIDE, path[3]];
+        let log = ShotLog {
+            marks: &marks,
+            cones: &[],
+            burst: None,
+            path: &path,
+            dose: world.get::<ShotDose>(shell),
+        };
+        let report = record::report_from(&world, &struck, &log, &ShotFacts::default()).unwrap();
+        let flown: Vec<_> = (report.path.iter())
+            .map(|node| Vec3::from(node.point))
+            .collect();
+        assert_eq!(flown.len(), places.len(), "{flown:?}");
+        for (point, &along) in flown.iter().zip(places) {
+            assert!(
+                point.distance(Vec3::X * along) < 1.0e-5,
+                "{along}: {flown:?}"
+            );
+        }
+    }
+}
+
 /// In the game's damage model a record counts the shown points its shot took settle by settle, as
 /// the authority's hit confirmation does ([`ShotDose::shown_losses`]), though another round dosed
 /// the pool between the shot's marks: the shot's second settle takes the pool from 3 shown points
@@ -2172,7 +2333,6 @@ fn a_record_names_the_struck_life_its_ticks_and_the_hull_pose() {
 fn interleaved_fractional_doses_record_the_shown_point_the_shot_took() {
     use crate::damage_cam::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
     use bevy::ecs::system::RunSystemOnce;
-    use std::collections::BTreeMap;
 
     // Fixture: each contribution is two fifths of an HP point, independent of the authored unit.
     let fraction_units = 2 * POOL_UNITS_PER_HP / 5;
@@ -2228,7 +2388,7 @@ fn interleaved_fractional_doses_record_the_shown_point_the_shot_took() {
         tank,
         0,
         vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
-        BTreeMap::new(),
+        Stance::default(),
         vec![(target, 3 * POOL_UNITS_PER_HP)],
     );
     let report = record::report_from(
@@ -2763,7 +2923,7 @@ fn a_slowed_impact_delay_bursts_where_its_seconds_run_out() {
         delay,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     fire_round(
         &mut app,
         from,
@@ -3766,7 +3926,7 @@ fn a_spent_round_trapped_in_a_closed_box_comes_to_rest() {
     report.round = round_key.to_owned();
     report.projectile.name = template.projectile.name.clone();
     report.vehicle = template.vehicle.clone();
-    report.servo_deg = template.servo_deg.clone();
+    report.stance = template.stance.clone();
     let vocabulary = crate::damage_cam::delivery::tests::vocabulary(&template);
     let mut delivery = App::new();
     delivery
@@ -4331,7 +4491,7 @@ fn an_instant_contact_burst_moves_with_its_carrier_before_delivery() {
             delay: 0.0,
             ..burst::fixture_inputs()
         };
-        let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+        let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
         let mut fire = fixture_fire(
             &mut app,
             birth,
@@ -4405,7 +4565,7 @@ fn burst_late_in_a_tank(drive: Vec3, plates: &[Volume], delay: f32) -> App {
         delay,
         ..burst::fixture_inputs()
     };
-    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    let burst = burst::Burst::derived(FIXTURE_88, &inputs).unwrap();
     let shot = crate::ShotId {
         combatant: crate::CombatantId(7),
         weapon: 0,

@@ -1,8 +1,7 @@
 // A `StandardMaterial` look that receives the terrain shadow (`src/terrain_shadow.rs`): bevy's own
 // forward fragment (`bevy_pbr`'s `render/pbr.wesl`, its forward branch, forward decals included)
 // with the field's visibility multiplied into the sun's shadow. It draws the track belt
-// (`BeltShoes`), the inside of a tank on view (`tank_cut::CutLook`) and the hull marks
-// (`TerrainShadowed`, under bevy's forward decal).
+// (`BeltShoes`) and the hull marks (`TerrainShadowed`, under bevy's forward decal).
 // The forward-only game runs no meshlet, deferred or OIT pass, so their branches are not carried.
 
 import bevy_pbr::{
@@ -40,9 +39,6 @@ import super::tank_tag::{rides_turret, tank_tag};
 
 import super::terrain_shadow::visibility;
 
-@if(TANK_CUT)
-import super::tank_cut::{cut_face, is_unseen, to_cut_face};
-
 @fragment
 fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var in = vertex_output;
@@ -56,9 +52,6 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     in.world_position = forward_decal_info.world_position;
 @if(FORWARD_DECAL)
     in.uv = forward_decal_info.uv;
-
-@if(TANK_CUT)
-    let face = cut_face(in.world_position.xyz);
 
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 @if(BELT_CONTACT)
@@ -86,24 +79,12 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         pbr_input.N = normalize((world_from_local * vec4(off_link(belt, link, dirty.normal), 0.0)).xyz);
     }
 }
-@if(TANK_CUT) {
-    // After every derivative: none may follow a discard.
-    if is_unseen(in.world_position.xyz, is_front, face) {
-        discard;
-    }
-}
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color
     );
     apply_decals(&pbr_input);
-@if(TANK_CUT) {
-    // What only lights up a mesh lights up the faces cut into it too.
-    if !is_front && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
-        to_cut_face(&pbr_input, face);
-    }
-}
     pbr_input.directional_shadow_factor *= visibility(pbr_input.world_position.xyz);
 @if(BELT_CONTACT) {
     under_sky(&pbr_input, part_open(slot, false, pbr_input.world_position.xyz, pbr_input.N, pbr_bindings::base_color_sampler));

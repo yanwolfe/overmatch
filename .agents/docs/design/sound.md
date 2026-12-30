@@ -35,6 +35,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 | A round passing you | the round's path, speed and bore: a crack where its pressure cone meets the ear, then the gun's boom at the speed of sound | built; your own round is never heard | nothing |
 | Loading and breech | the load's progress, its direction and who does it (below) | built, off the player's own `WeaponGate` | machines that load |
 | Empty case | gun fired, case material and size | built for a whole brass case, which both tanks' guns throw out | what a gun throws out, once one burns its case |
+| What breaks: walls, trees, what strikes a hull | the energy of it, off the pieces' own ways and the record of breaks (below) | built (`src/sfx/breaking.rs`) | what a tree's branches are; what loose brick costs a belt |
 | Ears: dulling, ringing | peak decibels at the ear | built (`src/sfx/ear.rs`) | measured numbers for what a hull keeps out |
 
 ## The engine
@@ -156,6 +157,31 @@ Built for a person who loads (`src/sfx/loader.rs`, `assets/sfx/loader.ron`), as 
 | A machine gun's drum, bag or box | off, on, the belt laid in, the cover shut, the cocking handle | yes: a drum has no cover. The sheet says which (`held_in`) |
 | Nothing to do | nothing: the quiet is what makes the rest count | |
 
+## Breaking
+
+The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) from a page the owner approved after two rounds: "Yes, into the game".
+
+- **One measure for everything: energy, J.** The size of a sound is its cube root, 1 at 1 kJ, and makes it louder and deeper and picks the recording. A brick, a beam and a wall need no rule of their own.
+- **Nothing is sent for it.** A player's machine already knows where each piece is in every step and what broke in it.
+
+| What is heard | Its energy |
+|---|---|
+| A joint that parts, or cracks and holds | what the substance takes to open over the joint's area |
+| A piece that is struck, or lands | what the step in its speed took, its own weight left out |
+| A tank that rams | what it lost in the step while its hull touches something that stood until then, less what the pieces carried off; on a loose piece, no more than it gave that |
+| A round through a wall | the hole's volume, times what the substance takes to crush: the hole was made from that (`Hole::crushed`) |
+| Matter crushed to rubble | what opening all its joints takes |
+| Dragged along; leaves in the air; small rubble landing | weight, friction and speed over what bears it, the ground or a tank's deck; the air's drag; each drawn brick's own landing |
+
+- **Contacts in one step or the next (62.5 ms) and within 3 m are one sound** with the energy of all, where the largest is.
+- **A push at a hull is a blow only if it is well over what went on there just before,** and what comes down is one unless it falls in the wake of a much stronger one. The rest is grinding, or rubble coming down, and is heard as loops that follow its power (`src/sfx/breaking/beds.rs`), for the four loudest constructions.
+- At most 16 voices. What is 20 dB under the loudest is not played; the weight, the hull and a snapping branch are, for nothing covers them.
+- **The hull is thick steel, struck.** Recordings that held a note were turned down as "too much like a bell and not a hefty chunk of metal": all in use have fallen by 20 dB within 0.3 s (MEASURED). It is heard for the player's own tank alone.
+- **Two stand-ins, for laws the game does not have:** what rolling over rubble costs a tank, and the branches of a tree.
+- A piece is known by its middle, so a long beam that comes down on one end sounds too soft.
+- What a tank pushes over rubble that lies still, and not over the ground, passes for carried by the tank and is not heard to grind: what bears a piece is not told.
+- Not done: the burst of an explosive round, what it throws off a wall's far side and the earth it throws (`effects` owns the first and the last); a hill or a house in the way; the answer of the walls around.
+
 ## How to build it
 
 - **Use [bevy_seedling 0.9.0](https://docs.rs/bevy_seedling/0.9.0/bevy_seedling/) in place of Bevy's own audio.** It is made for [Bevy 0.20 on Firewheel 0.15](https://github.com/CorvusPrudens/bevy_seedling/releases/tag/v0.9.0). It has groups, sends, effects per sound, places in 3D and custom nodes, and Firewheel has an [echo node, filters and a sampler](https://docs.rs/firewheel-nodes/0.15.0/firewheel_nodes/). Firewheel is [planned to become Bevy's own default](https://github.com/BillyDM/Firewheel), so this goes the engine's way. Its device part is replaced by `src/sfx/output.rs`.
@@ -180,10 +206,10 @@ New data still to come: per gun, gas or spring, what it leaves behind, a plain m
 
 - Public domain (CC0) clips may go in the public repository.
 - Most engine, track, turret and shot layers come from the Sonniss GDC bundles: free to use in the game, not to be passed on as sounds. They must stay out of the public repository, edited or not.
-- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 5.5 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
+- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 9.7 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
 - **Neither a cache nor an artifact of this public repository may hold a clip on its own:** anyone can open a pull request that reads the cache.
 - Offered, not bought: Panther pack, 299 USD.
 
 ## Later, not in this pass
 
-Crew voices and radio, boots in mud, impacts by material, bursts far away, the howl of a round that glances off, building and tree breaks, garage ambience.
+Crew voices and radio, boots in mud, impacts by material, bursts far away, the howl of a round that glances off, garage ambience.

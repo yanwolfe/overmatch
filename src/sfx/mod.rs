@@ -7,10 +7,11 @@
 //! The sound library's types stay in this folder. The rest of the game asks for a [`Click`], and
 //! the player's camera wears the [`listener`]. [`gun`] is the law of a shot's sound, [`burst`] that
 //! of a machine gun's round, [`hill`] what the ground between leaves of either, [`engine`] the law
-//! of an engine's, [`tracks`] that of a running gear's, [`turret`] that of the player's turret and
-//! [`loader`] that of the loader's work, [`graph`] the way a sound takes, [`ear`] what a loud one
-//! does to the player's own ears, [`clips`] the recordings and [`output`] what pulls it all. The
-//! design is `.agents/docs/design/sound.md`.
+//! of an engine's, [`tracks`] that of a running gear's, [`turret`] that of the player's turret,
+//! [`loader`] that of the loader's work and [`breaking`] that of walls and trees as they break,
+//! [`graph`] the way a sound takes, [`ear`] what a loud one does to the player's own ears,
+//! [`clips`] the recordings and [`output`] what pulls it all. The design is
+//! `.agents/docs/design/sound.md`.
 //!
 //! No tank fact lives here: a tank's own are on its sheet and its rounds', and the levels and tastes
 //! are the mix's (`assets/sfx.ron`) and the loader's (`assets/sfx/loader.ron`).
@@ -22,6 +23,7 @@ use crate::command::{Bindings, TankDeviceSet};
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::vfx::ViewRng;
 
+mod breaking;
 mod burst;
 mod clips;
 mod ear;
@@ -73,6 +75,7 @@ fn sounds(app: &mut App) {
         tracks::plugin,
         turret::plugin,
         loader::plugin,
+        breaking::plugin,
         clicks,
     ))
     .init_resource::<ViewRng>()

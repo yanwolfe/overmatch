@@ -10,7 +10,7 @@ A Layered round on **painted ground** throws earth (`vfx::blast`): one cloud, cl
 
 **The hot layer follows what is hot.** This ADR once gave every round on terrain a contact flash; for an inert round that was the wrong truth, since nothing burns when a solid shot stops in soil. A contact glows when the surface states sparks (a substance's `sparks`, a stony ground's `strike.sparks`), and an inert round on wet mud has no hot layer at all. A burst is not a contact: it is an event of the round's own path (`ShellBurst`), drawn once where it happens, on a face, past a wall or at rest inside one, sized by the cube root of its blast energy. The nose piece that flies on lands as the inert piece it is.
 
-The reference is period gun-camera and range footage of large-calibre AP soil strikes: **dirt fountains in the ~4–10 m band with ~1.5–2 s hang**. The height itself is no authored number: it is the simulated cloud's at the size the energy gives, and `own_share` (`assets/vfx/blast.ron`) is the one stand-in that places a solid shot in that band. **Not scaled to screen or range.**
+The reference is period gun-camera and range footage of large-calibre AP soil strikes: **dirt fountains in the ~4–10 m band with ~1.5–2 s hang**. No height is authored: every length follows from the size the energy gives, and `own_share` (`assets/vfx/blast.ron`) is the one stand-in that places a solid shot in that band. What reaches it is the thrown earth, not the dust: at an 8.8 cm shot's size a tenth of the lumps fly over 4 m and the highest about 11 m, while the cloud stands about 2.4 m high (DERIVED from that file). **Not scaled to screen or range.**
 
 ## What was rejected, and the arithmetic that was actually wrong
 

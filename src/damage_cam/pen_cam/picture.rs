@@ -20,8 +20,8 @@
 //! laid out anew, once a frame at most, when what they ask changes. A view draws the newest
 //! pictures whose atlas's job has been encoded and submitted ([`PictureJobs::rendered`]): before
 //! then an atlas holds nothing, so a record's first pictures keep its fields off, and pictures laid
-//! out anew are drawn from the atlas before them until theirs is written. The look reads it
-//! unfiltered (`pen_cam_look.wesl`, `picture_at`): a point is tested against each of the four
+//! out anew are drawn from the atlas before them until theirs is written. The volume reads it
+//! unfiltered (`pen_cam_fields.wesl`, `picture_at`): a point is tested against each of the four
 //! texels about its direction, each against its own reach within a tolerance
 //! ([`REACH_TOLERANCE_DIAGONALS`]), and the results weighed bilinearly; [`Picture::lit`] is the
 //! same read on the CPU.
@@ -82,7 +82,7 @@ pub(super) fn require_field_capacity(count: usize) {
         "selected picture fields exceed the atlas/shader budget"
     );
 }
-/// A field's face lanes in the look's uniform: two for each face of the cube (`look::pack`).
+/// A field's face lanes in the volume's uniform: two for each face of the cube (`fields::pack`).
 pub const FACE_LANES: usize = 12;
 /// The near plane (m along a face's forward): a caster face nearer the origin is not drawn.
 /// `pen_cam_picture.wesl` declares it; the tests' CPU mirror of the pictures reads this copy.
@@ -112,7 +112,7 @@ pub fn meets_a_body(bodies: &HardBodies, origin: Vec3, direction: Vec3, reach: f
         .is_some()
 }
 
-/// How far past a texel's own reach the look counts a point within it, at most: this many texel
+/// How far past a texel's own reach the volume counts a point within it, at most: this many texel
 /// diagonals of turn (`√2` pitches: a texel turns a direction by at most its pitch, the turn per
 /// tangent unit of a cube face being at most 1, DERIVED) times the point's distance from the
 /// origin, and never past the farthest reach of the four texels about the point's direction
@@ -131,7 +131,7 @@ pub fn meets_a_body(bodies: &HardBodies, origin: Vec3, direction: Vec3, reach: f
 pub const REACH_TOLERANCE_DIAGONALS: f32 = 2.0;
 /// A face of the cube about a field's axis, `[right, up, forward]` in the field's local frame
 /// (`u`, `v`, the axis), `right × up = −forward`: a direction is `forward + a right + b up` at
-/// tangent `(a, b)` in `[−1, 1]²` on its face ([`face_of`]). `pen_cam_look.wesl` declares the
+/// tangent `(a, b)` in `[−1, 1]²` on its face ([`face_of`]). `pen_cam_fields.wesl` declares the
 /// same (`face_of`).
 pub const FRAMES: [[Vec3; 3]; 6] = [
     [Vec3::X, Vec3::NEG_Y, Vec3::Z],
@@ -195,7 +195,7 @@ pub fn frame(axis: Vec3) -> [Vec3; 3] {
 }
 
 /// The face of the cube about a field's axis unit `local` (across `u` and `v`, along the axis)
-/// lies on, its index in [`FRAMES`], and its tangent there. `pen_cam_look.wesl`, `face_of`.
+/// lies on, its index in [`FRAMES`], and its tangent there. `pen_cam_fields.wesl`, `face_of`.
 pub fn face_of(local: Vec3) -> (usize, Vec2) {
     let a = local.abs();
     if a.z >= a.x && a.z >= a.y {
@@ -220,7 +220,7 @@ pub fn face_of(local: Vec3) -> (usize, Vec2) {
 /// One face's crop: its tangent rectangle from `x0` across and down from `y1`, `size` texels of
 /// the field's pitch, placed at `place` in the record's atlas. Texel `(i, j)`'s centre lies at
 /// tangent `(x0 + (i + ½) pitch, y1 − (j + ½) pitch)`. A face the support misses is empty (`size`
-/// zero), and the look reads nothing on it.
+/// zero), and the volume reads nothing on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Crop {
     pub x0: f32,
@@ -292,7 +292,7 @@ impl Crop {
 
 /// One field's picture: its origin and frame (record frame; `u`, `v` across the unit axis,
 /// `u × v = axis`), its support's half-angle and inner edge (rad), its pitch (rad a texel), each
-/// face's crop, and its longest drawn reach (m, `plan::Cone::max_reach`), past which the look
+/// face's crop, and its longest drawn reach (m, `plan::Cone::max_reach`), past which the volume
 /// draws none of it.
 #[derive(Clone, Debug)]
 pub struct Picture {
@@ -310,7 +310,7 @@ pub struct Picture {
 impl Picture {
     /// `cone`'s picture at `pitch`, unplaced. A field with no recorded direction off its origin
     /// (every fragment ended where it was thrown) has every face empty: the record wins, and the
-    /// look draws nothing of it.
+    /// volume draws nothing of it.
     pub fn of(cone: &Cone, pitch: f32) -> Self {
         Self::with_cells(cone, &Self::cells(cone), pitch)
     }
@@ -354,7 +354,7 @@ impl Picture {
         self.u * local.x + self.v * local.y + self.axis * local.z
     }
 
-    /// The face lanes the look reads its crops from (`look::pack`): face `k`'s tangent corner, its
+    /// The face lanes the shader reads its crops from (`fields::pack`): face `k`'s tangent corner, its
     /// size (texels) and its place in the atlas.
     pub fn lanes(&self) -> [Vec4; FACE_LANES] {
         std::array::from_fn(|lane| {
@@ -380,24 +380,17 @@ impl Picture {
     /// world m from its origin, `scale` world m per record m, `reach` the reach (record m) a texel
     /// holds along its centre direction (record frame): each of the four texels about the
     /// direction lights where `r` lies within its own reach, out to its tolerance past it
-    /// ([`REACH_TOLERANCE_DIAGONALS`], never past the farthest of the four) and `slack` world m
-    /// past that, and the four are weighted bilinearly. A reach is compared per texel and never
+    /// ([`REACH_TOLERANCE_DIAGONALS`], never past the farthest of the four), and the four are
+    /// weighted bilinearly. A reach is compared per texel and never
     /// interpolated, so across a silhouette a point behind the blocker, past the tolerance, gets
     /// the open texels' share alone, the same at every depth out to the wall. An empty face lights
     /// nothing. The four texels are always the direction's own face's (its crop runs a texel past
     /// the face's edge) and no face is blended with its neighbour: a silhouette across a face's
     /// edge is drawn within half a texel of it on either side, so it jogs there by at most a
     /// texel, under a pixel of the live target at the sightings ([`pitch_of`]; design doc §5,
-    /// "Potency colour"). `pen_cam_look.wesl`'s `picture_at` reads the atlas so; this is the read
+    /// "Potency colour"). `pen_cam_fields.wesl`'s `picture_at` reads the atlas so; this is the read
     /// it mirrors, held by the tests.
-    pub fn lit(
-        &self,
-        local: Vec3,
-        r: f32,
-        scale: f32,
-        slack: f32,
-        reach: &dyn Fn(Vec3) -> f32,
-    ) -> f32 {
+    pub fn lit(&self, local: Vec3, r: f32, scale: f32, reach: &dyn Fn(Vec3) -> f32) -> f32 {
         let (face, t) = face_of(local);
         let crop = self.crops[face];
         if crop.size.x < 2 || crop.size.y < 2 {
@@ -412,7 +405,7 @@ impl Picture {
         let farthest = reaches.into_iter().fold(0.0, f32::max);
         let tolerance = REACH_TOLERANCE_DIAGONALS * SQRT_2 * self.pitch * r;
         let [a, b, c, d] = reaches.map(|reach| {
-            let met = farthest.min(reach + tolerance) + slack;
+            let met = farthest.min(reach + tolerance);
             if r <= met { 1.0 } else { 0.0 }
         });
         let (below, above) = (a + (b - a) * f.x, c + (d - c) * f.x);
@@ -430,7 +423,7 @@ impl Picture {
 
 /// A field's picture and the reach its texels hold, as the CPU mirrors read it: `reach` along a
 /// unit direction (record frame) is what a texel whose centre lies along it holds. Test oracle:
-/// the look's shader reads the pictures at runtime.
+/// the shader reads the pictures at runtime.
 #[cfg(test)]
 #[derive(Clone, Copy)]
 pub struct Seen<'a> {
@@ -440,7 +433,7 @@ pub struct Seen<'a> {
 
 /// What a record's pictures are rendered from: the struck tank's hard bodies, and the horizon,
 /// the world-axis box (record frame, low and high corners) about them and the fields' volume box
-/// ([`super::look::field_bounds`]), where a direction that meets no body ends: past every point a
+/// ([`super::fields::bounds`]), where a direction that meets no body ends: past every point a
 /// field is drawn at, so the horizon ends no drawing, and a direction no body stops is drawn out to
 /// its drawn reach (`plan::drawn_reach`).
 #[derive(Debug)]
@@ -675,7 +668,7 @@ impl Pictures {
         details: &[UVec2],
     ) -> Self {
         let indices = pictured_fields(cones);
-        let reached = super::look::field_bounds(cones);
+        let reached = super::fields::bounds(cones);
         let cones: Vec<_> = indices.iter().map(|&index| &cones[index]).collect();
         let cells: Vec<Cells> = cones.iter().map(|cone| Picture::cells(cone)).collect();
         let mut pitches: Vec<f32> = cones
@@ -1298,7 +1291,7 @@ pub(super) mod tests {
     pub(in super::super) const DETAIL: UVec2 = UVec2::new(3840, 2176);
 
     /// The fixtures' axis and its frame, the picture's own.
-    pub(in super::super) const AXIS: Vec3 = Vec3::NEG_Z;
+    const AXIS: Vec3 = Vec3::NEG_Z;
 
     /// The unit direction `theta` (rad) off [`AXIS`] at azimuth `phi` from its frame's `u`.
     fn direction(theta: f32, phi: f32) -> Vec3 {
@@ -1379,7 +1372,7 @@ pub(super) mod tests {
 
     /// The casters of a wall 3 m down [`AXIS`] and a plate `thickness` (m) thick 1 m down over the
     /// cap's `+u` half, the frame's `u` being `+x`. Fixture data.
-    pub(in super::super) fn plate_casters(thickness: f32) -> Casters {
+    fn plate_casters(thickness: f32) -> Casters {
         let (u, v) = AXIS.any_orthonormal_pair();
         assert_eq!(
             (u, v),
@@ -1404,7 +1397,7 @@ pub(super) mod tests {
     /// Each face's frame is the one [`face_of`] reads: a direction built at tangent `(a, b)` on face
     /// `k` from [`FRAMES`] comes back on face `k` at `(a, b)`, and every frame is right-handed
     /// the way the clip needs it (`right × up = −forward`). The GPU renders each face through its
-    /// frame and the look reads it through `face_of`; a frame and a reader that disagree draw
+    /// frame and the volume reads it through `face_of`; a frame and a reader that disagree draw
     /// one face's reaches in another's directions. Fixture: a grid of tangents short of the
     /// faces' edges, where two faces tie.
     #[test]
@@ -1542,7 +1535,7 @@ pub(super) mod tests {
             };
             let plan = super::super::plan::Plan::new(&report, &shapes);
             let potency = plan.potency.expect("the shipped tank has crew stations");
-            let reached = super::super::look::field_bounds(&plan.cones);
+            let reached = super::super::fields::bounds(&plan.cones);
             let casters = Casters::of(bodies, reached).expect("the bodies have vertices");
             for (k, (field, cone)) in report.fields().zip(&plan.cones).enumerate() {
                 let unit = if k < report.spall.len() {
@@ -1742,7 +1735,7 @@ pub(super) mod tests {
     /// stops on, each texel reaching the plane along its own direction, a point of the plane reads
     /// the field whole at every direction swept across it, though about most of them a texel whose
     /// direction meets the plane nearer leaves the point past that texel's own reach. The volume's
-    /// march ends on a component's surface and the painting lies on it; a read with no tolerance
+    /// march ends on a component's surface; a read with no tolerance
     /// ([`REACH_TOLERANCE_DIAGONALS`]) flips the last stretch before the surface texel by texel, a
     /// stair-step, and a tolerance not grown with the distance flips it on a surface far out.
     /// Fixture: the 25° cap at [`PRODUCTION_PITCH`]; the plane 3 m out, turned 45° about `v`, so the
@@ -1766,13 +1759,13 @@ pub(super) mod tests {
                     continue;
                 }
                 let r = plane(d);
-                let got = picture.lit(picture.local(d), r, 1.0, 0.0, &plane);
+                let got = picture.lit(picture.local(d), r, 1.0, &plane);
                 assert!(
                     (got - full).abs() <= 1e-5 * full,
                     "{d} at {r} m: {got} of {full}"
                 );
                 let short = Cell::new(false);
-                picture.lit(picture.local(d), r, 1.0, 0.0, &|t| {
+                picture.lit(picture.local(d), r, 1.0, &|t| {
                     short.set(short.get() || plane(t) < r);
                     plane(t)
                 });
@@ -1817,8 +1810,8 @@ pub(super) mod tests {
                 }
                 let depth = d.dot(AXIS);
                 let local = picture.local(d);
-                let far_face = picture.lit(local, (1.0 + thickness) / depth, 1.0, 0.0, &reach);
-                let before_wall = picture.lit(local, 2.9 / depth, 1.0, 0.0, &reach);
+                let far_face = picture.lit(local, (1.0 + thickness) / depth, 1.0, &reach);
+                let before_wall = picture.lit(local, 2.9 / depth, 1.0, &reach);
                 assert!(
                     (far_face - before_wall).abs() <= 1e-5 * full,
                     "{d}: {far_face} on the plate's far face, {before_wall} before the wall"
@@ -1826,7 +1819,7 @@ pub(super) mod tests {
                 shared += usize::from(far_face > 0.0 && far_face < full);
                 across += 1;
                 if d.x / depth >= 1.5 * PRODUCTION_PITCH {
-                    let inside = picture.lit(local, 1.001 / depth, 1.0, 0.0, &reach);
+                    let inside = picture.lit(local, 1.001 / depth, 1.0, &reach);
                     assert_eq!(inside, 0.0, "{d}: 1 mm into the plate");
                     within += 1;
                 }
@@ -1851,7 +1844,7 @@ pub(super) mod tests {
 
     /// A record's pictures keep one atlas while any view holds it: every ask reads the one image
     /// and queues one job; once every holder lets it go and its job leaves, the next ask makes and
-    /// queues it anew. The atlas is the pass's render target and the look's texture at the packed
+    /// queues it anew. The atlas is the pass's render target and the volume's texture at the packed
     /// size, its texels left to the GPU. An atlas made per ask renders the record again for each
     /// frame that draws it. Fixture: [`cap`] over [`plate_casters`].
     #[test]
@@ -2029,7 +2022,7 @@ pub(super) mod tests {
                 let [right, up, forward] = FRAMES[face];
                 let point =
                     |w: f32| (forward + FRAMES[other][2] * (1.0 - depth) + along * w).normalize();
-                let half = |w: f32| picture.lit(point(w), 1.0, 1.0, 0.0, &reach) - 0.5;
+                let half = |w: f32| picture.lit(point(w), 1.0, 1.0, &reach) - 0.5;
                 let ws: Vec<f32> = (0..=320)
                     .map(|k| w0 - window + 2.0 * window * k as f32 / 320.0)
                     .collect();
@@ -2277,7 +2270,7 @@ pub(super) mod tests {
                 .collect();
             assert_eq!(origins, expected);
             let atlas = (Arc::new(pictures), Handle::default());
-            let prints = super::super::stage::Playing::new(&plan, plan.kind, f32::MAX, false)
+            let prints = super::super::stage::Playing::new(&plan, f32::MAX, false)
                 .drawing(Some(&atlas))
                 .prints(&GlobalTransform::IDENTITY)
                 .unwrap();

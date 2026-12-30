@@ -1,16 +1,12 @@
-//! The x-ray: a tank in the glass look on the battlefield, the latest shot that struck it drawn
-//! over it, its key ([`XRay`], X) a preference kept across lives. Its own presentation beside the
-//! corner slot: no corner, no stage copy, no exhibit. The look goes on the tank's REAL render
-//! primitives — each mesh's material handle (the glb's `StandardMaterial`, or the tank surface
-//! `tank_surface` swapped in) set aside ([`Dressed`]) and replaced by its
-//! tier's [`LookMaterial`], a component's painted with the record's fields by its live role
-//! ([`Footprint`]), a mask copy spawned under it — and the record's elements hang under the
-//! live hull and component meshes ([`spawn_glass`]), so the pose, the servos and the certified LOD
-//! follow for free. A live track belt draws its shoes in its vertex stage, so it wears its tier's
-//! look with its own placement ([`BeltLookMaterial`]) and its table moves its shoes under the look
-//! as under its own material; nothing is hidden and nothing is copied. One mask set is owned
-//! for the player's camera ([`MaskNeed`]). While on, the tank casts no shadow (`LookMaterial` casts
-//! none).
+//! The x-ray: a tank on the battlefield drawn as its damage model, the latest shot that struck it drawn
+//! over it, its key ([`XRay`], X) a preference kept across lives. The game's damage model, game
+//! state only. Its own presentation beside the corner slot: no corner, no stage copy, no exhibit.
+//!
+//! The tank is the tank viewer's to draw ([`DrawnAsMet`]), each component as it stands at the moment
+//! ([`animate`]); in place of its own model, whose shadow stays (`crate::sight`). The record's
+//! elements hang under the live hull ([`spawn_record`]), and its fields end at what the player's
+//! camera has drawn, the world and the components alike. So the pose and the servos follow for free,
+//! and no camera beside the player's draws anything for it.
 //!
 //! * **The subject.** Which tank, and whose records, the composition that mounts the x-ray chooses
 //!   ([`XRaySubject`]): the player's own tank under its victim records (the game's, the default),
@@ -21,54 +17,40 @@
 //!   not knocked out; a struck tank: its current life, knocked out too; either with its rig
 //!   bound), the third-person view and no kill cam run ([`drive`]). Every deactivation — the key,
 //!   a knockout of the player's tank or the run it starts, the gunner's optic, a new tank, a
-//!   disconnect — restores every handle and removes every tag and child at once ([`restore`]);
-//!   the preference stays, so the x-ray returns on the next tank. A composition that despawns the
-//!   subject itself lets go first ([`XRayRelease`]), ordered after the pen cam's systems
-//!   ([`PenCamSet`](super::PenCamSet)) so nothing the x-ray queued that frame lands on it after.
-//! * **The tint ends on the live state.** Each component's fill settles on its live HP points over
-//!   its pool, out of action as live has it ([`LiveState::boxes`]); a record's doses and
+//!   disconnect — ends it at once; the preference stays, so the x-ray returns on the next tank.
+//! * **The components end on the live state.** Each settles on its live HP points over its pool, out
+//!   of action as live has it ([`LiveState::boxes`]); a record's doses and
 //!   consequences never reach it. A component the record reaches starts from its HP points at the
-//!   shot, never fewer than its live points, and rises to that end at the record's reach time, as
-//!   the victim frame fills it; any other — one the record does not reach or does not name, or
-//!   every one with no record — holds its live state from the first frame. A component no point of
-//!   which is lost is the base layout, untinted.
+//!   shot, never fewer than its live points, and goes to that end at the record's reach time; any
+//!   other — one the record does not reach or does not name, or every one with no record — holds its
+//!   live state from the first frame.
 //! * **The latest rule.** Of the subject's records of its current life whose impact is no longer
 //!   waiting, strictly the newest by recency ([`latest`], [`latest_shot`]; a clean ricochet
-//!   replaces an earlier penetration — a bounce is informative too). With none, the live tint
+//!   replaces an earlier penetration — a bounce is informative too). With none, the live state
 //!   alone.
 //! * **The clock.** A record plays once: from the moment it first shows (X on with it the latest,
-//!   or its arrival while on), as the victim frame plays it, to its hold beat. Every later showing
-//!   of the same record — X off and on, the optic and back, a resize, an older record back as the
+//!   or its arrival while on), as the glass frame plays it, to its hold beat. Every later showing
+//!   of the same record — X off and on, the optic and back, an older record back as the
 //!   latest — continues that clock ([`XRayState::shown`]), so past the hold beat it is the held end; a
 //!   record that lands while the x-ray is off waits for X. A connection forgets every clock with
-//!   the store ([`forget_shown`]). The tint's end follows the live state in the same showing.
+//!   the store ([`forget_shown`]). The components' end follows the live state in the same showing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::query::QueryData;
 use bevy::ecs::system::SystemParam;
-use bevy::gltf::{GltfMaterialName, GltfMeshName};
-use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
-use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
 use super::super::Knobs;
-use super::super::look::{
-    self, BeltLook, BeltLookMaterial, Footprint, Layer, LookMaterial, MaskNeed, MaskSet, Masks,
-};
-use super::super::material::{GlowMaterial, OutlineMaterial};
+use super::super::fields::FieldsMaterial;
+use super::super::material::GlowMaterial;
 use super::super::picture::{PictureDetail, PictureJobs, ViewPictures};
 use super::super::plan::{BoxPlan, Plan};
-use super::super::potency::Potency;
-use super::super::stage::{
-    self, BoxTint, FieldVolume, LineSeg, LookCtx, MarkItem, Piece, Playing, Tint, component_meshes,
-    mask_copy, round_copies, spawn_glass,
-};
+use super::super::stage::{self, FieldVolume, LineSeg, MarkItem, Piece, Playing, spawn_record};
 use super::super::timeline::CornerKind;
-use super::super::view::{self, Tier};
 use super::NewMatch;
 use super::killcam::Victim;
 use super::{Recency, RecordPictures};
@@ -78,19 +60,16 @@ use crate::damage::{Ammo, CrewStation, Dead, FunctionRole, TankKnockedOut, TankV
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
-use crate::damage_cam::shapes::{TankShapes, crew_face};
+use crate::damage_cam::shapes::TankShapes;
 use crate::damage_cam::wire::{Audience, TankLife};
 use crate::damage_cam::{PenetrationReport, Role};
-use crate::geometry_lod::{GeometryLodScanned, LodBand, SourceDetailOnly};
 use crate::kind::Kind;
 use crate::render_policy::VisualScope;
 use crate::sight::SightMode;
 #[cfg(any(feature = "dev_ui", test))]
 use crate::tank::Tank;
-use crate::tank::{Controlled, Rig as TankRig, ViewNode};
-use crate::tank_surface::TankSurfaceMaterial;
-use crate::track::belt_draw::BeltMaterial;
-use crate::view::PlayerView;
+use crate::tank::{Controlled, Rig as TankRig, ViewNode, WeaponGate};
+use crate::tank_viewer::DrawnAsMet;
 use crate::{CombatantId, CombatantLife};
 
 /// The player's x-ray preference, which [`Bindings::xray`] toggles: kept across lives,
@@ -100,7 +79,7 @@ pub(crate) struct XRay {
     pub(crate) on: bool,
 }
 
-/// Whose tank the x-ray dresses and whose records it draws over it, set by the composition that
+/// Whose tank the x-ray draws and whose records over it, set by the composition that
 /// mounts it (module doc).
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum XRaySubject {
@@ -114,7 +93,8 @@ pub(crate) enum XRaySubject {
     Struck(CombatantId),
 }
 
-/// A candidate subject tank: who it is, its components, its kind, its rig and its knockout.
+/// A candidate subject tank: who it is, its components, its kind, its rig, its knockout and its
+/// guns' gate, which reaches its owner alone.
 type SubjectRow = (
     Entity,
     &'static CombatantId,
@@ -123,6 +103,7 @@ type SubjectRow = (
     &'static Kind,
     Option<&'static TankRig>,
     Has<TankKnockedOut>,
+    Option<&'static WeaponGate>,
 );
 
 /// The x-ray's subject as [`XRaySubject`] chooses it: the tank, its life, its kind, its live state
@@ -149,6 +130,7 @@ impl Subject<'_, '_> {
         &Kind,
         Option<&TankRig>,
         bool,
+        Option<&WeaponGate>,
     )> {
         match *self.choice {
             XRaySubject::OwnTank => {
@@ -181,20 +163,20 @@ impl Subject<'_, '_> {
 
     /// The subject's body — its entity and rig — once its rig is bound.
     fn body(&self) -> Option<(Entity, &TankRig)> {
-        let (entity, _, _, _, _, rig, _) = self.tank()?;
+        let (entity, _, _, _, _, rig, ..) = self.tank()?;
         Some((entity, rig?))
     }
 
     fn kind(&self) -> Option<&Kind> {
-        let (_, _, _, _, kind, _, _) = self.tank()?;
+        let (_, _, _, _, kind, ..) = self.tank()?;
         Some(kind)
     }
 
     /// The subject's components as they stand.
     fn live(&self) -> LiveState {
         self.tank()
-            .and_then(|(_, _, _, volumes, _, _, _)| volumes)
-            .map(|volumes| LiveState::read(volumes, &self.volumes))
+            .and_then(|(_, _, _, volumes, .., gate)| Some((volumes?, gate)))
+            .map(|(volumes, gate)| LiveState::read(volumes, gate, &self.volumes))
             .unwrap_or_default()
     }
 
@@ -231,46 +213,11 @@ pub(super) fn toggle(
     }
 }
 
-/// An entity the x-ray spawned — a dressed mesh's mask copy, a record element, the shell —
-/// despawned whole on restore. Never under another: a copy hangs under a dressed mesh, an element
-/// under the live hull or a dressed mesh.
+/// An element of the record the x-ray draws, under the live hull.
 #[derive(Component, Clone, Copy)]
 pub(super) struct XRayItem;
 
-/// A live render primitive wearing the look: the material it wore, restored exactly, and the names
-/// of its node chain up to the tank's root, nearest first, by which the record's components find
-/// their meshes.
-#[derive(Component)]
-pub(super) struct Dressed {
-    original: Original,
-    names: Vec<String>,
-}
-
-/// The material a dressed mesh wore: a glb primitive's own, the tank surface it wears instead, or a
-/// live track belt's, whose look keeps the belt's placement ([`BeltLookMaterial`]).
-enum Original {
-    Mesh(Handle<StandardMaterial>),
-    Surface(Handle<TankSurfaceMaterial>),
-    Belt(Handle<BeltMaterial>),
-}
-
-/// The x-ray's mask copy of a dressed mesh, drawn for the mask cameras alone: it follows the
-/// source's mesh handle ([`follow_mesh`]), which a belt's rung selection swaps.
-#[derive(Component)]
-pub(super) struct MaskCopy {
-    of: Entity,
-}
-
-impl MaskCopy {
-    /// The dressed mesh this is a copy of.
-    #[cfg(test)]
-    pub(super) fn of(&self) -> Entity {
-        self.of
-    }
-}
-
-/// The x-ray's shell model, the round resting where the record ends. Its meshes' mask copies hang
-/// under them ([`round_landed`]), untagged, and go with it.
+/// The x-ray's shell model, the round resting where the record ends.
 #[derive(Component)]
 pub(super) struct XRayShell;
 
@@ -278,10 +225,6 @@ pub(super) struct XRayShell;
 #[derive(Resource, Default)]
 pub(super) struct XRayState {
     built: Option<Built>,
-    /// The record the x-ray showed, its clock, plan and pictures, from a build a new mask set or
-    /// hull frame took down to the one that dresses the tank again: kept so the record shows on
-    /// from the pictures it holds. Dropped with the x-ray.
-    kept: Option<(Option<ExplanationKey>, f64, Arc<Plan>, ViewPictures)>,
     /// App seconds each record first showed, for every record shown since the connection: a
     /// record's clock, kept across the x-ray's deactivations so it plays once, and per record
     /// because the store evicts by fire tick while [`latest`] picks by recency, so an older record
@@ -308,338 +251,118 @@ impl XRayState {
     /// The record on show, while built with one.
     #[cfg(test)]
     pub(super) fn record(&self) -> Option<ExplanationKey> {
-        self.built.as_ref().and_then(|built| built.record)
-    }
-
-    /// The atlas the x-ray draws its record's fields from, while built and written.
-    #[cfg(test)]
-    pub(super) fn atlas(&self) -> Option<AssetId<Image>> {
-        let (_, atlas) = self.built.as_ref()?.pictures.drawn()?;
-        Some(atlas.id())
-    }
-
-    /// Take the x-ray down: it is built afresh, its record's pictures asked anew.
-    fn drop_built(&mut self) {
-        self.built = None;
-        self.kept = None;
-    }
-
-    /// Draw `shell` as the round's model, in place of the game's.
-    #[cfg(test)]
-    pub(super) fn stand_in_shell(&mut self, model: &'static str, shell: Handle<WorldAsset>) {
-        self.shells.insert(model, shell);
+        self.built.as_ref().and_then(|built| built.of.record)
     }
 }
 
-/// The x-ray as built: what it was built from, and the materials it dressed the tank in.
-struct Built {
+/// What the x-ray draws from: anything else, and its elements are laid anew.
+#[derive(PartialEq)]
+struct Drawn {
     tank: Entity,
     /// The live hull's view node: the record's frame.
     hull: Entity,
-    /// The mask set its materials hold: a new set rebuilds everything.
-    masks: MaskSet,
     record: Option<ExplanationKey>,
     live: LiveState,
+}
+
+/// The x-ray as built.
+struct Built {
+    of: Drawn,
     /// App seconds the record on show first showed: its elements play from there.
     since: f64,
     plan: Arc<Plan>,
-    /// One material per tier and painting rule the tank's meshes wear (a component's mesh paints
-    /// by its component's role, [`Footprint::of_mesh`]), and the layer each is masked in.
-    tiers: HashMap<(Tier, Option<Footprint>), (Handle<LookMaterial>, Layer)>,
-    /// The record's depth pictures as the x-ray draws them ([`Plan::show`]), which its volume, its
-    /// state fills and its painted materials read; held while it shows the record.
+    /// The record's depth pictures as the x-ray draws them ([`Plan::show`]), which its volume
+    /// reads; held while it shows the record.
     pictures: ViewPictures,
-    /// The masks' material, on every mask copy.
-    mask: Handle<LookMaterial>,
-    /// Meshes were dressed this frame: the record's elements are built again next frame, once
-    /// their tints can hang under them.
-    settle: bool,
-    /// A primitive was left undressed for the LOD ladder's scan ([`dress`]): looked at again next
-    /// frame, until none is.
-    rescan: bool,
 }
 
-/// The tank's hierarchy and the classification reads.
-#[derive(SystemParam)]
-pub(super) struct Hierarchy<'w, 's> {
-    children: Query<'w, 's, &'static Children>,
-    parents: Query<'w, 's, &'static ChildOf>,
-    names: Query<'w, 's, &'static Name>,
-    material_names: Query<'w, 's, &'static GltfMaterialName>,
-    primitives: Query<'w, 's, (), With<GltfMeshName>>,
-    scanned: Query<'w, 's, (), With<GeometryLodScanned>>,
-    /// Present, no LOD ladder scans a primitive: each keeps its source mesh.
-    source_only: Option<Res<'w, SourceDetailOnly>>,
-    scopes: Query<'w, 's, &'static VisualScope>,
-    view_nodes: Query<'w, 's, &'static ViewNode>,
-    added: Query<'w, 's, Entity, Added<Mesh3d>>,
-}
-
-/// What the x-ray holds in the world: the dressed meshes, its items, and what is still to dress.
-#[derive(SystemParam)]
-pub(super) struct Held<'w, 's> {
-    undressed: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Mesh3d,
-            &'static MeshMaterial3d<StandardMaterial>,
-        ),
-        (Without<Dressed>, Without<XRayItem>),
-    >,
-    /// The tank's render primitives that wear the tank surface instead of the glb's material.
-    undressed_surfaces: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Mesh3d,
-            &'static MeshMaterial3d<TankSurfaceMaterial>,
-        ),
-        (Without<Dressed>, Without<XRayItem>),
-    >,
-    /// The tank's live track belts, one mesh per side ([`crate::track::belt_draw`]), each with
-    /// the tag that names its block of the belt table.
-    undressed_belts: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Mesh3d,
-            &'static MeshMaterial3d<BeltMaterial>,
-            &'static MeshTag,
-        ),
-        (Without<Dressed>, Without<XRayItem>),
-    >,
-    dressed: Query<'w, 's, (Entity, &'static Dressed, &'static Mesh3d)>,
-    items: Query<'w, 's, Entity, With<XRayItem>>,
-    elements: Query<'w, 's, Entity, (With<XRayItem>, Without<MaskCopy>)>,
-}
-
-impl Held<'_, '_> {
-    /// Put every dressed mesh back in the material it wore and despawn every item of the x-ray.
-    fn restore(&self, commands: &mut Commands) {
-        for (entity, dressed, _) in &self.dressed {
-            let mut entity = commands.entity(entity);
-            match &dressed.original {
-                Original::Mesh(original) => entity
-                    .remove::<(MeshMaterial3d<LookMaterial>, Dressed)>()
-                    .insert(MeshMaterial3d(original.clone())),
-                Original::Surface(original) => entity
-                    .remove::<(MeshMaterial3d<LookMaterial>, Dressed)>()
-                    .insert(MeshMaterial3d(original.clone())),
-                Original::Belt(original) => entity
-                    .remove::<(MeshMaterial3d<BeltLookMaterial>, Dressed)>()
-                    .insert(MeshMaterial3d(original.clone())),
-            };
-        }
-        for item in &self.items {
-            commands.entity(item).despawn();
-        }
-    }
-}
-
-/// The x-ray as a composition that despawns its subject reads and lets go of it, from a system
-/// ordered after [`PenCamSet`](super::PenCamSet). Without the pen cam mounted it reads nothing and
-/// lets go of nothing.
-#[cfg(any(feature = "dev_ui", test))]
-#[derive(SystemParam)]
-pub(crate) struct XRayRelease<'w, 's> {
-    state: Option<ResMut<'w, XRayState>>,
-    held: Held<'w, 's>,
-}
-
-#[cfg(any(feature = "dev_ui", test))]
-impl XRayRelease<'_, '_> {
-    /// Restore every dressed handle and despawn every item, with `commands`, ahead of whatever
-    /// despawns the subject in them; the next frame dresses afresh whatever subject stands.
-    pub(crate) fn release(&mut self, commands: &mut Commands) {
-        self.held.restore(commands);
-        if let Some(state) = self.state.as_mut() {
-            state.drop_built();
-        }
-    }
-}
-
-/// The x-ray's material stores.
+/// The x-ray's stores.
 #[derive(SystemParam)]
 pub(super) struct Stores<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     glows: ResMut<'w, Assets<GlowMaterial>>,
-    outlines: ResMut<'w, Assets<OutlineMaterial>>,
-    looks: ResMut<'w, Assets<LookMaterial>>,
+    volumes: ResMut<'w, Assets<FieldsMaterial>>,
     pictures: ResMut<'w, RecordPictures>,
-    belts: BeltStores<'w>,
 }
 
-/// The stores a live track belt's look is built from: the belt's own material, whose placement
-/// the look keeps, and the belt looks.
+/// Whether the x-ray draws this frame: the preference on, the third-person view, no kill cam run.
 #[derive(SystemParam)]
-pub(super) struct BeltStores<'w> {
-    belts: Option<Res<'w, Assets<BeltMaterial>>>,
-    looks: ResMut<'w, Assets<BeltLookMaterial>>,
-}
-
-/// What the x-ray is drawn through: the player's view mode, the kill cam and the player's camera.
-#[derive(SystemParam)]
-pub(super) struct Viewing<'w, 's> {
+pub(super) struct Viewing<'w> {
+    xray: Res<'w, XRay>,
     sight: Option<Res<'w, SightMode>>,
     victim: Res<'w, Victim>,
-    camera: Query<'w, 's, Entity, With<PlayerView>>,
 }
 
-/// Whether the x-ray draws this frame, and for which camera: the preference on, the subject
-/// drawable in the third-person view, no kill cam run (this frame's, so after the kill cam's
-/// drive). Inactive, or on another tank than the one dressed, everything is restored now; the mask
-/// need is stated for [`look::own`], which runs next.
-pub(super) fn drive(
-    mut commands: Commands,
-    xray: Res<XRay>,
-    viewing: Viewing,
-    subject: Subject,
-    mut need: ResMut<MaskNeed>,
-    mut state: ResMut<XRayState>,
-    held: Held,
-) {
-    let third_person = viewing
-        .sight
-        .is_none_or(|mode| *mode == SightMode::ThirdPerson);
-    let body = subject.body();
-    let viewer = super::super::pending_viewer(viewing.camera.single());
-    let active = xray.on && third_person && !viewing.victim.running() && body.is_some();
-    let tank = body.map(|(entity, _)| entity);
-    if !active
-        || state
-            .built
-            .as_ref()
-            .is_some_and(|built| Some(built.tank) != tank)
-    {
-        held.restore(&mut commands);
-        state.drop_built();
+impl Viewing<'_> {
+    fn is_on(&self) -> bool {
+        let sight = self.sight.as_deref();
+        let third_person = sight.is_none_or(|&mode| mode == SightMode::ThirdPerson);
+        self.xray.on && third_person && !self.victim.running()
     }
-    need.set_if_neq(MaskNeed(viewer.filter(|_| active)));
 }
 
-/// Dress the subject tank and draw the record over it, once its camera has a mask set; afterwards
-/// keep it built: a mesh that lands late (a glb, a rung) is dressed as it appears, a new record or
-/// a live state change rebuilds the record's elements, a new mask set (a resize) or hull frame
-/// rebuilds the whole x-ray, the record shown on from the plan and pictures it held.
+/// Lay the record's elements over the subject tank while the x-ray draws it, anew when the record,
+/// the live state or the hull's drawn node changes; the moment it does not, or draws another tank,
+/// the elements go and the tank is its own model again. After the kill cam's drive, whose run of
+/// this frame it reads.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the x-ray's builder: the need and the masks, the clock, the record store, the subject, its own state, the asset server, the stores, the hierarchy and what it holds"
+    reason = "the x-ray's builder: whether it draws, the clock, the record store, the subject, its own state, the asset server, the stores, the view nodes and its elements"
 )]
-pub(super) fn build(
+pub(super) fn drive(
     mut commands: Commands,
-    need: Res<MaskNeed>,
-    masks: Res<Masks>,
+    viewing: Viewing,
     time: Res<Time>,
     store: Option<Res<ShotExplanations>>,
     subject: Subject,
     mut state: ResMut<XRayState>,
     asset_server: Res<AssetServer>,
     mut stores: Stores,
-    scene: Hierarchy,
-    held: Held,
+    view_nodes: Query<&ViewNode>,
+    items: Query<Entity, With<XRayItem>>,
 ) {
-    let Some(viewer) = need.0 else {
-        return;
-    };
-    let Some(set) = masks.of(viewer) else {
-        return;
-    };
-    let (Some((tank, rig)), Some(life), Some(kind)) =
-        (subject.body(), subject.life(), subject.kind())
-    else {
-        return;
-    };
     let state = &mut *state;
-    let hull = ViewNode::resolve(scene.view_nodes.get(rig.hull).ok(), rig.hull);
-    if let Some(built) = state
-        .built
-        .take_if(|built| built.masks != *set || built.hull != hull)
-    {
-        // The restore lands with this frame's commands; the next frame dresses afresh, every
-        // mesh undressed by then.
-        held.restore(&mut commands);
-        state.kept = Some((built.record, built.since, built.plan, built.pictures));
-        return;
-    }
-    let now = time.elapsed_secs_f64();
-    let fresh = state.built.is_none();
-    let kept = state.kept.take();
-    let built = state.built.get_or_insert_with(|| {
-        let (record, since, plan, pictures) = kept.unwrap_or_else(|| {
-            let bare = Plan::bare(&TankShapes::default(), Vec::new());
-            (None, now, Arc::new(bare), ViewPictures::default())
-        });
-        Built {
-            tank,
-            hull,
-            masks: set.clone(),
-            record,
-            live: LiveState::default(),
-            since,
-            plan,
-            tiers: HashMap::new(),
-            pictures,
-            mask: stores.looks.add(look::hull_mask(set)),
-            settle: false,
-            rescan: false,
+    let seen = (subject.body().filter(|_| viewing.is_on()))
+        .and_then(|(tank, rig)| Some((tank, rig, subject.life()?, subject.kind()?)));
+    let tank = seen.map(|(tank, ..)| tank);
+    if let Some(gone) = state.built.take_if(|built| Some(built.of.tank) != tank) {
+        commands.entity(gone.of.tank).try_remove::<DrawnAsMet>();
+        for item in &items {
+            commands.entity(item).despawn();
         }
-    });
-
-    // The tank's primitives, dressed as they stand or as they land.
-    let landed = scene
-        .added
-        .iter()
-        .any(|added| scene.parents.iter_ancestors(added).any(|a| a == tank));
-    let live = subject.live();
-    let mut dressed_now = false;
-    if fresh || landed || built.rescan {
-        let (dressed, skipped) = dress(
-            &mut commands,
-            tank,
-            kind,
-            &live,
-            built,
-            &mut stores.looks,
-            &mut stores.belts,
-            &scene,
-            &held,
-        );
-        dressed_now = dressed;
-        built.rescan = skipped;
     }
-
-    // The record's elements, over the components as they are dressed.
+    let Some((tank, rig, life, kind)) = seen else {
+        return; // It draws nothing.
+    };
     let latest = store
         .as_deref()
         .and_then(|store| subject.record(store, life));
-    let record = latest.map(|(key, _)| key);
-    let settle = std::mem::take(&mut built.settle);
-    if !fresh && !settle && built.record == record && built.live == live {
-        built.settle = dressed_now;
+    let of = Drawn {
+        tank,
+        hull: ViewNode::resolve(view_nodes.get(rig.hull).ok(), rig.hull),
+        record: latest.map(|(key, _)| key),
+        live: subject.live(),
+    };
+    // A record's first showing starts its clock; every later showing continues it. A new match has
+    // forgotten it, whatever still stands.
+    let is_shown = (of.record).is_none_or(|key| state.shown.contains_key(&key));
+    if is_shown && state.built.as_ref().is_some_and(|built| built.of == of) {
         return;
     }
-    if built.record != record {
-        // A record's first showing starts its clock; every later showing continues it. Another
-        // record's showing withdraws the x-ray's ask of the pictures of the one before.
-        built.since = record.map_or(now, |key| *state.shown.entry(key).or_insert(now));
-        built.pictures = ViewPictures::default();
-    }
-    built.record = record;
-    built.live = live;
-    built.settle = dressed_now;
-    for element in &held.elements {
-        commands.entity(element).despawn();
+    let now = time.elapsed_secs_f64();
+    let since = (of.record).map_or(now, |key| *state.shown.entry(key).or_insert(now));
+    // The record it goes on showing, whose pictures it keeps; another's are asked for anew.
+    let before = (state.built.take()).filter(|built| is_shown && built.of.record == of.record);
+    for item in &items {
+        commands.entity(item).despawn();
     }
     let report = latest.map(|(_, stored)| &stored.report);
-    let servo_deg = report
-        .map(|report| report.servo_deg.clone())
-        .unwrap_or_default();
-    let mut plan = plan(report, &built.live, &TankShapes::of(kind, &servo_deg));
-    if let Some(key) = record {
+    let shapes = match report {
+        Some(report) => TankShapes::met(kind, report),
+        None => TankShapes::of(kind, &Default::default()),
+    };
+    let mut plan = plan(report, &of.live, &shapes);
+    if let Some(key) = of.record {
         stores.pictures.share(key, &mut plan);
     }
     let round_material = if plan
@@ -654,26 +377,15 @@ pub(super) fn build(
     } else {
         Handle::default()
     };
-    let components = component_meshes(
-        &plan,
-        held.dressed
-            .iter()
-            .map(|(entity, dressed, mesh)| (entity, dressed.names.as_slice(), mesh.0.clone())),
-    );
-    spawn_glass(
+    spawn_record(
         &mut commands,
         &mut stores.meshes,
         &mut stores.glows,
-        &mut stores.outlines,
+        &mut stores.volumes,
         &plan,
-        CornerKind::Victim,
-        hull,
+        CornerKind::Glass,
+        of.hull,
         None,
-        &components,
-        LookCtx {
-            looks: &mut stores.looks,
-            masks: set,
-        },
         &round_material,
         (XRayItem, VisualScope::WORLD_EFFECT),
     );
@@ -692,236 +404,44 @@ pub(super) fn build(
             VisualScope::WORLD_EFFECT,
             XRayShell,
             XRayItem,
-            ChildOf(hull),
+            ChildOf(of.hull),
         ));
     }
-    built.plan = Arc::new(plan);
+    state.built = Some(Built {
+        of,
+        since,
+        plan: Arc::new(plan),
+        pictures: before.map_or_else(ViewPictures::default, |built| built.pictures),
+    });
 }
 
-/// The x-ray's round has landed: each of its meshes gets its mask copy against the x-ray's masks
-/// as built. A new mask set rebuilds the x-ray, the round included, so the copies always hold the
-/// current set. A global observer gated to the x-ray's shell, so the shell carries no observer
-/// entity and the x-ray spawns nothing beyond its items and what hangs under them.
-pub(super) fn round_landed(
-    ready: On<WorldInstanceReady>,
-    mut commands: Commands,
-    state: Res<XRayState>,
-    shells: Query<(), With<XRayShell>>,
-    children: Query<&Children>,
-    meshes: Query<&Mesh3d>,
-) {
-    let Some(built) = &state.built else {
-        return;
-    };
-    if !shells.contains(ready.entity) {
-        return;
-    }
-    let round = children
-        .iter_descendants(ready.entity)
-        .filter_map(|entity| Some((entity, meshes.get(entity).ok()?.0.clone())));
-    round_copies(&mut commands, round, &built.mask, ());
-}
-
-/// A new match: the store's keys start over, and so do the records shown. The x-ray as built
-/// forgets its record too, and a rebuild's kept one goes, so the next build re-keys the clock even
-/// for the same key, and settles, so it redraws even with nothing left to draw.
+/// A new match: the store's keys start over, and so do the records shown, the one on show with them
+/// ([`drive`]).
 pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
     state.shown.clear();
-    state.kept = None;
-    if let Some(built) = &mut state.built {
-        built.record = None;
-        built.settle = true;
-    }
 }
 
-/// Dress every undressed render primitive under `root` in its tier's look, a component's painted
-/// by the role `live` gives its component ([`LiveState::role_of`]) in the bands of its `kind`'s
-/// potency ([`Potency::of_crew_face`] of [`crew_face`]), against `built`'s
-/// masks, with a mask copy under it: whether any was, and whether one was left for the LOD
-/// ladder's scan — a glTF primitive the ladder has not scanned yet (it binds the primitive's rungs
-/// off the handle this would take), which the next frame looks at again; under
-/// [`SourceDetailOnly`] no ladder scans, and every primitive is dressed as it lands. Left as they
-/// are: the shadow ribbon (no camera draws it, and a copy of it in a mask would), what only stands
-/// in for a part, and the x-ray's own meshes.
+/// Play the x-ray from its clock, corner seconds since the record first showed, held at the glass
+/// frame's hold beat: the record's elements, and the tank's components as they stand at that
+/// moment.
 #[expect(
     clippy::too_many_arguments,
-    reason = "dresses one tank: the command sink, the tank, its kind and live state, the build, the material stores and the hierarchy and held reads are separate inputs"
-)]
-fn dress(
-    commands: &mut Commands,
-    root: Entity,
-    kind: &Kind,
-    live: &LiveState,
-    built: &mut Built,
-    looks: &mut Assets<LookMaterial>,
-    belts: &mut BeltStores,
-    scene: &Hierarchy,
-    held: &Held,
-) -> (bool, bool) {
-    /// One undressed mesh: a glb primitive with the material it wears, or a live track belt.
-    enum Undressed<'a> {
-        Mesh(&'a Mesh3d, Original),
-        Belt(&'a Mesh3d, &'a Handle<BeltMaterial>, &'a MeshTag),
-    }
-    let potency = crew_face(kind).map(Potency::of_crew_face);
-    let mut any = false;
-    let mut skipped = false;
-    for entity in scene.children.iter_descendants(root) {
-        let primitive = held
-            .undressed
-            .get(entity)
-            .map(|(_, mesh, material)| (mesh, Original::Mesh(material.0.clone())))
-            .or_else(|_| {
-                let surface = held.undressed_surfaces.get(entity);
-                surface.map(|(_, mesh, material)| (mesh, Original::Surface(material.0.clone())))
-            });
-        let undressed = if let Ok((mesh, original)) = primitive {
-            if scene.source_only.is_none()
-                && scene.primitives.contains(entity)
-                && !scene.scanned.contains(entity)
-            {
-                skipped = true;
-                continue;
-            }
-            Undressed::Mesh(mesh, original)
-        } else if let Ok((_, mesh, material, tag)) = held.undressed_belts.get(entity) {
-            Undressed::Belt(mesh, &material.0, tag)
-        } else {
-            continue;
-        };
-        if scene
-            .scopes
-            .get(entity)
-            .is_ok_and(|scope| *scope == VisualScope::SHADOW_PROXY)
-        {
-            continue;
-        }
-        if scene
-            .parents
-            .iter_ancestors(entity)
-            .any(|ancestor| held.items.contains(ancestor))
-        {
-            continue;
-        }
-        let material_name = std::iter::once(entity)
-            .chain(scene.parents.iter_ancestors(entity))
-            .find_map(|node| scene.material_names.get(node).ok())
-            .map(|name| name.0.as_str());
-        let (names, tier, proxy) = view::chain_and_tier(
-            entity,
-            material_name,
-            kind,
-            &scene.parents,
-            |node| node == root,
-            &scene.names,
-        );
-        if proxy {
-            continue;
-        }
-        let role = live.role_of(&names);
-        match undressed {
-            Undressed::Mesh(mesh, original) => {
-                let (handle, layer) = built
-                    .tiers
-                    .entry((tier, Footprint::of_mesh(tier, role)))
-                    .or_insert_with(|| {
-                        let draw = look::hull(tier, role, &built.masks, potency.as_ref());
-                        (looks.add(draw.material), draw.layer)
-                    })
-                    .clone();
-                commands
-                    .entity(entity)
-                    .remove::<(
-                        MeshMaterial3d<StandardMaterial>,
-                        MeshMaterial3d<TankSurfaceMaterial>,
-                    )>()
-                    .insert((MeshMaterial3d(handle), Dressed { original, names }));
-                let copy = commands.spawn((
-                    mask_copy(mesh.0.clone(), built.mask.clone(), layer),
-                    XRayItem,
-                    MaskCopy { of: entity },
-                    ChildOf(entity),
-                ));
-                let copy = copy.id();
-                commands.entity(entity).clone_components::<LodBand>(copy);
-            }
-            // A belt wears its own look and mask materials, each its tier's look with the belt's
-            // placement: a shared tier material cannot place a belt's shoes. Its chain is unnamed,
-            // so it belongs to no component and is never painted, and its look holds still once
-            // built.
-            Undressed::Belt(mesh, material, tag) => {
-                let Some(placement) = belts
-                    .belts
-                    .as_ref()
-                    .and_then(|stored| stored.get(material))
-                    .map(|belt| BeltLook::of(&belt.extension))
-                else {
-                    continue;
-                };
-                let Some(mask) = looks.get(&built.mask).cloned() else {
-                    continue;
-                };
-                let draw = look::hull(tier, role, &built.masks, potency.as_ref());
-                let look = belts.looks.add(BeltLookMaterial {
-                    base: draw.material,
-                    extension: placement.clone(),
-                });
-                let mask = belts.looks.add(BeltLookMaterial {
-                    base: mask,
-                    extension: placement,
-                });
-                commands
-                    .entity(entity)
-                    .remove::<MeshMaterial3d<BeltMaterial>>()
-                    .insert((
-                        MeshMaterial3d(look),
-                        Dressed {
-                            original: Original::Belt(material.clone()),
-                            names,
-                        },
-                    ));
-                // The mesh's own bounds are the undeformed stack; the copy is drawn by the mask
-                // cameras alone, so it opts out of culling rather than tracking the belt's bounds.
-                // It carries the belt's tag, which names the block its vertex stage reads.
-                commands.spawn((
-                    Mesh3d(mesh.0.clone()),
-                    tag.clone(),
-                    MeshMaterial3d(mask),
-                    Transform::IDENTITY,
-                    stage::mask_scope(draw.layer),
-                    NoFrustumCulling,
-                    XRayItem,
-                    MaskCopy { of: entity },
-                    ChildOf(entity),
-                ));
-            }
-        }
-        any = true;
-    }
-    (any, skipped)
-}
-
-/// Play the record's elements from the x-ray's clock: corner seconds since the record first
-/// showed, held at the victim frame's hold beat.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one query per disjoint x-ray element plus three material stores, the queries kept disjoint by their `Without` filters"
+    reason = "one query per disjoint x-ray element plus two material stores, the queries kept disjoint by their `Without` filters"
 )]
 pub(super) fn animate(
+    mut commands: Commands,
     time: Res<Time>,
     mut state: ResMut<XRayState>,
-    (detail, mut images, mut jobs, meshes): (
+    (detail, mut images, mut jobs): (
         Res<PictureDetail>,
         ResMut<Assets<Image>>,
         ResMut<PictureJobs>,
-        Res<Assets<Mesh>>,
     ),
     knobs: Res<Knobs>,
     hulls: Query<&GlobalTransform>,
-    viewer: Query<&GlobalTransform, With<PlayerView>>,
+    tanks: Query<&DrawnAsMet>,
     mut glows: ResMut<Assets<GlowMaterial>>,
-    mut outlines: ResMut<Assets<OutlineMaterial>>,
-    mut looks: ResMut<Assets<LookMaterial>>,
+    mut fields: ResMut<Assets<FieldsMaterial>>,
     mut lines: Query<
         (
             &LineSeg,
@@ -938,30 +458,15 @@ pub(super) fn animate(
     >,
     mut marks: Query<
         (&MarkItem, &MeshMaterial3d<GlowMaterial>, &mut Visibility),
-        (
-            With<XRayItem>,
-            Without<LineSeg>,
-            Without<FieldVolume>,
-            Without<BoxTint>,
-        ),
+        (With<XRayItem>, Without<LineSeg>, Without<FieldVolume>),
     >,
     mut volumes: Query<
-        (&MeshMaterial3d<LookMaterial>, &mut Visibility),
+        (&MeshMaterial3d<FieldsMaterial>, &mut Visibility),
         (
             With<XRayItem>,
             With<FieldVolume>,
             Without<LineSeg>,
             Without<MarkItem>,
-            Without<BoxTint>,
-        ),
-    >,
-    mut boxes: Query<
-        Tint,
-        (
-            With<XRayItem>,
-            Without<LineSeg>,
-            Without<MarkItem>,
-            Without<FieldVolume>,
         ),
     >,
     mut shell: Query<
@@ -971,7 +476,6 @@ pub(super) fn animate(
             Without<LineSeg>,
             Without<MarkItem>,
             Without<FieldVolume>,
-            Without<BoxTint>,
         ),
     >,
     mut pieces: Query<
@@ -982,15 +486,14 @@ pub(super) fn animate(
             Without<LineSeg>,
             Without<MarkItem>,
             Without<FieldVolume>,
-            Without<BoxTint>,
         ),
     >,
 ) {
     let Some(built) = state.built.as_mut() else {
-        return; // The x-ray is down.
+        return; // It draws nothing.
     };
-    // The fields' pictures at the detail of the x-ray's camera.
-    if stage::field_box(&built.plan, CornerKind::Victim).is_some()
+    // The fields' pictures at the detail of the player's camera.
+    if stage::field_box(&built.plan, CornerKind::Glass).is_some()
         && let Some(detail) = detail.xray
     {
         built
@@ -998,10 +501,9 @@ pub(super) fn animate(
             .show(&mut built.pictures, detail, &mut images, &mut jobs);
     }
     let built = &*built;
-    let hold_from = stage::pace(&built.plan, CornerKind::Victim).hold_from;
+    let hold_from = stage::pace(&built.plan, CornerKind::Glass).hold_from;
     let c = ((time.elapsed_secs_f64() - built.since) as f32).min(hold_from);
-    let playing = Playing::new(&built.plan, CornerKind::Victim, c, knobs.reduce_motion)
-        .drawing(built.pictures.drawn());
+    let playing = Playing::new(&built.plan, c, knobs.reduce_motion).drawing(built.pictures.drawn());
     for (mut pose, mut visibility) in &mut shell {
         match playing.shell() {
             Some(want) => {
@@ -1025,38 +527,19 @@ pub(super) fn animate(
         playing.mark(mark, material, &mut visibility, &mut glows);
     }
     // The fields are drawn once their pictures are written.
-    let hull = hulls.get(built.hull).ok();
+    let hull = hulls.get(built.of.hull).ok();
     let prints = hull.and_then(|hull| playing.prints(hull));
-    for (look, mut visibility) in &mut volumes {
-        playing.fields(look, &mut visibility, prints.as_deref(), &mut looks);
+    for (volume, mut visibility) in &mut volumes {
+        playing.fields(volume, &mut visibility, prints.as_deref(), &mut fields);
     }
-    for ((_, rule), (handle, _)) in &built.tiers {
-        if rule.is_some() {
-            look::paint_fields(
-                &mut looks,
-                handle,
-                prints.as_deref().unwrap_or_default(),
-                playing.atlas(),
-                playing.potency(),
-            );
-        }
+    let standings = playing.standings().collect();
+    if tanks.get(built.of.tank).ok().map(|met| &met.standings) != Some(&standings) {
+        commands.entity(built.of.tank).insert(DrawnAsMet {
+            standings,
+            scope: VisualScope::WORLD_EFFECT,
+            cut: None,
+        });
     }
-    let Some(hull) = hull else {
-        return; // The tank's view was despawned, every tint with it: [`build`] dresses the next.
-    };
-    let Some(eye) = super::super::pending_viewer(viewer.single()) else {
-        return; // The player's camera is gone, and nothing draws the tank.
-    };
-    playing.fills(
-        &mut boxes,
-        &hulls,
-        &meshes,
-        hull,
-        eye.translation(),
-        prints.as_deref().unwrap_or_default(),
-        &mut outlines,
-        &mut looks,
-    );
 }
 
 /// Log each edge of the x-ray's drawing, on `Time<Real>` — the frame-cost stream's clock
@@ -1073,28 +556,6 @@ pub(super) fn log_presence(state: Res<XRayState>, time: Res<Time<Real>>, mut on:
         debug!("pen cam: the x-ray is off at t={t:.3} s (Time<Real>)");
     }
     *on = now;
-}
-
-/// A mask copy follows its source's mesh handle and tag: a belt's copy draws the rung its belt
-/// writes, from the block its belt's tag names.
-pub(super) fn follow_mesh(
-    sources: Query<
-        (&Mesh3d, Option<&MeshTag>),
-        (Or<(Changed<Mesh3d>, Changed<MeshTag>)>, With<Dressed>),
-    >,
-    mut copies: Query<(&MaskCopy, &mut Mesh3d, Option<&mut MeshTag>), Without<Dressed>>,
-) {
-    for (copy, mut mesh, tag) in &mut copies {
-        let Ok((source, source_tag)) = sources.get(copy.of) else {
-            continue;
-        };
-        if mesh.0 != source.0 {
-            mesh.0 = source.0.clone();
-        }
-        if let (Some(mut tag), Some(source_tag)) = (tag, source_tag) {
-            tag.set_if_neq(source_tag.clone());
-        }
-    }
 }
 
 /// The scripted preference: on from `from` to `to` app seconds, let go at `to`.
@@ -1170,9 +631,10 @@ struct LiveBox {
     dead: bool,
 }
 
-/// Every health-bearing volume of the subject tank, in the tank's volume order: the HP points it
-/// shows (`ComponentHealth::shown`, of the pool `NetCrew` writes on a network client), its pool's
-/// size, and whether its crew member is knocked out (`Dead`).
+/// Every health-bearing volume of the subject tank, of its places for shells those where one lies,
+/// in the tank's volume order: the HP points it shows (`ComponentHealth::shown`), its pool's size,
+/// and whether its crew member is knocked out (`Dead`). On a network client `NetCrew` writes every
+/// pool but a shell's, which is drawn full until it is lost.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct LiveState(Vec<LiveBox>);
 
@@ -1182,21 +644,28 @@ pub(super) struct LiveVolume {
     health: &'static ComponentHealth,
     dead: Has<Dead>,
     crew: Has<CrewStation>,
-    ammo: Has<Ammo>,
+    ammo: Option<&'static Ammo>,
     function: Option<&'static FunctionRole>,
 }
 
 impl LiveState {
-    pub(super) fn read(volumes: &TankVolumes, query: &Query<LiveVolume>) -> Self {
+    pub(super) fn read(
+        volumes: &TankVolumes,
+        gate: Option<&WeaponGate>,
+        query: &Query<LiveVolume>,
+    ) -> Self {
+        let supply = gate.and_then(WeaponGate::shells);
+        let lies = |ammo: &Ammo| supply.is_some_and(|supply| supply.lies_in(ammo.0));
         Self(
             volumes
                 .iter()
                 .filter_map(|volume| query.get(volume).ok())
+                .filter(|volume| volume.ammo.is_none_or(lies))
                 .map(|volume| LiveBox {
                     name: volume.name.as_str().to_owned(),
                     role: if volume.crew {
                         Role::Crew
-                    } else if volume.ammo {
+                    } else if volume.ammo.is_some() {
                         Role::Ammo
                     } else if volume.function == Some(&FunctionRole::Engine) {
                         Role::Engine
@@ -1209,15 +678,6 @@ impl LiveState {
                 })
                 .collect(),
         )
-    }
-
-    /// The role of the volume the first of a mesh's `names` names, as [`component_meshes`] matches
-    /// a mesh to its component; `None` where none does.
-    fn role_of(&self, names: &[String]) -> Option<Role> {
-        names
-            .iter()
-            .find_map(|name| self.0.iter().find(|live| live.name == *name))
-            .map(|live| live.role)
     }
 
     /// Each volume as the x-ray draws it, its shape from `shapes`, ending on its live state: its
@@ -1263,7 +723,7 @@ pub(super) fn plan(
     match record {
         Some(report) => {
             let mut plan = Plan::new(report, shapes);
-            plan.kind = CornerKind::Victim;
+            plan.kind = CornerKind::Glass;
             plan.boxes = live.boxes(shapes, &plan.boxes);
             plan
         }
@@ -1321,7 +781,7 @@ fn newest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::damage_cam::pen_cam::timeline::Condition;
+    use crate::tank_viewer::Standing;
 
     /// The operator's x-ray window parses only as finite, ordered, non-negative seconds: the
     /// pricing script's `65-95` does, and a typo or reversed window is refused, never read as an
@@ -1392,15 +852,15 @@ mod tests {
         lower
     }
 
-    /// Where a live component's fill settles on the state scale: the share of its pool gone, out
+    /// How a live component stands once its fill has settled: the share of its pool gone, out
     /// of action with no point left or its crew member knocked out.
-    fn settled(live: &LiveBox) -> Option<Condition> {
+    fn settled(live: &LiveBox) -> Standing {
         let share = if live.max == 0 {
             0.0
         } else {
             (1.0 - live.current as f32 / live.max as f32).clamp(0.0, 1.0)
         };
-        Condition::of(live.dead || (live.max > 0 && live.current == 0), share)
+        Standing::of(live.dead || (live.max > 0 && live.current == 0), share)
     }
 
     /// `plan`'s components beside `live`'s, after checking the plan draws live's components and
@@ -1452,8 +912,8 @@ mod tests {
                 for told in [Some(&record), Some(&rewritten), None] {
                     let plan = plan(told, &live, &shapes);
                     for (b, l) in beside(&plan, &live) {
-                        assert_eq!(look::condition(b, 1.0), settled(l), "{stem} {}", b.name);
-                        drawn += usize::from(settled(l).is_some());
+                        assert_eq!(stage::standing(b, 1.0), settled(l), "{stem} {}", b.name);
+                        drawn += usize::from(settled(l) != Standing::Whole);
                     }
                 }
             }
@@ -1462,7 +922,7 @@ mod tests {
     }
 
     /// A component the record reaches, and that had lost half its pool before the shot (fixture
-    /// data: every pool doubled), starts where the record's own victim frame starts it — its
+    /// data: every pool doubled), starts where the record's own glass frame starts it — its
     /// state before the shot, at the record's reach time — and rises from there, never falling,
     /// to its live state. The victim relies on it: a fill at its end from the first frame shows a
     /// new shot's work before the picture reaches the component. A mutant that ignores the
@@ -1487,13 +947,13 @@ mod tests {
                     b.reached_at, r.reached_at,
                     "{name}: the record's reach time"
                 );
-                let start = look::condition(b, 0.0);
-                assert_eq!(start, look::condition(r, 0.0), "{name}: the record's start");
-                assert_eq!(look::condition(b, 1.0), settled(l), "{name}: the live end");
+                let start = stage::standing(b, 0.0);
+                assert_eq!(start, stage::standing(r, 0.0), "{name}: the record's start");
+                assert_eq!(stage::standing(b, 1.0), settled(l), "{name}: the live end");
                 assert_ne!(start, settled(l), "{name}: nothing rises");
                 let mut last = 0.0;
                 for rise in rises() {
-                    let fill = look::condition(b, rise).map_or(0.0, Condition::fill);
+                    let fill = stage::standing(b, rise).fill();
                     assert!(fill >= last, "{name}: falls at {rise}");
                     last = fill;
                 }
@@ -1523,7 +983,7 @@ mod tests {
             for (b, l) in beside(&plan, &live) {
                 for rise in rises() {
                     assert_eq!(
-                        look::condition(b, rise),
+                        stage::standing(b, rise),
                         settled(l),
                         "{stem} {} at {rise}",
                         b.name
@@ -1568,10 +1028,14 @@ mod tests {
                         None => 2,
                     };
                     let name = format!("{stem} {}", b.name);
-                    assert!(settled(l).is_some(), "{name}: fixture data: drawn");
+                    assert_ne!(
+                        settled(l),
+                        Standing::Whole,
+                        "{name}: fixture data: less than whole"
+                    );
                     assert_eq!(b.reached_at, None, "{name}: reached");
                     for rise in rises() {
-                        assert_eq!(look::condition(b, rise), settled(l), "{name} at {rise}");
+                        assert_eq!(stage::standing(b, rise), settled(l), "{name} at {rise}");
                     }
                     held[case] += 1;
                 }

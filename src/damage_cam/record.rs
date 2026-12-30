@@ -38,7 +38,7 @@ use bevy::prelude::*;
 use super::{
     BoxDose, Burst, ComponentState, Consequence, ConsequenceState, Fragment, FragmentHit, Impact,
     PathPoint, PathStep, PenetrationReport, Plate, PlateClass, Projectile, Ricochet, Role,
-    RoundEnd, Shooter, ShotVerdict, SpallCone,
+    RoundEnd, Shooter, ShotVerdict, SpallCone, Stance,
 };
 use crate::ballistics::SpallCone as ThrownCone;
 use crate::ballistics::spall_cone::{self, FieldDescriptor, FieldUnit};
@@ -47,7 +47,8 @@ use crate::ballistics::{
     PenetrationMarks, ShellPath, ShotDose, SpallMarks, SpallRay, VolumeCrossing, dose_units,
     energy_units, field_units, hp_before_rounding, pool_units_of,
 };
-use crate::damage::{Ammo, CrewStation, FunctionRole, TankKnockedOut, VolumeOf};
+use crate::damage::{Ammo, CookedOff, CrewStation, FunctionRole, TankKnockedOut, VolumeOf};
+use crate::shooting::{BreechBlock, RecoilParams};
 #[cfg(test)]
 use crate::tank::{Muzzle, Weapon, rig_world_pose};
 use crate::tank::{Rig, ServoIndex, StreamedServoPose, TankRoot, TankServos, selected};
@@ -105,7 +106,7 @@ impl HullFrame {
 }
 
 /// The struck tank at the shot: the first mark of the shell's encounter with it, the hull frame each
-/// of the shell's marks was resolved in, its servos' angles and what its components' pools held.
+/// of the shell's marks was resolved in, how it stood and what its components' pools held.
 pub struct StruckTank {
     tank: Entity,
     /// The encounter's first mark: the report reads the shell's marks and settles from it on.
@@ -113,14 +114,13 @@ pub struct StruckTank {
     /// `(first mark, frame)`, ascending: a mark is stated in the last frame that starts at or
     /// before it, a point read before the first mark in the first frame.
     frames: Vec<(usize, HullFrame)>,
-    /// Every servo's angle (degrees), by node name.
-    servo_deg: BTreeMap<String, f32>,
+    stance: Stance,
     /// Every component the tank owns and the pool units its pool held.
     boxes: Vec<(Entity, u32)>,
 }
 
 impl StruckTank {
-    /// The tank's hull frame, every servo's angle and every component it owns, by name, read now
+    /// The tank's hull frame, how it stands and every component it owns, by name, read now
     /// for a shot about to be marched. Only a living target opens a new encounter; `None` for a
     /// husk or an entity with no rig.
     pub fn capture(world: &mut World, tank: Entity) -> Option<Self> {
@@ -129,7 +129,7 @@ impl StruckTank {
         }
         let hull = world.get::<Rig>(tank)?.hull;
         let frame = HullFrame::of(world.get::<GlobalTransform>(hull)?);
-        let servo_deg = servo_angles(world, tank)?;
+        let stance = stance(world, tank)?;
         let mut owned = world.query::<(Entity, &VolumeOf, &ComponentHealth)>();
         let boxes = owned
             .iter(world)
@@ -140,7 +140,7 @@ impl StruckTank {
             tank,
             from: 0,
             frames: vec![(0, frame)],
-            servo_deg,
+            stance,
             boxes,
         })
     }
@@ -151,14 +151,14 @@ impl StruckTank {
         tank: Entity,
         from: usize,
         frames: Vec<(usize, HullFrame)>,
-        servo_deg: BTreeMap<String, f32>,
+        stance: Stance,
         boxes: Vec<(Entity, u32)>,
     ) -> Self {
         Self {
             tank,
             from,
             frames,
-            servo_deg,
+            stance,
             boxes,
         }
     }
@@ -243,11 +243,13 @@ pub fn muzzle_of(world: &mut World, shooter: Entity, weapon: &str) -> Option<Vec
     rig_world_pose(muzzle, shooter, position, rotation, &parents, &locals).map(|(at, _)| at)
 }
 
-/// The game's damage model: every registered servo's angle (degrees), from the root's one
-/// state source: integrated authority angles or the replica's sampled pose. `None` means the tank
-/// despawned before recording; a rig with no servos has an empty pose. Callers open encounters only for living targets and pose them
-/// before damage consequences, so every registered slot still has its mounted node.
-pub(crate) fn servo_angles(world: &mut World, tank: Entity) -> Option<BTreeMap<String, f32>> {
+/// The game's damage model: how `tank` stands. Every registered servo's angle comes from the root's
+/// one state source: integrated authority angles or the replica's sampled pose; a barrel and a breech
+/// block are read off their nodes, where a round meets them. `None` means the tank
+/// despawned before recording; a rig with no servos has none. Callers open encounters only for living
+/// targets and pose them before damage consequences, so every registered slot still has its mounted
+/// node.
+pub(crate) fn stance(world: &mut World, tank: Entity) -> Option<Stance> {
     world.get_entity(tank).ok()?; // A tank may despawn while its round still has an open encounter.
     let mut servos = world.query::<(&Name, &ServoIndex, &TankRoot)>();
     let nodes: Vec<_> = servos
@@ -268,10 +270,25 @@ pub(crate) fn servo_angles(world: &mut World, tank: Entity) -> Option<BTreeMap<S
         angles.len(),
         "the game's damage model records every state slot of a mounted rig through its registered servo node"
     );
-    Some(nodes.into_iter().map(|(name, slot)| {
+    let servo_deg = nodes.into_iter().map(|(name, slot)| {
         let angle = angles.get(slot).expect("the game's damage model assigns every ServoIndex within its root's servo state at spawn");
         (name, angle.to_degrees())
-    }).collect())
+    }).collect();
+    let mut barrels = world.query::<(&Name, &RecoilParams, &Transform, &TankRoot)>();
+    let recoil_m = (barrels.iter(world))
+        .filter(|(.., root)| root.0 == tank)
+        .map(|(name, barrel, node, _)| (name.as_str().to_owned(), barrel.back(node)))
+        .collect();
+    let mut blocks = world.query::<(&Name, &BreechBlock, &Transform, &TankRoot)>();
+    let open_blocks = (blocks.iter(world))
+        .filter(|(_, block, node, root)| root.0 == tank && block.is_open(node))
+        .map(|(name, ..)| name.as_str().to_owned())
+        .collect();
+    Some(Stance {
+        servo_deg,
+        recoil_m,
+        open_blocks,
+    })
 }
 
 /// The path `shell` took through `tank` (every tank, for `None`), as the verdict reads it: its
@@ -379,13 +396,13 @@ struct Share {
 enum ShareEnd {
     /// It came to rest in one of the tank's volumes (`None`: none is named by the march).
     Rest { volume: Option<Entity> },
-    /// It left the tank's volumes at `at` (WORLD).
+    /// It left the tank's volumes at `at` (WORLD), a point of the path.
     Left { at: Vec3 },
 }
 
 /// `tank`'s share of a crossing (every volume's, for `None`); `None` when it crossed none of the
-/// tank's volumes. A crossing all of whose volumes are the tank's keeps the march's own entrance
-/// and end points.
+/// tank's volumes. A crossing all of whose volumes are the tank's keeps the march's own entrance,
+/// the point of the face it met, and end.
 fn share(
     world: &World,
     entrance: Vec3,
@@ -422,7 +439,11 @@ fn share(
             None => ShareEnd::Left { at: last_out()? },
         },
         CrossingEnd::Exit { at, .. } => ShareEnd::Left {
-            at: if whole { at } else { last_out()? },
+            at: if whole {
+                on_the_line(incoming, volumes, at)
+            } else {
+                last_out()?
+            },
         },
     };
     Some(Share {
@@ -505,6 +526,19 @@ fn wound_span(
     Some((first.entry, far, left))
 }
 
+/// `point` of a crossing of `volumes`, on the line the round's own axis flew. The march reads a face
+/// at the mean of the samples that met it: for a round that clips an edge, beside that line by up to
+/// its radius. The volumes' own points lie on it.
+fn on_the_line(incoming: Vec3, volumes: &[VolumeCrossing], point: Vec3) -> Vec3 {
+    let past = |on: Vec3| (point - on).dot(incoming);
+    let nearest = volumes
+        .iter()
+        .flat_map(|crossed| [crossed.entry, crossed.end])
+        .min_by(|a, b| past(*a).abs().total_cmp(&past(*b).abs()))
+        .expect("a crossing puts a chord into a volume");
+    nearest + incoming * past(nearest)
+}
+
 /// The encounter's path, from its start up to the struck tank's last mark `last_touch`.
 struct Timeline {
     /// Timed nodes, t = 0 at the struck tank's first contact.
@@ -533,14 +567,17 @@ fn timeline(
         .iter()
         .rev()
         .find(|mark| !matches!(mark, ArmourMark::Wound { .. }));
-    let start = match before {
-        None => facts.launch,
+    // `last` is the hard world's last point as the march logged it, which is a point of `log.path`.
+    let (start, mut last) = match before {
+        None => (facts.launch, facts.launch),
         // A burst's nose piece flies on from it.
-        Some(ArmourMark::Bounce { at, .. } | ArmourMark::Burst { at, .. }) => *at,
+        Some(ArmourMark::Bounce { at, .. } | ArmourMark::Burst { at, .. }) => (*at, *at),
         Some(ArmourMark::Crossing {
+            incoming,
+            volumes,
             end: CrossingEnd::Exit { at, .. },
             ..
-        }) => *at,
+        }) => (on_the_line(*incoming, volumes, *at), *at),
         Some(_) => return None,
     };
     // Each node with the speed of the leg that reaches it and the mark whose frame states it;
@@ -552,7 +589,6 @@ fn timeline(
         ArmourMark::Wound { speed, .. } | ArmourMark::Burst { speed, .. } => *speed,
     };
     legs.push((start, speed, first_touch));
-    let mut last = start;
     // The farthest point a wound mark past the hard world put on the path, on the straight flight
     // from `last`.
     let mut beyond: Option<Vec3> = None;
@@ -575,15 +611,17 @@ fn timeline(
                 entrance,
                 incoming,
                 speed_in,
+                volumes,
                 end,
                 ..
             } => {
+                let flown = |point: Vec3| on_the_line(*incoming, volumes, point);
                 // A disc held in material at its start can stop short of the face its free samples
                 // read; the round never flew to that face.
                 let (CrossingEnd::Rest { at: reached } | CrossingEnd::Exit { at: reached, .. }) =
                     *end;
                 if (reached - *entrance).dot(*incoming) >= 0.0 {
-                    legs.push((*entrance, *speed_in, index));
+                    legs.push((flown(*entrance), *speed_in, index));
                 }
                 // The struck tank's first contact is its own first volume, which an overlapping
                 // tank's volume may precede inside the crossing.
@@ -592,7 +630,7 @@ fn timeline(
                     && share.entry.distance(*entrance) > 1.0e-6
                 {
                     contact = legs.len();
-                    legs.push((share.entry, *speed_in, index));
+                    legs.push((flown(share.entry), *speed_in, index));
                 }
                 // The game's damage model translates each resolved point at its own clock time.
                 // A slowing crossing's world path need not be its endpoint chord. Keep the
@@ -606,18 +644,18 @@ fn timeline(
                         CrossingEnd::Rest { at } => (at, 0.5 * speed_in),
                         CrossingEnd::Exit { at, speed: out, .. } => (at, 0.5 * (speed_in + out)),
                     };
-                    if at != finish {
+                    if at != flown(finish) {
                         legs.push((at, mean_speed, index));
                     }
                 }
                 match *end {
                     CrossingEnd::Rest { at } => {
-                        legs.push((at, 0.5 * speed_in, index));
+                        legs.push((flown(at), 0.5 * speed_in, index));
                         last = at;
                         flying = false;
                     }
                     CrossingEnd::Exit { at, speed: out, .. } => {
-                        legs.push((at, 0.5 * (speed_in + out), index));
+                        legs.push((flown(at), 0.5 * (speed_in + out), index));
                         speed = out;
                         last = at;
                     }
@@ -653,16 +691,19 @@ fn timeline(
         }
     }
     // The flight runs on to the next point of the path past everything the encounter reached.
-    if flying
-        && let Some(index) = log.path.iter().rposition(|point| *point == last)
-        && let Some(next) = match beyond {
-            None => log.path.get(index + 1),
-            Some(reached) => log.path[index + 1..]
-                .iter()
-                .find(|point| point.distance(last) > reached.distance(last)),
+    if flying {
+        let index = (log.path.iter().rposition(|point| *point == last)).expect(
+            "the march puts the launch and every bounce, exit and burst on the shell's path",
+        );
+        let mut onward = log.path[index + 1..].iter();
+        let next = match beyond {
+            None => onward.next(),
+            Some(reached) => onward.find(|point| point.distance(last) > reached.distance(last)),
+        };
+        // None where the record closes before the round's next step.
+        if let Some(next) = next {
+            legs.push((*next, speed, last_touch));
         }
-    {
-        legs.push((*next, speed, last_touch));
     }
     let mut nodes: Vec<Node> = Vec::with_capacity(legs.len());
     let mut t = 0.0;
@@ -834,7 +875,7 @@ pub(crate) fn report_from(
         end,
         ..
     } = ledger;
-    let components = components(world, struck, log.dose);
+    let mut components = components(world, struck, log.dose);
     let (doses, mut consequences) = outcomes(
         world,
         struck,
@@ -845,13 +886,16 @@ pub(crate) fn report_from(
         &entered,
     );
     consequences.sort_by(|a, b| a.t.total_cmp(&b.t));
+    components.retain(|(entity, state)| {
+        world.get::<Ammo>(*entity).is_none() || doses.iter().any(|dose| dose.volume == state.name)
+    });
     // A crossing lists its volumes by identity; the record lists them in path order.
     plates.sort_by(|a, b| a.t.total_cmp(&b.t));
 
     Some(PenetrationReport {
         synthetic: false,
         vehicle: None,
-        servo_deg: struck.servo_deg.clone(),
+        stance: struck.stance.clone(),
         round: facts.round.clone(),
         shooter: facts.shooter.clone(),
         origin: struck.point(first_touch, start),
@@ -1233,12 +1277,12 @@ fn components(
 }
 
 /// Each component's dose from the encounter and, for one it emptied, its consequence, timed at the
-/// deposit that emptied it. `line` and `field` list the encounter's deposits, `entered` the
-/// `(volume, t, point, mark)` where the line reached a component (WORLD). The pool units lost and
-/// the emptying are the shot's own settles from the encounter's first mark on
-/// ([`ShotDose::settles`]). A mark's deposits, its line and its cones, all land before its one
-/// settle, so within a mark the pool has no order; the emptying deposit is the first, in path time,
-/// whose running total reaches what the box held at the mark.
+/// deposit that emptied it: a shell that burst cooked off, any other is lost. `line` and `field`
+/// list the encounter's deposits, `entered` the `(volume, t, point, mark)` where the line reached a
+/// component (WORLD). The pool units lost and the emptying are the shot's own settles from the
+/// encounter's first mark on ([`ShotDose::settles`]). A mark's deposits, its line and its cones,
+/// all land before its one settle, so within a mark the pool has no order; the emptying deposit is
+/// the first, in path time, whose running total reaches what the box held at the mark.
 fn outcomes(
     world: &World,
     struck: &StruckTank,
@@ -1305,7 +1349,7 @@ fn outcomes(
             consequences.push(Consequence {
                 t,
                 volume: state.name.clone(),
-                state: if world.get::<Ammo>(*entity).is_some() {
+                state: if world.get::<CookedOff>(*entity).is_some() {
                     ConsequenceState::Cookoff
                 } else {
                     ConsequenceState::Lost
@@ -1388,7 +1432,7 @@ fn name_of(world: &World, volume: Entity) -> String {
     format!("{node}/{}#{place}", found.substance)
 }
 
-/// A box's role, from its facets: crew, ammunition, the engine function, or a module.
+/// A box's role, from its facets: crew, a stowed shell, the engine function, or a module.
 fn role_of(world: &World, volume: Entity) -> Role {
     if world.get::<CrewStation>(volume).is_some() {
         Role::Crew
@@ -1404,6 +1448,7 @@ fn role_of(world: &World, volume: Entity) -> Role {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::shooting::BACK;
 
     /// The game's damage model: a main-armour Held mark, read through the real ledger.
     /// Geometry and the zero exit speed are fixture data; identity comes from loaded vocabulary.
@@ -1421,7 +1466,7 @@ pub(crate) mod tests {
             tank,
             0,
             vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
-            template.servo_deg.clone(),
+            template.stance.clone(),
             Vec::new(),
         );
         let angle = 20.0_f32.to_radians(); // Fixture incidence within the held cliff.
@@ -1487,7 +1532,7 @@ pub(crate) mod tests {
             tank,
             from: 0,
             frames: vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
-            servo_deg: BTreeMap::new(),
+            stance: Stance::default(),
             boxes: Vec::new(),
         };
         let entry = Vec3::new(0.5, 0.082, 0.0);
@@ -1575,7 +1620,7 @@ pub(crate) mod tests {
             tank,
             from: 0,
             frames: vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
-            servo_deg: BTreeMap::new(),
+            stance: Stance::default(),
             boxes: Vec::new(),
         };
         let nodes = [
@@ -1631,33 +1676,29 @@ pub(crate) mod tests {
     /// The game's damage model records complete living-target servo poses from the root's one
     /// state source, integrated authority or sampled replica. It distinguishes a despawn from a
     /// servo-less rig and refuses missing state or an invalid registered slot. Presentation relies on every mounted slot
-    /// having its recorded angle.
+    /// having its recorded angle. A barrel is recorded as far back as its node stands.
     #[test]
     fn recording_servos_requires_registered_state_and_names_despawn() {
         let mut world = World::new();
         let tank = world.spawn(TankServos::for_count(0)).id();
-        assert_eq!(servo_angles(&mut world, tank), Some(BTreeMap::new()));
+        assert_eq!(stance(&mut world, tank), Some(Stance::default()));
         world.entity_mut(tank).remove::<TankServos>();
         let node = world
             .spawn((Name::new("fixture servo"), ServoIndex(0), TankRoot(tank)))
             .id();
         assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| servo_angles(
-                &mut world, tank
-            )))
-            .is_err()
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stance(&mut world, tank)))
+                .is_err()
         );
         world.entity_mut(tank).insert(TankServos::for_count(1));
         assert_eq!(
-            servo_angles(&mut world, tank).unwrap()["fixture servo"],
+            stance(&mut world, tank).unwrap().servo_deg["fixture servo"],
             0.0
         );
         world.entity_mut(node).insert(ServoIndex(1));
         assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| servo_angles(
-                &mut world, tank
-            )))
-            .is_err()
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stance(&mut world, tank)))
+                .is_err()
         );
         world.entity_mut(node).insert(ServoIndex(0));
         world
@@ -1665,11 +1706,23 @@ pub(crate) mod tests {
             .remove::<TankServos>()
             .insert(StreamedServoPose(vec![0.5]));
         assert_eq!(
-            servo_angles(&mut world, tank).unwrap()["fixture servo"],
+            stance(&mut world, tank).unwrap().servo_deg["fixture servo"],
             0.5f32.to_degrees()
         );
+        let barrel = RecoilParams {
+            rest: Vec3::new(0.0, 1.0, -2.0),
+            spring: (crate::kind::fixture().sheet().main_gun().recoil).expect("its gun recoils"),
+        };
+        world.spawn((
+            Name::new("fixture barrel"),
+            Transform::from_translation(barrel.rest + BACK * 0.25),
+            barrel,
+            TankRoot(tank),
+        ));
+        let back = stance(&mut world, tank).unwrap().recoil_m["fixture barrel"];
+        assert!((back - 0.25).abs() < 1.0e-6, "{back}");
         world.despawn(tank);
-        assert_eq!(servo_angles(&mut world, tank), None);
+        assert_eq!(stance(&mut world, tank), None);
     }
 
     /// Two overlapping tanks inside one crossing: the round comes to rest in B's plate, which

@@ -1,8 +1,8 @@
 {
-  "view_glb_sha": "8d830d0dc4dc5f923ff765053a44d4bedc444bfebbd9cdb27e136838670c4cb4",
-  "sim_glb_sha": "186590aab9c75736fad45b9d7edddd3013335bd913ebaa4a173d76bbc5b8950e",
-  "edges_sha": "cd0da4eea600fb366c634d86e2145891524dbddd3229731b7d2c40fe09e66f33",
-  "mesh_count": 216,
+  "view_glb_sha": "4c7a0c5793a4c73e73dc81c4422d78c791a3d60d316b3d5f368003ff7dc69a4a",
+  "sim_glb_sha": "69e13eb630ca2d7c8d593f235a23f1c8a9a1db4219ce0628b24838ce04d4d1a4",
+  "edges_sha": "dcf4e6b780bc5c5700cf22b06420611d7dfb9870a52a9e4e1fd81ab7630e6c29",
+  "mesh_count": 213,
   "chains": {
     "Link#0": {
       "radius_m": 0.374386,
@@ -88,8 +88,8 @@
   },
   "open": {
     "1942": {
-      "sha": "ae73c3a974622ed0d0948497f74ce6aa840f21a1c0c2fd2ba1f74e2bc2e38d0b",
-      "sources": "4203450d738c6a21b6757a81953edbadab80089093494ff46e0aa0fb3eb909aa",
+      "sha": "cedb87f86b087396082c490845605f2dbe67a95091e3816227a45b969fb8da8b",
+      "sources": "1baa8e8cfbed173f68f7aa593c4b9211fbdc4ae157b6917cac7ec50cef443fa8",
       "hull": {
         "low_m": [
           -2.016,
@@ -107,13 +107,13 @@
       "turret": {
         "low_m": [
           -1.459,
-          -0.364,
+          -0.925,
           -5.4205
         ],
         "cell_m": 0.05,
         "cells": [
           59,
-          35,
+          46,
           143
         ],
         "first_layer": 46
@@ -130,7 +130,7 @@
           19,
           67
         ],
-        "first_layer": 81
+        "first_layer": 92
       }
     }
   }

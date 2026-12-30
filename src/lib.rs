@@ -157,6 +157,7 @@ pub mod dev_capture;
 mod overlay;
 /// Small pictures the UI paints for itself: the loading display's, and the armour view's.
 mod painting;
+mod photographs;
 mod physical_laws;
 /// The map's ponds, as the player sees them (view only, ADR-0014). See the module doc.
 mod ponds;
@@ -169,6 +170,9 @@ mod provenance;
 /// deadlock against its render thread. Mounted once per windowed
 /// root ([`ClientPlugin`] / [`NetClientPlugin`]); headless servers have neither render app nor menu.
 mod quit;
+mod rail;
+/// Streams of random numbers.
+mod random;
 /// `SPIKE_RENDER_COST=<path>` JSONL of Bevy per-pass `elapsed_cpu` / `elapsed_gpu` diagnostics.
 /// Fresh samples only: no rolling averages, so spikes survive and dead passes go silent.
 /// Mounts `RenderDiagnosticsPlugin` without needing tracy; covers main/prepass/bloom/tonemapping,
@@ -232,8 +236,6 @@ mod state;
 /// gives it its factor. Which nodes are armour is the tank sheet's declaration, never this lookup.
 mod substances;
 mod tank;
-/// A plane that takes a part of a drawn tank away. View-only. See the module doc.
-mod tank_cut;
 /// The dust and mud a shown tank takes up from the ground it drives on. View-only. See the module doc.
 mod tank_dirt;
 /// The place each shown tank holds in the tables its shaders read, and the tag its parts carry it by.
@@ -480,6 +482,10 @@ fn client_render_plugin() -> bevy::render::RenderPlugin {
             ..stock
         }
         .into(),
+        // A frame to disk misses nothing. Off macOS a mesh is left out until its pipeline is built, and a
+        // plan's cues do not wait for the warm-up.
+        synchronous_pipeline_compilation: dev_capture::plan()
+            .is_some_and(|plan| plan.frames.is_some()),
         ..default()
     }
 }

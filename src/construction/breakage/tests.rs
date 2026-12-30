@@ -964,6 +964,49 @@ fn held_holes(app: &App, root: Entity) -> Vec<Vec<Hole>> {
         .clone()
 }
 
+/// A CHANNEL SAYS WHAT WAS CRUSHED TO MAKE IT, and a dish nothing: a wall is heard to be pierced as hard
+/// as the round spent itself on it (`sfx::breaking`). Mutants: the ends past the faces counted in, a
+/// scab priced as if it had been crushed.
+#[test]
+fn a_channel_says_what_was_crushed_to_make_it() {
+    let kind = shipped_house();
+    let (e, [c, ..]) = fixture_chunks(&kind);
+    let live = Live::new(&kind);
+    let chunk = &live.structure.chunks[c];
+    let block = &kind.layout.blocks[c];
+    let centroid = Vec3::from(kind.asset.chunks[kind.layout.chunks[c] as usize].centroid);
+    let w = across(&kind, e);
+    // From face to face: a hole is as deep as the chunk along it.
+    let deep = |way: Vec3| {
+        (block.planes.iter())
+            .filter(|(n, _)| n.dot(way) > 0.0)
+            .map(|(n, o)| (o - n.dot(centroid)) / n.dot(way))
+            .fold(f32::INFINITY, f32::min)
+    };
+    let (from, to) = (centroid - w * deep(-w), centroid + w * deep(w));
+    // Fixture: a hole narrower than it is deep, and one so wide that it is cut as a ball.
+    for radius in [0.05, 2.0 * from.distance(to)] {
+        let long = from.distance(to).max(4.0 / 3.0 * radius);
+        let joules = std::f32::consts::PI * radius * radius * long * chunk.material.crush;
+        let [(_, hole)] = holes_of(&kind, &[(c, from, to, joules)], &[])[..] else {
+            panic!("one channel");
+        };
+        let (middle, m3) = hole.crushed(centroid, block).expect("a channel");
+        let crushed_j = m3 * chunk.material.crush;
+        // A hole is kept to the millimetre.
+        assert!(
+            (crushed_j / joules - 1.0).abs() < 0.03,
+            "{crushed_j} of {joules} J"
+        );
+        assert!(middle.distance(from.midpoint(to)) < 0.003, "{middle}");
+    }
+    let (_, scabs) = scab_on(&live.structure, c, 0.05);
+    let [(_, dish)] = holes_of(&kind, &[], &scabs)[..] else {
+        panic!("one dish");
+    };
+    assert_eq!(dish.crushed(centroid, block), None);
+}
+
 /// THE CLIENTS HOLD THE AUTHORITY'S HOLES, A LATE JOINER TOO: two deposits on the authority's
 /// house, a round's line through one chunk and a blast's ray on another, each cut a hole the laws
 /// keep (a channel along the line, a dish about the stop); a replica fed the record as it grows and
@@ -1999,8 +2042,9 @@ fn a_joint_whose_chunks_lie_on_one_side_of_it_is_refused_before_play() {
 /// A BURST WHOSE TIP TOUCHES A FACE CRUSHES IT FROM THE FILLER CENTRE (the game's environment
 /// destruction model). The live shell observer must preserve the authored origin and radius
 /// through the deposit queue; a tip-origin field or zero-area contact patch fails here. The
-/// contact crater relies on it. The round and house are ASSUMED fixture data; the pass condition
-/// is the generic Law 1 threshold, not a particular breach or tank.
+/// contact crater relies on it. The round and house are ASSUMED fixture data, the filler set as near
+/// the face as twice its own radius; the pass condition is the generic Law 1 threshold, not a
+/// particular breach or tank.
 #[test]
 fn a_burst_touching_a_face_crushes_it_from_its_filler_center() {
     let (mut app, root) = composed(false);
@@ -2013,6 +2057,10 @@ fn a_burst_touching_a_face_crushes_it_from_its_filler_center() {
         .round
         .burst
         .unwrap();
+    let burst = crate::ballistics::burst::Burst {
+        filler_setback: 2.0 * burst.charge_radius,
+        ..burst
+    };
     let field_origin = burst.filler_center(tip, axis);
     let blast = Blast::of(burst.blast, burst.charge_radius, burst.products_momentum());
     assert!(
@@ -2192,7 +2240,7 @@ fn a_launch_from_baked_chunk_mass_matches_the_chunks_hulls() {
 /// on it. ASSUMED fixture round, angular profiles and stop points; no particular breach is pinned.
 #[test]
 fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
-    use crate::ballistics::burst::{Burst, BurstInputs, Parts};
+    use crate::ballistics::burst::{Burst, BurstInputs};
     use crate::ballistics::spall_cone::FieldDescriptor;
     use crate::ballistics::{BurstField, RoundBody, SpallRay};
     let body = RoundBody {
@@ -2209,12 +2257,13 @@ fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
         core_density: 1650.0,
         speed_constant: 2680.0,
         chemical_energy: 4.184e6,
+        ahead_mass: 8.0,
+        ahead_width: 0.07,
         base_mass: 0.33,
-        cavity_diameter: 0.0357,
         filler_setback: 0.18,
     };
-    let burst = Burst::derived(body, 7800.0, &inputs).unwrap();
-    let driven = Parts::of(body, 7800.0, &inputs).unwrap().wall_mass;
+    let burst = Burst::derived(body, &inputs).unwrap();
+    let driven = inputs.casing_mass(body).unwrap();
     // ASSUMED capacity fixture: finite energy and finite momentum must not overflow the
     // intermediate doubling of the energy. The adapter's datatype gate relies on it.
     let large = Burst {

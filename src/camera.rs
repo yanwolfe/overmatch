@@ -15,7 +15,7 @@
 //! * a captor, while [`CameraCaptive`] holds (the kill cam's lesson and killer beats): its writer
 //!   runs in [`CaptiveCameraPlaced`] and all three of the player's stand aside.
 //!
-//! Every writer's edges, which anything copying the camera (the pen cam's mask cameras) relies on:
+//! Every writer's edges, which anything reading the camera in the frame relies on:
 //!
 //! * a pose written as `Transform` runs after `PhysicsSystems::Writeback` (it reads the tank's
 //!   pose) and before `TransformSystems::Propagate`; the gunner's, written as `GlobalTransform`
@@ -25,9 +25,6 @@
 //! * a profile ([`CameraProfile`](crate::render_policy::CameraProfile)) is resolved into
 //!   `RenderLayers` after [`CaptiveCameraPlaced`] (`render_policy`), so a captor's profile draws on
 //!   the frame it is set.
-//!
-//! The copiers order after all three sets: `look::follow_lens` before `CameraUpdateSystems`,
-//! `look::follow_pose` before `UpdateFrusta`.
 
 use std::sync::Arc;
 
@@ -162,8 +159,8 @@ pub(crate) fn orbit_pivot(tank_transform: &Transform, turret_local: Vec3) -> Vec
 }
 
 pub fn plugin(app: &mut App) {
-    // The camera's `MainPassDepth` and `Pupil`, mounted by the module that spawns it.
-    app.add_plugins((crate::scene_depth::plugin, crate::near_blur::plugin));
+    // The camera's `Pupil`, mounted by the module that spawns it.
+    app.add_plugins(crate::near_blur::plugin);
     app.init_resource::<CameraCaptive>()
         .configure_sets(
             PostUpdate,
@@ -251,10 +248,8 @@ pub(crate) fn window_view(settings: Settings) -> impl Bundle {
             max_mip_dimension: settings.bloom.max_mip_dimension(),
             ..Bloom::NATURAL
         },
-        // The scene depth the VFX billboards' soft-particle fade and the hull marks' decals read,
-        // copied from this camera's main pass rather than drawn by a prepass (`scene_depth`). It
-        // requires `DepthPrepass`, without which the DEPTH_PREPASS shader def is absent: every
-        // sprite is hard-edged and no hull mark draws.
+        // Copied from this camera's main pass rather than drawn by a prepass, for the readers that
+        // `scene_depth` names: without it every sprite is hard-edged and no hull mark draws.
         crate::scene_depth::MainPassDepth,
     )
 }

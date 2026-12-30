@@ -1,6 +1,6 @@
 //! The label at the mouse: what the plate is that the mouse is on, of what steel, how thick it is and how
 //! much of it a round would pass on the line of sight; the same of all the plates until the line is in the
-//! tank; and the cut there ([`cut`]).
+//! tank, while the section takes none of it away; and the cut there ([`cut`]).
 
 use std::time::Duration;
 
@@ -8,15 +8,17 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui::{ComputedUiRenderTargetInfo, UiGlobalTransform, UiScale, UiTransform, Val2};
 
-use super::super::eye::EyeCamera;
-use super::super::stand::OnStand;
 use super::canvas::{Canvas, Line, closed};
-use super::look::{self, Icon, IconsLook, colour};
-use super::plates::{Plates, Way};
-use super::{Armour, Piece, Shown, Switch, cut};
+use super::look::{self, Icon, IconsLook};
+use super::plates::{Plate, Plates, Way};
+use super::{Armour, Carriers, cut};
 use crate::kind::{Kind, KindId};
 use crate::painting::Ink;
-use crate::tank_viewer::{Beside, Sight};
+use crate::tank_viewer::look::colour;
+use crate::tank_viewer::pointing::{Beside, Pointed, Sight};
+use crate::tank_viewer::section::Plane;
+use crate::tank_viewer::view::Switch;
+use crate::tank_viewer::{Opening, Row, Thing, View, Viewed};
 use crate::ui_font::{TEXT, UiFonts, font};
 
 /// What stands on the line of sight through the mouse, in the tank's own frame, metres.
@@ -26,7 +28,7 @@ pub(super) struct Reading {
     pub(super) plate: usize,
     /// The line, from where it goes into that plate.
     pub(super) sight: Ray3d,
-    /// Level, the way the eye faces: a line straight down has no way of its own.
+    /// [`Look::ahead`](crate::tank_viewer::Look::ahead).
     pub(super) ahead: Vec3,
     /// How thick the plate is there.
     pub(super) plain: f32,
@@ -36,12 +38,33 @@ pub(super) struct Reading {
     pub(super) way: Option<Way>,
 }
 
+/// What of a line of sight and of the tank is there to read.
+struct Left<F> {
+    /// The section leaves the line from here to here, metres; `None` with no section.
+    of_the_line: Option<(f32, f32)>,
+    /// Whether a plate is among the layers that are there.
+    there: F,
+}
+
 impl Reading {
     /// `None` where `line` meets no steel.
-    fn of(plates: &Plates, line: Ray3d, ahead: Vec3) -> Option<Self> {
-        let passages = plates.along(line);
-        let (plate, first) = passages.first()?;
-        let way = plates.way(line, &passages).map(|mut way| {
+    fn of(
+        plates: &Plates,
+        line: Ray3d,
+        ahead: Vec3,
+        left: &Left<impl Fn(&Plate) -> bool>,
+    ) -> Option<Self> {
+        let passages = plates.along(line, &left.there);
+        // A plate the section goes through reads as it does whole, from its cut face too.
+        let is_left = |(from, to): (f32, f32)| {
+            (passages.iter()).find(|(_, piece)| piece.leaves > from && piece.enters < to)
+        };
+        let (plate, first) = match left.of_the_line {
+            Some(span) => is_left(span)?,
+            None => passages.first()?,
+        };
+        let is_whole = left.of_the_line.is_none();
+        let way = (is_whole.then(|| plates.way(line, &passages)).flatten()).map(|mut way| {
             for (enters, leaves) in &mut way.steel {
                 *enters -= first.enters;
                 *leaves -= first.enters;
@@ -61,7 +84,7 @@ impl Reading {
 
 /// What the label tells of; `None` while it is away.
 #[derive(Resource, Default, PartialEq)]
-pub(super) struct Pointed(Option<Reading>);
+pub(super) struct Read(Option<Reading>);
 
 #[derive(Component)]
 pub(super) struct Label;
@@ -91,9 +114,8 @@ pub(super) struct CutPicture;
 #[derive(Component)]
 pub(super) struct Drawing(fn(&IconsLook) -> &Icon);
 
-/// The label, out of sight until the mouse is on a plate. The last child of the screen, so that it lies
-/// over the rest of it.
-pub(crate) fn spawn_label(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
+/// The label, out of sight until the mouse is on a plate.
+pub(in crate::tank_viewer) fn label(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
     let (look, icons, cut) = (&look::get().label, &look::get().icons, &look::get().cut);
     let quiet = TextColor(colour(look.quiet.0, 1.0));
     let sized = |size: Vec2| Node {
@@ -122,7 +144,7 @@ pub(crate) fn spawn_label(screen: &mut ChildSpawnerCommands, fonts: &UiFonts) {
                 row_gap: Val::Px(look.row_gap_px.0.0),
                 ..default()
             },
-            BackgroundColor(colour(look.ground.0, look.ground_share.0.0)),
+            BackgroundColor(colour(look.ground.0, 1.0)),
         ))
         .with_children(|label| {
             let text =
@@ -227,51 +249,66 @@ pub(super) fn draw(
     }
 }
 
-/// The player's line of sight and what it can meet.
+/// The tank on view and what of it is there.
 #[derive(SystemParam)]
-pub(super) struct Hand<'w, 's> {
-    shown: Res<'w, Shown>,
-    armour: Res<'w, Armour>,
-    sight: Res<'w, Sight>,
-    eyes: Query<'w, 's, &'static GlobalTransform, With<EyeCamera>>,
-    tanks: Query<'w, 's, (&'static Kind, &'static Transform), With<OnStand>>,
+pub(super) struct Shown<'w, 's> {
+    view: Res<'w, View>,
+    opening: Res<'w, Opening>,
+    plane: Res<'w, Plane>,
+    tanks:
+        Query<'w, 's, (&'static Kind, &'static GlobalTransform, &'static Carriers), With<Viewed>>,
+    nodes: Query<'w, 's, &'static GlobalTransform>,
 }
 
-impl Hand<'_, '_> {
-    /// The tank that stands there, the line of sight through the mouse and [`Reading::ahead`], in the
-    /// tank's own frame. `None` while the tank is shown or there is no line.
-    fn points(&self) -> Option<(&Kind, Ray3d, Vec3)> {
-        let line = (self.sight.0.as_ref())
-            .filter(|_| *self.shown == Shown::Armour)?
-            .line;
-        let (eye, (kind, stands)) = (self.eyes.iter().next()?, self.tanks.iter().next()?);
-        let own = stands.compute_affine().inverse();
-        let direction = Dir3::new(own.transform_vector3(*line.direction))
-            .expect("a tank stands unscaled, so a direction keeps its length");
-        let line = Ray3d::new(own.transform_point3(line.origin), direction);
-        let ahead = own.transform_vector3(Vec3::Y.cross(*eye.right()));
-        Some((kind, line, ahead))
-    }
-}
-
-/// Read the steel at the mouse, once for each line through a tank. Over a gap between two plates the last
-/// reading stays a moment.
+/// Read the steel at the mouse where it stands now, once for each line through a tank that stays as it is. Over a
+/// gap between two plates the last reading stays a moment.
 pub(super) fn read(
-    hand: Hand,
+    shown: Shown,
+    sight: Res<Sight>,
     time: Res<Time<Real>>,
-    mut pointed: ResMut<Pointed>,
+    mut armour: ResMut<Armour>,
+    (mut read, mut pointed): (ResMut<Read>, ResMut<Pointed>),
     mut last: Local<Option<(KindId, Ray3d, Option<Reading>)>>,
     mut gone: Local<Duration>,
 ) {
-    let Some((kind, line, ahead)) = hand.points() else {
-        *gone = Duration::ZERO;
+    if *shown.view != View::Armour {
+        *last = None;
+        read.set_if_neq(Read(None));
+        return; // What the mouse is on is `pointing::point`'s to say.
+    }
+    let on_view = sight.0.zip(shown.tanks.iter().next());
+    let Some((look, (kind, tank, carriers))) = on_view else {
+        (*gone, *last) = (Duration::ZERO, None);
+        read.set_if_neq(Read(None));
         pointed.set_if_neq(Pointed(None));
         return;
     };
-    let same = (last.take()).filter(|(of, through, _)| of == kind.id() && *through == line);
+    let plates = (armour.of.get_mut(kind.id())).expect("a tank of the lineup is on view");
+    let stands = |&node: &Entity| {
+        let node = shown.nodes.get(node).expect("it hangs in the tank on view");
+        node.reparented_to(tank)
+    };
+    let moved = plates.stand(
+        carriers.steel.iter().map(stands),
+        carriers.air.iter().map(stands),
+    );
+    let changed = moved || shown.opening.is_changed() || shown.plane.is_changed();
+    let same = (last.take())
+        .filter(|(of, through, _)| !changed && of == kind.id() && *through == look.line);
     let (.., reading) = last.insert(same.unwrap_or_else(|| {
-        let reading = Reading::of(hand.armour.of(kind), line, ahead);
-        (kind.id().clone(), line, reading)
+        let left = Left {
+            // A line it takes away whole has no way left.
+            of_the_line: (shown.plane.by).map(|cut| cut.leaves(look.line).unwrap_or((0.0, 0.0))),
+            there: |plate: &Plate| shown.opening.has(Row::Armour(plate.class)),
+        };
+        // The tank stands unscaled, so a length is as long in its own frame.
+        let own = tank.affine().inverse();
+        let direction = Dir3::new(own.transform_vector3(*look.line.direction))
+            .expect("a direction keeps its length");
+        let line = Ray3d::new(own.transform_point3(look.line.origin), direction);
+        let ahead = own.transform_vector3(look.ahead);
+        let reading = Reading::of(plates, line, ahead, &left);
+        (kind.id().clone(), look.line, reading)
     }));
     if reading.is_some() {
         *gone = Duration::ZERO;
@@ -281,44 +318,22 @@ pub(super) fn read(
             return;
         }
     }
-    pointed.set_if_neq(Pointed(reading.clone()));
-}
-
-/// Light the piece the label names, and no other.
-pub(super) fn light(
-    pointed: Res<Pointed>,
-    armour: Res<Armour>,
-    tanks: Query<&Kind, With<OnStand>>,
-    mut pieces: Query<(&Piece, &mut MeshMaterial3d<StandardMaterial>)>,
-) {
-    let read = pointed.0.as_ref().zip(tanks.iter().next());
-    let lit = read.map_or(&[][..], |(reading, kind)| {
-        let plate = &armour.of(kind).steel[reading.plate];
-        kind.words().plate(kind.id().year, &plate.node).1
-    });
-    for (piece, mut worn) in &mut pieces {
-        let steel = if lit.contains(&piece.0) {
-            &armour.pointed
-        } else {
-            &armour.steel
-        };
-        if worn.0 != *steel {
-            worn.0 = steel.clone();
-        }
-    }
+    let thing = |reading: &Reading| Thing::from(plates.steel[reading.plate].spot.clone());
+    pointed.set_if_neq(Pointed(reading.as_ref().map(thing)));
+    read.set_if_neq(Read(reading.clone()));
 }
 
 /// Say what was read, and paint its cut.
 pub(super) fn tell(
-    (pointed, armour): (Res<Pointed>, Res<Armour>),
-    tanks: Query<&Kind, With<OnStand>>,
+    (read, armour, opening): (Res<Read>, Res<Armour>, Res<Opening>),
+    tanks: Query<&Kind, With<Viewed>>,
     says: Query<(Entity, &Says)>,
     mut texts: TextUiWriter,
     mut totals: Query<&mut Visibility, With<Total>>,
     mut cuts: Query<(&mut ImageNode, &ComputedUiRenderTargetInfo), With<CutPicture>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let (Some(reading), Some(kind)) = (&pointed.0, tanks.iter().next()) else {
+    let (Some(reading), Some(kind)) = (&read.0, tanks.iter().next()) else {
         return; // The label is away.
     };
     let plates = armour.of(kind);
@@ -345,14 +360,16 @@ pub(super) fn tell(
         });
     }
     for (mut picture, screen) in &mut cuts {
-        let painted = cut::picture(plates, reading, &look::get().cut, screen.scale_factor());
+        let there = |plate: &Plate| opening.has(Row::Armour(plate.class));
+        let scale = screen.scale_factor();
+        let painted = cut::picture(plates, reading, there, &look::get().cut, scale);
         *picture = ImageNode::new(images.add(painted));
     }
 }
 
-/// Keep the label beside the mouse, and over the switch.
+/// Keep the label beside the mouse, and over the buttons that switch between the views.
 pub(super) fn follow(
-    (pointed, sight): (Res<Pointed>, Res<Sight>),
+    (read, sight): (Res<Read>, Res<Sight>),
     ui_scale: Res<UiScale>,
     switches: Query<(&ComputedNode, &UiGlobalTransform), With<Switch>>,
     mut labels: Query<
@@ -368,7 +385,7 @@ pub(super) fn follow(
 ) {
     let look = &look::get().label;
     let mouse = (sight.0.as_ref())
-        .filter(|_| pointed.0.is_some())
+        .filter(|_| read.0.is_some())
         .map(|sight| sight.mouse);
     for (label, screen, mut place, mut visibility) in &mut labels {
         let Some(mouse) = mouse else {
@@ -398,7 +415,47 @@ pub(super) fn follow(
 
 #[cfg(test)]
 mod tests {
+    use super::super::Class;
+    use super::super::plates::{room, slab};
     use super::*;
+
+    /// The label tells of what the player sees: a plate the section has taken away and one whose layer is off are
+    /// not there, one it goes through is as thick as it is, and Total stands only while a round would meet all it
+    /// counts. Fixture: a 0.02 m skirt 0.5 m before a 0.1 m wall and a compartment behind it, met square on from
+    /// 3 m. Mutants: the section left out, a plate that is lost once its outer face is, a layer that still counts,
+    /// Total beside a section.
+    #[test]
+    fn the_label_tells_of_what_the_section_and_the_layers_leave() {
+        let wide = |deep: f32| vec3(20.0, 20.0, deep);
+        let mut plates = Plates {
+            steel: vec![
+                slab(wide(0.02), vec3(0.0, 0.0, 0.5)),
+                slab(wide(0.1), Vec3::ZERO),
+            ],
+            air: vec![room(wide(1.0), vec3(0.0, 0.0, -0.55))],
+        };
+        plates.steel[0].class = Class::External;
+        let line = Ray3d::new(vec3(0.3, 0.2, 3.0), Dir3::NEG_Z);
+        let read = |of_the_line, off: &[Class]| {
+            let there = |plate: &Plate| !off.contains(&plate.class);
+            let reading = Reading::of(&plates, line, Vec3::X, &Left { of_the_line, there })?;
+            let millimetres = |metres: f32| (metres * 1000.0).round() as u32;
+            let total = reading.way.map(|way| millimetres(way.seen));
+            Some((reading.plate, millimetres(reading.plain), total))
+        };
+        let far = f32::INFINITY;
+        assert_eq!(read(None, &[]), Some((0, 20, Some(120))));
+        assert_eq!(read(None, &[Class::External]), Some((1, 100, Some(100))));
+        assert_eq!(read(None, &[Class::External, Class::Main]), None);
+        assert_eq!(read(Some((2.6, far)), &[]), Some((1, 100, None)), "between");
+        assert_eq!(
+            read(Some((3.0, far)), &[]),
+            Some((1, 100, None)),
+            "in the wall"
+        );
+        assert_eq!(read(Some((3.2, far)), &[]), None, "behind it");
+        assert_eq!(read(Some((0.0, 2.0)), &[]), None, "before the skirt");
+    }
 
     /// Wherever the mouse is, the label lies whole in the window, clear of the switch and off the place it
     /// tells of, and it changes sides once on the way across: the player reads it while they move. Fixture:

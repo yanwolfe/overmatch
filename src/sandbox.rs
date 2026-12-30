@@ -6,22 +6,21 @@
 //! the view axis through the game's round-to-shell mapping ([`FireShell::of_round`]). Downrange
 //! stand four static RHA plates and the tank itself.
 //!
-//! * **The look explains the tank.** A shot on the tank is recorded and delivered as in
+//! * **The x-ray explains the tank.** A shot on the tank is recorded and delivered as in
 //!   single-player (`damage_cam::recorder`, `delivery::offline_plugin`). The game's x-ray draws it:
 //!   its subject here is the target ([`XRaySubject::Struck`]), its records the free shooter's of
-//!   hits on the target's current life, its tint the target's live HP, its masks the free-fly
-//!   camera's (the one [`PlayerView`]). Each record replays once on the look's clock to its hold
-//!   beat and holds until the next shot; X toggles the look, on from the start. The pen cam corner
-//!   stays closed by its own setting ([`PenCamCorner::Off`]).
-//! * **The rebuild.** A knocked-out target stands until R (or the panel's Rebuild) rebuilds it. The
-//!   look lets go of the target before it goes ([`TargetRebuild::rebuild`]).
+//!   hits on the target's current life, its parts as the target's live HP has them. Each record
+//!   replays once on the x-ray's clock to its hold beat and holds until the next shot; X toggles it,
+//!   on from the start. The pen cam corner stays closed by its own setting ([`PenCamCorner::Off`]).
+//! * **The rebuild.** A knocked-out target stands until R (or the panel's Rebuild) rebuilds it
+//!   ([`TargetRebuild::rebuild`]).
 //! * **The rest is gizmos.** A shot that met no tank — a plate, the ground — draws its path, its
 //!   crossings and its end; a shot that met a tank draws none of that, and its spent shell goes
 //!   ([`sweep_tank_shots`]). The armour overlay (F2, off by default) draws the target's armour
-//!   plates over everything, which the look draws as one body with the rest of the hull.
+//!   plates over everything, which the x-ray draws as glass beside its running gear's.
 //!
 //! * **Text only at a glance.** The view carries the selected round's name (its speed beside it only
-//!   when overridden, [`round_line`]), the aim dot and the key legend, hidden until H. The look shows
+//!   when overridden, [`round_line`]), the aim dot and the key legend, hidden until H. The x-ray shows
 //!   the target's crew and module state, so no crew bar or status card is mounted; the egui panel
 //!   holds the controls and what the picture cannot show (time rate).
 //!
@@ -52,10 +51,11 @@ use crate::ballistics::{
 use crate::battle_mode::Lineup;
 use crate::command::Bindings;
 use crate::damage::{self, CookedOff, Dead, KnockoutHit, LaunchedTurret, TankKnockedOut, VolumeOf};
-use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
+use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRaySubject};
 use crate::kind::{Kind, Kinds};
 use crate::settings::{PenCamCorner, Settings};
-use crate::tank::{Tank, TankRoot, ViewOf, Weapon, WeaponIndex};
+use crate::tank::shell_load::ShellLoad;
+use crate::tank::{Tank, TankRoot, ViewOf, Weapon, WeaponGate, WeaponIndex};
 use crate::view::PlayerView;
 use crate::{
     CombatantId, CombatantLife, FreeShooter, Layer, ShotClock, ShotId, bake, kind, spec, world,
@@ -171,10 +171,9 @@ const SPEEDS: [f32; 6] = [1.0, 0.25, 0.06, 0.015, 0.004, 0.001];
 #[derive(Resource, Default)]
 struct SpeedIndex(usize);
 
-/// The armour overlay, F2 (or the panel): the target's armour plates — the union the march walks,
-/// which the look draws as one body with the rest of the hull — drawn over the whole view, opaque
-/// or translucent ([`draw_armour_overlay`]). Off by default. `Copy + PartialEq` for the panel's
-/// write-on-change discipline.
+/// The armour overlay, F2 (or the panel): the target's armour plates — the union the march walks —
+/// drawn over the whole view, opaque or translucent ([`draw_armour_overlay`]). Off by default.
+/// `Copy + PartialEq` for the panel's write-on-change discipline.
 #[derive(Resource, Default, Clone, Copy, PartialEq)]
 enum ArmourOverlay {
     #[default]
@@ -225,14 +224,14 @@ const UI_LAYER: usize = 8;
 #[derive(Component)]
 struct OverlayCamera;
 
-/// An overlay copy of one of the target's armour primitives: a root entity, so the look, which
-/// dresses what hangs under the target, never dresses it; posed each frame at its source.
+/// An overlay copy of one of the target's armour primitives: a root entity, so the x-ray, which
+/// leaves what hangs under the target to its shadow, leaves it drawn; posed each frame at its source.
 #[derive(Component)]
 struct ArmourCopy {
     of: Entity,
 }
 
-/// A shot that met a tank: the look explains it, so the range draws none of its march, and its
+/// A shot that met a tank: the x-ray explains it, so the range draws none of its march, and its
 /// shell goes once spent ([`sweep_tank_shots`]).
 #[derive(Component)]
 struct MetTank;
@@ -290,8 +289,10 @@ pub fn plugin(app: &mut App) {
         crate::damage_cam::delivery::offline_plugin,
         crate::render_policy::plugin,
         crate::damage_cam::pen_cam::game::plugin,
+        // The target's own model makes way for the damage model the x-ray shows.
+        crate::sight::body_plugin,
     ))
-    // The look's subject is the target, on from the start unless a capture asks otherwise; the
+    // The x-ray's subject is the target, on from the start unless a capture asks otherwise; the
     // corner never opens (module doc).
     .insert_resource(XRaySubject::Struck(RANGE_TARGET))
     .insert_resource(XRay {
@@ -361,7 +362,7 @@ pub fn plugin(app: &mut App) {
                 draw_shell_ends,
             )
                 .chain(),
-            // Despawns the target the look may be drawing (`TargetRebuild::rebuild`).
+            // Despawns the target the x-ray may be drawing (`TargetRebuild::rebuild`).
             reset_world.after(PenCamSet),
             update_round_label,
             toggle_legend,
@@ -387,7 +388,7 @@ fn spawn_camera(mut commands: Commands, lineup: Res<Lineup>) {
             FreeFlyCam,
             // THE SANDBOX'S PLAYER VIEW: this is the camera its player looks through, so it carries
             // the declaration the game's camera does and every shared reader of the live view — the
-            // LOD ladders, the HUD reprojection, the billboards — reads it here too. The overlay and
+            // LOD ladders, the HUD reprojection, the billboards, the x-ray's fields — reads it here too. The overlay and
             // UI cameras below carry none, which is exactly what keeps them out of that answer.
             PlayerView,
             // The player's combatant on the range: it fires the gun below, one life throughout.
@@ -501,19 +502,17 @@ fn load_target(mut commands: Commands) {
     commands.insert_resource(PendingTarget);
 }
 
-/// Rebuilding the target: the look lets go of it, every tank and launched turret goes, and the
-/// next life of [`RANGE_TARGET`] is pending.
+/// Rebuilding the target: every tank and launched turret goes, and the next life of [`RANGE_TARGET`]
+/// is pending.
 #[derive(SystemParam)]
 struct TargetRebuild<'w, 's> {
     targets: Query<'w, 's, Entity, Or<(With<Tank>, With<LaunchedTurret>)>>,
     life: ResMut<'w, TargetLife>,
-    xray: XRayRelease<'w, 's>,
     commands: Commands<'w, 's>,
 }
 
 impl TargetRebuild<'_, '_> {
     fn rebuild(&mut self) {
-        self.xray.release(&mut self.commands);
         for entity in &self.targets {
             self.commands.entity(entity).despawn();
         }
@@ -832,19 +831,20 @@ fn toggle_full_pause(
 }
 
 /// `c` wipes the board: every shell (in-flight or frozen) with its tracer + penetration marks, and
-/// each target's HP pools refilled and knockouts cleared — so you can start a clean shot. A target
-/// whose turret launched stays the husk it is: a refill cannot remount the turret, and a living
-/// tank keeps every registered servo node on its rig (`damage_cam::record::servo_angles`). `r`
-/// rebuilds it.
+/// each target's HP pools and racks refilled and knockouts cleared — so you can start a clean shot.
+/// A target whose turret launched stays the husk it is: a refill cannot remount the turret, and a
+/// living tank keeps every registered servo node on its rig (`damage_cam::record::servo_angles`).
+/// `r` rebuilds it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a sandbox command sweeping shells, health, three damage-state markers and launches"
+    reason = "a sandbox command sweeping shells, health, racks, three damage-state markers and launches"
 )]
 fn clear_shots(
     keys: Res<ButtonInput<KeyCode>>,
     mut requested: ResMut<ClearRequested>,
     shots: Query<Entity, With<ShellPath>>,
     mut health: Query<(&mut ComponentHealth, Option<&VolumeOf>)>,
+    mut gates: Query<(Entity, &Kind, &mut WeaponGate)>,
     dead: Query<(Entity, &VolumeOf), With<Dead>>,
     cooked_off: Query<(Entity, &VolumeOf), With<CookedOff>>,
     knocked_out: Query<Entity, With<TankKnockedOut>>,
@@ -870,6 +870,11 @@ fn clear_shots(
     for (mut hp, owner) in &mut health {
         if restorable(owner) {
             hp.refill();
+        }
+    }
+    for (tank, kind, mut gate) in &mut gates {
+        if !husks.contains(&tank) {
+            *gate = kind.body().gate(&ShellLoad::usual(kind.sheet()));
         }
     }
     for (entity, owner) in &dead {
@@ -1003,7 +1008,7 @@ fn met_a_tank(log: &[ArmourMark], of_tank: impl Fn(Entity) -> bool) -> bool {
 }
 
 /// A shell that met a tank ([`met_a_tank`], a volume with a [`VolumeOf`]) is [`MetTank`] while it
-/// flies and goes once spent: the look explains it.
+/// flies and goes once spent: the x-ray explains it.
 fn sweep_tank_shots(
     shells: Query<(Entity, &PenetrationMarks, Has<Projectile>, Has<MetTank>), With<ShellPath>>,
     tank_volumes: Query<(), With<VolumeOf>>,

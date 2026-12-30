@@ -212,10 +212,10 @@ TankSheet(
         // The substance a declared node wears (assets/materials/materials.ron, linked in from
         // assets/materials/materials.blend) supplies its resistance, keyed by substance name. Each
         // entry says what the volume is beyond armour: main armour `(main: true)`, external armour
-        // `(external: true)`, or a component with an hp pool and consequence facets (crew / ammo /
-        // function). A key naming no ballistic volume fails loud at bind, a witness substance (Flesh)
-        // with no crew facet is refused at load, and every part a gate requires must be a facet some
-        // volume here declares.
+        // `(external: true)`, or a component with an hp pool and consequence facets (crew / function).
+        // A key naming no ballistic volume fails loud at bind, a witness substance (Flesh) with no
+        // crew facet is refused at load, and every part a gate requires must be a facet some volume
+        // here declares.
         volumes: {
             // hp is in whole HP points: the line's dose converts at ballistics::HP_PER_REFERENCE_MM,
             // the field's at assets/ballistics/spall_cone.ron's calibration. A crew station authors
@@ -289,6 +289,7 @@ TankSheet(
             "Engine":           (hp: 336, function: Engine, supply: Whole),
             "Transmission":     (hp: 479, function: Transmission, supply: Held),
             "Breech":           (hp: 142, function: Breech, supply: Held),
+            "Breech_Wedge":     (part_of: "Breech"),
             "Main_Gun_Barrel":  (hp: 250, function: GunBarrel, supply: Held),
             // Each MG barrel serves its own weapon's barrel function, which that weapon's fire gate
             // names, as the main gun's does.
@@ -300,11 +301,6 @@ TankSheet(
             "Loader":           (crew: Loader),
             "Driver":           (crew: Driver),
             "BowGunner":        (crew: BowGunner),
-            // --- Ammunition (ammo: true means cookoff when its HP pool empties) ---
-            "Ammo_L_0":         (hp:  72, ammo: true),
-            "Ammo_L_1":         (hp:  72, ammo: true),
-            "Ammo_R_0":         (hp:  72, ammo: true),
-            "Ammo_R_1":         (hp:  72, ammo: true),
             // --- Smoke launchers: damageable, deliberately INERT. They carry an hp pool so the round
             // that shears one off is recorded, and no `function`, because nothing fires them yet. The
             // facet is the seam the smoke-discharger work binds to; until then losing one costs the
@@ -434,6 +430,9 @@ TankSheet(
                 barrel: "Main_Gun_Recoil",
                 gun: "kwk36_l56",
                 fire_mode: Single(
+                    block: (node: "Wedge", opens: ((0.0, -0.143, 0.0), Derived("it falls until its top, 81 mm
+                        over the gun's line when shut, is under the floor of the shells' way, 62 mm below
+                        that line; its size is worked out from the breech round it"))),
                     stowage: [
                         // The 1943 North Africa mix, most carried first: M.I.10 A/M564 via Brit43.
                         (round: "88mm_APHE_ring", count: (61, Measured("CITED Brit43 pp.91-92: 61 APCBC of
@@ -443,14 +442,141 @@ TankSheet(
                         (round: "88mm_APCR", count: (8, Measured("CITED Brit43 pp.91-92: 8 AP 40 of 92,
                             9 %"))),
                     ],
+                    shell: (radius: (0.045, Derived("from a side a line meets the straight body as often as
+                        the shell: the mean radius of the drawn shells' outlines over their length, 42 to
+                        45 mm")), substance: "Ammunition"),
                     places: [
                         // Four bins of 16 in the hull sides.
-                        (count: (64, Measured("CITED the British plan of the racks as David Byrden
+                        (racks: ([
+                            // The rear bin in the left side.
+                            (on: "Hull", places: [
+                                ((-1.039, 1.316, 1.078), (-1.039, 1.316, 0.209)),
+                                ((-1.159, 1.316, 1.078), (-1.159, 1.316, 0.209)),
+                                ((-1.285, 1.316, 1.078), (-1.285, 1.316, 0.209)),
+                                ((-1.412, 1.316, 1.078), (-1.412, 1.316, 0.209)),
+                                ((-1.039, 1.436, 1.078), (-1.039, 1.436, 0.209)),
+                                ((-1.159, 1.436, 1.078), (-1.159, 1.436, 0.209)),
+                                ((-1.285, 1.436, 1.078), (-1.285, 1.436, 0.209)),
+                                ((-1.412, 1.436, 1.078), (-1.412, 1.436, 0.209)),
+                                ((-1.039, 1.556, 1.078), (-1.039, 1.556, 0.209)),
+                                ((-1.159, 1.556, 1.078), (-1.159, 1.556, 0.209)),
+                                ((-1.285, 1.556, 1.078), (-1.285, 1.556, 0.209)),
+                                ((-1.412, 1.556, 1.078), (-1.412, 1.556, 0.209)),
+                                ((-1.039, 1.676, 1.078), (-1.039, 1.676, 0.209)),
+                                ((-1.159, 1.676, 1.078), (-1.159, 1.676, 0.209)),
+                                ((-1.285, 1.676, 1.078), (-1.285, 1.676, 0.209)),
+                                ((-1.412, 1.676, 1.078), (-1.412, 1.676, 0.209)),
+                            ]),
+                            // The front bin in the left side.
+                            (on: "Hull", places: [
+                                ((-1.039, 1.316, -0.03), (-1.039, 1.316, -0.899)),
+                                ((-1.159, 1.316, -0.03), (-1.159, 1.316, -0.899)),
+                                ((-1.285, 1.316, -0.03), (-1.285, 1.316, -0.899)),
+                                ((-1.412, 1.316, -0.03), (-1.412, 1.316, -0.899)),
+                                ((-1.039, 1.436, -0.03), (-1.039, 1.436, -0.899)),
+                                ((-1.159, 1.436, -0.03), (-1.159, 1.436, -0.899)),
+                                ((-1.285, 1.436, -0.03), (-1.285, 1.436, -0.899)),
+                                ((-1.412, 1.436, -0.03), (-1.412, 1.436, -0.899)),
+                                ((-1.039, 1.556, -0.03), (-1.039, 1.556, -0.899)),
+                                ((-1.159, 1.556, -0.03), (-1.159, 1.556, -0.899)),
+                                ((-1.285, 1.556, -0.03), (-1.285, 1.556, -0.899)),
+                                ((-1.412, 1.556, -0.03), (-1.412, 1.556, -0.899)),
+                                ((-1.039, 1.676, -0.03), (-1.039, 1.676, -0.899)),
+                                ((-1.159, 1.676, -0.03), (-1.159, 1.676, -0.899)),
+                                ((-1.285, 1.676, -0.03), (-1.285, 1.676, -0.899)),
+                                ((-1.412, 1.676, -0.03), (-1.412, 1.676, -0.899)),
+                            ]),
+                            // The front bin in the right side.
+                            (on: "Hull", places: [
+                                ((1.049, 1.316, -0.03), (1.049, 1.316, -0.962)),
+                                ((1.173, 1.316, -0.03), (1.173, 1.316, -0.899)),
+                                ((1.3, 1.316, -0.03), (1.3, 1.316, -0.899)),
+                                ((1.424, 1.316, -0.03), (1.424, 1.316, -0.899)),
+                                ((1.049, 1.436, -0.03), (1.049, 1.436, -0.899)),
+                                ((1.173, 1.436, -0.03), (1.173, 1.436, -0.899)),
+                                ((1.3, 1.436, -0.03), (1.3, 1.436, -0.899)),
+                                ((1.424, 1.436, -0.03), (1.424, 1.436, -0.899)),
+                                ((1.049, 1.556, -0.03), (1.049, 1.556, -0.899)),
+                                ((1.173, 1.556, -0.03), (1.173, 1.556, -0.899)),
+                                ((1.3, 1.556, -0.03), (1.3, 1.556, -0.899)),
+                                ((1.424, 1.556, -0.03), (1.424, 1.556, -0.899)),
+                                ((1.049, 1.676, -0.03), (1.049, 1.676, -0.899)),
+                                ((1.173, 1.676, -0.03), (1.173, 1.676, -0.899)),
+                                ((1.3, 1.676, -0.03), (1.3, 1.676, -0.899)),
+                                ((1.424, 1.676, -0.03), (1.424, 1.676, -0.899)),
+                            ]),
+                            // The rear bin in the right side.
+                            (on: "Hull", places: [
+                                ((1.049, 1.316, 0.118), (1.049, 1.316, 1.05)),
+                                ((1.173, 1.316, 0.118), (1.173, 1.316, 1.05)),
+                                ((1.3, 1.316, 0.118), (1.3, 1.316, 1.05)),
+                                ((1.424, 1.316, 0.118), (1.424, 1.316, 1.05)),
+                                ((1.049, 1.436, 0.118), (1.049, 1.436, 1.05)),
+                                ((1.173, 1.436, 0.118), (1.173, 1.436, 1.05)),
+                                ((1.3, 1.436, 0.118), (1.3, 1.436, 1.05)),
+                                ((1.424, 1.436, 0.118), (1.424, 1.436, 1.05)),
+                                ((1.049, 1.556, 0.118), (1.049, 1.556, 1.05)),
+                                ((1.173, 1.556, 0.118), (1.173, 1.556, 1.05)),
+                                ((1.3, 1.556, 0.118), (1.3, 1.556, 1.05)),
+                                ((1.424, 1.556, 0.118), (1.424, 1.556, 1.05)),
+                                ((1.049, 1.676, 0.118), (1.049, 1.676, 1.05)),
+                                ((1.173, 1.676, 0.118), (1.173, 1.676, 1.05)),
+                                ((1.3, 1.676, 0.118), (1.3, 1.676, 1.05)),
+                                ((1.424, 1.676, 0.118), (1.424, 1.676, 1.05)),
+                            ]),
+                        ], Derived("laid out in the bins of the British plan of the racks as David Byrden
                             corrects it, tiger1.info")),
                             load_secs: (3.5, StandIn("no loading trial read"))),
                         // Four boxes of 4 on the lower side walls, 6 under the turret's floor, 6 beside
                         // the driver.
-                        (count: (28, Measured("CITED the same plan")),
+                        (racks: ([
+                            // Beside the driver.
+                            (on: "Hull", places: [
+                                ((-1.293, 1.369, -1.092), (-1.293, 1.369, -2.024)),
+                                ((-1.412, 1.369, -1.092), (-1.412, 1.369, -2.024)),
+                                ((-1.293, 1.499, -1.092), (-1.293, 1.499, -2.024)),
+                                ((-1.412, 1.499, -1.092), (-1.412, 1.499, -2.024)),
+                                ((-1.293, 1.629, -1.092), (-1.293, 1.629, -2.024)),
+                                ((-1.412, 1.629, -1.092), (-1.412, 1.629, -2.024)),
+                            ]),
+                            // Under the turret's floor.
+                            (on: "Hull", places: [
+                                ((0.65, 0.755, -0.322), (0.65, 0.755, 0.547)),
+                                ((0.53, 0.755, -0.322), (0.53, 0.755, 0.547)),
+                                ((0.402, 0.755, 0.354), (0.402, 0.755, -0.515)),
+                                ((0.65, 0.873, -0.322), (0.65, 0.873, 0.547)),
+                                ((0.53, 0.873, -0.322), (0.53, 0.873, 0.547)),
+                                ((0.402, 0.873, 0.354), (0.402, 0.873, -0.515)),
+                            ]),
+                            // The front box on the lower left wall.
+                            (on: "Hull", places: [
+                                ((-0.809, 0.767, -0.828), (-0.809, 0.767, 0.041)),
+                                ((-0.809, 0.882, -0.828), (-0.809, 0.882, 0.041)),
+                                ((-0.809, 0.997, -0.828), (-0.809, 0.997, 0.041)),
+                                ((-0.809, 1.112, -0.828), (-0.809, 1.112, 0.041)),
+                            ]),
+                            // The rear box on the lower left wall.
+                            (on: "Hull", places: [
+                                ((-0.809, 0.767, 1.036), (-0.809, 0.767, 0.167)),
+                                ((-0.809, 0.882, 1.036), (-0.809, 0.882, 0.167)),
+                                ((-0.809, 0.997, 1.036), (-0.809, 0.997, 0.167)),
+                                ((-0.809, 1.112, 1.036), (-0.809, 1.112, 0.167)),
+                            ]),
+                            // The front box on the lower right wall.
+                            (on: "Hull", places: [
+                                ((0.809, 0.767, -0.828), (0.809, 0.767, 0.041)),
+                                ((0.809, 0.882, -0.828), (0.809, 0.882, 0.041)),
+                                ((0.809, 0.997, -0.828), (0.809, 0.997, 0.041)),
+                                ((0.809, 1.112, -0.828), (0.809, 1.112, 0.041)),
+                            ]),
+                            // The rear box on the lower right wall.
+                            (on: "Hull", places: [
+                                ((0.809, 0.767, 1.036), (0.809, 0.767, 0.167)),
+                                ((0.809, 0.882, 1.036), (0.809, 0.882, 0.167)),
+                                ((0.809, 0.997, 1.036), (0.809, 0.997, 0.167)),
+                                ((0.809, 1.112, 1.036), (0.809, 1.112, 0.167)),
+                            ]),
+                        ], Derived("the same plan")),
                             load_secs: (6.0, StandIn("no loading trial read"))),
                     ],
                     refill: (secs: (6.0, StandIn("no source: as long as loading from there")), by: [Loader]),

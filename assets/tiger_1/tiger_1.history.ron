@@ -1,0 +1,47 @@
+// What a player reads of this tank's variants, by the year the sheet has each in, and of its paints, by their names in the livery (`src/kind/history.rs`).
+// Every row was READ in the sources named under it; the notes are `.agents/scratch/tiger-versions-2026-12-26.md` and `.agents/scratch/factory-and-field-paint-2026-12-26.md`.
+(
+    variants: {
+        "1942": (
+            name: "Tiger I Ausf. E, December 1942",
+            facts: (
+                rows: [
+                    ("Maker", "Henschel, Kassel"),
+                    ("Engine", "Maybach HL 210, 650 hp"),
+                    ("Turret", "Tall commander's cupola with vision slits. Escape hatch in the right wall"),
+                    ("Smoke launchers", "Six, until June 1943"),
+                    ("Air filters", "Feifel, from November 1942"),
+                    ("Followed by", "July 1943: new turret with a low cupola and seven periscopes"),
+                ],
+                sources: ["A. Hamby, Tiger I changes by month", "tiger1.info, New turret", "tiger1.info, Escape hatch"],
+                photographs: ["side", "krad"],
+            ),
+        ),
+    },
+    paints: {
+        "Factory 1942": (
+            rows: [
+                ("Colours", "Yellow-brown RAL 8000 and grey-green RAL 7008, about 2:1"),
+                ("Applied", "At the works, judged from photographs"),
+                ("Period", "1942 to mid-February 1943"),
+                ("Seen in", "Tunisia. Traces of both colours are on Tiger 131"),
+                ("Exception", "Dark grey RAL 7021 on perhaps 25 tanks, the first nine for Leningrad among them"),
+                ("Replaced by", "Order of 18 February 1943: one coat of dark yellow"),
+            ],
+            sources: ["tiger1.info, Grey Tigers", "panzerworld.com, Camouflage orders", "The Tank Museum, Tiger 131 repaint"],
+            photographs: ["hills", "krad"],
+        ),
+        "Stripes": (
+            rows: [
+                ("Base", "Dark yellow, later RAL 7028, from the works"),
+                ("Pattern", "Olive green RAL 6003 and red-brown RAL 8017, shapes left to the troops"),
+                ("Applied", "In the field, with spray gun, brush or rag"),
+                ("Issue", "Paste, 2 kg of each colour per tank, thinned with water or petrol"),
+                ("Period", "From the order of 18 February 1943"),
+                ("Wheels", "One plain colour in the photographs"),
+            ],
+            sources: ["panzerworld.com, Camouflage orders", "The Tank Museum, Watching paint dry"],
+            photographs: ["kharkiv", "field", "barns"],
+        ),
+    },
+)

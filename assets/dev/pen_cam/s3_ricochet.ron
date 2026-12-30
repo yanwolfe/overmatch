@@ -4,12 +4,20 @@
 (
     synthetic: false,
     vehicle: Some("tiger_1/1942"),
-    servo_deg: {
-        "Hull_MG_Pitch": 0.0,
-        "Hull_MG_Yaw": 0.0,
-        "Main_Gun_Pitch": 0.0,
-        "Turret_Yaw": 0.0,
-    },
+    stance: (
+        servo_deg: {
+            "Hull_MG_Pitch": 0.0,
+            "Hull_MG_Yaw": 0.0,
+            "Main_Gun_Pitch": 0.0,
+            "Turret_Yaw": 0.0,
+        },
+        recoil_m: {
+            "Coax_MG_Recoil": 0.0,
+            "Hull_MG_Recoil": 0.0,
+            "Main_Gun_Recoil": 0.0,
+        },
+        open_blocks: [],
+    ),
     round: "88mm_AP",
     shooter: Some((
         name: "Fixture Gunner",
@@ -62,30 +70,6 @@
     doses: [],
     consequences: [],
     components: [
-        (
-            name: "Ammo_L_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_L_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_0",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
-        (
-            name: "Ammo_R_1",
-            role: Ammo,
-            count: 72,
-            held: 72000,
-        ),
         (
             name: "BowGunner",
             role: Crew,

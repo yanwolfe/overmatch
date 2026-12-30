@@ -1,6 +1,8 @@
 //! The game's damage-model record admission: local files and received explanations share these
 //! semantic invariants before presentation reads them. Synthetic clips may omit dose placement,
-//! vehicle identity and servo poses; their numeric and path contracts remain the same.
+//! vehicle identity and how its parts stood; their numeric and path contracts remain the same.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{PenetrationReport, RoundEnd};
 use bevy::prelude::*;
@@ -17,6 +19,8 @@ pub enum ValidationError {
     Field(&'static str),
     Vehicle(String),
     Servo(String),
+    Barrel(String),
+    Block(String),
 }
 
 impl std::fmt::Display for ValidationError {
@@ -46,6 +50,11 @@ impl std::fmt::Display for ValidationError {
                 f,
                 "servo {name:?}: name every servo the vehicle declares, and no other; only a synthetic clip shows a servo at rest"
             ),
+            Self::Barrel(name) => write!(
+                f,
+                "barrel {name:?}: name every recoiling barrel the vehicle declares, and no other; only a synthetic clip shows one at battery"
+            ),
+            Self::Block(name) => write!(f, "breech block {name:?}: name one the vehicle declares"),
         }
     }
 }
@@ -109,8 +118,11 @@ pub(super) fn check(report: &PenetrationReport) -> Result<(), ValidationError> {
         projectile.speed_mps > 0.0,
         "projectile.speed_mps",
     )?;
-    for &angle in report.servo_deg.values() {
+    for &angle in report.stance.servo_deg.values() {
         number(angle, true, "servo_deg")?;
+    }
+    for &back in report.stance.recoil_m.values() {
+        number(back, back >= 0.0, "recoil_m")?;
     }
     point(report.origin, "origin")?;
     if let Some(muzzle) = report.muzzle {
@@ -182,11 +194,12 @@ pub(super) fn check(report: &PenetrationReport) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// The game's damage model: a simulated local record names every servo its vehicle's sheet
-/// declares, and no other, as the codec's vocabulary requires of every sent and received record.
-/// Only a synthetic clip may omit an angle, to show that servo at its authored rest. The file edge
-/// ([`PenetrationReport::load`]) is the one local gate that resolves the vehicle.
-pub(super) fn check_vehicle_servos(report: &PenetrationReport) -> Result<(), ValidationError> {
+/// The game's damage model: a simulated local record names every servo and every recoiling barrel its
+/// vehicle's sheet declares, and no other of those or of its breech blocks, as the codec's vocabulary
+/// requires of every sent and received record. Only a synthetic clip may omit one, to show it at its
+/// authored rest.
+/// The file edge ([`PenetrationReport::load`]) is the one local gate that resolves the vehicle.
+pub(super) fn check_stance(report: &PenetrationReport) -> Result<(), ValidationError> {
     if report.synthetic {
         return Ok(());
     }
@@ -195,18 +208,25 @@ pub(super) fn check_vehicle_servos(report: &PenetrationReport) -> Result<(), Val
         .as_deref()
         .ok_or_else(|| ValidationError::Vehicle("none is named".to_owned()))?;
     let spec = crate::kind::sheet_named(vehicle).map_err(ValidationError::Vehicle)?;
-    let declared = spec.servos.keys();
-    let unnamed = declared
-        .into_iter()
-        .find(|servo| !report.servo_deg.contains_key(*servo));
-    let undeclared = || {
-        report
-            .servo_deg
-            .keys()
-            .find(|name| !spec.servos.contains_key(*name))
+    // The one that only the sheet or only the record names.
+    let odd = |named: &BTreeMap<String, f32>, declared: BTreeSet<&String>| {
+        let named: BTreeSet<_> = named.keys().collect();
+        declared
+            .symmetric_difference(&named)
+            .next()
+            .copied()
+            .cloned()
     };
-    match unnamed.or_else(undeclared) {
-        Some(servo) => Err(ValidationError::Servo(servo.clone())),
+    let stance = &report.stance;
+    if let Some(servo) = odd(&stance.servo_deg, spec.servos.keys().collect()) {
+        return Err(ValidationError::Servo(servo));
+    }
+    if let Some(barrel) = odd(&stance.recoil_m, spec.barrels().collect()) {
+        return Err(ValidationError::Barrel(barrel));
+    }
+    let mut open = stance.open_blocks.iter();
+    match open.find(|name| spec.blocks().all(|block| block.node != **name)) {
+        Some(block) => Err(ValidationError::Block(block.clone())),
         None => Ok(()),
     }
 }
@@ -422,7 +442,7 @@ mod tests {
         synthetic.synthetic = true;
         synthetic.round = "<authored synthetic round>".to_owned();
         synthetic.vehicle = None;
-        synthetic.servo_deg.clear();
+        synthetic.stance = Default::default();
         for dose in &mut synthetic.doses {
             dose.entered = None;
         }
@@ -431,41 +451,67 @@ mod tests {
         assert!(PenetrationReport::from_ron(&text).is_ok());
     }
 
-    /// The game's damage-model file edge refuses a simulated record that omits a servo its
-    /// vehicle declares, or names one it does not: presentation would draw the omitted servo at
-    /// rest, an angle the shot never had. The test crosses the actual file loader, so removing its
-    /// servo admission call fails it. A synthetic clip keeps its explicit rest allowance.
+    /// `report` as the file edge admits it; `name` keeps the tests' files apart.
+    fn through_a_file(name: &str, report: &PenetrationReport) -> Result<PenetrationReport, String> {
+        let file = format!("overmatch-{name}-admission-{}.ron", std::process::id());
+        let path = std::env::temp_dir().join(file);
+        std::fs::write(&path, ron::ser::to_string(report).unwrap()).unwrap();
+        let loaded = PenetrationReport::load(&path);
+        std::fs::remove_file(path).unwrap();
+        loaded
+    }
+
+    /// The game's damage-model file edge refuses a simulated record that omits a servo or a
+    /// recoiling barrel its vehicle declares, or names one it does not: presentation would draw the
+    /// omitted one at rest, where the shot never met it. The test crosses the actual file loader, so
+    /// removing its admission call fails it. A synthetic clip keeps its explicit rest allowance.
     #[test]
-    fn a_simulated_local_record_names_every_declared_servo() {
-        let load = |report: &PenetrationReport| {
-            let path = std::env::temp_dir().join(format!(
-                "overmatch-servo-admission-{}.ron",
-                std::process::id()
-            ));
-            std::fs::write(&path, ron::ser::to_string(report).unwrap()).unwrap();
-            let loaded = PenetrationReport::load(&path);
-            std::fs::remove_file(path).unwrap();
-            loaded
-        };
+    fn a_simulated_local_record_names_every_declared_servo_and_barrel() {
+        let load = |report: &PenetrationReport| through_a_file("servo", report);
         let base = crate::damage_cam::delivery::tests::report("s1_through_crew");
         assert_eq!(load(&base), Ok(base.clone()));
-        let omitted = base
-            .servo_deg
-            .keys()
-            .next()
-            .expect("the corpus vehicle declares servos")
-            .clone();
-        let mut missing = base.clone();
-        missing.servo_deg.remove(&omitted);
+        type Named = fn(&mut PenetrationReport) -> &mut BTreeMap<String, f32>;
+        let kinds: [(&str, Named); 2] = [
+            ("servo", |report| &mut report.stance.servo_deg),
+            ("barrel", |report| &mut report.stance.recoil_m),
+        ];
+        for (what, named) in kinds {
+            let mut missing = base.clone();
+            let (omitted, _) = named(&mut missing)
+                .pop_first()
+                .expect("the corpus vehicle declares one");
+            let refused = load(&missing).unwrap_err();
+            assert!(
+                refused.contains(&format!("{what} {omitted:?}")),
+                "{refused}"
+            );
+            let mut extra = base.clone();
+            named(&mut extra).insert("<undeclared>".to_owned(), 0.0);
+            let refused = load(&extra).unwrap_err();
+            assert!(
+                refused.contains(&format!("{what} \"<undeclared>\"")),
+                "{refused}"
+            );
+            missing.synthetic = true;
+            assert!(load(&missing).is_ok(), "{what}");
+        }
+    }
+
+    /// The game's damage-model record names as open only a breech block that its vehicle declares:
+    /// another would be drawn nowhere, and the shot would seem to have met a shut one.
+    #[test]
+    fn a_record_opens_only_a_declared_block() {
+        let mut report = crate::damage_cam::delivery::tests::report("s1_through_crew");
+        let spec = crate::kind::fixture().sheet();
+        let block = spec.blocks().next().expect("the fixture kind has a block");
+        report.stance.open_blocks.insert(block.node.clone());
+        let load = |report: &PenetrationReport| through_a_file("block", report);
+        assert!(load(&report).is_ok());
+        report.stance.open_blocks.insert("<undeclared>".to_owned());
+        let refused = load(&report).expect_err("no such block");
         assert!(
-            load(&missing)
-                .unwrap_err()
-                .contains(&format!("servo {omitted:?}"))
+            refused.contains("breech block \"<undeclared>\""),
+            "{refused}"
         );
-        let mut extra = base;
-        extra.servo_deg.insert("<undeclared>".to_owned(), 0.0);
-        assert!(load(&extra).unwrap_err().contains("servo \"<undeclared>\""));
-        missing.synthetic = true;
-        assert!(load(&missing).is_ok());
     }
 }

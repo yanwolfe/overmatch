@@ -7,12 +7,19 @@ use bevy::prelude::*;
 use super::canvas::{Canvas, Line, bar};
 use super::label::Reading;
 use super::look::CutLook;
-use super::plates::Plates;
+use super::plates::{Plate, Plates};
 use crate::ballistics::Shape;
 use crate::painting::Ink;
 
-/// The cut through `plates` where `reading` was taken, for a screen of `scale` pixels to a UI pixel.
-pub(super) fn picture(plates: &Plates, reading: &Reading, look: &CutLook, scale: f32) -> Image {
+/// The cut through those of `plates` that are `there`, where `reading` was taken, for a screen of `scale` pixels to
+/// a UI pixel.
+pub(super) fn picture(
+    plates: &Plates,
+    reading: &Reading,
+    there: impl Fn(&Plate) -> bool,
+    look: &CutLook,
+    scale: f32,
+) -> Image {
     let cut = Cut::along(reading);
     let (at, metre) = (look.at_px.0.0 * scale, look.px_per_metre.0.0 * scale);
     let place = |off: Vec2| at + vec2(off.x, -off.y) * metre;
@@ -22,9 +29,11 @@ pub(super) fn picture(plates: &Plates, reading: &Reading, look: &CutLook, scale:
     let edges =
         |shape: &Shape| -> Vec<Line> { (cut.edges(shape).map(|edge| edge.map(place))).collect() };
     for air in &plates.air {
-        canvas.fill(&edges(air), look.air.0.channels(), 1.0);
+        canvas.fill(&edges(air.shape()), look.air.0.channels(), 1.0);
     }
-    let others = (0..plates.steel.len()).filter(|&nth| nth != reading.plate);
+    let others = (plates.steel.iter().enumerate())
+        .filter(|&(nth, plate)| nth != reading.plate && there(plate))
+        .map(|(nth, _)| nth);
     // The one pointed at goes over what it touches.
     for nth in others.chain([reading.plate]) {
         let edges = edges(plates.steel[nth].shape());
@@ -141,7 +150,7 @@ mod tests {
                 way: None,
             };
             for scale in [1.0, 2.0] {
-                let image = picture(&plates, &reading, look, scale);
+                let image = picture(&plates, &reading, |_| true, look, scale);
                 let (width, bytes) = (image.width() as usize, image.data.unwrap());
                 // A row well over the line of sight.
                 let row = (4.0 * scale) as usize * width;

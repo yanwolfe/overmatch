@@ -21,8 +21,9 @@ use super::*;
 use crate::damage::VolumeOf;
 use crate::damage_cam::record::{self, ShotFacts, StruckTank};
 use crate::damage_cam::shapes::{ComponentShape, TankShapes};
-use crate::damage_cam::{PenetrationReport, PlateClass, RoundEnd, Shooter, ShotVerdict};
+use crate::damage_cam::{PenetrationReport, PlateClass, RoundEnd, Shooter, ShotVerdict, Stance};
 use crate::kind::Kind as TankKind;
+use crate::shooting::BreechBlock;
 use crate::spec::VolumeSpec;
 use crate::tank::{Rig, ServoIndex, ServoState, TankServos, restore_servo_truth};
 use bevy::ecs::system::RunSystemOnce;
@@ -85,6 +86,9 @@ struct Scenario {
     /// The rig's gun servo's angle (degrees), posed as the sim poses it.
     #[serde(default)]
     gun_elevation_deg: f32,
+    /// Whether the breech blocks stand open, as with no shell in the gun.
+    #[serde(default)]
+    breech_open: bool,
     /// The verdict the shot earns on the struck tank today: a physics change that flips it fails by
     /// name.
     verdict: ShotVerdict,
@@ -100,7 +104,8 @@ fn scenario_world(kind: &TankKind, scenario: &Scenario) -> App {
         // Fixture: bounds enclose the analytical flight space independently of the selected map.
         .insert_resource(crate::map::tests::fixture_manifest(4096.0, -1024.0, 2048.0))
         .add_systems(Update, integrate_projectiles);
-    if scenario.turret_yaw_deg != 0.0 || scenario.gun_elevation_deg != 0.0 {
+    let is_turned = scenario.turret_yaw_deg != 0.0 || scenario.gun_elevation_deg != 0.0;
+    if is_turned {
         let tank = app.world().resource::<ProbeTank>().0;
         let rig = app.world().get::<Rig>(tank).expect("the tank has a rig");
         for (node, deg) in [
@@ -123,6 +128,12 @@ fn scenario_world(kind: &TankKind, scenario: &Scenario) -> App {
         app.world_mut()
             .run_system_once(restore_servo_truth)
             .expect("the servos restore");
+    }
+    let mut blocks = app.world_mut().query::<(&mut Transform, &BreechBlock)>();
+    for (mut node, block) in blocks.iter_mut(app.world_mut()) {
+        node.translation = block.stands(scenario.breech_open);
+    }
+    if is_turned || scenario.breech_open {
         for _ in 0..4 {
             app.update();
         }
@@ -259,6 +270,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         hull_yaw_deg: 0.0,
         turret_yaw_deg: 0.0,
         gun_elevation_deg: ELEVATION_DEG,
+        breech_open: false,
         verdict: ShotVerdict::Damaged,
     };
     let kind = crate::kind::fixture();
@@ -275,8 +287,14 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         .world()
         .get::<GlobalTransform>(rig.hull)
         .expect("a posed hull");
-    let at_rest = TankShapes::of(kind, &BTreeMap::new());
-    let elevated = TankShapes::of(kind, &BTreeMap::from([(gun.clone(), ELEVATION_DEG)]));
+    let at_rest = TankShapes::of(kind, &Stance::default());
+    let elevated = TankShapes::of(
+        kind,
+        &Stance {
+            servo_deg: [(gun.clone(), ELEVATION_DEG)].into(),
+            ..default()
+        },
+    );
     let (component, _) = (kind.sheet().volumes)
         .iter()
         .filter(|(_, volume)| volume.component().is_some())
@@ -295,7 +313,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
     let world = |hull_local: Vec3| hull.transform_point(hull_local) - PROBE_TANK_AT;
     let report = record_scenario(kind, &posed_scenario(world(target + across), world(target)));
 
-    let recorded = report.servo_deg.get(&gun).copied();
+    let recorded = report.stance.servo_deg.get(&gun).copied();
     assert!(
         recorded.is_some_and(|deg| (deg - ELEVATION_DEG).abs() < 1.0e-4),
         "the record holds the gun servo's own angle: {recorded:?}"
@@ -313,7 +331,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         ray_hit(shapes.get(&component).unwrap(), origin, direction).map(|t| origin + direction * t)
     };
     let calibre = report.projectile.caliber_mm * 1.0e-3;
-    let posed_hit = drawn(&TankShapes::of(kind, &report.servo_deg));
+    let posed_hit = drawn(&TankShapes::met(kind, &report));
     assert!(
         posed_hit.is_some_and(|hit| hit.distance(entered) <= 0.5 * calibre),
         "{component} is drawn where the path enters it, {entered}: met at {posed_hit:?}"
@@ -323,6 +341,81 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         rest_hit.is_none_or(|hit| hit.distance(entered) > 2.0 * calibre),
         "{component} at rest is met where the elevated one is: {rest_hit:?}"
     );
+}
+
+/// The game's damage model: a round meets a breech block where the block stands, for the HP pool of
+/// the breech it is part of, and the record draws it there. Along the bore from inside the turret,
+/// a shut block is met on its face, where the record's shape has it; an open one is out of the way.
+/// Every shipped tank whose sheet has a block. Fixture: the shot starts half a metre behind it.
+#[test]
+fn a_round_meets_the_breech_block_where_it_stands() {
+    let mut tried = 0;
+    for kind in crate::kind::shipped_kinds() {
+        let (sheet, geometry) = (kind.sheet(), kind.body().geometry());
+        let Some((weapon, block)) =
+            (sheet.weapons.iter()).find_map(|(name, weapon)| Some((name, weapon.block()?)))
+        else {
+            continue;
+        };
+        tried += 1;
+        let (part, breech) = (sheet.volumes.keys())
+            .find_map(|node| {
+                let (whole, _) = sheet.volume_on(node)?;
+                let under = geometry.nodes[geometry.by_name[node]].parent?;
+                (whole != node && geometry.nodes[under].name == block.node).then_some((node, whole))
+            })
+            .expect("the block is more of a component");
+        let node = &geometry.nodes[geometry.by_name[part]];
+        let corners: Vec<Vec3> = (node.primitives.iter())
+            .flat_map(|primitive| &primitive.positions)
+            .map(|&corner| {
+                node.root_position + node.root_rotation * (node.root_scale * Vec3::from(corner))
+            })
+            .collect();
+        let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
+        let muzzle = &geometry.nodes[geometry.by_name[&sheet.weapons[weapon].muzzle]];
+        let bore = muzzle.root_position.with_z(middle.z);
+        let shot = |breech_open| {
+            let scenario = Scenario {
+                name: "breech block".to_owned(),
+                shows: String::new(),
+                weapon: weapon.clone(),
+                round: None,
+                speed: None,
+                from: bore + Vec3::Z * 0.5,
+                toward: bore,
+                muzzle: None,
+                hull_yaw_deg: 0.0,
+                turret_yaw_deg: 0.0,
+                gun_elevation_deg: 0.0,
+                breech_open,
+                verdict: ShotVerdict::Damaged,
+            };
+            let report = record_scenario(kind, &scenario);
+            let (origin, onward) = (Vec3::from(report.origin), Vec3::NEG_Z);
+            let shapes = TankShapes::met(kind, &report);
+            let drawn = ray_hit(shapes.get(breech).unwrap(), origin, onward);
+            let met = (report.doses.iter())
+                .find(|dose| dose.volume == breech)
+                .and_then(|dose| dose.entered)
+                .map(|entered| Vec3::from(entered).distance(origin));
+            let is_open = report.stance.open_blocks.contains(&block.node);
+            assert_eq!(is_open, breech_open, "{}", kind.id());
+            (drawn, met)
+        };
+        let (drawn, met) = shot(false);
+        let (drawn, met) = (drawn.expect("in the way"), met.expect("the breech is met"));
+        assert!((drawn - met).abs() < 1.0e-3, "{}: {drawn} {met}", kind.id());
+        let (open_drawn, open_met) = shot(true);
+        for further in [open_drawn, open_met] {
+            assert!(
+                further.is_none_or(|further| further > met + 0.05),
+                "{}: open, {further:?}; shut, {met}",
+                kind.id()
+            );
+        }
+    }
+    assert!(tried > 0, "a shipped tank's sheet has a block");
 }
 
 /// A record as its file holds it.
@@ -1338,6 +1431,7 @@ fn the_muzzle_is_read_off_the_shooters_rig() {
             hull_yaw_deg: 20.0,
             turret_yaw_deg: 35.0,
             gun_elevation_deg: 8.0,
+            breech_open: false,
             verdict: ShotVerdict::Penetration,
         },
     );
@@ -1381,6 +1475,7 @@ fn the_muzzle_is_read_before_the_globals_catch_up() {
             hull_yaw_deg: 20.0,
             turret_yaw_deg: 35.0,
             gun_elevation_deg: 8.0,
+            breech_open: false,
             verdict: ShotVerdict::Penetration,
         },
     );
@@ -1431,8 +1526,7 @@ fn fixture_burst() -> burst::Burst {
     inputs.trigger = crate::rounds::fuze::Trigger::SpendExit {
         arming_spend: THIN * STEEL * 0.5,
     };
-    burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs)
-        .expect("the fixture burst derives")
+    burst::Burst::derived(FIXTURE_88, &inputs).expect("the fixture burst derives")
 }
 
 /// [`fixture_fire`] down the head-on line through tank 0's `volumes`, the round fused by `fuze`.
@@ -1482,9 +1576,8 @@ const BURST_TOLERANCE: f32 = 1.0e-3;
 
 /// An armed round bursts `exit speed × delay` of path past the exit of the body that armed it: the
 /// field's origin and the nose piece's start. The nose flies on from there at the burst's speed as
-/// an inert round of the derived nose mass and the round's calibre and nose, nothing else of the
-/// round. A mutant that counts the delay from the entrance, flies the nose at the whole round's
-/// mass, or ends the round at a burst in flight fails here. The fixture trigger is below the
+/// an inert round of its own mass and width, nothing else of the round. A mutant that counts the
+/// delay from the entrance, flies the nose at the whole round's mass, or ends the round at a burst in flight fails here. The fixture trigger is below the
 /// thin plate's material-weighted real chord.
 #[test]
 fn an_armed_round_bursts_its_delay_past_the_arming_exit() {
@@ -1511,14 +1604,7 @@ fn an_armed_round_bursts_its_delay_past_the_arming_exit() {
     );
     let piece = burst.nose;
     assert_eq!(nose, piece.mass, "the mark carries the nose's mass");
-    assert_eq!(
-        piece,
-        RoundBody {
-            mass: piece.mass,
-            ..FIXTURE_88
-        }
-    );
-    assert!(piece.mass < FIXTURE_88.mass);
+    assert!(piece.mass < FIXTURE_88.mass && piece.caliber < FIXTURE_88.caliber);
     let (body, mass, fuze) = fired.flying.expect("the nose flies on");
     assert_eq!(body, piece, "the nose flies as its own body");
     assert_eq!(mass, piece.mass, "the nose carries its own mass");

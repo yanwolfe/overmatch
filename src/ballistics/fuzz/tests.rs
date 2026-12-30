@@ -5,6 +5,8 @@
 //! to nothing, or a finding path that never fires all produce a green run that means nothing.
 
 use super::*;
+use crate::spec::VolumeSpec;
+use crate::tank::shell_load::ShellLoad;
 
 /// The CI-scale ray count.
 ///
@@ -24,11 +26,11 @@ fn run(config: FuzzConfig) -> Report {
 }
 
 /// THE GATE. Every §13.6 invariant, over 10⁴ rays at every shipped tank, and no corridor reaching
-/// crew or ammunition at all.
+/// a crew box or a stowed shell at all.
 ///
 /// ANTI-VACUITY, on the same runs: a gate that never reaches the crew has not cleared them, it has
-/// ignored them. Every crew and ammunition volume is crossed and has a cost-to-reach recorded, and
-/// the generator stays on the target.
+/// ignored them. Every crew box and every shell lying in the racks is crossed and has a cost-to-reach
+/// recorded, and the generator stays on the target.
 #[test]
 fn the_union_field_contract_holds_at_ci_scale() {
     for kind in crate::kind::shipped_kinds() {
@@ -68,11 +70,13 @@ fn the_union_field_contract_holds_at_ci_scale() {
             render(&report),
         );
 
-        for (volume, _) in kind.sheet().volumes.iter().filter(|(_, volume)| {
-            volume
-                .component()
-                .is_some_and(|component| component.crew.is_some() || component.ammo)
-        }) {
+        let is_crew = |volume: &VolumeSpec| volume.component().is_some_and(|c| c.crew.is_some());
+        let crew = (kind.sheet().volumes.iter()).filter(|(_, volume)| is_crew(volume));
+        let load = ShellLoad::usual(kind.sheet());
+        // One of them is in the gun.
+        let lying = usize::from(load.counts().iter().sum::<u16>()) - 1;
+        let shells = kind.body().stowed().shells().iter().take(lying);
+        for volume in (crew.map(|(name, _)| name)).chain(shells.map(|shell| &shell.name)) {
             assert!(
                 report.presence_census.get(volume).is_some_and(|n| *n > 0),
                 "{tank}: no ray crossed `{volume}` in {CI_RAYS} rays — the gate is not covering it",

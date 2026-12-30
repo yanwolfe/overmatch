@@ -6,7 +6,7 @@
 //! Two clocks meet here. The record's physical motion — the round's nose, every field's front, the
 //! moment each sets a component's fill going — plays at one constant slowdown of the record's own
 //! time, [`REPLAY_SLOWDOWN`], so every on-screen speed is a record speed scaled. Every presentation
-//! beat — open, close, accent, the slice's reveal, a fill, a fade, the orbit and drift, the
+//! beat — open, close, accent, a fill, a fade, the fields' thinning, the orbit and drift, the
 //! replacement rule — keeps its own corner-second length. A record's corner length follows from
 //! both ([`Pace`]): each frame's lengths below are its minimum (`ux-spec.md` §3, "Time").
 
@@ -18,16 +18,14 @@ use crate::damage_cam::ShotVerdict;
 /// The corner's look while it plays one record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CornerKind {
-    /// Penetration: the see-through hull.
+    /// Penetration: the see-through hull. The x-ray plays every record so.
     Glass,
-    /// Non-pen: the plate slice.
+    /// Non-pen: the plate slice, the damage model cut through the chord.
     Slice,
     /// Ricochet: the tank from outside, following the deflection leg.
     Ricochet,
-    /// Damaged: the tank from outside, the dosed components tinted.
+    /// Damaged: the see-through hull, as what the shot took HP from can lie behind the plate.
     Damaged,
-    /// The struck player's own tank: live state under the latest record.
-    Victim,
 }
 
 impl CornerKind {
@@ -47,7 +45,6 @@ impl CornerKind {
             Self::Ricochet => 2.18,
             Self::Slice | Self::Damaged => 2.90,
             Self::Glass => 4.30,
-            Self::Victim => 3.00,
         }
     }
 
@@ -57,7 +54,7 @@ impl CornerKind {
             Self::Ricochet => 0.78,
             Self::Slice => 1.28,
             Self::Damaged => 1.03,
-            Self::Glass | Self::Victim => 0.88,
+            Self::Glass => 0.88,
         }
     }
 
@@ -69,16 +66,6 @@ impl CornerKind {
             Self::Slice => 1.42,
             Self::Glass => 1.50,
             Self::Damaged => 1.67,
-            Self::Victim => 1.92,
-        }
-    }
-
-    /// When the shell sets off from the drawn span's start, corner seconds: after the slice's cut
-    /// reveal, else after the open.
-    pub fn travel_start(self) -> f32 {
-        match self {
-            Self::Slice => SLICE_REVEAL.1,
-            Self::Ricochet | Self::Damaged | Self::Glass | Self::Victim => OPEN_S,
         }
     }
 }
@@ -92,13 +79,11 @@ pub const REPLAY_SLOWDOWN: f32 = 100.0;
 /// motion runs, set by the record (`super::stage::pace`), and the beats placed after it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pace {
-    /// The shell sets off from the drawn span's start ([`CornerKind::travel_start`]).
-    pub travel_start: f32,
-    /// The shell's nose reaches the drawn span's end.
+    /// The shell's nose reaches the drawn span's end, from whose start it sets off at [`OPEN_S`].
     pub travel_end: f32,
     /// Every element of the record has arrived: the nose at the drawn span's end, each field's
     /// front at its longest reach, each of a burst's pieces gone, each dosed component's fill
-    /// complete.
+    /// complete; and the fields have thinned ([`FIELD_THIN_S`]).
     pub settle: f32,
     /// The hold beat starts: the hold key freezes the clock here and after. Never before the
     /// frame's minimum nor before `settle`.
@@ -111,11 +96,10 @@ pub struct Pace {
 
 impl Pace {
     /// The pace of a record in frame `kind` whose nose reaches the drawn span's end at
-    /// `travel_end` and whose every element has arrived by `settle` (corner seconds).
+    /// `travel_end` and which has settled by `settle` (corner seconds).
     pub fn new(kind: CornerKind, travel_end: f32, settle: f32) -> Self {
         let hold_from = kind.min_hold_from().max(settle);
         Self {
-            travel_start: kind.travel_start(),
             travel_end,
             settle,
             hold_from,
@@ -124,7 +108,7 @@ impl Pace {
     }
 }
 
-/// The open, 180 ms.
+/// The open, 180 ms; the shell sets off when it is done.
 pub const OPEN_S: f32 = 0.18;
 /// The close, 200 ms, also the dismiss.
 pub const CLOSE_S: f32 = 0.20;
@@ -136,10 +120,11 @@ pub const OPEN_LATENCY_S: f32 = 0.20;
 pub const MIN_SHOWN_S: f32 = 0.60;
 /// The replacement crossfade.
 pub const CROSSFADE_S: f32 = 0.12;
-/// A box fills to its dose tint over this.
+/// A component goes from its state before the shot to its state after it over this.
 pub const BOX_FILL_S: f32 = 0.25;
-/// The slice's cut reveal: the eye's half dissolves over this window.
-pub const SLICE_REVEAL: (f32, f32) = (0.18, 0.48);
+/// Once everything has arrived the fields thin over this, to what they keep in the hold
+/// (`tank_viewer::fields_keep`): what they reached shows through them there. TUNED.
+pub const FIELD_THIN_S: f32 = 0.40;
 /// Reduce motion: an element fades in whole over this.
 pub const REDUCED_FADE_S: f32 = 0.15;
 /// The Pen frames' and the kill cam lesson's orbit, and the Damaged and ricochet drift, degrees
@@ -309,53 +294,13 @@ pub fn verdict_color(verdict: ShotVerdict) -> Color {
     }
 }
 
-/// The component state scale, one for every view that draws a component. A component works fully
-/// until it has no hit points left, so damage is a quantity, never a hue: an untouched component is
-/// a hueless grey, a damaged one fills with one red from the bottom up (tank-up) to the share of
-/// its whole pool gone, and one out of action is charcoal under a red diagonal hatch, which
-/// carries the state without its colour. TUNED.
-pub const STATE_UNTOUCHED: Color = Color::srgb_u8(0x7C, 0x7C, 0x7C);
-pub const STATE_RED: Color = Color::srgb_u8(0xE0, 0x30, 0x28);
-pub const STATE_DEAD: Color = Color::srgb_u8(0x26, 0x28, 0x2C);
-/// The line a damaged component's fill ends in: lighter than the red and the grey either side.
-pub const STATE_LINE: Color = Color::srgb_u8(0xFF, 0xC8, 0xB8);
-
-/// A component's place on the state scale.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Condition {
-    /// Working, the share of its whole pool gone, above 0.
-    Damaged(f32),
-    Dead,
-}
-
-impl Condition {
-    /// The condition of a component lost or not, `share` of its hit points gone; `None` when it is
-    /// untouched.
-    pub fn of(lost: bool, share: f32) -> Option<Self> {
-        if lost || share >= 1.0 {
-            Some(Self::Dead)
-        } else if share > 0.0 {
-            Some(Self::Damaged(share))
-        } else {
-            None
-        }
-    }
-
-    /// The share of the component's height its fill reaches.
-    pub fn fill(self) -> f32 {
-        match self {
-            Self::Damaged(share) => share,
-            Self::Dead => 1.0,
-        }
-    }
-}
-
-/// The field's hue: a cool teal apart from the state scale and the glass hull's grey, so a field
-/// never reads as damage or as hull. Its two potency bands ([`super::potency::Band`]) are two steps
-/// of one luminance ladder in it: this teal for knockout, the deep teal for reduced, apart in
-/// relative luminance (0.50 against 0.12, DERIVED) so they part in every colour vision type. TUNED.
-pub const FIELD: Color = Color::srgb_u8(0x3F, 0xD0, 0xC8);
-pub const FIELD_DIM: Color = Color::srgb_u8(0x1E, 0x6B, 0x66);
+/// The field's colour, a sand near the path's own warm white: what a hit does wears no hue, and the
+/// components behind it keep theirs. A teal mixed with the crew's green, a violet with the shells'
+/// brass. Its two potency bands ([`super::potency::Band`]) are two steps of one luminance ladder: this
+/// for knockout, the dark sand for reduced, apart in relative luminance (0.83 against 0.23, DERIVED)
+/// so they part in every colour vision type. TUNED.
+pub const FIELD: Color = Color::srgb_u8(0xF2, 0xEA, 0xD8);
+pub const FIELD_DIM: Color = Color::srgb_u8(0x8C, 0x84, 0x72);
 
 #[cfg(test)]
 mod tests {
@@ -471,26 +416,5 @@ mod tests {
         held.hold_until(1.5);
         assert_eq!(held.current().map(|(_, start)| start), Some(1.5));
         assert!(!held.pending());
-    }
-
-    /// A component is untouched with no share lost, damaged below the whole of it, dead at the
-    /// whole or when lost, and its fill reaches exactly its share.
-    #[test]
-    fn the_state_scale_fills_by_the_share_lost() {
-        assert_eq!(Condition::of(false, 0.0), None);
-        assert_eq!(Condition::of(false, 0.05), Some(Condition::Damaged(0.05)));
-        assert_eq!(Condition::of(false, 1.0), Some(Condition::Dead));
-        assert_eq!(Condition::of(true, 0.0), Some(Condition::Dead));
-        assert_eq!(Condition::Damaged(0.3).fill(), 0.3);
-        assert_eq!(Condition::Dead.fill(), 1.0);
-        let hue = |c: Color| {
-            let c = c.to_srgba();
-            c.red.max(c.green).max(c.blue) - c.red.min(c.green).min(c.blue)
-        };
-        assert_eq!(
-            hue(STATE_UNTOUCHED),
-            0.0,
-            "an untouched component carries no hue"
-        );
     }
 }

@@ -239,7 +239,10 @@ pub(crate) fn client_ui_app() -> App {
     app.insert_resource(crate::garage::Garage::of(lineup.deal(0).share()))
         .insert_resource(lineup);
     // A closed local port: the location fetch fails at once, and the lobby draws that failure.
-    super::matchmaking::install(&mut app, "http://127.0.0.1:9");
+    super::matchmaking::install(
+        &mut app,
+        super::matchmaking::Servers::Worker("http://127.0.0.1:9"),
+    );
     app.add_plugins(super::matchmaking::leave_ui_plugin);
     while app.plugins_state() == bevy::app::PluginsState::Adding {
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -318,14 +321,6 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
             assert!(!drawn.is_empty(), "{flow:?}: the screen draws its own root");
         }
         if flow == Flow::Lobby {
-            let lists = entities_named(world, "LobbyList");
-            assert_eq!(lists.len(), 1, "one region list");
-            assert!(
-                world
-                    .get::<Children>(lists[0])
-                    .is_some_and(|children| !children.is_empty()),
-                "the lobby's list is drawn on every entry, a return included"
-            );
             let texts: Vec<String> = world
                 .query::<&Text>()
                 .iter(world)

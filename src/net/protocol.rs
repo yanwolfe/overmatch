@@ -16,7 +16,7 @@ use super::disclosure::{NetTankStatus, RespawnState, apply_net_tank_status};
 use super::input_arrival::{InputAnswer, InputAnswerChannel, TankInput, TankInputChannel};
 use crate::ballistics::ComponentHealth;
 use crate::command::{DeviceClaim, ParsedTankCommand};
-use crate::damage::{CrewStation, Crewman, Dead, LaunchedTurret, PendingSwap, TankVolumes};
+use crate::damage::{Ammo, CrewStation, Crewman, Dead, LaunchedTurret, PendingSwap, TankVolumes};
 use crate::damage_cam::wire::ShotExplanation;
 use crate::fingerprint::{fingerprint_field, fnv1a_64};
 use crate::kind::Kind;
@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// among the kinds the compatibility record covers: a tank's before the rest of its root, a player's
 /// own from the client as its link connects, with the shells it takes along. Every weapon's round
 /// crosses as one message that names its tank by combatant and is sent again until it arrives.
-pub const PROTOCOL_REV: u32 = 127;
+pub const PROTOCOL_REV: u32 = 130;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -200,7 +200,7 @@ pub struct VolumeSnapshot {
     /// (`ballistics::POOL_UNITS_PER_HP` per HP point): the sim's own figure, which a view rounds
     /// (`ComponentHealth::shown`).
     pub held: u32,
-    /// The occupant facts for a crew seat; `None` for a module or ammo volume.
+    /// The occupant facts for a crew seat; `None` for a module.
     pub crew: Option<CrewSnapshot>,
     /// The game's damage model: owner-only module repair fraction; absent when idle.
     pub repair: Option<f32>,
@@ -328,19 +328,23 @@ pub struct ShotExplanationChannel;
 /// blocking negligible.
 pub struct SpawnChannel;
 
+/// The health-bearing volumes [`NetCrew`] carries: all but the stowed shells, whose pools the
+/// server keeps to itself. In which places one lies is in the owner's gate
+/// (`tank::loading::ShellSupply`).
+pub(crate) type CarriedVolume = (With<ComponentHealth>, Without<Ammo>);
+
 /// The game's damage model: one `TankVolumes` filter/order for publishing and applying
 /// [`NetCrew`] and mapping its indices to world-space hit-feel cues (`net::hit_feel`).
-/// `has_health` accepts either query's membership test, including mutable `ComponentHealth`.
+/// `carried` is the membership test of the caller's query over [`CarriedVolume`]s.
 pub(crate) fn health_bearing_volumes(
     volumes: &TankVolumes,
-    has_health: impl Fn(Entity) -> bool,
+    carried: impl Fn(Entity) -> bool,
 ) -> impl Iterator<Item = Entity> {
-    volumes.iter().filter(move |&v| has_health(v))
+    volumes.iter().filter(move |&v| carried(v))
 }
 
 /// The read side of [`publish_net_crew`]: one health-bearing volume's live facts. `crew`/`crewman`/
-/// `dead` are the crew-seat occupancy the snapshot carries (ammo-ness is NOT published — the client
-/// reads its own local `Ammo` marker against the replicated HP to spot a cooked-off bin).
+/// `dead` are the crew-seat occupancy the snapshot carries.
 #[derive(QueryData)]
 struct VolumeSnapshotSource {
     health: &'static ComponentHealth,
@@ -356,7 +360,7 @@ struct VolumeSnapshotSource {
 /// (see [`publish_servo_angles`]). Swap stations replace local seat entities on the wire.
 fn publish_net_crew(
     mut tanks: Query<(&TankVolumes, Option<&PendingSwap>, &mut NetCrew), Without<Remote>>,
-    sources: Query<VolumeSnapshotSource>,
+    sources: Query<VolumeSnapshotSource, CarriedVolume>,
     stations: Query<&CrewStation>,
 ) {
     for (volumes, pending, net) in &mut tanks {
@@ -420,7 +424,7 @@ fn apply_net_crew(
         (&TankVolumes, &NetCrew),
         (With<Remote>, Or<(Changed<NetCrew>, Changed<TankVolumes>)>),
     >,
-    mut volumes: Query<VolumeSink>,
+    mut volumes: Query<VolumeSink, CarriedVolume>,
     repairables: Query<(), crate::damage::repair::Modules>,
     mut commands: Commands,
 ) {
@@ -805,7 +809,7 @@ const WIRE_SURFACE_HASH: u64 = 0x6fb3e26d2e1daadb;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0xdf6fdb59a59e02df;
+const WIRE_TYPES_HASH: u64 = 0x6358e930b642b63d;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -1644,6 +1648,7 @@ mod tests {
         ("src/hull_marks.rs", "PackedDirection"),
         ("src/hull_marks.rs", "MarkCaliber"),
         ("src/substances/feedback.rs", "SurfaceFeedback"),
+        ("src/substances/feedback.rs", "ThrownOff"),
         ("src/hull_marks.rs", "MarkKind"),
         ("src/net/debris_stress.rs", "DebrisPose"),
         ("src/net/debris_stress/pose.rs", "WirePose"),
@@ -1673,6 +1678,7 @@ mod tests {
         ("src/ballistics/path.rs", "FlightOutcome"),
         ("src/ballistics/path.rs", "Span"),
         ("src/ballistics/path.rs", "PathImpact"),
+        ("src/ballistics.rs", "BurstFace"),
         ("src/ballistics.rs", "RoundBody"),
         ("src/ballistics.rs", "Verdict"),
         ("src/net/protocol.rs", "DamageReceipt"),

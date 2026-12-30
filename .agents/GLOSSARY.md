@@ -439,7 +439,7 @@ A watertight solid mesh plus a material that taxes a penetrator over the line-of
 _Avoid_: armor plate, module (those are roles layered on a ballistic volume, not the thing itself)
 
 **Module**:
-A ballistic volume that also carries a function and state (engine, ammunition, breech, optics, transmission). Loses capability when damaged; repairable (ammunition excepted). Crew are the other layered role.
+A ballistic volume that also carries a function and state (engine, breech, optics, transmission). Loses capability when damaged; repairable. Crew and **stowed shells** are the other layered roles.
 _Avoid_: component (use it loosely in prose, but the rig term is module)
 
 **Material factor**:
@@ -503,17 +503,17 @@ A burst round's fuze running out: armed by a body whose spend reaches its thresh
 _Avoid_: detonation, explosion (the game state is the burst and its field)
 
 **Fragment cone** (burst field):
-The field a **burst** throws from its burst point about the round's flight direction, carrying the round's velocity forward: the **ring**, the wall around the burst core driven as a band, the nose piece flying on. Every burst throws the ring (playtest fork F7, closed; the burst's ball retired). Code and records call it the burst field. Law: design doc §5a.
+The field a **burst** throws from its burst point about the round's flight direction, carrying the round's velocity forward: the **ring**, the casing around the burst core driven as a band; the nose piece, what lies ahead of the core, flies on whole. Every burst throws the ring (playtest fork F7, closed; the burst's ball retired). Code and records call it the burst field. Law: design doc §5a.
 
 **Blast sphere**:
 The field of a blast or shockwave, even in every direction. Not built.
 
 **Potency colour**:
-The pen cam's colour for a point inside a field: the **potency band** its local intensity falls in (HP points per m², the fields' summed emission over the squared distance), parted at thresholds of the struck tank's crew boxes: **knockout** at and above **mid**, the crew pool over the mean face of the tank's crew boxes in its sim geometry, in the field teal; **reduced** from the **floor**, the display's whole point (the least dose a full pool shows a lost point at) over the same face, up to mid, in the deep teal; **nothing** below the floor, uncoloured. For a full pool, knockout promises that a crew station whose face lies wholly there is knocked out; reduced, that it shows a lost point and keeps its pool (short of the last half **pool unit** below mid); nothing, that it shows no lost point, its pool keeping the dose. The pen cam draws a record's fields as one translucent volume, each pixel in the strongest band found along the visible part of its sight line (past the camera's near plane), at that band's one opacity, knockout over reduced over nothing (density, never the sight line's length inside a band), and paints the bands on the components' surfaces by role: a hard component where a field meets it (facing the field's origin, short of where its depth picture ends it and of the field's longest recorded reach), a crew station, a witness, wherever its surface lies inside a field, whichever way it faces; the hull glass is never painted. A field reaches as far as its **depth picture** says: the struck tank's hard bodies drawn from the field's origin once per record and screen size, a texel sized to span at most a pixel of the live screen that shows it at points sampled along the recorded directions (between those points a pixel can be finer than a texel, and every texel grows where a record outgrows the atlas), each direction ending on the first body it enters; the colour is the law × the depth picture. The record wins: a field whose recorded directions all ended at its origin is drawn nowhere. Law: design doc §5, "Potency colour".
+The pen cam's colour for a point inside a field: the **potency band** its local intensity falls in (HP points per m², the fields' summed emission over the squared distance), parted at thresholds of the struck tank's crew stations: **knockout** at and above **mid**, the crew pool over the mean face of the tank's crew stations in its sim geometry, in the field's sand; **reduced** from the **floor**, the display's whole point (the least dose a full pool shows a lost point at) over the same face, up to mid, in the dark sand; **nothing** below the floor, uncoloured. For a full pool, knockout promises that a crew station whose face lies wholly there is knocked out; reduced, that it shows a lost point and keeps its pool (short of the last half **pool unit** below mid); nothing, that it shows no lost point, its pool keeping the dose. The pen cam draws a record's fields as one translucent volume, each pixel in the strongest band found along the visible part of its sight line (past the camera's near plane), at that band's one opacity, knockout over reduced over nothing (density, never the sight line's length inside a band); it paints no surface. A field reaches as far as its **depth picture** says: the struck tank's hard bodies drawn from the field's origin once per record and screen size, a texel sized to span at most a pixel of the live screen that shows it at points sampled along the recorded directions (between those points a pixel can be finer than a texel, and every texel grows where a record outgrows the atlas), each direction ending on the first body it enters; the colour is the law × the depth picture. The record wins: a field whose recorded directions all ended at its origin is drawn nowhere. Law: design doc §5, "Potency colour".
 _Avoid_: brightness, level, gradient (the band is the dose law's, never a display gain)
 
 **Station**:
-The *place* a crewman works — a fixed, spatial ballistic volume carrying a **role** (the gunner's station grants the gunnery capabilities). Persists whether occupied by an active crewman, a knocked-out one, or briefly no one. Role lives on the station, not the occupant.
+The *place* a crewman works — a fixed, spatial ballistic volume, the crew member's posed shape (in code a **crew box**, a name older than the shapes), carrying a **role** (the gunner's station grants the gunnery capabilities). Persists whether occupied by an active crewman, a knocked-out one, or briefly no one. Role lives on the station, not the occupant.
 _Avoid_: crew slot, seat, position
 
 **Crewman**:
@@ -528,8 +528,12 @@ _Avoid_: action (the player-facing intent verb is a Control; the tank-model verb
 How well a capability is served, ∈ [0, 1] (0 = unavailable, 1 = full): a rate for loading and belt-change work (`time = base / effectiveness`), servo slew and delivered drive torque. A module contributes its HP pool's held share, except an engine, which contributes whole until its HP pool is emptied (provisional, playtest fork F20); a crewman contributes competence in that station (native full, foreign reduced), independent of remaining HP while in action.
 _Avoid_: efficiency (reserve that for a single requirement member's coefficient)
 
+**Stowed shell**:
+A shell lying in one of its tank's places: a ballistic volume with an HP pool of its own for as long as it lies there. The shell in the gun and the one on its way to it are none; one carried forward to a ready place lies where it came from until it is laid down. Emptied, it is lost and its place is empty.
+_Avoid_: ammo box, ammo rack (a rack is a row of places)
+
 **Cookoff**:
-Detonation of an ammunition volume when its HP pool is emptied — every crew HP pool is emptied at once. The one terminal, non-repairable event.
+A stowed shell bursts as its HP pool is emptied, at one chance for every shell (`assets/damage/cookoff.ron`) — every crew HP pool of its tank is emptied at once. The one terminal, non-repairable event.
 _Avoid_: ammo rack explosion, detonation (reserve detonation for HE)
 
 **Union field**:

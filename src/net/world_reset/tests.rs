@@ -437,6 +437,8 @@ fn network_client(port: u16, id: u64) -> App {
         sample_replica_reconstruction.after(follow_battle),
     );
     crate::net::construction::install_client(&mut app);
+    // No clock is driven here: no tick is ever presented.
+    app.init_resource::<crate::net::view_clock::ViewClock>();
     crate::net::debris_stress::install_client(&mut app);
     let server_addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
     let link = app

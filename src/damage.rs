@@ -1,8 +1,8 @@
 //! Consequences in the game's damage model: module condition and emptied HP pools. A crew member
-//! whose HP pool is emptied is knocked out (latched as `Dead`); an ammunition volume whose pool is
-//! emptied cooks off; a module whose pool is emptied is out of action and stops supplying the
-//! capabilities that need it; and a tank carries a knocked-out label. Ballistics owns *how* a dose
-//! is deposited; this module owns what an emptied pool means.
+//! whose HP pool is emptied is knocked out (latched as `Dead`); a stowed shell whose pool is
+//! emptied is lost, and may burst, a cook-off; a module whose pool is emptied is out of action and
+//! stops supplying the capabilities that need it; and a tank carries a knocked-out label.
+//! Ballistics owns *how* a dose is deposited; this module owns what an emptied pool means.
 //!
 //! A tank is knocked out when fewer than two crew members remain in action. Capability
 //! effectiveness is per-capability: a capability scores in [0, 1] from its requirement groups
@@ -24,10 +24,11 @@ pub(crate) mod repair;
 use crate::ShotId;
 use crate::ballistics::ComponentHealth;
 use crate::command::{ConsumeCommandEdges, CrewSwap, TankCommand};
+use crate::random::Draws;
 use crate::state::GameplaySet;
 use crate::tank::{
     Controlled, HullBody, Rig, ServoCommand, ServoIndex, ServoSpec, Tank, Turret, TurretBody,
-    explicit_mass,
+    WeaponGate, explicit_mass,
 };
 
 /// Semantic ownership: a ballistic volume belongs to a tank for gameplay aggregation. This is
@@ -167,24 +168,31 @@ fn crew_data() -> &'static CrewData {
     &DATA
 }
 
-/// The game's damage model: the increment a cook-off's release adds to the detached turret's
-/// carried hull motion, in the assembly's own frame at detachment (`assets/damage/cookoff.ron`).
+/// The game's damage model: what becomes of a stowed shell whose HP pool is emptied
+/// (`assets/damage/cookoff.ron`).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CookoffLaunch {
-    /// Along its up and forward axes (m/s).
+struct CookoffData {
+    /// That it bursts, a share of 1; it is lost either way.
+    burst_chance: crate::provenance::Sourced<f32>,
+    /// The increment the release adds to the detached turret's carried hull motion, in the
+    /// assembly's own frame at detachment, along its up and forward axes (m/s).
     launch_velocity: crate::provenance::Sourced<(f32, f32)>,
     /// About its right and up axes (rad/s).
     launch_spin: crate::provenance::Sourced<(f32, f32)>,
 }
 
-fn cookoff_launch() -> &'static CookoffLaunch {
-    static DATA: std::sync::LazyLock<CookoffLaunch> = std::sync::LazyLock::new(|| {
-        let data: CookoffLaunch = crate::provenance::from_shipped_str(
+fn cookoff_data() -> &'static CookoffData {
+    static DATA: std::sync::LazyLock<CookoffData> = std::sync::LazyLock::new(|| {
+        let data: CookoffData = crate::provenance::from_shipped_str(
             "assets/damage/cookoff.ron",
             include_str!("../assets/damage/cookoff.ron"),
         )
         .unwrap_or_else(|err| panic!("{err}"));
+        assert!(
+            (0.0..=1.0).contains(&data.burst_chance.0),
+            "assets/damage/cookoff.ron: burst_chance must be from 0 to 1; author a share of the shells"
+        );
         let ((lift, throw), (pitch, yaw)) = (data.launch_velocity.0, data.launch_spin.0);
         assert!(
             [lift, throw, pitch, yaw]
@@ -381,18 +389,35 @@ impl TankCapabilities {
     }
 }
 
-/// An ammunition volume. Depletion triggers a cookoff: every crew HP pool is emptied.
+/// The shell in one of the tank's places, by the places' numbers
+/// ([`crate::tank::loading::PlaceGroup`]): there while the tank's gate says one lies in it.
 #[derive(Component)]
-pub struct Ammo;
+pub struct Ammo(pub(crate) usize);
 
 /// Latched crew state: this crewman is knocked out. Inserted once when HP ≤ 0; never removed in normal
 /// play. The staffing query filters `Without<Dead>`. Slice-2 backfill/respawn may clear it.
 #[derive(Component)]
 pub struct Dead;
 
-/// Latched ammo event: this ammunition volume has cooked off. Prevents repeated cookoff processing.
+/// Latched: the shell that lay in this place burst.
 #[derive(Component)]
 pub struct CookedOff;
+
+/// Which emptied shells burst, and of what kind the lost one was. Drawn on the authority alone.
+#[derive(Resource)]
+pub(crate) struct Bursts {
+    chance: f32,
+    draws: Draws,
+}
+
+impl Bursts {
+    pub(crate) fn new(chance: f32) -> Self {
+        Self {
+            chance,
+            draws: Draws::unforeseen("stowed shells"),
+        }
+    }
+}
 
 /// Latched tank knockout label (not a capability gate). Latches by the one knockout rule
 /// ([`mark_dead_tanks`]): fewer than two crew members in action. Read by HUD/scoring and the
@@ -493,7 +518,7 @@ pub struct DamageConsequences;
 pub fn plugin(app: &mut App) {
     // Shipped damage data is refused at start, not at its first swap or cook-off.
     crew_data();
-    cookoff_launch();
+    app.insert_resource(Bursts::new(cookoff_data().burst_chance.0));
     app.init_resource::<EmptiedPools>();
     repair::install(app);
     // A launched turret's colliders change body; the rule keeps their contact pairs naming it.
@@ -773,6 +798,11 @@ fn rate(requirement: &Requirement, quality: impl Fn(Part) -> f32) -> f32 {
         .fold(1.0, f32::min)
 }
 
+/// Whether a tank with all its HP pools full does worse at `requirement` once `part` is out of action.
+pub(crate) fn is_worse_without(requirement: &Requirement, part: Part) -> bool {
+    rate(requirement, |other| f32::from(other != part)) < rate(requirement, |_| 1.0)
+}
+
 /// The first of a `Backup`'s members that contributes the most.
 fn best(members: &[Member], quality: impl Fn(Part) -> f32) -> &Member {
     // `max_by` keeps the last of equals.
@@ -901,11 +931,18 @@ impl ControlledTank<'_, '_> {
     }
 }
 
-/// Every emptied ammunition volume cooks off and empties every crew pool of its tank. In the tick's
-/// log the crew's pools are then the cook-off's, whatever emptied some of them before it in the
-/// tick, and stand behind the round that emptied the tank's first ammunition volume.
+/// Every shell whose pool the tick emptied is lost, and bursts or not by one draw each
+/// ([`Bursts`]). One that bursts empties every crew pool of its tank. In the tick's log the crew's
+/// pools are then the cook-off's, whatever emptied some of them before it in the tick, and stand
+/// behind the round that emptied the tank's first shell to burst.
+///
+/// An emptied pool is a lost shell's only where the tank's gate has one lying. A place without one
+/// has an empty pool ([`crate::tank::stowed::lay`]), and a round whose path was decided while one
+/// lay there still reaches it.
 fn process_cookoffs(
-    ammo: Query<(Entity, &ComponentHealth, &VolumeOf), (With<Ammo>, Without<CookedOff>)>,
+    shells: Query<(Entity, &Ammo, &ComponentHealth, &VolumeOf), Changed<ComponentHealth>>,
+    mut gates: Query<&mut WeaponGate>,
+    mut bursts: ResMut<Bursts>,
     mut crew: Query<
         (Entity, &VolumeOf, &mut ComponentHealth, Has<Dead>),
         (With<CrewStation>, Without<Ammo>),
@@ -914,10 +951,23 @@ fn process_cookoffs(
     mut commands: Commands,
 ) {
     let mut cooked = std::collections::BTreeMap::<Entity, Vec<Entity>>::new();
-    for (volume, hp, owner) in &ammo {
-        if hp.is_empty() {
+    let mut lost: Vec<_> = (shells.iter())
+        .filter(|(_, _, hp, _)| hp.is_empty())
+        .map(|(volume, ammo, _, owner)| (owner.tank(), ammo.0, volume))
+        .collect();
+    lost.sort_unstable();
+    let Bursts { chance, draws } = &mut *bursts;
+    for (tank, place, volume) in lost {
+        let mut gate = gates
+            .get_mut(tank)
+            .expect("a tank with places for shells carries their gate from spawn");
+        let Some(without) = gate.lost(place, |kinds| draws.below(kinds)) else {
+            continue; // None lies there.
+        };
+        *gate = without;
+        if draws.within((0.0, 1.0)) < *chance {
             commands.entity(volume).insert(CookedOff);
-            cooked.entry(owner.tank()).or_default().push(volume);
+            cooked.entry(tank).or_default().push(volume);
         }
     }
     for (tank, volumes) in cooked {
@@ -975,7 +1025,7 @@ fn launch_turrets_on_cookoff(
 ) {
     // Deduplicate simultaneous pools to avoid evaluating the same owner's split twice.
     let owners: std::collections::BTreeSet<_> = cooked_ammo.iter().map(VolumeOf::tank).collect();
-    let launch = cookoff_launch();
+    let launch = cookoff_data();
     let ((lift, throw), (pitch, yaw)) = (launch.launch_velocity.0, launch.launch_spin.0);
     let mut effects = bevy::utils::Parallel::<Vec<_>>::default();
     hulls.par_iter_many(&owners).for_each(|hull| {
@@ -1209,24 +1259,25 @@ mod tests {
 
     /// The game's damage model: one emptied pool decides a knockout, and the round that emptied it
     /// is named to the score and to the tank's own player. For crew loss it is the pool that took
-    /// the count from two to one; for a cook-off the ammunition's, whatever emptied crew pools
+    /// the count from two to one; for a cook-off the shell's that burst, whatever emptied crew pools
     /// before it in the tick. A mutant that names the tick's first round, or its last, fails a row.
     #[test]
     fn the_deciding_pool_names_its_round() {
         use bevy::ecs::system::RunSystemOnce;
-        // Pools emptied in order, the round of each its place from 1: crew 0 to 2, or the
-        // ammunition → the round named, and why.
-        const AMMO: usize = 3;
+        // Pools emptied in order, the round of each its place from 1: crew 0 to 2, or the shell,
+        // which bursts → the round named, and why.
+        const SHELL: usize = 3;
         let rows: [(&[usize], u32, KnockoutReason); 4] = [
             (&[0, 1], 2, KnockoutReason::CrewLoss),
             (&[2, 0, 1], 2, KnockoutReason::CrewLoss),
-            (&[0, AMMO], 2, KnockoutReason::Cookoff),
-            (&[0, 1, AMMO, 2], 3, KnockoutReason::Cookoff),
+            (&[0, SHELL], 2, KnockoutReason::Cookoff),
+            (&[0, 1, SHELL, 2], 3, KnockoutReason::Cookoff),
         ];
         for (order, round, reason) in rows {
             let mut world = World::new();
-            let tank = world.spawn_empty().id();
-            let mut volumes: Vec<Entity> = (0..AMMO)
+            world.insert_resource(Bursts::new(1.0));
+            let tank = world.spawn(WeaponGate::with_shells(1)).id();
+            let mut volumes: Vec<Entity> = (0..SHELL)
                 .map(|_| {
                     (
                         CrewStation::Gunner,
@@ -1238,7 +1289,7 @@ mod tests {
                 .collect();
             volumes.push(
                 world
-                    .spawn((Ammo, ComponentHealth::full(10), VolumeOf(tank)))
+                    .spawn((Ammo(0), ComponentHealth::full(10), VolumeOf(tank)))
                     .id(),
             );
             let shot = |fire_tick| ShotId {
@@ -1285,16 +1336,20 @@ mod tests {
     /// The game's damage model's one knockout rule (#227), run through the consequence chain's
     /// systems in their order: the knockout label (read by scoring and the Battle) latches when
     /// fewer than two crew members are in action, whatever emptied their pools. A cook-off is a
-    /// cause the rule decides, since it empties every crew pool of its tank; a tank with every
-    /// module out of action stays in while two crew are in action. A mutant that restores a
-    /// cook-off label of its own, counts modules, or knocks out at zero crew fails a row.
+    /// cause the rule decides, since it empties every crew pool of its tank; a shell that is lost
+    /// without bursting empties none, and a tank with every module out of action stays in while two
+    /// crew are in action. The loader relies on a lost shell being gone from its place and from the
+    /// count, burst or not. A mutant that restores a cook-off label of its own, bursts every shell
+    /// or none, leaves a lost one in the rack, counts modules, or knocks out at zero crew fails a
+    /// row.
     #[test]
     fn the_crew_rule_decides_every_knockout() {
         use super::{
-            Ammo, CookedOff, CrewStation, EmptiedPools, KnockoutReason, TankKnockedOut, VolumeOf,
-            kill_crew, mark_dead_tanks, process_cookoffs,
+            Ammo, Bursts, CookedOff, CrewStation, EmptiedPools, KnockoutReason, TankKnockedOut,
+            VolumeOf, kill_crew, mark_dead_tanks, process_cookoffs,
         };
         use crate::ballistics::ComponentHealth;
+        use crate::tank::WeaponGate;
         use bevy::ecs::system::RunSystemOnce;
         use bevy::prelude::*;
 
@@ -1305,54 +1360,94 @@ mod tests {
             }
             pool
         };
-        // (crew pools emptied, ammunition pool emptied, module pools emptied) → expected label.
-        let rows: [(&[bool], bool, bool, Option<KnockoutReason>); 5] = [
-            (&[false, false], true, false, Some(KnockoutReason::Cookoff)),
-            (&[false, false], false, true, None),
-            (&[false, true], false, false, Some(KnockoutReason::CrewLoss)),
-            (&[false, false, true], false, true, None),
-            (&[true, true], false, false, Some(KnockoutReason::CrewLoss)),
-        ];
-        let mut world = World::new();
-        world.init_resource::<EmptiedPools>();
-        let tanks: Vec<Entity> = rows
-            .iter()
-            .map(|&(crew, ammo, modules, _)| {
-                let tank = world.spawn_empty().id();
-                for &emptied in crew {
-                    world.spawn((CrewStation::Gunner, pool(emptied), VolumeOf(tank)));
-                }
-                world.spawn((Ammo, pool(ammo), VolumeOf(tank)));
-                world.spawn((pool(modules), VolumeOf(tank)));
-                world.spawn((pool(modules), VolumeOf(tank)));
-                tank
-            })
-            .collect();
-        world.run_system_once(process_cookoffs).unwrap();
-        world.run_system_once(kill_crew).unwrap();
-        world.run_system_once(mark_dead_tanks).unwrap();
-        for (row, (tank, &(.., expected))) in tanks.iter().zip(&rows).enumerate() {
-            let label = world.get::<TankKnockedOut>(*tank).map(|label| label.reason);
-            assert_eq!(label, expected, "row {row}");
+        let settle = |world: &mut World| {
+            world.run_system_once(process_cookoffs).unwrap();
+            world.run_system_once(kill_crew).unwrap();
+            world.run_system_once(mark_dead_tanks).unwrap();
+        };
+        /// What becomes of the first of the tank's two stowed shells.
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Shell {
+            Whole,
+            Lost,
+            Bursts,
         }
-        assert_eq!(
-            world.query::<&CookedOff>().iter(&world).count(),
-            1,
-            "only the emptied ammunition pool cooks off"
-        );
+        // (crew pools emptied, the shell, module pools emptied) → expected label.
+        let rows: [(&[bool], Shell, bool, Option<KnockoutReason>); 7] = [
+            (
+                &[false, false],
+                Shell::Bursts,
+                false,
+                Some(KnockoutReason::Cookoff),
+            ),
+            (&[false, false], Shell::Lost, false, None),
+            (
+                &[false, true],
+                Shell::Lost,
+                false,
+                Some(KnockoutReason::CrewLoss),
+            ),
+            (&[false, false], Shell::Whole, true, None),
+            (
+                &[false, true],
+                Shell::Whole,
+                false,
+                Some(KnockoutReason::CrewLoss),
+            ),
+            (&[false, false, true], Shell::Whole, true, None),
+            (
+                &[true, true],
+                Shell::Whole,
+                false,
+                Some(KnockoutReason::CrewLoss),
+            ),
+        ];
+        for (crew, shell, modules, expected) in rows {
+            let row = format!("crew {crew:?}, shell {shell:?}, modules {modules}");
+            let mut world = World::new();
+            world.init_resource::<EmptiedPools>();
+            let chance = if shell == Shell::Bursts { 1.0 } else { 0.0 };
+            world.insert_resource(Bursts::new(chance));
+            let tank = world.spawn(WeaponGate::with_shells(2)).id();
+            for &emptied in crew {
+                world.spawn((CrewStation::Gunner, pool(emptied), VolumeOf(tank)));
+            }
+            let emptied = shell != Shell::Whole;
+            let hit = world.spawn((Ammo(0), pool(emptied), VolumeOf(tank))).id();
+            world.spawn((Ammo(1), pool(false), VolumeOf(tank)));
+            world.spawn((pool(modules), VolumeOf(tank)));
+            world.spawn((pool(modules), VolumeOf(tank)));
+            settle(&mut world);
+            let label = world.get::<TankKnockedOut>(tank).map(|label| label.reason);
+            assert_eq!(label, expected, "{row}");
+            let burst = world.get::<CookedOff>(hit).is_some();
+            assert_eq!(burst, shell == Shell::Bursts, "{row}");
+            let gate = world.get::<WeaponGate>(tank).unwrap();
+            let supply = gate.shells().unwrap();
+            assert_eq!(
+                (supply.lies_in(0), supply.lies_in(1), supply.left()),
+                // One of them is in the gun.
+                (!emptied, true, &[3 - u16::from(emptied)][..]),
+                "{row}"
+            );
+        }
         // The game's damage model latches the cause read by scoring. A later cook-off empties
         // the remaining pools but cannot replace an already decided crew-loss label.
+        let mut world = World::new();
+        world.init_resource::<EmptiedPools>();
+        world.insert_resource(Bursts::new(1.0));
         let already_out = world
-            .spawn(TankKnockedOut {
-                reason: KnockoutReason::CrewLoss,
-            })
+            .spawn((
+                WeaponGate::with_shells(1),
+                TankKnockedOut {
+                    reason: KnockoutReason::CrewLoss,
+                },
+            ))
             .id();
         world.spawn((CrewStation::Gunner, pool(false), VolumeOf(already_out)));
         world.spawn((CrewStation::Driver, pool(false), VolumeOf(already_out)));
-        world.spawn((Ammo, pool(true), VolumeOf(already_out)));
-        world.run_system_once(process_cookoffs).unwrap();
-        world.run_system_once(kill_crew).unwrap();
-        world.run_system_once(mark_dead_tanks).unwrap();
+        world.spawn((Ammo(0), pool(true), VolumeOf(already_out)));
+        settle(&mut world);
         assert_eq!(
             world.get::<TankKnockedOut>(already_out).unwrap().reason,
             KnockoutReason::CrewLoss,
@@ -1493,6 +1588,41 @@ mod tests {
         assert_eq!(evaluate(&req, &q(&[(Part::Engine, 1.0)])), 1.0);
         // Powered down → falls back to the 0.1 hand path (max, not sum).
         assert!((evaluate(&req, &q(&[])) - 0.1).abs() < 1e-6);
+    }
+
+    /// The player reads what they lose with a component. Fixture: a part of its own, two that share a task, a way
+    /// and a worse one, and two ways as good. Mutants: a member of a pool forgotten, a stand-in at half the rate
+    /// taken for as good, one as good taken for worse.
+    #[test]
+    fn a_tank_is_worse_without_what_nothing_replaces_in_full() {
+        let backup = |stand_in: f32| {
+            Group::Graded(GradedGroup::Backup(vec![
+                (1.0, vec![Part::Gunner, Part::Breech]),
+                (stand_in, vec![Part::BowGunner, Part::Breech]),
+            ]))
+        };
+        let pool = GradedGroup::Pool(vec![
+            (0.5, vec![Part::Loader]),
+            (0.5, vec![Part::Commander]),
+        ]);
+        let task = vec![
+            Group::Single(Part::Engine),
+            Group::Graded(pool),
+            backup(0.5),
+        ];
+        for part in [
+            Part::Engine,
+            Part::Loader,
+            Part::Commander,
+            Part::Breech,
+            Part::Gunner,
+        ] {
+            assert!(is_worse_without(&task, part), "{part:?}");
+        }
+        for part in [Part::BowGunner, Part::Driver] {
+            assert!(!is_worse_without(&task, part), "{part:?}");
+        }
+        assert!(!is_worse_without(&vec![backup(1.0)], Part::Gunner));
     }
 
     #[test]
@@ -1670,7 +1800,7 @@ mod tests {
         app.world_mut().resource_mut::<Time<Physics>>().pause();
         // Fixture: distinct mass ratios, non-central assembly, full 3D poses and motion.
         let mut cases = Vec::new();
-        let launch = cookoff_launch();
+        let launch = cookoff_data();
         let ((lift, throw), (pitch, yaw)) = (launch.launch_velocity.0, launch.launch_spin.0);
         for (i, scale) in [0.7, 1.3, 2.1].into_iter().enumerate() {
             for angle in [0.0, 0.8, -1.4] {

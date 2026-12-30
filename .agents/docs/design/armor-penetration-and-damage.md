@@ -15,14 +15,15 @@ doesn't masquerade as scope.
 
 There is **no tank HP**. A tank is knocked out when **fewer than two crew members are in action**
 (§1a). Everything else is
-emergent and *repairable* — only ammunition is terminal. Three paths empty crew:
+emergent and *repairable* — only a stowed shell that bursts is terminal. Three paths empty crew:
 
 - **Direct hits** — a penetrator or spall fragment reaching a crewman.
 - **Engine fire** — damages nearby crew slowly, by proximity, over time.
-- **Ammo cookoff** — detonation of an ammunition volume; **instantly knocks out all crew**.
+- **Cookoff** — a stowed shell whose HP pool is emptied bursts, at one chance for every shell;
+  **every crew HP pool is emptied at once**.
 
 Module damage (engine, breech, optics, transmission, …) *never* knocks the tank out — it degrades
-capability and can be repaired. Ammunition is the one exception.
+capability and can be repaired. A stowed shell that bursts is the one exception.
 
 ### 1a. Knockout threshold — fewer than two crew in action (#227)
 
@@ -159,14 +160,18 @@ The TUNED blunt anchor retains form **0.263** on a **1-crh ogive**, the previous
 those anchors and the blunt factor **7/24**). The blunt form is preserved to the bit; the
 coefficient has no speed dependence. These are provisional game tuning anchors.
 
-The data gives APCBC a **4-crh** flight ogive over its **1-crh** hit ogive (TUNED, accepted
-starting point); AP keeps its fixture hit nose and flies on a **6-crh** ogive (ASSUMED typical
-pointed bullet, not a measured shape). APCR flies on its pointed ballistic cap: **4 crh** is
-Unknown pending a dimensioned cap drawing; its blunt hit nose and kept carrier remain independent.
-Flight and hit proxies are independent data; a round's own nose override changes only the hit
-proxy. A discarded carrier resolves the runtime flying body to its penetrator for drag, visual
-size and delivered momentum. The launched assembly remains available for recoil and domain
-validation: a carrier discarded after launch still contributes to the firing impulse.
+The data gives APCBC a **4-crh** flight ogive over its **1-crh** hit ogive (TUNED, accepted starting
+point). AP_SHELL, the uncapped shell, flies on and meets the plate with one ogive, **1.98 crh**
+(DERIVED from the BR-365's drawing): it goes deeper than the capped shell's blunt nose and loses its
+speed sooner. **Gap:** a long ogive scoops at high obliquity, where a blunt nose does better (NDRC
+Div. 2 Vol. 1, pp. 184-185, MEASURED), and the contact law has one slope term for both. AP keeps its
+fixture hit nose and flies on a **6-crh** ogive (ASSUMED typical pointed bullet, not a measured
+shape). APCR flies on its pointed ballistic cap: **4 crh** is Unknown pending a dimensioned cap
+drawing; its blunt hit nose and kept carrier remain independent. Flight and hit proxies are
+independent data; a round's own nose override changes only the hit proxy. A discarded carrier
+resolves the runtime flying body to its penetrator for drag, visual size and delivered momentum. The
+launched assembly remains available for recoil and domain validation: a carrier discarded after
+launch still contributes to the firing impulse.
 
 Both the energy dose (§6) and flight-nose drag ride unshipped protocol REV 36: peers must agree
 on dose units and trajectories. The scenario recorder and field-cast tool regenerate their
@@ -551,10 +556,9 @@ A box of face `A` fully inside the cone, `θ` off its axis, has the knockout rad
 `R = sqrt(2 f(θ) E A / (pool Ω_c))`, `E = u_C r ΔE` in HP points, `Ω_c = 2π(1 − cos α)` and `f(θ)` the
 ball's weight there (½ averaged over the cone). A bigger box is a bigger target: it takes more of
 the cone's directions, and nothing scales its pool to match (§6). On the reference cone through
-RHA (`E` = 396.5 HP points, MEASURED fixture), for the 30 HP crew pool at a seated crew member's 0.2 m² mean face,
-it is about 2.0 m at an average spot and 2.6 m on the axis (DERIVED from the preceding formula); the seed
-tank's crew box, 0.4 × 0.3 × 0.7 m and MEASURED at a 0.2033 m² mean face, moves each radius out by
-under 1 % (DERIVED: `sqrt(0.2033 / 0.2)` = 1.008). Dose summed over boxes is not conserved (a direction doses every witness it enters short of its stop as
+RHA (`E` = 396.5 HP points, MEASURED fixture), for the 30 HP crew pool over a face of 0.2 m²,
+it is about 2.0 m at an average spot and 2.6 m on the axis (DERIVED from the preceding formula); over the
+0.34 m² of a crew member's whole shape (§6) each radius is 1.30 times that (DERIVED: `sqrt(0.34 / 0.2)`). Dose summed over boxes is not conserved (a direction doses every witness it enters short of its stop as
 well as the hard box that stops it); the emitted budget is.
 
 **Potency colour.** The pen cam colours a field by its potency, never by a display gain (decision
@@ -568,24 +572,24 @@ the support and short of its reach, the **local intensity** is `I = u s / (Ω r�
 zero past the reach; a thin unshadowed box of face `A` there takes `I · A` (resolver test
 `the_pen_cam_intensity_times_a_face_is_its_dose`). Doses add, so where fields overlap the bands
 classify the sum of their intensities. Three **potency bands**, parted at thresholds of the
-struck tank's own crew boxes (`BoxClasses::potency_thresholds`): **knockout** at `I ≥ T_mid`,
+struck tank's own crew stations (`BoxClasses::potency_thresholds`): **knockout** at `I ≥ T_mid`,
 `T_mid = crew_hp / A_crew`, `crew_hp` the shared crew pool (`assets/ballistics/box_classes.ron`)
-and `A_crew` the mean face of the struck tank's crew boxes at rest in its sim geometry, the mean of
-the three axis-aligned face areas of each box's bounds (`TankShapes::crew_face`; the seed tank's
-0.2033 m², MEASURED, so 30 / 0.2033 = 147.5, DERIVED); **reduced** from `T_floor` up to it;
+and `A_crew` the mean face of the struck tank's crew stations at rest in its sim geometry, a
+station's the mean of what its shape covers seen along the three axes (`shapes::crew_face`; 0.34 m² on
+both tanks, MEASURED, so 30 / 0.34 = 88, DERIVED); **reduced** from `T_floor` up to it;
 **nothing** below `T_floor`, the display's whole point over the same face: the least dose a full
 pool shows a lost point at (§6, **Shown health**), half a pool unit short of a point
-(`ballistics::least_shown_hp`, 0.9995; 0.9995 / 0.2033 = 4.92, DERIVED). The face is read from
-the geometry and authored nowhere else, so the bands follow the boxes they describe. The game's
-damage model authors one shared crew box size within a tank, so the thresholds describe each
-station alike; a plan with no crew box has no bands and draws no field. The promise, for a full
+(`ballistics::least_shown_hp`, 0.9995; 0.9995 / 0.34 = 2.9, DERIVED). The face is read from
+the geometry and authored nowhere else, so the bands follow the shapes they describe. They are a
+mean over the stations, whose own faces lie within an eighth of it (MEASURED), and over the ways one can be
+seen; a plan with no crew station has no bands and draws no field. The promise, for a full
 pool: a crew station whose face lies wholly in knockout is knocked out; one wholly in reduced
 shows a lost point and keeps its pool, short of the last half pool unit below `T_mid`, which
 converts to the whole pool; one wholly in nothing shows no lost point, though its pool keeps the
 dose. A box only partly inside a field takes that intensity over that part
-alone. Knockout takes the field teal and reduced the deep teal (`timeline::FIELD`, `FIELD_DIM`;
-relative luminance 0.50 and 0.12, DERIVED, so they part in every colour vision type), nothing no
-colour; neither is the state scale's red. Along a direction the intensity reaches mid at
+alone. Knockout takes the field's sand and reduced the dark one (`timeline::FIELD`, `FIELD_DIM`;
+relative luminance 0.83 and 0.23, DERIVED, so they part in every colour vision type), nothing no
+colour; neither has a hue, so what a field reached keeps its own colours behind it. Along a direction the intensity reaches mid at
 `sqrt(u s / (Ω T_mid))` and the floor `sqrt(T_mid / T_floor)` ≈ 5.5 times farther (DERIVED); s1's
 strongest direction (440 HP points per steradian) reaches mid at 1.73 m and the floor at 9.5 m,
 past every reach of the shipped records (3.6 m at most). A weak field falls to the floor before its
@@ -599,13 +603,13 @@ neighbouring tank or a construction, which the pen cam does not draw. Nine shipp
 such directions, 124 in all, drawn on to 5.6 m at most (MEASURED).
 
 A direction's strength is the field's law, read where the point lies
-(`src/damage_cam/pen_cam/look.rs`, `law`; the shader's `law`): `S` times the law's weight
+(`src/damage_cam/pen_cam/fields.rs`, `law`; the shader's `law`): `S` times the law's weight
 averaged over a window one stratum wide about the direction's depth `t = 1 − cos θ`, held to the
 support, `(t_hi − t_lo)/2 · share(a, b)/(b − a)`, `share` the law's closed-form share between the
 window's ends. At a stratum's centre the window is the stratum and the strength is the record's own
 `S f_k` (MEASURED over every shipped record: within 2.7·10⁻⁵ `S` in f32); between centres it runs
 continuously. The law's density read at a stratum's centre (`FieldDescriptor::weight_at`) is not
-the record's `f_k`: it lies up to 3.1·10⁻³ `S` off it (MEASURED), so the look takes the mean.
+the record's `f_k`: it lies up to 3.1·10⁻³ `S` off it (MEASURED), so the drawing takes the mean.
 
 The pen cam reads each field's reach from a **depth picture**
 (`src/damage_cam/pen_cam/picture.rs`): the struck tank's hard bodies, posed for the record, drawn
@@ -663,18 +667,20 @@ edge (DERIVED, the bilinear read; held over 6,000 seeded seams by
 at most a texel, under a pixel of the live target (DERIVED); MEASURED on the CPU read over 6,000
 random seams, the jog is at most 0.64 pitch.
 
-The fields draw as **one volume** (`assets/shaders/pen_cam_look.wgsl`, `visible`, `peak` and
+The fields draw as **one volume** (`assets/shaders/pen_cam_fields.wesl`, `visible`, `peak` and
 `strongest`) on the back faces of a box about every field's reach, coloured by **density**: a
 pixel takes the colour of the strongest band the search finds on its eye ray, at that band's one
-opacity (knockout 0.5, reduced 0.2; TUNED), knockout over reduced over nothing. A knockout core
+opacity (knockout 0.5, reduced 0.2; TUNED), knockout over reduced over nothing; once the hit has
+played both thin to the share the look keeps (`tank_viewer.ron`, `fields_keep`), so that what they
+reached shows through them. A knockout core
 reads inside its reduced shell, and a long run of the ray through a weak band never reads as dense
 as a short one through a strong band: no term depends on the ray's length inside a band. The
 ray's visible part starts at the camera's near plane and at nothing else, so a field's origin
 between the eye and that plane colours nothing, and an orthographic view with a negative near draws
-what lies between that plane and its camera's; it ends at its pixel's nearest scene surface in the
-part mask and at the cut. Its **peak**, the greatest summed intensity the search finds along it,
+what lies between that plane and its camera's; it ends at the nearest solid surface the view itself has
+drawn at the pixel (`src/scene_depth.rs`) and at the cut. Its **peak**, the greatest summed intensity the search finds along it,
 sets the colour. The search takes each field's point nearest its origin on its stretch; then each
-field's stretch in 64 equal steps, ends included, however short the part mask or the cut leaves it;
+field's stretch in 64 equal steps, ends included, however short a surface or the cut leaves it;
 then 8 golden-section steps about the best sample, one of its stretch's steps either side; it stops
 once the sum is past the mid's window, where the colour no longer changes. It skips no sample. A
 skip bounded by each field's greatest law weight over `r²` was not conservative: the law's f32
@@ -685,7 +691,7 @@ instrument resolves: paired medians of +0.48, −0.71, −2.22 and +0.76 ms a fr
 frames, −0.12 ms their median (MEASURED, s14's glass frame at 4.5 s, 1920×1080, against the search
 that skipped). Each band's edge fades in density, never in thickness: its presence is a smoothstep
 in its held level, `log2` of the peak held to half an octave either side of its threshold, over one
-pixel's change of that held level, as the painting's edges fade.
+pixel's change of that held level.
 
 How wide that fade runs on screen is a local estimate, not a promise. For an isolated field of one
 strength in every direction, under parallel eye rays and with a peak no clip moves, the peak falls
@@ -695,7 +701,7 @@ and half an octave either side holds a whole pixel's change from `n ≥ 2√2/ln
 nearer, the level leaves the window within a pixel and the edge is harder. Holding the level
 narrows the fade as well: radial samples 4.1 and 3.1 px out differ by 0.807 octave, but by 0.5
 once held where the outer lies on the threshold (DERIVED). A field whose strength turns with
-direction, a support's edge, a front, the part mask, the cut or a shadow sets an edge the `1/d²`
+direction, a support's edge, a front, a surface, the cut or a shadow sets an edge the `1/d²`
 law does not describe, and the fade there follows that edge's own change across the pixel.
 
 The search never overstates: each sample is the sum where it lies, so a shadow it steps over
@@ -726,39 +732,31 @@ search still skipped samples by the bound above, which left 241 at 64 steps):
 | 96 equal steps a stretch | 150 |
 | 384 equal steps along the whole ray | 169 |
 
-Steps of a fixed length stair-step a band's edge wherever it crosses a short stretch (a clip of
-the part mask, a chord near a ball's rim): they cross it in one or two, read its ends alone and
+Steps of a fixed length stair-step a band's edge wherever it crosses a short stretch (a clip by
+a surface, a chord near a ball's rim): they cross it in one or two, read its ends alone and
 step over the lit sliver between shadows there. Colouring by thickness drew the same stairs
 (MEASURED, s14's glass frame at 7680×4320).
 
-The fields are also **painted** on the components' surfaces (a playtest fork,
-`.agents/scratch/playtest-forks/field-footprints.md`): a point takes the band of the summed
-intensity there, at opacity 0.6 (TUNED), its band edges a pixel wide, by the rule its
-component's role gives. A hard component (every role but crew) is painted where a field meets
-it: on a face turned to the field's origin, on the support, inside the front, within each
-texel's reach, its tolerance and 1 cm (TUNED), and within the field's longest recorded reach and
-that 1 cm, where the volume ends. A crew station, a witness (ADR-0040), is painted
-wherever its surface lies inside a field, the volume's own test, whichever way the face turns, so
-its far faces read the field it stands in. The hull glass and every surface no component claims
-are never painted. The glass, victim and outside frames and the victim's x-ray paint; the slice
-does not. Mechanism and entry points:
-`src/damage_cam/pen_cam/look.rs`, module doc. The calibration stays provisional until the
-scenarios re-recorded under the ball are seen (owner, 2026-10-23, night).
+A field is drawn as its volume alone and paints no surface it meets (settled, #619:
+`.agents/scratch/playtest-forks/field-footprints.md`): the components wear their state in colours that a
+band over them would cover. Mechanism and entry points: `src/damage_cam/pen_cam/fields.rs`, module doc.
+The calibration stays provisional until the scenarios re-recorded under the ball are seen (owner,
+2026-10-23, night).
 
-**Draw order.** Every x-ray view that draws the tank's body (the corner's glass frames, the kill
-cam's lesson, the victim's x-ray, the slice) draws the body, the main armour, external armour and
-detail, behind everything else. The scene, the components with their state fills and outlines, the
-round's own model and the fields' volume, is ordered by depth among itself: a component or the
-round in front of a field hides it, a field in front of either blends over it. The volume blends
-one colour a pixel, its strongest band's, over what lies behind it. The fields'
-painting lies on a component's own surface (its mesh's, its state fill's), so it is ordered as the
-component is. The round keeps its own materials and is drawn whole, in the slice too. The fields'
-depth pictures are drawn off screen, once per record and screen size, read only once their drawing
-has been submitted, and take no part in the order. Each layer is one surface deep. Every depth the
-order compares is the eye depth, one convention in both projections: the distance from the eye in
-perspective, the distance along the camera's forward in orthographic. The outside view (a damaged
-tank seen whole) keeps the body in front and the volume unbounded. The trail and the rings are
-outside the order. Mechanism and entry points: `src/damage_cam/pen_cam/look.rs`, module doc.
+**The tank, and the draw order.** Every view but a bounce's shows the struck tank as the tank viewer's
+damage model (`tank_viewer::DrawnAsMet`), the x-ray (X) on the live tank, the corner and the kill cam's
+lesson on a copy posed as the record says: the armour as glass, each component solid in its own colours as
+it stands at the moment. The slice's armour is cut by its plane, the cut face opaque, and what stands
+before the plane is left out. A bounce shows the tank as built, from
+outside. The components, the cut faces, the round's own model and a burst's pieces are ordered by depth;
+a field ends at the depth its view has drawn, so whatever solid stands in front of it hides it, and it
+is drawn before the armour's glass, which lies over it. The volume blends one colour a pixel, its strongest
+band's, over what lies behind it. The round is drawn whole, in the slice too. The fields' depth pictures are
+drawn off screen, once per record and screen size, read only once their drawing has been submitted, and take
+no part in the order. Every depth the order compares is the eye depth, one convention in both projections:
+the distance from the eye in perspective, the distance along the camera's forward in orthographic. The trail
+and the rings are outside the order. Mechanism and entry points: `src/damage_cam/pen_cam/stage.rs`, module
+doc.
 
 **Data.** The axis rule, `N` and the cone's emitted-HP-per-joule unit live in
 `assets/ballistics/spall_cone.ron`, parsed and validated while the app is built (ADR-0014: built from data, synchronously). A cone's ratio is
@@ -826,8 +824,8 @@ in. A round no body arms flies as a solid shot, bit for bit. The shipped burst r
 reference-mm (CLAIMED, unverified as 35 mm of plate at normal impact: L.Dv. 487, March 1943, page 487_21,
 which also states the restart) and burst 1.5 ms after the exit (DERIVED: the midpoint of the 1–2 ms
 that page gives the Bd.Z. 5127; it is the Pzgr. 39/1's and 39/43's fuze, and no time is found for
-the Pzgr. 39's own Bd.Z. 5103), so the burst lies 0.38 m past an exit at 250 m/s, 0.6 m at 400 m/s
-and 0.9 m at 600 m/s (DERIVED).
+the Pzgr. 39's own Bd.Z. 5103; the BR-365's MD-5 borrows both figures, no source giving its own), so
+the burst lies 0.38 m past an exit at 250 m/s, 0.6 m at 400 m/s and 0.9 m at 600 m/s (DERIVED).
 
 **The burst point.** The round bursts where the count runs out, in open air or a clear corridor,
 inside the tank or past it; the crew boxes the leg to there crosses take their line (§6). A delay
@@ -837,21 +835,21 @@ failed closed) bursts where it lies, at carried speed zero, when the delay's rem
 left at the speed the delay started at) runs out: the record times the burst then, and the march
 settles its doses in the tick the round stopped.
 
-**The parts and the ring.** A round's parts are DERIVED at load from its body (mass `m`, calibre
-`d`, its body steel's density from `materials.ron`) and its burst block (core mass `C`, its core
-substance's density `ρ_c` and speed constant `K`, the `burst` facts of the `materials.ron` row the
-block names, the base parts' mass `B`, the cavity's diameter `d_c`): the **cavity** is a cylinder
-of the core's volume `C / ρ_c` and diameter `d_c` just forward of the base parts; the **wall** is the steel annulus around it over its length, outer diameter `d`;
-the **nose** is the rest, `m − wall − B − C`. A burst gives a driven mass `M` the greatest sideways
+**The parts and the ring.** The core breaks up the steel round it; what lies ahead of the core
+flies on whole. A round's burst block states what lies ahead of the core, a solid nose or a nose
+fuze (its mass and width), what lies behind it (`B`), and the core (its mass `C`, its substance,
+whose `materials.ron` row gives the density `ρ_c` and the speed constant `K`). The **casing** is the
+rest of the round's mass, DERIVED at load. A burst gives a driven mass `M` the greatest sideways
 speed `v_s = K (M / C + ½)^−½` (`shape-law.md` §4), DERIVED per round and never authored, and the
-field's ratio is `λ = v_c / v_s`, `v_c` the carried speed.
+field's ratio is `λ = v_c / v_s`, `v_c` the carried speed. What lies behind the core is out of play
+from the burst on: no law here gives it a speed, a gap.
 
-- **Ring.** The wall is driven. The field is uniform per steradian over the band `θ_c ∓ h` of polar
+- **Ring.** The casing is driven. The field is uniform per steradian over the band `θ_c ∓ h` of polar
   angle from the flight axis, `θ_c = atan(1/λ)` (90° at rest: a flat band), its near edge held at
   the axis where `h > θ_c`; `h` is the band's half-width about its centre (`ring_half_width_deg`).
   The nose piece flies on from the burst point at the carried speed as the shell's round, inert:
-  its mass the derived nose's, its calibre and nose factor the round's, its drag re-derived, its
-  crew line rate the round's. It meets the world as any round's penetrator does (§3: the disc,
+  its mass and width its own, its nose factor the round's, its drag re-derived, its crew line rate
+  the round's. It meets the world as any round's penetrator does (§3: the disc,
   contact, the force law, its own line and its own spall cones). A ring that bursts at rest
   throws its band and nothing flies on.
 - **Retired: the ball.** The round less its core driven as one lobe under the ball law (§5,
@@ -860,22 +858,18 @@ field's ratio is `λ = v_c / v_s`, `v_c` the carried speed.
   cone alone (§5).
 
 Every plate exit reached before the burst throws its spall cone as a solid shot's does, and nothing
-of the round goes on past the burst but the nose piece. The shipped 8.8 cm Pzgr. 39 body and
-burst data are the fixture here; the construction law is generic: `assets/rounds/88mm_APHE_ring.round.ron` supplies mass 10.2 kg and calibre 88 mm
-(MEASURED in its provenance), core mass 0.113 kg and cavity diameter 35.3 mm (DERIVED there),
-and base mass 0.33 kg (Unknown, a declared proxy). Its material rows supply body density
-7800 kg/m³ (MEASURED), core density 1650 kg/m³ and speed constant 2680 m/s (DERIVED).
-The load-time construction law gives, DERIVED from those inputs:
+of the round goes on past the burst but the nose piece. The shipped rounds are the fixture here
+(each fact's source is in its file); the law is generic. DERIVED at load:
 
-| part | value |
-|---|---|
-| cavity | 68.48 cm³, 69.98 mm long |
-| wall | 2.786 kg |
-| nose (no source gives it: provisional) | 6.971 kg |
-| ring: `v_s`, `½ M v_s²` | 534.4 m/s, 397.7 kJ |
+| round | flies on | casing | `v_s` | `½ M v_s²` |
+|---|---|---|---|---|
+| 8.8 cm Pzgr. 39 | its solid nose, 4.1 kg | 4.34 kg | 314 m/s | 214 kJ |
+| BR-365 | its solid nose, 4.9 kg | 3.69 kg | 362 m/s | 242 kJ |
+| 8.8 cm Sprgr. L/4.5 | its fuze, 0.44 kg | 7.45 kg | 813 m/s | 2,463 kJ |
+| O-365K | its fuze, 0.37 kg | 7.63 kg | 748 m/s | 2,137 kJ |
 
 **The field.** The burst emits `H_B = u_B × E_wall` HP points, `E_wall = ½ M v_s²` the
-kinetic energy driven into its wall (`Burst::energy`, DERIVED at load). `u_B` is
+kinetic energy driven into its casing (`Burst::energy`, DERIVED at load). `u_B` is
 `burst.emitted_hp_per_joule` in `assets/ballistics/spall_cone.ron`, a provisional `Unit` of
 0.035 emitted HP per joule driven. Neither energy lost reaching the burst nor the cone's unit
 enters it. Its strength is `S = E_wall / q`, as for the cone the energy it carries over the
@@ -893,34 +887,19 @@ the field weights emit half, giving the current 0.035 emitted HP per source joul
 the former transport coefficient was 210, so `210 × ½ / 3000 = 0.035`. This is a game unit,
 not a claim that the wall emits more physical energy than it carries.
 
-That target calibrated the **retired ball**, which drove 214.8 kJ (DERIVED in the retained
-construction record). The unit then stayed fixed when the ring drove the current construction's
-397.7 kJ. DERIVED: its 13,920.84 emitted HP is 1.85 times the even-sphere target, an even-sphere
-crew knockout radius of `sqrt(13920.84 × 0.2 / (4π × 30)) = 2.72 m`. Keeping the unit preserves
-the chosen ring's game potency; it does not claim the ring was re-tuned to the old sphere target.
-
-MEASURED by `spall_cone::tests::the_shipped_emission_totals` (retired; in the tree at
-`98a55bd51`), the shipped ring emits 13,920.837891 HP (13,920.837333 HP in the earlier transport
-representation). The previously quoted 13,922 HP is an approximate derived figure, not the measured
-total; preserving behaviour takes precedence over tuning to that quotation. A thin unshadowed face
-`A` wholly inside the band has knockout radius `R = sqrt(H_B A b / (4π pool))`, `b = 4π p_Ω`, its
-brightness relative to a uniform sphere. DERIVED from the shipped construction above, with the 30 HP
-crew pool and 0.2 m² face (a module follows from its own authored pool and face):
+The unit was set on 214.8 kJ driven (DERIVED in the retained construction record); the Pzgr. 39's
+214 kJ emit 7,490 HP, that target within a hundredth (DERIVED). A thin unshadowed face `A` wholly
+inside the band has knockout radius `R = sqrt(H_B A b / (4π pool))`, `b = 4π p_Ω`, its brightness
+relative to a uniform sphere. DERIVED for the Pzgr. 39, with the 30 HP crew pool and 0.2 m² face (a
+module follows from its own authored pool and face):
 
 | field | where | `b` | crew (0.2 m²) |
 |---|---|---|---|
-| ring at rest | in the band, 80–100° | 5.76 | 6.52 m |
-| ring at 244.6 m/s | `λ` 0.458, band 55.4–75.4° | 6.33 | 6.84 m |
+| ring at rest | in the band, 80–100° | 5.76 | 4.78 m |
+| ring at 244.6 m/s | `λ` 0.779, band 42.1–62.1° | 7.30 | 5.39 m |
 
-The retained s13 measurement from the earlier field-unit conversion compared the ring alone:
-346.2932 versus 346.29324 HP deposited into `Ammo_R_0` (MEASURED in that scenario record,
-within f32 rounding). It is historical evidence for that conversion, not an asset-specific
-pass condition for the current law. The energy-law provenance is #116; the exit-material
-weighting provenance is #182.
-
-The carried speed in the second row is the recorded s1 fixture speed (MEASURED); the ratio,
-band and radius are DERIVED. The seed crew box's 0.2033 m² mean face (MEASURED from geometry)
-extends those radii by a factor `sqrt(0.2033 / 0.2) = 1.008` (DERIVED).
+Over a crew member's 0.34 m² (§6) those radii are `sqrt(0.34 / 0.2)` = 1.30 times as long
+(DERIVED).
 
 **The record.** The shot record carries the burst (`damage_cam::Burst`): when (the path reaching the
 burst point, its last leg timed at the speed the burst trigger counts it at, so a burst in flight
@@ -939,14 +918,16 @@ first field that dosed it, a plate cone's or the burst's, reaches it.
 
 **Scenarios** (`assets/dev/pen_cam/`, fixture data; each record's `shows` says what it shows).
 s13 flies s1's line with the burst round: the upper front plate arms the fuze, and the round bursts
-0.291 m past its exit at 194.29573 m/s, short of the driver's station. The record empties the HP
-pools of the driver, bow gunner, transmission and one right ammunition pool; the gunner, the
-commander, one left ammunition pool and the engine are reduced. The nose piece flies through the
-driver's station and the engine bulkhead and stops in the engine (MEASURED, from the record). s15
+0.291 m past its exit at 194.29572 m/s, in the compartment. The record empties the HP pools of the
+driver, bow gunner, gunner, transmission and nine stowed shells; the commander, the loader and
+another shell are reduced. The nose piece flies on past the driver's station and stops in the engine
+bulkhead (MEASURED, from the record). s15
 flies s6's line with the burst round: no body meets the arming threshold, so it stays a solid shot.
 s16 (`s16_side_burst`) is a moving burst from the side: the road wheel arms the fuze, the later
-wheel and near hull exits restart the delay, and the round bursts at 450.2049 m/s before the
-transmission, whose HP pool it empties and where the nose piece stops (MEASURED, from the record).
+wheel and near hull exits and that of the first stowed shell on its line restart the delay, and the
+round bursts at 441.21872 m/s over the hull floor. It empties the HP pools of the transmission, the
+bow gunner and ten stowed shells, and the nose piece stops in the far hull side (MEASURED, from the
+record).
 The library has no at-rest burst; the simulation and presentation class proofs cover that state
 separately (§3b).
 A measurement elsewhere in this document that names the shipped records and no scene was taken over
@@ -958,8 +939,8 @@ a bounce; the burst lies the carried speed times the delay past the exit; a roun
 where it rests after the remainder; a round no body arms, or without a burst block, flies as a
 solid shot. The ring's weights emit `S/2` at every `N` the data allows, `λ < 1` included; its
 directions lie in its band, centred `atan(1/λ)` off the axis, so the field leans forward with the
-carried speed. The nose piece flies on at the derived mass from a burst in flight, and nothing else
-does. The parts sum to the round, and a burst that leaves no nose is refused. The record and the
+carried speed. The nose piece flies on at its own mass and width from a burst in flight, and nothing
+else does. The parts sum to the round, and a burst that leaves no casing is refused. The record and the
 wire round-trip a burst.
 
 
@@ -968,18 +949,25 @@ wire round-trip a burst.
 Every component has its own **HP pool** in whole **HP points**. A crew station's is the one shared
 crew pool (30 HP, Unit, provisional, `assets/ballistics/box_classes.ron`), which a tank file
 cannot author: a crewman is one entity across tanks, and the pool has no relation to the size of
-the crew box. Every other pool is a plain integer authored by hand in the tank data (`hp` in
+the shape a round meets. Every other pool is a plain integer authored by hand in the tank data (`hp` in
 `<tank>.tank.ron`), tuned in play; no class rate or size rule derives it (owner, 2026-10-28, #104;
 a pool derived from class × volume is deferred to tank #2, if hand-authoring proves inconsistent).
 The field needs no such rule: a bigger box is a bigger target, crossed by more of a field's
-directions, so it takes more dose (§5). A crew box is person-sized, one shared size within a tank
-(the seed tank's 0.4 × 0.3 × 0.7 m, a 0.2033 m² mean face, MEASURED from its sim geometry), close to
-the 0.2 m² face the fields' knockout radii are quoted at (§5), and the pen cam's potency bands are
-read from it (§5, "Potency colour"). A spall cone doses it by the strength reaching it (§5); the
+directions, so it takes more dose (§5). A crew station's shape is the crew member at their
+work, posed (0.34 m² seen along an axis on both tanks, MEASURED from their sim geometry), and the pen cam's
+potency bands are read from it (§5, "Potency colour"). A spall cone doses it by the strength reaching it (§5); the
 **main penetrator transiting** a hard module deposits its retained work after outgoing debris;
 a carrier's first resisting contact also retains the carrier's kinetic energy. A bounce
 deposits the energy the round lost there, the motion pointed into the face, into the face it
 struck.
+
+A component may stand on more than one node where one of them moves apart from the rest: the sheet
+calls the further node `part_of` the component, and what a round does there is done to the one HP
+pool. The breech block is one: shut while a shell lies in the gun, open otherwise, on the server
+(`shooting::set_breech_blocks`), and a round meets it where it stands. A shot's record says how
+far back each barrel stood and which blocks stood open (`damage_cam::Stance`), and the pen cam's
+stage stands the tank so; the x-ray draws the live tank, as it stands by then. The shooter is told
+either only where the shot met it (`damage_cam::wire`, "Disclosure").
 
 **The energy dose** (issue 113, decided 2026-10-28, provisional; owner direction: keep it simple).
 A hard box's line dose is retained work. The core loses `½ m_c (v_in² − v_out²)` over a
@@ -1030,7 +1018,7 @@ Each mechanism has one balance knob whose name says what it converts:
 |---|---|---|
 | hard-pool line and bounce shock | `energy_dose.ron::joules_per_hp`, Unit 3000 J/HP | retained line joules or bounce loss / unit |
 | spall cone | `spall_cone.ron::cone_emitted_hp_per_joule`, Unit 0.00014666666666666666 HP/J | unit × lost joules × material strength ratio |
-| burst ring | `spall_cone.ron::burst.emitted_hp_per_joule`, Unit 0.035 HP/J | unit × driven wall joules |
+| burst ring | `spall_cone.ron::burst.emitted_hp_per_joule`, Unit 0.035 HP/J | unit × driven casing joules |
 
 The field units are DERIVED from the preserved transport coefficients and normalization (§5,
 §5a); the line unit's derivation is above. There are three because these are three mechanisms
@@ -1601,9 +1589,10 @@ powered actuator frame and passes the same generic spec admission.
 
 - **Ammunition** — each shell is modelled **individually** as a ballistic volume + HP. Firing
   **depletes** the stowage, so an emptier rack is a smaller target and less catastrophic (the real
-  "empty your ready rack" play). In the game's damage model, an emptied ammunition HP pool cooks
-  off and empties every crew HP pool. Fewer than two crew remain in action, so the one rule in §1a
-  labels the tank knocked out. Turret launch is triggered off
+  "empty your ready rack" play). In the game's damage model, a shell whose HP pool is
+  emptied is lost, and at one chance (`assets/damage/cookoff.ron`) it bursts, which empties every
+  crew HP pool. Fewer than two crew remain in action, so the one rule in §1a labels the tank knocked
+  out. Turret launch is triggered off
   `CookedOff` directly, not via `TankKnockedOut` (see §1a — KO is retired as a gameplay gate).
 - **Fire** — an **engine hit by a direct penetrator** (not fragments) has an ignition chance. Fire
   does **not spread**; it does range-per-tick damage to nearby crew/components and can be **put out**

@@ -1,4 +1,4 @@
-//! The LEAVE MATCH button, matchmaking mode's exit from a match: a root of the match screen on the
+//! The LEAVE MATCH button, the player's exit from a match: a root of the match screen on the
 //! action rung (`overlay::Overlay::MATCH_ACTIONS_Z`), shown while the Esc menu or reconnect overlay
 //! owns the scrim. A click sends [`LeaveMatch`]; `net::client` disconnects and drops the link.
 
@@ -151,7 +151,7 @@ mod tests {
             .query_filtered::<Entity, With<LeaveMatchButton>>()
             .single(world)
             .unwrap();
-        world.trigger(super::super::primary_click(button));
+        world.trigger(crate::tests::primary_click(button));
         assert_eq!(world.resource::<Messages<LeaveMatch>>().len(), 1);
     }
 }

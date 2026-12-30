@@ -14,9 +14,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use bevy::ui::DefaultUiCamera;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowRef};
 
-use super::look::{self, MaskNeed};
 use super::picture::{PictureDetail, detail_of};
 use super::stage::StageCamera;
 use super::timeline;
@@ -24,6 +23,7 @@ use super::{CornerRig, WorldViewer};
 use crate::damage_cam::ShotVerdict;
 use crate::overlay::Overlay;
 use crate::render_scale::{NativeResolution, RenderScale};
+use crate::view::PlayerView;
 
 const INSET_PX: f32 = 16.0;
 const WIDTH_FRACTION: f32 = 0.30;
@@ -200,6 +200,52 @@ pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
     commands.insert_resource(glyphs);
 }
 
+/// The physical size and scale factor of `camera`'s target this frame, read from the window or
+/// image `target` names as it stands now, as bevy's camera system will resolve them later in the
+/// frame: a window's physical size and scale factor, an image's size and the target's scale
+/// factor. The camera's own cached values lag a retarget or resize by a frame; they are read only
+/// for a texture-view or colourless target.
+fn target_now(
+    camera: &Camera,
+    target: &RenderTarget,
+    windows: &Query<&Window>,
+    primary: Option<Entity>,
+    images: &Assets<Image>,
+) -> Option<(UVec2, f32)> {
+    match target {
+        RenderTarget::Window(window) => {
+            let entity = match window {
+                WindowRef::Primary => primary?,
+                WindowRef::Entity(entity) => *entity,
+            };
+            let window = windows.get(entity).ok()?;
+            Some((window.physical_size(), window.resolution.scale_factor()))
+        }
+        RenderTarget::Image(image) => Some((images.get(&image.handle)?.size(), image.scale_factor)),
+        RenderTarget::TextureView(_) | RenderTarget::None { .. } => Some((
+            camera.physical_target_size()?,
+            camera.target_scaling_factor()?,
+        )),
+    }
+}
+
+/// The physical viewport size and scale factor `camera` renders at this frame
+/// ([`target_now`]): its viewport clamped to its target.
+fn viewport_now(
+    camera: &Camera,
+    target: &RenderTarget,
+    windows: &Query<&Window>,
+    primary: Option<Entity>,
+    images: &Assets<Image>,
+) -> Option<(UVec2, f32)> {
+    let (size, scale) = target_now(camera, target, windows, primary, images)?;
+    let size = camera
+        .viewport
+        .as_ref()
+        .map_or(size, |viewport| viewport.physical_size.min(size));
+    Some((size, scale))
+}
+
 /// The expanded corner's size (logical px) in a target of `window` (logical px): the target less
 /// the insets.
 fn expanded(window: Vec2) -> Vec2 {
@@ -207,16 +253,16 @@ fn expanded(window: Vec2) -> Vec2 {
 }
 
 /// The detail each view asks of the pictures ([`PictureDetail`]), from the camera that draws it,
-/// its target read as it stands this frame ([`look::target_now`]): the expanded corner's image in
+/// its target read as it stands this frame ([`target_now`]): the expanded corner's image in
 /// the default UI camera's target, sized as [`layout`] sizes it; the main pass of the camera a
-/// world-surface record is drawn on ([`WorldViewer`]) and of the x-ray's ([`MaskNeed`], so after
-/// the x-ray states it), each its viewport's physical size, at the render scale where its main
+/// world-surface record is drawn on ([`WorldViewer`]) and of the x-ray's, the player's
+/// ([`PlayerView`]), each its viewport's physical size, at the render scale where its main
 /// pass runs at it ([`RenderScale`]: no viewport, not [`NativeResolution`]). A camera not resolved
 /// leaves its view's detail as it stands.
 pub fn detail(
     ui: DefaultUiCamera,
     world: Query<Entity, With<WorldViewer>>,
-    xray: Res<MaskNeed>,
+    xray: Query<Entity, With<PlayerView>>,
     cameras: Query<(&Camera, &RenderTarget, Has<NativeResolution>)>,
     (windows, primary, images): (
         Query<&Window>,
@@ -229,14 +275,14 @@ pub fn detail(
     let primary = crate::state::primary_window(primary.single());
     let mut next = *detail;
     if let Some((camera, target, _)) = ui.get().and_then(|ui| cameras.get(ui).ok())
-        && let Some((full, scale)) = look::target_now(camera, target, &windows, primary, &images)
+        && let Some((full, scale)) = target_now(camera, target, &windows, primary, &images)
     {
         let corner = expanded(full.as_vec2() / scale) * scale;
         next.corner = Some(detail_of(corner.round().max(Vec2::ONE).as_uvec2()));
     }
     let main_pass = |viewer: Entity| {
         let (camera, target, native) = cameras.get(viewer).ok()?;
-        let (size, _) = look::viewport_now(camera, target, &windows, primary, &images)?;
+        let (size, _) = viewport_now(camera, target, &windows, primary, &images)?;
         let scaled = render_scale
             .as_deref()
             .filter(|_| camera.viewport.is_none() && !native)
@@ -246,7 +292,9 @@ pub fn detail(
     next.world = super::pending_viewer(world.single())
         .and_then(main_pass)
         .or(next.world);
-    next.xray = xray.0.and_then(main_pass).or(next.xray);
+    next.xray = super::pending_viewer(xray.single())
+        .and_then(main_pass)
+        .or(next.xray);
     detail.set_if_neq(next);
 }
 

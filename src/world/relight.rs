@@ -18,7 +18,7 @@ use crate::sky::{self, CubeMaps, Sky};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::terrain_blend::TerrainMaterial;
 use crate::terrain_grid::HeightGrid;
-use crate::terrain_shadow::{Baked, hand_over};
+use crate::terrain_shadow::{Baked, rebind};
 use crate::track::belt_draw::BeltMaterial;
 use crate::vfx::MarkMaterial;
 
@@ -127,35 +127,35 @@ fn lay(world: &mut World, sky: Sky, worked: Worked) {
         .bound(&mut world.resource_mut::<Assets<Image>>());
     world.insert_resource(shadow);
     // Every material that binds the terrain shadow and outlives a sky; the ponds are made anew.
-    hand_over::<TerrainMaterial>(world, |ground| {
+    rebind::<TerrainMaterial>(world, |ground| {
         let ground = &mut ground.extension;
         (&mut ground.terrain_shadow_field, &mut ground.terrain_shadow)
     });
-    hand_over::<ConstructionMaterial>(world, |wall| {
+    rebind::<ConstructionMaterial>(world, |wall| {
         let wall = &mut wall.extension;
         (&mut wall.terrain_shadow_field, &mut wall.terrain_shadow)
     });
-    hand_over::<GlassMaterial>(world, |pane| {
+    rebind::<GlassMaterial>(world, |pane| {
         let pane = &mut pane.extension;
         (&mut pane.terrain_shadow_field, &mut pane.terrain_shadow)
     });
-    hand_over::<CrumbMaterial>(world, |crumb| {
+    rebind::<CrumbMaterial>(world, |crumb| {
         let crumb = &mut crumb.extension;
         (&mut crumb.terrain_shadow_field, &mut crumb.terrain_shadow)
     });
-    hand_over::<TuftMaterial>(world, |tufts| {
+    rebind::<TuftMaterial>(world, |tufts| {
         let tufts = &mut tufts.extension;
         (&mut tufts.terrain_shadow_field, &mut tufts.terrain_shadow)
     });
-    hand_over::<TankSurfaceMaterial>(world, |plate| {
+    rebind::<TankSurfaceMaterial>(world, |plate| {
         let plate = &mut plate.extension;
         (&mut plate.terrain_shadow_field, &mut plate.terrain_shadow)
     });
-    hand_over::<BeltMaterial>(world, |belt| {
+    rebind::<BeltMaterial>(world, |belt| {
         let belt = &mut belt.extension;
         (&mut belt.terrain_shadow_field, &mut belt.terrain_shadow)
     });
-    hand_over::<MarkMaterial>(world, |mark| {
+    rebind::<MarkMaterial>(world, |mark| {
         let mark = &mut mark.base.extension;
         (&mut mark.terrain_shadow_field, &mut mark.terrain_shadow)
     });

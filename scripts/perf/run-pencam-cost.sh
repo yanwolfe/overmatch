@@ -18,8 +18,7 @@
 #                   (SPIKE_AUTO_FIRE: MG 20-50 s, main gun 60-75 s). PEN CAM CORNER All / Off.
 #   glass-on/off    offline target-fires: the target's main gun into the player's flank at
 #                   25/40/55 s. The x-ray on 65-95 s (OVERMATCH_XRAY, the scripted
-#                   preference: the live tank dressed in the look under the latest shot, the
-#                   full-viewport base look) / never on.
+#                   preference: the live tank as its damage model under the latest shot) / never on.
 #   killcam-on/off  offline target-kills: the target fires into the player's ammunition from 25 s
 #                   every 10 s until the knockout. KILL CAM On / Off. Reported twice: the whole
 #                   run (`killcam`: hit beat, lesson, killer beat) and the lesson alone

@@ -23,10 +23,11 @@ use std::any::TypeId;
 use std::collections::HashSet;
 
 use bevy::camera::RenderTarget;
-use bevy::camera::visibility::NoCpuCulling;
+use bevy::camera::visibility::{NoCpuCulling, VisibilityClass};
 use bevy::pbr::{
-    MeshInputUniform, MeshUniform, RenderGpuCulledEntities, RenderMeshInstanceFlags,
-    RenderMeshInstanceGpuQueues, RenderMeshInstances, collect_meshes_for_gpu_building,
+    MeshInputUniform, MeshUniform, RenderGpuCulledEntities, RenderMaterialInstances,
+    RenderMeshInstanceFlags, RenderMeshInstanceGpuQueues, RenderMeshInstances,
+    collect_meshes_for_gpu_building,
 };
 use bevy::prelude::*;
 use bevy::render::batching::gpu_preprocessing::BatchedInstanceBuffers;
@@ -37,6 +38,7 @@ use bevy::render::view::{ExtractedView, NoIndirectDrawing, RenderVisibleEntities
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 use super::gpu::Gpu;
+use crate::tank_viewer::{put_back, take_off};
 
 /// In front of the default camera (at the origin, looking down -Z).
 const IN_VIEW: Vec3 = Vec3::new(0.0, 0.0, -5.0);
@@ -499,6 +501,37 @@ fn mesh_removal_and_reinsertion_keep_instances_true() {
     lab.entity(cube).insert((Visibility::Inherited, mesh));
     lab.frame();
     assert!(lab.has_instance(cube));
+}
+
+/// A body of a tank that the Garage's section has cut and lets go again is drawn as it was: it finds its material, and is
+/// drawn once. Mutants: its mesh put back alone, its class kept while the mesh is off.
+#[test]
+fn a_mesh_put_back_finds_its_material() {
+    let mut lab = Lab::new();
+    let cube = lab.cube(IN_VIEW);
+    let has_material = |lab: &Lab| {
+        let render = lab.app.sub_app(RenderApp).world();
+        let worn = &render.resource::<RenderMaterialInstances>().instances;
+        worn.contains_key(&MainEntity::from(cube))
+    };
+    lab.settle("a visible cube", |lab| lab.has_instance(cube));
+    assert!(has_material(&lab));
+    for _ in 0..2 {
+        let world = lab.app.world_mut();
+        take_off(&mut world.commands().entity(cube));
+        world.flush();
+        lab.frame();
+        assert!(!lab.has_instance(cube) && !has_material(&lab));
+
+        let mesh = lab.mesh.clone();
+        let world = lab.app.world_mut();
+        put_back(&mut world.commands().entity(cube), mesh);
+        world.flush();
+        lab.frame();
+        assert!(lab.has_instance(cube) && has_material(&lab));
+        let classes = lab.app.world().get::<VisibilityClass>(cube);
+        assert_eq!(classes.map(|classes| classes.len()), Some(1));
+    }
 }
 
 /// `NoCpuCulling` toggled per mesh, and the frame's culling mode switched by the cameras

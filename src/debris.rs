@@ -94,6 +94,47 @@ impl PresentationClock {
     }
 }
 
+/// What the construction pieces and the tanks did in one tick's step, as this machine draws it: told
+/// once a step, as the [`PresentationClock`] enters it, whatever the frame rate. A step left out was
+/// not seen.
+#[cfg_attr(
+    not(feature = "audio"),
+    expect(dead_code, reason = "only the sound reads it")
+)]
+#[derive(Message, Clone, Debug)]
+pub(crate) struct StepShown {
+    /// The tick the step ends on.
+    pub(crate) tick: u32,
+    /// Every piece that moved in it; one not named here stood still.
+    pub(crate) moved: Vec<Moved>,
+    pub(crate) tanks: Vec<Drove>,
+}
+
+/// One tank's way through a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Drove {
+    pub(crate) tank: Entity,
+    pub(crate) from: Isometry3d,
+    pub(crate) to: Isometry3d,
+    /// Its speed at the start and at the end, m/s.
+    pub(crate) mps: [f32; 2],
+}
+
+/// One piece's way through a step. A pose is its body's: the origin is the centre of mass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Moved {
+    pub(crate) piece: Entity,
+    pub(crate) from: Isometry3d,
+    pub(crate) to: Isometry3d,
+}
+
+impl Moved {
+    /// `None` for a piece that stood still.
+    pub(crate) fn of(piece: Entity, from: Isometry3d, to: Isometry3d) -> Option<Self> {
+        (from != to).then_some(Self { piece, from, to })
+    }
+}
+
 /// A piece body under the rule. A piece spawns dynamic with it, at its whole strength.
 #[derive(Component, Clone, Copy, Debug)]
 #[require(press::Strength)]

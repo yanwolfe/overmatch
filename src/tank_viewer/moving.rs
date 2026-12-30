@@ -2,7 +2,7 @@
 //! engine at a button, and one shot.
 //!
 //! Where the turret, the gun and its barrel turn and slide is the sheet's. All else rides on the joints that
-//! `<tank>.inside.ron` writes ([`Moving`]). A hidden tank stands at rest, as what shows in its place does.
+//! `<tank>.inside.ron` writes ([`Moving`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -159,18 +159,14 @@ pub(super) struct Moving {
 
 impl Moving {
     /// Refuses what does not fit the tank's own `model` and the `drawing` of its inside. A node of the
-    /// drawing that draws nothing and is none of `places` is a joint: the model's own, or one the file tells of.
+    /// drawing that draws nothing is a joint: the model's own, or one the file tells of.
     pub(super) fn read(
         file: MovingFile,
         model: &gltf::Document,
         drawing: &gltf::Document,
-        places: &HashMap<String, usize>,
     ) -> Result<Self, String> {
         let (outside, inside) = (inside::places(model), inside::places(drawing));
-        let told = |name: &str| {
-            let of_the_file = file.joints.0.contains_key(name);
-            of_the_file || outside.contains_key(name) || places.contains_key(name)
-        };
+        let told = |name: &str| file.joints.0.contains_key(name) || outside.contains_key(name);
         let mut bare = (drawing.nodes().filter(|node| node.mesh().is_none()))
             .map(|node| node.name().unwrap_or_default());
         if let Some(node) = bare.find(|name| !told(name)) {
@@ -424,7 +420,8 @@ fn travel(kind: &Kind, servo: &str) -> Option<(f32, f32)> {
     Some((min.to_degrees(), max.to_degrees()))
 }
 
-/// Give the turret, the gun and its barrel their joints as the tank's own drawing lands.
+/// Give the turret, the gun, its barrel and its breech block their joints as the tank's own drawing
+/// lands.
 fn bind(
     ready: On<WorldInstanceReady>,
     scenes: Res<WorldInstanceSpawner>,
@@ -435,7 +432,7 @@ fn bind(
     let Ok(kind) = tanks.get(ready.entity) else {
         return; // A scene that stands elsewhere.
     };
-    let (gunner, barrel) = (gunner(kind), kind.sheet().main_gun().barrel.as_ref());
+    let (gunner, gun) = (gunner(kind), kind.sheet().main_gun());
     for entity in scenes.iter_instance_entities(ready.instance_id) {
         let Ok((name, &rest)) = nodes.get(entity) else {
             continue; // A mesh.
@@ -448,10 +445,15 @@ fn bind(
         let joint = match name.as_str() {
             name if name == gunner.yaw => servo(Driver::Traverse),
             name if name == gunner.pitch => servo(Driver::Elevation),
-            name if barrel.is_some_and(|barrel| barrel == name) => Joint::of(
+            name if gun.barrel.as_ref().is_some_and(|barrel| barrel == name) => Joint::of(
                 rest,
                 Way::Slides(Axis(Dir3::Z), vec![(Driver::Recoil, 1.0)]),
             ),
+            name if gun.block().is_some_and(|block| block.node == name) => {
+                let opens = gun.block().expect("this arm's").opens.0;
+                let (way, far) = Dir3::new_and_length(opens).expect("a block's way open is one");
+                Joint::of(rest, Way::Slides(Axis(way), vec![(Driver::Breech, far)]))
+            }
             _ => continue,
         };
         commands.entity(entity).insert(joint);
@@ -460,17 +462,14 @@ fn bind(
 
 fn pass(
     time: Res<Time>,
-    tanks: Query<(&Kind, &Visibility, Has<Hung>), With<Viewed>>,
+    tanks: Query<(&Kind, Has<Hung>), With<Viewed>>,
     insides: Res<Insides>,
     mut motion: ResMut<Motion>,
     mut opening: ResMut<Opening>,
 ) {
-    let Some((kind, visibility, is_hung)) = tanks.iter().next() else {
+    let Some((kind, is_hung)) = tanks.iter().next() else {
         return; // It has just gone.
     };
-    if *visibility == Visibility::Hidden {
-        return;
-    }
     let moving = &insides.of(kind).moving;
     motion.pass(time.delta_secs(), kind, moving, is_hung);
     let ajar = motion.hatches || motion.stance.lids.values().any(|&lid| lid > 0.0);
@@ -479,14 +478,8 @@ fn pass(
     }
 }
 
-fn stand(
-    motion: Res<Motion>,
-    tanks: Query<&Visibility, (With<Viewed>, Without<Joint>)>,
-    mut joints: Query<(&Joint, &mut Transform, &mut Visibility)>,
-) {
-    let rest = Stance::default();
-    let hidden = tanks.iter().any(|tank| *tank == Visibility::Hidden);
-    let stance = if hidden { &rest } else { &motion.stance };
+fn stand(motion: Res<Motion>, mut joints: Query<(&Joint, &mut Transform, &mut Visibility)>) {
+    let stance = &motion.stance;
     for (joint, mut stands, mut visibility) in &mut joints {
         stands.set_if_neq(joint.at(stance));
         if let Some(lid) = &joint.follows.off {
@@ -536,21 +529,20 @@ mod tests {
 
     /// A joint of the drawing that neither the tank's own model has nor the file tells of stops the start: one
     /// renamed in the model alone would leave what hangs on it standing still as the turret turns. Fixtures.
-    /// Mutants: a bare node let through, a place taken for a joint, a joint of the file nobody drew.
+    /// Mutants: a bare node let through, a joint of the file nobody drew.
     #[test]
     fn a_joint_nobody_knows_is_refused() {
-        let document = |names: [&str; 3]| {
+        let document = |names: [&str; 2]| {
             let nodes = names
                 .map(|name| format!(r#"{{"name":"{name}"}}"#))
                 .join(",");
-            let scenes = r#"[{"nodes":[0,1,2]}]"#;
+            let scenes = r#"[{"nodes":[0,1]}]"#;
             let json =
                 format!(r#"{{"asset":{{"version":"2.0"}},"scenes":{scenes},"nodes":[{nodes}]}}"#);
             gltf::Gltf::from_slice(json.as_bytes()).unwrap().document
         };
-        let model = document(["Hull", "Turret", "Hatch"]);
-        let drawing = document(["Turret", "Place", "Crank"]);
-        let places = HashMap::from([("Place".to_owned(), 0)]);
+        let model = document(["Hull", "Turret"]);
+        let drawing = document(["Turret", "Crank"]);
         let read = |joints: &[&str]| {
             let still = |joint: &&str| format!("{joint:?}: (moves: Stays, takes: [], off: None)");
             let joints = joints.iter().map(still).collect::<Vec<_>>().join(", ");
@@ -558,7 +550,7 @@ mod tests {
             let file =
                 format!("(joints: {{{joints}}}, lids: (heights: [0.0], free: {{}}), shot: {shot})");
             let file = ron::de::from_str(&file).expect("a file of the right shape");
-            Moving::read(file, &model, &drawing, &places).err()
+            Moving::read(file, &model, &drawing).err()
         };
         assert_eq!(read(&["Crank"]), None);
         for (joints, faulty) in [

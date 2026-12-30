@@ -6,8 +6,9 @@
 //! # Vocabulary
 //!
 //! No name rides the wire. [`ShotVocabulary`] maps every name a record holds (vehicle, servo,
-//! volume — armour, external armour and component alike —, weapon, round) to an index, and holds
-//! the shapes the client rebuilds each ray's direction from: the spall cone's and the burst's.
+//! recoiling barrel, breech block, volume — armour, external armour and component alike —, weapon,
+//! round) to an index, and holds the shapes the client rebuilds each ray's direction from: the
+//! spall cone's and the burst's.
 //! Both ends build it from data: each vehicle's tank file and sim artifact, the round registry, the
 //! cone shape and the burst fields. What a
 //! component is (role, HP pool, function) and an armour volume's class are read from the vocabulary
@@ -29,6 +30,7 @@
 //! | time from contact | `i32` µs | 0.5 µs plus half an f32 ulp of the time |
 //! | unit direction | octahedral, two `u16` | [`DIRECTION_BOUND`] (6.5e-5 rad) |
 //! | servo angle | `u16` of a full turn | 0.0028°, read back in (−180°, 180°] |
+//! | barrel's recoil | `u16` mm | 0.5 mm |
 //! | hull rotation | quaternion, four `i16`; refused unless unit within [`ROTATION_SLACK`] | [`ROTATION_BOUND`] (6.2e-5 rad) |
 //! | field reach | `u16` mm, `u16::MAX` marking a `u32` in the cone's overflow list | 0.5 mm |
 //! | a ray's end | the cone's origin plus its direction times its reach | [`end_bound`]: 1.4 mm plus 1.8e-4 of the reach |
@@ -53,9 +55,12 @@
 //! The shooter's projection holds no component this shot's doses do not name: an unreached
 //! component draws as neutral layout from tank data, so no HP of it, and nothing that depends on
 //! it, leaves the authority toward the shooter. A reached component carries what its pool held at
-//! the shot and what it lost, the record of what the shot found. The victim gets its own tank's
-//! full record. A combatant in both roles gets one message, the victim's: its own round struck
-//! it, once that round has cleared its source's box, or a round fired by one life struck its next.
+//! the shot and what it lost, the record of what the shot found. How a gun stood tells whether it
+//! has just fired and whether a shell lies in it, so a barrel's recoil is kept only where the shot
+//! met a volume the barrel carries, and an open breech block only where it met the block's
+//! component; any other stands at battery, shut. The victim gets its own tank's full record. A
+//! combatant in both roles gets one message, the victim's: its own round struck it, once that round
+//! has cleared its source's box, or a round fired by one life struck its next.
 //! Nobody else gets anything. No record says that its shot knocked the tank out: the tank's own
 //! player reads that from [`crate::damage::KnockoutHit`], which names the record.
 //!
@@ -104,9 +109,10 @@ use super::recorder::RecordedShot;
 use super::{
     BoxDose, Burst, ComponentState, Consequence, ConsequenceState, Fragment, FragmentHit, Impact,
     PathPoint, PenetrationReport, Plate, PlateClass, Projectile, Ricochet, Role, RoundEnd,
-    ShotVerdict, SpallCone,
+    ShotVerdict, SpallCone, Stance,
 };
 use crate::bake::TankGeometry;
+use crate::ballistics::box_classes::BoxClasses;
 use crate::ballistics::spall_cone::{
     BALL_EXPONENT, BurstFields, ConeShape, FieldDescriptor, FieldLaw, Spread,
 };
@@ -114,6 +120,7 @@ use crate::damage::FunctionRole;
 use crate::fingerprint::{FNV_OFFSET_BASIS, fingerprint_field, fnv1a_64};
 use crate::rounds::RoundRegistry;
 use crate::spec::{TankSpec, VolumeSpec};
+use crate::tank::stowed::shell_name;
 use crate::{CombatantId, CombatantLife, ShotId};
 
 /// The largest angle (rad) between a unit direction and its octahedral decode. DERIVED: rounding
@@ -184,13 +191,19 @@ enum VolumeWord {
     },
 }
 
-/// One vehicle's names: servos, and every ballistic volume by the name a record gives it.
+/// One vehicle's names: servos, recoiling barrels, breech blocks, and every ballistic volume and
+/// stowed shell by the name a record gives it.
 #[derive(Clone, Debug)]
 struct VehicleWords {
     name: String,
     servos: Vec<String>,
+    barrels: Vec<String>,
+    blocks: Vec<String>,
     /// Name-sorted.
     volumes: Vec<(String, VolumeWord)>,
+    /// The volumes that move with each barrel and block. Not in the fingerprint: only the authority
+    /// reads them ([`shooter_view`]).
+    carried: BTreeMap<String, Vec<u16>>,
 }
 
 impl VehicleWords {
@@ -200,9 +213,15 @@ impl VehicleWords {
     /// `node/substance#k`, in substance order, as spawn hangs them.
     fn new(name: String, geometry: &TankGeometry, spec: &TankSpec) -> Self {
         let mut volumes = Vec::new();
+        // Each volume's name beside a node it stands on.
+        let mut standing = Vec::new();
         for &index in &geometry.ballistic_volumes {
             let node = &geometry.nodes[index];
             let facets = spec.volumes.get(&node.name);
+            if let Some(VolumeSpec::PartOf(whole)) = facets {
+                standing.push((index, whole.clone()));
+                continue; // A record names the component it is more of.
+            }
             let groups = node.substance_groups();
             let class = if matches!(facets, Some(VolumeSpec::External)) {
                 PlateClass::External
@@ -214,10 +233,9 @@ impl VehicleWords {
                     .iter()
                     .flat_map(|(substance, primitives)| primitives.iter().map(move |_| *substance));
                 for (place, substance) in shards.enumerate() {
-                    volumes.push((
-                        format!("{}/{substance}#{place}", node.name),
-                        VolumeWord::Armour(class),
-                    ));
+                    let shard = format!("{}/{substance}#{place}", node.name);
+                    standing.push((index, shard.clone()));
+                    volumes.push((shard, VolumeWord::Armour(class)));
                 }
                 continue;
             }
@@ -225,8 +243,6 @@ impl VehicleWords {
                 Some(component) => VolumeWord::Component {
                     role: if component.crew.is_some() {
                         Role::Crew
-                    } else if component.ammo {
-                        Role::Ammo
                     } else if component.function.map(|function| function.role)
                         == Some(FunctionRole::Engine)
                     {
@@ -241,15 +257,46 @@ impl VehicleWords {
                 },
                 None => VolumeWord::Armour(class),
             };
+            standing.push((index, node.name.clone()));
             volumes.push((node.name.clone(), word));
+        }
+        for place in 0..spec.racks().map_or(0, |(_, places)| places.len()) {
+            let shell = VolumeWord::Component {
+                role: Role::Ammo,
+                count: BoxClasses::shipped().shell_hp(),
+                function: None,
+            };
+            volumes.push((shell_name(place), shell));
         }
         volumes.sort_by(|a, b| a.0.cmp(&b.0));
         let mut servos: Vec<String> = spec.servos.keys().cloned().collect();
         servos.sort();
+        let mut barrels: Vec<String> = spec.barrels().cloned().collect();
+        barrels.sort();
+        let mut blocks: Vec<String> = spec.blocks().map(|block| block.node.clone()).collect();
+        blocks.sort();
+        let carried = |part: &String| {
+            let part_at = geometry.by_name[part];
+            let on_it = |(node, _): &&(usize, String)| {
+                std::iter::successors(Some(*node), |&at| geometry.nodes[at].parent)
+                    .any(|at| at == part_at)
+            };
+            let volume = |name: &String| {
+                let at = volumes.binary_search_by(|(known, _)| known.cmp(name));
+                let at = at.expect("every standing volume was put among the volumes");
+                u16::try_from(at).expect("a tank's volumes fit the wire's u16")
+            };
+            let names = standing.iter().filter(on_it).map(|(_, name)| volume(name));
+            (part.clone(), names.collect())
+        };
+        let carried = barrels.iter().chain(&blocks).map(carried).collect();
         Self {
             name,
             servos,
+            barrels,
+            blocks,
             volumes,
+            carried,
         }
     }
 
@@ -407,6 +454,12 @@ impl ShotVocabulary {
             hash = fingerprint_field(hash, b"vehicle", vehicle.name.as_bytes());
             for servo in &vehicle.servos {
                 hash = fingerprint_field(hash, b"servo", servo.as_bytes());
+            }
+            for barrel in &vehicle.barrels {
+                hash = fingerprint_field(hash, b"barrel", barrel.as_bytes());
+            }
+            for block in &vehicle.blocks {
+                hash = fingerprint_field(hash, b"block", block.as_bytes());
             }
             for (name, word) in &vehicle.volumes {
                 hash = fingerprint_field(hash, b"volume", name.as_bytes());
@@ -693,6 +746,11 @@ struct Record {
     weapon: u16,
     /// Every servo of the vehicle, in the vocabulary's order.
     servos: Vec<Turn>,
+    /// How far back from battery each recoiling barrel of the vehicle stood (mm), in the
+    /// vocabulary's order.
+    recoils: Vec<u16>,
+    /// Whether each breech block of the vehicle stood open, in the vocabulary's order.
+    blocks: Vec<bool>,
     origin: Mm,
     muzzle: Option<Mm>,
     caliber_mm: f32,
@@ -825,7 +883,7 @@ impl ShooterReplay {
         vocabulary: &ShotVocabulary,
         report: &PenetrationReport,
     ) -> Result<Self, CodecError> {
-        let record = shooter_view(&encode(vocabulary, report)?);
+        let record = shooter_view(vocabulary, &encode(vocabulary, report)?)?;
         let report = decode(vocabulary, &record)?;
         Ok(Self { record, report })
     }
@@ -862,6 +920,8 @@ impl ShooterReplay {
 #[derive(Clone, Debug)]
 pub(crate) struct BuiltExplanation {
     full: ShotExplanation,
+    /// The shooter's record ([`shooter_view`]).
+    shooter: Record,
 }
 
 impl BuiltExplanation {
@@ -887,7 +947,9 @@ impl BuiltExplanation {
                 })
             })
             .transpose()?;
+        let record = encode(vocabulary, &recorded.report)?;
         Ok(Self {
+            shooter: shooter_view(vocabulary, &record)?,
             full: ShotExplanation {
                 shot,
                 encounter: recorded.encounter,
@@ -897,7 +959,7 @@ impl BuiltExplanation {
                 outcome: recorded.outcome,
                 audience: Audience::Victim,
                 hull,
-                record: encode(vocabulary, &recorded.report)?,
+                record,
             },
         })
     }
@@ -914,7 +976,7 @@ impl BuiltExplanation {
                 shooter,
                 ShotExplanation {
                     audience: Audience::Shooter,
-                    record: shooter_view(&self.full.record),
+                    record: self.shooter.clone(),
                     ..self.full.clone()
                 },
             ));
@@ -923,16 +985,29 @@ impl BuiltExplanation {
     }
 }
 
-/// `record` without a component its doses do not name.
-fn shooter_view(record: &Record) -> Record {
+/// `record` without a component its doses do not name, and with each part of a gun whose volumes
+/// the shot did not meet at rest (module doc, "Disclosure").
+fn shooter_view(vocabulary: &ShotVocabulary, record: &Record) -> Result<Record, CodecError> {
+    let vehicle = vocabulary.vehicle_at(record.vehicle)?;
+    let is_dosed = |volume: u16| record.doses.iter().any(|dose| dose.volume == volume);
+    let is_met = |volume: u16| {
+        is_dosed(volume)
+            || record.plates.iter().any(|plate| plate.volume == volume)
+            || record.bounces.iter().any(|bounce| bounce.volume == volume)
+            || matches!(record.end, WireEnd::Rest(Some(at)) if at == volume)
+    };
+    let is_kept = |part: &String| vehicle.carried[part].iter().any(|&volume| is_met(volume));
     let mut view = record.clone();
-    view.components.retain(|component| {
-        record
-            .doses
-            .iter()
-            .any(|dose| dose.volume == component.volume)
-    });
-    view
+    (view.components).retain(|component| is_dosed(component.volume));
+    for (barrel, back) in vehicle.barrels.iter().zip(&mut view.recoils) {
+        if !is_kept(barrel) {
+            *back = 0;
+        }
+    }
+    for (block, is_open) in vehicle.blocks.iter().zip(&mut view.blocks) {
+        *is_open &= is_kept(block);
+    }
+    Ok(view)
 }
 
 impl ShotExplanation {
@@ -969,17 +1044,34 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
     };
     let vehicle_index = vocabulary.vehicle(name)?;
     let vehicle = vocabulary.vehicle_at(vehicle_index)?;
-    for name in report.servo_deg.keys() {
+    let stance = &report.stance;
+    for name in stance.servo_deg.keys() {
         ShotVocabulary::named(&vehicle.servos, name, "servo")?;
+    }
+    for name in stance.recoil_m.keys() {
+        ShotVocabulary::named(&vehicle.barrels, name, "barrel")?;
+    }
+    for name in &stance.open_blocks {
+        ShotVocabulary::named(&vehicle.blocks, name, "breech block")?;
     }
     let servos = vehicle
         .servos
         .iter()
         .map(|name| {
-            let angle = report.servo_deg.get(name).ok_or_else(|| CodecError::Malformed(format!(
+            let angle = stance.servo_deg.get(name).ok_or_else(|| CodecError::Malformed(format!(
                 "servo {name:?} is missing: record every declared servo angle; synthetic rest poses are local only"
             )))?;
             Turn::of_degrees(*angle)
+        })
+        .collect::<Result<_, _>>()?;
+    let recoils = (vehicle.barrels.iter())
+        .map(|name| {
+            let back = stance.recoil_m.get(name).copied();
+            back.and_then(millimetres).and_then(|mm| u16::try_from(mm).ok()).ok_or_else(|| {
+                CodecError::Malformed(format!(
+                    "barrel {name:?} stands back {back:?} m: record every declared one within u16 mm"
+                ))
+            })
         })
         .collect::<Result<_, _>>()?;
     let plates = report
@@ -1105,6 +1197,10 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
             "projectile.name",
         )?,
         servos,
+        recoils,
+        blocks: (vehicle.blocks.iter())
+            .map(|name| stance.open_blocks.contains(name))
+            .collect(),
         origin: Mm::of(report.origin)?,
         muzzle: report.muzzle.map(Mm::of).transpose()?,
         caliber_mm: report.projectile.caliber_mm,
@@ -1313,11 +1409,24 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
     if record.servos.len() != vehicle.servos.len() {
         return refuse("the servo count is not the vehicle's");
     }
+    if record.recoils.len() != vehicle.barrels.len() {
+        return refuse("the barrel count is not the vehicle's");
+    }
+    if record.blocks.len() != vehicle.blocks.len() {
+        return refuse("the breech block count is not the vehicle's");
+    }
     let servo_deg: BTreeMap<String, f32> = vehicle
         .servos
         .iter()
         .zip(&record.servos)
         .map(|(name, turn)| (name.clone(), turn.degrees()))
+        .collect();
+    let recoil_m = (vehicle.barrels.iter().zip(&record.recoils))
+        .map(|(name, &back)| (name.clone(), f32::from(back) / 1000.0))
+        .collect();
+    let open_blocks = (vehicle.blocks.iter().zip(&record.blocks))
+        .filter(|(_, open)| **open)
+        .map(|(name, _)| name.clone())
         .collect();
     let name = |index: u16| vehicle.volume_at(index).map(|(name, _)| name.clone());
     let plates = record
@@ -1434,7 +1543,11 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
     let report = PenetrationReport {
         synthetic: false,
         vehicle: Some(vehicle.name.clone()),
-        servo_deg,
+        stance: Stance {
+            servo_deg,
+            recoil_m,
+            open_blocks,
+        },
         round: ShotVocabulary::name_at(&vocabulary.rounds, record.round, "round")?.to_owned(),
         shooter: None,
         origin: record.origin.point(),

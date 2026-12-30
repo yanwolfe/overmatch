@@ -2,6 +2,8 @@
 
 Subject: the game's visual effects only; nothing here changes game state (ADR-0014) or grows with distance (ADR-0023). By `effects`, 2026-12-28. The look is settled (`tmp/art/effects/index.html`); this says how it gets in. READ means read in a source, not run. Brought up to what was built on 2026-12-29.
 
+**Since then:** size, the lumps, the shade and the earth's film are as `landing-size.md` says; what is said of them here is how they landed first.
+
 **Answer.**
 1. One module, `src/vfx/blast.rs`, with one door: *this contact, here, this much energy, this ground, now*. Everything drawn follows from the time since. Guns and hits later add a kind of blast and a film, no second way in.
 2. It takes with it every layer of today's earth splash except the scar: 30 data rows and about 230 lines. The solid shot's strike on earth comes along, as the same earth without fire (decided by `overmatch`, 2026-12-28).
@@ -25,7 +27,7 @@ In `src/vfx/impact.rs`: `spawn_burst_flash`; in `spawn_big_splash` the ejecta, t
 - `Blaster::throw(&Contact, dice)`: place, normal, arriving velocity and energy, blast energy, the ground's colour, damp share and share lifted. A `ShellBurst` throws its flash by itself.
 - `throw` draws the event's own dice, works out where each clod lands, and notes the time. After that nothing is written: each picture asks the data and the age. No entity per puff, no ageing system.
 - 16 live at once (`Resolution`), the oldest goes first. A new world empties the ring, as `reconstruct_world` does.
-- Hidden inside: the film, the clods, the flash's glow, its splinters and one short light, the shade under the cloud, both passes. **Not in this landing:** ripples on water, bent grass and the shimmer of hot air. They come with the guns.
+- Hidden inside: the film, the clods, the flash's glow, its splinters and one short light, the shade under the cloud, both passes. **Not in this landing:** ripples on water, bent grass and the shimmer of hot air (#621).
 
 ## 3. The volume as a shipped file
 - Made once by `scripts/vfx/cloud/` (the page's own simulation in a browser, then a packer in Python). A graphics card's arithmetic differs from card to card, so the committed file is the truth, not the run. The stamp names the browser's version, its flags and the card.

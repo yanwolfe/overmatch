@@ -17,10 +17,11 @@ use firewheel::dsp::distance_attenuation::{DistanceAttenuation, DistanceModel};
 use firewheel::nodes::convolution::{ConvolutionNode, ConvolutionNodeConfig};
 use firewheel::nodes::svf::{DEFAULT_Q, SvfStereoNode as Filter};
 
+use super::breaking::beds::BedsNode;
 use super::clips::Clips;
 use super::ear::{Ear, Ringing};
 use super::engine::synth::EngineNode;
-use super::mix::{Seat, mix};
+use super::mix::{BySeat, Seat, mix};
 use super::output::RATE;
 use super::rounding::RoundingNode;
 use super::tracks::synth::TracksNode;
@@ -38,7 +39,8 @@ pub(super) struct Hand;
 /// The layers, each in one line: its name, how many of it sound at once, and its place in a [`Seat`].
 macro_rules! layers {
     ($($(#[$doc:meta])* $layer:ident: $voices:literal, $seat:ident;)+) => {
-        /// One sound that plays once: a piece of a gun's, of the loader's work, or of a gear's.
+        /// One sound that plays once: a piece of a gun's, of the loader's work, of a gear's, or of
+        /// what breaks.
         #[derive(PoolLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub(super) enum Layer {
             $($(#[$doc])* $layer,)+
@@ -93,6 +95,8 @@ layers! {
     Loader: 8, loader;
     /// The turret's gearing.
     Knock: 4, knock;
+    /// What breaks: a wall coming down has more to it than these, and the quietest gives way.
+    Breaking: 16, breaking;
 }
 
 /// What a seat lets through of one sound: dB, and the highest note in Hz.
@@ -124,7 +128,7 @@ const _: () = {
     );
 };
 /// Past hearing: everything is let through.
-const OPEN_HZ: f32 = 20_000.0;
+pub(super) const OPEN_HZ: f32 = 20_000.0;
 
 /// The nodes that move while the game runs.
 #[derive(Resource)]
@@ -137,6 +141,8 @@ pub(super) struct Desk {
     pub(super) tracks: [Entity; 4],
     /// Of the player's turret: what drives it with its teeth, and its ring.
     pub(super) turret: [Entity; 2],
+    /// Where the beds of what breaks go in.
+    pub(super) breaking: Entity,
     room: Entity,
     /// What the ear leaves of the world and of the guns, and the filter over both.
     world: Entity,
@@ -200,6 +206,7 @@ pub(super) fn plugin(app: &mut App) {
         .register_node::<EngineNode>()
         .register_node::<TracksNode>()
         .register_node::<TurretNode>()
+        .register_node::<BedsNode>()
         .register_simple_node::<RoundingNode>()
         .add_systems(Startup, build)
         .add_systems(
@@ -217,6 +224,7 @@ pub(super) fn plugin(app: &mut App) {
             (
                 hurt.run_if(resource_changed::<Ear>.or_else(state_changed::<AppState>)),
                 sit,
+                lose,
                 place,
             ),
         );
@@ -327,6 +335,11 @@ fn build(mut commands: Commands) {
     // What a wheel strikes, the hull rings with.
     commands.entity(bumps).connect(room);
 
+    let (shelf_db, shelf_hz) = mix.breaking.low_shelf.0;
+    let shelf = Filter::from_lowshelf(shelf_hz.0, Volume::Decibels(shelf_db.0), DEFAULT_Q);
+    let breaking = commands.spawn(shelf).id();
+    commands.entity(breaking).connect(world);
+
     let mut rounded = |ceiling| {
         let node = commands.spawn(RoundingNode::under(ceiling)).id();
         commands.entity(node).connect(gun);
@@ -345,6 +358,7 @@ fn build(mut commands: Commands) {
                 commands.entity(filter).connect(gun)
             }
             Layer::GearChange | Layer::Knock => commands.entity(filter).connect(world),
+            Layer::Breaking => commands.entity(filter).connect(breaking),
             Layer::Loader => commands.entity(filter).connect(world).connect(room),
             Layer::RunOut | Layer::Breech | Layer::Case => {
                 commands.entity(filter).connect(gun).connect(room)
@@ -368,6 +382,7 @@ fn build(mut commands: Commands) {
         engines,
         tracks,
         turret,
+        breaking,
         room,
         world,
         gun,
@@ -448,6 +463,61 @@ fn sit(view: Res<SightMode>, mut sounding: Query<&mut SpatialBasicNode, With<Own
     }
 }
 
+/// On the effects of a sound that loses by its own [`BySeat`], besides so many dB and what lies over
+/// so many Hz.
+#[derive(Component, Clone, Copy)]
+struct Loses(BySeat, f32, f32);
+
+impl Loses {
+    fn volume(&self, view: SightMode) -> Volume {
+        Volume::Decibels(self.0.of(view).0 + self.1)
+    }
+
+    fn lets_hz(&self, view: SightMode) -> f32 {
+        self.0.of(view).1.min(self.2)
+    }
+}
+
+/// What places a sound as `placed` says, that loses by its own `seats`, besides `db` and what lies
+/// over `hz`.
+pub(super) fn seated(
+    placed: SpatialBasicNode,
+    seats: BySeat,
+    (db, hz): (f32, f32),
+    view: SightMode,
+) -> impl Bundle {
+    let loses = Loses(seats, db, hz.min(OPEN_HZ));
+    let place = SpatialBasicNode {
+        volume: loses.volume(view),
+        ..placed
+    };
+    let filter = Filter {
+        smooth_seconds: 0.0, // As in `dulled`.
+        ..Filter::from_lowpass_x2(loses.lets_hz(view), DEFAULT_Q)
+    };
+    sample_effects![(place, loses), (filter, loses)]
+}
+
+/// Each such sound loses as the player's view has it, one that began in another view too.
+fn lose(
+    view: Res<SightMode>,
+    mut places: Query<(&mut SpatialBasicNode, &Loses)>,
+    mut filters: Query<(&mut Filter, &Loses)>,
+) {
+    for (mut place, loses) in &mut places {
+        let volume = loses.volume(*view);
+        if place.volume != volume {
+            place.volume = volume;
+        }
+    }
+    for (mut filter, loses) in &mut filters {
+        let hz = loses.lets_hz(*view);
+        if filter.cutoff_hz != hz {
+            filter.cutoff_hz = hz;
+        }
+    }
+}
+
 /// Around the player, wherever the camera is: the recording as it was made, in both its channels.
 pub(super) fn around() -> SpatialBasicNode {
     SpatialBasicNode {
@@ -469,7 +539,7 @@ pub(super) fn dulled(hz: f32) -> Filter {
 /// A full pool takes its next voice from the least of its sounds, a free voice counting as 0, and
 /// of equals from the one that has played the *shortest*: so a later start counts for more.
 pub(super) fn starting_at(seconds: f32) -> SamplePriority {
-    SamplePriority(1 + (seconds * 1e3) as i32)
+    SamplePriority((1 + (seconds * 1e3) as i32).max(1))
 }
 
 /// The library's linear volume is itself a slider's scale: it squares it into amplitude, so half

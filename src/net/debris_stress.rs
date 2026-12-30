@@ -26,6 +26,7 @@ use bevy::ecs::entity::EntityHashMap;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
+use lightyear::core::confirmed_history::ConfirmedHistory;
 use lightyear::interpolation::plugin::InterpolationSystems;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -41,9 +42,10 @@ use pose::WirePose;
 pub(super) use pose::replication as pose_replication;
 
 use super::harness::{LeverError, env_text};
+use super::view_clock::ViewClock;
 use super::world_reset::AuthorityWorld;
-use crate::construction::breakage::{Piece, RetirePiece, piece_layers};
-use crate::debris::DebrisPiece;
+use crate::construction::breakage::{AdmittedPiece, Piece, RetirePiece, piece_layers};
+use crate::debris::{DebrisPiece, Drove, Moved, StepShown};
 use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
@@ -219,11 +221,14 @@ fn install_server_from(
 pub(super) fn install_client(app: &mut App) {
     app.init_resource::<bevy_replicon::prelude::ReplicationStorage>()
         .add_message::<super::matchmaking::ServerGone>()
+        .add_message::<StepShown>()
         .add_systems(
             PreUpdate,
             refuse_peer_pose.after(bevy_replicon::prelude::ClientSystems::Receive),
         )
         .add_systems(Startup, build_view)
+        // `Prepare` forgets the poses behind this frame's cursor.
+        .add_systems(Update, tell_steps.before(InterpolationSystems::Prepare))
         .add_systems(
             Update,
             // This frame's interpolated pose, before the breaks' view dresses a piece on it.
@@ -232,6 +237,91 @@ pub(super) fn install_client(app: &mut App) {
                 .after(InterpolationSystems::All)
                 .before(crate::construction::view::ViewSet),
         );
+}
+
+/// Tell what the pieces and the tanks did in each step the view cursor entered this frame. The cursor never
+/// passes the newest tick that has arrived whole, so both ends of the step it is in are here.
+fn tell_steps(
+    cursor: Res<ViewClock>,
+    pieces: Query<(Entity, &ConfirmedHistory<DebrisPose>), With<AdmittedPiece>>,
+    tanks: Query<(Entity, Driven), With<Tank>>,
+    mut entered: Local<Option<Tick>>,
+    mut told: MessageWriter<StepShown>,
+) {
+    let Some(now) = cursor.now() else {
+        *entered = None; // No synchronized server to draw.
+        return;
+    };
+    let step = now.tick() + i32::from(now.overstep().to_f32() > 0.0);
+    let Some(last) = entered.replace(step) else {
+        return; // The first step is entered next.
+    };
+    for ahead in 1..=(step - last) {
+        let tick = last + ahead;
+        let moved = (pieces.iter())
+            // One born in this step has not moved yet.
+            .filter_map(|(piece, history)| {
+                let pose = |tick| Some(shown_at(history, tick, debris_pose_lerp)?.transform());
+                let (from, to) = (pose(tick - 1_u32)?, pose(tick)?);
+                Moved::of(piece, from.to_isometry(), to.to_isometry())
+            })
+            .collect();
+        let tanks = (tanks.iter())
+            .filter_map(|(tank, driven)| {
+                let (from, was) = driven_at(driven, tick - 1_u32)?;
+                let (to, is) = driven_at(driven, tick)?;
+                let mps = [was, is];
+                Some(Drove {
+                    tank,
+                    from,
+                    to,
+                    mps,
+                })
+            })
+            .collect();
+        told.write(StepShown {
+            tick: tick.0,
+            moved,
+            tanks,
+        });
+    }
+}
+
+/// What a tank's way through a step is read off.
+type Driven<'a> = (
+    &'a ConfirmedHistory<Position>,
+    &'a ConfirmedHistory<Rotation>,
+    &'a ConfirmedHistory<LinearVelocity>,
+);
+
+/// Where a tank is drawn at `tick`, and its speed, m/s.
+fn driven_at((at, turn, mps): Driven, tick: Tick) -> Option<(Isometry3d, f32)> {
+    let at = shown_at(at, tick, |one, other, share| {
+        Position(one.0.lerp(other.0, share))
+    })?;
+    let turn = shown_at(turn, tick, |one, other, share| {
+        Rotation(one.0.slerp(other.0, share))
+    })?;
+    let mps = shown_at(mps, tick, |one, other, share| {
+        LinearVelocity(one.0.lerp(other.0, share))
+    })?;
+    Some((Isometry3d::new(at.0, turn.0), mps.length()))
+}
+
+/// What `history` holds, as it is drawn at `tick`; `None` before its first.
+fn shown_at<C: Component + Copy>(
+    history: &ConfirmedHistory<C>,
+    tick: Tick,
+    between: impl Fn(C, C, f32) -> C,
+) -> Option<C> {
+    let past = |&n: &usize| history.get_nth_tick(n).is_some_and(|at| at <= tick);
+    let last = (0..history.len()).take_while(past).last()?;
+    let (from, start) = history.get_nth_present(last)?;
+    let Some((to, end)) = history.get_nth_present(last + 1) else {
+        return Some(*start);
+    };
+    let share = (tick - from) as f32 / (to - from) as f32;
+    Some(between(*start, *end, share))
 }
 
 /// The ordinary match-close path shows the cause in the lobby and stops reconnecting this link.
@@ -632,13 +722,88 @@ mod tests {
     use std::time::Duration;
 
     use bevy::time::TimeUpdateStrategy;
+    use lightyear::core::time::{Overstep, TickInstant};
 
     use super::*;
     use crate::Layer;
+    use crate::construction::breakage::Breakage;
+    use crate::construction::tests::shipped_house;
 
     /// FIXTURE DATA: the generation every carrier of these worlds is tagged with.
     fn fixture_world() -> AuthorityWorld {
         AuthorityWorld(crate::world::WorldGeneration(1))
+    }
+
+    /// EVERY STEP IS TOLD ONCE, WITH ITS OWN MOTION, HOWEVER MANY PICTURES SHOW IT OR HOW FEW. Read
+    /// off the drawn poses, a piece that stops dead in a step loses its speed over two or three
+    /// pictures, and its blow is heard as softer ones the faster the machine draws.
+    #[test]
+    fn a_step_is_told_once_as_the_cursor_enters_it() {
+        let house = Breakage::new(shipped_house(), 0);
+        let piece = Piece {
+            construction: 0,
+            chunks: vec![0],
+            born: 10,
+            retired: None,
+        };
+        let pose = |x: f32| DebrisPose {
+            position: Vec3::X * x,
+            rotation: Quat::IDENTITY,
+        };
+        // Fixture: a metre in the step to tick 11, two in the next, then it lies; and what no
+        // message named, tick 14, lies between two that did.
+        let way = [(10, 0.0), (11, 1.0), (12, 3.0), (13, 3.0), (15, 4.0)];
+        // Each frame's cursor, in ticks: many pictures a step, and one that jumps three.
+        let told = |cursors: &[f32]| {
+            let mut world = World::new();
+            world.init_resource::<ViewClock>();
+            world.init_resource::<Messages<StepShown>>();
+            let mut history = ConfirmedHistory::default();
+            for (tick, x) in way {
+                history.insert_present(Tick(tick), pose(x));
+            }
+            let admitted = piece.admitted(Some((Entity::PLACEHOLDER, &house))).unwrap();
+            world.spawn((history, admitted));
+            let mut places = ConfirmedHistory::default();
+            let mut turns = ConfirmedHistory::default();
+            let mut speeds = ConfirmedHistory::default();
+            for (tick, x) in way {
+                places.insert_present(Tick(tick), Position(Vec3::X * x));
+                turns.insert_present(Tick(tick), Rotation::default());
+                speeds.insert_present(Tick(tick), LinearVelocity(Vec3::X * x));
+            }
+            world.spawn((places, turns, speeds, Tank));
+            let mut frame = Schedule::default();
+            frame.add_systems(tell_steps);
+            for cursor in cursors {
+                let now = TickInstant::from_tick_and_overstep(
+                    Tick(*cursor as u32),
+                    Overstep::from_f32(cursor.fract()),
+                );
+                world.resource_mut::<ViewClock>().set_now(now);
+                frame.run(&mut world);
+            }
+            let mut told = world.resource_mut::<Messages<StepShown>>();
+            let steps = told.drain().map(|step| {
+                let metres = (step.moved.iter())
+                    .map(|moved| moved.to.translation.x - moved.from.translation.x)
+                    .sum::<f32>();
+                // The tank is where the piece is, and goes as fast as that is far.
+                let [Drove { from, to, mps, .. }] = step.tanks[..] else {
+                    panic!("one tank");
+                };
+                assert_eq!([from.translation.x, to.translation.x], mps);
+                assert_eq!(mps[1] - mps[0], metres);
+                (step.tick, metres)
+            });
+            steps.collect::<Vec<_>>()
+        };
+        let each = [(11, 1.0), (12, 2.0), (13, 0.0), (14, 0.5), (15, 0.5)];
+        assert_eq!(
+            told(&[10.0, 10.1, 10.6, 11.0, 11.4, 11.9, 12.7, 13.2, 14.5]),
+            each
+        );
+        assert_eq!(told(&[10.0, 11.5, 14.5]), each);
     }
 
     /// Every construction piece gets exactly one replicated carrier at its spawn pose, and the carrier

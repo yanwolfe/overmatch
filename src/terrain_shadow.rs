@@ -273,7 +273,7 @@ fn local_relief(grid: &HeightGrid, i: usize, j: usize) -> f32 {
 /// `world::spawn_environment` inserts that before it makes the ground's and the constructions'
 /// materials, the hull marks and the ponds build theirs after that system, and the tank surfaces and
 /// belts are made when their glb lands. Another sky's field is given to each kind of receiver by name
-/// (`world::relight`, [`hand_over`]).
+/// (`world::relight`, [`rebind`]).
 ///
 /// The default is a world with no field (the test course, a sandbox): no records, bevy's fallback
 /// image bound in their place, and a uniform saying the field is absent, so the law returns full
@@ -453,7 +453,7 @@ impl Baked {
 }
 
 /// Give every `M` that stands the world's [`TerrainShadow`], which it holds where `bound` finds it.
-pub(crate) fn hand_over<M: Asset>(
+pub(crate) fn rebind<M: Asset>(
     world: &mut World,
     bound: impl Fn(&mut M) -> (&mut Option<Handle<Image>>, &mut TerrainShadowUniform),
 ) {

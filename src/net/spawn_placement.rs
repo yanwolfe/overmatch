@@ -1,43 +1,24 @@
 //! Automatic server spawn selection. Map data owns candidates; mode data owns distances.
 
-use std::collections::hash_map::RandomState;
-use std::hash::BuildHasher;
-
 use bevy::prelude::*;
 
 use crate::battle_mode::SpawnRule;
 use crate::map::SpawnPoints;
+use crate::random::Draws;
 
-/// A server-owned seeded SplitMix64 stream. Only the authority draws from it: placement is sent
-/// as authoritative state rather than derived by clients. The seed comes from OS-seeded hashing.
+/// The server's rule and its draws: placement is sent as authoritative state rather than derived by
+/// clients.
 #[derive(Resource)]
 pub(super) struct SpawnPlacement {
     rule: SpawnRule,
-    seed: u64,
+    draws: Draws,
 }
 
 impl SpawnPlacement {
     pub(super) fn new(rule: SpawnRule) -> Self {
         Self {
             rule,
-            seed: RandomState::new().hash_one("server spawn placement"),
-        }
-    }
-
-    fn random_index(&mut self, count: usize) -> usize {
-        // DERIVED: rejection removes the incomplete modulo bucket, so every candidate has the
-        // same probability. SplitMix64's constants define the generator, not mode parameters.
-        let bound = count as u64;
-        let threshold = bound.wrapping_neg() % bound;
-        loop {
-            self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut mixed = self.seed;
-            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            mixed ^= mixed >> 31;
-            if mixed >= threshold {
-                return (mixed % bound) as usize;
-            }
+            draws: Draws::unforeseen("server spawn placement"),
         }
     }
 
@@ -48,7 +29,7 @@ impl SpawnPlacement {
         clearance: f32,
     ) -> Option<Vec2> {
         let alone_index = if live.is_empty() {
-            self.random_index(points.as_slice().len())
+            self.draws.below(points.as_slice().len())
         } else {
             0 // No random draw is consumed when another tank is live.
         };
@@ -183,11 +164,11 @@ mod tests {
         }
         let mut a = SpawnPlacement {
             rule: rule(),
-            seed: 42,
+            draws: Draws::seeded(42),
         };
         let mut b = SpawnPlacement {
             rule: rule(),
-            seed: 42,
+            draws: Draws::seeded(42),
         };
         let mut seen = Vec::new();
         for _ in 0..100 {

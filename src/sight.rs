@@ -19,13 +19,14 @@ use bevy::prelude::*;
 use crate::aim::laying::GunnerPost;
 use crate::aim::{AimCommit, CommittedAim, MAX_RANGE, aim_distance};
 use crate::command::{AimIntent, TankCommand, TankDeviceSet, gather_commands};
-use crate::damage::ControlledTank;
+use crate::damage::{ControlledTank, LaunchedTurret};
 use crate::firecontrol::Ranging;
 use crate::flow::MatchResourceExt;
-use crate::render_policy::VisualScope;
+use crate::render_policy::{ScopeResolution, VisualScope};
 use crate::settings::{MouseSpeedPercent, Settings};
 use crate::state::{GameplaySet, PlayerInputSet};
-use crate::tank::{Controlled, Tank, TankViews, ViewKind};
+use crate::tank::{Controlled, Tank, TankRoot, TankViews, ViewKind};
+use crate::tank_viewer::DrawnAsMet;
 
 use reticle::Toast;
 
@@ -68,7 +69,7 @@ pub fn plugin(app: &mut App) {
     app.init_match_resource::<SightMode>()
         // Every HUD widget the sight draws, and the systems that keep them in step. The presentation
         // half orders itself against `toggle_sight` below.
-        .add_plugins(reticle::plugin)
+        .add_plugins((reticle::plugin, body_plugin))
         .add_systems(
             Update,
             // Only the Lshift view toggle is player input (gated on the cursor); the overlay and
@@ -94,8 +95,12 @@ pub fn plugin(app: &mut App) {
                 .in_set(PlayerInputSet)
                 .in_set(TankDeviceSet)
                 .in_set(GameplaySet),
-        )
-        .add_systems(Update, mark_view_subject_body.in_set(GameplaySet));
+        );
+}
+
+/// Which tanks are drawn as their own model, for a composition without the rest of the sight too.
+pub(crate) fn body_plugin(app: &mut App) {
+    app.add_systems(PostUpdate, mark_drawn_bodies.before(ScopeResolution));
 }
 
 /// Toggle only to a view with a live crewman.
@@ -132,25 +137,41 @@ fn toggle_sight(
     };
 }
 
-/// Declare WHOSE BODY the local camera is riding, so that a view can leave it out: the kill cam's
-/// lesson, which stands that body's glass in its place.
+/// Declare which tanks a view leaves out: the one whose body the local camera is riding, which the
+/// kill cam's lesson leaves out for the glass it stands in its place, and one drawn as its damage
+/// model ([`DrawnAsMet`]), which every camera leaves out and which casts its shadow all the same.
 ///
-/// One [`VisualScope`] write per tank ROOT — never per mesh: `render_policy` supplies
+/// A turret off its tank is nobody's body, but it is drawn as its tank is.
+///
+/// One [`VisualScope`] write per tank ROOT, and turret off one — never per mesh: `render_policy` supplies
 /// application-level inheritance, so the whole body (hull, turret, ~194 track shoes, every glb leaf
 /// that has not even loaded yet) follows this one component.
 ///
-/// Runs every frame with no `run_if` and no ordering edge: control can move between tanks with no
-/// event of the view's (a multiplayer respawn), and a tank can appear at any time. `set_if_neq` makes
-/// the steady state a read of one component per tank and nothing downstream: `render_policy` only
-/// re-resolves the subtree on a CHANGE.
-fn mark_view_subject_body(
+/// Runs every frame with no `run_if`: control can move between tanks with no
+/// event of the view's (a multiplayer respawn), and a tank can appear at any time. It runs before
+/// the scopes resolve, so that a tank's own model and its damage model change places in one frame.
+/// `set_if_neq` makes the steady state a read of one component per tank and nothing downstream:
+/// `render_policy` only re-resolves the subtree on a CHANGE.
+fn mark_drawn_bodies(
     controlled: Query<Entity, With<Controlled>>,
-    mut tanks: Query<(Entity, &mut VisualScope), With<Tank>>,
+    mut tanks: Query<(Entity, &mut VisualScope, Has<DrawnAsMet>), With<Tank>>,
+    mut launched: Query<(&TankRoot, &mut VisualScope), (With<LaunchedTurret>, Without<Tank>)>,
 ) {
     let subject = crate::tank::controlled_one(controlled.single());
-    for (tank, mut scope) in &mut tanks {
-        scope.set_if_neq(if Some(tank) == subject {
+    for (tank, mut scope, met) in &mut tanks {
+        scope.set_if_neq(if met {
+            VisualScope::SHADOW_PROXY
+        } else if Some(tank) == subject {
             VisualScope::VIEW_SUBJECT_BODY
+        } else {
+            VisualScope::WORLD_SOLID
+        });
+    }
+    for (root, mut scope) in &mut launched {
+        // It may outlive its tank, and is then its own model.
+        let met = tanks.get(root.0).is_ok_and(|(.., met)| met);
+        scope.set_if_neq(if met {
+            VisualScope::SHADOW_PROXY
         } else {
             VisualScope::WORLD_SOLID
         });
@@ -249,10 +270,11 @@ mod tests {
         }
     }
 
-    /// The game's shape in miniature: the one view that leaves the player's own tank out, the sun,
+    /// The game's shape in miniature: the one view that leaves the player's own tank out, the sun
     /// and tanks, with the subject's marking and the `render_policy` resolver as the client mounts them.
     struct Views {
         app: App,
+        player: Entity,
         lesson: Entity,
         sun: Entity,
     }
@@ -260,14 +282,19 @@ mod tests {
     impl Views {
         fn new() -> Self {
             let mut app = App::new();
-            app.add_plugins(render_policy::plugin);
-            app.add_systems(Update, mark_view_subject_body);
+            app.add_plugins((render_policy::plugin, body_plugin));
             let world = app.world_mut();
+            let player = world.spawn(CameraProfile::Battlefield).id();
             let lesson = world.spawn(CameraProfile::KillCamLesson).id();
             let sun = world
                 .spawn(render_policy::LightProfile::BattlefieldSun)
                 .id();
-            Self { app, lesson, sun }
+            Self {
+                app,
+                player,
+                lesson,
+                sun,
+            }
         }
 
         fn tank(&mut self, controlled: bool) -> Entity {
@@ -342,6 +369,41 @@ mod tests {
             assert!(!views.drawn(caster));
             assert!(render_policy::reaches(world, views.sun, caster));
             assert!(render_policy::casts_shadow(world, caster));
+        }
+    }
+
+    /// A tank drawn as its damage model is left out of the player's view and casts its shadow all the
+    /// same, a turret off it too, and is back in the frame that ends it: the player would see a tank
+    /// twice, one with no shadow, or for a frame none at all. Mutants: hidden with its shadow; marked a
+    /// frame late; the turret left out.
+    #[test]
+    fn a_tank_drawn_as_its_damage_model_only_casts() {
+        let mut views = Views::new();
+        let tanks = [views.tank(true), views.tank(false)];
+        for tank in tanks {
+            let hull = views.mesh(tank);
+            let turret = (TankRoot(tank), LaunchedTurret, VisualScope::WORLD_SOLID);
+            let turret = views.app.world_mut().spawn(turret).id();
+            let meshes = [hull, views.mesh(turret)];
+            for met in [true, false] {
+                let mut tank = views.app.world_mut().entity_mut(tank);
+                if met {
+                    tank.insert(DrawnAsMet {
+                        standings: default(),
+                        scope: VisualScope::WORLD_EFFECT,
+                        cut: None,
+                    });
+                } else {
+                    tank.remove::<DrawnAsMet>();
+                }
+                views.app.update();
+                let world = views.app.world();
+                for mesh in meshes {
+                    assert_eq!(render_policy::reaches(world, views.player, mesh), !met);
+                    assert!(render_policy::reaches(world, views.sun, mesh));
+                    assert!(render_policy::casts_shadow(world, mesh));
+                }
+            }
         }
     }
 }

@@ -14,7 +14,8 @@ Writes a whole asset under `<workdir>`, in the layout the door derives every pat
                                         textured shoe its belts are made of
     assets/testbed/testbed.tank.ron     the spec sheet those nodes are declared in
     assets/testbed/testbed.livery.ron   its one paint and its number
-    assets/testbed/testbed.words.ron    what its plates are called
+    assets/testbed/testbed.words.ron    what its parts are called
+    assets/testbed/testbed.history.ron  what is known of its one variant and its paint
     assets/testbed/testbed_*.png        one texture per colour role, so the chain has work to do
 
 It is the smallest thing that is a TANK to every stage of the door and the build: the source pass
@@ -187,7 +188,11 @@ TankSheet(versions: [1], varies: {}, shared: (
             gun: "kwk36_l56",
             fire_mode: Single(
                 stowage: [(round: "88mm_AP", count: (1, Derived("nominal gun design: one shell")))],
-                places: [(count: (1, Derived("nominal gun design: one place")), load_secs: (3.0, Unknown("nominal; nobody loads this gun")))],
+                shell: (radius: (0.05, Derived("nominal gun design: a shell a tenth of a metre through")), substance: "Ammunition"),
+                places: [(
+                    racks: ([(on: "Turret", places: [((-0.4, 0.0, 0.0), (0.4, 0.0, 0.0))])], Derived("nominal gun design: one place, across the turret")),
+                    load_secs: (3.0, Unknown("nominal; nobody loads this gun")),
+                )],
             ),
             fire: [],
             load: [],
@@ -224,13 +229,34 @@ LIVERY = """\
         colour: ("#808080", Taste("tank dirt: a plain grey")),
         dust: (0.0, Taste("tank dirt: none")),
         mud: (0.0, Taste("tank dirt: none")),
+        damp_albedo: (1.0, Taste("tank dirt: none to be wet")),
     ),
 )
 """
 
+# Every volume of SPEC: what a player sees of the tank is in a piece, a component within it has a part of its
+# name, whose piece is its drawing.
 WORDS = """\
 #![enable(implicit_some)]
-(parts: {"Turret": (name: "Turret", line: "Fixture", sure: 1, how: "Fixture", layers: [Armour], pieces: [["Turret"]])}, cards: {})
+(
+    parts: {
+        "Turret": (name: "Turret", line: "Fixture", sure: 1, how: "Fixture", layers: [Armour], pieces: [["Turret"]]),
+        "Wheel": (name: "Road wheel", line: "Fixture", sure: 1, how: "Fixture", layers: [Gear], pieces: [["Wheel_L_Front"], ["Wheel_L_Rear"], ["Wheel_R_Front"], ["Wheel_R_Rear"]]),
+        "Driver": (name: "Driver", line: "Fixture", sure: 1, how: "Fixture", layers: [Crew], pieces: [["Driver_Inside"]]),
+        "Commander": (name: "Commander", line: "Fixture", sure: 1, how: "Fixture", layers: [Crew], pieces: [["Commander_Inside"]]),
+        "Engine": (name: "Engine", line: "Fixture", sure: 1, how: "Fixture", layers: [Drive], pieces: [["Engine_Inside"]]),
+        "Transmission": (name: "Transmission", line: "Fixture", sure: 1, how: "Fixture", layers: [Drive], pieces: [["Transmission_Inside"]]),
+    },
+    cards: {},
+)
+"""
+
+# An entry for each version of SPEC and each paint of LIVERY.
+HISTORY = """\
+(
+    variants: {"1": (name: "Testbed", facts: (rows: [("Maker", "Fixture")], sources: ["Fixture"], photographs: []))},
+    paints: {"Grey": (rows: [("Colour", "Plain grey")], sources: ["Fixture"], photographs: [])},
+)
 """
 
 
@@ -385,7 +411,8 @@ def build(directory, library, defect):
         hull.modifiers.new(name="Bevel", type="BEVEL")
 
     path = os.path.join(directory, "testbed.blend")
-    for kind, text in (("tank", SPEC), ("livery", LIVERY), ("words", WORDS)):
+    for kind, text in (("tank", SPEC), ("livery", LIVERY), ("words", WORDS),
+                       ("history", HISTORY)):
         with open(os.path.join(directory, "testbed.{}.ron".format(kind)), "w", encoding="utf-8") as handle:
             handle.write(text)
     bpy.ops.wm.save_as_mainfile(filepath=path)

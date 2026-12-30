@@ -7,7 +7,7 @@ The owner played this on a page and approved it on 2026-12-27 ("gorgeous, it's r
 ## The rule for the main gun
 
 1. **Places lie in groups, and each group has its load time.** Whoever loads always takes from the fastest group that still has a shell. Where the turret points does not matter. The first group is the *ready* one.
-2. **Kinds are pools.** The tank counts how many shells lie in each group, and how many of each kind it has left. Which kind lies in which place is not known and not shown.
+2. **Kinds are pools.** The tank knows in which places a shell lies, and how many of each kind it has left. Which kind lies in which place is not known and not shown.
 3. **A shot starts the next load by itself**, of the kind marked as next. When that kind has run out, the first kind that is left becomes the next.
 4. **Changing your mind undoes the load.** Picking another kind while a hand loads runs the progress back to 0 at twice the speed, and then the new load starts. Picking the first kind again turns it round where it is.
 5. **With a shell in the gun, the first press only marks the next one.** A second press takes the loaded shell out, and then loads the marked one. A shell taken out goes back where it came from, or further back if that group is full, so changing your mind never beats waiting. How long that takes goes by the way it came, also when it ends up further back.
@@ -66,7 +66,7 @@ The status panel no longer says anything about loading, belts or kinds. The fuze
 
 ## What each tank's data must state
 
-- **Groups of places**, fastest first: how many places, the seconds for one shell, and who loads from it (nobody: the machine; then also the seconds for taking a shell out by hand). A group may be one that nothing loads from directly, like the AMX-13's hull.
+- **Groups of places**, fastest first: where each place is, in the order they fill, the seconds for one shell, and who loads from it (nobody: the machine; then also the seconds for taking a shell out by hand). A group may be one that nothing loads from directly, like the AMX-13's hull.
 - **The refill:** the seconds for one shell, and who does it.
 - **The shape of its magazine**, if it has one: a wheel, or a number of drums.
 - **Kinds:** the usual load of each, in the order of the keys, and a limit where only some places take it.
@@ -90,14 +90,14 @@ The page also runs a Merkava Mk 1, an AMX-13, a T-72 and an M60A2, to show that 
 - **The wire holds no deadline.** A job is what was left of it at one tick and the rate it goes on at (`tank::loading::CrewWork`), so nothing is sent while it goes on, and undoing is the same job with its direction turned.
 - **Who does a job is in the tank's data:** the weapon's `load` requirement, and the refill's own. `damage::CrewAtWork` keeps each person at one job a tick, in the order of `tank::loading::Job`.
 - **Spare belts are counted in rounds**, so the rest of a half-used unit is not lost. "+N" rounds up: the last unit put on may be a part of one.
-- **The ticket about each shell's own HP pool (#499) meets this at one seam:** a shell lost in a place takes one from that group and one from a kind.
+- **A shell in its place can be hit** (`src/tank/stowed.rs`). In the game's damage model each place is a volume with an HP pool of its own while a shell lies there. Emptied, the shell is lost and its place is empty: at one chance it bursts and knocks the tank out, otherwise it is just gone (`damage::process_cookoffs`, `assets/damage/cookoff.ron`). Its kind is drawn from those lying in the tank. Decided by the owner: no chain from shell to shell, and wet stowage or bins, once a tank has them, lower that chance at their places. The shell in the gun and the one on its way to it cannot be hit; one the loader carries forward lies where it came from until it is laid down. It is gone rather than spent and in the way, because no player could tell the difference.
 - **Sound** (`.agents/docs/design/sound.md`) needs to read: which job, who does it (a person or the machine), its progress from 0 to 1 and its direction, the point where fetching becomes loading, and the moment a refill ends because the rack is full.
 
 **The order.** Each step can be played by itself.
 
 1. Built: counts that are real, groups with their seconds, hand loading with undo, the loader's refill, number keys, and the display (`src/tank/loading.rs`, `src/loading_hud.rs`).
 2. Built: the shared machine-gun pool, changing half-used units, and one job at a time for each person.
-3. Built: the load chosen in the Garage (`src/tank/shell_load.rs`, `src/shell_choice.rs`), in the bar beside the tank's name: for each kind its icon, its name and its number between two buttons, which can be held; the wheel does the same. The owner chose the bar over a card above it and over one row of shells, and expects the menus to change many times: it is kept plain.
+3. Built: the load chosen in the Garage (`src/tank/shell_load.rs`, `src/shell_choice.rs`), in the bar beside the tank's name: a row for each kind, with its icon, its name, its number, and a line between two buttons that can be held. Every line is as long as all the tank's places, and on it stands how many more of the kind fit beside the others. The owner asked for the rows and for no total, and expects the menus to change many times: it is kept plain.
 4. The action wheel with its one order. The refill is on by default, so nothing waits for it.
 5. With the first tank that a machine loads: committing, the crew's refill and calling them back, the magazine on the right arc. Neither tank in the game needs it, so it would be code without a user until then. The same goes for main boxes and roof guns, and for one person who changes the belts of two guns: the sheet must then say which comes first. Today two guns that are after the last unit, or after one person, take their turn by the mounts' names.
 

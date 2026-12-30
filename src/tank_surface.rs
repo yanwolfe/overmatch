@@ -56,14 +56,10 @@ use bevy::asset::{AssetEventSystems, RenderAssetUsages, uuid_handle};
 use bevy::gltf::GltfMaterialName;
 use bevy::image::{CompressedImageFormats, ImageSampler, ktx2_buffer_to_image};
 use bevy::math::Affine3A;
-use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{
-    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
-};
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
-    TextureDimension, TextureFormat, encase,
+    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, encase,
 };
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
@@ -82,7 +78,6 @@ use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::spec::{TankSpec, versions};
 use crate::substances::SubstanceRegistry;
-use crate::tank_cut::{self, Cuts, IsCut, TankCut};
 use crate::tank_dirt;
 use crate::tank_slot::{self, Frame, Slot};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
@@ -271,7 +266,7 @@ impl Parts {
             }
             let (rest, frame) = if name == sheet.turret.node {
                 (Affine3A::IDENTITY, Frame::Turret)
-            } else if articulated.contains(name) {
+            } else if articulated.contains(name) || about.wheels.contains_key(name) {
                 (Affine3A::IDENTITY, frame.of_its_own())
             } else {
                 let own = crate::track::marker_model::node_matrix(&node);
@@ -617,7 +612,6 @@ pub(crate) struct TankSurfaceParams {
 /// material extension. One sampler for every map, the marks and the noise: each sampler a material declares
 /// counts against the 16 a stage gets (MEASURED: wgpu's default `max_samplers_per_shader_stage`).
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-#[bind_group_data(IsCut)]
 pub(crate) struct TankSurface {
     #[uniform(100)]
     pub params: TankSurfaceParams,
@@ -645,9 +639,6 @@ pub(crate) struct TankSurface {
     /// The kind's sharp edges ([`EdgeFile::buffer`]).
     #[storage(109, read_only)]
     pub edge_table: Handle<ShaderBuffer>,
-    /// The plane that takes a part of the tank away; none on the surfaces [`dress`] gives out.
-    #[uniform(120)]
-    pub cut: TankCut,
     /// The terrain shadow ([`TerrainShadow`]).
     #[texture(150, sample_type = "float", filterable = false)]
     pub terrain_shadow_field: Option<Handle<Image>>,
@@ -679,37 +670,6 @@ impl TankSurface {
 impl MaterialExtension for TankSurface {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
-    }
-
-    fn prepass_fragment_shader() -> ShaderRef {
-        tank_cut::PREPASS_SHADER.into()
-    }
-
-    fn specialize(
-        _pipeline: &MaterialExtensionPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        key: MaterialExtensionKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        key.bind_group_data.specialize(descriptor);
-        Ok(())
-    }
-}
-
-impl From<&TankSurface> for IsCut {
-    fn from(surface: &TankSurface) -> Self {
-        Self::from(&surface.cut)
-    }
-}
-
-impl Cuts for TankSurfaceMaterial {
-    type Copy = Self;
-
-    fn cut_by(&self, cut: TankCut) -> Self {
-        let mut copy = self.clone();
-        copy.base = tank_cut::opened(&self.base);
-        copy.extension.cut = cut;
-        copy
     }
 }
 
@@ -902,7 +862,6 @@ fn blank(
         noise: NOISE,
         coats: coats.buffer().clone(),
         edge_table: server.add(edges.buffer()),
-        cut: default(),
         terrain_shadow_field: None,
         terrain_shadow: default(),
         contact_table: contact_shade::TABLE,
@@ -1061,12 +1020,16 @@ fn shipped_noise() -> Image {
     image
 }
 
+/// On the root of a tank that an instrument shows in its model's own materials: [`dress`] leaves it.
+#[derive(Component)]
+pub(crate) struct Undressed;
+
 /// Dress a tank's view as it lands (module doc): the entities of its scene alone, for the game hangs
 /// primitives of its own under a root too.
 fn dress(
     landed: On<WorldInstanceReady>,
     scenes: Res<WorldInstanceSpawner>,
-    tanks: Query<Option<(&Look, &Slot)>, With<Kind>>,
+    tanks: Query<Option<(&Look, &Slot)>, (With<Kind>, Without<Undressed>)>,
     primitives: Query<(&ChildOf, &MeshMaterial3d<StandardMaterial>)>,
     nodes: Query<&Name>,
     mut commands: Commands,
@@ -1240,11 +1203,11 @@ mod tests {
     /// moves and no further, so a pattern on a turning turret does not swim, and it says whose it is:
     /// what lies at a place on the turret must not lie at the gun's same numbers; the pattern leaves the
     /// running gear, where it would flicker, and the livery's parts alone, with what hangs from them;
-    /// a piece of wood has a frame of its own, and a wheel and all it carries know the wheel, whose dirt
-    /// goes round its hub. What wears no visual and all that hangs under a shoe
-    /// keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
+    /// a piece of wood has a frame of its own, and a wheel, the belt's end wheels too, rests at its hub,
+    /// round which its dirt goes, and all it carries know it. What wears no visual and all that hangs under
+    /// a shoe keeps the glb's material, and a part the year lacks takes none, for its scene has no such node.
     /// The dress and the shader rely on each. Mutants: a frame read through the turret, one of the two
-    /// lists dropped, a shoe's or a lacking part's child dressed.
+    /// lists dropped, a shoe's or a lacking part's child dressed, a sprocket left in the hull's frame.
     #[test]
     fn a_view_file_tells_each_worn_part_its_frame_and_whether_it_is_patterned() {
         let sheet = crate::kind::fixture().sheet();
@@ -1254,9 +1217,10 @@ mod tests {
             .pitch
             .as_str();
         let wheel = (sheet.running_gear_nodes().next()).expect("a tank has wheels");
+        let sprocket = sheet.track.sprocket.nodes.left.as_str();
         let shoe = sheet.track.shoes[0].node.as_str();
         let nodes = json!([
-            {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6, 10]},
+            {"name": "Outer", "mesh": 0, "translation": [0, 1, 0], "children": [1, 2, 3, 4, 5, 6, 10, 14]},
             {"name": turret, "translation": [9, 9, 9], "children": [7, 12]},
             {"name": wheel, "mesh": 0, "children": [13]},
             {"name": shoe, "mesh": 0, "children": [8]},
@@ -1270,6 +1234,7 @@ mod tests {
             {"name": "Canister", "mesh": 0},
             {"name": gun, "mesh": 0, "translation": [0, 0, 5]},
             {"name": "Cap", "mesh": 0},
+            {"name": sprocket, "mesh": 0, "translation": [0, 0, 4]},
         ]);
         let meshes: [&[&str]; 3] = [&[paint], &["not a material"], &[paint, wood]];
         let parts = read(&view(nodes, &meshes), "Clips", &["Canisters"]);
@@ -1283,15 +1248,16 @@ mod tests {
             RestRow::of(rest, wheel, Edges::default())
         };
         let at = |y, z| on(y, z, Vec4::ZERO);
-        let turns = tank_dirt::wheels(crate::kind::fixture())[wheel];
+        let wheels = tank_dirt::wheels(crate::kind::fixture());
         let (hull, turret) = (Frame::Hull, Frame::Turret);
         assert_eq!(found("Outer", paint), Some((at(1.0, 0.0), hull, true)));
         assert_eq!(found("Cupola", paint), Some((at(0.0, 3.0), turret, true)));
         assert_eq!(found("Shovel", paint), Some((at(1.0, 2.0), hull, true)));
         assert_eq!(found("Clip", paint), Some((at(1.0, 0.0), hull, false)));
         for (node, rests, frame) in [
-            (wheel, on(0.0, 0.0, turns), Frame::OnHull),
-            ("Cap", on(0.0, 0.0, turns), Frame::OnHull),
+            (wheel, on(0.0, 0.0, wheels[wheel]), Frame::OnHull),
+            ("Cap", on(0.0, 0.0, wheels[wheel]), Frame::OnHull),
+            (sprocket, on(0.0, 0.0, wheels[sprocket]), Frame::OnHull),
             (gun, at(0.0, 0.0), Frame::OnTurret),
         ] {
             let (rest, its, _) = found(node, paint).expect("it is painted");
@@ -1302,7 +1268,7 @@ mod tests {
         assert!(lies != at(1.0, 2.0) && frame == Frame::OnHull && !patterned);
         assert_eq!(
             parts.worn.len(),
-            8,
+            9,
             "no witness, no shoe, no lacking part and nothing under one"
         );
     }

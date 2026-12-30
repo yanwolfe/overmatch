@@ -6838,6 +6838,7 @@ dependencies = [
  "serde_path_to_error",
  "sha2",
  "smallvec",
+ "spade",
  "tikv-jemallocator",
  "ttf-parser",
  "ureq",

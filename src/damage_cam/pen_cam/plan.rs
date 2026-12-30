@@ -289,7 +289,7 @@ pub struct Cone {
     pub origin: Vec3,
     pub axis: Vec3,
     /// The field's law and ratio ([`SpallCone::field`]): its support, and its strength along every
-    /// direction as the look evaluates it (`look::law`).
+    /// direction as the shader evaluates it (`fields::law`).
     pub field: FieldDescriptor,
     /// `N`, the strata the record threw it in: one direction each, those that never left its
     /// origin included.
@@ -443,7 +443,7 @@ impl BoxPlan {
         self.line + self.field
     }
 
-    /// The shot took a shown HP point from it: what the shooter's views draw on the state scale.
+    /// The shot took a shown HP point from it: what the shooter's views show it by.
     pub fn struck(&self) -> bool {
         self.lost_hp > 0
     }
@@ -643,11 +643,11 @@ impl Plan {
         }
     }
 
-    /// The victim glass with no record: `boxes` over the tank `shapes` poses, and no round — no
+    /// The x-ray with no record: `boxes` over the tank `shapes` poses, and no round — no
     /// line, crossing, bounce or cone.
     pub fn bare(shapes: &TankShapes, boxes: Vec<BoxPlan>) -> Self {
         Self {
-            kind: CornerKind::Victim,
+            kind: CornerKind::Glass,
             verdict: None,
             calibre: 0.0,
             body: None,
@@ -935,7 +935,7 @@ pub(super) mod tests {
             .as_deref()
             .expect("a recorded scenario names its vehicle");
         let kind = crate::kind::shipped().named(vehicle).unwrap();
-        TankShapes::of(kind, &report.servo_deg)
+        TankShapes::met(kind, report)
     }
 
     fn record(name: &str) -> PenetrationReport {
@@ -1014,7 +1014,8 @@ pub(super) mod tests {
                     .iter()
                     .map(|record| super::super::Exhibit {
                         plan: record.plan.clone(),
-                        servo_deg: record.report.servo_deg.clone(),
+                        stance: record.report.stance.clone(),
+                        cut: None,
                     })
                     .collect(),
             )
@@ -1070,7 +1071,7 @@ pub(super) mod tests {
     /// it, the energy never rises along the path, the plan holds every field the record threw,
     /// each with a ray for every fragment that left its origin and none for one that did not, a
     /// box is reached exactly when it took a dose, and a round rested in a plate stops, where the
-    /// drawn line ends. The look, its volumes and the kill cam draw every field from the plan, so
+    /// drawn line ends. The corner, the x-ray and the kill cam draw every field from the plan, so
     /// a field the plan drops (a burst's, say) is one the corner never draws.
     #[test]
     fn every_record_plans_a_drawable_picture() {

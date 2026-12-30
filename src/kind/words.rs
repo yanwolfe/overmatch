@@ -1,5 +1,5 @@
 //! What a player reads of a tank's parts (`assets/<tank>/<tank>.words.ron`, one text for all its years) and
-//! of steels (`assets/materials/words.ron`). The client shows them; the server reads them as the first gate
+//! of what they are made of (`assets/materials/words.ron`). The client shows them; the server reads them as the first gate
 //! that can refuse a fault. Neither is in a digest of `net::compatibility`: no word is part of the game's
 //! rules.
 
@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::Kind;
 use crate::guns::GunRegistry;
 use crate::keyed_map::KeyedMap;
-use crate::spec::{Feed, TankSpec, VolumeSpec};
+use crate::spec::{Feed, TankSpec};
 use crate::substances::SubstanceRegistry;
 
 #[derive(Deserialize)]
@@ -175,8 +175,8 @@ fn figure(name: &str, sheet: &TankSpec) -> Option<String> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Materials {
-    /// What a player reads a plate is made of, by its row in `materials.ron`.
-    steels: KeyedMap<String>,
+    /// What a player reads a piece is made of, by its row in `materials.ron`.
+    matters: KeyedMap<String>,
 }
 
 static MATERIALS: LazyLock<Materials> = LazyLock::new(|| {
@@ -189,17 +189,17 @@ impl Materials {
     /// Refuses a word the font cannot draw, and one for no hard row of `substances`.
     fn parse(text: &str, substances: &SubstanceRegistry) -> Result<Self, String> {
         let materials: Self = ron::de::from_str(text).map_err(|err| err.to_string())?;
-        for (name, word) in &materials.steels.0 {
+        for (name, word) in &materials.matters.0 {
             legible(word)?;
-            (substances.hard(name)).map_err(|fault| format!("steels[{name:?}]: {fault}"))?;
+            (substances.hard(name)).map_err(|fault| format!("matters[{name:?}]: {fault}"))?;
         }
         Ok(materials)
     }
 }
 
-/// What a player reads a plate of the substance `name` is made of; `None` where the file has no word.
-pub(crate) fn steel(name: &str) -> Option<&'static str> {
-    MATERIALS.steels.0.get(name).map(String::as_str)
+/// What a player reads a piece of the substance `name` is made of; `None` where the file has no word.
+pub(crate) fn matter(name: &str) -> Option<&'static str> {
+    MATERIALS.matters.0.get(name).map(String::as_str)
 }
 
 /// Refuses a word that shows nothing, and one the game's font cannot draw.
@@ -287,16 +287,28 @@ impl Words {
         })
     }
 
-    /// Where the main plate `node` belongs, and the nodes of its piece, itself among them.
-    pub(crate) fn plate(&self, year: u16, node: &str) -> (Spot, &[String]) {
-        (self.pieces(year))
-            .find(|(_, piece)| piece.iter().any(|of| of == node))
-            .expect("`fit` refuses a tank with a main plate in no piece")
+    /// Where `node` belongs, and the nodes of its piece, itself among them. `None` for a component no one sees from
+    /// outside ([`Self::fit`]).
+    pub(crate) fn piece(&self, year: u16, node: &str) -> Option<(Spot, &[String])> {
+        (self.pieces(year)).find(|(_, piece)| piece.iter().any(|of| of == node))
     }
 
-    /// Refuses, in one of `years`, all of one tank: a node in two pieces, a main plate that is in none or is
-    /// of a steel without a word, and a figure the sheet lacks. What is no main plate is held against the
-    /// models a client draws (`crate::tank_viewer`).
+    /// Where the armour or component `node` of the sheet belongs: with its piece, or in the part a component no one
+    /// sees from outside shares its name with.
+    pub(crate) fn volume(&self, year: u16, node: &str) -> Option<Spot> {
+        if let Some((spot, _)) = self.piece(year, node) {
+            return Some(spot);
+        }
+        let part = self.parts.0.get(node)?;
+        part.is_of(year).then(|| Spot {
+            part: node.to_owned(),
+            piece: 0,
+        })
+    }
+
+    /// Refuses, in one of `years`, all of one tank: a node in two pieces, armour that is in none, a component
+    /// without a name, a volume in a piece that is of a matter without a word, and a figure the sheet lacks. What
+    /// is no volume is held against the models a client draws (`crate::tank_viewer`).
     pub(super) fn fit(&self, years: &[Kind]) -> Result<(), String> {
         for kind in years {
             let (year, sheet) = (kind.id().year, kind.sheet());
@@ -316,19 +328,22 @@ impl Words {
                 }
             }
             let geometry = kind.body().geometry();
-            let main = (sheet.volumes.iter())
-                .filter(|(_, volume)| matches!(volume, VolumeSpec::MainArmour));
-            for (node, _) in main {
+            for node in sheet.volumes.keys() {
                 if !named.contains(node.as_str()) {
-                    return Err(format!(
-                        "parts: the main plate {node:?} is in no piece in {year}"
-                    ));
+                    let (whole, volume) = sheet.volume_on(node).expect("a volume of the sheet");
+                    let is_armour = volume.component().is_none();
+                    if is_armour || self.volume(year, whole).is_none() {
+                        return Err(format!(
+                            "parts: {node:?} is in no piece in {year}, and is no component with a part of its name"
+                        ));
+                    }
+                    continue;
                 }
                 let worn = &geometry.nodes[geometry.by_name[node]].primitives;
                 for substance in worn.iter().filter_map(|part| part.substance.as_ref()) {
-                    if steel(&substance.name).is_none() {
+                    if matter(&substance.name).is_none() {
                         return Err(format!(
-                            "the main plate {node:?} is of {}, which has no word in \
+                            "the volume {node:?} is of {}, which has no word in \
                              assets/materials/words.ron",
                             substance.name
                         ));
@@ -343,26 +358,35 @@ impl Words {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spec::VolumeSpec;
 
     /// A part of `nodes`, one piece each, with `more` of its fields.
     fn part(more: &str, nodes: &[&str]) -> Result<Words, String> {
-        carded(more, nodes, "")
+        written(more, nodes, &[], "")
     }
 
-    /// The same beside `cards`.
-    fn carded(more: &str, nodes: &[&str], cards: &str) -> Result<Words, String> {
-        let pieces: Vec<[&str; 1]> = nodes.iter().map(|&node| [node]).collect();
-        let fields = r#"name: "Part", sure: 1, how: "Seen", layers: [Armour]"#;
+    /// The same beside a part with each of these `names`, and beside `cards`.
+    fn written(more: &str, nodes: &[&str], names: &[&str], cards: &str) -> Result<Words, String> {
+        let part = |id: &str, nodes: &[&str]| {
+            let pieces: Vec<[&str; 1]> = nodes.iter().map(|&node| [node]).collect();
+            format!(
+                r#"{id:?}: (name: "Part", sure: 1, how: "Seen", layers: [Armour], pieces: {pieces:?}, {more}),"#
+            )
+        };
+        let named = names
+            .iter()
+            .map(|name| part(name, &[format!("{name}'s drawing").as_str()]));
+        let parts = part("Part", nodes) + &named.collect::<String>();
         Words::parse(&format!(
-            "#![enable(implicit_some)](parts: {{\"Part\": ({fields}, pieces: {pieces:?}, {more})}}, \
-             cards: {{{cards}}})"
+            "#![enable(implicit_some)](parts: {{{parts}}}, cards: {{{cards}}})"
         ))
     }
 
-    /// A plate a player can point at is in one piece, and what a card says of a tank is what its sheet says.
-    /// Without it the armour view stops the game as the mouse reaches the plate, a left and a right side both
-    /// answer for one node, or a card shows a figure's name instead of the figure. Mutants: `fit` that takes a
-    /// tank with a plate left out, a node listed twice or a figure nobody has.
+    /// A plate a player can point at is in one piece, a component has a name, and what a card says of a tank is
+    /// what its sheet says. Without it the armour view stops the game as the mouse reaches the plate, the damage
+    /// model view as the tank lands, a left and a right side both answer for one node, or a card shows a figure's
+    /// name instead of the figure. Mutants: `fit` that takes a tank with a plate left out, a component no part is
+    /// named after, a node listed twice or a figure nobody has.
     #[test]
     fn words_fit_their_tank() {
         let kind = crate::kind::fixture();
@@ -375,7 +399,18 @@ mod tests {
             .flat_map(|(_, piece)| piece.iter().map(String::as_str))
             .collect();
         let line = r#"line: "It weighs {mass} t""#;
-        part(line, &every).unwrap().fit(&years).unwrap();
+        let inside: Vec<&str> = (kind.sheet().volumes.iter())
+            .filter(|(_, volume)| volume.component().is_some())
+            .map(|(node, _)| node.as_str())
+            .filter(|node| !every.contains(node))
+            .collect();
+        let fit = |line, nodes: &[&str], names: &[&str]| {
+            (written(line, nodes, names, "").unwrap()).fit(&years)
+        };
+        fit(line, &every, &inside).unwrap();
+        let (&nameless, named) = inside.split_first().expect("the fixture has a crew");
+        let refused = fit(line, &every, named).unwrap_err();
+        assert!(refused.contains(nameless), "{refused}");
 
         let (plate, _) = (kind.sheet().volumes.iter())
             .find(|(_, volume)| matches!(volume, VolumeSpec::MainArmour))
@@ -390,7 +425,7 @@ mod tests {
             (line, twice, plate),
             (r#"line: "{no_such}""#, every, "no_such"),
         ] {
-            let refused = part(line, &nodes).unwrap().fit(&years).unwrap_err();
+            let refused = fit(line, &nodes, &inside).unwrap_err();
             assert!(refused.contains(faulty), "{refused}");
         }
     }
@@ -405,7 +440,7 @@ mod tests {
             let card = format!(
                 r#""Card": (name: "Card", rows: [("Row", "{says}")], more: [], sources: [])"#
             );
-            carded(r#"card: "Card""#, nodes, &card)
+            written(r#"card: "Card""#, nodes, &[], &card)
         };
         assert!(with("figure", &["Node"]).is_ok());
         assert!(with("\u{888}", &["Node"]).is_err());
@@ -415,21 +450,21 @@ mod tests {
         assert!(part(r#"card: "Card""#, &["Node"]).is_err());
     }
 
-    /// A steel's word stands for a row of `materials.ron`: a row renamed there leaves no word behind that
+    /// A matter's word stands for a row of `materials.ron`: a row renamed there leaves no word behind that
     /// nobody reads, and an empty word would show a blank label. Mutant: `Materials::parse` without the look
     /// into the registry, or into the word.
     #[test]
-    fn a_word_for_no_steel_and_an_empty_one_are_refused() {
+    fn a_word_for_no_matter_and_an_empty_one_are_refused() {
         let substances = SubstanceRegistry::shipped_static();
-        let word = |name: &str| format!("(steels: {{{name:?}: \"steel\"}})");
+        let word = |name: &str| format!("(matters: {{{name:?}: \"steel\"}})");
         let worn = MATERIALS
-            .steels
+            .matters
             .0
             .keys()
             .next()
-            .expect("the shipped steels have words");
+            .expect("the shipped matters have words");
         assert!(Materials::parse(&word(worn), substances).is_ok());
-        assert!(Materials::parse(&word("No_Such_Steel"), substances).is_err());
+        assert!(Materials::parse(&word("No_Such_Matter"), substances).is_err());
         let blank = word(worn).replace("\"steel\"", "\"\"");
         assert!(Materials::parse(&blank, substances).is_err(), "{blank}");
     }

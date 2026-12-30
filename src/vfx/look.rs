@@ -82,6 +82,10 @@ pub(crate) fn fraction(value: &f32) -> Result<(), &'static str> {
         Err("in [0,1]")
     }
 }
+pub(super) fn positive_fraction(value: &f32) -> Result<(), &'static str> {
+    positive(value)?;
+    fraction(value)
+}
 pub(crate) fn fraction_vec3(value: &Vec3) -> Result<(), &'static str> {
     value.to_array().iter().try_for_each(fraction)
 }

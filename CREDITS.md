@@ -16,3 +16,7 @@ These parts of the program are under the [Mozilla Public License 2.0](https://ww
 | symphonia-metadata | Philip Deljanov | <https://crates.io/crates/symphonia-metadata/0.6.1> |
 | triple_buffer | Hadrien G. | <https://crates.io/crates/triple_buffer/9.0.1> |
 | audio_thread_priority | Paul Adenot | <https://crates.io/crates/audio_thread_priority/0.35.1> |
+
+## Photographs
+
+The period photographs in the Garage are by others and under their own terms, some of them Creative Commons. Each is named under the picture, and with its address, its licence and what was changed in `assets/photographs/cc.txt`, which comes with the client.

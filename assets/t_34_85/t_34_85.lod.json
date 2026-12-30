@@ -1,8 +1,8 @@
 {
-  "view_glb_sha": "fe7bd9607155234ccfab76eec9e56a593893ef92b87dd61e730889b4376b4024",
-  "sim_glb_sha": "b5185a542c6817f31bc3c449af999e559a0393a235540bae0b57527f0e1c63a2",
-  "edges_sha": "799e1761fb1eefb3188a23db7ba7824fc09aa9cbb2e642b58e0a452bbefeb23f",
-  "mesh_count": 218,
+  "view_glb_sha": "fc9f3897da4bd33272bab6d3a96cb3a7cd67890abe709e791c17d2e28d3e7007",
+  "sim_glb_sha": "c5e3d6faa624c8d8381960a28d9429f9f9b10189a2c0169d2c4d5df29e7f1217",
+  "edges_sha": "37126765eb849def18697488502f05557724a1ca6249dcb64a8cf29a0656b8ae",
+  "mesh_count": 216,
   "chains": {
     "Link#0": {
       "radius_m": 0.275986,
@@ -61,8 +61,8 @@
   },
   "open": {
     "1944": {
-      "sha": "a4a89ba622f814f99d24091be8135b001f349598f2ec0d1545887bcafb6058a9",
-      "sources": "0ee599b93f23015b84ba77794c4238c6e5d6b72ef796f85e47b074abc8ae4bb5",
+      "sha": "908a58f6b75b944468593c178cc81307f91fc76745844732332c37f9a7868f36",
+      "sources": "d53081e14267872d06b5b04f0f5e4ff030cd06922221665002dd320dbe05e910",
       "hull": {
         "low_m": [
           -1.65,
@@ -80,13 +80,13 @@
       "turret": {
         "low_m": [
           -1.196,
-          -0.25,
+          -0.858,
           -4.6905
         ],
         "cell_m": 0.05,
         "cells": [
           48,
-          31,
+          44,
           128
         ],
         "first_layer": 42
@@ -103,12 +103,12 @@
           19,
           66
         ],
-        "first_layer": 73
+        "first_layer": 86
       }
     },
     "1945": {
-      "sha": "9f0e2f8fe8e781d933c75477cd3efd4544b71baa7d391a2f05a0ac013886c968",
-      "sources": "d793706d6a0256878a5c0bc2e05e9b006d5473466bc84429c413b2c31df12f15",
+      "sha": "bb96c73cc0c94c61e2c88975b4b81a8c90b32a7292dd740a3153cae981b2d637",
+      "sources": "701d0dafc8c23fafa5eac182f88fe17594f16b11e4775544ebf2bf68c57a5a0b",
       "hull": {
         "low_m": [
           -1.65,
@@ -126,13 +126,13 @@
       "turret": {
         "low_m": [
           -1.196,
-          -0.25,
+          -0.858,
           -4.6905
         ],
         "cell_m": 0.05,
         "cells": [
           48,
-          31,
+          44,
           128
         ],
         "first_layer": 42
@@ -149,7 +149,7 @@
           19,
           66
         ],
-        "first_layer": 73
+        "first_layer": 86
       }
     }
   }
