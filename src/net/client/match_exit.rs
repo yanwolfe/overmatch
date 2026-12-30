@@ -80,6 +80,8 @@ pub(super) fn client_app(port: u16) -> App {
     app.insert_resource(Lineup::of_every_shipped_kind())
         .insert_resource(garage);
     crate::net::protocol::plugin(&mut app);
+    // Until a test installs what drives it, no tick is presented.
+    app.init_resource::<crate::net::view_clock::ViewClock>();
     crate::net::debris_stress::install_client(&mut app);
     // The tests mark the attempt initiated, so what the loading screen waits for never lands.
     hold_loading(&mut app);

@@ -6,6 +6,7 @@ use bevy::prelude::FloatExt;
 use bevy_seedling::prelude::SpatialBasicNode;
 use serde::Deserialize;
 
+use super::breaking::law::BreakingMix;
 use super::graph::placed;
 use super::output::RATE;
 use super::synth::FASTEST;
@@ -14,6 +15,7 @@ use crate::checked::{Amount, Finite, Part, Positive, Share};
 use crate::keyed_map::KeyedMap;
 use crate::provenance::{Sourced, from_shipped_str};
 use crate::sight::SightMode;
+use crate::substances::SubstanceRegistry;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +30,7 @@ pub(super) struct Mix {
     pub turret: TurretMix,
     pub gun: GunMix,
     pub burst: BurstMix,
+    pub breaking: BreakingMix,
     pub edge_rounds_at: Sourced<Positive>,
     pub body_rounds_at: Sourced<Positive>,
     pub small_speakers: Sourced<SmallSpeakers>,
@@ -588,6 +591,25 @@ impl Whirl {
     }
 }
 
+/// What one sound loses on its way to each seat, where it is not its whole layer that does: dB, and
+/// the highest note let through in Hz.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BySeat {
+    outside: (Finite, Positive),
+    inside: (Finite, Positive),
+}
+
+impl BySeat {
+    pub(super) fn of(&self, view: SightMode) -> (f32, f32) {
+        let (db, hz) = match view {
+            SightMode::ThirdPerson => self.outside,
+            SightMode::Gunner => self.inside,
+        };
+        (db.0, hz.0)
+    }
+}
+
 /// What each piece loses on its way to a seat: dB, and the highest note let through in Hz.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -618,6 +640,8 @@ pub(super) struct Seat {
     pub traverse: (Finite, Positive),
     pub ring: (Finite, Positive),
     pub knock: (Finite, Positive),
+    /// All that breaks, each of which has a [`BySeat`] of its own too.
+    pub breaking: (Finite, Positive),
     /// The room's answer, whose recording is far louder than what it answers.
     pub room_db: Finite,
 }
@@ -671,6 +695,9 @@ impl Mix {
         let tracks = &self.tracks;
         let (clunks, squeaks, stops) = (&tracks.clunks.0, &tracks.squeaks.0, &tracks.stops.0);
         let when = &self.burst.when.0;
+        let sizes = &self.breaking.sizes.0;
+        let (masonry, timber, green) = (&sizes.masonry, &sizes.timber, &sizes.green_timber);
+        let [dragged, rolled] = &self.breaking.snaps_by.0;
         let rising = [
             ("engine.pitch", (pitch.true_to, pitch.reaches)),
             ("engine.dies_between", engine.dies_between.0),
@@ -693,6 +720,15 @@ impl Mix {
             ("gun.shot_sizes", (middle, big)),
             ("burst.when: bolt_back to belt", (when.bolt_back, when.belt)),
             ("burst.when: bolt_back to drum", (when.bolt_back, when.drum)),
+            ("breaking.sizes: masonry", (masonry[0], masonry[1])),
+            ("breaking.sizes: masonry", (masonry[1], masonry[2])),
+            ("breaking.sizes: timber", (timber[0], timber[1])),
+            ("breaking.sizes: green_timber", (green[0], green[1])),
+            (
+                "breaking.snaps_by: dragged",
+                (dragged.least_j, dragged.most_j),
+            ),
+            ("breaking.snaps_by: rolled", (rolled.least_j, rolled.most_j)),
         ];
         if let Some((field, _)) = rising.iter().find(|(_, (from, to))| from.0 >= to.0) {
             return Some(format!("{field} must rise"));
@@ -734,6 +770,16 @@ impl Mix {
                 ));
             }
         }
+        // What a construction may be made of is what states a mass.
+        let substances = SubstanceRegistry::shipped_static();
+        for name in substances.keys() {
+            let bulk = (substances.get(name).ok()).and_then(|row| row.hard()?.bulk);
+            if bulk.is_some() && !self.breaking.stuff.0.contains_key(name) {
+                return Some(format!(
+                    "breaking.stuff lacks {name:?}, which a construction may be made of"
+                ));
+            }
+        }
         (self.ear.ring_notes_hz.0.iter())
             .any(|(hz, _)| u32::from(*hz) * 2 >= RATE.get())
             .then(|| "ear.ring_notes_hz: each is a note under half the engine's rate".into())
@@ -771,7 +817,7 @@ mod tests {
     #[test]
     fn a_mix_whose_numbers_do_not_go_together_is_refused() {
         type Spoil = fn(&mut Mix);
-        let spoiled: [(&str, Spoil); 22] = [
+        let spoiled: [(&str, Spoil); 27] = [
             ("engine.pitch must rise", |mix| {
                 mix.engine.pitch.0.reaches = mix.engine.pitch.0.true_to
             }),
@@ -841,6 +887,20 @@ mod tests {
                 let bangs = &mut mix.engine.bangs.0;
                 bangs.uneven.0 = checked::of(1.1 / (1.0 + bangs.pulling_strays.0))
             }),
+            ("breaking.sizes: masonry must rise", |mix| {
+                mix.breaking.sizes.0.masonry.swap(1, 2)
+            }),
+            ("breaking.sizes: timber must rise", |mix| {
+                mix.breaking.sizes.0.timber.swap(0, 1)
+            }),
+            ("breaking.sizes: green_timber must rise", |mix| {
+                mix.breaking.sizes.0.green_timber.swap(0, 1)
+            }),
+            ("breaking.snaps_by: rolled must rise", |mix| {
+                let rolled = &mut mix.breaking.snaps_by.0[1];
+                rolled.least_j = rolled.most_j
+            }),
+            ("breaking.stuff lacks", |mix| mix.breaking.stuff.0.clear()),
             ("ear.ring_notes_hz", |mix| {
                 mix.ear.ring_notes_hz.0[2].0 = 30_000
             }),
