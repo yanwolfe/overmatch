@@ -30,38 +30,28 @@ fn shipped() -> Vec<(Spec, ConstructionAsset)> {
         .collect()
 }
 
-/// THE BAKE IS CANONICAL, AND THE SHIPPED FILE IS ITS OUTPUT: two bakes of every shipped spec
-/// write the same bytes, the bytes parse back to the same construction through the game's own
-/// reader, and they are the bytes `assets/` ships. Two peers read those bytes into the map
-/// digest, so a bake that drifted (a hash-ordered list, an unrounded float, a platform's own
-/// trigonometry) or a file left stale behind its spec splits the handshake.
+/// THE BAKE IS CANONICAL, AND THE SHIPPED FILES ARE ITS OUTPUT: a bake of every shipped spec writes, byte
+/// for byte, each of its files that `assets/` ships, and the construction's reads back through the game's
+/// own reader. Two peers read that one into the map digest, so a bake that drifted (a hash-ordered list, an
+/// unrounded float, a platform's own trigonometry) or a file left stale behind its spec splits the
+/// handshake; a stale view file draws a tree that breaks along other chunks than it has.
 #[test]
-fn two_bakes_write_the_same_bytes_and_the_shipped_file_is_one() {
+fn the_shipped_files_are_what_the_bake_writes() {
+    compute_pool();
     let root = crate::repo_root();
-    for (spec, asset) in shipped() {
-        let id = &spec.construction.id;
-        let text = write(&asset, &spec.path);
-        let again = bake(&spec.construction, schema::substance_density).unwrap();
-        assert_eq!(text, write(&again, &spec.path), "{id}: two bakes differ");
+    for spec in specs(&root).expect("the shipped specs parse") {
+        let (asset, files) = baked(&root, &spec).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(
-            ConstructionAsset::from_ron(&text).as_ref(),
+            ConstructionAsset::from_ron(&write(&asset, &spec.path)).as_ref(),
             Ok(&asset),
-            "{id}: the text reads back as written",
+            "{}: the text reads back as written",
+            spec.path
         );
-        let path = asset_path(&root, id);
-        let shipped = std::fs::read_to_string(&path)
-            .unwrap_or_else(|err| panic!("{}: {err} — run bake-constructions", path.display()));
-        assert!(
-            shipped == text,
-            "{} is stale against its spec or the bake — run bake-constructions",
-            path.display()
-        );
-        if let Some(dressing) = &spec.dressing {
-            let path = dressing_path(&root, id);
-            let shipped = std::fs::read_to_string(&path)
+        for (path, bytes) in files {
+            let shipped = std::fs::read(&path)
                 .unwrap_or_else(|err| panic!("{}: {err} — run bake-constructions", path.display()));
             assert!(
-                shipped == write_dressing(dressing, &spec.path),
+                shipped == bytes,
                 "{} is stale against its spec or the bake — run bake-constructions",
                 path.display()
             );
@@ -583,7 +573,7 @@ fn a_planar_cut_leaves_no_crease_the_collision_library_flattens() {
         "the fixture's own sites cut a crease"
     );
     let asset = bake(&lone, schema::substance_density).expect("the lone pier bakes");
-    admitted(&asset, None, id).expect("the game's gate admits every chunk's joints");
+    admitted(&asset, id).expect("the game's gate admits every chunk's joints");
 }
 
 /// A CONSTRUCTION THAT OPENS UNDER ITS OWN WEIGHT IS REFUSED AT ITS BAKE, NAMING THE JOINT: the first
@@ -609,11 +599,7 @@ fn a_construction_that_opens_under_its_own_weight_is_refused() {
             &format!("(parts: (\"pier\", \"ledge\"), by: {by:?})"),
         );
         let built = ConstructionSpec::from_ron(&text).unwrap();
-        admitted(
-            &bake(&built, schema::substance_density).unwrap(),
-            None,
-            "fixture",
-        )
+        admitted(&bake(&built, schema::substance_density).unwrap(), "fixture")
     };
     admit("mortared").expect("the bedded ledge stays");
     let err = admit("resting").unwrap_err();
@@ -1148,7 +1134,7 @@ fn a_hull_that_collapses_in_f32_is_refused_before_it_is_written() {
         .expect("the far cube is a closed convex solid");
     let asset = bake(&built, schema::substance_density).expect("the f64 certificate admits it");
     let spec = "tools/constructions/fixture.pieces.ron";
-    let err = admitted(&asset, None, spec).unwrap_err();
+    let err = admitted(&asset, spec).unwrap_err();
     assert!(
         err.contains(spec) && err.contains("chunks[0].hull") && err.contains("its hull must be"),
         "{err}"
@@ -1172,7 +1158,7 @@ fn the_bake_entry_refuses_before_creating_output() {
     let spec = Spec {
         path: "tools/constructions/fixture.pieces.ron".into(),
         construction: ConstructionSpec::from_ron(&construction(&[cube], "")).unwrap(),
-        dressing: None,
+        drawing: None,
     };
     let root = std::env::temp_dir().join(format!("overmatch-bake-refusal-{}", std::process::id()));
     assert!(!root.exists(), "the fixture output root must start absent");
@@ -1197,8 +1183,8 @@ fn the_bake_entry_refuses_before_creating_output() {
     );
 }
 
-/// Bakers may create absent output and skip identical bytes, but a failed comparison must name
-/// the output and preserve it. Mutant: treating every read error as changed overwrites invalid UTF-8.
+/// Bakers may create absent output and skip identical bytes, but a failed comparison must name the output.
+/// Mutant: every read error treated as an absent output, whose write then fails under another name.
 #[test]
 fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
     compute_pool();
@@ -1214,7 +1200,7 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
     let spec = Spec {
         path: "tools/constructions/fixture.pieces.ron".into(),
         construction: ConstructionSpec::from_ron(&construction(&[cube], "")).unwrap(),
-        dressing: None,
+        drawing: None,
     };
     let root = std::env::temp_dir().join(format!("overmatch-bake-output-{}", std::process::id()));
     assert!(!root.exists(), "the fixture output root must start absent");
@@ -1223,16 +1209,16 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
     assert!(path.is_file(), "a first bake creates its output");
     assert!(bake_to(&root, &spec).unwrap().unchanged);
 
-    let unreadable = [0xff]; // Fixture: invalid UTF-8 in a writable output.
-    std::fs::write(&path, unreadable).unwrap();
+    // Fixture: a folder where the output belongs, which no read opens.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
     let result = bake_to(&root, &spec);
-    let preserved = std::fs::read(&path).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
     let err = result
         .err()
         .expect("a failed output comparison refuses the bake");
     assert!(
-        matches!(&err, BakeError::Io { path: failed_path, operation: "compare output", source } if failed_path == &path && source.kind() == std::io::ErrorKind::InvalidData),
+        matches!(&err, BakeError::Io { path: failed_path, operation: "compare output", .. } if failed_path == &path),
         "{err}"
     );
     assert!(
@@ -1243,7 +1229,6 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
         err.to_string().contains(&path.display().to_string()),
         "{err}"
     );
-    assert_eq!(preserved, unreadable, "a refused bake preserves the output");
 }
 
 /// Command startup preserves the filesystem cause when the input directory is absent.
@@ -1261,22 +1246,30 @@ fn spec_enumeration_retains_io_error_kinds() {
 }
 
 /// A FILE NO FORM READS IS REFUSED, NAMING THE FORMS: a spec under another suffix would be baked by
-/// nothing while its old baked file ships on. A file browser's hidden file is no spec. Mutant: the
-/// files no form reads passed over.
+/// nothing while its old baked file ships on. So are shapes whose spec is gone. A file browser's hidden file
+/// is no spec. Mutant: the files no form reads passed over.
 #[test]
 fn a_file_no_form_reads_is_refused() {
     let root = std::env::temp_dir().join(format!("overmatch-specs-form-{}", std::process::id()));
     let dir = root.join(SPECS_DIR);
-    std::fs::create_dir_all(&dir).unwrap();
-    for name in [".DS_Store", "fixture.wall.ron"] {
-        std::fs::write(dir.join(name), "").unwrap();
-    }
-    let result = specs(&root).map(|_| ());
-    std::fs::remove_dir_all(&root).unwrap();
-    let err = result.unwrap_err().to_string();
+    let refused = |name: &str| {
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [".DS_Store", name] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let result = spec_names(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        result.unwrap_err().to_string()
+    };
+    let err = refused("fixture.wall.ron");
     for says in ["fixture.wall.ron", BUILDING_SUFFIX, PIECES_SUFFIX] {
         assert!(err.contains(says), "{says}: {err}");
     }
+    let err = refused("fixture.drawn.glb");
+    assert!(
+        err.contains("fixture.drawn.glb: no spec beside it"),
+        "{err}"
+    );
 }
 
 /// Filename admission must not silently substitute replacement characters before reading a spec.

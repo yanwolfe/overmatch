@@ -158,14 +158,19 @@ pub(super) fn mortar_linear(visual: &str) -> Option<[f32; 3]> {
     }
 }
 
-/// Per element, how its view draws a break ([`Field`]): `None` for an element that never breaks or
-/// whose visual draws bare.
+/// How a kind's view draws its breaks.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Reliefs(Vec<Option<Field>>);
+pub(crate) struct Reliefs {
+    /// Per element: `None` for one that never breaks or whose visual draws bare.
+    fields: Vec<Option<Field>>,
+    /// Per law chunk, per face, its cut ([`across`]).
+    across: Vec<Vec<Option<Cut>>>,
+}
 
 impl Reliefs {
     /// `asset`'s, laid out as `layout`, its substances' visuals named in `registry`. Refuses a
-    /// substance naming no visual, and what [`Field::of`] refuses, naming the element.
+    /// substance naming no visual, what [`Field::of`] refuses, naming the element, and what [`across`]
+    /// refuses.
     pub(crate) fn of(
         asset: &ConstructionAsset,
         layout: &Layout,
@@ -188,15 +193,17 @@ impl Reliefs {
                 .map(Some)
                 .map_err(|fix| format!("element {}: {fix}", element.name))
         };
-        (0..layout.element_blocks.len())
-            .map(field)
-            .collect::<Result<_, String>>()
-            .map(Self)
+        Ok(Self {
+            fields: (0..layout.element_blocks.len())
+                .map(field)
+                .collect::<Result<_, String>>()?,
+            across: across(layout)?,
+        })
     }
 
     /// Element `e`'s; `None` where it never breaks or its visual draws bare.
     pub(super) fn of_element(&self, e: usize) -> Option<Field> {
-        self.0[e]
+        self.fields[e]
     }
 }
 
@@ -222,7 +229,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, Relief>, String> {
 /// Refuses construction `kind` where some break could fold a face of a relieved chunk
 /// ([`Field::may_fold`]), so no face the draw ear-clips folds.
 pub(crate) fn refuse_folds(kind: &ConstructionKind) -> Result<(), String> {
-    for (e, field) in kind.relief.0.iter().enumerate() {
+    for (e, field) in kind.relief.fields.iter().enumerate() {
         let Some(field) = field else {
             continue; // Drawn bare.
         };
@@ -339,7 +346,7 @@ impl Breaks {
         let mut breaks = Self::default();
         let mut seen = HashSet::new();
         for c in kind.layout.chunks_of(e).filter(|&c| drawn(c)) {
-            let open: Vec<usize> = (kind.dressing.across[c].iter().enumerate())
+            let open: Vec<usize> = (kind.relief.across[c].iter().enumerate())
                 .filter(|(_, cut)| {
                     cut.as_ref()
                         .is_some_and(|cut| open(&cut.across) && field.draws(cut))
@@ -718,7 +725,7 @@ impl Field {
         block
             .faces()
             .into_iter()
-            .zip(&kind.dressing.across[c])
+            .zip(&kind.relief.across[c])
             .enumerate()
             .map(|(k, ((n, corners), across))| {
                 let law: Vec<Vec3> = edges(&corners)
@@ -936,7 +943,7 @@ pub(super) struct Cut {
 /// Per law chunk, per face of its block in [`Block::faces`] order: `None` on one of its element's
 /// hull planes, else its cut. Refuses a joint on no face of its chunk, and one inside an element on
 /// a hull face (a cell too thin to tell apart).
-pub(super) fn across(layout: &Layout) -> Result<Vec<Vec<Option<Cut>>>, String> {
+fn across(layout: &Layout) -> Result<Vec<Vec<Option<Cut>>>, String> {
     let mut across: Vec<Vec<Option<Cut>>> = (0..layout.blocks.len())
         .map(|c| {
             let hull = &layout.element_blocks[usize::from(layout.element_of[c])].planes;
@@ -1272,7 +1279,7 @@ mod tests {
 
     /// The chunks across `c`'s faces.
     fn neighbours(kind: &ConstructionKind, c: usize) -> impl Iterator<Item = usize> + '_ {
-        kind.dressing.across[c]
+        kind.relief.across[c]
             .iter()
             .flatten()
             .flat_map(|cut| &cut.across)
@@ -1281,7 +1288,7 @@ mod tests {
 
     /// Which of chunk `c`'s faces lies toward `other`, in [`Block::faces`] order.
     fn facing(kind: &ConstructionKind, c: usize, other: usize) -> usize {
-        kind.dressing.across[c]
+        kind.relief.across[c]
             .iter()
             .position(|cut| {
                 (cut.iter()).any(|cut| cut.across.iter().any(|&o| usize::from(o) == other))
@@ -1458,7 +1465,7 @@ mod tests {
                         toward(&kind, &piece, gone, *c),
                     );
                     let k = facing(&kind, *c, gone);
-                    let cut = (kind.dressing.across[*c][k].as_ref())
+                    let cut = (kind.relief.across[*c][k].as_ref())
                         .expect("a face toward a neighbour is a cut");
                     assert!(
                         rim.open.contains(&(*c, k)) == field.draws(cut) && alike(face, back),
@@ -1857,7 +1864,7 @@ mod tests {
                 let Form::Torn { .. } = field.form else {
                     continue; // Drawn rough.
                 };
-                if kind.dressing.across[c]
+                if kind.relief.across[c]
                     .iter()
                     .flatten()
                     .any(|cut| cut.section)

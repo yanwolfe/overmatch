@@ -4,11 +4,11 @@
 # ///
 """twig_picture.py: the twig picture a kind of tree wears, from a drawing of its sprays.
 
-    uv run scripts/visuals/twig_picture.py <drawing.png> <texels a side> <out folder> <tree.ron> ...
+    uv run scripts/visuals/twig_picture.py <drawing.png> <texels a side> <out folder> <tree.drawn.glb> ...
 
 Writes `twigs.ktx2`, one channel of coverage with its mip levels, and `twigs.ron`, the CUTOFF and the
 FAR_LEVEL. A spray's outline is stated by the kites of the kind's trees
-(`tools/constructions/<id>.tree.ron`), and by nothing else: a bare crown is kites wearing these sprays, each
+(`tools/constructions/<id>.drawn.glb`), and by nothing else: a bare crown is kites wearing these sprays, each
 sample of a fragment kept where the coverage read there is at least CUTOFF. From FAR_LEVEL on a texel holds
 the share of it that level 0 keeps, and the shader keeps that share of the samples.
 
@@ -33,7 +33,7 @@ from scipy import ndimage
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prop"))
-import ron  # noqa: E402
+import shapes  # noqa: E402
 
 #: Points in the box round a kite at which its share is read. Resolution: they find it to 0.3 % of itself
 #: (MEASURED against half as many more), a third of OFF.
@@ -55,13 +55,13 @@ def outlines(trees):
     """The outline of each spray that the trees' kites wear: four corners (u, v) in turn, v down."""
     found = {}
     for tree in trees:
-        for kite in ron.load(tree)["kites"]:
-            corners = np.array(kite["uv"])
+        for uvs in shapes.kite_uvs(tree.read_bytes()):
+            corners = np.array(uvs)
             ahead = np.roll(corners, -1, axis=0) - corners
             after = np.roll(ahead, -1, axis=0)
             turns = ahead[:, 0] * after[:, 1] - ahead[:, 1] * after[:, 0]
             if not (turns < 0).all():
-                sys.exit(f"{tree}: the kite {kite['uv']} has corners that do not run round one way")
+                sys.exit(f"{tree}: the kite {uvs} has corners that do not run round one way")
             found[tuple(map(tuple, corners.tolist()))] = corners
     return [found[key] for key in sorted(found)]
 

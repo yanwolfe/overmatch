@@ -181,7 +181,7 @@ Worst-case point-to-surface distance (mm) between a far shape and the source, th
 _Avoid_: error percentage, triangle reduction (those are inputs/outputs, not the lie)
 
 **Gap** (a grown tree's):
-What stands for the deviation between a grown tree's near and far wood, m, measured by the bake and carried in its dressing: the distance the worst limb of either shape strays from the other over nine tenths of its area, and never more than that limb's thickness. Not a worst case: a far tree leaves out rods and moves buried feet, and the worst of those would keep the near shape at every range. The sub-pixel distance is taken to the nearest point of the tree's box, so with no radius.
+What stands for the deviation between a grown tree's near and far wood, m, measured by the bake and carried in its view file: the distance the worst limb of either shape strays from the other over nine tenths of its area, and never more than that limb's thickness. Not a worst case: a far tree leaves out rods and moves buried feet, and the worst of those would keep the near shape at every range. The sub-pixel distance is taken to the nearest point of the tree's box, so with no radius.
 _Avoid_: deviation (that one is a bound)
 
 **Pixel budget**:

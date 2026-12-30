@@ -28,11 +28,8 @@
 //!
 //! The simulation reads chunks and joints only; it never reads how the bake chose the cuts.
 //!
-//! # A grown tree's dressing
-//!
-//! The bake writes the `<id>.dressing.ron` of a tree too, and the game reads it view only
-//! (`super::view`): a [`DrawnLimb`] for each limb near the eye, a [`DrawnPatch`] for each far from it,
-//! and the [`DrawnKite`]s of both. Lengths are metres of the construction frame.
+//! What the game draws of it lies in other files, read view only: its dressing (`super::view`) and the
+//! shapes it is drawn in ([`super::drawn`]).
 //!
 //! [`ConstructionAsset::check`] is the format's contract: every coordinate finite, every index in
 //! range, every element's hull of four corners or more and its run unit, every element's chunk
@@ -233,49 +230,6 @@ pub struct Anchor {
     pub area_m2: f32,
     /// The face's centroid, on the foundation plane.
     pub centroid: [f32; 3],
-}
-
-/// One limb's drawn wood, and what holds it, which it falls and breaks with.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DrawnLimb {
-    pub held: HeldBy,
-    pub wood: DrawnPatch,
-}
-
-/// What of the construction holds a limb's drawn wood.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum HeldBy {
-    /// The component of the limb's name: per element of it, a length, from the limb's foot on, the site
-    /// each of its chunks was cut about, in their order.
-    Cut(Vec<Vec<[f32; 3]>>),
-    /// The chunk this point lies in, of the limb that bears one too thin to be solid.
-    Hung([f32; 3]),
-}
-
-/// One limb's drawn wood.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DrawnPatch {
-    /// What a refusal calls it by.
-    pub limb: String,
-    /// Each corner's place, its unit normal, and its place in the bark's picture, metres of bark, v
-    /// down.
-    pub corners: Vec<([f32; 3], [f32; 3], [f32; 2])>,
-    /// Each three corners, counter-clockwise seen from outside.
-    pub triangles: Vec<[u32; 3]>,
-}
-
-/// One kite of twigs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DrawnKite {
-    /// The point it grows from, in the chunk that holds it.
-    pub base: [f32; 3],
-    /// In order round it.
-    pub corners: [[f32; 3]; 4],
-    /// Each corner's place in the twig picture, v down.
-    pub uv: [[f32; 2]; 4],
 }
 
 impl ConstructionAsset {

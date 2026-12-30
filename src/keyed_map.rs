@@ -8,6 +8,7 @@ use serde::de::{self, MapAccess, Visitor};
 
 /// A table as authored, refusing a duplicated key at parse: serde's default map fill would keep
 /// the last of two entries of one key with nobody told.
+#[derive(Debug)]
 pub(crate) struct KeyedMap<T>(pub(crate) BTreeMap<String, T>);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for KeyedMap<T> {

@@ -470,7 +470,7 @@ pub(crate) struct Sets {
 impl Sets {
     /// `None` for a kind that holds none.
     pub(crate) fn of(kind: &ConstructionKind, meshes: &mut Assets<Mesh>) -> Option<Self> {
-        let joinery = kind.dressing.joinery()?;
+        let joinery = kind.dressing().joinery()?;
         let whole = vec![true; joinery.fittings.len()];
         Some(Self {
             drawn: (0..joinery.doors.len())
@@ -537,7 +537,7 @@ pub(super) fn rehang(
     mut commands: Commands,
 ) {
     for (breakage, shown, on_pieces, children) in &constructions {
-        let Some(joinery) = breakage.kind.dressing.joinery() else {
+        let Some(joinery) = breakage.kind.dressing().joinery() else {
             continue; // Its kind holds none.
         };
         let stand = joinery.stand(&drawn_shape(&shown.0, on_pieces));
@@ -570,7 +570,7 @@ mod tests {
 
     fn joined()
     -> impl Iterator<Item = (&'static std::sync::Arc<ConstructionKind>, &'static Joinery)> {
-        shipped_kinds().filter_map(|kind| Some((kind, kind.dressing.joinery()?)))
+        shipped_kinds().filter_map(|kind| Some((kind, kind.dressing().joinery()?)))
     }
 
     /// A WINDOW AND A DOOR FILL A HOLE IN THEIR WALL: the dressing states where one is and the recipe where the

@@ -2,7 +2,7 @@
 
 use bevy::mesh::VertexAttributeValues;
 
-use super::super::tests::{limbed, limbs, packs, triangles};
+use super::super::tests::{limbed, packs, triangles};
 use super::*;
 use crate::construction::fracture::Material;
 use crate::construction::schema;
@@ -18,14 +18,52 @@ pub(in crate::construction::view) const DRAWN: [[Vec3; 2]; 5] = [
 ];
 
 /// Fixture: a trunk a metre square in two lengths of 2 m, the lower parted at x 0 and the upper at z 0,
-/// and a bough out of the upper one's side; and its dressing file, whose bark stands off the solid all
-/// round ([`DRAWN`]), open at each limb's foot and tip, with one kite on the bough.
-fn authored() -> (ConstructionKind, String) {
+/// and a bough out of the upper one's side, in bark that stands off the solid all round ([`DRAWN`]), open at
+/// each limb's foot and tip, with one kite on the bough.
+fn authored() -> Authored {
     authored_in(0.0, "dug_in_mud")
 }
 
+/// Fixture: a kind and what its bake makes its view file of.
+struct Authored {
+    kind: ConstructionKind,
+    /// The kind's own text.
+    construction: String,
+    dressing: String,
+    drawn: Drawn,
+    cuts: Vec<ElementCut>,
+}
+
+impl Authored {
+    fn baked(&self) -> Result<Vec<u8>, String> {
+        let Self {
+            dressing, drawn, ..
+        } = self;
+        bake(dressing, drawn, &self.cuts, &self.construction, &self.kind)
+    }
+
+    /// Its dressing in the shapes of `view`.
+    fn worn(&self, view: &[u8]) -> Result<Dressing, String> {
+        let (asset, layout) = (&self.kind.asset, &self.kind.layout);
+        Dressing::resolve(
+            &self.dressing,
+            Some(view),
+            &self.construction,
+            asset,
+            layout,
+        )
+    }
+
+    /// The kind, dressed.
+    fn dressed(mut self) -> ConstructionKind {
+        let view = self.baked().expect("a sound cut");
+        self.kind.dressing = self.worn(&view).expect("a sound dressing").into();
+        self.kind
+    }
+}
+
 /// Fixture: that tree with its foot at height `foot`, m, held to the ground by `hold`.
-fn authored_in(foot: f32, hold: &str) -> (ConstructionKind, String) {
+fn authored_in(foot: f32, hold: &str) -> Authored {
     let substance = "GreenSoftBroadleaf";
     let solids: [(u16, Vec3, Vec3); 5] = [
         (0, Vec3::new(-0.5, foot, -0.5), Vec3::new(0.0, 2.0, 0.5)),
@@ -115,59 +153,81 @@ fn authored_in(foot: f32, hold: &str) -> (ConstructionKind, String) {
         joints: joints.into(),
         anchors: anchors.into(),
     };
-    let asset = ron::ser::to_string(&asset).expect("a construction's text");
-    let kind = resolved("stem_fixture", &asset).expect("a sound construction");
-    let near = format!(
-        "(held: Cut([{LOWER_SITES}, {UPPER_SITES}]), wood: {}), \
-         (held: Cut([[(1.0, 3.0, 0.0)]]), wood: {})",
-        tube("trunk", Vec3::new(0.0, foot, 0.0), Vec3::Y, 4.2 - foot, 0.6),
-        tube("bough", Vec3::new(0.5, 3.0, 0.0), Vec3::X, 1.1, 0.25),
-    );
-    let far = tube("trunk", Vec3::ZERO, Vec3::Y, 4.2, 0.5);
-    let kite = "(base: (1.0, 3.0, 0.0), \
-                 corners: ((1.0, 3.0, 0.0), (1.3, 3.0, 0.0), (1.3, 3.2, 0.0), (1.0, 3.2, 0.0)), \
-                 uv: ((0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)))";
-    let crown = limbed(&limbs(&near, &far), kite);
-    (kind, format!("(coats: [], crown: {crown})"))
+    let construction = ron::ser::to_string(&asset).expect("a construction's text");
+    let kind = resolved("stem_fixture", &construction).expect("a sound construction");
+    let trunk = |half: f32| {
+        let trunk = tube(Vec3::Y * foot, Vec3::Y, 4.2 - foot, half);
+        ("trunk".to_owned(), trunk)
+    };
+    let bough = tube(Vec3::new(0.5, 3.0, 0.0), Vec3::X, 1.1, 0.25);
+    let kite = drawn::Kite {
+        limb: "bough".into(),
+        base: [1.0, 3.0, 0.0],
+        corners: [
+            [1.0, 3.0, 0.0],
+            [1.3, 3.0, 0.0],
+            [1.3, 3.2, 0.0],
+            [1.0, 3.2, 0.0],
+        ],
+        uv: [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+    };
+    let drawn = Drawn {
+        near: [trunk(0.6), ("bough".to_owned(), bough)].into(),
+        far: [trunk(0.5)].into(),
+        gap_m: Some(0.25),
+        kites: vec![kite],
+    };
+    let cuts = [
+        vec![[-0.25, 1.0, 0.0], [0.25, 1.0, 0.0]],
+        vec![[0.0, 3.0, -0.25], [0.0, 3.0, 0.25]],
+        vec![[1.0, 3.0, 0.0]],
+    ]
+    .map(|sites| ElementCut {
+        stretch: 1.0,
+        sites,
+    });
+    let crown = limbed("\"trunk\": Cut, \"bough\": Cut", true);
+    Authored {
+        kind,
+        construction,
+        dressing: format!("(coats: [], crown: {crown})"),
+        drawn,
+        cuts: cuts.into(),
+    }
 }
 
-/// Fixture: the sites the trunk's two lengths are cut about, as the dressing file writes them.
-const LOWER_SITES: &str = "[(-0.25, 1.0, 0.0), (0.25, 1.0, 0.0)]";
-const UPPER_SITES: &str = "[(0.0, 3.0, -0.25), (0.0, 3.0, 0.25)]";
-
-/// Fixture: a limb's drawn wood as a dressing file holds it: a square tube `half` wide to each side of
-/// the line `length` long from `from` along the axis `along`, open at both ends, each side with corners
-/// of its own and a metre of bark for a metre of limb.
-fn tube(limb: &str, from: Vec3, along: Vec3, length: f32, half: f32) -> String {
+/// Fixture: a limb's drawn wood: a square tube `half` wide to each side of the line `length` long from
+/// `from` along the axis `along`, open at both ends, each side with corners of its own and a metre of bark
+/// for a metre of limb.
+fn tube(from: Vec3, along: Vec3, length: f32, half: f32) -> Patch {
     let (u, v) = along.any_orthonormal_pair();
-    let (mut corners, mut triangles) = (String::new(), String::new());
+    let mut patch = Patch::default();
     for (side, n) in [u, v, -u, -v].into_iter().enumerate() {
         let right = along.cross(n);
         for (across, up) in [(-half, 0.0), (half, 0.0), (half, length), (-half, length)] {
             let at = from + n * half + right * across + along * up;
-            let [at, n] = [at, n].map(<(f32, f32, f32)>::from);
-            corners += &format!("({at:?}, {n:?}, {:?}), ", (across, -up));
+            (patch.corners).push((at.to_array(), n.to_array(), [across, -up]));
         }
-        let [a, b, c, d] = [0, 1, 2, 3].map(|k| 4 * side + k);
-        triangles += &format!("({a}, {b}, {c}), ({a}, {c}, {d}), ");
+        let [a, b, c, d] = [0, 1, 2, 3].map(|k| 4 * side as u32 + k);
+        patch.triangles.extend([[a, b, c], [a, c, d]]);
     }
-    format!("(limb: {limb:?}, corners: [{corners}], triangles: [{triangles}])")
+    patch
 }
 
 /// Fixture: the trunk and its bough, dressed ([`authored`]).
 pub(in crate::construction::view) fn stem() -> ConstructionKind {
-    let (mut kind, text) = authored();
-    kind.dressing = Dressing::resolve(&text, &kind.asset, &kind.layout).expect("a sound dressing");
-    kind
+    authored().dressed()
 }
 
 /// How far a splinter of `kind`'s trunk may reach along the grain past the plane its lengths meet on, m.
 pub(in crate::construction::view) fn tear_m(kind: &ConstructionKind) -> f32 {
-    let limbs = kind.dressing.limbs().expect("a tree");
-    let Held::Cut(cells) = &limbs.wood.near[0].held else {
-        panic!("a solid trunk");
-    };
-    cells.bends[0].tear.amplitude_m
+    let tear = Field::of_limb(&kind.asset.materials[0], Vec3::Y).expect("wood tears");
+    tear.amplitude_m
+}
+
+/// Fixture: how `kind`, a tree, was cut.
+fn cut_of(kind: &ConstructionKind) -> &Cut {
+    &kind.dressing().limbs().expect("a tree").wood.cut
 }
 
 /// THE PIECES OF A TREE ARE THE TREE, CUT: however it breaks, its pieces share out its bark, laid as it
@@ -279,10 +339,9 @@ fn the_pieces_of_a_tree_are_its_wood_cut_and_closed() {
 fn a_trunk_broken_across_its_grain_ends_in_splinters() {
     let kind = stem();
     let tear = tear_m(&kind);
-    let cut = kind.dressing.limbs().expect("a tree").wood.cut(&kind);
     let ends: Vec<f32> = [(0, 2), (0, 3), (1, 2), (1, 3)]
         .into_iter()
-        .flat_map(|(below, above)| cut.rims(below, above))
+        .flat_map(|(below, above)| cut_of(&kind).rims(below, above))
         .flat_map(|((p, q), _)| [p.y, q.y])
         .collect();
     let plane = DRAWN[0][1].y;
@@ -305,9 +364,7 @@ fn a_rooted_trunk_ends_in_broken_roots() {
     // Fixture: shallower than two tears of the shipped wood, so that the depth is what holds this one.
     const FOOT_M: f32 = -0.4;
     for (hold, torn) in [("broadleaf_root_plate", true), ("dug_in_mud", false)] {
-        let (mut kind, text) = authored_in(FOOT_M, hold);
-        kind.dressing =
-            Dressing::resolve(&text, &kind.asset, &kind.layout).expect("a sound dressing");
+        let kind = authored_in(FOOT_M, hold).dressed();
         let mut stump = Shape::intact(&kind.layout);
         stump.fate[2..].fill(Fate::Fallen);
         for (what, mesh, torn) in [
@@ -346,21 +403,15 @@ fn a_rooted_trunk_ends_in_broken_roots() {
 /// crown's material, which draws both sides of a triangle, shows that pale in the bark.
 #[test]
 fn a_scrap_of_bark_draws_no_wood() {
-    let mut kind = stem();
-    let Crown::Limbs(limbs) = &mut kind.dressing.crown else {
-        panic!("a tree");
-    };
+    let mut stem = authored();
+    let trunk = stem.drawn.near.get_mut("trunk").expect("a trunk");
     // Off the trunk's side, where nothing else is drawn.
     let z = DRAWN[0][1].z + 0.1;
-    let scrap = [(-0.5, 0.5), (-0.3, 0.5), (-0.3, 0.9)].map(|(x, y)| Corner {
-        at: Vec3::new(x, y, z),
-        normal: Vec3::Z,
-        tangent: Vec4::new(1.0, 0.0, 0.0, 1.0),
-        uv: Vec2::new(x, -y),
-        pack: [Shown::Bark.code(), 0.0],
-        color: Vec4::ONE,
-    });
-    limbs.wood.near[0].faces.convex(&scrap);
+    let first = trunk.corners.len() as u32;
+    let scrap = [(-0.5, 0.5), (-0.3, 0.5), (-0.3, 0.9)];
+    (trunk.corners).extend(scrap.map(|(x, y)| ([x, y, z], [0.0, 0.0, 1.0], [x, -y])));
+    trunk.triangles.push([first, first + 1, first + 2]);
+    let kind = stem.dressed();
     let mesh = piece_mesh(&kind, &[0], Vec3::ZERO);
     let shown = packs(&mesh, 0);
     let Some(Indices::U32(indices)) = mesh.indices() else {
@@ -388,10 +439,10 @@ fn a_scrap_of_bark_draws_no_wood() {
 fn every_wall_of_a_shipped_tree_fills_its_outline() {
     let mut walls = 0;
     for kind in shipped_kinds() {
-        let Some(limbs) = kind.dressing.limbs() else {
+        let Some(limbs) = kind.dressing().limbs() else {
             continue; // It is drawn in hulls.
         };
-        for wall in &limbs.wood.cut(kind).walls {
+        for wall in &limbs.wood.cut.walls {
             let places: Vec<Vec3> = wall.outline.iter().map(|&(at, _)| at).collect();
             let from = places[0];
             let bounded: Vec3 = (places.iter().zip(places.iter().cycle().skip(1)))
@@ -414,79 +465,101 @@ fn every_wall_of_a_shipped_tree_fills_its_outline() {
     assert!(walls > 0, "premise: a tree is shipped");
 }
 
-/// BARK GOES WITH THE CHUNK UNDER IT WHERE THE CUT LEANS: a cell is as much longer along its grain than
-/// across it as the bake cut it. Mutant: the stretch left out, or taken the other way, which leaves one
-/// chunk's bark on the next. Fixture: sites half a metre apart across the grain and one along it, cut
-/// twice as long as wide, so they part on x + y / 2 = 1 / 2.
-#[test]
-fn a_cell_is_longer_along_its_grain_by_the_stretch() {
-    let kind = stem();
-    let sites = [
-        vec![[-0.25, 0.5, 0.0], [0.25, 1.5, 0.0]],
-        vec![[0.0, 3.0, -0.25], [0.0, 3.0, 0.25]],
-    ];
-    let cells = Cells::resolve(("trunk", 0.0), &sites, 2.0, &kind.asset, &kind.layout)
-        .expect("a site in each of its chunks");
-    let &[(_, lower), (_, upper)] = &cells.lengths[0][..] else {
-        panic!("two chunks");
-    };
-    for (at, own) in [([-0.4, 1.7, 0.0], true), ([0.1, 0.9, 0.0], false)] {
-        let at = Vec3::from_array(at);
-        assert_eq!(height(lower, at) > height(upper, at), own, "at {at}");
-    }
-}
-
-/// WOOD THAT WOULD HANG IN THE AIR, OR GO WITH THE WRONG CHUNK, ONCE THE TREE BREAKS IS REFUSED BEFORE
-/// PLAY by its limb's name: a limb the construction does not have, one baked for another cut of it, and
-/// a thin one that grows from nothing. So is a limb whose lengths meet along their grain: no cut across
-/// the grain parts them, so nothing there tears.
+/// WOOD THAT WOULD HANG IN THE AIR, OR GO WITH THE WRONG CHUNK, ONCE THE TREE BREAKS IS REFUSED BY THE
+/// BAKE, by its limb's name: a limb the construction does not have, one cut about other sites than its
+/// chunks', a thin one that grows from nothing, and one along two grains. So is a limb whose lengths meet
+/// along their grain: no cut across the grain parts them, so nothing there tears.
 #[test]
 fn wood_the_construction_does_not_hold_is_refused() {
-    let (mut kind, text) = authored();
-    let resolve = |kind: &ConstructionKind, text: &str| {
-        Dressing::resolve(text, &kind.asset, &kind.layout).expect_err("wood held by nothing")
-    };
-    let other_way = "[(0.25, 1.0, 0.0), (-0.25, 1.0, 0.0)]";
-    for (sound, fault, words) in [
-        ("\"trunk\"", "\"stake\"", ["\"stake\"", "no component"]),
-        (
-            &*format!(", {UPPER_SITES}"),
-            "",
-            ["\"trunk\"", "1 lengths, and the construction cuts it in 2"],
-        ),
-        (
-            "(0.0, 3.0, 0.25)",
-            "(0.0, 3.0, 0.75)",
-            ["\"trunk\"", "length 1 names 2 sites"],
-        ),
-        (
-            LOWER_SITES,
-            other_way,
-            ["\"trunk\"", "length 0 names 2 sites"],
-        ),
-        (
-            "Cut([[(1.0, 3.0, 0.0)]])",
-            "Hung((9.0, 3.0, 0.0))",
-            ["\"bough\"", "lies in no chunk"],
-        ),
-    ] {
-        assert!(text.contains(sound), "premise: the file states {sound}");
-        let error = resolve(&kind, &text.replace(sound, fault));
+    let refused = |fault: &dyn Fn(&mut Authored), words: &[&str]| {
+        let mut stem = authored();
+        fault(&mut stem);
+        let worn = stem.baked().and_then(|view| stem.worn(&view));
+        let error = worn.expect_err("wood held by nothing");
         for word in words {
-            assert!(error.contains(word), "{fault}: {error}");
+            assert!(error.contains(word), "{word}: {error}");
         }
+    };
+    refused(
+        &|stem| {
+            stem.dressing = stem.dressing.replace("\"trunk\"", "\"stake\"");
+            let trunk = stem.drawn.near.remove("trunk").expect("a trunk");
+            stem.drawn.near.insert("stake".into(), trunk);
+        },
+        &["\"stake\"", "no component"],
+    );
+    refused(
+        &|stem| stem.cuts[1].sites.truncate(1),
+        &["\"trunk\"", "length 1 is cut about 1 sites"],
+    );
+    refused(
+        &|stem| stem.cuts[1].sites[1][2] = 0.75,
+        &["\"trunk\"", "length 1 is cut about 2 sites"],
+    );
+    refused(
+        &|stem| stem.cuts[0].sites.reverse(),
+        &["\"trunk\"", "length 0 is cut about 2 sites"],
+    );
+    refused(
+        &|stem| {
+            let adrift = "\"bough\": Hung((9.0, 3.0, 0.0))";
+            stem.dressing = stem.dressing.replace("\"bough\": Cut", adrift);
+        },
+        &["\"bough\"", "lies in no chunk"],
+    );
+    let across = SurfaceFrame::Grain([0.0, 0.0, 1.0]);
+    refused(
+        &|stem| stem.kind.asset.elements[0].surface_frame = across,
+        &["\"trunk\": held: its component lies along more grains than one"],
+    );
+    refused(
+        &|stem| (stem.kind.asset.elements[..2].iter_mut()).for_each(|e| e.surface_frame = across),
+        &["\"trunk\": held: its length 0 meets the next along their grain"],
+    );
+    refused(
+        &|stem| stem.kind.layout.joints.clear(),
+        &["\"trunk\"", "no joint holds its length 0"],
+    );
+    refused(
+        &|stem| *stem = authored_in(0.0, "broadleaf_root_plate"),
+        &["\"trunk\": held: it roots and its wood ends on the ground"],
+    );
+}
+
+/// A CUT IS OF THE FILES IT SHIPS WITH, OR THE KIND IS REFUSED ON LOAD, by its view file and what mends it:
+/// one made for another text of the construction or of other drawn wood, one left out, and one for a kind
+/// whose every part goes whole. Mutants: a source left out of the hash, which breaks a changed tree along
+/// its old chunks; a file with no cut taken for a tree that never breaks.
+#[test]
+fn a_cut_of_other_sources_is_refused() {
+    let stem = authored();
+    let view = stem.baked().expect("a sound cut");
+    stem.worn(&view).expect("the cut of its own sources");
+    let (_, pieces) = drawn::read(&view).expect("a view file");
+    let (changed, whole) = ("its sources have changed", "no part break with its solid");
+    let moved = Authored {
+        construction: format!("{} ", stem.construction),
+        ..authored()
+    };
+    let mut thicker = authored();
+    thicker.drawn.near.insert(
+        "trunk".into(),
+        tube(Vec3::ZERO, Vec3::Y, 4.2, DRAWN[1][1].x + 0.01),
+    );
+    let mut hung = authored();
+    hung.dressing = (hung.dressing).replace("Cut", "Hung((-0.25, 1.0, 0.0))");
+    for (stem, pieces, words) in [
+        (moved, pieces.as_ref(), changed),
+        (thicker, pieces.as_ref(), changed),
+        (stem, None, "it holds no cut"),
+        (hung, pieces.as_ref(), whole),
+    ] {
+        let view = drawn::write(&stem.drawn, pieces);
+        let error = stem.worn(&view).expect_err("another cut");
+        let named = error.starts_with("stem_fixture.view.glb: cut: ");
+        let mended = error.ends_with(super::super::super::BAKE_AGAIN);
+        assert!(named && mended && error.contains(words), "{words}: {error}");
     }
-    kind.asset.elements[0].surface_frame = SurfaceFrame::Grain([0.0, 0.0, 1.0]);
-    let error = resolve(&kind, &text);
-    let words = "\"trunk\": held: its length 0 meets the next along their grain";
-    assert!(error.contains(words), "{error}");
-    kind.layout.joints.clear();
-    let error = resolve(&kind, &text);
-    assert!(error.contains("no joint holds its length 0"), "{error}");
-    let (rooted, text) = authored_in(0.0, "broadleaf_root_plate");
-    let error = resolve(&rooted, &text);
-    let words = "\"trunk\": held: it roots and its wood ends on the ground";
-    assert!(error.contains(words), "{error}");
 }
 
 /// A CHUNK THAT ONLY HOLDS THIN LIMBS SHOWS NO HOLE: a fence shot through its web wears no material of its
@@ -494,13 +567,9 @@ fn wood_the_construction_does_not_hold_is_refused() {
 /// limbs hung from one chunk.
 #[test]
 fn a_chunk_that_draws_no_wood_shows_no_hole() {
-    let mut kind = stem();
-    let Crown::Limbs(limbs) = &mut kind.dressing.crown else {
-        panic!("a tree");
-    };
-    for limb in &mut limbs.wood.near {
-        limb.held = Held::Hung(0);
-    }
+    let mut stem = authored();
+    stem.dressing = (stem.dressing).replace("Cut", "Hung((-0.25, 1.0, 0.0))");
+    let kind = stem.dressed();
     let mut holes = vec![Vec::new(); kind.layout.chunks.len()];
     holes[0] = vec![Hole {
         from: [-250, 0, 0],
@@ -594,9 +663,8 @@ fn a_hole_in_a_tree_opens_in_its_bark() {
 #[test]
 fn a_crack_runs_along_the_bark() {
     let kind = stem();
-    let cut = kind.dressing.limbs().expect("a tree").wood.cut(&kind);
     let mut lengths = [0.0; 2];
-    for ((p, q), out) in cut.rims(1, 0) {
+    for ((p, q), out) in cut_of(&kind).rims(1, 0) {
         let side = Vec3::Z * p.z.signum();
         assert!(out.abs_diff_eq(side, 1e-5), "{out}, not {side}");
         for at in [p, q] {
@@ -610,70 +678,4 @@ fn a_crack_runs_along_the_bark() {
             .all(|length: &f32| (length - 2.0).abs() <= tear_m(&kind)),
         "{lengths:?}, not the lower length's 2 m a side, give or take a tear"
     );
-}
-
-/// A WALL IS CUT WHERE ITS LIMB FORKS: of a section with two prongs, what lies past a plane across them is
-/// both, each closed by itself, and what lies before it the rest, with no wood twice or missing. Mutant:
-/// a run joined to the end of the prong beside it, which spans the gap between them with wood.
-#[test]
-fn a_forked_section_is_cut_prong_by_prong() {
-    let outline = [
-        [0.0, 0.0],
-        [3.0, 0.0],
-        [3.0, 2.0],
-        [2.0, 2.0],
-        [2.0, 1.0],
-        [1.0, 1.0],
-        [1.0, 2.0],
-        [0.0, 2.0],
-    ];
-    let section = Section {
-        normal: Vec3::Z,
-        loops: vec![(outline.iter().map(|&[x, y]| (Vec3::new(x, y, 0.0), None))).collect()],
-    };
-    let across = Vec4::new(0.0, 1.0, 0.0, -1.5);
-    for (plane, parts, m2) in [(across, 1, 4.0), (-across, 2, 1.0)] {
-        let walls: Vec<Wall> = (within(section.clone(), &[plane]).into_iter())
-            .flat_map(|section| section.walls([0, 1]))
-            .collect();
-        let mut drawn = 0.0;
-        for wall in &walls {
-            for corners in &wall.triangles {
-                let [a, b, c] = corners.map(|v| wall.outline[v].0);
-                drawn += (b - a).cross(c - a).dot(wall.normal) / 2.0;
-            }
-        }
-        assert_eq!(walls.len(), parts, "under {plane}");
-        assert!((drawn - m2).abs() < 1e-5, "{drawn} m², not {m2}");
-    }
-}
-
-/// A WALL GOES ROUND A POCKET OF AIR: where a section's plane grazes a groove of the bark, a loop inside
-/// another bounds air, and the walls fill what lies between the two. Mutant: a wall for each loop by itself,
-/// which spans the pocket with wood.
-#[test]
-fn a_wall_leaves_a_pocket_bare() {
-    let square = |half: f32| [[-half, -half], [half, -half], [half, half], [-half, half]];
-    let outline = |corners: [[f32; 2]; 4]| -> Outline {
-        (corners.iter().map(|&[x, y]| (Vec3::new(x, y, 0.0), None))).collect()
-    };
-    let mut pocket = square(0.5);
-    pocket.reverse();
-    let section = Section {
-        normal: Vec3::Z,
-        loops: vec![outline(square(1.0)), outline(pocket)],
-    };
-    let mut drawn = 0.0;
-    for wall in section.walls([0, 1]) {
-        for corners in &wall.triangles {
-            let [a, b, c] = corners.map(|v| wall.outline[v].0);
-            drawn += (b - a).cross(c - a).dot(wall.normal) / 2.0;
-            let middle = (a + b + c) / 3.0;
-            assert!(
-                middle.abs().max_element() > 0.5,
-                "wood in the pocket at {middle}"
-            );
-        }
-    }
-    assert!((drawn - 3.0).abs() < 1e-5, "{drawn} m², not 3");
 }

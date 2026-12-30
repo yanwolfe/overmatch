@@ -395,7 +395,8 @@ grain, and those of its bends, across it, which its shape chose and not the patt
 second kind (*Torn*, below). `fir_1`'s trunk is one element, which the pattern alone cuts. A tree's own data states its shape, material, pattern, ground attachment and colours.
 `assets/trees/<kind>/` holds the bark and the twigs a grown tree's dressing names, and the colour of its
 wood where it breaks; the placed game reads
-`assets/constructions/` geometry and dressing through the common construction library.
+`assets/constructions/` geometry through the common construction library, and a client its dressing and the
+shapes it is drawn in (`src/construction/drawn.rs`) beside it.
 
 Green-wood density, strength and separation energy live in `assets/materials/materials.ron`.
 Density sets occupied mass and inertia; no dry-timber density substitutes for the green wood.

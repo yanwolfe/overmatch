@@ -996,7 +996,7 @@ pub(crate) mod tests {
     /// What the shipped kinds bring of their own, each once.
     fn shipped_own() -> std::collections::BTreeSet<&'static OwnSurface> {
         crate::construction::tests::shipped_kinds()
-            .filter_map(|kind| kind.dressing.brings())
+            .filter_map(|kind| kind.dressing().brings())
             .collect()
     }
 

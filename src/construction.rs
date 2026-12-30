@@ -5,6 +5,8 @@
 //! the joints between chunks and the chunks the ground holds. No game code builds or edits one; the bake is `tools/`, which the game
 //! never depends on. Read once at startup into the map's [`ConstructionLibrary`], validated there
 //! (ADR-0011), and folded into the map's content digest, so two peers spawn the same construction state.
+//! What it wears and is drawn in lies in files beside it, which only a process that draws reads
+//! ([`ConstructionLibrary::dress`]).
 //!
 //! THE BODY, INTACT. One static root per construction, and one child per element: its own convex
 //! collider (the element's hull) on `[Terrain, Armor]` with filters `ALL`, and its own
@@ -25,7 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
@@ -38,6 +40,7 @@ use crate::substances::SubstanceRegistry;
 
 pub mod attachments;
 pub(crate) mod breakage;
+pub mod drawn;
 pub(crate) mod fracture;
 pub(crate) mod hulls;
 pub mod schema;
@@ -49,7 +52,7 @@ use schema::ConstructionAsset;
 /// Directory under the asset root holding one folder per construction asset.
 const CONSTRUCTIONS_DIR: &str = "constructions";
 
-/// What mends a construction's file or its dressing, for the refusal of one.
+/// What mends a construction's file or one that dresses it, for the refusal of one.
 const BAKE_AGAIN: &str = "rebake it (`bake-constructions`)";
 
 /// The file the bake (`bake-constructions`) writes asset `id` to under the asset `root`, and the
@@ -64,6 +67,12 @@ pub fn construction_file(root: &Path, id: &str) -> PathBuf {
 /// [`construction_file`]; the bake writes a grown tree's.
 pub fn dressing_file(root: &Path, id: &str) -> PathBuf {
     construction_file(root, id).with_file_name(format!("{id}.dressing.ron"))
+}
+
+/// The file the bake writes the shapes of asset `id` to ([`drawn`]), beside its [`construction_file`],
+/// where it is not drawn as its hulls.
+pub fn view_file(root: &Path, id: &str) -> PathBuf {
+    construction_file(root, id).with_file_name(format!("{id}.view.glb"))
 }
 
 /// Resolution: upright-vector tolerance for pure-yaw rounding, never a lean; anchored
@@ -86,9 +95,8 @@ pub(crate) struct ConstructionKind {
     bounds: (Vec3, Vec3),
     /// What the fracture laws read of it.
     pub(crate) layout: breakage::Layout,
-    /// What its view adds to the law geometry, view only: `<id>.dressing.ron`, read with the
-    /// library ([`ConstructionLibrary::load`]); bare for a kind resolved from its text alone.
-    pub(crate) dressing: view::Dressing,
+    /// [`Self::dressing`], empty where nothing draws.
+    dressing: OnceLock<view::Dressing>,
     /// How its view draws each element's breaks, view only.
     pub(crate) relief: view::Reliefs,
     /// The kind's checked geometry with its joints' facts, as level ground holds it
@@ -195,7 +203,7 @@ impl ConstructionKind {
         let kind = Self {
             hulls,
             element_hulls,
-            dressing: view::Dressing::bare(&layout)?,
+            dressing: OnceLock::new(),
             relief,
             asset,
             materials,
@@ -259,6 +267,14 @@ impl ConstructionKind {
         self.element_friction(usize::from(self.layout.element_of[c]))
     }
 
+    /// What its view adds to the law geometry. View only.
+    pub(crate) fn dressing(&self) -> &view::Dressing {
+        (self.dressing.get()).expect(
+            "whatever draws a map's constructions dresses their library first \
+             (`ConstructionLibrary::dress`)",
+        )
+    }
+
     /// The bounds of the elements and their chunks in the construction frame,
     /// `(min, max)`.
     pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
@@ -266,22 +282,39 @@ impl ConstructionKind {
     }
 }
 
-/// The map's load gate ([`ConstructionLibrary::load`]) on asset `id`'s file text, and on its
-/// `dressing`'s where the bake writes one, against the shipped substances and attachment kinds, at its
-/// authored size: what the bake runs on each asset before it writes it, so a refusal stops there in
-/// the game's own words.
-pub fn admit(id: &str, text: &str, dressing: Option<&str>) -> Result<(), String> {
-    let kind = ConstructionKind::resolve(
+/// The map's load gate ([`ConstructionLibrary::load`]) on asset `id`'s file text, against the shipped
+/// substances and attachment kinds, at its authored size: what the bake runs on each asset before it
+/// writes it, so a refusal stops there in the game's own words.
+pub fn admit(id: &str, text: &str) -> Result<(), String> {
+    admitted(id, text).map(|_| ())
+}
+
+fn admitted(id: &str, text: &str) -> Result<ConstructionKind, String> {
+    ConstructionKind::resolve(
         id,
         text,
         SubstanceRegistry::shipped_static(),
         Attachments::shipped_static(),
-    )?;
-    if let Some(dressing) = dressing {
-        view::Dressing::resolve(dressing, &kind.asset, &kind.layout)
-            .map_err(|err| format!("its dressing: {err}"))?;
-    }
-    Ok(())
+    )
+}
+
+/// [`admit`] of an asset that is `drawn` in shapes, and the bytes of its [`view_file`]: those shapes, and
+/// the parts of them that `dressing`, its dressing's text, says break with their solid, cut along its
+/// chunks. `cuts` is how each of its elements was cut into those. The file has been through the gate that
+/// reads it in the game ([`ConstructionLibrary::dress`]).
+pub fn admit_drawn(
+    id: &str,
+    text: &str,
+    dressing: &str,
+    drawn: &drawn::Drawn,
+    cuts: &[drawn::ElementCut],
+) -> Result<Vec<u8>, String> {
+    let kind = admitted(id, text)?;
+    let undressed = |error: String| format!("its dressing: {error}");
+    let view = view::bake(dressing, drawn, cuts, text, &kind).map_err(undressed)?;
+    view::Dressing::resolve(dressing, Some(&view), text, &kind.asset, &kind.layout)
+        .map_err(undressed)?;
+    Ok(view)
 }
 
 /// Every construction asset the selected map places, keyed by asset id.
@@ -303,20 +336,37 @@ impl ConstructionLibrary {
         for id in ids {
             let path = construction_file(root, id);
             let text = require_text(&path, BAKE_AGAIN);
-            let mut kind = ConstructionKind::resolve(id, &text, registry, attachments)
-                .unwrap_or_else(|err| {
+            let kind =
+                ConstructionKind::resolve(id, &text, registry, attachments).unwrap_or_else(|err| {
                     panic!("construction: {}: {err}; {BAKE_AGAIN}", path.display())
                 });
-            let dressed = dressing_file(root, id);
-            let dressing = require_text(&dressed, BAKE_AGAIN);
-            kind.dressing = crate::provenance::shipped(&dressed.display().to_string(), || {
-                view::Dressing::resolve(&dressing, &kind.asset, &kind.layout)
-            })
-            .unwrap_or_else(|err| panic!("construction: {err}"));
-            library.texts.extend([text, dressing]);
+            library.texts.push(text);
             library.kinds.insert(id.to_owned(), Arc::new(kind));
         }
         library
+    }
+
+    /// Dress every kind for its view, from its [`dressing_file`] and its [`view_file`] under `root`; one
+    /// that is dressed keeps what it wears. Both must hold (ADR-0011).
+    pub(crate) fn dress(&self, root: &Path) {
+        for ((id, kind), text) in self.kinds.iter().zip(&self.texts) {
+            kind.dressing.get_or_init(|| {
+                let path = dressing_file(root, id);
+                let dressing = require_text(&path, BAKE_AGAIN);
+                let shapes = view_file(root, id);
+                let view = match std::fs::read(&shapes) {
+                    Ok(bytes) => Some(bytes),
+                    // Its dressing says whether it needs one.
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(error) => panic!("construction: {}: {error}", shapes.display()),
+                };
+                crate::provenance::shipped(&path.display().to_string(), || {
+                    let (asset, layout) = (&kind.asset, &kind.layout);
+                    view::Dressing::resolve(&dressing, view.as_deref(), text, asset, layout)
+                })
+                .unwrap_or_else(|err| panic!("construction: {err}"))
+            });
+        }
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&Arc<ConstructionKind>> {
@@ -461,15 +511,12 @@ pub(crate) mod tests {
     }
 
     /// `text` as construction `id`, through the loader against the shipped tables
-    /// ([`compute_pool`]).
+    /// ([`compute_pool`]), drawn bare.
     pub(crate) fn resolved(id: &str, text: &str) -> Result<ConstructionKind, String> {
         compute_pool();
-        ConstructionKind::resolve(
-            id,
-            text,
-            SubstanceRegistry::shipped_static(),
-            Attachments::shipped_static(),
-        )
+        let mut kind = admitted(id, text)?;
+        kind.dressing = view::Dressing::bare(&kind.layout).into();
+        Ok(kind)
     }
 
     /// Fixture: a column of three unit cubes, joined over their full faces, anchored at its base.
@@ -786,7 +833,7 @@ pub(crate) mod tests {
         HOUSE
             .get_or_init(|| {
                 compute_pool();
-                ConstructionLibrary::load(&shipped_assets(), [HOUSE_ID])
+                dressed_library([HOUSE_ID])
                     .get(HOUSE_ID)
                     .expect("the shipped house")
                     .clone()
@@ -816,8 +863,15 @@ pub(crate) mod tests {
                 })
                 .collect();
             assert!(!ids.is_empty(), "no shipped construction");
-            ConstructionLibrary::load(&assets, ids.iter().map(String::as_str))
+            dressed_library(ids.iter().map(String::as_str))
         })
+    }
+
+    /// The shipped constructions `ids`, read as a client reads them.
+    fn dressed_library<'a>(ids: impl IntoIterator<Item = &'a str>) -> ConstructionLibrary {
+        let library = ConstructionLibrary::load(&shipped_assets(), ids);
+        library.dress(&shipped_assets());
+        library
     }
 
     /// Every kind of [`shipped_library`], in id order.
@@ -989,7 +1043,6 @@ pub(crate) mod tests {
         admit(
             &asset.id,
             &ron::to_string(&asset).expect("the schema serializes"),
-            None,
         )
         .expect("the shipped house is admitted");
         let c = kind.layout.chunks[0] as usize;
@@ -1003,7 +1056,7 @@ pub(crate) mod tests {
             })
             .collect();
         let text = ron::to_string(&asset).expect("the schema serializes");
-        let error = admit(&asset.id, &text, None).unwrap_err();
+        let error = admit(&asset.id, &text).unwrap_err();
         assert!(
             error.contains(&format!("chunks[{c}].hull")) && error.contains("law block"),
             "{error}"

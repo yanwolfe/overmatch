@@ -21,10 +21,10 @@
 #                                    is, and the content digest; both panic without it
 #   maps/*/skies.ron                 crate::sky::listed::read, the names a Battle's sky is picked from,
 #                                    and the content digest; both panic without it
-#   constructions/**/*.construction.ron, *.dressing.ron
+#   constructions/**/*.construction.ron
 #                                    ConstructionLibrary::load and the content digest read the
-#                                    admitted geometry and chunk-owned dressing on every peer.
-#                                    trees/ holds how a tree looks; no server reader.
+#                                    admitted geometry on every peer. `*.dressing.ron` and `*.view.glb`
+#                                    beside it, and trees/, hold how a kind looks; no server reader.
 #   <id>/<id>.sim.glb                the bake's consumer contract, the geometry_lod trio
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)
@@ -79,7 +79,7 @@ done
 # Each listing is checked before its output is consumed; process substitutions hide failures.
 maps=$(find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \
   -not -path 'assets/maps/*/derived/*' -not -path 'assets/maps/*/view/*')
-constructions=$(find assets/constructions -type f \( -name '*.construction.ron' -o -name '*.dressing.ron' \))
+constructions=$(find assets/constructions -type f -name '*.construction.ron')
 listed=$(printf '%s\n' "$maps" "$constructions" assets/terrain/ground_types.ron | LC_ALL=C sort)
 while IFS= read -r path; do
   if [[ -n "$path" ]]; then paths+=("$path"); fi

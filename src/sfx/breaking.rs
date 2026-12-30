@@ -114,7 +114,7 @@ impl Body {
             .expect("an admitted piece has chunks");
         let (mut leafy_kg, mut leaves_m2) = (0.0, 0.0);
         for c in chunks() {
-            let m2 = kind.dressing.leaves_m2(c);
+            let m2 = kind.dressing().leaves_m2(c);
             if m2 > 0.0 {
                 leafy_kg += kg(c);
                 leaves_m2 += m2;

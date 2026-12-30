@@ -72,7 +72,8 @@ bevy_egui = { version = "0.43", optional = true }
 # compiles a second copy of it and of everything above it (avian3d, lightyear, bevy's plugin
 # crates). Its one default, `x11`, is already on through bevy; only the feature name differs.
 bevy_winit = "0.20.1"
-gltf = "1.4"
+# `extras` is already on through bevy_gltf.
+gltf = { version = "1.4", features = ["extras"] }
 # Bevy wraps font bytes without parsing; UI admission verifies the bundled faces and coverage.
 ttf-parser = "0.25.1"
 # Already in the tree through `wtransport` (the same locked version, so no crate more to compile). Named

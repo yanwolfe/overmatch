@@ -2,13 +2,14 @@
 
 A prop is a `Prop`: convex `Solid`s, which the laws hold and nothing draws, and `Patch`es, what a
 player sees, in a near shape and a far one. Its `look` is one pack of wood for all of it, or a `Surface` by name
-where its parts are of boards, cloth and straw. `files` gives its two texts:
-`tools/constructions/<id>.pieces.ron`, which the construction bake cuts, and
-`assets/constructions/<id>/<id>.dressing.ron`, which `src/construction/view/wood.rs` draws. Metres of the
-construction frame: +y up, the origin on the ground. Stdlib only.
+where its parts are of boards, cloth and straw. `files` gives its three files:
+`tools/constructions/<id>.pieces.ron`, its solids, and `<id>.drawn.glb` beside it (`shapes.py`), its patches,
+both of which the construction bake cuts; and `assets/constructions/<id>/<id>.dressing.ron`, which says what
+each patch hangs on and wears (`src/construction/view/wood.rs`). Metres of the construction frame: +y up, the
+origin on the ground. Stdlib only.
 
-A script of props calls `main`, which writes both texts of each, or with `--check` compares them with the files
-and exits 1 where one is not what the script writes. Then the construction bake cuts the solids.
+A script of props calls `main`, which writes the files of each, or with `--check` compares them and exits 1 where
+one is not what the script writes. Then the construction bake makes what the game reads of them.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import math
 import sys
 from pathlib import Path
 from typing import NamedTuple
+
+import shapes
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -82,19 +85,6 @@ class Solid(NamedTuple):
                 volume += part
                 sum_ = add(sum_, add(add(a, b), c), part / 4)
         return volume, tuple(p / volume for p in sum_)
-
-    def sites(self):
-        """The middle of each length, foot first: what `Lengths` cuts about where nothing wanders."""
-        _, centre = self.volume_and_centre()
-        near, far = -math.inf, math.inf
-        for normal, out in self.planes():
-            lean = dot(normal, self.grain)
-            if abs(lean) > 1e-12:
-                at = (out - dot(normal, centre)) / lean
-                near, far = (max(near, at), far) if lean < 0 else (near, min(far, at))
-        count = max(1, round((far - near) / self.length_m))
-        share = (far - near) / count
-        return [add(centre, self.grain, near + (k + 0.5) * share) for k in range(count)]
 
 
 def round_as(sides):
@@ -356,9 +346,13 @@ def refuse_faults(prop):
     """What the bake, its tests or the game would refuse by name or place, said here before any of them
     runs."""
     solids = {solid.name: solid for solid in prop.solids}
-    skins = [patch.limb for patch in prop.near if isinstance(patch.held, str)]
+    skins = {patch.limb for patch in prop.near if isinstance(patch.held, str)}
     wrong = [f"two solids are named {name!r}" for name in repeated(solid.name for solid in prop.solids)]
-    wrong += [f"{name!r} has two skins; make them one with `joined`" for name in repeated(skins)]
+    wrong += [
+        f"{name!r} has another patch beside its skin; make them one with `joined`"
+        for name in repeated(patch.limb for patch in prop.near)
+        if name in skins
+    ]
     for *parts, _ in prop.joins:
         wrong += [f"a join names {part!r}, and no solid is" for part in parts if part not in solids]
     for patch in prop.near:
@@ -501,47 +495,63 @@ def pieces_text(prop, script):
     return "\n".join([*lines, "    ],", ")", ""])
 
 
-def patch_text(patch):
-    corners = ", ".join(
-        f"({point(at)}, {point(normal, NORMAL_DECIMALS)}, {point(uv)})"
-        for at, normal, uv in patch.corners
-    )
-    triangles = ", ".join("({}, {}, {})".format(*face) for face in patch.triangles)
-    return f'(limb: "{patch.limb}", corners: [{corners}], triangles: [{triangles}])'
+def keyed(patches):
+    """The patches by their limbs' names, those of one name numbered in turn."""
+    names, out = [patch.limb for patch in patches], {}
+    for k, patch in enumerate(patches):
+        turn = names[: k + 1].count(patch.limb)
+        out[patch.limb if names.count(patch.limb) == 1 else f"{patch.limb} {turn}"] = patch
+    if len(out) < len(patches):
+        sys.exit(f"a patch has the name that another gets by its number: {sorted(names)}")
+    return out
+
+
+def rounded(values, decimals=DRAWN_DECIMALS):
+    return tuple(round(value, decimals) for value in values)
+
+
+def drawn_file(prop):
+    """The bytes of its shapes."""
+
+    def shape(patches):
+        return {
+            name: shapes.Shape(
+                [(rounded(at), rounded(normal, NORMAL_DECIMALS), rounded(uv)) for at, normal, uv in patch.corners],
+                patch.triangles,
+            )
+            for name, patch in keyed(patches).items()
+        }
+
+    gap = round(gap_m(prop.near, prop.far), DRAWN_DECIMALS)
+    return shapes.write(shape(prop.near), shape(prop.far), gap)
 
 
 def dressing_text(prop, script):
+    head = [
+        f"// Written by {script}, with this prop's solids and shapes. Change that script and run it again.",
+        "(",
+        "    coats: [],",
+    ]
+    near, far = keyed(prop.near), keyed(prop.far)
     if not isinstance(prop.look, Look):
-        return laid_text(prop, script)
-    solids = {solid.name: solid for solid in prop.solids}
-
-    def held(patch):
-        if isinstance(patch.held, str):
-            sites = ", ".join(point(site, 6) for site in solids[patch.held].sites())
-            return f"Cut([[{sites}]])"
-        return f"Hung({point(patch.held)})"
-
+        return "\n".join([*head, *laid_lines(prop.look, near, far), ")", ""])
     look = prop.look
     foot, top = (
         labelled(point(value), label, reason) for value, label, reason in (look.foot_srgb, look.top_srgb)
     )
     return "\n".join(
         [
-            f"// Written by {script}, with this prop's solids. Change that script and run it again.",
-            "(",
-            "    coats: [],",
+            *head,
             "    crown: Limbs(",
             f'        bark: "{look.pack}",',
             f"        bark_foot_srgb: {foot},",
             f"        bark_top_srgb: {top},",
-            f"        gap_m: {number(gap_m(prop.near, prop.far), DRAWN_DECIMALS)},",
-            "        stretch: 1.0,",
-            "        near: [",
-            *(f"            (held: {held(p)}, wood: {patch_text(p)})," for p in prop.near),
-            "        ],",
-            "        far: [",
-            *(f"            {patch_text(p)}," for p in prop.far),
-            "        ],",
+            "        near: {",
+            *(
+                f'            "{name}": {"Cut" if isinstance(p.held, str) else f"Hung({point(p.held)})"},'
+                for name, p in near.items()
+            ),
+            "        },",
             "        twigs: None,",
             "    ),",
             ")",
@@ -550,40 +560,33 @@ def dressing_text(prop, script):
     )
 
 
-def laid_text(prop, script):
-    """The dressing of a prop of several surfaces."""
-    lines = [
-        f"// Written by {script}, with this prop's solids. Change that script and run it again.",
-        "(",
-        "    coats: [],",
-        "    crown: Laid(",
-        f"        gap_m: {number(gap_m(prop.near, prop.far), DRAWN_DECIMALS)},",
-        "        surfaces: [",
-    ]
-    for name, surface in prop.look.items():
-        near, far = ([patch for patch in shape if patch.wears == name] for shape in (prop.near, prop.far))
+def laid_lines(surfaces, near, far):
+    """The crown of a prop of several surfaces."""
+    lines = ["    crown: Laid(", "        surfaces: ["]
+    for worn, surface in surfaces.items():
         lines += [
             "            (",
             f'                visual: "{surface.visual}",',
             f"                foot_srgb: {labelled(point(surface.foot_srgb[0]), *surface.foot_srgb[1:])},",
             f"                top_srgb: {labelled(point(surface.top_srgb[0]), *surface.top_srgb[1:])},",
-            "                near: [",
-            *(f"                    (hung: {point(p.held)}, drawn: {patch_text(p)})," for p in near),
-            "                ],",
+            "                near: {",
+            *(f'                    "{name}": {point(p.held)},' for name, p in near.items() if p.wears == worn),
+            "                },",
             "                far: [",
-            *(f"                    {patch_text(p)}," for p in far),
+            *(f'                    "{name}",' for name, p in far.items() if p.wears == worn),
             "                ],",
             "            ),",
         ]
-    return "\n".join([*lines, "        ],", "    ),", ")", ""])
+    return [*lines, "        ],", "    ),"]
 
 
 def files(prop, script):
-    """Each file's place under the repository root, and its text."""
+    """Each file's place under the repository root, and its bytes."""
     refuse_faults(prop)
     return {
-        f"tools/constructions/{prop.id}.pieces.ron": pieces_text(prop, script),
-        f"assets/constructions/{prop.id}/{prop.id}.dressing.ron": dressing_text(prop, script),
+        f"tools/constructions/{prop.id}.pieces.ron": pieces_text(prop, script).encode(),
+        f"tools/constructions/{prop.id}.drawn.glb": drawn_file(prop),
+        f"assets/constructions/{prop.id}/{prop.id}.dressing.ron": dressing_text(prop, script).encode(),
     }
 
 
@@ -594,15 +597,15 @@ def main(props, script):
     asked.add_argument("--check", action="store_true", help="compare the files and write none")
     check, stale = asked.parse_args().check, False
     for prop in props:
-        for place, text in files(prop, script).items():
+        for place, data in files(prop, script).items():
             file = REPO / place
             if check:
-                if not file.is_file() or file.read_text() != text:
+                if not file.is_file() or file.read_bytes() != data:
                     stale = True
                     print(f"{place}: not what {script} writes; run it and bake again")
             else:
                 file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(text)
+                file.write_bytes(data)
         count = [sum(len(patch.triangles) for patch in shape) for shape in (prop.near, prop.far)]
         gap = gap_m(prop.near, prop.far)
         print(f"{prop.id}: {count[0]} triangles near, {count[1]} far, {gap * 100:.1f} cm apart")

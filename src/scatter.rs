@@ -175,6 +175,7 @@ pub(crate) struct ScatterScene {
 
 impl ScatterView {
     fn new(meshes: &mut Assets<Mesh>, assets: &mut ViewAssets<'_>, manifest: &MapManifest) -> Self {
+        manifest.constructions.dress(&assets.root);
         let library = &manifest.prototypes;
         let surface = crate::construction_surface::material(
             assets.server,
@@ -183,7 +184,7 @@ impl ScatterView {
             assets.terrain_shadow,
         );
         let brought: BTreeSet<&OwnSurface> = (manifest.constructions.kinds())
-            .filter_map(|kind| kind.dressing.brings())
+            .filter_map(|kind| kind.dressing().brings())
             .collect();
         let own = (brought.into_iter())
             .map(|brings| {
@@ -997,7 +998,7 @@ mod tests {
             assert_eq!(views[0].2, views[1].2);
         }
         let brought: BTreeSet<_> = (manifest.constructions.kinds())
-            .filter_map(|kind| kind.dressing.brings())
+            .filter_map(|kind| kind.dressing().brings())
             .collect();
         assert_eq!(
             world.resource::<Assets<ConstructionMaterial>>().len(),

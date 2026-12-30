@@ -395,8 +395,11 @@ fn place_preview(
         .iter()
         .map(|placed| placed.asset.as_str())
         .collect();
-    let library =
-        crate::construction::ConstructionLibrary::load(&crate::assets::asset_root(), assets);
+    let root = crate::assets::asset_root();
+    let library = crate::construction::ConstructionLibrary::load(&root, assets);
+    if look.is_some() {
+        library.dress(&root);
+    }
     let first = placed
         .iter()
         .map(|identity| identity.ordinal + 1)
@@ -406,7 +409,8 @@ fn place_preview(
         let kind = library
             .get(&placed.asset)
             .expect("the preview library loaded every preview asset");
-        if let (Some(look), Some(brings)) = (&look, kind.dressing.brings())
+        if let Some(look) = &look
+            && let Some(brings) = kind.dressing().brings()
             && !look.own.contains_key(brings)
         {
             super::plan::refuse(PlanError::Field(format!(

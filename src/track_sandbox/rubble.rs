@@ -35,12 +35,15 @@ pub(crate) fn spot_ahead_m() -> f32 {
     scene().rubble_spot_ahead_m.0
 }
 
-/// The scene's rubble source construction (`rubble_construction`), read from the shipped assets.
+/// The scene's rubble source construction (`rubble_construction`), read from the shipped assets and
+/// dressed to be drawn.
 pub(crate) fn yard_source() -> Arc<ConstructionKind> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let source = scene().rubble_construction.0.as_str();
+    let library = ConstructionLibrary::load(&root, [source]);
+    library.dress(&root);
     Arc::clone(
-        ConstructionLibrary::load(&root, [source])
+        library
             .get(source)
             .expect("the scene's source construction was loaded"),
     )

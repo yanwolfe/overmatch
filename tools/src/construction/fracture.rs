@@ -152,6 +152,14 @@ impl Pattern {
             Self::Whole => Ok(()),
         }
     }
+
+    /// How many times as long along the grain as across it a chunk is cut.
+    pub(super) fn stretch(&self) -> f64 {
+        match self {
+            Self::Cells(cells) => cells.stretch.0,
+            Self::Planar(_) | Self::Lengths(_) | Self::Whole => 1.0,
+        }
+    }
 }
 
 impl Lengths {
@@ -201,40 +209,51 @@ impl Planar {
 /// draw. Refuses lengths cut across an upright piece, which has no grain, and a planar or length cut
 /// of a piece that is itself a sliver ([`SLIVER_M`]): no chunk of it could be kept.
 pub fn chunks(piece: &Piece, asset: &str) -> Result<Vec<Polyhedron>, String> {
-    let solid = &piece.solid;
-    match &piece.pattern {
-        Pattern::Lengths(_) if piece.surface_frame == SurfaceFrame::Upright => Err(format!(
-            "{}: an Upright piece has no grain to cut lengths across; frame it Grain along the \
-             member, or cut it Planar",
-            piece.name
-        )),
-        Pattern::Planar(_) | Pattern::Lengths(_) if sliver(solid) => Err(format!(
-            "{}: corners nearer than {SLIVER_M} m leave its cut no chunk to keep; widen the \
-             piece",
-            piece.name
-        )),
-        Pattern::Planar(planar) => Ok(whole_cells(solid, planar_sites(piece, asset, planar))),
-        Pattern::Lengths(lengths) => Ok(whole_cells(solid, length_sites(piece, asset, lengths))),
-        Pattern::Whole => Ok(vec![solid.clone()]),
-        Pattern::Cells(rule) => {
-            let cells = sited_cells(piece, asset, rule);
-            Ok(cells.into_iter().map(|(_, cell)| cell).collect())
-        }
-    }
+    let sited = sited(piece, asset)?;
+    Ok(sited.into_iter().map(|(_, chunk)| chunk).collect())
 }
 
-/// The chunks of `piece`'s `rule` cut, in its grid order, each with the site it is cut about; a piece
-/// left whole for want of a site has its centroid.
-pub(super) fn sited_cells(piece: &Piece, asset: &str, rule: &Cells) -> Vec<(DVec3, Polyhedron)> {
-    let (mut sites, cells) = kept_cells(
-        cell_sites(piece, asset, rule),
-        |sites| stretched(piece, sites, rule),
-        |cell| creased(&piece.solid, cell),
-    );
+/// The [`chunks`] of `piece`, each with the site it is cut about; a piece left whole for want of a site
+/// has its centroid.
+pub(super) fn sited(piece: &Piece, asset: &str) -> Result<Vec<(DVec3, Polyhedron)>, String> {
+    let solid = &piece.solid;
+    let flawed = |cell: &Polyhedron| sliver(cell) || creased(solid, cell);
+    let (mut sites, cells) = match &piece.pattern {
+        Pattern::Lengths(_) if piece.surface_frame == SurfaceFrame::Upright => {
+            return Err(format!(
+                "{}: an Upright piece has no grain to cut lengths across; frame it Grain along the \
+                 member, or cut it Planar",
+                piece.name
+            ));
+        }
+        Pattern::Planar(_) | Pattern::Lengths(_) if sliver(solid) => {
+            return Err(format!(
+                "{}: corners nearer than {SLIVER_M} m leave its cut no chunk to keep; widen the \
+                 piece",
+                piece.name
+            ));
+        }
+        Pattern::Planar(planar) => kept_cells(
+            planar_sites(piece, asset, planar),
+            |sites| voronoi(solid, sites, |v| v),
+            flawed,
+        ),
+        Pattern::Lengths(lengths) => kept_cells(
+            length_sites(piece, asset, lengths),
+            |sites| voronoi(solid, sites, |v| v),
+            flawed,
+        ),
+        Pattern::Cells(rule) => kept_cells(
+            cell_sites(piece, asset, rule),
+            |sites| stretched(piece, sites, rule),
+            |cell| creased(solid, cell),
+        ),
+        Pattern::Whole => (Vec::new(), vec![solid.clone()]),
+    };
     if sites.is_empty() {
-        sites.push(piece.solid.centroid());
+        sites.push(solid.centroid());
     }
-    sites.into_iter().zip(cells).collect()
+    Ok(sites.into_iter().zip(cells).collect())
 }
 
 /// The sites of `piece`'s `rule` cut (module doc).
@@ -349,17 +368,6 @@ fn squares(solid: &Polyhedron, axis: DVec3, pitch: f64) -> std::ops::Range<i64> 
 /// (`overmatch::construction::breakage::LOOSE_GAP_M`), which swallows a face a few of those
 /// across; far below a chunk's size at any authored pitch.
 pub const SLIVER_M: f64 = 5e-3;
-
-/// The cells of `sites` in `solid`, by plain distance, none holding a sliver or a crease
-/// ([`kept_cells`]). `solid` is no sliver itself.
-fn whole_cells(solid: &Polyhedron, sites: Vec<DVec3>) -> Vec<Polyhedron> {
-    kept_cells(
-        sites,
-        |sites| voronoi(solid, sites, |v| v),
-        |cell| sliver(cell) || creased(solid, cell),
-    )
-    .1
-}
 
 /// The cells `cut` makes of `sites`, a site whose cell is `flawed` dropped, the first in order
 /// first, until none is: the sites kept and their cells. The solid `cut` leaves whole at fewer than

@@ -10,13 +10,17 @@
 //! stay in the shared list, which the game reads; each chunk's mass is its volume times its
 //! material row's density. The output is canonical
 //! ([`write`]): every number rounded to a micrometre (or its unit's millionth) and printed by the
-//! same formatter, every list in a fixed order, so two bakes of one spec are the same bytes. A tree's
-//! spec also states what the game draws of it, so its bake writes its dressing beside it, both files
-//! or neither ([`bake_to`]); every other construction's dressing is authored.
+//! same formatter, every list in a fixed order, so two bakes of one spec are the same bytes.
+//!
+//! A construction the game does not draw as its hulls has its shapes beside its spec
+//! (`<id>.drawn.glb`, [`Drawn`]). The bake cuts those that break along its chunks and writes the
+//! `<id>.view.glb` the game reads, and, for a tree, its dressing, whose spec says what it wears; every
+//! other construction's dressing is authored. All of a spec's files are written or none ([`bake_to`]).
 
 use std::path::{Path, PathBuf};
 
 use glam::{DVec2, DVec3};
+use overmatch::construction::drawn::{Drawn, ElementCut};
 use overmatch::construction::schema::{self, ConstructionAsset};
 
 pub mod building;
@@ -41,6 +45,9 @@ pub const PIECES_SUFFIX: &str = ".pieces.ron";
 
 /// A grown tree's file suffix ([`tree::Tree`]).
 pub const TREE_SUFFIX: &str = ".tree.ron";
+
+/// The suffix of the shapes beside a spec of any form ([`Drawn`]).
+pub const DRAWN_SUFFIX: &str = ".drawn.glb";
 
 /// How far a piece's or a chunk's corner may sit off its face's plane, m (Resolution: the writer
 /// rounds every coordinate to a micrometre, so a corner nearer its plane than that is on it in the
@@ -89,6 +96,19 @@ pub fn bake(
         .map(|piece| fracture::chunks(piece, &construction.id))
         .collect::<Result<_, _>>()?;
     assemble(construction, cut, density)
+}
+
+/// How [`bake`] cut each element of `construction`, for what is drawn of it to be cut the same way.
+fn cuts(construction: &Construction) -> Result<Vec<ElementCut>, String> {
+    (construction.pieces.iter())
+        .map(|piece| {
+            let sited = fracture::sited(piece, &construction.id)?;
+            Ok(ElementCut {
+                stretch: canon(piece.pattern.stretch()),
+                sites: sited.iter().map(|&(site, _)| canon3(site)).collect(),
+            })
+        })
+        .collect()
 }
 
 /// The construction `cut` makes of `construction` (one range of chunks per piece, in order),
@@ -298,10 +318,10 @@ pub fn write(asset: &ConstructionAsset, spec: &str) -> String {
     written(asset, config, spec)
 }
 
-/// The canonical text of `dressing`, baked from the spec file `spec`: RON, one kite or one field of a
-/// limb's drawn wood per line.
+/// The canonical text of `dressing`, baked from the spec file `spec`: RON, one part of the near shape per
+/// line.
 pub fn write_dressing(dressing: &tree::Dressing, spec: &str) -> String {
-    written(dressing, ron::ser::PrettyConfig::new().depth_limit(4), spec)
+    written(dressing, ron::ser::PrettyConfig::new().depth_limit(3), spec)
 }
 
 fn written(value: &impl serde::Serialize, config: ron::ser::PrettyConfig, spec: &str) -> String {
@@ -321,19 +341,17 @@ pub fn compute_pool() {
 }
 
 /// The canonical text of `asset` baked from the spec file `spec` ([`write`]), refused, naming `spec`,
-/// unless the game's load gate admits it, and `dressing`, its dressing's text where the bake writes
-/// one ([`overmatch::construction::admit`]). [`certify`] proves the cut in f64; the game reads the f32
-/// the writer rounds to, where a hull far from the frame's origin can collapse, and the gate's refusal
-/// names that hull's field and its repair.
-pub fn admitted(
-    asset: &ConstructionAsset,
-    dressing: Option<&str>,
-    spec: &str,
-) -> Result<String, String> {
+/// unless the game's load gate admits it ([`overmatch::construction::admit`]). [`certify`] proves the cut
+/// in f64; the game reads the f32 the writer rounds to, where a hull far from the frame's origin can
+/// collapse, and the gate's refusal names that hull's field and its repair.
+pub fn admitted(asset: &ConstructionAsset, spec: &str) -> Result<String, String> {
     let text = write(asset, spec);
-    overmatch::construction::admit(&asset.id, &text, dressing)
-        .map_err(|err| format!("{spec}: the game's load gate refuses its bake: {err}"))?;
+    overmatch::construction::admit(&asset.id, &text).map_err(|err| unadmitted(spec, &err))?;
     Ok(text)
+}
+
+fn unadmitted(spec: &str, err: &str) -> String {
+    format!("{spec}: the game's load gate refuses its bake: {err}")
 }
 
 /// Resolution: the most bytes a baked construction's text may hold, the orchestrator's standing
@@ -350,7 +368,7 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
     Err(format!(
         "{spec}: its bake is {} bytes, over the {BAKED_BYTES_MAX} a construction file may hold; \
          coarsen its cut (a building's `piece_m`, its timber's `pitch_m` or its boards' `width_m`; \
-         a piece's own `pitch_m` or `size_m`), or draw a tree in fewer triangles",
+         a piece's own `pitch_m` or `size_m`)",
         text.len()
     ))
 }
@@ -406,26 +424,54 @@ impl std::error::Error for BakeError {
     }
 }
 
-/// Bake, admit the serialized output through the game's gate, then write changed bytes only: the
-/// construction, and the dressing of a spec that states one. Admission and the comparison with what
-/// is there precede every filesystem mutation, so a refused spec creates no output directory and
-/// writes neither file.
-pub fn bake_to(root: &Path, spec: &Spec) -> Result<Written, BakeError> {
-    let asset = bake(&spec.construction, schema::substance_density)
-        .map_err(|err| BakeError::Admission(format!("{}: {err}", spec.path)))?;
-    let dressing = (spec.dressing.as_ref()).map(|dressing| write_dressing(dressing, &spec.path));
-    let text = admitted(&asset, dressing.as_deref(), &spec.path).map_err(BakeError::Admission)?;
+/// The files of `spec`'s bake under `root` and their bytes, admitted by the game's gate; its
+/// construction.
+fn baked(
+    root: &Path,
+    spec: &Spec,
+) -> Result<(ConstructionAsset, Vec<(PathBuf, Vec<u8>)>), BakeError> {
+    let refused = |err: String| BakeError::Admission(format!("{}: {err}", spec.path));
+    let asset = bake(&spec.construction, schema::substance_density).map_err(refused)?;
     let id = &spec.construction.id;
-    let mut files = vec![(asset_path(root, id), text)];
-    files.extend(dressing.map(|text| (dressing_path(root, id), text)));
+    let Some(Drawing { drawn, dressing }) = &spec.drawing else {
+        let text = admitted(&asset, &spec.path).map_err(BakeError::Admission)?;
+        within_budget(&spec.path, &text).map_err(BakeError::Admission)?;
+        return Ok((asset, vec![(asset_path(root, id), text.into())]));
+    };
+    let text = write(&asset, &spec.path);
+    within_budget(&spec.path, &text).map_err(BakeError::Admission)?;
+    let worn = dressing_path(root, id);
+    let own = (dressing.as_ref()).map(|dressing| write_dressing(dressing, &spec.path));
+    let dressing = match &own {
+        Some(own) => own.clone(),
+        None => std::fs::read_to_string(&worn).map_err(|source| BakeError::Io {
+            path: worn.clone(),
+            operation: "read the dressing its shapes hang on",
+            source,
+        })?,
+    };
+    let cuts = cuts(&spec.construction).map_err(refused)?;
+    let view = overmatch::construction::admit_drawn(id, &text, &dressing, drawn, &cuts)
+        .map_err(|err| BakeError::Admission(unadmitted(&spec.path, &err)))?;
+    let mut files = vec![
+        (asset_path(root, id), text.into()),
+        (view_path(root, id), view),
+    ];
+    files.extend(own.map(|own| (worn, own.into())));
+    Ok((asset, files))
+}
+
+/// Write the changed files of `spec`'s bake ([`baked`]). Admission and the comparison with what is there
+/// precede every filesystem mutation, so a refused spec creates no output directory and writes no file.
+pub fn bake_to(root: &Path, spec: &Spec) -> Result<Written, BakeError> {
+    let (asset, files) = baked(root, spec)?;
     let mut changed = Vec::with_capacity(files.len());
-    for (path, text) in &files {
-        within_budget(&spec.path, text).map_err(BakeError::Admission)?;
-        match std::fs::read_to_string(path) {
-            Ok(old) if old == *text => {}
-            Ok(_) => changed.push((path, text)),
+    for (path, bytes) in &files {
+        match std::fs::read(path) {
+            Ok(old) if old == *bytes => {}
+            Ok(_) => changed.push((path, bytes)),
             // A first bake has no previous output to compare.
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => changed.push((path, text)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => changed.push((path, bytes)),
             Err(source) => {
                 return Err(BakeError::Io {
                     path: path.clone(),
@@ -435,14 +481,14 @@ pub fn bake_to(root: &Path, spec: &Spec) -> Result<Written, BakeError> {
             }
         }
     }
-    for (path, text) in &changed {
+    for (path, bytes) in &changed {
         let dir = path.parent().expect("an asset path has a folder");
         std::fs::create_dir_all(dir).map_err(|source| BakeError::Io {
             path: dir.to_path_buf(),
             operation: "create output directory",
             source,
         })?;
-        std::fs::write(path, text).map_err(|source| BakeError::Io {
+        std::fs::write(path, bytes).map_err(|source| BakeError::Io {
             path: path.to_path_buf(),
             operation: "write output",
             source,
@@ -450,7 +496,7 @@ pub fn bake_to(root: &Path, spec: &Spec) -> Result<Written, BakeError> {
     }
     Ok(Written {
         asset,
-        bytes: files.iter().map(|(_, text)| text.len()).sum(),
+        bytes: files.iter().map(|(_, bytes)| bytes.len()).sum(),
         unchanged: changed.is_empty(),
     })
 }
@@ -465,29 +511,56 @@ pub fn dressing_path(root: &Path, id: &str) -> PathBuf {
     overmatch::construction::dressing_file(&root.join("assets"), id)
 }
 
-/// Reads a spec's text: its construction, and its dressing where the form states one.
-type Reader = fn(&str) -> Result<(Construction, Option<tree::Dressing>), String>;
+/// Where the game reads the shapes construction `id` is drawn in from, under the repository root.
+pub fn view_path(root: &Path, id: &str) -> PathBuf {
+    overmatch::construction::view_file(&root.join("assets"), id)
+}
+
+/// Reads a spec's text and the shapes beside it.
+type Reader = fn(&str, Option<Drawn>) -> Result<(Construction, Option<Drawing>), String>;
 
 /// Each authored form's file suffix and its reader.
 const FORMS: [(&str, Reader); 3] = [
-    (BUILDING_SUFFIX, |text| {
-        Ok((Building::from_ron(text)?, None))
+    (BUILDING_SUFFIX, |text, drawn| {
+        Ok((Building::from_ron(text)?, drawn.map(Drawing::authored)))
     }),
-    (PIECES_SUFFIX, |text| {
-        Ok((ConstructionSpec::from_ron(text)?, None))
+    (PIECES_SUFFIX, |text, drawn| {
+        let construction = ConstructionSpec::from_ron(text)?;
+        Ok((construction, drawn.map(Drawing::authored)))
     }),
-    (TREE_SUFFIX, |text| {
-        let (construction, dressing) = tree::Tree::from_ron(text)?.resolve()?;
-        Ok((construction, Some(dressing)))
+    (TREE_SUFFIX, |text, drawn| {
+        let tree = tree::Tree::from_ron(text)?;
+        let drawn = drawn.ok_or_else(|| {
+            format!("a tree is drawn in shapes: put them beside it, as `<id>{DRAWN_SUFFIX}`")
+        })?;
+        let (construction, dressing, drawn) = tree.resolve(drawn)?;
+        let dressing = Some(dressing);
+        Ok((construction, Some(Drawing { drawn, dressing })))
     }),
 ];
 
-/// One spec under [`SPECS_DIR`]: its path under the repository root, its construction, and its
-/// dressing where the bake writes one.
+/// What a construction is drawn as where that is not its hulls.
+pub struct Drawing {
+    pub drawn: Drawn,
+    /// The dressing the bake writes, a tree's; `None` where it is authored.
+    pub dressing: Option<tree::Dressing>,
+}
+
+impl Drawing {
+    fn authored(drawn: Drawn) -> Self {
+        Self {
+            drawn,
+            dressing: None,
+        }
+    }
+}
+
+/// One spec under [`SPECS_DIR`]: its path under the repository root, its construction, and what that is
+/// drawn as.
 pub struct Spec {
     pub path: String,
     pub construction: Construction,
-    pub dressing: Option<tree::Dressing>,
+    pub drawing: Option<Drawing>,
 }
 
 /// The stem of the spec file `name` and its form's reader. Refuses a file of no form in [`FORMS`].
@@ -505,7 +578,8 @@ fn form(name: &str) -> Result<(&str, Reader), BakeError> {
 }
 
 /// The file name of every spec under the repository root's [`SPECS_DIR`], in order, hidden files
-/// aside. Refuses a file of no form and two of one stem, which is the id each bakes.
+/// aside. Refuses a file of no form, two of one stem, which is the id each bakes, and shapes beside no
+/// spec.
 pub fn spec_names(root: &Path) -> Result<Vec<String>, BakeError> {
     let dir = root.join(SPECS_DIR);
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -525,11 +599,21 @@ pub fn spec_names(root: &Path) -> Result<Vec<String>, BakeError> {
         .collect::<Result<_, _>>()?;
     names.retain(|name| !name.starts_with('.')); // The system's own, a file browser's `.DS_Store`.
     names.sort();
+    let (shapes, names): (Vec<_>, Vec<_>) =
+        (names.into_iter()).partition(|name| name.ends_with(DRAWN_SUFFIX));
     for (k, name) in names.iter().enumerate() {
         let (stem, _) = form(name)?;
         if (names[..k].iter()).any(|other| form(other).is_ok_and(|(other, _)| other == stem)) {
             return Err(BakeError::Admission(format!(
                 "{SPECS_DIR}/{name}: another spec already bakes this id"
+            )));
+        }
+    }
+    for name in shapes {
+        let stem = name.strip_suffix(DRAWN_SUFFIX);
+        if !(names.iter()).any(|spec| form(spec).is_ok_and(|(spec, _)| Some(spec) == stem)) {
+            return Err(BakeError::Admission(format!(
+                "{SPECS_DIR}/{name}: no spec beside it bakes this id"
             )));
         }
     }
@@ -542,12 +626,23 @@ pub fn read_spec(root: &Path, name: &str) -> Result<Spec, BakeError> {
     let path = format!("{SPECS_DIR}/{name}");
     let refused = |err: String| BakeError::Admission(format!("{path}: {err}"));
     let (stem, read) = form(name)?;
-    let text = std::fs::read_to_string(root.join(&path)).map_err(|source| BakeError::Io {
-        path: root.join(&path),
-        operation: "read spec",
+    let io = |path: PathBuf, operation, source| BakeError::Io {
+        path,
+        operation,
         source,
-    })?;
-    let (construction, dressing) = read(&text).map_err(refused)?;
+    };
+    let file = root.join(&path);
+    let text = std::fs::read_to_string(&file).map_err(|source| io(file, "read spec", source))?;
+    let file = root.join(SPECS_DIR).join(format!("{stem}{DRAWN_SUFFIX}"));
+    let drawn = match std::fs::read(&file) {
+        Ok(bytes) => Some(Drawn::read(&bytes).map_err(|err| {
+            BakeError::Admission(format!("{SPECS_DIR}/{stem}{DRAWN_SUFFIX}: {err}"))
+        })?),
+        // The reader says whether its form needs one.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(source) => return Err(io(file, "read shapes", source)),
+    };
+    let (construction, drawing) = read(&text, drawn).map_err(refused)?;
     if stem != construction.id {
         return Err(refused(format!(
             "id {:?} is not the file's stem",
@@ -557,7 +652,7 @@ pub fn read_spec(root: &Path, name: &str) -> Result<Spec, BakeError> {
     Ok(Spec {
         path,
         construction,
-        dressing,
+        drawing,
     })
 }
 

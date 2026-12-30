@@ -1042,6 +1042,7 @@ pub(crate) mod tests {
         crate::construction::tests::compute_pool();
         manifest.constructions =
             ConstructionLibrary::load(&shipped_assets(), construction_assets(&manifest.prototypes));
+        manifest.constructions.dress(&shipped_assets());
         manifest
     }
 
@@ -1351,8 +1352,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Peers derive construction geometry and dressing from the same admitted bytes. Omitting
-    /// either file from the compatibility term would admit a different collision or foliage view.
+    /// Peers derive construction geometry from the same admitted bytes. Omitting a construction's file from
+    /// the compatibility term would admit a different collision.
     #[test]
     fn the_digest_folds_every_admitted_construction_file() {
         let root = shipped_assets();
@@ -1378,15 +1379,9 @@ pub(crate) mod tests {
             construction_assets(&manifest.prototypes).collect();
         let construction_texts: Vec<_> = assets
             .iter()
-            .flat_map(|asset| {
-                ["construction", "dressing"].map(|suffix| {
-                    std::fs::read(
-                        root.join("constructions")
-                            .join(asset)
-                            .join(format!("{asset}.{suffix}.ron")),
-                    )
-                    .unwrap()
-                })
+            .map(|asset| {
+                let file = format!("{asset}.construction.ron");
+                std::fs::read(root.join("constructions").join(asset).join(file)).unwrap()
             })
             .collect();
         let construction_files: Vec<_> = construction_texts.iter().map(Vec::as_slice).collect();
@@ -1623,17 +1618,15 @@ pub(crate) mod tests {
         std::fs::write(prototypes_path(&fixture.0), library).unwrap();
         let dir = fixture.0.join("constructions").join(asset);
         std::fs::create_dir_all(&dir).unwrap();
-        for suffix in ["construction", "dressing"] {
-            let file = format!("{asset}.{suffix}.ron");
-            std::fs::copy(
-                shipped_assets()
-                    .join("constructions")
-                    .join(asset)
-                    .join(&file),
-                dir.join(file),
-            )
-            .unwrap();
-        }
+        let file = format!("{asset}.construction.ron");
+        std::fs::copy(
+            shipped_assets()
+                .join("constructions")
+                .join(asset)
+                .join(&file),
+            dir.join(file),
+        )
+        .unwrap();
         let constructions = ConstructionLibrary::load(&fixture.0, [asset]);
         let (min, max) = constructions.get(asset).unwrap().bounds();
         let x = 10.0 - max.x + (max.x - min.x) * 0.25;

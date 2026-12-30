@@ -178,21 +178,17 @@ def seen(bodies, looks=eyes(40, 0.02)):
     return out
 
 
-def whole(bodies, budget, least):
-    """Of bodies `seen`, those that show the most for each triangle, as many as `budget` triangles pay for:
-    each with every face that shows more than `least`, or not at all, so that no end hangs in the air
-    without its log."""
-    shown = [[face for share, face in own if share > least] for own in bodies]
+def whole(bodies, worth_m2, least):
+    """Of bodies `seen`, those that show `worth_m2` or more for each triangle, the most first: each with
+    every face that shows more than `least`, or not at all, so that no end hangs in the air without its
+    log."""
+    shown = [[(share, face) for share, face in own if share > least] for own in bodies]
     worth = [
-        sum(share * flat_area(face) for share, face in own if share > least) / max(1, count(faces))
-        for own, faces in zip(bodies, shown)
+        sum(share * flat_area(face) for share, face in own) / max(1, count([face for _, face in own]))
+        for own in shown
     ]
-    kept = []
-    for i in sorted(range(len(bodies)), key=lambda i: -worth[i]):
-        if worth[i] and count(shown[i]) <= budget:
-            budget -= count(shown[i])
-            kept += shown[i]
-    return kept
+    kept = [i for i in sorted(range(len(bodies)), key=lambda i: -worth[i]) if worth[i] >= worth_m2]
+    return [face for i in kept for _, face in shown[i]]
 
 
 def flat_area(face):
@@ -282,8 +278,8 @@ THROW = 9
 # How deep what lies on the ground has sunk in the mud.
 SUNK_M = 0.06
 # What of the logs is drawn: faces that more than this share of all looks at them reach; and of the heap
-# the logs that show most, for so many triangles, with faces half as well seen, as they lie more open.
-LEAST, HEAP_TRIANGLES = 0.2, 178
+# the logs that show this much for each triangle, m2, with faces half as well seen, as they lie more open.
+LEAST, HEAP_WORTH_M2 = 0.2, 0.0101
 
 SCRIPT = "scripts/prop/firewood.py"
 LUMP_WHY = "a lump of split logs is one piece: it is crushed to loose logs, never cut"
@@ -681,7 +677,7 @@ def firewood():
     kept = (
         [face for own in shows[1:first] for _, face in own],
         [face for own in shows[first + 1 : first + thrown] for _, face in own]
-        + whole(shown[first + thrown :], HEAP_TRIANGLES, LEAST / 2),
+        + whole(shown[first + thrown :], HEAP_WORTH_M2, LEAST / 2),
     )
     solids = lumps()
     near, far = [], []

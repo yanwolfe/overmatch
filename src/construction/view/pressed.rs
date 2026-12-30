@@ -26,7 +26,7 @@ pub(super) fn rides(kind: &ConstructionKind, block: &Block) -> bool {
         let (_, low, high) = block.thinnest();
         high - low >= construction_pressed().thin_m
     };
-    kind.dressing.brings().is_none() || thick()
+    kind.dressing().brings().is_none() || thick()
 }
 
 /// The step from node to node of a piece's table, m. Resolution: a shoe is longer than that, and laid beside the
@@ -218,7 +218,7 @@ pub(super) fn press(
         let Ok(Breakage { kind, .. }) = constructions.get(dressed.construction) else {
             continue; // Its construction has despawned.
         };
-        if kind.dressing.brings().is_none() || *visibility == Visibility::Hidden {
+        if kind.dressing().brings().is_none() || *visibility == Visibility::Hidden {
             continue;
         }
         let Ok((bounds, mut worn)) = views.get_mut(dressed.view) else {
