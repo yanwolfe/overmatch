@@ -147,3 +147,90 @@ walls, so approximate):
 The step and the fuze do not rest on the count and landed without the cone. The built cone is kept as
 `park/cone-lines-by-wall`: evidence, not a base. Decided by the orchestrator: B with its two jobs parted. Every line
 throws its own share from its own exit; no rule names a wall for the damage.
+
+## Way B, with its two jobs parted
+
+One page before any code. **M** here: the same replay, 4,000 aims a tank, an 88 mm AP at the muzzle stopped at 160
+reference-mm (`ways_b.js`, `dose_b.js`), Tiger / T-34-85. "Today" is the key the game holds.
+
+**The law.** A line that leaves a body into air throws its own share from its own exit, about its own face's normal
+and the flight. A line that steps into a body hands its share to the box it enters. Nothing is summed for the damage.
+
+**The case that breaks B as section 2 has it**, found before the build. Three directions a line are too few where few
+lines carry much: along a barrel, a wheel's web, a plate met edge-on. 6.0 / 8.5 % of the debris HP leaves in cones of
+three lines or fewer, and one direction then carries up to 48 / 77 HP, more than a 30 HP crew station's pool: it is
+missed or emptied by one. *Cure:* directions follow the energy, not the line: each carries at most 12.5 HP, today's
+mean on the reference cone (`Resolution`, in HP, the unit a player sees), and every exit throws at least one. A round
+has only its own energy to lose, 447 HP of debris for this one, so it casts at most 36 directions and one an exit,
+whatever it crosses. Each direction of an exit carries the same HP, aimed by the field law's own shares at the next point of one
+even sequence that runs through the shot.
+
+| | today, 32 a cone | 3 a line | by energy |
+|---|---|---|---|
+| directions a shot, max (M) | 608 / 576 | 255 / 264 | 94 / 91 |
+| p99 | 320 / 384 | 189 / 195 | 65 / 76 |
+| mean | 84 / 125 | 56 / 77 | 32 / 39 |
+| most HP on one direction (M) | 14 on average over a cone, 1.7 times that on its axis | 48 / 77 | 12.5 |
+| error of a crew-sized ball's dose, HP rms, 0.5 m behind | 28 / 35 | 10 / 10 | 13 / 11 |
+| the same 1 m, 2 m behind | 19 / 20, 8 / 8 | 10 / 8, 7 / 6 | 12 / 10, 8 / 7 |
+
+(The last two rows: M over 1,500 aims, nothing between, against 600 directions a line.)
+
+**Cost (#636).** A cone takes about 1.2 ms on the slower hosted machine (fitted over 9,370 hits, R² 0.68), so the hits
+along the running gear, 25 to 32 ms with 21 to 33 cones, come to about 5 ms (D), if a throw's list of candidates is
+gathered once a crossing: it reads the tank's box, not the origin (`FieldReach::of_box`); in the open the region grows
+to hold all exits. The other slow kind, the grille's 50 ms with one cone and one burst, B does not touch.
+
+**Record and wire.** Lines that leave into air, a shot: mean 18.5 / 25.8, p99 63 / 65, max 85 / 88 (M). An exit is
+its line, its place on that line, its face's normal (from the few the shot met), its substance and its HP: 9 B. A
+dosed box adds which exit reached it first and how far on, 3 B. No direction goes on the wire: the picture reads its
+reaches from the tank's hard bodies already.
+
+| bytes for the cones, without hits (M × D) | today, 107 a cone | B |
+|---|---|---|
+| mean | 279 / 418 | 167 / 232 |
+| p99 | 1,070 / 1,284 | 567 / 585 |
+| max | 2,033 / 1,926 | 765 / 792 |
+
+So the wire shrinks, and more with hits: today each is 3 B and its dose 4. The server never folds.
+
+**The picture's fold is the client's alone**, from what it receives: the two nearest groups of exits join until none lie
+within a calibre of each other, then until eight are left; each is drawn from the member nearest its middle. Fields:
+mean 2.5 / 3.6, more than eight before the last step in about 1 of 100. A wrong join costs a picture, never a dose.
+
+**What a player sees.** Fewer cones that start behind the wall that threw them: 5 / 8 % of the HP is drawn more than
+5 cm along the line from where it left, today 20 / 31 % (M); 99 % within 8 cm, today 30. Nothing is left undrawn for want
+of a slot. A box near a plate takes a dose closer to what the law says, so doses move everywhere.
+
+**What goes.** `BodyExit` and its members, the key, the front count, the mean point, normal and greatest ratio of a set;
+the ball law's 32 strata and their weights; for cones, the wire's reaches, dose palette and hits; `dosing_reach`,
+"the record wins", the ranking of the strongest eight. The burst keeps its 64 directions as they are: its pieces ride them.
+
+**Other cases tried on paper.** *A finger's width out and in again:* 4 % of the HP leaves within 2 cm of matter on its own
+line; it ends there, as today, for one direction an exit. *A bolt hole:* the line in it leaves nothing, the others do
+not notice. *A stepped block:* each line from its own step. *A shoe in front of the side:* 13 exits, about 13 directions
+that end on the side. *A line grazing a wheel:* its own normal, its own small share.
+
+**Wrong if.** (1) Light exits' single directions bunch: hold a box's dose against a fine cast, by HP, on the built law.
+(2) A cost sits in the throw and not in its directions: the first commit prices it on the two hosted machines. (3) An
+eye misses the wide cone of a whole plate in the folded picture.
+
+**Accepted by the orchestrator, the same day**, as the law of the cone, with four notes for the build:
+
+1. The bound on a direction's HP has one reason: no single direction may empty the pool it meets, and well under half of
+   the pool keeps one more or less from deciding the outcome. It is read from the smallest pool, never typed in. The
+   data (M): machine-gun barrels 4 HP, stowed shells 10 (`shell_hp`), smoke launchers 11 to 14, crew stations 30
+   (`crew_hp`). *Accepted:* half the smaller of the two class pools in `box_classes.ron`, so 5 HP today. A shell counts:
+   emptied, it may go off and the tank is lost. The 4 HP barrels stay outside: bound by them, a shot would cast some 250
+   directions, more than today, and one fragment putting a machine gun out of action reads right; said where the number is made.
+2. Light exits' single directions are held against a fine cast, by HP, on the built law, before the hand-over.
+3. Eight is a limit of the drawing. No dose, record or wire knows that number.
+4. One commit prices the throw on both hosted machines before the fold is written. If the throw itself is the cost, stop.
+
+| a direction carries at most (M) | 12.5 HP | 7 HP | 5 HP | today |
+|---|---|---|---|---|
+| directions a shot, mean | 32 / 39 | 49 / 55 | 64 / 71 | 84 / 125 |
+| p99 | 65 / 76 | 85 / 93 | 106 / 115 | 320 / 384 |
+| max | 94 / 91 | 108 / 111 | 121 / 129 | 608 / 576 |
+| error of a crew-sized ball's dose, HP rms, 0.5 m | 13 / 11 | 9 / 8 | 7 / 7 | 28 / 35 |
+| 1 m, 2 m | 12 / 10, 8 / 7 | 8 / 7, 6 / 5 | 6 / 6, 5 / 4 | 19 / 20, 8 / 8 |
