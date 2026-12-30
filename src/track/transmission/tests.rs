@@ -956,7 +956,9 @@ fn full_service_brakes_ignore_transmitted_capacity() {
     });
 }
 
-/// The game's damage model: without an occupant, rest cannot set the park lever; a lever already set keeps holding. This must hold at the transmission seam.
+/// The game's damage model: without an occupant, rest cannot set the park lever; a lever already set
+/// keeps holding. This must hold at the transmission seam. Fixture: a load on each belt midway between
+/// what the engine's friction holds and what a brake does.
 #[test]
 fn an_unmanned_station_preserves_the_park_lever() {
     let (fp, tp) = (lab_fp(), lab_tp());
@@ -964,9 +966,11 @@ fn an_unmanned_station_preserves_the_park_lever() {
         let mut st = fresh(&tp);
         st.park = parked;
         st.omega_e = 0.0; // Fixture: no stored crank energy obscures the brake decision.
-        let mut inp = input(0.0, 0.0, [0.0; 2], [1000.0; 2]); // Fixture back-driving load.
+        let engine = 0.5 * engine_drag(&tp, 0.0) * tp.ratio(false, st.gear) / tp.sprocket_radius;
+        assert!(engine < tp.brake_capacity_n);
+        let load = 0.5 * (engine + tp.brake_capacity_n);
+        let mut inp = input(0.0, 0.0, [0.0; 2], [load; 2]);
         inp.supply.control_authority = false;
-
         inp.supply.task_rate = 0.0;
         let rep = step(&fp, &tp, &mut st, &inp);
         assert_eq!(st.park, parked);
