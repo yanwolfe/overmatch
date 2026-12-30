@@ -1898,15 +1898,13 @@ fn two_subquantum_fields_reach_one_pool_unit_together() {
                 let source = SpallSource {
                     t: 0.0,
                     position: Vec3::ZERO,
-                    face: None,
+                    beyond: walk::Beyond::Air(Vec3::NEG_Y),
                     direction: Vec3::NEG_Y,
                     exited: Vec::new(),
-                    plate_met: 0.0,
                     emitted: (0.0003 / crate::ballistics::spall_cone::cone_unit().hp_per_joule())
                         as f32,
                     debris_ratio: 2.4,
                     strength_ratio: 1.0,
-                    exit_speed: 0.0,
                 };
                 let mut shot = ShotDose::default();
                 let mut spall = SpallMarks::default();
@@ -2078,14 +2076,12 @@ fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
     let source = SpallSource {
         t: 0.0,
         position: turn * origin,
-        face: None,
+        beyond: walk::Beyond::Air(turn * Vec3::X),
         direction: turn * Vec3::X,
         exited: vec![tank.floor],
-        plate_met: 0.0,
         emitted: 10.0,
         debris_ratio: 0.0,
         strength_ratio: 1.0,
-        exit_speed: 0.0,
     };
     app.world_mut()
         .run_system_once(

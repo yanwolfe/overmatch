@@ -1131,8 +1131,11 @@ impl<'a> Ledger<'a> {
         for cone in cones {
             let t = on.time_at(index, cone.origin);
             let thrown = (cone.origin, cone.axis, cone.field, cone.strength);
-            let cone = self.field(index, t, thrown, spall_cone::cone_unit(), &cone.rays);
-            self.spall.push(cone);
+            let field = self.field(index, t, thrown, spall_cone::cone_unit(), &cone.rays);
+            // Nothing flies into a body in contact: only what it doses there shows it.
+            if !cone.in_contact || field.fragments.iter().any(|f| !f.hits.is_empty()) {
+                self.spall.push(field);
+            }
         }
     }
 
@@ -1580,6 +1583,7 @@ pub(crate) mod tests {
             axis: Dir3::NEG_Y,
             field: FieldDescriptor::ball(3.0),
             strength: 2000.6,
+            in_contact: false,
             rays: vec![SpallRay {
                 direction: Dir3::NEG_Y,
                 end: origin + Vec3::NEG_Y,
@@ -1651,7 +1655,13 @@ pub(crate) mod tests {
             axis: Dir3::NEG_Y,
             field: FieldDescriptor::ball(3.0),
             strength: 2000.6,
-            rays: Vec::new(),
+            in_contact: false,
+            rays: vec![SpallRay {
+                direction: Dir3::NEG_Y,
+                end: Vec3::new(0.5, -1.0, 0.0),
+                strength: 2000.6,
+                doses: Vec::new(),
+            }],
         };
         let events = BTreeMap::from([(3, 0..1), (4, 1..2), (5, 2..4)]);
         let mut ledger = Ledger::new(Encounter {
@@ -1671,6 +1681,52 @@ pub(crate) mod tests {
             t, nodes[3].t,
             "the off-axis origin projects to this crossing's exit"
         );
+    }
+
+    /// The game's damage model: a cone thrown into a body in contact that dosed nothing is left out
+    /// of the record, since nothing flew. A cone into air stays, also where every direction ended at
+    /// its origin: a field thrown from inside a body it never left is a fault the record must show.
+    /// A mutant that leaves out by where the directions end drops both.
+    #[test]
+    fn only_a_cone_in_contact_that_dosed_nothing_is_left_out() {
+        let mut world = World::new();
+        let tank = world.spawn_empty().id();
+        let struck = StruckTank {
+            tank,
+            from: 0,
+            frames: vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
+            stance: Stance::default(),
+            boxes: Vec::new(),
+        };
+        let nodes =
+            [(Vec3::ZERO, 0.0), (Vec3::X, 0.01)].map(|(point, t)| Node { point, t, mark: 0 });
+        let events = BTreeMap::from([(0, 0..2)]);
+        let recorded = |in_contact| {
+            let mut ledger = Ledger::new(Encounter {
+                world: &world,
+                struck: &struck,
+                nodes: &nodes,
+                events: &events,
+                tail: 1,
+            });
+            let cone = ThrownCone {
+                inside: None,
+                origin: Vec3::X,
+                axis: Dir3::X,
+                field: FieldDescriptor::ball(3.0),
+                strength: 1.0,
+                in_contact,
+                rays: vec![SpallRay {
+                    direction: Dir3::X,
+                    end: Vec3::X,
+                    strength: 1.0,
+                    doses: Vec::new(),
+                }],
+            };
+            ledger.crossing(0, None, &[], std::iter::once(&cone));
+            ledger.spall.len()
+        };
+        assert_eq!((recorded(true), recorded(false)), (0, 1));
     }
 
     /// The game's damage model records complete living-target servo poses from the root's one

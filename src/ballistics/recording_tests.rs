@@ -2105,6 +2105,7 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
         axis: Dir3::NEG_Z,
         field: super::spall_cone::FieldDescriptor::ball(2.0),
         strength: cone,
+        in_contact: false,
         rays: vec![SpallRay {
             direction: Dir3::NEG_Z,
             end: z(3.5),

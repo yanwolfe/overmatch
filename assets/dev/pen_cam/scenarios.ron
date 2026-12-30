@@ -142,11 +142,11 @@
         ),
         (
             name: "s15_unarmed_overpen",
-            shows: "The game's damage model: s6's line fired with the 88's burst round: no plate on the way meets the 35 material-weighted reference-mm that arms the fuze, so the round flies through as s6's solid shot does, its record s6's but for the round",
+            shows: "The game's damage model: the 88's burst round straight down through the hull roof and, the height of the compartment below it, the floor: neither body meets the 35 material-weighted reference-mm that arms the fuze, so the round flies out under the tank as a solid shot does",
             weapon: "MainGun",
             round: "88mm_APHE_ring",
-            from: (1.4, 5.0, -1.4),
-            toward: (1.4, 1.5, -1.4),
+            from: (0.8, 5.0, -1.92),
+            toward: (0.8, 1.5, -1.92),
             verdict: Penetration,
         ),
         (
