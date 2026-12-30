@@ -43,7 +43,7 @@
             occlusion: (0.766, Measured("the mean of the red of the scan's `arm` picture, its ambient occlusion")),
             ground: "black earth",
             mean: ((0.0988, 0.0516, 0.0217), Measured("the mean of the scan's `diff` picture, linear")),
-            holds_water: (0.46, Taste("wet ground: the share of the match's wetness this ground takes up")),
+            holds_water: (0.6, Taste("wet ground: the share of the match's wetness this ground takes up; with this water stands in some of a field's furrows after rain and in hardly any at noon")),
             lies_wet: (0.82, Derived("late March: silt loam holds 31 % of its volume in water once it has drained and 48 % when full (Saxton and Rawls 2006), and the thaw leaves it half way between the two")),
             pattern: (
                 Furrows(

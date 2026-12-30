@@ -20,6 +20,7 @@ pub(super) const FRAY_FINER: f32 = 2.9;
 pub(super) struct GroundLook {
     pub(super) patterns: Patterns,
     pub(super) soil_reflectance: Sourced<Share>,
+    pub(super) churned: Churned,
     pub(super) water: Water,
     pub(super) snow: Snow,
 }
@@ -37,12 +38,32 @@ impl GroundLook {
         let look: Self = from_shipped_str(file, text)?;
         let Self {
             patterns,
+            churned,
             water,
             snow,
             ..
         } = &look;
         for (field, span, range, domain) in [
             ("patterns.share", patterns.share, 0.0..=1.0, "0..1"),
+            ("churned.lumps_gone", churned.lumps_gone, 0.0..=1.0, "0..1"),
+            (
+                "churned.water.shines_from",
+                churned.water.shines_from,
+                f32::MIN_POSITIVE..=f32::MAX,
+                "the numbers above 0",
+            ),
+            (
+                "churned.light.gaps",
+                churned.light.gaps,
+                -1.0..=1.0,
+                "-1..1",
+            ),
+            (
+                "churned.banks_deg",
+                churned.banks_deg,
+                0.0..=90.0,
+                "0..90 degrees",
+            ),
             (
                 "water.runs_off_deg",
                 water.runs_off_deg,
@@ -115,6 +136,66 @@ pub(super) struct Furrows {
     pub(super) bend: Sourced<Amount>,
 }
 
+/// The mud that wheels and feet have churned, as far as the map says a place is ([`super::worked_asset`]).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Churned {
+    pub(super) spots_m: Sourced<Positive>,
+    pub(super) heaps_m: Sourced<Positive>,
+    pub(super) lumps_m: Sourced<Positive>,
+    pub(super) crumbs_m: Sourced<Positive>,
+    pub(super) lump_height_m: Sourced<Amount>,
+    pub(super) heap_height_m: Sourced<Amount>,
+    pub(super) crumbs: Sourced<Amount>,
+    pub(super) heaps: Sourced<Amount>,
+    pub(super) bends_m: Sourced<[Amount; 2]>,
+    pub(super) fallen: Sourced<Share>,
+    /// Shares of the deepest a rut goes.
+    pub(super) lumps_gone: Sourced<Span>,
+    pub(super) fresh_kpa: Sourced<Positive>,
+    pub(super) least_lumps: Sourced<Share>,
+    pub(super) far: FarRuts,
+    pub(super) light: ChurnedLight,
+    pub(super) water: ChurnedWater,
+    pub(super) banks_deg: Sourced<Span>,
+    pub(super) edge_m: Sourced<[Positive; 2]>,
+    pub(super) frays: Sourced<Amount>,
+}
+
+/// How deep a rut lies where the prints' near store does not reach and only what share of the ground is trodden
+/// is known.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FarRuts {
+    pub(super) trodden: Sourced<Share>,
+    pub(super) ruts: Sourced<Amount>,
+    pub(super) most: Sourced<Share>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChurnedLight {
+    pub(super) swing: Sourced<Share>,
+    pub(super) by_height: Sourced<Amount>,
+    pub(super) by_crevice: Sourced<Amount>,
+    pub(super) lumps_dark: Sourced<Share>,
+    /// On the lumps' own scale, 0 their mean.
+    pub(super) gaps: Sourced<Span>,
+    pub(super) gaps_dark: Sourced<Share>,
+    pub(super) smears: Sourced<Share>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChurnedWater {
+    pub(super) rut_gain: Sourced<Amount>,
+    pub(super) rut_level: Sourced<Share>,
+    pub(super) lump_gain: Sourced<Amount>,
+    pub(super) patches: Sourced<Share>,
+    pub(super) shines_from: Sourced<Span>,
+    pub(super) shine_roughness: Sourced<Share>,
+}
+
 /// How the ground's water shows.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +205,8 @@ pub(super) struct Water {
     pub(super) narrow_gain: Sourced<Amount>,
     pub(super) small_gain: Sourced<Amount>,
     pub(super) crevice_gain: Sourced<Amount>,
+    pub(super) trough_gain: Sourced<Amount>,
+    pub(super) clod_gain: Sourced<Amount>,
     pub(super) runs_off_deg: Sourced<Span>,
     /// Above 0, so dry ground bears none.
     pub(super) pools_from: Sourced<Span>,
@@ -144,6 +227,7 @@ pub(super) struct Snow {
     /// At most 0.5.
     pub(super) edge: Sourced<Positive>,
     pub(super) buries: Sourced<Share>,
+    pub(super) trodden: Sourced<Positive>,
     pub(super) north: Sourced<Amount>,
     pub(super) hollows: Sourced<Amount>,
     pub(super) hollow_reach_m: Sourced<[Positive; 2]>,
@@ -182,12 +266,50 @@ pub(super) mod tests {
         tone_crevices: (8.0, Taste("fixture")),
     ),
     soil_reflectance: (0.3, Taste("fixture")),
+    churned: (
+        spots_m: (1.7, Taste("fixture")),
+        heaps_m: (0.6, Taste("fixture")),
+        lumps_m: (0.3, Taste("fixture")),
+        crumbs_m: (0.14, Taste("fixture")),
+        lump_height_m: (0.03, Taste("fixture")),
+        heap_height_m: (0.08, Taste("fixture")),
+        crumbs: (0.7, Taste("fixture")),
+        heaps: (0.35, Taste("fixture")),
+        bends_m: ((0.05, 0.025), Taste("fixture")),
+        fallen: (0.4, Taste("fixture")),
+        lumps_gone: ((0.2, 0.65), Taste("fixture")),
+        fresh_kpa: (200.0, StandIn("fixture")),
+        least_lumps: (0.15, Taste("fixture")),
+        far: (trodden: (0.3, Taste("fixture")), ruts: (1.2, Taste("fixture")), most: (0.6, Taste("fixture"))),
+        light: (
+            swing: (0.12, Taste("fixture")),
+            by_height: (2.4, Taste("fixture")),
+            by_crevice: (2.0, Taste("fixture")),
+            lumps_dark: (0.2, Taste("fixture")),
+            gaps: ((-0.35, -0.02), Taste("fixture")),
+            gaps_dark: (0.22, Taste("fixture")),
+            smears: (0.25, Taste("fixture")),
+        ),
+        water: (
+            rut_gain: (1.9, Taste("fixture")),
+            rut_level: (0.28, Taste("fixture")),
+            lump_gain: (1.3, Taste("fixture")),
+            patches: (0.5, Taste("fixture")),
+            shines_from: ((0.35, 1.1), Taste("fixture")),
+            shine_roughness: (0.4, Taste("fixture")),
+        ),
+        banks_deg: ((9.0, 21.0), Taste("fixture")),
+        edge_m: ((3.1, 0.8), Taste("fixture")),
+        frays: (2.4, Taste("fixture")),
+    ),
     water: (
         track_gain: (1.0, Taste("fixture")),
         damp_roughness: (0.7, Taste("fixture")),
         narrow_gain: (0.6, Taste("fixture")),
         small_gain: (0.7, Taste("fixture")),
         crevice_gain: (0.8, Taste("fixture")),
+        trough_gain: (0.9, Taste("fixture")),
+        clod_gain: (0.6, Taste("fixture")),
         runs_off_deg: ((8.0, 22.0), Taste("fixture")),
         pools_from: ((0.8, 1.0), Taste("fixture")),
         pools_level_deg: ((4.0, 8.0), Taste("fixture")),
@@ -200,6 +322,7 @@ pub(super) mod tests {
         roughness: (0.85, Taste("fixture")),
         edge: (0.07, Taste("fixture")),
         buries: (0.6, Taste("fixture")),
+        trodden: (0.4, Taste("fixture")),
         north: (3.0, Taste("fixture")),
         hollows: (0.4, Taste("fixture")),
         hollow_reach_m: ((6.0, 25.0), Taste("fixture")),
@@ -238,6 +361,10 @@ pub(super) mod tests {
             ("water.pools_from: ", "(0.8, 1.0)", "(0.0, 1.0)"),
             ("water.pools_level_deg: ", "(4.0, 8.0)", "(-4.0, 8.0)"),
             ("snow.edge: ", "edge: (0.07", "edge: (0.6"),
+            ("churned.lumps_gone: ", "(0.2, 0.65)", "(0.2, 1.1)"),
+            ("churned.light.gaps: ", "(-0.35, -0.02)", "(-1.35, -0.02)"),
+            ("churned.banks_deg: ", "(9.0, 21.0)", "(9.0, 91.0)"),
+            ("churned.water.shines_from: ", "(0.35, 1.1)", "(0.0, 1.1)"),
         ] {
             let text = FIXTURE.replacen(from, to, 1);
             assert_ne!(text, FIXTURE, "{field}: the fixture holds {from}");

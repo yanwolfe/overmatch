@@ -298,7 +298,7 @@ fn snow_never_lies_on_a_track_or_on_ground_that_keeps_none() {
             var place = bare(ground, plane);
             place.hollow = 1.0;
             place.footprint = f32(trodden);
-            place.furrows = Furrows(1.0, 1.0, 1.0, vec3(0.0), vec2(0.0), 0.0);
+            place.furrows = Furrows(1.0, 1.0, 1.0, 1.0, vec3(0.0), vec2(0.0), 0.0);
             place.crevice = 0.5;
             let white = snowy_ground(soil, place);
             result[slot * 2u + trodden] = vec4(
@@ -674,7 +674,8 @@ fn a_ploughed_field_is_its_packs_colour_from_near_to_far() {
             let clods = clods_at(p, pixel, whole);
             // Spread evenly about their mean, and too fine for any pixel but the first.
             let crevice = select(0.0, (f32((i * 37u) % 64u) + 0.5) / 128.0 - 0.25, seen == 0u);
-            gains += vec2(field_gain(whole * furrows.wave, clods.stands, crevice), gaps_gain(clods)) / 4096.0;
+            gains += vec2(field_gain(whole * furrows.wave, clods.stands, crevice),
+                gaps_gain(clods, blend.clod_gaps.xyz)) / 4096.0;
             let climbs = blend.clod_shape.z * clods.climbs;
             leans += (whole * furrows.slope.xz - climbs) / 4096.0;
             steep += length(climbs) / 4096.0;
@@ -718,6 +719,161 @@ fn a_clods_slope_is_how_fast_its_height_climbs() {
     }
     let steep = results.iter().filter(|[x, z, ..]| x.hypot(*z) > 1.0);
     assert!(steep.count() > 16, "{results:?}");
+}
+
+/// A LUMP'S SLOPE IS HOW FAST ITS HEIGHT CLIMBS, along both axes, or the sun lights the wrong side of it. Where two
+/// lumps meet, and at the foot of one, the height has a crease, which a difference across it cannot tell; a few
+/// places in a hundred lie on one. Mutants: a lump's slope left in its own axes; its sign turned.
+#[test]
+fn a_lumps_slope_is_how_fast_its_height_climbs() {
+    let results = evaluate_look(
+        "let step = 0.002; // Of a cell.
+    for (var i = 0u; i < 256u; i++) {
+        let p = vec2(0.457, 0.203) * f32(i);
+        let x = lumps_at(p + vec2(step, 0.0)).x - lumps_at(p - vec2(step, 0.0)).x;
+        let z = lumps_at(p + vec2(0.0, step)).x - lumps_at(p - vec2(0.0, step)).x;
+        result[i] = vec4(lumps_at(p).yz, vec2(x, z) / (2.0 * step));
+    }",
+        &look(0.0, 0.0),
+        256,
+    );
+    let creased = (results.iter())
+        .filter(|[x, z, climbs_x, climbs_z]| (x - climbs_x).hypot(z - climbs_z) > 0.1)
+        .count();
+    assert!(creased < 13, "{creased} of 256 differ: {results:?}");
+    let steep = results.iter().filter(|[x, z, ..]| x.hypot(*z) > 1.0);
+    assert!(steep.count() > 25, "{results:?}");
+}
+
+/// CHURNED MUD KEEPS ITS COLOUR AND ITS WATER AS ITS LUMPS GET TOO FINE TO DRAW, between its ruts and in one that
+/// is not of the deepest, or a ring of another road walks ahead of the player; and the deeper a rut lies the more
+/// water it holds. The light may move by 0.03, which no eye tells over the metres in which the lumps fade. How deep the
+/// prints say a rut is, near and far, is the look's own to match (`churned.far`).
+/// Mutants: another mean height of the lumps, which moves the gain; what is not drawn of the lumps left out of the
+/// water's edge; a rut drained like the ground beside it.
+#[test]
+fn churned_mud_keeps_its_colour_and_its_water_as_its_lumps_fade() {
+    let mut params = look(1.0, 0.0);
+    params.wetness = Vec4::ONE;
+    params.wet_low.z = 0.0; // No crevices, and a pool lifts the occlusion from 0 to 1: so that is its share.
+    // Per depth of the rut and width of a pixel: the gain of the albedo, of the occlusion and the share under
+    // water, on the mean of 64 places a side.
+    let results = evaluate_look(
+        "let per_m = blend.churned_sizes;
+    var widths = array(0.0, 0.375 / per_m.w, 0.375 / per_m.z, 0.375 / per_m.y, 1.0 / per_m.x); // Of a pixel, m.
+    let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.5), 0.9, level, 0.0, 0.2);
+    for (var i = 0u; i < 20u; i++) {
+        let rut = 0.2 * f32(i / 5u);
+        let pixel = widths[i % 5u];
+        var sums = vec3(0.0);
+        for (var k = 0u; k < 4096u; k++) {
+            let p = (vec2(f32(k % 64u), f32(k / 64u)) + 0.5) * 0.618;
+            var place = bare(vec4(0.0, 0.0, 0.0, 0.5), level);
+            place.patches = patches_at(p, pixel, 0.0);
+            place.churned = churned_at(p, pixel, 1.0, rut, 0.0, blend.churned_rut.x, place.patches.value.z);
+            place.trodden = place.churned.lies;
+            sums += vec3(churned_gain(place.churned, 0.0),
+                gaps_gain(place.churned.lumps, blend.churned_dark.xyz), wet_ground(soil, place).occlusion);
+        }
+        result[i] = vec4(sums / 4096.0, 0.0);
+    }",
+        &params,
+        20,
+    );
+    let ruts = results.as_chunks::<5>().0;
+    for seen in ruts {
+        let near = seen[0];
+        for far in seen {
+            assert!((far[0] - near[0]).abs() < 0.03, "the albedo: {seen:?}");
+            assert!((far[1] - near[1]).abs() < 0.03, "the occlusion: {seen:?}");
+            assert!((far[2] - near[2]).abs() < 0.1, "the water: {seen:?}");
+        }
+    }
+    let water: Vec<f32> = ruts.iter().map(|seen| seen[0][2]).collect();
+    assert!(water.is_sorted(), "a deeper rut is drier: {water:?}");
+    assert!(
+        water[3] - water[0] > 0.3,
+        "the water lies in the ruts: {water:?}"
+    );
+}
+
+/// A TANK FLATTENS LOOSE MUD HOWEVER LITTLE ITS SOLES SINK, and its track shines while the mud beside it is dull, or a
+/// tank whose shoes ride on their bars leaves no track that a player sees under a grey sky. Mutants: the lumps
+/// flattened, or the sheen given, by how deep the place lies.
+#[test]
+fn a_shallow_track_in_churned_mud_is_flat_and_shines() {
+    let mut params = look(1.0, 0.0);
+    params.wetness = Vec4::ONE;
+    // Off the track and on it, neither of them sunk: how flat it is and how rough, on the mean of 64 places a side.
+    let results = evaluate_look(
+        "let level = vec3(0.0, 1.0, 0.0);
+    for (var i = 0u; i < 2u; i++) {
+        var sums = vec2(0.0);
+        for (var k = 0u; k < 4096u; k++) {
+            let p = (vec2(f32(k % 64u), f32(k / 64u)) + 0.5) * 0.618;
+            var place = bare(vec4(0.0, 0.0, 0.0, 1.0), level);
+            place.churned = churned_at(p, 0.0, 1.0, 0.0, f32(i), blend.churned_rut.x, 0.0);
+            sums += vec2(place.churned.flat, wet_ground(Look(vec3(0.5), 0.9, level, 1.0, 0.2), place).roughness);
+        }
+        result[i] = vec4(sums / 4096.0, 0.0, 0.0);
+    }",
+        &params,
+        2,
+    );
+    let [[loose, dull, ..], [flat, shiny, ..]] = [results[0], results[1]];
+    assert!(loose == 0.0 && flat > 0.7, "flat by {loose} and {flat}");
+    assert!(shiny < 0.85 * dull, "as rough as {dull} and {shiny}");
+}
+
+/// A PLOUGHED FIELD'S WATER STANDS IN ITS TROUGHS and not on its crests, and its share of the field is the same
+/// from where a clod is seen to where a furrow no longer is, to within 0.08: a wave spends most of its way at its
+/// crests and troughs, which the widened edge knows only by their spread. Mutants: the wave's sign turned, and the
+/// water lies on the crests; the furrows left out of what is lost, and from afar a damp field has no water at all; what a track has
+/// flattened counted as lost, and from afar the track is a fifth drier.
+#[test]
+fn a_ploughed_fields_water_stands_in_its_troughs_near_and_far() {
+    let mut params = look(1.0, 0.0);
+    params.wetness = Vec4::ONE;
+    params.wet_low.z = 0.0; // As above.
+    // Per tenth of water from 0.1 to 1.2, first on the field and then in a track across it: the share under water with
+    // all drawn, the clods gone and the furrows gone; then the share of the lower half of a furrow less that of the
+    // upper.
+    let results = evaluate_look(
+        "var widths = array(0.0, 1.0 / blend.clod_sizes.x, 1.0 / blend.furrow.x); // Of a pixel, m.
+    let level = vec3(0.0, 1.0, 0.0);
+    let soil = Look(vec3(0.5), 0.9, level, 0.0, 0.2);
+    for (var row = 0u; row < 24u; row++) {
+        let water_held = 0.1 * f32(row % 12u + 1u);
+        let footprint = f32(row / 12u);
+        var found = vec4(0.0);
+        for (var seen = 0u; seen < 3u; seen++) {
+            for (var i = 0u; i < 4096u; i++) {
+                let p = vec2((f32(i % 64u) + 0.5) * (5.0 + 1.0 / 64.0) / blend.furrow.x, f32(i / 64u) * 1.7);
+                var place = bare(vec4(0.0, 0.0, 0.0, water_held), level);
+                place.footprint = footprint;
+                place.furrows = furrows_at(p, 0.0, 1.0, vec2(widths[seen], 0.0), vec2(0.0), 0.0);
+                place.furrows.wave *= 1.0 - footprint;
+                place.clods = clods_at(p, widths[seen], 1.0 - footprint);
+                let water = wet_ground(soil, place).occlusion / 4096.0;
+                found[seen] += water;
+                if seen == 0u {
+                    found.w += 2.0 * water * sign(place.furrows.wave);
+                }
+            }
+        }
+        result[row] = found;
+    }",
+        &params,
+        24,
+    );
+    for [near, mid, far, _] in &results {
+        let steady = [mid, far].iter().all(|share| (*share - near).abs() < 0.08);
+        assert!(steady, "{results:?}");
+    }
+    let field = &results[..12];
+    let streaked = field.iter().filter(|[.., lower]| *lower > 0.3);
+    assert!(streaked.count() > 2, "it stands in streaks: {results:?}");
 }
 
 /// Run `body`, WGSL statements writing `results` vec4s into `result`, after the shipped helpers and

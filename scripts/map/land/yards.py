@@ -39,6 +39,8 @@ class Yards(NamedTuple):
     bare: np.ndarray
     #: Under a house as far as its eaves drip, where nothing grows.
     floors: np.ndarray
+    #: Metres to the nearest door or way in, where everyone treads.
+    entered_m: np.ndarray
 
 
 class House:
@@ -55,9 +57,15 @@ class House:
     def outline(self, grown):
         return outline(wider(self.half, grown), *self.stands)
 
-    def front(self, door):
-        """The strip along the wall that a door is in, from corner to corner."""
-        return sorted(self.outline(ROUND_CORNER_M).tolist(), key=lambda one: math.dist(one, door))[:2]
+    def front(self, door, reach_m):
+        """The strip along the wall that a door is in, so far to a side of the door or to the corner."""
+        corners = sorted(self.outline(ROUND_CORNER_M).tolist(), key=lambda one: math.dist(one, door))[:2]
+        away = (math.dist(one, door) for one in corners)
+        shares = (min(1, reach_m / max(one, 1e-9)) for one in away)
+        return [
+            (door[0] + share * (x - door[0]), door[1] + share * (z - door[1]))
+            for (x, z), share in zip(corners, shares)
+        ]
 
     def way(self, start, door):
         """The shortest way from a place to a door that goes round the house."""
@@ -82,7 +90,7 @@ def lay_out(drawing, grid, standing, sizes):
     ]
     alone = [one for one in houses if one.placed not in beside_street]
     walks = {road.name: drawing.walk(road.name) for road in drawing.roads.road}
-    ways = []
+    ways, entered = [], []
     for house in houses:
         plot = beside_street.get(house.placed)
         way_in = plot.way_in if plot else house.at
@@ -90,7 +98,8 @@ def lay_out(drawing, grid, standing, sizes):
         metres, off_m, walk = min(((*one.nearest(*way_in), one) for one in near), key=lambda one: one[1])
         road = tuple(walk.at(metres)[0])
         door = house.door(way_in if plot else road)
-        ways.append(house.front(door))
+        ways.append(house.front(door, rules.doorstep_m))
+        entered += [door, way_in] if plot else [door]
         if plot:
             ways += [[road, way_in], house.way(way_in, door)]
         elif off_m < rules.to_road_m:
@@ -115,7 +124,8 @@ def lay_out(drawing, grid, standing, sizes):
     thin = clamp(rules.thin + grid.waves(rules.thin_ragged)) * clamp(fade(way_m, rules.thin_m)) * plots
     past = [past_walls(grid, house) for house in houses]
     floors = clamp(0.5 - np.minimum.reduce(past, initial=FAR) / grid.spacing)
-    return Yards(plots, np.maximum(bare, thin), floors)
+    entered_m = metres_to(grid, [[one, one] for one in entered], max(*drawing.paint.worked.doors_m))
+    return Yards(plots, np.maximum(bare, thin), floors, entered_m)
 
 
 def past_walls(grid, house):

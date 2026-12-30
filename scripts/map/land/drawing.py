@@ -174,7 +174,8 @@ class Ponds:
 
 @dataclass(frozen=True)
 class Road(Line):
-    passes: Whole
+    #: How often each kind of `ruts.wheels` went along it; a kind it does not name never did.
+    passes: dict[str, Whole]
 
 
 @dataclass(frozen=True)
@@ -199,13 +200,27 @@ class Roads:
 
 
 @dataclass(frozen=True)
-class Ruts:
+class Wheels:
     tread_m: Above0
     wall_m: tuple[Above0, Above0]
+    #: How many to a metre, and how high.
+    bars: tuple[Whole, From0]
+    fallen_m: From0
+    fallen_over_m: Above0
+    closed: Share
     gauge_m: Above0
     wander_m: From0
     wander_over_m: Above0
+
+    def reach_m(self):
+        """How far to a side of its road's middle a rut's wall may lie."""
+        return self.gauge_m / 2 + self.wander_m + self.tread_m / 2 + self.wall_m[0]
+
+
+@dataclass(frozen=True)
+class Ruts:
     kpa: Pressure
+    wheels: dict[str, Wheels]
 
 
 @dataclass(frozen=True)
@@ -505,11 +520,19 @@ class Yards:
     to_road_m: From0
     to_next_m: From0
     goes_to: list[str]
+    doorstep_m: From0
     way_m: Wears
     way_ragged: Waves
     thin: Share
     thin_m: Wears
     thin_ragged: Waves
+
+
+@dataclass(frozen=True)
+class Worked:
+    yard: Share
+    doors: Share
+    doors_m: Wears
 
 
 @dataclass(frozen=True)
@@ -545,6 +568,7 @@ class Paint:
     grass: Grass
     pale: Pale
     yards: Yards
+    worked: Worked
     mud: Mud
 
 
@@ -1057,21 +1081,26 @@ def check_junctions(drawing):
 
 
 def check_ruts(drawing):
-    """Two ruts lie side by side, and all of them on the bed of their road."""
-    ruts = drawing.ruts
-    need(
-        ruts.gauge_m > ruts.tread_m + 2 * ruts.wall_m[0],
-        "ruts.gauge_m",
-        f"is {ruts.gauge_m:g}, which makes one rut of the two",
-        f"write more than the tread and two walls, {ruts.tread_m + 2 * ruts.wall_m[0]:g}",
-    )
-    reach_m = ruts.gauge_m / 2 + ruts.wander_m + ruts.tread_m / 2 + ruts.wall_m[0]
-    beside = [
-        f'"{road.name}" is {road.half_width_m:g} m to a side'
-        for road in drawing.roads.road
-        if road.passes and road.half_width_m < reach_m
-    ]
-    refuse_all("ruts", beside, f"they reach {reach_m:g} m to a side: widen the bed, or lessen wander_m")
+    """Two ruts of a pass lie side by side, and all of them on the bed of their road."""
+    kinds = drawing.ruts.wheels
+    for name, wheels in kinds.items():
+        least_m = wheels.tread_m + 2 * wheels.wall_m[0]
+        need(
+            wheels.gauge_m > least_m,
+            f"ruts.wheels.{name}.gauge_m",
+            f"is {wheels.gauge_m:g}, which makes one rut of the two",
+            f"write more than the tread and two walls, {least_m:g}",
+        )
+    for road in drawing.roads.road:
+        for name, count in road.passes.items():
+            known(name, kinds, f'passes of "{road.name}"', "ruts.wheels")
+            reach_m = kinds[name].reach_m()
+            need(
+                not count or road.half_width_m >= reach_m,
+                f'half_width_m of "{road.name}"',
+                f"is {road.half_width_m:g}, and the ruts of {name} reach {reach_m:g} m to a side",
+                "widen the bed, or lessen the kind's wander_m",
+            )
 
 
 def check_baulks(drawing):

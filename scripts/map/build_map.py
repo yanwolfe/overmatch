@@ -42,11 +42,11 @@ def build(source, target):
     ground = earthworks.dress(drawing, grid, heights.bare_land(drawing.land, grid))
     standing = placing.place(drawing, grid, ground, sizes)
     ground = ground._replace(heights=standing.heights)
-    grounds, strips, sedge = paint.paint(drawing, grid, ground, standing, sizes)
+    grounds, strips, sedge, worked = paint.paint(drawing, grid, ground, standing, sizes)
     painted = folder.masks(drawing.masks, grounds)
     grown = straw.grow(drawing, grid, ground, standing, sizes, grounds, strips, sedge)
     folder.write(
-        target, drawing, source, sizes, standing, painted, strips.across, grown, ground.ponds
+        target, drawing, source, sizes, standing, painted, strips.across, worked, grown, ground.ponds
     )
     print(
         f"{target}: heights {ground.heights.min():.2f} to {ground.heights.max():.2f} m,"

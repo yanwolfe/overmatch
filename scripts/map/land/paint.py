@@ -41,9 +41,10 @@ class Strips(NamedTuple):
 
 
 def paint(drawing, grid, ground, standing, sizes):
-    """Each ground's share, by its name, the strips, and what old grass keeps of the mud, which is grass among
-    the shares: TEXELS x TEXELS, row 0 in the north; at every spot the shares add up to 1. `ground` holds the
-    final heights, `sizes` the `Bounds` of each kind of prop."""
+    """Each ground's share, by its name, the strips, what old grass keeps of the mud, which is grass among
+    the shares, and how far wheels and feet have churned the pale earth, 0 to 1: TEXELS x TEXELS, row 0 in the
+    north; at every spot the shares add up to 1. `ground` holds the final heights, `sizes` the `Bounds` of each
+    kind of prop."""
     rules = drawing.paint
     slope = grid.slope_deg(ground.heights, SLOPE_BLUR)
     hollow = over_hollow(rules, grid, ground.heights)
@@ -64,12 +65,17 @@ def paint(drawing, grid, ground, standing, sizes):
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5
     in_house = to_picture(yards.floors) > 0.5
     in_yard = to_picture((yard > 0).astype(float)) > 0.5
+    # And the spots next to it, or the picture would thin out what is worked at every edge.
+    round_yard = ndimage.maximum_filter(in_yard, 3)
     field, grass, pale, mud = shares(rules.least_share, grass, strips.turf, pale, mud, steep)
     floor, road = pale * in_house, pale * (near_road & ~in_house)
     yard = pale * (in_yard & ~near_road & ~in_house)
     painted = dict(zip(GROUNDS, (field, grass, road, yard, floor, pale - road - yard - floor, mud)))
+    doors = to_picture(fade(yards.entered_m, rules.worked.doors_m))
+    churned = rules.worked.yard + (rules.worked.doors - rules.worked.yard) * doors
+    worked = np.where(near_road, 1, churned * round_yard) * ~in_house
     print("ground:", ", ".join(f"{name} {100 * one.mean():.0f} %" for name, one in painted.items()))
-    return painted, strips, to_picture(sedge)
+    return painted, strips, to_picture(sedge), worked
 
 
 def to_picture(field):

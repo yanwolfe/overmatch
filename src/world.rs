@@ -320,10 +320,10 @@ pub(crate) fn spawn_environment(
             let pack_albedo = load(PackMap::Albedo, MapEncoding::Srgb);
             let pack_normal = load(PackMap::Normal, MapEncoding::Linear);
             let pack_arm = load(PackMap::Arm, MapEncoding::Linear);
-            let ploughing = required_map(
+            let worked = required_map(
                 &asset_server,
                 &mut loads,
-                &crate::terrain_blend::ploughing_asset(),
+                &crate::terrain_blend::worked_asset(),
                 MapEncoding::Linear,
                 MapTiling::Stretched,
             );
@@ -366,7 +366,7 @@ pub(crate) fn spawn_environment(
                     masks,
                     prints_near: prints.near.clone(),
                     prints_world: prints.world.clone(),
-                    ploughing,
+                    worked,
                     straw,
                     straw_lanes: default(),
                     terrain_shadow_field: shadow.field.clone(),
@@ -781,7 +781,7 @@ mod tests {
             &packs.pack_albedo,
             &packs.pack_normal,
             &packs.pack_arm,
-            &packs.ploughing,
+            &packs.worked,
         ];
         assert!(!constructions.is_empty(), "the walls have a material");
         let walls = (constructions.iter()).flat_map(|(_, wall)| {

@@ -366,6 +366,16 @@ pub(crate) struct TerrainBlendParams {
     pub clod_shape: Vec4,
     pub clod_gaps: Vec4,
     pub clod_light: Vec4,
+    pub churned_sizes: Vec4,
+    pub churned_shape: Vec4,
+    pub churned_shares: Vec4,
+    pub churned_rut: Vec4,
+    pub churned_far: Vec4,
+    pub churned_light: Vec4,
+    pub churned_dark: Vec4,
+    pub churned_water: Vec4,
+    pub churned_shine: Vec4,
+    pub churned_edge: Vec4,
     pub wet: Vec4,
     pub wet_low: Vec4,
     pub runoff: Vec4,
@@ -416,10 +426,11 @@ pub(crate) struct TerrainBlend {
     /// through the mask's clamping sampler, for the same reason.
     #[texture(110)]
     pub prints_world: Handle<Image>,
-    /// The way of the furrows, laid like the mask ([`ploughing_asset`]). No sampler: the shader loads one
-    /// texel, since an angle between two fields' would be neither's.
+    /// How the ground is worked, laid like the mask ([`worked_asset`]). The shader loads one texel of the way of
+    /// the furrows, since an angle between two fields' would be neither's, and reads how churned a place is
+    /// through the mask's sampler.
     #[texture(111)]
-    pub ploughing: Handle<Image>,
+    pub worked: Handle<Image>,
     /// Last year's straw, laid like the mask ([`straw`]) and read through its sampler.
     #[texture(112)]
     pub straw: Handle<Image>,
@@ -452,7 +463,7 @@ impl TerrainBlend {
             masks: default(),
             prints_near: default(),
             prints_world: default(),
-            ploughing: default(),
+            worked: default(),
             straw: default(),
             straw_lanes: default(),
             terrain_shadow_field: None,
@@ -472,6 +483,8 @@ pub(crate) struct TerrainAblate {
     pub patches: bool,
     /// Defines `TERRAIN_NO_FURROWS`: no furrows and no clods.
     pub furrows: bool,
+    /// Defines `TERRAIN_NO_CHURNED`: the roads and yards wear their pack alone, and end where the mask says.
+    pub churned: bool,
     /// Defines `TERRAIN_NO_WET`: no damp and no pools.
     pub wet: bool,
     /// Defines `TERRAIN_NO_SNOW`.
@@ -507,6 +520,7 @@ impl MaterialExtension for TerrainBlend {
             for (removed, def) in [
                 (ablate.patches, "TERRAIN_NO_PATCHES"),
                 (ablate.furrows, "TERRAIN_NO_FURROWS"),
+                (ablate.churned, "TERRAIN_NO_CHURNED"),
                 (ablate.wet, "TERRAIN_NO_WET"),
                 (ablate.snow, "TERRAIN_NO_SNOW"),
                 (ablate.base_only, "TERRAIN_BASE_ONLY"),
@@ -533,11 +547,12 @@ pub(crate) fn mask_map(extent: TerrainExtent, rows: RowOrder) -> Vec4 {
     Vec4::new(per_metre, toward_z, 0.5, 0.5)
 }
 
-/// The picture of the way the played map's fields are ploughed, as the asset server names it: grey, the
-/// line ACROSS a field's furrows as an angle, 0 to 180 degrees from +X toward +Z as 0 to 1, over the
-/// map's square in the mask's row order. `scripts/map/build_map.py` writes it.
-pub(crate) fn ploughing_asset() -> String {
-    crate::map::derived_asset("ploughing.png")
+/// The picture of how the played map's ground is worked, as the asset server names it, over the map's square in
+/// the mask's row order. Red: the line ACROSS a field's furrows as an angle, 0 to 180 degrees from +X toward
+/// +Z as 0 to 1. Green: how far wheels and feet have churned the pale earth, 1 on a road's bed.
+/// `scripts/map/build_map.py` writes it.
+pub(crate) fn worked_asset() -> String {
+    crate::map::derived_asset("worked.png")
 }
 
 /// Write what `weather` left on each pack of `surface` into `params`.
@@ -613,14 +628,74 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         );
     }
 
+    let churned = &look.churned;
+    params.churned_sizes = Vec4::new(
+        1.0 / churned.spots_m.0.0,
+        1.0 / churned.heaps_m.0.0,
+        1.0 / churned.lumps_m.0.0,
+        1.0 / churned.crumbs_m.0.0,
+    );
+    params.churned_shape = Vec4::new(
+        churned.lump_height_m.0.0,
+        churned.heap_height_m.0.0,
+        churned.bends_m.0[0].0,
+        churned.bends_m.0[1].0,
+    );
+    let banks = churned.banks_deg.0;
+    params.churned_shares = Vec4::new(
+        churned.crumbs.0.0,
+        churned.heaps.0.0,
+        banks.low.to_radians().sin(),
+        banks.high.to_radians().sin(),
+    );
+    let gone = churned.lumps_gone.0;
+    params.churned_rut = Vec4::new(
+        churned.fallen.0.0,
+        gone.low,
+        gone.high,
+        churned.least_lumps.0.0,
+    );
+    params.churned_far = Vec4::new(
+        churned.far.trodden.0.0,
+        churned.far.ruts.0.0,
+        churned.far.most.0.0,
+        0.0,
+    );
+    let light = &churned.light;
+    params.churned_light = Vec4::new(
+        light.swing.0.0,
+        light.by_height.0.0,
+        light.by_crevice.0.0,
+        light.smears.0.0,
+    );
+    params.churned_dark = pair(light.gaps.0, [light.gaps_dark.0.0, light.lumps_dark.0.0]);
+    let wet = &churned.water;
+    params.churned_water = Vec4::new(
+        wet.rut_gain.0.0,
+        wet.rut_level.0.0,
+        wet.lump_gain.0.0,
+        wet.patches.0.0,
+    );
+    params.churned_shine = pair(
+        wet.shines_from.0,
+        [wet.shine_roughness.0.0, churned.fresh_kpa.0.0],
+    );
+    let [coarse, fine] = churned.edge_m.0;
+    params.churned_edge = Vec4::new(1.0 / coarse.0, 1.0 / fine.0, churned.frays.0.0, 0.0);
+
     let water = &look.water;
     params.damp_albedo = lane(&|pack| pack.damp_albedo);
-    params.wet = Vec4::new(water.track_gain.0.0, water.damp_roughness.0.0, 0.0, 0.0);
+    params.wet = Vec4::new(
+        water.track_gain.0.0,
+        water.damp_roughness.0.0,
+        water.clod_gain.0.0,
+        0.0,
+    );
     params.wet_low = Vec4::new(
         water.narrow_gain.0.0,
         water.small_gain.0.0,
         water.crevice_gain.0.0,
-        0.0,
+        water.trough_gain.0.0,
     );
     let (damp, pools) = (water.runs_off_deg.0, water.pools_level_deg.0);
     params.runoff = Vec4::new(damp.low, damp.high, pools.low, pools.high)
@@ -639,7 +714,12 @@ fn set_look(params: &mut TerrainBlendParams, surface: &TerrainSurface, look: &Gr
         snow.troughs.0.0,
         snow.crevices.0.0,
     );
-    params.snow_patches = Vec4::new(snow.wide.0.0, snow.narrow.0.0, -snow.small.0.0, 0.0);
+    params.snow_patches = Vec4::new(
+        snow.wide.0.0,
+        snow.narrow.0.0,
+        -snow.small.0.0,
+        1.0 / snow.trodden.0.0,
+    );
     let falls = look::FRAY_FINER.powf(-snow.fray_roughness.0.0);
     let sizes = Vec3::new(1.0, falls, falls * falls).normalize();
     params.snow_fray = (snow.fray.0.0 * sizes).extend(1.0 / snow.fray_m.0.0);
@@ -663,6 +743,12 @@ pub(crate) fn soil_reflectance() -> f32 {
 /// How strongly standing water mirrors, as a `StandardMaterial` takes it ([`look::Water::reflectance`]).
 pub(crate) fn water_reflectance() -> f32 {
     GroundLook::shipped().water.reflectance.0.0
+}
+
+/// The bearing (kPa) under which the ground's material takes a print in churned mud for a tank's own.
+#[cfg(test)]
+pub(crate) fn fresh_print_kpa() -> f32 {
+    GroundLook::shipped().churned.fresh_kpa.0.0
 }
 
 /// The material's parameters for the map being drawn: each pack's UV scale and tint and the blend law from

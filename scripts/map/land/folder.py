@@ -21,7 +21,7 @@ MASKS = "terrain_masks.png"
 MAP = "derived/map_ui.png"
 STRAW = "derived/terrain_straw.png"
 STANDING = "derived/straw.ron"
-PLOUGHING = "derived/ploughing.png"
+WORKED = "derived/worked.png"
 WAYS = "derived/ways.ron"
 PONDS = "derived/ponds.ron"
 GROUNDS = "derived/grounds.ron"
@@ -30,16 +30,16 @@ MADE = "derived/made.json"
 FULL = 65535
 
 
-def write(folder, drawing, source, sizes, standing, painted, across, straw, sheets):
+def write(folder, drawing, source, sizes, standing, painted, across, worked, straw, sheets):
     """Writes every file named above, and last `MADE`, which says what the others were made of. `painted` is
-    the masks' picture, `across` the way of the furrows, `sheets` the ponds, `source` the drawing's file and
-    `sizes` the bounds of its kinds of building and prop."""
+    the masks' picture, `across` the way of the furrows, `worked` how churned the pale earth is, `sheets` the
+    ponds, `source` the drawing's file and `sizes` the bounds of its kinds of building and prop."""
     heights = encode(standing.heights, drawing.map.height_span_m)
     pictures = {
         HEIGHTS: heights,
         MAP: map_picture(heights),
         MASKS: painted,
-        PLOUGHING: ploughing(across),
+        WORKED: worked_picture(across, worked),
         STRAW: straw_picture(drawing.straw.white, straw),
     }
     texts = {
@@ -134,9 +134,11 @@ def cover(painted, tone, source):
     return "\n".join(lines)
 
 
-def ploughing(across):
-    """The line across the furrows, radians, as 8-bit grey: 0 to 180 degrees as 0 to 1."""
-    return np.round(across % np.pi / np.pi * 255).astype(np.uint8)
+def worked_picture(across, worked):
+    """The line across the furrows, radians, in red, 0 to 180 degrees as 0 to 1, and how churned the pale earth
+    is, 0 to 1, in green."""
+    line = across % np.pi / np.pi
+    return np.round(np.stack([line, worked, np.zeros_like(line)], axis=-1) * 255).astype(np.uint8)
 
 
 def straw_picture(white, straw):
@@ -228,23 +230,35 @@ def ways(drawing, source):
     ruts = drawing.ruts
     lines = [
         written_from(source),
-        "// The ruts that stand in the roads when a match begins: two along each way, for every pass that has",
-        "// gone along it. A way's points are world [x, z] in metres.",
+        "// The ruts that stand in the roads when a match begins: two along each way, for every pass of every kind of",
+        "// `wheels` that has gone along it. A way's points are world [x, z] in metres.",
         "(",
-        f'    tread_m: ({ruts.tread_m}, Taste("road ruts: the width of the floor of one")),',
-        f'    wall_m: ({ruts.wall_m}, Taste("road ruts: how far out the wall of one has slumped, and over what height")),',
-        f'    gauge_m: ({ruts.gauge_m}, Taste("road ruts: from the middle of one to that of the other")),',
-        f'    wander_m: ({ruts.wander_m}, Taste("road ruts: how far a pass strays to a side of its way")),',
-        f'    wander_over_m: ({ruts.wander_over_m}, Taste("road ruts: the distance over which it strays from one side toward another")),',
         f'    kpa: ({ruts.kpa}, StandIn("a print holds one pass of one pressure; many carts and tanks deepen a rut by a law the game does not have")),',
-        "    ways: [",
+        "    wheels: [",
     ]
+    for name, wheels in ruts.wheels.items():
+        lines += [
+            f"        // {name}",
+            "        (",
+            f'            tread_m: ({wheels.tread_m}, Taste("road ruts: the width of the floor of one")),',
+            f'            wall_m: ({wheels.wall_m}, Taste("road ruts: how far out the wall of one has slumped, and over what height")),',
+            f'            bars: ({wheels.bars}, Taste("road ruts: the bars a track leaves across the floor of one, how many to a metre and how high")),',
+            f'            fallen_m: ({wheels.fallen_m}, Taste("road ruts: how high the mud that has fallen back into one stands at the most")),',
+            f'            fallen_over_m: ({wheels.fallen_over_m}, Taste("road ruts: the distance over which that mud goes from much to little")),',
+            f'            closed: ({wheels.closed}, Taste("road ruts: the share of that height from which the mud has closed one")),',
+            f'            gauge_m: ({wheels.gauge_m}, Taste("road ruts: from the middle of one to that of the other")),',
+            f'            wander_m: ({wheels.wander_m}, Taste("road ruts: how far a pass strays to a side of its way")),',
+            f'            wander_over_m: ({wheels.wander_over_m}, Taste("road ruts: the distance over which it strays from one side toward another")),',
+            "        ),",
+        ]
+    lines += ["    ],", "    ways: ["]
     for road in drawing.roads.road:
-        if road.passes:
+        passes = [road.passes.get(name, 0) for name in ruts.wheels]
+        if any(passes):
             points = ", ".join(f"({x:.2f}, {z:.2f})" for x, z in drawing.roads.way(road))
             lines += [
                 f"        // {road.name}",
-                f'        (passes: ({road.passes}, Taste("road ruts: how many times wheels have gone along it")), points: [{points}]),',
+                f'        (passes: ({passes}, Taste("road ruts: how many times each kind of wheels has gone along it")), points: [{points}]),',
             ]
     return "\n".join([*lines, "    ],", ")", ""])
 

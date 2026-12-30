@@ -381,7 +381,7 @@ pub(crate) fn lay(images: &mut Assets<Image>, on_the_map: bool, world_size_m: f3
     let started = Instant::now();
     let mut ruts = PrintStores::new(world_size_m, WORLD_SIDE);
     if on_the_map {
-        Ways::load(&crate::assets::asset_root(), world_size_m).lay(&mut ruts, &print_law());
+        Ways::load(&crate::assets::asset_root(), world_size_m).lay(&mut ruts);
     }
     let laid = LaidPrints::new(images, ruts);
     info!(
@@ -858,7 +858,7 @@ mod tests {
         // FIXTURE: a way through the map's middle, along X.
         let size_m = crate::terrain_grid::FIXTURE_EXTENT.world_size_m;
         let mut ruts = PrintStores::new(size_m, WORLD_SIDE);
-        Ways::fixture(&[&[[-8.0, 0.0], [8.0, 0.0]]]).lay(&mut ruts, &print_law());
+        Ways::fixture(&[&[[-8.0, 0.0], [8.0, 0.0]]]).lay(&mut ruts);
         let mut images = world.resource_mut::<Assets<Image>>();
         let laid = LaidPrints::new(&mut images, ruts);
         let material = world

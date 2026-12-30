@@ -45,7 +45,7 @@ import bevy_pbr::render::{
 };
 import super::contact::{ground_open, under_sky};
 import super::far_straw::{Sighting, closing, painted_straw};
-import super::noise::noise_at;
+import super::noise::{lumps_at, noise_at};
 import super::straw::{StrawLanes, picture_tone};
 import super::terrain_shadow::visibility;
 
@@ -110,9 +110,31 @@ struct TerrainBlendParams {
     clod_gaps: vec4<f32>,
     // The light and dark of that ground. x: `swing`, y: `clods`, z: `crevices`, w: `furrows`.
     clod_light: vec4<f32>,
-    // x: `track_gain`, y: `damp_roughness`. zw: unused.
+    // Churned mud (`look::Churned`). Periods per metre, x: of the `spots`, y: `heaps`, z: `lumps`, w: `crumbs`.
+    churned_sizes: vec4<f32>,
+    // x: `lump_height_m`, y: `heap_height_m`, zw: `bends_m`.
+    churned_shape: vec4<f32>,
+    // How much of how high a place stands is x: the crumbs', y: the heaps', the lumps' being 1. zw: the sines of
+    // `banks_deg`.
+    churned_shares: vec4<f32>,
+    // x: `fallen`, yz: `lumps_gone`, w: `least_lumps`.
+    churned_rut: vec4<f32>,
+    // How deep a rut lies out of the near store. x: of what is trodden round about, y: of what more is here, z: the
+    // most. w: unused.
+    churned_far: vec4<f32>,
+    // x: `swing`, y: `by_height`, z: `by_crevice`, w: `smears`.
+    churned_light: vec4<f32>,
+    // xy: `gaps`, z: `gaps_dark`, w: `lumps_dark`.
+    churned_dark: vec4<f32>,
+    // x: `rut_gain`, y: `rut_level`, z: `lump_gain`, w: `patches`.
+    churned_water: vec4<f32>,
+    // xy: `shines_from`, z: `shine_roughness`, w: `fresh_kpa`.
+    churned_shine: vec4<f32>,
+    // The two noises that fray its edge, xy: periods per metre, z: how far. w: unused.
+    churned_edge: vec4<f32>,
+    // x: `track_gain`, y: `damp_roughness`, z: `clod_gain`. w: unused.
     wet: vec4<f32>,
-    // x: `narrow_gain`, y: `small_gain`, z: `crevice_gain`. w: unused.
+    // x: `narrow_gain`, y: `small_gain`, z: `crevice_gain`, w: `trough_gain`.
     wet_low: vec4<f32>,
     // The sines xy: of `runs_off_deg`, zw: of `pools_level_deg`.
     runoff: vec4<f32>,
@@ -125,7 +147,7 @@ struct TerrainBlendParams {
     // x: `north`, y: `hollows`, z: `troughs`, w: `crevices`.
     snow_keeps: vec4<f32>,
     // The patches', in their order: `wide`, `narrow` and `small`, the last below 0: the straw's tufts'.
-    // w: unused.
+    // w: 1 over `trodden`.
     snow_patches: vec4<f32>,
     // xyz: how much of `fray` each size of that noise has, from the coarsest on, w: the coarsest's periods
     // per metre.
@@ -155,9 +177,10 @@ struct TerrainBlendParams {
 // through the mask's.
 @group(MATERIAL_BIND_GROUP) @binding(109) var print_near_texture: texture_2d<f32>;
 @group(MATERIAL_BIND_GROUP) @binding(110) var print_world_texture: texture_2d<f32>;
-// The line across each field's furrows, as an angle: 0 to 180 degrees from +X toward +Z as 0 to 1,
-// laid like the mask. Read with `textureLoad`, so no two fields' angles are ever mixed.
-@group(MATERIAL_BIND_GROUP) @binding(111) var ploughing_texture: texture_2d<f32>;
+// How the ground is worked, laid like the mask. R: the line across each field's furrows, as an angle: 0 to 180
+// degrees from +X toward +Z as 0 to 1, read with `textureLoad`, so no two fields' angles are ever mixed. G: how
+// far wheels and feet have churned the pale earth, 0..1, read through the mask's sampler.
+@group(MATERIAL_BIND_GROUP) @binding(111) var worked_texture: texture_2d<f32>;
 // Last year's straw, laid like the mask and read through its sampler. The share of a place under R: tall
 // tufts, A: short ones. G: the tall ones' height, over the map's tallest. B: the tone of the ground, 1 at 128.
 @group(MATERIAL_BIND_GROUP) @binding(112) var straw_texture: texture_2d<f32>;
@@ -368,6 +391,8 @@ struct Furrows {
     wave: f32,
     // How much of the wave is drawn.
     shown: f32,
+    // The same of a strip half as wide as a furrow, like the water in its trough.
+    strips: f32,
     // The ground's fall toward the trough, world XZ in xz, like the prints' `depth_slope`.
     slope: vec3<f32>,
     // Where the place lies among them. x: furrows across them, a whole number on each crest, y: metres along
@@ -383,13 +408,14 @@ fn furrows_at(
     p: vec2<f32>, angle: f32, ploughed: f32, ddx: vec2<f32>, ddy: vec2<f32>, bend: f32,
 ) -> Furrows {
     let across = vec2(cos(angle), sin(angle)) * blend.furrow.x;
-    let drawn = shown(abs(dot(ddx, across)) + abs(dot(ddy, across)));
+    let spanned = abs(dot(ddx, across)) + abs(dot(ddy, across));
+    let drawn = shown(spanned);
     let counted = dot(p, across) + blend.furrow.z * bend;
     let turn = fract(counted) * 2.0 * PI;
     let fall = cos(turn) * blend.furrow.y * ploughed * drawn / blend.furrow.x;
     let at = vec2(counted + 0.25, dot(p, vec2(-sin(angle), cos(angle))));
     return Furrows(
-        ploughed, sin(turn) * drawn, drawn, vec3(across.x * fall, 0.0, across.y * fall), at,
+        ploughed, sin(turn) * drawn, drawn, shown(2.0 * spanned), vec3(across.x * fall, 0.0, across.y * fall), at,
         sin(angle) * blend.furrow.y * ploughed);
 }
 
@@ -438,17 +464,105 @@ fn clods_at(p: vec2<f32>, pixel_m: f32, whole: f32) -> Clods {
 // three are 0 on the mean and where they are too fine to draw, and the gain is 1 there and goes as far up as
 // down, so it is 1 on the mean too (DERIVED: within 0.01 for the shipped look).
 fn field_gain(wave: f32, stands: f32, crevice: f32) -> f32 {
-    let sways = dot(blend.clod_light.yzw, vec3(stands, -crevice, -wave));
-    return 1.0 + blend.clod_light.x * (2.0 * smoothstep(-1.0, 1.0, sways) - 1.0);
+    return sway_gain(blend.clod_light.x, dot(blend.clod_light.yzw, vec3(stands, -crevice, -wave)));
 }
 
-// What the gaps between the `clods` leave of the light of the sky. Where they are not drawn, as much as on the
-// mean.
-fn gaps_gain(clods: Clods) -> f32 {
-    let gaps = blend.clod_gaps;
+// A gain that goes `swing` up and down from 1 as `sways` goes from -1 to 1.
+fn sway_gain(swing: f32, sways: f32) -> f32 {
+    return 1.0 + swing * (2.0 * smoothstep(-1.0, 1.0, sways) - 1.0);
+}
+
+// What the gaps between the `clods` leave of the light of the sky. xy of `gaps`: how low a place stands wholly in
+// one and just clear of it, z: the most it takes. Where they are not drawn, as much as on the mean.
+fn gaps_gain(clods: Clods, gaps: vec3<f32>) -> f32 {
     let edge = widened(0.5 * (gaps.y - gaps.x), clods.lost);
     let middle = 0.5 * (gaps.x + gaps.y);
     return 1.0 - gaps.z * (1.0 - smoothstep(middle - edge, middle + edge, clods.stands));
+}
+
+// Mud that wheels and feet have churned, at one place. `Churned()` is none.
+struct Churned {
+    // How far the place is churned, 0..1.
+    share: f32,
+    // How deep it lies in a rut once lumps have fallen in, as a share of the deepest that a sole goes there.
+    lies: f32,
+    // How flat its lumps lie, 0..1, but for those.
+    flat: f32,
+    // How far it is a track that a tank has just left, 0..1.
+    fresh: f32,
+    // What they left of the slopes of the rut.
+    left: f32,
+    // How whole its lumps lie, 0..1: 0 on the floor of a rut.
+    whole: f32,
+    // Its lumps and crumbs, in heaps, on a scale of their own. `climbs` is in metres up per metre.
+    lumps: Clods,
+    // How much loose mud lies there, about -1..1, its mean 0.
+    loose: f32,
+}
+
+// The mean and the variance of how high `lumps_at` stands (MEASURED: over 12 million places).
+const LUMPS_MEAN: f32 = 0.104;
+const LUMPS_VARIANCE: f32 = 0.0378;
+// Resolution: the world layer's level that says how much of a road's width is trodden: texels of 3 m, wider than
+// the ruts of one pass and narrower than a road.
+const ABOUT_LEVEL: f32 = 3.0;
+
+// A noise's value, its mean 0, as a share: a half on the mean, and 0 or 1 where the noise is seldom farther out.
+fn share_of(noise: f32) -> f32 {
+    return smoothstep(-0.5, 0.5, noise);
+}
+
+// The churned mud at world XZ `p`, where a pixel is `pixel_m` wide, on a place that is churned by `share`. `rut`:
+// how deep it lies in one, of the deepest that a sole goes there; `fresh`: how far a tank's own track covers it. The
+// mud is loose, so a sole flattens it however little it sinks, as a plate does that rides on its bars. In an old rut
+// lumps have come back since, but where it is deep they lie in the slurry. `fallen`: the most of the depth that lumps
+// fill which fell in one by one. `small` is the small patches' value there.
+fn churned_at(
+    p: vec2<f32>, pixel_m: f32, share: f32, rut: f32, fresh: f32, fallen: f32, small: f32,
+) -> Churned {
+    let per_m = blend.churned_sizes;
+    let drawn = vec4(shown(pixel_m * per_m.x), shown(pixel_m * per_m.y), shown(pixel_m * per_m.z),
+        shown(pixel_m * per_m.w));
+    let spot = drawn.x * noise_at(p * per_m.x);
+    let heap = drawn.y * noise_at(p * per_m.y);
+    // Where the loose mud lies thick its lumps are whole, and more of them have fallen into the ruts.
+    let thick = 0.5 * (spot.x + small);
+    let loose = 0.5 * (thick + heap.x);
+    let left = 1.0 - fallen * share_of(loose);
+    let lies = rut * left;
+    let flat = max(smoothstep(blend.churned_rut.y, blend.churned_rut.z, lies), fresh * left);
+    let whole = mix(blend.churned_rut.w, 1.0, share_of(thick)) * (1.0 - flat);
+
+    // The slopes of the coarser noises bend the outlines of the finer lumps, which would be pebbles without.
+    let turn = mat2x2<f32>(CLODS_TURN, vec2(-CLODS_TURN.y, CLODS_TURN.x));
+    var ragged = drawn.w * noise_at(turn * p * per_m.w);
+    ragged = vec3(ragged.x, ragged.yz * turn);
+    let bends = blend.churned_shape.zw;
+    let bent = p + bends.x * (spot.yz + heap.yz);
+    let large = lumps_at(turn * (bent + bends.x * ragged.yz) * per_m.z);
+    let crumbs = lumps_at((bent + bends.y * ragged.yz) * per_m.w);
+
+    let shares = blend.churned_shares;
+    let stands = drawn.z * (large.x - LUMPS_MEAN)
+        + shares.x * (drawn.w * (crumbs.x - LUMPS_MEAN) + ragged.x) + shares.y * heap.x;
+    let climbs = drawn.z * per_m.z * large.yz * turn
+        + shares.x * per_m.w * (drawn.w * crumbs.yz + ragged.yz);
+    let gone = 1.0 - drawn * drawn;
+    let lost = LUMPS_VARIANCE * gone.z + shares.x * shares.x * (LUMPS_VARIANCE + PATCH_VARIANCE) * gone.w
+        + shares.y * shares.y * PATCH_VARIANCE * gone.y;
+    return Churned(share, lies, flat, fresh, left, whole,
+        Clods(whole * stands, whole * whole * lost,
+            whole * (blend.churned_shape.x * climbs + blend.churned_shape.y * per_m.y * heap.yz)),
+        loose);
+}
+
+// What churning leaves of the albedo: the lumps lighter on top and darker in between, all of them darker than the
+// floor of a rut, whose mud is smeared unevenly.
+fn churned_gain(mud: Churned, crevice: f32) -> f32 {
+    let light = blend.churned_light;
+    return sway_gain(light.x, dot(light.yz, vec2(mud.lumps.stands, -crevice)))
+        * (1.0 - blend.churned_dark.w * mud.whole)
+        * (1.0 + light.w * mud.flat * mud.loose);
 }
 
 // The ground as the light meets it.
@@ -469,13 +583,17 @@ struct Place {
     plane: vec3<f32>,
     // `hollow_of`.
     hollow: f32,
-    // The share of the place a sole has covered, as the prints' world layer has it: smooth over the links.
+    // The share of the place a sole has covered, as the prints' world layer has it: smooth over the links. As far
+    // as the place is churned, how deep it lies in a rut (`Churned::lies`).
     trodden: f32,
-    // The same as the print is drawn: near by, as sharp as the links' own outline.
+    // The same as the print is drawn: near by, as sharp as the links' own outline. As far as the place is churned,
+    // how flat it is pressed (`Churned::flat`).
     footprint: f32,
     patches: Patches,
     straw: Straw,
     furrows: Furrows,
+    clods: Clods,
+    churned: Churned,
     // How much less light the relief of its packs' pictures leaves it than it does on the mean: above 0 in
     // a dip, 0 from afar.
     crevice: f32,
@@ -507,7 +625,8 @@ fn widened(half: f32, lost: f32) -> f32 {
 // THE WATER. Damp darkens the soil and leaves it dull; only water that stands is smooth. A place holds
 // water by its ground, and a sole presses it lower, so a track holds more of the same: ground that
 // holds none stays dry under any track. It lies level across the links, so it reads the smooth coverage:
-// by the footprint a pool's shore would run link by link. Water runs off a slope. Ground of wetness 0
+// by the footprint a pool's shore would run link by link. On churned mud it reads how deep the print is, whose
+// walls slope. Water runs off a slope. Ground of wetness 0
 // keeps its look, but for the shine of a scan taken wet: no soil is smoother than soaked soil.
 fn wet_ground(look: Look, place: Place) -> Look {
     let held = wetness_of(place.ground) * (1.0 + blend.wet.x * place.trodden);
@@ -517,11 +636,28 @@ fn wet_ground(look: Look, place: Place) -> Look {
     // Water stands where it stands deepest: in the patches' low spots, between the straw's tufts and in
     // the soil's crevices first. Here a crevice counts from full light, not from the pack's mean as
     // `place.crevice` does, and `pools_from` is set to that.
-    let low = 1.0 + dot(blend.wet_low.xy, place.patches.value.yz)
-        + blend.wet_low.z * (1.0 - look.occlusion);
-    let swing = held * blend.wet_low.xy;
-    let edge = widened(0.5 * (blend.pool_fill.y - blend.pool_fill.x),
-        dot(swing * swing, place.patches.lost.yz));
+    // On a field it runs from the crests and off the clods into the troughs, and on a churned road off the lumps
+    // into the ruts, so that there the patches count for less. A strip in a trough goes over into an even sheen before
+    // it is as thin as a pixel, or it comes and goes in dashes under a moving eye. A fresh track has not drained into
+    // the ruts yet.
+    let mud = place.churned;
+    let furrows = place.furrows;
+    let ways = blend.churned_water;
+    let trough = blend.wet_low.w * furrows.ploughed;
+    let clods = blend.wet.z * furrows.ploughed;
+    let lumps = ways.z * mud.share;
+    let swings = blend.wet_low.xy * mix(1.0, ways.w, mud.share);
+    let low = 1.0 + dot(swings, place.patches.value.yz)
+        + blend.wet_low.z * (1.0 - look.occlusion)
+        + trough * furrows.strips * furrows.wave - clods * place.clods.stands
+        + mud.share * ways.x * (max(mud.lies, mud.fresh * ways.y) - ways.y) - lumps * mud.lumps.stands;
+    // A track across the field has flattened both, and nothing of them is lost there.
+    let left = 1.0 - place.footprint;
+    let field = 0.5 * trough * trough * (1.0 - furrows.strips * furrows.strips)
+        + clods * clods * place.clods.lost;
+    let lost = dot(swings * swings, place.patches.lost.yz) + left * left * field
+        + lumps * lumps * mud.lumps.lost;
+    let edge = widened(0.5 * (blend.pool_fill.y - blend.pool_fill.x), held * held * lost);
     let brim = 0.5 * (blend.pool_fill.x + blend.pool_fill.y);
     // In the straw's gaps, and on its tufts.
     let raised = blend.wet_low.y * place.straw.grown;
@@ -532,18 +668,23 @@ fn wet_ground(look: Look, place: Place) -> Look {
 
     var wet = look;
     wet.albedo *= damp_gain(place.ground, damp) * mix(vec3(1.0), blend.pool.rgb, pool);
-    let dull = mix(max(look.roughness, blend.wet.y), blend.wet.y, damp);
+    // What is smeared smooth shines before any water stands on it.
+    let shine = blend.churned_shine;
+    let film = mud.share * (1.0 - mud.whole) * smoothstep(shine.x, shine.y, depth.x);
+    let dull = mix(mix(max(look.roughness, blend.wet.y), blend.wet.y, damp), shine.z, film);
     wet.roughness = mix(dull, blend.pool.w, pool);
     wet.normal = normalize(mix(look.normal, place.plane, pool));
     wet.occlusion = mix(look.occlusion, 1.0, pool);
-    wet.reflectance = mix(look.reflectance, blend.pool_fill.w, pool);
+    wet.reflectance = mix(look.reflectance, blend.pool_fill.w, max(pool, film));
     return wet;
 }
 
 // THE LAST SNOW lies where what keeps it passes a bar, by the law `assets/terrain/ground_look.ron` tells.
-// North is -Z. None is left where a sole has been, and with none left the ground is unchanged.
+// North is -Z. None is left where a sole has been or wheels have churned the mud, and with none left the ground is
+// unchanged.
 fn snowy_ground(look: Look, place: Place) -> Look {
-    let left = dot(place.ground, blend.snow_left) * (1.0 - place.footprint);
+    let left = dot(place.ground, blend.snow_left) * (1.0 - place.footprint)
+        * saturate(1.0 - blend.snow_patches.w * place.churned.share);
     if left <= 0.0 {
         return look;
     }
@@ -646,6 +787,13 @@ fn near_texel(p: vec2<f32>) -> vec2<f32> {
     }
     return textureSampleLevel(
         print_near_texture, pack_albedo_sampler, p / blend.print_near.z, 0.0).rg;
+}
+
+// How hard (kPa) the sole bore that pressed the near store's texel at world XZ `p`, 0 where none did.
+fn near_bearing(p: vec2<f32>) -> f32 {
+    let side = vec2<i32>(textureDimensions(print_near_texture));
+    let at = vec2<i32>(floor(p / blend.print_near.w));
+    return textureLoad(print_near_texture, (at % side + side) % side, 0).g * blend.print_law.x;
 }
 
 // World-space ray motion per metre of VERTICAL print depth. The depth law and the belt sink
@@ -774,11 +922,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The prints' world layer: what share of this ground a sole has covered. Uniform control
     // flow, so its implicit derivatives pick the mip.
-    let trodden = textureSample(
-        print_world_texture,
-        masks_sampler,
-        world_xz * blend.print_world.xy + blend.print_world.zw,
-    ).r;
+    let print_uv = world_xz * blend.print_world.xy + blend.print_world.zw;
+    let trodden = textureSample(print_world_texture, masks_sampler, print_uv).r;
 
     // TRACK PRINTS. Far from the eye the world layer's coverage is all there is; inside the near
     // store its sharp footprint takes over for all but the water, its depth's gradient tilts the
@@ -792,6 +937,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var sun = 1.0;
     var footprint = trodden;
     var depth_slope = vec3(0.0);
+    var sunk = 0.0;
+    var fresh = 0.0;
     if near > 0.0 {
         let relief = near * relief_weight(distance(view_bindings::view.world_position, in.world_position.xyz));
         // The deepest the ground can be sunk here: a sole under the store's full pressure scale.
@@ -818,14 +965,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let texel_m = blend.print_near.w;
         let here = near_texel(landed_xz);
         // d(depth)/dx and d(depth)/dz, world space: the surface DESCENDS toward a deeper texel.
-        let gradient = vec2(
-            sunk_at(landed_xz + vec2(texel_m, 0.0), ground)
-                - sunk_at(landed_xz - vec2(texel_m, 0.0), ground),
-            sunk_at(landed_xz + vec2(0.0, texel_m), ground)
-                - sunk_at(landed_xz - vec2(0.0, texel_m), ground),
-        ) / (2.0 * texel_m);
+        let about = vec4(
+            sunk_at(landed_xz + vec2(texel_m, 0.0), ground),
+            sunk_at(landed_xz - vec2(texel_m, 0.0), ground),
+            sunk_at(landed_xz + vec2(0.0, texel_m), ground),
+            sunk_at(landed_xz - vec2(0.0, texel_m), ground),
+        );
+        let gradient = (about.xz - about.yw) / (2.0 * texel_m);
+        // How deep the place lies, as a share of the deepest that a sole goes here.
+        sunk = dot(about, vec4(0.25)) / max(sinkage(ground, blend.print_law.x), 1e-4);
         depth_slope = vec3(gradient.x, 0.0, gradient.y) * near;
         footprint = mix(trodden, saturate(here.g * FOOTPRINT_GAIN), near);
+        // By the texel's own bearing: between an old rut and bare ground the filter passes through every lighter one.
+        let bearing = near_bearing(landed_xz);
+        fresh = near * f32(bearing > 0.0 && bearing < blend.churned_shine.w);
     }
 
     // The surface as the view meets it, on the view ray: the UV and the PBR position share the
@@ -857,9 +1010,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var roughness = array<f32, SLOTS>();
     var lumps = array<f32, SLOTS>();
     var raw = array<f32, SLOTS>();
+    let pixel = pixel_size(ddx_xz, ddy_xz);
     var painted = ground;
 @if(TERRAIN_BASE_ONLY) {
     painted = vec4(1.0, 0.0, 0.0, 0.0);
+}
+@if(!TERRAIN_NO_CHURNED) {
+    // Where turf and bare earth meet, wheels and feet have bitten into the turf here and it has grown out there.
+    let turf = dot(painted, blend.tufted);
+    let bare = dot(painted, blend.toned - blend.tufted);
+    if turf > 0.0 && bare > 0.0 {
+        let per_m = blend.churned_edge.xy;
+        let drawn = vec2(shown(pixel * per_m.x), shown(pixel * per_m.y));
+        let strays = 0.5 * dot(drawn, vec2(patch_noise(world_xz * per_m.x), patch_noise(world_xz * per_m.y)));
+        let moved = clamp(blend.churned_edge.z * strays * turf * bare, -bare, turf);
+        painted += moved * (blend.toned - 2.0 * blend.tufted);
+    }
 }
     // Per slot, 1 where the pack is matted: it grows straw, whose lanes hold nothing until it stands, and never
     // where none does.
@@ -898,7 +1064,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // THE BLEND LAW: bias every weight by how well its own pack holds the place, cut everything more than a
     // window behind the leader, normalize.
-    let pixel = pixel_size(ddx_xz, ddy_xz);
     var biased = array<f32, SLOTS>();
     var leader = 0.0;
     for (var i = 0u; i < SLOTS; i++) {
@@ -967,21 +1132,48 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The furrows and their clods. A track flattens both and leaves the soil as light and dark as they are on the
     // mean, so that from afar it is told from the field beside it by the track's own look.
     var furrows = Furrows();
+    var clods = Clods();
 @if(!TERRAIN_NO_FURROWS) {
     let ploughed = pattern_share(dot(shows, blend.ploughed));
     if ploughed > 0.0 {
-        let texel = vec2<i32>(mask_uv * vec2<f32>(textureDimensions(ploughing_texture)));
-        let angle = textureLoad(ploughing_texture, texel, 0).r * PI;
+        let texel = vec2<i32>(mask_uv * vec2<f32>(textureDimensions(worked_texture)));
+        let angle = textureLoad(worked_texture, texel, 0).r * PI;
         furrows = furrows_at(world_xz, angle, ploughed, ddx_xz, ddy_xz, patches.value.y);
         let whole = 1.0 - footprint;
         furrows.wave *= whole;
         furrows.slope *= whole;
-        let clods = clods_at(world_xz, pixel, whole);
+        clods = clods_at(world_xz, pixel, whole);
         blended_albedo *= mix(1.0, field_gain(furrows.wave, clods.stands, crevice), ploughed);
-        blended_occlusion *= mix(1.0, gaps_gain(clods), ploughed);
+        blended_occlusion *= mix(1.0, gaps_gain(clods, blend.clod_gaps.xyz), ploughed);
         // The prints' slope is of a depth, so what climbs is taken from it.
         depth_slope += furrows.slope
             - ploughed * blend.clod_shape.z * vec3(clods.climbs.x, 0.0, clods.climbs.y);
+    }
+}
+
+    // The mud of the roads and yards. No sole flattens it all: its lumps lie between the ruts and fall into them.
+    var churned = Churned();
+@if(!TERRAIN_NO_CHURNED) {
+    // None lies on a bank, where the pale earth is a cut and no way.
+    let banks = blend.churned_shares.zw;
+    var worked = pattern_share(dot(shows, blend.toned - blend.tufted))
+        * (1.0 - smoothstep(banks.x, banks.y, length(geometric_normal.xz)));
+    if worked > 0.0 {
+        worked *= textureSampleLevel(worked_texture, masks_sampler, mask_uv, 0.0).g;
+    }
+    if worked > 0.0 {
+        // Out of the near store a rut is where the world layer holds more than round about.
+        let about = textureSampleLevel(print_world_texture, masks_sampler, print_uv, ABOUT_LEVEL).r;
+        let far = blend.churned_far;
+        let afar = clamp(far.x * about + far.y * (trodden - about), 0.0, far.z);
+        // Seen as flat as from there, the lumps that fell in would cut the ruts crosswise into the rungs of a ladder.
+        churned = churned_at(world_xz, pixel, worked, mix(afar, sunk, near), fresh, near * blend.churned_rut.x,
+            patches.value.z);
+        footprint = mix(footprint, churned.flat, worked);
+        blended_albedo *= mix(1.0, churned_gain(churned, crevice), worked);
+        blended_occlusion *= mix(1.0, gaps_gain(churned.lumps, blend.churned_dark.xyz), worked);
+        depth_slope = depth_slope * mix(1.0, churned.left, worked)
+            - worked * vec3(churned.lumps.climbs.x, 0.0, churned.lumps.climbs.y);
     }
 }
 
@@ -1000,8 +1192,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         blended_occlusion,
         blend.pool_fill.z,
     );
-    let place = Place(shows, geometric_normal, hollow_of(mask.a), trodden, footprint, patches, straw,
-        furrows, crevice, world_xz, pixel);
+    let place = Place(shows, geometric_normal, hollow_of(mask.a),
+        mix(trodden, churned.lies, churned.share), footprint, patches, straw, furrows, clods, churned, crevice,
+        world_xz, pixel);
 @if(!TERRAIN_NO_WET) {
     look = wet_ground(look, place);
 }

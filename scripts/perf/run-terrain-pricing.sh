@@ -44,7 +44,7 @@ abba() {
 }
 
 for tanks in 2 30; do
-  for lever in terrain_patches terrain_furrows terrain_wet terrain_snow terrain_layers; do
+  for lever in terrain_patches terrain_furrows terrain_churned terrain_wet terrain_snow terrain_layers; do
     part "$tanks-$lever" abba "$tanks" "$lever"
   done
 done

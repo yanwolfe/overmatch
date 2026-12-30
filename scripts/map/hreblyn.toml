@@ -357,7 +357,7 @@ line = [
     [660, 551], [750, 566],
 ]
 half_width_m = 4.5
-passes = 3
+passes = { carts = 3, lorries = 2, tanks = 2 }
 
 [[roads.road]]
 name = "village road"
@@ -366,7 +366,7 @@ line = [
     [-326, -166], [-300, -200], [-288, -280], [-262, -335], [-226, -372], [-180, -392],
 ]
 half_width_m = 4
-passes = 3
+passes = { carts = 3, lorries = 2, tanks = 2 }
 
 [[roads.road]]
 name = "village to town"
@@ -375,7 +375,7 @@ line = [
     [-130, 492],
 ]
 half_width_m = 3.8
-passes = 3
+passes = { carts = 3, lorries = 2, tanks = 2 }
 
 [[roads.road]]
 name = "lane"
@@ -384,19 +384,19 @@ line = [
     [190, -20], [248, 100], [256, 200], [228, 300], [166, 352], [128, 410], [110, 478],
 ]
 half_width_m = 3.6
-passes = 3
+passes = { carts = 3, lorries = 2, tanks = 2 }
 
 [[roads.road]]
 name = "field track"
 line = [[-180, -392], [-120, -520], [-20, -680]]
 half_width_m = 3.2
-passes = 2
+passes = { carts = 2, lorries = 1 }
 
 [[roads.road]]
 name = "ridge track"
 line = [[-180, -392], [-138, -250], [-146, -80], [-110, 40], [10, 60], [80, 10]]
 half_width_m = 3.2
-passes = 2
+passes = { carts = 2, lorries = 1 }
 
 [[roads.road]]
 name = "north road"
@@ -406,47 +406,77 @@ line = [
     [504, 440], [488, 490],
 ]
 half_width_m = 3.6
-passes = 3
+passes = { carts = 3, lorries = 2, tanks = 2 }
 
 [[roads.road]]
 name = "meadow track"
 line = [[435, 218], [520, 250], [640, 250], [750, 262]]
 half_width_m = 3.4
-passes = 2
+passes = { carts = 2, lorries = 1 }
 
 [[roads.road]]
 name = "upper west track"
 line = [[-499, -219], [-560, -200], [-660, -220], [-750, -210]]
 half_width_m = 3.4
-passes = 2
+passes = { carts = 2, lorries = 1 }
 
 [[roads.road]]
 name = "lower west track"
 line = [[-502, 70], [-560, 60], [-640, 55], [-750, 50]]
 half_width_m = 3.4
-passes = 2
+passes = { carts = 2, lorries = 1 }
 
 [[roads.road]]
 name = "hill track"
 line = [[0, 487], [24, 540], [90, 590], [190, 618], [250, 640], [236, 700], [150, 750]]
 half_width_m = 3.4
-passes = 2
+passes = { carts = 2, lorries = 1 }
 
-# The ruts that stand in the roads when a match begins: two for every one of a road's `passes`, 0 for
-# none. They are prints like a tank's own, laid by the game, and as deep as their ground lets them.
+# The ruts that stand in the roads when a match begins: two for every one of a road's `passes`. They are prints
+# like a tank's own, laid by the game, and as deep as their ground lets them.
 [ruts]
-# The width of one's floor, and from the middle of one to that of the other. Its wall has slumped so far out over
-# so much height, the deepest a road's loess is pressed: a sheer wall would show the prints' texels.
-tread_m = 0.35
-wall_m = [0.12, 0.06]
-gauge_m = 2.4
-# A pass strays this far to a side of the road's middle, and from there toward another place in this
-# distance.
-wander_m = 0.4
-wander_over_m = 30
 # The pressure that pressed them, 255 kPa at the most. It stands in for the many carts and tanks that
 # deepen a rut, which the game has no law for.
 kpa = 255
+
+# Each kind of wheels: the width of a rut's floor, and from the middle of one to that of the other. The wall
+# has slumped so far out over so much height, the deepest a road's loess is pressed: a sheer wall would show
+# the prints' texels. A track leaves bars across the floor, so many to a metre and so high; a wheel leaves none.
+# Mud has fallen back into every rut: at the most `fallen_m` of it, from much to little in `fallen_over_m`, each rut
+# its own way; where it stands `closed` as high as that or higher there is no rut.
+# A pass strays `wander_m` to a side of the road's middle, and from there toward another place in `wander_over_m`.
+[ruts.wheels.carts]
+tread_m = 0.10
+wall_m = [0.05, 0.05]
+bars = [0, 0.0]
+fallen_m = 0.05
+fallen_over_m = 6
+closed = 0.8
+gauge_m = 1.3
+wander_m = 1.6
+wander_over_m = 24
+
+[ruts.wheels.lorries]
+tread_m = 0.20
+wall_m = [0.05, 0.05]
+bars = [0, 0.0]
+fallen_m = 0.05
+fallen_over_m = 6
+closed = 0.8
+gauge_m = 1.75
+wander_m = 1.1
+wander_over_m = 28
+
+[ruts.wheels.tanks]
+tread_m = 0.45
+wall_m = [0.07, 0.06]
+bars = [6, 0.018]
+fallen_m = 0.05
+fallen_over_m = 6
+closed = 0.8
+gauge_m = 2.5
+wander_m = 0.9
+wander_over_m = 30
 
 # ---- What stands on the land ----
 
@@ -923,6 +953,8 @@ border = { over_m = 5, by = 0.4, seed = 71 }
 to_road_m = 45
 to_next_m = 45
 goes_to = ["well_curb"]
+# The way along the wall ends so far to a side of the door; past that grass and old straw stand at the wall.
+doorstep_m = 2.5
 # How far to a side of its middle a way is bare, and where the turf begins, `ragged` by so much of a share.
 way_m = [2.4, 0.6]
 way_ragged = { over_m = 2.4, by = 0.3, seed = 72 }
@@ -930,6 +962,13 @@ way_ragged = { over_m = 2.4, by = 0.3, seed = 72 }
 thin = 0.35
 thin_m = [10, 1]
 thin_ragged = { over_m = 1.8, by = 0.5, seed = 73 }
+
+# How far wheels, hooves and feet have churned the pale earth, 1 being a road's bed: a yard's ways, and more of it
+# at the doors and where one comes in, none from `doors_m` on and all of it so near.
+[paint.worked]
+yard = 0.3
+doors = 0.75
+doors_m = [6, 1.5]
 
 [paint.mud]
 # Round the water, never farther than `water_reach_m`.

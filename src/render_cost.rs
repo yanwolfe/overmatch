@@ -57,8 +57,8 @@
 //!   `inset_half`, `inset_masks`, `inset_bloom` price the pen cam corner's parts while it shows
 //!   (`scripts/perf/run-pencam-attribution.sh`): its target at half size (the mask views follow,
 //!   keyed by size), no mask cameras, no bloom on its camera.
-//!   `terrain_patches`, `terrain_furrows`, `terrain_wet` and `terrain_snow` each take one of the laws
-//!   of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
+//!   `terrain_patches`, `terrain_furrows`, `terrain_churned`, `terrain_wet` and `terrain_snow` each take one
+//!   of the laws of the ground's look out of the terrain shader, and `terrain_layers` draws the base pack
 //!   everywhere, whatever the mask paints, all through shader defs on the terrain material
 //!   (`terrain_blend::TerrainAblate`; `scripts/perf/run-terrain-pricing.sh`); the picture changes.
 //!   `terrain_grass` stands no straw and has the ground paint none, and `grass_fourfold` stands four times
@@ -125,7 +125,7 @@ pub(crate) struct Ablate {
 }
 
 /// The names `SPIKE_ABLATE` takes, each with what it changes.
-static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
+static LEVERS: [(&str, fn(&mut Ablate)); 18] = [
     ("bloom", |ablate| ablate.bloom = true),
     ("env_light", |ablate| ablate.env_light = true),
     ("depth_prepass", |ablate| ablate.depth_prepass = true),
@@ -140,6 +140,7 @@ static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
     ("inset_bloom", |ablate| ablate.inset_bloom = true),
     ("terrain_patches", |ablate| ablate.terrain.patches = true),
     ("terrain_furrows", |ablate| ablate.terrain.furrows = true),
+    ("terrain_churned", |ablate| ablate.terrain.churned = true),
     ("terrain_wet", |ablate| ablate.terrain.wet = true),
     ("terrain_snow", |ablate| ablate.terrain.snow = true),
     ("terrain_layers", |ablate| ablate.terrain.base_only = true),

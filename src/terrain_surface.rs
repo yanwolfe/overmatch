@@ -116,8 +116,8 @@ pub(crate) enum Scan {
 #[serde(deny_unknown_fields)]
 pub(crate) enum Pattern {
     Plain,
-    /// Ploughed, the way the map's ploughing picture says; one pack at most is. The crevices in its picture
-    /// break up the snow's edge near by; from afar their spread stands in for them.
+    /// Ploughed, the way the map says ([`crate::terrain_blend::worked_asset`]); one pack at most is. The crevices
+    /// in its picture break up the snow's edge near by; from afar their spread stands in for them.
     Furrows {
         /// How far the picture of ambient occlusion spreads about [`Pack::occlusion`].
         crevices: Sourced<Amount>,
@@ -132,7 +132,8 @@ pub(crate) enum Pattern {
         albedo: Sourced<Albedo>,
         damp_albedo: Sourced<Share>,
     },
-    /// Bare, but dry or damp as the grass beside it is: light or dark where the same picture says.
+    /// Bare, but dry or damp as the grass beside it is: light or dark where the same picture says. Wheels and
+    /// feet have churned it where the map says ([`crate::terrain_blend::worked_asset`]).
     Toned,
 }
 
