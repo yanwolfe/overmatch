@@ -160,14 +160,18 @@ The TUNED blunt anchor retains form **0.263** on a **1-crh ogive**, the previous
 those anchors and the blunt factor **7/24**). The blunt form is preserved to the bit; the
 coefficient has no speed dependence. These are provisional game tuning anchors.
 
-The data gives APCBC a **4-crh** flight ogive over its **1-crh** hit ogive (TUNED, accepted
-starting point); AP keeps its fixture hit nose and flies on a **6-crh** ogive (ASSUMED typical
-pointed bullet, not a measured shape). APCR flies on its pointed ballistic cap: **4 crh** is
-Unknown pending a dimensioned cap drawing; its blunt hit nose and kept carrier remain independent.
-Flight and hit proxies are independent data; a round's own nose override changes only the hit
-proxy. A discarded carrier resolves the runtime flying body to its penetrator for drag, visual
-size and delivered momentum. The launched assembly remains available for recoil and domain
-validation: a carrier discarded after launch still contributes to the firing impulse.
+The data gives APCBC a **4-crh** flight ogive over its **1-crh** hit ogive (TUNED, accepted starting
+point). AP_SHELL, the uncapped shell, flies on and meets the plate with one ogive, **1.98 crh**
+(DERIVED from the BR-365's drawing): it goes deeper than the capped shell's blunt nose and loses its
+speed sooner. **Gap:** a long ogive scoops at high obliquity, where a blunt nose does better (NDRC
+Div. 2 Vol. 1, pp. 184-185, MEASURED), and the contact law has one slope term for both. AP keeps its
+fixture hit nose and flies on a **6-crh** ogive (ASSUMED typical pointed bullet, not a measured
+shape). APCR flies on its pointed ballistic cap: **4 crh** is Unknown pending a dimensioned cap
+drawing; its blunt hit nose and kept carrier remain independent. Flight and hit proxies are
+independent data; a round's own nose override changes only the hit proxy. A discarded carrier
+resolves the runtime flying body to its penetrator for drag, visual size and delivered momentum. The
+launched assembly remains available for recoil and domain validation: a carrier discarded after
+launch still contributes to the firing impulse.
 
 Both the energy dose (§6) and flight-nose drag ride unshipped protocol REV 36: peers must agree
 on dose units and trajectories. The scenario recorder and field-cast tool regenerate their
