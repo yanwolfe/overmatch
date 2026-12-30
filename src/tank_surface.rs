@@ -1587,7 +1587,10 @@ mod tests {
         const FULL_MIP_CHAIN: u32 = 11;
         let app = loading();
         let (blank, mut loads) = blank_kind(&app);
-        for visual in VisualLibrary::shipped().0.values() {
+        // A layer is a construction's: no tank wears one (`Parts::read`).
+        let library = VisualLibrary::shipped();
+        let worn = |visual: &&Visual| !matches!(visual, Visual::Layer(_));
+        for visual in library.0.values().filter(worn) {
             VisualLook::of(visual, &blank, app.world().resource(), &mut loads);
         }
         let asked: HashSet<String> = loads.0.into_iter().map(|(path, _)| path).collect();
