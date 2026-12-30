@@ -47,30 +47,23 @@ impl ShoeFinish {
             colour,
             roughness,
             metallic,
-            grain:
-                Some(Grain {
-                    second,
-                    share,
-                    relief,
-                    ring: None,
-                }),
+            grain: Some(grain @ Grain { ring: None, .. }),
         }) = library.get(visual)
         else {
             refuse("has another kind of visual")
         };
-        let [r, g, b] = colour.0.0;
         Self {
             visual,
             base: StandardMaterial {
-                base_color: Color::srgb_u8(r, g, b),
+                base_color: colour.0.colour(),
                 perceptual_roughness: roughness.0,
                 metallic: metallic.0,
                 ..default()
             },
             look: ShoeLook {
-                second: second.0.linear().extend(share.0),
+                second: grain.second(),
                 polish: library.polish(),
-                relief: relief.0,
+                relief: grain.relief.0,
             },
         }
     }

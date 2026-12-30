@@ -37,7 +37,7 @@ fn by_belt(rim: f32, at: vec3<f32>, level: f32) -> f32 {
 // How rubbed a part is at `p`, `edge` metres from its nearest sharp edge, `handled` as often as that and
 // `trodden` so much, both 0..1.
 fn by_hands(handled: f32, trodden: f32, edge: f32, p: vec3<f32>, level: f32) -> f32 {
-    let often = max(smoothstep(0.5, 1.0, handled), 0.8 * trodden) * smoothstep(0.011, 0.003, edge);
+    let often = max(smoothstep(0.5, 1.0, handled), 0.8 * trodden) * (1.0 - smoothstep(0.003, 0.011, edge));
     if often <= 0.0 {
         return 0.0;
     }

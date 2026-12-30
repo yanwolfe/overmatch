@@ -528,11 +528,14 @@ impl Srgb {
         Vec3::from(self.0.map(f32::from)) / 255.0
     }
 
+    fn colour(self) -> Color {
+        let [r, g, b] = self.0;
+        Color::srgb_u8(r, g, b)
+    }
+
     /// Linear RGB, what the shader lights.
     pub(crate) fn linear(self) -> Vec3 {
-        let [r, g, b] = self.0;
-        let linear = Color::srgb_u8(r, g, b).to_linear();
-        Vec3::new(linear.red, linear.green, linear.blue)
+        self.colour().to_linear().to_vec3()
     }
 }
 
@@ -578,6 +581,13 @@ pub(crate) struct Grain {
     /// Wood: metres from one growth ring to the next, the fibres along the piece. `None`: patches.
     #[serde(deserialize_with = "Option::deserialize")]
     ring: Option<Sourced<f32>>,
+}
+
+impl Grain {
+    /// The second colour, linear, and in w its share, as the shader reads them.
+    fn second(&self) -> Vec4 {
+        self.second.0.linear().extend(self.share.0)
+    }
 }
 
 impl Visual {
@@ -960,14 +970,13 @@ impl VisualLook {
                 grain,
             } => {
                 if let Some(grain) = grain {
-                    params.second = grain.second.0.linear().extend(grain.share.0);
+                    params.second = grain.second();
                     params.relief = grain.relief.0;
                     params.rings_per_metre = grain.ring.as_ref().map_or(0.0, |ring| 1.0 / ring.0);
                     params.flags = FLAG_GRAIN;
                 }
-                let [r, g, b] = colour.0.0;
                 Self {
-                    colour: Color::srgb_u8(r, g, b),
+                    colour: colour.0.colour(),
                     roughness: roughness.0,
                     metallic: metallic.0,
                     surface,

@@ -422,14 +422,16 @@ fn fragment(
         // Boots wear an edge as hands do.
         let near = 1.0 - smoothstep(DRAWN, MELTED, px);
         let used = worn * max(handled, 0.8 * stained.trodden) * near;
+        if near > 0.0 {
+            rubbed = near * by_hands(handled, stained.trodden, edge, p, level);
+        }
         if turns {
-            rubbed = by_belt(row.wheel.w, p, level);
+            rubbed = max(rubbed, by_belt(row.wheel.w, p, level));
         }
         var gone = 0.0;
         if used > 0.0 {
             let off = worn_off(used, worn, edge, spots, level);
             gone = off.x;
-            rubbed = max(rubbed, near * by_hands(handled, stained.trodden, edge, p, level));
             let face = stripped(painted, under, off.x, off.y);
             albedo = face.albedo;
             roughness = face.roughness;

@@ -132,7 +132,7 @@ pub(crate) const MAX_BELT_LINKS: usize = (u32::MAX - HEADER_RECORDS) as usize;
 /// Records in one table page: 128 KiB. A page never changes size (module doc).
 const PAGE_RECORDS: u32 = 8192;
 
-/// The belt's half of its material: the table page its belts' blocks live in.
+/// The belt's half of its material: the table page its belts' blocks live in, and its shoes' look.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(crate) struct BeltShoes {
     /// Every belt's block on this page, at the record its `MeshTag` names: [`HEADER_RECORDS`]
@@ -642,7 +642,7 @@ pub(crate) fn readable(belt: &ShoeBelt, count: usize, meshes: &Assets<Mesh>) -> 
     mesh
 }
 
-/// The belts' specimens for the warm-up: every kind's shoes at each rung, casting, as a belt does
+/// The belts' specimens for the warm-up: a shoe in each finish a belt wears, casting, as a belt does
 /// until its shadow ribbon's first fit ([`super::shadow_proxy::ProxySide::mesh`]).
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
@@ -964,6 +964,25 @@ mod tests {
         world.run_system_once(evict_unused_counts).unwrap();
         assert!(!built(&world, &first), "no belt wears the first shoe");
         assert!(built(&world, &world.resource::<Worn>().0));
+    }
+
+    /// EACH FINISH HAS A MATERIAL OF ITS OWN on a page, and all belts of one finish share it. Mutant: one
+    /// material a page, which draws the second kind's track in the first kind's steel.
+    #[test]
+    fn belts_of_two_finishes_on_one_page_wear_two_materials() {
+        let mut table = BeltTable::default();
+        let mut buffers = Assets::<ShaderBuffer>::default();
+        let mut materials = Assets::<BeltMaterial>::default();
+        let (page, _) = table.lend(HEADER_RECORDS + 1, &mut buffers);
+        let [steel, again, rubber] = ["steel", "steel", "rubber"].map(|visual| {
+            let finish = ShoeFinish {
+                visual,
+                ..default()
+            };
+            table.material(page, &finish, &mut materials, &TerrainShadow::default())
+        });
+        assert_eq!(steel, again);
+        assert_ne!(steel, rubber);
     }
 
     /// Table record `record` of a page's bytes.

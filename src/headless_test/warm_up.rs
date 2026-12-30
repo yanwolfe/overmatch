@@ -680,9 +680,8 @@ fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) 
 /// gives them. The player tells one tank from another by them. Each surface's tag names its own tank,
 /// or it would show what another's record says. Mutant: a view resource that holds one tank's, a cache
 /// keyed by what two kinds share, a scene handed on with every year's parts, or a dress that drops the
-/// tag. What two tanks of one link count would share is held by
-/// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_or_eviction`: the
-/// shipped counts differ.
+/// tag. What two tanks of one link count or of two track steels would share is held by the tests of
+/// `track::belt_draw`: the shipped counts differ, and their steel is one.
 #[test]
 fn two_kinds_in_one_world_are_each_drawn_as_their_own() {
     let _lease = BOOT_LEASE
