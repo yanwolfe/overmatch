@@ -4,87 +4,21 @@
 //! the record names, placed so the hull node sits at the origin (the record's frame), with what only
 //! stands in for a part hidden and the tank as it stood in the record ([`Stance`]): every servo the
 //! tank file declares posed as the sim poses it ([`servo_pose`] of the node's authored rotation),
-//! every recoiling barrel as far back, and every breech block shut or open.
-
-use std::collections::HashMap;
+//! every recoiling barrel as far back, and every breech block shut or open. What the view draws of
+//! it, its own model or its damage model, is the stage's ([`super::stage::rebuild`]).
 
 use bevy::prelude::*;
 
 use super::{Corner, CornerRig, Exhibits};
 use crate::damage_cam::Stance;
-use crate::damage_cam::shapes::shell_meshes;
+use crate::damage_cam::shapes::HULL_NODE;
 use crate::geometry_lod::SourceDetail;
 use crate::kind::{Kind, Looks};
 use crate::render_policy::VisualScope;
 use crate::shooting::{BACK, BreechBlock};
-use crate::spec::{TankSpec, VolumeSpec};
+use crate::spec::TankSpec;
 use crate::tank::{ServoRole, proxy_of, servo_pose};
-
-/// The hull node every tank view names; the record's frame is its frame.
-pub(super) const HULL_NODE: &str = "Hull";
-
-/// A mesh of a tank view, classified once: the names of its node and its ancestors up to the
-/// view's root, and the material it was authored with.
-#[derive(Component)]
-pub struct ViewMesh {
-    pub names: Vec<String>,
-    pub original: Handle<StandardMaterial>,
-    pub tier: Tier,
-}
-
-/// What a mesh of a tank view is, by the tank's own data: the tank file's volume entry for its
-/// nearest declared node says what the volume is (main armour, external armour or a component),
-/// and a mesh under no declared node is drawing only, whatever material it wears.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Tier {
-    /// A declared main-armour volume.
-    Armour,
-    /// A declared external volume: skirts, wheels, tracks.
-    External,
-    /// A declared volume with component facets.
-    Component,
-    /// Not a declared volume, or wearing no substance: drawing only.
-    Detail,
-}
-
-impl Tier {
-    /// The tier of a mesh wearing material `material` (its datablock name) under the node chain
-    /// `chain`, nearest first, of a tank whose volume entries are `volumes`.
-    pub fn of(
-        material: Option<&str>,
-        chain: &[String],
-        volumes: &HashMap<String, VolumeSpec>,
-    ) -> Self {
-        let substance = material.is_some_and(|name| {
-            crate::substances::SubstanceRegistry::shipped_static()
-                .matter_of(name)
-                .is_some()
-        });
-        if !substance {
-            return Self::Detail;
-        }
-        match chain.iter().find_map(|name| volumes.get(name)) {
-            None => Self::Detail,
-            Some(VolumeSpec::MainArmour) => Self::Armour,
-            Some(VolumeSpec::External) => Self::External,
-            Some(VolumeSpec::Component(_) | VolumeSpec::PartOf(_)) => Self::Component,
-        }
-    }
-}
-
-/// A shell of the view's tank, in its place: drawn where the record on show names it
-/// ([`super::stage::rebuild`]).
-#[derive(Component)]
-pub struct StowedMesh;
-
-/// A shell's own material, where a frame draws the tank in its own.
-pub(super) fn shell_material() -> StandardMaterial {
-    StandardMaterial::from(super::timeline::STATE_UNTOUCHED)
-}
-
-/// A mesh that only stands in for a part ([`proxy_of`]): never drawn.
-#[derive(Component)]
-pub struct Proxy;
+use crate::tank_surface::Undressed;
 
 /// One servo node of a view: its name in the tank file, its role and its authored rest rotation.
 struct ServoNode {
@@ -105,8 +39,8 @@ struct Joints {
 }
 
 /// The stage's view of the struck tank: its kind's view glb, placed so its hull node sits at the
-/// origin (the record's frame), drawn by the stage's cameras alone
-/// ([`VisualScope::PEN_CAM_STAGE`]) and at source detail ([`SourceDetail`]): a band derived from the
+/// origin (the record's frame), drawn by no camera but the stage's, and by that one where a frame
+/// shows the tank as built (`stage::rebuild`), at source detail ([`SourceDetail`]): a band derived from the
 /// battlefield's view measures nothing about a tank its own camera frames close.
 #[derive(Resource)]
 pub struct StageView {
@@ -123,7 +57,9 @@ impl StageView {
     pub(super) fn spawn(commands: &mut Commands, looks: &Looks, kind: Kind) -> Self {
         let root = commands
             .spawn((
+                kind.share(),
                 looks.view(&kind),
+                Undressed,
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 VisualScope::PEN_CAM_STAGE,
@@ -139,20 +75,19 @@ impl StageView {
         }
     }
 
-    /// The stage view of the [`fixture`](crate::kind::fixture) kind at `root`, for tests that stand
-    /// a scene in for the glb.
+    /// The stage view of a tank of `kind` at `root`, `hull` once placed, for tests that stand a scene
+    /// in for the glb.
     #[cfg(test)]
-    pub(super) fn standing_in(root: Entity) -> Self {
+    pub(super) fn standing_in(kind: Kind, root: Entity, hull: Option<Entity>) -> Self {
         Self {
-            kind: crate::kind::fixture().share(),
+            kind,
             root,
             joints: Joints::default(),
-            hull: None,
+            hull,
         }
     }
 
-    /// Whether the view is placed: its scene spawned, classified and moved into the record's
-    /// frame.
+    /// Whether the view is placed: its scene spawned and moved into the record's frame.
     pub fn placed(&self) -> bool {
         self.hull.is_some()
     }
@@ -175,44 +110,6 @@ pub(super) fn pose_under(
         }
     }
     pose
-}
-
-/// What the view mesh `entity` of a tank of `kind` is: the names of its node chain up to the view's
-/// root (where `is_root` holds), nearest first, its authored material `original` named `material`
-/// (its datablock name),
-/// and its tier; and whether it only stands in for a part ([`proxy_of`]).
-fn classify(
-    entity: Entity,
-    original: Handle<StandardMaterial>,
-    material: Option<&str>,
-    kind: &Kind,
-    parents: &Query<&ChildOf>,
-    is_root: impl Fn(Entity) -> bool,
-    names: &Query<&Name>,
-) -> (ViewMesh, bool) {
-    let mut chain = Vec::new();
-    for node in std::iter::once(entity).chain(parents.iter_ancestors(entity)) {
-        if is_root(node) {
-            break;
-        }
-        if let Ok(name) = names.get(node) {
-            chain.push(name.as_str().to_owned());
-            // More of a component is drawn as that component.
-            if let Some(VolumeSpec::PartOf(whole)) = kind.sheet().volumes.get(name.as_str()) {
-                chain.push(whole.clone());
-            }
-        }
-    }
-    let proxy = chain.iter().any(|name| proxy_of(kind, name).is_some());
-    let tier = Tier::of(material, &chain, &kind.sheet().volumes);
-    (
-        ViewMesh {
-            names: chain,
-            original,
-            tier,
-        },
-        proxy,
-    )
 }
 
 /// Place the view at `root` once its hull node exists: the root moved so the hull sits at the
@@ -306,33 +203,22 @@ fn pose_joints(joints: &Joints, stance: &Stance, transforms: &mut Query<&mut Tra
     }
 }
 
-/// Place the stage view once its scene has spawned: every mesh under its root classified at once,
-/// since a scene spawns whole, its shells put in their places and the root placed. Idle once
-/// placed.
+/// Place the stage view once its scene has spawned, and hide what in it only stands in for a part
+/// ([`proxy_of`]). Idle once placed.
 pub fn prepare_stage(
     mut commands: Commands,
     mut view: ResMut<StageView>,
-    meshes: Query<
-        (
-            &MeshMaterial3d<StandardMaterial>,
-            Option<&bevy::gltf::GltfMaterialName>,
-        ),
-        (With<Mesh3d>, Without<ViewMesh>),
-    >,
     (parents, children, names): (Query<&ChildOf>, Query<&Children>, Query<&Name>),
     mut transforms: Query<&mut Transform>,
-    mut drawn: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     if view.placed() {
         return;
     }
     let (root, kind) = (view.root, view.kind.share());
-    let spec = kind.sheet();
     let Some((hull, joints)) = place(
         root,
         kind.file(),
-        spec,
+        kind.sheet(),
         &children,
         &names,
         &parents,
@@ -340,51 +226,10 @@ pub fn prepare_stage(
     ) else {
         return;
     };
-    for entity in children.iter_descendants(root) {
-        let Ok((material, material_name)) = meshes.get(entity) else {
-            continue;
-        };
-        let (mesh, proxy) = classify(
-            entity,
-            material.0.clone(),
-            material_name.map(|name| name.0.as_str()),
-            &kind,
-            &parents,
-            |node| node == root,
-            &names,
-        );
-        let mut entity_commands = commands.entity(entity);
-        entity_commands.insert(mesh);
-        if proxy {
-            entity_commands.insert((Proxy, Visibility::Hidden));
+    for node in children.iter_descendants(root) {
+        if (names.get(node)).is_ok_and(|name| proxy_of(&kind, name).is_some()) {
+            commands.entity(node).insert(Visibility::Hidden);
         }
-    }
-    let nodes: HashMap<&str, Entity> = (children.iter_descendants(root))
-        .filter_map(|node| Some((names.get(node).ok()?.as_str(), node)))
-        .collect();
-    let original = materials.add(shell_material());
-    for (shell, mesh) in shell_meshes(kind.body().stowed()) {
-        let node = nodes.get(&*shell.on).unwrap_or_else(|| {
-            panic!(
-                "the game's damage-model view: {} racks are on {:?}, which has no view node; \
-                 rebuild the certified artifacts",
-                kind.file(),
-                shell.on
-            )
-        });
-        commands.spawn((
-            StowedMesh,
-            ViewMesh {
-                names: vec![shell.name.clone()],
-                original: original.clone(),
-                tier: Tier::Component,
-            },
-            Mesh3d(drawn.add(mesh)),
-            Transform::IDENTITY,
-            Visibility::Hidden,
-            VisualScope::PEN_CAM_STAGE,
-            ChildOf(*node),
-        ));
     }
     view.hull = Some(hull);
     view.joints = joints;
@@ -423,26 +268,32 @@ mod tests {
     /// collision, for a compartment's air or for a shadow: drawn, a barrel would show the plain tube
     /// inside it that casts its shadow. The hull node, of the same tank, is one.
     #[test]
-    fn a_mesh_that_stands_in_for_a_part_is_no_part_to_look_at() {
+    fn what_stands_in_for_a_part_is_no_part_to_look_at() {
         for kind in crate::kind::shipped_kinds() {
             let sheet = kind.sheet();
             let colliders = sheet.colliders.iter().map(|collider| &collider.node);
-            let stand_ins = (colliders.chain(sheet.compartments.keys()))
+            let stand_ins: Vec<&str> = (colliders.chain(sheet.compartments.keys()))
                 .chain(&sheet.shadow_proxies)
-                .map(|node| (&**node, true));
-            for (name, stands_in) in stand_ins.chain([(HULL_NODE, false)]) {
-                let mut world = World::new();
-                let root = world.spawn_empty().id();
-                let node = (world.spawn((Name::new(name.to_owned()), ChildOf(root)))).id();
-                let mesh = world.spawn(ChildOf(node)).id();
-                let share = kind.share();
-                let (_, proxy) = world
-                    .run_system_once(move |parents: Query<&ChildOf>, names: Query<&Name>| {
-                        let (original, is_root) = (Handle::default(), |node| node == root);
-                        classify(mesh, original, None, &share, &parents, is_root, &names)
-                    })
-                    .unwrap();
-                assert_eq!(proxy, stands_in, "{}: {name}", kind.id());
+                .map(|node| &**node)
+                .collect();
+            let mut world = World::new();
+            let root = world.spawn(Transform::IDENTITY).id();
+            let mut node = |name: &str| {
+                let node = (Name::new(name.to_owned()), Transform::IDENTITY);
+                (world.spawn((node, Visibility::Inherited, ChildOf(root)))).id()
+            };
+            let nodes = kind.body().geometry().nodes.iter();
+            let nodes: Vec<_> = nodes.map(|of| (&*of.name, node(&of.name))).collect();
+            world.insert_resource(StageView::standing_in(kind.share(), root, None));
+            world.run_system_once(prepare_stage).unwrap();
+            for (name, node) in nodes {
+                let is_hidden = world.get(node) == Some(&Visibility::Hidden);
+                assert_eq!(
+                    is_hidden,
+                    stand_ins.contains(&name),
+                    "{}: {name}",
+                    kind.id()
+                );
             }
         }
     }

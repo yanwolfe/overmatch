@@ -15,16 +15,21 @@ use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 /// closer are one, and none is too small a number for the triangulation.
 const STEPS: f64 = (1 << 20) as f64;
 
-/// A plane in the world. What lies farther out is away.
+/// A plane in the world, or in the frame of a tank that is cut in its own. What lies farther out is away.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(in crate::tank_viewer) struct CutPlane {
+pub(crate) struct CutPlane {
     /// The way out, a unit.
-    pub(super) out: Vec3,
+    pub(crate) out: Vec3,
     /// How far along it the plane lies, metres.
-    pub(super) at: f32,
+    pub(crate) at: f32,
 }
 
 impl CutPlane {
+    /// Whether it takes away what lies at `place`.
+    pub(crate) fn takes(self, place: Vec3) -> bool {
+        self.out.dot(place) >= self.at
+    }
+
     /// From where to where along `line` it leaves what is there; `None` where it takes the whole line away.
     pub(in crate::tank_viewer) fn leaves(self, line: Ray3d) -> Option<(f32, f32)> {
         let depth = self.at - self.out.dot(line.origin);

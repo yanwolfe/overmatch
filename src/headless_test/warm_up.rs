@@ -18,16 +18,18 @@ use bevy::window::PrimaryWindow;
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction_surface::ConstructionMaterial;
+use crate::damage_cam::Stance;
 use crate::garage::{RainMaterial, ShadeMaterial, YardMaterial};
 use crate::geometry_lod::GeometryLodLevel;
 use crate::geometry_lod::certificate;
 use crate::kind::{Look, Looks};
-use crate::render_policy::{self, CameraProfile, LightProfile};
+use crate::render_policy::{self, CameraProfile, LightProfile, VisualScope};
+use crate::scene_depth::MainPassDepth;
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_surface::coat::Coats;
-use crate::tank_viewer::{DrawnAsMet, Glass, PartLook, Standing};
+use crate::tank_viewer::{CutHull, CutPlane, DrawnAsMet, Glass, PartLook, Standing};
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
@@ -444,8 +446,12 @@ fn draw_as_met(world: &mut World, standings: &[Standing]) -> Vec<(Entity, Kind)>
             .iter()
             .map(|shell| &shell.name);
         let names = components.map(|(name, _)| name).chain(shells).cloned();
-        let met = names.zip(standings.iter().copied().cycle()).collect();
-        world.entity_mut(*tank).insert(DrawnAsMet(met));
+        let met = DrawnAsMet {
+            standings: names.zip(standings.iter().copied().cycle()).collect(),
+            scope: VisualScope::WORLD_EFFECT,
+            cut: None,
+        };
+        world.entity_mut(*tank).insert(met);
     }
     tanks
 }
@@ -507,7 +513,7 @@ fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
             if lying == 0 {
                 let mut tank = app.world_mut().entity_mut(*tank);
                 let mut met = tank.get::<DrawnAsMet>().expect("it is on").clone();
-                (met.0).retain(|name, _| shells.iter().all(|shell| shell.name != *name));
+                (met.standings).retain(|name, _| shells.iter().all(|shell| shell.name != *name));
                 tank.insert(met);
                 app.update();
             }
@@ -524,6 +530,73 @@ fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
         app.world_mut().entity_mut(*tank).remove::<DrawnAsMet>();
         app.update();
         assert_eq!(seen(&mut app, *tank), before, "{id}: as it was");
+    }
+}
+
+/// THE PICTURE OF A HIT DRAWS A CUT TANK AS THE CUT LEFT IT, the game's damage model, and draws nothing of
+/// it the warm-up lacks: its armour is none of the whole tank's, every component stands in it, and
+/// what the plane goes through shows its cut face. The player sees into the hull by it, and at a
+/// match's first hit without a freeze. The camera keeps the depth it has drawn, at which a field ends.
+/// Mutants: the whole armour over the cut one; no face; a specimen of the inset's gone.
+#[test]
+fn a_cut_tank_in_the_picture_of_a_hit_is_what_the_cut_left() {
+    let _lease = BOOT_LEASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = drawn_battle();
+    load(&mut app);
+    app.world_mut().spawn(Rig::fixture());
+    app.update();
+    let world = app.world_mut();
+    let (inset, _) = world
+        .query::<(Entity, &CameraProfile)>()
+        .iter(world)
+        .find(|(_, profile)| **profile == CameraProfile::PenCamInset)
+        .expect("the warm-up draws as the inset does");
+    assert!(world.entity(inset).contains::<MainPassDepth>());
+    let warm = warm(world, inset);
+    let tanks = draw_as_met(world, &[Standing::Whole]);
+    for (tank, kind) in &tanks {
+        let mut tank = world.entity_mut(*tank);
+        let mut met = tank.get::<DrawnAsMet>().expect("it is on").clone();
+        met.scope = VisualScope::PEN_CAM_STAGE;
+        let middle = CutPlane {
+            out: Vec3::X,
+            at: 0.1, // Fixture: through the hull, off its middle.
+        };
+        met.cut = Some(CutHull::begin(kind.share(), Stance::default(), middle));
+        tank.insert(met);
+    }
+    app.update();
+    let world = app.world_mut();
+    for (tank, kind) in &tanks {
+        let id = kind.id();
+        let components = world
+            .get::<DrawnAsMet>(*tank)
+            .expect("it is on")
+            .standings
+            .len();
+        let nodes: HashSet<Entity> = under(world, *tank).into_iter().collect();
+        let (mut glass, mut parts, mut faces) = (0, 0, 0);
+        for (mesh, asked) in shown(world, inset) {
+            if !asked.seen || !nodes.contains(&mesh) {
+                continue;
+            }
+            let covered = warm.iter().any(|specimen| specimen.covers(&asked));
+            assert!(covered, "{id}: no specimen has {asked:?}");
+            let worn = worn(world, mesh).expect("a shown mesh wears one");
+            if worn.contains("Glass") {
+                let of = world.get::<Mesh3d>(mesh).expect("it is a mesh");
+                assert_eq!(of.0.path(), None, "{id}: armour of the whole tank");
+                glass += 1;
+            } else if worn.contains("PartLook") {
+                parts += 1;
+            } else {
+                faces += 1;
+            }
+        }
+        assert!(glass > 0 && faces > 0, "{id}: {glass} glass, {faces} faces");
+        assert!(parts >= components, "{id}: {parts} of {components}");
     }
 }
 

@@ -1,28 +1,27 @@
 //! The game's damage-model view, game state only.
 //!
 //! The damage camera's specimens for the warm-up ([`crate::warm_up`]): one of every pipeline the
-//! corner, the kill cam's lesson and the x-ray's record draw with; the tank the x-ray shows is the
-//! tank viewer's (`crate::tank_viewer::damage_model`). Three things choose a mesh's pipeline,
-//! and each is the live draw's:
+//! corner, the kill cam's lesson and the x-ray draw a record with, and of the tank in the corner; a
+//! tank's damage model in the player's view is the tank viewer's (`crate::tank_viewer::damage_model`).
+//! Three things choose a mesh's pipeline, and each is the live draw's:
 //!
-//! - its camera's view key: the player's camera draws its own specimens, and the inset's and the
-//!   masks' cameras are built by the functions that build the live ones ([`stage::inset_camera`],
-//!   [`look::mask_camera`]), in each projection a frame gives them ([`View`]);
-//! - its vertex layout: a mesh of each layout in the tank's view glb, a stowed shell, the rounds'
-//!   meshes, and the shapes the stage makes itself;
+//! - its camera's view key: the player's camera draws its own specimens, and the inset's are drawn
+//!   by cameras that the live one's own function builds ([`stage::inset_camera`]), one in each
+//!   projection a frame gives it. Both draw all of the inset's: the tank as built in the slice's
+//!   projection, a cut face in the other, a few pipelines that no frame uses;
+//! - its vertex layout: a mesh of each layout in the tank's view glb, the rounds' meshes, and the
+//!   shapes the stage makes itself;
 //! - its material's type, blend and key: materials made by the functions that dress the live views.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::look::{self, LookMaterial, MaskSet};
-use super::material::{GlowMaterial, OutlineMaterial, SliceMaterial, SliceParams};
+use super::fields::{self, FieldsMaterial};
+use super::material::GlowMaterial;
 use super::potency::Potency;
 use super::stage;
-use super::timeline::CornerKind;
-use crate::battle_mode::Lineup;
-use crate::damage_cam::shapes::shell_meshes;
-use crate::render_policy::{CameraProfile, VisualScope};
+use crate::render_policy::VisualScope;
+use crate::tank_viewer::DamageSpecimens;
 use crate::warm_up::{self, Authored};
 
 /// The cameras the damage camera draws with, each compiling pipelines of its own.
@@ -30,35 +29,8 @@ use crate::warm_up::{self, Authored};
 pub(super) enum View {
     /// The player's camera: the kill cam's lesson and the x-ray's record.
     Player,
-    /// The corner's inset camera in perspective: every frame but the slice.
-    Corner,
-    /// The corner's inset camera in the slice frame, orthographic.
-    Slice,
-    /// The mask cameras, in either projection.
-    Mask,
-}
-
-impl View {
-    /// The views that show a picture.
-    const PICTURES: [Self; 3] = [Self::Player, Self::Corner, Self::Slice];
-
-    /// The channel its specimens are drawn on, and the profile that draws it where the warm-up
-    /// spawns the camera. The slice's borrows a mask's channel, so that neither inset camera
-    /// compiles what the other alone draws.
-    fn channel(self) -> (VisualScope, Option<CameraProfile>) {
-        match self {
-            Self::Player => (VisualScope::WORLD_EFFECT, None),
-            Self::Corner => (VisualScope::PEN_CAM_STAGE, Some(CameraProfile::PenCamInset)),
-            Self::Slice => (
-                VisualScope::PEN_CAM_PART_MASK,
-                Some(CameraProfile::PenCamPartMask),
-            ),
-            Self::Mask => (
-                VisualScope::PEN_CAM_HULL_MASK,
-                Some(CameraProfile::PenCamHullMask),
-            ),
-        }
-    }
+    /// The corner's inset camera.
+    Inset,
 }
 
 /// What the damage camera draws that it does not make itself.
@@ -71,26 +43,13 @@ struct Sources {
     rounds: Vec<Authored>,
 }
 
-impl Sources {
-    /// Add a stowed shell, which a tank's scene has none of.
-    fn stow(&mut self, shell: Mesh, stores: &mut Stores) {
-        let mesh = stores.meshes.add(shell);
-        let material = stores.standard.add(super::view::shell_material());
-        self.tank.push(mesh.clone());
-        self.authored.push(Authored { mesh, material });
-    }
-}
-
 /// The stores the specimens are made in.
 #[derive(SystemParam)]
 pub(super) struct Stores<'w> {
     images: ResMut<'w, Assets<Image>>,
     meshes: ResMut<'w, Assets<Mesh>>,
-    standard: ResMut<'w, Assets<StandardMaterial>>,
     glows: ResMut<'w, Assets<GlowMaterial>>,
-    outlines: ResMut<'w, Assets<OutlineMaterial>>,
-    slices: ResMut<'w, Assets<SliceMaterial>>,
-    looks: ResMut<'w, Assets<LookMaterial>>,
+    volumes: ResMut<'w, Assets<FieldsMaterial>>,
 }
 
 /// Put the damage camera's specimens under the warm-up's rig, and the cameras that draw those the
@@ -98,113 +57,72 @@ pub(super) struct Stores<'w> {
 pub(super) fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
-    lineup: Res<Lineup>,
+    models: DamageSpecimens,
     mut stores: Stores,
     mut commands: Commands,
 ) {
     let meshes = &stores.meshes;
-    let mut sources = Sources {
+    let sources = Sources {
         tank: glbs.tank_layouts(meshes),
         authored: glbs.tank(meshes),
         rounds: glbs.rounds(meshes),
     };
-    // Every shell's mesh is of one layout; a lineup of belt-fed guns has none.
-    let shell = (lineup.kinds()).find_map(|kind| shell_meshes(kind.body().stowed()).next());
-    if let Some((_, shell)) = shell {
-        sources.stow(shell, &mut stores);
-    }
-    draw(&mut commands, add.entity, &sources, &mut stores);
+    draw(&mut commands, add.entity, &sources, &models, &mut stores);
 }
 
-/// Spawn under `rig` a specimen of every pipeline the damage camera draws `sources` and its own
-/// shapes with, in each [`View`], and a camera for each view and projection but the player's.
-fn draw(commands: &mut Commands, rig: Entity, sources: &Sources, stores: &mut Stores) {
-    let perspective = || Projection::Perspective(default());
-    let orthographic = || Projection::Orthographic(OrthographicProjection::default_3d());
-    let mut group = |view: View, lenses: &[Projection]| {
-        let (scope, profile) = view.channel();
-        for lens in lenses {
-            let profile = profile.expect("the warm-up spawns every camera but the player's");
-            let mut camera = commands.spawn((view, ChildOf(rig)));
-            if view == View::Mask {
-                let image = look::mask_image(&mut stores.images, UVec2::splat(16));
-                camera.insert(look::mask_camera(image.into(), profile, -2, lens.clone()));
-            } else {
-                let images = &mut stores.images;
-                camera.insert(stage::inset_camera(images, profile, true, lens.clone()));
-            }
-        }
+/// Spawn under `rig` a specimen of every pipeline the damage camera draws `sources`, their damage
+/// models and its own shapes with, in each [`View`], and the inset's cameras.
+fn draw(
+    commands: &mut Commands,
+    rig: Entity,
+    sources: &Sources,
+    models: &DamageSpecimens,
+    stores: &mut Stores,
+) {
+    for lens in [
+        Projection::Perspective(default()),
+        Projection::Orthographic(OrthographicProjection::default_3d()),
+    ] {
+        let camera = stage::inset_camera(&mut stores.images, true, lens);
+        commands.spawn((View::Inset, camera, ChildOf(rig)));
+    }
+    let [player, inset] = [
+        (View::Player, VisualScope::WORLD_EFFECT),
+        (View::Inset, VisualScope::PEN_CAM_STAGE),
+    ]
+    .map(|(view, scope)| {
         let group = warm_up::group(commands, rig, scope);
         commands.entity(group).insert(view);
-        (view, group)
-    };
-    let groups = [
-        group(View::Player, &[]),
-        group(View::Corner, &[perspective()]),
-        group(View::Slice, &[orthographic()]),
-        group(View::Mask, &[perspective(), orthographic()]),
-    ];
-    let mut bench = Bench { commands, groups };
+        group
+    });
 
-    // Bevy's shared white image stands in for the masks, as for a viewer that has none yet.
-    let masks = MaskSet::default();
-    let mask = stores.looks.add(look::hull_mask(&masks));
-    let surfaces = look::surfaces(&masks).map(|look| stores.looks.add(look));
-    let outline = OutlineMaterial::new(LinearRgba::BLACK, 0.0, Vec3::ZERO);
-    let outline = stores.outlines.add(outline);
-    for mesh in &sources.tank {
-        for look in &surfaces {
-            bench.show(&[View::Player, View::Corner], mesh, look);
-        }
-        bench.show(&[View::Player, View::Corner], mesh, &outline);
-        bench.show(&[View::Mask], mesh, &mask);
-    }
     for Authored { mesh, material } in &sources.authored {
-        bench.show(&[View::Corner], mesh, material);
-        let original = stores.standard.get(material);
-        let original = original.expect("a loaded glb's materials load with it");
-        let slice = stage::slice_material(original, SliceParams::default());
-        bench.show(&[View::Slice], mesh, &stores.slices.add(slice));
+        warm_up::show(commands, inset, mesh, material);
     }
+    models.show(commands, inset, &sources.tank, &mut stores.meshes);
 
-    // The round, and the pieces of its burst in its material.
     let piece = stores.meshes.add(Tetrahedron::default());
-    for Authored { mesh, material } in &sources.rounds {
-        for mesh in [mesh, &piece] {
-            bench.show(&View::PICTURES, mesh, material);
-            bench.show(&[View::Mask], mesh, &mask);
-        }
-    }
-
-    // The trail, the rings and the fields' volume. No field is drawn, so any crew face serves.
-    let glow = stores
-        .glows
-        .add(GlowMaterial::additive(LinearRgba::BLACK, 0.0));
-    for mesh in [
+    let glow = GlowMaterial::additive(LinearRgba::BLACK, 0.0);
+    let glow = stores.glows.add(glow);
+    let lines = [
         stores.meshes.add(Cylinder::default()),
         stores.meshes.add(Torus::default()),
-    ] {
-        bench.show(&View::PICTURES, &mesh, &glow);
-    }
-    let potency = Potency::of_crew_face(1.0);
-    let volume = look::volume(&potency, Some(&masks), CornerKind::Glass, None);
-    let volume = stores.looks.add(volume);
+    ];
+    // No field is drawn, so any crew face serves.
+    let volume = fields::volume(&Potency::of_crew_face(1.0), None);
+    let volume = stores.volumes.add(volume);
     let bounds = stores.meshes.add(Cuboid::default());
-    bench.show(&View::PICTURES, &bounds, &volume);
-}
-
-/// Where the specimens are laid out: a group for each view.
-struct Bench<'a, 'w, 's> {
-    commands: &'a mut Commands<'w, 's>,
-    groups: [(View, Entity); 4],
-}
-
-impl Bench<'_, '_, '_> {
-    /// `mesh` in `material` in each of `views`.
-    fn show<M: Material>(&mut self, views: &[View], mesh: &Handle<Mesh>, material: &Handle<M>) {
-        for (_, group) in self.groups.iter().filter(|(view, _)| views.contains(view)) {
-            warm_up::show(self.commands, *group, mesh, material);
+    for group in [player, inset] {
+        // The round, and the pieces of its burst in its material.
+        for Authored { mesh, material } in &sources.rounds {
+            for mesh in [mesh, &piece] {
+                warm_up::show(commands, group, mesh, material);
+            }
         }
+        for line in &lines {
+            warm_up::show(commands, group, line, &glow);
+        }
+        warm_up::show(commands, group, &bounds, &volume);
     }
 }
 
@@ -217,62 +135,55 @@ pub(super) mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use crate::render_policy;
+    use crate::battle_mode::Lineup;
+    use crate::render_policy::{self, CameraProfile};
+    use crate::tank_viewer::{Glass, PartLook, damage_model};
     use crate::warm_up::Pipeline;
 
     /// A pipeline as a camera compiles it: the camera's view, its lens's kind and the mesh's share.
     pub type Drawn = (View, Discriminant<Projection>, Pipeline);
 
-    /// Every mesh `F` admits in a live `world`, as its cameras draw it: `view` through `lens`, and
-    /// the masks' copies by the mask cameras, which take their viewer's lens.
+    /// Every mesh `F` admits in a live `world`, as `view` draws it through `lens`.
     pub fn drawn<F: QueryFilter>(
         world: &mut World,
         view: View,
         lens: &Projection,
     ) -> HashSet<Drawn> {
-        let masks = [
-            VisualScope::PEN_CAM_HULL_MASK,
-            VisualScope::PEN_CAM_PART_MASK,
-        ];
-        let mut meshes =
-            world.query_filtered::<(Entity, Option<&VisualScope>), (With<Mesh3d>, F)>();
+        let mut meshes = world.query_filtered::<Entity, (With<Mesh3d>, F)>();
         meshes
             .iter(world)
-            .map(|(mesh, scope)| {
-                let masked = scope.is_some_and(|scope| masks.contains(scope));
-                let view = if masked { View::Mask } else { view };
-                (view, discriminant(lens), pipeline(world, mesh))
-            })
+            .map(|mesh| (view, discriminant(lens), pipeline(world, mesh)))
             .collect()
     }
 
     /// The pipeline of the drawn mesh `entity`. A material the warm-up does not know fails here.
     fn pipeline(world: &World, entity: Entity) -> Pipeline {
         Pipeline::of::<GlowMaterial>(world, entity)
-            .or_else(|| Pipeline::of::<OutlineMaterial>(world, entity))
-            .or_else(|| Pipeline::of::<SliceMaterial>(world, entity))
-            .or_else(|| Pipeline::of::<LookMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<FieldsMaterial>(world, entity))
             .or_else(|| Pipeline::of::<StandardMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<Glass>(world, entity))
+            .or_else(|| Pipeline::of::<PartLook>(world, entity))
             .expect("the damage camera draws a material with no specimen: add it to `warm::draw`")
     }
 
-    /// The real [`draw`] over a tank that is `tank` and a `round`, both in a default material, and a
-    /// shell of the fixture kind's racks, its scopes and profiles resolved; the player's camera stands
-    /// beside it.
+    /// The real [`draw`] over a tank that is `tank` and a `round`, both in a default material, its
+    /// scopes and profiles resolved; the player's camera stands beside it.
     fn bench(tank: &Mesh, round: &Mesh) -> App {
         let mut app = App::new();
         app.add_plugins((
             TaskPoolPlugin::default(),
             AssetPlugin::default(),
+            bevy::world_serialization::WorldSerializationPlugin,
             render_policy::plugin,
         ))
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<StandardMaterial>()
         .init_asset::<GlowMaterial>()
-        .init_asset::<OutlineMaterial>()
-        .init_asset::<SliceMaterial>()
-        .init_asset::<LookMaterial>();
+        .init_asset::<FieldsMaterial>()
+        .insert_resource(Lineup::of_every_shipped_kind())
+        .add_plugins(damage_model);
+        app.update();
         let world = app.world_mut();
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         let (tank, round) = (meshes.add(tank.clone()), meshes.add(round.clone()));
@@ -283,20 +194,16 @@ pub(super) mod tests {
             mesh,
             material: material.clone(),
         };
-        let mut sources = Sources {
+        let sources = Sources {
             tank: vec![tank.clone()],
             authored: vec![authored(tank)],
             rounds: vec![authored(round)],
         };
-        world
-            .run_system_once(move |mut commands: Commands, mut stores: Stores| {
-                let mut shells = shell_meshes(crate::kind::fixture().body().stowed());
-                let (_, shell) = shells.next().expect("the fixture kind has racks");
-                sources.stow(shell, &mut stores);
-                let rig = commands.spawn(Transform::IDENTITY).id();
-                draw(&mut commands, rig, &sources, &mut stores);
-            })
-            .unwrap();
+        let lay = move |mut commands: Commands, models: DamageSpecimens, mut stores: Stores| {
+            let rig = commands.spawn(Transform::IDENTITY).id();
+            draw(&mut commands, rig, &sources, &models, &mut stores);
+        };
+        world.run_system_once(lay).unwrap();
         app.world_mut().spawn((
             View::Player,
             CameraProfile::Battlefield,
@@ -327,7 +234,7 @@ pub(super) mod tests {
     }
 
     /// Everything [`draw`]'s cameras draw of its specimens when every mesh of the tank is `tank` and
-    /// the round's is `round`, in a default material, beside a stowed shell.
+    /// the round's is `round`, in a default material.
     pub fn warmed(tank: &Mesh, round: &Mesh) -> HashSet<Drawn> {
         let mut app = bench(tank, round);
         let world = app.world_mut();

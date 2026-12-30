@@ -1,6 +1,7 @@
 // The game's damage-model view, game state only: replay a recorded NonPen encounter through
 // the offline shooter's store and corner. No simulated HP pool changes. The stopped round's
-// plate cut draws pen_cam_slice.wgsl; UI must remain enabled because the corner is an image node.
+// frame is the tank's damage model cut through the chord; UI must remain enabled because the corner
+// is an image node.
 // From the checkout root, with an empty config directory, hidden and silent under the build lock:
 //
 //   scripts/build-lock env OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \

@@ -144,6 +144,7 @@ pub(super) struct DamageLook {
     pub(super) crew_pale: Sourced<Srgb>,
     pub(super) crew_pale_from: Sourced<Share>,
     pub(super) crew_out: Sourced<Srgb>,
+    pub(super) fields_keep: Sourced<Share>,
 }
 
 #[derive(Deserialize)]

@@ -77,8 +77,7 @@ channel. That invariant is what lets the other ~30 view modules ignore this one 
 gizmo, no impact marker needs a scope to be seen, so all of it is on `BattlefieldWorld` by
 construction and survives every view. An effect takes a scope for its shadow role alone: `WORLD_EFFECT`, which
 names that same channel. The warm-up's specimens take scopes too, each one that puts it before the
-views and lights that draw the live mesh it stands for; the damage camera's slice borrows a mask's
-channel for its own.
+views and lights that draw the live mesh it stands for.
 
 Lights subscribe through `LightProfile`, whose variants (`BattlefieldSun`,
 `BattlefieldMuzzleFlash`) currently resolve to the same all-three-channel mask. That is not an

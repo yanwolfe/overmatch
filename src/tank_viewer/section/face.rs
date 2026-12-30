@@ -20,32 +20,33 @@ const OVER: f32 = 1.0e-4;
 
 /// What the cut faces are drawn in.
 #[derive(Resource)]
-pub(super) struct Faces {
+pub(in crate::tank_viewer) struct Faces {
     /// Of all the look names no face for.
     steel: Handle<StandardMaterial>,
     others: Vec<(&'static str, Handle<StandardMaterial>)>,
 }
 
 /// What a cut face of one material is drawn in, and how far over the plane it lies, metres.
-pub(super) struct Worn {
-    pub(super) material: Handle<StandardMaterial>,
+pub(in crate::tank_viewer) struct Worn {
+    pub(in crate::tank_viewer) material: Handle<StandardMaterial>,
     pub(super) over: f32,
 }
 
 impl Faces {
-    pub(super) fn of(&self, material: Option<&str>) -> Worn {
-        let own = (self.others.iter().enumerate()).find(|(_, (of, _))| Some(*of) == material);
-        match own {
-            Some((nth, (_, material))) => Worn {
-                material: material.clone(),
-                over: OVER * (nth + 1) as f32,
-            },
-            None => Worn {
-                material: self.steel.clone(),
-                over: 0.0,
-            },
+    pub(in crate::tank_viewer) fn of(&self, material: Option<&str>) -> Worn {
+        let own = (self.others.iter()).find(|(of, _)| Some(*of) == material);
+        Worn {
+            material: own.map_or(&self.steel, |(_, face)| face).clone(),
+            over: over(material),
         }
     }
+}
+
+/// How far over the plane a cut face of `material` lies, metres.
+pub(super) fn over(material: Option<&str>) -> f32 {
+    let others = &look::get().section.faces;
+    let nth = (others.iter()).position(|(of, _)| Some(&**of) == material);
+    nth.map_or(0.0, |nth| OVER * (nth + 1) as f32)
 }
 
 pub(super) fn forge(

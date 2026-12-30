@@ -14,10 +14,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
-use bevy::asset::RenderAssetUsages;
 use bevy::math::Affine3A;
 use bevy::math::Vec3Swizzles;
-use bevy::mesh::{Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 
 use avian3d::parry::query::{Ray, RayCast, RayCullingMode};
@@ -29,11 +27,10 @@ use crate::kind::Kind;
 use crate::shooting::BACK;
 use crate::spec::{ComponentSpec, TankSpec, VolumeSpec};
 use crate::substances::Matter;
-use crate::tank::stowed::{StowedShell, StowedShells};
 use crate::tank::{ServoRole, servo_pose};
 
 /// The node every tank file's rig names its hull: the record's frame.
-const HULL_NODE: &str = "Hull";
+pub(crate) const HULL_NODE: &str = "Hull";
 
 /// Resolution: the cell [`ComponentShape::mean_face`] counts by, a fifth of a forearm, so that a
 /// crew station's face comes out within a few hundredths of itself.
@@ -119,37 +116,6 @@ impl ComponentShape {
         let (lo, hi) = self.bounds();
         0.5 * (lo + hi)
     }
-
-    /// The shape as a render mesh, normals computed per face.
-    pub fn mesh(&self) -> Mesh {
-        let mut positions = Vec::with_capacity(self.indices.len());
-        for index in &self.indices {
-            positions.push(self.positions[*index as usize].to_array());
-        }
-        Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_computed_normals()
-    }
-}
-
-/// The shells of a tank's racks, by the places' numbers, each as a render mesh in the coordinates
-/// of the node that carries it.
-pub(crate) fn shell_meshes(
-    stowed: &StowedShells,
-) -> impl ExactSizeIterator<Item = (&StowedShell, Mesh)> {
-    stowed.shells().iter().map(|shell| {
-        let body = stowed.mesh(shell);
-        let shape = ComponentShape {
-            positions: (body.positions.iter())
-                .map(|p| shell.stands.transform_point(Vec3::from(*p)))
-                .collect(),
-            indices: body.indices.clone(),
-        };
-        (shell, shape.mesh())
-    })
 }
 
 /// A shell in its place, for [`TankShapes`]: whether it `met` the record's shot.
@@ -278,18 +244,12 @@ impl TankShapes {
             mesh: stowed.mesh(shell),
             met: met(&shell.name),
         });
-        let posed = Self::posed(kind.body().geometry(), components, shells, |name| {
-            if let Some(servo) = spec.servos.get(name) {
-                let angle = stance.servo_deg.get(name).copied().unwrap_or(0.0);
-                return Some(Moved::Turned(servo.role(), angle.to_radians()));
-            }
-            if let Some(&back) = stance.recoil_m.get(name) {
-                return Some(Moved::Slid(BACK * back));
-            }
-            let open = stance.open_blocks.contains(name);
-            let block = spec.blocks().find(|block| open && block.node == name)?;
-            Some(Moved::Slid(block.opens.0))
-        });
+        let posed = Self::posed(
+            kind.body().geometry(),
+            components,
+            shells,
+            moved(spec, stance),
+        );
         Self {
             crew_face: kind.crew_face(),
             ..posed
@@ -304,11 +264,7 @@ impl TankShapes {
         shells: impl IntoIterator<Item = Shell<'a>>,
         moved: impl Fn(&str) -> Option<Moved>,
     ) -> Self {
-        let poses = posed_nodes(geometry, moved);
-        let hull_from_root = geometry
-            .by_name
-            .get(HULL_NODE)
-            .map_or(Affine3A::IDENTITY, |&hull| poses[hull].inverse());
+        let poses = recorded_nodes(geometry, moved);
         let mut bounds: Option<(Vec3, Vec3)> = None;
         let (mut vertices, mut triangles) = (Vec::new(), Vec::new());
         let mut stand = |posed: Vec<Vec3>, indices: &[u32]| {
@@ -318,8 +274,7 @@ impl TankShapes {
                 triangles.push([base + t[0], base + t[1], base + t[2]]);
             }
         };
-        for (pose, node) in poses.iter().zip(&geometry.nodes) {
-            let to_record = hull_from_root * *pose;
+        for (to_record, node) in poses.iter().zip(&geometry.nodes) {
             for primitive in &node.primitives {
                 let Some(substance) = &primitive.substance else {
                     continue;
@@ -341,7 +296,7 @@ impl TankShapes {
         let mut by_name = HashMap::new();
         for shell in shells {
             let on = poses[geometry.by_name[shell.on]];
-            let to_record = hull_from_root * on * shell.stands.compute_affine();
+            let to_record = on * shell.stands.compute_affine();
             let shape = ComponentShape {
                 positions: (shell.mesh.positions.iter())
                     .map(|p| to_record.transform_point3(Vec3::from(*p)))
@@ -356,9 +311,8 @@ impl TankShapes {
         let hard = (!triangles.is_empty()).then(|| Arc::new(HardBodies::new(vertices, triangles)));
         for (name, node) in components {
             let index = component_node(geometry, node);
-            let to_record = hull_from_root * poses[index];
             let shape = (by_name.entry(name.to_owned())).or_insert_with(ComponentShape::none);
-            shape.add(&geometry.nodes[index], to_record);
+            shape.add(&geometry.nodes[index], poses[index]);
         }
         Self {
             by_name,
@@ -391,7 +345,6 @@ impl TankShapes {
     }
 
     /// Every component's name and shape, in no particular order.
-    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = (&str, &ComponentShape)> {
         self.by_name
             .iter()
@@ -423,11 +376,7 @@ fn component_node(geometry: &TankGeometry, node: &str) -> usize {
 /// with every servo at rest, averaged over the stations. `None` without a crew station whose shape
 /// resolves to a positive face.
 pub(crate) fn crew_face(geometry: &TankGeometry, spec: &TankSpec) -> Option<f32> {
-    let poses = posed_nodes(geometry, |_| None);
-    let hull_from_root = geometry
-        .by_name
-        .get(HULL_NODE)
-        .map_or(Affine3A::IDENTITY, |&hull| poses[hull].inverse());
+    let poses = recorded_nodes(geometry, |_| None);
     // Summed in the names' order: a hash map's order moves the last bit from call to call.
     let mut stations: BTreeMap<&str, ComponentShape> = BTreeMap::new();
     for (name, node, _) in
@@ -435,7 +384,7 @@ pub(crate) fn crew_face(geometry: &TankGeometry, spec: &TankSpec) -> Option<f32>
     {
         let index = component_node(geometry, node);
         let shape = stations.entry(name).or_insert_with(ComponentShape::none);
-        shape.add(&geometry.nodes[index], hull_from_root * poses[index]);
+        shape.add(&geometry.nodes[index], poses[index]);
     }
     let faces: Vec<f32> = stations.values().map(ComponentShape::mean_face).collect();
     let face = faces.iter().sum::<f32>() / faces.len() as f32;
@@ -448,6 +397,39 @@ enum Moved {
     Turned(ServoRole, f32),
     /// By so much in its parent's frame (m).
     Slid(Vec3),
+}
+
+/// How each node of a tank of `spec` that stands so is moved, by name.
+fn moved(spec: &TankSpec, stance: &Stance) -> impl Fn(&str) -> Option<Moved> {
+    move |name| {
+        if let Some(servo) = spec.servos.get(name) {
+            let angle = stance.servo_deg.get(name).copied().unwrap_or(0.0);
+            return Some(Moved::Turned(servo.role(), angle.to_radians()));
+        }
+        if let Some(&back) = stance.recoil_m.get(name) {
+            return Some(Moved::Slid(BACK * back));
+        }
+        let open = stance.open_blocks.contains(name);
+        let block = spec.blocks().find(|block| open && block.node == name)?;
+        Some(Moved::Slid(block.opens.0))
+    }
+}
+
+/// The pose in the record's frame of every node of the geometry of `kind`, with a tank of it that stands so.
+pub(crate) fn nodes(kind: &Kind, stance: &Stance) -> Vec<Affine3A> {
+    recorded_nodes(kind.body().geometry(), moved(kind.sheet(), stance))
+}
+
+/// [`posed_nodes`] in the record's frame.
+fn recorded_nodes(geometry: &TankGeometry, moved: impl Fn(&str) -> Option<Moved>) -> Vec<Affine3A> {
+    let mut poses = posed_nodes(geometry, moved);
+    if let Some(&hull) = geometry.by_name.get(HULL_NODE) {
+        let hull_from_root = poses[hull].inverse();
+        for pose in &mut poses {
+            *pose = hull_from_root * *pose;
+        }
+    }
+    poses
 }
 
 /// Every node's root-relative pose with each node that `moved` names moved so: the extraction's own

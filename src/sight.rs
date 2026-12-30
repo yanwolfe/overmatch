@@ -388,7 +388,11 @@ mod tests {
             for met in [true, false] {
                 let mut tank = views.app.world_mut().entity_mut(tank);
                 if met {
-                    tank.insert(DrawnAsMet(default()));
+                    tank.insert(DrawnAsMet {
+                        standings: default(),
+                        scope: VisualScope::WORLD_EFFECT,
+                        cut: None,
+                    });
                 } else {
                     tank.remove::<DrawnAsMet>();
                 }

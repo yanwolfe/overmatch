@@ -10,7 +10,7 @@
 //! its sim geometry ([`Kind::crew_face`](crate::kind::Kind::crew_face)), the one place a crew
 //! member's size is stated; no data file authors a face and nothing corrects one. So a potency
 //! belongs to a tank, not to the game: a plan carries its struck tank's ([`Potency::of_tank`],
-//! `Plan::potency`), the look parts its bands at the thresholds the plan hands it, and a plan whose
+//! `Plan::potency`), the volume parts its bands at the thresholds the plan hands it, and a plan whose
 //! tank has no crew station has no potency and draws no field.
 //!
 //! Units: a field's strength `s` in HP points, its record strength in joules times its own
@@ -18,7 +18,7 @@
 //! sim's dose reads; the emission `e = s / Ω` in HP points per steradian, `Ω` the solid angle of
 //! the field's support (a cap, a ring's band or the whole sphere); the intensity `I = e / r²` and
 //! the thresholds in HP points per m²; radii in metres. Nothing here reads a display gain, a level
-//! or a fade: the band is the dose law's, never the look's.
+//! or a fade: the band is the dose law's, never the drawing's.
 
 use std::f32::consts::TAU;
 
@@ -48,8 +48,7 @@ pub enum Band {
 }
 
 impl Band {
-    /// The band's colour, in the field's teal family: the field teal for knockout, the deep teal
-    /// for reduced.
+    /// The band's colour: the field's sand for knockout, the dark one for reduced.
     pub fn colour(self) -> Color {
         match self {
             Band::Reduced => timeline::FIELD_DIM,
@@ -113,7 +112,7 @@ impl Potency {
         }
     }
 
-    /// The lane `pen_cam_look.wesl` parts the bands from: the floor (x) and mid (y) thresholds.
+    /// The lane `pen_cam_fields.wesl` parts the bands from: the floor (x) and mid (y) thresholds.
     pub fn lanes(&self) -> Vec4 {
         Vec4::new(self.floor, self.mid, 0.0, 0.0)
     }
@@ -129,17 +128,17 @@ pub fn solid_angle(half_angle: f32) -> f32 {
 }
 
 /// The intensity `e / r²` (HP points per m²) at distance `r` (m) along a direction of emission
-/// `emission` (HP points per steradian), inside the direction's reach. Test oracle: the look's
-/// shader takes the intensity at runtime (`pen_cam_look.wesl`, `field_at`); the sim's dose is
+/// `emission` (HP points per steradian), inside the direction's reach. Test oracle: the
+/// shader takes the intensity at runtime (`pen_cam_fields.wesl`, `field_at`); the sim's dose is
 /// checked against this (`the_pen_cam_intensity_times_a_face_is_its_dose`).
 #[cfg(test)]
 pub fn intensity(emission: f32, r: f32) -> f32 {
     emission / (r * r)
 }
 
-/// A band's edge as the painting draws it: how far value `x` is past `edge`, `smoothstep` over
+/// A band's edge as the volume draws it: how far value `x` is past `edge`, `smoothstep` over
 /// `width` centred on it (`width` the value's change across a pixel, so the edge is one pixel wide
-/// at every zoom), a hard step where the value does not change. `pen_cam_look.wesl` (`soft_step`)
+/// at every zoom), a hard step where the value does not change. `pen_cam_fields.wesl` (`soft_step`)
 /// evaluates the same at runtime; this test oracle is the curve it mirrors.
 #[cfg(test)]
 pub fn soft_step(edge: f32, width: f32, x: f32) -> f32 {
@@ -163,10 +162,10 @@ mod tests {
     }
 
     /// The bands part at the crew pool and the least dose a full pool shows a lost point at, each
-    /// over the struck tank's crew face as its sim geometry has it, never at the look's own
+    /// over the struck tank's crew face as its sim geometry has it, never at the drawing's own
     /// numbers: fixture 120 and 3.998 HP points per m² over 0.25 m²; a shipped kind's over its own
     /// crew face; and a tank with no crew station has no bands. The band promise relies on it; a
-    /// threshold authored in the look or over a face held in data, a floor dropped to zero, one
+    /// threshold authored in the drawing or over a face held in data, a floor dropped to zero, one
     /// read as half a point, or bands for a tank with no crew station fails here.
     #[test]
     fn the_thresholds_read_the_crew_pool_over_the_tanks_crew_face() {
@@ -192,8 +191,8 @@ mod tests {
 
     /// The game's damage model draws reduced from the floor to mid, knockout from mid up,
     /// and no band below the floor, over a shipped kind's thresholds and the fixture's. The
-    /// bands take the field's two teals, apart in luminance so they part in every colour vision
-    /// type, and neither is on the state scale's red. A dropped
+    /// bands lie apart in luminance, so they part in every colour vision type, and neither has a
+    /// hue, so what a field reached keeps its colours behind it. A dropped
     /// floor, a band boundary off its threshold, or one colour for both bands fails here.
     #[test]
     fn bands_begin_at_the_floor_and_part_at_mid() {
@@ -223,11 +222,11 @@ mod tests {
         assert!(luminance(knockout) > 2.0 * luminance(reduced));
         for colour in [reduced, knockout] {
             let c = LinearRgba::from(colour).to_vec3();
-            assert!(c.z > c.x && c.y > c.x, "{c}");
+            assert!(c.max_element() < 2.0 * c.min_element(), "{c} is a hue");
         }
     }
 
-    /// A band's edge on a painted surface is a smoothstep one pixel wide, centred on the
+    /// A band's edge is a smoothstep one pixel wide, centred on the
     /// threshold: half way at the threshold, nothing a half-width below, whole a half-width above,
     /// monotone between, and a hard step where the value is flat across the pixel. Every zoom
     /// draws the edge crisp and unaliased; a cut (a step function), an edge off its threshold or

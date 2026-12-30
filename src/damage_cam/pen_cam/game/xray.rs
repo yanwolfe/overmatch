@@ -45,7 +45,7 @@ use bevy::window::{CursorOptions, PrimaryWindow};
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
 use super::super::Knobs;
-use super::super::look::{self, LookMaterial};
+use super::super::fields::FieldsMaterial;
 use super::super::material::GlowMaterial;
 use super::super::picture::{PictureDetail, PictureJobs, ViewPictures};
 use super::super::plan::{BoxPlan, Plan};
@@ -281,7 +281,7 @@ struct Built {
 pub(super) struct Stores<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     glows: ResMut<'w, Assets<GlowMaterial>>,
-    looks: ResMut<'w, Assets<LookMaterial>>,
+    volumes: ResMut<'w, Assets<FieldsMaterial>>,
     pictures: ResMut<'w, RecordPictures>,
 }
 
@@ -381,11 +381,10 @@ pub(super) fn drive(
         &mut commands,
         &mut stores.meshes,
         &mut stores.glows,
-        &mut stores.looks,
+        &mut stores.volumes,
         &plan,
         CornerKind::Glass,
         of.hull,
-        None,
         None,
         &round_material,
         (XRayItem, VisualScope::WORLD_EFFECT),
@@ -442,7 +441,7 @@ pub(super) fn animate(
     hulls: Query<&GlobalTransform>,
     tanks: Query<&DrawnAsMet>,
     mut glows: ResMut<Assets<GlowMaterial>>,
-    mut looks: ResMut<Assets<LookMaterial>>,
+    mut fields: ResMut<Assets<FieldsMaterial>>,
     mut lines: Query<
         (
             &LineSeg,
@@ -462,7 +461,7 @@ pub(super) fn animate(
         (With<XRayItem>, Without<LineSeg>, Without<FieldVolume>),
     >,
     mut volumes: Query<
-        (&MeshMaterial3d<LookMaterial>, &mut Visibility),
+        (&MeshMaterial3d<FieldsMaterial>, &mut Visibility),
         (
             With<XRayItem>,
             With<FieldVolume>,
@@ -504,8 +503,7 @@ pub(super) fn animate(
     let built = &*built;
     let hold_from = stage::pace(&built.plan, CornerKind::Glass).hold_from;
     let c = ((time.elapsed_secs_f64() - built.since) as f32).min(hold_from);
-    let playing = Playing::new(&built.plan, CornerKind::Glass, c, knobs.reduce_motion)
-        .drawing(built.pictures.drawn());
+    let playing = Playing::new(&built.plan, c, knobs.reduce_motion).drawing(built.pictures.drawn());
     for (mut pose, mut visibility) in &mut shell {
         match playing.shell() {
             Some(want) => {
@@ -531,13 +529,16 @@ pub(super) fn animate(
     // The fields are drawn once their pictures are written.
     let hull = hulls.get(built.of.hull).ok();
     let prints = hull.and_then(|hull| playing.prints(hull));
-    for (look, mut visibility) in &mut volumes {
-        playing.fields(look, &mut visibility, prints.as_deref(), &mut looks);
+    for (volume, mut visibility) in &mut volumes {
+        playing.fields(volume, &mut visibility, prints.as_deref(), &mut fields);
     }
-    let stands = |b: &BoxPlan| (b.name.clone(), look::standing(b, playing.rise(b)));
-    let met = DrawnAsMet(built.plan.boxes.iter().map(stands).collect());
-    if tanks.get(built.of.tank).ok() != Some(&met) {
-        commands.entity(built.of.tank).insert(met);
+    let standings = playing.standings().collect();
+    if tanks.get(built.of.tank).ok().map(|met| &met.standings) != Some(&standings) {
+        commands.entity(built.of.tank).insert(DrawnAsMet {
+            standings,
+            scope: VisualScope::WORLD_EFFECT,
+            cut: None,
+        });
     }
 }
 
@@ -851,7 +852,7 @@ mod tests {
         lower
     }
 
-    /// Where a live component's fill settles on the state scale: the share of its pool gone, out
+    /// How a live component stands once its fill has settled: the share of its pool gone, out
     /// of action with no point left or its crew member knocked out.
     fn settled(live: &LiveBox) -> Standing {
         let share = if live.max == 0 {
@@ -911,7 +912,7 @@ mod tests {
                 for told in [Some(&record), Some(&rewritten), None] {
                     let plan = plan(told, &live, &shapes);
                     for (b, l) in beside(&plan, &live) {
-                        assert_eq!(look::standing(b, 1.0), settled(l), "{stem} {}", b.name);
+                        assert_eq!(stage::standing(b, 1.0), settled(l), "{stem} {}", b.name);
                         drawn += usize::from(settled(l) != Standing::Whole);
                     }
                 }
@@ -946,13 +947,13 @@ mod tests {
                     b.reached_at, r.reached_at,
                     "{name}: the record's reach time"
                 );
-                let start = look::standing(b, 0.0);
-                assert_eq!(start, look::standing(r, 0.0), "{name}: the record's start");
-                assert_eq!(look::standing(b, 1.0), settled(l), "{name}: the live end");
+                let start = stage::standing(b, 0.0);
+                assert_eq!(start, stage::standing(r, 0.0), "{name}: the record's start");
+                assert_eq!(stage::standing(b, 1.0), settled(l), "{name}: the live end");
                 assert_ne!(start, settled(l), "{name}: nothing rises");
                 let mut last = 0.0;
                 for rise in rises() {
-                    let fill = look::standing(b, rise).fill();
+                    let fill = stage::standing(b, rise).fill();
                     assert!(fill >= last, "{name}: falls at {rise}");
                     last = fill;
                 }
@@ -982,7 +983,7 @@ mod tests {
             for (b, l) in beside(&plan, &live) {
                 for rise in rises() {
                     assert_eq!(
-                        look::standing(b, rise),
+                        stage::standing(b, rise),
                         settled(l),
                         "{stem} {} at {rise}",
                         b.name
@@ -1034,7 +1035,7 @@ mod tests {
                     );
                     assert_eq!(b.reached_at, None, "{name}: reached");
                     for rise in rises() {
-                        assert_eq!(look::standing(b, rise), settled(l), "{name} at {rise}");
+                        assert_eq!(stage::standing(b, rise), settled(l), "{name} at {rise}");
                     }
                     held[case] += 1;
                 }

@@ -82,7 +82,8 @@
         hatch_share: (0.3, Taste("damage model: the charcoal shows between the lines of the hatch")),
         crew_pale: ("#C9D8D0", Taste("damage model: a crew member's green pales to this as HP go, which a dark hull does not hide")),
         crew_pale_from: (0.25, Taste("damage model: the first lost HP show at a glance")),
-        crew_out: ("#2C2F32", Taste("damage model: a crew member out of action, no green left")),
+        crew_out: ("#70767A", Taste("damage model: a crew member out of action, no green left; light enough for the corner picture's dark ground, darker than the pale of few HP")),
+        fields_keep: (0.3, Taste("damage model: once a hit has played, how much of its colour a field keeps, so thin that what it reached shows through")),
     ),
     moving: (
         hatches_per_s: (1.3, Taste("moving parts: a hatch opens in under a second, slow enough to follow")),
