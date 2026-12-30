@@ -1515,10 +1515,7 @@ pub(super) mod tests {
     /// (`I = e / r²`, `e` its emission from its recorded strength, [`Potency::emission`]) falls to
     /// the floor band, or not past the record where it is under the floor there; the casters run
     /// at least that far. A field whose every fragment ended at its origin is the record-wins case
-    /// and is skipped here (`a_field_the_record_stops_at_its_origin_draws_nothing`). A fragment that
-    /// ended nearer its origin than the near plane ([`near_along`]) is left out: the pictures cannot
-    /// see the face that stopped it and may draw a cone there the record never threw, a fault (#617)
-    /// this test does not hold. Casters other
+    /// and is skipped here (`a_field_the_record_stops_at_its_origin_draws_nothing`). Casters other
     /// than the record's hard bodies (crew stations cast as hard bodies stop the fields that run
     /// through them), a stopped direction drawn on, an unstopped one ended at the record, a reach
     /// off the field's own floor, or a horizon that ends a drawing fail here. This holds the mirror
@@ -1551,9 +1548,6 @@ pub(super) mod tests {
                 let mut ended = 0;
                 for ((fragment, d, recorded), ray) in left.zip(&cone.rays) {
                     ended += 1;
-                    if recorded < near_along(cone.axis, d) {
-                        continue;
-                    }
                     let got = casters.reach(origin, cone.axis, d);
                     let at = format!("{name} field {k} along {d}: {got} m, {recorded} recorded");
                     if (got - recorded).abs() <= 1e-4 {

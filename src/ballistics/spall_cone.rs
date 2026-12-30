@@ -1087,7 +1087,7 @@ mod tests {
                 let source = super::super::walk::SpallSource {
                     t: 0.0,
                     position: Vec3::ZERO,
-                    face: None,
+                    beyond: super::super::walk::Beyond::Air(Vec3::ZERO),
                     direction: Vec3::ZERO,
                     exited: Vec::new(),
                     plate_met: 0.0,

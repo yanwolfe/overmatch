@@ -1898,7 +1898,7 @@ fn two_subquantum_fields_reach_one_pool_unit_together() {
                 let source = SpallSource {
                     t: 0.0,
                     position: Vec3::ZERO,
-                    face: None,
+                    beyond: walk::Beyond::Air(Vec3::NEG_Y),
                     direction: Vec3::NEG_Y,
                     exited: Vec::new(),
                     plate_met: 0.0,
@@ -2078,7 +2078,7 @@ fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
     let source = SpallSource {
         t: 0.0,
         position: turn * origin,
-        face: None,
+        beyond: walk::Beyond::Air(turn * Vec3::X),
         direction: turn * Vec3::X,
         exited: vec![tank.floor],
         plate_met: 0.0,

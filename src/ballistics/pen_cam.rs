@@ -975,6 +975,50 @@ fn a_box_behind_a_perforated_plate_is_dosed_by_line_and_cone() {
     assert!(!report.spall.is_empty(), "the plate's exit throws a cone");
 }
 
+/// The game's damage model: where two bodies touch, the harder one's exit throws one cone, and every
+/// fragment of it starts in the body beyond and doses it, wherever rounding puts the two faces and
+/// the line. A fragment that has to find that face by a cast passes the body when the last bit falls
+/// the other way, and reaches what lies behind it. Fixture: a tilted plate against a tilted box, at
+/// the map's origin and far from it, and lines a few of the smallest steps apart.
+#[test]
+fn every_fragment_at_a_seam_starts_in_the_body_beyond() {
+    const DEEP: f32 = 0.4;
+    let turn = Quat::from_rotation_y(0.3) * Quat::from_rotation_x(0.4);
+    for at in [Vec3::ZERO, Vec3::new(300.0, 0.0, 200.0)] {
+        let volumes = [
+            ("plate", THIN, 0.0, Kind::Main),
+            ("beyond", DEEP, -0.5 * (THIN + DEEP), Kind::Box(100_000)),
+        ]
+        .map(|(name, thickness, z, kind)| {
+            let center = at + Vec3::Y * 2.0 + turn * Vec3::Z * z;
+            let volume = (name, Vec3::new(FACE, FACE, thickness), center, kind);
+            (volume, 0, turn)
+        });
+        for step in 0..16 {
+            let from = at + LINE_FROM;
+            let from = Vec3::new(
+                f32::from_bits(from.x.to_bits() + step),
+                f32::from_bits(from.y.to_bits() + step),
+                from.z,
+            );
+            let report = fixture_shot_at(&volumes, from, Vec3::NEG_Z, 0);
+            let [seam, _out] = report.spall.as_slice() else {
+                panic!(
+                    "{at} step {step}: {} cones, not the seam's and the box's",
+                    report.spall.len()
+                );
+            };
+            for fragment in &seam.fragments {
+                assert_eq!(fragment.end, seam.origin, "{at} step {step}");
+                let [hit] = fragment.hits.as_slice() else {
+                    panic!("{at} step {step}: {:?}", fragment.hits);
+                };
+                assert_eq!(hit.volume, "beyond", "{at} step {step}");
+            }
+        }
+    }
+}
+
 /// The game's damage model: retained line work and returning debris are separate energy.
 /// A hollow HP-bearing body receives its own near wall's cone at the far wall, while a direction
 /// still leaving the near wall never enters it. Every hollow component and the record's field

@@ -489,7 +489,7 @@ its **field descriptor** (a law id and one `f32`) in the shot record and on the 
 client rebuilds every direction and weight from it (`src/damage_cam/wire.rs`); a ratio below 1, a
 field over the whole sphere, is the same law's closed form, which no shipped field reaches (a plate
 exit's `λ` is at least 1, and every burst is a ring, §5a). The on-axis weight is half the centre weight `(1 + 3λ²)(1 − cos α)`: through RHA (26.2°) the axis
-direction carries about `0.84 S` and the outermost of 64 about `0.05 S`, so an on-axis box takes
+direction carries about `0.83 S` and the outermost of 32 about `0.08 S`, so an on-axis box takes
 about 1.7× what an even profile gave it, one near the rim a graze, one at an average spot the same
 (DERIVED). The even/linear dial (playtest fork F6) retired with it.
 
@@ -502,9 +502,8 @@ of its own), `d_exit`. ENGINEERING ASSUMPTION with MEASURED support (Verolme 199
 golden-angle azimuth, each standing for `1/N` of the cone. Direction `k` carries `s_k = S·f_k`, its
 weight `f_k = (N/2)[F(e_{k+1}) − F(e_k)]` its stratum's exact share of the emission between the
 stratum's edges `e_j = 1 − (1 − cos α) j / N`, so the emitted total `(1/N) Σ s_k` telescopes to
-`S/2` at every `N`: `N` is resolution, never balance. Shipped `N` = 64 (owner, 2026-10-17), the
-throw's cost against its resolution (one throw MEASURED at each count in
-`assets/ballistics/spall_cone.ron`'s provenance). The azimuths are generated once with `libm`; a
+`S/2` at every `N`: `N` is resolution, never balance. Shipped `N` = 32 (owner, 2026-11-10), the
+throw's cost against its resolution (`assets/ballistics/spall_cone.ron`). The azimuths are generated once with `libm`; a
 cone's `μ_k`, `sin θ_k` and `f_k` are built from its `λ` with IEEE arithmetic and `sqrt` alone, so
 their bits match on every shipped target and a decoder rebuilds them from the descriptor.
 
@@ -543,6 +542,13 @@ volume along it is present in order, nested and overlapping ones included. No nu
 ray: the volumes the exit leaves are recognised by identity, so a direction starting inside one of
 them has not entered it and is neither stopped nor dosed by it there. A direction that starts inside
 any other volume has entered it at the throw point.
+
+**A step into another body** is not walked. The round's own line says what its exit opens into
+(`walk::Beyond`), and nothing flies into softer matter in contact: the debris is in it. That body
+takes the whole cone, a hard box as its dose, armour without one, a construction as the energy at
+that point; every recorded direction ends where it is thrown. A cast from there would find the
+body's face at distance zero, or pass it, by the last rounding bit. A shot's record shows a step
+only where it doses a box. The contact is coarser than touch: a welded gap (§13.4) is one.
 
 **Dose.** A box's dose from one cone is `D_b = (1/N) Σ s_i` over the directions that dose it — a
 hard box those stopped in it, a witness every one entering it short of its stop — each direction
@@ -1823,8 +1829,8 @@ Everything on the wishlist emerges with no class rules:
 - Crew pressed against an inner wall: the steel backface is a body exit into air as far as the
   field is concerned, and the cone it throws doses the crewman leaning on it (§6).
 - Buried steel faces (overlapped plates) are no exits — no seam spall, no seam VFX.
-- A small drop into other steel (RHA→cast) throws a cone the material behind absorbs in
-  millimetres — self-correcting, no suppression rule needed.
+- A small drop into other steel (RHA→cast) throws a cone the material behind absorbs where it is
+  thrown (§5, **A step into another body**) — self-correcting, no suppression rule needed.
 
 ### 13.3 Surface-law amendment — factor-weighted thickness (required for classlessness)
 

@@ -1151,7 +1151,9 @@ fn different_stacks_on_different_samples_carry_per_boundary_coverage() {
         .exits
         .iter()
         .find(|exit| {
-            exit.members.iter().all(|member| member.face.is_none())
+            exit.members
+                .iter()
+                .all(|member| member.beyond.face().is_none())
                 && exit
                     .members
                     .iter()
@@ -1737,7 +1739,10 @@ fn exits_before_a_stop_throw_and_the_stopped_body_throws_nothing() {
     assert!(matches!(plan.outcome, Outcome::Embedded { .. }));
     assert_eq!(plan.spall.len(), 1, "{:?}", plan.spall);
     let source = &plan.spall[0];
-    assert!(source.face.is_none(), "an internal step has no face");
+    assert!(
+        source.beyond.face().is_none(),
+        "an internal step has no face"
+    );
     // DERIVED: 20 mm head-on at 1000 per metre.
     assert!(
         (source.plate_met - 20.0).abs() < 0.05,
@@ -1776,11 +1781,11 @@ fn each_source_carries_its_exit_speed_and_the_last_is_the_residual() {
     let (_, state) = solid(AP_88_CAPABILITY);
     assert!(plate.exit_speed > crew.exit_speed && plate.exit_speed < state.speed as f32);
     assert_eq!(crew.exit_speed, plan.state.speed as f32);
-    assert!(plate.face.is_none() && crew.face.is_some());
+    assert!(plate.beyond.face().is_none() && crew.beyond.face().is_some());
     // DERIVED: 100 mm at 1000 per metre, then 300 mm at 10 per metre.
     assert!((plate.plate_met - 100.0).abs() < 0.1, "{}", plate.plate_met);
     assert!((crew.plate_met - 3.0).abs() < 0.01, "{}", crew.plate_met);
-    let face = crew.face.unwrap();
+    let face = crew.beyond.face().unwrap();
     assert!(
         face.dot(crew.direction) > 0.0,
         "a genuine exit's face normal points out of the body, along the round"
@@ -1865,7 +1870,10 @@ fn equal_factor_plates_in_contact_throw_one_cone_with_the_summed_plate_met() {
     let [cone] = split.as_slice() else {
         panic!("one cone: {split:?}");
     };
-    assert!(cone.face.is_some(), "the far face is a genuine exit");
+    assert!(
+        cone.beyond.face().is_some(),
+        "the far face is a genuine exit"
+    );
 
     for (vol, substance) in [(1, rha), (2, probe)] {
         let single = substance_table(&[(vol, substance, 1000.0)]);
@@ -2026,7 +2034,7 @@ fn only_a_softer_step_throws() {
     let [steel, crew] = hard_equal.as_slice() else {
         panic!("two cones: {hard_equal:?}");
     };
-    assert!(steel.face.is_none() && crew.face.is_some());
+    assert!(steel.beyond.face().is_none() && crew.beyond.face().is_some());
     assert!(steel.exit_speed > crew.exit_speed && steel.exit_speed < entry);
     // DERIVED: 100 mm at 1000 per metre, then 300 mm at 10 per metre.
     assert!((steel.plate_met - 100.0).abs() < 0.1, "{}", steel.plate_met);
@@ -2043,7 +2051,7 @@ fn only_a_softer_step_throws() {
     let [cone] = soft_hard.as_slice() else {
         panic!("one cone: {soft_hard:?}");
     };
-    assert!(cone.face.is_some());
+    assert!(cone.beyond.face().is_some());
     // DERIVED: 50 mm at 900 per metre plus 50 mm at 1000 per metre.
     assert!((cone.plate_met - 95.0).abs() < 0.1, "{}", cone.plate_met);
 
@@ -2059,7 +2067,7 @@ fn only_a_softer_step_throws() {
     let [first, last] = dip.as_slice() else {
         panic!("two cones: {dip:?}");
     };
-    assert!(first.face.is_none() && last.face.is_some());
+    assert!(first.beyond.face().is_none() && last.beyond.face().is_some());
     assert!(first.exit_speed > last.exit_speed && first.exit_speed < entry);
     // DERIVED: 50 mm at 1000 per metre; then 50 mm at 900 plus 50 mm at 1000.
     assert!((first.plate_met - 50.0).abs() < 0.1, "{}", first.plate_met);

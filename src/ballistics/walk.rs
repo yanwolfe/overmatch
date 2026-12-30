@@ -1888,6 +1888,34 @@ pub struct DiscCorridor {
     pub samples: Vec<SampleCorridor>,
 }
 
+/// What lies past a body's exit, and so what its debris is thrown into.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Beyond {
+    /// Air, past a face with this outward normal.
+    Air(Vec3),
+    /// Softer matter in contact, or welded (§13.4): the volumes of the layer stepped into, in
+    /// entity order. Nothing flies there: the debris is in them.
+    Body(Vec<Entity>),
+}
+
+impl Beyond {
+    /// The outward normal of a face left into air.
+    pub fn face(&self) -> Option<Vec3> {
+        match self {
+            Self::Air(normal) => Some(*normal),
+            Self::Body(_) => None,
+        }
+    }
+
+    /// The volumes stepped into, `None` into air: what two exits must share to throw one cone.
+    fn entered(&self) -> Option<&[Entity]> {
+        match self {
+            Self::Air(_) => None,
+            Self::Body(volumes) => Some(volumes),
+        }
+    }
+}
+
 /// One sample's part in a [`BodyExit`]: the body's extent along that sample's ray.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExitMember {
@@ -1898,11 +1926,10 @@ pub struct ExitMember {
     pub end: f64,
     /// Corridor-relative position of `end` on this sample's ray.
     pub position: Vec3,
-    /// The rear face's outward normal at a genuine exit (material to air); `None` at an internal
-    /// step (material to softer material), which has no face of its own.
-    pub face: Option<Vec3>,
+    /// What this sample's exit leaves the body into.
+    pub beyond: Beyond,
     /// The volumes this sample's exit leaves, in entity order: present in the body's last layer on
-    /// this ray and absent from the next (every one of them at a genuine exit).
+    /// this ray and absent from the next (every one of them into air).
     pub exited: Vec<Entity>,
     /// The factor of the body's last layer on this ray, the one the exit leaves: the body's highest,
     /// since a body never steps down in factor.
@@ -1919,10 +1946,11 @@ pub struct ExitMember {
 /// — the next layer has a lower factor, or the run ends in air — and the next body starts there. A
 /// step to an equal or higher factor continues the body, whatever the substances: plates of equal
 /// factor in contact are one body, and a body's plate met covers everything since the run began or
-/// the last exit. Members are grouped by the substances of the body (every substance crossed in
-/// it), by whether the exit is genuine, and by their ordinal among such exits on their own ray;
+/// the last exit. Members are grouped by the hardest substance of the layer they leave, by the
+/// volumes they step into ([`Beyond`]), and by their ordinal among such exits on their own ray;
 /// longitudinal position cannot be the key, since on an oblique slab the ring's exits are spread by
-/// `r·tan(incidence)` yet are one face.
+/// `r·tan(incidence)` yet are one face. The ordinal names no wall: a line that misses a wall the
+/// others meet is grouped with the wrong one (#617, design doc §5, "What throws one cone").
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyExit {
     /// The contributing samples, in sample order.
@@ -1937,8 +1965,9 @@ pub struct SpallSource {
     pub t: f64,
     /// Mean position of the reached members' exits (corridor-relative from [`finish`]).
     pub position: Vec3,
-    /// Mean outward rear-face normal at a genuine exit; `None` at an internal step.
-    pub face: Option<Vec3>,
+    /// What the cone is thrown into: air, by the reached members' mean normal, or the body stepped
+    /// into.
+    pub beyond: Beyond,
     /// The round's unit direction of travel through the crossing.
     pub direction: Vec3,
     /// The volumes the reached members' exits leave ([`ExitMember::exited`]), in entity order: the
@@ -2783,15 +2812,14 @@ fn entity_shares(
         .collect()
 }
 
-/// The debris ratio of a layer of `present` volumes: its hardest presence's, the greatest on a tie
-/// of factors (a total order on `(factor, ratio)`, so the answer does not hang on volume order);
-/// zero for an empty layer.
-fn debris_ratio(present: &[Presence]) -> f32 {
-    present
-        .iter()
-        .map(|presence| (presence.material.factor, presence.material.debris_ratio))
-        .max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
-        .map_or(0.0, |(_, ratio)| ratio)
+/// The hardest material of a layer of `present` volumes, the greatest debris ratio on a tie of
+/// factors; `None` for an empty layer.
+fn hardest(present: &[Presence]) -> Option<VolumeMaterial> {
+    let key = |material: &VolumeMaterial| (material.factor, material.debris_ratio);
+    (present.iter().map(|presence| presence.material)).max_by(|a, b| {
+        let ((fa, ra), (fb, rb)) = (key(a), key(b));
+        fa.total_cmp(&fb).then(ra.total_cmp(&rb))
+    })
 }
 
 /// The body exits of one crossing, per sample, then grouped over the disc ([`BodyExit`]) and
@@ -2801,34 +2829,33 @@ fn body_exits(
     walks: &[RayWalk],
     by_sample: &BTreeMap<usize, Vec<usize>>,
 ) -> (Vec<BodyExit>, usize) {
-    let mut exit_groups: BTreeMap<(Vec<SubstanceId>, bool, usize), Vec<ExitMember>> =
-        BTreeMap::new();
+    type Kind = (SubstanceId, Option<Vec<Entity>>);
+    let mut exit_groups: BTreeMap<(Kind, usize), Vec<ExitMember>> = BTreeMap::new();
     let mut exit_covered = 0usize;
     for (&sample, runs) in by_sample {
         let base = rays.origin + rays.offsets[sample];
-        let mut ordinals: BTreeMap<(Vec<SubstanceId>, bool), usize> = BTreeMap::new();
-        let mut member = |substances: Vec<SubstanceId>,
-                          (rear_factor, debris_ratio): (f32, f32),
+        let mut ordinals: BTreeMap<Kind, usize> = BTreeMap::new();
+        let mut member = |rear: VolumeMaterial,
                           start: f64,
                           end: f64,
-                          face: Option<Vec3>,
+                          beyond: Beyond,
                           mut exited: Vec<Entity>| {
-            let genuine = face.is_some();
-            let ordinal = ordinals.entry((substances.clone(), genuine)).or_insert(0);
+            let kind = (rear.substance, beyond.entered().map(<[Entity]>::to_vec));
+            let ordinal = ordinals.entry(kind.clone()).or_insert(0);
             exited.sort();
             exited.dedup();
             exit_groups
-                .entry((substances, genuine, *ordinal))
+                .entry((kind, *ordinal))
                 .or_default()
                 .push(ExitMember {
                     sample,
                     start,
                     end,
                     position: base + rays.axis * end as f32,
-                    face,
+                    beyond,
                     exited,
-                    rear_factor,
-                    debris_ratio,
+                    rear_factor: rear.factor,
+                    debris_ratio: rear.debris_ratio,
                 });
             *ordinal += 1;
         };
@@ -2842,45 +2869,35 @@ fn body_exits(
             {
                 saw_exit = true;
             }
-            // (substances so far, factor and debris ratio of its latest layer, start, end, volumes
-            // of its latest layer) of the body the sample is in. A layer resisting at least as
-            // much as the one before it continues the body.
-            type Body = (Vec<SubstanceId>, (f32, f32), f64, f64, Vec<Entity>);
+            // (hardest material of its latest layer, start, end, volumes of its latest layer) of
+            // the body the sample is in. A layer resisting at least as much as the one before it
+            // continues the body.
+            type Body = (VolumeMaterial, f64, f64, Vec<Entity>);
             let mut body: Option<Body> = None;
             for layer in layers_over(&walks[sample].layers, extent.start, extent.end) {
                 let (from, to) = (layer.start.max(extent.start), layer.end.min(extent.end));
-                if layer.present.is_empty() || to <= from {
-                    continue;
-                }
-                let substances = layer.substances();
-                let factor = layer
-                    .present
-                    .iter()
-                    .fold(0.0f32, |most, presence| most.max(presence.material.factor));
-                let rear = (factor, debris_ratio(&layer.present));
+                let Some(rear) = hardest(&layer.present).filter(|_| from < to) else {
+                    continue; // A welded void, or a layer outside this run.
+                };
                 let volumes: Vec<Entity> = layer.present.iter().map(|p| p.volume).collect();
                 body = Some(match body.take() {
-                    Some((held, before, start, end, last)) if factor < before.0 => {
+                    Some((before, start, end, last)) if rear.factor < before.factor => {
                         let left = last
                             .into_iter()
                             .filter(|volume| !volumes.contains(volume))
                             .collect();
-                        member(held, before, start, end, None, left);
-                        (substances, rear, from, to, volumes)
+                        let beyond = Beyond::Body(volumes.clone());
+                        member(before, start, end, beyond, left);
+                        (rear, from, to, volumes)
                     }
-                    Some((mut held, _, start, _, _)) => {
-                        held.extend(substances);
-                        held.sort();
-                        held.dedup();
-                        (held, rear, start, to, volumes)
-                    }
-                    None => (substances, rear, from, to, volumes),
+                    Some((_, start, _, _)) => (rear, start, to, volumes),
+                    None => (rear, from, to, volumes),
                 });
             }
-            if let Some((held, rear, start, end, last)) = body
-                && rear.0 > 0.0
+            if let Some((rear, start, end, last)) = body
+                && rear.factor > 0.0
             {
-                member(held, rear, start, end, Some(extent.exit_normal), last);
+                member(rear, start, end, Beyond::Air(extent.exit_normal), last);
             }
         }
         if saw_exit {
@@ -3637,12 +3654,11 @@ fn spall_sources<M: Mechanism>(
             .map(|stretch| stretch.after)
             .expect("the game's damage-model reached body exit belongs to an advanced stretch");
         let count = reached.len();
-        let faces: Vec<Vec3> = reached.iter().filter_map(|m| m.face).collect();
-        let face = match faces.as_slice() {
-            [] => None,
+        let faces: Vec<Vec3> = reached.iter().filter_map(|m| m.beyond.face()).collect();
+        let beyond = match faces.as_slice() {
             // One face IS the mean; normalising a unit vector would perturb its low bits.
-            [one] => Some(*one),
-            several => Some(unit_or_zero(several.iter().copied().sum())),
+            [] | [_] => reached[0].beyond.clone(),
+            several => Beyond::Air(unit_or_zero(several.iter().copied().sum())),
         };
         let exited: BTreeSet<Entity> = reached
             .iter()
@@ -3651,7 +3667,7 @@ fn spall_sources<M: Mechanism>(
         let source = SpallSource {
             t: reached.iter().map(|m| m.end).sum::<f64>() / count as f64,
             position: reached.iter().map(|m| m.position).sum::<Vec3>() / count as f32,
-            face,
+            beyond,
             direction,
             exited: exited.into_iter().collect(),
             plate_met: plate_met as f32,
