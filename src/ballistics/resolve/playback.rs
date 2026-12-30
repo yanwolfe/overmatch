@@ -66,6 +66,9 @@ pub(crate) struct Playback {
     /// The face that arms the round at this crossing's end and bursts it there.
     pub(crate) burst_on: Option<super::super::BurstFace>,
     frames: Vec<(Entity, crate::damage_cam::record::HullFrame)>,
+    /// How many directions the shot's debris has flown in once this crossing is played: where the
+    /// next one's go on.
+    pub(crate) thrown: u32,
 }
 
 impl Crossing {
@@ -248,7 +251,7 @@ impl Playback {
         context: &ResolveContext<'_, '_, '_>,
         admit: &dyn Fn(Entity) -> bool,
         wound: f32,
-        thrown: u32,
+        mut thrown: u32,
         is_box: &dyn Fn(Entity) -> bool,
     ) -> Self {
         let outgoing_body = flying.after(&decision, round.body());
@@ -317,6 +320,7 @@ impl Playback {
                     .effects
                     .push((moment, Effect::Cone { cone, doses }));
             }
+            thrown = throws.thrown;
         }
         let (witnesses, incoming) =
             super::super::wound::line(context, admit, crossing.decision.legs(), wound)
@@ -379,6 +383,7 @@ impl Playback {
             burst: false,
             burst_on: None,
             frames: context.world.hull_frames(),
+            thrown,
         }
     }
 

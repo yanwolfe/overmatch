@@ -22,7 +22,7 @@
 //! the logged path, plate classes come from the volumes' components, the round's end is the last
 //! crossing, bounce or burst the log has on the struck tank, and every dose is one the march
 //! recorded. The outcome is the struck tank's alone: first contact, plates, bounces, the burst, the
-//! fields and their fragments' hits are read only off marks and volumes the tank owns, and the path
+//! exits and the burst's field are read only off marks and volumes the tank owns, and the path
 //! stops one leg past the struck tank's last mark. No component geometry is read: the record names
 //! each component, and its shape stays the tank asset's.
 //!
@@ -637,7 +637,7 @@ fn timeline(
                 // tank's volume may precede inside the crossing.
                 if index == first_touch
                     && let Some(share) = share_of(world, mark, struck.tank)
-                    && share.entry.distance(*entrance) > 1.0e-6
+                    && share.entry.distance(*entrance) > super::MERGED_M
                 {
                     contact = legs.len();
                     legs.push((flown(share.entry), *speed_in, index));
@@ -1278,9 +1278,9 @@ fn components(
 /// deposit that emptied it: a shell that burst cooked off, any other is lost. `line` and `field`
 /// list the encounter's deposits, `entered` the `(volume, t, point, mark)` where the line reached a
 /// component (WORLD). The pool units lost and the emptying are the shot's own settles from the
-/// encounter's first mark on ([`ShotDose::settles`]). A mark's deposits, its line and its cones,
-/// all land before its one settle, so within a mark the pool has no order; the emptying deposit is
-/// the first, in path time, whose running total reaches what the box held at the mark.
+/// encounter's first mark on ([`ShotDose::settles`]). A mark settles its line and each of its cones
+/// as they are thrown, not as they arrive; the emptying deposit is the first, in the order they
+/// arrive, whose running total reaches what the mark took of the pool.
 fn outcomes(
     world: &World,
     struck: &StruckTank,
@@ -1323,26 +1323,32 @@ fn outcomes(
             field_at,
         });
         let emptying = dose.and_then(|dose| {
-            dose.settles(*entity)
+            let settles = dose.settles(*entity);
+            let mark = settles
                 .iter()
-                .find(|settle| settle.mark >= struck.from && settle.emptied())
+                .find(|settle| settle.mark >= struck.from && settle.emptied())?
+                .mark;
+            let mut settles = settles.iter().filter(|settle| settle.mark == mark);
+            let first = settles.next()?;
+            let taken = first.lost + settles.map(|settle| settle.lost).sum::<u32>();
+            Some((mark, first.units_before, taken))
         });
-        if let Some(emptying) = emptying {
+        if let Some((emptied_at, units_before, taken)) = emptying {
             // Each deposit in the units the shot's tally took it in.
             let mut landed: Vec<(u64, f32, usize)> = from_line
                 .into_iter()
                 .chain(from_field)
                 .map(|(_, units, t, mark)| (units, t, mark))
-                .filter(|&(.., mark)| mark == emptying.mark)
+                .filter(|&(.., mark)| mark == emptied_at)
                 .collect();
             landed.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let taken_before = pool_units_of(emptying.units_before);
-            let mut total = emptying.units_before;
+            let taken_before = pool_units_of(units_before);
+            let mut total = units_before;
             let t = landed
                 .iter()
                 .find(|(units, ..)| {
                     total += units;
-                    pool_units_of(total) - taken_before >= emptying.held
+                    pool_units_of(total) - taken_before >= taken
                 })
                 .or(landed.last())
                 .map_or(0.0, |&(_, t, _)| t);

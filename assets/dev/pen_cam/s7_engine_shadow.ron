@@ -263,10 +263,10 @@
         (
             volume: "Engine",
             line: 292.65057,
-            field: 214.79141,
+            field: 217.06255,
             taken: 336000,
             entered: Some((0.3000002, 1.4988661, 2.416)),
-            field_at: Some(0.00088024087),
+            field_at: Some(0.0008784886),
         ),
     ],
     consequences: [

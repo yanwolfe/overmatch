@@ -12,7 +12,7 @@
     shots: [
         (
             name: "s1_through_crew",
-            shows: "an 88 through the front plate beside the driver's visor: a spall cone into the compartment lights the crew at different doses and empties the HP pool of one stowed shell and leaves ten reduced, and the round goes on through the engine bulkhead and stops in the engine",
+            shows: "an 88 through the front plate beside the driver's visor: a spall cone into the compartment lights the crew at different doses and empties the HP pool of one stowed shell and leaves sixteen reduced, and the round goes on through the engine bulkhead and stops in the engine",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (-1.907, 2.272, -6.366),
@@ -52,7 +52,7 @@
         ),
         (
             name: "s5_oblique_through",
-            shows: "an 88 through the hull side at 30 degrees continues without a skid into the shells racked behind it: it empties the HP pools of ten and stops in another; the loader station is left reduced (4.8 of 30 HP taken) and the commander station takes a trace of a dose (0.6 of 30 HP)",
+            shows: "an 88 through the hull side at 30 degrees continues without a skid into the shells racked behind it: it empties the HP pools of ten and stops in another; the loader and gunner stations are left reduced (2.5 of 30 HP taken each) and the commander station takes a trace of a dose (0.1 of 30 HP)",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (-4.0, 1.5, -1.68),
@@ -97,7 +97,7 @@
         ),
         (
             name: "s9_breech_and_loader",
-            shows: "the turret traversed 30 degrees: an 88 through its side stops in the breech and knocks it out (142 of 142 HP taken), with the gunner station (30 of 30 HP taken); it leaves the loader station (27.8 of 30 HP taken) and five stowed shells reduced",
+            shows: "the turret traversed 30 degrees: an 88 through its side stops in the breech and knocks it out (142 of 142 HP taken), with the gunner and loader stations (30 of 30 HP taken each); it leaves the commander station (2.3 of 30 HP taken) and eleven stowed shells reduced",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (-4.0, 2.15, 0.05),
@@ -124,7 +124,7 @@
         ),
         (
             name: "s12_apcr_through_crew",
-            shows: "s1's line with the sub-calibre round: it flies whole, meets the plate as its core and goes on past the driver station into the engine; the driver, the gunner, three stowed shells and the engine are left reduced",
+            shows: "s1's line with the sub-calibre round: it flies whole, meets the plate as its core and goes on past the driver station into the engine; the driver, the gunner, the commander, the loader, four stowed shells and the engine are left reduced",
             weapon: "MainGun",
             round: "88mm_APCR",
             from: (-1.907, 2.272, -6.366),
@@ -160,7 +160,7 @@
         ),
         (
             name: "s17_open_breech",
-            shows: "The game's damage model: an 88 from behind through the turret's rear, along the gun: no shell lies in it, so the breech block is down; the round goes over it, stops in the breech past it and knocks it out (142 of 142 HP taken); its cone empties the gunner station's HP pool and leaves the four other crew stations and the transmission reduced",
+            shows: "The game's damage model: an 88 from behind through the turret's rear, along the gun: no shell lies in it, so the breech block is down; the round goes over it, stops in the breech past it and knocks it out (142 of 142 HP taken); its cone leaves the gunner station (27.3 of 30 HP taken), the four other crew stations and the transmission reduced",
             weapon: "MainGun",
             round: "88mm_AP",
             from: (0.052, 3.2, 6.0),

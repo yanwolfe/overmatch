@@ -507,12 +507,13 @@ of its own), `d_exit`. ENGINEERING ASSUMPTION with MEASURED support (Verolme 199
 **Sampling a cone.** Directions follow the energy, never the line: each is one piece of the ball's
 debris, its velocity `λ` forward plus a point of the unit ball, the next of one even sequence that
 runs through the shot, so any run of them, whichever exits threw them, spreads as the law does. An
-exit throws the fewest that keep each within half the smaller of the two pools every tank shares
-(`most_of_a_pool`, `spall_cone::ConeLaw`), 5 HP today, and one at least; all of one exit carry the
+exit throws the fewest that keep each within a quarter of the smaller of the two pools every tank shares
+(`most_of_a_pool`, `spall_cone::ConeLaw`), 2.5 HP today, and one at least; all of one exit carry the
 same. So no direction empties a crew station's pool alone, and a round casts about as many as its
 energy buys, whatever it crosses. That light exits throw one direction each does not bunch them: against
-forty times as many directions, over the 10,413 aims of a grid round both tanks that hit, a crew station's dose is within 3.7 HP rms
-without a burst and 4.8 with one, where cones of 32 strata a wall stood 3.2 and 9.3 off (MEASURED).
+a cast of 0.125 HP a direction, over the 10,413 aims of a grid round both tanks that hit, a crew
+station's dose is within 2.5 HP rms without a burst and 3.4 with one, where cones of 32 strata a
+wall stood 3.2 and 9.3 off (MEASURED).
 
 **Sampling a ring.** A burst throws `N` directions in equal-solid-angle strata of its band, for a cap
 `μ_k = cos θ_k = 1 − (1 − cos α)(k + ½)/N`, golden-angle azimuth, each standing for `1/N` of the field. Direction `k` carries `s_k = S·f_k`, its
@@ -573,10 +574,11 @@ empties is lost then. No direction of a cone is recorded: its doses say what it 
 draws the law.
 
 **The picture's fold.** A line's cone is a thirteenth of what a plate throws, so the picture draws
-neighbours as one (`plan::folded`): the two groups of exits whose middles lie nearest join, first until
-none lie within a calibre of each other, then until as many are left as the view draws beside a
-burst's field. Each group is drawn from its member nearest its middle, so where a line of the round
-left something, with the energy of all. A wrong join costs a picture, never a dose.
+neighbours as one (`plan::folded`): the two groups of exits whose middles lie nearest join, first
+those within a calibre of each other that no hard body parts (one the debris of either enters on
+the straight way to the other), then any, until as many are left as the view draws beside a burst's
+field. Each group is drawn from its member nearest its middle, so where a line of the round left
+something, with the energy of all. A wrong join costs a picture, never a dose.
 
 **Dose.** A box's dose from one cone is `D_b = (1/N) Σ s_i` over the directions that dose it — a
 hard box those stopped in it, a witness every one entering it short of its stop — each direction
@@ -951,7 +953,7 @@ field record (absent only when the field carries no energy).
 The path runs on with the nose piece's line
 to its own end, its open air timed at the carried speed. A struck tank's record stays open while a
 fuze that tank armed runs, so a burst past its last body lands in it. The wire round-trips the
-burst; its 64 directions add about 0.3 KB to a message (MEASURED, `src/damage_cam/wire.rs`). The pen
+burst; its 64 directions add 0.17 KB to a message (MEASURED, `src/damage_cam/wire.rs`). The pen
 cam draws the burst field as it draws a plate cone (`src/damage_cam/pen_cam/picture.rs`): thrown
 when the shell's nose reaches the burst point on the corner's clock, its front running out each
 direction's reach, over the band alone. It reads as a band about the line with nothing drawn inside
@@ -962,7 +964,7 @@ first field that dosed it, a plate cone's or the burst's, reaches it.
 s13 flies s1's line with the burst round: the upper front plate arms the fuze, and the round bursts
 0.291 m past its exit at 194.29572 m/s, in the compartment. The record empties the HP pools of the
 driver, bow gunner, gunner, transmission and five stowed shells; the commander, the loader and
-ten more shells are reduced. The nose piece flies on past the driver's station and stops in the engine
+sixteen more shells are reduced. The nose piece flies on past the driver's station and stops in the engine
 bulkhead (MEASURED, from the record). s15
 sends the burst round straight down through the hull roof and, the height of the compartment below
 it, the floor: neither meets the arming threshold, so it stays a solid shot.
@@ -2030,8 +2032,8 @@ per 240 s at 30 bots, MEASURED 2026-10-31 on the build after the turret-scale fi
   before the crossing so far ends. Which of two pieces that overlap in depth is struck first, by
   however little, decides nothing: they are one crossing in either order. What starts past the end
   of the walk's corridor is not looked for, so a sample that meets the crossing's own plane only
-  there crosses it alone. Rejected: a longer corridor (16 m moved a dose in 7 of 10,413 hits and no
-  crew station's outcome, and took a hit from 4.0 to 5.5 ms, MEASURED 2026-12-30, #627).
+  there crosses it alone. Rejected: a longer corridor (16 m took a hit from
+  4.0 to 5.5 ms and moved next to no dose, MEASURED 2026-12-30, #627).
 - **Who hands off on a face.** Every sample whose first run is in a piece of the crossing, at
   that run's start.
 - **Everyone else** — a sample whose first face, if it has one, is in a piece that begins at or

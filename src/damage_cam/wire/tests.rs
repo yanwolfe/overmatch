@@ -819,7 +819,8 @@ fn a_malformed_hull_rotation_is_refused() {
     assert_eq!(explanation.hull_pose().unwrap().unwrap().1, Quat::IDENTITY);
 }
 
-/// A record holding a number that is not finite is refused.
+/// A record holding a number that is not finite is refused, and so is one whose exits together throw
+/// more than a number holds: the picture draws them as one.
 #[test]
 fn a_non_finite_number_is_refused() {
     let records = records();
@@ -832,10 +833,11 @@ fn a_non_finite_number_is_refused() {
         .expect("a recorded scenario crosses a plate and doses through a cone");
     let built = BuiltExplanation::build(&vocabulary, &recorded(report)).unwrap();
     assert!(built.full.decode(&vocabulary).is_ok());
-    let hostile: [fn(&mut Record); 6] = [
+    let hostile: [fn(&mut Record); 7] = [
         |record| record.speed_mps = f32::NAN,
         |record| record.impact.incidence_deg = f32::INFINITY,
         |record| record.spall.exits[0].energy = f32::NEG_INFINITY,
+        |record| record.spall.exits[0].energy = 0.75 * f32::MAX,
         |record| record.spall.faces[0].1 = f32::INFINITY,
         |record| record.doses[0].field = f32::NAN,
         |record| record.plates[0].cost_mm = f32::NAN,

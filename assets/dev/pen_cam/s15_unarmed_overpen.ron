@@ -283,7 +283,7 @@
             field: 3.2964401,
             taken: 3296,
             entered: None,
-            field_at: Some(0.0014086246),
+            field_at: Some(0.0012689639),
         ),
     ],
     consequences: [],

@@ -93,7 +93,18 @@ fn caster_culling() -> Option<RayCullingMode> {
 /// (`pen_cam_picture.wesl`) is not applied: that differs only for a face nearer the origin than
 /// the plane, 10⁻⁴ m along a cube face's forward.
 pub fn body_ahead(bodies: &HardBodies, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
-    bodies.cast(origin, direction, reach, caster_culling())
+    let (along, _) = bodies.cast(origin, direction, reach, caster_culling())?;
+    Some(along)
+}
+
+/// Whether debris thrown along unit `axis` from `from` enters a hard body on the straight way to
+/// `to`: the first face met there stands against `axis`. The body it left is none, however it
+/// curves: its face looks along the debris thrown off it.
+pub fn a_wall_before(bodies: &HardBodies, from: Vec3, axis: Vec3, to: Vec3) -> bool {
+    let way = to - from;
+    let met = (way.try_normalize())
+        .and_then(|direction| bodies.cast(from, direction, way.length(), caster_culling()));
+    met.is_some_and(|(_, normal)| normal.dot(axis) < 0.0)
 }
 
 /// How far past a texel's own reach the volume counts a point within it, at most: this many texel
@@ -494,7 +505,7 @@ impl Casters {
         let hit = self
             .bodies
             .cast(start, direction, leave, caster_culling())
-            .unwrap_or(leave);
+            .map_or(leave, |(along, _)| along);
         hit.min(leave) + near
     }
 }
@@ -1319,7 +1330,11 @@ pub(super) mod tests {
     }
 
     /// A box from `lo` to `hi` added to `bodies`: 12 triangles wound outward.
-    fn cuboid(lo: Vec3, hi: Vec3, bodies: &mut (Vec<Vec3>, Vec<[u32; 3]>)) {
+    pub(in crate::damage_cam::pen_cam) fn cuboid(
+        lo: Vec3,
+        hi: Vec3,
+        bodies: &mut (Vec<Vec3>, Vec<[u32; 3]>),
+    ) {
         let base = bodies.0.len() as u32;
         let centre = 0.5 * (lo + hi);
         for k in 0..8 {

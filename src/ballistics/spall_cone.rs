@@ -1022,7 +1022,9 @@ mod tests {
     /// ratio, and so does any run of them wherever a shot stands in its sequence: a box's dose is
     /// the share of the pieces that reach it. A point drawn on the ball's surface, a radius without
     /// its cube root, a velocity missing the forward speed or a sequence that repeats in short runs
-    /// fails here. Fixture ratios and depths; 4,096 pieces against the law, runs of 64 against it.
+    /// fails here. Fixture ratios and depths; 4,096 pieces against the law, runs of 64 against it, each
+    /// held to about half of what as many independent throws would stray, three sigma: 0.023 and 0.19
+    /// (DERIVED, at a share of one half).
     #[test]
     fn the_pieces_of_a_cone_fly_as_the_ball_law_says() {
         for ratio in RATIOS.into_iter().filter(|&ratio| ratio <= 4.0) {

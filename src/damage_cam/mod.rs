@@ -290,8 +290,9 @@ impl SpallExit {
 }
 
 /// How fast (m/s) the debris thrown at `t` flies: the round's own speed on the leg of `path` leaving
-/// the node nearest that time, a stand-in, since the march knows no fragment speed. Zero past the
-/// path's end; infinite on a leg with no time span.
+/// the node nearest that time, a stand-in, since the march knows no fragment speed, never under
+/// [`SLOWEST_FRONT_MPS`]. Zero past the path's end; infinite on a leg with no time span. A leg no
+/// longer than [`MERGED_M`] is none.
 pub(crate) fn debris_speed(path: &[PathPoint], t: f32) -> f32 {
     let nearest = (0..path.len())
         .min_by(|&a, &b| (path[a].t - t).abs().total_cmp(&(path[b].t - t).abs()))
@@ -303,14 +304,24 @@ pub(crate) fn debris_speed(path: &[PathPoint], t: f32) -> f32 {
                 bevy::math::Vec3::from(leg[0].point).distance(bevy::math::Vec3::from(leg[1].point));
             (length, leg[1].t - leg[0].t)
         })
-        .find(|&(length, _)| length > 0.0)
-        .map_or(
-            0.0,
-            |(length, dt)| {
-                if dt > 0.0 { length / dt } else { f32::INFINITY }
-            },
-        )
+        .find(|&(length, _)| length > MERGED_M)
+        .map_or(0.0, |(length, dt)| {
+            if dt > 0.0 {
+                (length / dt).max(SLOWEST_FRONT_MPS)
+            } else {
+                f32::INFINITY
+            }
+        })
 }
+
+/// Resolution: path nodes this close (m) are one: they differ by the rounding of one point reached
+/// two ways, and a leg between them has no speed.
+pub(crate) const MERGED_M: f32 = 1.0e-6;
+
+/// Resolution: the slowest (m/s) debris is timed at. A round hardly moving as it leaves a wall would
+/// give its debris a speed that crosses a compartment in minutes of a replay, or past the clock of a
+/// message (i32 µs); at this one a box 2 m off fills 0.2 s after the throw.
+const SLOWEST_FRONT_MPS: f32 = 10.0;
 
 /// When a front thrown at `t` with speed `speed` has run `along` metres: at once for one with no
 /// finite positive speed.

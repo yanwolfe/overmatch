@@ -1972,8 +1972,7 @@ mod tests {
     /// another power of `D` than the ball law's (`BALL_EXPONENT`) fails here. Tolerance
     /// `S (16 N + 2⁸) 2⁻²⁴` (DERIVED: the f32 share difference holds about ten roundings of
     /// `2⁻²⁴`, and the window's `(t_hi − t_lo) / (2 (b − a)) = N/2` scales them; `2⁻¹⁶` the rest
-    /// of the arithmetic). MEASURED worst `2.7·10⁻⁵ S` at `N = 256` and `5.9·10⁻⁶ S` at `N = 64`,
-    /// against bounds of `2.6·10⁻⁴ S` and `7.6·10⁻⁵ S`.
+    /// of the arithmetic).
     #[test]
     fn the_law_gives_each_direction_its_spreads_strength() {
         use super::super::plan::CONE_STRATA;

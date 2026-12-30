@@ -1,4 +1,4 @@
-// s17_open_breech: The game's damage model: an 88 from behind through the turret's rear, along the gun: no shell lies in it, so the breech block is down; the round goes over it, stops in the breech past it and knocks it out (142 of 142 HP taken); its cone empties the gunner station's HP pool and leaves the four other crew stations and the transmission reduced
+// s17_open_breech: The game's damage model: an 88 from behind through the turret's rear, along the gun: no shell lies in it, so the breech block is down; the round goes over it, stops in the breech past it and knocks it out (142 of 142 HP taken); its cone leaves the gunner station (27.3 of 30 HP taken), the four other crew stations and the transmission reduced
 // Recorded by the real march from `scenarios.ron` (`ballistics::pen_cam`); do not edit.
 // Re-record with `OVERMATCH_BLESS=1 cargo test --lib pen_cam::bless -- --ignored`.
 (
@@ -176,18 +176,18 @@
         (
             volume: "BowGunner",
             line: 0.0,
-            field: 13.645257,
-            taken: 13645,
+            field: 6.822628,
+            taken: 6823,
             entered: None,
-            field_at: Some(0.005932844),
+            field_at: Some(0.0059162383),
         ),
         (
             volume: "Breech",
             line: 341.13348,
-            field: 86.42844,
+            field: 84.15847,
             taken: 142000,
             entered: Some((0.052000046, 2.197235, -0.09000015)),
-            field_at: Some(0.0022558677),
+            field_at: Some(0.0022466711),
         ),
         (
             volume: "Commander",
@@ -195,39 +195,39 @@
             field: 9.096839,
             taken: 9097,
             entered: None,
-            field_at: Some(0.0015775623),
+            field_at: Some(0.0016959461),
         ),
         (
             volume: "Driver",
             line: 0.0,
-            field: 9.096839,
-            taken: 9097,
+            field: 4.548419,
+            taken: 4548,
             entered: None,
-            field_at: Some(0.0068360204),
+            field_at: Some(0.006765362),
         ),
         (
             volume: "Gunner",
             line: 0.0,
-            field: 36.39583,
-            taken: 30000,
+            field: 27.290516,
+            taken: 27291,
             entered: None,
-            field_at: Some(0.0031532096),
+            field_at: Some(0.0030683891),
         ),
         (
             volume: "Loader",
             line: 0.0,
-            field: 13.65373,
-            taken: 13654,
+            field: 11.371048,
+            taken: 11371,
             entered: None,
-            field_at: Some(0.0019059011),
+            field_at: Some(0.001936433),
         ),
         (
             volume: "Transmission",
             line: 0.0,
-            field: 13.645257,
-            taken: 13645,
+            field: 13.649494,
+            taken: 13649,
             entered: None,
-            field_at: Some(0.006071545),
+            field_at: Some(0.006047876),
         ),
     ],
     consequences: [
@@ -236,12 +236,6 @@
             volume: "Breech",
             state: Lost,
             function: Some("Breech"),
-        ),
-        (
-            t: 0.0031532096,
-            volume: "Gunner",
-            state: Lost,
-            function: None,
         ),
     ],
     components: [

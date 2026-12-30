@@ -16,6 +16,7 @@
 
 use bevy::prelude::*;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::picture::{self, Lay, PICTURE_FIELDS, PictureJobs, Pictures, RecordAtlas, ViewPictures};
@@ -24,8 +25,8 @@ use super::timeline::CornerKind;
 use crate::ballistics::spall_cone::{self, ConeShape, FieldDescriptor};
 use crate::damage_cam::shapes::{HardBodies, TankShapes};
 use crate::damage_cam::{
-    BurstField, ConsequenceState, PenetrationReport, PlateClass, Role, RoundEnd, ShotVerdict,
-    SpallExit, debris_speed,
+    BurstField, ConsequenceState, MERGED_M, PenetrationReport, PlateClass, Role, RoundEnd,
+    ShotVerdict, SpallExit, debris_speed,
 };
 
 /// Resolution: two arc lengths this close (m) name the same line point: a node's arc against
@@ -533,6 +534,7 @@ impl Plan {
             &report.spall,
             calibre,
             PICTURE_FIELDS - burst_fields.count(),
+            |a, b| drawing.is_some_and(|(bodies, _)| a_wall_parts(bodies, a, b)),
         );
         let burst_index = spall.len();
         // A cone's front runs at the speed of the leg leaving its own event's node in time: on a
@@ -772,7 +774,10 @@ fn polyline(report: &PenetrationReport) -> Polyline {
     let mut times: Vec<f32> = Vec::with_capacity(report.path.len());
     for node in &report.path {
         let p = Vec3::from(node.point);
-        if points.last().is_some_and(|last| last.distance(p) < 1e-6) {
+        if points
+            .last()
+            .is_some_and(|last| last.distance(p) < MERGED_M)
+        {
             continue;
         }
         points.push(p);
@@ -802,47 +807,96 @@ fn polyline(report: &PenetrationReport) -> Polyline {
     }
 }
 
+/// Exits drawn as one ([`folded`]).
+struct Group {
+    /// The place of its first among all the exits.
+    first: usize,
+    members: Vec<SpallExit>,
+    middle: Vec3,
+    /// Its member nearest its middle, with the energy of all.
+    drawn: SpallExit,
+}
+
+impl Group {
+    fn of(first: usize, members: Vec<SpallExit>) -> Self {
+        let at = |exit: &SpallExit| Vec3::from(exit.origin);
+        let middle = members.iter().map(at).sum::<Vec3>() / members.len() as f32;
+        let from = |exit: &SpallExit| at(exit).distance(middle);
+        let nearest = (members.iter())
+            .min_by(|a, b| from(a).total_cmp(&from(b)))
+            .expect("a group is one exit at least");
+        let drawn = SpallExit {
+            energy: members.iter().map(|exit| exit.energy).sum(),
+            ..*nearest
+        };
+        Self {
+            first,
+            members,
+            middle,
+            drawn,
+        }
+    }
+}
+
 /// The cones the debris of `exits` is drawn as, `most` at most: a line's own cone is a thirteenth of
 /// what a plate throws, so the picture draws neighbours as one. The two groups of exits whose middles
-/// lie nearest join, first until none lie within `calibre` (m) of each other, then until `most` are
-/// left. Each is drawn from its member nearest its middle, so where a line of the round left
-/// something, with the energy of all. For the eye alone: every dose is the record's, thrown exit by
-/// exit. In the order of their first exits.
-fn folded(exits: &[SpallExit], calibre: f32, most: usize) -> Vec<SpallExit> {
-    let at = |exit: &SpallExit| Vec3::from(exit.origin);
-    let middle = |group: &[SpallExit]| group.iter().map(at).sum::<Vec3>() / group.len() as f32;
-    let mut groups: Vec<(Vec3, Vec<SpallExit>)> =
-        exits.iter().map(|exit| (at(exit), vec![*exit])).collect();
+/// lie nearest join: first those within `calibre` (m) of each other that no wall parts (`parted`, of
+/// the exits they are drawn from: a cone drawn short of a wall shows nothing behind it), then any,
+/// until `most` are left. Each is drawn from its member nearest its middle, so where a line of the
+/// round left something, with the energy of all. For the eye alone: every dose is the record's, thrown
+/// exit by exit. In the order of their first exits.
+fn folded(
+    exits: &[SpallExit],
+    calibre: f32,
+    most: usize,
+    parted: impl Fn(&SpallExit, &SpallExit) -> bool,
+) -> Vec<SpallExit> {
+    let mut groups: Vec<Group> = (exits.iter().enumerate())
+        .map(|(first, exit)| Group::of(first, vec![*exit]))
+        .collect();
+    // The groups found parted, by their first exits, until one of the two grows.
+    let mut walled: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let nearest = |groups: &[Group], within: f32, walled: &BTreeSet<(usize, usize)>| {
+        (0..groups.len())
+            .flat_map(|b| (0..b).map(move |a| (a, b)))
+            .map(|(a, b)| (groups[a].middle.distance(groups[b].middle), a, b))
+            .filter(|&(apart, a, b)| {
+                apart <= within && !walled.contains(&(groups[a].first, groups[b].first))
+            })
+            .min_by(|one, other| one.0.total_cmp(&other.0))
+    };
     loop {
-        let pairs = (0..groups.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
-        let nearest = pairs
-            .map(|(a, b)| (groups[a].0.distance(groups[b].0), a, b))
-            .min_by(|one, other| one.0.total_cmp(&other.0));
-        let Some((apart, a, b)) = nearest else {
-            break;
-        };
-        if apart > calibre && groups.len() <= most {
-            break;
-        }
-        let (_, joined) = groups.remove(b);
-        let (place, group) = &mut groups[a];
-        group.extend(joined);
-        *place = middle(group);
-    }
-    (groups.into_iter())
-        .map(|(middle, group)| {
-            let nearest = (group.iter())
-                .min_by(|a, b| {
-                    let from = |exit: &SpallExit| at(exit).distance(middle);
-                    from(a).total_cmp(&from(b))
-                })
-                .expect("a group is one exit at least");
-            SpallExit {
-                energy: group.iter().map(|exit| exit.energy).sum(),
-                ..*nearest
+        let (a, b) = match nearest(&groups, calibre, &walled) {
+            Some((_, a, b)) if parted(&groups[a].drawn, &groups[b].drawn) => {
+                walled.insert((groups[a].first, groups[b].first));
+                continue;
             }
-        })
-        .collect()
+            Some((_, a, b)) => (a, b),
+            None if groups.len() > most => {
+                let any = nearest(&groups, f32::INFINITY, &BTreeSet::new());
+                let (_, a, b) = any.expect("more groups than may be drawn are two at least");
+                (a, b)
+            }
+            None => break,
+        };
+        let joined = groups.remove(b);
+        let grown = &mut groups[a];
+        let grew = [grown.first, joined.first];
+        walled.retain(|(one, other)| !grew.contains(one) && !grew.contains(other));
+        let mut members = std::mem::take(&mut grown.members);
+        members.extend(joined.members);
+        *grown = Group::of(grown.first, members);
+    }
+    groups.into_iter().map(|group| group.drawn).collect()
+}
+
+/// Whether a wall of the struck tank parts exits `a` and `b`: a hard body the debris of one enters on
+/// its way to the other, where that lies ahead of it.
+fn a_wall_parts(bodies: &HardBodies, a: &SpallExit, b: &SpallExit) -> bool {
+    [(a, b), (b, a)].into_iter().any(|(from, to)| {
+        let [start, axis, end] = [from.origin, from.axis, to.origin].map(Vec3::from);
+        (end - start).dot(axis) > 0.0 && picture::a_wall_before(bodies, start, axis, end)
+    })
 }
 
 /// The struck tank's hard bodies and its potency: what a field's direction is drawn by
@@ -1083,9 +1137,10 @@ pub(super) mod tests {
     /// Debris left within a calibre is drawn as one cone however few there are, then the nearest
     /// groups join until as many are left as may be drawn; a cone stands where a line of the round
     /// left something, with the energy of all it holds and the time and face of the exit it stands
-    /// on. Fixture exits along a line, at the places given (m), each carrying its place's number of
-    /// joules. A fold that ranks and drops loses energy; one that joins by order, or at the middle
-    /// of a group, puts a cone elsewhere.
+    /// on. A wall between two groups keeps them apart while both may be drawn. Fixture exits along a
+    /// line, at the places given (m), each carrying its place's number of joules. A fold that ranks
+    /// and drops loses energy; one that joins by order, or at the middle of a group, puts a cone
+    /// elsewhere; one across a wall draws nothing behind it.
     #[test]
     fn neighbouring_exits_are_drawn_as_one_cone() {
         let exits = |places: &[f32]| -> Vec<SpallExit> {
@@ -1100,7 +1155,10 @@ pub(super) mod tests {
                 .collect()
         };
         let folded = |places: &[f32], most: usize| -> Vec<(f32, f32, f32)> {
-            let cones = super::folded(&exits(places), 0.1, most);
+            // A wall at 1.03 m.
+            let parted =
+                |a: &SpallExit, b: &SpallExit| (a.origin[0] < 1.03) != (b.origin[0] < 1.03);
+            let cones = super::folded(&exits(places), 0.1, most, parted);
             for cone in &cones {
                 assert_eq!(
                     cone.ratio,
@@ -1123,6 +1181,110 @@ pub(super) mod tests {
             folded(&[0.0, 5.0, 1.0, 5.5], 2),
             [(0.0, 1.0, 1.0 + 3.0), (5.0, 2.0, 2.0 + 4.0)]
         );
+        // Four within a calibre, the wall between them: one cone a side, and one of all where no more
+        // may be drawn.
+        let across = [1.0, 1.01, 1.025, 1.05];
+        assert_eq!(folded(&across, 8), [(1.01, 2.0, 6.0), (1.05, 4.0, 4.0)]);
+        assert_eq!(folded(&across, 1), [(1.025, 3.0, 10.0)]);
+    }
+
+    /// Exits off one face are drawn as one cone, flat, met aslant or bulging, and exits off two walls
+    /// are not: else a wall's debris is drawn short of the next. A check that counts any face on the
+    /// straight way finds the rod between its own exits; one that looks along the debris's axis alone
+    /// passes the far plate short and the edge plate beside. Fixture: exits each 0.5 mm inside or
+    /// outside the face they left, as a message's whole millimetres may put them; two plates 20 mm
+    /// thick and 60 mm apart, a third behind them above `y` = 20 mm alone, and a rod of 32 sides and
+    /// 50 mm radius.
+    #[test]
+    fn a_wall_parts_two_walls_exits_and_never_one_faces() {
+        use super::super::picture::tests::cuboid;
+        let mut parts = (Vec::new(), Vec::new());
+        for (x, foot) in [(0.0, -0.5), (0.08, -0.5), (0.16, 0.02)] {
+            cuboid(
+                Vec3::new(x, foot, -0.5),
+                Vec3::new(x + 0.02, 0.5, 0.5),
+                &mut parts,
+            );
+        }
+        let (rod, sides) = (Vec3::X * 0.5, 32_u32);
+        let base = parts.0.len() as u32;
+        for z in [-0.5, 0.5] {
+            for side in 0..sides {
+                let turn = std::f32::consts::TAU * side as f32 / sides as f32;
+                parts
+                    .0
+                    .push(rod + Vec3::new(0.05 * turn.cos(), 0.05 * turn.sin(), z));
+            }
+        }
+        for side in 0..sides {
+            let [a, b] = [side, (side + 1) % sides].map(|side| base + side);
+            let [c, d] = [a, b].map(|low| low + sides);
+            parts.1.extend([[a, b, d], [a, d, c]]);
+            if side > 1 {
+                let hub = base;
+                parts.1.push([hub, a, a - 1]);
+                parts.1.push([hub + sides, a - 1 + sides, a + sides]);
+            }
+        }
+        let bodies = HardBodies::new(parts.0, parts.1);
+        let (inside, outside) = (-5.0e-4, 5.0e-4);
+        let exit = |at: Vec3, normal: Vec3, off: f32| {
+            let axis = (normal + Vec3::X).normalize();
+            SpallExit {
+                t: 0.0,
+                origin: (at + off * normal).to_array(),
+                axis: axis.to_array(),
+                ratio: 2.0,
+                energy: 1.0,
+            }
+        };
+        let off_plate = |x: f32, y: f32, aslant: f32| {
+            let off = if y > 0.0 { outside } else { inside };
+            let mut exit = exit(Vec3::new(x, y, 0.0), Vec3::X, off);
+            exit.axis = Vec3::new(aslant.cos(), aslant.sin(), 0.0).to_array();
+            exit
+        };
+        let off_rod = |turn: f32| {
+            let normal = Vec3::new(turn.cos(), turn.sin(), 0.0);
+            exit(rod + 0.05 * normal, normal, outside)
+        };
+        for (a, b, parted, what) in [
+            (
+                off_plate(0.02, -0.02, 0.5),
+                off_plate(0.02, 0.02, 0.5),
+                false,
+                "one flat face, met aslant",
+            ),
+            (off_rod(1.2), off_rod(0.3), false, "one bulging face"),
+            (
+                off_plate(0.02, 0.0, 0.0),
+                off_plate(0.10, 0.01, 0.0),
+                true,
+                "two plates",
+            ),
+            (
+                off_plate(0.02, 0.0, 0.4),
+                off_plate(0.10, -0.04, 0.4),
+                true,
+                "two plates met aslant, the farther exit to the side",
+            ),
+            (
+                off_plate(0.10, 0.0, 0.0),
+                off_plate(0.18, 0.05, 0.0),
+                true,
+                "a plate under the round's edge alone",
+            ),
+            (
+                off_plate(0.10, 0.003, 0.0),
+                off_rod(0.2),
+                true,
+                "a plate and the rod",
+            ),
+        ] {
+            for (a, b) in [(&a, &b), (&b, &a)] {
+                assert_eq!(a_wall_parts(&bodies, a, b), parted, "{what}");
+            }
+        }
     }
 
     /// For every recorded scenario: the drawn span starts before contact and ends at or after

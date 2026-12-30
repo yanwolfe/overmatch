@@ -187,22 +187,22 @@ impl HardBodies {
     }
 
     /// Where the line from `origin` along unit `direction` first meets a face within `reach` (m
-    /// along it): of the faces `culling` keeps, every face for `None`.
+    /// along it), and that face's normal, toward the line's origin: of the faces `culling` keeps,
+    /// every face for `None`.
     pub fn cast(
         &self,
         origin: Vec3,
         direction: Vec3,
         reach: f32,
         culling: Option<RayCullingMode>,
-    ) -> Option<f32> {
+    ) -> Option<(f32, Vec3)> {
         let mesh = self.mesh()?;
         let ray = Ray::new(origin, direction);
-        match culling {
-            Some(culling) => mesh
-                .cast_local_ray_with_culling(&ray, reach, culling)
-                .map(|hit| hit.time_of_impact),
-            None => mesh.cast_local_ray(&ray, reach, false),
-        }
+        let hit = match culling {
+            Some(culling) => mesh.cast_local_ray_with_culling(&ray, reach, culling),
+            None => mesh.cast_local_ray_and_get_normal(&ray, reach, false),
+        }?;
+        Some((hit.time_of_impact, hit.normal))
     }
 }
 

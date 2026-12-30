@@ -917,8 +917,8 @@ pub(crate) struct BuiltExplanation {
 
 impl BuiltExplanation {
     /// The explanation of `recorded` against `vocabulary`. Refused for a record no match produced
-    /// (no shot identity or no struck life), a synthetic one, or one holding a name or a cone the
-    /// vocabulary does not.
+    /// (no shot identity or no struck life), a synthetic one, or one holding a name or a burst's
+    /// field the vocabulary does not.
     pub(crate) fn build(
         vocabulary: &ShotVocabulary,
         recorded: &RecordedShot,

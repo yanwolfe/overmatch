@@ -1779,7 +1779,8 @@ pub struct SpallMarks {
 
 impl SpallMarks {
     /// How many directions the shell's debris has flown in: where the next crossing's go on in the
-    /// shot's one even sequence ([`ConeThrows`]).
+    /// shot's one even sequence ([`ConeThrows`]). It counts what was played, so only while no decided
+    /// crossing waits: within one chain each hands its count on ([`resolve::Playback::thrown`]).
     fn directions(&self) -> u32 {
         (self.cones.iter().filter(|cone| !cone.in_contact))
             .map(|cone| cone.rays.len() as u32)
@@ -3698,6 +3699,7 @@ fn decide_playback(
     let mut flight = flight.clone();
     let mut fuze = shell.projectile.fuze;
     let mut flying = shell.projectile.flying;
+    let mut thrown = shell.spall.directions();
     let radius = resolve::disc_radius(shell.projectile.body().caliber);
     let mut contact = Some(contact);
     // The game's damage model freezes geometry at contact. Discovery using launch clearance
@@ -3830,7 +3832,7 @@ fn decide_playback(
             context,
             admit,
             shell.projectile.wound,
-            shell.spall.directions(),
+            thrown,
             &|volume| health.contains(volume),
         );
         if let Some((met, speed, approach)) = entered {
@@ -3838,6 +3840,7 @@ fn decide_playback(
         }
         playing.burst_on = burst_on;
         flying = playing.outgoing_body();
+        thrown = playing.thrown;
         let speed_left = playing.speed_left();
         out.push_back(playing);
         let reached_barrier = barrier.is_some_and(|distance| {

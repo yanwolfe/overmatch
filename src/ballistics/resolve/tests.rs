@@ -2815,6 +2815,55 @@ fn a_thrown_cone_is_its_rear_layers_field() {
     }
 }
 
+/// A shot's debris takes one even sequence, piece after piece, through every wall of the body it
+/// struck, though all of them are decided before one is played. A light exit throws a piece or two:
+/// a sequence begun again at each wall throws those all one way, and a box beside it takes nothing.
+/// Fixture: one body of two 20 mm steel slabs a metre apart, met square by an 88 whose first tick
+/// ends between them, the second slab's crossing decided and waiting.
+#[test]
+fn a_shots_debris_takes_one_sequence_through_every_wall() {
+    let mut app = world_with_trimesh_plates(&[]);
+    let body = (app.world_mut())
+        .spawn((Transform::IDENTITY, RigidBody::Static))
+        .id();
+    let tick_end = DROP_FROM.y - first_tick(FIXTURE_88, 800.0).1;
+    for y in [tick_end + 0.5, tick_end - 0.5] {
+        app.world_mut().spawn((
+            Transform::from_xyz(DROP_FROM.x, y, DROP_FROM.z),
+            ChildOf(body),
+            box_trimesh(Vec3::new(2.0, 0.02, 2.0)),
+            CollisionLayers::new([crate::Layer::Armor], LayerMask::ALL),
+            BallisticVolume {
+                material: walk::VolumeMaterial::fixture(STEEL),
+                substance: "fixture".to_string(),
+            },
+        ));
+    }
+    app.insert_resource(RetainSpentShells(true));
+    for _ in 0..8 {
+        app.update();
+    }
+    let shell = spawn_round(&mut app, FIXTURE_88, DROP_FROM, Vec3::NEG_Y * 800.0);
+    app.update();
+    let world = app.world();
+    assert_eq!(world.get::<SpallMarks>(shell).unwrap().cones.len(), 13);
+    let flying = world.get::<crate::ballistics::Projectile>(shell).unwrap();
+    assert!(!flying.playback.is_empty(), "the second slab is decided");
+    app.update();
+    let cones = &app.world().get::<SpallMarks>(shell).unwrap().cones;
+    assert_eq!(cones.len(), 26, "each of the 13 lines leaves both slabs");
+    let pieces =
+        (cones.iter()).flat_map(|cone| cone.rays.iter().map(move |ray| (cone, ray.direction)));
+    for (piece, (cone, direction)) in (0..).zip(pieces) {
+        assert_eq!(
+            direction,
+            crate::ballistics::spall_cone::ConeLaw::direction(cone.field.ratio, cone.axis, piece),
+            "piece {piece}, thrown at {}",
+            cone.origin
+        );
+    }
+}
+
 /// An exit the round reaches throws even when the round then stops in the body behind it. Fixture:
 /// an 88 through 20 mm of steel into two metres of a 150-factor block in contact with it.
 #[test]

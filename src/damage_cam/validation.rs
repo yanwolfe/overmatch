@@ -150,6 +150,10 @@ pub(super) fn check(report: &PenetrationReport) -> Result<(), ValidationError> {
         law(exit.field())?;
         number(exit.energy, exit.energy >= 0.0, "spall.energy")?;
     }
+    // The picture draws neighbouring exits as one, with the energy of all.
+    let thrown = report.spall.iter().map(|exit| exit.energy).sum();
+    let strength = crate::ballistics::spall_cone::field_strength(thrown);
+    number(strength, true, "spall.energy, of all exits")?;
     if let Some(burst) = &report.burst {
         number(burst.t, true, "burst.t")?;
         point(burst.point, "burst.point")?;

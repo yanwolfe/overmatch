@@ -231,7 +231,7 @@
             field: 57.67393,
             taken: 250000,
             entered: Some((-0.021335602, 2.1951919, -4.0)),
-            field_at: Some(0.00014408687),
+            field_at: Some(0.00013501108),
         ),
     ],
     consequences: [
