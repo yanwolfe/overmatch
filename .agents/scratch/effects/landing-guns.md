@@ -57,7 +57,16 @@ The cloud of a gun stands 6 s and thins from the second on (`gun.stands_s`, `gun
 - A Tiger's gunner could not see his own shot land under 1,600 yards ([British trials](https://www.tankarchives.com/2023/02/tiger-tiger-burning-bright.html)): about 2 s (DERIVED from the shell's flight).
 
 So 2.2 to 2.3 s lies in the believable range, at its short end for the plain muzzle. The first pour of the plain muzzle did not: 1.2 s, because its film held a quarter of the brake's smoke for the same powder. It is poured again.
-The page's sight stands where I put it, the game's where the tank's data says. So I measure it again in the game and report the number, whatever it is.
+The page's sight stands where I put it, the game's where the tank's data says. So it is measured again in the game.
+
+**In the game** (MEASURED: one shot each, a tank at 100 m, pictures 0.1 s apart; how much of the contrast of its outline is left):
+
+| Through the sight | Nothing to see | A fifth shows | Half shows | Nine tenths |
+|---|---|---|---|---|
+| Muzzle brake | to 1.3 s | 2.1 s | **2.7 s** | 3.9 s |
+| Plain muzzle | to 1.3 s | 2.3 s | **2.9 s** | 3.9 s |
+
+That is 0.4 and 0.7 s longer than on the page. The plain film holds a fifth more smoke at 2 s than the page's; the picture's tone curve takes some contrast from what stands behind bright smoke, so the smoke itself is half gone about 0.1 s sooner (DERIVED from how light the picture is). Both times lie within the trials, the plain muzzle's nearer to theirs than the page's was, so nothing was tuned to bring 2.3 s back. From behind the tank, on ground that rises to the target, it stays in view over both clouds. A burst of 1.6 s from the hull and coaxial guns veils the T-34-85's sight and hides nothing; the Tiger's stays clear.
 
 ## 5. Machine guns
 In the family, because leaving them out keeps the old drawing alive for them: a second way to draw a shot.
