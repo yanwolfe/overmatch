@@ -1,8 +1,8 @@
 //! Net-client spawn map: `M` opens terrain; a click requests a persistent spawn point.
 //!
 //! The click is a REQUEST ([`SetSpawnPoint`]) — nothing teleports, nothing moves now. The authority
-//! validates bounds and standing geometry, resolves ground height, and retains the last accepted
-//! point for subsequent respawns (`net::server::respawn_player_tanks`). This module is view + input only.
+//! validates bounds and retains the last accepted point; each later respawn stands on the nearest
+//! free ground to it (`net::server::respawn_player_tanks`). This module is view + input only.
 //!
 //! It joins the `overlay::Overlays` authority as [`Overlay::SpawnMap`], which is what releases the
 //! cursor (a click needs a cursor position) and zeroes the wire command while the map is up.
@@ -40,7 +40,7 @@ pub(super) fn world_half_extent(grid: Option<&crate::terrain_grid::HeightGrid>) 
     crate::terrain_grid::world_extent(grid).half_extent()
 }
 
-/// Coordinate bound shared by client and authority; it does not admit standing geometry.
+/// Coordinate bound shared by client and authority; it says nothing of what stands there.
 pub(crate) fn spawn_limit(half_extent: f32) -> f32 {
     half_extent * style().limit_fraction.0
 }
@@ -347,7 +347,7 @@ fn click_spawn_map(
     let Some(uv) = panel_uv(panel.single().expect(PANEL_SPAWNED), cursor) else {
         return;
     };
-    // Mirror the authority's coordinate clamp; geometry admission still belongs to the server.
+    // Mirror the authority's coordinate clamp.
     let half = world_half_extent(grid.as_deref());
     let world = clamp_to_spawn_limit(half, uv_to_world(half, uv));
     let mut sender = match senders.single_mut() {
@@ -402,8 +402,8 @@ fn uv_to_world(half_extent: f32, uv: Vec2) -> Vec2 {
     )
 }
 
-/// Mirror the authority's coordinate bound. Geometry can refuse a bounded point, and occupancy
-/// can nudge an admitted one: the marker names a request, not a guaranteed destination.
+/// Mirror the authority's coordinate bound. The authority stands the tank on the nearest free ground
+/// to the point: the marker names a request, not a guaranteed destination.
 pub(super) fn clamp_to_spawn_limit(half_extent: f32, world: Vec2) -> Vec2 {
     let limit = spawn_limit(half_extent);
     world.clamp(Vec2::splat(-limit), Vec2::splat(limit))
@@ -628,7 +628,7 @@ mod tests {
             app.world_mut()
                 .get_mut::<RespawnState>(own)
                 .unwrap()
-                .pick_refusal = Some(super::super::disclosure::SpawnPickRefusal::NoClearGround);
+                .pick_refusal = Some(super::super::disclosure::SpawnPickRefusal::NonFinite);
             app.world_mut().run_system_once(place_markers).unwrap();
             assert_ne!(
                 colour(app.world_mut()),

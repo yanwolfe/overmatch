@@ -223,8 +223,9 @@ pub struct NetCrew {
 pub struct LaunchedTurretPose(pub Option<(Vec3, Quat)>);
 
 /// Request a persistent respawn XZ, never an immediate teleport or client-chosen Y. The authority
-/// validates bounds/standing geometry, resolves ground height and retains the last accepted point.
-/// It keys by sending link (`CombatantIds`/`ControlledBy`), so no forged id can move another player.
+/// checks the coordinates, retains the last accepted point and stands each later tank on the nearest
+/// free ground to it. It keys by sending link (`CombatantIds`/`ControlledBy`), so no forged id can
+/// move another player.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct SetSpawnPoint {
     /// World X, metres. Server-clamped to the playable square.
@@ -810,7 +811,7 @@ const WIRE_SURFACE_HASH: u64 = 0x83386f76eb645274;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0xafa7243edddf1148;
+const WIRE_TYPES_HASH: u64 = 0xe079ede2ddf9f393;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's

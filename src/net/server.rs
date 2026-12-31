@@ -343,7 +343,7 @@ pub(super) fn most_players() -> usize {
 #[derive(Resource, Default)]
 struct PendingClients(Vec<PendingJoin>);
 
-/// One queued join; `waiting` marks one an earlier pass kept queued because no place was free.
+/// One queued join; `waiting` marks one an earlier pass kept queued for want of a place.
 #[derive(Clone, Copy)]
 struct PendingJoin {
     link: Entity,
@@ -435,209 +435,6 @@ impl SpawnLane {
     }
 }
 
-/// Deterministic outward search pattern for an occupied spawn point: per-radius direction
-/// tables of fixed unit vectors (exact constants — no trig at runtime, so every peer/replay
-/// resolves the identical candidate), tried ring by ring through [`SPAWN_SEARCH_RINGS`]; the
-/// first free candidate wins.
-///
-/// WHY per-radius counts: 8 fixed compass spokes leave 2π·48/8 ≈ 37.7 m arc gaps at the outer
-/// ring — free ground the search never samples. Each ring's count is
-/// `max(8, ceil(2πr / 8 m))` — DERIVED candidates at most ~8 m of arc apart, the fixed
-/// search resolution — pinned by `spawn_search_rings_are_unit_uniform_and_dense_enough`.
-const SPAWN_DIRS_8: [Vec2; 8] = [
-    Vec2::new(1.0, 0.0),
-    Vec2::new(
-        core::f32::consts::FRAC_1_SQRT_2,
-        core::f32::consts::FRAC_1_SQRT_2,
-    ),
-    Vec2::new(0.0, 1.0),
-    Vec2::new(
-        -core::f32::consts::FRAC_1_SQRT_2,
-        core::f32::consts::FRAC_1_SQRT_2,
-    ),
-    Vec2::new(-1.0, 0.0),
-    Vec2::new(
-        -core::f32::consts::FRAC_1_SQRT_2,
-        -core::f32::consts::FRAC_1_SQRT_2,
-    ),
-    Vec2::new(0.0, -1.0),
-    Vec2::new(
-        core::f32::consts::FRAC_1_SQRT_2,
-        -core::f32::consts::FRAC_1_SQRT_2,
-    ),
-];
-
-/// 13 unit directions for the 16 m ring: cos/sin(2πk/13), CCW from +X — spacing
-/// 2π·16/13 ≈ 7.73 m of arc (≤ the 8 m coverage target). Exact constants,
-/// no runtime trig; near-zero components snapped to 0. Pinned by
-/// `spawn_search_rings_are_unit_uniform_and_dense_enough`.
-const SPAWN_DIRS_13: [Vec2; 13] = [
-    Vec2::new(1.0, 0.0),
-    Vec2::new(0.885456, 0.46472317),
-    Vec2::new(0.56806475, 0.82298386),
-    Vec2::new(0.12053668, 0.99270886),
-    Vec2::new(-0.3546049, 0.9350162),
-    Vec2::new(-0.7485108, 0.66312265),
-    Vec2::new(-0.97094184, 0.23931566),
-    Vec2::new(-0.97094184, -0.23931566),
-    Vec2::new(-0.7485108, -0.66312265),
-    Vec2::new(-0.3546049, -0.9350162),
-    Vec2::new(0.12053668, -0.99270886),
-    Vec2::new(0.56806475, -0.82298386),
-    Vec2::new(0.885456, -0.46472317),
-];
-/// 19 unit directions for the 24 m ring: cos/sin(2πk/19), CCW from +X — spacing
-/// 2π·24/19 ≈ 7.94 m of arc (≤ the 8 m coverage target). Exact constants,
-/// no runtime trig; near-zero components snapped to 0. Pinned by
-/// `spawn_search_rings_are_unit_uniform_and_dense_enough`.
-const SPAWN_DIRS_19: [Vec2; 19] = [
-    Vec2::new(1.0, 0.0),
-    Vec2::new(0.94581723, 0.32469946),
-    Vec2::new(0.7891405, 0.6142127),
-    Vec2::new(0.54694813, 0.8371665),
-    Vec2::new(0.24548548, 0.9694003),
-    Vec2::new(-0.082579345, 0.9965845),
-    Vec2::new(-0.40169543, 0.91577333),
-    Vec2::new(-0.67728156, 0.7357239),
-    Vec2::new(-0.87947375, 0.47594738),
-    Vec2::new(-0.9863613, 0.16459459),
-    Vec2::new(-0.9863613, -0.16459459),
-    Vec2::new(-0.87947375, -0.47594738),
-    Vec2::new(-0.67728156, -0.7357239),
-    Vec2::new(-0.40169543, -0.91577333),
-    Vec2::new(-0.082579345, -0.9965845),
-    Vec2::new(0.24548548, -0.9694003),
-    Vec2::new(0.54694813, -0.8371665),
-    Vec2::new(0.7891405, -0.6142127),
-    Vec2::new(0.94581723, -0.32469946),
-];
-/// 26 unit directions for the 32 m ring: cos/sin(2πk/26), CCW from +X — spacing
-/// 2π·32/26 ≈ 7.73 m of arc (≤ the 8 m coverage target). Exact constants,
-/// no runtime trig; near-zero components snapped to 0. Pinned by
-/// `spawn_search_rings_are_unit_uniform_and_dense_enough`.
-const SPAWN_DIRS_26: [Vec2; 26] = [
-    Vec2::new(1.0, 0.0),
-    Vec2::new(0.97094184, 0.23931566),
-    Vec2::new(0.885456, 0.46472317),
-    Vec2::new(0.7485108, 0.66312265),
-    Vec2::new(0.56806475, 0.82298386),
-    Vec2::new(0.3546049, 0.9350162),
-    Vec2::new(0.12053668, 0.99270886),
-    Vec2::new(-0.12053668, 0.99270886),
-    Vec2::new(-0.3546049, 0.9350162),
-    Vec2::new(-0.56806475, 0.82298386),
-    Vec2::new(-0.7485108, 0.66312265),
-    Vec2::new(-0.885456, 0.46472317),
-    Vec2::new(-0.97094184, 0.23931566),
-    Vec2::new(-1.0, 0.0),
-    Vec2::new(-0.97094184, -0.23931566),
-    Vec2::new(-0.885456, -0.46472317),
-    Vec2::new(-0.7485108, -0.66312265),
-    Vec2::new(-0.56806475, -0.82298386),
-    Vec2::new(-0.3546049, -0.9350162),
-    Vec2::new(-0.12053668, -0.99270886),
-    Vec2::new(0.12053668, -0.99270886),
-    Vec2::new(0.3546049, -0.9350162),
-    Vec2::new(0.56806475, -0.82298386),
-    Vec2::new(0.7485108, -0.66312265),
-    Vec2::new(0.885456, -0.46472317),
-    Vec2::new(0.97094184, -0.23931566),
-];
-/// 32 unit directions for the 40 m ring: cos/sin(2πk/32), CCW from +X — spacing
-/// 2π·40/32 ≈ 7.85 m of arc (≤ the 8 m coverage target). Exact constants,
-/// no runtime trig; near-zero components snapped to 0. Pinned by
-/// `spawn_search_rings_are_unit_uniform_and_dense_enough`.
-const SPAWN_DIRS_32: [Vec2; 32] = [
-    Vec2::new(1.0, 0.0),
-    Vec2::new(0.98078525, 0.19509032),
-    Vec2::new(0.9238795, 0.38268343),
-    Vec2::new(0.8314696, 0.55557024),
-    Vec2::new(0.70710677, 0.70710677),
-    Vec2::new(0.55557024, 0.8314696),
-    Vec2::new(0.38268343, 0.9238795),
-    Vec2::new(0.19509032, 0.98078525),
-    Vec2::new(0.0, 1.0),
-    Vec2::new(-0.19509032, 0.98078525),
-    Vec2::new(-0.38268343, 0.9238795),
-    Vec2::new(-0.55557024, 0.8314696),
-    Vec2::new(-0.70710677, 0.70710677),
-    Vec2::new(-0.8314696, 0.55557024),
-    Vec2::new(-0.9238795, 0.38268343),
-    Vec2::new(-0.98078525, 0.19509032),
-    Vec2::new(-1.0, 0.0),
-    Vec2::new(-0.98078525, -0.19509032),
-    Vec2::new(-0.9238795, -0.38268343),
-    Vec2::new(-0.8314696, -0.55557024),
-    Vec2::new(-0.70710677, -0.70710677),
-    Vec2::new(-0.55557024, -0.8314696),
-    Vec2::new(-0.38268343, -0.9238795),
-    Vec2::new(-0.19509032, -0.98078525),
-    Vec2::new(0.0, -1.0),
-    Vec2::new(0.19509032, -0.98078525),
-    Vec2::new(0.38268343, -0.9238795),
-    Vec2::new(0.55557024, -0.8314696),
-    Vec2::new(0.70710677, -0.70710677),
-    Vec2::new(0.8314696, -0.55557024),
-    Vec2::new(0.9238795, -0.38268343),
-    Vec2::new(0.98078525, -0.19509032),
-];
-/// 38 unit directions for the 48 m ring: cos/sin(2πk/38), CCW from +X — spacing
-/// 2π·48/38 ≈ 7.94 m of arc (≤ the 8 m coverage target). Exact constants,
-/// no runtime trig; near-zero components snapped to 0. Pinned by
-/// `spawn_search_rings_are_unit_uniform_and_dense_enough`.
-const SPAWN_DIRS_38: [Vec2; 38] = [
-    Vec2::new(1.0, 0.0),
-    Vec2::new(0.9863613, 0.16459459),
-    Vec2::new(0.94581723, 0.32469946),
-    Vec2::new(0.87947375, 0.47594738),
-    Vec2::new(0.7891405, 0.6142127),
-    Vec2::new(0.67728156, 0.7357239),
-    Vec2::new(0.54694813, 0.8371665),
-    Vec2::new(0.40169543, 0.91577333),
-    Vec2::new(0.24548548, 0.9694003),
-    Vec2::new(0.082579345, 0.9965845),
-    Vec2::new(-0.082579345, 0.9965845),
-    Vec2::new(-0.24548548, 0.9694003),
-    Vec2::new(-0.40169543, 0.91577333),
-    Vec2::new(-0.54694813, 0.8371665),
-    Vec2::new(-0.67728156, 0.7357239),
-    Vec2::new(-0.7891405, 0.6142127),
-    Vec2::new(-0.87947375, 0.47594738),
-    Vec2::new(-0.94581723, 0.32469946),
-    Vec2::new(-0.9863613, 0.16459459),
-    Vec2::new(-1.0, 0.0),
-    Vec2::new(-0.9863613, -0.16459459),
-    Vec2::new(-0.94581723, -0.32469946),
-    Vec2::new(-0.87947375, -0.47594738),
-    Vec2::new(-0.7891405, -0.6142127),
-    Vec2::new(-0.67728156, -0.7357239),
-    Vec2::new(-0.54694813, -0.8371665),
-    Vec2::new(-0.40169543, -0.91577333),
-    Vec2::new(-0.24548548, -0.9694003),
-    Vec2::new(-0.082579345, -0.9965845),
-    Vec2::new(0.082579345, -0.9965845),
-    Vec2::new(0.24548548, -0.9694003),
-    Vec2::new(0.40169543, -0.91577333),
-    Vec2::new(0.54694813, -0.8371665),
-    Vec2::new(0.67728156, -0.7357239),
-    Vec2::new(0.7891405, -0.6142127),
-    Vec2::new(0.87947375, -0.47594738),
-    Vec2::new(0.94581723, -0.32469946),
-    Vec2::new(0.9863613, -0.16459459),
-];
-
-/// The outward spawn search, inside the ~50 m budget: ring radii (m) ascending, each paired
-/// with its direction table (see [`SPAWN_DIRS_8`] for the density rationale). Past the last
-/// ring the request waits until a candidate is free.
-const SPAWN_SEARCH_RINGS: [(f32, &[Vec2]); 6] = [
-    (8.0, &SPAWN_DIRS_8),
-    (16.0, &SPAWN_DIRS_13),
-    (24.0, &SPAWN_DIRS_19),
-    (32.0, &SPAWN_DIRS_26),
-    (40.0, &SPAWN_DIRS_32),
-    (48.0, &SPAWN_DIRS_38),
-];
-
 /// Each link's last accepted map pick, retained through respawns until disconnect or the next
 /// Battle. Sender-derived link keys prevent choosing for another player. Initial joins use
 /// automatic placement.
@@ -648,11 +445,14 @@ struct SpawnOverrides(bevy::platform::collections::HashMap<Entity, Vec2>);
 /// the moment the body is inserted), otherwise clamp into the placeable square
 /// ([`spawn_map::spawn_limit`], inside the terrain edge). Pure, so the bound is unit-testable
 /// without a world.
-fn validate_spawn_request(half_extent: f32, request: SetSpawnPoint) -> Option<Vec2> {
+fn validate_spawn_request(
+    half_extent: f32,
+    request: SetSpawnPoint,
+) -> Result<Vec2, SpawnPickRefusal> {
     if !request.x.is_finite() || !request.z.is_finite() {
-        return None;
+        return Err(SpawnPickRefusal::NonFinite);
     }
-    Some(spawn_map::clamp_to_spawn_limit(
+    Ok(spawn_map::clamp_to_spawn_limit(
         half_extent,
         Vec2::new(request.x, request.z),
     ))
@@ -767,10 +567,20 @@ fn footprint_denies(footprint: Rect, candidate: Vec2, radius: f32) -> bool {
     candidate.cmpgt(denied.min).all() && candidate.cmplt(denied.max).all()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpawnBlockage {
-    Occupied,
-    StandingGeometry,
+/// Resolution: metres between the places [`FreeGround::nearest`] tries. Finer finds a place that much
+/// nearer and tries more of them, by the square: at this step a heap of 400 tanks, more than a Battle
+/// leaves about one place, is some ten thousand places to try (DERIVED), of a millisecond's order.
+const PLACE_STEP_M: f32 = 4.0;
+
+/// The cells `ring` steps out from the middle of a square lattice, by the larger of their two
+/// coordinates, in a fixed order.
+fn ring_cells(ring: i32) -> impl Iterator<Item = IVec2> {
+    (-ring..=ring).flat_map(move |x| {
+        let step = if x.abs() == ring { 1 } else { 2 * ring };
+        (-ring..=ring)
+            .step_by(step as usize)
+            .map(move |z| IVec2::new(x, z))
+    })
 }
 
 /// The ground one spawn pass hands out: what stands on the map, and every body on it. No new tank
@@ -815,70 +625,58 @@ impl FreeGround {
     /// `given` for a tank of contact `radius`, or the nearest free ground when a body stands there.
     /// Whoever named the place answers for the walls about it: an authored point or an operator's
     /// may lie nearer a yawed house than its footprint's box allows.
-    fn at_or_near(&self, given: Vec2, radius: f32) -> Result<Vec2, SpawnBlockage> {
+    fn at_or_near(&self, given: Vec2, radius: f32) -> Option<Vec2> {
         if self.clear_of_bodies(given, radius) {
-            Ok(given)
+            Some(given)
         } else {
             self.nearest(given, radius)
         }
     }
 
-    /// The first free of the finite candidates at and about `desired` for a tank of contact
-    /// `radius`. Bodies can move; standing footprints cannot clear through waiting,
-    /// so they require a new pick.
-    fn nearest(&self, desired: Vec2, radius: f32) -> Result<Vec2, SpawnBlockage> {
-        let candidates = std::iter::once(desired).chain(SPAWN_SEARCH_RINGS.into_iter().flat_map(
-            |(distance, dirs)| {
-                dirs.iter().map(move |dir| {
-                    spawn_map::clamp_to_spawn_limit(self.half_extent, desired + *dir * distance)
-                })
-            },
-        ));
-        let mut blockage = SpawnBlockage::StandingGeometry;
-        for candidate in candidates {
-            if (self.standing.iter())
-                .any(|footprint| footprint_denies(*footprint, candidate, radius))
-            {
-                continue;
+    /// The nearest free ground to `desired` for a tank of contact `radius`, however far over the
+    /// placeable square that lies: the nearest free place of the square lattice through `desired`.
+    /// A tank out of action stays to the Battle's end, so nobody can wait for ground it holds. None
+    /// is an error, logged once: the map has no free ground left.
+    fn nearest(&self, desired: Vec2, radius: f32) -> Option<Vec2> {
+        let limit = spawn_map::spawn_limit(self.half_extent);
+        let rings = ((limit + desired.abs().max_element()) / PLACE_STEP_M).ceil() as i32;
+        let mut found: Option<(i32, Vec2)> = None;
+        for ring in 0..=rings {
+            for cell in ring_cells(ring) {
+                let apart = cell.length_squared();
+                if found.is_some_and(|(nearest, _)| nearest <= apart) {
+                    continue;
+                }
+                let place = desired + cell.as_vec2() * PLACE_STEP_M;
+                if place.abs().max_element() <= limit && self.is_free(place, radius) {
+                    found = Some((apart, place));
+                }
             }
-            if self.clear_of_bodies(candidate, radius) {
-                return Ok(candidate);
+            // A later ring's cells are at least its own number of steps away.
+            if found.is_some_and(|(nearest, _)| nearest <= (ring + 1).pow(2)) {
+                break;
             }
-            blockage = SpawnBlockage::Occupied;
         }
-        Err(blockage)
+        if found.is_none() {
+            error_once!(
+                "server: the map {} has no free ground for another tank: {} bodies lie on it",
+                crate::map::MAP_ID,
+                self.bodies.len()
+            );
+        }
+        found.map(|(_, place)| place)
+    }
+
+    fn is_free(&self, place: Vec2, radius: f32) -> bool {
+        (self.standing.iter()).all(|footprint| !footprint_denies(*footprint, place, radius))
+            && self.clear_of_bodies(place, radius)
     }
 }
 
-/// Parse outside coordinates once at receipt, then admit only picks with a candidate on clear
-/// `ground`, which holds no body: occupancy is a retryable placement state.
-fn check_spawn_pick(
-    ground: &FreeGround,
-    request: SetSpawnPoint,
-    radius: f32,
-) -> Result<Vec2, SpawnPickRefusal> {
-    let xz =
-        validate_spawn_request(ground.half_extent, request).ok_or(SpawnPickRefusal::NonFinite)?;
-    match ground.nearest(xz, radius) {
-        Ok(_) => Ok(xz),
-        Err(SpawnBlockage::StandingGeometry) => Err(SpawnPickRefusal::NoClearGround),
-        Err(SpawnBlockage::Occupied) => {
-            unreachable!("ground with no body on it is blocked only by what stands there")
-        }
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Picks handed to evaluation, counted on the thread of the system that hands them over.
-    static SPAWN_PICK_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Drain every frame before Lightyear clears unread messages in `Last`. A pick that arrives with its
-/// link's tank is checked for that tank.
+/// Drain every frame before Lightyear clears unread messages in `Last`.
 fn install_spawn_picks(app: &mut App) {
     spawn_map::validate_spawn_map_data();
-    app.add_systems(Update, receive_spawn_points.after(receive_loadouts));
+    app.add_systems(Update, receive_spawn_points);
 }
 
 /// The world a spawn is placed in: its ground, the terrain blocks and the constructions' bounds that
@@ -902,19 +700,14 @@ struct SpawnWorld<'w, 's> {
 }
 
 impl SpawnWorld<'_, '_> {
-    /// The map with no tank on it, against which a pick is checked.
-    fn bare(&self) -> FreeGround {
+    /// The map as a new tank finds it.
+    fn free_ground(&self) -> FreeGround {
         let height = self.height.as_deref();
-        FreeGround::bare(
+        let mut ground = FreeGround::bare(
             spawn_map::world_half_extent(height),
             height,
             self.map.blocks.iter().chain(&self.obstacles.0),
-        )
-    }
-
-    /// The map as a new tank finds it.
-    fn free_ground(&self) -> FreeGround {
-        let mut ground = self.bare();
+        );
         for (position, kind, turret, _) in &self.tanks {
             // A turret turns about its own origin inside the tank's contact radius, on it or off it.
             let radius = kind.body().contact_radius();
@@ -937,7 +730,7 @@ impl SpawnWorld<'_, '_> {
 
 /// The mode's choice among the map's `points` for a tank of contact `radius`, each read where the
 /// tank would stand: at the point, or on the nearest free ground to it. None while the mode's
-/// minimum or the bodies about them deny them all.
+/// minimum to the tanks in action denies them all.
 fn automatic_place(
     placement: &mut SpawnPlacement,
     points: &crate::map::SpawnPoints,
@@ -946,77 +739,36 @@ fn automatic_place(
     radius: f32,
 ) -> Option<Vec2> {
     let places: Vec<Vec2> = (points.as_slice().iter())
-        .filter_map(|&point| ground.at_or_near(point, radius).ok())
+        .filter_map(|&point| ground.at_or_near(point, radius))
         .collect();
     placement.choose(&places, in_action)
 }
 
-/// Why a link's pick is refused. Its player reads the ground's reason on their tank; a link that
-/// brought none has no tank to read it on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PickFault {
-    NoLoadout,
-    Ground(SpawnPickRefusal),
-}
-
-/// Evaluate each sending link's newest pick per frame, for the tank it brought. Superseded clicks do
-/// not run placement or change its accepted destination. Nothing in a request names another player.
-///
-/// A pick reads the standing ground and its own tank alone, so the links' picks are evaluated on the
-/// compute pool; their outcomes commit after it, in link order.
+/// Take each sending link's newest pick per frame: superseded clicks change nothing. Every pick with
+/// coordinates is taken, since every place has a nearest free ground when its player's next tank
+/// stands ([`FreeGround::nearest`]). Nothing in a request names another player.
 fn receive_spawn_points(
-    mut receivers: Query<
-        (
-            Entity,
-            Option<&Loadout>,
-            &mut MessageReceiver<SetSpawnPoint>,
-        ),
-        With<ClientOf>,
-    >,
+    mut receivers: Query<(Entity, &mut MessageReceiver<SetSpawnPoint>), With<ClientOf>>,
     mut overrides: ResMut<SpawnOverrides>,
-    world: SpawnWorld,
+    height: Option<Res<HeightGrid>>,
     mut own: Query<(&ControlledBy, &mut RespawnState)>,
-    mut refused: Local<bevy::platform::collections::HashMap<Entity, PickFault>>,
+    // Links whose last pick was refused: a peer can send them without end, and each run of them is
+    // logged once.
+    mut refused: Local<bevy::platform::collections::HashSet<Entity>>,
 ) {
-    use bevy::tasks::{ComputeTaskPool, ParallelSlice};
-    refused.retain(|link, _| receivers.contains(*link));
+    refused.retain(|link| receivers.contains(*link));
     overrides.0.retain(|link, _| receivers.contains(*link));
-    let mut picks: Vec<(Entity, SetSpawnPoint, Option<f32>)> = receivers
-        .iter_mut()
-        .filter_map(|(link, loadout, mut receiver)| {
-            let request = receiver.receive().last()?;
-            let radius = loadout.map(|loadout| loadout.kind().body().contact_radius());
-            Some((link, request, radius))
-        })
-        .collect();
-    if picks.is_empty() {
-        return;
-    }
-    picks.sort_unstable_by_key(|&(link, ..)| link);
-    #[cfg(test)]
-    SPAWN_PICK_EVALUATIONS.set(SPAWN_PICK_EVALUATIONS.get() + picks.len());
-    let ground = world.bare();
-    let checked = picks.par_splat_map(ComputeTaskPool::get(), None, |_, picks| {
-        picks
-            .iter()
-            .map(|&(link, request, radius)| {
-                let checked = radius.ok_or(PickFault::NoLoadout).and_then(|radius| {
-                    check_spawn_pick(&ground, request, radius).map_err(PickFault::Ground)
-                });
-                (link, checked)
-            })
-            .collect::<Vec<_>>()
-    });
-    for (link, checked) in checked.into_iter().flatten() {
-        let pick_refusal = match checked {
-            Err(PickFault::Ground(refusal)) => Some(refusal),
-            Ok(_) | Err(PickFault::NoLoadout) => None,
+    let half_extent = spawn_map::world_half_extent(height.as_deref());
+    for (link, mut receiver) in &mut receivers {
+        let Some(request) = receiver.receive().last() else {
+            continue;
         };
+        let checked = validate_spawn_request(half_extent, request);
         // A phase boundary can remove the old root before this frame drains its last messages.
         for (controlled, mut state) in &mut own {
             if controlled.owner == link {
                 let next = RespawnState {
-                    pick_refusal,
+                    pick_refusal: checked.err(),
                     ..*state
                 };
                 state.set_if_neq(next);
@@ -1032,7 +784,7 @@ fn receive_spawn_points(
                 );
             }
             Err(reason) => {
-                if refused.insert(link, reason) != Some(reason) {
+                if refused.insert(link) {
                     warn!(
                         "server: refused spawn pick from link {link}: {reason:?}; previous spawn choice kept"
                     );
@@ -1147,7 +899,7 @@ fn spawn_pending_tanks(
     let mut in_action = world.in_action();
     let mut queue = std::mem::take(&mut pending.0);
     // Joins take ground, lanes and identities in a declared priority, never arrival or query
-    // order: one already waiting on occupancy first, then the lower client id. A join has no
+    // order: one already waiting first, then the lower client id. A join has no
     // combatant id until it spawns, so its key is the `PeerId` it connected with.
     queue.sort_by_key(|join| (!join.waiting, join.client_id));
     let mut joins: Vec<(Entity, PeerId, Loadout)> = Vec::new();
@@ -1171,7 +923,7 @@ fn spawn_pending_tanks(
         } else {
             let (at, lane, rot) = lane_pose(&fixed, lane.of(link));
             match fixed_lane_xz(at, lane, widest, limit) {
-                Ok(xz) => (ground.at_or_near(xz, radius).ok(), rot),
+                Ok(xz) => (ground.at_or_near(xz, radius), rot),
                 Err(unavailable) => {
                     warn!("server: join of client {client_id} refused: its spawn {unavailable}");
                     continue;
@@ -1179,7 +931,7 @@ fn spawn_pending_tanks(
             }
         };
         let Some(xz) = xz else {
-            // No place is free yet: keep this join queued until one is.
+            // The mode's distances deny every place: keep this join queued until one opens.
             pending.0.push(PendingJoin {
                 waiting: true,
                 ..join
@@ -1643,7 +1395,7 @@ enum BotLife {
 
 /// Evaluate the [`BotCount`] ownerless bots once, the lineup dealing them by index: each scripted
 /// at its harness pose ([`harness::ScriptedBotPoses`]), or else circling from its own
-/// [`bot_home_xz`]. The cohort stands together or, with no free ground about one of its homes, waits.
+/// [`bot_home_xz`].
 fn spawn_bots(
     bots: Query<(), With<Bot>>,
     count: Res<BotCount>,
@@ -1674,15 +1426,16 @@ fn spawn_bots(
         }
     };
     let mut ground = world.free_ground();
-    let homes: Option<Vec<(&Kind, Vec2, Quat)>> = (bots.iter().enumerate())
-        .map(|(index, bot)| bot_place(&mut ground, lineup.deal(index), bot))
-        .collect();
-    let Some(homes) = homes else {
-        return;
-    };
+    let (bots, homes): (Vec<_>, Vec<_>) = (0..)
+        .zip(bots)
+        .filter_map(|(index, bot)| {
+            let place = bot_place(&mut ground, lineup.deal(index as usize), &bot)?;
+            Some(((index, bot), place))
+        })
+        .unzip();
     let placed = ground_spawns(world.height.as_deref(), &homes);
     // Pushed in bot order, the order identities are allocated in.
-    spawns.0.extend((0..).zip(bots).zip(homes).zip(placed).map(
+    spawns.0.extend(bots.into_iter().zip(homes).zip(placed).map(
         |(((index, bot), (kind, _, _)), pos)| BotSpawn {
             kind: kind.share(),
             bot,
@@ -1692,15 +1445,15 @@ fn spawn_bots(
     ));
 }
 
-/// Where a tank of `kind` begins `bot`'s next life: its home, or the free ground nearest it. None
-/// while bodies fill the ground about it.
+/// Where a tank of `kind` begins `bot`'s next life: its home, or the free ground nearest it. None as
+/// [`FreeGround::nearest`].
 fn bot_place<'a>(
     ground: &mut FreeGround,
     kind: &'a Kind,
     bot: &Bot,
 ) -> Option<(&'a Kind, Vec2, Quat)> {
     let radius = kind.body().contact_radius();
-    let xz = ground.at_or_near(bot.home, radius).ok()?;
+    let xz = ground.at_or_near(bot.home, radius)?;
     ground.take(xz, radius);
     Some((kind, xz, bot.turn))
 }
@@ -1773,8 +1526,7 @@ fn spawn_bot_entity(
 
 /// The game's damage model: evaluate the next life of a knocked-out bot once the same scored
 /// opening used by players is due, in the same kind of tank. Its combatant and life select the
-/// mode's wait on the authority clock. A bot whose home has no free ground about it stays the bot of
-/// its old tank and is evaluated again the next frame.
+/// mode's wait on the authority clock.
 fn respawn_dead_bots(
     dead: Query<(Entity, &CombatantLife, &CombatantId, &Bot, &Kind), With<TankKnockedOut>>,
     gate: RespawnGate,
@@ -1854,7 +1606,8 @@ fn commit_bot_spawns(
 }
 
 /// The game's damage model: server-authoritative player respawn gives the player of a knocked-out
-/// tank another only after a client request. Body occupancy keeps a request pending; standing geometry cancels it and reports refusal.
+/// tank another only after a client request, which stays pending while the mode's distances deny the
+/// automatic choice every place.
 /// The authority's `TankKnockedOut` marker validates eligibility; `ControlledBy` excludes bots. A
 /// request before the life's respawn opens (`score::RespawnGate`, the mode's wait after the
 /// knockout) is refused: it is dropped, and the client, which shows the time left, sends another.
@@ -1917,8 +1670,8 @@ fn respawn_player_tanks(
     if requests.is_empty() {
         return;
     }
-    // Requests commit occupancy in a declared priority, never query order: one already waiting on
-    // occupancy first, then the lower combatant id.
+    // Requests take ground in a declared priority, never query order: one already waiting first,
+    // then the lower combatant id.
     requests.sort_by_key(|request| (!request.previous.waiting, request.combatant.0));
     let widest = lineup.contact_radius();
     let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
@@ -1928,12 +1681,6 @@ fn respawn_player_tanks(
     let mut ground = world.free_ground();
     let mut in_action = world.in_action();
     let mut accepted: Vec<(Request, Vec2, Quat)> = Vec::new();
-    let mut hold = |root: Entity, state: RespawnState| {
-        *dead
-            .get_mut(root)
-            .expect("a request names a knocked-out root of this pass")
-            .5 = state;
-    };
     for request in requests {
         let Request {
             root,
@@ -1948,35 +1695,17 @@ fn respawn_player_tanks(
         let rot = pose.map_or(Quat::IDENTITY, |(_, _, rot)| rot);
         // The player's own pick stands ahead of a fixed point and of the automatic choice.
         let place = if let Some(&picked) = overrides.0.get(&link) {
-            match ground.nearest(picked, radius) {
-                Ok(spot) => {
-                    if spot != picked {
-                        info!(
-                            "server: spawn override ({:.1}, {:.1}) occupied — nudged to ({:.1}, {:.1})",
-                            picked.x, picked.y, spot.x, spot.y
-                        );
-                    }
-                    Some(spot)
-                }
-                Err(SpawnBlockage::Occupied) => None,
-                Err(SpawnBlockage::StandingGeometry) => {
-                    info!(
-                        "server: spawn pick ({:.1}, {:.1}) has no clear ground; player may re-pick on the map",
-                        picked.x, picked.y
-                    );
-                    hold(
-                        root,
-                        RespawnState {
-                            waiting: false,
-                            pick_refusal: Some(SpawnPickRefusal::NoClearGround),
-                        },
-                    );
-                    continue;
-                }
+            let spot = ground.nearest(picked, radius);
+            if let Some(spot) = spot.filter(|spot| *spot != picked) {
+                info!(
+                    "server: spawn override ({:.1}, {:.1}) occupied — nudged to ({:.1}, {:.1})",
+                    picked.x, picked.y, spot.x, spot.y
+                );
             }
+            spot
         } else if let Some((at, lane, _)) = pose {
             match fixed_lane_xz(at, lane, widest, limit) {
-                Ok(xz) => ground.at_or_near(xz, radius).ok(),
+                Ok(xz) => ground.at_or_near(xz, radius),
                 Err(unavailable) => {
                     warn!("server: respawn of client {client_id} refused: its spawn {unavailable}");
                     continue;
@@ -1989,13 +1718,12 @@ fn respawn_player_tanks(
         let Some(xz) = place else {
             if !previous.waiting {
                 info!("server: player {client_id} respawn waiting — no place is free");
-                hold(
-                    root,
-                    RespawnState {
-                        waiting: true,
-                        ..previous
-                    },
-                );
+                *(dead.get_mut(root))
+                    .expect("a request names a knocked-out root of this pass")
+                    .5 = RespawnState {
+                    waiting: true,
+                    ..previous
+                };
             }
             continue;
         };
@@ -2755,18 +2483,18 @@ mod tests {
             .id()
     }
 
-    /// A tank of the fixture kind on every place the search tries for one at `desired`.
-    fn crowd(app: &mut App, desired: Vec2) -> Vec<Entity> {
-        candidates(desired).map(|at| stand(app, at)).collect()
-    }
-
-    fn candidates(desired: Vec2) -> impl Iterator<Item = Vec2> {
-        let rings = SPAWN_SEARCH_RINGS.into_iter();
-        std::iter::once(desired).chain(
-            rings.flat_map(move |(radius, dirs)| {
-                dirs.iter().map(move |dir| desired + *dir * radius)
-            }),
-        )
+    /// Tanks of the fixture kind side by side over a square about `at`, their ground touching, so no
+    /// place within the returned distance (m) of it is free.
+    fn bury(app: &mut App, at: Vec2) -> f32 {
+        let across = 2.0 * crate::kind::fixture().body().contact_radius();
+        // Fixture: some 60 m of them either way.
+        let rows = (60.0 / across).ceil() as i32;
+        for x in -rows..=rows {
+            for z in -rows..=rows {
+                stand(app, at + IVec2::new(x, z).as_vec2() * across);
+            }
+        }
+        rows as f32 * across
     }
 
     /// The root `Owned` marks: a player's tank by [`ControlledBy`], a bot's by [`Bot`].
@@ -2820,6 +2548,9 @@ mod tests {
             });
     }
 
+    /// A pick without coordinates, which the authority refuses.
+    const NO_PLACE: Vec2 = Vec2::new(f32::NAN, 0.0);
+
     fn send_pick(app: &mut App, link: Entity, point: Vec2) {
         queue_pick(app, link, point);
         app.update(); // Local delivery runs in Last, after the receiver drain.
@@ -2858,23 +2589,18 @@ mod tests {
                 },
             ))
             .id();
-        let accepted = Vec2::new(100.0, 0.0); // Fixture points, one outside the later footprint.
-        let refused = Vec2::new(-100.0, 0.0);
+        let accepted = Vec2::new(100.0, 0.0); // Fixture in-map point.
         send_pick(&mut app, link, accepted);
         assert_eq!(
             app.world().resource::<SpawnOverrides>().0.get(&link),
             Some(&accepted)
         );
-        app.world_mut()
-            .resource_mut::<SpawnObstacles>()
-            .0
-            .push(Transform::from_xyz(refused.x, 1.0, refused.y).with_scale(Vec3::splat(120.0))); // Fixture footprint covers every nearby candidate, not the accepted point.
-        send_pick(&mut app, link, refused);
+        send_pick(&mut app, link, NO_PLACE);
         assert_eq!(
             app.world().get::<RespawnState>(root),
             Some(&RespawnState {
                 waiting: false,
-                pick_refusal: Some(SpawnPickRefusal::NoClearGround)
+                pick_refusal: Some(SpawnPickRefusal::NonFinite)
             })
         );
         assert_eq!(
@@ -2893,14 +2619,6 @@ mod tests {
                 .resource::<SpawnOverrides>()
                 .0
                 .contains_key(&other_link)
-        );
-        send_pick(&mut app, link, Vec2::new(f32::NAN, 0.0));
-        assert_eq!(
-            app.world().get::<RespawnState>(root),
-            Some(&RespawnState {
-                waiting: false,
-                pick_refusal: Some(SpawnPickRefusal::NonFinite)
-            })
         );
         send_pick(&mut app, link, accepted);
         assert_eq!(
@@ -2931,50 +2649,6 @@ mod tests {
             let choices = &app.world().resource::<SpawnOverrides>().0;
             assert_eq!(choices.len(), 1, "gone links retain no spawn choice");
             assert_eq!(choices.get(&staying), Some(&point));
-        }
-    }
-
-    /// A pick is checked for the tank its player brought, while they have none on the field too: one
-    /// accepted for a narrower kind would show them ground their tank is then refused. A link that
-    /// brought none has no tank to check it for, and is refused on ground that is open to any.
-    /// Fixture: two blocks around the first point, their lane wide enough for the narrowest shipped
-    /// kind and not for the widest, and a point clear of both.
-    #[test]
-    fn a_pick_is_checked_for_the_tank_its_player_brought() {
-        let mut kinds: Vec<&Kind> = crate::kind::shipped_kinds().collect();
-        let radius = |kind: &Kind| kind.body().contact_radius();
-        kinds.sort_by(|a, b| radius(a).total_cmp(&radius(b)));
-        let (narrow, wide) = (kinds[0], kinds[kinds.len() - 1]);
-        assert!(
-            radius(narrow) < radius(wide),
-            "the fixture needs two kinds of different size"
-        );
-        let mut app = spawn_pick_app();
-        let [lane, open] = [100.0, -200.0].map(|x| Vec2::new(x, 0.0));
-        // Each block covers every nearby candidate on its side of the lane.
-        let size = Vec3::new(120.0, 2.0, 240.0);
-        let off_centre = (radius(narrow) + radius(wide)) / 2.0 + size.x / 2.0;
-        let blocks = [-off_centre, off_centre]
-            .map(|x| Transform::from_xyz(lane.x + x, 1.0, lane.y).with_scale(size));
-        (app.world_mut().resource_mut::<SpawnObstacles>().0).extend(blocks);
-        for (peer, brought, point, accepted) in [
-            (1, Some(narrow), lane, true),
-            (2, Some(wide), lane, false),
-            (3, Some(wide), open, true),
-            (4, None, open, false),
-        ] {
-            let link = pick_link(&mut app, peer);
-            let mut player = app.world_mut().entity_mut(link);
-            match brought {
-                Some(kind) => player.insert(Loadout::of(kind)),
-                None => player.remove::<Loadout>(),
-            };
-            send_pick(&mut app, link, point);
-            assert_eq!(
-                app.world().resource::<SpawnOverrides>().0.get(&link),
-                accepted.then_some(&point),
-                "player {peer}"
-            );
         }
     }
 
@@ -3133,15 +2807,11 @@ mod tests {
         }
     }
 
-    /// A peer can supersede many choices in one frame; only the newest may spend solver work
-    /// or alter the retained destination. Evaluating every earlier valid pick breaks this contract.
+    /// A peer can send many picks in one frame; the newest alone decides. A mutant taking an earlier
+    /// one moves the retained destination under a refusal.
     #[test]
-    fn a_spawn_pick_flood_supersedes_earlier_choices_before_admission() {
+    fn the_newest_pick_of_a_frame_supersedes_the_others() {
         let mut app = spawn_pick_app();
-        // Keep the admission counter on this test's thread.
-        app.edit_schedule(Update, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-        });
         let link = pick_link(&mut app, 1);
         let root = app
             .world_mut()
@@ -3154,35 +2824,21 @@ mod tests {
                 RespawnState::default(),
             ))
             .id();
-        // Fixture in-map points and a footprint covering the nearby search at the refused point.
+        // Fixture in-map points.
         let retained = Vec2::new(200.0, 0.0);
         let superseded = Vec2::new(100.0, 0.0);
-        let refused = Vec2::new(-100.0, 0.0);
         send_pick(&mut app, link, retained);
-        app.world_mut()
-            .resource_mut::<SpawnObstacles>()
-            .0
-            .push(Transform::from_xyz(refused.x, 1.0, refused.y).with_scale(Vec3::splat(120.0)));
-        SPAWN_PICK_EVALUATIONS.set(0);
-        for _ in 0..1024 {
-            // Fixture flood delivered in one frame's drain.
-            queue_pick(&mut app, link, superseded);
-            queue_pick(&mut app, link, refused);
-        }
+        queue_pick(&mut app, link, superseded);
+        queue_pick(&mut app, link, NO_PLACE);
         app.update();
         app.update();
-        assert_eq!(
-            SPAWN_PICK_EVALUATIONS.get(),
-            1,
-            "only the newest pick spends admission work"
-        );
         assert_eq!(
             app.world().resource::<SpawnOverrides>().0.get(&link),
             Some(&retained)
         );
         assert_eq!(
             app.world().get::<RespawnState>(root).unwrap().pick_refusal,
-            Some(SpawnPickRefusal::NoClearGround)
+            Some(SpawnPickRefusal::NonFinite)
         );
         send_pick(&mut app, link, superseded);
         assert_eq!(
@@ -3196,80 +2852,57 @@ mod tests {
     }
 
     /// The game's damage model: a refused map pick costs neither a retained destination nor an
-    /// outstanding automatic respawn. The owner can press R after a living misclick or keep waiting.
+    /// outstanding automatic respawn. The owner can press R after a living misclick or keep waiting;
+    /// a pick with a place ends the wait at once.
     #[test]
-    fn refused_picks_preserve_the_previous_destination_and_pending_respawn() {
+    fn a_refused_pick_keeps_the_destination_and_the_wait_and_a_good_one_ends_it() {
+        let ask = |app: &mut App, root: Entity, respawn: bool| {
+            (app.world_mut().get_mut::<TankCommand>(root).unwrap()).respawn = respawn;
+            app.update();
+        };
+        let refused = Some(SpawnPickRefusal::NonFinite);
+        let picked = Vec2::new(100.0, 0.0); // Fixture in-map point.
         for pending in [false, true] {
             let mut app = spawn_pick_app();
             let link = pick_link(&mut app, 1);
-            app.world_mut()
-                .resource_mut::<PendingClients>()
-                .0
+            (app.world_mut().resource_mut::<PendingClients>().0)
                 .push(PendingJoin::new(link, PeerId::Netcode(1)));
             app.update();
-            let root = app
-                .world_mut()
-                .query_filtered::<Entity, With<ControlledBy>>()
-                .single(app.world())
-                .unwrap();
-            let accepted = Vec2::new(100.0, 0.0); // Fixture points separated beyond the search radius.
-            let refused = Vec2::new(-100.0, 0.0);
-            send_pick(&mut app, link, accepted);
-            app.world_mut().resource_mut::<SpawnObstacles>().0.push(
-                Transform::from_xyz(refused.x, 1.0, refused.y).with_scale(Vec3::splat(120.0)),
-            ); // Fixture standing footprint covers every candidate near the refused pick.
-            let mut bodies = Vec::new();
+            let root = only::<ControlledBy>(&mut app);
             if pending {
-                bodies = crowd(&mut app, accepted);
+                // Fixture: a tank in action inside the mode's minimum of the map's sole point.
+                stand(&mut app, Vec2::ZERO);
                 knock_out(&mut app, root);
                 advance(&mut app, shipped_wait().ticks());
-                app.world_mut()
-                    .get_mut::<TankCommand>(root)
-                    .unwrap()
-                    .respawn = true;
+                ask(&mut app, root, true);
+                ask(&mut app, root, false);
+                send_pick(&mut app, link, NO_PLACE);
+                assert_eq!(
+                    app.world().get::<RespawnState>(root),
+                    Some(&RespawnState {
+                        waiting: true,
+                        pick_refusal: refused,
+                    })
+                );
+                send_pick(&mut app, link, picked);
                 app.update();
-                app.world_mut()
-                    .get_mut::<TankCommand>(root)
-                    .unwrap()
-                    .respawn = false;
-            }
-            send_pick(&mut app, link, refused);
-            if pending {
-                for body in bodies {
-                    app.world_mut().despawn(body);
-                }
             } else {
+                send_pick(&mut app, link, picked);
+                send_pick(&mut app, link, NO_PLACE);
                 knock_out(&mut app, root);
                 advance(&mut app, shipped_wait().ticks());
-                app.world_mut()
-                    .get_mut::<TankCommand>(root)
-                    .unwrap()
-                    .respawn = true;
+                ask(&mut app, root, true);
             }
-            app.update();
-            assert!(
-                app.world().get::<ControlledBy>(root).is_none(),
-                "a refused pick must not disable R or cancel an automatic request"
-            );
-            let position = app
-                .world_mut()
-                .query_filtered::<&Position, With<ControlledBy>>()
-                .single(app.world())
-                .unwrap();
+            let fresh = only::<ControlledBy>(&mut app);
+            assert_ne!(fresh, root, "pending: {pending}");
+            assert_eq!(stands_at(&app, fresh), picked);
             assert_eq!(
-                position.0.xz(),
-                accepted,
-                "the accepted destination remains reachable"
-            );
-            let state = app
-                .world_mut()
-                .query_filtered::<&RespawnState, With<ControlledBy>>()
-                .single(app.world())
-                .unwrap();
-            assert_eq!(
-                state.pick_refusal,
-                Some(SpawnPickRefusal::NoClearGround),
-                "the next tank preserves the map's refused-marker feedback"
+                app.world().get::<RespawnState>(fresh),
+                Some(&RespawnState {
+                    waiting: false,
+                    pick_refusal: if pending { None } else { refused },
+                }),
+                "the next tank carries the map's refused marker on"
             );
         }
     }
@@ -3833,13 +3466,12 @@ mod tests {
         );
     }
 
-    /// A tank of the fixture kind at `at` stands clear of one at `other`, near it.
+    /// A tank of the fixture kind at `at` stands clear of one at `other`, with at most one between.
     fn assert_beside(at: Vec2, other: Vec2) {
         let apart = at.distance(other);
-        let radius = crate::kind::fixture().body().contact_radius();
-        let reach = SPAWN_SEARCH_RINGS[SPAWN_SEARCH_RINGS.len() - 1].0;
+        let clear = 2.0 * crate::kind::fixture().body().contact_radius();
         assert!(
-            (2.0 * radius..=reach).contains(&apart),
+            (clear..=2.0 * (clear + PLACE_STEP_M)).contains(&apart),
             "{at} is {apart:.2} m from the tank at {other}"
         );
     }
@@ -3874,7 +3506,9 @@ mod tests {
     /// turret off its tank among them. The solver would throw two that overlap apart.
     #[test]
     fn no_new_tank_stands_in_another_whichever_way_its_place_was_named() {
-        // Fixture repetitions: past what the search's first ring holds.
+        use bevy::ecs::system::RunSystemOnce;
+        let picked = Vec2::new(50.0, 0.0); // Fixture in-map point.
+        // Fixture repetitions: past the places next to the first tank.
         const LIVES: usize = 12;
         for named in ["map", "pick", "home"] {
             let mut app = placement_app();
@@ -3889,7 +3523,6 @@ mod tests {
             } else {
                 let link = join(&mut app, 1, crate::kind::fixture());
                 if named == "pick" {
-                    let picked = Vec2::new(50.0, 0.0); // Fixture in-map point.
                     app.world_mut()
                         .resource_mut::<SpawnOverrides>()
                         .0
@@ -3898,13 +3531,26 @@ mod tests {
                 only::<ControlledBy>
             };
             app.update();
+            let first = own(&mut app);
+            // A pick names the lives after the first.
+            let asked = if named == "pick" {
+                picked
+            } else {
+                stands_at(&app, first)
+            };
             for life in 1..=LIVES {
                 let old = own(&mut app);
                 knock_out(&mut app, old);
                 if life == 2 {
-                    // Fixture: a turret where the search's second ring looks first.
-                    let (radius, dirs) = SPAWN_SEARCH_RINGS[1];
-                    let turret = stands_at(&app, old) + dirs[0] * radius;
+                    // Fixture: a turret where the next life would stand.
+                    let kind = app.world().get::<Kind>(old).expect("a tank has its kind");
+                    let radius = kind.body().contact_radius();
+                    let turret = (app.world_mut())
+                        .run_system_once(move |world: SpawnWorld| {
+                            world.free_ground().nearest(asked, radius)
+                        })
+                        .unwrap()
+                        .expect("a fixture map has free ground");
                     let turret = Vec3::new(turret.x, 0.0, turret.y);
                     app.world_mut()
                         .entity_mut(old)
@@ -3931,102 +3577,57 @@ mod tests {
         assert_eq!(all_clear(&mut app, "lane"), 2);
     }
 
-    /// The game's damage model: body occupancy keeps the old life pending without another input
-    /// edge; standing footprints refuse the pick and never auto-spawn when that refusal clears.
+    /// The game's damage model leaves tanks out of action where they ended, so the ground about a
+    /// place can fill for the rest of a Battle. A tank then stands at once on the nearest free ground,
+    /// however far: a pick and a bot's home never wait for tanks that will not move. Mutant: a search
+    /// that ends 48 m out leaves the bot off the field and holds the pick.
     #[test]
-    fn blocked_map_picks_wait_only_for_body_occupancy() {
-        for permanent in [false, true] {
-            let mut app = spawn_pick_app();
-            let client_id = PeerId::Netcode(1);
-            let link = pick_link(&mut app, 1);
-            app.world_mut()
-                .resource_mut::<PendingClients>()
-                .0
-                .push(PendingJoin::new(link, client_id));
-            app.update();
-            let root = app
-                .world_mut()
-                .query_filtered::<Entity, With<ControlledBy>>()
-                .single(app.world())
-                .unwrap();
-            let picked = Vec2::new(50.0, 0.0); // Fixture in-map point.
-            let mut bodies = Vec::new();
-            if permanent {
-                app.world_mut()
-                    .resource_mut::<SpawnObstacles>()
-                    .0
-                    .push(Transform::from_translation(Vec3::Y).with_scale(Vec3::splat(1000.0))); // Fixture footprint covers the finite search.
-            } else {
-                bodies = crowd(&mut app, picked);
-            }
-            app.world_mut()
-                .resource_mut::<SpawnOverrides>()
-                .0
-                .insert(link, picked);
-            knock_out(&mut app, root);
-            advance(&mut app, shipped_wait().ticks());
-            app.world_mut()
-                .get_mut::<TankCommand>(root)
-                .unwrap()
-                .respawn = true;
-            app.update();
-            let expected = if permanent {
-                RespawnState {
-                    waiting: false,
-                    pick_refusal: Some(SpawnPickRefusal::NoClearGround),
-                }
-            } else {
-                RespawnState {
-                    waiting: true,
-                    pick_refusal: None,
-                }
-            };
-            assert_eq!(app.world().get::<RespawnState>(root), Some(&expected));
-            app.world_mut()
-                .get_mut::<TankCommand>(root)
-                .unwrap()
-                .respawn = false;
-            app.update();
-            assert!(app.world().get::<ControlledBy>(root).is_some());
-            app.world_mut().resource_mut::<SpawnObstacles>().0.clear();
-            for body in bodies {
-                app.world_mut().entity_mut(body).despawn();
-            }
-            app.update();
-            if permanent {
-                assert!(
-                    app.world().get::<ControlledBy>(root).is_some(),
-                    "a refused request cannot become an automatic respawn"
-                );
-                send_pick(&mut app, link, picked);
-                app.world_mut()
-                    .get_mut::<TankCommand>(root)
-                    .unwrap()
-                    .respawn = true;
-                app.update();
-            }
-            assert!(app.world().get::<ControlledBy>(root).is_none());
-            let position = app
-                .world_mut()
-                .query_filtered::<&Position, With<ControlledBy>>()
-                .single(app.world())
-                .unwrap();
-            assert_eq!(position.0.xz(), picked);
-        }
-    }
-
-    /// Receipt refuses nonfinite coordinates and a search wholly covered by standing footprints.
-    #[test]
-    fn spawn_pick_admission_refuses_nonfinite_and_fully_blocked_ground() {
-        let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
-        let blocked = [Transform::from_translation(Vec3::Y).with_scale(Vec3::splat(1000.0))]; // Fixture footprint.
-        let check = |blocks: &[Transform], x: f32| {
-            let ground = FreeGround::bare(half, None, blocks);
-            check_spawn_pick(&ground, SetSpawnPoint { x, z: 0.0 }, FIXTURE_BODY_RADIUS_M)
+    fn a_place_buried_in_tanks_gives_the_nearest_ground_beyond_them_at_once() {
+        let assert_beyond = |app: &App, tank: Entity, place: Vec2, buried: f32, named: &str| {
+            let apart = stands_at(app, tank).distance(place);
+            // DERIVED: past the outermost tanks and clear of them, to the lattice's step.
+            let clear = 2.0 * shipped_lineup().contact_radius();
+            let reach = buried..=buried + clear + PLACE_STEP_M;
+            assert!(
+                reach.contains(&apart),
+                "{named}: {apart:.1} m, not in {reach:?}"
+            );
         };
-        assert_eq!(check(&blocked, 0.0), Err(SpawnPickRefusal::NoClearGround));
-        assert_eq!(check(&[], 0.0), Ok(Vec2::ZERO));
-        assert_eq!(check(&[], f32::NAN), Err(SpawnPickRefusal::NonFinite));
+        let mut app = spawn_pick_app();
+        let link = pick_link(&mut app, 1);
+        (app.world_mut().resource_mut::<PendingClients>().0)
+            .push(PendingJoin::new(link, PeerId::Netcode(1)));
+        app.update();
+        let old = only::<ControlledBy>(&mut app);
+        let picked = Vec2::new(200.0, 0.0); // Fixture in-map point.
+        let buried = bury(&mut app, picked);
+        send_pick(&mut app, link, picked);
+        knock_out(&mut app, old);
+        advance(&mut app, shipped_wait().ticks());
+        (app.world_mut().get_mut::<TankCommand>(old).unwrap()).respawn = true;
+        app.update();
+        let fresh = only::<ControlledBy>(&mut app);
+        assert_ne!(fresh, old, "the pick is placed the frame it is asked for");
+        assert_beyond(&app, fresh, picked, buried, "pick");
+
+        let mut app = placement_app();
+        app.insert_resource(BotCount(1))
+            .init_resource::<BotSpawns>()
+            .add_systems(
+                Update,
+                (spawn_bots, respawn_dead_bots, commit_bot_spawns).chain(),
+            );
+        let home = bot_policy().home;
+        let buried = bury(&mut app, home);
+        app.update();
+        let old = only::<Bot>(&mut app);
+        assert_beyond(&app, old, home, buried, "first life");
+        knock_out(&mut app, old);
+        advance(&mut app, shipped_wait().ticks());
+        app.update();
+        let fresh = only::<Bot>(&mut app);
+        assert_ne!(fresh, old, "the bot's next life stands once it is due");
+        assert_beyond(&app, fresh, home, buried, "next life");
     }
 
     /// Commands are deferred, so two queued joins must include earlier placements in the pass's
@@ -4053,8 +3654,8 @@ mod tests {
         assert!(app.world().resource::<PendingClients>().0.is_empty());
     }
 
-    /// When clear ground is short, the join priority, not arrival or query order, decides who
-    /// spawns: a join already waiting goes first, then the lower client id. Mutants: dropping the
+    /// When the mode's distances leave one place, the join priority, not arrival or query order,
+    /// decides who spawns: a join already waiting goes first, then the lower client id. Mutants: dropping the
     /// sort hands the fixture's sole point to the first queued join; dropping the waiting key hands
     /// the freed point to a newer join with a lower id.
     #[test]
@@ -4142,7 +3743,7 @@ mod tests {
         let limit = spawn_map::spawn_limit(half);
         assert_eq!(
             validate_spawn_request(half, SetSpawnPoint { x: 40.0, z: -90.0 }),
-            Some(Vec2::new(40.0, -90.0)),
+            Ok(Vec2::new(40.0, -90.0)),
         );
         assert_eq!(
             validate_spawn_request(
@@ -4152,7 +3753,7 @@ mod tests {
                     z: -99_000.0,
                 }
             ),
-            Some(Vec2::new(limit, -limit)),
+            Ok(Vec2::new(limit, -limit)),
         );
         assert_eq!(
             validate_spawn_request(
@@ -4162,7 +3763,7 @@ mod tests {
                     z: 0.0
                 }
             ),
-            None,
+            Err(SpawnPickRefusal::NonFinite),
         );
         assert_eq!(
             validate_spawn_request(
@@ -4172,7 +3773,7 @@ mod tests {
                     z: f32::INFINITY,
                 }
             ),
-            None,
+            Err(SpawnPickRefusal::NonFinite),
         );
     }
 
@@ -4229,11 +3830,7 @@ mod tests {
 
     /// The place the search finds a fixture tank at `desired` among `bodies` and `blocks`, on flat
     /// ground.
-    fn nearest(
-        desired: Vec2,
-        bodies: &[(Vec2, f32)],
-        blocks: &[Transform],
-    ) -> Result<Vec2, SpawnBlockage> {
+    fn nearest(desired: Vec2, bodies: &[(Vec2, f32)], blocks: &[Transform]) -> Option<Vec2> {
         let half = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
         let mut ground = FreeGround::bare(half, None, blocks);
         for &(body, radius) in bodies {
@@ -4242,52 +3839,48 @@ mod tests {
         ground.nearest(desired, FIXTURE_BODY_RADIUS_M)
     }
 
-    /// The occupancy policy: a free request passes through untouched; a request on top of a
-    /// tank is nudged to the FIRST free candidate of the deterministic ring search; a fully
-    /// crowded neighbourhood is [`SpawnBlockage::Occupied`] (the request waits).
+    /// A free place is given as it was asked for, and one within a body's ground is not; the ground a
+    /// body denies is its own radius and the asker's. The place given instead is on the placeable
+    /// square, at the map's edge too.
     #[test]
-    fn occupied_spawn_requests_are_nudged_deterministically() {
+    fn a_free_place_is_given_as_asked_and_a_body_denies_the_ground_of_both() {
         let desired = Vec2::new(100.0, -50.0);
-        // Free field: untouched.
-        assert_eq!(nearest(desired, &[], &[]), Ok(desired));
-        // A tank exactly at the radius is NOT blocking (>= is free)…
-        let at_radius = desired + Vec2::new(2.0 * FIXTURE_BODY_RADIUS_M, 0.0);
-        assert_eq!(
-            nearest(desired, &[(at_radius, FIXTURE_BODY_RADIUS_M)], &[]),
-            Ok(desired),
-        );
-        // The occupant's own radius counts, not the asker's twice: a body twice as wide denies the
-        // same point.
-        assert_ne!(
-            nearest(desired, &[(at_radius, 2.0 * FIXTURE_BODY_RADIUS_M)], &[]),
-            Ok(desired),
-        );
-        // …but one inside it is, and the search takes candidates in fixed ring order: the
-        // occupant at +5.9 m X blocks the request, blocks +X@8 (2.1 m away) and NE@8 (5.66 m
-        // away), so the first FREE candidate is +Z@8 — deterministically.
-        let blocking = desired + Vec2::new((2.0 * FIXTURE_BODY_RADIUS_M) - 0.1, 0.0);
-        assert_eq!(
-            nearest(desired, &[(blocking, FIXTURE_BODY_RADIUS_M)], &[]),
-            Ok(desired + SPAWN_DIRS_8[2] * SPAWN_SEARCH_RINGS[0].0),
-            "first free candidate in fixed ring order"
-        );
-        // A tank ON the point (opponent parked there): first candidate +X@8 is 8 m away — free.
-        assert_eq!(
-            nearest(desired, &[(desired, FIXTURE_BODY_RADIUS_M)], &[]),
-            Ok(desired + Vec2::new(SPAWN_SEARCH_RINGS[0].0, 0.0))
-        );
-        // Every candidate occupied (a tank parked on each): the request waits.
-        let crowd: Vec<_> = candidates(desired)
-            .map(|at| (at, FIXTURE_BODY_RADIUS_M))
-            .collect();
-        assert_eq!(nearest(desired, &crowd, &[]), Err(SpawnBlockage::Occupied));
-        // Candidates near the map edge clamp into the placeable square.
+        let radius = FIXTURE_BODY_RADIUS_M;
+        assert_eq!(nearest(desired, &[], &[]), Some(desired));
+        let touching = desired + Vec2::X * 2.0 * radius;
+        assert_eq!(nearest(desired, &[(touching, radius)], &[]), Some(desired));
+        for body in [(touching, 2.0 * radius), (touching - Vec2::X * 0.1, radius)] {
+            let place = nearest(desired, &[body], &[]).expect("the map is all but bare");
+            assert_ne!(place, desired);
+            assert!(place.distance(body.0) >= radius + body.1);
+        }
         let limit = spawn_map::spawn_limit(crate::terrain_grid::FIXTURE_EXTENT.half_extent());
-        let corner = Vec2::new(limit, limit);
-        let spot =
-            nearest(corner, &[(corner, FIXTURE_BODY_RADIUS_M)], &[]).expect("a ring is free");
-        assert_ne!(spot, corner);
-        assert!(spot.x.abs() <= limit && spot.y.abs() <= limit);
+        let corner = Vec2::splat(-limit);
+        let place = nearest(corner, &[(corner, radius)], &[]).expect("the map is all but bare");
+        assert_ne!(place, corner);
+        assert!(place.abs().max_element() <= limit);
+    }
+
+    /// The place given is the nearest free one, however far it lies: a player asks for a place and
+    /// means it. None is a map without free ground, and nothing else. Mutants: a search that ends a
+    /// fixed way out finds none here; one that takes the first free place of its ring, or ends with
+    /// the ring that holds one, takes a corner past the nearest.
+    #[test]
+    fn the_nearest_free_ground_is_found_however_far_it_lies() {
+        let desired = Vec2::new(100.0, -50.0);
+        // Fixture: a hall whose nearest wall is 200 m off along -X, the others 300 m and more.
+        let hall = construction(desired + Vec2::X * 50.0, Vec3::new(500.0, 6.0, 600.0), 0.5);
+        let place = nearest(desired, &[], &[hall]).expect("the ground outside the hall is free");
+        let wall = desired.x - 200.0 - FIXTURE_BODY_RADIUS_M;
+        assert_eq!(place.y, desired.y, "straight out of the nearest wall");
+        assert!((wall - PLACE_STEP_M..=wall).contains(&place.x), "{place}");
+        // Fixture: a body whose ground ends 15 m out, short of the third ring's corner at 17 m and of
+        // the fourth ring's middle at 16 m.
+        let body = (desired, 15.0 - FIXTURE_BODY_RADIUS_M);
+        let place = nearest(desired, &[body], &[]).expect("the map is all but bare");
+        assert_eq!(place.distance(desired), 4.0 * PLACE_STEP_M);
+        let everything = construction(Vec2::ZERO, Vec3::new(4000.0, 6.0, 4000.0), 0.5);
+        assert_eq!(nearest(desired, &[], &[everything]), None);
     }
 
     /// A construction block in the [`TerrainMap`] encoding (`world::spawn_block` / `scatter`): a
@@ -4297,23 +3890,12 @@ mod tests {
         Transform::from_xyz(center.x, size.y / 2.0 - sink, center.y).with_scale(size)
     }
 
-    /// The construction rule: a spawn inside a house is refused and the ring search lands the tank
-    /// outside its walls, while the flat-slab world's GROUND block — a block whose top IS the
-    /// surface it defines — denies nothing (it would otherwise swallow the whole placeable square).
+    /// The construction rule: a spawn asked for inside a house lands the tank outside its walls, while
+    /// the flat-slab world's GROUND block — a block whose top IS the surface it defines — denies
+    /// nothing (it would otherwise swallow the whole placeable square).
     #[test]
-    fn spawns_inside_a_construction_are_refused_and_the_ground_block_is_not() {
+    fn a_spawn_asked_for_in_a_construction_clears_its_walls_and_the_ground_block_denies_nothing() {
         let desired = Vec2::new(100.0, -50.0);
-        // DERIVED fixture: a hall 16 m × 20 m plus a 3 m body radius has the same footprint
-        // covers every ring-8 candidate (max |dx| = 8 < 11, |dz| = 8 < 13), so the first free
-        // candidate is ring 16's +X — deterministically, in fixed ring order.
-        let hall = construction(desired, Vec3::new(16.0, 6.0, 20.0), 0.5);
-        let spot = nearest(desired, &[], &[hall]).expect("a ring is free");
-        assert_eq!(spot, desired + SPAWN_DIRS_13[0] * SPAWN_SEARCH_RINGS[1].0);
-        let walls = block_footprint(&hall, None).expect("a construction stands on the map");
-        assert!(
-            !footprint_denies(walls, spot, FIXTURE_BODY_RADIUS_M),
-            "the resolved spot must clear the construction's walls"
-        );
         // The flat-slab world's ground: a 1500 m block whose top face IS the surface every spawn
         // stands on. Under a footprint-only rule it would occupy the entire world.
         let ground = Transform::from_xyz(0.0, -0.5, 0.0).with_scale(Vec3::new(1500.0, 1.0, 1500.0));
@@ -4322,10 +3904,10 @@ mod tests {
             None,
             "the ground is not a wall"
         );
-        assert_eq!(nearest(desired, &[], &[ground]), Ok(desired));
+        assert_eq!(nearest(desired, &[], &[ground]), Some(desired));
         // A house standing ON that ground is still occupancy — the ground term never masks it.
         let house = construction(desired, Vec3::new(4.0, 3.0, 6.0), 0.5);
-        let spot = nearest(desired, &[], &[ground, house]).expect("a ring is free");
+        let spot = nearest(desired, &[], &[ground, house]).expect("the map is all but bare");
         assert!(!footprint_denies(
             block_footprint(&house, None).expect("a house stands on the map"),
             spot,
@@ -4351,69 +3933,8 @@ mod tests {
             footprint_denies(walls, desired, FIXTURE_BODY_RADIUS_M),
             "the house covers its own centre"
         );
-        let spot = nearest(desired, &[], &[house]).expect("a ring is free");
+        let spot = nearest(desired, &[], &[house]).expect("the map is all but bare");
         assert!(!footprint_denies(walls, spot, FIXTURE_BODY_RADIUS_M));
-    }
-
-    /// The ring tables are what their doc claims: per-ring count `max(8, ceil(2πr / 8 m))` (so
-    /// candidate spacing never exceeds ~8 m of arc — the 8-spoke pattern left 37.7 m gaps at
-    /// 48 m), radii ascending, and every entry the exact unit vector `(cos, sin)(2πk/n)` CCW
-    /// from +X. Test-side trig only — the tables themselves are constants.
-    #[test]
-    fn spawn_search_rings_are_unit_uniform_and_dense_enough() {
-        let mut previous = 0.0_f32;
-        for (radius, dirs) in SPAWN_SEARCH_RINGS {
-            assert!(radius > previous, "ring radii must ascend");
-            previous = radius;
-            let n = dirs.len();
-            let want = ((core::f32::consts::TAU * radius / 8.0).ceil() as usize).max(8);
-            assert_eq!(n, want, "ring {radius} m needs {want} directions, has {n}");
-            for (k, dir) in dirs.iter().enumerate() {
-                let angle = core::f32::consts::TAU * k as f32 / n as f32;
-                let exact = Vec2::new(angle.cos(), angle.sin());
-                assert!(
-                    (*dir - exact).length() < 1e-6,
-                    "ring {radius} m dir {k} is {dir:?}, wants {exact:?}"
-                );
-            }
-        }
-        assert_eq!(
-            SPAWN_SEARCH_RINGS[SPAWN_SEARCH_RINGS.len() - 1].0,
-            48.0,
-            "the ~50 m search budget is unchanged"
-        );
-    }
-
-    /// Occupied compass points do not imply occupied intervening arcs. Dense outer rings must
-    /// find clear ground between them; players rely on the nearby candidate search covering it.
-    #[test]
-    fn outer_ring_between_spokes_gap_is_searched() {
-        let desired = Vec2::new(100.0, -50.0);
-        let mut crowd = vec![(desired, FIXTURE_BODY_RADIUS_M)];
-        // Every candidate of every ring below 48 m…
-        for (radius, dirs) in &SPAWN_SEARCH_RINGS[..SPAWN_SEARCH_RINGS.len() - 1] {
-            for &dir in *dirs {
-                crowd.push((desired + dir * *radius, FIXTURE_BODY_RADIUS_M));
-            }
-        }
-        // …plus exactly the old 8 compass spokes at 48 m.
-        for dir in SPAWN_DIRS_8 {
-            crowd.push((desired + dir * 48.0, FIXTURE_BODY_RADIUS_M));
-        }
-        let spot = nearest(desired, &crowd, &[]).expect("a between-spokes candidate is free");
-        // The first free candidate in fixed order: ring 48's direction 1 (9.47° — 7.93 m of arc
-        // from the occupied +X spoke, outside the 6 m occupancy radius).
-        assert_eq!(spot, desired + SPAWN_DIRS_38[1] * 48.0);
-        assert!(
-            (spot - desired).length() > 47.9,
-            "the free spot sits on the outer ring"
-        );
-        for (tank, _) in &crowd {
-            assert!(
-                spot.distance(*tank) >= (2.0 * FIXTURE_BODY_RADIUS_M),
-                "the found spot must clear every occupant"
-            );
-        }
     }
 
     /// A FIXED SPAWN'S LANES ARE STABLE AND CHECKED. A link keeps its lane for every life of the

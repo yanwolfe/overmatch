@@ -23,7 +23,6 @@ pub(super) struct RespawnState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum SpawnPickRefusal {
     NonFinite,
-    NoClearGround,
 }
 
 /// Shows [`RespawnState`] to the player it answers, and to nobody else. A filter of its own, which

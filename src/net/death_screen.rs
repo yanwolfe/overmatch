@@ -306,7 +306,6 @@ fn request_respawn(
 fn refusal_reason(reason: SpawnPickRefusal) -> &'static str {
     match reason {
         SpawnPickRefusal::NonFinite => "invalid map coordinates",
-        SpawnPickRefusal::NoClearGround => "no clear ground near this point",
     }
 }
 
@@ -626,7 +625,7 @@ mod tests {
     #[test]
     fn authoritative_respawn_admission_outlives_the_request_timeout() {
         use bevy::ecs::system::RunSystemOnce;
-        for pick_refusal in [None, Some(SpawnPickRefusal::NoClearGround)] {
+        for pick_refusal in [None, Some(SpawnPickRefusal::NonFinite)] {
             let state = RespawnState {
                 waiting: true,
                 pick_refusal,
@@ -707,11 +706,7 @@ mod tests {
     #[test]
     fn pending_request_refuses_another_edge_without_extending_its_deadline() {
         use bevy::ecs::system::RunSystemOnce;
-        for pick_refusal in [
-            None,
-            Some(SpawnPickRefusal::NonFinite),
-            Some(SpawnPickRefusal::NoClearGround),
-        ] {
+        for pick_refusal in [None, Some(SpawnPickRefusal::NonFinite)] {
             let mut world = World::new();
             world.insert_resource(Time::<()>::default());
             world.insert_resource(Time::<Fixed>::from_duration(
