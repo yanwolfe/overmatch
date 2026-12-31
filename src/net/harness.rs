@@ -2247,6 +2247,7 @@ mod tests {
                 .world_mut()
                 .spawn((
                     crate::tank::Tank,
+                    crate::CombatantId(1),
                     TankCommand::default(),
                     ParsedTankCommand::hold(),
                     avian3d::prelude::LinearVelocity::ZERO,

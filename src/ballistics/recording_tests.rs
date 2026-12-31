@@ -634,9 +634,9 @@ fn a_shared_crossing_opens_each_tank_when_the_round_reaches_it() {
         .query_filtered::<&Transform, With<Projectile>>();
     let z = shells.single(app.world()).unwrap().translation.z;
     assert!(z > -1.0, "fixture: the round has not reached B ({z})");
-    app.world_mut().entity_mut(b).insert(TankKnockedOut {
-        reason: KnockoutReason::CrewLoss,
-    });
+    app.world_mut()
+        .entity_mut(b)
+        .insert(TankKnockedOut::crew_loss());
     recorded.extend(run(&mut app, 8));
     let life = |id| {
         Some(crate::damage_cam::wire::TankLife {
@@ -652,6 +652,39 @@ fn a_shared_crossing_opens_each_tank_when_the_round_reaches_it() {
         !recorded.iter().any(|shot| shot.life == life(93)),
         "B was a husk when the round reached it"
     );
+}
+
+/// The game's damage model: a record names the life its round struck, though the combatant leaves the
+/// tank before the encounter ends, as at a parting. The shot's explanation relies on it: it refuses a
+/// keyed round's record without a life, which ends the server. Fixture: a tank three metres deep, left
+/// with the round inside it.
+#[test]
+fn a_record_names_the_life_that_was_struck() {
+    let mut app = recording_world(false);
+    let deep = (
+        "deep",
+        Vec3::new(2.0, 2.0, 3.0),
+        Vec3::ZERO,
+        Kind::Crew(DEEP),
+    );
+    let (root, _) = tank(&mut app, Vec3::ZERO, 0.0, Vec3::ZERO, &[deep]);
+    let struck = crate::damage_cam::wire::TankLife {
+        combatant: crate::CombatantId(92),
+        life: crate::CombatantLife(3),
+    };
+    (app.world_mut().entity_mut(root)).insert((struck.combatant, struck.life));
+    settle(&mut app);
+    fire(
+        &mut app,
+        Vec3::new(0.0, 0.0, 2.0 * TICK_DISTANCE + 0.5),
+        FireMechanism::Single,
+    );
+    assert!(run(&mut app, 2).is_empty());
+    assert!(!is_idle(&app), "fixture: the encounter is open");
+    (app.world_mut().entity_mut(root)).remove::<(crate::CombatantId, crate::CombatantLife)>();
+    let recorded = run(&mut app, 8);
+    let lives: Vec<_> = recorded.iter().map(|shot| shot.life).collect();
+    assert_eq!(lives, [Some(struck)]);
 }
 
 /// The game's damage model: a round's path through a tank is decided at its first contact and
@@ -797,9 +830,7 @@ fn a_round_into_a_husk_records_nothing_with_or_without_its_turret() {
                 .get_mut::<ComponentHealth>(volumes[1])
                 .unwrap()
                 .drain();
-            world.entity_mut(root).insert(TankKnockedOut {
-                reason: KnockoutReason::CrewLoss,
-            });
+            world.entity_mut(root).insert(TankKnockedOut::crew_loss());
         }
         settle(&mut app);
         fire_along(
@@ -1057,6 +1088,107 @@ fn a_nose_piece_records_the_second_tank_it_meets() {
     assert_eq!(of(2).plates.len() + of(2).ricochets.len(), 1);
 }
 
+/// The game's damage model: a tank's end is a burst inside where the burst emptied the pool and the
+/// round had gone through that tank's main armour. A look for a burst inside relies on it: the box of
+/// a tank also holds a burst on its face or on its skirt, and a round that emptied the pool on its way
+/// in burst in a tank already lost. Fixture: hand-built shell logs over a skirt, a wall and one pool.
+#[test]
+fn a_burst_inside_is_behind_the_main_armour() {
+    use bevy::ecs::system::SystemState;
+
+    use crate::damage_cam::recorder::MarchRecorder;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Pass {
+        Skirt,
+        Wall,
+        OthersWall,
+        IntoWall,
+    }
+    use Pass::{IntoWall, OthersWall, Skirt, Wall};
+    // What the round crossed, whether its burst empties the pool, and whether that ends the tank from
+    // inside.
+    let rows: [(&[Pass], bool, bool); 7] = [
+        (&[], true, false),
+        (&[Skirt], true, false),
+        (&[IntoWall], true, false),
+        (&[OthersWall], true, false),
+        (&[Wall], true, true),
+        (&[Skirt, Wall], true, true),
+        (&[Wall], false, false),
+    ];
+    for (passes, by_burst, inside) in rows {
+        let mut world = World::new();
+        world.init_resource::<EmptiedPools>();
+        let [tank, other] = [(); 2].map(|()| world.spawn_empty().id());
+        let skirt = world.spawn((VolumeOf(tank), ExternalArmour)).id();
+        let wall = world.spawn(VolumeOf(tank)).id();
+        let others = world.spawn(VolumeOf(other)).id();
+        let pool = world
+            .spawn((VolumeOf(tank), ComponentHealth::full(ONE)))
+            .id();
+        let mut marks = PenetrationMarks::default();
+        for pass in passes {
+            let volume = match pass {
+                Skirt => skirt,
+                Wall | IntoWall => wall,
+                OthersWall => others,
+            };
+            marks.log.push(ArmourMark::Crossing {
+                entrance: Vec3::ZERO,
+                normal: Vec3::Z,
+                incoming: Vec3::NEG_Z,
+                speed_in: SPEED,
+                volumes: vec![VolumeCrossing {
+                    volume,
+                    entry: Vec3::ZERO,
+                    end: Vec3::ZERO,
+                    chord: THIN,
+                    cost: 0.0,
+                    energy: 0.0,
+                    perforated: *pass != IntoWall,
+                }],
+                end: CrossingEnd::Exit {
+                    at: Vec3::ZERO,
+                    speed: SPEED,
+                },
+                cones: 0,
+            });
+        }
+        marks.log.push(ArmourMark::Burst {
+            at: Vec3::ZERO,
+            field_origin: Vec3::ZERO,
+            speed: SPEED,
+            after: 0.0,
+            sideways: 0.0,
+            nose: 0.0,
+            tank: Some(tank),
+            inside: Some(tank),
+        });
+        let mut dose = ShotDose::default();
+        dose.add(pool, DEEP as f32);
+        let by = marks.log.len() - if by_burst { 1 } else { 2 };
+        let mut state =
+            SystemState::<(MarchRecorder, Query<&VolumeOf>, Query<&mut ComponentHealth>)>::new(
+                &mut world,
+            );
+        let (mut recorder, owners, mut health) = state.get_mut(&mut world).unwrap();
+        dose.settle(&mut health, by);
+        recorder.log_emptied(None, None, (&marks, &dose), 0, &owners);
+        let expected = if inside {
+            KnockoutReason::BurstInside
+        } else {
+            KnockoutReason::CrewLoss
+        };
+        assert_eq!(
+            world.resource::<EmptiedPools>().reasons(),
+            [expected],
+            "{} crossed, emptied by mark {by}",
+            passes.len()
+        );
+    }
+}
+
 /// Two rounds in one tick into a tank with one crewman: the knockout names the record of the round
 /// whose own deposition emptied the crew station, not the other's. A round that empties a stowed
 /// shell's pool decides a cook-off where the shell bursts, and where it does not leaves the tank in
@@ -1114,7 +1246,7 @@ fn the_knockout_names_the_deciding_round() {
     for (chance, knockout, state) in [
         (
             1.0,
-            Some((0, KnockoutReason::Cookoff)),
+            Some((0, KnockoutReason::COOKOFF)),
             ConsequenceState::Cookoff,
         ),
         (0.0, None, ConsequenceState::Lost),
@@ -1988,7 +2120,7 @@ fn a_round_that_strikes_a_tank_again_records_each_encounter() {
     assert_eq!(
         knocked_out_by(&app, struck, &recorded)
             .map(|(at, reason)| (recorded[at].encounter, reason)),
-        Some((1, KnockoutReason::Cookoff)),
+        Some((1, KnockoutReason::COOKOFF)),
         "the knockout names the return, not the first encounter"
     );
     assert!(first.consequences.is_empty());

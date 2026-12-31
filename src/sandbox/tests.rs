@@ -469,9 +469,7 @@ fn clearing_the_range_keeps_a_launched_turret_tank_a_husk() {
     world.insert_resource(ClearRequested(true));
     let tank = |world: &mut World| {
         let root = world
-            .spawn(TankKnockedOut {
-                reason: KnockoutReason::Cookoff,
-            })
+            .spawn(TankKnockedOut::by(KnockoutReason::COOKOFF))
             .id();
         let mut pool = ComponentHealth::full(10);
         pool.drain();

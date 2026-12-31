@@ -7,7 +7,7 @@ use bevy::camera::visibility::RenderLayers;
 
 use super::*;
 use crate::command::{AxisKeys, CrewSwap};
-use crate::damage::{CrewStation, KnockoutReason};
+use crate::damage::CrewStation;
 use crate::damage_cam::PenetrationReport;
 use crate::damage_cam::delivery::tests::{SHOOTER, STRUCK, recorded, report, vocabulary};
 use crate::damage_cam::pen_cam::{Exhibits, Surface};
@@ -180,9 +180,7 @@ fn named(explanation: &ShotExplanation) -> KnockoutHit {
 /// Knock `player` out by the hit `by`, or by none that has a record.
 fn knock_out(app: &mut App, player: Entity, by: Option<KnockoutHit>) {
     let mut player = app.world_mut().entity_mut(player);
-    player.insert(TankKnockedOut {
-        reason: KnockoutReason::CrewLoss,
-    });
+    player.insert(TankKnockedOut::crew_loss());
     if let Some(by) = by {
         player.insert(by);
     }

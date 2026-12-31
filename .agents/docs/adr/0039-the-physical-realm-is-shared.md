@@ -14,7 +14,7 @@ ships.
 3. **Mechanism** (proposed; none of it is built). A "visible from outside" facet on a
    component entry in the tank file (`VolumeSpec`, `src/spec.rs:36`; data, never a name in
    code, per [[0034-tanks-are-data-no-per-tank-overrides]]) selects the facts that replicate
-   publicly beside `NetTankStatus`: one lost-bit per `FunctionRole` the tank file declares
+   publicly beside `TankKnockedOut`: one lost-bit per `FunctionRole` the tank file declares
    (`src/damage.rs:141`; engine and gun today). Facts that are not volumes (burning, a track
    side) get public fields of their own when their sim facts exist.
    A public lost-fact is a consequence on the wire, allowed under

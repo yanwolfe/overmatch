@@ -36,7 +36,7 @@ use crate::{
             felling::{fell, felling_lines, supports},
         },
     },
-    cost::{TickSample, Trace, stages::NamedCounts},
+    cost::{TankCensus, TickSample, Trace, stages::NamedCounts},
     scatter::MapInstance,
     sim_tick::TickSpan,
     state::GameplaySet,
@@ -168,7 +168,7 @@ pub(super) struct Tanks<'w, 's> {
 #[derive(Default)]
 pub(super) struct Stillness(HashMap<u64, (f32, (Vec3, Quat), u32)>);
 
-/// Every tank's row, in combatant order, so no query order reaches the trace. Serial: a few reads
+/// Every combatant's tank, in combatant order, so no query order reaches the trace. Serial: a few reads
 /// per tank and an update of that tank's stillness entry, over a population of at most 60
 /// (`scripts/aws/drive/`), in the collector, outside the tick.
 pub(super) fn tank_rows(tanks: &Tanks, stillness: &mut Stillness) -> Vec<TankRow> {
@@ -255,7 +255,7 @@ impl Loadtest {
         assert_eq!(
             tanks_at.len(),
             sample.tanks,
-            "every tank is a combatant's rigid body, with its colliders and its command, from its spawn"
+            "a combatant's tank is a rigid body with its colliders and its command from its spawn"
         );
         let extra = MatchTick {
             elapsed_s: started.elapsed().as_secs_f64(),
@@ -379,16 +379,11 @@ pub(super) fn admitted_fixture(app: &mut App, tanks: usize) {
 
 /// Open the recorder before commands, once the admitted population stands in combat.
 /// The server script reads this start, so its tick zero and the recorder's first row share a tick.
-pub(super) fn start(
-    mut load: ResMut<Loadtest>,
-    tanks: Query<(), With<Tank>>,
-    battles: Query<&BattleState>,
-) {
+pub(super) fn start(mut load: ResMut<Loadtest>, tanks: TankCensus, battles: Query<&BattleState>) {
     let Loadtest { recipe, state, .. } = &mut *load;
     if let RunState::AwaitingCombat { targets } = state {
         // Population/combat may still be arriving; the runner bounds that wait.
-        if tanks.iter().count() != recipe.tanks || !battles.iter().any(|battle| battle.is_combat())
-        {
+        if tanks.held() != recipe.tanks || !battles.iter().any(|battle| battle.is_combat()) {
             return;
         }
         *state = RunState::Running {
@@ -633,6 +628,72 @@ mod tests {
         assert_eq!(row(&mut world, at, facing)["lost"], true, "lost");
     }
 
+    /// A recorded run goes on past a parting: its population and its rows are the tanks combatants
+    /// hold, which a respawn leaves as many, and the tank left behind is priced by a number of its
+    /// own. A mutant counting it with the rest stops the server at the first respawn, and
+    /// `scripts/perf/collapse.py` refuses the run for a population that grew.
+    #[test]
+    fn a_recorded_run_counts_a_parted_tank_apart() {
+        use crate::cost::stages::{WORK_COUNT, WORK_NAMES};
+        use crate::net::ram::{Census, tests as ram};
+        use avian3d::prelude::{ColliderOf, RigidBody};
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        install_value(
+            &mut app,
+            r#"{"tanks":1,"events":[{"at_s":0,"instances":["a"]}]}"#,
+        )
+        .unwrap();
+        let world = app.world_mut();
+        ram::init_census(world);
+        world.resource_mut::<Loadtest>().state = RunState::Running {
+            started: Instant::now(),
+            targets: Vec::new(),
+            next: 1,
+            tick: 0,
+        };
+        let [left, _] = [1, 2].map(|combatant| {
+            let body = world
+                .spawn((
+                    Tank,
+                    RigidBody::Dynamic,
+                    GlobalTransform::IDENTITY,
+                    CombatantId(combatant),
+                    Position::default(),
+                    Rotation::default(),
+                    TankCommand::default(),
+                ))
+                .id();
+            world.spawn((
+                Collider::cuboid(2.0, 2.0, 2.0),
+                GlobalTransform::IDENTITY,
+                ColliderTransform::default(),
+                ColliderOf { body },
+            ));
+            body
+        });
+        world.entity_mut(left).remove::<CombatantId>();
+        world
+            .run_system_once(
+                |mut census: Census, mut load: ResMut<Loadtest>, tanks: Tanks| {
+                    let sample = ram::idle_sample(&mut census);
+                    let counts = NamedCounts::new(&WORK_NAMES, [0; WORK_COUNT]);
+                    load.record(sample, counts, ContactTick::default(), |stillness| {
+                        tank_rows(&tanks, stillness)
+                    })
+                    .expect("a running workload records its ticks");
+                },
+            )
+            .unwrap();
+        let (ticks, _) = world.resource_mut::<Loadtest>().trace.drain();
+        let ticks = serde_json::to_value(ticks).unwrap();
+        assert_eq!(ticks[0]["tanks"], 1);
+        assert_eq!(ticks[0]["parted_tanks"], 1);
+        let rows = ticks[0]["tanks_at"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["combatant"], 2);
+    }
+
     /// The trace reader numbers match ticks from combat admission: a tick before the workload
     /// clock starts takes no row and owns no send, and the first admitted row is tick 1.
     #[test]
@@ -808,7 +869,7 @@ mod tests {
             ),
             "no tanks cannot start a workload"
         );
-        app.world_mut().spawn(Tank);
+        app.world_mut().spawn((Tank, CombatantId(1)));
         app.update();
         assert!(
             matches!(

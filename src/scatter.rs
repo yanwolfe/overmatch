@@ -208,7 +208,7 @@ impl ScatterView {
     }
 }
 
-/// Spawn the scatter into the world the grid describes, returning construction bounds as spawn
+/// Spawn the scatter into the world the grid describes, returning construction bounds for the spawn
 /// obstacles ([`crate::world::SpawnObstacles`]), never as analytic terrain. Colliders spawn in every
 /// composition; meshes only where `view_assets` offers a server to draw
 /// with — the dedicated server draws nothing, exactly as it skips the terrain's render tiles.

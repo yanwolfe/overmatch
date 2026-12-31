@@ -28,7 +28,8 @@
 //!
 //! An encounter's record is finished ([`finish_records`]) once the shell ended, or is clear of the
 //! tank's colliders with no fuze that tank armed still running: a burst wherever the delay ends is
-//! the encounter's. A tank gone by then (despawned, or respawned as a new entity) gets no record.
+//! the encounter's. A tank despawned by then gets no record; one whose combatant has a new tank gets
+//! it under the life that was struck ([`Struck::life`]).
 //! Every new encounter is posed before damage consequences can detach a turret; an encounter
 //! already open keeps that pose after the knockout.
 
@@ -42,8 +43,8 @@ use super::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
 use super::wire::TankLife;
 use super::{PenetrationReport, Stance};
 use crate::ballistics::{
-    ArmourMark, BurstField, ComponentHealth, FireShell, PenetrationMarks, Projectile as Flying,
-    ShellPath, ShotDose, SpallCone, SpallMarks,
+    ArmourMark, BurstField, ComponentHealth, ExternalArmour, FireShell, PenetrationMarks,
+    Projectile as Flying, ShellPath, ShotDose, SpallCone, SpallMarks,
 };
 use crate::damage::{
     DamageConsequences, EmptiedPools, Emptier, KnockoutReason, TankKnockedOut, TankVolumes,
@@ -132,6 +133,9 @@ pub(crate) struct ShotRecording {
 /// One encounter of a recorded round's path with a tank.
 struct Struck {
     tank: Entity,
+    /// Whose tank it was when struck: its combatant leaves it at the parting, which may come while
+    /// the encounter is open. `None` for a tank no match spawned.
+    life: Option<TankLife>,
     /// Which of the round's encounters with the tank, 0 the first.
     encounter: u32,
     /// The [`ShotClock`] tick it opened on.
@@ -191,7 +195,30 @@ pub(crate) struct MarchRecorder<'w, 's> {
     emptied: Option<ResMut<'w, EmptiedPools>>,
     clock: Option<Res<'w, ShotClock>>,
     tanks: Query<'w, 's, &'static TankVolumes>,
+    lives: Query<'w, 's, (&'static CombatantId, &'static CombatantLife)>,
     knocked_out: Query<'w, 's, (), With<TankKnockedOut>>,
+    main_armour: MainArmour<'w, 's>,
+}
+
+/// The volumes of the main armour, as a record classes them (`record::class_of`).
+type MainArmour<'w, 's> =
+    Query<'w, 's, &'static VolumeOf, (Without<ComponentHealth>, Without<ExternalArmour>)>;
+
+/// The game's damage model: whether the last of `log` is the round's burst inside `tank`: behind main
+/// armour the round went through. The mark's own `inside` is the tank's box, which also holds a burst
+/// on its outer face or beside its turret.
+fn burst_inside(log: &[ArmourMark], tank: Entity, main_armour: &MainArmour) -> bool {
+    let Some((ArmourMark::Burst { inside, .. }, before)) = log.split_last() else {
+        return false;
+    };
+    let of_tank = |volume| (main_armour.get(volume)).is_ok_and(|owner| owner.tank() == tank);
+    *inside == Some(tank)
+        && before.iter().any(|mark| match mark {
+            ArmourMark::Crossing { volumes, .. } => {
+                (volumes.iter()).any(|crossed| crossed.perforated && of_tank(crossed.volume))
+            }
+            _ => false,
+        })
 }
 
 impl MarchRecorder<'_, '_> {
@@ -263,8 +290,11 @@ impl MarchRecorder<'_, '_> {
                         .flat_map(|volumes| volumes.iter())
                         .filter_map(|volume| Some((volume, health.get(volume).ok()?.held())))
                         .collect();
+                    let life = (self.lives.get(tank).ok())
+                        .map(|(&combatant, &life)| TankLife { combatant, life });
                     recording.struck.push(Struck {
                         tank,
+                        life,
                         encounter,
                         contact_tick: tick,
                         from: index,
@@ -294,7 +324,7 @@ impl MarchRecorder<'_, '_> {
         &mut self,
         shot: Option<ShotId>,
         recording: Option<&ShotRecording>,
-        dose: &ShotDose,
+        (marks, dose): (&PenetrationMarks, &ShotDose),
         emptied_from: usize,
         owners: &Query<&VolumeOf>,
     ) {
@@ -303,13 +333,22 @@ impl MarchRecorder<'_, '_> {
         };
         for &volume in &dose.emptied()[emptied_from..] {
             let owner = owners.get(volume).ok();
+            let by = (dose.settles(volume).iter().find(|settle| settle.emptied()))
+                .expect("a pool is emptied by a settle of its box");
+            let burst_inside = owner.is_some_and(|owner| {
+                burst_inside(&marks.log[..=by.mark], owner.tank(), &self.main_armour)
+            });
             let encounter = recording
                 .zip(owner)
                 .and_then(|(recording, owner)| recording.open_with(owner.tank()));
             log.push(
                 volume,
                 Emptier {
-                    reason: KnockoutReason::CrewLoss,
+                    reason: if burst_inside {
+                        KnockoutReason::BurstInside
+                    } else {
+                        KnockoutReason::CrewLoss
+                    },
                     shot,
                     encounter,
                 },
@@ -514,12 +553,8 @@ fn recorded(
     let mut report = record::report_from(world, &tank, log, &recording.facts)?;
     let kind = (world.get::<Kind>(struck.tank)).expect("a tank comes with its Kind, in one batch");
     report.vehicle = Some(kind.id().to_string());
-    let life = world
-        .get::<CombatantId>(struck.tank)
-        .zip(world.get::<CombatantLife>(struck.tank))
-        .map(|(&combatant, &life)| TankLife { combatant, life });
     Some(RecordedShot {
-        life,
+        life: struck.life,
         shot: recording.shot,
         encounter: struck.encounter,
         contact_tick: struck.contact_tick,
@@ -594,6 +629,7 @@ mod tests {
         let [tank, other] = [(); 2].map(|()| world.spawn_empty().id());
         let struck = |tank, encounter, done| Struck {
             tank,
+            life: None,
             encounter,
             contact_tick: 0,
             from: 0,
@@ -622,9 +658,7 @@ mod tests {
             world.init_resource::<ShotRecorder>();
             let tank = world.spawn_empty().id();
             if husk_at_contact {
-                world.entity_mut(tank).insert(TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                });
+                world.entity_mut(tank).insert(TankKnockedOut::crew_loss());
             }
             let mut marks = PenetrationMarks::default();
             let mut contacted = Vec::new();
@@ -636,9 +670,7 @@ mod tests {
                 marks.reached.push((step, tank));
                 let (mut recorder, owners, health) = state.get_mut(&mut world).unwrap();
                 recorder.note(&mut contacted, None, &marks, (0, step), &owners, &health);
-                world.entity_mut(tank).insert(TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                });
+                world.entity_mut(tank).insert(TankKnockedOut::crew_loss());
             }
             assert_eq!(
                 world.resource::<ShotRecorder>().husk_strikes(),
@@ -662,9 +694,7 @@ mod tests {
                 Position(Vec3::ZERO),
                 Rotation::IDENTITY,
                 crate::tank::TankServos::for_count(1),
-                TankKnockedOut {
-                    reason: KnockoutReason::Cookoff,
-                },
+                TankKnockedOut::by(KnockoutReason::COOKOFF),
             ))
             .id();
         world.entity_mut(tank).insert(Rig {
@@ -684,6 +714,7 @@ mod tests {
                 shot: None,
                 struck: vec![Struck {
                     tank,
+                    life: None,
                     encounter: 0,
                     contact_tick: 0,
                     from: 0,

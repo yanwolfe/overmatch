@@ -21,11 +21,16 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use avian3d::prelude::Position;
+
 use super::*;
 use crate::battle_mode::Lineup;
+use crate::damage::{KnockoutReason, TankKnockedOut};
 use crate::flow::Flow;
 use crate::kind::Kind;
+use crate::kind::livery::TurretNumber;
 use crate::net::harness::Script;
+use crate::net::input_arrival::FrameInput;
 use crate::net::matchmaking::{self, MatchClosed, MatchReady, ReadyMatch, Servers};
 
 /// The only location selected: a Worker location id from `GET /v1/locations`.
@@ -60,6 +65,8 @@ struct Probe {
     ready: Option<(ReadyMatch, Instant)>,
     connected_at: Option<Instant>,
     unreachable: Option<String>,
+    /// The tank each shot was drawn from.
+    drawn_from: Vec<Entity>,
 }
 
 fn record_ready(mut ready: MessageReader<MatchReady>, mut probe: ResMut<Probe>) {
@@ -78,6 +85,11 @@ fn record_unreachable(mut closed: MessageReader<MatchClosed>, mut probe: ResMut<
 
 fn record_connected(_: On<Add<Connected>>, mut probe: ResMut<Probe>) {
     probe.connected_at.get_or_insert_with(Instant::now);
+}
+
+fn record_drawn(shot: On<crate::ballistics::FireShell>, mut probe: ResMut<Probe>) {
+    let source = shot.shooter.expect("a streamed fire names its tank");
+    probe.drawn_from.push(source.tank);
 }
 
 /// `run`'s composition for a player on a GPU-less, window-less floor, bringing the tank a harness
@@ -123,11 +135,12 @@ fn client_app(servers: Servers, log: bool, brought: &Kind) -> App {
         seeded: None,
     });
     app.add_plugins(crate::kind::look::plugin);
-    // No input writer: the own tank's command stays idle.
+    // No device writes the input: the own tank's command stays idle unless a test writes it.
     install_replica_consumers(&mut app);
 
     app.init_resource::<Probe>()
         .add_observer(record_connected)
+        .add_observer(record_drawn)
         .add_systems(Update, (record_ready, record_unreachable));
     crate::net::test_harness::finish(&mut app);
     app
@@ -152,77 +165,129 @@ fn tanks(app: &mut App) -> usize {
         .count()
 }
 
+/// The shipped server and the players who have joined it, over loopback UDP, stepped together on the
+/// test's thread.
+struct Match {
+    server: App,
+    address: SocketAddr,
+    clients: Vec<App>,
+}
+
+impl Match {
+    fn open() -> Self {
+        use crate::battle_mode::BattleMode;
+        use crate::net::{server, test_harness};
+        use lightyear::prelude::server::{ServerPlugins, ServerUdpIo, Start};
+
+        let address = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), test_harness::free_port());
+        let mut app = App::new();
+        app.add_plugins(crate::server_plugin_floor().disable::<bevy::log::LogPlugin>())
+            .add_plugins(ServerPlugins {
+                tick_duration: crate::sim_tick::SIM_STEP.timestep,
+            })
+            .add_plugins((crate::net::plugin, physics::physics_plugins(), SimPlugin))
+            .add_observer(server::attach_replication_sender)
+            .add_systems(Update, open_gameplay_gate);
+        crate::net::disclosure::install_server(&mut app);
+        crate::net::shot_transport::install_server(&mut app);
+        server::install_battle(&mut app, BattleMode::shipped());
+        server::install_client_spawns(&mut app);
+        server::install_fixed_input(&mut app);
+        let endpoint = app
+            .world_mut()
+            .spawn((
+                server::netcode_server(None, default()),
+                LocalAddr(address),
+                ServerUdpIo,
+            ))
+            .id();
+        app.world_mut().trigger(Start { entity: endpoint });
+        test_harness::finish(&mut app);
+        Self {
+            server: app,
+            address,
+            clients: Vec::new(),
+        }
+    }
+
+    /// A further player presses JOIN, bringing `kind`, and reaches the match.
+    fn join(&mut self, kind: &Kind) {
+        self.clients
+            .push(client_app(Servers::Named(self.address), false, kind));
+        let mut pressed = false;
+        self.until("a player reaches the match", |game| {
+            let client = game.clients.last_mut().expect("the player just joining");
+            pressed = pressed || matchmaking::press_join(client.world_mut());
+            in_match(client)
+        });
+    }
+
+    /// The player at `nth` leaves, and their app closes once its goodbye has left.
+    fn leave(&mut self, nth: usize) {
+        let world = self.clients[nth].world_mut();
+        let link = world
+            .query_filtered::<Entity, With<NetcodeClient>>()
+            .single(world)
+            .expect("a client in a match has its one link");
+        world.trigger(Disconnect { entity: link });
+        for _ in 0..DISCONNECT_FRAMES {
+            self.step();
+        }
+        drop(self.clients.remove(nth));
+    }
+
+    fn step(&mut self) {
+        self.server.update();
+        for client in &mut self.clients {
+            client.update();
+        }
+        thread::sleep(FRAME);
+    }
+
+    /// Step until `done`. DERIVED backstop: the boot allowance of the server and of one client, then
+    /// the connection retry budget. It bounds a missing gate, not the time anything takes.
+    fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        let deadline = crate::headless_test::BOOT_DEADLINE * 2
+            + Duration::from_secs_f64(client_policy().reconnect_give_up_s.0);
+        let started = Instant::now();
+        while !done(self) {
+            assert!(
+                started.elapsed() < deadline,
+                "never happened: {what}; clients: {:?}",
+                (self.clients.iter_mut())
+                    .map(|client| {
+                        let connected = client.world().resource::<ConnectRetry>().connected_once;
+                        (in_match(client), connected, tanks(client))
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            self.step();
+        }
+    }
+
+    /// Whether the server and every client have `count` tanks.
+    fn everyone_has(&mut self, count: usize) -> bool {
+        tanks(&mut self.server) == count
+            && self.clients.iter_mut().all(|client| tanks(client) == count)
+    }
+}
+
 /// JOIN must take its player into the match, in the tank they brought; every join relies on
 /// the shipped connection, replica and screen wiring presenting the own tank without a renderer. The
 /// two bring one tank in two years: a wire that told the tank and not its year, a server that dealt
 /// tanks by turn, or a script whose tank was ignored, would put one of them in another.
 #[test]
 fn players_who_join_reach_the_match_over_real_udp() {
-    use crate::battle_mode::BattleMode;
-    use crate::net::{server, test_harness};
-    use lightyear::prelude::server::{ServerPlugins, ServerUdpIo, Start};
-
-    let _udp = test_harness::lock_real_udp_test();
-    let port = test_harness::free_port();
-    let mut server_app = App::new();
-    server_app
-        .add_plugins(crate::server_plugin_floor().disable::<bevy::log::LogPlugin>())
-        .add_plugins(ServerPlugins {
-            tick_duration: crate::sim_tick::SIM_STEP.timestep,
-        })
-        .add_plugins((crate::net::plugin, physics::physics_plugins(), SimPlugin))
-        .add_observer(server::attach_replication_sender)
-        .add_systems(Update, open_gameplay_gate);
-    crate::net::disclosure::install_server(&mut server_app);
-    server::install_battle(&mut server_app, BattleMode::shipped());
-    server::install_client_spawns(&mut server_app);
-    let endpoint = server_app
-        .world_mut()
-        .spawn((
-            server::netcode_server(None, default()),
-            LocalAddr(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)),
-            ServerUdpIo,
-        ))
-        .id();
-    server_app.world_mut().trigger(Start { entity: endpoint });
-    test_harness::finish(&mut server_app);
-    let lineup = BattleMode::shipped().lineup(crate::kind::shipped());
+    let _udp = crate::net::test_harness::lock_real_udp_test();
+    let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
     let brought = (lineup.tanks().find(|years| years.len() > 1))
         .expect("the fixture needs a tank of two years in the shipped lineup");
-    let named = Servers::Named(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port));
-    let mut clients = [0, 1].map(|nth| client_app(named, false, &brought[nth]));
-    let mut joined = [false; 2];
-    // DERIVED backstop: one async boot allowance per app, then the connection retry budget.
-    // This bounds a missing gate, not the emergent time at which a player joins.
-    let deadline = crate::headless_test::BOOT_DEADLINE * 3
-        + Duration::from_secs_f64(client_policy().reconnect_give_up_s.0);
-    let started = Instant::now();
-    let players = clients.len();
-    loop {
-        server_app.update();
-        for (client, joined) in clients.iter_mut().zip(&mut joined) {
-            client.update();
-            *joined = *joined || matchmaking::press_join(client.world_mut());
-        }
-        // A peer's tank may arrive after the own one: the match is joined once both are seen.
-        if clients
-            .iter_mut()
-            .all(|client| in_match(client) && tanks(client) == players)
-        {
-            break;
-        }
-        assert!(
-            started.elapsed() < deadline,
-            "players never reached the match: {:?}",
-            clients.each_ref().map(|client| (
-                *client.world().resource::<State<Flow>>().get(),
-                client.world().resource::<ConnectRetry>().connected_once,
-                client.world().resource::<ConnectRetry>().tank_seen,
-            )),
-        );
-        thread::sleep(FRAME);
+    let mut game = Match::open();
+    for kind in &brought[..2] {
+        game.join(kind);
     }
-    for (client, brought) in clients.iter_mut().zip(brought) {
+    game.until("both players have both tanks", |game| game.everyone_has(2));
+    for (client, brought) in game.clients.iter_mut().zip(brought) {
         let world = client.world_mut();
         let own = world
             .query_filtered::<&Kind, With<NetControlled>>()
@@ -230,6 +295,158 @@ fn players_who_join_reach_the_match_over_real_udp() {
             .expect("a player in a match owns one tank");
         assert_eq!(own.id(), brought.id());
     }
+}
+
+/// A peer's one tank of `combatant`.
+fn tank_of(app: &mut App, combatant: CombatantId) -> Option<Entity> {
+    let world = app.world_mut();
+    let mut found = (world.query_filtered::<(Entity, &CombatantId), With<NetTank>>())
+        .iter(world)
+        .filter_map(|(tank, of)| (*of == combatant).then_some(tank))
+        .collect::<Vec<_>>();
+    assert!(found.len() <= 1, "{combatant:?} has {found:?}");
+    found.pop()
+}
+
+/// The client's own tank, by the network and by the game, once both name it.
+fn own_tank(client: &mut App) -> Option<Entity> {
+    let world = client.world_mut();
+    let own = (world
+        .query_filtered::<Entity, With<NetControlled>>()
+        .iter(world))
+    .collect::<Vec<_>>();
+    let game = (world
+        .query_filtered::<Entity, With<GameControlled>>()
+        .iter(world))
+    .collect::<Vec<_>>();
+    assert!(own.len() <= 1 && game.len() <= 1, "{own:?}, {game:?}");
+    own.first().copied().filter(|own| game == [*own])
+}
+
+/// What a peer has of each tank out of action: the record of its end, its number and where it is.
+fn out_of_action(app: &mut App) -> Vec<(TankKnockedOut, TurretNumber, Vec3)> {
+    let world = app.world_mut();
+    (world.query_filtered::<(&TankKnockedOut, &TurretNumber, &Position), With<NetTank>>())
+        .iter(world)
+        .map(|(record, number, position)| (*record, *number, position.0))
+        .collect()
+}
+
+fn place(server: &App, tank: Entity) -> Vec3 {
+    (server.world().get::<Position>(tank))
+        .expect("a tank stands on the server")
+        .0
+}
+
+/// FIXTURE: the authority's own transition of `tank`, its record given.
+fn end(server: &mut App, tank: Entity, record: TankKnockedOut) {
+    server.world_mut().entity_mut(tank).insert(record);
+    server.world_mut().trigger(crate::damage::TankKnockout {
+        tank,
+        cause: crate::damage::KnockoutCause::NoKeyedRound,
+    });
+}
+
+/// In the game's damage model a tank out of action stays when its player gets another, or leaves; one
+/// in action goes with them. Every client has the same one, the player who comes later too: its
+/// number, the record of its end and its place. It answers its player no more, and is nobody's. A
+/// round is drawn from the one tank of its combatant, so a mark left on the old tank would cost every
+/// client that player's shots.
+#[test]
+fn a_tank_out_of_action_outlasts_its_players_part_in_it() {
+    let _udp = crate::net::test_harness::lock_real_udp_test();
+    let kind = crate::kind::fixture();
+    let mut game = Match::open();
+    // FIXTURE: a wait the test does not sit out.
+    let wait = crate::net::score::RespawnWait::new(Duration::from_millis(1));
+    game.server.insert_resource(wait);
+    game.join(kind);
+    game.join(kind);
+    game.until("both players have both tanks", |game| {
+        game.everyone_has(2)
+            && game
+                .clients
+                .iter_mut()
+                .all(|client| own_tank(client).is_some())
+    });
+    let own = own_tank(&mut game.clients[0]).expect("just seen");
+    let combatant = *(game.clients[0].world().get::<CombatantId>(own)).expect("a player's tank");
+    let old = tank_of(&mut game.server, combatant).expect("the server's tank of the player");
+
+    // FIXTURE: a record no default gives.
+    let shells_burst = std::num::NonZeroU16::new(3).expect("not zero");
+    let record = TankKnockedOut {
+        reason: KnockoutReason::Cookoff { shells_burst },
+        shells_left: 11,
+    };
+    end(&mut game.server, old, record);
+    game.until("everyone reads the record", |game| {
+        (game.clients.iter_mut()).all(|client| out_of_action(client).len() == 1)
+    });
+    // The throttle stays down through the parting.
+    let mut input = game.clients[0].world_mut().resource_mut::<FrameInput>();
+    input.command.throttle = 1.0;
+    input.command.respawn = true;
+    game.until("the player has another tank", |game| {
+        game.everyone_has(3) && own_tank(&mut game.clients[0]).is_some_and(|tank| tank != own)
+    });
+    let next = tank_of(&mut game.server, combatant).expect("the player's next tank");
+    assert_ne!(next, old);
+
+    let from = place(&game.server, next);
+    let mut asked = 0_u32;
+    game.until(
+        "the next tank drives, and everyone draws its shot",
+        |game| {
+            // FIXTURE: a trigger pressed again until the gun answers it.
+            let mut input = game.clients[0].world_mut().resource_mut::<FrameInput>();
+            input.command.fire_primary = asked.is_multiple_of(50);
+            asked += 1;
+            assert_eq!(
+                game.server.world().get::<TankCommand>(old),
+                Some(&TankCommand::default()),
+                "the old tank answers its player"
+            );
+            let drawn = game.clients.iter_mut().all(|client| {
+                let shooter = tank_of(client, combatant);
+                let drawn_from = &client.world().resource::<Probe>().drawn_from;
+                drawn_from.iter().any(|&tank| Some(tank) == shooter)
+            });
+            drawn && place(&game.server, next).distance(from) > 1.0
+        },
+    );
+
+    game.join(kind);
+    game.until("everyone has the old tank where it stands", |game| {
+        let stands = out_of_action(&mut game.server);
+        let [(record, number, place)] = stands[..] else {
+            panic!("one tank is out of action: {stands:?}");
+        };
+        game.everyone_has(4)
+            && game.clients.iter_mut().all(|client| {
+                matches!(out_of_action(client)[..], [(same, painted, seen)]
+                    if (same, painted) == (record, number) && seen.distance(place) < 0.1)
+            })
+    });
+    let kept = *(game.server.world().get::<TankKnockedOut>(old)).expect("the old tank stays");
+    assert_eq!(kept, record);
+
+    game.leave(0);
+    game.until("their tank in action goes with them", |game| {
+        game.everyone_has(3)
+    });
+    let second = own_tank(&mut game.clients[0]).expect("the second player's tank");
+    let second = *(game.clients[0].world().get::<CombatantId>(second)).expect("a player's tank");
+    let second = tank_of(&mut game.server, second).expect("the server's tank of the player");
+    end(&mut game.server, second, TankKnockedOut::crew_loss());
+    game.leave(0);
+    game.until("the second player has left", |game| {
+        let world = game.server.world_mut();
+        world.query::<&ControlledBy>().iter(world).count() == 1
+    });
+    game.until("both tanks out of action stay", |game| {
+        game.everyone_has(3) && out_of_action(&mut game.clients[0]).len() == 2
+    });
 }
 
 /// What the two client threads share: how many are in the match, and whether either gave up.

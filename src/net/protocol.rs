@@ -12,10 +12,10 @@ use lightyear::prelude::client::Remote;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::disclosure::{NetTankStatus, RespawnState, apply_net_tank_status};
+use super::disclosure::RespawnState;
 use super::input_arrival::{InputAnswer, InputAnswerChannel, TankInput, TankInputChannel};
 use crate::ballistics::ComponentHealth;
-use crate::command::{DeviceClaim, ParsedTankCommand};
+use crate::command::ParsedTankCommand;
 use crate::damage::{Ammo, CrewStation, Crewman, Dead, LaunchedTurret, PendingSwap, TankVolumes};
 use crate::damage_cam::wire::ShotExplanation;
 use crate::fingerprint::{fingerprint_field, fnv1a_64};
@@ -42,7 +42,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// among the kinds the compatibility record covers: a tank's before the rest of its root, a player's
 /// own from the client as its link connects, with the shells it takes along. Every weapon's round
 /// crosses as one message that names its tank by combatant and is sent again until it arrives.
-pub const PROTOCOL_REV: u32 = 132;
+pub const PROTOCOL_REV: u32 = 133;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -223,8 +223,9 @@ pub struct NetCrew {
 pub struct LaunchedTurretPose(pub Option<(Vec3, Quat)>);
 
 /// Request a persistent respawn XZ, never an immediate teleport or client-chosen Y. The authority
-/// validates bounds/standing geometry, resolves ground height and retains the last accepted point.
-/// It keys by sending link (`CombatantIds`/`ControlledBy`), so no forged id can move another player.
+/// checks the coordinates, retains the last accepted point and stands each later tank on the nearest
+/// free ground to it. It keys by sending link (`CombatantIds`/`ControlledBy`), so no forged id can
+/// move another player.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct SetSpawnPoint {
     /// World X, metres. Server-clamped to the playable square.
@@ -413,7 +414,7 @@ struct VolumeSink {
 /// Apply owner-private authoritative crew state to a replica.
 ///
 /// `NetCrew` is plain replication, so this may run during replay; `Dead` is re-derived from the
-/// snapshot, while public life state remains `NetTankStatus`. Run before `DamageConsequences`.
+/// snapshot. Run before `DamageConsequences`.
 ///
 /// Applied when its inputs move: a new snapshot, or the tank's volume set changing as its rig is
 /// built. Nothing else writes a replica's HP, occupant or `Dead` (the damage chain is gated off on
@@ -751,9 +752,10 @@ const WIRE_SURFACE: &[&str] = &[
     "CombatantId",
     "CombatantLife",
     "WornPaint",
+    "TurretNumber",
     "ServoAngles",
     "NetCrew",
-    "NetTankStatus",
+    "TankKnockedOut",
     "RespawnState",
     "KnockoutHit",
     "LaunchedTurretPose",
@@ -794,7 +796,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0x6fb3e26d2e1daadb;
+const WIRE_SURFACE_HASH: u64 = 0x83386f76eb645274;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -809,7 +811,7 @@ const WIRE_SURFACE_HASH: u64 = 0x6fb3e26d2e1daadb;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x6d96e801d938b161;
+const WIRE_TYPES_HASH: u64 = 0xb1f8a8ca34db1e17;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -844,18 +846,21 @@ pub(crate) fn plugin(app: &mut App) {
     // Immutable spawn identity: which of its combatant's lives a root is, so a record of a shot
     // against an earlier life is never read against this one.
     app.component::<CombatantLife>().replicate();
-    // Immutable for a life, and only seen: nothing on the server reads it off the tank.
+    // Immutable, and only seen: nothing on the server reads it off the tank.
     app.component::<crate::kind::livery::WornPaint>()
         .replicate_with(super::tank_wire::paint());
+    // Paint as well: it stays on a tank its combatant has left.
+    app.component::<crate::kind::livery::TurretNumber>()
+        .replicate_with(super::tank_wire::number());
     // Sampled on the hull's cursor, so every servo and hull are one picture (`net::rig`).
     app.component::<ServoAngles>()
         .replicate_with(super::tank_wire::servo_angles())
         .add_interpolation_with(servo_angles_lerp);
-    // Owner-private atomic combat snapshot; public life state is `NetTankStatus`.
+    // Owner-private atomic combat snapshot.
     app.component::<NetCrew>().replicate();
-    // Minimal public tank-life state. It gives observers death/cookoff presentation without
-    // replicating private crew, module, ammunition, or belt facts.
-    app.component::<NetTankStatus>().replicate();
+    // Public: the record of a tank's end, sent once, and with the tank to who joins later. A tank
+    // without it is in action.
+    app.component::<crate::damage::TankKnockedOut>().replicate();
     app.component::<RespawnState>().replicate();
     // Owner-private: which of the owner's records shows the hit that decided its knockout.
     app.component::<crate::damage::KnockoutHit>().replicate();
@@ -995,18 +1000,8 @@ pub(crate) fn plugin(app: &mut App) {
             .in_set(crate::state::SimPhase::Publish),
     );
     app.add_systems(FixedUpdate, apply_launched_turret_pose.in_set(GameplaySet));
-    // Client: realize owner-private crew details. Public knockout state is applied separately.
+    // Client: realize owner-private crew details.
     app.add_systems(FixedUpdate, apply_net_crew.in_set(GameplaySet));
-    // Realized once a frame, after replication has received the status and before the device is
-    // claimed and read: every tick of the frame, and the device, see the knockout from the frame it
-    // arrives in.
-    app.add_systems(
-        RunFixedMainLoop,
-        apply_net_tank_status
-            .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop)
-            .in_set(GameplaySet)
-            .before(DeviceClaim),
-    );
     app.add_systems(FixedUpdate, mirror_swap_from_net_crew.in_set(GameplaySet));
 }
 
@@ -1633,12 +1628,13 @@ mod tests {
         ("src/lib.rs", "CombatantId"),
         ("src/lib.rs", "CombatantLife"),
         ("src/kind/livery.rs", "WornPaint"),
+        ("src/kind/livery.rs", "TurretNumber"),
         ("src/net/protocol.rs", "ServoAngles"),
         ("src/net/protocol.rs", "ServoAnglesWire"),
         ("src/net/protocol.rs", "NetCrew"),
-        ("src/net/disclosure.rs", "NetTankStatus"),
+        ("src/damage.rs", "TankKnockedOut"),
+        ("src/damage.rs", "KnockoutReason"),
         ("src/net/disclosure.rs", "RespawnState"),
-        ("src/net/disclosure.rs", "SpawnPickRefusal"),
         ("src/damage.rs", "KnockoutHit"),
         ("src/net/protocol.rs", "VolumeSnapshot"),
         ("src/net/protocol.rs", "CrewSnapshot"),
