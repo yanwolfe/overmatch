@@ -333,7 +333,8 @@ pub(super) fn netcode_server(
     })
 }
 
-/// The most players a server seats where no operator says fewer: netcode's own bound.
+/// The most players a server seats: netcode's default, for it seats as many as it is told. A hosted server's
+/// operator may say fewer, and [`HostedConfig`] refuses more.
 pub(super) fn most_players() -> usize {
     NetcodeConfig::default().max_clients
 }
