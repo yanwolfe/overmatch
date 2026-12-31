@@ -27,6 +27,8 @@ class Shape(NamedTuple):
     triangles: list
     #: How much of its picture's light each corner gives back, over 0 and at most 1; () where each gives it all.
     shades: tuple = ()
+    #: How much of the sky's light the thing itself lets reach each corner, likewise; for what wears a sheet.
+    skies: tuple = ()
 
 
 class Kite(NamedTuple):
@@ -94,7 +96,7 @@ def write(near, far, kites=()):
     """The file's bytes. `near` is each `Shape` by its part's name, and `far` one such for every shape that stands
     in for it farther away, from the finest to the coarsest. How far each strays, the bake measures."""
     file, roots = _File(), []
-    for name, parts in (("near", near), *((f"far {k}", parts) for k, parts in enumerate(far, 1))):
+    for root, parts in (("near", near), *((f"far {k}", parts) for k, parts in enumerate(far, 1))):
         children = []
         for part, shape in sorted(parts.items()):
             places, normals, uvs = zip(*shape.corners)
@@ -103,10 +105,11 @@ def write(near, far, kites=()):
                 "NORMAL": file.column(normals),
                 "TEXCOORD_0": file.column(uvs),
             }
-            if shape.shades:
-                columns["_SHADE"] = file.column([(shade,) for shade in shape.shades])
+            for name, shares in (("_SHADE", shape.shades), ("_SKY", shape.skies)):
+                if shares:
+                    columns[name] = file.column([(share,) for share in shares])
             children.append(file.mesh(part, columns, shape.triangles))
-        roots.append(file.node({"name": name, "children": children}))
+        roots.append(file.node({"name": root, "children": children}))
     if kites:
         children = []
         for limb in sorted({kite.limb for kite in kites}):
@@ -154,7 +157,7 @@ def read(data):
             name: Shape(
                 list(zip(columns["POSITION"], columns["NORMAL"], columns["TEXCOORD_0"])),
                 list(zip(numbers[::3], numbers[1::3], numbers[2::3])),
-                tuple(shade for (shade,) in columns.get("_SHADE", ())),
+                *(tuple(share for (share,) in columns.get(name, ())) for name in ("_SHADE", "_SKY")),
             )
             for name, columns, numbers in parts
         }

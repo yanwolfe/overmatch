@@ -59,6 +59,7 @@ fn patch(faces: &[[[f32; 3]; 3]]) -> Patch {
             .map(|&at| (at, [0.0, 0.0, 1.0], [at[0], -at[1]]))
             .collect(),
         shades: Vec::new(),
+        skies: Vec::new(),
         triangles: (0..faces.len() as u32)
             .map(|k| [3 * k, 3 * k + 1, 3 * k + 2])
             .collect(),

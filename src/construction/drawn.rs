@@ -12,8 +12,9 @@
 //! - `near`, the shape seen from close by, and `far 1`, `far 2` and on, as many as it has, each coarser than
 //!   the one before: in each a child for each part, under the key the dressing hangs and clothes it by, with
 //!   `TEXCOORD_0` in metres of the picture it wears, u to the right and v down, and where some corner is darker than
-//!   its picture `_SHADE` ([`Patch::shades`]). The bake measures how far each far one strays from `near` and adds
-//!   that to its extras (`gap_m`).
+//!   its picture `_SHADE` ([`Patch::shades`]), and where the thing hides some of the sky from it `_SKY`
+//!   ([`Patch::skies`]). The bake measures how far each far one strays from `near` and adds that to its extras
+//!   (`gap_m`).
 //! - `twigs`, the kites over every shape: a child for each limb, four corners a kite, `TEXCOORD_0` in the twig
 //!   picture and `_BASE` the point it grows from, which the bake moves into the solid that carries it.
 //! - `cut`, which the bake adds: the near parts that break with their solid, dealt out to its chunks
@@ -79,6 +80,9 @@ pub struct Patch {
     /// How much of its picture's light each corner gives back, over 0 and at most 1: less in a joint, where dirt
     /// stays, and on what is dark all over. Empty where each gives it all.
     pub shades: Vec<f32>,
+    /// How much of the sky's light the thing itself lets reach each corner, over 0 and at most 1. It dims the sky and
+    /// never the sun, which a shade dims too. Read on a sheet alone. Empty where each gets it all.
+    pub skies: Vec<f32>,
     /// Each three of the corners, counter-clockwise seen from outside.
     pub triangles: Vec<[u32; 3]>,
 }
@@ -333,19 +337,24 @@ fn patch_of(node: &gltf::Node, blob: &[u8]) -> Result<Patch, String> {
     let mesh = Mesh::of(node, blob)?;
     let normals = mesh.column::<[f32; 3]>(Semantic::Normals)?;
     let uvs = mesh.column::<[f32; 2]>(Semantic::TexCoords(0))?;
-    let shade = Semantic::Extras("SHADE".into());
-    let shades = match mesh.primitive.get(&shade) {
-        Some(_) => mesh.column::<f32>(shade)?,
-        None => Vec::new(),
+    let fractions = |name: &str| {
+        let column = Semantic::Extras(name.into());
+        let shares = match mesh.primitive.get(&column) {
+            Some(_) => mesh.column::<f32>(column)?,
+            None => Vec::new(),
+        };
+        for (v, &share) in shares.iter().enumerate() {
+            Fraction::try_from(share).map_err(|must| format!("_{name}[{v}]: {must}"))?;
+        }
+        Ok::<_, String>(shares)
     };
-    for (v, &shade) in shades.iter().enumerate() {
-        Fraction::try_from(shade).map_err(|must| format!("_SHADE[{v}]: {must}"))?;
-    }
+    let (shades, skies) = (fractions("SHADE")?, fractions("SKY")?);
     Ok(Patch {
         corners: (mesh.places.iter().zip(normals).zip(uvs))
             .map(|((&at, normal), uv)| (at, normal, uv))
             .collect(),
         shades,
+        skies,
         triangles: mesh.triangles,
     })
 }
@@ -652,9 +661,11 @@ impl File {
                 corners.iter().map(|corner| corner.2),
             ),
         ];
-        if !patch.shades.is_empty() {
-            let shades = patch.shades.iter().map(|&shade| [shade]);
-            columns.push(self.column(Semantic::Extras("SHADE".into()), shades));
+        for (name, shares) in [("SHADE", &patch.shades), ("SKY", &patch.skies)] {
+            if !shares.is_empty() {
+                let shares = shares.iter().map(|&share| [share]);
+                columns.push(self.column(Semantic::Extras(name.into()), shares));
+            }
         }
         self.mesh(name, columns, &patch.triangles)
     }
@@ -892,6 +903,7 @@ mod tests {
         Patch {
             corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
             shades: Vec::new(),
+            skies: Vec::new(),
             triangles: vec![[0, 1, 2]],
         }
     }
@@ -900,6 +912,7 @@ mod tests {
     fn whole() -> View {
         let shaded = Patch {
             shades: vec![0.875, 0.625, 0.1875],
+            skies: vec![0.9375, 0.5625, 0.3125],
             ..patch(1.0)
         };
         let kite = |limb: &str, x: f32| Kite {
@@ -1034,6 +1047,7 @@ mod tests {
         for (sound, fault, words) in [
             (2.0, f32::NAN, "near wood of \"trunk\": POSITION[0]"),
             (0.1875, 0.0, "near wood of \"bough\": _SHADE[2]: a fraction"),
+            (0.5625, 1.5, "near wood of \"bough\": _SKY[1]: a fraction"),
             (4.0, f32::INFINITY, "cut: \"bark\": POSITION[0]"),
             (7.0, -7.0, "cut: \"bark\": -7 is the number of no chunk"),
             (8.0, 8.5, "cut: \"walls\": 8.5 is the number of no chunk"),

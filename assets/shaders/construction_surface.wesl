@@ -63,6 +63,7 @@ import super::construction_bindings::{
     surface_sampler,
     WASHES,
 };
+import super::contact::under_sky;
 import super::construction_coat::coat_at;
 import super::construction_wood::split_wood;
 import super::construction_pressed::trodden_down;
@@ -96,7 +97,8 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     out.uv = vertex.uv * vec2(length(axes * vertex.tangent.xyz), length(axes * image_up));
     out.uv_b = vertex.uv_b;
 @if(VERTEX_COLORS) {
-    // What `construction::view` lays there: a tint over the picture, and its fourth number on a break or a coat.
+    // What `construction::view` lays there: a tint over the picture, and its fourth number on a break, a coat or a
+    // sheet.
     out.color = vertex.color;
 }
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(
@@ -261,6 +263,11 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
         pbr_input.material.perceptual_roughness = mix(arm.g, surface.coat_damp_roughness, damp);
         pbr_input.material.metallic = arm.b;
 @if(VERTEX_COLORS) {
+        // Only what a script draws wears a sheet, and its fourth number is the share of the sky that the thing itself
+        // lets reach the corner (`construction::drawn::Patch::skies`).
+        if !walled && !shown.is_break && layer >= surface.sheets_from {
+            under_sky(&pbr_input, saturate(in.color.a));
+        }
         if shown.is_break {
             let mortar = surface.layers[layer].breaks[0];
             var joint = 0.0;

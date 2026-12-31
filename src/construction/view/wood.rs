@@ -216,8 +216,8 @@ impl<'a> Sheath<'a> {
         asset: &ConstructionAsset,
         layout: &Layout,
     ) -> Result<Self, String> {
-        if !patch.shades.is_empty() {
-            return Err("it has shades: hang it, or leave `_SHADE` out".into());
+        if !(patch.shades.is_empty() && patch.skies.is_empty()) {
+            return Err("it has shades: hang it, or leave `_SHADE` and `_SKY` out".into());
         }
         let component = (asset.components.iter())
             .position(|name| name == part)

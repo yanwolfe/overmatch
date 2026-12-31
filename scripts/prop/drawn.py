@@ -146,6 +146,7 @@ class Patch(NamedTuple):
     lies: bool = False
     #: As `shapes.Shape` has them.
     shades: tuple = ()
+    skies: tuple = ()
 
 
 def tube(limb, held, spine, radii, sides, turned=0.0, cut=None, foot_cut=None):
@@ -239,7 +240,10 @@ def modelled(name):
     be seen."""
     data = (Path(__file__).resolve().parent / "parts" / f"{name}.glb").read_bytes()
     return [
-        [Patch(part, None, one.corners, one.triangles, lies=True, shades=one.shades) for part, one in parts.items()]
+        [
+            Patch(part, None, one.corners, one.triangles, lies=True, shades=one.shades, skies=one.skies)
+            for part, one in parts.items()
+        ]
         for parts in shapes.read(data)
     ]
 
@@ -532,6 +536,7 @@ def drawn_file(prop):
                 [(rounded(at), rounded(normal, NORMAL_DECIMALS), rounded(uv)) for at, normal, uv in patch.corners],
                 patch.triangles,
                 patch.shades,
+                patch.skies,
             )
             for name, patch in keyed(patches).items()
         }

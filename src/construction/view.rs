@@ -1064,14 +1064,19 @@ fn framed(patch: &Patch, share_min: f32) -> Result<Surface, String> {
     })
 }
 
-/// Refuses a corner of `patch` past an edge of the sheet it wears, whose read repeats: it would show what lies at
-/// the other edge. A layer has no edge.
+/// Refuses a share of the sky where `patch` wears no sheet, and a corner of it past an edge of the one it wears,
+/// whose read repeats: it would show what lies at the other edge. A layer has no edge.
 fn on_its_sheet(patch: &Patch, wear: Wear) -> Result<(), String> {
-    let Shown::Laid { coat, .. } = wear.shown else {
-        return Ok(());
+    let side_m = match wear.shown {
+        Shown::Laid { coat, .. } => coat.sheet_side_m(),
+        _ => None,
     };
-    let Some(side_m) = coat.sheet_side_m() else {
-        return Ok(());
+    let Some(side_m) = side_m else {
+        return if patch.skies.is_empty() {
+            Ok(())
+        } else {
+            Err("it wears no sheet, and `_SKY` is read on a sheet alone: leave it out".into())
+        };
     };
     let past = |(_, _, uv): &([f32; 3], [f32; 3], [f32; 2])| {
         uv.iter().any(|along| !(0.0..=side_m).contains(along))
@@ -1085,9 +1090,9 @@ fn on_its_sheet(patch: &Patch, wear: Wear) -> Result<(), String> {
 }
 
 impl Faces {
-    /// What `patches` draw, each under its name in what it wears and as dark as its shades say: what the view file
-    /// calls `shape`. Refuses a shape with no triangle, and what [`on_its_sheet`] and, at `share_min`, [`framed`]
-    /// refuse, by the patch's name.
+    /// What `patches` draw, each under its name in what it wears, as dark as its shades say and with its share of the
+    /// sky in its colour's fourth number: what the view file calls `shape`. Refuses a shape with no triangle, and
+    /// what [`on_its_sheet`] and, at `share_min`, [`framed`] refuse, by the patch's name.
     fn wood<'a>(
         shape: &str,
         share_min: f32,
@@ -1102,6 +1107,9 @@ impl Faces {
             faces.worn(&surface, wear);
             for (color, shade) in faces.colors[first..].iter_mut().zip(&patch.shades) {
                 (color[..3].iter_mut()).for_each(|channel| *channel *= shade);
+            }
+            for (color, &sky) in faces.colors[first..].iter_mut().zip(&patch.skies) {
+                color[3] = sky;
             }
         }
         if faces.indices.is_empty() {
@@ -4072,6 +4080,7 @@ pub(crate) mod tests {
             let patch = Patch {
                 corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
                 shades: Vec::new(),
+                skies: Vec::new(),
                 triangles: vec![[0, 1, 2]],
             };
             BTreeMap::from([("twig".to_owned(), patch)])
@@ -4605,6 +4614,7 @@ pub(crate) mod tests {
         let patch = Patch {
             corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
             shades: Vec::new(),
+            skies: Vec::new(),
             triangles: vec![[0, 1, 2]],
         };
         let shape = BTreeMap::from(worn.map(|(visual, _)| (visual.to_owned(), patch.clone())));
@@ -4681,6 +4691,7 @@ pub(crate) mod tests {
                 corner(across + 2.0 * along, [1.0, -2.0]),
             ],
             shades: Vec::new(),
+            skies: Vec::new(),
             triangles: vec![[0, 1, 2]],
         };
         (patch, across)
@@ -4813,6 +4824,34 @@ pub(crate) mod tests {
             let error = drawn_in(sheet, &past).expect_err("past an edge");
             assert!(error.contains("\"bough\": corners["), "{error}");
             drawn_in(worn("dark_planks").0, &past).expect("a layer has none");
+        }
+    }
+
+    /// ITS SHARE OF THE SKY REACHES A SHEET'S SHADER, corner by corner, and is refused on what wears none, whose
+    /// shader reads something else in that number. Mutants: the shares left out, which leaves straw at a stack's
+    /// foot as light as straw in the open; those of a layer or a bark let by.
+    #[test]
+    fn a_share_of_the_sky_is_a_sheets_alone() {
+        let (mut patch, _) = leaning_wood();
+        for (_, _, uv) in &mut patch.corners {
+            *uv = [uv[0] * 0.2, uv[1] * 0.2 + 0.4];
+        }
+        patch.skies = vec![1.0, 0.5, 0.25];
+        let laid = |visual| {
+            let layer = Layer::of_visual(visual).expect("a visual of the constructions");
+            Shown::Laid {
+                coat: layer,
+                bare: layer,
+            }
+        };
+        let drawn = drawn_in(laid("firewood"), &patch).expect("on a sheet");
+        assert_eq!(
+            drawn.colors.iter().map(|c| c[3]).collect::<Vec<_>>(),
+            patch.skies
+        );
+        for bare in [laid("dark_planks"), Shown::Bark] {
+            let error = drawn_in(bare, &patch).expect_err("no sheet");
+            assert!(error.contains("\"bough\": it wears no sheet"), "{error}");
         }
     }
 

@@ -524,6 +524,13 @@ fn wood_the_construction_does_not_hold_is_refused() {
         },
         &["\"trunk\": held: it has shades"],
     );
+    refused(
+        &|stem| {
+            let trunk = stem.drawn.near.get_mut("trunk").expect("a trunk");
+            trunk.skies = vec![0.5; trunk.corners.len()];
+        },
+        &["\"trunk\": held: it has shades"],
+    );
     let across = SurfaceFrame::Grain([0.0, 0.0, 1.0]);
     refused(
         &|stem| stem.kind.asset.elements[0].surface_frame = across,
