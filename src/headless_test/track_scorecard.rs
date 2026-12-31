@@ -836,10 +836,11 @@ fn slope_per_second(values: &[f32]) -> f32 {
 ///   seconds 4 to 8 is at least `g sin θ − C(θ) − c_rr g cos θ`, to within 1 % of the static
 ///   excess `g sin θ − C(θ)`, and the hull moves downhill over the window. That holds where the
 ///   bound is positive. Where it is not, the slope lies in the band between the hold limit and
-///   that limit plus rolling resistance: the law gives no rolling resistance at rest, and its fade
-///   admits a steady creep there ([`crate::track::contact::forces::ROLLING_FADE_SPEED`], DERIVED), a band
-///   awaiting the owner's decision. A bound that is not positive admits hold, creep and stop
-///   alike, so such a row has no verdict.
+///   that limit plus rolling resistance: a hull sliding on locked belts meets rolling resistance
+///   only through its fade, which admits a steady creep there
+///   ([`crate::track::contact::forces::ROLLING_FADE_SPEED`], DERIVED), a band awaiting the owner's
+///   decision. A bound that is not positive admits hold, creep and stop alike, so such a row has no
+///   verdict.
 fn slope_hold(card: &mut Card) {
     let spec = driven_sheet();
     let tr = &spec.track.powertrain.transmission;
@@ -2285,6 +2286,52 @@ fn a_braked_tank_on_a_slope_rests_where_it_stopped() {
             (rest.position, rest.rotation),
             "the resting tank moved on the slope at tick {tick}"
         );
+    }
+}
+
+/// The game's damage model: with its crew and its transmission out of action, nothing stops a belt
+/// that bears on nothing but the wheels it runs on, so a beached tank's belts run down and the tank
+/// sleeps. The server's tick relies on it: a tank that stays awake costs a contact pass every tick
+/// for the rest of the match. Mutant: belts that meet only the ground's rolling turn for ever.
+/// Fixture: each shipped kind sliding at 1 m/s, its belts turning with it, onto a static beam along
+/// its belly, narrower than the gap between its belts and high enough to keep them off the ground.
+#[test]
+fn a_beached_tank_with_nothing_to_stop_its_belts_runs_down_and_sleeps() {
+    let speed = 1.0;
+    for kind in crate::kind::shipped_kinds() {
+        let mut bed = Bed::driving(kind, flat());
+        let tank = bed.tank;
+        let gap = 2.0 * bed.geom().model.lateral_min;
+        let beam = Vec3::new(0.8 * gap, 1.0, SLAB.z);
+        bed.spawn_static(Vec3::Y * beam.y / 2.0, beam);
+        let start = Vec3::Y * (beam.y + bed.rest_y);
+        drive_load::place(&mut bed.app, tank, start, Quat::IDENTITY, speed, 1);
+        put_crew_out_of_action(&mut bed.app, tank, false);
+        // DERIVED: each belt's momentum against its own weight's rolling; then the dwell before Avian
+        // rests a body, and 3 s to land on the beam and settle.
+        let own = crate::track::contact::forces::rigid_rolling_resistance()
+            * kind.sheet().track.belt_mass() as f32
+            * crate::track::derive::G;
+        let stop = kind.drivetrain().belt_inertia() * speed / own;
+        let dwell = bed.app.world().resource::<TimeToSleep>().0;
+        let budget = ((stop + dwell + 3.0) / DT).ceil() as usize;
+        bed.start();
+        let slept = (0..budget).position(|_| {
+            bed.tick(0.0, 0.0);
+            let contacts = (bed.app.world().get::<TrackContacts>(tank))
+                .expect("a driving tank reports its belt contacts");
+            assert!(
+                contacts.0.iter().all(Vec::is_empty),
+                "the beached tank's belts bear on something"
+            );
+            is_asleep(&bed)
+        });
+        println!(
+            "MEASURED beached {}: slept at tick {slept:?} of {budget}, its belts' stop DERIVED {stop} s",
+            kind.id()
+        );
+        assert!(slept.is_some(), "{} never slept", kind.id());
+        assert!(!belts_moving(&bed), "{} slept on turning belts", kind.id());
     }
 }
 

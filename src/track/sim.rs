@@ -390,20 +390,15 @@ fn drivetrain_tick(
     dt: f32,
 ) -> DriveTick {
     let DriveTarget { intent, supply } = target;
-    let axes = match intent {
-        DriveIntent::Axes(axes) if supply.control_authority => axes,
-        DriveIntent::Axes(_) => {
-            *signal = DriveSignal::default();
-            DriveAxes::default()
-        }
-        DriveIntent::Brake => DriveAxes::default(),
-    };
+    if matches!(intent, DriveIntent::Axes(_)) && !supply.control_authority {
+        *signal = DriveSignal::default();
+    }
     let shaped = shape_drive(
         DriveAxes {
             throttle: signal.throttle,
             steer: signal.steer,
         },
-        axes,
+        target.axes(),
         dt,
     );
     signal.throttle = shaped.throttle;
@@ -424,6 +419,7 @@ fn drivetrain_tick(
             speeds,
             reactions: load.reaction_at(speeds),
             reaction_slopes: load.slope,
+            rolling: load.rolling,
             sensed,
             supply,
         },
@@ -485,7 +481,7 @@ fn supply_from_parts(
     }
 }
 
-/// The Driver asks the drive for something, a pedal or a steer off zero, or a belt still coasts at
+/// The controls ask the drive for something, a pedal or a steer off zero, or a belt still coasts at
 /// the transmission's own parked speed or more. Driven belts answer through their contacts, which
 /// a resting tank's last pass no longer reads: under a pedal the lever holds a belt only against
 /// rollback, so whether it holds turns on the sign of a reaction that jitters about zero at rest.
@@ -501,33 +497,25 @@ fn demand(axes: DriveAxes, drive: &TrackDrive) -> bool {
             .any(|side| side.speed.abs() >= super::transmission::park_engage_speed())
 }
 
-/// The drivetrain's verdict on a step ([`BeltHold`]) under `axes`, its belts at `drive` before
-/// the step, from the step's `report`: no drive demand, both belts held, no brake sliding.
+/// The drivetrain's verdict on a step ([`BeltHold`]) under the `axes` its controls serve, its belts
+/// at `drive` before the step, from the step's `report`: no drive demand, and both belts at rest
+/// through it.
 pub(crate) fn held(
     axes: DriveAxes,
     drive: &TrackDrive,
     report: &transmission::TransmissionReport,
 ) -> bool {
-    !demand(axes, drive) && report.held == [true; 2] && !report.brakes_slide
-}
-
-/// The command's pedal and steer, which [`demand`] reads.
-fn axes(command: &ParsedTankCommand) -> DriveAxes {
-    DriveAxes {
-        throttle: command.throttle,
-        steer: command.steer,
-    }
+    !demand(axes, drive) && report.held == [true; 2]
 }
 
 /// Drive demand ([`demand`]) wakes a resting tank before this fixed update's physics step
 /// ([`Rest::demand`]). Without it, the resting tank's drivetrain steps while its hull rests: the
 /// transmission steps on the load its last pass found it at rest under ([`Traction::at_rest`]) and
 /// the solver's faces' last force on its belts (`DrivetrainStep::faces`), with the belts at rest,
-/// as Avian holds them. A step that holds both belts and slides no brake leaves them at rest, and
-/// so every contact, and is staged as that step's whole drivetrain ([`DrivetrainStep`]): a repaired
-/// engine spools up under a resting hull. Any other step is discarded and the tank wakes. The
-/// Driver's ledger reads the hull, which gives it nothing while it rests; the trial steps on its
-/// last reading.
+/// as Avian holds them. A step that holds both belts leaves every contact as it rests, and is
+/// staged as that step's whole drivetrain ([`DrivetrainStep`]): a repaired engine spools up under a
+/// resting hull. Any other step is discarded and the tank wakes. The Driver's ledger reads the hull,
+/// which gives it nothing while it rests; the trial steps on its last reading.
 ///
 /// The faces' force enters as the contacts' impulse, never through the orders: a trial that a wake
 /// carries into the solver replays its orders there and meets the faces themselves
@@ -573,12 +561,13 @@ fn wake_driven_tanks(
             if *body != RigidBody::Dynamic {
                 return; // A replica: its authority wakes it.
             }
-            if !demand(axes(command), drive) {
+            let target = drive_target(command, tank, caps, &volumes);
+            if !demand(target.axes(), drive) {
                 let drivetrain = kind.drivetrain();
                 let mut signal = *signal;
                 let mut tick = drivetrain_tick(
                     drivetrain,
-                    drive_target(command, tank, caps, &volumes),
+                    target,
                     &mut signal,
                     drive,
                     transmission.0,
@@ -600,7 +589,7 @@ fn wake_driven_tanks(
                     );
                 }
                 let report = tick.report(owner.substeps.get());
-                if held(axes(command), drive, &report) {
+                if held(target.axes(), drive, &report) {
                     step.pending = Some(PendingDrive {
                         tick,
                         kind: DriveKind::Resting(signal),
@@ -782,7 +771,7 @@ fn collect_surface_speeds(
 
 /// Avian 0.8.0's PostSubstep is after the whole substep loop, before island sleeping.
 /// Mechanical state becomes public atomically here, and the step's verdict goes to the pass's
-/// Close ([`BeltHold`]): no drive demand, both belts held, no brake sliding.
+/// Close ([`BeltHold`]).
 #[expect(
     clippy::type_complexity,
     reason = "one tank's drivetrain step and every state it publishes"
@@ -791,7 +780,7 @@ fn commit_drivetrains(
     step: Res<Step>,
     mut tanks: Query<
         (
-            (&RigidBody, &ParsedTankCommand),
+            &RigidBody,
             &mut DrivetrainStep,
             &mut TrackDrive,
             (&mut TankTransmission, &mut EngineRun),
@@ -805,7 +794,7 @@ fn commit_drivetrains(
     let step = *step;
     tanks.par_iter_mut().for_each(
         |(
-            (body, command),
+            body,
             mut pending,
             mut drive,
             (mut transmission, mut engine),
@@ -831,7 +820,11 @@ fn commit_drivetrains(
                 sense.drove(&report);
                 pending.faces = tick.faces();
             }
-            hold.write(step, held(axes(command), &drive, &report));
+            let &TransmissionInput { intent, supply, .. } = tick.input();
+            hold.write(
+                step,
+                held(DriveTarget { intent, supply }.axes(), &drive, &report),
+            );
             drive.set_if_neq(TrackDrive {
                 sides: [0, 1].map(|i| TrackDriveSide {
                     speed: tick.state.speeds[i],
@@ -1582,12 +1575,8 @@ mod tests {
                                 .resource_mut::<Time<avian3d::prelude::Physics>>()
                                 .advance_by(dt);
                             app.world_mut().run_schedule(PhysicsSchedule);
-                            slid |= app
-                                .world()
-                                .get::<DrivetrainStep>(root)
-                                .unwrap()
-                                .report
-                                .brakes_slide;
+                            slid |= app.world().get::<DrivetrainStep>(root).unwrap().report.held
+                                != [true; 2];
                             if tick >= crate::sim_tick::seconds(1) {
                                 peak = peak.max(
                                     app.world()
@@ -3155,6 +3144,57 @@ mod tests {
         );
     }
 
+    /// The game's damage model: a resting tank wakes for a held key once its controls serve it, and
+    /// not before. Held through a repair, or a turn held while the engine's HP pool is empty, the key
+    /// leaves it asleep; the tick it is served, with no new key edge, the tank wakes. The player who
+    /// holds the pedal until the repair ends relies on it, and the server's tick, which pays a contact
+    /// pass for each tank awake. Mutants: demand read from the raw keys; a turn served without Drive
+    /// work; a resting tank asked only when its keys change.
+    /// Fixture: the driven hull parked on the level, its engine reduced under repair, then emptied.
+    #[test]
+    fn a_resting_tank_wakes_once_its_held_key_is_served() {
+        use crate::command::TankCommand;
+        use crate::damage::repair::ModuleRepair;
+        use bevy::ecs::system::RunSystemOnce;
+        for (throttle, steer, hp, elapsed) in [(1.0, 0.0, 168, Some(0.0)), (0.0, 1.0, 0, None)] {
+            let mut hull = DrivenHull::new();
+            hull.engine_held(hp);
+            let (root, engine) = (hull.root, hull.engine);
+            hull.app
+                .world_mut()
+                .entity_mut(engine)
+                .insert(ModuleRepair { elapsed });
+            for _ in 0..crate::sim_tick::seconds(3) {
+                hull.tick(0.0, 0.0);
+            }
+            let held_key = TankCommand {
+                throttle,
+                steer,
+                ..default()
+            };
+            hull.app
+                .world_mut()
+                .entity_mut(root)
+                .insert((ParsedTankCommand::try_from(held_key).unwrap(), Sleeping));
+            let sleeps = |hull: &mut DrivenHull| {
+                let world = hull.app.world_mut();
+                world
+                    .run_system_once(wake_driven_tanks)
+                    .expect("fixture: the trial's resources stand");
+                world.entity(root).contains::<Sleeping>()
+            };
+            let case = format!("throttle {throttle}, steer {steer}, engine at {hp} HP");
+            assert!(sleeps(&mut hull), "woke for a key nothing serves: {case}");
+            assert!(sleeps(&mut hull), "woke for a key still held: {case}");
+            hull.engine_held(DrivenHull::POOL);
+            hull.app
+                .world_mut()
+                .entity_mut(engine)
+                .insert(ModuleRepair { elapsed: None });
+            assert!(!sleeps(&mut hull), "slept on under a served key: {case}");
+        }
+    }
+
     /// The game's damage model: staffing masks a retained player request; restoring the station
     /// resumes propulsion without another input edge. Clearing that request or retaining control
     /// authority while the Driver is out of action breaks this adapter contract.
@@ -3519,13 +3559,15 @@ mod tests {
         );
     }
 
-    /// A strong engine cannot drive through drag above grip. Inside the numerical fade,
-    /// crawl follows the smaller of engine pull and the grip its spinning belts' shoes gain; an
-    /// affordable launch leaves it.
+    /// A tank drives off only with more than the ground's rolling resistance. An engine that pulls
+    /// less leaves its belts at rest. One that pulls more than the ground grips cannot drive through
+    /// it either: its belts spin, and the hull crawls inside the fade on the grip their shoes gain. An
+    /// affordable launch leaves the band. A mutant whose belts meet no rolling at rest creeps under
+    /// the weak engine.
     /// Fixture: compact drivetrain and fixed footprint, varied pressure and ground grip, through
     /// the shipped pass and drivetrain.
     #[test]
-    fn a_pressure_heavy_construction_stalls_in_the_rolling_fade() {
+    fn a_launch_needs_more_than_the_grounds_rolling() {
         use super::super::contact::forces::{ROLLING_FADE_SPEED, strength_slide_m};
         use super::super::oracle::{BlockField, TerrainBlock};
         let pressure_of = |kind: &Kind| {
@@ -3630,39 +3672,42 @@ mod tests {
             // Resolution: f32 support quadrature/force accumulation, 0.1% of the limiting force.
             let force_precision = engine_pull.min(grip_n) * 1e-3;
             match case {
-                "grip" | "engine" => {
-                    if case == "grip" {
-                        assert!(engine_pull > rolling_n && rolling_n > grip_n);
-                    } else {
-                        assert!(grip_n > rolling_n && rolling_n > engine_pull);
-                    }
+                "engine" => {
+                    assert!(grip_n > rolling_n && rolling_n > engine_pull);
+                    let belts = hull.app.world().get::<TrackDrive>(hull.root).unwrap();
+                    assert_eq!(
+                        belts.sides.map(|side| side.speed),
+                        [0.0; 2],
+                        "the ground's rolling holds the belts against a weaker engine"
+                    );
+                    assert!(
+                        late_min.abs().max(late_max.abs()) < transmission::park_engage_speed(),
+                        "the hull stands on its held belts"
+                    );
+                }
+                "grip" => {
+                    assert!(engine_pull > rolling_n && rolling_n > grip_n);
                     assert!(
                         full_drag_force < -force_precision,
                         "a refused launch must have no full-drag surplus"
                     );
-                    // The crawl sits where the faded drag meets the limiting force, the grip its
-                    // contacts carry or the engine's pull; the stations' passing ripple about that
-                    // speed is an observation.
-                    let limit = engine_pull.min(late_grip);
+                    // The crawl sits where the faded drag meets the grip its contacts carry; the
+                    // stations' passing ripple about that speed is an observation.
                     // DERIVED: a shoe gains the whole grip as it slides, so over the slide it makes
                     // while down it lacks on average at most the strength slide's share of that.
-                    let lacking = if case == "grip" {
-                        let world = hull.app.world();
-                        let belt = world.get::<TrackDrive>(hull.root).unwrap().sides[0].speed;
-                        let contacts = &world.get::<TrackContacts>(hull.root).unwrap().0[0];
-                        let ahead = |c: &BeltContact| c.point.z;
-                        let front = contacts.iter().map(ahead).fold(f32::INFINITY, f32::min);
-                        let rear = (contacts.iter().map(ahead)).fold(f32::NEG_INFINITY, f32::max);
-                        let slide = (rear - front) * (belt - hull.speed) / belt;
-                        assert!(slide > 0.0, "a grip-limited belt spins under its hull");
-                        limit * (strength_slide_m() / slide).min(1.0)
-                    } else {
-                        0.0
-                    };
+                    let world = hull.app.world();
+                    let belt = world.get::<TrackDrive>(hull.root).unwrap().sides[0].speed;
+                    let contacts = &world.get::<TrackContacts>(hull.root).unwrap().0[0];
+                    let ahead = |c: &BeltContact| c.point.z;
+                    let front = contacts.iter().map(ahead).fold(f32::INFINITY, f32::min);
+                    let rear = (contacts.iter().map(ahead)).fold(f32::NEG_INFINITY, f32::max);
+                    let slide = (rear - front) * (belt - hull.speed) / belt;
+                    assert!(slide > 0.0, "a grip-limited belt spins under its hull");
+                    let lacking = late_grip * (strength_slide_m() / slide).min(1.0);
                     assert!(
-                        late_drag < limit + force_precision
-                            && late_drag > limit - lacking - force_precision,
-                        "{case}: the crawl's drag {late_drag} N must meet the limiting force {limit} N, less at most {lacking} N its shoes have yet to gain"
+                        late_drag < late_grip + force_precision
+                            && late_drag > late_grip - lacking - force_precision,
+                        "the crawl's drag {late_drag} N must meet the grip {late_grip} N, less at most {lacking} N its shoes have yet to gain"
                     );
                     assert!(
                         late_force.abs() < force_precision,

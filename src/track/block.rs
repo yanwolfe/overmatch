@@ -504,8 +504,9 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 /// A bound on a linear combination of row impulses. Bounds must admit zero, as must every
 /// row when combinations are supplied, so the feasible polytope is nonempty in every regime.
-/// A bound on one speed's impulse repeats that speed's column of the rows bit for bit: what the
-/// rows hold without its price ([`held_equations`]) then keeps no trace of that speed.
+/// A bound on one speed's impulse repeats that speed's column of the rows bit for bit, or leaves a
+/// row along that speed alone out with a zero: what the rows it bounds hold without its price
+/// ([`held_equations`]) then keeps no trace of that speed.
 #[derive(Clone, Debug)]
 pub(crate) struct ImpulseLimit {
     pub coefficients: Inline<f64>,
@@ -844,36 +845,49 @@ fn eliminate_bordered(matrix: &mut [Inline<f64>], interior: usize) -> Option<Inl
     Some(answer)
 }
 
-/// A three-speed construction's limit bounds impulse on one of those speeds. Its normal is
-/// already a column of the row matrix, so it cannot resolve a dependent impulse basis. Direct
-/// minors identify physical independence without squaring small angles into Gram cancellation.
+/// A three-speed construction's limit bounds impulse on the speed `limited_coordinate`, all of it
+/// but a row along that speed alone, `outside`. Its normal is already a column of the other rows, so
+/// it cannot resolve a dependent basis among them; the row outside is independent of any basis they
+/// have, since only it moves the speed without the limit's impulse. Direct minors identify physical
+/// independence without squaring small angles into Gram cancellation.
 pub(super) fn conditioning_resolvable(
     inertias: &[f64; 3],
     rows: &[[f64; 3]],
     limited_coordinate: usize,
+    outside: Option<usize>,
 ) -> bool {
+    let independent = |basis: &[usize]| match basis {
+        [] => true,
+        [a] => rows[*a].iter().any(|x| *x != 0.0),
+        [a, b] => (0..3)
+            .any(|i| (i + 1..3).any(|j| rows[*a][i] * rows[*b][j] != rows[*a][j] * rows[*b][i])),
+        [a, b, c] => {
+            let (a, b, c) = (rows[*a], rows[*b], rows[*c]);
+            a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0])
+                != 0.0
+        }
+        _ => false, // More rows than speeds are dependent.
+    };
+    let limited = |i: usize| {
+        if outside == Some(i) {
+            0.0
+        } else {
+            rows[i][limited_coordinate]
+        }
+    };
     for mask in 1usize..(1 << rows.len()) {
         let free: Inline<_> = (0..rows.len()).filter(|i| mask & (1 << i) != 0).collect();
         let nf = free.len();
-        let independent = match free.as_slice() {
-            [a] => rows[*a].iter().any(|x| *x != 0.0),
-            [a, b] => (0..3).any(|i| {
-                (i + 1..3).any(|j| rows[*a][i] * rows[*b][j] != rows[*a][j] * rows[*b][i])
-            }),
-            [a, b, c] => {
-                let (a, b, c) = (rows[*a], rows[*b], rows[*c]);
-                a[0] * (b[1] * c[2] - b[2] * c[1])
-                    + a[1] * (b[2] * c[0] - b[0] * c[2])
-                    + a[2] * (b[0] * c[1] - b[1] * c[0])
-                    != 0.0
-            }
-            _ => false, // More rows than speeds are dependent.
-        };
-        if !independent {
-            continue;
-        }
         for active in [false, true] {
-            if active && free.iter().all(|&i| rows[i][limited_coordinate] == 0.0) {
+            if active && free.iter().all(|&i| limited(i) == 0.0) {
+                continue;
+            }
+            let basis: Inline<_> = (free.iter().copied())
+                .filter(|&i| !(active && outside == Some(i)))
+                .collect();
+            if !independent(basis.as_slice()) {
                 continue;
             }
             let size = nf + usize::from(active);
@@ -888,8 +902,8 @@ pub(super) fn conditioning_resolvable(
                         .sum();
                 }
                 if active {
-                    matrix[i][nf] = rows[a][limited_coordinate];
-                    matrix[nf][i] = rows[a][limited_coordinate];
+                    matrix[i][nf] = limited(a);
+                    matrix[nf][i] = limited(a);
                 }
             }
             if eliminate_bordered(&mut matrix, nf).is_none() {

@@ -1542,7 +1542,7 @@ its own drive, which costs depression beside the deck for a turn nobody asked fo
 
 The game's damage model: a Driver out of action on a stopped tank no longer supplies the
 Driver-operated idle catch (`idle_catch_capacity` reads `DriveSupply::served_task_rate`).
-The crank runs down under construction drag (`free_crank_impulse`), reducing engine-powered traverse
+The crank runs down under construction drag (`engine_drag`), reducing engine-powered traverse
 to hand work even with engine and Gunner whole. The missing independent foot actuation is a
 `StandIn` in the driving model; this drive consumes its resulting crank speed unchanged.
 

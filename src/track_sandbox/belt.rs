@@ -148,6 +148,7 @@ fn open_drivetrain(
             speeds,
             reactions: load.reaction_at(speeds),
             reaction_slopes: load.slope,
+            rolling: load.rolling,
             sensed,
         },
     );

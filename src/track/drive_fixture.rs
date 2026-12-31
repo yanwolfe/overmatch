@@ -95,6 +95,7 @@ pub(crate) fn lab_fp() -> FixtureConstruction {
             track: crate::substances::contact_friction(0.9),
             nominal_pressure_kpa: forces::rolling_reference_kpa(),
             side_weight: 26_500.0 * 9.81 / 2.0,
+            belt_weight: 1_000.0 * 9.81,
             hull_coupling: 1.0, // Fixture point-mass hull.
         },
     }
@@ -306,6 +307,7 @@ pub(crate) fn compact_sheet() -> (FixtureConstruction, FixtureDrivetrain) {
 
         nominal_pressure_kpa: forces::rolling_reference_kpa(),
         side_weight: spec.mass * super::derive::G / 2.0,
+        belt_weight: spec.track.belt_mass() as f32 * super::derive::G,
         hull_coupling: 1.0, // Fixture point-mass hull.
     };
     let mount = DriveMount {
@@ -395,6 +397,7 @@ pub(crate) fn input(
         reactions,
         // Fixture: reactions that do not move with belt speed.
         reaction_slopes: [0.0; 2],
+        rolling: [0.0; 2],
         // Fixture: the Driver has felt nothing, so it neither chooses a gear nor engages one from
         // rest; a launch reads `felt_at_rest`, Driver policy `driver_input`.
         sensed: None,
@@ -414,7 +417,7 @@ pub(crate) struct RidingHull {
     pub(crate) grip_n: f32,
     /// What a slope takes along its heading, against forward travel (N).
     pub(crate) slope_n: f32,
-    /// The ground's rolling resistance past the fade (N).
+    /// The ground's rolling resistance, the hull's and the belts' share of it together (N).
     pub(crate) rolling_n: f32,
     pub(crate) belts: [f32; 2],
     pub(crate) supply: DriveSupply,
@@ -506,6 +509,7 @@ impl RidingHull {
         inp.supply = self.supply;
         inp.reaction_slopes = reactions.map(|force| if force.abs() < most { slope } else { 0.0 });
         let rolled = forces::rolling_resistance(self.rolling_n, self.speed);
+        inp.rolling = [0.5 * (self.rolling_n - rolled.abs()); 2];
         inp.sensed = self.feel(tp, rolled);
         let report = step(fp, tp, state, &inp);
         (self.sense.as_mut().expect("felt this tick")).drove(&report);

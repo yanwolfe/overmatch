@@ -270,7 +270,6 @@ fn two_parked_brakes_share_a_neutral_stop_from_exact_rest() {
         report.held, [true; 2],
         "both parked surfaces must report rest"
     );
-    assert!(!report.brakes_slide);
     // Fixture: the same construction with insufficient steering transfer cannot share the load.
     let mut limited = tp;
     let Steering::Geared(gear) = &mut limited.steering else {
@@ -957,7 +956,9 @@ fn full_service_brakes_ignore_transmitted_capacity() {
     });
 }
 
-/// The game's damage model: without an occupant, rest cannot set the park lever; a lever already set keeps holding. This must hold at the transmission seam.
+/// The game's damage model: without an occupant, rest cannot set the park lever; a lever already set
+/// keeps holding. This must hold at the transmission seam. Fixture: a load on each belt midway between
+/// what the engine's friction holds and what a brake does.
 #[test]
 fn an_unmanned_station_preserves_the_park_lever() {
     let (fp, tp) = (lab_fp(), lab_tp());
@@ -965,9 +966,11 @@ fn an_unmanned_station_preserves_the_park_lever() {
         let mut st = fresh(&tp);
         st.park = parked;
         st.omega_e = 0.0; // Fixture: no stored crank energy obscures the brake decision.
-        let mut inp = input(0.0, 0.0, [0.0; 2], [1000.0; 2]); // Fixture back-driving load.
+        let engine = 0.5 * engine_drag(&tp, 0.0) * tp.ratio(false, st.gear) / tp.sprocket_radius;
+        assert!(engine < tp.brake_capacity_n);
+        let load = 0.5 * (engine + tp.brake_capacity_n);
+        let mut inp = input(0.0, 0.0, [0.0; 2], [load; 2]);
         inp.supply.control_authority = false;
-
         inp.supply.task_rate = 0.0;
         let rep = step(&fp, &tp, &mut st, &inp);
         assert_eq!(st.park, parked);
@@ -1783,9 +1786,9 @@ fn part_pedal_launches_and_sustains_ordered_speed() {
                 capable_notches += usize::from(capable);
                 for tick in 0..crate::sim_tick::seconds(60) {
                     let mut inp = driver_input(speed, grade + rolling, command);
-                    inp.reactions = [(grade
-                        + rolling * (speed / forces::ROLLING_FADE_SPEED).clamp(-1.0, 1.0))
-                        * 0.5; 2];
+                    let rolled = forces::rolling_resistance(rolling, speed);
+                    inp.reactions = [(grade + rolled) * 0.5; 2];
+                    inp.rolling = [(rolling - rolled.abs()) * 0.5; 2];
                     speed = step(&fp, &tp, &mut state, &inp).next_speeds[0];
                     assert!(
                         speed >= -park_engage_speed(),
@@ -2477,8 +2480,8 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
                 h,
             );
             let [_, catch, drag] = engine_torques(&tp, controls.input.supply, omega, 0.0);
-            let released = free_crank_impulse(&tp, omega, catch, drag, h);
-            assert_eq!(blipped > released, authority && shifting);
+            let released = CrankImpulse::of(catch, drag, h);
+            assert_eq!(blipped.fuel > released.fuel, authority && shifting);
         }
     }
 }
@@ -2594,36 +2597,157 @@ fn restaffed_rollback_retains_gear_and_refuses_backward_overrev() {
     assert_eq!(state.gear, gear);
 }
 
-/// Construction drag may stop a free crank but cannot reverse it, from either side of zero, and
-/// the stop is exact: the solver's free speed `value + free_impulse / inertia` (`block`) lands on
-/// zero with no rounding residual for a later interval to spend. A second rest fade is
-/// unnecessary; the player receives no invented crank energy. A one-sided stop fails the backward
-/// crank, a torque-coordinate f32 stop fails the exact zero.
+/// The game's damage model: with the transmission out of action nothing else holds the crank, and
+/// the engine's own friction stops it exactly, from either side of rest, and never turns it about: the
+/// player hears no engine that burns nothing start again. A friction that pushes at rest, or one
+/// signed one way, fails. Fixture: rest, and half and a third of what one interval of the friction
+/// takes off the crank, on both sides of it.
 #[test]
-fn free_crank_drag_stops_without_crossing_zero() {
-    for tp in [lab_tp(), tiger_tp()] {
-        let supply = DriveSupply {
-            task_rate: 0.0,
-            ..DriveSupply::WHOLE
-        };
-        let h = crate::sim_tick::SIM_STEP.solver_dt();
-        // Fixture: rest, and half and a third of one interval's Coulomb drag decrement on both
-        // sides of it, so every moving case lies inside the stop.
-        let coulomb = tp.peak_torque_nm * tp.drag_fraction * motoring_drag_base_share() * h
-            / tp.engine_inertia;
-        for omega in [
-            -0.5 * coulomb,
-            -coulomb / 3.0,
-            0.0,
-            coulomb / 3.0,
-            0.5 * coulomb,
-        ] {
-            let (impulse, _) = crank_free(&tp, supply, None, false, false, 0.0, 0.0, 1.0, omega, h);
-            let next = f64::from(omega) + impulse / f64::from(tp.engine_inertia);
+fn engine_friction_stops_a_free_crank_and_never_turns_it_about() {
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
+    for (fp, tp) in class_drivetrains() {
+        let fp = construction(&fp);
+        let taken = engine_drag(&tp, 0.0) * h / tp.engine_inertia;
+        for share in [-0.5, -1.0 / 3.0, 0.0, 1.0 / 3.0, 0.5] {
+            let state = TransmissionState {
+                omega_e: share * taken,
+                ..fresh(&tp)
+            };
+            let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0);
+            tick.advance(&fp, &tp, [0.0; 2], h);
             assert_eq!(
-                next, 0.0,
-                "free drag must stop, not reverse: {omega} -> {next}"
+                tick.state.transmission.omega_e, 0.0,
+                "from {share} of one interval's friction"
             );
+        }
+    }
+}
+
+/// The friction that resists a belt's motion holds it at rest up to its limit, and past the limit the
+/// belt runs. A tank with nobody at its controls relies on it to stay where it stopped, with no brake
+/// on. The engine's friction holds both belts through a closed clutch, multiplied by the gear; the
+/// ground's rolling holds each, whatever the clutch does. Mutants: engine friction that stops the
+/// crank alone; rolling that fades out at rest; either without its limit.
+/// Fixture: belts and crank at rest in each gear, loaded alike by a tenth less and a tenth more than
+/// what should hold them, either way.
+#[test]
+fn friction_holds_a_belt_at_rest_up_to_its_limit() {
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
+    for (fp, tp) in class_drivetrains() {
+        let rolling = 0.05 * fp.grip.side_weight; // Fixture: a side's rolling resistance, N.
+        let fp = construction(&fp);
+        for gear in 1..=tp.gears_fwd.len() as u8 {
+            let k = tp.ratio(false, gear) / tp.sprocket_radius;
+            let engine = 0.5 * engine_drag(&tp, 0.0) * k; // Each belt's half of the crank's.
+            for (condition, rolling, limit) in [
+                (1.0, 0.0, engine),
+                (0.0, rolling, rolling),
+                (1.0, rolling, engine + rolling),
+            ] {
+                for (share, holds) in [(0.9, true), (1.1, false)] {
+                    for sign in [-1.0, 1.0] {
+                        let supply = DriveSupply {
+                            control_authority: false,
+                            task_rate: 0.0,
+                            engine_in_action: false,
+                            transmission_condition: condition,
+                        };
+                        let mut tick = DriveTick::new(
+                            &fp,
+                            &tp,
+                            DriveState {
+                                transmission: locked_in(&tp, gear, 0.0),
+                                speeds: [0.0; 2],
+                                phases: [0.0; 2],
+                            },
+                            &TransmissionInput {
+                                supply,
+                                rolling: [rolling; 2],
+                                ..input(0.0, 0.0, [0.0; 2], [0.0; 2])
+                            },
+                        );
+                        let load = f64::from(sign * share * limit);
+                        tick.advance(&fp, &tp, [load; 2], h);
+                        let report = tick.report(1);
+                        assert_eq!(
+                            report.held, [holds; 2],
+                            "gear {gear}, transmission {condition}, rolling {rolling} N: {load} N on \
+                             each belt moves it at {:?} m/s",
+                            report.next_speeds
+                        );
+                        assert!(
+                            holds || report.next_speeds.iter().all(|v| v * sign > 0.0),
+                            "a belt past its hold runs with its load"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The game's damage model: a tank with nobody at its controls, still rolling, comes to rest where
+/// its engine's friction and the ground's rolling hold it, and past what they hold it goes on. Every
+/// tank whose crew is out of action relies on the first to leave the solver, and on the second to end
+/// at a slope's foot and not on its face. Mutants: rolling that fades out at rest leaves the belts
+/// creeping on the gentle slope; a stop for want of a crew holds them on the steep one.
+/// Fixture: half the middle gear's governed speed either way, its transmission in action and out of
+/// it, on the level and on slopes of half and one and a half times what holds it.
+#[test]
+fn a_tank_with_nobody_at_its_controls_rolls_to_rest_where_friction_holds_it() {
+    for (fp, tp) in class_drivetrains() {
+        let weight = 2.0 * fp.grip.side_weight;
+        let rolling = 0.05 * weight; // Fixture: the ground's rolling resistance, N.
+        let gear = tp.gears_fwd.len().div_ceil(2) as u8;
+        let k = tp.ratio(false, gear) / tp.sprocket_radius;
+        for condition in [1.0, 0.0] {
+            let holds = rolling
+                + if condition > 0.0 {
+                    engine_drag(&tp, 0.0) * k
+                } else {
+                    0.0
+                };
+            for dir in [-1.0, 1.0] {
+                for share in [0.0, 0.5, 1.5] {
+                    let entry = dir * 0.5 * tp.engine.governed_rpm * RPM_TO_RAD / k;
+                    let mut state = locked_in(&tp, gear, entry * k);
+                    let mut hull = RidingHull::new(&fp, entry);
+                    hull.rolling_n = rolling;
+                    hull.slope_n = -dir * share * holds;
+                    hull.supply = DriveSupply {
+                        control_authority: false,
+                        task_rate: 0.0,
+                        engine_in_action: false,
+                        transmission_condition: condition,
+                    };
+                    // DERIVED: the hull, its belts and its crank lose their speed to what holds them
+                    // less the slope, and the ground alone holds at least the rolling's part of it.
+                    let mass = coupled_mass(&construction(&fp)) + tp.engine_inertia * k * k;
+                    let stop = mass * entry.abs() / ((1.0 - share).abs() * holds);
+                    let ticks = (stop / DT).ceil() as u32 + crate::sim_tick::seconds(1);
+                    let mut report = TransmissionReport::default();
+                    for _ in 0..ticks {
+                        report = hull.drive(&fp, &tp, &mut state, 0.0, 0.0);
+                    }
+                    assert!(!state.park, "nobody is there to set the lever");
+                    let case = format!(
+                        "transmission {condition}, {share} of its hold, entry {entry} m/s: belts at \
+                         {:?} m/s",
+                        report.next_speeds
+                    );
+                    if share < 1.0 {
+                        assert_eq!(report.held, [true; 2], "{case}");
+                    } else {
+                        assert!(
+                            report
+                                .next_speeds
+                                .iter()
+                                .all(|v| v * dir > park_engage_speed()),
+                            "{case}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -2754,11 +2878,9 @@ fn construction_admits_finite_scales_and_refuses_unrepresentable_arithmetic() {
     assert!(a.admit().is_err());
 }
 
-/// The coast expectation must solve the same force balance below and above the rolling
-/// fade, on every construction; a full-resistance inverse rejects valid slow roots.
+/// The coast expectation solves the force balance the laws state, on every construction.
 #[test]
-fn coast_expectation_includes_the_rolling_fade_for_every_drivetrain() {
-    let mut fade_roots = 0;
+fn coast_expectation_balances_the_grade_for_every_drivetrain() {
     for (fp, mut tp) in class_drivetrains() {
         let mut roots = 0;
         for fraction in [tp.drag_fraction, 0.7] {
@@ -2775,10 +2897,9 @@ fn coast_expectation_includes_the_rolling_fade_for_every_drivetrain() {
                     crate::headless_test::coast_equilibrium(&tp, gear, weight, angle, rolling)
                 {
                     roots += 1;
-                    fade_roots += usize::from(speed < forces::ROLLING_FADE_SPEED);
                     let k = tp.gears_fwd[usize::from(gear - 1)] / tp.sprocket_radius;
                     let drag = engine_drag(&tp, speed * k) * k;
-                    let ground = forces::rolling_resistance(weight * rolling * angle.cos(), speed);
+                    let ground = weight * rolling * angle.cos(); // The hull's share and the belts'.
                     // Resolution: independent inverse and forward f32 arithmetic at vehicle-force scale.
                     assert!((drag + ground - weight * angle.sin()).abs() < force_margin(&tp));
                     println!(
@@ -2793,10 +2914,6 @@ fn coast_expectation_includes_the_rolling_fade_for_every_drivetrain() {
             "each Fixture must exercise an unclamped motoring root"
         );
     }
-    assert!(
-        fade_roots > 0,
-        "the expectation must exercise the rolling fade band"
-    );
 }
 
 /// A free-crank solver interval must resolve the slope of its authored torque and fuel cut.
@@ -3963,7 +4080,7 @@ fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
             &tp,
             &mut st,
             &controls,
-            free_crank_impulse(&tp, omega, fuel + catch, drag, h),
+            CrankImpulse::of(fuel + catch, drag, h),
             &mut WarmStart::default(),
             h,
         );
@@ -4223,10 +4340,9 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
 /// `advance`'s three calls (`prepare_advance`, the block solve, `finish_advance`), driven here one
 /// solver interval at a time, may transfer energy between crank and belts but cannot create energy
 /// beyond endpoint external work (the backward-Euler dissipation inequality), at the solver's own
-/// f64 end speeds. The external work is this witness's own: the
-/// crank's drag-only free impulse from its owner and the sampled affine reaction at the end
-/// speeds, so a belt that takes its reaction explicitly (its slope dropped from its implicit
-/// inertia) fails it.
+/// f64 end speeds. The engine burns nothing, so the external work is the ground's, this witness's
+/// own from the sampled affine reaction at the end speeds: a belt that takes its reaction explicitly
+/// (its slope dropped from its implicit inertia) fails it, and so does engine drag that pushes.
 #[test]
 fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
     for (fp, tp) in class_drivetrains() {
@@ -4285,16 +4401,12 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                             let prepared = prepare_advance(&construction, &tp, &start, &orders, h);
                             let solved = prepared.mechanical.solve([0.0; 2], &mut warm);
                             let end = &solved.speeds;
-                            let omega = start.transmission.omega_e;
                             let before = kinetic_energy(&tp, &fp, &start);
                             let after = 0.5 * f64::from(tp.engine_inertia) * end[0].powi(2)
                                 + end[1..]
                                     .iter()
                                     .map(|v| 0.5 * f64::from(fp.inertia) * v.powi(2))
                                     .sum::<f64>();
-                            let impulse =
-                                free_crank_impulse(&tp, omega, 0.0, engine_drag(&tp, omega), h);
-                            let crank_work = impulse * end[0];
                             let dt = f64::from(h);
                             let ground_work: f64 = (0..2)
                                 .map(|i| {
@@ -4333,13 +4445,10 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                             let allowance = reaction(0)
                                 + reaction(1)
                                 + slip
-                                + 16.0
-                                    * f64::EPSILON
-                                    * (before + after + crank_work.abs() + ground_work.abs());
+                                + 16.0 * f64::EPSILON * (before + after + ground_work.abs());
                             assert!(
-                                after <= before + crank_work + ground_work + allowance,
-                                "unbilled energy: {before} -> {after}, work={}, allowance={allowance}",
-                                crank_work + ground_work
+                                after <= before + ground_work + allowance,
+                                "unbilled energy: {before} -> {after}, work={ground_work}, allowance={allowance}"
                             );
                             finish_advance(&mut state, &prepared, &solved, h);
                         }
@@ -4384,7 +4493,7 @@ fn unused_steering_rating_cannot_reduce_a_powered_launch() {
             &tp,
             &mut st,
             &controls,
-            free_crank_impulse(&tp, omega, fuel + catch, drag, h),
+            CrankImpulse::of(fuel + catch, drag, h),
             &mut WarmStart::default(),
             h,
         );
@@ -4700,7 +4809,6 @@ fn redundant_stops_keep_held_and_driving_independent_of_the_warm_seed() {
             assert_eq!(hot.held, [true; 2]);
             assert_eq!(hot.held, cold.held);
             assert_eq!(hot.driving, cold.driving);
-            assert!(!hot.brakes_slide && !cold.brakes_slide);
         }
     }
 }

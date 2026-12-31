@@ -868,6 +868,110 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     );
 }
 
+/// The game's damage model: empty the HP pools of `tank`'s whole crew, and of its transmission too
+/// unless `geared`.
+fn put_crew_out_of_action(app: &mut App, tank: Entity, geared: bool) {
+    use crate::damage::{CrewStation, Dead, FunctionRole, VolumeOf};
+    let world = app.world_mut();
+    let emptied: Vec<(Entity, bool)> = world
+        .query::<(Entity, &VolumeOf, Has<CrewStation>, Option<&FunctionRole>)>()
+        .iter(world)
+        .filter(|(_, of, crew, role)| {
+            of.0 == tank && (*crew || !geared && *role == Some(&FunctionRole::Transmission))
+        })
+        .map(|(volume, _, crew, _)| (volume, crew))
+        .collect();
+    for (volume, crew) in emptied {
+        world
+            .get_mut::<crate::ballistics::ComponentHealth>(volume)
+            .expect("a volume carries its HP pool")
+            .drain();
+        if crew {
+            world.entity_mut(volume).insert(Dead);
+        }
+    }
+}
+
+/// The game's damage model: a tank whose whole crew goes out of action as it drives rolls out and
+/// sleeps where friction holds it, with the throttle lever still where its Driver left it and its
+/// transmission in action or out of it. The server's tick relies on it: a tank that stays awake costs
+/// a contact pass every tick for the rest of the match. On a slope steeper than what holds it, it is
+/// still moving at the end: nothing stops it for want of a crew. Mutants: engine drag that stops the
+/// crank alone, or rolling resistance that fades out at rest, keeps it awake on the gentle slope; a
+/// lever nobody works that still asks for the drive keeps it awake there too; a stop for a tank with
+/// no crew holds it on the steep one.
+/// Fixture: each shipped kind rolling down a plane at 3 m/s or its first gear's governed speed, in
+/// first gear, half and one and a half times as steep as what holds it.
+#[test]
+fn a_tank_whose_crew_is_out_of_action_rolls_out_and_sleeps_where_friction_holds_it() {
+    use crate::track::transmission::{ClutchState, RPM_TO_RAD, motoring_drag_base_share};
+    use avian3d::prelude::{Sleeping, TimeToSleep};
+
+    for (kind, geared, share) in crate::kind::shipped_kinds().flat_map(|kind| {
+        [true, false]
+            .into_iter()
+            .flat_map(move |geared| [0.5_f32, 1.5].map(|share| (kind, geared, share)))
+    }) {
+        let tp = kind.drivetrain().trans();
+        let k = tp.gears_fwd[0] / tp.sprocket_radius;
+        let rolling = crate::ground_types::GroundTypes::load_shipped()
+            .get(crate::terrain_surface::surface().base.ground.as_str())
+            .contact()
+            .rolling_at(crate::track::rig_geom::tank_ground_pressure_kpa(
+                kind.running_gear().geometry(),
+            ));
+        let weight = kind.sheet().mass * crate::track::derive::G;
+        let engine = tp.peak_torque_nm * tp.drag_fraction * motoring_drag_base_share() * k / weight;
+        // DERIVED per newton of weight, small-angle: what holds the belts, and so the hull.
+        let holds = rolling + if geared { engine } else { 0.0 };
+        let angle = -(share * holds).atan(); // Its nose downhill.
+        let mut app = booted_driving_grid_dealing(driving_plane(angle), Some(Lineup::of(kind)));
+        start_fixed_clock(&mut app);
+        app.update();
+        let tank = app
+            .world_mut()
+            .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
+            .single(app.world())
+            .expect("one controlled tank");
+        let rotation = Quat::from_rotation_x(angle);
+        let start =
+            Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest_height(app.world(), tank);
+        let entry = 3.0_f32.min(tp.engine.governed_rpm * RPM_TO_RAD / k);
+        drive_load::place(&mut app, tank, start, rotation, entry, 1);
+        app.world_mut()
+            .get_mut::<crate::track::sim::TankTransmission>(tank)
+            .expect("tank has a transmission")
+            .0
+            .clutch = ClutchState::In;
+        put_crew_out_of_action(&mut app, tank, geared); // Before its Driver can shift.
+        // DERIVED: every speed it carries, its crank's and belts' too, against what holds it less the
+        // slope; then the dwell before Avian rests a body, and a second to settle on its suspension.
+        let mass =
+            kind.sheet().mass + 2.0 * kind.drivetrain().belt_inertia() + tp.engine_inertia * k * k;
+        let stop = mass * entry / ((1.0 - share).abs() * holds * weight);
+        let budget = ((stop + app.world().resource::<TimeToSleep>().0 + 1.0)
+            * FIXED_TICKS_PER_SECOND as f32)
+            .ceil() as usize;
+        let slept = (0..budget).position(|_| {
+            drive_tick(&mut app, tank, 1.0, 0.0);
+            app.world().get::<Sleeping>(tank).is_some()
+        });
+        let speed = hull_motion(app.world(), tank).length();
+        let case = format!(
+            "{} on {:.2} degrees, transmission {}: slept at tick {slept:?} of {budget}, {speed} m/s",
+            kind.id(),
+            angle.to_degrees(),
+            if geared { "in action" } else { "out of action" },
+        );
+        println!("MEASURED crew out of action, {case}");
+        assert_eq!(slept.is_some(), share < 1.0, "{case}");
+        assert!(
+            share < 1.0 || speed > crate::track::transmission::park_engage_speed(),
+            "{case}"
+        );
+    }
+}
+
 /// Full pedal must reach the declared ladder top without an out-of-range selector event.
 /// Fixture: firm level ground for 20 simulated seconds. Initial free selection is not a paid step.
 #[test]
@@ -1259,7 +1363,7 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
 /// static capacity alone therefore promises no capture. The transmission's
 /// `brake_capacity_breach_backdrives` test pins stationary hold and static breakaway.
 /// Fixture: tilted planes, a fresh parked tank, 60 s capture and 8 s sliding observations, under
-/// production rest: a tank whose grip or brakes slide is not at rest however slowly it moves.
+/// production rest: a tank whose grip slides or belts turn is not at rest however slowly it moves.
 #[test]
 fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance() {
     use avian3d::prelude::Position;
