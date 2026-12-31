@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
@@ -96,6 +97,13 @@ impl Pour {
         }
     }
 
+    /// What its stamp says. Read once, at start, where a faulty one stops the game.
+    pub(super) fn film(self) -> &'static Film {
+        static FILMS: LazyLock<[Film; Pour::ALL.len()]> =
+            LazyLock::new(|| Pour::ALL.map(Film::shipped));
+        &FILMS[self as usize]
+    }
+
     /// One of its [`Self::pictures`], in [`FOLDER`].
     fn file(self, picture: &str) -> String {
         format!("{}.{picture}.ktx2", self.name())
@@ -151,7 +159,7 @@ pub(super) struct Frame {
 }
 
 impl Film {
-    pub(super) fn shipped(pour: Pour) -> Self {
+    fn shipped(pour: Pour) -> Self {
         Self::parse(pour).unwrap_or_else(|error| {
             let name = pour.name();
             panic!("{FOLDER}/{name}.ron: {error}; make the film anew with {MAKE} {name}")
@@ -176,6 +184,9 @@ impl Film {
         if frames.len() < 2 || frames.len() != (film.across * film.down) as usize {
             return Err(format!("frames: {} do not fill its rows", frames.len()));
         }
+        if film.burning as usize >= frames.len() {
+            return Err("burning: no frame is left in which the fire is out".into());
+        }
         if !frames.windows(2).all(|two| two[0].at_s < two[1].at_s) {
             return Err("frames: not in the order of time".into());
         }
@@ -184,6 +195,10 @@ impl Film {
             .chain([film.thickest, film.brightest]);
         if !values.all(|value| value.is_finite() && value > 0.0) {
             return Err("a size or a full value is not a positive number".into());
+        }
+        let filled = |frame: &Frame| frame.holds.0.cmplt(frame.holds.1).all();
+        if !frames.iter().all(filled) {
+            return Err("frames: one `holds` nothing".into());
         }
         // The first may hold nothing but fire.
         if !(frames.iter()).all(|frame| frame.dense.is_finite() && frame.dense >= 0.0) {
@@ -199,6 +214,17 @@ impl Film {
         let frame = next.saturating_sub(1).min(self.frames.len() - 2);
         let (from, to) = (self.frames[frame].at_s, self.frames[frame + 1].at_s);
         (frame, ((age - from) / (to - from)).clamp(0.0, 1.0))
+    }
+
+    /// When the last of its fire is out, s.
+    pub(super) fn fire_ends_s(&self) -> f32 {
+        self.frames[self.burning as usize].at_s
+    }
+
+    /// The part of `frame`'s box that holds anything, m from the place that stays still.
+    pub(super) fn holds_m(&self, frame: &Frame) -> (Vec3, Vec3) {
+        let there = |share: Vec3| (share - self.foot) * self.size_m * frame.grown;
+        (there(frame.holds.0), there(frame.holds.1))
     }
 
     /// Refuse a picture under `assets` that the stamp was not written with.
@@ -279,7 +305,7 @@ mod tests {
     fn a_film_is_the_one_its_stamp_was_written_with() {
         let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join(MAKE);
         for pour in Pour::ALL {
-            let film = Film::shipped(pour);
+            let film = pour.film();
             film.verify(&crate::assets::asset_root());
             for (name, written) in &film.made_from {
                 let found = sha256_file(&scripts.with_file_name(name)).unwrap();
@@ -292,7 +318,7 @@ mod tests {
     /// frames whose thickness one picture holds, and past the end it rests on the last pair.
     #[test]
     fn every_moment_lies_between_two_frames() {
-        for film in Pour::ALL.map(Film::shipped) {
+        for film in Pour::ALL.map(Pour::film) {
             let last = film.frames.len() - 1;
             for (i, two) in film.frames.windows(2).enumerate() {
                 assert_eq!(film.at(two[0].at_s), (i, 0.0));

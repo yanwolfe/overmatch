@@ -54,7 +54,7 @@ use bevy::render::{
 };
 use bevy::shader::{Shader, ShaderDefVal};
 
-use super::film::{Film, Pictures, Pour};
+use super::film::{Pictures, Pour};
 use super::look::look;
 use super::{Bit, Blast, Blasts, Clock, Filmed, Kind, gravity_mps2, light, ramp};
 use crate::assets::PresentationLoads;
@@ -105,9 +105,8 @@ impl From<SmokeDetail> for Detail {
 }
 
 pub(super) fn plugin(app: &mut App) {
-    let films = Pour::ALL.map(Film::shipped);
-    for film in &films {
-        film.verify(&crate::assets::asset_root());
+    for pour in Pour::ALL {
+        pour.film().verify(&crate::assets::asset_root());
     }
     app.init_resource::<PresentationLoads>()
         .add_systems(PreStartup, load)
@@ -116,7 +115,7 @@ pub(super) fn plugin(app: &mut App) {
         return; // A headless composition draws nothing.
     };
     render_app
-        .insert_resource(Drawn::of(films))
+        .init_resource::<Drawn>()
         .allow_ambiguous_resource::<SpecializedRenderPipelines<Passes>>()
         .init_gpu_resource::<SpecializedRenderPipelines<Passes>>()
         .add_render_command::<Transparent3d, LayOver>()
@@ -150,9 +149,7 @@ fn load(mut commands: Commands, assets: Res<AssetServer>, mut required: ResMut<P
 /// This frame's blasts.
 #[derive(Resource)]
 struct Drawn {
-    /// Beside [`Pour::ALL`], as `shared`.
-    films: [Film; Pour::ALL.len()],
-    /// A film and the look every cloud shares, as the shader reads them.
+    /// Beside [`Pour::ALL`]: a film and the look every cloud shares, as the shader reads them.
     shared: [UniformBuffer<SharedLook>; Pour::ALL.len()],
     detail: Detail,
     /// Where each stands, for the order of the see-through things.
@@ -285,13 +282,11 @@ struct Thrown {
     sky_low: [Vec4; 3],
 }
 
-impl Drawn {
-    fn of(films: [Film; Pour::ALL.len()]) -> Self {
+impl Default for Drawn {
+    fn default() -> Self {
         let detail = Detail::from(SmokeDetail::High);
         Self {
-            shared: Pour::ALL
-                .map(|pour| SharedLook::of(pour, &films[pour as usize], &detail).into()),
-            films,
+            shared: Pour::ALL.map(|pour| SharedLook::of(pour, &detail).into()),
             detail,
             places: Vec::new(),
             filled: Vec::new(),
@@ -326,8 +321,8 @@ impl Thrown {
 }
 
 impl SharedLook {
-    fn of(pour: Pour, film: &Film, detail: &Detail) -> Self {
-        let look = &look().cloud;
+    fn of(pour: Pour, detail: &Detail) -> Self {
+        let (look, film) = (&look().cloud, pour.film());
         let (x, y, z) = film.voxels;
         let voxels = Vec3::new(x as f32, y as f32, z as f32);
         Self {
@@ -368,15 +363,14 @@ impl SharedLook {
 
 impl Cloud {
     /// The cloud `filmed`, thrown by `blast` `age` seconds ago, from its film.
-    fn of(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> Self {
-        let life = look().life(filmed.pour);
+    fn of(blast: &Blast, filmed: &Filmed, age: f32) -> Self {
+        let (film, life) = (filmed.pour.film(), look().life(filmed.pour));
         let size = blast.size;
         let t = Clock::of(filmed.pour).at_size_1(size, age);
         let (frame, toward_next) = film.at(t);
         let (now, next) = (film.frames[frame], film.frames[frame + 1]);
-        let gone = ramp(life.thins_from * life.stands_s, life.stands_s, t);
-        let in_box = |share: Vec3| (share - film.foot) * film.size_m * now.grown;
-        let (low, high) = (in_box(now.holds.0), in_box(now.holds.1));
+        let left = life.left(t);
+        let (low, high) = film.holds_m(&now);
         let at = blast.at + drift(filmed.pour, size, age);
 
         let light = light();
@@ -400,7 +394,6 @@ impl Cloud {
         let evened = |side: Vec3| side.lerp(mean, life.even).extend(0.0);
 
         let share = filmed.thick(age);
-        let left = 1.0 - gone;
         let dense = now.dense + (next.dense - now.dense) * toward_next;
         Self {
             world_from_box: filmed.axes,
@@ -423,7 +416,7 @@ impl Cloud {
             fire_cd_m2: filmed.fire_cd_m2,
             brightest: film.brightest / now.grown * filmed.fire,
             left,
-            worn: gone * life.wears,
+            worn: (1.0 - left) * life.wears,
             // Fire hides too, and `dense` does not count it.
             longer: if frame < film.burning as usize {
                 1.0
@@ -458,7 +451,7 @@ impl Shade {
 }
 
 /// How far the wind has carried a cloud of `size`.
-fn drift(pour: Pour, size: f32, age: f32) -> Vec3 {
+pub(super) fn drift(pour: Pour, size: f32, age: f32) -> Vec3 {
     let life = look().life(pour);
     look().cloud.wind_mps * life.drifts * (age - life.drifts_after_s * size.sqrt()).max(0.0)
 }
@@ -468,11 +461,11 @@ fn drift(pour: Pour, size: f32, age: f32) -> Vec3 {
 type Ball = (Vec3, f32, f32);
 
 /// The shade of a cloud. Dust that lies on the ground throws none, nor does fire without smoke.
-fn shades(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> Vec<Shade> {
+fn shades(blast: &Blast, filmed: &Filmed, age: f32) -> Vec<Shade> {
     let (light, size) = (light(), blast.size);
     let t = Clock::of(filmed.pour).at_size_1(size, age);
     let (balls, there) = match filmed.pour {
-        Pour::Earth | Pour::Wall => of_burst(filmed, film, size, t),
+        Pour::Earth | Pour::Wall => of_burst(filmed, size, t),
         Pour::Brake | Pour::Plain => of_shot(filmed, size, t),
         Pour::Ring => return Vec::new(),
     };
@@ -495,8 +488,9 @@ fn shades(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> Vec<Shade> {
 }
 
 /// The foot and the head of a burst's cloud, which grow with the film's box, and how much of them there is.
-fn of_burst(filmed: &Filmed, film: &Film, size: f32, t: f32) -> (Vec<Ball>, f32) {
-    let (look, stands) = (&look().shade, look().life(filmed.pour).stands_s);
+fn of_burst(filmed: &Filmed, size: f32, t: f32) -> (Vec<Ball>, f32) {
+    let (film, look) = (filmed.pour.film(), look());
+    let (look, stands) = (&look.shade, look.life(filmed.pour).stands_s);
     let (frame, toward_next) = film.at(t);
     let (now, next) = (film.frames[frame].grown, film.frames[frame + 1].grown);
     let whole = film.size_m * (now + (next - now) * toward_next) * size;
@@ -535,8 +529,7 @@ fn extract(
     let detail = Detail::from((settings.as_ref()).map_or(SmokeDetail::High, |all| all.smoke));
     if detail.level != drawn.detail.level {
         for pour in Pour::ALL {
-            let film = &drawn.films[pour as usize];
-            drawn.shared[pour as usize] = SharedLook::of(pour, film, &detail).into();
+            drawn.shared[pour as usize] = SharedLook::of(pour, &detail).into();
         }
     }
     drawn.detail = detail;
@@ -554,9 +547,8 @@ fn extract(
         let mut count = blast.bits.len();
         let step = match &blast.kind {
             Kind::Cloud(filmed) => {
-                let film = &drawn.films[filmed.pour as usize];
-                let cloud = Cloud::of(blast, filmed, age, film);
-                let shades = shades(blast, filmed, age, film);
+                let cloud = Cloud::of(blast, filmed, age);
+                let shades = shades(blast, filmed, age);
                 drawn.filled.push(cloud.fills());
                 drawn.filled.extend(shades.iter().map(Shade::fills));
                 drawn.clouds.all.push(cloud);
@@ -1211,7 +1203,6 @@ mod tests {
     /// turn every later number into another.
     #[test]
     fn the_shaders_read_what_is_written() {
-        let film = Film::shipped(Pour::Earth);
         let filmed = Filmed {
             thick: 1.0,
             ..Filmed::of_burst(Pour::Earth, Mat3::IDENTITY, Vec3::ZERO, 1.0, 1.0)
@@ -1224,9 +1215,9 @@ mod tests {
             bits: Vec::new(),
             kind: Kind::Jets { sunlit: 1.0 },
         };
-        let cloud = Cloud::of(&blast, &filmed, 1.0, &film);
-        let shade = &shades(&blast, &filmed, 1.0, &film)[0];
-        let shared = SharedLook::of(Pour::Earth, &film, &SmokeDetail::High.into());
+        let cloud = Cloud::of(&blast, &filmed, 1.0);
+        let shade = &shades(&blast, &filmed, 1.0)[0];
+        let shared = SharedLook::of(Pour::Earth, &SmokeDetail::High.into());
         let thrown = Thrown::of(1.0);
         let (clouds, bits) = ("blast_cloud.wesl", "blast_bits.wesl");
         for (rust, size, file, name) in [

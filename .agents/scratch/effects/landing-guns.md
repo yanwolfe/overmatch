@@ -35,7 +35,7 @@ A hider breaks up the gas so that it cools before it can catch fire; it does not
 
 ## 3. What a shot draws
 - **Gas**: fire, then smoke, in the film's own box along the barrel. It lights the world and is lit by it like the burst.
-- **Flash**: a glow at the muzzle, one more on each side of a brake, and one short light. The light casts shadows only where it reaches further than the gun's own tank. That replaces today's rule on cadence.
+- **Flash**: a glow at the muzzle, one more on each side of a brake, and one short light. The light casts shadows only where it reaches further than the gun's own tank, and only three do at once, guns and bursts together: those that light most of the view, so the nearest and the largest. That replaces today's rule on cadence.
 - **Dust off the ground**: a low ring, the film `ring`. How much: the ground's erodibility, times how near the muzzle is, measured in lengths of the shot: whole at the ground, nothing at about 4 m for size 1. A machine gun reaches 0.4 m, so it lifts nothing, again with no rule for it. Colour: `terrain_blend::dust_sources`, the soils under the muzzle mixed by share, **dry**, because a gun sweeps the surface where a shell digs.
   `tiger-model`'s `soil()` on `lane/tank-dirt` is READ. It answers what *sticks* to a tank; `dust_sources` beside it answers what *flies*. Same table, same weights by place. I use the second and add none.
 - **Shade** under the cloud, as for the burst.
@@ -74,7 +74,7 @@ In the family, because leaving them out keeps the old drawing alive for them: a 
 - **Smoke**: at 14 rounds a second a cloud each would put some 27 in front of the sight. So a mount throws one cloud every 0.3 s at most, as thick as all rounds since the last one. No smoke is lost, only the count. The 0.3 s is a `Resolution`: how finely a belt's smoke is told apart.
 - The same share of a round's powder turns to smoke in every gun, so a small cloud is also a thin one.
 
-**How many clouds at once.** Eight tanks that each fire every 7 s, with a burst at the other end, keep about 26 standing; two machine guns add 13 (DERIVED). The limit goes from 16 to 48, and what has faded most goes first, not what is oldest: a belt's small puffs then never push out a gun's smoke. What that costs is in section 7.
+**How many clouds at once.** Eight tanks that each fire every 7 s, with a burst at the other end, keep about 26 standing; a machine gun that does not stop adds 7, 6 of smoke and 1 of fire alone (DERIVED). The limit goes from 16 to 48, which three such guns fill. Past it goes the cloud that will fill least of the player's view from now on: the share of all they can see that it takes up, by how little is seen through it, the most of what its film still has to come. Its age alone does not count. By that a gun's fresh cloud a hundred metres off gives way before the old one in front of the sight, and a new cloud is let in although it starts as a wisp. What that costs is in section 7.
 
 ## 6. What goes out in the same change
 - `src/vfx/muzzle.rs`, all of it. The soil palettes move to `src/vfx/ground.rs`, the warm-up's specimens to `impact.rs` and `blast.rs`, which draw with them.
@@ -104,7 +104,7 @@ More than `design.md` reckoned with on both (150 MiB, 25 MB), and far from the 1
 | a burst at 20 m | 4.2 | 2.9 |
 | three bursts at 50 m | 5.4 | 3.0 |
 | seven guns at 50 m | 4.9 | 3.2 |
-| 13 clouds of two machine guns | 0.3 | 0.3 |
+| 13 clouds of machine guns | 0.3 | 0.3 |
 | the other 23, at 200 m | 1.2 | 0.6 |
 | **48 clouds** | **20.4: 2.0 ms** | **14.4: 1.4 ms** |
 
@@ -127,7 +127,7 @@ If the T4 still says no: the dust ring ends at 1 s and gun smoke at 2 s, as agre
 To that comes, at every moment a cloud is in view:
 - **Laying the picture over the scene**: 4 filtered readings of it and 4 of depth for each of the 2.07 million pixels, one more where there is cloud (LOW has no multisampling). 0.3 ms at the card's rated speed, 1.1 ms at a quarter of it (DERIVED); neighbouring pixels read neighbouring places, so nearer the first.
 - **The shade**: a box a ball, three for a brake and one for a plain muzzle, one reading of depth a point. Under 0.05 ms.
-- **The flashes' lights**: up to 0.4 s, each with six pictures of what stands within 45 m. About 1 ms a light: DERIVED from 0.9 ms MEASURED on an M4 with some 1.3 such lights alight at a time, by the two cards' rated arithmetic. Three at once are 3 ms. The old light cost the same a frame for a shorter time. A machine gun's reaches 5 m and casts none, where it used to.
+- **The flashes' lights**: up to 0.4 s, each with six pictures of what stands within 45 m. About 1 ms a light: DERIVED from 0.9 ms MEASURED on an M4 with some 1.3 such lights alight at a time, by the two cards' rated arithmetic. Three at once are 3 ms, and more than three never cast (`limit.rs`). The old light cost the same a frame for a shorter time. A machine gun's reaches 5 m and casts none, where it used to.
 
 **So the limit of 2 ms holds from 0.4 s on with a brake, from 1 s on with a plain muzzle, and not before**: in the first quarter second it is about 5 ms with brakes and 7 ms through a plain muzzle's sight, of the 8.3 ms a picture has. What is wrong is the line "own gun 4.4" above, which was counted in late smoke: right after the shot the sight looks along the whole of the fire, and fire is looked through in half steps because it was held to be small in the picture. Two things would bring it down, neither judged by eye yet: on LOW, **flash lights without shadows** (3 ms) and **fire in whole steps** (half of its readings, 1.6 ms for the plain muzzle).
 
@@ -139,7 +139,7 @@ To that comes, at every moment a cloud is in view:
 
 `reloading` lands before this and works beside `Round`: main is taken in before the field `muzzle` goes.
 
-**Tests, each for one invariant:** a shot's size follows its gas energy and nothing else; a belt loses no smoke and throws no more than one cloud in 0.3 s; paving under the muzzle gives no dust and the ring has the ground's own colour; the limit takes the most faded first; every film matches its stamp; a stale shot draws nothing.
+**Tests, each for one invariant:** a shot's size follows its gas energy and nothing else; a belt loses no smoke and throws no more than one cloud in 0.3 s; paving under the muzzle gives no dust and the ring has the ground's own colour; past the limit those clouds stand that fill most of the view, and a battle all round leaves the own gun's smoke; the nearest flashes cast the shadows; every film matches its stamp; a stale shot draws nothing.
 
 ## Against this design
 - **Nothing is timed on a player's card**, and this adds the dearest view there is: your own smoke, close to the eye.

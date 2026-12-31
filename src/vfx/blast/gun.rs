@@ -24,9 +24,6 @@ use crate::vfx::ground::PaintedGround;
 const ONE_CLOUD_S: f32 = 0.3;
 /// Resolution: how long a later round's smoke takes to join the cloud, or that would jump.
 pub(super) const JOINS_S: f32 = 0.03;
-/// Resolution: how long a cloud of nothing but fire is looked for, in the film's time. MEASURED on the
-/// films: the last of it is out before.
-pub(super) const FIRE_ENDS_S: f32 = 0.5;
 
 /// A tank and which of its guns.
 pub(super) type Mount = (Entity, usize);
@@ -185,12 +182,14 @@ impl Blaster<'_> {
 mod tests {
     use bevy::time::Virtual;
 
+    use super::super::{grow_old, limit};
     use super::*;
     use crate::ballistics::{FireShellOrigin, ShotSource};
     use crate::ground_types::GroundTypes;
     use crate::guns::MuzzleBlast;
     use crate::terrain_grid::{FIXTURE_EXTENT, HeightGrid};
     use crate::track_prints::PrintDepths;
+    use crate::view::PlayerView;
 
     /// FIXTURE DATA: a shot straight ahead from 2 m over the origin.
     fn shot(energy_j: f32, shape: MuzzleShape, weapon: usize) -> FireShell {
@@ -324,6 +323,68 @@ mod tests {
             let held: f32 = smoke.iter().map(|(cloud, age)| cloud.thick(*age)).sum();
             assert!((held / one - rounds as f32).abs() < 1e-2, "{}", held / one);
         }
+    }
+
+    /// How long the smoke and the dust of a gun stand, s, before the eye behind it, while all round it `guns`
+    /// more fire every 7 s and `belts` machine guns without a pause, as they did before.
+    fn stand_amid(guns: usize, belts: usize) -> [f32; 2] {
+        let mut app = field(1.0, [0.5; 3]);
+        app.add_plugins(limit::plugin).add_systems(First, grow_old);
+        app.world_mut()
+            .spawn((PlayerView, GlobalTransform::from_xyz(0.0, 2.3, 4.0)));
+        // The nth of them, from 28 m on, each farther than the last and all round.
+        let away = |nth: usize, shot: FireShell| {
+            let (turn, far_m) = (2.4 * nth as f32, 20.0 + 8.0 * nth as f32);
+            let origin = Vec3::new(turn.sin() * far_m, 2.0, turn.cos() * far_m);
+            FireShell { origin, ..shot }
+        };
+        // At 14 pictures a second, a round of every belt in each: 7 s of the others, then the shot.
+        let (step_s, seven_s) = (1.0 / 14.0, 98);
+        let mut stood = [0.0; 2];
+        for step in 0.. {
+            for nth in (1..=guns).filter(|nth| (step + 13 * nth) % seven_s == 0) {
+                let gun = shot(5.8e6, MuzzleShape::MuzzleBrake, nth);
+                fire(&mut app, away(nth, gun));
+            }
+            for nth in guns + 1..=guns + belts {
+                let belt = shot(7.0e3, MuzzleShape::FlashHider, nth);
+                fire(&mut app, away(nth, belt));
+            }
+            if step == seven_s {
+                fire(&mut app, shot(5.8e6, MuzzleShape::MuzzleBrake, 0));
+            }
+            app.update();
+            if step >= seven_s {
+                let live = &app.world().resource::<Blasts>().live;
+                let stands = [Pour::Brake, Pour::Ring].map(|pour| {
+                    (live.iter().filter(|blast| blast.at.length() < 5.0)).any(
+                        |blast| matches!(&blast.kind, Kind::Cloud(cloud) if cloud.pour == pour),
+                    )
+                });
+                if stands == [false; 2] {
+                    break;
+                }
+                for (stood, _) in stood.iter_mut().zip(stands).filter(|(_, stands)| *stands) {
+                    *stood = (step - seven_s) as f32 * step_s;
+                }
+            }
+            app.world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .advance_by(std::time::Duration::from_secs_f32(step_s));
+        }
+        stood
+    }
+
+    /// Fire far off never clears the smoke and dust before the player's own sight: however many fire, both
+    /// stand as long as they do alone. Mutants: the oldest cloud makes room, or the one nearest its end; one
+    /// far off counts as much as one before the eye; one counts by what it fills in its first instant, which
+    /// for dust is nothing.
+    #[test]
+    fn a_battle_all_round_leaves_a_guns_own_smoke() {
+        let alone = stand_amid(0, 0);
+        assert!(alone.iter().all(|s| *s > 1.0), "{alone:?} s");
+        let amid = [(8, 8), (8, 16), (30, 30)].map(|(guns, belts)| stand_amid(guns, belts));
+        assert_eq!(amid, [alone; 3], "s, beside 8, 16 and 30 machine guns");
     }
 
     /// The dust under a muzzle is the ground's: paving gives none, a field its own colour, half as much

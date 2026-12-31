@@ -5,7 +5,7 @@
 //! again, by the rounds that follow it. `assets/vfx/blast.ron` states one of size 1; its size is the cube root
 //! of its energy over the reference. A length grows with the size, a time and a speed with its root
 //! ([`Clock`]), light with its square, and nothing with the viewer's distance (ADR-0023). Only the splinters
-//! of a flash and the life of a glow are the same at every size.
+//! of a flash and the life of a glow are the same at every size. How many show at once is bounded in [`limit`].
 //!
 //! What pushes the earth: the filler along the ground's normal, the round's own energy along the normal
 //! and, by the cosine of its angle to the ground, onward. So a flat solid shot throws its earth forward.
@@ -16,7 +16,6 @@
 //! Lumps are as large as makes all of them together what the blast digs out: a crater's volume goes with
 //! the energy, so a lump's width goes with the size like every other length.
 
-use std::collections::VecDeque;
 use std::sync::LazyLock;
 
 use bevy::camera::visibility::NoFrustumCulling;
@@ -36,12 +35,9 @@ use look::{ClodLook, LightLook, look};
 mod draw;
 mod film;
 mod gun;
+mod limit;
 mod look;
 
-/// Resolution: this many clouds stand at once: a bound on what one picture costs. DERIVED: eight tanks that
-/// each fire every 7 s and hit something keep some 26 standing, and two machine guns that do not stop 13
-/// more.
-const MOST_CLOUDS: usize = 48;
 /// Resolution: how far toward the sun a hill is looked for that hides it, m: a farther one would have to
 /// stand 900 m over the blast at the sun's 17°.
 const HILLS_M: f32 = 3000.0;
@@ -49,9 +45,6 @@ const HILLS_M: f32 = 3000.0;
 /// on the ground, laid into it; a steeper one the wall's, upright. From behind, the wall's shows its flat
 /// back at 0 and 8° and no longer at 20° (seen on the design's page).
 const LEVEL_DEG: f32 = 20.0;
-/// Resolution: a flash whose light comes no farther than the tank it lights throws no shadows, which cost six
-/// pictures of all that stands round it.
-const SHADOWS_FROM_M: f32 = 10.0;
 /// Resolution: a jet of dust is drawn in this many pieces, each half as long again as its share of the way,
 /// so that they run into one another.
 const JET_PIECES: u32 = 9;
@@ -61,7 +54,7 @@ const LONGEST_FLIGHT_S: f32 = 9.0;
 /// Every blast that still shows, the oldest first.
 #[derive(Resource, Default)]
 pub(super) struct Blasts {
-    live: VecDeque<Blast>,
+    live: Vec<Blast>,
     thrown: u64,
 }
 
@@ -414,17 +407,16 @@ impl Blaster<'_> {
         (self.ground.as_ref()).map_or(0.0, |grid| grid.height_at(xz.x, xz.y))
     }
 
-    /// The flash itself: `bits`, all that glows of it, and its light on the world.
+    /// The flash itself: `bits`, all that glows of it, and its light on the world, to which [`limit`] gives its
+    /// shadows.
     fn flash(&mut self, at: Vec3, bits: Vec<Bit>, flash: Flash, commands: &mut Commands) {
         let (light, stands) = flash.shines(0.0);
-        let range = flash.look.range_m * flash.size;
         let name = (self.blasts).add(&self.time, at, flash.size, bits, Kind::Flash(flash));
         commands.spawn((
             LightOf(name),
             PointLight {
-                range,
+                range: flash.look.range_m * flash.size,
                 radius: flash.look.radius_m * flash.size,
-                shadow_maps_enabled: range > SHADOWS_FROM_M,
                 ..light
             },
             LightProfile::BattlefieldMuzzleFlash,
@@ -485,23 +477,10 @@ impl Blasts {
         bits: Vec<Bit>,
         kind: Kind,
     ) -> u64 {
-        let now_s = time.elapsed_secs_f64();
-        if matches!(kind, Kind::Cloud(_)) {
-            let clouds = (self.live.iter().enumerate())
-                .filter(|(_, blast)| matches!(blast.kind, Kind::Cloud(_)))
-                .map(|(place, blast)| (place, blast.age(now_s) / blast.stands_s()));
-            // The one nearest its end goes, not the oldest: a belt's puffs never push out a gun's smoke.
-            if clouds.clone().count() >= MOST_CLOUDS
-                && let Some((most_faded, _)) =
-                    clouds.max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
-            {
-                self.live.remove(most_faded);
-            }
-        }
         self.thrown += 1;
-        self.live.push_back(Blast {
+        self.live.push(Blast {
             name: self.thrown,
-            since_s: now_s,
+            since_s: time.elapsed_secs_f64(),
             at,
             size,
             bits,
@@ -546,7 +525,7 @@ impl Blast {
     /// How long it shows, s.
     fn stands_s(&self) -> f32 {
         let stands_s = match &self.kind {
-            Kind::Cloud(cloud) if cloud.thick == 0.0 => gun::FIRE_ENDS_S,
+            Kind::Cloud(cloud) if cloud.thick == 0.0 => cloud.pour.film().fire_ends_s(),
             Kind::Cloud(cloud) => look().life(cloud.pour).stands_s,
             Kind::Jets { .. } => look().jets.fades_s.1,
             Kind::Flash(flash) => flash.look.ends_s,
@@ -843,7 +822,7 @@ fn ramp(from: f32, to: f32, at: f32) -> f32 {
 pub(super) fn plugin(app: &mut App) {
     look();
     app.init_resource::<Blasts>()
-        .add_plugins(draw::plugin)
+        .add_plugins((draw::plugin, limit::plugin))
         .add_observer(burst)
         .add_observer(gun::fired)
         .add_observer(show_specimen)
@@ -857,6 +836,7 @@ mod tests {
     use super::*;
     use crate::substances::SurfaceFeedback;
     use crate::terrain_grid::FIXTURE_EXTENT;
+    use crate::view::PlayerView;
     use bevy::ecs::system::RunSystemOnce;
 
     /// FIXTURE DATA: a round's energy on flat ground that gives up all its soil.
@@ -879,8 +859,20 @@ mod tests {
             .init_resource::<Time<Virtual>>()
             .insert_resource(ViewRng::seeded(42))
             .add_observer(burst)
+            .add_plugins(limit::plugin)
             .add_systems(Update, grow_old);
         app
+    }
+
+    /// The player looks from `eye`.
+    fn view_from(app: &mut App, eye: Vec3) {
+        app.world_mut()
+            .spawn((PlayerView, GlobalTransform::from_translation(eye)));
+    }
+
+    fn wait(app: &mut App, s: f32) {
+        let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
+        time.advance_by(std::time::Duration::from_secs_f32(s));
     }
 
     fn throw(app: &mut App, contact: Contact) {
@@ -1179,62 +1171,89 @@ mod tests {
         }
         assert!((seen[1] / seen[0] - 4.0).abs() < 1e-2, "{seen:?}");
         let ends_s = look().burst_light.ends_s * size_of(8.0e6).sqrt();
-        let later = std::time::Duration::from_secs_f32(ends_s * 1.01);
-        app.world_mut()
-            .resource_mut::<Time<Virtual>>()
-            .advance_by(later);
+        wait(&mut app, ends_s * 1.01);
         app.update();
         assert!(lights(&mut app).is_empty());
         assert_eq!(app.world().resource::<Blasts>().count(), 0);
     }
 
-    /// A storm of shells keeps to the bound: each new cloud takes the place of the one nearest its end, of
-    /// two alike the older, and jets and a flash take none. A gun's smoke relies on it beside a belt's puffs,
-    /// which are younger and gone sooner. Mutants: a bound over all, by which a shell's own flash clears away
-    /// a standing cloud; one that takes the oldest.
+    /// However many shells burst, only so many clouds stand: those that will fill most of the player's view.
+    /// Jets and flashes take none's place. The time of a picture relies on it, and a new cloud close by on
+    /// being let in. Mutants: a bound over all that is thrown; the oldest or the most faded goes; a cloud
+    /// ranked by what it fills in its first instant, which is nothing.
     #[test]
-    fn the_most_faded_cloud_makes_room_and_a_flash_takes_none() {
+    fn the_clouds_that_fill_most_of_the_view_stand() {
         let mut app = battlefield();
-        let wait = |app: &mut App, s: f32| {
-            let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
-            time.advance_by(std::time::Duration::from_secs_f32(s));
+        view_from(&mut app, Vec3::Y);
+        let far = |nth: usize| 100.0 + 10.0 * nth as f32;
+        let bursts = |app: &mut App, away_m: f32| {
+            let at = Vec3::X * away_m;
+            throw(
+                app,
+                Contact {
+                    at,
+                    ..contact(Vec3::NEG_Y, 0.0, 1.5e6)
+                },
+            );
         };
-        // FIXTURE DATA: a great blast, then one a thousandth of it, which stands a tenth as long and more.
-        for blast_j in [1.0e7, 1.0e4] {
-            throw(&mut app, contact(Vec3::NEG_Y, 0.0, blast_j));
-            wait(&mut app, 1.0);
+        let stand = |app: &App| -> Vec<f32> {
+            let live = &app.world().resource::<Blasts>().live;
+            (live
+                .iter()
+                .filter(|blast| matches!(blast.kind, Kind::Cloud(_))))
+            .map(|blast| blast.at.x)
+            .collect()
+        };
+        for nth in 0..limit::MOST_CLOUDS + 3 {
+            bursts(&mut app, far(nth));
         }
-        let standing = |app: &App| -> Vec<f32> {
-            (clouds(app).iter().map(|(cloud, _)| cloud.flash.size)).collect()
-        };
-        let [great, little] = standing(&app)[..] else {
-            panic!("two clouds");
-        };
-        for _ in 1..MOST_CLOUDS {
-            throw(&mut app, contact(Vec3::NEG_Y, 0.0, 1.5e6));
-        }
-        let left = standing(&app);
-        assert_eq!(left.len(), MOST_CLOUDS);
-        assert!(left.contains(&great) && !left.contains(&little));
+        app.update();
+        let nearest: Vec<_> = (0..limit::MOST_CLOUDS).map(far).collect();
+        assert_eq!(stand(&app), nearest);
+        let jets = app.world().resource::<Blasts>().count() - limit::MOST_CLOUDS;
+        assert_eq!(jets, limit::MOST_CLOUDS + 3);
 
+        // One close by takes the farthest one's place at once, and keeps its own when it is the oldest.
+        let close = 20.0;
+        bursts(&mut app, close);
+        app.update();
+        let last = limit::MOST_CLOUDS - 1;
+        assert!(stand(&app).contains(&close) && !stand(&app).contains(&far(last)));
+        wait(&mut app, 1.0);
+        for nth in 0..limit::MOST_CLOUDS {
+            bursts(&mut app, far(nth) + 1.0);
+        }
+        app.update();
+        assert_eq!(stand(&app).len(), limit::MOST_CLOUDS);
+        assert!(stand(&app).contains(&close));
+    }
+
+    /// However many flashes light the field, only so many cast shadows, those by the player: each costs as
+    /// much as a picture of all round it. One too small to light more than its own tank casts none, however
+    /// near. Mutants: no bound; the first to come keep them; a small one takes one.
+    #[test]
+    fn the_nearest_flashes_cast_shadows() {
         let mut app = battlefield();
-        let all = MOST_CLOUDS + 3;
-        for _ in 0..all {
-            throw(&mut app, contact(Vec3::NEG_Y, 0.0, 1.5e6));
+        view_from(&mut app, Vec3::Y);
+        let flash = |app: &mut App, away_m: f32, blast_j: f32| {
             app.world_mut().trigger(ShellBurst {
-                position: Vec3::ZERO,
-                blast_j: 1.5e6,
+                position: Vec3::X * away_m,
+                blast_j,
                 face: None,
             });
+        };
+        flash(&mut app, 2.0, 1.0e3);
+        for away_m in [300.0, 40.0, 200.0, 20.0, 100.0, 60.0] {
+            flash(&mut app, away_m, 1.5e6);
         }
-        let blasts = app.world().resource::<Blasts>();
-        let clouds: Vec<_> = (blasts.live.iter())
-            .filter(|blast| matches!(blast.kind, Kind::Cloud(_)))
-            .map(|blast| blast.name)
+        app.update();
+        let world = app.world_mut();
+        let mut lights = world.query::<(&PointLight, &Transform)>();
+        let mut cast: Vec<_> = (lights.iter(world))
+            .filter(|(light, _)| light.shadow_maps_enabled)
+            .map(|(_, stands)| stands.translation.x.round())
             .collect();
-        // Each shell threw its jets, its cloud, then its flash.
-        let newest: Vec<_> = (3..all).map(|shell| 3 * shell as u64 + 2).collect();
-        assert_eq!(clouds, newest);
-        assert_eq!(blasts.count(), MOST_CLOUDS + 2 * all);
+        cast.sort_by(f32::total_cmp);
+        assert_eq!(cast, [20.0, 40.0, 60.0, 100.0][..limit::MOST_SHADOWS]);
     }
 }

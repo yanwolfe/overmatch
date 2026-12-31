@@ -44,6 +44,13 @@ look_table! { pub(super) LifeLook {
     drifts_after_s: f32 => nonnegative,
 }}
 
+impl LifeLook {
+    /// How much of a cloud is left at `time` of its film, 0..1.
+    pub(super) fn left(&self, time: f32) -> f32 {
+        1.0 - super::ramp(self.thins_from * self.stands_s, self.stands_s, time)
+    }
+}
+
 look_table! { pub(super) ClodLook {
     fingers: u32 => finite,
     in_finger: (f32, f32) => sampled_pair,
