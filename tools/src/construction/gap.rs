@@ -47,7 +47,9 @@ pub(super) fn gaps(drawn: &Drawn) -> Result<Vec<f32>, String> {
 /// How far the shapes `one` and `other` are apart to the eye, m: the most any piece of either strays from the
 /// other shape ([`strayed`]), but no more than the piece is broad ([`breadth`]), which is all the eye misses of
 /// one that the other shape leaves out. By piece and not by part: the parts say who holds and wears what, and a
-/// spoke or a board that goes is seen to go, however much else its part draws.
+/// spoke or a board that goes is seen to go, however much else its part draws. The worst piece alone counts: a shape
+/// that leaves out six staves of eleven is no farther off than one that leaves out one, so whoever draws a far shape
+/// keeps what stands in rows. A sum over the pieces would count a tree's many twigs as one great loss.
 fn apart(one: &Parts, other: &Parts) -> f64 {
     most_strayed(one, &Ball::all(other)).max(most_strayed(other, &Ball::all(one)))
 }

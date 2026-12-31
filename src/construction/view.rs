@@ -159,14 +159,14 @@ enum CrownFile {
         #[serde(deserialize_with = "Option::deserialize")]
         twigs: Option<TwigsFile>,
     },
-    /// What people put together of boards, cloth, straw: limbs in the constructions' own layers.
+    /// What people put together of boards, cloth, straw: limbs in the constructions' own layers and sheets.
     Laid {
         surfaces: Vec<SurfaceFile>,
     },
     Joinery(joinery::JoineryFile),
 }
 
-/// Everything of a [`CrownFile::Laid`] that wears one layer under one pair of tints.
+/// Everything of a [`CrownFile::Laid`] that wears one layer or sheet under one pair of tints.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SurfaceFile {

@@ -105,9 +105,10 @@ def standing(solid, model, x, z, yaw_deg, tip_deg=0.0, without=()):
 # ---- The groups ----
 
 
-def group(id_, solids, stood=()):
-    """The model `id_` on its `solids`, with what is `stood` beside it: the shapes of each."""
-    things = [drawn.modelled_on(solids, id_), *stood]
+def group(id_, solids, stood):
+    """The model `id_` on its `solids`, but for those with a model of their own: `stood`, the shapes by the solid's
+    name."""
+    things = [drawn.modelled_on([one for one in solids if one.name not in stood], id_), *stood.values()]
     most = max(map(len, things))
     # One of fewer far shapes begins with its finest and waits in it: every coarsest comes in the last.
     things = [[near, *[far[0]] * (most - 1 - len(far)), *far] for near, *far in things]
@@ -130,10 +131,10 @@ def waiting_for_the_wagon():
         lump("bentwood", (0.35, 0.92), 28.0, (0.34, 0.34), (0.30, 0.30), 0.44),
         lump("chair", (1.42, 0.62), 0.0, (0.40, 0.40), (0.30, 0.30), 0.34),
     ]
-    stood = [
-        standing(chest, "chest", -1.62, 0.0, 32.0, tip_deg=1.5),
-        standing(bundle, "bundle", -0.92, 0.75, 20.0),
-    ]
+    stood = {
+        "chest": standing(chest, "chest", -1.62, 0.0, 32.0, tip_deg=1.5),
+        "bundle": standing(bundle, "bundle", -0.92, 0.75, 20.0),
+    }
     return group("furniture_1", solids, stood)
 
 
@@ -143,13 +144,13 @@ def the_wagon_was_full():
     chest = lump("chest", (-1.42, 0.30), 40.0, (1.0, 0.50), (1.06, 0.54), 0.55)
     solids = [
         lump("table", (0.10, -0.105), 8.0, (1.40, 0.61), (1.30, 0.51), 0.30),
-        lump("bed head", (0.257271019314, -0.609419514712), 8.0, (0.94, 0.32), (0.94, 0.12), 0.85, shift=(0.0, 0.1)),
+        lump("bed head", (0.257, -0.609), 8.0, (0.94, 0.32), (0.94, 0.12), 0.85, shift=(0.0, 0.1)),
         chest,
         lump("bentwood", (1.62, 0.55), 0.0, (0.40, 0.36), (0.30, 0.30), 0.30),
         lump("chair", (-0.62, 1.05), 0.0, (0.34, 0.34), (0.30, 0.30), 0.44),
         lump("bed foot", (0.45, 0.95), 20.0, (0.94, 0.60), (0.94, 0.60), 0.06),
     ]
-    return group("furniture_2", solids, [standing(chest, "chest", -1.42, 0.30, 40.0)])
+    return group("furniture_2", solids, {"chest": standing(chest, "chest", -1.42, 0.30, 40.0)})
 
 
 def left_standing():
@@ -159,16 +160,16 @@ def left_standing():
     bundle = lump("bundle", (-0.74, 0.78), 0.0, (0.50, 0.50), (0.42, 0.42), 0.36, matter="Straw")
     solids = [
         lump("table", (-0.15, -0.45), -30.0, (1.20, 0.42), (1.20, 0.42), 0.73),
-        lump("bed head", (0.5587106812, -0.0398782563), 60.0, (0.94, 0.32), (0.94, 0.12), 0.85, shift=(0.0, -0.1)),
+        lump("bed head", (0.559, -0.040), 60.0, (0.94, 0.32), (0.94, 0.12), 0.85, shift=(0.0, -0.1)),
         chest,
         lump("cradle", (0.18, 1.02), 12.0, (0.80, 0.42), (0.70, 0.30), 0.40),
         bundle,
         lump("bentwood", (1.70, 0.72), 0.0, (0.40, 0.36), (0.30, 0.30), 0.30),
     ]
-    stood = [
-        standing(chest, "chest", -1.62, 0.10, 145.0, tip_deg=-2.0, without=("rug",)),
-        standing(bundle, "bundle", -0.74, 0.78, 80.0),
-    ]
+    stood = {
+        "chest": standing(chest, "chest", -1.62, 0.10, 145.0, tip_deg=-2.0, without=("rug",)),
+        "bundle": standing(bundle, "bundle", -0.74, 0.78, 80.0),
+    }
     return group("furniture_3", solids, stood)
 
 
@@ -180,7 +181,7 @@ def before_the_door():
         lump("chair", (-0.35, 0.78), 0.0, (0.34, 0.34), (0.30, 0.30), 0.44),
         lump("chair 2", (1.20, 0.35), 0.0, (0.34, 0.34), (0.30, 0.30), 0.44),
     ]
-    return group("yard_table_1", solids)
+    return group("yard_table_1", solids, {})
 
 
 def groups():

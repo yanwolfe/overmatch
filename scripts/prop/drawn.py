@@ -253,11 +253,13 @@ def modelled_on(solids, name):
     """The shapes of `modelled(name)`, a model made for `solids`: each part `<solid> <surface>` hangs on that solid and
     wears that surface."""
     solids = {solid.name: solid for solid in solids}
-    shapes = [
+    near, *far = (
         [patch._replace(wears=patch.limb.rsplit(" ", 1)[1]) for patch in shape] for shape in modelled(name)
-    ]
-    shapes[0] = [hung(patch, solids[patch.limb.rsplit(" ", 1)[0]]) for patch in shapes[0]]
-    return shapes
+    )
+    bearers = [patch.limb.rsplit(" ", 1)[0] for patch in near]
+    if odd := sorted(solids.keys() ^ set(bearers)):
+        sys.exit(f"{name}: {odd} are solids without a part of the model, or parts without a solid")
+    return [[hung(patch, solids[bearer]) for patch, bearer in zip(near, bearers)], *far]
 
 
 def leaning(prop, x, z):
@@ -368,6 +370,10 @@ def refuse_faults(prop):
         worn = {patch.wears for patch in prop.patches()}
         wrong += [f"a patch wears {name!r}, and no surface is" for name in worn - set(prop.look)]
         wrong += [f"nothing wears the surface {name!r}" for name in set(prop.look) - worn]
+        wrong += [
+            f"some of the surface {name!r} has shades and some none; give all of it `_SHADE`, or none"
+            for name in repeated(name for name, _ in {(p.wears, bool(p.shades)) for p in prop.patches()})
+        ]
         sides_m = sheet_sides_m()
         sides_m = {name: sides_m.get(surface.visual, math.inf) for name, surface in prop.look.items()}
         wrong += [
