@@ -1583,10 +1583,7 @@ fn field_doses_of(
     strength: f32,
     directions: usize,
 ) -> Vec<f64> {
-    let spread = ConeShape::new(AxisRule::ExitDirection, directions)
-        .unwrap()
-        .spread(field)
-        .unwrap();
+    let spread = ConeShape::new(directions).unwrap().spread(field).unwrap();
     let rays = spread
         .directions(Dir3::NEG_Y)
         .map(|(dir, weight)| (Vec3::ZERO, dir, strength * weight))
@@ -1630,7 +1627,7 @@ fn a_box_dose_is_stable_under_resolution() {
     let cap_dose =
         |radius: f64| f64::from(strength) / 4.0 * (1.0 - d / (d * d + radius * radius).sqrt());
     let geometric_error = (exact - cap_dose(a)).max(cap_dose(2.0f64.sqrt() * a) - exact);
-    for n in [96, 384, 1536, ConeShape::shipped().directions_count()] {
+    for n in [32, 96, 384, 1536] {
         let dose = field_doses_of(&mut app, &boxes, FieldDescriptor::ball(0.0), strength, n)[0];
         // DERIVED: one boundary stratum plus f32 direction/weight/dose rounding slack.
         let allowance = geometric_error
@@ -1710,10 +1707,7 @@ fn the_pen_cam_intensity_times_a_face_is_its_dose() {
     for (field, face, side) in fields {
         // The fixture square's face sets only the thresholds, unread here.
         let potency = Potency::of_crew_face(side * side);
-        let spread = ConeShape::new(AxisRule::ExitDirection, 16384)
-            .unwrap()
-            .spread(field)
-            .unwrap();
+        let spread = ConeShape::new(16384).unwrap().spread(field).unwrap();
         let (_, weight) = spread
             .directions(Dir3::NEG_Y)
             .max_by(|a, b| a.0.dot(face).total_cmp(&b.0.dot(face)))
@@ -1880,12 +1874,9 @@ fn a_cone_reaches_matter_independently_of_tank_ownership() {
 /// together, even when playback settles after each field. One direction reaches one hard box.
 #[test]
 fn two_subquantum_fields_reach_one_pool_unit_together() {
-    use crate::ballistics::{ShotDose, SpallMarks};
+    use crate::ballistics::{ConeThrows, ShotDose};
     let (mut app, boxes) = field_world(|app| vec![slab_below(app, -1.0, 0.2, 10.0, true)]);
     let target = boxes[0];
-    app.insert_resource(crate::ballistics::spall_cone::SpallLaw(
-        ConeShape::new(AxisRule::ExitDirection, 1).unwrap(),
-    ));
     let lost = app
         .world_mut()
         .run_system_once(
@@ -1907,16 +1898,15 @@ fn two_subquantum_fields_reach_one_pool_unit_together() {
                     strength_ratio: 1.0,
                 };
                 let mut shot = ShotDose::default();
-                let mut spall = SpallMarks::default();
                 let mut lost = Vec::new();
                 for mark in 0..2 {
-                    assert!(crate::ballistics::throw_spall_cone(
-                        &mut spall,
+                    let cone = ConeThrows::new(std::slice::from_ref(&source), 0).throw(
+                        0,
                         &mut shot,
-                        &source,
                         &context,
-                        &|volume| volume == target
-                    ));
+                        &|volume| volume == target,
+                    );
+                    assert_eq!(cone.expect("it carries energy").rays.len(), 1);
                     lost.push(shot.settle(&mut health, mark));
                 }
                 lost
@@ -2065,12 +2055,13 @@ struct BoxedThrow {
 }
 
 /// A whole-sphere cone of [`FIELD_N`] directions thrown from `origin` (tank frame) of the
-/// [`yawed_tank`], leaving its floor, as thrown ([`throw_spall_cone`]).
+/// [`yawed_tank`], leaving its floor, as thrown ([`crate::ballistics::ConeThrows`]).
 fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
-    use crate::ballistics::{ShotDose, SpallMarks};
-    app.insert_resource(crate::ballistics::spall_cone::SpallLaw(
-        ConeShape::new(AxisRule::ExitDirection, FIELD_N).unwrap(),
-    ));
+    use crate::ballistics::spall_cone::{ConeLaw, SpallLaw};
+    use crate::ballistics::{ConeThrows, ShotDose};
+    const EMITTED: f32 = 10.0; // Fixture data: J.
+    let most = f64::from(EMITTED) / FIELD_N as f64;
+    app.insert_resource(SpallLaw(ConeLaw::fixture(AxisRule::ExitDirection, most)));
     let turn = Quat::from_rotation_y(TANK_YAW);
     let body = tank.body;
     let source = SpallSource {
@@ -2079,7 +2070,7 @@ fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
         beyond: walk::Beyond::Air(turn * Vec3::X),
         direction: turn * Vec3::X,
         exited: vec![tank.floor],
-        emitted: 10.0,
+        emitted: EMITTED,
         debris_ratio: 0.0,
         strength_ratio: 1.0,
     };
@@ -2092,11 +2083,9 @@ fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
                     laws: WalkLaws::default(),
                 };
                 let is_box = |volume: Entity| health.contains(volume);
-                let (mut spall, mut dose) = (SpallMarks::default(), ShotDose::default());
-                assert!(crate::ballistics::throw_spall_cone(
-                    &mut spall, &mut dose, &source, &context, &is_box
-                ));
-                let cone = spall.cones.pop().expect("the cone was thrown");
+                let cone = ConeThrows::new(std::slice::from_ref(&source), 0)
+                    .throw(0, &mut ShotDose::default(), &context, &is_box)
+                    .expect("it carries energy");
                 let weight = 1.0 / cone.rays.len() as f32;
                 let walk = |admit: &dyn Fn(Entity) -> bool| -> Vec<FieldRay> {
                     let reach = FieldReach::of_throw(&context, admit, source.position);
@@ -2126,6 +2115,12 @@ fn boxed_throw(app: &mut App, tank: &BoxedTank, origin: Vec3) -> BoxedThrow {
             },
         )
         .expect("the field system runs")
+}
+
+/// What a marched direction dealt, as [`doses_of`] reads a walked one.
+fn dealt(ray: &crate::ballistics::SpallRay) -> Vec<(Entity, f32)> {
+    let doses = ray.doses.iter();
+    doses.map(|dose| (dose.volume, dose.energy)).collect()
 }
 
 fn doses_of(ray: &FieldRay) -> Vec<(Entity, f32)> {
@@ -2231,7 +2226,7 @@ fn a_field_thrown_inside_a_tank_box_ends_at_the_box() {
     };
     let (mut stopped, mut ended) = (0, 0);
     for (ray, walked) in cone.rays.iter().zip(&own) {
-        assert_eq!(ray.doses, doses_of(walked), "{:?}", ray.direction);
+        assert_eq!(dealt(ray), doses_of(walked), "{:?}", ray.direction);
         let local = turn.inverse() * walked.end;
         if local.cmpgt(lo + 1.0e-3).all() && local.cmplt(hi - 1.0e-3).all() {
             assert_eq!(ray.end, walked.end, "a stop inside the box moved");
@@ -2252,7 +2247,7 @@ fn a_field_thrown_inside_a_tank_box_ends_at_the_box() {
             ended += 1;
         }
     }
-    let thrown = || cone.rays.iter().map(|ray| ray.doses.clone());
+    let thrown = || cone.rays.iter().map(dealt);
     let walked = || open.iter().map(doses_of);
     for target in [tank.neighbour, tank.other] {
         assert_eq!(total(&mut thrown(), target), 0.0, "another body is dosed");
@@ -2286,12 +2281,12 @@ fn a_field_thrown_outside_a_tank_box_walks_the_open() {
     assert_eq!(cone.inside, None);
     for (ray, walked) in cone.rays.iter().zip(&open) {
         assert_eq!(ray.end, walked.end);
-        assert_eq!(ray.doses, doses_of(walked));
+        assert_eq!(dealt(ray), doses_of(walked));
     }
     assert!(
         cone.rays
             .iter()
-            .any(|ray| dose_to(&ray.doses, tank.other) > 0.0),
+            .any(|ray| dose_to(&dealt(ray), tank.other) > 0.0),
         "the fixture's other body lies in the cone"
     );
 }
@@ -2344,28 +2339,15 @@ fn a_nonzero_cone_always_records_its_hp_receivers() {
                 _ => 0,
             })
             .sum();
-        assert_eq!(
-            (spall.cones.len(), counted),
-            (1, 1),
-            "factor {factor}: {:?}",
-            spall
-                .cones
-                .iter()
-                .map(|cone| cone.strength)
-                .collect::<Vec<_>>()
-        );
-        assert!(
-            spall.cones[0]
-                .rays
-                .iter()
-                .flat_map(|ray| &ray.doses)
-                .any(|(address, energy)| *address == receiver && *energy > 0.0),
-            "factor {factor}: the HP-bearing receiver keeps the field contribution"
-        );
-        assert!(
-            spall.cones[0].strength > 0.0,
-            "factor {factor}: the cone carries energy"
-        );
+        assert!(!spall.cones.is_empty(), "factor {factor}");
+        assert_eq!(spall.cones.len(), counted, "factor {factor}");
+        for cone in &spall.cones {
+            assert!(
+                (cone.rays.iter().flat_map(|ray| &ray.doses))
+                    .any(|dose| dose.volume == receiver && dose.energy > 0.0),
+                "factor {factor}: the HP-bearing receiver keeps the field contribution"
+            );
+        }
     }
 }
 
@@ -2790,9 +2772,9 @@ fn bounce_dose_bounds_read_the_plate_that_was_struck() {
     }
 }
 
-/// A plate exit's cone is spread by its rear layer's substance's field: two steel plates in
-/// contact, each of its own ratio, throw one cone whose descriptor is the rear plate's, and whose
-/// every direction carries `S·f_k` of that spread to the bit. A throw that read the front layer,
+/// A plate exit's debris is spread by its rear layer's substance's field: two steel plates in
+/// contact, each of its own ratio, throw every piece within the rear plate's half-angle, and some
+/// past the front's where that is the narrower. A throw that read the front layer,
 /// the larger or the smaller ratio, or a fixed one fails one of the two orders. Fixture: an 88
 /// square on through 20 mm at 0.8 of the steel factor, then 20 mm of steel; ratios 3.0 and 1.5
 /// (19.5° and 41.8° cones, DERIVED), fixture data.
@@ -2819,16 +2801,66 @@ fn a_thrown_cone_is_its_rear_layers_field() {
         let shell = spawn_round(&mut app, FIXTURE_88, DROP_FROM, Vec3::NEG_Y * 800.0);
         app.update();
         let spall = app.world().get::<SpallMarks>(shell).unwrap();
-        let [cone] = spall.cones.as_slice() else {
-            panic!("{front}/{rear}: {} cones, not one", spall.cones.len());
-        };
-        let field = FieldDescriptor::ball(rear);
-        let spread = ConeShape::shipped().spread(field).unwrap();
-        assert_eq!(cone.field, field, "front {front}, rear {rear}");
-        assert_eq!(cone.rays.len(), spread.directions_count());
-        for (ray, [.., weight]) in cone.rays.iter().zip(spread.strata()) {
-            assert_eq!(ray.strength.to_bits(), (cone.strength * weight).to_bits());
-        }
+        let widest = (spall.cones.iter())
+            .flat_map(|cone| {
+                assert_eq!(cone.field, FieldDescriptor::ball(rear), "front {front}");
+                (cone.rays.iter()).map(|ray| cone.axis.angle_between(Vec3::from(ray.direction)))
+            })
+            .fold(0.0, f32::max);
+        let rim = |ratio| FieldDescriptor::ball(ratio).half_angle();
+        assert!(
+            widest <= rim(rear) + 1.0e-4 && (rear > front || widest > rim(front)),
+            "front {front}, rear {rear}: {widest} rad"
+        );
+    }
+}
+
+/// A shot's debris takes one even sequence, piece after piece, through every wall of the body it
+/// struck, though all of them are decided before one is played. A light exit throws a piece or two:
+/// a sequence begun again at each wall throws those all one way, and a box beside it takes nothing.
+/// Fixture: one body of two 20 mm steel slabs a metre apart, met square by an 88 whose first tick
+/// ends between them, the second slab's crossing decided and waiting.
+#[test]
+fn a_shots_debris_takes_one_sequence_through_every_wall() {
+    let mut app = world_with_trimesh_plates(&[]);
+    let body = (app.world_mut())
+        .spawn((Transform::IDENTITY, RigidBody::Static))
+        .id();
+    let tick_end = DROP_FROM.y - first_tick(FIXTURE_88, 800.0).1;
+    for y in [tick_end + 0.5, tick_end - 0.5] {
+        app.world_mut().spawn((
+            Transform::from_xyz(DROP_FROM.x, y, DROP_FROM.z),
+            ChildOf(body),
+            box_trimesh(Vec3::new(2.0, 0.02, 2.0)),
+            CollisionLayers::new([crate::Layer::Armor], LayerMask::ALL),
+            BallisticVolume {
+                material: walk::VolumeMaterial::fixture(STEEL),
+                substance: "fixture".to_string(),
+            },
+        ));
+    }
+    app.insert_resource(RetainSpentShells(true));
+    for _ in 0..8 {
+        app.update();
+    }
+    let shell = spawn_round(&mut app, FIXTURE_88, DROP_FROM, Vec3::NEG_Y * 800.0);
+    app.update();
+    let world = app.world();
+    assert_eq!(world.get::<SpallMarks>(shell).unwrap().cones.len(), 13);
+    let flying = world.get::<crate::ballistics::Projectile>(shell).unwrap();
+    assert!(!flying.playback.is_empty(), "the second slab is decided");
+    app.update();
+    let cones = &app.world().get::<SpallMarks>(shell).unwrap().cones;
+    assert_eq!(cones.len(), 26, "each of the 13 lines leaves both slabs");
+    let pieces =
+        (cones.iter()).flat_map(|cone| cone.rays.iter().map(move |ray| (cone, ray.direction)));
+    for (piece, (cone, direction)) in (0..).zip(pieces) {
+        assert_eq!(
+            direction,
+            crate::ballistics::spall_cone::ConeLaw::direction(cone.field.ratio, cone.axis, piece),
+            "piece {piece}, thrown at {}",
+            cone.origin
+        );
     }
 }
 
@@ -2869,88 +2901,14 @@ fn an_exit_before_a_stop_throws_at_runtime() {
         .collect();
     assert_eq!(verdicts, [Verdict::Stopped], "the round stops in the block");
     let cones = &app.world().get::<SpallMarks>(shell).unwrap().cones;
-    assert_eq!(
-        cones.len(),
-        1,
-        "the steel's exit throws; the block it stops in does not"
-    );
-    assert!(
-        (cones[0].origin.y - 0.98).abs() < 2.0e-3,
-        "the cone comes off the steel's rear face: {:?}",
-        cones[0].origin
-    );
-}
-
-/// A volume only an unreached member of a grouped exit leaves is not left: the cone's directions
-/// start inside it and dose it there. Fixture (DERIVED): an annulus A of four plates 0.1 m thick
-/// that every ring sample crosses and the axis does not, and a column box B that only the axis
-/// crosses, 2 m long; one substance, so A's exits on the ring and B's on the axis group together.
-/// The factor is set so the round stops a metre in, inside B: only A's members are reached, their
-/// mean exit lies on the axis inside B, and B — whose exit was never reached — takes the cone's
-/// initial dose on every direction.
-#[test]
-fn a_cone_doses_a_box_only_an_unreached_member_leaves() {
-    let mut app = world_with_trimesh_plates(&[]);
-    let (x, z) = (DROP_FROM.x, DROP_FROM.z);
-    // Ring samples lie 44 mm off the axis (the 88's radius): outside the 15 mm hole, never on a
-    // seam between plates, and never in the 8 mm column.
-    let (hole, outer, column) = (0.015f32, 0.5f32, 0.008f32);
-    // Spend to a metre in: all 13 samples through A's 0.1 m, then the axis alone through 0.9 m of B.
-    let factor = capability(FIXTURE_88, 800.0) / (0.1 + 0.9 / 13.0);
-    let plate = |app: &mut App, centre: (f32, f32), half: (f32, f32)| {
-        volume(
-            app,
-            Vec3::new(2.0 * half.0, 0.1, 2.0 * half.1),
-            Transform::from_translation(Vec3::new(x + centre.0, 0.95, z + centre.1)),
-            factor,
-            None,
+    assert!(!cones.is_empty(), "the steel's exits throw");
+    for cone in cones {
+        assert!(
+            (cone.origin.y - 0.98).abs() < 2.0e-3,
+            "off the steel's rear face, never out of the block it stops in: {:?}",
+            cone.origin
         );
-    };
-    let side = 0.5 * (outer - hole);
-    let mid = 0.5 * (outer + hole);
-    plate(&mut app, (mid, 0.0), (side, outer));
-    plate(&mut app, (-mid, 0.0), (side, outer));
-    plate(&mut app, (0.0, mid), (hole, side));
-    plate(&mut app, (0.0, -mid), (hole, side));
-    let b = volume(
-        &mut app,
-        Vec3::new(2.0 * column, 2.0, 2.0 * column),
-        Transform::from_translation(Vec3::new(x, 0.0, z)),
-        factor,
-        Some(FIELD_HP),
-    );
-    app.insert_resource(RetainSpentShells(true))
-        .init_resource::<Read>()
-        .add_observer(read_impact);
-    for _ in 0..8 {
-        app.update();
     }
-    app.world_mut().resource_mut::<Read>().0.clear();
-    let shell = spawn_round(&mut app, FIXTURE_88, DROP_FROM, Vec3::NEG_Y * 800.0);
-    app.update();
-    let read = app.world().resource::<Read>().0.clone();
-    assert!(
-        matches!(read.as_slice(), [(Verdict::Stopped, at)] if at.y < 0.9 && at.y > -1.0),
-        "the round stops inside B, past A's exit and short of B's: {read:?}"
-    );
-    let cones = &app.world().get::<SpallMarks>(shell).unwrap().cones;
-    assert_eq!(cones.len(), 1, "A's exit throws; B's is never reached");
-    let cone = &cones[0];
-    assert!(
-        (cone.origin.y - 0.9).abs() < 2.0e-3
-            && Vec2::new(cone.origin.x - x, cone.origin.z - z).length() < column,
-        "the cone comes off A's rear face, on the axis inside B: {:?}",
-        cone.origin
-    );
-    let undosed = cone.rays.iter().filter(|ray| ray.doses.is_empty()).count();
-    assert_eq!(
-        undosed,
-        0,
-        "every direction starts inside B, never left, and doses it ({} directions)",
-        cone.rays.len()
-    );
-    let b = app.world().get::<ComponentHealth>(b).unwrap();
-    assert!(b.held() < b.capacity());
 }
 
 /// Where the fixture walks of [`slab_layers`] start, behind the throw point (m), as
@@ -3328,7 +3286,7 @@ fn a_direction_stops_where_its_whole_presence_does() {
         below(app, Vec3::new(6.0, 0.3, 6.0), 6.0, 0.0, 1.0, true);
         vec![outer]
     });
-    let dirs: Vec<Dir3> = ConeShape::new(AxisRule::ExitDirection, FIELD_N)
+    let dirs: Vec<Dir3> = ConeShape::new(FIELD_N)
         .unwrap()
         .spread(FieldDescriptor::ball(0.0))
         .unwrap()

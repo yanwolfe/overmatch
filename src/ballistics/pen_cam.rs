@@ -698,7 +698,8 @@ pub(super) struct FixtureFired {
     pub velocity: Option<Vec3>,
     /// While it still flies, the shell's round: its body, its whole mass, its fuze.
     pub flying: Option<(RoundBody, f32, burst::Fuze)>,
-    /// The burst field the shell threw, if it burst.
+    /// The fields the shell threw: a cone for each exit of each of its lines, and its burst's.
+    pub cones: Vec<SpallCone>,
     pub burst: Option<BurstField>,
     /// Every fixture volume's name by entity.
     pub names: BTreeMap<Entity, String>,
@@ -802,15 +803,15 @@ pub(super) fn fixture_fire_with(
         .iter(world)
         .map(|(entity, name)| (entity, name.as_str().to_owned()))
         .collect();
-    let burst = world
-        .get_mut::<SpallMarks>(shell)
-        .and_then(|mut marks| marks.burst.take());
+    let marks = world.get_mut::<SpallMarks>(shell).expect("spawned with it");
+    let SpallMarks { cones, burst } = std::mem::take(marks.into_inner());
     FixtureFired {
         report,
         log,
         at,
         velocity,
         flying,
+        cones,
         burst,
         names,
     }
@@ -975,8 +976,9 @@ fn a_box_behind_a_perforated_plate_is_dosed_by_line_and_cone() {
     assert!(!report.spall.is_empty(), "the plate's exit throws a cone");
 }
 
-/// The game's damage model: where two bodies touch, the harder one's exit throws one cone, and every
-/// fragment of it starts in the body beyond and doses it, wherever rounding puts the two faces and
+/// The game's damage model: where two bodies touch, each line's step out of the harder one throws one
+/// cone, and every fragment of it starts in the body beyond and doses it, none of it debris that
+/// flew: the record holds the exits into the air alone; wherever rounding puts the two faces and
 /// the line. A fragment that has to find that face by a cast passes the body when the last bit falls
 /// the other way, and reaches what lies behind it. Fixture: a tilted plate against a tilted box, at
 /// the map's origin and far from it, and lines a few of the smallest steps apart.
@@ -1001,19 +1003,19 @@ fn every_fragment_at_a_seam_starts_in_the_body_beyond() {
                 f32::from_bits(from.y.to_bits() + step),
                 from.z,
             );
-            let report = fixture_shot_at(&volumes, from, Vec3::NEG_Z, 0);
-            let [seam, _out] = report.spall.as_slice() else {
-                panic!(
-                    "{at} step {step}: {} cones, not the seam's and the box's",
-                    report.spall.len()
-                );
-            };
-            for fragment in &seam.fragments {
-                assert_eq!(fragment.end, seam.origin, "{at} step {step}");
-                let [hit] = fragment.hits.as_slice() else {
-                    panic!("{at} step {step}: {:?}", fragment.hits);
-                };
-                assert_eq!(hit.volume, "beyond", "{at} step {step}");
+            let fired = fixture_fire(&volumes, from, Vec3::NEG_Z, 0, |_| {});
+            let (seam, out): (Vec<&SpallCone>, Vec<_>) =
+                fired.cones.iter().partition(|cone| cone.in_contact);
+            assert!(!seam.is_empty(), "{at} step {step}: no line stepped over");
+            assert_eq!(fired.report.spall.len(), out.len(), "{at} step {step}");
+            for cone in seam {
+                for ray in &cone.rays {
+                    assert_eq!(ray.end, cone.origin, "{at} step {step}");
+                    let [dose] = ray.doses.as_slice() else {
+                        panic!("{at} step {step}: {:?}", ray.doses);
+                    };
+                    assert_eq!(fired.names[&dose.volume], "beyond", "{at} step {step}");
+                }
             }
         }
     }
@@ -1091,32 +1093,23 @@ fn a_body_retains_its_line_work_and_takes_returning_debris() {
         "the box beyond the near wall takes the cone: {beyond:?}"
     );
     let far_face = -GAP + 0.5 * WALL;
-    let near = report.spall.first().expect("the near wall throws a cone");
-    assert!(
-        near.origin[2] > far_face,
-        "the first cone is the near wall's: {:?}",
-        near.origin
-    );
-    let stopped = near
-        .fragments
-        .iter()
-        .filter(|fragment| fragment.hits.iter().any(|hit| hit.volume == "hollow"))
-        .inspect(|fragment| {
-            assert!(
-                (fragment.end[2] - far_face).abs() < 1.0e-3,
-                "returning debris doses and stops at its source's far wall: {:?}",
-                fragment.end
-            );
-        })
-        .count();
-    assert!(stopped > 0, "the near cone meets the far wall");
-    assert!(
-        near.fragments
-            .iter()
-            .flat_map(|fragment| &fragment.hits)
-            .all(|hit| hit.volume == "beyond" || hit.volume == "hollow"),
-        "the near cone doses the receiver and its emitting body on re-entry"
-    );
+    let near = fired.cones.iter().filter(|cone| cone.origin.z > far_face);
+    let mut returned = 0;
+    for ray in near.flat_map(|cone| &cone.rays) {
+        for dose in &ray.doses {
+            if fired.names[&dose.volume] == "hollow" {
+                returned += 1;
+                assert!(
+                    (ray.end.z - far_face).abs() < 1.0e-3,
+                    "returning debris doses and stops at its source's far wall: {}",
+                    ray.end
+                );
+            } else {
+                assert_eq!(fired.names[&dose.volume], "beyond");
+            }
+        }
+    }
+    assert!(returned > 0, "the near wall's debris meets the far wall");
 }
 
 /// A record is stated in the struck hull's frame: one shot through a plate into a box behind it,
@@ -2060,7 +2053,7 @@ fn the_burst_field_leans_with_the_carried_speed() {
         .rays
         .iter()
         .flat_map(|ray| &ray.doses)
-        .map(|(volume, _)| fired.names[volume].as_str())
+        .map(|dose| fired.names[&dose.volume].as_str())
         .collect();
     assert!(dosed.contains(&"lit"), "{dosed:?}");
     assert!(!dosed.contains(&"behind"), "{dosed:?}");
@@ -2068,9 +2061,9 @@ fn the_burst_field_leans_with_the_carried_speed() {
 
 /// The record carries the burst as the march threw it: its point on the path, the carried speed,
 /// the round's sideways speed `v_s` (the pen cam's burst front), the nose piece's mass, and its
-/// field with every direction's strength and doses, in the hull frame; a box's field dose sums its
-/// hits from every field, the burst's after the cones', and a box the burst empties is lost at the
-/// burst's time. The nose piece runs the path on past the burst point. A mutant that leaves the
+/// field with every direction's strength and end, in the hull frame; a box's field dose sums what
+/// every field dealt it, the burst's after the cones', and a box the burst empties is lost when the
+/// burst's front reaches it. The nose piece runs the path on past the burst point. A mutant that leaves the
 /// burst's deposits out of the ledger, the field out of the record, or the round's path ending at
 /// the burst fails here; the wire and the pen cam read the record.
 #[test]
@@ -2096,54 +2089,41 @@ fn the_record_carries_the_burst() {
     assert_eq!(field.fragments.len(), thrown.rays.len());
     for (fragment, ray) in field.fragments.iter().zip(&thrown.rays) {
         assert_eq!(fragment.strength, ray.strength);
-        let hits: Vec<(&str, f32)> = fragment
-            .hits
-            .iter()
-            .map(|hit| (hit.volume.as_str(), hit.damage))
-            .collect();
-        let doses: Vec<(&str, f32)> = ray
-            .doses
-            .iter()
-            .map(|(volume, dose)| (fired.names[volume].as_str(), *dose))
-            .collect();
-        assert_eq!(hits, doses);
+        assert!(Vec3::from(fragment.end).distance(ray.end) < 1.0e-6);
     }
     let lit = report
         .doses
         .iter()
         .find(|dose| dose.volume == "lit")
         .expect("the burst doses the lit box");
-    // Each field's hits convert at its own mechanism's unit: the plate's cone at the cone's, the
+    // Each field's doses convert at its own mechanism's unit: the plate's debris at the cone's, the
     // burst's field at the burst's.
-    let units = |field: &crate::damage_cam::SpallCone, unit| -> u64 {
-        field
-            .fragments
-            .iter()
-            .flat_map(|fragment| &fragment.hits)
-            .filter(|hit| hit.volume == "lit")
-            .map(|hit| field_units(hit.damage, unit))
-            .sum()
+    let doses = |rays: &[SpallRay]| -> Vec<RayDose> {
+        let doses = rays.iter().flat_map(|ray| &ray.doses);
+        let doses = doses.filter(|dose| fired.names[&dose.volume] == "lit");
+        doses.copied().collect()
     };
-    let burst_unit = spall_cone::BurstFields::shipped().unit();
-    let hits: u64 = report
-        .spall
-        .iter()
-        .map(|cone| units(cone, spall_cone::cone_unit()))
-        .chain(
-            report
-                .burst
-                .iter()
-                .filter_map(|burst| burst.field.as_ref())
-                .map(|field| units(field, burst_unit)),
-        )
-        .sum();
-    assert_eq!(lit.field, hp_before_rounding(hits));
+    let units = |rays: &[SpallRay], unit| -> u64 {
+        let doses = doses(rays).into_iter();
+        doses.map(|dose| field_units(dose.energy, unit)).sum()
+    };
+    let cones = (fired.cones.iter()).map(|cone| units(&cone.rays, spall_cone::cone_unit()));
+    let burst_units = units(&thrown.rays, spall_cone::BurstFields::shipped().unit());
+    let taken = cones.sum::<u64>() + burst_units;
+    assert_eq!(lit.field, hp_before_rounding(taken));
     let emptied = report
         .consequences
         .iter()
         .find(|consequence| consequence.volume == "lit")
         .expect("the burst knocks out the lit box");
-    assert_eq!(emptied.t, recorded.t, "at the burst");
+    let arrivals = doses(&thrown.rays);
+    let mut arrivals =
+        (arrivals.iter()).map(|dose| recorded.t + dose.along / recorded.sideways_mps);
+    assert!(
+        arrivals.any(|t| (t - emptied.t).abs() < 1.0e-6),
+        "when a direction of the burst reached the box: {}",
+        emptied.t
+    );
     let last = Vec3::from(report.path.last().unwrap().point);
     assert!(last.z < at.z, "the nose runs the path on: {last}");
 }

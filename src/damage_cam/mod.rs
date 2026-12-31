@@ -15,7 +15,7 @@
 //! Frame: hull-local — origin at the hull root node, the glb's axes (`-Z` forward, `+Y` up, `+X`
 //! right). Units: metres for positions, unit vectors for directions, seconds for `t` measured from
 //! first contact (the approach is negative), degrees for angles, millimetres for armour, joules
-//! for a field's strengths and its fragments' doses, kilograms and metres per second for the
+//! for what a field carries, kilograms and metres per second for the
 //! projectile, HP points before conversion for a box's dose ([`BoxDose`]), whole HP points
 //! for a pool's size, and pool units (`ballistics::POOL_UNITS_PER_HP` per point) for what a pool
 //! held and what the shot took: the sim's own figures, never rounded to points. Every view rounds
@@ -159,7 +159,8 @@ pub struct PenetrationReport {
     pub ricochets: Vec<Ricochet>,
     /// Timed shell path, approach included; a ricochet's deflection leg continues it.
     pub path: Vec<PathPoint>,
-    pub spall: Vec<SpallCone>,
+    /// What the round's lines threw into the air, exit by exit in path order.
+    pub spall: Vec<SpallExit>,
     /// The round's burst, where a burst round's fuze ran out on the struck tank; `None` otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burst: Option<Burst>,
@@ -264,24 +265,72 @@ pub struct PathPoint {
     pub point: [f32; 3],
 }
 
-/// One field thrown from a point (design doc §5) — a body exit's spall cone, or a burst's field
-/// ([`Burst`]) — and the directions it was marched by.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct SpallCone {
+/// The game's damage model: the debris one line of the round threw into the air where it left a body
+/// (design doc §5), a cone of the ball law. A step into a body in contact throws nothing: its dose
+/// alone is recorded.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct SpallExit {
     pub t: f32,
     pub origin: [f32; 3],
     /// Unit cone axis.
     pub axis: [f32; 3],
-    /// The field law and ratio that weight its directions and set its rim.
-    pub field: crate::ballistics::spall_cone::FieldDescriptor,
-    /// The field's rim ([`crate::ballistics::spall_cone::FieldDescriptor::half_angle`]), in
-    /// degrees.
-    pub half_angle_deg: f32,
-    /// The strength `S` (J): direction `k` was thrown with `S·f_k`, and the cone emits `S/2` in
-    /// all. Zero on a hand-authored clip.
+    /// `λ`, the ball law's one shape number
+    /// ([`crate::ballistics::spall_cone::FieldDescriptor::ratio`]).
+    pub ratio: f32,
+    /// J. Zero on a hand-authored clip.
     #[serde(default)]
-    pub strength: f32,
-    pub fragments: Vec<Fragment>,
+    pub energy: f32,
+}
+
+impl SpallExit {
+    /// The field law and ratio that spread its debris and set its rim.
+    pub(crate) fn field(&self) -> crate::ballistics::spall_cone::FieldDescriptor {
+        crate::ballistics::spall_cone::FieldDescriptor::ball(self.ratio)
+    }
+}
+
+/// How fast (m/s) the debris thrown at `t` flies: the round's own speed on the leg of `path` leaving
+/// the node nearest that time, a stand-in, since the march knows no fragment speed, never under
+/// [`SLOWEST_FRONT_MPS`]. Zero past the path's end; infinite on a leg with no time span. A leg no
+/// longer than [`MERGED_M`] is none.
+pub(crate) fn debris_speed(path: &[PathPoint], t: f32) -> f32 {
+    let nearest = (0..path.len())
+        .min_by(|&a, &b| (path[a].t - t).abs().total_cmp(&(path[b].t - t).abs()))
+        .expect("a record's path has nodes");
+    path[nearest..]
+        .windows(2)
+        .map(|leg| {
+            let length =
+                bevy::math::Vec3::from(leg[0].point).distance(bevy::math::Vec3::from(leg[1].point));
+            (length, leg[1].t - leg[0].t)
+        })
+        .find(|&(length, _)| length > MERGED_M)
+        .map_or(0.0, |(length, dt)| {
+            if dt > 0.0 {
+                (length / dt).max(SLOWEST_FRONT_MPS)
+            } else {
+                f32::INFINITY
+            }
+        })
+}
+
+/// Resolution: path nodes this close (m) are one: they differ by the rounding of one point reached
+/// two ways, and a leg between them has no speed.
+pub(crate) const MERGED_M: f32 = 1.0e-6;
+
+/// Resolution: the slowest (m/s) debris is timed at. A round hardly moving as it leaves a wall would
+/// give its debris a speed that crosses a compartment in minutes of a replay, or past the clock of a
+/// message (i32 µs); at this one a box 2 m off fills 0.2 s after the throw.
+const SLOWEST_FRONT_MPS: f32 = 10.0;
+
+/// When a front thrown at `t` with speed `speed` has run `along` metres: at once for one with no
+/// finite positive speed.
+pub(crate) fn arrival(t: f32, along: f32, speed: f32) -> f32 {
+    if speed.is_finite() && speed > 0.0 {
+        t + along / speed
+    } else {
+        t
+    }
 }
 
 /// A burst round's burst (design doc §5a, "The burst"): where and when its fuze ran out, how fast
@@ -302,11 +351,24 @@ pub struct Burst {
     /// The nose piece's mass (kg), which flies on along the line from the burst point unless the
     /// round was at rest.
     pub nose_kg: f32,
-    /// The field thrown from the burst point about the round's flight direction, the ring at ratio
-    /// carried speed over greatest sideways speed; `None` where its emission was below the HP
-    /// quantum and it was not thrown.
+    /// The field thrown from [`Self::point`] at [`Self::t`]; `None` where its emission was below
+    /// the HP quantum and it was not thrown.
     #[serde(default, deserialize_with = "deserialize_burst_field")]
-    pub field: Option<SpallCone>,
+    pub field: Option<BurstField>,
+}
+
+/// The field a burst threw, about the round's flight direction, and the directions it was marched
+/// by: the ring at ratio carried speed over greatest sideways speed.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BurstField {
+    /// Unit axis.
+    pub axis: [f32; 3],
+    pub field: crate::ballistics::spall_cone::FieldDescriptor,
+    /// The strength `S` (J): direction `k` was thrown with `S·f_k`, and the field emits `S/2` in
+    /// all. Zero on a hand-authored clip.
+    #[serde(default)]
+    pub strength: f32,
+    pub fragments: Vec<Fragment>,
 }
 
 /// In the game's damage model the field's cause restricts its law: every burst is a ring, while
@@ -326,16 +388,16 @@ pub(crate) fn check_burst_field(
 
 fn deserialize_burst_field<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<SpallCone>, D::Error> {
-    let field = Option::<SpallCone>::deserialize(deserializer)?;
-    if let Some(cone) = &field {
-        check_burst_field(cone.field).map_err(serde::de::Error::custom)?;
+) -> Result<Option<BurstField>, D::Error> {
+    let field = Option::<BurstField>::deserialize(deserializer)?;
+    if let Some(burst) = &field {
+        check_burst_field(burst.field).map_err(serde::de::Error::custom)?;
     }
     Ok(field)
 }
 
-/// One direction of a field.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+/// One direction of a burst's field.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Fragment {
     /// Where the direction's reach ended: where it entered the first hard volume, which stops it,
     /// or at the struck tank's horizon when it entered none.
@@ -343,16 +405,6 @@ pub struct Fragment {
     /// The strength it was thrown with (J). Zero on a hand-authored clip.
     #[serde(default)]
     pub strength: f32,
-    /// Boxes it dosed, in flight order; empty for a direction that dosed nothing.
-    pub hits: Vec<FragmentHit>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct FragmentHit {
-    /// A [`ComponentState::name`].
-    pub volume: String,
-    /// Dose, J: the direction's strength times its share of the field.
-    pub damage: f32,
 }
 
 /// One box's dose from the shot, in HP points before the box's one conversion: the line's (a hard
@@ -378,6 +430,10 @@ pub struct BoxDose {
     /// field did.
     #[serde(default)]
     pub entered: Option<[f32; 3]>,
+    /// When the first debris to dose it reached it ([`arrival`], at [`debris_speed`] or a burst's
+    /// [`Burst::sideways_mps`]). `None` when only the line did.
+    #[serde(default)]
+    pub field_at: Option<f32>,
 }
 
 impl BoxDose {
@@ -464,15 +520,8 @@ impl PenetrationReport {
             .find(|component| component.name == name)
     }
 
-    /// Every field the shot threw on the struck tank: its spall cones, then its burst's field.
-    pub fn fields(&self) -> impl Iterator<Item = &SpallCone> {
-        self.spall
-            .iter()
-            .chain(self.burst.iter().filter_map(|burst| burst.field.as_ref()))
-    }
-
     /// Every outcome the record states without the reference that places it: a line dose with no
-    /// [`BoxDose::entered`], a field dose no field's fragment names, a name no component of the
+    /// [`BoxDose::entered`], a field dose with no [`BoxDose::field_at`], a name no component of the
     /// record holds. Empty for every record the recorder writes; a synthetic clip may lack the
     /// places, and its picture reaches such a component at contact.
     pub fn unresolved(&self) -> Vec<String> {
@@ -484,13 +533,8 @@ impl PenetrationReport {
             if dose.line > 0.0 && dose.entered.is_none() {
                 out.push(format!("{}: a line dose with no entry", dose.volume));
             }
-            let thrown = self.fields().flat_map(|cone| &cone.fragments).any(|f| {
-                f.hits
-                    .iter()
-                    .any(|hit| hit.volume == dose.volume && hit.damage > 0.0)
-            });
-            if dose.field > 0.0 && !thrown {
-                out.push(format!("{}: a field dose no fragment names", dose.volume));
+            if dose.field > 0.0 && dose.field_at.is_none() {
+                out.push(format!("{}: a field dose with no arrival", dose.volume));
             }
         }
         out
@@ -635,6 +679,7 @@ pub(crate) mod tests {
             taken,
             shown_taken: None,
             entered: None,
+            field_at: None,
         };
         report.doses = vec![dose(POOL_UNITS_PER_HP - 1)];
         assert_eq!(report.steps(), Vec::new(), "0.999 points shows none");
@@ -665,15 +710,10 @@ pub(crate) mod tests {
     /// lists, and retain a resting round in a component or any retaining plate. Overlapping
     /// plates may each retain it; departures can lie between path nodes. Unless a bounce ends it,
     /// the path ends at or past the last perforated plate's exit: the sim marches a perforating
-    /// round on until it rests or leaves the tank. A burst starts a path leg and its field shares
-    /// its source's point and time.
+    /// round on until it rests or leaves the tank. A burst starts a path leg.
     pub(crate) fn assert_self_consistent(file: &str, report: &PenetrationReport) {
-        let cited = report
-            .fields()
-            .flat_map(|field| &field.fragments)
-            .flat_map(|fragment| &fragment.hits)
-            .map(|hit| hit.volume.as_str())
-            .chain(report.doses.iter().map(|d| d.volume.as_str()))
+        let cited = (report.doses.iter())
+            .map(|d| d.volume.as_str())
             .chain(report.consequences.iter().map(|c| c.volume.as_str()));
         for name in cited {
             assert!(
@@ -745,10 +785,6 @@ pub(crate) mod tests {
                 burst.speed_mps,
                 on_path.t
             );
-            if let Some(field) = &burst.field {
-                assert_eq!(field.origin, burst.point, "{file}: thrown from the burst");
-                assert_eq!(field.t, burst.t, "{file}: thrown when it burst");
-            }
         }
         assert_eq!(
             report.origin, report.path[0].point,

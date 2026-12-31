@@ -1691,8 +1691,32 @@ pub struct SpallRay {
     /// its doses are the field's energy, never HP: a construction crushes with `strength / N`, a box's
     /// pool reads a dose through its field's unit ([`field_units`]).
     pub strength: f32,
-    /// The doses it addressed (volume, J), in entry order.
-    pub doses: Vec<(Entity, f32)>,
+    /// The boxes it dosed, in entry order.
+    pub doses: Vec<RayDose>,
+}
+
+/// The game's damage model: one box a direction of a field dosed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayDose {
+    pub volume: Entity,
+    /// J.
+    pub energy: f32,
+    /// Metres of flight from where the direction was thrown to where it entered the box.
+    pub along: f32,
+}
+
+impl RayDose {
+    /// `dose` as a field's direction left it.
+    fn of(dose: &mechanism::Dose) -> Self {
+        let mechanism::DoseSource::Field { along } = dose.source else {
+            panic!("the game's damage model: a field's direction leaves field doses alone");
+        };
+        Self {
+            volume: dose.address,
+            energy: dose.amount,
+            along,
+        }
+    }
 }
 
 /// The game's damage model: one emitted spall field, with its origin, axis, descriptor, total
@@ -1743,13 +1767,25 @@ pub struct BurstField {
     pub rays: Vec<SpallRay>,
 }
 
-/// The fields a shell has thrown this flight — one cone per body exit it reached, and its burst.
+/// The fields a shell has thrown this flight: a cone for each exit of each of its lines, and its
+/// burst.
 /// Public like `PenetrationMarks`; freed when the shell despawns.
 #[derive(Component, Default)]
 pub struct SpallMarks {
     pub cones: Vec<SpallCone>,
     /// The round's burst field, once it has burst and thrown one.
     pub burst: Option<BurstField>,
+}
+
+impl SpallMarks {
+    /// How many directions the shell's debris has flown in: where the next crossing's go on in the
+    /// shot's one even sequence ([`ConeThrows`]). It counts what was played, so only while no decided
+    /// crossing waits: within one chain each hands its count on ([`resolve::Playback::thrown`]).
+    fn directions(&self) -> u32 {
+        (self.cones.iter().filter(|cone| !cone.in_contact))
+            .map(|cone| cone.rays.len() as u32)
+            .sum()
+    }
 }
 
 /// Age (s) beyond which a shot's muzzle effects and fire audio are suppressed; authority dose is
@@ -1937,7 +1973,7 @@ pub struct ImpactMarker;
 /// materials or `Visibility`. Client roots dress them through [`view::plugin`].
 pub fn sim_plugin(app: &mut App) {
     // Validate the game's damage-model laws, pools and field units before play.
-    spall_cone::ConeShape::shipped();
+    spall_cone::ConeLaw::shipped();
     spall_cone::cone_unit();
     spall_cone::BurstFields::shipped();
     box_classes::BoxClasses::shipped();
@@ -3663,6 +3699,7 @@ fn decide_playback(
     let mut flight = flight.clone();
     let mut fuze = shell.projectile.fuze;
     let mut flying = shell.projectile.flying;
+    let mut thrown = shell.spall.directions();
     let radius = resolve::disc_radius(shell.projectile.body().caliber);
     let mut contact = Some(contact);
     // The game's damage model freezes geometry at contact. Discovery using launch clearance
@@ -3795,6 +3832,7 @@ fn decide_playback(
             context,
             admit,
             shell.projectile.wound,
+            thrown,
             &|volume| health.contains(volume),
         );
         if let Some((met, speed, approach)) = entered {
@@ -3802,6 +3840,7 @@ fn decide_playback(
         }
         playing.burst_on = burst_on;
         flying = playing.outgoing_body();
+        thrown = playing.thrown;
         let speed_left = playing.speed_left();
         out.push_back(playing);
         let reached_barrier = barrier.is_some_and(|distance| {
@@ -4193,11 +4232,9 @@ fn throw_burst(
     let fields = spall_cone::BurstFields::shipped();
     let throw = FieldThrow {
         origin: flight.position,
-        axis: flight.direction,
         strength: spall_cone::field_strength(burst.energy),
         unit: fields.unit(),
         exited: &[],
-        inside,
     };
     assert!(
         throw.strength.is_finite() && throw.strength >= 0.0,
@@ -4211,62 +4248,74 @@ fn throw_burst(
         "the game's damage model derives a burst field from a validated round, finite speed and \
          configured field law; it must remain inside that law's domain",
     );
-    let rays = walk_field(&throw, &spread, shell.dose, context, is_box);
+    let reach = field_reach(inside, std::iter::once(throw.origin), context);
+    let directions: Vec<(Dir3, f32)> = spread.directions(flight.direction).collect();
+    let rays = walk_field(&throw, &directions, &reach, shell.dose, context, is_box);
     shell.spall.burst = Some(BurstField {
         origin: throw.origin,
-        axis: throw.axis,
+        axis: flight.direction,
         field,
         strength: throw.strength,
         rays,
     });
 }
 
-/// The game's damage model: one field's origin, axis, strength (J), its mechanism's unit (the HP
-/// its doses are worth per joule), the volumes it leaves (a body exit's), which a direction
+/// The game's damage model: one field's origin, strength (J), its mechanism's unit (the HP
+/// its doses are worth per joule), and the volumes it leaves (a body exit's), which a direction
 /// starting inside one does not enter while leaving (re-entry can dose it again,
-/// [`resolve::field_direction`]), and the box of the tank it is thrown inside, `None` in the open.
+/// [`resolve::field_direction`]).
 struct FieldThrow<'a> {
     origin: Vec3,
-    axis: Dir3,
     strength: f32,
     unit: spall_cone::FieldUnit,
     exited: &'a [Entity],
-    inside: Option<resolve::TankBox>,
 }
 
-/// Walk every direction of `spread` about `throw`'s axis from its origin, direction `k` at
-/// strength `S·f_k`, standing for `1/N` of the field, through every spatially reached volume
-/// ([`resolve::field_direction`]), adding its doses to `dose`; returns the rays in stratum order.
+/// The colliders fields thrown from `points` can reach: from inside a tank's box `inside`, that
+/// tank's alone; in the open, every one near a point.
+fn field_reach(
+    inside: Option<resolve::TankBox>,
+    points: impl Iterator<Item = Vec3>,
+    context: &resolve::ResolveContext<'_, '_, '_>,
+) -> resolve::FieldReach {
+    let world = context.world;
+    let within = |collider: Entity| world.volume_of(collider).is_some();
+    let reach = match inside {
+        Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
+        None => resolve::FieldReach::of_throws(context, &within, points),
+    };
+    world.count(crate::cost::stages::Work::FieldReached, reach.hard_count());
+    reach
+}
+
+/// Walk every one of `directions` from `throw`'s origin, each at `S` times its profile and standing
+/// for an even part of the field, through every volume of `reach`
+/// ([`resolve::field_direction`]), adding its doses to `dose`; returns the rays in the same order.
 /// Every contribution reaches the shot tally before its accumulated total rounds to pool units.
-/// Thrown in the open, ownership is attribution only: neighboring tanks and unowned environment
-/// matter resist and receive the same field. Thrown inside a tank's box, it reads that tank alone
+/// In the open, ownership is attribution only: neighboring tanks and unowned environment
+/// matter resist and receive the same field. Inside a tank's box, `reach` is that tank alone
 /// and ends at the box (design doc §5, "Containment"). Material presence and occlusion decide where
 /// each direction stops.
 /// The game's damage model requires every direction and witness pass to pair; a contradiction
 /// panics in every build.
 fn walk_field(
     throw: &FieldThrow<'_>,
-    spread: &spall_cone::Spread,
+    directions: &[(Dir3, f32)],
+    reach: &resolve::FieldReach,
     dose: &mut ShotDose,
     context: &resolve::ResolveContext<'_, '_, '_>,
     is_box: &dyn Fn(Entity) -> bool,
 ) -> Vec<SpallRay> {
     use crate::cost::stages::Work;
     let world = context.world;
-    let weight = 1.0 / spread.directions_count() as f32;
-    let within = |collider: Entity| world.volume_of(collider).is_some();
-    let reach = match throw.inside {
-        Some(bounds) => resolve::FieldReach::of_box(context, &within, bounds),
-        None => resolve::FieldReach::of_throw(context, &within, throw.origin),
-    };
+    let weight = 1.0 / directions.len() as f32;
     world.count(Work::FieldThrows, 1);
-    world.count(Work::FieldReached, reach.hard_count());
-    let mut rays = Vec::with_capacity(spread.directions_count());
-    for (ray_dir, profile) in spread.directions(throw.axis) {
+    let mut rays = Vec::with_capacity(directions.len());
+    for &(ray_dir, profile) in directions {
         let thrown = throw.strength * profile;
         let walked = resolve::field_direction(
             context,
-            &reach,
+            reach,
             is_box,
             throw.exited,
             throw.origin,
@@ -4276,11 +4325,7 @@ fn walk_field(
         );
         let ray = walked.unwrap_or_else(|error| error.panic());
         dose.add_field(&ray.doses, throw.unit);
-        let doses = ray
-            .doses
-            .iter()
-            .map(|dose| (dose.address, dose.amount))
-            .collect();
+        let doses = ray.doses.iter().map(RayDose::of).collect();
         rays.push(SpallRay {
             direction: ray_dir,
             end: ray.end,
@@ -4292,113 +4337,143 @@ fn walk_field(
     rays
 }
 
-/// The rays of a field thrown into the body it touches: every direction ends at its origin and
-/// doses `entered`, that body's HP-bearing volume, if it has one. Adds the doses to `dose`.
-fn field_ends_at_its_origin(
-    throw: &FieldThrow<'_>,
-    spread: &spall_cone::Spread,
-    dose: &mut ShotDose,
-    context: &resolve::ResolveContext<'_, '_, '_>,
-    entered: Option<Entity>,
-) -> Vec<SpallRay> {
-    use crate::cost::stages::Work;
-    context.world.count(Work::FieldThrows, 1);
-    (context.world).count(Work::FieldDirections, spread.directions_count());
-    let weight = 1.0 / spread.directions_count() as f32;
-    (spread.directions(throw.axis))
-        .map(|(direction, profile)| {
-            let strength = throw.strength * profile;
-            let taken = entered.map(|address| mechanism::Dose {
-                address,
-                amount: strength * weight,
-                source: mechanism::DoseSource::Field,
-            });
-            dose.add_field(taken.as_slice(), throw.unit);
-            SpallRay {
-                direction,
-                end: throw.origin,
-                strength,
-                doses: (taken.iter().map(|dose| (dose.address, dose.amount))).collect(),
-            }
-        })
-        .collect()
+/// The game's damage model: what the lines of one crossing throw, exit by exit in their order
+/// (design doc §5): the colliders its fields can reach, each list gathered once however many exits
+/// read it, and where the shot stands in the even sequence its debris is drawn by
+/// ([`spall_cone::ConeLaw::direction`]).
+struct ConeThrows<'a> {
+    sources: &'a [walk::SpallSource],
+    /// Of each tank an exit lies in the box of.
+    boxed: Vec<resolve::FieldReach>,
+    /// Of every exit in the open.
+    open: Option<resolve::FieldReach>,
+    thrown: u32,
 }
 
-/// Throw the spall cone of one body exit, appending it to the shell's record and its doses to the
-/// shot's [`ShotDose`] (design doc §5). Returns whether it was thrown.
-///
-/// The game's damage-model strength `S` is [`walk::SpallSource::strength`] (J): the cone carries
-/// its share of the energy its round lost across the body ([`walk::SpallSource::emitted`]), and
-/// its doses convert at the cone's unit ([`spall_cone::cone_unit`]). Every nonzero cone is logged
-/// and tallied, including contributions below the pool quantum. The cone is spread by the ball law
-/// at the source's ratio ([`walk::SpallSource::debris_ratio`]): direction `k` of the spread
-/// ([`spall_cone::Spread`]) carries `S·f_k` and stands for `1/N` of the cone, walked through every
-/// spatially reached volume ([`walk_field`]). Directions still leaving the source have not entered
-/// it; genuine re-entry can return carried energy to it. A body stepped into
-/// ([`walk::Beyond::Body`]) takes the whole cone at its source: its first volume with an HP pool
-/// (`is_box`) takes the dose (design doc §5, "A step into another body"). The game's damage model
-/// requires the source ratio and direction to remain inside the law's domain: substances are
-/// validated at load and the crossing derives the source from a resolved flight.
-fn throw_spall_cone(
-    spall: &mut SpallMarks,
-    dose: &mut ShotDose,
-    source: &walk::SpallSource,
-    context: &resolve::ResolveContext<'_, '_, '_>,
-    is_box: &dyn Fn(Entity) -> bool,
-) -> bool {
-    let shape = spall_cone::ConeShape::shipped();
-    #[cfg(test)]
-    let shape = context
-        .world
-        .spall_law
-        .as_deref()
-        .map_or(shape, |law| &law.0);
-    let strength = source.strength();
-    assert!(
-        strength.is_finite() && strength >= 0.0,
-        "the game's damage model derives finite nonnegative spall strength from crossing energy",
-    );
-    let direction = Dir3::new(source.direction).expect(
-        "the game's damage model derives a spall source from the resolved flight direction",
-    );
-    let world = context.world;
-    let tank = source.exited.iter().find_map(|&volume| {
-        hit_ancestor(volume, &world.owners, &world.parents).map(|(_, owner)| owner.tank())
-    });
-    let throw = FieldThrow {
-        origin: source.position,
-        axis: shape.axis(source.beyond.face(), direction),
-        strength,
-        unit: spall_cone::cone_unit(),
-        exited: &source.exited,
-        inside: world.holding_box(tank, source.position),
-    };
-    if strength == 0.0 {
-        return false; // A cone carrying no energy has nothing for a pool or a construction.
-    }
-    let spread = shape
-        .spread(spall_cone::FieldDescriptor::ball(source.debris_ratio))
-        .expect(
-            "the game's damage model takes a spall source's ratio from its load-validated \
-             material; the derived field must stay inside the configured law's domain",
-        );
-    let rays = match &source.beyond {
-        walk::Beyond::Air(_) => walk_field(&throw, &spread, dose, context, is_box),
-        walk::Beyond::Body(volumes) => {
-            let entered = volumes.iter().copied().find(|&volume| is_box(volume));
-            field_ends_at_its_origin(&throw, &spread, dose, context, entered)
+impl<'a> ConeThrows<'a> {
+    /// The throws of `sources`, one crossing's, by a shot that has thrown `thrown` directions before
+    /// it.
+    fn new(sources: &'a [walk::SpallSource], thrown: u32) -> Self {
+        Self {
+            sources,
+            boxed: Vec::new(),
+            open: None,
+            thrown,
         }
-    };
-    spall.cones.push(SpallCone {
-        inside: throw.inside.map(|bounds| bounds.tank()),
-        origin: source.position,
-        axis: throw.axis,
-        field: spread.field(),
-        strength,
-        in_contact: source.beyond.face().is_none(),
-        rays,
-    });
-    true
+    }
+
+    /// Throw the debris of source `index`, adding its doses to the shot's [`ShotDose`]; `None` where
+    /// the round lost nothing on that line.
+    ///
+    /// It carries the energy the round lost along that line across the body times the share of the
+    /// exit ([`walk::SpallSource::emitted`]), split evenly over the directions the law gives it
+    /// ([`spall_cone::ConeLaw::count`]), each walked through every volume it reaches
+    /// ([`walk_field`]); its doses convert at the cone's unit ([`spall_cone::cone_unit`]).
+    /// Contributions below the pool quantum are tallied too. Directions still leaving the source have
+    /// not entered it; genuine re-entry can return carried energy to it. A body stepped into
+    /// ([`walk::Beyond::Body`]) takes the whole share where the line enters it, at its first volume
+    /// with an HP pool (`is_box`), if it has one (design doc §5, "A step into another body").
+    fn throw(
+        &mut self,
+        index: usize,
+        dose: &mut ShotDose,
+        context: &resolve::ResolveContext<'_, '_, '_>,
+        is_box: &dyn Fn(Entity) -> bool,
+    ) -> Option<SpallCone> {
+        let law = spall_cone::ConeLaw::shipped();
+        #[cfg(test)]
+        let law = (context.world.spall_law.as_deref()).map_or(law, |law| &law.0);
+        let sources = self.sources;
+        let source = &sources[index];
+        let strength = source.strength();
+        assert!(
+            strength.is_finite() && strength >= 0.0,
+            "the game's damage model derives finite nonnegative debris from crossing energy",
+        );
+        if strength == 0.0 {
+            return None; // Nothing for a pool or a construction.
+        }
+        let world = context.world;
+        let direction = Dir3::new(source.direction).expect(
+            "the game's damage model derives a spall source from the resolved flight direction",
+        );
+        let tank = source.exited.iter().find_map(|&volume| {
+            hit_ancestor(volume, &world.owners, &world.parents).map(|(_, owner)| owner.tank())
+        });
+        let ratio = source.debris_ratio;
+        let throw = FieldThrow {
+            origin: source.position,
+            strength,
+            unit: spall_cone::cone_unit(),
+            exited: &source.exited,
+        };
+        let (axis, inside, rays) = match &source.beyond {
+            walk::Beyond::Air(face) => {
+                let axis = law.axis(*face, direction);
+                let count = law.count(source.emitted);
+                let directions: Vec<(Dir3, f32)> = (self.thrown..self.thrown + count)
+                    .map(|piece| {
+                        let flies = spall_cone::ConeLaw::direction(ratio, axis, piece);
+                        (flies, spall_cone::EMITTED_SHARE)
+                    })
+                    .collect();
+                self.thrown += count;
+                let reach = self.reach(tank, source.position, context);
+                let rays = walk_field(&throw, &directions, reach, dose, context, is_box);
+                (axis, reach.tank(), rays)
+            }
+            walk::Beyond::Body(volumes) => {
+                let entered = volumes.iter().copied().find(|&volume| is_box(volume));
+                let taken = entered.map(|address| mechanism::Dose {
+                    address,
+                    amount: source.emitted,
+                    source: mechanism::DoseSource::Field { along: 0.0 },
+                });
+                dose.add_field(taken.as_slice(), throw.unit);
+                let ray = SpallRay {
+                    direction,
+                    end: source.position,
+                    strength: strength * spall_cone::EMITTED_SHARE,
+                    doses: taken.iter().map(RayDose::of).collect(),
+                };
+                let inside = world.holding_box(tank, source.position);
+                (direction, inside.map(|bounds| bounds.tank()), vec![ray])
+            }
+        };
+        Some(SpallCone {
+            inside,
+            origin: source.position,
+            axis,
+            field: spall_cone::FieldDescriptor::ball(ratio),
+            strength,
+            in_contact: source.beyond.face().is_none(),
+            rays,
+        })
+    }
+
+    /// The colliders debris thrown from `at`, off a body of `tank`, can reach: that tank's alone
+    /// from inside its box, every one near the crossing's exits in the open.
+    fn reach(
+        &mut self,
+        tank: Option<Entity>,
+        at: Vec3,
+        context: &resolve::ResolveContext<'_, '_, '_>,
+    ) -> &resolve::FieldReach {
+        let known = self.boxed.iter().position(|reach| reach.holds(tank, at));
+        let boxed = known.or_else(|| {
+            let bounds = context.world.holding_box(tank, at)?;
+            self.boxed
+                .push(field_reach(Some(bounds), std::iter::empty(), context));
+            Some(self.boxed.len() - 1)
+        });
+        match boxed {
+            Some(index) => &self.boxed[index],
+            None => self.open.get_or_insert_with(|| {
+                let exits = self.sources.iter().map(|source| source.position);
+                field_reach(None, exits, context)
+            }),
+        }
+    }
 }
 
 /// Apply a crossing's momentum share to the struck body. The declared `Forces` query keeps this
@@ -4702,7 +4777,7 @@ mod tests {
         let field = |amount| Dose {
             address: target,
             amount,
-            source: DoseSource::Field,
+            source: DoseSource::Field { along: 0.0 },
         };
         let points = |fields: &[Dose], lines: &[f32], shocks: &[f32], chords: &[f32]| -> u32 {
             let mut shot = ShotDose::default();
@@ -4743,20 +4818,14 @@ mod tests {
     }
 
     /// The game's damage model: a field's HP unit scales crew dose, never crushed volume.
-    /// Construction reads `S*f/N` joules through `Load::field`; crew pools read those joules
+    /// Construction reads a direction's joules through `Load::field`; crew pools read those joules
     /// through the field's unit in `ShotDose`. A unit in strength would move crushed volume;
     /// a tally using the line's energy rate would miss crew dose. Both consumers rely on this.
-    /// Fixture: 2.7 MJ lost, exit ratios 1 and 0.2, lambda 2.4, 64 directions,
-    /// crushing density 1.35e8 J/m³, and a crew station reached by every direction.
+    /// Fixture: 2.7 MJ lost on one line, exit ratios 1 and 0.2, crushing density 1.35e8 J/m³, and a crew station reached by every direction.
     /// Units: 1.5e-4 and 3.0e-4 HP/J, distinct from the line's 1/3000 HP/J.
     #[test]
     fn a_fields_hp_unit_moves_crew_dose_and_never_crushed_volume() {
         const CRUSH: f32 = 1.35e8; // Fixture data: J/m³.
-        let spread = spall_cone::ConeShape::new(spall_cone::AxisRule::ExitDirection, 64)
-            .unwrap()
-            .spread(spall_cone::FieldDescriptor::ball(2.4))
-            .unwrap();
-        let share = 1.0 / spread.directions_count() as f32;
         for ratio in [1.0_f32, 0.2] {
             let source = walk::SpallSource {
                 t: 0.0,
@@ -4768,11 +4837,8 @@ mod tests {
                 debris_ratio: 2.4,
                 strength_ratio: ratio,
             };
-            let strength = source.strength();
-            let doses: Vec<f32> = spread
-                .strata()
-                .map(|[.., f]| strength * f * share)
-                .collect();
+            let count = spall_cone::ConeLaw::shipped().count(source.emitted);
+            let doses = vec![source.emitted / count as f32; count as usize];
             let hits: Vec<(usize, Vec3, f32, Vec3)> = doses
                 .iter()
                 .map(|&energy| (0, Vec3::ZERO, energy, Vec3::ZERO))
@@ -4796,7 +4862,7 @@ mod tests {
                     .map(|&amount| mechanism::Dose {
                         address: station,
                         amount,
-                        source: mechanism::DoseSource::Field,
+                        source: mechanism::DoseSource::Field { along: 0.0 },
                     })
                     .collect();
                 shot.add_field(&field, fixture);

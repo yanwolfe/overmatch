@@ -3,7 +3,7 @@
 //! performs no spatial query; it delivers each addressed effect when its path moment is reached.
 
 use super::*;
-use crate::ballistics::{ShotDose, SpallCone, SpallMarks};
+use crate::ballistics::{ShotDose, SpallCone};
 
 use super::super::path::{FlightOutcome, PathImpact, Span as Stretch};
 
@@ -66,6 +66,9 @@ pub(crate) struct Playback {
     /// The face that arms the round at this crossing's end and bursts it there.
     pub(crate) burst_on: Option<super::super::BurstFace>,
     frames: Vec<(Entity, crate::damage_cam::record::HullFrame)>,
+    /// How many directions the shot's debris has flown in once this crossing is played: where the
+    /// next one's go on.
+    pub(crate) thrown: u32,
 }
 
 impl Crossing {
@@ -235,6 +238,7 @@ impl Decision {
 }
 
 impl Playback {
+    /// `thrown`: the directions the shot's debris has flown in before this crossing.
     #[expect(
         clippy::too_many_arguments,
         reason = "the frozen crossing binds physical state and its addressed world effects"
@@ -247,6 +251,7 @@ impl Playback {
         context: &ResolveContext<'_, '_, '_>,
         admit: &dyn Fn(Entity) -> bool,
         wound: f32,
+        mut thrown: u32,
         is_box: &dyn Fn(Entity) -> bool,
     ) -> Self {
         let outgoing_body = flying.after(&decision, round.body());
@@ -300,9 +305,10 @@ impl Playback {
                     },
                 ));
             }
-            for source in &bite.spall {
-                let (mut spall, mut dose) = (SpallMarks::default(), ShotDose::default());
-                super::super::throw_spall_cone(&mut spall, &mut dose, source, context, is_box);
+            let mut throws = super::super::ConeThrows::new(&bite.spall, thrown);
+            for (index, source) in bite.spall.iter().enumerate() {
+                let mut dose = ShotDose::default();
+                let cone = throws.throw(index, &mut dose, context, is_box);
                 let doses = dose
                     .tallies
                     .into_iter()
@@ -310,14 +316,11 @@ impl Playback {
                     .map(|tally| (tally.address, tally.units))
                     .collect();
                 let moment = crossing.seconds_to(f64::from(bite.approach) + source.t);
-                crossing.effects.push((
-                    moment,
-                    Effect::Cone {
-                        cone: spall.cones.pop(),
-                        doses,
-                    },
-                ));
+                crossing
+                    .effects
+                    .push((moment, Effect::Cone { cone, doses }));
             }
+            thrown = throws.thrown;
         }
         let (witnesses, incoming) =
             super::super::wound::line(context, admit, crossing.decision.legs(), wound)
@@ -380,6 +383,7 @@ impl Playback {
             burst: false,
             burst_on: None,
             frames: context.world.hull_frames(),
+            thrown,
         }
     }
 

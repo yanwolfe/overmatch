@@ -26,19 +26,16 @@
         research/cloud-angle-deep.md). Settled by measured debris-axis directions across materials
         and obliquities")),
 
-    // N, the number of directions the cone is sampled by, in equal-solid-angle strata of 1/N of the
-    // cone each, every one weighted by its stratum's share of the field. The emitted total is S/2
-    // at every N, so N changes how finely a box's dose is resolved, never how much the cone
-    // carries.
-    directions: (32, Resolution("owner decision 2026-11-10, for server cost, judged by eye on
-        side-by-side pen cam renders at 64 and 32: the cost against the resolution. One throw
-        under the ball law MEASURED 2026-10-24 by ballistics::pen_cam::spall_law_cost (retired;
-        in the tree at 98a55bd51; release, macOS arm64, best of 9, the 7 cones of the penetrating
-        scenarios): 0.30 ms at N = 24, 0.64 at 64, 1.23 at 128, 2.29 at 256; 32 not
-        measured. The dose step per direction on the s1 cone at 32 runs from 20.8 HP on the axis to
-        1.8 HP at the rim, 12.5 HP on average (DERIVED from that historical record's 400 emitted HP:
-        H_C·f_k / (q·N), q = 1/2, the field weights' exact normalization). The count changes how
-        finely a box's dose is resolved, never the emitted total")),
+    // The most one direction of a cone carries, as a share of the smaller of the two pools every
+    // tank shares (`crew_hp`, `shell_hp` in `box_classes.ron`). An exit throws the fewest directions
+    // that keep each within it, all of the same energy.
+    most_of_a_pool: (0.25, Resolution("the coarsest step at which the doses a crew station misses
+        come near those of the law of 32 strata a wall, which it replaced. MEASURED against a cast
+        of forty times the directions at half a pool, 10,413 hits on two tanks: without a burst it
+        misses 33 of 357 doses of 1 HP or more (that law 29 of 365, half a pool 55 of 356) and
+        stands 2.5 HP rms off (3.2, 3.6), with one 3.4 (9.3, 4.8). Its cost: 3.42 ms a hit (3.55,
+        3.10), EPYC 9V74. The pools a tank file authors take no part, so one of 2.5 HP or less
+        could be emptied by one direction; the smallest today, a machine gun's barrel, is 4")),
 
     // κ: the share of the energy a round loses across a body that its debris carries out through
     // an exit of the reference steel's strength. A cone carries κ × the exit's strength ratio of
@@ -86,8 +83,8 @@
         ring_half_width_deg: (10.0, Unknown("provisional (owner's brief 4b): the band the casing's
             fragments leave in, one datum for every ring. Settled by measured fragment angular
             spread for the declared casing construction")),
-        // N for the ring, as `directions` is for the cone: the emitted total is S/2 at every N, so
-        // N sets how finely a box's dose is resolved, never how much the burst carries. One
+        // N, the number of directions the ring is sampled by, in equal-solid-angle strata of 1/N of
+        // the band each: the emitted total is S/2 at every N, so N sets how finely a box's dose is resolved, never how much the burst carries. One
         // throw's cost MEASURED 2026-10-24 by ballistics::pen_cam::burst_law_cost (retired; in the
         // tree at 98a55bd51; release, macOS arm64, best of 9, s1's line fired with the
         // burst round). At rest each direction carries H_B / N emitted HP (DERIVED, the field

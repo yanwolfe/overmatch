@@ -7,10 +7,9 @@
 //!
 //! No name rides the wire. [`ShotVocabulary`] maps every name a record holds (vehicle, servo,
 //! recoiling barrel, breech block, volume — armour, external armour and component alike —, weapon,
-//! round) to an index, and holds the shapes the client rebuilds each ray's direction from: the
-//! spall cone's and the burst's.
-//! Both ends build it from data: each vehicle's tank file and sim artifact, the round registry, the
-//! cone shape and the burst fields. What a
+//! round) to an index, and holds the shape the client rebuilds a burst's directions from.
+//! Both ends build it from data: each vehicle's tank file and sim artifact, the round registry and
+//! the burst fields. What a
 //! component is (role, HP pool, function) and an armour volume's class are read from the vocabulary
 //! on decode, not carried. Its fingerprint rides every explanation, folded the way the protocol
 //! fingerprint folds its manifest ([`crate::fingerprint`]); a client whose vocabulary
@@ -32,23 +31,27 @@
 //! | servo angle | `u16` of a full turn | 0.0028°, read back in (−180°, 180°] |
 //! | barrel's recoil | `u16` mm | 0.5 mm |
 //! | hull rotation | quaternion, four `i16`; refused unless unit within [`ROTATION_SLACK`] | [`ROTATION_BOUND`] (6.2e-5 rad) |
-//! | field reach | `u16` mm, `u16::MAX` marking a `u32` in the cone's overflow list | 0.5 mm |
-//! | a ray's end | the cone's origin plus its direction times its reach | [`end_bound`]: 1.4 mm plus 1.8e-4 of the reach |
-//! | doses, strengths, chord, cost, speed, calibre, mass | `f32` | exact |
+//! | a burst ray's reach | `u16` mm, `u16::MAX` marking a `u32` in the field's overflow list | 0.5 mm |
+//! | a burst ray's end | the burst point plus its direction times its reach | [`end_bound`]: 1.4 mm plus 1.8e-4 of the reach |
+//! | doses, strengths, energies, chord, cost, speed, calibre, mass | `f32` | exact |
 //! | what a pool held at the shot, what the shot took | `u32` pool units | exact |
 //! | plate factor | cost over chord, derived | four f32 ulps, relative |
 //! | incidence | `f32`, the record's own: an f32 `acos` of the decoded directions is off by 0.04° near normal impact (MEASURED) | exact |
 //!
-//! A ray's direction and strength are not carried. A cone carries its field descriptor, its law (a
-//! ring's with its half-width) and its ratio `λ` (`spall_cone::FieldDescriptor`), and the client
-//! spreads the vocabulary's shape by it (a burst's field: the burst's shape, the ring's), rebuilding
+//! Each exit of the round's lines carries what its cone is drawn from: when, where, how much, and the
+//! face it left, an axis and a ratio that the lines of one crossing share. No direction of its
+//! debris is carried: the client draws the law, and the doses say what it did.
+//!
+//! A burst's directions and their strengths are rebuilt, not carried. Its field carries its
+//! descriptor, its law (a ring's with its half-width) and its ratio `λ`
+//! (`spall_cone::FieldDescriptor`), and the client spreads the vocabulary's shape by it, rebuilding
 //! each stratum and weight to the bit (`spall_cone` module doc, "Determinism");
-//! the encoder refuses a cone whose rays' strengths are not `S·f_k` under its descriptor to the bit, or
-//! whose half-angle is not the descriptor's. A ray's direction is its stratum about the cone's
-//! axis, placed by the cone's roll — the turn about the axis from the shape's own lateral axis
-//! ([`ConeShape::lateral_axis`]) to the one the throw used, which the record's hull frame and the
-//! world's `+Y` decide. The encoder fits the roll to the record's ray ends, weighting each by its
-//! reach. The client never re-integrates a ray: the reach is the authority's.
+//! the encoder refuses a field whose rays' strengths are not `S·f_k` under its descriptor to the bit.
+//! A ray's direction is its stratum about the field's axis, placed by the field's roll — the turn
+//! about the axis from the shape's own lateral axis ([`ConeShape::lateral_axis`]) to the one the
+//! throw used, which the record's hull frame and the world's `+Y` decide. The encoder fits the roll
+//! to the record's ray ends, weighting each by its reach. The client never re-integrates a ray: the
+//! reach is the authority's.
 //!
 //! # Disclosure
 //!
@@ -66,39 +69,10 @@
 //!
 //! # Encoded sizes
 //!
-//! MEASURED with the serializer Lightyear 0.30 sends messages with (postcard), N = 32 rays per spall
-//! cone and 64 per burst field, over every scenario as recorded at `98a55bd51`, by that tree's
-//! `encoded_sizes` (retired since). Total is the victim's message, fields its spall cones alone, burst the
-//! record's burst with its field:
-//!
-//! | scenario | total B | shooter B | fields B | cones | rays | hits | B per cone | burst B |
-//! |---|---|---|---|---|---|---|---|---|
-//! | s1_through_crew | 860 | 804 | 497 | 2 | 64 | 50 | 248 | – |
-//! | s2_stopped_mantlet | 217 | 141 | 0 | 0 | 0 | 0 | – | – |
-//! | s3_ricochet | 226 | 150 | 0 | 0 | 0 | 0 | – | – |
-//! | s4_spaced_then_stopped | 595 | 519 | 241 | 3 | 96 | 0 | 80 | – |
-//! | s5_oblique_through | 553 | 481 | 283 | 1 | 32 | 32 | 283 | – |
-//! | s6_overpen | 912 | 836 | 547 | 7 | 224 | 0 | 78 | – |
-//! | s7_engine_shadow | 514 | 442 | 252 | 1 | 32 | 23 | 252 | – |
-//! | s8a_mg_ricochet | 224 | 148 | 0 | 0 | 0 | 0 | – | – |
-//! | s8b_mg_stopped | 215 | 139 | 0 | 0 | 0 | 0 | – | – |
-//! | s9_breech_and_loader | 744 | 688 | 385 | 1 | 32 | 57 | 385 | – |
-//! | s10_gun_barrel_struck | 605 | 533 | 373 | 2 | 64 | 32 | 186 | – |
-//! | s11_mg_barrel_struck | 218 | 145 | 0 | 0 | 0 | 0 | – | – |
-//! | s12_apcr_through_crew | 860 | 804 | 496 | 2 | 64 | 50 | 248 | – |
-//! | s13_ring_through_crew | 1148 | 1104 | 497 | 2 | 64 | 50 | 248 | 226 |
-//! | s15_unarmed_overpen | 912 | 836 | 547 | 7 | 224 | 0 | 78 | – |
-//! | s16_side_burst | 1185 | 1117 | 471 | 4 | 128 | 20 | 117 | 312 |
-//!
-//! The DERIVED estimate `41 + 2 + 2N` per cone (107 B at N = 32) counts a cone's metadata, its
-//! field descriptor's law byte and `f32` ratio among it, and its reaches; a cone that reaches no
-//! component measures 78–80 B on average per scenario (a reach under 128 mm takes one varint
-//! byte, one of 16.4 m or more three). Each hit adds about three bytes (ray skip, volume, dose
-//! palette index, a varint each) and each distinct dose four. Under the ball every direction is
-//! thrown at its own strength, so nearly every hit's dose is distinct. MEASURED: s12's two cones
-//! total 496 B and its message without a burst is 860 B. A burst's field at its 64 directions
-//! is 226 B in s13 and 312 B in s16, which bursts beside the transmission. The largest recorded
-//! message is s16's 1185 B. The library has no at-rest burst.
+//! DERIVED for the serializer Lightyear sends messages with (postcard, whose integers are varints):
+//! an exit is 10 to 12 B, its face's index 1, its time after the exit before it 1 or 2, its place from
+//! that exit's 3 to 5 and its energy 4; a face is 8 B; a burst's field about 145 B and up, two for
+//! each of its 64 directions; a dose's arrival 3.
 
 use std::collections::BTreeMap;
 
@@ -107,9 +81,9 @@ use serde::{Deserialize, Serialize};
 
 use super::recorder::RecordedShot;
 use super::{
-    BoxDose, Burst, ComponentState, Consequence, ConsequenceState, Fragment, FragmentHit, Impact,
+    BoxDose, Burst, BurstField, ComponentState, Consequence, ConsequenceState, Fragment, Impact,
     PathPoint, PenetrationReport, Plate, PlateClass, Projectile, Ricochet, Role, RoundEnd,
-    ShotVerdict, SpallCone, Stance,
+    ShotVerdict, SpallExit, Stance,
 };
 use crate::bake::TankGeometry;
 use crate::ballistics::box_classes::BoxClasses;
@@ -157,7 +131,7 @@ pub(crate) fn end_bound(reach: f32) -> f32 {
     0.000_87 + 0.000_5 + reach * RAY_DIRECTION_BOUND + 0.000_01
 }
 
-/// The reach marking a ray whose reach is in the cone's overflow list.
+/// The reach marking a ray whose reach is in the field's overflow list.
 const REACH_OVERFLOW: u16 = u16::MAX;
 
 /// Why a record could not be put on the wire, or a message could not be read back.
@@ -344,7 +318,7 @@ impl VehicleWords {
     }
 }
 
-/// The fields the vocabulary's fingerprint spreads its cone shape under ([`fold_cone`]): probes of
+/// The fields the vocabulary's fingerprint spreads its shape under ([`fold_shape`]): probes of
 /// each law's weights, the hemisphere, a 30° cone, the ball below a ratio of 1 and a ring. Probe
 /// data, not any substance's or round's.
 const FINGERPRINT_FIELDS: [FieldDescriptor; 4] = [
@@ -354,11 +328,11 @@ const FINGERPRINT_FIELDS: [FieldDescriptor; 4] = [
     FieldDescriptor::ring(0.5, 0.2),
 ];
 
-/// `hash` folded with what a decoder rebuilds a cone's rays from besides the cone's own descriptor:
-/// every law's id and name, the ball's exponent `exponent`, the shape's direction count and
-/// azimuths, and the shape's strata under each of [`FINGERPRINT_FIELDS`]. Two ends that would
-/// rebuild different rays from one descriptor fold differently.
-fn fold_cone(mut hash: u64, cone: &ConeShape, exponent: u32) -> u64 {
+/// `hash` folded with what a decoder reads a field's descriptor by: every law's id and name, the
+/// ball's exponent `exponent`, the direction count and azimuths of `shape`, and its strata under each
+/// of [`FINGERPRINT_FIELDS`]. Two ends that would rebuild different rays, or draw a different cone,
+/// from one descriptor fold differently.
+fn fold_shape(mut hash: u64, shape: &ConeShape, exponent: u32) -> u64 {
     for (id, name) in FieldLaw::NAMES.iter().enumerate() {
         hash = fingerprint_field(hash, b"field_law", &[id as u8]);
         hash = fingerprint_field(hash, b"field_law_name", name.as_bytes());
@@ -366,10 +340,10 @@ fn fold_cone(mut hash: u64, cone: &ConeShape, exponent: u32) -> u64 {
     hash = fingerprint_field(hash, b"ball_exponent", &exponent.to_le_bytes());
     hash = fingerprint_field(
         hash,
-        b"cone_directions",
-        &(cone.directions_count() as u64).to_le_bytes(),
+        b"directions",
+        &(shape.directions_count() as u64).to_le_bytes(),
     );
-    for (cos, sin) in cone.azimuths() {
+    for (cos, sin) in shape.azimuths() {
         let bytes: Vec<u8> = [cos, sin]
             .iter()
             .flat_map(|value| value.to_bits().to_le_bytes())
@@ -379,7 +353,7 @@ fn fold_cone(mut hash: u64, cone: &ConeShape, exponent: u32) -> u64 {
     for field in FINGERPRINT_FIELDS {
         // A probe lies in its law's domain, so a refusal is a broken law or an exponent the ball's
         // sphere does not take: it is folded, not skipped, and no end that spreads it folds alike.
-        hash = match cone.spread_under(field, exponent) {
+        hash = match shape.spread_under(field, exponent) {
             Ok(spread) => {
                 let mut hash = fingerprint_field(
                     hash,
@@ -401,8 +375,7 @@ fn fold_cone(mut hash: u64, cone: &ConeShape, exponent: u32) -> u64 {
     hash
 }
 
-/// Every name a pen cam record can hold, by index, and the shapes its rays were thrown in: the
-/// cone shape and the burst fields'.
+/// Every name a pen cam record can hold, by index, and the shape a burst's rays are thrown in.
 #[derive(Resource, Clone, Debug)]
 pub(crate) struct ShotVocabulary {
     /// Name-sorted.
@@ -411,19 +384,16 @@ pub(crate) struct ShotVocabulary {
     weapons: Vec<String>,
     /// The round registry's keys, in key order.
     rounds: Vec<String>,
-    cone: ConeShape,
     burst: BurstFields,
     fingerprint: u64,
 }
 
 impl ShotVocabulary {
     /// The vocabulary of `vehicles` — each the name data calls it by ([`crate::kind::KindId`]), its sim
-    /// artifact and its spec —, the registry `rounds`, the cone shape `cone` and the burst fields
-    /// `burst`.
+    /// artifact and its spec —, the registry `rounds` and the burst fields `burst`.
     pub(crate) fn new<'a>(
         vehicles: impl IntoIterator<Item = (String, &'a TankGeometry, &'a TankSpec)>,
         rounds: &RoundRegistry,
-        cone: &ConeShape,
         burst: &BurstFields,
     ) -> Self {
         let mut weapons = Vec::new();
@@ -439,7 +409,6 @@ impl ShotVocabulary {
             vehicles: words,
             weapons,
             rounds: rounds.keys().map(str::to_owned).collect(),
-            cone: cone.clone(),
             burst: burst.clone(),
             fingerprint: 0,
         };
@@ -455,7 +424,7 @@ impl ShotVocabulary {
 
     /// Every name and value the decode reads, in order, each labelled.
     fn fold(&self) -> u64 {
-        let mut hash = fnv1a_64(FNV_OFFSET_BASIS, b"overmatch-shot-vocabulary-v2\0");
+        let mut hash = fnv1a_64(FNV_OFFSET_BASIS, b"overmatch-shot-vocabulary-v3\0");
         for vehicle in &self.vehicles {
             hash = fingerprint_field(hash, b"vehicle", vehicle.name.as_bytes());
             for servo in &vehicle.servos {
@@ -495,12 +464,7 @@ impl ShotVocabulary {
         for round in &self.rounds {
             hash = fingerprint_field(hash, b"round", round.as_bytes());
         }
-        hash = fold_cone(hash, &self.cone, BALL_EXPONENT);
-        fold_cone(
-            fingerprint_field(hash, b"burst_shape", &[]),
-            self.burst.shape(),
-            BALL_EXPONENT,
-        )
+        fold_shape(hash, self.burst.shape(), BALL_EXPONENT)
     }
 
     fn vehicle(&self, name: &str) -> Result<u16, CodecError> {
@@ -562,6 +526,21 @@ impl Mm {
 
     fn of_vec(point: Vec3) -> Result<Self, CodecError> {
         Self::of(point.to_array())
+    }
+
+    /// The step from `other` to this point; `None` where it leaves `i32`.
+    fn since(self, other: Self) -> Option<Self> {
+        self.stepped(other, i32::checked_sub)
+    }
+
+    /// The point `step` on from this one; `None` where it leaves `i32`.
+    fn past(self, step: Self) -> Option<Self> {
+        self.stepped(step, i32::checked_add)
+    }
+
+    fn stepped(self, by: Self, how: impl Fn(i32, i32) -> Option<i32>) -> Option<Self> {
+        let [x, y, z] = std::array::from_fn(|axis| how(self.0[axis], by.0[axis]));
+        Some(Self([x?, y?, z?]))
     }
 
     fn point(self) -> [f32; 3] {
@@ -766,7 +745,7 @@ struct Record {
     plates: Vec<WirePlate>,
     bounces: Vec<WireBounce>,
     path: Vec<(i32, Mm)>,
-    cones: Vec<WireCone>,
+    spall: WireSpall,
     burst: Option<WireBurst>,
     end: WireEnd,
     doses: Vec<WireDose>,
@@ -803,13 +782,30 @@ struct WireBounce {
     outgoing: Oct,
 }
 
-/// One spall cone: its metadata, each ray's reach and each ray's hits. The ray count is the
-/// reaches' count, the vocabulary's cone shape's; each ray's direction and strength are rebuilt
-/// from the shape spread by `field`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-struct WireCone {
+/// What the round's lines threw into the air.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+struct WireSpall {
+    /// The axis and ratio of each distinct face left, in first-use order.
+    faces: Vec<(Oct, f32)>,
+    exits: Vec<WireExit>,
+}
+
+/// One exit, its time and place told from the exit before it: from contact at the hull's origin for
+/// the first.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+struct WireExit {
+    /// Its place in the spall's faces.
+    face: u16,
     t: i32,
     origin: Mm,
+    energy: f32,
+}
+
+/// The field of a burst, thrown where and when it burst: the ray count is the reaches' count, the
+/// vocabulary's burst shape's; each ray's direction and strength are rebuilt from the shape spread
+/// by `field`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct WireField {
     axis: Oct,
     /// The turn about the axis from the shape's lateral axis to the throw's.
     roll: Turn,
@@ -818,14 +814,10 @@ struct WireCone {
     /// Each ray's reach in stratum order, mm; [`REACH_OVERFLOW`] takes the next of `overflow`.
     reaches: Vec<u16>,
     overflow: Vec<u32>,
-    /// Each distinct hit dose, in first-use order.
-    doses: Vec<f32>,
-    /// Every hit, rays in order, a ray's hits in flight order.
-    hits: Vec<WireHit>,
 }
 
 /// A burst: when and where, the carried and the greatest sideways speed, the nose piece's mass, and
-/// its field, a cone in the vocabulary's burst shape, the ring's.
+/// its field.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct WireBurst {
     t: i32,
@@ -833,16 +825,7 @@ struct WireBurst {
     speed_mps: f32,
     sideways_mps: f32,
     nose_kg: f32,
-    field: Option<WireCone>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-struct WireHit {
-    /// Rays after the previous hit's (after ray 0, for the first).
-    skip: u16,
-    volume: u16,
-    /// Its place in the cone's doses.
-    dose: u16,
+    field: Option<WireField>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -864,6 +847,8 @@ struct WireDose {
     /// what the pool held at the shot less `taken` gives them.
     shown_taken: Option<u32>,
     entered: Option<Mm>,
+    /// When the first debris reached it, as in `BoxDose`.
+    field_at: Option<i32>,
     /// When the shot emptied it, and what that cost.
     emptied: Option<(i32, ConsequenceState)>,
 }
@@ -932,8 +917,8 @@ pub(crate) struct BuiltExplanation {
 
 impl BuiltExplanation {
     /// The explanation of `recorded` against `vocabulary`. Refused for a record no match produced
-    /// (no shot identity or no struck life), a synthetic one, or one holding a name or a cone the
-    /// vocabulary does not.
+    /// (no shot identity or no struck life), a synthetic one, or one holding a name or a burst's
+    /// field the vocabulary does not.
     pub(crate) fn build(
         vocabulary: &ShotVocabulary,
         recorded: &RecordedShot,
@@ -1126,11 +1111,7 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
         .iter()
         .map(|node| Ok((micros(node.t)?, Mm::of(node.point)?)))
         .collect::<Result<_, CodecError>>()?;
-    let cones = report
-        .spall
-        .iter()
-        .map(|cone| encode_cone(&vocabulary.cone, vehicle, cone))
-        .collect::<Result<_, _>>()?;
+    let spall = encode_spall(&report.spall)?;
     let burst = report
         .burst
         .as_ref()
@@ -1147,7 +1128,7 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
                     .map(|field| {
                         super::check_burst_field(field.field)
                             .map_err(|why| CodecError::Malformed(why.into()))?;
-                        encode_cone(vocabulary.burst.shape(), vehicle, field)
+                        encode_field(vocabulary.burst.shape(), burst.point, field)
                     })
                     .transpose()?,
             })
@@ -1222,7 +1203,7 @@ fn encode(vocabulary: &ShotVocabulary, report: &PenetrationReport) -> Result<Rec
         plates,
         bounces,
         path,
-        cones,
+        spall,
         burst,
         end,
         doses,
@@ -1258,18 +1239,45 @@ fn encode_dose(
         taken: dose.taken,
         shown_taken: dose.shown_taken,
         entered: dose.entered.map(Mm::of).transpose()?,
+        field_at: dose.field_at.map(micros).transpose()?,
         emptied,
     })
 }
 
-/// The roll (rad) about `axis` that places the cone's strata nearest its ray ends: the turn from
-/// the shape's lateral axis to the throw's, each ray weighted by its reach.
-fn fitted_roll(spread: &Spread, axis: Vec3, cone: &SpallCone) -> f32 {
+/// `exits` on the wire, each told from the one before it.
+fn encode_spall(exits: &[SpallExit]) -> Result<WireSpall, CodecError> {
+    let mut spall = WireSpall::default();
+    let mut before = (0, Mm([0; 3]));
+    for exit in exits {
+        let (axis, ratio) = (Oct::of(exit.axis)?, exit.ratio);
+        let known = (spall.faces.iter())
+            .position(|(known, other)| *known == axis && other.to_bits() == ratio.to_bits());
+        let face = known.unwrap_or_else(|| {
+            spall.faces.push((axis, ratio));
+            spall.faces.len() - 1
+        });
+        let (t, origin) = (micros(exit.t)?, Mm::of(exit.origin)?);
+        let Some((since, from)) = t.checked_sub(before.0).zip(origin.since(before.1)) else {
+            return refuse("two exits lie farther apart than the wire tells");
+        };
+        spall.exits.push(WireExit {
+            face: index_u16(face, "face")?,
+            t: since,
+            origin: from,
+            energy: exit.energy,
+        });
+        before = (t, origin);
+    }
+    Ok(spall)
+}
+
+/// The roll (rad) about `axis` that places a burst's strata nearest its ray ends, thrown from
+/// `origin`: the turn from the shape's lateral axis to the throw's, each ray weighted by its reach.
+fn fitted_roll(spread: &Spread, axis: Vec3, origin: Vec3, field: &BurstField) -> f32 {
     let x = ConeShape::lateral_axis(axis);
     let y = axis.cross(x);
-    let origin = Vec3::from(cone.origin);
     let (mut sine, mut cosine) = (0.0f64, 0.0f64);
-    for (fragment, [_, l0, l1, _]) in cone.fragments.iter().zip(spread.strata()) {
+    for (fragment, [_, l0, l1, _]) in field.fragments.iter().zip(spread.strata()) {
         let span = Vec3::from(fragment.end) - origin;
         let (a, b) = (span.dot(x) as f64, span.dot(y) as f64);
         let (l0, l1) = (l0 as f64, l1 as f64);
@@ -1279,41 +1287,35 @@ fn fitted_roll(spread: &Spread, axis: Vec3, cone: &SpallCone) -> f32 {
     sine.atan2(cosine) as f32
 }
 
-/// `cone` on the wire, its rays thrown in `shape`; refused where its rays are not `shape`'s under
-/// its field.
-fn encode_cone(
+/// `field` on the wire, its rays thrown from `point` in `shape`; refused where its rays are not
+/// `shape`'s under its field.
+fn encode_field(
     shape: &ConeShape,
-    vehicle: &VehicleWords,
-    cone: &SpallCone,
-) -> Result<WireCone, CodecError> {
-    let spread = match shape.spread(cone.field) {
+    point: [f32; 3],
+    field: &BurstField,
+) -> Result<WireField, CodecError> {
+    let spread = match shape.spread(field.field) {
         Ok(spread) => spread,
-        Err(error) => return refuse(format!("a cone's field is outside its law: {error}")),
+        Err(error) => return refuse(format!("a burst's field is outside its law: {error}")),
     };
-    if cone.fragments.len() != spread.directions_count()
-        || cone.half_angle_deg != cone.field.half_angle().to_degrees()
-    {
+    if field.fragments.len() != spread.directions_count() {
         return refuse(format!(
-            "a cone of {} rays at {}° is not the vocabulary's shape under its field {:?}",
-            cone.fragments.len(),
-            cone.half_angle_deg,
-            cone.field
+            "a field of {} rays is not the vocabulary's shape under {:?}",
+            field.fragments.len(),
+            field.field
         ));
     }
-    for (fragment, [.., weight]) in cone.fragments.iter().zip(spread.strata()) {
-        if fragment.strength.to_bits() != (cone.strength * weight).to_bits() {
-            return refuse("a ray's strength is not its weight under the cone's field times S");
+    for (fragment, [.., weight]) in field.fragments.iter().zip(spread.strata()) {
+        if fragment.strength.to_bits() != (field.strength * weight).to_bits() {
+            return refuse("a ray's strength is not its weight under the field's law times S");
         }
     }
-    let axis = Oct::of(cone.axis)?;
-    let roll = Turn::of_radians(fitted_roll(&spread, axis.direction(), cone))?;
-    let origin = Vec3::from(cone.origin);
-    let mut reaches = Vec::with_capacity(cone.fragments.len());
+    let axis = Oct::of(field.axis)?;
+    let origin = Vec3::from(point);
+    let roll = Turn::of_radians(fitted_roll(&spread, axis.direction(), origin, field))?;
+    let mut reaches = Vec::with_capacity(field.fragments.len());
     let mut overflow = Vec::new();
-    let mut doses: Vec<f32> = Vec::new();
-    let mut hits = Vec::new();
-    let mut previous = 0;
-    for (ray, fragment) in cone.fragments.iter().enumerate() {
+    for fragment in &field.fragments {
         let reach = (Vec3::from(fragment.end) - origin).length();
         let reach_mm = (reach as f64 * 1000.0).round();
         if !(0.0..=u32::MAX as f64).contains(&reach_mm) {
@@ -1326,36 +1328,14 @@ fn encode_cone(
                 overflow.push(reach_mm as u32);
             }
         }
-        for hit in &fragment.hits {
-            let dose = match doses
-                .iter()
-                .position(|known| known.to_bits() == hit.damage.to_bits())
-            {
-                Some(at) => at,
-                None => {
-                    doses.push(hit.damage);
-                    doses.len() - 1
-                }
-            };
-            hits.push(WireHit {
-                skip: index_u16(ray - previous, "ray")?,
-                volume: vehicle.component(&hit.volume)?,
-                dose: index_u16(dose, "dose")?,
-            });
-            previous = ray;
-        }
     }
-    Ok(WireCone {
-        t: micros(cone.t)?,
-        origin: Mm::of(cone.origin)?,
+    Ok(WireField {
         axis,
         roll,
-        field: cone.field,
-        strength: cone.strength,
+        field: field.field,
+        strength: field.strength,
         reaches,
         overflow,
-        doses,
-        hits,
     })
 }
 
@@ -1376,16 +1356,11 @@ fn finite(record: &Record) -> Result<(), CodecError> {
             .iter()
             .flat_map(|plate| [plate.chord_mm, plate.cost_mm]),
     )
+    .chain(record.spall.faces.iter().map(|&(_, ratio)| ratio))
+    .chain(record.spall.exits.iter().map(|exit| exit.energy))
     .chain(
-        record
-            .cones
-            .iter()
-            .chain(record.burst.iter().filter_map(|burst| burst.field.as_ref()))
-            .flat_map(|cone| {
-                [cone.field.ratio, cone.strength]
-                    .into_iter()
-                    .chain(cone.doses.iter().copied())
-            }),
+        (record.burst.iter().filter_map(|burst| burst.field.as_ref()))
+            .flat_map(|field| [field.field.ratio, field.strength]),
     )
     .chain(
         record
@@ -1475,11 +1450,7 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
             })
         })
         .collect::<Result<_, CodecError>>()?;
-    let spall = record
-        .cones
-        .iter()
-        .map(|cone| decode_cone(&vocabulary.cone, vehicle, cone))
-        .collect::<Result<_, _>>()?;
+    let spall = decode_spall(&record.spall)?;
     let burst = record
         .burst
         .as_ref()
@@ -1496,7 +1467,7 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
                     .map(|field| {
                         super::check_burst_field(field.field)
                             .map_err(|why| CodecError::Malformed(why.into()))?;
-                        decode_cone(vocabulary.burst.shape(), vehicle, field)
+                        decode_field(vocabulary.burst.shape(), burst.point, field)
                     })
                     .transpose()?,
             })
@@ -1522,6 +1493,7 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
             taken: dose.taken,
             shown_taken: dose.shown_taken,
             entered: dose.entered.map(Mm::point),
+            field_at: dose.field_at.map(seconds),
         });
         if let Some((t, state)) = dose.emptied {
             consequences.push(Consequence {
@@ -1592,33 +1564,50 @@ fn decode(vocabulary: &ShotVocabulary, record: &Record) -> Result<PenetrationRep
     Ok(report)
 }
 
-/// `cone` off the wire, its rays rebuilt from `shape` spread by its field.
-fn decode_cone(
-    shape: &ConeShape,
-    vehicle: &VehicleWords,
-    cone: &WireCone,
-) -> Result<SpallCone, CodecError> {
-    let spread = match shape.spread(cone.field) {
+/// `spall` off the wire.
+fn decode_spall(spall: &WireSpall) -> Result<Vec<SpallExit>, CodecError> {
+    let mut before = (0i32, Mm([0; 3]));
+    (spall.exits.iter())
+        .map(|exit| {
+            let Some(&(axis, ratio)) = spall.faces.get(exit.face as usize) else {
+                return refuse("an exit's face is past the spall's faces");
+            };
+            let Some(at) = before.0.checked_add(exit.t).zip(before.1.past(exit.origin)) else {
+                return refuse("an exit lies past the wire's range");
+            };
+            before = at;
+            Ok(SpallExit {
+                t: seconds(at.0),
+                origin: at.1.point(),
+                axis: axis.direction().to_array(),
+                ratio,
+                energy: exit.energy,
+            })
+        })
+        .collect()
+}
+
+/// `field` off the wire, thrown from `point`, its rays rebuilt from `shape` spread by its law.
+fn decode_field(shape: &ConeShape, point: Mm, field: &WireField) -> Result<BurstField, CodecError> {
+    let spread = match shape.spread(field.field) {
         Ok(spread) => spread,
-        Err(error) => return refuse(format!("a cone's field is outside its law: {error}")),
+        Err(error) => return refuse(format!("a burst's field is outside its law: {error}")),
     };
-    if cone.reaches.len() != spread.directions_count() {
-        return refuse("the cone's ray count is not the vocabulary's shape");
+    if field.reaches.len() != spread.directions_count() {
+        return refuse("the field's ray count is not the vocabulary's shape");
     }
-    let axis = cone.axis.direction();
+    let axis = field.axis.direction();
     let Ok(dir) = Dir3::new(axis) else {
-        return refuse("the cone has no axis");
+        return refuse("the field has no axis");
     };
-    let (sin, cos) = cone.roll.radians().sin_cos();
+    let (sin, cos) = field.roll.radians().sin_cos();
     let x = ConeShape::lateral_axis(axis);
     let lateral = x * cos + axis.cross(x) * sin;
-    let origin = Vec3::from(cone.origin.point());
-    let mut overflow = cone.overflow.iter();
-    let mut fragments = Vec::with_capacity(cone.reaches.len());
-    for (&reach, (direction, profile)) in cone
-        .reaches
-        .iter()
-        .zip(spread.directions_about(dir, lateral))
+    let origin = Vec3::from(point.point());
+    let mut overflow = field.overflow.iter();
+    let mut fragments = Vec::with_capacity(field.reaches.len());
+    for (&reach, (direction, profile)) in
+        (field.reaches.iter()).zip(spread.directions_about(dir, lateral))
     {
         let mm = if reach == REACH_OVERFLOW {
             *overflow
@@ -1630,32 +1619,13 @@ fn decode_cone(
         let reach = (mm as f64 / 1000.0) as f32;
         fragments.push(Fragment {
             end: (origin + Vec3::from(direction) * reach).to_array(),
-            strength: cone.strength * profile,
-            hits: Vec::new(),
+            strength: field.strength * profile,
         });
     }
-    let mut ray = 0;
-    for hit in &cone.hits {
-        ray += hit.skip as usize;
-        let Some(fragment) = fragments.get_mut(ray) else {
-            return refuse("a hit past the cone's last ray");
-        };
-        let (name, ..) = vehicle.component_at(hit.volume)?;
-        let Some(&damage) = cone.doses.get(hit.dose as usize) else {
-            return refuse("a hit's dose is past the cone's doses");
-        };
-        fragment.hits.push(FragmentHit {
-            volume: name.to_owned(),
-            damage,
-        });
-    }
-    Ok(SpallCone {
-        t: seconds(cone.t),
-        origin: origin.to_array(),
+    Ok(BurstField {
         axis: axis.to_array(),
-        field: cone.field,
-        half_angle_deg: cone.field.half_angle().to_degrees(),
-        strength: cone.strength,
+        field: field.field,
+        strength: field.strength,
         fragments,
     })
 }

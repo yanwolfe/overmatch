@@ -1,33 +1,32 @@
 //! What the corner draws for one record, read off it and the tank asset's component shapes: the
 //! line as an arc-length polyline, the crossings, the bounces, the stop or the point the round left
-//! the tank, each field's directions and reach (a spall cone's or a burst's), and each component's
-//! dose and the moment the picture reaches it. Positions are in the record's frame (hull-local,
+//! the tank, the fields it threw (its exits' debris folded into a few cones, [`folded`], and a
+//! burst's) with their reach, and each component's dose and the moment the picture reaches it. Positions are in the record's frame (hull-local,
 //! metres).
 //!
 //! Whether the round stopped, where it left the tank and where the line entered a component are the
 //! record's own facts; nothing here re-derives them from geometry. A component's shape, and the
-//! whole tank's bounds, serve only framing, never timing. Four things are derived rather than
+//! whole tank's bounds, serve only framing, never timing. Three things are derived rather than
 //! read, and are labelled where they are made: the line's remaining capability, `(v/v₀)²` from the
-//! path's times (the record carries no capability), the moment a component is reached (the
-//! earliest of the line's recorded entry and each dosing field's front arriving; a synthetic clip
-//! that names neither is reached at contact), each field front's speed ([`Cone::speed`]; the
-//! record holds no fragment speed), and how far a direction no hard body of the struck tank stops
-//! is drawn ([`drawn_reach`]). Every time here is the record's own (s); the corner plays it at
+//! path's times (the record carries no capability), each field front's speed ([`Cone::speed`]; the
+//! record holds no fragment speed), and how far a field is drawn ([`drawn_reach`]). A component is
+//! reached at the earlier of the line's recorded entry and the debris's recorded arrival; a
+//! synthetic clip that names neither reaches it at contact. Every time here is the record's own (s); the corner plays it at
 //! a fixed slowdown (`super::timeline::REPLAY_SLOWDOWN`).
 
 use bevy::prelude::*;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::picture::{
-    self, Lay, PictureJobs, Pictures, RecordAtlas, ViewPictures, pictured_fields,
-};
+use super::picture::{self, Lay, PICTURE_FIELDS, PictureJobs, Pictures, RecordAtlas, ViewPictures};
 use super::potency::Potency;
 use super::timeline::CornerKind;
-use crate::ballistics::spall_cone::{self, FieldDescriptor};
+use crate::ballistics::spall_cone::{self, ConeShape, FieldDescriptor};
 use crate::damage_cam::shapes::{HardBodies, TankShapes};
 use crate::damage_cam::{
-    ConsequenceState, PenetrationReport, PlateClass, Role, RoundEnd, ShotVerdict, SpallCone,
+    BurstField, ConsequenceState, MERGED_M, PenetrationReport, PlateClass, Role, RoundEnd,
+    ShotVerdict, SpallExit, debris_speed,
 };
 
 /// Resolution: two arc lengths this close (m) name the same line point: a node's arc against
@@ -35,6 +34,12 @@ use crate::damage_cam::{
 /// so their rounding is under 1e-5 m; nodes are at least 1e-6 m apart ([`polyline`] merges closer
 /// ones) and a leg shorter than this is never one a tracer flies.
 pub const LEG_EPS_M: f32 = 1.0e-4;
+
+/// Resolution: the directions a drawn cone's reach is sampled along, its strata: enough that its
+/// longest reach and its picture's pitch are read all over its support. Its law is drawn through a
+/// window one stratum wide (`fields::law_lane`), its doses are the record's.
+pub(super) const CONE_STRATA: usize = 32;
+
 /// The record, prepared for drawing.
 pub struct Plan {
     /// The frame a view draws the plan in.
@@ -64,8 +69,8 @@ pub struct Plan {
     pub bounces: Vec<Bounce>,
     /// Where the round came to rest, inside armour or a component, if the record has it rest.
     pub stop: Option<Vec3>,
-    /// Every field the record threw, in [`PenetrationReport::fields`]' order: its spall cones,
-    /// then its burst's.
+    /// The fields drawn, [`PICTURE_FIELDS`] at most: the cones its exits' debris folds into
+    /// ([`folded`]), then its burst's.
     pub cones: Vec<Cone>,
     /// The round's burst, where the record has one.
     pub burst: Option<BurstPlan>,
@@ -222,18 +227,6 @@ impl Polyline {
         }
     }
 
-    /// The game's damage-model view: the path node nearest the recorded event time. A folded
-    /// path can put a later node nearer the field's origin in space; it belongs to another moment.
-    pub fn nearest_node_at(&self, t: f32) -> usize {
-        (0..self.times.len())
-            .min_by(|&a, &b| {
-                (self.times[a] - t)
-                    .abs()
-                    .total_cmp(&(self.times[b] - t).abs())
-            })
-            .expect("a field is thrown on a recorded path with timed nodes")
-    }
-
     /// The arc length of the point on the line nearest `p`.
     pub fn arc_of(&self, p: Vec3) -> f32 {
         let mut best = (f32::INFINITY, 0.0);
@@ -276,23 +269,21 @@ pub struct Bounce {
 pub struct Thrown {
     /// The line's arc length at its origin.
     pub arc: f32,
-    /// The record time (s) it was thrown ([`SpallCone::t`]).
+    /// The record time (s) it was thrown.
     pub t: f32,
     /// Its front's speed (m/s of record): [`Cone::speed`].
     pub speed: f32,
 }
 
-/// One field as the record marched it: a spall cone, or a burst's field
-/// ([`PenetrationReport::fields`]).
+/// One field as it is drawn: a cone of the exits' debris ([`folded`]), or a burst's field.
 #[derive(Clone)]
 pub struct Cone {
     pub origin: Vec3,
     pub axis: Vec3,
-    /// The field's law and ratio ([`SpallCone::field`]): its support, and its strength along every
+    /// The field's law and ratio: its support, and its strength along every
     /// direction as the shader evaluates it (`fields::law`).
     pub field: FieldDescriptor,
-    /// `N`, the strata the record threw it in: one direction each, those that never left its
-    /// origin included.
+    /// `N`, the strata its directions sample it in, those that never left its origin included.
     pub strata: usize,
     /// The strength `S` in HP points: the record's strength (J) times its mechanism's unit
     /// (`spall_cone::FieldUnit`), converted once here as the sim converts each of its doses, so
@@ -302,10 +293,9 @@ pub struct Cone {
     pub arc: f32,
     /// The record time (s) it was thrown.
     pub t: f32,
-    /// Its front's speed (m/s of record), the same in every direction: a spall cone's is the
-    /// round's exit speed off the plate that threw it (the record's speed on the path leg leaving
-    /// the node where that crossing ends, [`Plan::new`]), a burst's field's the burst's sideways
-    /// speed ([`crate::damage_cam::Burst`]). DERIVED stand-ins: the record holds no fragment speed.
+    /// Its front's speed (m/s of record), the same in every direction: a spall cone's
+    /// [`debris_speed`], a burst's field's the burst's sideways speed
+    /// ([`crate::damage_cam::Burst`]). DERIVED stand-ins: the record holds no fragment speed.
     /// A front with no finite positive speed (a leg with no time span) is whole once thrown.
     pub speed: f32,
     pub rays: Vec<Ray>,
@@ -417,9 +407,10 @@ pub struct BoxPlan {
     /// ([`crate::damage_cam::BoxDose::shown_lost`]): none while its pool keeps the dose
     /// short of a whole point.
     pub lost_hp: u32,
-    /// When the picture reaches it: the earliest, in record time, of the line entering it where the
-    /// record has it enter and each dosing field's front arriving ([`Reach::Cone`]), the line first
-    /// on a tie; a synthetic clip that names neither reaches it at the contact.
+    /// When the picture reaches it: the earlier, in record time, of the line entering it where the
+    /// record has it enter and the first debris to dose it arriving
+    /// ([`crate::damage_cam::BoxDose::field_at`]), the line first on a tie; a synthetic clip that
+    /// names neither reaches it at the contact.
     pub reached_at: Option<Reach>,
     /// Lost before the shot (no hit points left at it), or lost or cooked off by it.
     pub lost: bool,
@@ -427,15 +418,10 @@ pub struct BoxPlan {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reach {
+    /// The line, at this arc length.
     Line(f32),
-    /// Cone `cone`, by the time its front has run `distance` (m) from its origin: the reach of the
-    /// shortest of its directions that dosed the component. The record holds no point where a
-    /// direction met the component, only where it ended, so this is the latest the front can have
-    /// reached it.
-    Cone {
-        cone: usize,
-        distance: f32,
-    },
+    /// A field, at this record time (s).
+    Field(f32),
 }
 
 impl BoxPlan {
@@ -533,21 +519,37 @@ impl Plan {
             .collect();
         let potency = Potency::of_tank(shapes);
         let drawing = shapes.hard().map(|bodies| &**bodies).zip(potency);
-        // The game's damage-model field uses the leg leaving its event's node in time.
-        // Its disc-mean origin can stand off that node; on a reflected path a later node can
-        // be closer in space without belonging to this exit.
-        let spall = report.spall.iter().map(|c| {
-            let node = line.nearest_node_at(c.t);
-            let exit = line.leg_speed(node + 1).unwrap_or(0.0);
-            cone(c, &line, exit, units.0, drawing)
-        });
-        let burst_unit = units.1;
-        let burst_field = report.burst.iter().filter_map(|b| {
-            b.field
-                .as_ref()
-                .map(|c| cone(c, &line, b.sideways_mps, burst_unit, drawing))
-        });
-        let cones: Vec<Cone> = spall.chain(burst_field).collect();
+        let burst_field = (report.burst.iter())
+            .filter_map(|burst| Some((burst, burst.field.as_ref()?)))
+            .map(|(burst, field)| {
+                let thrown = Thrown {
+                    arc: line.arc_of(Vec3::from(burst.point)),
+                    t: burst.t,
+                    speed: burst.sideways_mps,
+                };
+                drawn_burst(field, Vec3::from(burst.point), thrown, units.1, drawing)
+            });
+        let burst_fields = report.burst.iter().filter(|burst| burst.field.is_some());
+        let spall = folded(
+            &report.spall,
+            calibre,
+            PICTURE_FIELDS - burst_fields.count(),
+            |a, b| drawing.is_some_and(|(bodies, _)| a_wall_parts(bodies, a, b)),
+        );
+        let burst_index = spall.len();
+        // A cone's front runs at the speed of the leg leaving its own event's node in time: on a
+        // reflected path another leg can lie closer in space without belonging to its exit.
+        let cones: Vec<Cone> = (spall.iter())
+            .map(|exit| {
+                let thrown = Thrown {
+                    arc: line.arc_of(Vec3::from(exit.origin)),
+                    t: exit.t,
+                    speed: debris_speed(&report.path, exit.t),
+                };
+                drawn_spall(exit, thrown, units.0, drawing)
+            })
+            .chain(burst_field)
+            .collect();
         let mass = report.projectile.mass_kg;
         // A nose piece flies on only from a burst in flight: one at rest has no flight to fly on.
         let burst = report.burst.as_ref().map(|b| BurstPlan {
@@ -559,7 +561,7 @@ impl Plan {
                     1.0
                 }
             }),
-            cone: b.field.as_ref().map(|_| report.spall.len()),
+            cone: b.field.as_ref().map(|_| burst_index),
         });
         let boxes = report
             .components
@@ -569,8 +571,6 @@ impl Plan {
                 let (line_dose, field_dose) = dose.map_or((0.0, 0.0), |d| (d.line, d.field));
                 let shape = shapes.get(&component.name);
                 let center = shape.map(|shape| shape.center());
-                // Each way the picture reaches it, at its record time: the line's entry, and each
-                // dosing field's front at that field's own speed.
                 let by_line = (line_dose > 0.0)
                     .then(|| dose.and_then(|d| d.entered))
                     .flatten()
@@ -578,19 +578,14 @@ impl Plan {
                         let arc = line.arc_of(Vec3::from(entered));
                         (line.time_at(arc), Reach::Line(arc))
                     });
-                let fields = report.fields().zip(&cones).enumerate();
-                let by_cone = fields.filter_map(|(index, (field, cone))| {
-                    let distance = dosing_reach(field, &component.name)?;
-                    let reach = Reach::Cone {
-                        cone: index,
-                        distance,
-                    };
-                    Some((cone.t + cone.run_time(distance), reach))
-                });
+                let by_field = (field_dose > 0.0)
+                    .then(|| dose.and_then(|d| d.field_at))
+                    .flatten()
+                    .map(|t| (t, Reach::Field(t)));
                 let reached_at = (line_dose + field_dose > 0.0).then(|| {
                     by_line
                         .into_iter()
-                        .chain(by_cone)
+                        .chain(by_field)
                         .reduce(|first, next| if next.0 < first.0 { next } else { first })
                         .map_or(Reach::Line(contact_arc), |(_, reach)| reach)
                 });
@@ -677,23 +672,11 @@ impl Plan {
         }
     }
 
-    /// How selected fields' depth pictures are laid out at the details asked ([`Pictures::of`]): in
+    /// How the fields' depth pictures are laid out at the details asked ([`Pictures::of`]): in
     /// [`Self::cones`]' order, from [`Self::bodies`], at the corner's sightings of the record
-    /// ([`super::stage::field_sightings`]). Asked once a record, which is when the log says what they
-    /// leave out.
+    /// ([`super::stage::field_sightings`]).
     pub fn lay(&self) -> Lay {
         let cones = self.cones.clone();
-        let pictured = pictured_fields(&cones);
-        if pictured.len() < cones.len() {
-            let burst = self.burst.as_ref().and_then(|burst| burst.cone);
-            let left_out = (0..cones.len()).filter(|index| !pictured.contains(index));
-            info!(
-                "pen cam: of {} fields, the burst's {burst:?}, the picture leaves out {:?}; \
-                 the dose has them all",
-                cones.len(),
-                left_out.collect::<Vec<_>>(),
-            );
-        }
         let bodies = self.bodies.clone();
         let sightings = if cones.is_empty() {
             Vec::new()
@@ -791,7 +774,10 @@ fn polyline(report: &PenetrationReport) -> Polyline {
     let mut times: Vec<f32> = Vec::with_capacity(report.path.len());
     for node in &report.path {
         let p = Vec3::from(node.point);
-        if points.last().is_some_and(|last| last.distance(p) < 1e-6) {
+        if points
+            .last()
+            .is_some_and(|last| last.distance(p) < MERGED_M)
+        {
             continue;
         }
         points.push(p);
@@ -821,93 +807,189 @@ fn polyline(report: &PenetrationReport) -> Polyline {
     }
 }
 
-/// How far (m) from `field`'s origin its shortest direction that dosed component `name` ended: the
-/// latest its front can have reached it, the record holding no point where a direction met it.
-/// `None` when none of its directions dosed it.
-fn dosing_reach(field: &SpallCone, name: &str) -> Option<f32> {
-    let origin = Vec3::from(field.origin);
-    field
-        .fragments
-        .iter()
-        .filter(|fragment| {
-            fragment
-                .hits
-                .iter()
-                .any(|hit| hit.volume == name && hit.damage > 0.0)
-        })
-        .map(|fragment| Vec3::from(fragment.end).distance(origin))
-        .reduce(f32::min)
+/// Exits drawn as one ([`folded`]).
+struct Group {
+    /// The place of its first among all the exits.
+    first: usize,
+    members: Vec<SpallExit>,
+    middle: Vec3,
+    /// Its member nearest its middle, with the energy of all.
+    drawn: SpallExit,
+}
+
+impl Group {
+    fn of(first: usize, members: Vec<SpallExit>) -> Self {
+        let at = |exit: &SpallExit| Vec3::from(exit.origin);
+        let middle = members.iter().map(at).sum::<Vec3>() / members.len() as f32;
+        let from = |exit: &SpallExit| at(exit).distance(middle);
+        let nearest = (members.iter())
+            .min_by(|a, b| from(a).total_cmp(&from(b)))
+            .expect("a group is one exit at least");
+        let drawn = SpallExit {
+            energy: members.iter().map(|exit| exit.energy).sum(),
+            ..*nearest
+        };
+        Self {
+            first,
+            members,
+            middle,
+            drawn,
+        }
+    }
+}
+
+/// The cones the debris of `exits` is drawn as, `most` at most: a line's own cone is a thirteenth of
+/// what a plate throws, so the picture draws neighbours as one. The two groups of exits whose middles
+/// lie nearest join: first those within `calibre` (m) of each other that no wall parts (`parted`, of
+/// the exits they are drawn from: a cone drawn short of a wall shows nothing behind it), then any,
+/// until `most` are left. Each is drawn from its member nearest its middle, so where a line of the
+/// round left something, with the energy of all. For the eye alone: every dose is the record's, thrown
+/// exit by exit. In the order of their first exits.
+fn folded(
+    exits: &[SpallExit],
+    calibre: f32,
+    most: usize,
+    parted: impl Fn(&SpallExit, &SpallExit) -> bool,
+) -> Vec<SpallExit> {
+    let mut groups: Vec<Group> = (exits.iter().enumerate())
+        .map(|(first, exit)| Group::of(first, vec![*exit]))
+        .collect();
+    // The groups found parted, by their first exits, until one of the two grows.
+    let mut walled: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let nearest = |groups: &[Group], within: f32, walled: &BTreeSet<(usize, usize)>| {
+        (0..groups.len())
+            .flat_map(|b| (0..b).map(move |a| (a, b)))
+            .map(|(a, b)| (groups[a].middle.distance(groups[b].middle), a, b))
+            .filter(|&(apart, a, b)| {
+                apart <= within && !walled.contains(&(groups[a].first, groups[b].first))
+            })
+            .min_by(|one, other| one.0.total_cmp(&other.0))
+    };
+    loop {
+        let (a, b) = match nearest(&groups, calibre, &walled) {
+            Some((_, a, b)) if parted(&groups[a].drawn, &groups[b].drawn) => {
+                walled.insert((groups[a].first, groups[b].first));
+                continue;
+            }
+            Some((_, a, b)) => (a, b),
+            None if groups.len() > most => {
+                let any = nearest(&groups, f32::INFINITY, &BTreeSet::new());
+                let (_, a, b) = any.expect("more groups than may be drawn are two at least");
+                (a, b)
+            }
+            None => break,
+        };
+        let joined = groups.remove(b);
+        let grown = &mut groups[a];
+        let grew = [grown.first, joined.first];
+        walled.retain(|(one, other)| !grew.contains(one) && !grew.contains(other));
+        let mut members = std::mem::take(&mut grown.members);
+        members.extend(joined.members);
+        *grown = Group::of(grown.first, members);
+    }
+    groups.into_iter().map(|group| group.drawn).collect()
+}
+
+/// Whether a wall of the struck tank parts exits `a` and `b`: a hard body the debris of one enters on
+/// its way to the other, where that lies ahead of it.
+fn a_wall_parts(bodies: &HardBodies, a: &SpallExit, b: &SpallExit) -> bool {
+    [(a, b), (b, a)].into_iter().any(|(from, to)| {
+        let [start, axis, end] = [from.origin, from.axis, to.origin].map(Vec3::from);
+        (end - start).dot(axis) > 0.0 && picture::a_wall_before(bodies, start, axis, end)
+    })
 }
 
 /// The struck tank's hard bodies and its potency: what a field's direction is drawn by
 /// ([`drawn_reach`]); `None` without either, when no field is drawn.
 type Drawing<'a> = Option<(&'a HardBodies, Potency)>;
 
-/// How far (m) the pen cam draws a direction of `field` the record ended `recorded` m from its
-/// origin along unit `direction`, thrown with `strength` HP points: the record's reach where the
-/// struck tank's hard bodies stop it ([`picture::meets_a_body`]), and otherwise on past the
-/// record's end to where its intensity falls below the floor band, `sqrt(e / T_floor)` with `e`
-/// its emission ([`Potency::emission`]), never short of the record. Drawn on past the record's
-/// end (a tank's box, design doc §5, "Containment"), it doses nothing: the record's doses stand.
-/// Without `drawing` nothing is drawn and the record's reach stands.
-fn drawn_reach(
-    field: &SpallCone,
-    direction: Vec3,
-    recorded: f32,
-    strength: f32,
-    drawing: Drawing,
-) -> f32 {
-    let Some((bodies, potency)) = drawing else {
-        return recorded;
-    };
-    let descriptor = field.field;
-    let emission = potency.emission(strength, descriptor.inner_angle(), descriptor.half_angle());
-    let floor = (emission / potency.floor).sqrt();
-    let origin = Vec3::from(field.origin);
-    if floor <= recorded || picture::meets_a_body(bodies, origin, direction, floor) {
-        recorded
-    } else {
-        floor
-    }
+/// How far (m) the pen cam draws a direction of a field of law `field`, thrown with `strength` HP
+/// points: to where its intensity falls below the floor band, `sqrt(e / T_floor)` with `e` its
+/// emission ([`Potency::emission`]).
+fn drawn_reach(field: FieldDescriptor, strength: f32, potency: Potency) -> f32 {
+    let emission = potency.emission(strength, field.inner_angle(), field.half_angle());
+    (emission / potency.floor).sqrt()
 }
 
-/// The plan's field of `cone`, thrown on `line`, its front running at `speed` (m/s of record), its
-/// joules worth `unit` HP points each, each direction drawn as `drawing` draws it
-/// ([`drawn_reach`]).
-fn cone(
-    cone: &SpallCone,
-    line: &Polyline,
-    speed: f32,
+/// The cone `exit`'s debris is drawn as, thrown as `thrown`, its joules worth `unit` HP points each:
+/// each direction out to [`drawn_reach`] or the hard body of the struck tank it meets first
+/// ([`picture::body_ahead`]); no direction, and nothing drawn, without `drawing`.
+fn drawn_spall(
+    exit: &SpallExit,
+    thrown: Thrown,
     unit: spall_cone::FieldUnit,
     drawing: Drawing,
 ) -> Cone {
-    let origin = Vec3::from(cone.origin);
-    let axis = Vec3::from(cone.axis).normalize_or(Vec3::NEG_Z);
+    let (origin, field) = (Vec3::from(exit.origin), exit.field());
+    let axis = Dir3::new(Vec3::from(exit.axis)).expect("a record's admission checks every axis");
+    let strength =
+        (f64::from(spall_cone::field_strength(exit.energy)) * unit.hp_per_joule()) as f32;
+    let shape = ConeShape::new(CONE_STRATA).expect("a cone's strata lie in a shape's domain");
+    let spread = (shape.spread(field)).expect("a record's admission checks every law it names");
+    let rays = (drawing.iter())
+        .flat_map(|&(bodies, potency)| {
+            (spread.directions(axis)).map(move |(direction, profile)| {
+                let direction = Vec3::from(direction);
+                let floor = drawn_reach(field, strength * profile, potency);
+                let met = picture::body_ahead(bodies, origin, direction, floor);
+                Ray {
+                    direction,
+                    reach: met.unwrap_or(floor),
+                }
+            })
+        })
+        .filter(|ray| ray.reach > 0.0)
+        .collect();
+    Cone::new(
+        origin,
+        Vec3::from(axis),
+        field,
+        CONE_STRATA,
+        strength,
+        thrown,
+        rays,
+    )
+}
+
+/// The plan's field of a burst at `origin`, thrown as `thrown`, its joules worth `unit` HP points
+/// each. A direction ends where the record has it end where a hard body of the struck tank stops it,
+/// and otherwise runs on past the record's end to [`drawn_reach`], never short of the record. Drawn
+/// on past the record's end (a tank's box, design doc §5, "Containment"), it doses nothing: the
+/// record's doses stand. Without `drawing` nothing is drawn and the record's reach stands.
+fn drawn_burst(
+    burst: &BurstField,
+    origin: Vec3,
+    thrown: Thrown,
+    unit: spall_cone::FieldUnit,
+    drawing: Drawing,
+) -> Cone {
     let hp = |joules: f32| (f64::from(joules) * unit.hp_per_joule()) as f32;
-    let rays = cone
-        .fragments
-        .iter()
+    let reach = |direction: Vec3, recorded: f32, strength: f32| {
+        let floor = drawing.map(|(bodies, potency)| {
+            let floor = drawn_reach(burst.field, strength, potency);
+            let free =
+                floor > recorded && picture::body_ahead(bodies, origin, direction, floor).is_none();
+            if free { floor } else { recorded }
+        });
+        floor.unwrap_or(recorded)
+    };
+    let rays = (burst.fragments.iter())
         .filter_map(|fragment| {
             let span = Vec3::from(fragment.end) - origin;
             let direction = span.try_normalize()?;
-            let strength = hp(fragment.strength);
             Some(Ray {
                 direction,
-                reach: drawn_reach(cone, direction, span.length(), strength, drawing),
+                reach: reach(direction, span.length(), hp(fragment.strength)),
             })
         })
         .collect();
     Cone::new(
         origin,
-        axis,
-        cone.field,
-        cone.fragments.len(),
-        hp(cone.strength),
-        Thrown {
-            arc: line.arc_of(origin),
-            t: cone.t,
-            speed,
-        },
+        Vec3::from(burst.axis).normalize_or(Vec3::NEG_Z),
+        burst.field,
+        burst.fragments.len(),
+        hp(burst.strength),
+        thrown,
         rays,
     )
 }
@@ -1012,55 +1094,206 @@ pub(super) mod tests {
 
     /// The game's damage model: planned fields convert recorded joules through the correct
     /// mechanism's unit. Potency bands rely on this selection, even when shipped units are equal.
-    /// Fixture units deliberately distinguish the two mechanisms without constraining asset data.
+    /// The drawn fields carry all the energy the record threw, each mechanism's at its own unit:
+    /// folding the exits loses none. Fixture units deliberately distinguish the two mechanisms
+    /// without constraining asset data.
     #[test]
-    fn each_planned_field_reads_its_own_mechanisms_unit() {
+    fn the_planned_fields_hold_what_was_thrown_at_each_mechanisms_unit() {
         let units = (
             spall_cone::FieldUnit::fixture(0.5),
             spall_cone::FieldUnit::fixture(2.0),
         );
-        let emitted = |strength: f32, unit| {
-            let joules = strength * spall_cone::EMITTED_SHARE;
-            f64::from(crate::ballistics::hp_before_rounding(
-                crate::ballistics::field_units(joules, unit),
-            ))
+        let hp = |joules: f32, unit| {
+            let units = crate::ballistics::field_units(joules, unit);
+            f64::from(crate::ballistics::hp_before_rounding(units))
         };
-        let (mut cones, mut bursts) = (0, 0);
+        let (mut exits, mut bursts) = (0, 0);
         for (name, report) in records() {
             let plan = Plan::with_field_units(&report, &shapes(&report), units);
-            let recorded: Vec<(f32, spall_cone::FieldUnit)> = report
-                .spall
-                .iter()
-                .map(|cone| (cone.strength, units.0))
-                .chain(
-                    report
-                        .burst
-                        .iter()
-                        .filter_map(|burst| burst.field.as_ref())
-                        .map(|field| (field.strength, units.1)),
-                )
-                .collect();
-            assert_eq!(plan.cones.len(), recorded.len(), "{name}");
-            cones += report.spall.len();
-            bursts += recorded.len() - report.spall.len();
-            for (planned, (strength, unit)) in plan.cones.iter().zip(recorded) {
-                let want = emitted(strength, unit);
-                let got = f64::from(planned.strength * spall_cone::EMITTED_SHARE);
+            let field = report.burst.as_ref().and_then(|burst| burst.field.as_ref());
+            let (spall, burst) = plan
+                .cones
+                .split_at(plan.cones.len() - usize::from(field.is_some()));
+            let emitted = |cones: &[Cone]| -> f64 {
+                let share = f64::from(spall_cone::EMITTED_SHARE);
+                (cones.iter().map(|cone| f64::from(cone.strength) * share)).sum()
+            };
+            let thrown = (report.spall.iter().map(|exit| hp(exit.energy, units.0))).sum::<f64>();
+            let burst_hp = field.map_or(0.0, |field| {
+                hp(field.strength * spall_cone::EMITTED_SHARE, units.1)
+            });
+            for (got, want) in [(emitted(spall), thrown), (emitted(burst), burst_hp)] {
                 assert!(
-                    (got - want).abs() <= 1e-6 * want + 1e-6,
+                    (got - want).abs() <= 1e-5 * want + 1e-6,
                     "{name}: planned {got} HP against the sim's {want} HP"
                 );
             }
+            exits += report.spall.len();
+            bursts += usize::from(field.is_some());
         }
-        assert!(cones > 0 && bursts > 0, "{cones} cones, {bursts} bursts");
+        assert!(exits > 0 && bursts > 0, "{exits} exits, {bursts} bursts");
+    }
+
+    /// Debris left within a calibre is drawn as one cone however few there are, then the nearest
+    /// groups join until as many are left as may be drawn; a cone stands where a line of the round
+    /// left something, with the energy of all it holds and the time and face of the exit it stands
+    /// on. A wall between two groups keeps them apart while both may be drawn. Fixture exits along a
+    /// line, at the places given (m), each carrying its place's number of joules. A fold that ranks
+    /// and drops loses energy; one that joins by order, or at the middle of a group, puts a cone
+    /// elsewhere; one across a wall draws nothing behind it.
+    #[test]
+    fn neighbouring_exits_are_drawn_as_one_cone() {
+        let exits = |places: &[f32]| -> Vec<SpallExit> {
+            (places.iter().zip(1u8..))
+                .map(|(&x, number)| SpallExit {
+                    t: f32::from(number),
+                    origin: [x, 0.0, 0.0],
+                    axis: [0.0, 0.0, -1.0],
+                    ratio: 1.0 + f32::from(number),
+                    energy: f32::from(number),
+                })
+                .collect()
+        };
+        let folded = |places: &[f32], most: usize| -> Vec<(f32, f32, f32)> {
+            // A wall at 1.03 m.
+            let parted =
+                |a: &SpallExit, b: &SpallExit| (a.origin[0] < 1.03) != (b.origin[0] < 1.03);
+            let cones = super::folded(&exits(places), 0.1, most, parted);
+            for cone in &cones {
+                assert_eq!(
+                    cone.ratio,
+                    1.0 + cone.t,
+                    "the face of the exit it stands on"
+                );
+            }
+            (cones.iter())
+                .map(|cone| (cone.origin[0], cone.t, cone.energy))
+                .collect()
+        };
+        assert_eq!(folded(&[], 8), []);
+        // Three within a calibre of one another's middle, and one apart.
+        assert_eq!(
+            folded(&[0.0, 1.0, 0.09, 0.05], 8),
+            [(0.05, 4.0, 1.0 + 3.0 + 4.0), (1.0, 2.0, 2.0)]
+        );
+        // All apart: the nearest two groups join, and again, until two are left.
+        assert_eq!(
+            folded(&[0.0, 5.0, 1.0, 5.5], 2),
+            [(0.0, 1.0, 1.0 + 3.0), (5.0, 2.0, 2.0 + 4.0)]
+        );
+        // Four within a calibre, the wall between them: one cone a side, and one of all where no more
+        // may be drawn.
+        let across = [1.0, 1.01, 1.025, 1.05];
+        assert_eq!(folded(&across, 8), [(1.01, 2.0, 6.0), (1.05, 4.0, 4.0)]);
+        assert_eq!(folded(&across, 1), [(1.025, 3.0, 10.0)]);
+    }
+
+    /// Exits off one face are drawn as one cone, flat, met aslant or bulging, and exits off two walls
+    /// are not: else a wall's debris is drawn short of the next. A check that counts any face on the
+    /// straight way finds the rod between its own exits; one that looks along the debris's axis alone
+    /// passes the far plate short and the edge plate beside. Fixture: exits each 0.5 mm inside or
+    /// outside the face they left, as a message's whole millimetres may put them; two plates 20 mm
+    /// thick and 60 mm apart, a third behind them above `y` = 20 mm alone, and a rod of 32 sides and
+    /// 50 mm radius.
+    #[test]
+    fn a_wall_parts_two_walls_exits_and_never_one_faces() {
+        use super::super::picture::tests::cuboid;
+        let mut parts = (Vec::new(), Vec::new());
+        for (x, foot) in [(0.0, -0.5), (0.08, -0.5), (0.16, 0.02)] {
+            cuboid(
+                Vec3::new(x, foot, -0.5),
+                Vec3::new(x + 0.02, 0.5, 0.5),
+                &mut parts,
+            );
+        }
+        let (rod, sides) = (Vec3::X * 0.5, 32_u32);
+        let base = parts.0.len() as u32;
+        for z in [-0.5, 0.5] {
+            for side in 0..sides {
+                let turn = std::f32::consts::TAU * side as f32 / sides as f32;
+                parts
+                    .0
+                    .push(rod + Vec3::new(0.05 * turn.cos(), 0.05 * turn.sin(), z));
+            }
+        }
+        for side in 0..sides {
+            let [a, b] = [side, (side + 1) % sides].map(|side| base + side);
+            let [c, d] = [a, b].map(|low| low + sides);
+            parts.1.extend([[a, b, d], [a, d, c]]);
+            if side > 1 {
+                let hub = base;
+                parts.1.push([hub, a, a - 1]);
+                parts.1.push([hub + sides, a - 1 + sides, a + sides]);
+            }
+        }
+        let bodies = HardBodies::new(parts.0, parts.1);
+        let (inside, outside) = (-5.0e-4, 5.0e-4);
+        let exit = |at: Vec3, normal: Vec3, off: f32| {
+            let axis = (normal + Vec3::X).normalize();
+            SpallExit {
+                t: 0.0,
+                origin: (at + off * normal).to_array(),
+                axis: axis.to_array(),
+                ratio: 2.0,
+                energy: 1.0,
+            }
+        };
+        let off_plate = |x: f32, y: f32, aslant: f32| {
+            let off = if y > 0.0 { outside } else { inside };
+            let mut exit = exit(Vec3::new(x, y, 0.0), Vec3::X, off);
+            exit.axis = Vec3::new(aslant.cos(), aslant.sin(), 0.0).to_array();
+            exit
+        };
+        let off_rod = |turn: f32| {
+            let normal = Vec3::new(turn.cos(), turn.sin(), 0.0);
+            exit(rod + 0.05 * normal, normal, outside)
+        };
+        for (a, b, parted, what) in [
+            (
+                off_plate(0.02, -0.02, 0.5),
+                off_plate(0.02, 0.02, 0.5),
+                false,
+                "one flat face, met aslant",
+            ),
+            (off_rod(1.2), off_rod(0.3), false, "one bulging face"),
+            (
+                off_plate(0.02, 0.0, 0.0),
+                off_plate(0.10, 0.01, 0.0),
+                true,
+                "two plates",
+            ),
+            (
+                off_plate(0.02, 0.0, 0.4),
+                off_plate(0.10, -0.04, 0.4),
+                true,
+                "two plates met aslant, the farther exit to the side",
+            ),
+            (
+                off_plate(0.10, 0.0, 0.0),
+                off_plate(0.18, 0.05, 0.0),
+                true,
+                "a plate under the round's edge alone",
+            ),
+            (
+                off_plate(0.10, 0.003, 0.0),
+                off_rod(0.2),
+                true,
+                "a plate and the rod",
+            ),
+        ] {
+            for (a, b) in [(&a, &b), (&b, &a)] {
+                assert_eq!(a_wall_parts(&bodies, a, b), parted, "{what}");
+            }
+        }
     }
 
     /// For every recorded scenario: the drawn span starts before contact and ends at or after
-    /// it, the energy never rises along the path, the plan holds every field the record threw,
-    /// each with a ray for every fragment that left its origin and none for one that did not, a
-    /// box is reached exactly when it took a dose, and a round rested in a plate stops, where the
-    /// drawn line ends. The corner, the x-ray and the kill cam draw every field from the plan, so
-    /// a field the plan drops (a burst's, say) is one the corner never draws.
+    /// it, the energy never rises along the path, the plan holds no more fields than the shader
+    /// draws, one of debris at least where the record threw any, each from an exit of the record,
+    /// and the burst's with a ray for every fragment that left its origin, a box is reached
+    /// exactly when it took a dose, and a round rested in a plate stops, where the drawn line ends.
+    /// The corner, the x-ray and the kill cam draw every field from the plan, so a field the plan
+    /// drops (a burst's, say) is one the corner never draws.
     #[test]
     fn every_record_plans_a_drawable_picture() {
         for (name, report) in records() {
@@ -1071,17 +1304,26 @@ pub(super) mod tests {
             for pair in plan.line.energy.windows(2).skip(1) {
                 assert!(pair[1] <= pair[0] + 1e-3, "{name}: energy rises");
             }
-            assert_eq!(plan.cones.len(), report.fields().count(), "{name}");
-            for (cone, field) in plan.cones.iter().zip(report.fields()) {
-                assert_eq!(cone.origin, Vec3::from(field.origin), "{name}");
-                let left = field.fragments.iter().filter(|fragment| {
-                    (Vec3::from(fragment.end) - cone.origin)
-                        .try_normalize()
-                        .is_some()
-                });
-                assert_eq!(cone.rays.len(), left.count(), "{name}");
-                assert!(cone.rays.iter().all(|ray| ray.reach > 0.0), "{name}");
+            let burst = (report.burst.as_ref())
+                .and_then(|burst| Some((Vec3::from(burst.point), burst.field.as_ref()?)));
+            let spall = &plan.cones[..plan.cones.len() - usize::from(burst.is_some())];
+            assert_eq!(spall.is_empty(), report.spall.is_empty(), "{name}");
+            assert!(plan.cones.len() <= PICTURE_FIELDS, "{name}");
+            for cone in spall {
+                let thrown = |exit: &SpallExit| Vec3::from(exit.origin) == cone.origin;
+                assert!(report.spall.iter().any(thrown), "{name}: a line's exit");
+                assert_eq!(cone.rays.len(), CONE_STRATA, "{name}");
             }
+            if let (Some((point, field)), Some(cone)) = (burst, plan.cones.last()) {
+                assert_eq!(cone.origin, point, "{name}");
+                let left = |fragment: &&crate::damage_cam::Fragment| {
+                    (Vec3::from(fragment.end) - point).try_normalize().is_some()
+                };
+                let left = field.fragments.iter().filter(left).count();
+                assert_eq!(cone.rays.len(), left, "{name}");
+            }
+            let mut rays = plan.cones.iter().flat_map(|cone| &cone.rays);
+            assert!(rays.all(|ray| ray.reach > 0.0), "{name}");
             for b in &plan.boxes {
                 assert_eq!(b.dose() > 0.0, b.reached_at.is_some(), "{name}: {}", b.name);
             }
@@ -1099,7 +1341,7 @@ pub(super) mod tests {
     }
 
     /// When the picture reaches a component never reads the asset's geometry: every record restated
-    /// with its places stripped (a synthetic clip naming no entry and no fragment) plans the same
+    /// with its places stripped (a synthetic clip naming no entry and no arrival) plans the same
     /// reach with the asset's shapes as with none.
     #[test]
     fn a_components_reach_never_reads_the_assets_geometry() {
@@ -1109,15 +1351,7 @@ pub(super) mod tests {
             for dose in &mut report.doses {
                 stripped_any |= dose.line > 0.0 && dose.entered.is_some();
                 dose.entered = None;
-            }
-            let burst = report.burst.iter_mut().filter_map(|b| b.field.as_mut());
-            for fragment in report
-                .spall
-                .iter_mut()
-                .chain(burst)
-                .flat_map(|c| &mut c.fragments)
-            {
-                fragment.hits.clear();
+                dose.field_at = None;
             }
             let with = Plan::new(&report, &shapes(&report));
             let without = Plan::new(&report, &TankShapes::default());

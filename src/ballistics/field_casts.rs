@@ -24,6 +24,9 @@ const STRENGTH: f32 = 30.0;
 /// The `cone` family's field ratio `λ` (a 26.1° cone, DERIVED): fixture data.
 const CONE_RATIO: f32 = 2.27;
 
+/// The `cone` family's rays per cone: fixture data.
+const CONE_RAYS: usize = 32;
+
 /// The tank-local layout, read once at spawn pose.
 struct Layout {
     /// Its kind's name, which every ray's label opens with.
@@ -79,7 +82,7 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
     let dir_world = |d: Vec3| Dir3::new(pose.rotation * d).expect("fixture direction is nonzero");
     let center = (layout.lo + layout.hi) * 0.5;
     let half = (layout.hi - layout.lo) * 0.5;
-    let spread = ConeShape::shipped()
+    let spread = (ConeShape::new(CONE_RAYS).expect("a fixture count"))
         .spread(FieldDescriptor::ball(CONE_RATIO))
         .expect("the fixture ratio lies in the ball's domain");
     let weight = 1.0 / spread.directions_count() as f32;

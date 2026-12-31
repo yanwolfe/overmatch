@@ -777,19 +777,12 @@ fn front_radius(plan: &Plan, index: usize, c: f32) -> f32 {
 }
 
 /// The corner time at which component `b`'s fill starts, in every frame: the nose's entry, or the
-/// moment the dosing cone's front has run the distance the plan gives at that front's own speed;
-/// never for a component the picture does not reach.
+/// first debris's arrival; never for a component the picture does not reach.
 fn box_start(plan: &Plan, b: &BoxPlan, reduce: bool) -> f32 {
     match b.reached_at {
         Some(Reach::Line(arc)) => time_at_arc(plan, arc, reduce),
-        Some(Reach::Cone { cone, distance }) => {
-            if reduce {
-                cone_start(plan, cone, true)
-            } else {
-                cone_start(plan, cone, false)
-                    + plan.cones[cone].run_time(distance) * timeline::REPLAY_SLOWDOWN
-            }
-        }
+        Some(Reach::Field(_)) if reduce => timeline::OPEN_S,
+        Some(Reach::Field(t)) => corner_at(plan, t),
         None => f32::INFINITY,
     }
 }
@@ -1240,12 +1233,9 @@ impl<'a> Playing<'a> {
             let v = linear * v;
             v / v.length().max(1e-6)
         };
-        let prints = pictures
-            .indices
-            .iter()
+        let prints = (plan.cones.iter().enumerate())
             .zip(&pictures.fields)
-            .map(|(&index, picture)| {
-                let cone = &plan.cones[index];
+            .map(|((index, cone), picture)| {
                 let scale = (linear * picture.axis).length();
                 let front = if self.reduce {
                     if c >= cone_start(plan, index, true) {
@@ -2521,8 +2511,8 @@ mod tests {
                 .and_then(|b| b.cone)
                 .expect("the field is drawn");
             let cone = &plan.cones[index];
-            let origin = Vec3::from(field.origin);
-            let thrown = corner_of(plan, field.t);
+            let origin = Vec3::from(burst.point);
+            let thrown = corner_of(plan, burst.t);
             let settle = pace(plan, plan.kind).settle;
             for ray in piece_rays(cone.rays.len()) {
                 let piece = Piece {
@@ -2568,8 +2558,8 @@ mod tests {
                         c < stops + PIECE_FADE_S + 1e-4,
                         "{name}: piece {ray} lingers"
                     );
-                    let t = field.t + (c - thrown) / timeline::REPLAY_SLOWDOWN;
-                    let front = burst.sideways_mps * (t - field.t);
+                    let t = burst.t + (c - thrown) / timeline::REPLAY_SLOWDOWN;
+                    let front = burst.sideways_mps * (t - burst.t);
                     let want = origin + direction * front.min(reach);
                     assert!(
                         pose.translation.distance(want) < POSITION_TOL_M,
@@ -3277,11 +3267,7 @@ mod tests {
                     .expect("the record's pictures, written");
                 assert_eq!(
                     pictures.fields.len(),
-                    record
-                        .plan
-                        .cones
-                        .len()
-                        .min(super::super::picture::PICTURE_FIELDS),
+                    record.plan.cones.len(),
                     "{}",
                     record.stem
                 );
@@ -3295,8 +3281,7 @@ mod tests {
                         pose.transform_point(Vec3::from(aabb.min())),
                         pose.transform_point(Vec3::from(aabb.max())),
                     );
-                    for &index in &pictures.indices {
-                        let cone = &record.plan.cones[index];
+                    for cone in &record.plan.cones {
                         let reach = Vec3::splat(cone.max_reach());
                         assert!(
                             (cone.origin - reach).cmpge(lo - 1e-4).all()
@@ -3595,35 +3580,31 @@ mod tests {
             folded.spall[0].t >= source_time,
             "a cone cannot precede its source crossing"
         );
-        let shown = front_speed(&folded_plan, 0);
-        let scaled = exit / timeline::REPLAY_SLOWDOWN;
         assert!(
-            (shown - scaled).abs() <= 1e-3 * scaled,
+            (folded_plan.cones[0].speed - exit).abs() <= 1e-3 * exit,
             "the folded fixture's front follows its source's {exit} m/s exit"
         );
         let mut inside = folded.clone();
         inside.spall[0].t = 0.25 * source_time + 0.75 * folded.spall[0].t;
         let inside_plan = Plan::new(&inside, &TankShapes::default());
-        assert!((front_speed(&inside_plan, 0) - exit / timeline::REPLAY_SLOWDOWN).abs() < 1e-3);
+        assert!((inside_plan.cones[0].speed - exit).abs() <= 1e-3 * exit);
         let library = Library::load();
         for record in &library.records {
             let (plan, report) = (&record.plan, &record.report);
             let name = record.stem.as_str();
+            let burst = (plan.burst.as_ref()).and_then(|b| Some((b.cone?, report.burst.as_ref()?)));
             for (index, cone) in plan.cones.iter().enumerate() {
                 let start = cone_start(plan, index, false);
                 assert!(front_radius(plan, index, start - 0.01) < 0.0, "{name}");
-                let want = match report.spall.get(index) {
-                    Some(c) => {
-                        assert_eq!(cone.t, c.t, "{name} cone {index}");
-                        exit_speed(report, c.t)
+                let want = match burst {
+                    Some((at, burst)) if at == index => {
+                        assert_eq!(cone.t, burst.t, "{name} burst");
+                        burst.sideways_mps
                     }
-                    None => {
-                        let b = report
-                            .burst
-                            .as_ref()
-                            .expect("a cone past the spall is the burst's");
-                        assert_eq!(cone.t, b.t, "{name} burst");
-                        b.sideways_mps
+                    _ => {
+                        let mut exits = report.spall.iter();
+                        assert!(exits.any(|exit| exit.t == cone.t), "{name} cone {index}");
+                        exit_speed(report, cone.t)
                     }
                 };
                 if !want.is_finite() || want <= 0.0 {
@@ -3645,32 +3626,14 @@ mod tests {
                     "{name} cone {index}: {shown} m per corner-s for {want} m/s"
                 );
             }
-            for b in &plan.boxes {
-                if let Some(Reach::Cone { cone, distance }) = b.reached_at {
-                    let at = box_start(plan, b, false);
-                    let field = &plan.cones[cone];
-                    let radius = front_radius(plan, cone, at);
-                    if field.speed.is_finite() && field.speed > 0.0 {
-                        assert!((radius - distance).abs() < 1e-3, "{name}: {}", b.name);
-                    } else {
-                        assert!(
-                            radius >= distance,
-                            "{name}: {} is reached by the instantaneous front",
-                            b.name
-                        );
-                        assert_eq!(at, cone_start(plan, cone, false));
-                    }
-                }
-            }
         }
     }
 
-    /// The game's damage-model fill starts at the earliest recorded arrival.
-    /// A generic fixture's later-listed front overtakes its first front and the line, so choosing
-    /// list order or preferring the line fails independently of the shipped demo outcomes.
+    /// The game's damage-model fill starts at the earliest recorded arrival, the line's or the
+    /// debris's: over every record's components, and over a fixture component each reaches first in
+    /// turn, so preferring either fails.
     #[test]
     fn each_component_fills_from_its_earliest_arrival() {
-        // Fixture times, distances and doses; no tank geometry supplies a pass condition.
         let (mut fixture, _, _) = crate::damage_cam::record::tests::folded_cone_record();
         let name = "fixture box";
         let unit = crate::ballistics::POOL_UNITS_PER_HP;
@@ -3680,35 +3643,35 @@ mod tests {
             count: 10,
             held: 10 * unit,
         }];
-        fixture.doses = vec![crate::damage_cam::BoxDose {
-            volume: name.into(),
-            line: 1.0,
-            field: 1.0,
-            taken: unit,
-            shown_taken: None,
-            entered: Some(fixture.path.last().unwrap().point),
-        }];
-        let mut early = fixture.spall[0].clone();
-        early.fragments[0].hits = vec![crate::damage_cam::FragmentHit {
-            volume: name.into(),
-            damage: 1.0,
-        }];
-        let origin = Vec3::from(early.origin);
-        early.fragments[0].end = (origin + Vec3::NEG_Y).into();
-        let mut later = early.clone();
-        later.t += 0.001;
-        later.fragments[0].end = (origin + Vec3::NEG_Y * 0.1).into();
-        fixture.spall = vec![early, later];
-        let fixture_plan = Plan::new(&fixture, &TankShapes::default());
+        let entered = *fixture.path.last().unwrap();
+        let dosed_at = |field_at: f32| {
+            let mut report = fixture.clone();
+            report.doses = vec![crate::damage_cam::BoxDose {
+                volume: name.into(),
+                line: 1.0,
+                field: 1.0,
+                taken: unit,
+                shown_taken: None,
+                entered: Some(entered.point),
+                field_at: Some(field_at),
+            }];
+            report
+        };
+        let (before, after) = (dosed_at(entered.t - 1e-4), dosed_at(entered.t + 1e-4));
+        let [before, after] = [before, after].map(|report| {
+            let plan = Plan::new(&report, &TankShapes::default());
+            (plan, report)
+        });
+        let start = |(plan, _): &(Plan, PenetrationReport)| box_start(plan, &plan.boxes[0], false);
+        assert!(start(&before) < start(&after), "the debris before the line");
         let library = Library::load();
-        let (mut later_field, mut front_first) = (0, 0);
-        let cases = std::iter::once(("controlled arrivals", &fixture_plan, &fixture)).chain(
-            library
-                .records
-                .iter()
-                .map(|r| (r.stem.as_str(), r.plan.as_ref(), &r.report)),
-        );
-        for (name, plan, report) in cases {
+        let cases = [
+            ("before", &before.0, &before.1),
+            ("after", &after.0, &after.1),
+        ];
+        let records = library.records.iter();
+        let records = records.map(|r| (r.stem.as_str(), r.plan.as_ref(), &r.report));
+        for (name, plan, report) in cases.into_iter().chain(records) {
             for b in &plan.boxes {
                 let Some(dose) = report.doses.iter().find(|d| d.volume == b.name) else {
                     continue;
@@ -3717,30 +3680,8 @@ mod tests {
                     let arc = plan.line.arc_of(Vec3::from(entered));
                     time_at_arc(plan, arc, false)
                 });
-                let by_field: Vec<f32> = report
-                    .fields()
-                    .enumerate()
-                    .filter_map(|(index, field)| {
-                        let origin = Vec3::from(field.origin);
-                        let dosed = |fragment: &&crate::damage_cam::Fragment| {
-                            fragment
-                                .hits
-                                .iter()
-                                .any(|hit| hit.volume == b.name && hit.damage > 0.0)
-                        };
-                        let reach = field
-                            .fragments
-                            .iter()
-                            .filter(dosed)
-                            .map(|fragment| Vec3::from(fragment.end).distance(origin))
-                            .reduce(f32::min)?;
-                        let run = plan.cones[index].run_time(reach);
-                        let from = cone_start(plan, index, false);
-                        Some(from + run * timeline::REPLAY_SLOWDOWN)
-                    })
-                    .collect();
-                let first_front = by_field.iter().copied().reduce(f32::min);
-                let Some(earliest) = by_line.into_iter().chain(first_front).reduce(f32::min) else {
+                let by_field = dose.field_at.map(|t| corner_of(plan, t));
+                let Some(earliest) = by_line.into_iter().chain(by_field).reduce(f32::min) else {
                     continue;
                 };
                 let start = box_start(plan, b, false);
@@ -3749,28 +3690,8 @@ mod tests {
                     "{name} {}: fills at {start}, reached at {earliest}",
                     b.name
                 );
-                if by_field
-                    .first()
-                    .is_some_and(|&listed| listed > earliest + 1e-3)
-                    && by_line.is_none_or(|line| line > earliest + 1e-3)
-                {
-                    later_field += 1;
-                }
-                if let (Some(line), Some(front)) = (by_line, first_front)
-                    && front < line - 1e-3
-                {
-                    front_first += 1;
-                }
             }
         }
-        assert!(
-            later_field > 0,
-            "a later-listed field reaches a component first"
-        );
-        assert!(
-            front_first > 0,
-            "a front reaches a component before the nose"
-        );
     }
 
     /// The approach is a diagram choice, so its length never paces the record: cutting a record's
@@ -3823,9 +3744,9 @@ mod tests {
                 }
             }
             for (bs, bl) in short.boxes.iter().zip(&long.boxes) {
-                if let Some(Reach::Cone { cone, .. }) = bs.reached_at {
+                if let Some(Reach::Field(_)) = bs.reached_at {
                     let after =
-                        |plan: &Plan, b: &BoxPlan| box_start(plan, b, false) - from(plan, cone);
+                        |plan: &Plan, b: &BoxPlan| box_start(plan, b, false) - from(plan, 0);
                     let (a, b) = (after(&short, bs), after(&long, bl));
                     assert!((a - b).abs() < 1e-3, "{name} {}: {a} vs {b}", bs.name);
                 }

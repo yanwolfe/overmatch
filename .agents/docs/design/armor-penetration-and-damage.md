@@ -329,10 +329,8 @@ gives. Elsewhere they moved retained speeds, resting places and doses. The recor
 outcomes.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
-Rust/WGSL counts agree. The most a recorded scene throws is s16's **seven fields (MEASURED)**, its
-burst's among them; s6 throws six.
-A view pictures the eight strongest fields of a record past the budget
-(`picture::pictured_fields`); the doses are the whole record's. No camera-plane solver or shader math changes.
+Rust/WGSL counts agree. No dose, record or message knows that number: the picture folds the exits'
+debris into it (§5, **The picture's fold**).
 
 The library has no at-rest burst. `a_burst_draws_only_what_flies_on` supplies an at-rest variant
 at the terminal path node and proves that presentation draws no onward nose piece; it is not a
@@ -411,13 +409,14 @@ face with the energy lost across both (owner, 2026-10-12), and a step up into ha
 crossed behind it to the same body, since no softer step intervened. Exits reached before the round
 stops still throw; the body the round stops inside throws nothing. A bounce throws nothing.
 
-**What throws one cone** is an open fault (#617). The disc's lines (§13.5) are grouped by the hardest
-substance they leave, by what they step into and by how many such exits each has made before; a group
-throws one cone from its lines' mean exit. That count names no wall: a line that misses a wall the
-others meet is summed with the wrong one, and its share leaves from there: 8 / 11 % of the cones into
-air and 3 / 4 % of the reference-mm met, 15 cm off in the median and 36 / 32 cm at p90 (MEASURED in a
-replay of 4,000 aims at the Tiger / T-34-85, approximate). No count or window in time cures it; each line is
-to throw its own share from its own exit (`.agents/scratch/spall-cone-premise-2026-12-30.md`).
+**What throws a cone.** The disc's lines (§13.5) are the only fact, and each throws for itself: a line
+that leaves a body into the air throws its own share of what the round lost there, from its own exit,
+about its own face's normal and the flight; a line that steps into a body in contact hands its share to
+what it enters. Nothing is summed over lines, so no share can leave from a wall its line never met. A
+rule that groups the lines by wall has to name the wall, and no count, substance or window in time
+does: two such rules threw 8 to 11 % and 4 to 8 % of the cones with another wall's share in them
+(MEASURED in a replay; the alternatives and why each lost:
+`.agents/scratch/spall-cone-premise-2026-12-30.md`).
 
 **Accumulate before rounding.** Every nonzero field is walked, recorded and added to each
 receiver's shot tally at its mechanism's unit. The pool rounds the shot's accumulated total;
@@ -430,8 +429,8 @@ cone. `u_C` is `cone_emitted_hp_per_joule` in `assets/ballistics/spall_cone.ron`
 `Unit` of emitted HP per joule lost at the plate, DERIVED as `0.88 × ½ / 3000 =
 0.00014666666666666666`. `ΔE` is the kinetic energy the round lost crossing the body,
 `½ m (v_entry² − v_exit²)`, with `m` the mass meeting the plate (a sub-calibre round's core, §3).
-Each stretch's energy drop is shared among the disc samples as its spend is and summed over
-samples reaching the exit. `r` is the exit material's strength ratio, its factor over the
+Each stretch's energy drop is shared among the disc's lines as its spend is, and each line carries
+its own out. `r` is the exit material's strength ratio, its factor over the
 reference steel's factor, capped at unity (`walk::exit_strength_ratio`). More energy lost across
 one substance gives more emitted HP; no energy lost gives none. A softer exit reduces that
 emission by its material ratio.
@@ -493,26 +492,36 @@ polar angle `θ` of the axis is
 `p_Ω = D(D² + 3λ²μ²) / (2π)`, brightest on the axis and nothing at the rim. The exponent 3 is the
 law (a ball of speeds), not data: another profile is another law. A cone's `λ` is its exit layer's
 substance's (**Data**), so its half-angle is the exit material's. A cone carries its law and `λ` as
-its **field descriptor** (a law id and one `f32`) in the shot record and on the wire, and the
-client rebuilds every direction and weight from it (`src/damage_cam/wire.rs`); a ratio below 1, a
+its **field descriptor** (a law id and one `f32`) in the shot record and on the wire
+(`src/damage_cam/wire.rs`), and the picture draws the law from it; a ratio below 1, a
 field over the whole sphere, is the same law's closed form, which no shipped field reaches (a plate
 exit's `λ` is at least 1, and every burst is a ring, §5a). The on-axis weight is half the centre weight `(1 + 3λ²)(1 − cos α)`: through RHA (26.2°) the axis
-direction carries about `0.83 S` and the outermost of 32 about `0.08 S`, so an on-axis box takes
-about 1.7× what an even profile gave it, one near the rim a graze, one at an average spot the same
-(DERIVED). The even/linear dial (playtest fork F6) retired with it.
+strength is about `0.83 S` and falls to nothing at the rim, so an on-axis box takes about 1.7× what
+an even profile gave it, one near the rim a graze, one at an average spot the same (DERIVED). The even/linear dial (playtest fork F6) retired with it.
 
 **Axis.** At a genuine exit (material to air through a rear face), `normalize(n_rear + d_exit)`,
 `n_rear` the face's outward normal and `d_exit` the round's direction; at an internal step (no face
 of its own), `d_exit`. ENGINEERING ASSUMPTION with MEASURED support (Verolme 1997; Recht & Howell
 1967: 25° measured against 22.5° predicted at 45° obliquity).
 
-**Sampling.** `N` directions in equal-solid-angle strata, `μ_k = cos θ_k = 1 − (1 − cos α)(k + ½)/N`,
-golden-angle azimuth, each standing for `1/N` of the cone. Direction `k` carries `s_k = S·f_k`, its
+**Sampling a cone.** Directions follow the energy, never the line: each is one piece of the ball's
+debris, its velocity `λ` forward plus a point of the unit ball, the next of one even sequence that
+runs through the shot, so any run of them, whichever exits threw them, spreads as the law does. An
+exit throws the fewest that keep each within a quarter of the smaller of the two pools every tank shares
+(`most_of_a_pool`, `spall_cone::ConeLaw`), 2.5 HP today, and one at least; all of one exit carry the
+same. So no direction empties a crew station's pool alone, and a round casts about as many as its
+energy buys, whatever it crosses. That light exits throw one direction each does not bunch them: against
+a cast of 0.125 HP a direction, over the 10,413 aims of a grid round both tanks that hit, a crew
+station's dose is within 2.5 HP rms without a burst and 3.4 with one, where cones of 32 strata a
+wall stood 3.2 and 9.3 off (MEASURED).
+
+**Sampling a ring.** A burst throws `N` directions in equal-solid-angle strata of its band, for a cap
+`μ_k = cos θ_k = 1 − (1 − cos α)(k + ½)/N`, golden-angle azimuth, each standing for `1/N` of the field. Direction `k` carries `s_k = S·f_k`, its
 weight `f_k = (N/2)[F(e_{k+1}) − F(e_k)]` its stratum's exact share of the emission between the
 stratum's edges `e_j = 1 − (1 − cos α) j / N`, so the emitted total `(1/N) Σ s_k` telescopes to
-`S/2` at every `N`: `N` is resolution, never balance. Shipped `N` = 32 (owner, 2026-11-10), the
-throw's cost against its resolution (`assets/ballistics/spall_cone.ron`). The azimuths are generated once with `libm`; a
-cone's `μ_k`, `sin θ_k` and `f_k` are built from its `λ` with IEEE arithmetic and `sqrt` alone, so
+`S/2` at every `N`: `N` is resolution, never balance (`assets/ballistics/spall_cone.ron`,
+`ring_directions`). The azimuths are generated once with `libm`; a
+field's `μ_k`, `sin θ_k` and `f_k` are built from its `λ` with IEEE arithmetic and `sqrt` alone, so
 their bits match on every shipped target and a decoder rebuilds them from the descriptor.
 
 **Shadowing and reach.** A direction's strength is constant in air — no drag, no range —
@@ -553,10 +562,23 @@ any other volume has entered it at the throw point.
 
 **A step into another body** is not walked. The round's own line says what its exit opens into
 (`walk::Beyond`), and nothing flies into softer matter in contact: the debris is in it. That body
-takes the whole cone, a hard box as its dose, armour without one, a construction as the energy at
-that point; every recorded direction ends where it is thrown. A cast from there would find the
-body's face at distance zero, or pass it, by the last rounding bit. A shot's record shows a step
-only where it doses a box. The contact is coarser than touch: a welded gap (§13.4) is one.
+takes all of it, a hard box as its dose, armour without one, a construction as the energy at that
+point. A cast from there would find the body's face at distance zero, or pass it, by the last
+rounding bit. A shot's record holds the dose of a step and no exit for it: nothing flew. The contact is coarser than touch: a welded gap (§13.4) is one.
+
+**The record** of a shot holds each exit into the air: when, where, about which axis, at which ratio
+and with how much energy (`damage_cam::SpallExit`); a dosed box holds when the first debris reached
+it, thrown time plus the flight to the box at the round's own speed off that exit
+(`damage_cam::arrival`; a stand-in, the march knows no fragment's speed), and a box the debris
+empties is lost then. No direction of a cone is recorded: its doses say what it did, and the picture
+draws the law.
+
+**The picture's fold.** A line's cone is a thirteenth of what a plate throws, so the picture draws
+neighbours as one (`plan::folded`): the two groups of exits whose middles lie nearest join, first
+those within a calibre of each other that no hard body parts (one the debris of either enters on
+the straight way to the other), then any, until as many are left as the view draws beside a burst's
+field. Each group is drawn from its member nearest its middle, so where a line of the round left
+something, with the energy of all. A wrong join costs a picture, never a dose.
 
 **Dose.** A box's dose from one cone is `D_b = (1/N) Σ s_i` over the directions that dose it — a
 hard box those stopped in it, a witness every one entering it short of its stop — each direction
@@ -577,7 +599,8 @@ well as the hard box that stops it); the emitted budget is.
 
 **Potency colour.** The pen cam colours a field by its potency, never by a display gain (decision
 record `.agents/scratch/damage-cam-2026-10-08/research/ap-aphe-2026-10-23/decision-2026-10-23.md`,
-#8). Each of the `N` directions stands for `Ω / N` of the field's support (`Ω` its solid angle: a
+#8). A drawn cone is sampled in 32 strata (`plan::CONE_STRATA`), a burst's field in those it was
+thrown in. Each of the `N` directions stands for `Ω / N` of the field's support (`Ω` its solid angle: a
 cap's, a ring's band's or the sphere's) and deposits `s / N`, so a direction of strength `s` emits
 `u s / Ω` HP points per steradian (`u` the field's mechanism's unit, `spall_cone::FieldUnit`: the
 HP points a joule of the record's strength converts to, the sim's own rate, `u_C / κ` for a cone
@@ -609,21 +632,21 @@ strongest direction (440 HP points per steradian) reaches mid at 1.73 m and the 
 past every reach of the shipped records (3.6 m at most). A weak field falls to the floor before its
 reach: the tyre of the second wheel in s6 throws 0.3, which gets there at 0.25 m of a 0.46 m reach
 (DERIVED from the records). So where a hard body of the struck tank stops a direction above
-the floor, the reduced band ends at it, and its edges are that body's. A direction none stops ended where the walk ran out of
-volumes (at the tank's box for a field thrown inside it, **Containment**) and is drawn on past that end, with no effect, to its floor: its
-**drawn reach** is `max(reach, sqrt(u s / (Ω T_floor)))` over its own recorded strength `s`
-(`plan::drawn_reach`), so no authored length sets it. Drawn on, a direction may cross a
-neighbouring tank or a construction, which the pen cam does not draw. Nine shipped fields hold
-such directions, 124 in all, drawn on to 5.6 m at most (MEASURED).
+the floor, the reduced band ends at it, and its edges are that body's. A direction none stops is drawn
+to its floor, its **drawn reach** `sqrt(u s / (Ω T_floor))` over its own strength `s`
+(`plan::drawn_reach`), so no authored length sets it, and a burst's never short of its recorded end;
+past where its walk ran out of volumes (at the tank's box for a field thrown inside it,
+**Containment**) it is drawn with no effect. Drawn on, a direction may cross a neighbouring tank or a
+construction, which the pen cam does not draw.
 
 A direction's strength is the field's law, read where the point lies
 (`src/damage_cam/pen_cam/fields.rs`, `law`; the shader's `law`): `S` times the law's weight
 averaged over a window one stratum wide about the direction's depth `t = 1 − cos θ`, held to the
 support, `(t_hi − t_lo)/2 · share(a, b)/(b − a)`, `share` the law's closed-form share between the
-window's ends. At a stratum's centre the window is the stratum and the strength is the record's own
+window's ends. At a stratum's centre the window is the stratum and the strength is that stratum's own
 `S f_k` (MEASURED over every shipped record: within 2.7·10⁻⁵ `S` in f32); between centres it runs
 continuously. The law's density read at a stratum's centre (`FieldDescriptor::weight_at`) is not
-the record's `f_k`: it lies up to 3.1·10⁻³ `S` off it (MEASURED), so the drawing takes the mean.
+`f_k`: it lies up to 3.1·10⁻³ `S` off it (MEASURED), so the drawing takes the mean.
 
 The pen cam reads each field's reach from a **depth picture**
 (`src/damage_cam/pen_cam/picture.rs`): the struck tank's hard bodies, posed for the record, drawn
@@ -639,7 +662,7 @@ sized from the live screen, as LOD is: each view asks the detail of what its cam
 as it stands that frame (the expanded corner's image for the corner; for the kill cam's lesson
 and the x-ray, the main pass of the camera that draws each, at the render scale where that pass
 runs at it), and the pitch is the least angle one pixel of that detail
-spans seen from the field's origin, over 16 points along each recorded direction as the corner's
+spans seen from the field's origin, over 16 points along each drawn direction as the corner's
 along-shot eye sees them at 72 spins, and as the slice's eye sees them in both lenses where the
 record's verdict opens the slice; where several views show a record, the finest any of them asks.
 So a texel spans at most a pixel of the live target at those sampled points (DERIVED); a point
@@ -654,12 +677,11 @@ lays the record's pictures out anew into a new atlas, once, at the end of the fr
 order its views asked in; its views draw the old atlas until the new
 one's rendering has been submitted, and a record's first pictures not before theirs, so no frame
 reads an unwritten atlas and none drops the fields across a resize. The viewer's drag, the x-ray and the gunner's sight see the field at that pitch. The
-shipped records' finest at a 4K target is 5.5·10⁻⁴ rad (MEASURED). Over every recorded direction
+shipped records' finest at a 4K target is 5.5·10⁻⁴ rad (MEASURED). Over every drawn direction
 of every shipped record, the picture's CPU mirror (`Casters::reach`: the GPU's near plane, culling
-and horizon, computed on the CPU) ends a direction a hard body stops where the record's does, to
-within 10⁻⁴ m, and runs every other on at least to its drawn reach (MEASURED: 900 and 124
-directions in 30 fields): a direction stops at the first hard body it enters. No readback checks the GPU's
-picture against it. **The record wins**: a field whose
+and horizon, computed on the CPU) ends a direction a hard body stops where the plan does, to
+within 10⁻⁴ m, and runs every other on at least to its drawn reach: a direction stops at the first hard body it enters. No readback checks the GPU's
+picture against it. **The record wins**: a burst whose
 recorded directions all ended at its origin is drawn nowhere,
 whatever its picture would hold. A point reads its field from the four texels about its
 direction, each testing the point against its own reach, the results weighted bilinearly: a
@@ -772,7 +794,7 @@ the distance from the eye in perspective, the distance along the camera's forwar
 and the rings are outside the order. Mechanism and entry points: `src/damage_cam/pen_cam/stage.rs`, module
 doc.
 
-**Data.** The axis rule, `N` and the cone's emitted-HP-per-joule unit live in
+**Data.** The axis rule, the most a direction carries and the cone's emitted-HP-per-joule unit live in
 `assets/ballistics/spall_cone.ron`, parsed and validated while the app is built (ADR-0014: built from data, synchronously). A cone's ratio is
 its exit layer's substance's: every hard substance authors `debris_half_angle_deg`
 (`assets/materials/materials.ron`, `λ = 1/sin α`), refused at load outside `(0°, 90°]`. The exit
@@ -927,11 +949,11 @@ Over a crew member's 0.34 m² (§6) those radii are `sqrt(0.34 / 0.2)` = 1.30 ti
 burst point, its last leg timed at the speed the burst trigger counts it at, so a burst in flight
 lies the delay after the exit that last started it; for a round at rest, the delay's remainder after
 it stopped there), the burst point, the carried speed, the nose piece's mass, and the field as a
-cone record with every addressed contribution (absent only when the field carries no energy).
+field record (absent only when the field carries no energy).
 The path runs on with the nose piece's line
 to its own end, its open air timed at the carried speed. A struck tank's record stays open while a
 fuze that tank armed runs, so a burst past its last body lands in it. The wire round-trips the
-burst; its 64 directions add about 0.3 KB to a message (MEASURED, `src/damage_cam/wire.rs`). The pen
+burst; its 64 directions add 0.17 KB to a message (MEASURED, `src/damage_cam/wire.rs`). The pen
 cam draws the burst field as it draws a plate cone (`src/damage_cam/pen_cam/picture.rs`): thrown
 when the shell's nose reaches the burst point on the corner's clock, its front running out each
 direction's reach, over the band alone. It reads as a band about the line with nothing drawn inside
@@ -941,15 +963,15 @@ first field that dosed it, a plate cone's or the burst's, reaches it.
 **Scenarios** (`assets/dev/pen_cam/`, fixture data; each record's `shows` says what it shows).
 s13 flies s1's line with the burst round: the upper front plate arms the fuze, and the round bursts
 0.291 m past its exit at 194.29572 m/s, in the compartment. The record empties the HP pools of the
-driver, bow gunner, gunner, transmission and nine stowed shells; the commander, the loader and
-another shell are reduced. The nose piece flies on past the driver's station and stops in the engine
+driver, bow gunner, gunner, transmission and five stowed shells; the commander, the loader and
+sixteen more shells are reduced. The nose piece flies on past the driver's station and stops in the engine
 bulkhead (MEASURED, from the record). s15
 sends the burst round straight down through the hull roof and, the height of the compartment below
 it, the floor: neither meets the arming threshold, so it stays a solid shot.
 s16 (`s16_side_burst`) is a moving burst from the side: the road wheel arms the fuze, the later
 wheel and near hull exits and that of the first stowed shell on its line restart the delay, and the
 round bursts at 441.21872 m/s over the hull floor. It empties the HP pools of the transmission, the
-bow gunner and ten stowed shells, and the nose piece stops in the far hull side (MEASURED, from the
+bow gunner and nine stowed shells, and the nose piece stops in the far hull side (MEASURED, from the
 record).
 The library has no at-rest burst; the simulation and presentation class proofs cover that state
 separately (§3b).
@@ -1947,9 +1969,9 @@ samples. Per event:
   Damage stays per-presence, now per-sample: each HP entity deposits for the samples crossing *it*
   — a shell clipping the corner of a module damages it fractionally, and a witness reads the same
   disc (§6), so a graze of a crew volume doses it fractionally. Emergent.
-- **Exit:** area-mean exit point/normal. Each body exit is grouped over the samples that reach
-  it; its spend is the mechanism's readout drop across that body, shared among the samples by the
-  factor each was resisted by, so it is η-weighted by construction (§5).
+- **Exit:** area-mean exit point/normal for the readouts. A body's spend is shared among the lines
+  by the factor each was resisted by, so it is η-weighted by construction, and each line throws its
+  own share from its own exit (§5, **What throws a cone**).
 
 **What the uniform law dissolves** (each was a provisional rule during 2026-08-03/04 design;
 none survive — recorded so they aren't re-invented):
@@ -2008,7 +2030,10 @@ per 240 s at 30 bots, MEASURED 2026-10-31 on the build after the turret-scale fi
 
 - **The crossing** (PROVISIONAL) is the disc walk's first event, then every event that begins
   before the crossing so far ends. Which of two pieces that overlap in depth is struck first, by
-  however little, decides nothing: they are one crossing in either order.
+  however little, decides nothing: they are one crossing in either order. What starts past the end
+  of the walk's corridor is not looked for, so a sample that meets the crossing's own plane only
+  there crosses it alone. Rejected: a longer corridor (16 m took a hit from
+  4.0 to 5.5 ms and moved next to no dose, MEASURED 2026-12-30, #627).
 - **Who hands off on a face.** Every sample whose first run is in a piece of the crossing, at
   that run's start.
 - **Everyone else** — a sample whose first face, if it has one, is in a piece that begins at or

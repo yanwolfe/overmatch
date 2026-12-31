@@ -184,8 +184,7 @@ off the shot line are knocked out too often or too rarely.
 `assets/ballistics/spall_cone.ron`. Box counts may then want the feel pass again.
 
 **Lives in.** Design §5 (`.agents/docs/design/armor-penetration-and-damage.md`). Code:
-`src/ballistics/spall_cone.rs` (shape, axis rule, directions) and `throw_spall_cone` in
-`src/ballistics.rs`.
+`src/ballistics/spall_cone.rs` (axis rule, directions) and `ConeThrows` in `src/ballistics.rs`.
 
 ## F6 — Spall field profile and passage
 
@@ -199,9 +198,9 @@ enters them short of where it stops, never stopping one (ADR-0040).
 
 **Settled — the ball law.** Sideways debris speeds spread evenly through a ball, from zero to the
 greatest, give a cone brightest on its axis and fading to nothing at its rim
-(`.agents/scratch/damage-cam-2026-10-08/research/ap-aphe-2026-10-23/shape-law.md` §1.2): direction
-`k` carries `S·f_k`, about 0.84 S on the axis and 0.05 S at the outermost of 64 strata of RHA's
-26.2° cone (DERIVED), and the cone still emits S/2 in all. Owner decisions 2026-10-23, night
+(`.agents/scratch/damage-cam-2026-10-08/research/ap-aphe-2026-10-23/shape-law.md` §1.2): directions
+of equal energy fly closest together on the axis, where the strength is about 0.84 S for RHA's 26.2°
+cone (DERIVED), and the cone still emits S/2 in all. Owner decisions 2026-10-23, night
 (`research/ap-aphe-2026-10-23/decision-2026-10-23.md`); the Flat/Linear dial retired with it, and
 another profile is another field law (`FieldLaw`), a code and wire change. The half-angle and axis
 are F5.
