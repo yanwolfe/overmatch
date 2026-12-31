@@ -28,7 +28,8 @@
 //!
 //! An encounter's record is finished ([`finish_records`]) once the shell ended, or is clear of the
 //! tank's colliders with no fuze that tank armed still running: a burst wherever the delay ends is
-//! the encounter's. A tank gone by then (despawned, or respawned as a new entity) gets no record.
+//! the encounter's. A tank despawned by then gets no record; one whose combatant has a new tank gets
+//! it under the life that was struck ([`Struck::life`]).
 //! Every new encounter is posed before damage consequences can detach a turret; an encounter
 //! already open keeps that pose after the knockout.
 
@@ -132,6 +133,9 @@ pub(crate) struct ShotRecording {
 /// One encounter of a recorded round's path with a tank.
 struct Struck {
     tank: Entity,
+    /// Whose tank it was when struck: its combatant leaves it at the parting, which may come while
+    /// the encounter is open. `None` for a tank no match spawned.
+    life: Option<TankLife>,
     /// Which of the round's encounters with the tank, 0 the first.
     encounter: u32,
     /// The [`ShotClock`] tick it opened on.
@@ -191,6 +195,7 @@ pub(crate) struct MarchRecorder<'w, 's> {
     emptied: Option<ResMut<'w, EmptiedPools>>,
     clock: Option<Res<'w, ShotClock>>,
     tanks: Query<'w, 's, &'static TankVolumes>,
+    lives: Query<'w, 's, (&'static CombatantId, &'static CombatantLife)>,
     knocked_out: Query<'w, 's, (), With<TankKnockedOut>>,
     main_armour: MainArmour<'w, 's>,
 }
@@ -285,8 +290,11 @@ impl MarchRecorder<'_, '_> {
                         .flat_map(|volumes| volumes.iter())
                         .filter_map(|volume| Some((volume, health.get(volume).ok()?.held())))
                         .collect();
+                    let life = (self.lives.get(tank).ok())
+                        .map(|(&combatant, &life)| TankLife { combatant, life });
                     recording.struck.push(Struck {
                         tank,
+                        life,
                         encounter,
                         contact_tick: tick,
                         from: index,
@@ -545,12 +553,8 @@ fn recorded(
     let mut report = record::report_from(world, &tank, log, &recording.facts)?;
     let kind = (world.get::<Kind>(struck.tank)).expect("a tank comes with its Kind, in one batch");
     report.vehicle = Some(kind.id().to_string());
-    let life = world
-        .get::<CombatantId>(struck.tank)
-        .zip(world.get::<CombatantLife>(struck.tank))
-        .map(|(&combatant, &life)| TankLife { combatant, life });
     Some(RecordedShot {
-        life,
+        life: struck.life,
         shot: recording.shot,
         encounter: struck.encounter,
         contact_tick: struck.contact_tick,
@@ -625,6 +629,7 @@ mod tests {
         let [tank, other] = [(); 2].map(|()| world.spawn_empty().id());
         let struck = |tank, encounter, done| Struck {
             tank,
+            life: None,
             encounter,
             contact_tick: 0,
             from: 0,
@@ -709,6 +714,7 @@ mod tests {
                 shot: None,
                 struck: vec![Struck {
                     tank,
+                    life: None,
                     encounter: 0,
                     contact_tick: 0,
                     from: 0,

@@ -655,6 +655,39 @@ fn a_shared_crossing_opens_each_tank_when_the_round_reaches_it() {
     );
 }
 
+/// The game's damage model: a record names the life its round struck, though the combatant leaves the
+/// tank before the encounter ends, as at a parting. The shot's explanation relies on it: it refuses a
+/// keyed round's record without a life, which ends the server. Fixture: a tank three metres deep, left
+/// with the round inside it.
+#[test]
+fn a_record_names_the_life_that_was_struck() {
+    let mut app = recording_world(false);
+    let deep = (
+        "deep",
+        Vec3::new(2.0, 2.0, 3.0),
+        Vec3::ZERO,
+        Kind::Crew(DEEP),
+    );
+    let (root, _) = tank(&mut app, Vec3::ZERO, 0.0, Vec3::ZERO, &[deep]);
+    let struck = crate::damage_cam::wire::TankLife {
+        combatant: crate::CombatantId(92),
+        life: crate::CombatantLife(3),
+    };
+    (app.world_mut().entity_mut(root)).insert((struck.combatant, struck.life));
+    settle(&mut app);
+    fire(
+        &mut app,
+        Vec3::new(0.0, 0.0, 2.0 * TICK_DISTANCE + 0.5),
+        FireMechanism::Single,
+    );
+    assert!(run(&mut app, 2).is_empty());
+    assert!(!is_idle(&app), "fixture: the encounter is open");
+    (app.world_mut().entity_mut(root)).remove::<(crate::CombatantId, crate::CombatantLife)>();
+    let recorded = run(&mut app, 8);
+    let lives: Vec<_> = recorded.iter().map(|shot| shot.life).collect();
+    assert_eq!(lives, [Some(struck)]);
+}
+
 /// The game's damage model: a round's path through a tank is decided at its first contact and
 /// played over the ticks it takes, so its line can reach a shell that the plate's cone emptied a
 /// tick before. That shell is lost once, and the place where it lay takes nothing more: the tank's
