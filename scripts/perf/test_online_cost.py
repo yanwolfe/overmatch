@@ -153,7 +153,7 @@ class BotsSpawned(unittest.TestCase):
             "INFO server: spawned circling bot 0 tank 12v1 (OVERMATCH_BOT) at (0.0, 1.0, 12.0)",
             "INFO server: spawned circling bot 1 tank 13v1 (OVERMATCH_BOT) at (8.0, 1.0, 12.0)",
             "INFO server: bot 12v1 knocked out; respawning in 5s",
-            "INFO server: respawned bot as 40v1 (was 12v1)",
+            "INFO server: respawned bot as 40v1 (parted from 12v1)",
             "INFO server: spawned tank 9v1 for client 77 — owner interpolates",
         ]
         self.assertEqual(bots_spawned(lines), 2)

@@ -144,14 +144,26 @@ const NUMBERS: std::ops::Range<u64> = 100..1000;
 #[serde(try_from = "u16")]
 pub(crate) struct TurretNumber(u16);
 
-impl TryFrom<u16> for TurretNumber {
-    type Error = String;
+/// A peer sent a number no turret is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoTurretNumber(u16);
 
-    fn try_from(number: u16) -> Result<Self, String> {
+impl std::fmt::Display for NoTurretNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is no turret number", self.0)
+    }
+}
+
+impl std::error::Error for NoTurretNumber {}
+
+impl TryFrom<u16> for TurretNumber {
+    type Error = NoTurretNumber;
+
+    fn try_from(number: u16) -> Result<Self, NoTurretNumber> {
         if NUMBERS.contains(&u64::from(number)) {
             Ok(Self(number))
         } else {
-            Err(format!("{number} is no turret number"))
+            Err(NoTurretNumber(number))
         }
     }
 }

@@ -444,8 +444,7 @@ pub struct TankKnockedOut {
     pub shells_left: u16,
 }
 
-/// What emptied the HP pool that decided a knockout, with what that end alone knows. By every one of
-/// them the crew leaves the tank, and leaves its hatches open.
+/// What emptied the HP pool that decided a knockout, with what that end alone knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KnockoutReason {
     /// A round's line or what it threw off the armour, or a burst outside.
