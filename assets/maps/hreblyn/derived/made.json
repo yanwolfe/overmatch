@@ -1,6 +1,6 @@
 {
  "from": {
-  "scripts/map/hreblyn.toml": "898de53a40da92910c06a5854778e32c19b4ad271f1ac8646d4d4119db28f997",
+  "scripts/map/hreblyn.toml": "5f4ea863b3deac5d715a11bc08cff814ef994190784430c127db0cca3d1467d3",
   "scripts/map/build_map.py": "e8eff4ae9219ddca4fdc77a6094c69daf88dfd140d9dbb810db1c2ee32d82a06",
   "scripts/map/land/drawing.py": "7888ac25ddde8202a23f85f822dbfb34083f7d322e411033143336c2f8c8ac7a",
   "scripts/map/land/earthworks.py": "616849f65a61a6b393483a96fa4a784ddbc96eec5c8c753ac94dd55febec0fc8",
@@ -126,7 +126,7 @@
   ],
   "furniture_2": [
    -1.999556,
-   -0.833274,
+   -0.832854,
    1.82,
    1.392657
   ],
@@ -143,26 +143,32 @@
    0.95
   ],
   "straw_stack_1": [
-   -6.142707,
-   -2.727629,
-   4.790855,
-   3.828524
+   -5.696509,
+   -2.867414,
+   5.065155,
+   2.943488
+  ],
+  "straw_stack_2": [
+   -2.255225,
+   -2.267148,
+   2.227044,
+   2.184773
   ],
   "hay_rest_1": [
-   -2.260991,
-   -2.325962,
-   2.044477,
-   2.045824
+   -2.181667,
+   -1.975485,
+   2.162086,
+   2.18973
   ]
  },
  "files": {
-  "terrain_height.png": "8be549190945eb2da86bc0b40e4d03b87825d3ff4e4b53fe71d58c388bff569b",
-  "derived/map_ui.png": "431ca0339afa56aec9dd2912c75ea6e6718d982818029e690fd05afede42e1d4",
-  "terrain_masks.png": "4f0912eea3216d40abeb813ff856b47bb72cd52e02034d934141c7b2f3c716f0",
-  "derived/worked.png": "03562b60d464acdfe947c294d82aa8fdae754a9fbc4187ddb1ecef0d1f3848f3",
-  "derived/terrain_straw.png": "96b1adf421a5b3beacd8086b339be677f267c7234a4f1e9f3c1ed23e45c5e026",
-  "level.json": "4c3ebbd8ef5bbc6fb4112d91214c7c7c006fc7d1c8a8756b2d94d09916ddbd2d",
-  "prototypes.ron": "6a12740ead1026394f1edfd95da87da73a930d9271ed270d44bba8203e2e67c4",
+  "terrain_height.png": "b6bdfa5509b13f6335787707c56a64feb4061127f27efb25472f8f3c8f9f548e",
+  "derived/map_ui.png": "e69297ed3ce76d661e9edf4524c09c8496c02d31e5e8186c43a8e32e701a7733",
+  "terrain_masks.png": "ac4f0260d440b0eb4fa6169e221933d00344b5b216f4ab883b9d5312052ef5fa",
+  "derived/worked.png": "df986ff9355bc13a9280fa77b12daf6a65ae59a2538dae7a1dca25b176dc9bef",
+  "derived/terrain_straw.png": "5132414e89f3c1481973db81ac84806b098a884fb967f4362e75a287aaf2f92a",
+  "level.json": "bac38595f4db5e6efa98813e93c02834db1ef761a48f2d7153754281b7b1874b",
+  "prototypes.ron": "10fedf1048fa58bcce1c9643433ec089e4fc9be761abf7a229b2e7092164c277",
   "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
   "derived/ways.ron": "4f72b3687d03e761ef3b0f0c1c4188ac47df111ec70d758aebe7b1e944c2e435",
   "derived/ponds.ron": "c94b9b873eeb75afd7d42348d86ecc88be9f29e0e0d774c0725231d0d2046204",

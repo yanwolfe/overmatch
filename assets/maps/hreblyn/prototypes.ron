@@ -22,6 +22,7 @@
     "carried_out_3": Construction(asset: "furniture_3"),
     "yard_table": Construction(asset: "yard_table_1"),
     "straw_stack": Construction(asset: "straw_stack_1"),
+    "round_straw_stack": Construction(asset: "straw_stack_2"),
     "hay_rest": Construction(asset: "hay_rest_1"),
     "poplar_1": Construction(asset: "poplar_1"),
     "poplar_2": Construction(asset: "poplar_2"),

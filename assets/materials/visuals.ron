@@ -272,6 +272,11 @@
             side_m: (1.89, Derived("the root of the area of all the near parts on it over the share of it they would cover side by side")),
             roughness: (0.9, Taste("material surface appearance: split wood and bark")),
         )),
+        "straw_and_hay": Sheet((
+            maps: "constructions/sheets/straw_and_hay/straw_and_hay",
+            side_m: (2.5, Derived("2048 texels of the master at 819 a metre, straws 3 to 6 mm broad")),
+            roughness: (0.6, Taste("material surface appearance: straw keeps its wax, and the sky lies on it as a pale sheen")),
+        )),
         // Neither Poly Haven nor ambientCG carries a glass pack (their APIs, queried 2026-10-31), and
         // a vision block's glass has no relief to map.
         "glass": Finish(

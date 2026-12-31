@@ -602,6 +602,11 @@ construction = "straw_stack_1"
 beside = []
 relief_m = [-0.3, 0.35]
 
+[prop_kinds.round_straw_stack]
+construction = "straw_stack_2"
+beside = []
+relief_m = [-0.3, 0.35]
+
 [prop_kinds.hay_rest]
 construction = "hay_rest_1"
 beside = []
@@ -837,7 +842,7 @@ at_walls = [
 # So far from the house's middle along the road, to either side, and so far away from the road, along the road give
 # or take `stray_deg`.
 loose = [
-    { settlements = ["village"], kinds = { straw_stack = 0.22, hay_rest = 0.22 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 },
+    { settlements = ["village"], kinds = { straw_stack = 0.22, hay_rest = 0.22, round_straw_stack = 0.2 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 },
     { settlements = ["village", "town"], kinds = { wagon = 0.22, broken_wagon = 0.1 }, beside_m = [7, 14], behind_m = [-5, 9], stray_deg = 30 },
 ]
 

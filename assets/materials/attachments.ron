@@ -180,6 +180,9 @@
     ),
     // Laid on the other part, nothing fixing it: a roof plane on a gable's rake.
     "resting": Resting,
+    // What a stack of straw was trodden round, layer by layer, as it went up: its pole. ASSUMED to be held as
+    // the straw holds to itself, since what gives is the straw beside it.
+    "trodden_in_straw": Seam("Straw"),
     // WHAT IS DUG IN, held by the soil beside it and not by what its foot stands on: a pole, a post.
     // Its solid reaches down to the bottom of its hole, and its seam there carries what the whole hole does.
     //

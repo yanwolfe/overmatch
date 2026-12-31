@@ -13,9 +13,9 @@ def steady(function):
     return lambda *values: round(function(*values), 12)
 
 
-atan2, cos, dist, exp, hypot, pow, sin, tan = map(
+atan2, cos, dist, hypot, pow, sin, tan = map(
     steady,
-    (math.atan2, math.cos, math.dist, math.exp, math.hypot, math.pow, math.sin, math.tan),
+    (math.atan2, math.cos, math.dist, math.hypot, math.pow, math.sin, math.tan),
 )
 
 
