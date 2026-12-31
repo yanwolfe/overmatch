@@ -11,9 +11,9 @@ use std::collections::VecDeque;
 
 use lightyear::core::tick::Tick;
 
+use super::server;
 use crate::kind::{Kind, Kinds};
 use crate::sim_tick::StepPart;
-use crate::tank_slot::BATTLE_TANKS;
 
 /// A moment on the authority's clock: a tick, and how far into it.
 type Moment = (Tick, StepPart);
@@ -24,17 +24,18 @@ fn crossed((tick, into): Moment, cursor_tick: Tick, overstep: f64) -> bool {
     f64::from(tick - cursor_tick) + into.fraction() <= overstep
 }
 
-/// The most shots a queue of presentation holds: all that the fullest Battle of the fastest-firing
-/// kind fires while a silent link lives, so a gap the link survives is drawn whole. It bounds the
+/// The most shots a queue of presentation holds: all that a full server's players fire, each in the
+/// fastest-firing kind, while a silent link lives, so a gap the link survives is drawn whole. It bounds the
 /// queue's memory while the cursor stalls or a shooter does not arrive; past it the oldest go.
 pub(super) fn capacity(kinds: &Kinds) -> usize {
-    let silent = super::server::connection_timeout();
+    let silent = server::connection_timeout();
     let fired = |kind: &Kind| -> usize {
         (kind.body().weapons())
             .map(|weapon| silent.div_duration_f64(weapon.fire_cycle.least_interval()) as usize + 1)
             .sum()
     };
-    BATTLE_TANKS * (kinds.iter().map(fired).max()).expect("a game without tanks does not load")
+    let most = kinds.iter().map(fired).max();
+    server::most_players() * most.expect("a game without tanks does not load")
 }
 
 /// Bounded hold of announcements awaiting the interpolation cursor.

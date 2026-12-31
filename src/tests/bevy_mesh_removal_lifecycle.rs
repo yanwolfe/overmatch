@@ -12,7 +12,7 @@
 //!   GPU-culled visible set lies inside it.
 //!
 //! A test asserts presence where the edge decides it (shown again, material ready, mesh back). A
-//! wgpu error fails the test ([`Lab::new`]'s `RenderErrorHandler`): bevy's default stops rendering,
+//! wgpu error fails the test ([`Gpu::app`]'s `RenderErrorHandler`): bevy's default stops rendering,
 //! which would leave the invariants checking a stale render world. MEASURED baseline: every
 //! family also passed on stock 0.19.1.
 //!
@@ -31,7 +31,6 @@ use bevy::pbr::{
 };
 use bevy::prelude::*;
 use bevy::render::batching::gpu_preprocessing::BatchedInstanceBuffers;
-use bevy::render::error_handler::RenderErrorHandler;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::sync_world::MainEntity;
 use bevy::render::view::{ExtractedView, NoIndirectDrawing, RenderVisibleEntities};
@@ -77,39 +76,11 @@ struct Lab {
 }
 
 impl Lab {
-    /// A windowless app on the machine's GPU, its render world built synchronously so each
-    /// `update` extracts and prepares that frame, with one camera drawing into an image.
+    /// [`Gpu::app`] with one camera drawing into an image.
     fn new() -> Self {
         let gpu = Gpu::take();
-        let mut app = App::new();
-        let plugins = crate::default_plugins()
-            .set(WindowPlugin {
-                primary_window: None,
-                exit_condition: bevy::window::ExitCondition::DontExit,
-                ..default()
-            })
-            .set(bevy::render::RenderPlugin {
-                // A pipeline compiled in the background could outlast the turn.
-                synchronous_pipeline_compilation: true,
-                ..crate::client_render_plugin()
-            })
-            .disable::<bevy::winit::WinitPlugin>()
-            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
-            .disable::<bevy::log::LogPlugin>();
-        app.add_plugins(plugins);
-        // Bevy's default answer to a wgpu error is to stop rendering and request an exit, which
-        // would leave every later frame's render world stale under the invariants.
-        app.insert_resource(RenderErrorHandler(|error, _, _| {
-            panic!(
-                "the renderer reported a {:?} error: {}",
-                error.ty, error.description
-            )
-        }));
-        while app.plugins_state() == bevy::app::PluginsState::Adding {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        app.finish();
-        app.cleanup();
+        let mut app = gpu.app();
+        crate::headless_test::finish_plugins(&mut app);
         app.sub_app_mut(RenderApp)
             .init_resource::<QueuedRemovals>()
             .add_systems(

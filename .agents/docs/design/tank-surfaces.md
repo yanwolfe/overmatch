@@ -186,16 +186,14 @@ A join states the place, and the server refuses one the list has not. It puts `W
 of the tank, and a client admits that against the tank's kind (`net::tank_wire`). Bots wear the first
 paint. A tank in the Garage is no combatant and wears no number.
 
-**One record a tank.** Every shown tank holds one of 64 slots (`src/tank_slot.rs`; a server that would
-field more than its clients have slots for refuses to start), and the `MeshTag` of
-each of its parts says the slot, the part's row in the rest table and whose frame that row is: the
-hull's, the turret's, or one of its own on either. The shader finds the tank's record by the slot
+**One record a tank.** Every shown tank holds a slot (`src/tank_slot.rs`), of as many as are shown, and
+the `MeshTag` of each of its parts says the slot, the part's row in the rest table and whose frame that
+row is: the hull's, the turret's, or one of its own on either. The shader finds the tank's record by the slot
 (`src/tank_surface/coat.rs`): paint, pattern, colours, and the number's three digits, each with its place
 and lean already worked out. So tanks of a kind share their materials whatever they wear, a pick writes
 one record, and the shader decides nothing. A material per paint was the alternative: up to twice the
 materials for each paint worn, tanks of one kind no longer drawn together, and a second dress for a
-repaint. DERIVED: 208 bytes a tank, 13 KB for all slots, written only when a tank appears or its paint
-changes.
+repaint. DERIVED: 224 bytes a tank, written only when a tank appears or its paint changes.
 
 **The number is thrown on straight from the side**, on what stands in the turret's own frame and faces
 the side it lies on: the mantlet and the inside of the wall get none. A livery whose number no one
@@ -390,8 +388,8 @@ bare. The view draws them from that alone, so whoever joins late sees what the o
   not rust within a match.
 - **What a pixel costs.** What moves as one is cut into cells of 25 cm, and a table a tank says which marks
   reach into each. A pixel far from every mark reads one number; one near a mark works out that mark, and
-  asks the noise twice, thrice inside it and in the metal thrown round it. DERIVED: 13.8 KB a tank, 0.9 MB for all slots, of which a new mark sends
-  its own tank's part.
+  asks the noise twice, thrice inside it and in the metal thrown round it. DERIVED: 13.8 KB a tank, sent
+  when a mark is new on it.
 - **Not marked:** wood, which has a frame of its own, and the belts. Seen by no one yet, for no wooden part is
   armour.
 

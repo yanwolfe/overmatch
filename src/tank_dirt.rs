@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use bevy::render::render_resource::ShaderType;
 use serde::Deserialize;
 
 use crate::ground_types::GroundTypes;
@@ -154,13 +155,25 @@ fn take_up(
 /// reach of what the belts throw is off by 0.02 of 1 on average, by 0.22 at worst.
 const CORNERS: usize = 8;
 
-/// Records of a [`gear`]: `Gear` in `assets/shaders/contact.wesl`.
-pub(crate) const GEAR_RECORDS: usize = 3 + CORNERS / 2;
+/// Where a kind's belts lie at rest, in the hull's frame, m, as `Gear` in `assets/shaders/contact.wesl` says
+/// of each number.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Gear {
+    turret: Vec3,
+    middle_z: f32,
+    line: [Vec4; CORNERS / 2],
+    middle_x: f32,
+    half_width: f32,
+    top: f32,
+    half_length: f32,
+    outer: f32,
+    inner: f32,
+    ground: f32,
+    dried: f32,
+}
 
-/// Where the belts of `kind` lie at rest, as the shader reads it, in the hull's frame, m, and last what
-/// [`Pace`] says has dried where they bring none. One side stands for both: a side's wheels stand a few
-/// centimetres off the other's.
-pub(crate) fn gear(kind: &Kind) -> [Vec4; GEAR_RECORDS] {
+/// The belts of `kind`. One side stands for both: a side's wheels stand a few centimetres off the other's.
+pub(crate) fn gear(kind: &Kind) -> Gear {
     let (sheet, nodes) = (kind.sheet(), kind.body().geometry());
     let turret = nodes.nodes[nodes.by_name[&sheet.turret.node]].root_position;
     let running = kind.running_gear();
@@ -176,25 +189,19 @@ pub(crate) fn gear(kind: &Kind) -> [Vec4; GEAR_RECORDS] {
             .expect("the corners come in pairs");
         Vec4::new(a.x, a.y, b.x, b.y)
     };
-    [
-        turret.extend(low.midpoint(high).x),
-        pair(0),
-        pair(1),
-        pair(2),
-        pair(3),
-        Vec4::new(
-            shoe.link_center_x,
-            shoe.width / 2.0,
-            high.y,
-            (high.x - low.x) / 2.0,
-        ),
-        Vec4::new(
-            shoe.pin_to_outer,
-            shoe.pin_to_inner,
-            -rig.hull_rest_y,
-            Pace::shipped().dried.0,
-        ),
-    ]
+    Gear {
+        turret,
+        middle_z: low.midpoint(high).x,
+        line: std::array::from_fn(pair),
+        middle_x: shoe.link_center_x,
+        half_width: shoe.width / 2.0,
+        top: high.y,
+        half_length: (high.x - low.x) / 2.0,
+        outer: shoe.pin_to_outer,
+        inner: shoe.pin_to_inner,
+        ground: -rig.hull_rest_y,
+        dried: Pace::shipped().dried.0,
+    }
 }
 
 /// The closed `line` cut to its [`CORNERS`] that say most: the corner that spans the smallest triangle with
@@ -404,10 +411,10 @@ mod tests {
         for kind in crate::kind::shipped_kinds() {
             let (wheels, sheet) = (wheels(kind), kind.sheet());
             assert_eq!(wheels.len(), sheet.roadwheels.len() + 4, "{}", kind.id());
-            let shoe = gear(kind)[GEAR_RECORDS - 1];
+            let gear = gear(kind);
             for wheel in &sheet.roadwheels {
                 let hub = wheels[wheel.node.as_str()];
-                let over = hub.y - shoe.z - (hub.w + shoe.x + shoe.y);
+                let over = hub.y - gear.ground - (hub.w + gear.inner + gear.outer);
                 // Believable: a wheel modelled a finger's width off its belt.
                 assert!(over.abs() < 0.02, "{} {}: {over} m", kind.id(), wheel.node);
             }
