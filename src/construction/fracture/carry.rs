@@ -99,7 +99,8 @@ fn gravity() -> f64 {
 }
 
 /// The order a kind's blocks are taken out of the solve in: at each step the one whose going joins the
-/// fewest pairs anew. One a kind: a site's own joints are to the ground, and join no pair.
+/// fewest pairs anew. One a kind: a site's own joints are to the ground, and join no pair. Found as the
+/// kind loads, not baked: 4.7 ms for the largest, 639 blocks (MEASURED, hosted, `perf`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Plan {
     order: Elimination,

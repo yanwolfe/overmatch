@@ -229,12 +229,13 @@ fn a_wall_and_its_mortar_scale_together() {
 }
 
 /// Two like beams end to end, their far ends on smooth ledges and their near ones on a shelf between
-/// them, which slides down a held post past `share` of all their weight in cohesion. From 0.58 (half
-/// the beams' weight and its own, under the octagon) to 1 it carries itself and one beam, never both.
+/// them, which slides down a held post past `share` of half their weight and its own in cohesion.
+/// From 0.55 to 0.97 it carries itself and one beam, never both (DERIVED: a beam bears on the near
+/// edge of its ledge and the far one of the shelf; under the octagon).
 fn shelf(share: f64) -> Toy {
     let (beam, support) = (Vec3::new(2.0, 2.0, 1.0), Vec3::new(0.5, 1.0, 1.0));
     let ledge = Vec3::new(0.2, 1.0, 1.0);
-    let volume = 2.0 * beam.element_product() + support.element_product();
+    let volume = beam.element_product() + support.element_product();
     let weight = f64::from(DENSITY * volume) * gravity();
     let post = [Vec3::new(0.0, -0.5, -0.5), Vec3::X * 0.25, Vec3::Y * 0.5];
     let slides = Some(seam(1e9, share * weight / 0.5));
@@ -298,14 +299,18 @@ fn the_answer_is_the_states_alone() {
     let told = (renamed(blocks, gone_blocks), renamed(joints, gone_joints));
     assert_eq!(told, toy.gone());
 
-    // From the forces that hold them all on a stronger post, some past what this one bears.
-    let Answer::Holds(forces) = shelf(1.3).ask() else {
-        panic!("a post that bears all their weight holds them");
-    };
+    // From the forces that hold them all on a stronger post, some past what this one bears; and from
+    // those the shelf ended with.
+    assert!(shelf(1.3).holds());
     let (structure, whole) = toy.structure();
     let (plan, state) = (Plan::new(&structure), State::new(&structure));
-    let on = ask(&structure, &whole, &plan, &state, Some(forces));
-    assert_eq!(gone(on), toy.gone());
+    for last in [shelf(1.3).ask(), toy.ask()] {
+        let (Answer::Holds(forces) | Answer::LetGo { forces, .. }) = last else {
+            panic!("a fixture's solve ends");
+        };
+        let on = ask(&structure, &whole, &plan, &state, Some(forces));
+        assert_eq!(gone(on), toy.gone());
+    }
 }
 
 /// A unit block over the middle of a 0.9 m square face at the origin, tilted by `tilt`, its way down
