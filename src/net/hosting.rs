@@ -18,6 +18,7 @@
 use core::fmt;
 use core::time::Duration;
 use std::backtrace::Backtrace;
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -32,6 +33,7 @@ use lightyear::prelude::{Connected, Linked};
 use serde::Serialize;
 
 use super::admission::JoinAdmission;
+use super::server::most_players;
 
 /// Resolution: cap HTTP work so a failed Worker cannot stall shutdown indefinitely.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -139,7 +141,7 @@ pub(super) struct HostedConfig {
     api: String,
     netcode_key: Secret<[u8; 32]>,
     report_secret: Secret<String>,
-    /// At least 1: lightyear's netcode handshake denies every connection past it.
+    /// 1 to [`most_players`]: netcode's handshake denies every connection past it.
     capacity: u32,
     heartbeat_interval: Duration,
     empty_exit: Duration,
@@ -158,7 +160,7 @@ impl<T> fmt::Debug for Secret<T> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ConfigError {
     var: &'static str,
-    problem: &'static str,
+    problem: Cow<'static, str>,
 }
 
 impl fmt::Display for ConfigError {
@@ -179,7 +181,7 @@ impl HostedConfig {
                 .map(|value| {
                     value.into_string().map_err(|_| ConfigError {
                         var,
-                        problem: "not valid UTF-8",
+                        problem: "not valid UTF-8".into(),
                     })
                 })
                 .transpose()
@@ -187,7 +189,7 @@ impl HostedConfig {
         let required = |var: &'static str| -> Result<String, ConfigError> {
             read(var)?.ok_or(ConfigError {
                 var,
-                problem: "required in hosted mode",
+                problem: "required in hosted mode".into(),
             })
         };
         let Some(server_id) = read(SERVER_ID)? else {
@@ -195,34 +197,34 @@ impl HostedConfig {
         };
         let server_id = parse_server_id(&server_id).ok_or(ConfigError {
             var: SERVER_ID,
-            problem: "expected 1-256 URL-unreserved characters (A-Z a-z 0-9 . _ ~ -)",
+            problem: "expected 1-256 URL-unreserved characters (A-Z a-z 0-9 . _ ~ -)".into(),
         })?;
         let api = parse_api(&required(API)?).ok_or(ConfigError {
             var: API,
-            problem: "expected an http:// or https:// base URL",
+            problem: "expected an http:// or https:// base URL".into(),
         })?;
         let netcode_key = parse_key(&required(NETCODE_KEY)?).ok_or(ConfigError {
             var: NETCODE_KEY,
-            problem: "expected 64 hex characters",
+            problem: "expected 64 hex characters".into(),
         })?;
         let report_secret = parse_token(required(REPORT_SECRET)?).ok_or(ConfigError {
             var: REPORT_SECRET,
-            problem: "expected a non-empty token of visible ASCII characters",
+            problem: "expected a non-empty token of visible ASCII characters".into(),
         })?;
         let capacity = required(CAPACITY)?
             .parse::<u32>()
             .ok()
-            .filter(|&n| n > 0)
-            .ok_or(ConfigError {
+            .filter(|&n| (1..=most_players()).contains(&(n as usize)))
+            .ok_or_else(|| ConfigError {
                 var: CAPACITY,
-                problem: "expected a positive integer",
+                problem: format!("expected an integer from 1 to {}", most_players()).into(),
             })?;
         let seconds = |var: &'static str, default: u64| -> Result<Duration, ConfigError> {
             match read(var)? {
                 None => Ok(Duration::from_secs(default)),
                 Some(raw) => parse_seconds(&raw).ok_or(ConfigError {
                     var,
-                    problem: "expected a positive number of seconds, at most 86400",
+                    problem: "expected a positive number of seconds, at most 86400".into(),
                 }),
             }
         };
@@ -242,7 +244,7 @@ impl HostedConfig {
         self.netcode_key.0
     }
 
-    /// The player cap, which `net::server` holds against what a client can show.
+    /// The player cap.
     pub(super) fn capacity(&self) -> usize {
         self.capacity as usize
     }
@@ -862,6 +864,23 @@ mod tests {
             }
             assert!(!text.contains(secret_shaped), "{text}");
         }
+    }
+
+    /// NO OPERATOR SEATS MORE THAN [`most_players`]: netcode seats as many as it is told, and what a full
+    /// server's players fire is counted by that bound (`cursor_queue::capacity`). Mutants: any positive
+    /// integer taken; the bound itself refused.
+    #[test]
+    fn a_capacity_past_the_most_players_refuses_startup() {
+        let most = most_players();
+        let seating = |players: usize| {
+            let mut env = contract_env();
+            env.insert(CAPACITY.into(), players.to_string());
+            parse(&env)
+        };
+        let full = seating(most).expect("the bound itself is a capacity");
+        assert_eq!(full.expect("hosted mode").capacity(), most);
+        let err = seating(most + 1).expect_err("one player past the bound");
+        assert_eq!(err.var, CAPACITY);
     }
 
     #[test]
@@ -1578,7 +1597,7 @@ mod tests {
         let server = app
             .world_mut()
             .spawn((
-                crate::net::server::netcode_server(Some(config), config.capacity(), admission),
+                crate::net::server::netcode_server(Some(config), admission),
                 LocalAddr(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)),
                 ServerUdpIo,
             ))

@@ -38,7 +38,7 @@ impl Weather {
 }
 
 /// How much of each the most weathered tank has, `0..=1`, and how deep its shoes are rubbed.
-#[derive(Deserialize)]
+#[derive(Resource, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Strengths {
     fading: Sourced<f32>,

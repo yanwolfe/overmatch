@@ -40,7 +40,6 @@ use crate::tank::Rig;
 use crate::terrain_grid::{HeightGrid, spawn_pos};
 // The spawn selector reads the world's standing geometry through the SAME encoding the analytic
 // track field is built from (`world::TerrainMap` blocks → `TerrainBlock`), so the two cannot drift.
-use crate::tank_slot::BATTLE_TANKS;
 use crate::track::oracle::TerrainBlock;
 use crate::world::{SpawnObstacles, TerrainMap};
 use crate::{CombatantId, CombatantLife, SimPlugin};
@@ -73,8 +72,6 @@ pub fn run() {
         .unwrap_or_else(harness::refuse_start);
     let bot_count = harness::env_text(BOT_LEVER)
         .and_then(|value| BotCount::from_value(value.as_deref()))
-        .unwrap_or_else(harness::refuse_start);
-    let seats = seats(hosted.as_ref().map(HostedConfig::capacity), bot_count)
         .unwrap_or_else(harness::refuse_start);
     let mut app = App::new();
     app.add_plugins(crate::server_plugin_floor().set(bevy::log::LogPlugin {
@@ -125,7 +122,7 @@ pub fn run() {
         .world_mut()
         .spawn((
             Name::new("Server"),
-            netcode_server(hosted.as_ref(), seats, admission),
+            netcode_server(hosted.as_ref(), admission),
             LocalAddr(SocketAddr::new(bind.into(), PORT)),
             ServerUdpIo,
         ))
@@ -311,12 +308,11 @@ fn bind_ip(value: Option<&str>) -> Result<Ipv4Addr, harness::LeverError> {
     }
 }
 
-/// The netcode endpoint for `seats` players, past which the handshake answers `ServerFull`. Hosted:
-/// the Worker's per-match key. Otherwise: the all-zero dev key every direct client's token is sealed
-/// with.
+/// The netcode endpoint. Hosted: the Worker's per-match key, and the player cap past which the handshake
+/// answers `ServerFull`. Otherwise: the all-zero dev key every direct client's token is sealed with, and
+/// [`most_players`].
 pub(super) fn netcode_server(
     hosted: Option<&HostedConfig>,
-    seats: usize,
     admission: JoinAdmission,
 ) -> NetcodeServer {
     let defaults = NetcodeConfig::default();
@@ -324,7 +320,7 @@ pub(super) fn netcode_server(
         // Must match the tag the client's token is sealed under.
         protocol_id: protocol_id(),
         private_key: hosted.map_or([0; 32], HostedConfig::netcode_key),
-        max_clients: seats,
+        max_clients: hosted.map_or(most_players(), HostedConfig::capacity),
         // OFF: a manual token names the address the CLIENT dialled — the host's public IP and
         // mapped port — while this socket binds `0.0.0.0`, and netcode's check matches an
         // unspecified bind only against LOOPBACK token addresses. Left on, every non-loopback
@@ -338,6 +334,12 @@ pub(super) fn netcode_server(
         )),
         ..defaults
     })
+}
+
+/// The most players a server seats: netcode's default, for it seats as many as it is told. A hosted server's
+/// operator may say fewer, and [`HostedConfig`] refuses more.
+pub(super) fn most_players() -> usize {
+    NetcodeConfig::default().max_clients
 }
 
 /// Links with a [`Loadout`] waiting for the server's next spawn pass. Every kind is loaded before
@@ -1458,20 +1460,6 @@ impl BotCount {
     }
 }
 
-/// The players a server seats beside `bots`: its operator's `cap`, or, without one, all a client can
-/// show. Refuses more tanks than that, for every client would stop at the first past it.
-fn seats(cap: Option<usize>, bots: BotCount) -> Result<usize, harness::LeverError> {
-    let free = BATTLE_TANKS.checked_sub(bots.0 as usize);
-    let seats = cap.or(free);
-    (seats.filter(|&seats| free.is_some_and(|free| seats <= free))).ok_or_else(|| {
-        harness::LeverError::invalid(
-            "OVERMATCH_BOT + OVERMATCH_CAPACITY",
-            format!("{} + {}", bots.0, cap.unwrap_or(0)),
-            format!("at most {BATTLE_TANKS} tanks, all a client can show"),
-        )
-    })
-}
-
 /// Bot lives evaluated this tick, in the order their systems pushed them, awaiting
 /// [`commit_bot_spawns`].
 #[derive(Resource, Default)]
@@ -2139,19 +2127,6 @@ mod tests {
         ] {
             assert!(BotCount::from_value(Some(bad)).is_err(), "{bad}");
         }
-    }
-
-    /// A SERVER FIELDS NO MORE TANKS THAN ITS CLIENTS CAN SHOW: past that every client stops, on an
-    /// operator's setting. Mutants: players or bots counted alone, a direct server's seats left open.
-    #[test]
-    fn a_server_seats_no_more_than_a_client_can_show() {
-        let seats = |cap, bots| super::seats(cap, BotCount(bots)).ok();
-        let all = BATTLE_TANKS;
-        assert_eq!(seats(Some(10), 20), Some(10));
-        assert_eq!(seats(Some(all), 0), Some(all));
-        assert_eq!(seats(Some(all), 1), None);
-        assert_eq!(seats(None, 1), Some(all - 1));
-        assert_eq!(seats(None, u32::MAX), None);
     }
 
     /// A circling bot's primary period and identity slot, in ticks.

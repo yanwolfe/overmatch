@@ -82,7 +82,7 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
     surface().grounds().map(|ground| table.get(ground))
 }
 
-/// What `ground` gives a muzzle blast, per slot: its share of a dry, fully erodible ground's cloud (the
+/// What `ground` gives a gun's blast over it, per slot: its share of a dry, fully erodible ground's dust (the
 /// slot's painted weight times its [`crate::ground_types::DustResponse::erodibility`], less the share
 /// that water binds) and its soil as it lies. The shares sum to 0..=1, and to 0 on soaked ground.
 pub(crate) fn dust_sources(table: &GroundTypes, ground: &WetGround) -> [(f32, LyingSoil); 4] {
@@ -448,6 +448,8 @@ pub(crate) struct TerrainBlend {
     pub contact_table: Handle<ShaderBuffer>,
     #[texture(153, dimension = "3d")]
     pub contact_blocks: Handle<Image>,
+    #[storage(155, read_only)]
+    pub contact_grid: Handle<ShaderBuffer>,
 }
 
 #[cfg(test)]
@@ -470,6 +472,7 @@ impl TerrainBlend {
             terrain_shadow: default(),
             contact_table: default(),
             contact_blocks: default(),
+            contact_grid: default(),
         }
     }
 }

@@ -15,7 +15,6 @@ pub(crate) use look::{
     ConstructionCracks, construction_coat, construction_cracks, construction_joinery,
     construction_pressed, construction_twigs, construction_wood, diagram,
 };
-mod muzzle;
 pub(crate) mod noise;
 mod rubble_dust;
 pub(crate) use rubble_dust::RubbleDust;
@@ -52,7 +51,7 @@ pub(crate) fn reconstruct_world(world: &mut World) {
 /// Light the effects as the world's sky does: their palettes hold its colour. A billboard in the air keeps
 /// the light it rose in; a blast ends with its light.
 pub(crate) fn relight(world: &mut World) {
-    let palettes = muzzle::DustPalettes::from_world(world);
+    let palettes = ground::DustPalettes::from_world(world);
     world.insert_resource(palettes);
     let blasts = blast::Blasts::from_world(world);
     world.insert_resource(blasts);
@@ -64,20 +63,16 @@ pub(crate) fn relight(world: &mut World) {
         .run_system_cached(impact::setup_impact_assets)
         .expect(MOUNTED);
     world
-        .run_system_cached(muzzle::setup_muzzle_assets)
-        .expect(MOUNTED);
-    world
         .run_system_cached(trail::setup_trail_assets)
         .expect(MOUNTED);
 }
 
 /// How bright, in lux, each holder of the sky's light takes it to be.
 #[cfg(test)]
-pub(crate) fn lit_at(world: &World) -> [f32; 3] {
+pub(crate) fn lit_at(world: &World) -> [f32; 2] {
     [
         world.resource::<impact::ImpactAssets>().light,
-        world.resource::<muzzle::MuzzleVfxAssets>().light,
-        world.resource::<muzzle::DustPalettes>().light,
+        world.resource::<ground::DustPalettes>().light,
     ]
     .map(|light| light.lux)
 }
@@ -144,7 +139,6 @@ pub fn plugin(app: &mut App) {
         billboard::plugin,
         impact::plugin,
         blast::plugin,
-        muzzle::plugin,
         trail::plugin,
         ember::plugin,
         tracer::plugin,
@@ -160,36 +154,17 @@ pub fn plugin(app: &mut App) {
 /// have no file dependency. Each path is stated once, here.
 #[derive(Clone, Copy)]
 pub(super) enum Texture {
-    FlashCore,
-    BlastCoreA,
-    BlastCoreB,
-    MgCore,
-    FlashFlames,
-    Smoke,
+    Glow,
     ImpactDust,
     Spark,
 }
 
 impl Texture {
-    const ALL: [Self; 8] = [
-        Self::FlashCore,
-        Self::BlastCoreA,
-        Self::BlastCoreB,
-        Self::MgCore,
-        Self::FlashFlames,
-        Self::Smoke,
-        Self::ImpactDust,
-        Self::Spark,
-    ];
+    const ALL: [Self; 3] = [Self::Glow, Self::ImpactDust, Self::Spark];
 
     const fn path(self) -> &'static str {
         match self {
-            Self::FlashCore => "vfx/flash_core_atlas.png",
-            Self::BlastCoreA => "vfx/blast_core_a.ktx2",
-            Self::BlastCoreB => "vfx/blast_core_b.ktx2",
-            Self::MgCore => "vfx/mg_core.png",
-            Self::FlashFlames => "vfx/flash_flames_atlas.png",
-            Self::Smoke => "vfx/smoke_atlas.png",
+            Self::Glow => "vfx/glow.png",
             Self::ImpactDust => "vfx/impact_dust.png",
             Self::Spark => "vfx/spark_atlas.png",
         }
@@ -261,6 +236,8 @@ impl ViewRng {
 #[cfg(test)]
 pub(crate) mod gpu_layout_tests {
     use bevy::reflect::{TypeInfo, Typed};
+    use bevy::render::render_resource::ShaderType;
+    use bevy::render::render_resource::encase::{self, internal::WriteInto};
     use wgpu::naga;
 
     use super::{billboard::VfxParams, trail::TrailParams};
@@ -357,7 +334,7 @@ pub(crate) mod gpu_layout_tests {
     /// The laws of a tank's surface as one module, with the contact shade's table which they read.
     pub(crate) fn surface_laws() -> naga::Module {
         let contact = shader("contact.wesl");
-        let at = contact.find("struct Tank {").expect("the table's structs");
+        let at = contact.find("struct Shown {").expect("the table's structs");
         let (table, _) = contact[at..]
             .split_once("fn under_sky")
             .expect("the light's half");
@@ -385,9 +362,26 @@ pub(crate) mod gpu_layout_tests {
             .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)))
     }
 
-    /// What `module` reads in `bytes`, a struct `name` laid for it, in the words of a derived `Debug` of the
-    /// Rust struct: the two are the same text where names, types and places agree.
-    pub(crate) fn as_the_shader_reads(module: &naga::Module, name: &str, bytes: &[u8]) -> String {
+    /// `module` reads in the bytes of `laid`, by its struct `name`, what `laid` says: both are put in the
+    /// words of a derived `Debug`, the same text where names, types and places agree.
+    pub(crate) fn assert_read_as_laid<T: ShaderType + WriteInto + std::fmt::Debug>(
+        module: &naga::Module,
+        name: &str,
+        laid: &T,
+    ) {
+        let mut bytes = encase::StorageBuffer::new(Vec::<u8>::new());
+        bytes.write(laid).expect("a vector grows");
+        let (read, laid) = (
+            as_the_shader_reads(module, name, &bytes.into_inner()),
+            format!("{laid:?}"),
+        );
+        for (read, laid) in read.split(", ").zip(laid.split(", ")) {
+            assert_eq!(read, laid);
+        }
+        assert_eq!(read.len(), laid.len());
+    }
+
+    fn as_the_shader_reads(module: &naga::Module, name: &str, bytes: &[u8]) -> String {
         let (_, laid) = (module.types.iter())
             .find(|(_, ty)| ty.name.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("no `struct {name}` in the shader"));
@@ -411,21 +405,33 @@ pub(crate) mod gpu_layout_tests {
                 other => panic!("no table holds a {other:?}"),
             }
         };
+        let vector = |size: naga::VectorSize, kind: naga::ScalarKind, at: usize| {
+            let unsigned = if kind == naga::ScalarKind::Uint {
+                "U"
+            } else {
+                ""
+            };
+            let lanes: Vec<_> = (0..size as usize)
+                .map(|nth| scalar(kind, at + 4 * nth))
+                .collect();
+            format!("{unsigned}Vec{}({})", lanes.len(), lanes.join(", "))
+        };
         let of = |ty: naga::Handle<naga::Type>, at: u32| {
             read(module, &module.types[ty], &bytes[at as usize..])
         };
         match &ty.inner {
             naga::TypeInner::Scalar(is) => scalar(is.kind, 0),
-            naga::TypeInner::Vector { size, scalar: is } => {
-                let unsigned = if is.kind == naga::ScalarKind::Uint {
-                    "U"
-                } else {
-                    ""
-                };
-                let lanes: Vec<_> = (0..*size as usize)
-                    .map(|n| scalar(is.kind, 4 * n))
+            naga::TypeInner::Vector { size, scalar: is } => vector(*size, is.kind, 0),
+            // The lanes of three rows and of four are laid alike.
+            naga::TypeInner::Matrix {
+                columns,
+                rows,
+                scalar: is,
+            } => {
+                let columns: Vec<_> = (0..*columns as usize)
+                    .map(|nth| vector(*rows, is.kind, 16 * nth))
                     .collect();
-                format!("{unsigned}Vec{}({})", lanes.len(), lanes.join(", "))
+                format!("[{}]", columns.join(", "))
             }
             naga::TypeInner::Array {
                 base,

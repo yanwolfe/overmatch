@@ -28,7 +28,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 | Turret | true turning speed; the drive kind (electric, oil from the engine, by hand) | built for the player's own tank, off the angle it is drawn at and the drive on its sheet | the teeth of its ring, its weight, and what stands between power and gearing: an electric motor that drives an oil pump sounds as a bare one |
 | Gun, body | blast: powder energy left after the shell has gone, by its cube root | built (`src/guns/blast.rs`, `src/sfx/gun.rs`) | true powder weights for the high-explosive rounds |
 | Gun, edge | speed of the round, bore | built | nothing |
-| Gun, brake slap | muzzle construction | built, off `MuzzleShape` | a plain muzzle; the 85 mm carries a stand-in today |
+| Gun, brake slap | muzzle construction | built, off `MuzzleShape` | nothing |
 | The land answering | blast for loudness; the landscape for timing, never the gun | built, one answer everywhere | the landscape |
 | Gun running back out | the gun's recoil time and what pushes it (gas or spring) | built, off the barrel's own spring in the tank sheet | what pushes it |
 | The place's echo | what stands around the ear | trees and houses as they stand now | the rays, and three echoes |

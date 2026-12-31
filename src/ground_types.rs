@@ -71,11 +71,11 @@ impl PrintResponse {
 }
 
 /// How readily one ground type gives up dust to a muzzle blast, and what its bare soil looks like (view
-/// only, `vfx::muzzle`). The domain is [`GroundTypes::parse`]'s.
+/// only, `vfx::blast`). The domain is [`GroundTypes::parse`]'s.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DustResponse {
-    /// The share of a gun's authored dust cloud this ground lifts when dry, 0..=1: loose fines give it
+    /// The share of the dust under a gun's muzzle this ground lifts when dry, 0..=1: loose fines give it
     /// all, paving little. The match's water takes its part of that share
     /// ([`crate::terrain_blend::dust_sources`]).
     pub(crate) erodibility: Labelled<f32>,

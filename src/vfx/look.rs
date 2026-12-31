@@ -205,42 +205,10 @@ look_table! { pub(super) ImpactLook {
     scar_erosion_end: f32 => fraction,
     streak_erosion_end: f32 => fraction,
     flame_erosion_end: f32 => fraction,
+    soil_shade: Vec4 => finite,
 }}
 pub(super) fn impact() -> &'static ImpactLook {
     &load().impact
-}
-
-look_table! { pub(super) MuzzleLook {
-    blast_erosion: f32 => fraction,
-    smoke_frame_rate: f32 => nonnegative,
-    smoke_spin_max: f32 => nonnegative,
-    ground_dust_frame_rate: f32 => nonnegative,
-    ground_dust_spin_max: f32 => nonnegative,
-    ground_dust_erosion_end: f32 => fraction,
-    far_full_dressing: f32 => positive,
-    shadow_read_window_s: f32 => finite,
-    flash_floor: f32 => finite,
-    blast_floor: (f32, f32) => finite,
-    blast_hot: f32 => finite,
-    blast_cool: f32 => finite,
-    flash_red: (f32, f32) => finite,
-    flash_green: (f32, f32) => finite,
-    flash_blue: (f32, f32) => finite,
-    flash_heat: (f32, f32) => finite,
-    blast_luma: (f32, f32) => finite,
-    blast_green: (f32, f32) => finite,
-    blast_blue: (f32, f32) => finite,
-    smoke_luma: (f32, f32) => finite,
-    smoke_red: f32 => finite,
-    smoke_green: (f32, f32) => finite,
-    smoke_warmth: f32 => finite,
-    smoke_blue: f32 => finite,
-    smoke_cooling: f32 => finite,
-    soil_shade: Vec4 => finite,
-    flame_origin_fraction: f32 => finite,
-}}
-pub(super) fn muzzle() -> &'static MuzzleLook {
-    &load().muzzle
 }
 
 look_table! { pub(super) TrailLook {
@@ -405,7 +373,6 @@ pub(super) fn rubble_dust() -> &'static RubbleDustLook {
 #[serde(deny_unknown_fields)]
 pub(super) struct VfxLook {
     impact: ImpactLook,
-    muzzle: MuzzleLook,
     trail: TrailLook,
     diagram: DiagramLook,
     construction_cracks: ConstructionCracks,

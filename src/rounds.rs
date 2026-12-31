@@ -145,10 +145,7 @@ pub(crate) struct Round {
     pub(crate) fuze_mode: u8,
     /// Authored view-only emissions, carried through both fire paths from round data.
     pub(crate) effects: FlightEffects,
-    /// This round's muzzle emission from the firing gun ([`crate::guns::MuzzleEmission`]), view
-    /// only: the muzzle law at its muzzle energy and the gun's muzzle shape.
-    pub(crate) muzzle: crate::guns::MuzzleEmission,
-    /// Sound only.
+    /// View only: its flash, smoke and report.
     pub(crate) blast: crate::guns::MuzzleBlast,
 }
 
@@ -182,7 +179,7 @@ pub(crate) struct RoundFacts {
 
 impl RoundFacts {
     /// The launched assembly's mass (kg), any carrier included: what leaves the muzzle, so what
-    /// the shot's muzzle energy reads ([`crate::guns::MuzzleEnergy`]).
+    /// the shot's muzzle energy reads.
     pub(crate) fn launched_mass(&self) -> f32 {
         self.body.mass
     }
@@ -193,7 +190,6 @@ impl RoundFacts {
     pub(crate) fn fired_at(
         &self,
         muzzle_speed: f32,
-        muzzle: crate::guns::MuzzleEmission,
         blast: crate::guns::MuzzleBlast,
     ) -> Result<Round, String> {
         round_in_domain(self.body, muzzle_speed).map_err(|reason| {
@@ -222,7 +218,6 @@ impl RoundFacts {
             burst: self.burst,
             fuze_mode: self.fuze.as_ref().map_or(0, |f| f.default_mode),
             effects: self.effects,
-            muzzle,
             blast,
         })
     }
@@ -824,11 +819,7 @@ pub(crate) mod tests {
             .map_err(|err| err.to_string())?
             .get("Probe")
             .map_err(|err| err.to_string())?
-            .fired_at(
-                700.0,
-                crate::guns::MuzzleEmission::fixture_cannon(),
-                crate::guns::MuzzleBlast::fixture(),
-            )
+            .fired_at(700.0, crate::guns::MuzzleBlast::fixture())
     }
 
     /// The game's damage model requires every round's optional construction fact to be authored.

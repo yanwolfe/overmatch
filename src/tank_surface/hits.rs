@@ -1,11 +1,10 @@
 //! What rounds have left on each shown tank, as its shader cuts it into the surface
-//! (`assets/shaders/tank_hits.wesl`): one [`Marked`] a [`Slot`], in the one buffer every surface binds. The
+//! (`assets/shaders/tank_hits.wesl`): one [`Marked`] a [`Slot`], in the table every surface binds. The
 //! visual layer of the game's damage model; the record is [`HullMarks`].
 //!
 //! A tank's [`Marked`] is made of its record and its kind alone, so a client that joins late draws what one
 //! that saw every round has drawn. [`write`] makes it anew when the record grows and when a tank takes its
-//! slot, and that tank's part of the buffer alone is sent to the card ([`send`]): in a fight a mark comes
-//! nearly every frame, and the whole buffer is 0.9 MB.
+//! slot.
 //!
 //! # Cells
 //!
@@ -14,23 +13,18 @@
 //! those marks alone, so one far from every mark costs one read. Cells that share a place cost it a look
 //! in vain and never a wrong picture, for the shader measures each mark from the pixel.
 
-use std::collections::HashMap;
-
-use bevy::asset::{RenderAssetUsages, uuid_handle};
+use bevy::asset::uuid_handle;
 use bevy::prelude::*;
-use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_resource::{ShaderType, encase};
-use bevy::render::renderer::RenderQueue;
-use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
-use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
+use bevy::render::render_resource::ShaderType;
+use bevy::render::storage::ShaderBuffer;
 
 use super::{Stand, Surfaces};
 use crate::hull_marks::{self, HullMark, HullMarks, MARK_CAP, MarkKind};
 use crate::kind::Look;
 use crate::tank::SimParts;
-use crate::tank_slot::{SLOTS, Slot};
+use crate::tank_slot::{Slot, SlotRow, SlotTable, SlotTablePlugin};
 
-/// The buffer, fixed so that every surface binds it and the render world finds it.
+/// The table.
 pub(super) const TABLE: Handle<ShaderBuffer> = uuid_handle!("6d0c9b52-3f4e-4b7a-8a51-c2e7f1d49b06");
 
 /// Places of a tank's table, 8 bytes each. Resolution: fifty bowls of 88 mm reach into 400 cells, fifty of its
@@ -178,42 +172,16 @@ impl Marked {
         }
         marked
     }
-
-    /// As the shader reads it.
-    fn bytes(&self) -> Vec<u8> {
-        let mut bytes = encase::StorageBuffer::new(Vec::new());
-        (bytes.write(self)).expect("a vector grows to what is written");
-        bytes.into_inner()
-    }
 }
 
-/// What the card has not been sent, by slot: a later one takes the earlier one's place.
-#[derive(Resource, Default)]
-struct Unsent(HashMap<usize, Vec<u8>>);
+impl SlotRow for Marked {
+    const TABLE: Handle<ShaderBuffer> = TABLE;
+}
 
 pub(super) fn plugin(app: &mut App) {
     hull_marks::look();
-    app.init_resource::<Unsent>()
-        .add_systems(Startup, lay)
+    app.add_plugins(SlotTablePlugin(Marked::none()))
         .add_systems(PostUpdate, write);
-    // A world that draws nothing keeps the last of each slot.
-    if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render
-            .init_resource::<Unsent>()
-            .add_systems(ExtractSchedule, take)
-            .add_systems(Render, send.in_set(RenderSystems::PrepareResources));
-    }
-}
-
-/// Lay the buffer, every tank unmarked: the card clears what it is given no data for.
-fn lay(mut buffers: ResMut<Assets<ShaderBuffer>>) {
-    let size = Marked::min_size().get() * SLOTS as u64;
-    buffers
-        .insert(
-            &TABLE,
-            ShaderBuffer::with_size(size, RenderAssetUsages::RENDER_WORLD),
-        )
-        .expect("a fixed handle is of no generation");
 }
 
 /// Write the marks of every tank that was struck or took its slot since the last frame. One that keeps no
@@ -223,32 +191,13 @@ fn write(
         (&Slot, Option<(&HullMarks, &SimParts, &Look)>),
         Or<(Added<Slot>, Changed<HullMarks>)>,
     >,
-    mut unsent: ResMut<Unsent>,
+    mut table: ResMut<SlotTable<Marked>>,
 ) {
     for (slot, struck) in &changed {
         let marked = struck.map_or_else(Marked::none, |(marks, parts, look)| {
             Marked::of(marks, parts, look.surfaces())
         });
-        unsent.0.insert(slot.index(), marked.bytes());
-    }
-}
-
-fn take(mut main: ResMut<MainWorld>, mut unsent: ResMut<Unsent>) {
-    let written = std::mem::take(&mut main.resource_mut::<Unsent>().0);
-    unsent.0.extend(written);
-}
-
-/// Send the card what it lacks, once it has the buffer.
-fn send(
-    buffers: Res<RenderAssets<GpuShaderBuffer>>,
-    queue: Res<RenderQueue>,
-    mut unsent: ResMut<Unsent>,
-) {
-    let Some(table) = buffers.get(&TABLE) else {
-        return;
-    };
-    for (slot, bytes) in unsent.0.drain() {
-        queue.write_buffer(&table.buffer, (slot * bytes.len()) as u64, &bytes);
+        table.write(slot, marked);
     }
 }
 
@@ -259,7 +208,7 @@ mod tests {
     use crate::substances::SurfaceFeedback;
     use crate::tank_slot::Slots;
     use crate::track::link_view::tests::fixture_shoes;
-    use crate::vfx::gpu_layout_tests::{as_the_shader_reads, shader, surface_laws};
+    use crate::vfx::gpu_layout_tests::{assert_read_as_laid, shader, surface_laws};
 
     /// A mark of `kind`, `at` a place of its part, of a round `caliber` wide that met the face `normal` at
     /// `degrees` off it.
@@ -374,19 +323,19 @@ mod tests {
                 Look::fixture(shoes, surfaces),
             ))
             .id();
-        let sent = |app: &mut App| {
-            app.update();
-            std::mem::take(&mut app.world_mut().resource_mut::<Unsent>().0)
-        };
-        let none = Marked::none().bytes();
-        let first = sent(&mut app);
-        let both = [held_at, clean_at].map(|slot| (slot, none.clone()));
-        assert_eq!(first, HashMap::from(both));
+        let none = Marked::none();
+        app.update();
+        let mut table = app.world_mut().resource_mut::<SlotTable<Marked>>();
+        for slot in [held_at, clean_at] {
+            assert_eq!(*table.said(slot), none);
+        }
+        table.take_written();
         let record = app.world_mut().get_mut::<HullMarks>(struck);
         record.expect("it keeps one").record(dent);
-        let second = sent(&mut app);
-        assert_eq!(second.keys().collect::<Vec<_>>(), [&held_at]);
-        assert_ne!(second[&held_at], none);
+        app.update();
+        let mut table = app.world_mut().resource_mut::<SlotTable<Marked>>();
+        assert_ne!(*table.said(held_at), none);
+        assert_eq!(table.take_written(), [held_at]);
     }
 
     /// THE SHADER READS THE TABLE AS IT IS WRITTEN: every number where it was laid, under its name and of its
@@ -423,12 +372,7 @@ mod tests {
                 stands: of(27),
             };
         }
-        let read = as_the_shader_reads(&surface_laws(), "Marked", &marked.bytes());
-        let laid = format!("{marked:?}");
-        for (read, laid) in read.split(", ").zip(laid.split(", ")) {
-            assert_eq!(read, laid);
-        }
-        assert_eq!(read.len(), laid.len());
+        assert_read_as_laid(&surface_laws(), "Marked", &marked);
         let shader = shader("tank_hits.wesl");
         let [x, y, z, mover] = SPREAD;
         for said in [

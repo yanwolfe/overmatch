@@ -20,6 +20,6 @@
             charge for the high-explosive round would settle it"))),
     },
     mechanism: Single,
-    muzzle_shape: (FlashHider, StandIn("the barrel ends plain, and the shapes hold no plain muzzle; the
-        one that sends its gas forward is the nearer of the two. A plain shape replaces it")),
+    muzzle_shape: (Plain, Unknown("CLAIMED: the barrel ends plain, with neither a brake nor a cone; a
+        drawing or a page of a manual would settle it")),
 )

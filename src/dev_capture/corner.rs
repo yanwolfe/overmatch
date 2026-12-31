@@ -12,7 +12,6 @@ use crate::damage_cam::delivery::ShotExplanations;
 use crate::damage_cam::wire::{ShooterReplay, TankLife};
 use crate::kind::{Kinds, Looks};
 use crate::tank::{Controlled, Tank};
-use crate::tank_surface::coat::Coats;
 use crate::{CombatantId, CombatantLife, ShotClock, ShotId};
 
 /// The game's damage-model replay payload, admitted against this build before play.
@@ -80,7 +79,6 @@ pub(super) fn install(app: &mut App, cue: &super::plan::CornerReplay) {
 fn ask_for_the_struck_kind(
     cue: Res<Replay>,
     kinds: Res<Kinds>,
-    coats: Res<Coats>,
     server: Res<AssetServer>,
     mut looks: ResMut<Looks>,
     mut loads: ResMut<PresentationLoads>,
@@ -88,7 +86,7 @@ fn ask_for_the_struck_kind(
     let report = (cue.report.as_ref()).expect("no cue fires before startup");
     let kind = (kinds.named(report.payload.vehicle()))
         .expect("the report decoded against this build's own kinds");
-    looks.ask(kind, &coats, &server, &mut loads);
+    looks.ask(kind, &server, &mut loads);
 }
 
 fn replay(

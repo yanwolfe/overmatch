@@ -68,7 +68,8 @@ function filled(fine) {
         for (const channel of [0, 1]) {
             let whole = 0, sum = 0;
             for (const i of order) whole += value(i, channel);
-            if (whole) widest = Math.max(widest, far[order.find((i) => (sum += value(i, channel)) >= 0.9995 * whole)]);
+            const reached = (i) => (sum += value(i, channel)) >= 0.9995 * whole;
+            if (whole) widest = Math.max(widest, far[order.find(reached)]);
         }
         return Math.min(1, Math.max(0.1, widest) * 1.05 + 2 / Math.min(...voxels));
     });

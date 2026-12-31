@@ -5,36 +5,51 @@
 // A step carries speed and matter along (MacCormack's scheme, kept within what stood around), pours in
 // and pushes, then takes the divergence out by Jacobi steps. Matter is smoke, soil, heat and fuel.
 
+/// Resolution: the most sources one moment has.
+const SOURCES = 5;
 const NOW = /*wgsl*/ `
+// A ball that pushes out from its middle, or a stream: a short piece of a round beam that pushes along
+// \`speed\` and spreads the more the further from its axis. Both swell as a ball.
+struct Source {
+    at: vec3f, radius: f32,
+    // \`spread\` is the speed outward at the rim.
+    speed: vec3f, spread: f32,
+    // Smoke, soil, heat and fuel per second.
+    pours: vec4f,
+    // How fast it swells per second, how uneven it is and how firmly it holds; 1 for a stream.
+    swells: f32, uneven: f32, grip: f32, stream: f32,
+}
 struct Now {
     cells: vec3f, cell_m: f32,
-    dt: f32, t: f32, seed: f32,
+    dt: f32, t: f32,
+    // A whole number.
+    seed: f32,
     // m/s2 for each kK of heat, and down for each part of soil.
     lift: f32, weight: f32,
     // How strongly whirls are held together, and how strongly noise stirs.
     swirl: f32, stir: f32,
     // Per second: heat lost to mixing, and to glowing; smoke and soil lost.
     cools: f32, cools_glowing: f32, smoke_fades: f32, soil_fades: f32,
-    // Fuel: burnt per second where it is hot, and the heat and smoke it gives.
-    burns: f32, heat_per_fuel: f32, smoke_per_fuel: f32,
+    // Fuel: burnt per second where it is hot, and the heat and smoke it gives; 1 if it also needs air, and
+    // burns only where it is thin.
+    burns: f32, heat_per_fuel: f32, smoke_per_fuel: f32, needs_air: f32,
     // m2/s: matter and speed spread by this much, speed by this much more.
     spreads: f32, calms: f32,
     drag: f32,
     // Per second: what is lost close to the box's sides, or the box would show.
     lost_at_sides: f32,
-    // The source, a ball: how fast it swells per second, how uneven it is and how firmly it holds.
-    swells: f32, uneven: f32, grip: f32,
-    // s: clods shed no dust before.
-    sheds_from: f32,
-    at: vec3f, radius: f32,
-    speed: vec3f, spread: f32,
-    // Smoke, soil, heat and fuel per second.
-    pours: vec4f,
+    // Clods shed so much of their mass per second at rest and more per m/s, none before a moment, and from
+    // it on the less by so much per second.
+    sheds_at_rest: f32, sheds_flying: f32, sheds_from: f32, sheds_dying: f32,
+    count: f32,
+    // Smoke, soil, heat and fuel in a part of what they shed.
+    sheds: vec4f,
     // Which way things fall.
     down: vec3f,
     // The face, which nothing passes: the layer of cells it lies under, the middle and half of its width
     // along x, and its end along z, m.
     face_layer: f32, face_middle: f32, face_half: f32, face_end: f32,
+    sources: array<Source, ${SOURCES}>,
 }
 @group(0) @binding(0) var<uniform> now: Now;
 
@@ -59,10 +74,16 @@ fn held(cell: vec3i, speed: vec3f) -> vec3f {
     return vec3f(speed.x, y, speed.z);
 }
 
-fn hash(p: vec3f) -> vec3f {
-    let q = vec3f(dot(p, vec3f(127.1, 311.7, 74.7)), dot(p, vec3f(269.5, 183.3, 246.1)),
-        dot(p, vec3f(113.5, 271.9, 124.6)));
-    return fract(sin(q) * 43758.5453) * 2.0 - 1.0;
+// Chance for a corner of the noise, -1 to 1: PCG3D (Jarzynski and Olano, "Hash Functions for GPU Rendering",
+// 2020). Whole numbers alone, so that every card throws the same: a source is as uneven as its noise, and by
+// that alone the first tenth of a second burns with half to twice the fire. The customary hash by a sine gives
+// other numbers on each card.
+fn hash(corner: vec3f) -> vec3f {
+    var v = vec3u(vec3i(corner)) * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> vec3u(16u);
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return vec3f(v >> vec3u(8u)) / 8388608.0 - 1.0;
 }
 fn noise(p: vec3f) -> f32 {
     let cell = floor(p);
@@ -88,7 +109,8 @@ fn stirring(p: vec3f) -> vec3f {
 // How far a place, 0..1 along each axis of a box, is from the nearest of its sides that is not ground.
 fn from_side(share: vec3f) -> f32 {
     let side = min(min(min(share.x, 1.0 - share.x), min(share.z, 1.0 - share.z)), 1.0 - share.y);
-    return select(side, min(side, share.y), now.face_layer > 0.0);
+    let on_ground = now.face_layer == 0.0 && now.face_half > 0.0;
+    return select(min(side, share.y), side, on_ground);
 }
 // How much of what lies at p, m, the film keeps. Clods that leave the box shed dust up to its very side,
 // where it would end in a line: it thins to nothing there, unevenly. Smoke lies flat on the face, and past
@@ -231,7 +253,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         speed += now.dt * now.stir * min(length(speed), 14.0) * (coarse + 0.6 * fine);
     }
 
-    let burnt = min(matter.w, matter.w * now.burns * now.dt * smoothstep(0.35, 0.9, matter.z));
+    let aired = mix(1.0, clamp(1.5 - 1.3 * matter.w, 0.04, 1.0), now.needs_air);
+    let burnt = min(matter.w, matter.w * now.burns * now.dt * smoothstep(0.35, 0.9, matter.z) * aired);
     matter += burnt * vec4f(now.smoke_per_fuel, 0.0, now.heat_per_fuel, -1.0);
     matter.z *= exp(-now.dt * (now.cools + now.cools_glowing * matter.z * matter.z * matter.z));
     matter.x *= exp(-now.dt * now.smoke_fades);
@@ -241,14 +264,28 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let side = from_side(place / (now.cells * now.cell_m));
     matter *= exp(-now.dt * now.lost_at_sides * (1.0 - smoothstep(0.0, 0.17, side)));
 
-    let off = place - now.at;
-    let lumpy = 0.5 + 0.5 * clamp(
-        noise(place * 1.75 / max(now.radius, 0.05) + vec3f(now.t * 40.0, 0.0, 0.0)) * 2.2, -1.0, 1.0);
-    let full = (1.0 - smoothstep(0.45, 1.0, length(off) / now.radius)) * mix(1.0, lumpy, now.uneven);
-    if full > 0.0 && before(f32(cell.y)) {
-        let out = now.speed + normalize(off + 1e-5) * now.spread;
-        speed = mix(speed, out, 1.0 - exp(-now.dt * now.grip * full));
-        matter += now.pours * now.dt * full;
+    for (var i = 0; i < i32(now.count) && before(f32(cell.y)); i++) {
+        let source = now.sources[i];
+        let off = place - source.at;
+        var full = 0.0;
+        var out = source.speed;
+        if source.stream > 0.0 {
+            let way = normalize(source.speed);
+            let along = dot(off, way);
+            let aside = (off - along * way) / source.radius;
+            full = (1.0 - smoothstep(0.6, 1.0, length(aside)))
+                * (1.0 - smoothstep(0.7, 1.0, abs(along) / (1.6 * source.radius)));
+            out += aside * source.spread;
+        } else {
+            full = 1.0 - smoothstep(0.45, 1.0, length(off) / source.radius);
+            out += normalize(off + 1e-5) * source.spread;
+        }
+        if full <= 0.0 { continue; }
+        let lumpy = 0.5 + 0.5 * clamp(
+            noise(place * 1.75 / source.radius + vec3f(now.t * 40.0, 0.0, 0.0)) * 2.2, -1.0, 1.0);
+        full *= mix(1.0, lumpy, source.uneven);
+        speed = mix(speed, out, 1.0 - exp(-now.dt * source.grip * full));
+        matter += source.pours * now.dt * full;
     }
 
     // What the clods shed in passing, and the air they drag along.
@@ -256,7 +293,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if dust.x > 0 {
         let mass = f32(dust.x) / 65536.0;
         let share_of_it = mass / (mass + matter.x + matter.y + matter.w + 0.02);
-        matter.y += mass;
+        matter += mass * now.sheds;
         speed = mix(speed, vec3f(dust.yzw) / 65536.0 / mass, share_of_it * 0.7);
     }
     speed = held(cell, speed);
@@ -277,8 +314,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if outside(cell) { return; }
     let parts = (beside(cell, ${X}).x - beside(cell, -${X}).x + beside(cell, ${Y}).y - beside(cell, -${Y}).y
         + beside(cell, ${Z}).z - beside(cell, -${Z}).z) * 0.5 / now.cell_m;
-    let off = length((vec3f(id) + 0.5) * now.cell_m - now.at) / now.radius;
-    let swells = select(0.0, now.swells * (1.0 - smoothstep(0.5, 1.0, off)), before(f32(cell.y)));
+    var swells = 0.0;
+    for (var i = 0; i < i32(now.count) && before(f32(cell.y)); i++) {
+        let source = now.sources[i];
+        let off = length((vec3f(id) + 0.5) * now.cell_m - source.at) / source.radius;
+        swells += source.swells * (1.0 - smoothstep(0.5, 1.0, off));
+    }
     textureStore(result, id, vec4f(parts - swells, 0.0, 0.0, 0.0));
 }`;
 
@@ -319,7 +360,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     textureStore(result, id, vec4f(speed, 0.0));
 }`;
 
-// Clods on their way: each falls, is slowed by the air and sheds dust into the cells it passes.
+// Clods on their way: each falls, is slowed by the air and sheds into the cells it passes: dust off a clod of
+// soil, soot, heat and fuel off a grain of powder.
 const CLODS = NOW + /*wgsl*/ `
 struct Clod { at: vec3f, mass: f32, speed: vec3f, drag: f32 }
 @group(0) @binding(1) var<storage, read_write> clods: array<Clod>;
@@ -340,7 +382,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             clod.mass = 0.0;
             break;
         }
-        let dust = select(0.0, clod.mass * dt * (0.25 + 0.16 * length(clod.speed)), now.t >= now.sheds_from);
+        let dust = select(0.0, clod.mass * dt * (now.sheds_at_rest + now.sheds_flying * length(clod.speed))
+            * exp(-now.sheds_dying * (now.t - now.sheds_from)), now.t >= now.sheds_from);
         clod.mass -= clod.mass * dt * 0.55;
         let place = clod.at / now.cell_m - 0.5;
         for (var k = 0; k < 8; k++) {
@@ -473,6 +516,11 @@ const TILES = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
 const volume = (device, size, format, usage = TILES) =>
     device.createTexture({ size, format, dimension: "3d", usage });
 
+/// The floor of the box is ground, all of it, and as good as without an end.
+export const GROUND = { down: [0, -1, 0], layer: 0, middle: 0, half: 1000, end: 1000 };
+/// Air on every side: a face without a width.
+export const OPEN = { ...GROUND, half: -1 };
+
 /// A box of `cells`, each `cell_m` across, with a `face` in it and `clods` on their way through it.
 export function box(device, cells, cell_m, face, clods) {
     const field = (format = "rgba16float") => volume(device, cells, format);
@@ -489,7 +537,7 @@ export function box(device, cells, cell_m, face, clods) {
     const count = cells[0] * cells[1] * cells[2];
     const shed = device.createBuffer({ size: count * 16, usage: STORAGE | COPY_DST });
     const thrown = buffer(clods, STORAGE);
-    const now = device.createBuffer({ size: 192, usage: UNIFORM | COPY_DST });
+    const now = device.createBuffer({ size: 160 + 64 * SOURCES, usage: UNIFORM | COPY_DST });
     const even = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const pipeline = (code) => device.createComputePipeline({
         layout: "auto", compute: { module: device.createShaderModule({ code }), entryPoint: "main" },
@@ -521,16 +569,18 @@ export function box(device, cells, cell_m, face, clods) {
     const relaxing = weights.map((weight) => buffer(new Float32Array([weight, 0, 0, 0]), UNIFORM));
     let t = 0;
     const set = (air, dt) => {
-        const none = { at: [0, 0, 0], radius: 0.001, speed: [0, 0, 0], spread: 0, pours: [0, 0, 0, 0],
-            swells: 0, uneven: 0, grip: 0 };
-        const source = air.source ?? none;
+        const { sources, sheds } = air;
+        if (sources.length > SOURCES) throw Error(`${sources.length} sources: raise SOURCES in fluid.js`);
         // `Now`, in its own order.
-        device.queue.writeBuffer(now, 0, new Float32Array([...cells, cell_m, dt, t, air.seed, air.lift,
-            air.weight, air.swirl, air.stir, air.cools, air.cools_glowing, air.smoke_fades, air.soil_fades,
-            air.burns, air.heat_per_fuel, air.smoke_per_fuel, air.spreads, air.calms, air.drag,
-            air.lost_at_sides, source.swells, source.uneven, source.grip, air.sheds_from, 0, 0, ...source.at,
-            source.radius, ...source.speed, source.spread, ...source.pours, ...face.down, face.layer,
-            face.middle, face.half, face.end, 0]));
+        const all = new Float32Array([...cells, cell_m, dt, t, air.seed, air.lift, air.weight, air.swirl,
+            air.stir, air.cools, air.cools_glowing, air.smoke_fades, air.soil_fades, air.burns,
+            air.heat_per_fuel, air.smoke_per_fuel, air.needs_air, air.spreads, air.calms, air.drag,
+            air.lost_at_sides, sheds.at_rest, sheds.flying, sheds.from, sheds.dying, sources.length,
+            ...sheds.matter, ...face.down, face.layer, face.middle, face.half, face.end, 0,
+            ...sources.flatMap((one) => [...one.at, one.radius, ...one.speed, one.spread, ...one.pours,
+                one.swells, one.uneven, one.grip, one.stream])]);
+        if (all.some(Number.isNaN)) throw Error(`the air at ${t} s is not whole`);
+        device.queue.writeBuffer(now, 0, all);
     };
     return {
         get t() { return t; },

@@ -3,6 +3,8 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use bevy::prelude::*;
+use bevy::render::error_handler::RenderErrorHandler;
 use bevy::tasks::block_on;
 
 /// One test at a time. Linux's Vulkan loader can crash the whole process when one thread makes or
@@ -45,5 +47,35 @@ impl Gpu {
                 .request_device(&wgpu::DeviceDescriptor::default()),
         )
         .expect("the adapter gives a device with wgpu's default limits")
+    }
+
+    /// The game's plugins on this GPU, not finished yet, with no window and a render world built
+    /// synchronously, so that each `update` extracts and prepares that frame. It is dropped before this is.
+    pub(crate) fn app(&self) -> App {
+        let mut app = App::new();
+        let plugins = crate::default_plugins()
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            })
+            .set(bevy::render::RenderPlugin {
+                // A pipeline compiled in the background could outlast the turn.
+                synchronous_pipeline_compilation: true,
+                ..crate::client_render_plugin()
+            })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
+            .disable::<bevy::log::LogPlugin>();
+        app.add_plugins(plugins);
+        // Bevy's default answer to a wgpu error is to stop rendering and request an exit, which would leave
+        // every later frame's render world stale.
+        app.insert_resource(RenderErrorHandler(|error, _, _| {
+            panic!(
+                "the renderer reported a {:?} error: {}",
+                error.ty, error.description
+            )
+        }));
+        app
     }
 }
