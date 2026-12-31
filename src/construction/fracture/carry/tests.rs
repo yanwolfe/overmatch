@@ -228,47 +228,61 @@ fn a_wall_and_its_mortar_scale_together() {
     }
 }
 
-/// Two pillars on the ground, each with an arm bonded to its side; the arms meet at a dry face in the
-/// middle. Each arm's weight turns it down past what its bond bears, and as they fall they press the
-/// pillars outward. Alone the pillars stand.
-fn portal() -> Toy {
-    let pillar = Vec3::new(0.5, 2.0, 0.5);
-    let arm = Vec3::new(1.75, 0.5, 0.5);
-    let bond = Some(seam(0.1e6, 0.1e6));
-    let across = |x: f32| [Vec3::new(x, 1.75, 0.0), Vec3::Y * 0.25, Vec3::Z * 0.25];
-    let foot = |x: f32| [Vec3::X * x, Vec3::X * 0.25, Vec3::Z * 0.25];
-    Toy::new(&[
-        (Vec3::new(-2.0, 1.0, 0.0), pillar, false),
-        (Vec3::new(2.0, 1.0, 0.0), pillar, false),
-        (Vec3::new(-0.875, 1.75, 0.0), arm, false),
-        (Vec3::new(0.875, 1.75, 0.0), arm, false),
+/// Two like beams end to end, their far ends on smooth ledges and their near ones on a shelf between
+/// them, which slides down a held post past `share` of all their weight in cohesion. From 0.58 (half
+/// the beams' weight and its own, under the octagon) to 1 it carries itself and one beam, never both.
+fn shelf(share: f64) -> Toy {
+    let (beam, support) = (Vec3::new(2.0, 2.0, 1.0), Vec3::new(0.5, 1.0, 1.0));
+    let ledge = Vec3::new(0.2, 1.0, 1.0);
+    let volume = 2.0 * beam.element_product() + support.element_product();
+    let weight = f64::from(DENSITY * volume) * gravity();
+    let post = [Vec3::new(0.0, -0.5, -0.5), Vec3::X * 0.25, Vec3::Y * 0.5];
+    let slides = Some(seam(1e9, share * weight / 0.5));
+    let level = |x: f32, half: f32| [Vec3::X * x, Vec3::X * half, Vec3::Z * 0.5];
+    let mut toy = Toy::new(&[
+        (Vec3::new(-1.0, 1.0, 0.0), beam, false),
+        (Vec3::new(1.0, 1.0, 0.0), beam, false),
+        (Vec3::new(0.0, -0.5, 0.0), support, false),
+        (Vec3::new(0.0, -0.5, -1.0), support, true),
+        (Vec3::new(-1.9, -0.5, 0.0), ledge, true),
+        (Vec3::new(1.9, -0.5, 0.0), ledge, true),
     ])
-    .face(0, None, foot(-2.0), None)
-    .face(1, None, foot(2.0), None)
-    .face(2, Some(0), across(-1.75), bond)
-    .face(3, Some(1), across(1.75), bond)
-    .face(3, Some(2), across(0.0), None)
+    .face(0, Some(4), level(-1.9, 0.1), None)
+    .face(1, Some(5), level(1.9, 0.1), None)
+    .face(0, Some(2), level(-0.125, 0.125), None)
+    .face(1, Some(2), level(0.125, 0.125), None)
+    .face(
+        1,
+        Some(0),
+        [Vec3::Y * 0.1, Vec3::Y * 0.1, Vec3::Z * 0.5],
+        None,
+    )
+    .face(2, Some(3), post, slides);
+    toy.friction = 0.0;
+    toy
 }
 
-/// WHAT MOVES WAITS FOR A FASTER THING IT TOUCHES: the arms go, with the joints that parted as they
-/// went, and the pillars they pressed outward stand. A mutant that lets go of all that moves at once
-/// takes the pillars too; one that waits on what is as fast as itself never lets the arms go.
+/// WHAT MOVES WAITS FOR A FASTER THING IT TOUCHES: the beams turn faster than the shelf sinks, so
+/// they go, with the joints that parted as they went, and the shelf stands. A mutant that lets go of
+/// all that moves at once takes the shelf too; one that waits on what is as fast as itself never lets
+/// the beams go.
 #[test]
 fn what_a_falling_block_drags_is_asked_again_without_it() {
-    assert_eq!(portal().gone(), (vec![2, 3], vec![2, 3, 4]));
+    assert_eq!(shelf(0.8).gone(), (vec![0, 1], vec![0, 1, 2, 3, 4]));
 }
 
 /// THE ANSWER DOES NOT DEPEND ON THE ORDER OF JOINTS OR BLOCKS, ON A JOINT'S SIDES, NOR ON WHERE THE
-/// SOLVE STARTS: a server's owners are cut and asked in any order. A mutant that breaks the arms' tie by index, or
-/// reads the forces, which are not unique, answers one of these otherwise.
+/// SOLVE STARTS: a server's owners are cut and asked in any order. A mutant that breaks the beams' tie
+/// by index lets one go, and the shelf then holds the other; one that reads the forces, which are not
+/// unique, answers by where they started.
 #[test]
 fn the_answer_is_the_states_alone() {
-    let toy = portal();
+    let toy = shelf(0.8);
     let (blocks, joints) = (toy.boxes.len() - 1, toy.faces.len() - 1);
     let mut turned = Toy {
         boxes: toy.boxes.iter().rev().copied().collect(),
         faces: toy.faces.iter().rev().copied().collect(),
-        ..portal()
+        ..shelf(0.8)
     };
     for (a, b, _, _) in &mut turned.faces {
         *a = blocks - *a;
@@ -284,36 +298,62 @@ fn the_answer_is_the_states_alone() {
     let told = (renamed(blocks, gone_blocks), renamed(joints, gone_joints));
     assert_eq!(told, toy.gone());
 
-    // From what another state's asking ended with.
-    let (structure, whole) = toy.structure();
-    let plan = Plan::new(&structure);
-    let mut state = State::new(&structure);
-    let Answer::LetGo { forces, .. } = ask(&structure, &whole, &plan, &state, None) else {
-        panic!("the arms go");
+    // From the forces that hold them all on a stronger post, some past what this one bears.
+    let Answer::Holds(forces) = shelf(1.3).ask() else {
+        panic!("a post that bears all their weight holds them");
     };
-    state.cracked[2] = true;
-    let [afresh, on] =
-        [None, Some(forces)].map(|last| gone(ask(&structure, &whole, &plan, &state, last)));
-    assert_eq!(afresh, on);
+    let (structure, whole) = toy.structure();
+    let (plan, state) = (Plan::new(&structure), State::new(&structure));
+    let on = ask(&structure, &whole, &plan, &state, Some(forces));
+    assert_eq!(gone(on), toy.gone());
 }
+
+/// A unit block over the middle of a 0.9 m square face at the origin, tilted by `tilt`, its way down
+/// `turn` round from x.
+fn slope(tilt: f32, turn: f32, seam: Option<Seam>) -> Toy {
+    let down = Vec3::new(turn.cos(), 0.0, turn.sin());
+    let u = down * tilt.cos() - Vec3::Y * tilt.sin();
+    let v = Vec3::new(-turn.sin(), 0.0, turn.cos());
+    let at = [Vec3::ZERO, u * 0.45, v * 0.45];
+    Toy::new(&[(Vec3::Y / 2.0, Vec3::ONE, false)]).face(0, None, at, seam)
+}
+
+/// Ways round a slope, some of them near an edge of the pyramid or octagon inside a circle and some
+/// between two, where it reaches [`INSIDE`] of the circle.
+const TURNS: [f32; 4] = [0.0, 0.2, 0.4, 0.6];
+/// cos(π/8), rounded down.
+const INSIDE: f64 = 0.92;
 
 /// A WHOLE BOND SLIDES AT ITS COHESION, WHATEVER PRESSES IT: a block between two that cannot move goes
 /// once it weighs what its two faces' cohesion bears, and is held under the octagon inside that
 /// circle. A mutant with friction on the press holds it at any weight, since the question may press
-/// as hard as it likes between what cannot move. A beam held by its side turns there once its weight
-/// is past that cohesion at the face's radius of gyration.
+/// as hard as it likes between what cannot move. A bonded slope slides past it whichever way it falls:
+/// a mutant with the octagon about the circle holds too much some ways. A beam held by its side turns
+/// there once its weight is past that cohesion at the face's radius of gyration.
 #[test]
 fn a_whole_bond_slides_at_its_cohesion() {
     let weight = f64::from(DENSITY) * gravity();
-    let octagon = (std::f64::consts::PI / 8.0).cos();
     let (side, block) = (Vec3::ONE, (Vec3::ZERO, Vec3::ONE, false));
-    for (share, held) in [(1.01 / octagon, true), (0.99, false)] {
+    for (share, held) in [(1.01 / INSIDE, true), (0.99, false)] {
         let bond = Some(seam(1e6, share * weight / 2.0));
         let across = |x: f32| [Vec3::X * x, Vec3::Y / 2.0, Vec3::Z / 2.0];
         let toy = Toy::new(&[block, (Vec3::NEG_X, side, true), (Vec3::X, side, true)])
             .face(0, Some(1), across(-0.5), bond)
             .face(0, Some(2), across(0.5), bond);
         assert_eq!(toy.holds(), held, "{share} of its weight in cohesion");
+    }
+
+    let slides = weight * std::f64::consts::FRAC_1_SQRT_2 / (0.9 * 0.9);
+    for (share, held) in [(1.01 / INSIDE, true), (0.99, false)] {
+        for turn in TURNS {
+            let bond = Some(seam(1e9, share * slides));
+            let toy = slope(std::f32::consts::FRAC_PI_4, turn, bond);
+            assert_eq!(
+                toy.holds(),
+                held,
+                "{share} of its slide in cohesion, turned {turn}"
+            );
+        }
     }
 
     // 4 m³ on a 1 m square face, whose radius of gyration is √(1/6) m, their centre 1.5 m along it.
@@ -365,15 +405,11 @@ fn a_dry_face_presses_and_rubs_and_never_pulls() {
             "{cracked}, {separated}"
         );
     }
-    // The octagon inside the cone reaches cos(π/8) of it, 0.924, half way between two of its edges.
-    for turn in [0.0_f32, 0.2, 0.4, 0.6] {
-        for (share, held) in [(0.92, true), (1.01, false)] {
-            let tilt = (share * FRICTION).atan();
-            let down = Vec3::new(turn.cos(), 0.0, turn.sin());
-            let u = down * tilt.cos() - Vec3::Y * tilt.sin();
-            let v = Vec3::new(-turn.sin(), 0.0, turn.cos());
+    for (share, held) in [(INSIDE as f32, true), (1.01, false)] {
+        for turn in TURNS {
+            let toy = slope((share * FRICTION).atan(), turn, None);
             assert_eq!(
-                holds(Vec3::ZERO, u * 0.45, v * 0.45),
+                toy.holds(),
                 held,
                 "a slope of {share} of its friction, turned {turn}"
             );
