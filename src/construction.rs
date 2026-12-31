@@ -1193,6 +1193,20 @@ pub(crate) mod tests {
         assert!(err.contains("reaches no ground joint"), "{err}");
     }
 
+    /// A CONSTRUCTION ITS JOINTS CANNOT HOLD DOES NOT LOAD: every instance would lose a block as the
+    /// match starts, untouched. `Breakage::sited` relies on it and asks about no site on level ground.
+    /// Fixture: a wall of two cells, each 4 m long and 1 m high, without the anchor of one, which hangs
+    /// from the other by the mortar of their upright face. Mutant: the answer that lets go loads.
+    #[test]
+    fn a_construction_its_joints_cannot_hold_is_refused_before_play() {
+        let (size, upright) = (Vec3::new(8.0, 1.0, 0.25), schema::SurfaceFrame::Upright);
+        let anchored = wall_construction(size, [2, 1, 1], "Brick", upright);
+        let mut asset = anchored.asset.clone();
+        asset.anchors.retain(|anchor| anchor.chunk == 0);
+        let err = resolved(&asset.id, &ron::ser::to_string(&asset).unwrap()).unwrap_err();
+        assert!(err.contains("its joints cannot hold"), "{err}");
+    }
+
     /// A NON-FINITE OR MALFORMED GEOMETRIC FACT DOES NOT LOAD: NaN passes every `>` and `<`
     /// comparison the contract once made, so a NaN element or chunk hull corner, joint normal or
     /// anchor centroid, an element hull of three corners, or an element run that is NaN or no unit
