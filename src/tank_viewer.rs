@@ -47,11 +47,11 @@ use armour::Class;
 pub(crate) use armour::Says;
 pub(crate) use card::{card, cross, fact};
 use damage::Block;
+#[cfg(test)]
+pub(crate) use damage::{BeltGlass, Glass, PartLook};
 pub(crate) use damage::{
     CutHull, DamageSpecimens, DrawnAsMet, Standing, damage_model, fields_keep,
 };
-#[cfg(test)]
-pub(crate) use damage::{Glass, PartLook};
 use inside::Insides;
 use moving::{Motion, Moved};
 pub(crate) use panel::panel;

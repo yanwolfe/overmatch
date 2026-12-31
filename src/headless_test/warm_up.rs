@@ -13,6 +13,7 @@ use bevy::gltf::extensions::{
 };
 use bevy::gltf::{GltfLoaderSettings, gltf};
 use bevy::mesh::MeshTag;
+use bevy::render::storage::ShaderBuffer;
 use bevy::window::PrimaryWindow;
 
 use super::*;
@@ -29,7 +30,7 @@ use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::tank_surface::coat;
-use crate::tank_viewer::{CutHull, CutPlane, DrawnAsMet, Glass, PartLook, Standing};
+use crate::tank_viewer::{BeltGlass, CutHull, CutPlane, DrawnAsMet, Glass, PartLook, Standing};
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
 use crate::track::link_view::ShoeBelt;
@@ -51,7 +52,7 @@ where
 }
 
 /// The materials the game's worlds draw with, each of which this module's battle must show.
-const MATERIALS: [Known; 9] = [
+const MATERIALS: [Known; 10] = [
     known::<StandardMaterial>(),
     known::<TankSurfaceMaterial>(),
     known::<BeltMaterial>(),
@@ -61,6 +62,7 @@ const MATERIALS: [Known; 9] = [
     known::<VfxTrailMaterial>(),
     // The game's damage model, of a tank in X and on the Garage's stand.
     known::<Glass>(),
+    known::<BeltGlass>(),
     known::<PartLook>(),
 ];
 
@@ -424,8 +426,24 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
     }
 }
 
-/// The game's damage model: draw each tank as its own, its components and shells standing as each of
-/// `standings` in turn. The tanks.
+/// The game's damage model: a whole tank of `kind`, its components and shells standing as each of
+/// `standings` in turn.
+fn as_met(kind: &Kind, standings: &[Standing]) -> DrawnAsMet {
+    let volumes = kind.sheet().volumes.iter();
+    let components = volumes.filter(|(_, volume)| volume.component().is_some());
+    let shells = kind.body().stowed().shells().iter();
+    let names = components
+        .map(|(name, _)| name)
+        .chain(shells.map(|shell| &shell.name))
+        .cloned();
+    DrawnAsMet {
+        standings: names.zip(standings.iter().copied().cycle()).collect(),
+        scope: VisualScope::WORLD_EFFECT,
+        cut: None,
+    }
+}
+
+/// The game's damage model: draw each tank as its own ([`as_met`]). The tanks.
 fn draw_as_met(world: &mut World, standings: &[Standing]) -> Vec<(Entity, Kind)> {
     let tanks: Vec<(Entity, Kind)> = world
         .query_filtered::<(Entity, &Kind), With<Tank>>()
@@ -433,34 +451,63 @@ fn draw_as_met(world: &mut World, standings: &[Standing]) -> Vec<(Entity, Kind)>
         .map(|(tank, kind)| (tank, kind.share()))
         .collect();
     for (tank, kind) in &tanks {
-        let volumes = kind.sheet().volumes.iter();
-        let components = volumes.filter(|(_, volume)| volume.component().is_some());
-        let shells = kind
-            .body()
-            .stowed()
-            .shells()
-            .iter()
-            .map(|shell| &shell.name);
-        let names = components.map(|(name, _)| name).chain(shells).cloned();
-        let met = DrawnAsMet {
-            standings: names.zip(standings.iter().copied().cycle()).collect(),
-            scope: VisualScope::WORLD_EFFECT,
-            cut: None,
-        };
-        world.entity_mut(*tank).insert(met);
+        world.entity_mut(*tank).insert(as_met(kind, standings));
     }
     tanks
 }
 
 /// X DRAWS A TANK AS WHAT A ROUND MEETS OF IT, the game's damage model, and nothing of its own model: every
 /// component and shell stands on the tank, one that has none of its shells left shows none, and the
-/// shadow is the tank's own. The player judges by it what a hit can reach. With X off the tank is as
-/// it was. Mutants: a volume that no piece draws; the tank's own plate left over its parts; a piece
-/// that casts too; a piece left behind.
+/// shadow is the tank's own. Its tracks are its own belts where they run, on a tank that lands with X
+/// down too. The player judges by it what a hit can reach. With X off the tank is as it was. Mutants: a
+/// volume that no piece draws; the tank's own plate left over its parts; a piece that casts too; a piece
+/// left behind; a track at rest under wheels that turn.
 #[test]
 fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
     let mut app = drawn_battle();
+    // Each track's three layers of glass lie on its belt, and the belt's own block of the table places
+    // their shoes.
+    let tracks_run = |world: &World, tank: Entity| {
+        let placed = |node: Entity, table: &Handle<ShaderBuffer>| {
+            (world.get::<MeshTag>(node).cloned(), table.clone())
+        };
+        let (glasses, shoes) = (
+            world.resource::<Assets<BeltGlass>>(),
+            world.resource::<Assets<BeltMaterial>>(),
+        );
+        let belts = under(world, tank).into_iter().filter_map(|node| {
+            let worn = world.get::<MeshMaterial3d<BeltMaterial>>(node)?;
+            Some((node, shoes.get(&worn.0).expect("a belt holds its material")))
+        });
+        for (belt, worn) in belts {
+            let over = world.get::<Children>(belt).into_iter().flatten();
+            let over = over.filter_map(|&piece| {
+                let glass = world.get::<MeshMaterial3d<BeltGlass>>(piece)?;
+                let glass = glasses.get(&glass.0).expect("a piece holds its glass");
+                Some(placed(piece, &glass.extension.table))
+            });
+            let own = placed(belt, &worn.extension.table);
+            assert_eq!(over.collect::<Vec<_>>(), vec![own; 3], "{tank}: {belt}");
+        }
+    };
+    let hold = |add: On<Add<Tank>>, kinds: Query<&Kind>, mut commands: Commands| {
+        let kind = kinds.get(add.entity).expect("a tank is of a kind");
+        (commands.entity(add.entity)).insert(as_met(kind, &[Standing::Whole]));
+    };
+    app.add_observer(hold);
     load(&mut app);
+    app.update();
+    let world = app.world_mut();
+    let landed: Vec<Entity> = world
+        .query_filtered::<Entity, (With<Tank>, With<DrawnAsMet>)>()
+        .iter(world)
+        .collect();
+    assert_eq!(landed.len(), 2, "both landed drawn so");
+    for tank in landed {
+        tracks_run(app.world(), tank);
+        app.world_mut().entity_mut(tank).remove::<DrawnAsMet>();
+    }
+    app.update();
     // Every mesh of `tank` that the player's view draws, with its material and whether it casts.
     let seen = |app: &mut App, tank: Entity| -> Vec<(Entity, String, bool)> {
         let world = app.world_mut();
@@ -521,6 +568,7 @@ fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
             let whole = (parts + lying, glass, parts + lying + glass);
             assert_eq!(counts, whole, "{id}, {lying} shells: {drawn:?}");
             assert!(drawn.iter().all(|(_, _, casts)| !casts), "{id}");
+            tracks_run(app.world(), *tank);
         }
         app.world_mut().entity_mut(*tank).remove::<DrawnAsMet>();
         app.update();
