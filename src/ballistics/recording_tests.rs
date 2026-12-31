@@ -310,7 +310,6 @@ fn fixture_fire(
     let shooter = app.world_mut().spawn_empty().id();
     FireShell {
         effects: crate::rounds::FlightEffects::fixture_traced(),
-        muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
         blast: crate::guns::MuzzleBlast::fixture(),
         birth: from,
         origin: from,

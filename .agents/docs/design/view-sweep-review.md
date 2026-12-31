@@ -24,8 +24,8 @@ DERIVED ratio 2.000000. Driving laws and their material values were unchanged by
 | V1 | Fixed | `tank::CommanderView` holds the turret's place on the tank, built at spawn. The orbit and captive cameras read the controlled tank's own, so nothing is cached between possessions, and a launched turret changes nothing. |
 | V2 | Fixed | Required sourced round `effects.ember` states presence, radius, base offset, burn, fade and linear HDR colour. `FlightEffects` is present at shell spawn; `vfx::ember` consumes it independently of scene/calibre. |
 | V3 | Fixed | Required sourced `effects.smoke` states presence, width, growth, lifetime, drift and birth taper. `vfx::trail` carries each emission through the existing path/bounce renderer. |
-| V4 | Fixed (lane 2), replaced by the muzzle law | One view consumer, `vfx::muzzle`, reads the emission each shot carries (`Round::muzzle`, `FireShell::muzzle`); no calibre split or seed-calibre scale remains. The per-gun `muzzle` blocks are gone: the emission is the muzzle law's, from the shot's energy and the gun's muzzle shape (see "The muzzle law" below). |
-| V5 | Fixed (lanes 2, 3) | Ground types state a required `dust.erodibility` and `dust.colour_srgb`; the muzzle law sizes the gas `reach_m` from the shot's energy. Puffs = the shot's rolled count × the painted grounds' summed share (weight × erodibility, `terrain_blend::dust_sources`); each puff is one source's soil, drawn by share, lit by the key light (see "Lane 3"). Erodibilities ASSUMED, ordered by hand; colours DERIVED from the packs' albedo. |
+| V4 | Fixed (lane 2), replaced twice | One view consumer, `vfx::blast::gun`, reads the gas energy and the muzzle shape each shot carries (`Round::blast`, `FireShell::blast`); no calibre split or seed-calibre scale remains. |
+| V5 | Fixed (lanes 2, 3) | Ground types state a required `dust.erodibility` and `dust.colour_srgb`; the ring of dust under a muzzle (`vfx::blast::gun`) is as thick as the painted grounds' summed share (weight × erodibility, `terrain_blend::dust_sources`) and the muzzle's height allow, in the blend of their soils' colours. Erodibilities ASSUMED, ordered by hand; colours DERIVED from the packs' albedo. |
 | V6 | Fixed for material selection | A volume's `SurfaceFeedback` travels through authority `Bounce`/`Bite`, public `PathImpact`, `Impact` and static-proxy response. Required sourced facts select spark presence and powder colour. Nonsparking materials produce powder without a metal flash/fan. Dimensions remain the separate new finding below. |
 | V7 | Fixed | `ShellStrike` carries the exact struck primitive's response into `HullMark`; late joiners receive it with the record. Shared neutral relief maps receive per-response exposed tint, metallic and roughness factors. No fresh-steel constant selects appearance. |
 
@@ -296,6 +296,8 @@ Fixed in "hud: order layers and reserve fixed-panel space (#236)".
 Subject: the game's muzzle effects, view only (ADR-0014): no sim state, no wire change. The
 owner's decision (2026-11-01, #245): muzzle visuals are taste, not realism, and what matters is
 consistency. This section is the law's one home; `guns::muzzle` and `vfx::muzzle` point here.
+
+**Replaced:** a shot is drawn by its gas energy and its muzzle shape alone (`src/vfx/blast/gun.rs`, `src/guns/blast.rs`; design in `.agents/scratch/effects/landing-guns.md`). What follows is the record of the law before it.
 
 **The law.** Two facts size every shot's muzzle emission, resolved once per (gun, round) as the gun
 registry loads:

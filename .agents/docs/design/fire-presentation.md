@@ -38,7 +38,7 @@ owns delivery guarantees and their rationale.
 
 ## Player outcomes
 
-DERIVED from `net::client` release, `vfx::muzzle`, `sfx`, and `crew_ui`. Ages run from the moment the
+DERIVED from `net::client` release, `vfx::blast`, `sfx`, and `crew_ui`. Ages run from the moment the
 round left to the releasing cursor.
 The cue window is owned by `assets/vfx/fire_cues.ron`; the catch-up horizon is owned by
 `late_round_s` in `assets/net/client.ron`. A tracer is drawn only if the announced round's visual

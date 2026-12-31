@@ -169,7 +169,7 @@ mod tests {
         .init_resource::<BillboardRing>()
         .init_resource::<GroundMarkRing>()
         .init_resource::<crate::vfx::blast::Blasts>()
-        .init_resource::<crate::vfx::muzzle::DustPalettes>()
+        .init_resource::<crate::vfx::ground::DustPalettes>()
         .init_asset::<Image>()
         .init_asset::<VfxBillboardMaterial>()
         .init_asset::<ShaderBuffer>()

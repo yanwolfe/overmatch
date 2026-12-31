@@ -17,8 +17,6 @@
         p. 4, par. 3, the gun with the perforated jacket), carried over to the tank gun because its
         barrel recoils inside a jacket that stands still; D 124/1 or a recording of a tank-mounted
         gun would settle it"))),
-    // The muzzle's construction, the one per-gun fact of its view-only muzzle emission
-    // (`src/guns/muzzle.rs`): each round's muzzle energy sizes the rest (`assets/vfx/muzzle.ron`).
     muzzle_shape: (FlashHider, Unknown("CLAIMED: the MG 34's muzzle ends in a conical cap on its
         recoil booster, read as a flash hider; no armament table in the repo records it")),
 )

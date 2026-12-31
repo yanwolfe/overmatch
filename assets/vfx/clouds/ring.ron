@@ -1,0 +1,89 @@
+// Written by scripts/vfx/cloud/make.py, never by hand: how the film of this cloud lies in the pictures
+// beside this file, and the sha256 of each and of the scripts that made them.
+// Frames lie side by side, `across` in a row, `down` rows; the first `burning` of them glow, and
+// ring.glow.ktx2 holds `burning_down` rows; a film without fire has none. thickness and glow: a frame's
+// own moment, then the next one's, as square roots of `thickest` and `brightest` (per metre, at the largest
+// size). high and low: the light that arrives from +x +y +z and from -x -y -z, as square roots; then the
+// share of soil, and the heat.
+// filled: whether a block of `block` voxels a side holds anything. heaps.ktx2 is every film's.
+// size_m: the box at its largest; `foot`, 0..1, is the place in it that stays still. A frame's box is
+// `grown` of that, `holds` is the part of it, 0..1, where there is anything, and half of its smoke is
+// thicker than `dense` a metre.
+// Made in Google Chrome for Testing 156.0.8078.4 on apple , with --use-angle=metal --enable-gpu --ignore-gpu-blocklist --enable-unsafe-webgpu --enable-features=WebGPU.
+(
+    made_from: {
+        "blocks.py": "4a6e99eef99e612ae4630eacd42ec0d897cabc45213e173344cb165e89c29a14",
+        "clods.js": "ec9cee9c77c0d45ee22e7be30415c2a349c362fad4bdb3d3927d20b362b553f2",
+        "film.html": "52397247031fd89c78d2dd38e45b9715c1e832c117466ea98db05b3bf6a4897a",
+        "fluid.js": "06c4c528f1c6aa788f3c91bd65ef20772273140dcffc140821416c1c790da029",
+        "make.py": "80651e7901f6ecbfc61fe7c83514b16b24dd57556b1baa517b4b12ac43cfdb43",
+        "ring.js": "2e129d769378812239c0f58b3ef3c53414f50c0a923dc49c20919978e32cf7a2",
+    },
+    shipped: {
+        "heaps.ktx2": "41c56c0014211214426a9b8a671439cd3b3d5fa59429bf4d96bf3299d3fc2856",
+        "ring.filled.ktx2": "075c9db158b3f3ad107c1e82502bdcd7b77cffd5ae485f644b934801f9adff86",
+        "ring.high.ktx2": "ec858c732925461b4e07ff0a9bef45bd2556349240bc2a776e85d28d3b3ff22e",
+        "ring.low.ktx2": "c3e3ff0091d6f693022373f5ee96c77fcff89440f251e5f7176221e35d81fcb4",
+        "ring.thickness.ktx2": "ea62da56fea551b04f568766e0633700be71819f240b1b0cc2ae7289e6178aff",
+    },
+    voxels: (96, 24, 96),
+    across: 8,
+    down: 6,
+    block: 8,
+    burning: 0,
+    burning_down: 0,
+    size_m: (14.4, 2.7, 14.4),
+    foot: (0.5, 0.0, 0.5),
+    thickest: 10.0,
+    brightest: 1.0,
+    frames: [
+        (at_s: 0, grown: 0.2802, dense: 0, holds: ((0.3229, 0.0, 0.3229), (0.6875, 0.875, 0.6771))),
+        (at_s: 0.00135808, grown: 0.2802, dense: 2.248, holds: ((0.2708, 0.0, 0.2708), (0.7396, 0.9167, 0.7083))),
+        (at_s: 0.00543232, grown: 0.2802, dense: 7.008, holds: ((0.1875, 0.0, 0.2083), (0.8125, 1.0, 0.7604))),
+        (at_s: 0.0122227, grown: 0.3240, dense: 10.82, holds: ((0.1354, 0.0, 0.1562), (0.875, 0.9583, 0.8021))),
+        (at_s: 0.0217293, grown: 0.3786, dense: 11.6, holds: ((0.0833, 0.0, 0.1146), (0.9271, 0.875, 0.8333))),
+        (at_s: 0.033952, grown: 0.4443, dense: 10.84, holds: ((0.0417, 0.0, 0.0833), (0.9792, 0.7917, 0.8542))),
+        (at_s: 0.0488909, grown: 0.5318, dense: 8.958, holds: ((0.0312, 0.0, 0.0625), (0.9896, 0.75, 0.8646))),
+        (at_s: 0.0665459, grown: 0.6411, dense: 7.685, holds: ((0.0312, 0.0, 0.0625), (0.9896, 0.75, 0.8646))),
+        (at_s: 0.0869172, grown: 0.7286, dense: 7.146, holds: ((0.0208, 0.0, 0.0417), (1.0, 0.7917, 0.8854))),
+        (at_s: 0.110005, grown: 0.8380, dense: 6.417, holds: ((0.0208, 0.0, 0.0417), (1.0, 0.7917, 0.8854))),
+        (at_s: 0.135808, grown: 0.9255, dense: 6.062, holds: ((0.0, 0.0, 0.0312), (1.0, 0.7917, 0.8958))),
+        (at_s: 0.164328, grown: 0.9911, dense: 5.601, holds: ((0.0, 0.0, 0.0104), (1.0, 0.8333, 0.9167))),
+        (at_s: 0.195564, grown: 1.0000, dense: 5.32, holds: ((0.0, 0.0, 0.0), (1.0, 0.875, 0.9583))),
+        (at_s: 0.229516, grown: 1.0000, dense: 5.15, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 0.266184, grown: 1.0000, dense: 4.873, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 0.305568, grown: 1.0000, dense: 4.71, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 0.347669, grown: 1.0000, dense: 4.55, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 0.392485, grown: 1.0000, dense: 4.34, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 0.440018, grown: 1.0000, dense: 4.036, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 0.490267, grown: 1.0000, dense: 4.036, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 0.543232, grown: 1.0000, dense: 3.888, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 0.598914, grown: 1.0000, dense: 3.743, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 0.657311, grown: 1.0000, dense: 3.553, holds: ((0.0, 0.0, 0.0), (1.0, 0.9167, 1.0))),
+        (at_s: 0.718425, grown: 1.0000, dense: 3.369, holds: ((0.0, 0.0, 0.0), (1.0, 0.9167, 1.0))),
+        (at_s: 0.782254, grown: 1.0000, dense: 3.233, holds: ((0.0, 0.0, 0.0), (1.0, 0.9167, 1.0))),
+        (at_s: 0.8488, grown: 1.0000, dense: 3.057, holds: ((0.0, 0.0, 0.0), (1.0, 0.9167, 1.0))),
+        (at_s: 0.918062, grown: 1.0000, dense: 2.886, holds: ((0.0, 0.0, 0.0), (1.0, 0.9167, 1.0))),
+        (at_s: 0.990041, grown: 1.0000, dense: 2.68, holds: ((0.0, 0.0, 0.0), (1.0, 0.9583, 1.0))),
+        (at_s: 1.06474, grown: 1.0000, dense: 2.48, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.14215, grown: 1.0000, dense: 2.252, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.22227, grown: 1.0000, dense: 1.999, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.30512, grown: 1.0000, dense: 1.761, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.39067, grown: 1.0000, dense: 1.538, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.47895, grown: 1.0000, dense: 1.359, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.56994, grown: 1.0000, dense: 1.191, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.66365, grown: 1.0000, dense: 1.034, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.76007, grown: 1.0000, dense: 0.8883, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.85921, grown: 1.0000, dense: 0.7536, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 1.96107, grown: 1.0000, dense: 0.6498, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 2.06564, grown: 1.0000, dense: 0.5536, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 2.17293, grown: 1.0000, dense: 0.4823, holds: ((0.0104, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 2.28293, grown: 1.0000, dense: 0.4158, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 2.39565, grown: 1.0000, dense: 0.3543, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 2.51109, grown: 1.0000, dense: 0.2977, holds: ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))),
+        (at_s: 2.62924, grown: 1.0000, dense: 0.2585, holds: ((0.0, 0.0, 0.0), (0.9896, 1.0, 1.0))),
+        (at_s: 2.75011, grown: 1.0000, dense: 0.2221, holds: ((0.0104, 0.0, 0.0104), (0.9896, 1.0, 1.0))),
+        (at_s: 2.8737, grown: 1.0000, dense: 0.1993, holds: ((0.0104, 0.0, 0.0104), (0.9896, 1.0, 0.9896))),
+        (at_s: 3, grown: 1.0000, dense: 0.1675, holds: ((0.0104, 0.0, 0.0104), (0.9896, 1.0, 0.9896))),
+    ],
+)

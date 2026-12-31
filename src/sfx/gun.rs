@@ -258,7 +258,7 @@ impl Gun {
             size: (fire.blast.energy_j / law.blast_j.0.0).cbrt(),
             bore: fire.caliber / law.bore_m.0.0,
             speed: fire.speed / law.speed_mps.0.0,
-            brake: fire.blast.brake,
+            brake: fire.blast.braked(),
         }
     }
 
@@ -596,7 +596,7 @@ pub(super) mod tests {
     use super::*;
     use crate::ballistics::march_tests::{FIXTURE_88, fixture_round};
     use crate::battle_mode::Lineup;
-    use crate::guns::MuzzleBlast;
+    use crate::guns::{MuzzleBlast, MuzzleShape};
     use crate::track::sim::TankTransmission;
 
     pub(in crate::sfx) type Fits = fn(&Weapon) -> bool;
@@ -757,7 +757,7 @@ pub(super) mod tests {
         // the camera behind it. It harms an ear in the tank too.
         let blast = MuzzleBlast {
             energy_j: mix().ear.peak_blast_j.0.0,
-            brake: false,
+            shape: MuzzleShape::Plain,
         };
         let (muzzle, camera) = (Vec3::NEG_Z * 5.0, Vec3::Z * 8.0);
         let own = |view, ears: Vec3| {
@@ -937,12 +937,18 @@ pub(super) mod tests {
         let law = &mix().gun;
         for (size, body) in (law.shot_sizes.0.iter()).zip(["small", "middle", "big"]) {
             let energy_j = law.blast_j.0.0 * size.0.powi(3);
-            let of = |brake| {
-                let blast = MuzzleBlast { energy_j, brake };
+            let of = |shape| {
+                let blast = MuzzleBlast { energy_j, shape };
                 pieces(CANNON, &move |shot| shot.blast = blast)
             };
-            assert_eq!(of(false), HashSet::from(["edge", body, "land"]));
-            assert_eq!(of(true), HashSet::from(["edge", "slap", body, "land"]));
+            assert_eq!(
+                of(MuzzleShape::Plain),
+                HashSet::from(["edge", body, "land"])
+            );
+            assert_eq!(
+                of(MuzzleShape::MuzzleBrake),
+                HashSet::from(["edge", "slap", body, "land"])
+            );
         }
         assert_eq!(pieces(AUTOMATIC, &|_| {}), HashSet::from(["round"]));
     }
