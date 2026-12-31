@@ -4754,7 +4754,7 @@ mod tests {
     #[test]
     fn dynamic_tension_uses_the_validated_material_product() {
         let text = include_str!("../../assets/materials/materials.ron");
-        let fixture = text.replace("tensile: Some((0.69e6,", "tensile: Some((690000.04,");
+        let fixture = text.replace("tensile: Some((0.03e6,", "tensile: Some((30000.00125,");
         assert_ne!(fixture, text, "the fixture changes the static strength");
         let registry = SubstanceRegistry::from_ron(&fixture).unwrap();
         let mut grained = 0;
