@@ -3,7 +3,6 @@
 use bevy::prelude::*;
 
 use crate::battle_mode::SpawnRule;
-use crate::map::SpawnPoints;
 use crate::random::Draws;
 
 /// The server's rule and its draws: placement is sent as authoritative state rather than derived by
@@ -22,47 +21,45 @@ impl SpawnPlacement {
         }
     }
 
-    pub(super) fn choose(
-        &mut self,
-        points: &SpawnPoints,
-        live: &[Vec2],
-        clearance: f32,
-    ) -> Option<Vec2> {
-        let alone_index = if live.is_empty() {
-            self.draws.below(points.as_slice().len())
+    /// The place among `places` for a tank to join the tanks `in_action`, or None while there is
+    /// none. `places` are free ground: `server::FreeGround` keeps every tank clear of every other.
+    pub(super) fn choose(&mut self, places: &[Vec2], in_action: &[Vec2]) -> Option<Vec2> {
+        if places.is_empty() {
+            return None;
+        }
+        let alone_index = if in_action.is_empty() {
+            self.draws.below(places.len())
         } else {
-            0 // No random draw is consumed when another tank is live.
+            0 // No random draw is consumed when another tank is in action.
         };
-        choose_spawn(points, live, &self.rule, alone_index, clearance)
+        choose_spawn(places, in_action, &self.rule, alone_index)
     }
 }
 
-/// Choose the authored point whose nearest live tank is closest to the mode's target distance,
-/// excluding points inside either its minimum or the body construction clearance. Distances are horizontal metres; ties use
-/// authored order. With no live tanks, `alone_index` is the server's random draw into the checked
-/// nonempty points. This function has no RNG or world side effects.
+/// Choose the place whose nearest tank in action is closest to the mode's target distance, excluding
+/// those inside its minimum. Distances are horizontal metres; ties use the places' order. With no
+/// tank in action, `alone_index` is the server's random draw into the nonempty places. This function
+/// has no RNG or world side effects.
 ///
-/// When every point is inside the minimum, returns `None`: the caller defers the spawn and retries
-/// against the next live positions. It never relaxes the minimum or invents another point.
+/// When every place is inside the minimum, returns `None`: the caller defers the spawn and retries
+/// against the next positions. It never relaxes the minimum or invents another place.
 fn choose_spawn(
-    points: &SpawnPoints,
-    live: &[Vec2],
+    places: &[Vec2],
+    in_action: &[Vec2],
     rule: &SpawnRule,
     alone_index: usize,
-    clearance: f32,
 ) -> Option<Vec2> {
-    if live.is_empty() {
-        return Some(points.as_slice()[alone_index]);
+    if in_action.is_empty() {
+        return Some(places[alone_index]);
     }
-    points
-        .as_slice()
+    places
         .iter()
         .filter_map(|&point| {
-            let nearest = live
+            let nearest = in_action
                 .iter()
                 .map(|&tank| point.distance(tank))
                 .fold(f32::INFINITY, f32::min);
-            (nearest >= rule.minimum_distance_m.max(clearance))
+            (nearest >= rule.minimum_distance_m)
                 .then_some((point, (nearest - rule.target_distance_m).abs()))
         })
         .min_by(|(_, a), (_, b)| a.total_cmp(b))
@@ -71,8 +68,6 @@ fn choose_spawn(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::battle_mode::BattleMode;
 
@@ -84,8 +79,8 @@ mod tests {
         }
     }
 
-    fn points(xz: &[[f32; 2]]) -> SpawnPoints {
-        SpawnPoints::checked(xz.to_vec(), 1000.0, Path::new("fixture/level.json"))
+    fn points(xz: &[[f32; 2]]) -> Vec<Vec2> {
+        xz.iter().copied().map(Vec2::from_array).collect()
     }
 
     /// Joining and respawning players rely on distance to the NEAREST live tank, not the first
@@ -94,13 +89,7 @@ mod tests {
     fn the_nearest_tank_distance_closest_to_the_target_wins() {
         let points = points(&[[40.0, 0.0], [0.0, 70.0], [80.0, 0.0], [0.0, 25.0]]);
         assert_eq!(
-            choose_spawn(
-                &points,
-                &[Vec2::ZERO, Vec2::new(45.0, 0.0)],
-                &rule(),
-                0,
-                0.0
-            ),
+            choose_spawn(&points, &[Vec2::ZERO, Vec2::new(45.0, 0.0)], &rule(), 0),
             Some(Vec2::new(80.0, 0.0)),
         );
     }
@@ -111,12 +100,12 @@ mod tests {
     fn an_inside_minimum_point_never_beats_an_available_point() {
         let candidates = points(&[[19.0, 0.0], [100.0, 0.0]]);
         assert_eq!(
-            choose_spawn(&candidates, &[Vec2::ZERO], &rule(), 0, 0.0),
+            choose_spawn(&candidates, &[Vec2::ZERO], &rule(), 0),
             Some(Vec2::new(100.0, 0.0))
         );
         let boundary = points(&[[20.0, 0.0]]);
         assert_eq!(
-            choose_spawn(&boundary, &[Vec2::ZERO], &rule(), 0, 0.0),
+            choose_spawn(&boundary, &[Vec2::ZERO], &rule(), 0),
             Some(Vec2::new(20.0, 0.0))
         );
     }
@@ -129,24 +118,8 @@ mod tests {
                 &points(&[[0.0, 0.0], [19.0, 0.0]]),
                 &[Vec2::ZERO],
                 &rule(),
-                0,
-                0.0
+                0
             ),
-            None
-        );
-    }
-
-    /// Construction clearance can exceed the mode's minimum. A larger body must defer instead
-    /// of overlapping another tank just because the mode's preferred spacing allowed its centre.
-    #[test]
-    fn physical_clearance_can_exceed_the_mode_minimum() {
-        let candidates = points(&[[21.0, 0.0], [50.0, 0.0]]);
-        assert_eq!(
-            choose_spawn(&candidates, &[Vec2::ZERO], &rule(), 0, 30.0),
-            Some(Vec2::new(50.0, 0.0))
-        );
-        assert_eq!(
-            choose_spawn(&points(&[[21.0, 0.0]]), &[Vec2::ZERO], &rule(), 0, 30.0),
             None
         );
     }
@@ -156,11 +129,8 @@ mod tests {
     #[test]
     fn alone_any_authored_point_can_be_chosen_from_the_server_seed() {
         let points = points(&[[0.0, 0.0], [10.0, 20.0], [-30.0, 0.0]]);
-        for index in 0..points.as_slice().len() {
-            assert_eq!(
-                choose_spawn(&points, &[], &rule(), index, 0.0),
-                Some(points.as_slice()[index])
-            );
+        for (index, &point) in points.iter().enumerate() {
+            assert_eq!(choose_spawn(&points, &[], &rule(), index), Some(point));
         }
         let mut a = SpawnPlacement {
             rule: rule(),
@@ -173,14 +143,14 @@ mod tests {
         let mut seen = Vec::new();
         for _ in 0..100 {
             let selected = a
-                .choose(&points, &[], 0.0)
+                .choose(&points, &[])
                 .expect("nonempty points with no live tanks");
-            assert_eq!(Some(selected), b.choose(&points, &[], 0.0));
+            assert_eq!(Some(selected), b.choose(&points, &[]));
             if !seen.contains(&selected) {
                 seen.push(selected);
             }
         }
-        assert_eq!(seen.len(), points.as_slice().len());
+        assert_eq!(seen.len(), points.len());
     }
     /// A full stationary lobby must spawn without requiring an earlier player to move. Each
     /// possible first random point is exercised; subsequent spawns use the production rule.
@@ -191,10 +161,11 @@ mod tests {
         let mode = BattleMode::shipped();
         // Fixture lobby size: the owner's early-access capacity decision (#220).
         let capacity = 30;
-        for first in 0..manifest.spawn_points.as_slice().len() {
+        let points = manifest.spawn_points.as_slice();
+        for first in 0..points.len() {
             let mut live = Vec::new();
             for _ in 0..capacity {
-                let point = choose_spawn(&manifest.spawn_points, &live, &mode.spawn, first, 0.0)
+                let point = choose_spawn(points, &live, &mode.spawn, first)
                     .expect("author map points far enough apart to admit the configured capacity");
                 live.push(point);
             }

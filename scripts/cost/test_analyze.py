@@ -29,7 +29,7 @@ def meta(tick_hz):
 
 
 def tick(t, us, mus):
-    return {"k": "tick", "t": t, "us": us, "mus": mus, "mc": 1, "np": 1, "nt": 2, "ne": 10}
+    return {"k": "tick", "t": t, "us": us, "mus": mus, "mc": 1, "np": 1, "nt": 2, "npt": 0, "ne": 10}
 
 
 class Trace:

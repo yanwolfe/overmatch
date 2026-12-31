@@ -1457,9 +1457,7 @@ mod tests {
     ) {
         if std::mem::take(&mut arm.0) {
             for tank in &own {
-                commands.entity(tank).insert(TankKnockedOut {
-                    reason: crate::damage::KnockoutReason::CrewLoss,
-                });
+                commands.entity(tank).insert(TankKnockedOut::crew_loss());
             }
         }
     }

@@ -17,6 +17,7 @@ use bevy::ui::{ComputedUiRenderTargetInfo, ComputedUiTargetCamera, UiSystems};
 use crate::net::NetBot;
 
 use crate::camera::GunnerCameraPlaced;
+use crate::damage::TankKnockedOut;
 use crate::flow::{Flow, FlowScoped, InMatchSystems};
 use crate::kind::Kind;
 use crate::tank::{Controlled, Tank};
@@ -447,12 +448,13 @@ pub(crate) fn labels_for_test(world: &mut World) -> Vec<Entity> {
 /// Float a nameplate over each other tank the pool reaches, in query order, reprojected to screen; hide
 /// the leftover plates. Anchored above the top of the tank's own kind so it clears the model. The
 /// controlled tank needs none: its player knows it, and its status is the fixed corner panel's
-/// (`crew_ui::update_status_panel`).
+/// (`crew_ui::update_status_panel`). In the game's damage model a tank out of action needs none
+/// either: whoever had it is no longer in it.
 fn update_tank_nameplates(
     camera: Single<(&Camera, &GlobalTransform), With<PlayerView>>,
     tanks: Query<
         (Entity, &GlobalTransform, Option<&Name>, &Kind),
-        (With<Tank>, Without<Controlled>),
+        (With<Tank>, Without<Controlled>, Without<TankKnockedOut>),
     >,
     // A bot carries the replicated `NetBot` marker (`Name` doesn't ride the wire), so its nameplate
     // is prefixed `[BOT]`.
@@ -623,21 +625,29 @@ mod tests {
         );
     }
 
-    /// The player's own tank carries no plate and takes none from the pool, which would leave another
-    /// tank unnamed.
+    /// The player's own tank and those out of action carry no plate and take none from the pool,
+    /// which would leave another tank unnamed.
     #[test]
-    fn the_controlled_tank_takes_no_plate() {
-        let mut world = World::new();
-        spawn_view(&mut world);
-        let at = GlobalTransform::from_xyz(0.0, 0.0, -30.0);
-        let kind = crate::kind::fixture();
-        world.spawn((Tank, Controlled, kind.share(), Name::new("Own"), at));
-        world.spawn((Tank, kind.share(), Name::new("Other"), at));
-        let only = spawn_plate(&mut world);
-        world
-            .run_system_once(update_tank_nameplates)
-            .expect("the plate is placed");
-        assert_eq!(world.get::<Text>(only).unwrap().0, "Other");
+    fn the_controlled_tank_and_those_out_of_action_take_no_plate() {
+        for pool in 1..=3 {
+            let mut world = World::new();
+            spawn_view(&mut world);
+            let at = GlobalTransform::from_xyz(0.0, 0.0, -30.0);
+            let kind = crate::kind::fixture();
+            world.spawn((Tank, Controlled, kind.share(), Name::new("Own"), at));
+            let out = TankKnockedOut::crew_loss();
+            world.spawn((Tank, out, kind.share(), Name::new("Out"), at));
+            world.spawn((Tank, kind.share(), Name::new("Other"), at));
+            let plates: Vec<Entity> = (0..pool).map(|_| spawn_plate(&mut world)).collect();
+            world
+                .run_system_once(update_tank_nameplates)
+                .expect("the plates are placed");
+            let shown: Vec<&str> = (plates.iter())
+                .filter(|&&plate| world.get::<Visibility>(plate) == Some(&Visibility::Visible))
+                .map(|&plate| world.get::<Text>(plate).unwrap().0.as_str())
+                .collect();
+            assert_eq!(shown, ["Other"], "a pool of {pool}");
+        }
     }
 
     /// A plate floats over the top of its own tank's kind, so a low tank's name sits as close to it

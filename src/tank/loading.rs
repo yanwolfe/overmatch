@@ -1312,6 +1312,11 @@ impl WeaponGate {
         })
     }
 
+    /// The main gun's shells left, of every kind; 0 for a tank whose guns are all fed from belts.
+    pub(crate) fn shells_left(&self) -> u16 {
+        self.shells().map_or(0, |supply| supply.left.iter().sum())
+    }
+
     /// The shell in `place` is gone ([`ShellSupply::lost`]).
     pub(crate) fn lost(&self, place: usize, draw: impl FnOnce(usize) -> usize) -> Option<Self> {
         let mut next = self.clone();

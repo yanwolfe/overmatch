@@ -401,9 +401,7 @@ fn the_match_builds_its_hud_and_leaving_takes_it_away() {
     app.world_mut().spawn((
         crate::tank::Controlled,
         crate::tests::tank_views(0.8),
-        crate::damage::TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        },
+        crate::damage::TankKnockedOut::crew_loss(),
     ));
     for _ in 0..3 {
         app.update();
@@ -508,9 +506,7 @@ fn a_return_to_the_lobby_leaves_nothing_of_the_match() {
     app.world_mut().spawn((
         crate::tank::Controlled,
         crate::tests::tank_views(0.8),
-        crate::damage::TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        },
+        crate::damage::TankKnockedOut::crew_loss(),
     ));
     for _ in 0..3 {
         app.update();

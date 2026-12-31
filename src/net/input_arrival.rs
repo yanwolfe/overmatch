@@ -497,7 +497,7 @@ fn apply_inputs(
         .for_each(|(owner, mut raw, mut parsed)| {
             *parsed = match links.get(owner.owner) {
                 Ok(input) => input.staged,
-                // The owner may disconnect before its session-lifetime tank despawns.
+                // The link is gone and `server::on_player_left` has not yet settled its tank.
                 Err(_) => ParsedTankCommand::hold(),
             };
             *raw = parsed.command();

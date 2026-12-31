@@ -112,7 +112,7 @@ _Avoid_: for the ground type of that name (`"dirt"` in `ground_types.ron`)
 One entry of a **livery**: a colour with a sheen and an optional pattern over it. A tank wears one for the whole match.
 
 **Turret number**:
-The three digits on both sides of a tank's turret, one number to a combatant in every life, shared by no two tanks of a Battle.
+The three digits on both sides of a tank's turret, one number to a combatant, on every tank they have in a Battle and on no other combatant's.
 
 **Material look**:
 A material that differs from another only to the eye. It names the substance it is made of, or none, and rounds read that.

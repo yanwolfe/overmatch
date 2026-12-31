@@ -22,8 +22,8 @@ Four subcommands:
 THE STATS LINE (src/net/server_stats.rs) is one bare `println!` per period on stdout, no timestamp:
 
     server_stats {"budget_us":15625,"clients":2,"cpu_pct":11.2,"entities":812,"overruns":0,
-                  "period_s":1.0,"projectiles":3,"rss_mb":61.5,"tanks":3,"tick_hz":64.0,
-                  "tick_us":{"max":900,"p50":210,"p95":480},"ticks":64,"inputs":[]}
+                  "period_s":1.0,"projectiles":3,"rss_mb":61.5,"tanks":3,"parted_tanks":0,
+                  "tick_hz":64.0,"tick_us":{"max":900,"p50":210,"p95":480},"ticks":64,"inputs":[]}
 
 `stats_object` is the one place that knows that shape: the record `server_stats {`, then one JSON
 object (`scripts/aws/harness.py` reads it too). Its twin `jitter_object` is the one place that knows
@@ -349,6 +349,7 @@ STRESS_COLUMNS = [
     ("sleeping_max", "debris.sleeping", "max"),
     ("released", "debris.released", "last_minus_first"),
     ("tanks", "tanks", "median"),
+    ("parted", "parted_tanks", "max"),
 ]
 # The rollup's columns, each also shown as its change from the `off` lever's.
 STRESS_DELTAS = ["tick_p50", "tick_p95", "phys_p50", "phys_p95", "send_p50", "send_p95", "cpu_pct"]

@@ -1319,10 +1319,19 @@ where
     }
 }
 
-/// Player-facing ownership waits for the complete body. `Rig` and `TankViews` enter
+/// Player-facing ownership waits for the complete body and ends with the network's: a tank the player
+/// has parted from stays on the map, and is theirs no more. `Rig` and `TankViews` enter
 /// together in `tank::template::Body::assemble`, after the body's children are assembled.
 fn control_claim_plugin(app: &mut App) {
-    app.add_observer(claim_complete_tank);
+    app.add_observer(claim_complete_tank)
+        .add_observer(release_parted_tank);
+}
+
+fn release_parted_tank(parted: On<Remove<NetControlled>>, mut commands: Commands) {
+    // The marker also goes with a tank that despawns.
+    commands
+        .entity(parted.entity)
+        .try_remove::<GameControlled>();
 }
 
 fn claim_complete_tank(
@@ -2141,6 +2150,24 @@ mod tests {
         assert!(app.world().get::<GameControlled>(remote).is_none());
         app.world_mut().entity_mut(remote).insert(NetControlled);
         assert!(app.world().get::<GameControlled>(remote).is_some());
+    }
+
+    /// In the game's damage model a tank out of action outlasts its player's part in it. Every
+    /// reader of the player's own tank asks for the one [`GameControlled`]: a claim that stayed on the
+    /// old tank would give them two.
+    #[test]
+    fn a_tank_the_server_takes_back_is_the_players_no_more() {
+        let mut app = App::new();
+        app.add_plugins(control_claim_plugin);
+        let [old, next] = [(); 2].map(|()| {
+            let tank = (NetControlled, NetTank, crate::kind::fixture().share());
+            let tank = app.world_mut().spawn(tank).id();
+            attach_control_fixture(app.world_mut(), tank);
+            tank
+        });
+        app.world_mut().entity_mut(old).remove::<NetControlled>();
+        let mut own = (app.world_mut()).query_filtered::<Entity, With<GameControlled>>();
+        assert_eq!(own.iter(app.world()).collect::<Vec<_>>(), [next]);
     }
 
     /// Loading needs the own bound view and a playable snapshot, in either arrival order.

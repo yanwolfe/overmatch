@@ -25,7 +25,8 @@
 //! - `wall`: the runner's `discarded_ms` (wall time past the admission cap dropped this period)
 //!   and `discarding_batches` (admitted batches that dropped any), and `drift_ms`, how far
 //!   simulated time trails wall time since startup (`server_runner::WallLedger`);
-//! - `clients` (connected links), `tanks`, `projectiles`, `entities`, sampled at the line;
+//! - `clients` (connected links), `tanks` and `parted_tanks` ([`crate::cost::TankCensus`]),
+//!   `projectiles`, `entities`, sampled at the line;
 //! - `cpu_pct`: the process's user + system CPU over the period, as % of one core;
 //! - `rss_mb`: resident memory at the line;
 //! - `physics_us`: the same summary of avian's step (its `PhysicsSchedule`, broad phase
@@ -129,13 +130,12 @@ use crate::construction::{
 };
 use crate::cost::clock::process_cpu;
 use crate::cost::{
-    TickClock, TickClosed, arm_tick_clock,
+    TankCensus, TickClock, TickClosed, arm_tick_clock,
     phases::{self, Phases},
     stages::{COUNT, NAMES, Stages},
 };
 use crate::damage_cam::recorder::ShotRecorder;
 use crate::scatter::MapInstance;
-use crate::tank::Tank;
 
 /// The lever: the period in seconds.
 const LEVER: &str = "OVERMATCH_SERVER_STATS_S";
@@ -486,6 +486,7 @@ struct Snapshot {
     debris: Value,
     clients: usize,
     tanks: usize,
+    parted_tanks: usize,
     projectiles: usize,
     entities: usize,
     cpu_pct: Option<f64>,
@@ -534,6 +535,7 @@ fn stats_line(snapshot: &Snapshot) -> String {
         "budget_us": tenth(snapshot.budget_us),
         "clients": snapshot.clients,
         "tanks": snapshot.tanks,
+        "parted_tanks": snapshot.parted_tanks,
         "projectiles": snapshot.projectiles,
         "entities": snapshot.entities,
         "cpu_pct": snapshot.cpu_pct.map(tenth),
@@ -780,7 +782,7 @@ fn queued_bytes(link: &mut Link) -> u64 {
 struct Census<'w, 's> {
     ram: Option<ResMut<'w, super::ram::Ram>>,
     clients: Query<'w, 's, Entity, (With<ClientOf>, With<Connected>)>,
-    tanks: Query<'w, 's, (), With<Tank>>,
+    tanks: TankCensus<'w, 's>,
     projectiles: Query<'w, 's, (), With<Projectile>>,
     all: Query<'w, 's, Entity>,
     bodies: Query<'w, 's, &'static RigidBody, Without<Sleeping>>,
@@ -925,7 +927,8 @@ fn emit_line(
         inputs: json!(inputs),
         debris: debris.json(),
         clients: census.clients.iter().count(),
-        tanks: census.tanks.iter().count(),
+        tanks: census.tanks.held(),
+        parted_tanks: census.tanks.parted(),
         projectiles: census.projectiles.iter().count(),
         entities: census.all.iter().count(),
         quota_used_pct: quota_cpus()
@@ -1378,6 +1381,7 @@ mod tests {
             debris: json!({"live": 35, "sleeping": 140}),
             clients: 2,
             tanks: 6,
+            parted_tanks: 4,
             projectiles: 3,
             entities: 1_234,
             cpu_pct: Some(37.56),
@@ -1413,6 +1417,7 @@ mod tests {
             "budget_us": 15625.0,
             "clients": 2,
             "tanks": 6,
+            "parted_tanks": 4,
             "projectiles": 3,
             "entities": 1234,
             "cpu_pct": 37.6,
