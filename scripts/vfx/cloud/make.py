@@ -4,16 +4,17 @@
 # ///
 """The film of a cloud for the game's visual effects: simulates it, packs it and stamps it.
 
-    uv run scripts/vfx/cloud/make.py <earth or wall> --browser <a headless Chrome>
+    uv run scripts/vfx/cloud/make.py <pour> --browser <a headless Chrome>
 
-`<pour>.js` says what is poured in and thrown (`clods.js`), `fluid.js` moves it on the graphics card and
-`film.html` runs it all in a browser, unseen. Written to `assets/vfx/clouds/`: `<pour>.<picture>.ktx2`,
-`heaps.ktx2` (the lumps too fine for any film) and `<pour>.ron`, which says how the film lies in its
-pictures and holds the sha256 of each and of every script that made them. The game refuses a picture that
-differs; a test compares the scripts, so any change to one asks for the film anew.
+A pour is `earth` or `wall`, for a burst, or `brake`, `plain` or `ring`, for a gun. `<pour>.js` says what is
+poured in and thrown (`clods.js`), `fluid.js` moves it on the graphics card and `film.html` runs it all in a
+browser, unseen. Written to `assets/vfx/clouds/`: `<pour>.<picture>.ktx2`, `heaps.ktx2` (the lumps too fine
+for any film) and `<pour>.ron`, which says how the film lies in its pictures and holds the sha256 of each and
+of every script that made them. The game refuses a picture that differs; a test compares the scripts, so any
+change to one asks for the film anew.
 
-A graphics card's arithmetic differs from card to card, so another run gives another film, alike and not
-the same: the files are the truth. About a minute on a laptop's card, then one for packing.
+The same card gives the same film to the bit, and another one rounds otherwise and gives one alike: the files
+are the truth. About a minute on a laptop's card, then one for packing.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -197,6 +199,12 @@ def written(name: str, picture: np.ndarray, vk_format: int, sizes: int) -> str:
     return hashlib.sha256(file).hexdigest()
 
 
+def read_by(script: str) -> set[str]:
+    """A script of a pour and all that it imports."""
+    found = re.findall(r'from "\./([\w.]+)"', (HERE / script).read_text())
+    return {script}.union(*map(read_by, found))
+
+
 def refuse_a_pulse(smoke: np.ndarray, times: list[float]) -> None:
     """All of a cloud's smoke, moment by moment, grows once and fades once. Air whose pressure was not
     brought to rest swells and shrinks like a spring, and the smoke with it."""
@@ -205,7 +213,8 @@ def refuse_a_pulse(smoke: np.ndarray, times: list[float]) -> None:
     grew = (smoke[most:] - np.minimum.accumulate(smoke[most:])) / smoke[most]
     off = np.concatenate([fell, grew[1:]])
     if off.max() > PULSES:
-        sys.exit(f"the smoke pulses, by {off.max():.1%} at {times[int(off.argmax())]:.2f} s: more `RELAXED` steps in fluid.js")
+        sys.exit(f"the smoke pulses, by {off.max():.1%} at {times[int(off.argmax())]:.2f} s: "
+                 "more `RELAXED` steps in fluid.js")
 
 
 def main() -> None:
@@ -234,7 +243,7 @@ def main() -> None:
     # Fire is seen as long as the look that meets the most of it still gathers a hundredth of the peak.
     count = len(about["times"])
     gathers = [float(((frame(now, i)[..., 1] / 255.0) ** 2).sum(0).max()) for i in range(count)]
-    burning = max(i + 1 for i, most in enumerate(gathers) if most > max(0.01 * max(gathers), 0.5))
+    burning = max((i + 1 for i, most in enumerate(gathers) if most > max(0.01 * max(gathers), 0.5)), default=0)
     burning_down = -(-burning // across)
     glow = glow[:, :burning_down * y]
 
@@ -242,7 +251,8 @@ def main() -> None:
                              for i in range(count)]), about["times"])
 
     seen = thickness.max(-1) > UNSEEN
-    seen[:, :burning_down * y] |= glow.max(-1) > UNSEEN
+    if burning:
+        seen[:, :burning_down * y] |= glow.max(-1) > UNSEEN
     # Two voxels wider: what a smoothed reading touches, on the level of half the size as well.
     filled = coarser(grown(seen, (x, y), 2), BLOCK)
     high, low = high.copy(), low.copy()
@@ -254,15 +264,16 @@ def main() -> None:
     lumps = heaps()
     shipped = {
         f"{pour}.thickness.ktx2": written(f"{pour}.thickness.ktx2", thickness, BC5, 2),
-        f"{pour}.glow.ktx2": written(f"{pour}.glow.ktx2", glow, BC5, 2),
         f"{pour}.high.ktx2": written(f"{pour}.high.ktx2", high, BC3, 2),
         f"{pour}.low.ktx2": written(f"{pour}.low.ktx2", low, BC3, 2),
         f"{pour}.filled.ktx2": written(
             f"{pour}.filled.ktx2", (filled[..., None] * 255).astype(np.uint8), R8, 1),
         "heaps.ktx2": written("heaps.ktx2", lumps, R8, 6),
     }
+    if burning:
+        shipped[f"{pour}.glow.ktx2"] = written(f"{pour}.glow.ktx2", glow, BC5, 2)
     scripts = {name: hashlib.sha256((HERE / name).read_bytes()).hexdigest()
-               for name in ("blocks.py", f"{pour}.js", "clods.js", "film.html", "fluid.js", "make.py")}
+               for name in {"blocks.py", "film.html", "fluid.js", "make.py", *read_by(f"{pour}.js")}}
 
     def listed(values) -> str:
         return "[" + ", ".join(f"{value:.6g}" if value % 1 else f"{value:.1f}" for value in values) + "]"
@@ -283,9 +294,10 @@ def main() -> None:
 // Written by scripts/vfx/cloud/make.py, never by hand: how the film of this cloud lies in the pictures
 // beside this file, and the sha256 of each and of the scripts that made them.
 // Frames lie side by side, `across` in a row, `down` rows; the first `burning` of them glow, and
-// {pour}.glow.ktx2 holds `burning_down` rows. thickness and glow: a frame's own moment, then the next one's,
-// as square roots of `thickest` and `brightest` (per metre, at the largest size). high and low: the light
-// that arrives from +x +y +z and from -x -y -z, as square roots; then the share of soil, and the heat.
+// {pour}.glow.ktx2 holds `burning_down` rows; a film without fire has none. thickness and glow: a frame's
+// own moment, then the next one's, as square roots of `thickest` and `brightest` (per metre, at the largest
+// size). high and low: the light that arrives from +x +y +z and from -x -y -z, as square roots; then the
+// share of soil, and the heat.
 // filled: whether a block of `block` voxels a side holds anything. heaps.ktx2 is every film's.
 // size_m: the box at its largest; `foot`, 0..1, is the place in it that stays still. A frame's box is
 // `grown` of that, `holds` is the part of it, 0..1, where there is anything, and half of its smoke is

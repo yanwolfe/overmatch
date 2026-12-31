@@ -3,13 +3,12 @@
 // settled on, unless it says otherwise.
 
 import { thrown } from "./clods.js";
+export { GROUND as FACE } from "./fluid.js";
 
 /// Resolution: a cell small enough for a cloud a third as high as wide.
 export const CELLS = [208, 96, 208];
 export const CELL_M = 0.085;
 const FOOT = [8.84, 0.15, 8.84];
-/// The ground: the floor of the box, all of it, and as good as without an end.
-export const FACE = { down: [0, -1, 0], layer: 0, middle: 0, half: 1000, end: 1000 };
 
 /// The film. Resolution: 48 moments, close together at first, when most happens.
 export const FILM = {
@@ -36,7 +35,7 @@ export const step = (t) =>
 
 /// The air and the source at a moment (`Now` in `fluid.js` says what each is).
 export const air = (t) => ({
-    seed: 0,
+    seed: 7,
     lift: 12,
     weight: 1.0,
     swirl: 6 * Math.exp(-0.6 * t) + 0.8,
@@ -48,23 +47,22 @@ export const air = (t) => ({
     burns: 40,
     heat_per_fuel: 1.3,
     smoke_per_fuel: 1.0,
+    needs_air: 0,
     spreads: 0.003 + 0.011 * Math.min(t, 3),
     calms: 2.5 * Math.exp(-t / 0.02),
     drag: 0.03,
     lost_at_sides: 6,
-    sheds_from: 0,
-    source: t < 0.006
-        ? { at: FOOT, radius: 0.5, speed: [0, 30, 0], spread: 95, pours: [500, 1100, 1300, 420],
-            swells: 3000, uneven: 0.85, grip: 420 }
-        : null,
+    sheds: { at_rest: 0.25, flying: 0.16, from: 0, dying: 0, matter: [0, 1, 0, 0] },
+    sources: t < 0.006
+        ? [{ at: FOOT, radius: 0.5, speed: [0, 30, 0], spread: 95, pours: [500, 1100, 1300, 420],
+            swells: 3000, uneven: 0.85, grip: 420, stream: 0 }]
+        : [],
 });
 
 /// The clods.
-export const clods = () => thrown({
-    foot: FOOT,
-    seed: 1084,
-    fingers: { count: 34, clods: 409, speed: 38, steepest: 1.3, flat: 1.0, bend: 1, held: 0, mass: 13,
-        drag: [0.38, 0.9] },
-    skirt: 1200,
-    streams: { count: 11, clods: 700, speed: 32 },
-});
+export const clods = () => thrown(1084)
+    .fingers({ foot: FOOT, count: 34, clods: 409, speed: 38, steepest: 1.3, flat: 1.0, bend: 1, held: 0,
+        mass: 13, drag: [0.38, 0.9] })
+    .skirt({ foot: FOOT, clods: 1200, speed: 38, mass: 13 })
+    .streams({ foot: FOOT, count: 11, clods: 700, speed: 32, mass: 5 })
+    .list();

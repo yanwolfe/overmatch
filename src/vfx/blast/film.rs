@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
@@ -18,17 +19,23 @@ use crate::geometry_lod::certificate::sha256_file;
 /// Under the asset root.
 const FOLDER: &str = "vfx/clouds";
 const MAKE: &str = "scripts/vfx/cloud/make.py";
-/// A film's own pictures, and the lumps every film is drawn with.
-const PICTURES: [&str; 5] = ["filled", "glow", "high", "low", "thickness"];
+/// The lumps every film is drawn with.
 const HEAPS: &str = "heaps.ktx2";
 
-/// What a film shows, by what the simulated burst stood on.
+/// What a film shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pour {
-    /// Level ground. The film's second axis leads away from it.
+    /// A burst on level ground. The film's second axis leads away from it.
     Earth,
-    /// A wall. The film's second axis leads away from it, its third up.
+    /// A burst on a wall. The film's second axis leads away from it, its third up.
     Wall,
+    /// The gas of a shot out of a muzzle brake: ahead and to both sides. The film's second axis leads up, its
+    /// third back along the barrel.
+    Brake,
+    /// The same out of an open barrel, all of it ahead.
+    Plain,
+    /// The dust that gas lifts off the ground, a low ring. The second axis leads away from the ground.
+    Ring,
 }
 
 /// What there is one of for each film is built in this order and indexed by the discriminant.
@@ -41,23 +48,42 @@ const _: () = {
 };
 
 impl Pour {
-    pub(super) const ALL: [Self; 2] = [Self::Earth, Self::Wall];
+    pub(super) const ALL: [Self; 5] = [
+        Self::Earth,
+        Self::Wall,
+        Self::Brake,
+        Self::Plain,
+        Self::Ring,
+    ];
 
     /// Its script's name beside [`MAKE`], and what its files' names begin with.
     fn name(self) -> &'static str {
         match self {
             Self::Earth => "earth",
             Self::Wall => "wall",
+            Self::Brake => "brake",
+            Self::Plain => "plain",
+            Self::Ring => "ring",
+        }
+    }
+
+    /// Its own pictures. Dust does not glow.
+    fn pictures(self) -> &'static [&'static str] {
+        match self {
+            Self::Earth | Self::Wall | Self::Brake | Self::Plain => {
+                &["filled", "glow", "high", "low", "thickness"]
+            }
+            Self::Ring => &["filled", "high", "low", "thickness"],
         }
     }
 
     /// Resolution: how fast the lumps finer than the film go where the cloud's surface runs away from the
-    /// eye, which draws them out into lines. A wall's cloud is smooth and pale, and shows them soonest; the
+    /// eye, which draws them out into lines. A cloud that is smooth and pale shows them soonest; the
     /// earth's is rough and would only lose its grain.
     pub(super) fn fine_damped(self) -> f32 {
         match self {
             Self::Earth => 0.06,
-            Self::Wall => 0.4,
+            Self::Wall | Self::Brake | Self::Plain | Self::Ring => 0.4,
         }
     }
 
@@ -65,18 +91,30 @@ impl Pour {
         match self {
             Self::Earth => include_str!("../../../assets/vfx/clouds/earth.ron"),
             Self::Wall => include_str!("../../../assets/vfx/clouds/wall.ron"),
+            Self::Brake => include_str!("../../../assets/vfx/clouds/brake.ron"),
+            Self::Plain => include_str!("../../../assets/vfx/clouds/plain.ron"),
+            Self::Ring => include_str!("../../../assets/vfx/clouds/ring.ron"),
         }
     }
 
-    /// One of its [`PICTURES`], in [`FOLDER`].
+    /// What its stamp says. Read once, at start, where a faulty one stops the game.
+    pub(super) fn film(self) -> &'static Film {
+        static FILMS: LazyLock<[Film; Pour::ALL.len()]> =
+            LazyLock::new(|| Pour::ALL.map(Film::shipped));
+        &FILMS[self as usize]
+    }
+
+    /// One of its [`Self::pictures`], in [`FOLDER`].
     fn file(self, picture: &str) -> String {
         format!("{}.{picture}.ktx2", self.name())
     }
 
     /// The files it is read from, in [`FOLDER`], in the order of their names.
     fn files(self) -> Vec<String> {
-        let mut files = PICTURES.map(|picture| self.file(picture)).to_vec();
-        files.push(HEAPS.into());
+        let mut files: Vec<_> = (self.pictures().iter())
+            .map(|picture| self.file(picture))
+            .chain([HEAPS.into()])
+            .collect();
         files.sort();
         files
     }
@@ -96,7 +134,7 @@ pub(super) struct Film {
     pub(super) down: u32,
     /// Voxels a side of a block that is stepped over whole when it is empty.
     pub(super) block: u32,
-    /// Frames that glow, and the rows of them in the picture of the glow.
+    /// Frames that glow, and the rows of them in the picture of the glow: none in a film without one.
     pub(super) burning: u32,
     pub(super) burning_down: u32,
     /// The box at its largest, and the place in it, 0..1, that stays still.
@@ -121,7 +159,7 @@ pub(super) struct Frame {
 }
 
 impl Film {
-    pub(super) fn shipped(pour: Pour) -> Self {
+    fn shipped(pour: Pour) -> Self {
         Self::parse(pour).unwrap_or_else(|error| {
             let name = pour.name();
             panic!("{FOLDER}/{name}.ron: {error}; make the film anew with {MAKE} {name}")
@@ -136,9 +174,18 @@ impl Film {
                 "shipped: the game reads {files:?}, no fewer and no others"
             ));
         }
+        if (film.burning > 0) != pour.pictures().contains(&"glow") {
+            return Err(format!(
+                "burning: {} frames, without a glow or in spite of it",
+                film.burning
+            ));
+        }
         let frames = &film.frames;
         if frames.len() < 2 || frames.len() != (film.across * film.down) as usize {
             return Err(format!("frames: {} do not fill its rows", frames.len()));
+        }
+        if film.burning as usize >= frames.len() {
+            return Err("burning: no frame is left in which the fire is out".into());
         }
         if !frames.windows(2).all(|two| two[0].at_s < two[1].at_s) {
             return Err("frames: not in the order of time".into());
@@ -148,6 +195,10 @@ impl Film {
             .chain([film.thickest, film.brightest]);
         if !values.all(|value| value.is_finite() && value > 0.0) {
             return Err("a size or a full value is not a positive number".into());
+        }
+        let filled = |frame: &Frame| frame.holds.0.cmplt(frame.holds.1).all();
+        if !frames.iter().all(filled) {
+            return Err("frames: one `holds` nothing".into());
         }
         // The first may hold nothing but fire.
         if !(frames.iter()).all(|frame| frame.dense.is_finite() && frame.dense >= 0.0) {
@@ -163,6 +214,17 @@ impl Film {
         let frame = next.saturating_sub(1).min(self.frames.len() - 2);
         let (from, to) = (self.frames[frame].at_s, self.frames[frame + 1].at_s);
         (frame, ((age - from) / (to - from)).clamp(0.0, 1.0))
+    }
+
+    /// When the last of its fire is out, s.
+    pub(super) fn fire_ends_s(&self) -> f32 {
+        self.frames[self.burning as usize].at_s
+    }
+
+    /// The part of `frame`'s box that holds anything, m from the place that stays still.
+    pub(super) fn holds_m(&self, frame: &Frame) -> (Vec3, Vec3) {
+        let there = |share: Vec3| (share - self.foot) * self.size_m * frame.grown;
+        (there(frame.holds.0), there(frame.holds.1))
     }
 
     /// Refuse a picture under `assets` that the stamp was not written with.
@@ -193,7 +255,8 @@ pub(super) struct Pictures {
 #[derive(Clone)]
 pub(super) struct FilmPictures {
     pub(super) thickness: Handle<Image>,
-    pub(super) glow: Handle<Image>,
+    /// None in a film that does not glow.
+    pub(super) glow: Option<Handle<Image>>,
     pub(super) light_high: Handle<Image>,
     pub(super) light_low: Handle<Image>,
     pub(super) filled: Handle<Image>,
@@ -215,14 +278,14 @@ impl Pictures {
             picture
         };
         let films = Pour::ALL.map(|pour| {
-            let [filled, glow, light_high, light_low, thickness] =
-                PICTURES.map(|picture| ask(pour.file(picture)));
+            let glows = pour.pictures().contains(&"glow");
+            let mut picture = |name| ask(pour.file(name));
             FilmPictures {
-                thickness,
-                glow,
-                light_high,
-                light_low,
-                filled,
+                thickness: picture("thickness"),
+                glow: glows.then(|| picture("glow")),
+                light_high: picture("high"),
+                light_low: picture("low"),
+                filled: picture("filled"),
             }
         });
         Self {
@@ -242,7 +305,7 @@ mod tests {
     fn a_film_is_the_one_its_stamp_was_written_with() {
         let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join(MAKE);
         for pour in Pour::ALL {
-            let film = Film::shipped(pour);
+            let film = pour.film();
             film.verify(&crate::assets::asset_root());
             for (name, written) in &film.made_from {
                 let found = sha256_file(&scripts.with_file_name(name)).unwrap();
@@ -255,7 +318,7 @@ mod tests {
     /// frames whose thickness one picture holds, and past the end it rests on the last pair.
     #[test]
     fn every_moment_lies_between_two_frames() {
-        for film in Pour::ALL.map(Film::shipped) {
+        for film in Pour::ALL.map(Pour::film) {
             let last = film.frames.len() - 1;
             for (i, two) in film.frames.windows(2).enumerate() {
                 assert_eq!(film.at(two[0].at_s), (i, 0.0));
