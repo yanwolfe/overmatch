@@ -3,49 +3,51 @@
 //! `.agents/scratch/contact-design-2-2026-12-27.md`.
 //!
 //! The tank build works out once how open each spot on and round a tank is (`scripts/tank/openness.py`).
-//! [`lay`] stacks the pictures of every kind this client can show into one 3D texture, and
-//! [`write_table`] tells each frame where the shown tanks stand. The ground, the tanks' surfaces, their
-//! belts and the patch on the Garage's floor bind both, the table at 152 and the texture at 153, and ask
-//! one shader, `assets/shaders/contact.wesl`. It dims what comes from the sky and never the sun.
+//! [`lay`] stacks the pictures of every kind this client can show into one 3D texture, and [`write`] tells
+//! each frame where the shown tanks stand. The ground, the tanks' surfaces, their belts and the patch on
+//! the Garage's floor bind both, the table at 152 and the texture at 153, and ask one shader,
+//! `assets/shaders/contact.wesl`. It dims what comes from the sky and never the sun.
 //!
-//! A tank's record of the table also says how dirty it is (`crate::tank_dirt`), for its surfaces and belts
+//! A tank's row of the table also says how dirty it is (`crate::tank_dirt`), for its surfaces and belts
 //! read it there.
 //!
 //! The pictures are of whole tanks. The parts of one that the player has bared in the Garage take no shade
 //! of them; the floor under it keeps its own.
 //!
-//! A tank's own parts name it by its [`Slot`]. The ground finds the tanks near it in the table's cells,
-//! which name those of a match while they are drawn: the shade of a tank the player cannot see would
-//! give it away.
+//! A tank's own parts name it by its [`Slot`]. The ground finds the tanks near it in a [`grid`] of its own,
+//! which names those of a match while they are drawn: the shade of a tank the player cannot see would
+//! give it away. DERIVED: a pixel of the ground pays 8 bytes to ask, and for each tank its cell names 84
+//! bytes and one sample of the texture; hulls parked side to side and nose to tail, a cell names about 10
+//! and never over 15, however many tanks there are.
+
+use std::collections::HashMap;
 
 use bevy::asset::{AssetEventSystems, RenderAssetUsages, uuid_handle};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shape::{Aabb3d, BoundingVolume};
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
-use crate::geometry_lod::certificate::{self, Block, Year, YearFile};
+use crate::geometry_lod::certificate::{self, Year, YearFile};
 use crate::kind::look::ViewGlb;
 use crate::kind::{Kind, KindId, Looks, stance};
 use crate::tank::Tank;
-use crate::tank_dirt::{self, Dirt};
-use crate::tank_slot::{SLOTS, Slot};
+use crate::tank_dirt::{self, Dirt, Gear};
+use crate::tank_slot::{Slot, SlotRow, SlotTable, SlotTablePlugin};
 use crate::tank_viewer::Bared;
 
-/// The table (`Contact` in the shader), fixed so that a material made before it is laid may bind it: bevy
-/// draws nothing in that material until it is. It never changes size, so a write lands in the same GPU
-/// buffer (`GpuShaderBuffer::prepare_asset`) and every bind group stays valid.
+/// The table (`Contact` in the shader), a row a shown tank.
 pub(crate) const TABLE: Handle<ShaderBuffer> = uuid_handle!("0b7f2c1e-4d0a-4a53-9c1b-2f6f0f3f6a52");
-/// The texture, fixed like [`TABLE`].
+/// The texture. It is fixed, so that a material made before it is laid may bind it: bevy draws nothing in
+/// that material until it is.
 pub(crate) const BLOCKS: Handle<Image> = uuid_handle!("9d4b7a86-6a3e-4c0e-8d57-51d2f0c4e7b3");
+/// Which tanks are near ([`grid`]), fixed like [`BLOCKS`].
+pub(crate) const GRID: Handle<ShaderBuffer> = uuid_handle!("51c8e07d-96f2-4b3a-a4be-7d1f08c25e93");
 
-/// Sixteen bytes of the table: every part of it is a whole number of these.
-type Record = [u32; 4];
-
-/// Resolution: the table's cells along an axis of the world, which they cover again every 512 m. A cell
+/// Resolution: the grid's cells along an axis of the world, which they cover again every 512 m. A cell
 /// that so names a far tank costs its ground one look at that tank's block, which refuses it.
 const ACROSS: usize = 128;
 /// Resolution: a cell's side, m. Half of it doubles the cells a tank is written to; twice it names four
@@ -54,32 +56,72 @@ const CELL_M: f32 = 4.0;
 /// Resolution: the most layers every card's 3D textures take (WebGPU's least). About twenty kinds fill it.
 const LAYERS: u32 = 2048;
 
-// The table's parts in turn: two words a cell, a bit for each slot, then a `Tank` a slot, then the
-// `Block`s, three a kind.
-const GEAR_AT: usize = 10;
-const TANK_RECORDS: usize = GEAR_AT + tank_dirt::GEAR_RECORDS;
-const BLOCK_RECORDS: usize = 2;
-const TANKS_AT: usize = ACROSS * ACROSS / 2;
-const BLOCKS_AT: usize = TANKS_AT + SLOTS * TANK_RECORDS;
-const _: () = assert!(SLOTS == 64);
+/// What the shader reads of one shown tank, as `Shown` in `assets/shaders/contact.wesl` says of each part.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+struct Shown {
+    hull: [Vec4; 3],
+    turret: [Vec4; 3],
+    hull_sky: Block,
+    turret_sky: Block,
+    ground_sky: Block,
+    dust: Vec4,
+    mud: Vec4,
+    wet_mud: Vec4,
+    gear: Gear,
+    bared: u32,
+}
+
+impl SlotRow for Shown {
+    const TABLE: Handle<ShaderBuffer> = TABLE;
+}
+
+/// Where a block of a kind lies in the texture, as `Block` in the shader says of each number.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+struct Block {
+    low: Vec3,
+    cells_per_m: f32,
+    size: Vec3,
+    first_layer: f32,
+}
 
 /// What every shown kind's shade is read from, for as long as the client runs.
 #[derive(Resource)]
 pub(crate) struct ContactShade {
     kinds: Vec<KindBlocks>,
-    /// The table with no tank in it.
-    empty: Vec<Record>,
 }
 
 /// The blocks of one kind.
 struct KindBlocks {
     id: KindId,
-    /// Its hull's among all blocks; its turret's and its ground's follow.
-    first: u32,
-    /// Its ground's, in the hull's frame, m.
-    ground: Aabb3d,
+    hull: Block,
+    turret: Block,
+    ground: Block,
+    /// Where `ground` lies in the hull's frame, m.
+    shaded: Aabb3d,
     /// Its belts, for the dirt.
-    gear: [Record; tank_dirt::GEAR_RECORDS],
+    gear: Gear,
+}
+
+impl KindBlocks {
+    /// The blocks of `kind`, whose picture starts at layer `layer` of the texture.
+    fn new(kind: &Kind, year: &Year, layer: u32) -> Self {
+        let block = |baked: &certificate::Block| Block {
+            low: Vec3::from(baked.low_m),
+            cells_per_m: 1.0 / baked.cell_m,
+            size: Vec3::from(baked.cells.map(|cells| cells.get() as f32)),
+            first_layer: (layer + baked.first_layer) as f32,
+        };
+        let ground = block(&year.ground);
+        let half = ground.size * year.ground.cell_m / 2.0;
+        Self {
+            id: kind.id().clone(),
+            hull: block(&year.hull),
+            turret: block(&year.turret),
+            ground,
+            shaded: Aabb3d::new(ground.low + half, half),
+            gear: tank_dirt::gear(kind),
+        }
+    }
 }
 
 impl ContactShade {
@@ -91,27 +133,7 @@ impl ContactShade {
 
     /// The part of the ground that `kind` shades, in its hull's frame, m.
     pub(crate) fn ground(&self, kind: &Kind) -> &Aabb3d {
-        &self.of(kind).ground
-    }
-
-    /// Add the blocks of `kind`, whose picture starts at layer `layer` of the texture.
-    fn add(&mut self, kind: &Kind, year: &Year, layer: u32) {
-        let first = (self.empty.len() - BLOCKS_AT) / BLOCK_RECORDS;
-        let ground = &year.ground;
-        let (low, size) = (Vec3::from(ground.low_m), cells(ground) * ground.cell_m);
-        self.kinds.push(KindBlocks {
-            id: kind.id().clone(),
-            first: first as u32,
-            ground: Aabb3d::new(low + size / 2.0, size / 2.0),
-            gear: tank_dirt::gear(kind).map(record),
-        });
-        for block in [&year.hull, &year.turret, ground] {
-            let first_layer = (layer + block.first_layer) as f32;
-            self.empty.extend([
-                record(Vec3::from(block.low_m).extend(1.0 / block.cell_m)),
-                record(cells(block).extend(first_layer)),
-            ]);
-        }
+        &self.of(kind).shaded
     }
 }
 
@@ -125,10 +147,11 @@ pub(crate) struct TurretNode {
 /// Mounted by `kind::look::plugin`, whose kinds it shades.
 pub(crate) fn plugin(app: &mut App) {
     // The kinds are asked for in `PreStartup`.
-    app.add_systems(Startup, lay)
+    app.add_plugins(SlotTablePlugin(Shown::default()))
+        .add_systems(Startup, lay)
         .add_systems(
             PostUpdate,
-            write_table
+            write
                 .after(TransformSystems::Propagate)
                 .after(VisibilitySystems::VisibilityPropagate)
                 // Before the render world is told which assets changed this frame.
@@ -137,8 +160,8 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(find_turret);
 }
 
-/// Lay the texture and the table for every kind asked for, or stop the game on a picture that is not
-/// today's.
+/// Lay the texture for every kind asked for, or stop the game on a picture that is not today's, and a grid
+/// that names no tank.
 fn lay(
     looks: Res<Looks>,
     mut images: ResMut<Assets<Image>>,
@@ -146,10 +169,7 @@ fn lay(
     mut commands: Commands,
 ) {
     let root = crate::assets::asset_root();
-    let mut shade = ContactShade {
-        kinds: Vec::new(),
-        empty: vec![Record::default(); BLOCKS_AT],
-    };
+    let mut kinds = Vec::new();
     let mut pictures: Vec<Image> = Vec::new();
     let mut layers = 0;
     for (kind, certificate) in looks.certified() {
@@ -162,23 +182,15 @@ fn lay(
                     .map_err(|error| error.to_string())
             })
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        shade.add(kind, year, layers);
+        kinds.push(KindBlocks::new(kind, year, layers));
         layers += picture.texture_descriptor.size.depth_or_array_layers;
         pictures.push(picture);
     }
     const FIXED: &str = "a fixed handle is of no generation";
-    let table = ShaderBuffer::new(shade.empty.clone(), RenderAssetUsages::default());
-    buffers.insert(&TABLE, table).expect(FIXED);
+    let empty = buffer_of(grid(&mut []));
+    buffers.insert(&GRID, empty).expect(FIXED);
     images.insert(&BLOCKS, stacked(&pictures)).expect(FIXED);
-    commands.insert_resource(shade);
-}
-
-fn cells(block: &Block) -> Vec3 {
-    Vec3::from(block.cells.map(|cells| cells.get() as f32))
-}
-
-fn record(lanes: Vec4) -> Record {
-    lanes.to_array().map(f32::to_bits)
+    commands.insert_resource(ContactShade { kinds });
 }
 
 /// `pictures` one over the other, each in the low corner of its layers. What none of them covers is never
@@ -247,9 +259,9 @@ fn find_turret(
     commands.entity(node).insert(TurretNode { tank });
 }
 
-/// Write where this frame draws every tank whose scene has landed, and leave the buffer alone where
-/// nothing moved.
-fn write_table(
+/// Write where this frame draws every tank whose scene has landed, but no row again for a tank that stands
+/// as it did: a match fills with those.
+fn write(
     shade: Res<ContactShade>,
     bared: Bared,
     turrets: Query<(&TurretNode, &GlobalTransform)>,
@@ -261,28 +273,41 @@ fn write_table(
         &Dirt,
         Has<Tank>,
     )>,
+    mut table: ResMut<SlotTable<Shown>>,
+    mut said: Local<HashMap<usize, Shown>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    let mut table = shade.empty.clone();
+    let mut near = Vec::new();
     for (node, turret) in &turrets {
         let (slot, shown, hull, drawn, dirt, in_a_match) =
             (tanks.get(node.tank)).expect("a turret goes with its tank, thrown or not");
-        let (slot, blocks) = (slot.index(), shade.of(shown.kind()));
-        let at = TANKS_AT + slot * TANK_RECORDS;
-        table[at..at + 3].copy_from_slice(&from_world(hull));
-        table[at + 3..at + 6].copy_from_slice(&from_world(turret));
-        table[at + 6] = [blocks.first, u32::from(bared.has(node.tank)), 0, 0];
-        table[at + 7..at + GEAR_AT].copy_from_slice(&dirt.lies().map(record));
-        table[at + GEAR_AT..at + TANK_RECORDS].copy_from_slice(&blocks.gear);
+        let blocks = shade.of(shown.kind());
+        let [dust, mud, wet_mud] = dirt.lies();
+        let row = Shown {
+            hull: from_world(hull),
+            turret: from_world(turret),
+            hull_sky: blocks.hull,
+            turret_sky: blocks.turret,
+            ground_sky: blocks.ground,
+            dust,
+            mud,
+            wet_mud,
+            gear: blocks.gear,
+            bared: bared.has(node.tank).into(),
+        };
+        if said.insert(slot.index(), row) != Some(row) {
+            table.write(slot, row);
+        }
         if in_a_match && drawn.get() {
-            mark(&mut table, slot, cells_under(hull, &blocks.ground));
+            near.extend(cells_under(hull, &blocks.shaded).map(|cell| (cell, slot.index())));
         }
     }
+    let grid = grid(&mut near);
     let mut buffer = buffers
-        .get_mut(&TABLE)
+        .get_mut(&GRID)
         .expect("a fixed handle holds its asset");
-    if buffer.cast_slice::<Record>() != Some(table.as_slice()) {
-        *buffer = ShaderBuffer::new(table, RenderAssetUsages::default());
+    if buffer.cast_slice::<u32>() != Some(grid.as_slice()) {
+        *buffer = buffer_of(grid);
     }
 }
 
@@ -290,29 +315,44 @@ fn write_table(
 #[cfg(test)]
 pub(crate) fn says_bared(world: &World, tank: Entity) -> bool {
     let slot = world.get::<Slot>(tank).expect("it is shown").index();
-    let table = (world.resource::<Assets<ShaderBuffer>>().get(&TABLE))
-        .and_then(ShaderBuffer::cast_slice::<Record>)
-        .expect("the table is laid");
-    table[TANKS_AT + slot * TANK_RECORDS + 6][1] != 0
+    world.resource::<SlotTable<Shown>>().said(slot).bared != 0
 }
 
-/// Name the tank in `slot` in each of `cells`.
-fn mark(table: &mut [Record], slot: usize, cells: impl Iterator<Item = usize>) {
-    for cell in cells {
-        table[cell / 2][cell % 2 * 2 + slot / 32] |= 1 << (slot % 32);
+/// `Grid` in the shader, of which tank, by its slot, is `near` which cell: for each cell where its tanks
+/// start in the list and how many they are, then the list.
+fn grid(near: &mut [(usize, usize)]) -> Vec<u32> {
+    near.sort_unstable();
+    let mut grid = vec![0; ACROSS * ACROSS * 2];
+    for (nth, &(cell, slot)) in near.iter().enumerate() {
+        if grid[cell * 2 + 1] == 0 {
+            grid[cell * 2] = nth as u32;
+        }
+        grid[cell * 2 + 1] += 1;
+        grid.push(slot as u32);
     }
+    grid
+}
+
+/// The buffer of a [`grid`], longer than it, for the shader binds no empty list, and seldom of another
+/// length than the last one's, for each new length rebuilds what binds it. DERIVED: 256 KB hold the list of
+/// 1,600 tanks, at 20 cells each.
+fn buffer_of(grid: Vec<u32>) -> ShaderBuffer {
+    let bytes = size_of_val(grid.as_slice()) as u64;
+    let mut buffer = ShaderBuffer::new(grid, RenderAssetUsages::default());
+    buffer.resize_buffer((bytes + 1).next_power_of_two());
+    buffer
 }
 
 /// The rows that take a place in the world into the frame of `pose`.
-fn from_world(pose: &GlobalTransform) -> [Record; 3] {
+fn from_world(pose: &GlobalTransform) -> [Vec4; 3] {
     let inverse = pose.affine().inverse();
     [0, 1, 2].map(|axis| {
         let row = inverse.matrix3.row(axis);
-        record(row.extend(inverse.translation[axis]))
+        row.extend(inverse.translation[axis])
     })
 }
 
-/// The table's cells that `ground`, a box in the frame of `hull`, touches from straight above, by the
+/// The grid's cells that `ground`, a box in the frame of `hull`, touches from straight above, by the
 /// separating axes of the two: the world's and the box's own sides.
 fn cells_under(hull: &GlobalTransform, ground: &Aabb3d) -> impl Iterator<Item = usize> + use<> {
     let half = Vec3::from(ground.half_size());
@@ -329,7 +369,7 @@ fn cells_under(hull: &GlobalTransform, ground: &Aabb3d) -> impl Iterator<Item = 
     let high = ((centre + extent) / CELL_M).floor().as_ivec2();
     let touches = move |cell: IVec2| {
         let apart = (cell.as_vec2() + 0.5) * CELL_M - centre;
-        [sides[0].perp(), sides[2].perp()].into_iter().all(|axis| {
+        sides.map(Vec2::perp).into_iter().all(|axis| {
             apart.dot(axis).abs() <= reach(axis) + CELL_M / 2.0 * (axis.x.abs() + axis.y.abs())
         })
     };

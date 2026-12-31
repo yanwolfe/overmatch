@@ -302,7 +302,7 @@ pub(crate) mod gpu_layout_tests {
     /// The laws of a tank's surface as one module, with the contact shade's table which they read.
     pub(crate) fn surface_laws() -> naga::Module {
         let contact = shader("contact.wesl");
-        let at = contact.find("struct Tank {").expect("the table's structs");
+        let at = contact.find("struct Shown {").expect("the table's structs");
         let (table, _) = contact[at..]
             .split_once("fn under_sky")
             .expect("the light's half");
