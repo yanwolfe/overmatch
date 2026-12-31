@@ -123,10 +123,10 @@ fn patch(corners: &[Vec3]) -> (f64, Patch) {
 }
 
 /// A wall `LONG` by `HIGH` m of 24 blocks bonded end to end, over nothing, its left end on a smooth
-/// ledge `LEDGE` m deep.
+/// ledge `LEDGE` m deep, enough that the wall's turn on it is more than [`NONE`] at 1 % past a limit.
 const LONG: f64 = 12.0;
 const HIGH: f64 = 3.2;
-const LEDGE: f64 = 0.02;
+const LEDGE: f64 = 0.2;
 const WIDE: f32 = 0.5;
 
 fn wall(seam: Seam) -> Toy {
@@ -194,7 +194,8 @@ fn a_wall_over_nothing_comes_down_as_it_bends() {
     let joints = (LONG / f64::from(WIDE)) as usize;
     let shared = (1..joints)
         .map(|j| j as f64 * f64::from(WIDE) - LEDGE)
-        .map(|x| bending * (1.0 + x / span) / (0.5 * x * (span - x)))
+        .map(|x| (x, LONG * LONG * x / span - (x + LEDGE) * (x + LEDGE)))
+        .map(|(x, turns)| bending * (1.0 + x / span) / (0.5 * turns))
         .fold(f64::INFINITY, f64::min);
     let strong = seam(tensile, 1e9);
     let mut propped = wall(strong);
@@ -299,31 +300,39 @@ fn the_answer_is_the_states_alone() {
 /// A WHOLE BOND SLIDES AT ITS COHESION, WHATEVER PRESSES IT: a block between two that cannot move goes
 /// once it weighs what its two faces' cohesion bears, and is held under the octagon inside that
 /// circle. A mutant with friction on the press holds it at any weight, since the question may press
-/// as hard as it likes between what cannot move.
+/// as hard as it likes between what cannot move. A beam held by its side turns there once its weight
+/// is past that cohesion at the face's radius of gyration.
 #[test]
-fn a_block_wedged_between_two_slides_at_its_cohesion() {
-    let side = Vec3::ONE;
-    let half = f64::from(DENSITY) * gravity() / 2.0;
-    for (share, held) in [
-        (1.01 / (std::f64::consts::PI / 8.0).cos(), true),
-        (0.99, false),
-    ] {
-        let bond = Some(seam(1e6, share * half));
+fn a_whole_bond_slides_at_its_cohesion() {
+    let weight = f64::from(DENSITY) * gravity();
+    let octagon = (std::f64::consts::PI / 8.0).cos();
+    let (side, block) = (Vec3::ONE, (Vec3::ZERO, Vec3::ONE, false));
+    for (share, held) in [(1.01 / octagon, true), (0.99, false)] {
+        let bond = Some(seam(1e6, share * weight / 2.0));
         let across = |x: f32| [Vec3::X * x, Vec3::Y / 2.0, Vec3::Z / 2.0];
-        let toy = Toy::new(&[
-            (Vec3::ZERO, side, false),
-            (Vec3::NEG_X, side, true),
-            (Vec3::X, side, true),
-        ])
-        .face(0, Some(1), across(-0.5), bond)
-        .face(0, Some(2), across(0.5), bond);
+        let toy = Toy::new(&[block, (Vec3::NEG_X, side, true), (Vec3::X, side, true)])
+            .face(0, Some(1), across(-0.5), bond)
+            .face(0, Some(2), across(0.5), bond);
         assert_eq!(toy.holds(), held, "{share} of its weight in cohesion");
+    }
+
+    // 4 m³ on a 1 m square face, whose radius of gyration is √(1/6) m, their centre 1.5 m along it.
+    let turns = 4.0 * weight * 1.5 * 6.0_f64.sqrt();
+    for (share, held) in [(1.01, true), (0.99, false)] {
+        let toy = Toy::new(&[
+            (Vec3::Z * 1.5, Vec3::new(1.0, 1.0, 4.0), false),
+            (Vec3::NEG_X, side, true),
+        ]);
+        let at = [Vec3::NEG_X / 2.0, Vec3::Y / 2.0, Vec3::Z / 2.0];
+        let toy = toy.face(0, Some(1), at, Some(seam(1e9, share * turns)));
+        assert_eq!(toy.holds(), held, "{share} of its turn in cohesion");
     }
 }
 
 /// A DRY FACE NEVER PULLS, BEARS INSIDE ITS CORNERS ALONE, AND SLIDES PAST ITS FRICTION: rubble on a
 /// spent bond and every rest rely on it. A mutant whose friction pyramid stands about its cone, not
-/// inside it, holds the steeper slope; one that pulls holds the hung block.
+/// inside it, holds the steeper slope; one that pulls, or takes a spent bond for a whole one, holds a
+/// hung block.
 #[test]
 fn a_dry_face_presses_and_rubs_and_never_pulls() {
     let block = (Vec3::Y / 2.0, Vec3::ONE, false);
@@ -337,6 +346,25 @@ fn a_dry_face_presses_and_rubs_and_never_pulls() {
         !holds(Vec3::Y, Vec3::X * 0.45, Vec3::Z * 0.45),
         "hung from above"
     );
+    // So bears a bond that is spent, cracked or parted.
+    let hung = Toy::new(&[block]).face(
+        0,
+        None,
+        [Vec3::Y, Vec3::X * 0.45, Vec3::Z * 0.45],
+        Some(seam(1e6, 1e6)),
+    );
+    let (structure, whole) = hung.structure();
+    let plan = Plan::new(&structure);
+    for (cracked, separated) in [(false, false), (true, false), (false, true)] {
+        let mut state = State::new(&structure);
+        (state.cracked[0], state.separated[0]) = (cracked, separated);
+        let (blocks, _) = gone(ask(&structure, &whole, &plan, &state, None));
+        assert_eq!(
+            blocks.is_empty(),
+            !cracked && !separated,
+            "{cracked}, {separated}"
+        );
+    }
     // The octagon inside the cone reaches cos(π/8) of it, 0.924, half way between two of its edges.
     for turn in [0.0_f32, 0.2, 0.4, 0.6] {
         for (share, held) in [(0.92, true), (1.01, false)] {
