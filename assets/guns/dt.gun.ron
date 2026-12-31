@@ -23,5 +23,6 @@
     },
     // Fired on a held trigger, never gated on crew.
     mechanism: Automatic(cyclic_rpm: (600.0, Measured("DTM manual, p. 4: 600 rounds a minute"))),
-    muzzle_shape: (Plain, Derived("the DTM manual describes no flash hider")),
+    muzzle_shape: (Plain, Unknown("CLAIMED: the DTM manual describes no flash hider; a drawing or a
+        photograph of the muzzle would settle it")),
 )

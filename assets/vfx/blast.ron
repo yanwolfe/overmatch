@@ -110,7 +110,7 @@
         smoke_linear: ((0.235, 0.228, 0.218), Taste("a shot's cloud: the colour of powder smoke")),
         fire_cd_m2: (1925.0, Taste("a shot's cloud: how bright the fire inside it is")),
         hidden_burns: (0.15, Taste("a shot's cloud: how much of the gas still burns outside a barrel that ends in a flash hider")),
-        drives_itself_s: (0.12, Taste("a shot's cloud: how much of its film the gas drives itself, as fast at every size; from then on its heat lifts it, and time goes with the size's root")),
+        drives_itself_s: (0.12, StandIn("the moment a shot's gas slows to what its heat lifts it by, from its speed and its size: up to so much of the film it drives itself, as fast at every size; from then on time goes with the size's root")),
     ),
     ring: (
         ahead_m: (0.8, Taste("dust under a muzzle: how far ahead of it the middle of the ring lies")),

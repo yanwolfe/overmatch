@@ -23,7 +23,7 @@ Subject: the game's visual effects only; nothing here changes game state (ADR-00
 Today's drawing takes the shell's energy instead. That is the part of the powder's work that did *not* come out as gas.
 
 ## 2. The shapes
-A gun's file names its muzzle, as today. A shape is a row in `blast.ron`: a film, the share of the gas that burns outside the barrel, and where the flash glows.
+A gun's file names its muzzle, as today. A shape is a `MuzzleShape`, and `gun::fired` says of each its film, the share of the gas that burns outside the barrel, and the sides it glows on; the numbers are in `blast.ron`.
 
 | Shape | Film | Burns | Guns today |
 |---|---|---|---|
@@ -34,16 +34,16 @@ A gun's file names its muzzle, as today. A shape is a row in `blast.ron`: a film
 A hider breaks up the gas so that it cools before it can catch fire; it does not make another cloud. So it needs no film of its own, and an unhidden machine gun flashes brighter than a hidden one without anybody saying so.
 
 ## 3. What a shot draws
-- **Gas**: fire, then smoke, in the film's own box along the barrel. It lights the world and is lit by it like the burst.
-- **Flash**: a glow at the muzzle, one more on each side of a brake, and one short light. The light casts shadows only where it reaches further than the gun's own tank, and only three do at once, guns and bursts together: those that light most of the view, so the nearest and the largest. That replaces today's rule on cadence.
+- **Gas**: fire, then smoke, in the film's own box along the barrel. It lights the world and is lit by it like the burst. A brake's jets lean with the tank.
+- **Flash**: a glow at the muzzle, one more on each side of a brake, and one short light. The light casts shadows only where it reaches further than the gun's own tank, and only three do at once, guns and bursts together: those that light most of the view, so the nearest and the largest. That replaces today's rule on cadence. Neither the gas nor its light knows what stands ahead of the muzzle: the light of the burning gas stands 3.7 m ahead, so with a wall nearer than that it shines behind the wall.
 - **Dust off the ground**: a low ring, the film `ring`. How much: the ground's erodibility, times how near the muzzle is, measured in lengths of the shot: whole at the ground, nothing at about 4 m for size 1. A machine gun reaches 0.4 m, so it lifts nothing, again with no rule for it. Colour: `terrain_blend::dust_sources`, the soils under the muzzle mixed by share, **dry**, because a gun sweeps the surface where a shell digs.
   `tiger-model`'s `soil()` on `lane/tank-dirt` is READ. It answers what *sticks* to a tank; `dust_sources` beside it answers what *flies*. Same table, same weights by place. I use the second and add none.
-- **Shade** under the cloud, as for the burst.
+- **Shade** under the cloud, as for the burst. It is as deep as the cloud is thick, for bursts too now: one on bare armour, which throws the shell's own soot alone, casts 0.35 of the shade it cast before.
 
 **Not in this landing:** shimmer of hot air (a pass of its own at the end of the picture), bent grass, ripples (no water on the map), wisps from the barrel. `landing-burst.md` had promised the first three for now. Each is a part of its own and none is needed to judge the shot. They are on #621, and that line changes with this landing.
 
 ## 4. The blinded sight
-The cloud of a gun stands 6 s and thins from the second on (`gun.stands_s`, `gun.thins_from`). Nothing asks who looks. To shorten it is to shorten the smoke for everybody. MEASURED on the page, over four shots, as the time until half of a tank's outline at 100 m shows again:
+The cloud of a gun stands 6 s and thins from the second on (`gas_life.stands_s`, `gas_life.thins_from`). Nothing asks who looks. To shorten it is to shorten the smoke for everybody. MEASURED on the page, over four shots, as the time until half of a tank's outline at 100 m shows again:
 
 | | Through the sight | From behind the tank | A tank that fires at you |
 |---|---|---|---|

@@ -32,6 +32,7 @@ pub(super) fn fired(
     shot: On<FireShell>,
     mut blaster: Blaster,
     ground: PaintedGround,
+    stands: Query<&GlobalTransform>,
     mut dice: ResMut<ViewRng>,
     mut commands: Commands,
 ) {
@@ -41,13 +42,15 @@ pub(super) fn fired(
     }
     let look = look();
     let size = look.scale.size * (shot.blast.energy_j / look.gas.reference_j).cbrt();
-    let (pour, burns) = match shot.blast.shape {
-        MuzzleShape::MuzzleBrake => (Pour::Brake, 1.0),
-        MuzzleShape::Plain => (Pour::Plain, 1.0),
-        MuzzleShape::FlashHider => (Pour::Plain, look.gas.hidden_burns),
+    // Its film, how much of the gas burns outside, and the sides it glows on beside ahead.
+    let (pour, burns, sides) = match shot.blast.shape {
+        MuzzleShape::MuzzleBrake => (Pour::Brake, 1.0, &[-1.0, 1.0][..]),
+        MuzzleShape::Plain => (Pour::Plain, 1.0, &[][..]),
+        MuzzleShape::FlashHider => (Pour::Plain, look.gas.hidden_burns, &[][..]),
     };
     let (muzzle, along) = (shot.origin, *shot.direction);
     let ahead = |metres: f32| muzzle + along * metres * size;
+    // Neither the gas nor its light knows of a wall ahead: one nearer than its embers has them behind it.
     let flash = Flash {
         clock: Clock::Gas,
         look: &look.muzzle_light,
@@ -58,7 +61,10 @@ pub(super) fn fired(
         embers: burns,
     };
 
-    let mut axes = Mat3::from_quat(Transform::IDENTITY.looking_to(along, Vec3::Y).rotation);
+    // A brake's jets lean with the tank. A shot of no tank, or of one gone since, has none to lean with.
+    let tank = (shot.shooter).and_then(|source| stands.get(source.tank).ok());
+    let up = tank.map_or(Dir3::Y, GlobalTransform::up);
+    let mut axes = Mat3::from_quat(Transform::IDENTITY.looking_to(along, up).rotation);
     let aside = axes.x_axis;
     axes.x_axis *= mirrored(&mut dice);
     let mount = (shot.shooter).map(|source| (source.tank, source.weapon));
@@ -75,7 +81,12 @@ pub(super) fn fired(
         fire: size * burns,
         fire_cd_m2: look.gas.fire_cd_m2,
         flash,
-        sunlit: blaster.sunlit(muzzle, size),
+        // Fire alone has no use for the sun.
+        sunlit: if joins {
+            0.0
+        } else {
+            blaster.sunlit(muzzle, size)
+        },
         belt: mount.filter(|_| !joins).map(|mount| Belt {
             mount,
             later_s: Vec::new(),
@@ -92,12 +103,10 @@ pub(super) fn fired(
         ..STILL
     };
     let mut bits = vec![glow(ahead(glows.ahead_m), glows.glow_m, glows.glow_cd_m2)];
-    if shot.blast.shape == MuzzleShape::MuzzleBrake {
-        bits.extend([-1.0, 1.0].map(|side| {
-            let at = muzzle + aside * (side * glows.aside_m * size);
-            glow(at, glows.aside_glow_m, glows.aside_glow_cd_m2)
-        }));
-    }
+    bits.extend(sides.iter().map(|side| {
+        let at = muzzle + aside * (side * glows.aside_m * size);
+        glow(at, glows.aside_glow_m, glows.aside_glow_cd_m2)
+    }));
     blaster.flash(muzzle, bits, flash, &mut commands);
     blaster.blow(muzzle, along, size, flash, &ground, &mut dice);
 }
@@ -143,9 +152,12 @@ impl Blaster<'_> {
         let look = look();
         let above = muzzle.y - grid.height_at(muzzle.x, muzzle.z);
         let near = 1.0 - above.max(0.0) / (look.ring.under_m * size);
+        if near <= 0.0 {
+            return;
+        }
         let soils = crate::terrain_blend::dust_sources(table, painted.ground_weights(muzzle.xz()));
         let gives: f32 = soils.iter().map(|(share, _)| share).sum();
-        if near <= 0.0 || gives <= 0.0 {
+        if gives <= 0.0 {
             return;
         }
         let soil: Vec3 = (soils.iter())
@@ -385,6 +397,30 @@ mod tests {
         assert!(alone.iter().all(|s| *s > 1.0), "{alone:?} s");
         let amid = [(8, 8), (8, 16), (30, 30)].map(|(guns, belts)| stand_amid(guns, belts));
         assert_eq!(amid, [alone; 3], "s, beside 8, 16 and 30 machine guns");
+    }
+
+    /// A brake's jets leave to the sides of the gun, which leans with its tank. Mutant: they stay level.
+    #[test]
+    fn a_brakes_jets_lean_with_the_tank() {
+        let mut app = field(0.0, [0.5; 3]);
+        let leans = Quat::from_rotation_z(0.3);
+        let tank = app
+            .world_mut()
+            .spawn(GlobalTransform::from(Transform::from_rotation(leans)))
+            .id();
+        let mut shot = shot(5.8e6, MuzzleShape::MuzzleBrake, 0);
+        shot.shooter = (shot.shooter).map(|source| ShotSource { tank, ..source });
+        fire(&mut app, shot);
+        let all = clouds(&app, &[Pour::Brake]);
+        let axes = all[0].0.axes;
+        let aside = leans * Vec3::X;
+        assert!(axes.x_axis.dot(aside).abs() > 0.9999, "{axes}");
+        assert!(axes.y_axis.dot(leans * Vec3::Y) > 0.9999, "{axes}");
+        let live = &app.world().resource::<Blasts>().live;
+        let glows = (live.iter()).find(|blast| matches!(blast.kind, Kind::Flash(_)));
+        let glows = &glows.unwrap().bits;
+        let across = (glows[2].start - glows[1].start).normalize();
+        assert!(across.dot(aside) > 0.9999, "{across}");
     }
 
     /// The dust under a muzzle is the ground's: paving gives none, a field its own colour, half as much
