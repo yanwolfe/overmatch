@@ -133,8 +133,14 @@ fn lit_twig(in: VertexOutput, is_front: bool) -> vec4<f32> {
 }
 
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceOutput {
+fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> SurfaceOutput {
+    var in = vertex_output;
     var out: SurfaceOutput;
+@if(VERTEX_COLORS) {
+    // Every colour laid on a mesh is a fraction. A face seen edge on covers a sample or two of a pixel, whose centre
+    // lies many times the face's width outside of it: read there, the colour may be far under 0 and blacken the pixel.
+    in.color = vec4(saturate(in.color.rgb), in.color.a);
+}
     let shown = shown_of(in.uv_b.x);
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);
