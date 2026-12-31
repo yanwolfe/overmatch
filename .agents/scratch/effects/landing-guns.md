@@ -114,3 +114,40 @@ If the T4 still says no: the dust ring ends at 1 s and gun smoke at 2 s, as agre
 - One film a shape: two shots of one gun differ only by a mirror. The page has the same.
 - The plain muzzle and the machine gun have never been judged by eye.
 - "Burns 0.15" for a hider and "4 m" for the dust are tastes. No measurement stands behind them.
+
+## 9. What the wall and the true size changed (30 December)
+**The guns keep the size the page shows.** The brake's smoke is near the one filmed shot there is (`craters.md`, 3b), so nothing shrinks and `scale.size` stays 1.
+
+**The films** (READ: `fluid.js` as it landed, and the page's pours):
+
+| | Brake | Plain | Ring |
+|---|---|---|---|
+| Box of the pour, cells of 7 cm | 240 x 104 x 200 | 120 x 120 x 208 | 208 x 40 x 208 |
+| Film, voxels a moment | 112 x 48 x 96 | 72 x 72 x 112 | 96 x 24 x 96 |
+| Its box at the largest, m | 16.6 x 7.2 x 13.8 | 8.2 x 8.2 x 14.2 | 14.4 x 2.7 x 14.4 |
+| Length | 3.4 s | 3.4 s | 3 s |
+
+What `fluid.js` lacks for them, in this order, each with the earth and the wall poured again and compared bit for bit:
+1. **Several streams in one step.** `Now` holds one source; a brake has five, which share their pours and differ in place, way and width. A source becomes a list, and earth and wall list one.
+2. **A stream.** A ball pushes out from its middle today. A stream pushes one way and spreads.
+3. **Grains that carry soot, heat and fuel.** A clod sheds soil alone. A grain of powder sheds all three, more the faster it flies, from a moment on and dying out. This is the powder that burns in flight, and the clods of earth are its case with soil alone.
+4. **No face at all**, for a muzzle in the open.
+
+**The pressure** is brought to rest by the constant that is there now (100 weighted steps); the page used 100 plain ones for the first 60 ms and 40 after. The page's gun films did not pulse once their smoke was blended as smoke (`landing-size.md`, 1), so this cures nothing here, but it can move the look a little: page and film side by side before anything goes into the game. `make.py` refuses a film that pulses.
+
+**A cloud's end.** Both clouds of a burst outlive their film by three tenths of their life, in which the last picture thins from half its strength. A gun's 6 s with a film of 3.4 s would hold the last picture for 2.6 s. The film becomes 4.2 s long instead, with the same 48 moments, or the sight's 2.3 s would hang on a picture that stands still.
+
+**Jets** are the ground's alone, by the owner's choice of a page that showed earth. A gun's low blast lifts the ring and no jets.
+
+**Pictures**: since captures build their pipelines within the frame, the first shot of a run is drawn whole. The sight's 2.3 s is measured from game pictures 0.1 s apart, at 100 m, on the software renderer. That needs no clock.
+
+**Still to be written into section 7:** what a frame costs on LOW with three tanks firing at once, reckoned from the passes and pixels: own gun with its smoke round the eye, two more at 50 m, each with flash light, ring and shade, and the fixed cost of the clouds' picture and of laying it over the scene. Section 7 has the readings for the gas alone (4.4 million for the own gun, 4.9 for seven at 50 m); the ring, the shade and the fixed passes are not in it.
+
+**The burst's `reference_j` in `blast.ron` goes from 1.75e6 to 1.60e6.** It is derived from the 8.8 cm shell, whose burst #616 brought from 1.47 to 1.33 MJ, because its casing is 7.5 kg and takes more. The filmed shells the size comes from had casings too, so the shell keeps its measured size and the number moves: 1.33 + 0.27 of flight. The label then reads "leaves 1.3 MJ for the air" and "drawn there at 0.94".
+
+| DERIVED, size on earth / on a wall | Before #616 | After it | With 1.60e6 |
+|---|---|---|---|
+| 88 mm explosive | 1.00 / 0.94 | 0.97 / 0.91 | 1.00 / 0.94 |
+| 85 mm explosive (0.78 kg, not 0.9) | 0.99 / 0.94 | 0.93 / 0.86 | 0.95 / 0.89 |
+
+The guns do not hang on it: their size 1 is 5.8 MJ of gas (section 1). The two papers that quote 1.75 MJ (`landing-burst.md`, `landing-wall.md`) are records of their day and stay.

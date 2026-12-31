@@ -6,7 +6,7 @@
 // cd/m2 and candela, as the sun's is in lux.
 (
     scale: (
-        reference_j: (1.75e6, Derived("the blast a film shows, which is how large filmed shells' clouds are (.agents/scratch/effects/craters.md, section 3), for the 8.8 cm shell: its 0.9 kg of amatol in a steel case leaves 1.5 MJ for the air (`ballistics::burst`), and own_share of 3.1 MJ of flight is 0.27 MJ. A burst on a wall adds none of its flight, so the same shell is drawn there at 0.95")),
+        reference_j: (1.60e6, Derived("the blast a film shows, which is how large filmed shells' clouds are (.agents/scratch/effects/craters.md, section 3), for the 8.8 cm shell: its 0.9 kg of amatol in a steel case leaves 1.3 MJ for the air (`ballistics::burst`), and own_share of 3.1 MJ of flight is 0.27 MJ. A burst on a wall adds none of its flight, so the same shell is drawn there at 0.94")),
         size: (1.0, Taste("blasts: how much larger than measured every length of a blast is drawn, its cloud, jets, clods, shade and flash. The owner's choice of 2026-12-29 is not at all")),
     ),
     burst: (
