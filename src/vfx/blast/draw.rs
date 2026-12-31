@@ -1212,7 +1212,10 @@ mod tests {
     #[test]
     fn the_shaders_read_what_is_written() {
         let film = Film::shipped(Pour::Earth);
-        let filmed = Filmed::of_burst(Pour::Earth, Mat3::IDENTITY, Vec3::ZERO, 1.0, 1.0);
+        let filmed = Filmed {
+            thick: 1.0,
+            ..Filmed::of_burst(Pour::Earth, Mat3::IDENTITY, Vec3::ZERO, 1.0, 1.0)
+        };
         let blast = Blast {
             name: 1,
             since_s: 0.0,
