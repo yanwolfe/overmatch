@@ -21,5 +21,5 @@ fn rides_turret(tag: TankTag) -> bool {
 
 fn tank_tag(instance_index: u32) -> TankTag {
     let bits = get_tag(instance_index);
-    return TankTag(bits >> 26u, (bits >> 24u) & 3u, bits & 0x00ffffffu);
+    return TankTag(bits >> 18u, (bits >> 16u) & 3u, bits & 0x0000ffffu);
 }
