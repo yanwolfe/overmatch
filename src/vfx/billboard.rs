@@ -5,7 +5,7 @@
 //! LUT whose alpha channel is a HEAT term that pushes young pixels above 1.0 for bloom).
 //!
 //! Anti-repetition comes from per-instance randomness: random flipbook START frame
-//! ([`Flipbook::Loop`] — [`flipbook_frame`]), random roll/spin, random size.
+//! ([`Flipbook`]), random roll/spin, random size.
 //!
 //! One material per FAMILY — atlas, LUT and alpha mode ([`BillboardMaterials`]) — so a family's
 //! sprites share one bind group. Everything that varies per sprite is its
@@ -19,8 +19,8 @@
 //! sprites in an unspecified order, and overlapping alpha-blended ones would composite out of the
 //! back-to-front sort the transparent pass gives them.
 //!
-//! Consumers by design: the 88 and MG muzzle dressings ([`super::muzzle`]) and the impact sparks
-//! ([`super::impact`]) — nothing in here knows which weapon or surface it is dressing.
+//! Consumers by design: what a round throws off the thing it strikes ([`super::impact`]) and the dust
+//! over broken masonry ([`super::rubble_dust`]) — nothing in here knows which surface it is dressing.
 
 use std::collections::VecDeque;
 
@@ -98,9 +98,9 @@ fn lane_stride() -> usize {
 /// `vfx_billboard.wesl` reads out of `VfxParams::glow.z`, and the whole cure for a dust puff meeting
 /// terrain along the quad's own intersection line.
 ///
-/// Exactly one class carries it: the diffuse MASS volumes (impact dust, dirt, spall; the muzzle's
-/// gas smoke and ground dust). Every other layer is 0.0, for two separate mechanisms — additive HOT
-/// layers (flashes, sparks, flame licks, the blast core) are airborne, so their approach to a wall is
+/// Exactly one class carries it: the diffuse MASS volumes (impact dust, dirt, spall,
+/// rubble dust). Every other layer is 0.0, for two separate mechanisms — additive HOT
+/// layers (flashes, sparks, flame licks) are airborne, so their approach to a wall is
 /// not an intersection to hide; and the ground scar, which LIES on a surface, has its whole quad
 /// inside the band, which scales it out of existence.
 pub(crate) fn soft_particle_depth() -> f32 {
@@ -224,18 +224,12 @@ pub(super) fn show_specimens(
     }
 }
 
-/// How a billboard walks its atlas — one axis, two laws, no redundant state.
+/// How a billboard walks its atlas: `floor(start + age·rate) mod frames`. A random `start` is the
+/// anti-repetition trick (survey trick 2); `rate` 0 freezes the cell on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Flipbook {
-    /// `floor(start + age·rate) mod frames` — cells picked out of a set, wrapping. A random `start`
-    /// is the anti-repetition trick (survey trick 2); `rate` 0 freezes the cell on it.
-    Loop { start: f32, rate: f32 },
-    /// `min(floor(frames · age/lifetime), frames - 1)` — a SEQUENCE, spread across the whole
-    /// lifetime and clamped on its last cell. The law for a sheet that would re-ignite if it
-    /// wrapped. Driven by life fraction rather than a rate, so the walk cannot fall behind the
-    /// lifetime: one render per cell reaches every cell and closes on the last, and a coarser
-    /// cadence drops cells but still never steps backwards nor returns to the opening cell.
-    Once,
+pub(crate) struct Flipbook {
+    pub start: f32,
+    pub rate: f32,
 }
 
 /// `impact_dust.png`'s layout: its first cells hold powder and its last holds clods. Powder walks
@@ -245,7 +239,7 @@ pub(crate) const CLOD_CELL: f32 = 3.0;
 
 /// A powder sprite's walk over the dust sheet's [`POWDER_CELLS`], from a rolled start.
 pub(crate) fn powder_flipbook(rng: &mut super::ViewRng, rate: f32) -> Flipbook {
-    Flipbook::Loop {
+    Flipbook {
         start: rng.range(0.0, POWDER_CELLS as f32),
         rate,
     }
@@ -265,13 +259,13 @@ pub(crate) struct Billboard {
     /// Where the billboard was born; drift and accel displace from here
     /// (`origin + drift·age + ½·accel·age²`).
     pub origin: Vec3,
-    /// World-space drift velocity (smoke rise, muzzle-gas push).
+    /// World-space drift velocity (dust rising, the push of a strike).
     pub drift: Vec3,
     /// World-space acceleration (m/s²). `Vec3::ZERO` — every spawn path but
     /// [`spawn_ballistic_billboard`] — leaves the drift a straight line; thrown mass carries gravity
     /// here and arcs.
     pub accel: Vec3,
-    /// Atlas cell count and the law that walks them (see [`flipbook_frame`]).
+    /// Atlas cell count and how they are walked ([`flipbook_frame`]).
     pub frames: u32,
     pub flipbook: Flipbook,
     /// Uniform size (m) eased from `start` to `end` over life; `aspect` shapes it per axis
@@ -284,15 +278,15 @@ pub(crate) struct Billboard {
     pub roll: f32,
     pub spin: f32,
     /// Erosion threshold at death: alpha erosion ramps 0 → this over life (1.0 = fully dissolved
-    /// exactly at despawn; the flash cluster uses 0 — two frames don't erode).
+    /// exactly at despawn; a ping uses 0 — two frames don't erode).
     pub erosion_end: f32,
     /// This sprite's lanes as the shader reads them; [`upload_billboard_lanes`] copies them into
     /// the lane table at the slot its `MeshTag` names.
     pub lanes: VfxParams,
 }
 
-/// Marks billboards the facing system turns toward the camera each frame. Directional muzzle
-/// planes deliberately lack it — they hold the bore-aligned rotation their spawn gave them.
+/// Marks billboards the facing system turns toward the camera each frame. Streaks and
+/// ground scars lack it: they hold the rotation their spawn gave them.
 #[derive(Component)]
 pub(crate) struct FaceCamera;
 
@@ -417,7 +411,7 @@ fn spawn_with_accel(
     // Seed the animated lanes: this is the state that renders until the ager's arming visit hands
     // over (see [`Billboard::armed`]).
     let mut lanes = spec.material.params;
-    lanes.frame.x = flipbook_frame(spec.flipbook, 0.0, spec.lifetime, spec.frames) as f32;
+    lanes.frame.x = flipbook_frame(spec.flipbook, 0.0, spec.frames) as f32;
     lanes.fade.z = 0.0;
     let transform = Transform {
         translation: spec.origin,
@@ -457,24 +451,14 @@ fn spawn_with_accel(
     id
 }
 
-/// The atlas cell a particle of `age` out of `lifetime` draws, under its [`Flipbook`] law. This IS
-/// the live implementation ([`age_billboards`] writes its result into the sprite's lanes); the
-/// shader only does cell-UV arithmetic from the resolved index.
-pub(crate) fn flipbook_frame(book: Flipbook, age: f32, lifetime: f32, frames: u32) -> u32 {
-    let Some(last) = frames.checked_sub(1) else {
+/// The atlas cell a particle of `age` draws. This IS the live implementation ([`age_billboards`]
+/// writes its result into the sprite's lanes); the shader only does cell-UV arithmetic from the
+/// resolved index.
+pub(crate) fn flipbook_frame(book: Flipbook, age: f32, frames: u32) -> u32 {
+    if frames == 0 {
         return 0;
-    };
-    match book {
-        Flipbook::Loop { start, rate } => {
-            ((start + age * rate).floor() as i64).rem_euclid(frames as i64) as u32
-        }
-        // Clamped, not wrapped: the caller's contract is that the last cell is the one on screen
-        // when the quad despawns, whatever the frame cadence rounded `age` to.
-        Flipbook::Once if lifetime > 0.0 => {
-            ((frames as f32 * (age / lifetime)).floor().max(0.0) as u32).min(last)
-        }
-        Flipbook::Once => 0,
     }
+    ((book.start + age * book.rate).floor() as i64).rem_euclid(frames as i64) as u32
 }
 
 /// Advance every live billboard: flipbook frame, erosion, LUT row, size ease, drift, spin — and
@@ -512,12 +496,7 @@ pub(super) fn age_billboards(
         let age = billboard.age;
         transform.translation =
             billboard.origin + billboard.drift * age + billboard.accel * (0.5 * age * age);
-        let frame = flipbook_frame(
-            billboard.flipbook,
-            billboard.age,
-            billboard.lifetime,
-            billboard.frames,
-        ) as f32;
+        let frame = flipbook_frame(billboard.flipbook, billboard.age, billboard.frames) as f32;
         let erosion = t * billboard.erosion_end;
         billboard.lanes.frame.x = frame;
         billboard.lanes.fade.x = erosion;
@@ -606,9 +585,8 @@ pub(crate) fn gradient_lut(
     ))
 }
 
-/// Hermite `smoothstep` (the GLSL/WGSL one) — a clamped 0→1 ease over `[e0, e1]`. Used by the
-/// procedural LUT floors and the trail's arc-anchored head fade; kept here so the view layer shares
-/// one implementation.
+/// Hermite `smoothstep` (the GLSL/WGSL one) — a clamped 0→1 ease over `[e0, e1]`. Used by
+/// the trail's arc-anchored head fade.
 pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     if e1 <= e0 {
         return if x >= e1 { 1.0 } else { 0.0 };
@@ -631,11 +609,11 @@ mod tests {
 
     use super::*;
 
-    /// [`Flipbook::Loop`] — the anti-repetition frame math: wraps modulo the frame count, honors
+    /// [`Flipbook`] — the anti-repetition frame math: wraps modulo the frame count, honors
     /// fractional starts, and never panics on degenerate inputs.
     #[test]
     fn a_looping_flipbook_wraps_and_offsets() {
-        let at = |start, rate, age| flipbook_frame(Flipbook::Loop { start, rate }, age, 1.0, 4);
+        let at = |start, rate, age| flipbook_frame(Flipbook { start, rate }, age, 4);
         // 4-frame atlas at 10 fps from frame 0: 0,1,2,3,0,1...
         assert_eq!(at(0.0, 10.0, 0.0), 0);
         assert_eq!(at(0.0, 10.0, 0.15), 1);
@@ -648,45 +626,16 @@ mod tests {
         assert!(at(0.0, 1000.0, 100.0) < 4);
         assert_eq!(
             flipbook_frame(
-                Flipbook::Loop {
+                Flipbook {
                     start: 0.0,
                     rate: 1.0
                 },
-                1.0,
                 1.0,
                 0
             ),
             0,
             "zero frames is frame 0"
         );
-    }
-
-    /// [`Flipbook::Once`] over 12 cells in 0.2 s (the 88 blast's shape), with the whole live
-    /// sequence pinned at both bracketing cadences: one render per cell (60 Hz) walks every cell
-    /// and closes on the last; half that drops every other cell — twelve cells cannot render in six
-    /// frames — and still never steps backwards nor returns to cell 0.
-    #[test]
-    fn a_once_flipbook_ends_on_its_last_cell() {
-        const FRAMES: u32 = 12;
-        const LIFE: f32 = 0.2;
-        // The live ages `age_billboards` visits at `hz`: birth, then a step per frame until the
-        // one that reaches `LIFE` and despawns instead.
-        fn live(hz: f32) -> Vec<u32> {
-            (0..)
-                .map(|step| step as f32 / hz)
-                .take_while(|age| *age < LIFE)
-                .map(|age| flipbook_frame(Flipbook::Once, age, LIFE, FRAMES))
-                .collect()
-        }
-        assert_eq!(live(60.0), (0..FRAMES).collect::<Vec<_>>());
-        assert_eq!(live(30.0), vec![0, 2, 4, 6, 8, 10]);
-
-        // Past its life (the ager despawns first) and degenerate inputs stay clamped in range.
-        let at = |age| flipbook_frame(Flipbook::Once, age, LIFE, FRAMES);
-        assert_eq!(at(LIFE), FRAMES - 1);
-        assert_eq!(at(LIFE * 100.0), FRAMES - 1);
-        assert_eq!(flipbook_frame(Flipbook::Once, 1.0, 0.0, FRAMES), 0);
-        assert_eq!(flipbook_frame(Flipbook::Once, 1.0, 1.0, 0), 0);
     }
 
     /// The billboard systems over real asset stores: the asset plugin runs the event flush, so a
@@ -716,7 +665,7 @@ mod tests {
             origin: Vec3::ZERO,
             drift: Vec3::Y,
             frames: 4,
-            flipbook: Flipbook::Loop {
+            flipbook: Flipbook {
                 start: 1.0,
                 rate: 8.0,
             },

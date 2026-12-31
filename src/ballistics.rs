@@ -1160,9 +1160,7 @@ pub struct FireShell {
     pub(crate) contact: crate::rounds::ContactPreset,
     /// The game's damage-model view: emissions authored by the round, never inferred from calibre.
     pub(crate) effects: crate::rounds::FlightEffects,
-    /// The shot's muzzle emission ([`crate::rounds::Round::muzzle`]), view only.
-    pub(crate) muzzle: crate::guns::MuzzleEmission,
-    /// Sound only.
+    /// View only: its flash, smoke and report ([`crate::rounds::Round::blast`]).
     pub(crate) blast: crate::guns::MuzzleBlast,
     /// Fire mechanism at the source.
     pub mechanism: crate::spec::FireMechanism,
@@ -1214,7 +1212,6 @@ impl FireShell {
             burst: round.burst,
             fuze_mode: round.fuze_mode,
             effects: round.effects,
-            muzzle: round.muzzle,
             blast: round.blast,
             mechanism,
             tracer,
@@ -5886,7 +5883,6 @@ pub(crate) mod march_tests {
                 impact: preset,
                 ..crate::rounds::FlightEffects::fixture_traced()
             },
-            muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
             blast: crate::guns::MuzzleBlast::fixture(),
             birth: Vec3::new(0.0, 2.0, 2.0),
             origin: Vec3::new(0.0, 2.0, 2.0),
@@ -5959,7 +5955,6 @@ pub(crate) mod march_tests {
         let shooter = Entity::PLACEHOLDER;
         app.world_mut().trigger(FireShell {
             effects: crate::rounds::FlightEffects::fixture_traced(),
-            muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
             blast: crate::guns::MuzzleBlast::fixture(),
             birth: Vec3::new(0.0, 2.0, 2.0),
             origin: Vec3::new(0.0, 2.0, 2.0),
@@ -6014,7 +6009,6 @@ pub(crate) mod march_tests {
         app.add_observer(on_fire_shell);
         app.world_mut().trigger(FireShell {
             effects: crate::rounds::FlightEffects::fixture_traced(),
-            muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
             blast: crate::guns::MuzzleBlast::fixture(),
             birth: Vec3::new(0.0, 2.0, 2.0),
             origin: Vec3::new(0.0, 2.0, 2.0),

@@ -23,23 +23,33 @@ look_table! { pub(super) BurstLook {
     smoke_share: f32 => positive_fraction,
     lumps_shade: f32 => fraction,
     fire_cd_m2: f32 => positive,
-    wears: f32 => fraction,
-    wind_mps: Vec3 => finite,
-    drifts_after_s: f32 => nonnegative,
-    even: f32 => fraction,
 }}
 
 look_table! { pub(super) EarthLook {
     own_share: f32 => positive,
-    stands_s: f32 => positive,
-    thins_from: f32 => fraction,
 }}
 
 look_table! { pub(super) WallLook {
-    stands_s: f32 => positive,
-    thins_from: f32 => fraction,
     leans_rad: f32 => nonnegative,
 }}
+
+// How a cloud goes, whichever blast threw it: `thins_from` is the share of `stands_s` after which it thins, and
+// `drifts` that of the wind's speed it takes.
+look_table! { pub(super) LifeLook {
+    stands_s: f32 => positive,
+    thins_from: f32 => fraction,
+    wears: f32 => fraction,
+    even: f32 => fraction,
+    drifts: f32 => fraction,
+    drifts_after_s: f32 => nonnegative,
+}}
+
+impl LifeLook {
+    /// How much of a cloud is left at `time` of its film, 0..1.
+    pub(super) fn left(&self, time: f32) -> f32 {
+        1.0 - super::ramp(self.thins_from * self.stands_s, self.stands_s, time)
+    }
+}
 
 look_table! { pub(super) ClodLook {
     fingers: u32 => finite,
@@ -100,15 +110,42 @@ look_table! { pub(super) BitLook {
     tumbles_rad_per_s: (f32, f32) => sampled_pair,
 }}
 
-look_table! { pub(super) FlashLook {
+look_table! { pub(super) GasLook {
+    reference_j: f32 => positive,
+    smoke_linear: Vec3 => fraction_vec3,
+    fire_cd_m2: f32 => positive,
+    hidden_burns: f32 => positive_fraction,
+    drives_itself_s: f32 => positive,
+}}
+
+look_table! { pub(super) RingLook {
+    ahead_m: f32 => nonnegative,
+    under_m: f32 => positive,
+}}
+
+look_table! { pub(super) LightLook {
     peak_cd: Vec3 => positive_vec3,
     fades_s: f32 => positive,
     embers_cd: Vec3 => positive_vec3,
     embers_fade_s: f32 => positive,
     ends_s: f32 => positive,
-    height_m: f32 => nonnegative,
     radius_m: f32 => positive,
     range_m: f32 => positive,
+}}
+
+look_table! { pub(super) MuzzleFlashLook {
+    lights_ahead_m: (f32, f32) => sampled_pair,
+    glow_s: f32 => positive,
+    ahead_m: f32 => nonnegative,
+    glow_m: f32 => positive,
+    glow_cd_m2: Vec3 => positive_vec3,
+    aside_m: f32 => positive,
+    aside_glow_m: f32 => positive,
+    aside_glow_cd_m2: Vec3 => positive_vec3,
+}}
+
+look_table! { pub(super) FlashLook {
+    height_m: f32 => nonnegative,
     glow_m: f32 => positive,
     glow_cd_m2: Vec3 => positive_vec3,
     glow_s: f32 => positive,
@@ -130,7 +167,17 @@ look_table! { pub(super) ShadeLook {
     comes_s: (f32, f32) => sampled_pair,
 }}
 
+// A ball: how far from the muzzle its middle is, m; its radius, m; the most it takes of the sun.
+look_table! { pub(super) GasShadeLook {
+    ahead: Vec3 => positive_vec3,
+    aside: Vec3 => positive_vec3,
+    widens_mps: f32 => nonnegative,
+    whole_at_s: f32 => positive,
+    thins_s: (f32, f32) => sampled_pair,
+}}
+
 look_table! { pub(super) CloudLook {
+    wind_mps: Vec3 => finite,
     light_power: f32 => positive,
     thin_more: f32 => nonnegative,
     lump_m: (f32, f32) => positive_pair,
@@ -161,21 +208,33 @@ pub(super) struct BlastLook {
     pub(super) burst: BurstLook,
     pub(super) earth: EarthLook,
     pub(super) wall: WallLook,
+    pub(super) earth_life: LifeLook,
+    pub(super) wall_life: LifeLook,
+    pub(super) gas_life: LifeLook,
+    pub(super) ring_life: LifeLook,
     pub(super) clods: ClodLook,
     pub(super) chips: ClodLook,
     pub(super) jets: JetLook,
     pub(super) bits: BitLook,
+    pub(super) gas: GasLook,
+    pub(super) ring: RingLook,
+    pub(super) burst_light: LightLook,
+    pub(super) muzzle_light: LightLook,
+    pub(super) muzzle_flash: MuzzleFlashLook,
     pub(super) flash: FlashLook,
     pub(super) shade: ShadeLook,
+    pub(super) gas_shade: GasShadeLook,
     pub(super) cloud: CloudLook,
 }
 
 impl BlastLook {
-    /// How long a cloud of size 1 from this film stands, s, and the share of that after which it thins.
-    pub(super) fn stands(&self, pour: Pour) -> (f32, f32) {
+    /// How a cloud from this film goes at size 1.
+    pub(super) fn life(&self, pour: Pour) -> &LifeLook {
         match pour {
-            Pour::Earth => (self.earth.stands_s, self.earth.thins_from),
-            Pour::Wall => (self.wall.stands_s, self.wall.thins_from),
+            Pour::Earth => &self.earth_life,
+            Pour::Wall => &self.wall_life,
+            Pour::Brake | Pour::Plain => &self.gas_life,
+            Pour::Ring => &self.ring_life,
         }
     }
 }
