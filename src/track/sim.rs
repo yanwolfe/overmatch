@@ -3144,6 +3144,57 @@ mod tests {
         );
     }
 
+    /// The game's damage model: a resting tank wakes for a held key once its controls serve it, and
+    /// not before. Held through a repair, or a turn held while the engine's HP pool is empty, the key
+    /// leaves it asleep; the tick it is served, with no new key edge, the tank wakes. The player who
+    /// holds the pedal until the repair ends relies on it, and the server's tick, which pays a contact
+    /// pass for each tank awake. Mutants: demand read from the raw keys; a turn served without Drive
+    /// work; a resting tank asked only when its keys change.
+    /// Fixture: the driven hull parked on the level, its engine reduced under repair, then emptied.
+    #[test]
+    fn a_resting_tank_wakes_once_its_held_key_is_served() {
+        use crate::command::TankCommand;
+        use crate::damage::repair::ModuleRepair;
+        use bevy::ecs::system::RunSystemOnce;
+        for (throttle, steer, hp, elapsed) in [(1.0, 0.0, 168, Some(0.0)), (0.0, 1.0, 0, None)] {
+            let mut hull = DrivenHull::new();
+            hull.engine_held(hp);
+            let (root, engine) = (hull.root, hull.engine);
+            hull.app
+                .world_mut()
+                .entity_mut(engine)
+                .insert(ModuleRepair { elapsed });
+            for _ in 0..crate::sim_tick::seconds(3) {
+                hull.tick(0.0, 0.0);
+            }
+            let held_key = TankCommand {
+                throttle,
+                steer,
+                ..default()
+            };
+            hull.app
+                .world_mut()
+                .entity_mut(root)
+                .insert((ParsedTankCommand::try_from(held_key).unwrap(), Sleeping));
+            let sleeps = |hull: &mut DrivenHull| {
+                let world = hull.app.world_mut();
+                world
+                    .run_system_once(wake_driven_tanks)
+                    .expect("fixture: the trial's resources stand");
+                world.entity(root).contains::<Sleeping>()
+            };
+            let case = format!("throttle {throttle}, steer {steer}, engine at {hp} HP");
+            assert!(sleeps(&mut hull), "woke for a key nothing serves: {case}");
+            assert!(sleeps(&mut hull), "woke for a key still held: {case}");
+            hull.engine_held(DrivenHull::POOL);
+            hull.app
+                .world_mut()
+                .entity_mut(engine)
+                .insert(ModuleRepair { elapsed: None });
+            assert!(!sleeps(&mut hull), "slept on under a served key: {case}");
+        }
+    }
+
     /// The game's damage model: staffing masks a retained player request; restoring the station
     /// resumes propulsion without another input edge. Clearing that request or retaining control
     /// authority while the Driver is out of action breaks this adapter contract.

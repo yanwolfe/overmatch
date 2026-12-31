@@ -255,8 +255,7 @@ pub(crate) struct BeltLoad {
     /// reaction's slope against its own speed (N s/m).
     pub(crate) reaction: [f32; 2],
     pub(crate) slope: [f32; 2],
-    /// The rolling resistance each belt meets, what the hull leaves of its contacts'
-    /// ([`SideReport::rolling_left`], N).
+    /// The rolling resistance each belt meets ([`SideReport::rolling_left`], N).
     pub(crate) rolling: [f32; 2],
     /// The contacts the Driver feels.
     pub(super) contacts: driver::Contacts,

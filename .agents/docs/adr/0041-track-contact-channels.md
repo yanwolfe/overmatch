@@ -75,7 +75,8 @@ battle. What else is left, the measurements and the costs are the design doc's
   runs no belt pass. Each pass judges what motion cannot show and restarts the timer when the tank
   is not at rest however slowly it moves: drive demand, a belt that turned, every gripping patch
   sliding, or a sampled support that can move. The drivetrain is no part of
-  the rest: drive demand wakes a sleeping tank within its tick, and without it the tank's
+  the rest: drive demand, read as the axes the controls serve and never the raw keys, wakes a
+  sleeping tank within its tick, and without it the tank's
   transmission keeps stepping on its last pass's belt loads with the belts at rest; a step that
   holds both belts commits once after the physics substeps, even after a late
   island wake, so a repaired engine spools up under the resting hull; any other step wakes the

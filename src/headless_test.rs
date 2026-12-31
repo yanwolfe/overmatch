@@ -868,6 +868,30 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     );
 }
 
+/// The game's damage model: empty the HP pools of `tank`'s whole crew, and of its transmission too
+/// unless `geared`.
+fn put_crew_out_of_action(app: &mut App, tank: Entity, geared: bool) {
+    use crate::damage::{CrewStation, Dead, FunctionRole, VolumeOf};
+    let world = app.world_mut();
+    let emptied: Vec<(Entity, bool)> = world
+        .query::<(Entity, &VolumeOf, Has<CrewStation>, Option<&FunctionRole>)>()
+        .iter(world)
+        .filter(|(_, of, crew, role)| {
+            of.0 == tank && (*crew || !geared && *role == Some(&FunctionRole::Transmission))
+        })
+        .map(|(volume, _, crew, _)| (volume, crew))
+        .collect();
+    for (volume, crew) in emptied {
+        world
+            .get_mut::<crate::ballistics::ComponentHealth>(volume)
+            .expect("a volume carries its HP pool")
+            .drain();
+        if crew {
+            world.entity_mut(volume).insert(Dead);
+        }
+    }
+}
+
 /// The game's damage model: a tank whose whole crew goes out of action as it drives rolls out and
 /// sleeps where friction holds it, with the throttle lever still where its Driver left it and its
 /// transmission in action or out of it. The server's tick relies on it: a tank that stays awake costs
@@ -880,8 +904,6 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
 /// first gear, half and one and a half times as steep as what holds it.
 #[test]
 fn a_tank_whose_crew_is_out_of_action_rolls_out_and_sleeps_where_friction_holds_it() {
-    use crate::ballistics::ComponentHealth;
-    use crate::damage::{CrewStation, Dead, FunctionRole, VolumeOf};
     use crate::track::transmission::{ClutchState, RPM_TO_RAD, motoring_drag_base_share};
     use avian3d::prelude::{Sleeping, TimeToSleep};
 
@@ -921,24 +943,7 @@ fn a_tank_whose_crew_is_out_of_action_rolls_out_and_sleeps_where_friction_holds_
             .expect("tank has a transmission")
             .0
             .clutch = ClutchState::In;
-        let emptied: Vec<(Entity, bool)> = app
-            .world_mut()
-            .query::<(Entity, &VolumeOf, Has<CrewStation>, Option<&FunctionRole>)>()
-            .iter(app.world())
-            .filter(|(_, of, crew, role)| {
-                of.0 == tank && (*crew || !geared && *role == Some(&FunctionRole::Transmission))
-            })
-            .map(|(volume, _, crew, _)| (volume, crew))
-            .collect();
-        for (volume, crew) in emptied {
-            app.world_mut()
-                .get_mut::<ComponentHealth>(volume)
-                .expect("a volume carries its HP pool")
-                .drain();
-            if crew {
-                app.world_mut().entity_mut(volume).insert(Dead); // Before its Driver can shift.
-            }
-        }
+        put_crew_out_of_action(&mut app, tank, geared); // Before its Driver can shift.
         // DERIVED: every speed it carries, its crank's and belts' too, against what holds it less the
         // slope; then the dwell before Avian rests a body, and a second to settle on its suspension.
         let mass =

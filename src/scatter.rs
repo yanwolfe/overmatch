@@ -591,6 +591,7 @@ mod tests {
                         track,
                         nominal_pressure_kpa: rolling_reference_kpa(),
                         side_weight: 100_000.0,
+                        belt_weight: 10_000.0,
                         hull_coupling: 1.0, // Fixture point-mass hull.
                     }),
                 };

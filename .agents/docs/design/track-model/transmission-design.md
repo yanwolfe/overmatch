@@ -909,8 +909,9 @@ forward combustion. This changes no clutch or launch-lever order.
 
 Friction that resists motion holds at rest up to its limit, so it is a bounded row and never a force
 set before the solve. The engine's drag at the starting crank speed bounds a row on the crank alone:
-it stops the crank, and through a closed clutch it holds the belts by that torque times the ratio. The
-ground's rolling resistance bounds a row on each belt by what the hull has left of it
+it stops the crank, and through a closed clutch it holds the belts by that torque times the ratio.
+Rolling resistance bounds a row on each belt by what the hull has left of the ground's, and off the
+ground by the belt's own on its wheels
 ([architecture section 5a](architecture.md#5a-ground-under-a-contact-146)); where a side stop acts, the
 two add into one row. So a tank with nobody at its controls rolls to rest and stays wherever the slope
 asks less than these bear, and goes on where it asks more. Nothing in the drivetrain asks whether a

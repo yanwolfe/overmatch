@@ -23,11 +23,15 @@ pub struct DriveTarget {
 }
 
 impl DriveTarget {
-    /// The game's damage model: the axes staffed controls serve. A lever left out has nobody to work
-    /// it, and a brake hold releases both.
+    /// The game's damage model: the axes the controls serve. A lever left out has nobody to work it, a
+    /// turn is work by the Drive task, and a brake hold releases both. A pedal needs no such work: with
+    /// the engine out of action it still lets the brakes go, and the tank roll.
     pub(crate) fn axes(&self) -> DriveAxes {
         match self.intent {
-            DriveIntent::Axes(axes) if self.supply.control_authority => axes,
+            DriveIntent::Axes(axes) if self.supply.served_task_rate() > 0.0 => axes,
+            DriveIntent::Axes(axes) if self.supply.control_authority => {
+                DriveAxes { steer: 0.0, ..axes }
+            }
             DriveIntent::Axes(_) | DriveIntent::Brake => DriveAxes::default(),
         }
     }

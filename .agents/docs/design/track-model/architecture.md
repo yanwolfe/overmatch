@@ -543,11 +543,17 @@ hull meets it at each contact, opposite its longitudinal motion relative to the 
 `F_rr = -long_dir rolling(p) N clamp(v_contact / ROLLING_FADE_SPEED, -1, 1)`. What the hull does not
 meet, `rolling(p) N - |F_rr|`, is the belt's, a bounded row of the drivetrain's block
 ([bounded rows](transmission-design.md#bounded-drivetrain-rows)): the hull's force is set once a step
-and cannot stop a body, and the row can. The belt reaction stays separate and sums only longitudinal
-grip. Past the fade the engine feels the drag through traction, and steady straight pull is
-`min(engine pull, μ N) - rolling(p) N`; from rest it feels the drag on the belts, and pulls away only
-with more than that. An arbitrarily strong engine cannot overcome drag above grip: its belts spin,
-and the hull crawls at `ROLLING_FADE_SPEED μ / rolling(p)` on uniform flat support.
+and cannot stop a body, and the row can. A belt also runs on its own wheels under its own weight,
+whatever the ground carries, so a side's resistance is never less than `hard` times that weight. Off
+the ground, on its side or beached, a tank's declutched belts meet nothing else: about 0.44 kN each
+on the T-34-85, 3 m/s gone in about 11 s (DERIVED). Where the ground carries the tank,
+`rolling(p) N` already counts the belts' weight in `N`, so the greater of the two stands and never
+their sum.
+The belt reaction stays separate and sums only longitudinal grip. Past the fade the engine feels the
+drag through traction, and steady straight pull is `min(engine pull, μ N) - rolling(p) N`; from rest
+it feels the drag on the belts, and pulls away only with more than that. An arbitrarily strong
+engine cannot overcome drag above grip: its belts spin, and the hull crawls at
+`ROLLING_FADE_SPEED μ / rolling(p)` on uniform flat support.
 A spinning belt under a stationary hull meets the drag itself. Solid recipients read `hard`.
 The Driver reads no coefficient: rolling reaches it inside the resistance it feels and as
 the contacts' whole rolling budget (below).
@@ -1119,12 +1125,12 @@ it does not reopen. No damping or grip parameter was retuned, and all settle gat
 | swing sign-alternation fraction | 0.03158 | 0.03158 |
 
 Coast-down, DERIVED: with the belts declutched, belt and hull decelerate together at
-`a = c_rr·g·M/(M + 2I)` down to the fade band, then decay inside it, so a tank coasts
-`d = (v₀² + V²)/(2a)` (`V` the band); no other term slows a declutched tank on flat ground, and
+`a = c_rr·g·M/(M + 2I)` down to rest, since inside the fade the belts meet what the hull does not, so
+a tank coasts `d = v₀²/(2a)`; no other term slows a declutched tank on flat ground, and
 `forces::tests::the_same_vehicle_coasts_to_rest_over_the_distances_its_ground_derives` checks the
 form. On the fixture tank (57 000 kg, 4 750 kg reflected per side) from 10 m/s: gravel (then the
-base pack, 0.05) 119.0 m; dirt (0.06) 99.2 m; sand (0.12) 49.6 m; mud (0.15) 39.7 m; concrete (0.04)
-148.8 m.
+base pack, 0.05) 118.9 m; dirt (0.06) 99.1 m; sand (0.12) 49.6 m; mud (0.15) 39.6 m; concrete (0.04)
+148.7 m.
 
 Historical contact-law baseline, before the Driver laws; current acceptance belongs to the
 gear and brake records above. Attained speed at full throttle on flat ground, MEASURED headless (fixture tank, last-second
@@ -1453,11 +1459,11 @@ not assertions that total adapter motion equals common shear compliance.
 
 The pressure-heavy inline construction is DERIVED by doubling its ground's drag/grip crossover:
 MEASURED mass 28,851.293 kg, pressure 54.166676 kPa, crossover 27.083336 kPa, potential rolling
-158.498 kN versus grip 84.909 kN and maximum sustainable curve pull 132.701 kN. Its late speed is MEASURED
-.20931806 m/s, inside the retained .25 m/s rolling fade. This is a limited crawl, not evidence of
-exact immobilization: a rolling law that fades to zero at rest admits it. That historical fixture was engine-limited and did not distinguish grip from engine. The
-current pressure-heavy witness separates the two limits and derives each crawl from its
-limiting force. The fade magnitude and belt integration are unchanged.
+158.498 kN versus grip 84.909 kN and maximum sustainable curve pull 132.701 kN. Under the law of that
+run, whose rolling faded to nothing at rest, it crawled at MEASURED .20931806 m/s, engine-limited.
+Rolling now holds at rest (section 5a), so an engine that pulls less than it leaves the belts still
+(DERIVED); `track::sim::tests::a_launch_needs_more_than_the_grounds_rolling` separates that limit
+from grip's, which still admits a crawl inside the fade.
 The force-pad slope matrix stops below `atan(μ)` at both fixture pressures (MEASURED late speed
 at most 0.0000062 m/s), and accelerates above it; its printed settlement is not a pass target.
 The 32 Hz dither retains MEASURED .25 of capacity; recoil and shear-return form are unchanged.
@@ -1472,9 +1478,9 @@ external issue comments were made.
 
 ### Hull drag and grip verification (#198)
 
-Rolling opposes longitudinal hull motion relative to each support; spinning a stationary
-belt creates none. Grip remains independently bounded by `μ N`, and the belt reacts only
-to longitudinal grip. The pressure witness checks the emitted hull force against contact
+Rolling opposes longitudinal hull motion relative to each support, and a belt meets what the
+hull does not, so one spinning under a hull at rest meets it whole (section 5a). Grip remains
+independently bounded by `μ N`. The pressure witness checks the emitted hull force against contact
 telemetry and the shared Driver coefficient. Its three constructions distinguish grip
 limitation, engine limitation and an affordable launch. The engine-limited fixture has a
 flat net torque curve so its expected pull does not depend on an observed crank RPM.
@@ -1521,15 +1527,14 @@ MEASURED fixed-footprint delivery (inline fixtures; full potential drag is price
 | Limiter | Pressure (kPa) | Engine pull (kN) | Grip (kN) | Drag (kN) | Late speed (m/s) | Launch pick |
 |---|---:|---:|---:|---:|---:|---|
 | grip | 40.000000 | 132.701 | 62.702 | 88.619 | .17688680 | none |
-| engine, flat curve | 60.000004 | 99.526 | 282.160 | 193.123 | .12878303–.12885873 | none |
+| engine, flat curve | 60.000004 | 99.526 | 283.829 | 194.265 | 0 | none |
 | affordable launch | 15.000001 | 132.701 | 23.513 | 14.422 | 6.87054539–6.87082577 | F2 |
 
 The grip-limited crawl is DERIVED `.25 × .3 / .424 = .17688679 m/s`; its engine exceeds drag.
-The engine-limited crawl is DERIVED from the flat curve's pull and potential drag, about
-.12884 m/s; its grip exceeds drag. MEASURED mean late force is .0057 N and -.0019 N,
-respectively: neither keeps gaining speed. Replacing faded drag by its full potential at
-those same states gives MEASURED deficits 25.915 kN and 93.598 kN, agreeing with no launch
-pick. The affordable construction accelerates through the fade.
+The engine-limited belts stand still, since they meet the whole drag at rest and it exceeds the
+pull; its grip exceeds drag. MEASURED mean late force in the crawl is .0057 N: it gains no more
+speed. Replacing faded drag by its full potential at that same state gives a MEASURED deficit of
+25.915 kN, agreeing with no launch pick. The affordable construction accelerates through the fade.
 
 At the fixed pad's MEASURED 20 kN normal load, full-pressure grip pulls on
 concrete/dirt/gravel/mud/sand remain MEASURED 12.000/8.360/14.240/5.540/10.860 kN;

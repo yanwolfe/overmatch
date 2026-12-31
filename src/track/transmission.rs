@@ -975,8 +975,8 @@ pub struct TransmissionInput {
     /// Each reaction's slope against its own belt's speed over the tick (N s/m); the belt solves
     /// against it implicitly.
     pub reaction_slopes: [f32; 2],
-    /// The rolling resistance each side's contacts have left once the hull has met its share
-    /// ([`super::contact::forces::rolling_resistance`]), N: the belt's, which it holds at rest.
+    /// The rolling resistance each belt meets, which holds it at rest (N): what the hull leaves of
+    /// its side's ([`super::contact::forces::SideReport::rolling_left`]).
     pub rolling: [f32; 2],
     /// What the Driver feels of the hull this tick; `None` until the ledger has closed two ticks.
     pub sensed: Option<super::driver::Sensed>,
@@ -990,6 +990,8 @@ pub struct TransmissionReport {
     /// Each belt ended at rest, exactly: whatever holds it, a brake, the engine's friction through a
     /// closed clutch or the ground's rolling resistance, bears what it met.
     pub held: [bool; 2],
+    /// What the block's rows put on each belt (N): the gear's, the brakes', and the rolling
+    /// resistance it met ([`TransmissionInput::rolling`]).
     pub forces: [f32; 2],
     /// What of `forces` came through the engaged gear, no brake's share in it (N).
     pub gear_forces: [f32; 2],
@@ -1014,7 +1016,7 @@ pub struct TransmissionReport {
     pub straight: bool,
     /// What the engine burned ([`burn_share`]).
     pub burn: f32,
-    /// What the brakes and the shaft, then the solver's contacts, did on the belts over the tick (J).
+    /// What `forces`, then the solver's contacts, did on the belts over the tick (J).
     #[cfg(test)]
     pub(crate) belt_work_j: f64,
 }
@@ -1474,9 +1476,8 @@ impl Hold {
 
 /// The rows that stop the belts over an interval of `dt` s. The brakes', with their static/dynamic
 /// capacity and the mean brake's make-before-break transfer; `capacity` is a side brake's impulse
-/// over it, and `shares` what each has in use. On the same belts, the rolling resistance their
-/// contacts have left ([`TransmissionInput::rolling`]), which resists either way and has no static
-/// excess.
+/// over it, and `shares` what each has in use. On the same belts, the rolling resistance they meet
+/// ([`TransmissionInput::rolling`]), which resists either way and has no static excess.
 fn passive_rows(
     tp: &TransmissionParams,
     st: &TransmissionState,
@@ -1620,7 +1621,9 @@ pub(crate) struct MechanicalRows {
     /// The clutch rows, each with whether its clutch is closed rather than holding a belt; none with
     /// the crank off the shaft.
     clutches: Vec<(usize, bool)>,
-    stops: std::ops::Range<usize>,
+    /// The first row that is not the gear's: the stops' come next, then the brakes' and the crank's
+    /// friction.
+    first_stop: usize,
 }
 
 impl MechanicalRows {
@@ -1776,7 +1779,6 @@ fn prepare_rows(
     };
     let first_stop = rows.len();
     rows.extend(passive_rows(tp, st, controls, shares, capacity, dt));
-    let stops = first_stop..rows.len();
     // Belts the brakes only slow, to a speed along travel: the crank's ceiling and a turn's hold.
     // They work with the capacity the foot leaves: one device, used once.
     let ceiling = controls.ceiling && !controls.clutch_open && !st.steer.holds_mean() && !st.park;
@@ -1817,7 +1819,7 @@ fn prepare_rows(
         limits,
         main,
         clutches,
-        stops,
+        first_stop,
     }
 }
 
@@ -1833,7 +1835,7 @@ fn finish_rows(
         rows,
         main,
         clutches,
-        stops,
+        first_stop,
         ..
     } = mechanical;
     let dt = f64::from(h);
@@ -1847,7 +1849,7 @@ fn finish_rows(
         forces.map(|force| force as f32)
     };
     let forces = forces_of_first(rows.len());
-    let gear_forces = forces_of_first(stops.start); // The gear's rows come before every brake's.
+    let gear_forces = forces_of_first(*first_stop);
     // A held belt's clutch slips by intent; the crank is held by the side still closed.
     let locked = main.lower != main.upper
         && clutches

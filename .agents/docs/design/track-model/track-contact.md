@@ -202,12 +202,15 @@ commits once after the physics substeps, even after a late island wake
 other step is discarded and wakes the tank, whose pass runs that step from the same state. A tank
 whose island another body's wake reaches inside a step is read late, at Settle, and has its pass
 in that step too, the run's bounds with it: a drivetrain runs one substep sequence per tick.
-Drive demand (a pedal, a steer, or a belt still coasting) wakes the tank before any trial: under a
-pedal the lever holds a belt only against rollback, a sign test on contact jitter that frozen loads
-cannot answer, and an awake twin's belts crept from the first tick of full throttle (MEASURED
-once), so its full pass moves it within its tick. An emptied engine may wake the tank: its clutch
-springs in and the crank can slide the parked brakes (MEASURED on the repair fixture: the clutch
-went in and both belts slid). A support that goes, is disabled, turns sensor or changes wakes it as
+Drive demand (a pedal or a steer its controls serve, or a belt still coasting) wakes the tank before
+any trial. It reads what the controls serve (`track::drive::DriveTarget::axes`), never the raw key:
+a tank under repair, or with no Driver in action, sleeps with the key held, and wakes on the tick
+the key is served again, though no input changed then. Under a pedal the lever holds a belt only
+against rollback, a sign test on contact jitter that frozen loads cannot answer, and an awake twin's
+belts crept from the first tick of full throttle (MEASURED once), so its full pass moves it within
+its tick. An emptied engine may wake the tank: its clutch springs in and the crank can slide the
+parked brakes (MEASURED on the repair fixture: the clutch went in and both belts slid).
+A support that goes, is disabled, turns sensor or changes wakes it as
 it wakes a sleeping piece (`debris`), through the colliders its last pass bore on
 (`track::contact::Rest::support_changed`). A round's impulse and the tank's own shot wake it
 through the waking impulse; a moving body or a falling piece wakes it through the island wake.
@@ -231,7 +234,8 @@ Known differences between the channels, none tuned:
 - **Friction on a loose piece** is Avian's Coulomb at the pair's μ, not a belt element's strain. It
   gives its whole strength at once, as the solid's `strength_slide_m` of zero does on standing
   matter; a solid's slide above zero would not reach it. No rolling resistance acts on it, the
-  running gear's own share included (#509).
+  running gear's under the weight it carries included (#509); a belt on pieces alone meets only its
+  own weight's.
 - **The load is a ceiling on a loose piece.** The support presses standing matter with the law's
   load; the run's rows return what the contact asks for up to it. A piece clear of the belt at every
   row returns less, and so does a chunk that yields (`debris::press`), whose bound holds all its

@@ -1122,6 +1122,11 @@ impl TrackSpec {
         self.shoes.iter().map(|shoe| shoe.mass.0.0).sum::<f32>() / self.shoes.len() as f32
     }
 
+    /// One belt's mass (kg): its links'.
+    pub(crate) fn belt_mass(&self) -> f64 {
+        self.link_count as f64 * f64::from(self.link_mass())
+    }
+
     /// The list closes on itself around the belt and around the sprocket. DERIVED: link `m` starts
     /// `m` pitches along the loop plus the travel, and a place on the sprocket turns one tooth a
     /// pitch, so on circuit `c` place `k` meets the links `m = k + link_count * c` modulo the teeth.
@@ -1203,7 +1208,7 @@ impl TrackSpec {
             Ok(f64::from(moment) / f64::from(radius).powi(2))
         }
         // DERIVED translating belt inertia per side.
-        let links = self.link_count as f64 * f64::from(self.link_mass());
+        let links = self.belt_mass();
         if !(2.0 * links as f32).is_finite() {
             return Err("track derived reflected inertia of the links must be finite; correct link_count and the shoes' mass".into());
         }
