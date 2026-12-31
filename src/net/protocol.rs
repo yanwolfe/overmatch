@@ -751,6 +751,7 @@ const WIRE_SURFACE: &[&str] = &[
     "CombatantId",
     "CombatantLife",
     "WornPaint",
+    "TurretNumber",
     "ServoAngles",
     "NetCrew",
     "TankKnockedOut",
@@ -794,7 +795,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0xf87f71503722eeed;
+const WIRE_SURFACE_HASH: u64 = 0x83386f76eb645274;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -809,7 +810,7 @@ const WIRE_SURFACE_HASH: u64 = 0xf87f71503722eeed;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0x719bda5917a541ad;
+const WIRE_TYPES_HASH: u64 = 0xafa7243edddf1148;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -844,9 +845,12 @@ pub(crate) fn plugin(app: &mut App) {
     // Immutable spawn identity: which of its combatant's lives a root is, so a record of a shot
     // against an earlier life is never read against this one.
     app.component::<CombatantLife>().replicate();
-    // Immutable for a life, and only seen: nothing on the server reads it off the tank.
+    // Immutable, and only seen: nothing on the server reads it off the tank.
     app.component::<crate::kind::livery::WornPaint>()
         .replicate_with(super::tank_wire::paint());
+    // Paint as well: it stays on a tank its combatant has left.
+    app.component::<crate::kind::livery::TurretNumber>()
+        .replicate_with(super::tank_wire::number());
     // Sampled on the hull's cursor, so every servo and hull are one picture (`net::rig`).
     app.component::<ServoAngles>()
         .replicate_with(super::tank_wire::servo_angles())
@@ -1623,6 +1627,7 @@ mod tests {
         ("src/lib.rs", "CombatantId"),
         ("src/lib.rs", "CombatantLife"),
         ("src/kind/livery.rs", "WornPaint"),
+        ("src/kind/livery.rs", "TurretNumber"),
         ("src/net/protocol.rs", "ServoAngles"),
         ("src/net/protocol.rs", "ServoAnglesWire"),
         ("src/net/protocol.rs", "NetCrew"),

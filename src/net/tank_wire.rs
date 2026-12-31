@@ -13,7 +13,7 @@ use super::matchmaking::ServerGone;
 use super::protocol::{NetTank, ServoAngles, ServoAnglesError, ServoAnglesWire};
 use crate::battle_mode::Lineup;
 use crate::kind::Kind;
-use crate::kind::livery::WornPaint;
+use crate::kind::livery::{TurretNumber, WornPaint};
 use crate::tank::WeaponFuzes;
 use crate::tank::loading::{ForeignGate, WeaponGate};
 use crate::track::sim::TankTransmission;
@@ -156,6 +156,13 @@ pub(super) fn paint() -> RuleFns<WornPaint> {
             Ok(worn)
         });
         keep_refusal(ctx, paint)
+    })
+}
+
+pub(super) fn number() -> RuleFns<TurretNumber> {
+    RuleFns::new(default_serialize, |ctx, message| {
+        let number = part(message, "turret number");
+        keep_refusal(ctx, number)
     })
 }
 

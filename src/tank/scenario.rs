@@ -9,6 +9,7 @@ use super::model::{Controlled, Tank};
 use crate::assets::PresentationLoads;
 use crate::battle_mode::Lineup;
 use crate::damage::{Ammo, Bursts, TankKnockedOut, VolumeOf};
+use crate::kind::livery::TurretNumber;
 use crate::kind::{Kind, Look, Looks};
 use crate::sight::SightMode;
 use crate::state::{AppState, GameplaySet};
@@ -744,10 +745,11 @@ fn spawn_lod_showcase(
     }
 }
 
-/// The match identity of the scenario's tank `index` (from 0), in its first life. Single-player
-/// never respawns a tank.
-fn identity(index: usize) -> (CombatantId, CombatantLife) {
-    (CombatantId(index as u64 + 1), CombatantLife(0))
+/// The match identity of the scenario's tank `index` (from 0), in its first life, and its number.
+/// Single-player never respawns a tank.
+fn identity(index: usize) -> (CombatantId, CombatantLife, TurretNumber) {
+    let combatant = CombatantId(index as u64 + 1);
+    (combatant, CombatantLife(0), TurretNumber::of(combatant))
 }
 
 /// Spawn one complete dynamic tank of `kind` for the local scenario, its tank `index`, and return

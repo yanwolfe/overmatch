@@ -26,7 +26,7 @@ use crate::command::{ConsumeCommandEdges, TankCommand};
 use crate::damage::TankKnockedOut;
 use crate::hull_marks::HullMarks;
 use crate::kind::Kind;
-use crate::kind::livery::WornPaint;
+use crate::kind::livery::{TurretNumber, WornPaint};
 use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
 use crate::state::{GameplaySet, SimPhase};
@@ -1240,7 +1240,12 @@ fn spawn_player_tank(
             (
                 Name::new("Tank"),
                 NetTank,
-                (combatant, life, loadout.paint()),
+                (
+                    combatant,
+                    life,
+                    loadout.paint(),
+                    TurretNumber::of(combatant),
+                ),
                 Transform::default(),
                 // Authority body role and colliders enter the same command flush.
                 RigidBody::Dynamic,
@@ -1574,7 +1579,12 @@ fn spawn_bot_entity(
                 // Name is not replicated; NetBot identifies it to the client HUD.
                 super::protocol::NetBot,
                 NetTank,
-                (combatant, life, WornPaint::default()),
+                (
+                    combatant,
+                    life,
+                    WornPaint::default(),
+                    TurretNumber::of(combatant),
+                ),
                 Transform::default(),
                 RigidBody::Dynamic,
                 Position(spawn_pos),

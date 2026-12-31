@@ -176,15 +176,16 @@ hand painted and green the line it drew over that (`scripts/visuals/turret_digit
 photographs it was drawn after). Each digit is drawn over 224 of its cell's 256 texels, and the empty
 rim keeps the smaller mip levels from mixing neighbours until a digit is a few pixels high.
 
-**Which number.** The combatant's identity stepped by a fixed stride over 100 to 999, so it costs nothing
-on the wire, holds for every life, and no two tanks of a Battle share one. The range is the game's: with
-a range for each tank, two tanks could wear one number.
+**Which number.** The combatant's identity stepped by a fixed stride over 100 to 999, so it holds for every
+life, and no two combatants of a Battle share one. The range is the game's: with a range for each tank, two
+tanks could wear one number. The spawn paints it on (`TurretNumber`, two bytes on the wire, once a tank), and
+it stays when the combatant gets a new tank: the old one keeps its number.
 
 **The way of a pick.** The Garage keeps it by the tank's folder and the paint's *name*, since a place
 moves when a paint is added; a name this version lacks gives the first paint and a line on the screen.
 A join states the place, and the server refuses one the list has not. It puts `WornPaint` on every life
 of the tank, and a client admits that against the tank's kind (`net::tank_wire`). Bots wear the first
-paint. A tank in the Garage is no combatant and wears no number.
+paint. A tank in the Garage wears no number.
 
 **One record a tank.** Every shown tank holds a slot (`src/tank_slot.rs`), of as many as are shown, and
 the `MeshTag` of each of its parts says the slot, the part's row in the rest table and whose frame that
