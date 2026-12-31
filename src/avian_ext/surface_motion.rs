@@ -668,7 +668,6 @@ mod tests {
                         "inactive clutch rows cannot report lock to the Driver"
                     );
                     assert_eq!(tick.report(1).held[0], held);
-                    assert_eq!(tick.report(1).brakes_slide, !held);
                 }
             }
         }

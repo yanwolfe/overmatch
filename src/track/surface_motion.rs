@@ -302,8 +302,9 @@ mod tests {
                 coordinates.push(0, final_load - impulse);
                 assert_eq!(coordinates.speeds(), [0.0; 2]);
                 tick.finish_contact(&coordinates, h);
-                assert!(
-                    !tick.report(1).brakes_slide && tick.report(1).held == [true; 2],
+                assert_eq!(
+                    tick.report(1).held,
+                    [true; 2],
                     "the final within-static demand must restore hold"
                 );
             }

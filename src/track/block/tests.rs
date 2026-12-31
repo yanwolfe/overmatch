@@ -912,7 +912,9 @@ fn n_row_reference_covers_dynamic_restart_and_the_production_topology() {
 }
 
 /// The admission gate must distinguish exact redundancy from an independent basis below the
-/// runtime rank threshold; otherwise authored ratios can reach the solver's invariant panic.
+/// runtime rank threshold; otherwise authored ratios can reach the solver's invariant panic. A row
+/// outside the limit counts toward both: three rows in one plane are redundant, and a row nearly
+/// along the limited speed is not.
 #[test]
 fn near_dependent_construction_is_refused_while_exact_dependencies_are_admitted() {
     for angle in [1e-6, 1e-12, 1e-20] {
@@ -920,13 +922,27 @@ fn near_dependent_construction_is_refused_while_exact_dependencies_are_admitted(
         assert!(!conditioning_resolvable(
             &[1.0, 1.0, 1.0],
             &[[1.0, 0.0, 0.0], [1.0, angle, 0.0]],
-            0
+            0,
+            None
+        ));
+        assert!(!conditioning_resolvable(
+            &[1.0, 1.0, 1.0],
+            &[[1.0, angle, 0.0], [1.0, 0.0, 0.0]],
+            0,
+            Some(1)
         ));
     }
     assert!(conditioning_resolvable(
         &[1.0, 1.0, 1.0],
+        &[[1.0, -1.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+        0,
+        Some(2)
+    ));
+    assert!(conditioning_resolvable(
+        &[1.0, 1.0, 1.0],
         &[[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-        0
+        0,
+        None
     ));
 }
 

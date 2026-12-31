@@ -45,7 +45,6 @@ pub(crate) struct DriveTick {
     held: [bool; 2],
     locked: bool,
     driving: bool,
-    brakes_slide: bool,
     #[cfg(test)]
     belt_work_j: f64,
 }
@@ -78,7 +77,6 @@ impl DriveTick {
             held: [true; 2],
             locked: true,
             driving: false,
-            brakes_slide: false,
             #[cfg(test)]
             belt_work_j: 0.0,
         }
@@ -122,7 +120,6 @@ impl DriveTick {
         self.burn_time += f64::from(report.burn) * dt;
         self.locked &= report.locked;
         self.driving |= report.driving;
-        self.brakes_slide |= report.brakes_slide;
         #[cfg(test)]
         {
             let start = (self.last).map_or(self.initial.speeds, |last| last.next_speeds);
@@ -173,7 +170,6 @@ impl DriveTick {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn input(&self) -> &TransmissionInput {
         &self.orders.controls.input
     }
@@ -205,7 +201,6 @@ impl DriveTick {
         report.held = self.held;
         report.locked = self.locked;
         report.driving = self.driving;
-        report.brakes_slide = self.brakes_slide;
         #[cfg(test)]
         {
             report.belt_work_j = self.belt_work_j;
