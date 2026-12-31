@@ -286,15 +286,11 @@ fn update_toast(
 
 #[cfg(test)]
 mod tests {
-    use avian3d::collider_tree::{ColliderTreeProxy, ColliderTrees};
-    use avian3d::prelude::{
-        Collider, ColliderAabb, CollisionLayers, LayerMask, Position, Rotation,
-    };
+    use avian3d::collider_tree::ColliderTrees;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::window::WindowResolution;
 
     use super::*;
-    use crate::Layer;
     use crate::aim::CommittedAim;
     use crate::firecontrol::{RangeTable, Ranging, lay::SightLine};
     use crate::settings::Settings;
@@ -438,6 +434,7 @@ mod tests {
             }),
             Transform::from_translation(at),
             PlayerView,
+            crate::camera::OrbitCamera::default(),
         ));
     }
 
@@ -671,20 +668,7 @@ mod tests {
         (world.resource_mut::<CommittedAim>()).set(tank, GUN + sight.lens() + mark * 300.0);
 
         let centre = GUN + Vec3::new(0.0, 0.05 - 5.0, -50.0);
-        let size = Vec3::new(100.0, 10.0, 1.0);
-        let layers = CollisionLayers::new([Layer::Terrain], LayerMask::ALL);
-        let wall = Collider::cuboid(size.x, size.y, size.z);
-        let collider = (world.spawn((Position(centre), Rotation::default(), wall, layers))).id();
-        let mut trees = world.resource_mut::<ColliderTrees>();
-        trees.standalone_tree.add_proxy(
-            ColliderAabb::new(centre, size / 2.0).into(),
-            ColliderTreeProxy {
-                collider,
-                body: None,
-                layers,
-                flags: default(),
-            },
-        );
+        crate::tests::stand_box(world, centre, Vec3::new(100.0, 10.0, 1.0));
         // The plates are made for a size read in the frame before.
         app.update();
 

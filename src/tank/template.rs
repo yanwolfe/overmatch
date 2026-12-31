@@ -82,8 +82,8 @@ pub(crate) struct Body {
     root: RootBody,
     /// DERIVED ([`Self::contact_radius`]).
     contact_radius: f32,
-    /// DERIVED ([`Self::height`]).
-    height: f32,
+    /// DERIVED ([`Self::bounds`]).
+    bounds: [Vec3; 2],
     /// DERIVED: the root-local points [`Self::stance`] encloses.
     stance_points: Vec<Vec3>,
 }
@@ -375,9 +375,10 @@ impl Body {
         };
         let contact_radius = contact_radius(geometry, &track_colliders);
         let stance_points = stance_points(geometry, &track_colliders);
-        let height = (stance_points.iter())
-            .map(|point| point.y)
-            .fold(f32::NEG_INFINITY, f32::max);
+        let bounds = (stance_points.iter())
+            .fold([Vec3::INFINITY, Vec3::NEG_INFINITY], |[low, high], &at| {
+                [low.min(at), high.max(at)]
+            });
         Self {
             geometry: Arc::clone(&blueprint.geometry),
             transmission: Arc::clone(&blueprint.transmission),
@@ -404,7 +405,7 @@ impl Body {
             muzzle: at(rig.primary_muzzle),
             root,
             contact_radius,
-            height,
+            bounds,
             stance_points,
         }
     }
@@ -444,10 +445,16 @@ impl Body {
         self.contact_radius
     }
 
+    /// DERIVED: the root-local box, by its low and its high corner, about the tank's collision
+    /// construction at its authored pose.
+    pub(crate) fn bounds(&self) -> [Vec3; 2] {
+        self.bounds
+    }
+
     /// DERIVED: how high (m) the tank's collision construction reaches over its root, at its
     /// authored pose.
     pub(crate) fn height(&self) -> f32 {
-        self.height
+        self.bounds[1].y
     }
 
     /// DERIVED: how the tank stands over the ground it spawns on, posed by `rotation`: the stance

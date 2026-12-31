@@ -585,7 +585,7 @@ Rejected for the margin's job:
 | track side slices | no | their filter omits `Terrain` (`track::bump_stop::side_plate_layers`) |
 | debris pieces | yes | `piece_layers` includes `Terrain` (`src/construction/breakage.rs:2688-2699`) |
 | a burst's push rays (game's damage model) | yes, as a static surface | `SURFACES` includes `Terrain` (`breakage.rs:1293-1301`) |
-| orbit camera | yes | `ground_distance` casts against `Terrain` (`world::ground_distance`) |
+| orbit camera | yes | `terrain_met` sweeps its ball against `Terrain` (`world::terrain_met`) |
 | aim ray | no, after A1 | A1 gives aim the march's first-surface query |
 | rounds | no | the march meets `Armor` colliders and the height grid (`ballistics.rs:747-757`, `:784-789`) |
 
@@ -632,7 +632,7 @@ W1b:
 5. No edge's outward box enters the polygon's interior (a notch narrower than the wall).
 
 **Aim (A1).** The aim ray takes the march's first-surface query: the height grid's exact caster
-plus `Armor` colliders. `ground_distance` stays the camera's physical query.
+plus `Armor` colliders. `terrain_met` stays the camera's physical query.
 - Without A1, a concave play area would put a visible tank across a notch behind wall that the aim
   ray stops on and the round passes.
 - A1 also makes `aim.rs:41-42`'s claim true.

@@ -3,7 +3,7 @@
 //! See `.agents/docs/design/map-surroundings.md` for map asset ownership.
 
 use avian3d::prelude::{
-    Collider, CollisionLayers, LayerMask, RigidBody, ShapeCastConfig, SpatialQuery,
+    Collider, CollisionLayers, LayerMask, RigidBody, ShapeCastConfig, ShapeHitData, SpatialQuery,
     SpatialQueryFilter,
 };
 use bevy::prelude::*;
@@ -603,28 +603,45 @@ fn spawn_test_course(
 /// supplies the sky point when a ray meets no surface; simulation does not read this cap.
 pub(crate) const VIEW_CAST_MAX_M: f32 = 2_500.0;
 
-/// How far a ball of `radius` goes along `ray` before it touches the terrain, capped at `max`, and
-/// `max` when it touches none (sky / above the horizon). A cast against the `Terrain` layer ONLY —
-/// the orbit camera's ground pull-in, which must ignore tanks (a tank crossing behind the player must
-/// not yank the camera in). Aim rays use `aim::aim_distance` instead, which adds the `Armor` layer so
-/// the aim predicts what a shell would actually meet, tanks included. The CAST is clamped to
-/// [`VIEW_CAST_MAX_M`] (nothing exists beyond the world diagonal); the miss fallback stays `max`.
-pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
+/// What of the terrain layer has no far side to come out at: the ground, a test course's blocks in it
+/// and the map's edge.
+pub(crate) type NoFarSide = Or<(
+    With<crate::track::terrain::FieldSurface>,
+    With<BoundaryWall>,
+)>;
+
+/// Every collider of the terrain layer that a ball of `radius` touches along `ray` within `max`, each
+/// where it first does, in no order. Aim rays use `aim::aim_distance` instead, which adds the `Armor`
+/// layer so the aim predicts what a shell would actually meet, tanks included. The CAST is clamped to
+/// [`VIEW_CAST_MAX_M`]: nothing exists beyond the world diagonal.
+pub(crate) fn terrain_met(
+    spatial: &SpatialQuery,
+    radius: f32,
+    ray: Ray3d,
+    max: f32,
+) -> Vec<ShapeHitData> {
     let cast = ShapeCastConfig {
         // A ball that starts against one face of the ground may still leave it.
         ignore_origin_penetration: true,
         ..ShapeCastConfig::from_max_distance(max.min(VIEW_CAST_MAX_M))
     };
-    spatial
-        .cast_shape(
-            &Collider::sphere(radius),
-            ray.origin,
-            Quat::IDENTITY,
-            ray.direction,
-            &cast,
-            &SpatialQueryFilter::from_mask(Layer::Terrain),
-        )
-        .map_or(max, |hit| hit.distance)
+    spatial.shape_hits(
+        &Collider::sphere(radius),
+        ray.origin,
+        Quat::IDENTITY,
+        ray.direction,
+        u32::MAX,
+        &cast,
+        &SpatialQueryFilter::from_mask(Layer::Terrain),
+    )
+}
+
+/// How far a ball of `radius` goes along `ray` before it touches the terrain ([`terrain_met`]), and
+/// `max` when it touches none (sky / above the horizon).
+pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
+    (terrain_met(spatial, radius, ray, max).iter())
+        .map(|hit| hit.distance)
+        .fold(max, f32::min)
 }
 
 #[cfg(test)]

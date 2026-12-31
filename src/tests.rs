@@ -68,6 +68,34 @@ pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
     }
 }
 
+/// Stand a box of `size` about `centre` on the terrain layer, where a spatial query meets it without a
+/// physics step.
+pub(crate) fn stand_box(
+    world: &mut bevy::prelude::World,
+    centre: bevy::math::Vec3,
+    size: bevy::math::Vec3,
+) -> bevy::prelude::Entity {
+    use avian3d::collider_tree::{ColliderTreeProxy, ColliderTrees};
+    use avian3d::prelude::{
+        Collider, ColliderAabb, CollisionLayers, LayerMask, Position, Rotation,
+    };
+    let layers = CollisionLayers::new([crate::Layer::Terrain], LayerMask::ALL);
+    let shape = Collider::cuboid(size.x, size.y, size.z);
+    let collider = (world.spawn((Position(centre), Rotation::default(), shape, layers))).id();
+    (world.resource_mut::<ColliderTrees>())
+        .standalone_tree
+        .add_proxy(
+            ColliderAabb::new(centre, size / 2.0).into(),
+            ColliderTreeProxy {
+                collider,
+                body: None,
+                layers,
+                flags: Default::default(),
+            },
+        );
+    collider
+}
+
 /// Give `tank`, a bare root, what a spawn builds for a gunner or a script to lay its gun by. Fixture:
 /// open views, and one node on the root's own pose for its hull, both of the gunner's servos and its
 /// muzzle.
