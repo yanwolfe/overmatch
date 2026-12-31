@@ -101,8 +101,9 @@ pub(crate) enum DoseSource {
     /// The round's own line, which put `chord` metres (disc mean, as charged) of the volume behind
     /// it, a readout of `cost` reference-mm (chord × factor). The dose is the energy, not the cost.
     Line { chord: f32, cost: f32 },
-    /// A field (a spall cone): one direction's strength at entry times its share of the cone.
-    Field,
+    /// A field: one direction's strength times its share of the field, `along` metres of its flight
+    /// from where it was thrown.
+    Field { along: f32 },
 }
 
 impl Dose {
@@ -110,7 +111,7 @@ impl Dose {
     pub(crate) fn line_chord(&self) -> Option<f32> {
         match self.source {
             DoseSource::Line { chord, .. } => Some(chord),
-            DoseSource::Field => None,
+            DoseSource::Field { .. } => None,
         }
     }
 }

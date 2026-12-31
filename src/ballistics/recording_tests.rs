@@ -2005,8 +2005,9 @@ fn a_round_that_strikes_a_tank_again_records_each_encounter() {
 
 /// An emptying is timed at the deposit that took the pool's last point, though another round
 /// drained the pool between the shot's marks: the shot doses a stowed shell at one mark, the
-/// pool is drained, and at the next mark a spall cone's dose empties it before the line reaches
-/// it. Fixture log and doses (J), hull frame = world.
+/// pool is drained, and at the next mark the second of two exits' debris empties it, before the line
+/// reaches it. Each settles as the march settles it, for itself: a count begun at the settle that
+/// emptied the pool takes the first exit's dose twice. Fixture log and doses (J), hull frame = world.
 #[test]
 fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
     use crate::damage::CookedOff;
@@ -2026,37 +2027,37 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
         .id();
     let plate = world.spawn((Name::new("plate"), VolumeOf(tank))).id();
     let shell = world.spawn(ShotDose::default()).id();
-    // The line's energy (J) for 40 points at mark 0; the cone's energy for 20 points and the line's
+    // The line's energy (J) for 40 points at mark 0; two cones' for 6 points each and the line's
     // for 30 at mark 1, each taken into the tally at its own rate: the line's the one energy rate,
-    // the cone's its unit.
+    // a cone's its unit.
     let joules = |points: f32| points * super::energy_dose::joules_per_hp() as f32;
     let cone_unit = super::spall_cone::cone_unit();
     let (line_0, line_1) = (joules(40.0), joules(30.0));
-    let cone = (20.0 / cone_unit.hp_per_joule()) as f32;
-    let dose = |world: &mut World, units: Vec<u64>, mark: usize| {
+    let cone = (6.0 / cone_unit.hp_per_joule()) as f32;
+    let dose = |world: &mut World, units: u64, mark: usize| {
         world
             .run_system_once(
                 move |mut shot: Query<&mut ShotDose>, mut health: Query<&mut ComponentHealth>| {
                     let mut shot = shot.single_mut().unwrap();
-                    for units in &units {
-                        shot.add_units(ammo, *units);
-                    }
+                    shot.add_units(ammo, units);
                     shot.settle(&mut health, mark);
                 },
             )
             .unwrap();
     };
-    dose(&mut world, vec![energy_units(line_0)], 0);
+    dose(&mut world, energy_units(line_0), 0);
     // Another round leaves 10 of the 60 points.
     world
         .get_mut::<ComponentHealth>(ammo)
         .unwrap()
         .set_held(10 * POOL_UNITS_PER_HP);
-    dose(
-        &mut world,
-        vec![field_units(cone, cone_unit), energy_units(line_1)],
-        1,
-    );
+    for units in [
+        field_units(cone, cone_unit),
+        field_units(cone, cone_unit),
+        energy_units(line_1),
+    ] {
+        dose(&mut world, units, 1);
+    }
     assert!(world.get::<ComponentHealth>(ammo).unwrap().is_empty());
 
     let crossing =
@@ -2096,22 +2097,28 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
                 through(ammo, z(4.0), z(3.0), line_1),
             ],
             z(3.0),
-            1,
+            2,
         ),
     ];
-    let cones = vec![SpallCone {
+    // The debris of the first exit flies 0.3 m to the box, the second's 0.5 m.
+    let cones = [0.3, 0.5].map(|along| SpallCone {
         inside: None,
         origin: z(4.9),
         axis: Dir3::NEG_Z,
         field: super::spall_cone::FieldDescriptor::ball(2.0),
         strength: cone,
+        in_contact: false,
         rays: vec![SpallRay {
             direction: Dir3::NEG_Z,
             end: z(3.5),
             strength: cone,
-            doses: vec![(ammo, cone)],
+            doses: vec![RayDose {
+                volume: ammo,
+                energy: cone,
+                along,
+            }],
         }],
-    }];
+    });
     let struck = StruckTank::recorded(
         tank,
         0,
@@ -2146,9 +2153,12 @@ fn an_emptying_is_timed_at_the_deposit_that_emptied_the_pool() {
         panic!("one consequence: {:?}", report.consequences);
     };
     assert_eq!(cookoff.state, ConsequenceState::Cookoff);
+    let thrown = report.spall[0].t;
+    let speed = crate::damage_cam::debris_speed(&report.path, thrown);
     assert_eq!(
-        cookoff.t, report.spall[0].t,
-        "the cone's dose emptied the drained pool"
+        cookoff.t,
+        crate::damage_cam::arrival(thrown, 0.5, speed),
+        "the debris emptied the drained pool where it arrived"
     );
     // The line enters the box 1 m past the mark's entrance, at full speed.
     let entrance = report
@@ -2816,6 +2826,7 @@ fn a_zero_world_speed_waits_or_meets_a_moving_body_on_its_clock() {
                     &context,
                     &|_| true,
                     0.0,
+                    0,
                     &|_| false,
                 );
                 playing.in_moving_frame(Vec3::NEG_Z * SPEED);

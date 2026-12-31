@@ -6,6 +6,7 @@ takes apart.
     <id>.sim.glb           the sim artifact — rung-0 triangles and material names, nothing else
     <id>.edges.bin         the sharp edges near each triangle of the view artifact, and its plate (`edges.py`)
     <id>.<year>.open.ktx2  one year's picture of the open sky (`openness.py`)
+    <id>.<year>.seams.bin  the same year's seams and drips (`seams.py`)
     <id>.lod.json          the certificate, which names the others
 
 RUNG RECORDS ARE APPENDED, NEVER INTERLEAVED. Every rung mesh, accessor and bufferView lands after
@@ -39,13 +40,14 @@ import measure  # noqa: E402
 
 #: The certificate's whole schema (ADR 0035). A field outside this set is a second answer to a
 #: question one of these already answers.
-CERTIFICATE_FIELDS = ("view_glb_sha", "sim_glb_sha", "edges_sha", "mesh_count", "chains", "open")
+CERTIFICATE_FIELDS = ("view_glb_sha", "sim_glb_sha", "edges_sha", "mesh_count", "chains", "years")
 
 #: What a certificate is named, relative to the tracked model.
 CERTIFICATE_SUFFIX = ".lod.json"
 SIM_SUFFIX = ".sim.glb"
 EDGES_SUFFIX = ".edges.bin"
-PICTURE_SUFFIX = ".open.ktx2"
+#: What is made for each year of the tank, whose row of the certificate names it as `<what>_sha`.
+YEAR_SUFFIXES = {"open": ".open.ktx2", "seams": ".seams.bin"}
 
 #: What `scripts/tank/far_shapes.py` leaves beside its glbs for `build.py`: chain -> glb,
 #: deviation_mm, radius_m.
@@ -379,6 +381,12 @@ def unclosed(blob):
 
 # ── the certificate ──────────────────────────────────────────────────────────────────────────────
 
+def filled(section):
+    """The bytes of an array, up to the next whole 16."""
+    blob = section.tobytes()
+    return blob + bytes(-len(blob) % 16)
+
+
 def sha256_bytes(blob):
     return hashlib.sha256(blob).hexdigest()
 
@@ -453,9 +461,10 @@ def chain_failures(name, chain):
     return failures
 
 
-def certificate(view_sha, sim_sha, edges_sha, mesh_count, chains, open_sky):
-    """The fields, in a fixed order, every chain row satisfying `chain_failures`. `open_sky` is each
-    year's row: its picture's `sha`, and what `openness.bake` and the game say of it."""
+def certificate(view_sha, sim_sha, edges_sha, mesh_count, chains, years):
+    """The fields, in a fixed order, every chain row satisfying `chain_failures`. `years` is each year's
+    row: the `sources` the game says it is made from, the hash of each of its files, and where the blocks of
+    its picture lie."""
     ordered = {}
     for name in sorted(chains):
         rungs = chains[name]["rungs"]
@@ -476,7 +485,7 @@ def certificate(view_sha, sim_sha, edges_sha, mesh_count, chains, open_sky):
         "edges_sha": edges_sha,
         "mesh_count": mesh_count,
         "chains": ordered,
-        "open": {year: open_sky[year] for year in sorted(open_sky)},
+        "years": {year: years[year] for year in sorted(years)},
     }
 
 
@@ -487,8 +496,9 @@ def certificate_bytes(cert):
     return (json.dumps(cert, indent=2, sort_keys=False, allow_nan=False) + "\n").encode()
 
 
-def coherence(cert, view_blob, sim_blob, edges_blob, pictures, source_mesh_count=None):
-    """Every claim the certificate makes about the bytes beside it, as a list of named failures.
+def coherence(cert, view_blob, sim_blob, edges_blob, by_year, source_mesh_count=None):
+    """Every claim the certificate makes about the bytes beside it, as a list of named failures; `by_year` as
+    `publish` takes it.
 
     HASH-LOUD, and that is what makes the staged publish safe: binaries land first and the
     certificate last, so an interrupted publish leaves a certificate whose `view_glb_sha` names
@@ -519,18 +529,18 @@ def coherence(cert, view_blob, sim_blob, edges_blob, pictures, source_mesh_count
                 f"{field} is {cert[field]!r} and the {what} artifact hashes to {actual!r} — the "
                 f"trio is incoherent, which is what an interrupted publish looks like"
             )
-    rows = cert["open"]
+    rows = cert["years"]
     if not isinstance(rows, dict) or not all(isinstance(row, dict) for row in rows.values()):
-        failures.append("open is not an object of one object a year")
+        failures.append("years is not an object of one object a year")
         return failures
-    for year in sorted(set(rows) | set(pictures)):
-        recorded = rows[year].get("sha") if year in rows else None
-        actual = sha256_bytes(pictures[year]) if year in pictures else None
-        if recorded != actual:
-            failures.append(
-                f"the certificate records {recorded!r} for {year}'s picture of the open sky, and the "
-                f"one beside it hashes to {actual!r}"
-            )
+    for year in sorted(set(rows) | set(by_year)):
+        for what, suffix in YEAR_SUFFIXES.items():
+            recorded = rows.get(year, {}).get(what + "_sha")
+            blob = by_year.get(year, {}).get(what)
+            actual = None if blob is None else sha256_bytes(blob)
+            if recorded != actual or recorded is None:
+                failures.append(f"the certificate records {recorded!r} for the {suffix} of {year}, and the "
+                                f"one beside it hashes to {actual!r}")
     if source_mesh_count is not None and cert["mesh_count"] != source_mesh_count:
         failures.append(
             f"mesh_count is {cert['mesh_count']} and the source produces {source_mesh_count} mesh"
@@ -608,16 +618,20 @@ def paths(glb):
     return glb, stem + SIM_SUFFIX, stem + EDGES_SUFFIX, stem + CERTIFICATE_SUFFIX
 
 
-def picture_path(glb, year):
-    """Where `year`'s picture of the open sky stands beside the tracked model."""
-    return f"{glb[:-len('.glb')]}.{year}{PICTURE_SUFFIX}"
+def year_path(glb, year, what):
+    """Where `what`, a key of `YEAR_SUFFIXES`, of `year` stands beside the tracked model."""
+    return f"{glb[:-len('.glb')]}.{year}{YEAR_SUFFIXES[what]}"
 
 
-def picture_years(glb):
-    """The years a picture stands beside the tracked model for."""
-    before = len(picture_path(glb, "")) - len(PICTURE_SUFFIX)
-    held = glob.glob(picture_path(glob.escape(glb), "*"))
-    return sorted(path[before:-len(PICTURE_SUFFIX)] for path in held)
+def read_years(glb):
+    """What stands beside the tracked model for each year: `{year: {what: its bytes}}`."""
+    by_year = {}
+    for what, suffix in YEAR_SUFFIXES.items():
+        before = len(year_path(glb, "", what)) - len(suffix)
+        for path in sorted(glob.glob(year_path(glob.escape(glb), "*", what))):
+            with open(path, "rb") as handle:
+                by_year.setdefault(path[before:-len(suffix)], {})[what] = handle.read()
+    return by_year
 
 
 def _land(path, blob):
@@ -637,9 +651,9 @@ def _land(path, blob):
         raise
 
 
-def publish(glb, view_blob, sim_blob, edges_blob, pictures, cert, after_binaries=None):
-    """The artifacts and the `pictures` by year, binaries first and the certificate last; the picture of a
-    year the tank no longer has goes. Returns `paths`.
+def publish(glb, view_blob, sim_blob, edges_blob, by_year, cert, after_binaries=None):
+    """The artifacts and those of each year (`{year: {what: its bytes}}`), binaries first and the
+    certificate last; those of a year the tank no longer has go. Returns `paths`.
 
     `after_binaries` is called once every binary has landed and before the certificate does — the
     seam an interruption test opens, and the only reason this parameter exists.
@@ -648,11 +662,12 @@ def publish(glb, view_blob, sim_blob, edges_blob, pictures, cert, after_binaries
     _land(view_path, view_blob)
     _land(sim_path, sim_blob)
     _land(edges_path, edges_blob)
-    for year in picture_years(glb):
-        if year not in pictures:
-            os.remove(picture_path(glb, year))
-    for year, picture in pictures.items():
-        _land(picture_path(glb, year), picture)
+    for year, made in read_years(glb).items():
+        for what in made if year not in by_year else ():
+            os.remove(year_path(glb, year, what))
+    for year, made in by_year.items():
+        for what, blob in made.items():
+            _land(year_path(glb, year, what), blob)
     if after_binaries is not None:
         after_binaries()
     _land(cert_path, certificate_bytes(cert))

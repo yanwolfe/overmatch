@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{PenetrationReport, RoundEnd};
+use crate::ballistics::spall_cone::FieldDescriptor;
 use bevy::prelude::*;
 
 /// A parsed record that cannot be presented as the game state it claims.
@@ -138,35 +139,21 @@ pub(super) fn check(report: &PenetrationReport) -> Result<(), ValidationError> {
     )?;
     check_path(report)?;
     check_pools(report)?;
-    for cone in report.fields() {
-        number(cone.t, true, "field.t")?;
-        point(cone.origin, "field.origin")?;
-        direction(cone.axis, "field.axis")?;
-        cone.field
-            .check()
-            .map_err(|_| ValidationError::Field("descriptor is outside its law's domain"))?;
-        number(cone.strength, cone.strength >= 0.0, "field.strength")?;
-        number(
-            cone.half_angle_deg,
-            (cone.half_angle_deg - cone.field.half_angle().to_degrees()).abs()
-                <= 32.0 * f32::EPSILON * 180.0,
-            "field.half_angle_deg",
-        )?;
-        for fragment in &cone.fragments {
-            point(fragment.end, "fragment.end")?;
-            number(
-                fragment.strength,
-                fragment.strength >= 0.0,
-                "fragment.strength",
-            )?;
-            for hit in &fragment.hits {
-                number(hit.damage, hit.damage >= 0.0, "fragment.dose")?;
-                if report.component(&hit.volume).is_none() {
-                    return Err(ValidationError::Reference(hit.volume.clone()));
-                }
-            }
-        }
+    let law = |field: FieldDescriptor| {
+        (field.check())
+            .map_err(|_| ValidationError::Field("descriptor is outside its law's domain"))
+    };
+    for exit in &report.spall {
+        number(exit.t, true, "spall.t")?;
+        point(exit.origin, "spall.origin")?;
+        direction(exit.axis, "spall.axis")?;
+        law(exit.field())?;
+        number(exit.energy, exit.energy >= 0.0, "spall.energy")?;
     }
+    // The picture draws neighbouring exits as one, with the energy of all.
+    let thrown = report.spall.iter().map(|exit| exit.energy).sum();
+    let strength = crate::ballistics::spall_cone::field_strength(thrown);
+    number(strength, true, "spall.energy, of all exits")?;
     if let Some(burst) = &report.burst {
         number(burst.t, true, "burst.t")?;
         point(burst.point, "burst.point")?;
@@ -179,10 +166,20 @@ pub(super) fn check(report: &PenetrationReport) -> Result<(), ValidationError> {
         number(burst.nose_kg, burst.nose_kg > 0.0, "burst.nose_kg")?;
         if let Some(field) = &burst.field {
             super::check_burst_field(field.field).map_err(ValidationError::Field)?;
-            if field.origin != burst.point || field.t != burst.t {
-                return Err(ValidationError::Field(
-                    "burst field must share its source's point and time",
-                ));
+            law(field.field)?;
+            direction(field.axis, "burst.field.axis")?;
+            number(
+                field.strength,
+                field.strength >= 0.0,
+                "burst.field.strength",
+            )?;
+            for fragment in &field.fragments {
+                point(fragment.end, "fragment.end")?;
+                number(
+                    fragment.strength,
+                    fragment.strength >= 0.0,
+                    "fragment.strength",
+                )?;
             }
         }
     }
@@ -376,6 +373,9 @@ fn check_pools(report: &PenetrationReport) -> Result<(), ValidationError> {
         if let Some(entry) = dose.entered {
             point(entry, "dose.entered")?;
         }
+        if let Some(t) = dose.field_at {
+            number(t, true, "dose.field_at")?;
+        }
     }
     for consequence in &report.consequences {
         if report.component(&consequence.volume).is_none() {
@@ -420,7 +420,7 @@ mod tests {
             |r| r.components[0].held = u32::MAX,
             |r| r.doses[0].line = -1.0,
             |r| r.impact.incoming = [0.0; 3],
-            |r| r.spall[0].field.ratio = -1.0,
+            |r| r.spall[0].ratio = -1.0,
             |r| r.end = RoundEnd::Left { at: [1000.0; 3] },
             |r| {
                 r.plates[0].exit = None;
@@ -445,6 +445,7 @@ mod tests {
         synthetic.stance = Default::default();
         for dose in &mut synthetic.doses {
             dose.entered = None;
+            dose.field_at = None;
         }
         synthetic.spall.clear();
         let text = ron::ser::to_string(&synthetic).unwrap();

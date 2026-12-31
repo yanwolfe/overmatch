@@ -50,12 +50,12 @@ fn the_shader_reads_the_table_as_it_is_written() {
         records(&[("hull", 0), ("turret", 3), ("blocks", 6)])
     );
     assert_eq!(tank[3], ("bared".to_owned(), 6 * RECORD_BYTES + 4));
-    assert_eq!(tank[4], ("wet".to_owned(), 6 * RECORD_BYTES + 8));
     assert_eq!(
-        tank[5..],
+        tank[4..],
         records(&[
             ("dust", 7),
             ("mud", 8),
+            ("wet_mud", 9),
             ("gear", GEAR_AT),
             ("whole", TANK_RECORDS)
         ])
@@ -73,6 +73,7 @@ fn the_shader_reads_the_table_as_it_is_written() {
         ("outer", lanes(6, 0)),
         ("inner", lanes(6, 1)),
         ("ground", lanes(6, 2)),
+        ("dried", lanes(6, 3)),
         ("whole", lanes(tank_dirt::GEAR_RECORDS, 0)),
     ]) {
         assert_eq!(*member, (name.to_owned(), at));
@@ -108,8 +109,8 @@ fn each_part_asks_the_block_baked_for_it() {
         |low: f32| format!("(low_m: ({low}, 0, 0), cell_m: 1, cells: (1, 1, 1), first_layer: 0)");
     let lows = [1.0, 2.0, 3.0];
     let [hull, turret, ground] = lows.map(block);
-    let open: Open = ron::from_str(&format!(
-        r#"(sha: "", sources: "", hull: {hull}, turret: {turret}, ground: {ground})"#
+    let year: Year = ron::from_str(&format!(
+        r#"(sources: "", open_sha: "", seams_sha: "", hull: {hull}, turret: {turret}, ground: {ground})"#
     ))
     .expect("the fixture reads");
     let mut shade = ContactShade {
@@ -118,7 +119,7 @@ fn each_part_asks_the_block_baked_for_it() {
     };
     let kind = crate::kind::shipped_kinds().next().expect("a tank ships");
     for _ in 0..2 {
-        shade.add(kind, &open, 0);
+        shade.add(kind, &year, 0);
     }
     let first = BLOCKS_AT + shade.kinds[1].first as usize * BLOCK_RECORDS;
     let [hull, turret, ground] = lows.map(|low| {
@@ -250,8 +251,7 @@ fn a_drawn_tank_darkens_the_ground_this_frame_stands_it_on() {
     assert!(hull.distance(at) < 1e-3, "the hull's frame: {hull}");
     // Its dirt and its belts lie where the shader looks for them.
     let own = &table[TANKS_AT + slot * TANK_RECORDS..][..TANK_RECORDS];
-    assert!(dirt.wet() > 0.0, "fixture: mud, half of it wet");
-    assert_eq!(own[6][2], dirt.wet().to_bits());
+    assert!(dirt.lies()[2].w > 0.0, "fixture: mud, half of it wet");
     assert_eq!(own[7..GEAR_AT], dirt.lies().map(record));
     assert_eq!(own[GEAR_AT..], tank_dirt::gear(kind).map(record));
     let on_turret = found(&table, 3, (stands * turned).transform_point(at));

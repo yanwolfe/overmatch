@@ -30,16 +30,10 @@ fn placed_vertex(vertex: UncompressedVertex, instance_index: u32) -> VertexOutpu
 @if(VERTEX_UVS_A) {
     out.uv = vertex.uv;
 }
-@if(VERTEX_UVS_B) {
-    out.uv_b = vertex.uv_b;
-}
 
 @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS) {
 @if(VERTEX_NORMALS) {
     out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, instance_index);
-}
-@if(VERTEX_TANGENTS) {
-    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, instance_index);
 }
 }
 

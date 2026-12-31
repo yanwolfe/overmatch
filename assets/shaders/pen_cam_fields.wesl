@@ -25,9 +25,8 @@ import constants::MATERIAL_BIND_GROUP;
 // texels about a direction tests the point against its own reach, within
 // `REACH_TOLERANCE_DIAGONALS` texel diagonals (`√2` pitches) times the point's distance past it
 // and never past the farthest of the four, and the results are weighted bilinearly (`picture_at`;
-// `Picture::lit` is the same read). The record wins: a field whose recorded directions all ended
-// at its origin has no face and a longest reach of zero, and lights nothing, at its origin
-// included (`field_at`).
+// `Picture::lit` is the same read). A field all of whose directions end at its origin has no face
+// and a longest reach of zero, and lights nothing, at its origin included (`field_at`).
 //
 // Output: straight `rgb, a`.
 
@@ -269,8 +268,7 @@ fn law(f: i32, dir: vec3<f32>) -> f32 {
 // Field `f`'s intensity at world point `p` (HP points per m²): `e w m / r²` on its support and
 // within its front, `w` its law's weight along `p`'s direction (`law`) and `m` the share its
 // picture lights at `p` (`picture_at`), 0 elsewhere, past its longest reach included; at its
-// origin, once thrown, unbounded, unless the record ended every direction of it there (its longest
-// reach zero): the record wins.
+// origin, once thrown, unbounded, unless every direction of it ends there (its longest reach zero).
 fn field_at(f: i32, p: vec3<f32>) -> f32 {
     let base = PRINT_LANES * f;
     let at = drawn.prints[base];

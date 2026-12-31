@@ -333,9 +333,6 @@ fn fire_every_round(app: &mut App) {
 #[test]
 fn a_battle_draws_nothing_the_warm_up_lacks() {
     use Standing::{Out, Reduced, Whole};
-    let _lease = BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = drawn_battle();
     app.update();
     let world = app.world_mut();
@@ -472,9 +469,6 @@ fn draw_as_met(world: &mut World, standings: &[Standing]) -> Vec<(Entity, Kind)>
 /// that casts too; a piece left behind.
 #[test]
 fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
-    let _lease = BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = drawn_battle();
     load(&mut app);
     // Every mesh of `tank` that the player's view draws, with its material and whether it casts.
@@ -551,9 +545,6 @@ fn a_tank_drawn_as_its_damage_model_is_every_part_a_round_meets() {
 /// Mutants: the whole armour over the cut one; no face; a specimen of the inset's gone.
 #[test]
 fn a_cut_tank_in_the_picture_of_a_hit_is_what_the_cut_left() {
-    let _lease = BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = drawn_battle();
     load(&mut app);
     app.world_mut().spawn(Rig::fixture());
@@ -690,14 +681,10 @@ fn each_wheel_is_drawn_on_its_own_arm(world: &World, tank: Entity, kind: &Kind) 
 /// gives them. The player tells one tank from another by them. Each surface's tag names its own tank,
 /// or it would show what another's record says. Mutant: a view resource that holds one tank's, a cache
 /// keyed by what two kinds share, a scene handed on with every year's parts, or a dress that drops the
-/// tag. What two tanks of one link count would share is held by
-/// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
-/// shipped counts differ.
+/// tag. What two tanks of one link count or of two track steels would share is held by the tests of
+/// `track::belt_draw`: the shipped counts differ, and their steel is one.
 #[test]
 fn two_kinds_in_one_world_are_each_drawn_as_their_own() {
-    let _lease = BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     for lineup in [two_paints(), two_years()] {
         each_is_drawn_as_its_own(lineup);
     }

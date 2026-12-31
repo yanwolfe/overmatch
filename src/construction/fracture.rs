@@ -2262,8 +2262,8 @@ pub(crate) fn blast_directions() -> &'static [(Vec3, f32)] {
 /// `count` directions uniform over the sphere with their shares (summing to 1), as
 /// [`blast_directions`] draws the field at its own count.
 fn ball_directions(count: usize) -> Vec<(Vec3, f32)> {
-    use crate::ballistics::spall_cone::{AxisRule, ConeShape, FieldDescriptor, FieldLaw};
-    let spread = ConeShape::new(AxisRule::ExitDirection, count)
+    use crate::ballistics::spall_cone::{ConeShape, FieldDescriptor, FieldLaw};
+    let spread = ConeShape::new(count)
         .and_then(|shape| {
             shape.spread(FieldDescriptor {
                 law: FieldLaw::Ball,

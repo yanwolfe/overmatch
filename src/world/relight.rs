@@ -164,7 +164,7 @@ fn lay(world: &mut World, sky: Sky, worked: Worked) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::headless_test::{BOOT_LEASE, warm_up::drawn_battle};
+    use crate::headless_test::warm_up::drawn_battle;
 
     /// THE SKY THAT IS LAID IS THE BATTLE'S. What the results had made ready waits until its Battle is there,
     /// and is then laid at once; and when the Battle changes while a sky is worked out, that one is let go. The
@@ -173,9 +173,6 @@ mod tests {
     /// anew when the Battle it was for has come.
     #[test]
     fn the_sky_that_is_laid_is_the_battles() {
-        let _lease = BOOT_LEASE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut app = drawn_battle();
         app.update();
         let world = app.world_mut();

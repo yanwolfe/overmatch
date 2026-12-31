@@ -27,7 +27,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shape::{Aabb3d, BoundingVolume};
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
-use crate::geometry_lod::certificate::{self, Block, Open};
+use crate::geometry_lod::certificate::{self, Block, Year, YearFile};
 use crate::kind::look::ViewGlb;
 use crate::kind::{Kind, KindId, Looks, stance};
 use crate::tank::Tank;
@@ -56,7 +56,7 @@ const LAYERS: u32 = 2048;
 
 // The table's parts in turn: two words a cell, a bit for each slot, then a `Tank` a slot, then the
 // `Block`s, three a kind.
-const GEAR_AT: usize = 9;
+const GEAR_AT: usize = 10;
 const TANK_RECORDS: usize = GEAR_AT + tank_dirt::GEAR_RECORDS;
 const BLOCK_RECORDS: usize = 2;
 const TANKS_AT: usize = ACROSS * ACROSS / 2;
@@ -95,9 +95,9 @@ impl ContactShade {
     }
 
     /// Add the blocks of `kind`, whose picture starts at layer `layer` of the texture.
-    fn add(&mut self, kind: &Kind, open: &Open, layer: u32) {
+    fn add(&mut self, kind: &Kind, year: &Year, layer: u32) {
         let first = (self.empty.len() - BLOCKS_AT) / BLOCK_RECORDS;
-        let ground = &open.ground;
+        let ground = &year.ground;
         let (low, size) = (Vec3::from(ground.low_m), cells(ground) * ground.cell_m);
         self.kinds.push(KindBlocks {
             id: kind.id().clone(),
@@ -105,7 +105,7 @@ impl ContactShade {
             ground: Aabb3d::new(low + size / 2.0, size / 2.0),
             gear: tank_dirt::gear(kind).map(record),
         });
-        for block in [&open.hull, &open.turret, ground] {
+        for block in [&year.hull, &year.turret, ground] {
             let first_layer = (layer + block.first_layer) as f32;
             self.empty.extend([
                 record(Vec3::from(block.low_m).extend(1.0 / block.cell_m)),
@@ -154,14 +154,15 @@ fn lay(
     let mut layers = 0;
     for (kind, certificate) in looks.certified() {
         let sources = stance::sources(kind, certificate);
-        let (path, open) = certificate::verify_open(certificate, &root, kind.id(), &sources);
+        let (path, year) =
+            certificate::verify_year(certificate, &root, kind.id(), &sources, YearFile::Open);
         let picture = (std::fs::read(&path).map_err(|error| error.to_string()))
             .and_then(|bytes| {
                 ktx2_buffer_to_image(&bytes, CompressedImageFormats::NONE, false)
                     .map_err(|error| error.to_string())
             })
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        shade.add(kind, open, layers);
+        shade.add(kind, year, layers);
         layers += picture.texture_descriptor.size.depth_or_array_layers;
         pictures.push(picture);
     }
@@ -270,12 +271,7 @@ fn write_table(
         let at = TANKS_AT + slot * TANK_RECORDS;
         table[at..at + 3].copy_from_slice(&from_world(hull));
         table[at + 3..at + 6].copy_from_slice(&from_world(turret));
-        table[at + 6] = [
-            blocks.first,
-            u32::from(bared.has(node.tank)),
-            dirt.wet().to_bits(),
-            0,
-        ];
+        table[at + 6] = [blocks.first, u32::from(bared.has(node.tank)), 0, 0];
         table[at + 7..at + GEAR_AT].copy_from_slice(&dirt.lies().map(record));
         table[at + GEAR_AT..at + TANK_RECORDS].copy_from_slice(&blocks.gear);
         if in_a_match && drawn.get() {

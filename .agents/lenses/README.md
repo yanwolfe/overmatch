@@ -15,8 +15,8 @@ what is not a finding, and the fix each class takes.
 
 ## When a lens runs
 
-- **Diff mode**, at each batch boundary and before a release: one reviewer per lens over every
-  commit landed since the last boundary.
+- **Diff mode**, before each landing: one independent reader, by all six lenses, over every commit the
+  landing brings in.
 - **Sweep mode**, over the whole tree, area by area (the areas below). [`backlog.md`](backlog.md)
   holds the first sweep's rows and only shrinks; a later sweep writes its evidence to a report under
   `.agents/scratch/`, and its accepted findings become GitHub sub-issues under the epic they bear on.
@@ -35,8 +35,8 @@ what is not a finding, and the fix each class takes.
 
 ## How a reviewer works
 
-- One reviewer, one lens. It reads `AGENTS.md`, its lens and the code under review, and nothing the
-  orchestrator concluded: an unanchored read is the point.
+- One reader for a landing, one for each lens in a sweep. It reads `AGENTS.md`, its lenses and the code
+  under review, and nothing the orchestrator concluded: an unanchored read is the point.
 - Read-only: it edits nothing, builds nothing, runs no binaries.
 - A search pattern in a lens is an instrument for finding candidates; the finding is the reviewer's
   reading of the site, never the pattern's hit.

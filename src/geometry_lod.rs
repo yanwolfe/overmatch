@@ -562,21 +562,16 @@ mod tests {
             .collect()
     }
 
-    /// EVERY RUNG MESH RECORD SHIPS TANGENTS.
-    ///
-    /// A rung carries no glTF material, which is exactly the case `bevy_gltf` does not generate
-    /// tangents for — and it renders under its SOURCE's material, which on this model is
-    /// normal-mapped. bevy's PBR shader drops normal mapping, silently, on a mesh with no
-    /// `ATTRIBUTE_TANGENT`, so an untangented rung would change the LIGHTING as well as the
-    /// silhouette and the certified deviation is a claim about the silhouette alone.
+    /// NO RUNG BRINGS A LOOK OF ITS OWN: it is drawn in its source's, so a material in its record would be
+    /// one that nobody sees.
     #[test]
-    fn every_shipped_rung_record_carries_tangents() {
+    fn no_shipped_rung_record_carries_a_material() {
         for id in crate::kind::shipped_tanks() {
-            rung_records_carry_tangents(id);
+            rung_records_carry_no_material(id);
         }
     }
 
-    fn rung_records_carry_tangents(id: &str) {
+    fn rung_records_carry_no_material(id: &str) {
         let root = crate::assets::asset_root();
         let certificate = certificate::load(&root, id);
         let path = certificate::member_path(&root, id, certificate::TrioMember::View);
@@ -591,12 +586,6 @@ mod tests {
                     .get(rung.mesh.as_str())
                     .unwrap_or_else(|| panic!("{key}: the view glb holds no `{}`", rung.mesh));
                 for primitive in mesh.primitives() {
-                    assert!(
-                        primitive.get(&gltf::Semantic::Tangents).is_some(),
-                        "{key}: rung `{}` ships no TANGENT accessor — it renders under its \
-                         source's normal-mapped material and would light flat",
-                        rung.mesh,
-                    );
                     assert!(
                         primitive.material().index().is_none(),
                         "{key}: rung `{}` carries a material of its own — a rung wears its \

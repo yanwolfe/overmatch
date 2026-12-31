@@ -303,6 +303,7 @@ pub(crate) mod gpu_layout_tests {
             "glam::Vec2" => "vec2<f32>",
             "glam::Vec3" => "vec3<f32>",
             "glam::Vec4" => LANE_WGSL,
+            "glam::UVec3" => "vec3<u32>",
             "glam::Mat3" => "mat3x3<f32>",
             // A block of a block has one name on both sides. Any other type's name is none of WGSL's, so the
             // two sides then differ, and the type wants an arm here.
@@ -364,7 +365,10 @@ pub(crate) mod gpu_layout_tests {
             "surface_noise.wesl",
             "tank_dirt.wesl",
             "tank_edges.wesl",
+            "tank_grain.wesl",
             "tank_hits.wesl",
+            "tank_places.wesl",
+            "tank_polish.wesl",
             "tank_stripped.wesl",
             "tank_wear.wesl",
             "tank_weather.wesl",

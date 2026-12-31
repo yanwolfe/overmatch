@@ -9,7 +9,7 @@ Writes a whole asset under `<workdir>`, in the layout the door derives every pat
 
     assets/materials/materials.blend    the canonical substance library, linked from below
     assets/materials/materials.ron      its numeric half, which the consumer contract is handed
-    assets/testbed/testbed.blend        the model: a hull, a collision proxy, a turret with a
+    assets/testbed/testbed.blend        the model: a hull with a bracket, a collision proxy, a turret with a
                                         gun, two roadwheels a side on their arms, and the
                                         textured shoe its belts are made of
     assets/testbed/testbed.tank.ron     the spec sheet those nodes are declared in
@@ -377,6 +377,8 @@ def build(directory, library, defect):
     purge()
     scene = bpy.context.window.scene
     hull = place(scene, "Hull", cube("Hull"), (0.0, 0.0, 1.0), link(library, "MildSteel"))
+    # Half sunk into the rear wall: a seam runs round it, and rain drips from its foot.
+    place(scene, "Bracket", cube("Bracket", size=(0.3, 0.1, 0.1)), (0.0, -0.5, 1.2), link(library, "MildSteel"))
     place(scene, "Hull_Collider", cube("Hull_Collider"), (0.0, 0.0, 1.0),
           bpy.data.materials.new("Mat_Collider"))
     place(scene, "Crew_Compartment", cube("Crew_Compartment", size=(1.5, 4.5, 1.5)), (0.0, 0.0, 1.0),

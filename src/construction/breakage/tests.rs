@@ -2150,6 +2150,7 @@ fn a_burst_or_cone_inside_a_tank_box_loads_no_construction() {
                         axis: Dir3::X,
                         field: FieldDescriptor::ball(0.0),
                         strength: 1.0,
+                        in_contact: false,
                         rays: vec![ray.clone()],
                     }],
                     burst: Some(BurstField {
@@ -3011,7 +3012,7 @@ fn a_field_blow_on_a_dusted_chunk_moves_no_moving_group() {
 /// of 1, `λ` 2, 64 directions, all stopping on one law chunk of the shipped house.
 #[test]
 fn a_wall_crushes_with_the_energy_a_cone_carries() {
-    use crate::ballistics::spall_cone::{AxisRule, ConeShape, FieldDescriptor, field_strength};
+    use crate::ballistics::spall_cone::{ConeShape, FieldDescriptor, field_strength};
     use crate::ballistics::{SpallCone, SpallRay};
     let kind = shipped_house();
     let structure = kind.layout.structure(&kind.asset);
@@ -3019,7 +3020,7 @@ fn a_wall_crushes_with_the_energy_a_cone_carries() {
     let crush = structure.chunks[c].material.crush;
     let carried = 2_700_000.0_f32; // Fixture data: J.
     let strength = field_strength(carried);
-    let spread = ConeShape::new(AxisRule::ExitDirection, 64)
+    let spread = ConeShape::new(64)
         .unwrap()
         .spread(FieldDescriptor::ball(2.0))
         .unwrap();
@@ -3038,6 +3039,7 @@ fn a_wall_crushes_with_the_energy_a_cone_carries() {
         axis: Dir3::NEG_Z,
         field: spread.field(),
         strength,
+        in_contact: false,
         rays,
     };
     let (mut app, _) = composed(false);
@@ -3858,6 +3860,7 @@ fn construction_refuses_a_recorded_cone_without_its_direction_set() {
                     axis: Dir3::Z,
                     field: crate::ballistics::spall_cone::FieldDescriptor::ball(0.0),
                     strength: 1.0,
+                    in_contact: false,
                     rays: Vec::new(),
                 }],
                 burst: None,

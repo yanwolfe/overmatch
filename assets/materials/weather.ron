@@ -1,15 +1,25 @@
-// How much sun and rain have left on a tank's paint, 0 nothing .. 1 all the shader draws, one for all tanks
-// (`src/tank_surface/weather.rs`; the look, `assets/shaders/tank_weather.wesl`). VIEW ONLY. The first three
-// are times how weathered the tank is (`weathered` in its livery).
+// How much sun, rain and use have left on a tank, 0 nothing .. 1 all the shader draws, one for all tanks
+// (`src/tank_surface/weather.rs`; the look, `assets/shaders/tank_weather.wesl` and `tank_polish.wesl`). VIEW
+// ONLY. All but the pale edges, the plate tones and the polish are times how weathered the tank is
+// (`weathered` in its livery).
 //   fading      paler, greyer and duller, most where the paint faces the sky
 //   grime       soil rubbed into it, most in the hollows
 //   streaks     what rain has carried down the sides
 //   pale_edges  thin paint along every sharp edge, new tank or old
 //   plate_tones each plate a little lighter or darker than the next, and lighter toward its top, new or old
+//   wash        dirt in its seams
+//   stains      soot, spilled fuel and rust where the tank's `.wear.ron` puts them
+//   polish      bright steel (`polished_steel` in `visuals.ron`) where the ground, a belt or hands rub it
+// and, in mm, how far under its farthest face the ground and the wheels still rub a track's shoe (`rubbed_to_mm`,
+// `src/track/shoe_rub.rs`): its ribs shine and its hollows keep their dirt.
 (
     fading: (0.6, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
     grime: (0.6, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
     streaks: (0.9, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
     pale_edges: (0.7, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
     plate_tones: (0.7, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+    wash: (0.7, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+    stains: (1.0, Taste("weathered paint: the owner's pick by eye on both tanks, 2026-12-30")),
+    polish: (0.8, Taste("polished steel: the owner's pick by eye on both tanks, 2026-12-30")),
+    rubbed_to_mm: (6.0, Taste("polished steel: ASSUMED: the least hollow of a shoe that keeps its dirt")),
 )

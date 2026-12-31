@@ -22,7 +22,7 @@
 //! the logged path, plate classes come from the volumes' components, the round's end is the last
 //! crossing, bounce or burst the log has on the struck tank, and every dose is one the march
 //! recorded. The outcome is the struck tank's alone: first contact, plates, bounces, the burst, the
-//! fields and their fragments' hits are read only off marks and volumes the tank owns, and the path
+//! exits and the burst's field are read only off marks and volumes the tank owns, and the path
 //! stops one leg past the struck tank's last mark. No component geometry is read: the record names
 //! each component, and its shape stays the tank asset's.
 //!
@@ -36,16 +36,15 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use super::{
-    BoxDose, Burst, ComponentState, Consequence, ConsequenceState, Fragment, FragmentHit, Impact,
+    BoxDose, Burst, BurstField, ComponentState, Consequence, ConsequenceState, Fragment, Impact,
     PathPoint, PathStep, PenetrationReport, Plate, PlateClass, Projectile, Ricochet, Role,
-    RoundEnd, Shooter, ShotVerdict, SpallCone, Stance,
+    RoundEnd, Shooter, ShotVerdict, SpallExit, Stance, arrival, debris_speed,
 };
-use crate::ballistics::SpallCone as ThrownCone;
-use crate::ballistics::spall_cone::{self, FieldDescriptor, FieldUnit};
+use crate::ballistics::spall_cone::{self, FieldUnit};
 use crate::ballistics::{
-    ArmourMark, BallisticVolume, BurstField, ComponentHealth, CrossingEnd, ExternalArmour,
-    PenetrationMarks, ShellPath, ShotDose, SpallMarks, SpallRay, VolumeCrossing, dose_units,
-    energy_units, field_units, hp_before_rounding, pool_units_of,
+    ArmourMark, BallisticVolume, BurstField as ThrownBurst, ComponentHealth, CrossingEnd,
+    ExternalArmour, PenetrationMarks, ShellPath, ShotDose, SpallCone, SpallMarks, SpallRay,
+    VolumeCrossing, dose_units, energy_units, field_units, hp_before_rounding, pool_units_of,
 };
 use crate::damage::{Ammo, CookedOff, CrewStation, FunctionRole, TankKnockedOut, VolumeOf};
 use crate::shooting::{BreechBlock, RecoilParams};
@@ -181,15 +180,26 @@ impl StruckTank {
     fn direction(&self, mark: usize, world: Vec3) -> [f32; 3] {
         (self.frame(mark).to_hull_rotation * world).to_array()
     }
+
+    /// `nodes`, each in the hull frame of its mark.
+    fn path(&self, nodes: &[Node]) -> Vec<PathPoint> {
+        nodes
+            .iter()
+            .map(|node| PathPoint {
+                t: node.t,
+                point: self.point(node.mark, node.point),
+            })
+            .collect()
+    }
 }
 
 /// One shell's logs as the march left them: its armour log, the cones it threw, its burst's field,
 /// its path and its per-box tally (`None` where the shell carries none).
 pub(crate) struct ShotLog<'a> {
     pub marks: &'a [ArmourMark],
-    pub cones: &'a [ThrownCone],
+    pub cones: &'a [SpallCone],
     /// The field of the log's one [`ArmourMark::Burst`], where it threw one.
-    pub burst: Option<&'a BurstField>,
+    pub burst: Option<&'a ThrownBurst>,
     pub path: &'a [Vec3],
     pub dose: Option<&'a ShotDose>,
 }
@@ -627,7 +637,7 @@ fn timeline(
                 // tank's volume may precede inside the crossing.
                 if index == first_touch
                     && let Some(share) = share_of(world, mark, struck.tank)
-                    && share.entry.distance(*entrance) > 1.0e-6
+                    && share.entry.distance(*entrance) > super::MERGED_M
                 {
                     contact = legs.len();
                     legs.push((flown(share.entry), *speed_in, index));
@@ -762,10 +772,12 @@ pub(crate) fn report_from(
         start,
         contact_speed,
     } = timeline(world, struck, log, facts, first_touch, last_touch)?;
+    let path = struck.path(&nodes);
     let on = Encounter {
         world,
         struck,
         nodes: &nodes,
+        path: &path,
         events: &events,
         tail: wound_tail(marks, struck.from, last_touch),
     };
@@ -915,13 +927,7 @@ pub(crate) fn report_from(
         },
         plates,
         ricochets,
-        path: nodes
-            .iter()
-            .map(|node| PathPoint {
-                t: node.t,
-                point: struck.point(node.mark, node.point),
-            })
-            .collect(),
+        path,
         spall,
         burst,
         end: end?,
@@ -933,8 +939,8 @@ pub(crate) fn report_from(
 
 /// One deposit on a component: `(volume, units, t, mark)`, its dose in the dose units the shot's
 /// tally took it in (a hard box's line and a bounce's shock at the energy rate, a field at its
-/// mechanism's unit, a witness's chord at the reference-mm rate: [`ShotDose`]) and `mark` the
-/// armour mark that dealt it.
+/// mechanism's unit, a witness's chord at the reference-mm rate: [`ShotDose`]), `t` when it lands
+/// and `mark` the armour mark that dealt it.
 type Deposit = (Entity, u64, f32, usize);
 
 /// What [`report_from`] reads each mark of an encounter against: the struck tank, the path's timed
@@ -944,6 +950,8 @@ struct Encounter<'a> {
     world: &'a World,
     struck: &'a StruckTank,
     nodes: &'a [Node],
+    /// The nodes in the hull frames of their marks, as the record states them.
+    path: &'a [PathPoint],
     events: &'a BTreeMap<usize, std::ops::Range<usize>>,
     tail: usize,
 }
@@ -989,7 +997,7 @@ struct Ledger<'a> {
     on: Encounter<'a>,
     plates: Vec<Plate>,
     ricochets: Vec<Ricochet>,
-    spall: Vec<SpallCone>,
+    spall: Vec<SpallExit>,
     burst: Option<Burst>,
     /// The line's deposits on the struck tank's components.
     line: Vec<Deposit>,
@@ -1080,13 +1088,14 @@ impl<'a> Ledger<'a> {
 
     /// Mark `index`, a crossing of `volumes` whose share for the struck tank is `share`: the round's
     /// end as the share states it, a plate per armour volume the tank owns, a line deposit and an
-    /// entry per box, and the spall `cones` it threw with their fragments' deposits.
+    /// entry per box, and the spall `cones` its exits threw with their deposits. Debris thrown into a
+    /// body in contact flew nowhere, so its deposits alone are recorded.
     fn crossing<'c>(
         &mut self,
         index: usize,
         share: Option<Share>,
         volumes: &[VolumeCrossing],
-        cones: impl Iterator<Item = &'c ThrownCone>,
+        cones: impl Iterator<Item = &'c SpallCone>,
     ) {
         let on = self.on;
         self.end = share.map(|share| match share.end {
@@ -1130,9 +1139,17 @@ impl<'a> Ledger<'a> {
         }
         for cone in cones {
             let t = on.time_at(index, cone.origin);
-            let thrown = (cone.origin, cone.axis, cone.field, cone.strength);
-            let cone = self.field(index, t, thrown, spall_cone::cone_unit(), &cone.rays);
-            self.spall.push(cone);
+            let front = (t, debris_speed(on.path, t));
+            self.field(index, front, spall_cone::cone_unit(), &cone.rays);
+            if !cone.in_contact {
+                self.spall.push(SpallExit {
+                    t,
+                    origin: on.struck.point(index, cone.origin),
+                    axis: on.struck.direction(index, Vec3::from(cone.axis)),
+                    ratio: cone.field.ratio,
+                    energy: cone.strength * spall_cone::EMITTED_SHARE,
+                });
+            }
         }
     }
 
@@ -1146,14 +1163,24 @@ impl<'a> Ledger<'a> {
         index: usize,
         (at, speed, after, sideways): (Vec3, f32, f32, f32),
         nose: f32,
-        thrown: Option<&BurstField>,
+        thrown: Option<&ThrownBurst>,
     ) {
         let on = self.on;
         let t = on.time_at(index, at) + after;
         let field = thrown.map(|burst| {
-            let throw = (burst.origin, burst.axis, burst.field, burst.strength);
             let unit = spall_cone::BurstFields::shipped().unit();
-            self.field(index, t, throw, unit, &burst.rays)
+            self.field(index, (t, sideways), unit, &burst.rays);
+            BurstField {
+                axis: on.struck.direction(index, Vec3::from(burst.axis)),
+                field: burst.field,
+                strength: burst.strength,
+                fragments: (burst.rays.iter())
+                    .map(|ray| Fragment {
+                        end: on.struck.point(index, ray.end),
+                        strength: ray.strength,
+                    })
+                    .collect(),
+            }
         });
         let point = on.struck.point(index, at);
         self.burst = Some(Burst {
@@ -1166,45 +1193,16 @@ impl<'a> Ledger<'a> {
         });
     }
 
-    /// The field of mark `index` thrown at `t` from `origin` about `axis` (WORLD) by `field` at
-    /// strength `S`, marched by `rays`: its fragments, its deposits on the struck tank's components
-    /// added to the ledger's at its mechanism's unit `unit`, the one its throw converted at.
-    fn field(
-        &mut self,
-        index: usize,
-        t: f32,
-        (origin, axis, field, strength): (Vec3, Dir3, FieldDescriptor, f32),
-        unit: FieldUnit,
-        rays: &[SpallRay],
-    ) -> SpallCone {
+    /// The deposits on the struck tank's components of a field of mark `index`, marched by `rays`, at
+    /// its mechanism's unit `unit`, the one its throw converted at. Its `front` is the time it was
+    /// thrown and its speed: each deposit lands when the front has run to the box.
+    fn field(&mut self, index: usize, (t, speed): (f32, f32), unit: FieldUnit, rays: &[SpallRay]) {
         let on = self.on;
-        let fragments = rays
-            .iter()
-            .map(|ray| {
-                let doses = ray.doses.iter().filter(|(volume, _)| on.owned(*volume));
-                for &(volume, dose) in doses.clone() {
-                    self.field.push((volume, field_units(dose, unit), t, index));
-                }
-                Fragment {
-                    end: on.struck.point(index, ray.end),
-                    strength: ray.strength,
-                    hits: doses
-                        .map(|&(volume, dose)| FragmentHit {
-                            volume: name_of(on.world, volume),
-                            damage: dose,
-                        })
-                        .collect(),
-                }
-            })
-            .collect();
-        SpallCone {
-            t,
-            origin: on.struck.point(index, origin),
-            axis: on.struck.direction(index, Vec3::from(axis)),
-            field,
-            half_angle_deg: field.half_angle().to_degrees(),
-            strength,
-            fragments,
+        let doses = rays.iter().flat_map(|ray| &ray.doses);
+        for dose in doses.filter(|dose| on.owned(dose.volume)) {
+            let units = field_units(dose.energy, unit);
+            self.field
+                .push((dose.volume, units, arrival(t, dose.along, speed), index));
         }
     }
 
@@ -1280,9 +1278,9 @@ fn components(
 /// deposit that emptied it: a shell that burst cooked off, any other is lost. `line` and `field`
 /// list the encounter's deposits, `entered` the `(volume, t, point, mark)` where the line reached a
 /// component (WORLD). The pool units lost and the emptying are the shot's own settles from the
-/// encounter's first mark on ([`ShotDose::settles`]). A mark's deposits, its line and its cones,
-/// all land before its one settle, so within a mark the pool has no order; the emptying deposit is
-/// the first, in path time, whose running total reaches what the box held at the mark.
+/// encounter's first mark on ([`ShotDose::settles`]). A mark settles its line and each of its cones
+/// as they are thrown, not as they arrive; the emptying deposit is the first, in the order they
+/// arrive, whose running total reaches what the mark took of the pool.
 fn outcomes(
     world: &World,
     struck: &StruckTank,
@@ -1310,6 +1308,7 @@ fn outcomes(
             .filter(|(volume, ..)| volume == entity)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|&(_, _, point, mark)| struck.point(mark, point));
+        let field_at = from_field.iter().map(|&(.., t, _)| t).reduce(f32::min);
         let sum =
             |list: &[Deposit]| hp_before_rounding(list.iter().map(|&(_, units, ..)| units).sum());
         let taken = dose.map_or(0, |dose| lost_from(dose, *entity, struck.from));
@@ -1321,28 +1320,35 @@ fn outcomes(
             taken,
             shown_taken: (shown != state.shown_lost(taken)).then_some(shown),
             entered: first_entry,
+            field_at,
         });
         let emptying = dose.and_then(|dose| {
-            dose.settles(*entity)
+            let settles = dose.settles(*entity);
+            let mark = settles
                 .iter()
-                .find(|settle| settle.mark >= struck.from && settle.emptied())
+                .find(|settle| settle.mark >= struck.from && settle.emptied())?
+                .mark;
+            let mut settles = settles.iter().filter(|settle| settle.mark == mark);
+            let first = settles.next()?;
+            let taken = first.lost + settles.map(|settle| settle.lost).sum::<u32>();
+            Some((mark, first.units_before, taken))
         });
-        if let Some(emptying) = emptying {
+        if let Some((emptied_at, units_before, taken)) = emptying {
             // Each deposit in the units the shot's tally took it in.
             let mut landed: Vec<(u64, f32, usize)> = from_line
                 .into_iter()
                 .chain(from_field)
                 .map(|(_, units, t, mark)| (units, t, mark))
-                .filter(|&(.., mark)| mark == emptying.mark)
+                .filter(|&(.., mark)| mark == emptied_at)
                 .collect();
             landed.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let taken_before = pool_units_of(emptying.units_before);
-            let mut total = emptying.units_before;
+            let taken_before = pool_units_of(units_before);
+            let mut total = units_before;
             let t = landed
                 .iter()
                 .find(|(units, ..)| {
                     total += units;
-                    pool_units_of(total) - taken_before >= emptying.held
+                    pool_units_of(total) - taken_before >= taken
                 })
                 .or(landed.last())
                 .map_or(0.0, |&(_, t, _)| t);
@@ -1574,12 +1580,13 @@ pub(crate) mod tests {
             },
         ];
         let origin = Vec3::new(0.5, 0.0385, 0.0);
-        let cones = [ThrownCone {
+        let cones = [SpallCone {
             inside: None,
             origin,
             axis: Dir3::NEG_Y,
-            field: FieldDescriptor::ball(3.0),
+            field: spall_cone::FieldDescriptor::ball(3.0),
             strength: 2000.6,
+            in_contact: false,
             rays: vec![SpallRay {
                 direction: Dir3::NEG_Y,
                 end: origin + Vec3::NEG_Y,
@@ -1645,19 +1652,27 @@ pub(crate) mod tests {
                 mark: 5,
             },
         ];
-        let cone = ThrownCone {
+        let cone = SpallCone {
             inside: None,
             origin: Vec3::new(0.5, 0.0385, 0.0),
             axis: Dir3::NEG_Y,
-            field: FieldDescriptor::ball(3.0),
+            field: spall_cone::FieldDescriptor::ball(3.0),
             strength: 2000.6,
-            rays: Vec::new(),
+            in_contact: false,
+            rays: vec![SpallRay {
+                direction: Dir3::NEG_Y,
+                end: Vec3::new(0.5, -1.0, 0.0),
+                strength: 2000.6,
+                doses: Vec::new(),
+            }],
         };
         let events = BTreeMap::from([(3, 0..1), (4, 1..2), (5, 2..4)]);
+        let path = struck.path(&nodes);
         let mut ledger = Ledger::new(Encounter {
             world: &world,
             struck: &struck,
             nodes: &nodes,
+            path: &path,
             events: &events,
             tail: 6,
         });
@@ -1670,6 +1685,70 @@ pub(crate) mod tests {
         assert_eq!(
             t, nodes[3].t,
             "the off-axis origin projects to this crossing's exit"
+        );
+    }
+
+    /// The game's damage model: debris lands when its front has run to the box it doses, at the
+    /// round's speed on the leg leaving its exit, and what a line hands straight to a body in contact
+    /// lands at once and is no exit of the record, since nothing flew. The pen cam fills a box and
+    /// throws a cone by these. A mutant that times a dose at its throw, or records a contact as an
+    /// exit, fails here. Fixture: 100 m/s to the exit and 50 m/s past it, a box 0.2 m on.
+    #[test]
+    fn debris_lands_when_its_front_arrives_and_a_contact_throws_none() {
+        let mut world = World::new();
+        let tank = world.spawn_empty().id();
+        let volume = world.spawn(VolumeOf(tank)).id();
+        let struck = StruckTank {
+            tank,
+            from: 0,
+            frames: vec![(0, HullFrame::posed(Vec3::ZERO, Quat::IDENTITY))],
+            stance: Stance::default(),
+            boxes: Vec::new(),
+        };
+        let nodes = [(0.0, 0.0), (1.0, 0.01), (2.0, 0.03)].map(|(x, t)| Node {
+            point: Vec3::X * x,
+            t,
+            mark: 0,
+        });
+        let events = BTreeMap::from([(0, 0..2)]);
+        let path = struck.path(&nodes);
+        let recorded = |in_contact, along| {
+            let mut ledger = Ledger::new(Encounter {
+                world: &world,
+                struck: &struck,
+                nodes: &nodes,
+                path: &path,
+                events: &events,
+                tail: 1,
+            });
+            let cone = SpallCone {
+                inside: None,
+                origin: Vec3::X,
+                axis: Dir3::X,
+                field: spall_cone::FieldDescriptor::ball(3.0),
+                strength: 2.0,
+                in_contact,
+                rays: vec![SpallRay {
+                    direction: Dir3::X,
+                    end: Vec3::X * (1.0 + along),
+                    strength: 1.0,
+                    doses: vec![crate::ballistics::RayDose {
+                        volume,
+                        energy: 1.0,
+                        along,
+                    }],
+                }],
+            };
+            ledger.crossing(0, None, &[], std::iter::once(&cone));
+            let landed: Vec<f32> = ledger.field.iter().map(|&(.., t, _)| t).collect();
+            (ledger.spall.len(), landed)
+        };
+        assert_eq!(recorded(true, 0.0), (0, vec![0.01]));
+        let (exits, landed) = recorded(false, 0.2);
+        assert_eq!(exits, 1);
+        assert!(
+            matches!(landed[..], [t] if (t - 0.014).abs() < 1.0e-6),
+            "{landed:?}"
         );
     }
 

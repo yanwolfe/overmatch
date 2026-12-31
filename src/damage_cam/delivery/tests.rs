@@ -1,6 +1,5 @@
 use super::*;
 use crate::CombatantLife;
-use crate::ballistics::spall_cone::ConeShape;
 use crate::rounds::RoundRegistry;
 
 /// Fixture identities: the shooter combatant 7, the struck combatant 9.
@@ -13,20 +12,19 @@ pub(crate) fn report(name: &str) -> PenetrationReport {
     PenetrationReport::load(&path).unwrap()
 }
 
-/// The vocabulary of `report`'s vehicle, the shipped rounds and `cone`.
-pub(crate) fn vocabulary_with(report: &PenetrationReport, cone: &ConeShape) -> ShotVocabulary {
-    let name = report.vehicle.clone().unwrap();
-    let kind = crate::kind::shipped().named(&name).unwrap();
+/// The vocabulary of `report`'s vehicle under the name `name`, and the shipped rounds.
+fn vocabulary_as(name: String, report: &PenetrationReport) -> ShotVocabulary {
+    let kind = report.vehicle.as_deref().unwrap();
+    let kind = crate::kind::shipped().named(kind).unwrap();
     ShotVocabulary::new(
         [(name, kind.body().geometry(), kind.sheet())],
         RoundRegistry::shipped(),
-        cone,
         crate::ballistics::spall_cone::BurstFields::shipped(),
     )
 }
 
 pub(crate) fn vocabulary(report: &PenetrationReport) -> ShotVocabulary {
-    vocabulary_with(report, ConeShape::shipped())
+    vocabulary_as(report.vehicle.clone().unwrap(), report)
 }
 
 /// `report` as the authority records it: `shooter`'s round fired on `fire_tick` striking `life`,
@@ -190,7 +188,7 @@ fn a_respawned_life_never_reads_an_old_record_as_live() {
 fn a_fingerprint_mismatch_is_refused_without_panic() {
     let report = report("s1_through_crew");
     let vocabulary = vocabulary(&report);
-    let other = vocabulary_with(&report, &ConeShape::shipped_at(128));
+    let other = vocabulary_as("another vehicle".to_owned(), &report);
     assert_ne!(other.fingerprint(), vocabulary.fingerprint());
     let explanation = victim_projection(&vocabulary, &recorded(&report, SHOOTER, 1200, life(1)));
     let mut store = ShotExplanations::default();

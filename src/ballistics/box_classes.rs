@@ -86,6 +86,12 @@ impl BoxClasses {
         self.shell_hp
     }
 
+    /// The smaller of the two pools: what a cone's direction is bound by
+    /// ([`super::spall_cone::ConeLaw`]).
+    pub(crate) fn smallest(&self) -> u32 {
+        self.crew_hp.min(self.shell_hp)
+    }
+
     /// The thresholds the pen cam's potency bands part at for crew stations of mean face
     /// `crew_face` (m², positive and finite): the crew pool and the least dose a full pool shows a
     /// lost point at, each over it.

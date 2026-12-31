@@ -114,6 +114,26 @@ def placed(matrix, points):
     return np.round((points @ matrix[:, :3].T + matrix[:, 3]) * 2**20) / 2**20
 
 
+def stood(js, turret, without):
+    """`(name, place, "hull" or "turret", node)` of every node of the model `js` with all at rest, one after
+    what it hangs from: which of the two it rides, the node `turret` being the second, and its place in the
+    model's own frame. The nodes `without` go with all that hangs from them."""
+
+    def walk(index, parent, part):
+        node = js["nodes"][index]
+        name = node.get("name")
+        if name in without:
+            return
+        part = "turret" if name == turret else part
+        here = under(parent, node)
+        yield name, here, part, node
+        for child in node.get("children", []):
+            yield from walk(child, here, part)
+
+    for root in js["scenes"][js.get("scene", 0)]["nodes"]:
+        yield from walk(root, np.eye(3, 4), "hull")
+
+
 def drawn(view_glb, stance):
     """`({"hull": [triangles of each drawn node], "turret": [...]}, the hull's shoes among them, the
     turret's place)`, all in the model's own frame: `[n, 3 corners, xyz]`, wound outwards."""
@@ -126,21 +146,10 @@ def drawn(view_glb, stance):
     nodes = js["nodes"]
     parts = {"hull": [], "turret": []}
     places = {}
-
-    def walk(index, parent, part):
-        node = nodes[index]
-        here = under(parent, node)
-        places[node.get("name")] = here
-        if node.get("name") in stance["undrawn"]:
-            return
-        part = "turret" if node.get("name") == stance["turret"] else part
+    for name, here, part, node in stood(js, stance["turret"], stance["undrawn"]):
+        places[name] = here
         if "mesh" in node:
             parts[part].append(placed(here, meshes[node["mesh"]]).reshape(-1, 3, 3))
-        for child in node.get("children", []):
-            walk(child, here, part)
-
-    for root in js["scenes"][js.get("scene", 0)]["nodes"]:
-        walk(root, np.eye(3, 4), "hull")
     shoe_mesh = {node.get("name"): node["mesh"] for node in nodes if "mesh" in node}
     shoes = []
     for shoe in stance["shoes"]:

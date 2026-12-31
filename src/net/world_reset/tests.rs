@@ -320,9 +320,6 @@ fn a_battle_under_another_sky_keeps_nothing_of_the_last_ones() {
     use crate::terrain_blend::TerrainMaterial;
     use crate::terrain_shadow::TerrainShadow;
 
-    let _lease = crate::headless_test::BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = drawn_battle();
     install_client(&mut app);
     let first = BattleState::combat_fixture();

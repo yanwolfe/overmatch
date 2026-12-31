@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
-use std::sync::MutexGuard;
 use std::time::Instant;
 
 use avian3d::collision::collider::contact_query::intersection_test;
@@ -42,7 +41,7 @@ use crate::checked::Span;
 use crate::contact_shade::{self, TurretNode};
 use crate::flow::Flow;
 use crate::headless_test::warm_up::{name, paints, shown, under, warm};
-use crate::headless_test::{BOOT_DEADLINE, BOOT_LEASE, finish_plugins, headless_shell};
+use crate::headless_test::{BOOT_DEADLINE, finish_plugins, headless_shell};
 use crate::kind::words::Layer;
 use crate::kind::{Kind, Look, Looks, folder_file};
 use crate::settings::{BloomLevel, MsaaLevel, ScratchDir, Settings};
@@ -55,12 +54,6 @@ use crate::track::gear_phase::fold;
 use crate::track::link_view::{BeltFrames, ShoeBelt};
 use crate::view::PlayerView;
 use crate::warm_up::{self, Rig};
-
-fn lease() -> MutexGuard<'static, ()> {
-    BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 fn garage_app() -> App {
     let mut app = headless_shell();
@@ -143,7 +136,6 @@ fn single<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Entity {
 /// its last frame. Mutants: a hand-over missing on the way in or out, an eye that outlives the Lobby.
 #[test]
 fn one_camera_draws_each_screen_and_the_ui_is_laid_out_for_it() {
-    let _lease = lease();
     let mut app = garage_app();
     app.update();
     for flow in [
@@ -185,7 +177,6 @@ fn one_camera_draws_each_screen_and_the_ui_is_laid_out_for_it() {
 /// at each step, a held button would hold up every frame it counts in.
 #[test]
 fn a_choice_is_kept_when_the_hand_rests_and_when_the_player_leaves() {
-    let _lease = lease();
     let scratch = ScratchDir::new("garage-kept");
     let file = scratch.dir.join(super::FILE);
     let mut app = garage_app();
@@ -236,7 +227,6 @@ fn a_choice_is_kept_when_the_hand_rests_and_when_the_player_leaves() {
 /// `apply_settings`, waiting for a change, would leave it.
 #[test]
 fn the_eye_opens_with_the_settings_changed_in_a_match() {
-    let _lease = lease();
     let mut app = garage_app();
     app.update();
     for (msaa, bloom) in [
@@ -268,7 +258,6 @@ fn the_eye_opens_with_the_settings_changed_in_a_match() {
 /// camera of the rig that Bevy skips.
 #[test]
 fn the_garage_draws_nothing_the_warm_up_lacks() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     let loaded: HashSet<_> = app.world().resource::<Assets<Image>>().ids().collect();
@@ -438,7 +427,6 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
     /// 1 to 3 cm thick, and a hatch or a sight is far wider.
     const A_ROD: f32 = 0.05;
 
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     app.update();
@@ -509,7 +497,6 @@ fn every_tank_stands_on_its_belts_in_the_room_the_stand_has() {
 /// its finest shoes, a sprocket left at its authored turn or a tooth away from the shoe it was cut for.
 #[test]
 fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     let view = single::<With<PlayerView>>(app.world_mut());
@@ -592,7 +579,6 @@ fn every_tank_in_the_garage_is_painted_whole_and_in_full_detail() {
 /// turret not found as its scene lands, without which no part of the tank has a shade.
 #[test]
 fn the_shade_lies_on_the_floor_under_every_tank_s_belts() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     for_each_tank(&mut app, |world, tank, kind| {
@@ -637,7 +623,6 @@ fn the_shade_lies_on_the_floor_under_every_tank_s_belts() {
 /// no other answer. Mutant: a pick that only the next tank set down wears.
 #[test]
 fn the_tank_on_the_stand_is_repainted_as_the_player_steps_through_its_paints() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     let lineup = app.world().resource::<Lineup>();
@@ -677,7 +662,6 @@ fn the_hand_turns_the_tank_draws_it_near_and_moves_it_along() {
     /// A believable error, metres: what hangs on a tank past its armour and its belts.
     const HUNG: f32 = 0.4;
 
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     app.update();
@@ -877,7 +861,6 @@ fn the_hand_turns_the_tank_draws_it_near_and_moves_it_along() {
 /// is always open, a roof that goes whole, a slope that rises to the far wall instead of the ridge.
 #[test]
 fn the_room_opens_on_the_side_the_player_looks_from() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     app.update();
@@ -1011,7 +994,6 @@ fn the_room_opens_on_the_side_the_player_looks_from() {
 /// each other, one of the line before.
 #[test]
 fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mouse() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     spawn_label(&mut app);
@@ -1128,7 +1110,6 @@ fn the_armour_stands_in_the_tank_s_place_and_the_label_names_the_plate_at_the_mo
 /// tank's own drawing left standing, a mouse that stops at the armour, one that tells the drawn part.
 #[test]
 fn the_damage_model_stands_in_the_tank_s_place_and_the_mouse_names_what_is_in_it() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     spawn_label(&mut app);
@@ -1284,7 +1265,6 @@ fn meets(at: GlobalTransform, body: &Collider, line: Ray3d) -> Option<f32> {
 /// than in it.
 #[test]
 fn the_inside_shown_last_is_held_no_longer_than_its_tank_stands() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     let lineup = app.world().resource::<Lineup>();
@@ -1304,7 +1284,6 @@ fn the_inside_shown_last_is_held_no_longer_than_its_tank_stands() {
 /// go on to the next tank; a record that says nothing of either.
 #[test]
 fn a_tank_stays_open_through_its_years_and_the_next_one_is_whole() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     let lineup = app.world().resource::<Lineup>();
@@ -1367,7 +1346,6 @@ const THIRD: f32 = 1.0 / 3.0;
 /// Garage stands, each body put in place as it is done, a card kept for what the other views would show of its part.
 #[test]
 fn a_cut_tank_is_put_back_as_it_was() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     let cut_to = |app: &mut App, depth: f32| {
@@ -1509,7 +1487,6 @@ fn until_there(app: &mut App, insides: &HashSet<String>) {
 /// in the hull, a plane that goes by the turned turret, a stance that goes on to the next tank.
 #[test]
 fn the_armour_stands_as_the_turret_was_left() {
-    let _lease = lease();
     let mut app = garage_app();
     open_garage(&mut app);
     // What moves in one update stands so everywhere in the next.

@@ -2,7 +2,6 @@
 //!
 //! Invariant: simulation boots without GPU, window, or winit runtime initialization.
 
-use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
@@ -32,10 +31,6 @@ pub(crate) fn start_fixed_clock(app: &mut App) {
     // `TimeUpdateStrategy::FixedTimesteps`).
     app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
 }
-
-/// Serializes full-app fixtures. The lease spans each test because booting and running apps compete
-/// for the same host resources; mutex poisoning is irrelevant to this external resource.
-pub(crate) static BOOT_LEASE: Mutex<()> = Mutex::new(());
 
 fn assert_tank_state_at_add(
     add: On<Add<Tank>>,
@@ -75,26 +70,6 @@ fn assert_tank_state_at_add(
             [expected; 3],
             "a Tank spawned with wrong-sized element slabs (want force stations*columns = {expected})",
         );
-    }
-}
-
-/// A booted headless sim, plus the lease that serialized its boot. Derefs to the [`App`], so tests
-/// use it exactly like one; keep it alive for the whole test (dropping it early releases the lease).
-pub(crate) struct BootedSim {
-    app: App,
-    _lease: MutexGuard<'static, ()>,
-}
-
-impl std::ops::Deref for BootedSim {
-    type Target = App;
-    fn deref(&self) -> &App {
-        &self.app
-    }
-}
-
-impl std::ops::DerefMut for BootedSim {
-    fn deref_mut(&mut self) -> &mut App {
-        &mut self.app
     }
 }
 
@@ -210,8 +185,7 @@ fn boot_diagnosis(app: &App, elapsed: Duration) -> String {
          \n\
          How to read this:\n  \
            * `Loading` + a full-size file -> the box was too slow or too contended to finish the\n    \
-             asset IO in time. NOT a broken asset. Check whether several full apps booted at once\n    \
-             (see BOOT_LEASE above — they are supposed to take turns).\n  \
+             asset IO in time. NOT a broken asset.\n  \
            * `Failed(..)` -> a genuine load failure; the error is printed in the state above.\n  \
            * a ~130-byte file -> a Git LFS pointer, not the model: the checkout ran without `lfs: true`.\n  \
            * no tank's file in the list -> nothing asked for one: a plugin-wiring bug.\n  \
@@ -224,16 +198,12 @@ fn boot_diagnosis(app: &App, elapsed: Duration) -> String {
 /// Boot the sim headless and run it to a bound rig: `Playing` reached and every tank's road wheels
 /// built. The sim clock is still FROZEN on return — callers start
 /// it when they want time to pass.
-///
-/// Serialized against the other headless boots by [`BOOT_LEASE`]; the returned [`BootedSim`] holds
-/// that lease, and the deadline clock only starts once the lease is in hand (a test queued behind a
-/// sibling must not burn its own boot budget waiting its turn).
-fn booted_sim() -> BootedSim {
+fn booted_sim() -> App {
     booted_sim_on(None)
 }
 
 /// [`booted_sim`] over an explicitly chosen world — see [`headless_app_on`].
-pub(crate) fn booted_sim_on(world: Option<crate::terrain_grid::HeightGrid>) -> BootedSim {
+pub(crate) fn booted_sim_on(world: Option<crate::terrain_grid::HeightGrid>) -> App {
     booted_sim_on_map(world, None, None)
 }
 
@@ -261,7 +231,7 @@ pub(crate) fn driving_plane(angle: f32) -> crate::terrain_grid::HeightGrid {
 /// Analytical driving worlds declare an empty placement as well as their surface. Unrelated
 /// construction dynamics cannot be a premise of a brake, traction or drivetrain witness.
 /// The populated-map composition gates select their own placement through `booted_sim_on`.
-pub(crate) fn booted_driving_grid(grid: crate::terrain_grid::HeightGrid) -> BootedSim {
+pub(crate) fn booted_driving_grid(grid: crate::terrain_grid::HeightGrid) -> App {
     booted_driving_grid_dealing(grid, None)
 }
 
@@ -269,7 +239,7 @@ pub(crate) fn booted_driving_grid(grid: crate::terrain_grid::HeightGrid) -> Boot
 pub(crate) fn booted_driving_grid_dealing(
     grid: crate::terrain_grid::HeightGrid,
     lineup: Option<Lineup>,
-) -> BootedSim {
+) -> App {
     let extent = grid.extent();
     // Synthetic samples are already world metres and can extend beyond the decode interval.
     // The fixture's containment boundary must enclose the entire supplied surface.
@@ -293,11 +263,7 @@ fn booted_sim_on_map(
     world: Option<crate::terrain_grid::HeightGrid>,
     manifest: Option<crate::map::MapManifest>,
     lineup: Option<Lineup>,
-) -> BootedSim {
-    let lease = BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-
+) -> App {
     let mut app = headless_app_on(world);
     if let Some(manifest) = manifest {
         app.insert_resource(manifest);
@@ -366,13 +332,13 @@ fn booted_sim_on_map(
         "a spawned Tank lacks command or drive state"
     );
 
-    BootedSim { app, _lease: lease }
+    app
 }
 
 /// [`booted_sim`] with the sim clock started and the tanks settled onto their tracks — the
 /// shared scaffolding for the shooting tests, which need a shipped tank's geometry (a synthetic plate
 /// cannot reproduce a muzzle that recoils behind its own mantlet).
-fn booted_sp_app() -> BootedSim {
+fn booted_sp_app() -> App {
     let mut sim = booted_sim();
     start_fixed_clock(&mut sim);
     for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(500)) {
@@ -611,12 +577,12 @@ fn the_server_round_gate_catches_dressing_after_birth() {
 
 /// [`booted_sim`] on the vehicle's declared transmission, clock started, tracks grounded and
 /// settled. Returns the sim and the controlled tank.
-fn booted_offline_sim() -> (BootedSim, Entity) {
+fn booted_offline_sim() -> (App, Entity) {
     grounded(booted_sim())
 }
 
 /// `app` with its clock running and its tanks settled on their belts, and the driven tank.
-fn grounded(mut app: BootedSim) -> (BootedSim, Entity) {
+fn grounded(mut app: App) -> (App, Entity) {
     start_fixed_clock(&mut app);
     let mut grounded = 0;
     for _ in 0..crate::sim_tick::seconds(5) {
@@ -652,7 +618,7 @@ fn rest_height(world: &World, tank: Entity) -> f32 {
     kind_of(world, tank).running_gear().geometry().hull_rest_y
 }
 
-fn fresh_tank_transmission(app: &BootedSim, tank: Entity) -> crate::track::sim::TankTransmission {
+fn fresh_tank_transmission(app: &App, tank: Entity) -> crate::track::sim::TankTransmission {
     let params = kind_of(app.world(), tank).drivetrain().trans();
     crate::track::sim::TankTransmission::from_spec(params)
 }
@@ -1037,7 +1003,7 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
 /// rest in first or `rolling` in its top gear at that gear's governed speed. Returns the ticks its
 /// own governed speed takes to cross that ground: no tank leaves the plane in them, and on lossless
 /// ground each reaches that speed.
-fn flat_run(app: &mut BootedSim, tank: Entity, rolling: bool) -> usize {
+fn flat_run(app: &mut App, tank: Entity, rolling: bool) -> usize {
     // Fixture: the run's ends, and room past the far one for a crank above its governor (m).
     const START: f32 = 20.0;
     const RUN_OUT: f32 = 60.0;
@@ -2615,7 +2581,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
     // The largest distance of a loaded contact from the face's plane through the foot. A contact
     // on the slab, or a station buried in it, lies off that plane by up to the envelope's length
     // times sin 20°; zero says every station presses the face.
-    let off_face = |app: &BootedSim| {
+    let off_face = |app: &App| {
         let contacts = &app
             .world()
             .get::<crate::track::sim::TrackContacts>(tank)
@@ -2820,14 +2786,8 @@ const SANDBOX_BOOT_FRAMES: usize = 8;
 ///
 /// The clock is the fixed-tick one (one exact fixed loop per update), so `FixedUpdate` — physics,
 /// the belt field, the weapon-shaped systems — is exercised too, not just `Update`.
-///
-/// Serialized against every other full-app fixture by [`BOOT_LEASE`]: the suite's rule is that full
-/// apps take turns.
 #[cfg(feature = "dev_ui")]
-fn boot_sandbox_headless(root: fn(&mut App)) -> (App, MutexGuard<'static, ()>) {
-    let lease = BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+fn boot_sandbox_headless(root: fn(&mut App)) -> App {
     let mut app = headless_shell();
     app.add_plugins(root);
     finish_plugins(&mut app);
@@ -2835,7 +2795,7 @@ fn boot_sandbox_headless(root: fn(&mut App)) -> (App, MutexGuard<'static, ()>) {
     for _ in 0..SANDBOX_BOOT_FRAMES {
         app.update();
     }
-    (app, lease)
+    app
 }
 
 /// Every string a `Text` node shows this frame — its own `Visibility` and every ancestor's other
@@ -2869,7 +2829,7 @@ fn shown_text(app: &mut App) -> Vec<String> {
 #[cfg(feature = "dev_ui")]
 #[test]
 fn armor_sandbox_boots_headless() {
-    let (mut app, _lease) = boot_sandbox_headless(crate::sandbox::plugin);
+    let mut app = boot_sandbox_headless(crate::sandbox::plugin);
 
     let mut targets = app.world_mut().query_filtered::<Entity, With<Tank>>();
     assert_eq!(
@@ -2992,7 +2952,7 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
     use crate::damage_cam::delivery::ShotExplanations;
     use crate::damage_cam::wire::Audience;
 
-    let (mut app, _lease) = boot_sandbox_headless(crate::sandbox::plugin);
+    let mut app = boot_sandbox_headless(crate::sandbox::plugin);
     app.world_mut().spawn(bevy::window::CursorOptions {
         grab_mode: bevy::window::CursorGrabMode::Locked,
         ..default()
@@ -3074,7 +3034,7 @@ fn a_target_shot_before_its_view_lands_still_shows_it() {
         }
     }
 
-    let (mut app, _lease) = boot_sandbox_headless(|app| {
+    let mut app = boot_sandbox_headless(|app| {
         // The x-ray draws for a camera with a window to fill.
         let window = Window {
             visible: false,

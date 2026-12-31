@@ -163,9 +163,6 @@ fn players_who_join_reach_the_match_over_real_udp() {
     use lightyear::prelude::server::{ServerPlugins, ServerUdpIo, Start};
 
     let _udp = test_harness::lock_real_udp_test();
-    let _boot = crate::headless_test::BOOT_LEASE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let port = test_harness::free_port();
     let mut server_app = App::new();
     server_app

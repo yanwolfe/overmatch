@@ -15,18 +15,8 @@
 //! sprocket a shoe would be drawn a second time, and the material-free marker box that hangs under
 //! one white.
 //!
-//! # The shoes' LOOK is authored, not coded
-//!
-//! The listed shoes wear one glTF material, so a belt is one draw. On the shipped tanks it is a
-//! tiling worn-steel set of MEASURED three maps (albedo, normal, and a packed metalness/roughness)
-//! at MEASURED 512² each, with no `metallicFactor` authored so the glTF default of MEASURED 1.0
-//! leaves the packed map in charge. The tiling is baked into the UV COORDINATES in the blend, and
-//! that part is load-bearing: `bevy_gltf` 0.20.1 honours `KHR_texture_transform` only on
-//! `base_color_texture` (bevy #15310), so a Blender Mapping node would tile the albedo and leave the
-//! other two at DERIVED 1× (the transform is simply dropped, so those maps keep the authored UVs) —
-//! visibly wrong, and awkward to diagnose. Scaling the UVs themselves keeps every map in step and
-//! needs no extension at all. This module therefore reads a material and never builds one;
-//! re-texturing the track is a blend edit plus a re-export.
+//! All wear the visual of the substance the sheet says the track is of ([`ShoeFinish`]), as every other part
+//! wears its own: a belt draws nothing of the model's own material.
 //!
 //! # Scale contract
 //!
@@ -96,7 +86,7 @@
 //! The shoes are the largest pool of repeated geometry a tank owns: a shoe for every link of two
 //! belts, times the thirty tanks of a 15v15 frame. The plainer shoes are the far shapes the tank's
 //! `.blend` declares, put into its view glb by `scripts/tank/build.py` as rung mesh records and
-//! certified in its `<id>.lod.json`: same mesh-local frame, same material, same vertex layout. A
+//! certified in its `<id>.lod.json`, in the same mesh-local frame. A
 //! belt draws one integer RUNG for all its shoes ([`TrackShoes`]), and that rung is a [`Mesh3d`]
 //! HANDLE — the rung's shoes repeated along the belt ([`super::belt_draw::BeltMeshes`]) — and
 //! nothing else about the belt.
@@ -131,13 +121,6 @@
 //! the near half of every belt coarser than its certified distance, which is the one thing the
 //! ladder may not do.
 //!
-//! Sharing the material has one obligation the assets do not discharge: a track's material may be
-//! NORMAL-MAPPED, and bevy's PBR shader drops normal mapping — silently — on a mesh with no
-//! `ATTRIBUTE_TANGENT`. The reduced primitives carry no material of their own, which is exactly the
-//! case `bevy_gltf` does NOT auto-generate tangents for, so the build bakes them into each rung and
-//! [`Shoe::level`] refuses a file whose rung has none. Otherwise a swap would change the LIGHTING
-//! as well as the silhouette, and the certified deviations bound the silhouette alone.
-//!
 //! A mesh handle cannot differ per view (ADR-0035): both LOD ladders select for the declared
 //! [`PlayerView`]. Counting cameras cannot determine whose view a rung serves.
 //!
@@ -159,10 +142,14 @@ use bevy::world_serialization::{WorldAsset, WorldInstanceReady};
 use crate::geometry_lod::{Chains, DrivenTank, ResolvedChain, certificate};
 use crate::kind::{Kind, Look};
 use crate::spec::ShoeSpec;
+use crate::tank_surface::VisualLibrary;
+use crate::tank_surface::shoe::ShoeFinish;
 use crate::view::{PlayerView, ViewError, ViewProfile};
 
+use super::belt_draw::{Triangles, rung_shoes};
 use super::contact::forces::{material_link, phase_decompose};
 use super::rig_geom::RigGeom;
+use super::shoe_rub::Rub;
 use super::side::{PerSide, Side};
 
 /// Mounted once per binary by the game's `view_plugin` or the sandbox's `link_view` adapter.
@@ -196,15 +183,16 @@ pub(crate) fn plugin(app: &mut App) {
 // ---------------------------------------------------------------------------------------------
 
 /// The shoes one kind's belts repeat, read once off its view glb: material link `m` wears shoe
-/// `m mod n` of the `n` its sheet lists. They share one material and, on each side, one frame.
+/// `m mod n` of the `n` its sheet lists. They share one finish and, on each side, one frame.
 ///
 /// A belt draws one integer RUNG. At rung `r` a shoe draws its own level `r`, or its chain's last
 /// where the chain ends sooner; a shoe with no chain has its authored level alone.
 pub(crate) struct TrackShoes {
     /// In list order, never empty. A shoe that comes round again shares its first entry's meshes.
     shoes: Vec<Shoe>,
-    /// The one material the listed primitives wear; retexture by re-exporting the blend.
-    material: Handle<StandardMaterial>,
+    finish: ShoeFinish,
+    /// Where they are rubbed bright.
+    rub: Rub,
     /// Per side: mesh space → the canonical pin frame.
     frame: PerSide<LinkFrame>,
 }
@@ -252,17 +240,14 @@ impl TrackShoes {
         let mut shoes: Vec<Shoe> = Vec::with_capacity(listed.len());
         for shoe in listed {
             let again = shoes.iter().find(|read| read.node == shoe.node).cloned();
-            shoes.push(again.unwrap_or_else(|| {
-                Shoe::of(&kind.id().tank, &shoe.node, source(shoe), chains, meshes)
-            }));
+            shoes.push(again.unwrap_or_else(|| Shoe::of(&shoe.node, source(shoe), chains, meshes)));
         }
-        // A primitive names its glTF material alone; the scene holds the material Bevy made of it.
         let first = source(&listed[0]);
-        let mut worn = (scene.world)
-            .try_query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &Transform)>()
-            .expect("a view glb's scene draws meshes in its materials");
-        let (_, material, turn) = (worn.iter(&scene.world))
-            .find(|(mesh, ..)| mesh.0 == *first)
+        let mut drawn = (scene.world)
+            .try_query::<(&Mesh3d, &Transform)>()
+            .expect("a view glb's scene draws meshes");
+        let (_, turn) = (drawn.iter(&scene.world))
+            .find(|(mesh, _)| mesh.0 == *first)
             .expect("the scene draws its shoe nodes' primitives");
         // A loader that turns a file's vertices turns each mesh's entity back; a belt places the
         // vertices alone.
@@ -276,10 +261,22 @@ impl TrackShoes {
         let gear = kind.running_gear().geometry();
         let shoes = Self {
             shoes,
-            material: material.0.clone(),
+            rub: Rub {
+                outer: gear.model.pin_to_outer,
+                inner: gear.model.pin_to_inner,
+                depth: crate::tank_surface::rubbed_to_m(),
+            },
+            finish: ShoeFinish::of(kind, &VisualLibrary::shipped()),
             frame: shoe_frames(gear),
         };
         super::belt_draw::certify(&shoes, gear.link_count, meshes);
+        // The left shoes are their mirrors.
+        let authored: Vec<_> = rung_shoes(&shoes, 0, Side::Right, meshes)
+            .into_iter()
+            .map(|shoe| Triangles::of(shoe).expect("certified above"))
+            .collect();
+        (shoes.rub.check(&authored, &shoes.frame(Side::Right)))
+            .unwrap_or_else(|why| panic!("{:?}: {why}", shoes.file()));
         shoes
     }
 
@@ -370,17 +367,20 @@ impl TrackShoes {
         *self.frame.get(side)
     }
 
-    pub(crate) fn material(&self) -> &Handle<StandardMaterial> {
-        &self.material
+    /// Where the shoes are rubbed bright.
+    pub(crate) fn rub(&self) -> &Rub {
+        &self.rub
     }
 
-    /// Fixture shoes, each its node's name and its levels (the authored one first), in `material`,
-    /// with identity frames and no chains.
+    /// What every shoe of the track is drawn in.
+    pub(crate) fn finish(&self) -> &ShoeFinish {
+        &self.finish
+    }
+
+    /// Fixture shoes, each its node's name and its levels (the authored one first), with identity
+    /// frames and no chains.
     #[cfg(test)]
-    pub(crate) fn fixture(
-        shoes: Vec<(&str, Vec<PerSide<Handle<Mesh>>>)>,
-        material: Handle<StandardMaterial>,
-    ) -> Self {
+    pub(crate) fn fixture(shoes: Vec<(&str, Vec<PerSide<Handle<Mesh>>>)>) -> Self {
         let shoe = |(node, levels): (&str, _)| Shoe {
             node: node.to_owned(),
             levels,
@@ -388,8 +388,18 @@ impl TrackShoes {
         };
         Self {
             shoes: shoes.into_iter().map(shoe).collect(),
-            material,
+            rub: Rub::FIXTURE,
+            finish: ShoeFinish::default(),
             frame: PerSide::default(),
+        }
+    }
+
+    /// These shoes with their pins at `[start, end]` in their meshes.
+    #[cfg(test)]
+    pub(crate) fn pinned(self, [start, end]: [Vec3; 2]) -> Self {
+        Self {
+            frame: frames(start, end, 0.0),
+            ..self
         }
     }
 }
@@ -400,48 +410,24 @@ pub(crate) fn worn_by(link: usize, listed: usize) -> usize {
 }
 
 impl Shoe {
-    /// The shoe on node `node` of tank `id`, whose authored mesh is `source`.
-    fn of(
-        id: &str,
-        node: &str,
-        source: &Handle<Mesh>,
-        chains: &Chains,
-        meshes: &mut Assets<Mesh>,
-    ) -> Self {
+    /// The shoe on node `node`, whose authored mesh is `source`: each level as the file holds it, and its
+    /// baked left mirror.
+    fn of(node: &str, source: &Handle<Mesh>, chains: &Chains, meshes: &mut Assets<Mesh>) -> Self {
         // Joined by mesh asset, as every drawn part's chain is, so no name can put another part's
         // rungs on the belt.
         let chain = chains.of_mesh(source.id()).cloned();
         let rungs = chain.iter().flat_map(|chain| chain.rungs());
-        let levels = (std::iter::once(source).chain(rungs).enumerate())
-            .map(|(rung, right)| Self::level(id, node, rung, right, meshes))
+        let levels = (std::iter::once(source).chain(rungs))
+            .map(|right| {
+                let left = mirrored_mesh(meshes.get(right).expect(LOADED));
+                PerSide::new(meshes.add(left), right.clone())
+            })
             .collect();
         Self {
             node: node.to_owned(),
             levels,
             chain,
         }
-    }
-
-    /// Level `rung` of the shoe on node `node` of tank `id`: its mesh `right` as the file holds it,
-    /// and the baked left mirror. A reduced one is refused without tangents (module doc).
-    fn level(
-        id: &str,
-        node: &str,
-        rung: usize,
-        right: &Handle<Mesh>,
-        meshes: &mut Assets<Mesh>,
-    ) -> PerSide<Handle<Mesh>> {
-        let shoe = meshes.get(right).expect(LOADED);
-        if rung > 0 && !shoe.contains_attribute(Mesh::ATTRIBUTE_TANGENT) {
-            panic!(
-                "{:?}: rung {rung} of shoe `{node}` has no tangents, and a normal-mapped track would \
-                 light it flat; rebuild the file, which bakes them, with {}",
-                right.path(),
-                certificate::rebuild_command(id),
-            );
-        }
-        let left = mirrored_mesh(shoe);
-        PerSide::new(meshes.add(left), right.clone())
     }
 
     /// Its coarsest level.
@@ -747,8 +733,7 @@ pub(crate) fn view_document(path: &str) -> gltf::Document {
 }
 
 /// Refuse the view file at asset path `path` whose nodes for `shoes`, the sheet's list, cannot be
-/// one belt: each must draw one triangle-list primitive, and they become one mesh in one draw, so
-/// they must wear one material and carry one set of vertex attributes. What the sim file shows of
+/// one belt: each must draw one triangle-list primitive. What the sim file shows of
 /// the same nodes (their pins, places and scale) is checked there ([`super::marker_model`], the
 /// bake), and what only a loaded mesh shows by [`TrackShoes::of`].
 pub(crate) fn verify_shoes(document: &gltf::Document, path: &str, shoes: &[ShoeSpec]) {
@@ -762,7 +747,6 @@ pub(crate) fn verify_shoes(document: &gltf::Document, path: &str, shoes: &[ShoeS
         }
         stack.extend(node.children());
     }
-    let mut first: Option<(usize, Vec<String>)> = None;
     for (index, shoe) in shoes.iter().enumerate() {
         let node = shoe.node.as_str();
         let refuse =
@@ -779,26 +763,6 @@ pub(crate) fn verify_shoes(document: &gltf::Document, path: &str, shoes: &[ShoeS
         };
         if primitive.mode() != gltf::mesh::Mode::Triangles {
             refuse("is no triangle list; triangulate it before export".into());
-        }
-        let Some(material) = primitive.material().index() else {
-            refuse("has no material; assign the track's".into())
-        };
-        let mut attributes: Vec<String> = (primitive.attributes())
-            .map(|(semantic, _)| semantic.to_string())
-            .collect();
-        attributes.sort();
-        let (shared, carried) = first.get_or_insert_with(|| (material, attributes.clone()));
-        if material != *shared {
-            refuse(format!(
-                "wears glTF material {material}, and track.shoes[0] material {shared}; a belt is one \
-                 draw, so assign every listed shoe the same material"
-            ));
-        }
-        if attributes != *carried {
-            refuse(format!(
-                "carries the vertex attributes {attributes:?}, and track.shoes[0] {carried:?}; a belt \
-                 is one mesh, so export every listed shoe with the same ones"
-            ));
         }
     }
 }
@@ -909,7 +873,8 @@ fn link_transform(frame: &LinkFrame, lateral_x: f32, a: Vec2, b: Vec2) -> Transf
     }
 }
 
-/// The genuine mirror of a mesh across x: positions and normals negated, triangle winding reversed.
+/// The genuine mirror of a mesh across x: positions and normals negated, triangle winding reversed. What
+/// else it carries stays the source's, and no belt draws it.
 ///
 /// Both halves are load-bearing. Negating x alone leaves every triangle wound backwards (a
 /// reflection reverses orientation), so backface culling would eat the shoe and lighting would read
@@ -929,17 +894,6 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
             for v in values.iter_mut() {
                 v[0] = -v[0];
             }
-        }
-    }
-    // Reflection `M = diag(-1, 1, 1)` preserves UVs, so `T = dP/du` becomes `T' = M T`.
-    // For `B = (N × T) w`, `M a × M b = −M (a × b)` implies `w' = −w` to get `B' = M B`.
-    // Missing that sign lights left-track normal-map details from the opposite side.
-    if let Some(VertexAttributeValues::Float32x4(values)) =
-        mesh.attribute_mut(Mesh::ATTRIBUTE_TANGENT)
-    {
-        for v in values.iter_mut() {
-            v[0] = -v[0];
-            v[3] = -v[3];
         }
     }
     match mesh.indices_mut() {
@@ -1133,7 +1087,7 @@ pub(crate) mod tests {
             landed
         };
         let shoes = ["Plain", "Horned"].map(|node| (node, vec![PerSide::default()]));
-        let shoes = TrackShoes::fixture(shoes.into(), Handle::default());
+        let shoes = TrackShoes::fixture(shoes.into());
         let expected = |tank: bool| {
             [
                 ("Horned", false, tank),
@@ -1150,12 +1104,12 @@ pub(crate) mod tests {
 
     /// The loading screen relies on it to refuse, naming the file, the field and the node, a view
     /// file whose listed shoes cannot be one mesh in one draw: found in the draw, each would be a torn
-    /// or a wrongly lit track. A shoe that comes round again is one shoe, listed twice.
+    /// track. A shoe that comes round again is one shoe, listed twice.
     #[test]
     fn the_view_file_gate_names_the_shoe_it_refuses() {
         let listed = ["Plain", "Horned", "Plain"].map(ShoeSpec::fixture);
         let primitive = serde_json::json!({
-            "attributes": {"POSITION": 0, "NORMAL": 0}, "material": 1
+            "attributes": {"POSITION": 0, "NORMAL": 0}
         });
         let sound = serde_json::json!({
             "asset": {"version": "2.0"},
@@ -1170,7 +1124,6 @@ pub(crate) mod tests {
             "bufferViews": [{"buffer": 0, "byteLength": 36}],
             "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
                 "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}],
-            "materials": [{}, {}],
             "meshes": [{"primitives": [primitive]}, {"primitives": [primitive]}]
         });
         let verify = |json: &serde_json::Value| {
@@ -1181,7 +1134,7 @@ pub(crate) mod tests {
         assert_eq!(verify(&sound), Ok(()));
 
         type Break = fn(&mut serde_json::Value);
-        let breaks: [(&str, Break); 6] = [
+        let breaks: [(&str, Break); 3] = [
             ("draws no mesh", |json| {
                 json["nodes"][2]["name"] = "Other".into()
             }),
@@ -1191,16 +1144,6 @@ pub(crate) mod tests {
             }),
             ("no triangle list", |json| {
                 json["meshes"][1]["primitives"][0]["mode"] = 1.into();
-            }),
-            ("no material", |json| {
-                let primitive = json["meshes"][1]["primitives"][0].as_object_mut();
-                primitive.unwrap().remove("material");
-            }),
-            ("glTF material 0", |json| {
-                json["meshes"][1]["primitives"][0]["material"] = 0.into();
-            }),
-            ("vertex attributes", |json| {
-                json["meshes"][1]["primitives"][0]["attributes"]["TANGENT"] = 0.into();
             }),
         ];
         for (why, spoil) in breaks {
@@ -1265,7 +1208,8 @@ pub(crate) mod tests {
         };
         TrackShoes {
             shoes: chains.into_iter().map(shoe).collect(),
-            material: Handle::default(),
+            rub: Rub::FIXTURE,
+            finish: ShoeFinish::default(),
             frame: fixture_frames(),
         }
     }
@@ -2057,365 +2001,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// A flat quad in the xy plane with a plain UV mapping, indexed as two triangles — the smallest
-    /// thing mikktspace will produce a well-defined tangent frame for.
-    fn tangent_fixture() -> Mesh {
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::default(),
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_POSITION,
-            vec![
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [1.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0],
-            ],
-        );
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4]);
-        // v runs DOWN the quad (the glTF convention), so the bitangent is genuinely independent of
-        // the tangent's sign and `w` is not free to be either.
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_UV_0,
-            vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
-        );
-        mesh.insert_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
-        mesh
-    }
-
-    /// The tangent's HANDEDNESS across the mirror, per vertex, as the identity it is claimed to be:
-    /// the reflected bitangent must equal the reflection of the bitangent. `B = (N × T) w` and a
-    /// determinant-(−1) map obeys `M a × M b = −M (a × b)`, so negating `T.x` alone would leave the
-    /// left track's bitangents pointing the wrong way and every normal-mapped detail lit from the
-    /// wrong side — a bug with no silhouette and no error message.
-    #[test]
-    fn the_mirror_reflects_the_tangent_frame_and_not_just_the_tangent() {
-        let mut source = tangent_fixture();
-        source
-            .generate_tangents()
-            .expect("the fixture quad has positions, normals, UVs and indices");
-        let mirrored = mirrored_mesh(&source);
-
-        let frame = |mesh: &Mesh| {
-            let Some(VertexAttributeValues::Float32x3(n)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-            else {
-                panic!("normals")
-            };
-            let Some(VertexAttributeValues::Float32x4(t)) = mesh.attribute(Mesh::ATTRIBUTE_TANGENT)
-            else {
-                panic!("tangents survive the mirror")
-            };
-            (n.clone(), t.clone())
-        };
-        let (source_n, source_t) = frame(&source);
-        let (mirror_n, mirror_t) = frame(&mirrored);
-
-        let reflect = Vec3::new(-1.0, 1.0, 1.0);
-        for v in 0..source_t.len() {
-            let tangent = |t: &[f32; 4]| Vec3::new(t[0], t[1], t[2]);
-            let bitangent = |n: &[f32; 3], t: &[f32; 4]| Vec3::from(*n).cross(tangent(t)) * t[3];
-            assert!(
-                tangent(&source_t[v]).length() > 0.9,
-                "vertex {v} has no usable tangent to mirror",
-            );
-            assert!(
-                (tangent(&mirror_t[v]) - reflect * tangent(&source_t[v])).length() < 1e-5,
-                "vertex {v}: the tangent is not the reflected tangent",
-            );
-            let want = reflect * bitangent(&source_n[v], &source_t[v]);
-            let got = bitangent(&mirror_n[v], &mirror_t[v]);
-            assert!(
-                (got - want).length() < 1e-5,
-                "vertex {v}: the mirrored bitangent is {got}, but the reflection of the source's \
-                 is {want} — the handedness `w` did not follow the reflection",
-            );
-        }
-    }
-
-    /// A rung wears the track's material and brings none of its own, so the loader gives it no
-    /// tangents: a file whose rung lacks them is refused at load, naming the shoe, the rung and the
-    /// rebuild. The authored shoe's are the loader's to make. Mutant: a rung accepted without them,
-    /// which lights the belt flat past its switch.
-    #[test]
-    fn a_rung_without_tangents_is_refused() {
-        let mut meshes = Assets::<Mesh>::default();
-        let bare = meshes.add(tangent_fixture());
-        let mut level = |rung| {
-            let read = || Shoe::level("fixture", "Plain", rung, &bare, &mut meshes);
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
-        };
-        assert!(level(0).is_ok());
-        let refusal = level(1).expect_err("a rung without tangents");
-        let refusal = refusal.downcast::<String>().expect("a formatted refusal");
-        for named in ["rung 1", "`Plain`", "build.py build assets/fixture/"] {
-            assert!(refusal.contains(named), "{refusal}");
-        }
-    }
-
-    /// The chain of every reduced shoe the shipped tanks list, with its tank. A shoe with no chain is
-    /// drawn as authored and has no reduction to read.
-    fn shipped_shoe_chains() -> Vec<(&'static str, Chain)> {
-        use crate::geometry_lod::certificate::TrioMember;
-        let mut reduced = Vec::new();
-        for kind in crate::kind::shipped_kinds() {
-            let tank = kind.id().tank.as_str();
-            let certificate = certificate::load(&crate::assets::asset_root(), tank);
-            let file = crate::kind::folder_file(tank, TrioMember::View.suffix());
-            let document = view_document(&file);
-            let listed = kind.sheet().track.shoes.iter();
-            let nodes: std::collections::BTreeSet<_> = listed.map(|shoe| &shoe.node).collect();
-            for node in nodes {
-                let mesh = (document.nodes())
-                    .find(|held| held.name() == Some(node.as_str()))
-                    .and_then(|held| held.mesh()?.name())
-                    .expect("a shipped shoe's node holds a named mesh");
-                let key = crate::geometry_lod::chain_key(mesh, 0);
-                if let Some(chain) = certificate.chains.get(&key) {
-                    reduced.push((tank, chain.clone()));
-                }
-            }
-        }
-        reduced
-    }
-
-    /// The attributes of a shipped rung, unchanged, as the belt draws it on the right.
-    /// `scripts/tank/far_shapes.py` exports TANGENT and the certificate says nothing of tangents, so
-    /// this is the guard on their values. No material: keep
-    /// bevy_gltf from generating tangents (its mikktspace can default them on real geometry) and
-    /// share the authored shoe's material at every rung.
-    fn shipped_reduced_shoe(id: &str, glb: &str) -> Mesh {
-        use crate::geometry_lod::certificate::{TrioMember, member_path};
-        let path = member_path(&crate::assets::asset_root(), id, TrioMember::View);
-        let gltf::Gltf { document, mut blob } =
-            gltf::Gltf::open(&path).unwrap_or_else(|e| panic!("{glb} must open: {e}"));
-        let buffers = [blob.take().expect("the glb carries its binary chunk")];
-        let primitive = document
-            .meshes()
-            .find(|mesh| mesh.name() == Some(glb))
-            .unwrap_or_else(|| panic!("the view glb holds the rung record `{glb}`"))
-            .primitives()
-            .next()
-            .unwrap_or_else(|| panic!("{glb}'s mesh carries one primitive"));
-        assert!(
-            primitive.get(&gltf::Semantic::Tangents).is_some(),
-            "{glb}'s primitive ships NO TANGENT - the build stopped baking them, and the load \
-             refuses the file",
-        );
-        assert!(
-            primitive.material().index().is_none(),
-            "{glb}'s primitive now carries a material - bevy_gltf may generate its tangents",
-        );
-
-        let reader = primitive.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
-        let mut shoe = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::default(),
-        );
-        shoe.insert_attribute(
-            Mesh::ATTRIBUTE_POSITION,
-            reader
-                .read_positions()
-                .unwrap_or_else(|| panic!("{glb} carries positions"))
-                .collect::<Vec<_>>(),
-        );
-        shoe.insert_attribute(
-            Mesh::ATTRIBUTE_NORMAL,
-            reader
-                .read_normals()
-                .unwrap_or_else(|| panic!("{glb} carries normals"))
-                .collect::<Vec<_>>(),
-        );
-        shoe.insert_attribute(
-            Mesh::ATTRIBUTE_UV_0,
-            reader
-                .read_tex_coords(0)
-                .unwrap_or_else(|| panic!("{glb} carries TEXCOORD_0"))
-                .into_f32()
-                .collect::<Vec<_>>(),
-        );
-        shoe.insert_attribute(
-            Mesh::ATTRIBUTE_TANGENT,
-            reader
-                .read_tangents()
-                .unwrap_or_else(|| panic!("{glb} carries TANGENT"))
-                .collect::<Vec<_>>(),
-        );
-        shoe.insert_indices(Indices::U32(
-            reader
-                .read_indices()
-                .unwrap_or_else(|| panic!("{glb} is indexed"))
-                .into_u32()
-                .collect(),
-        ));
-        shoe
-    }
-
-    /// A bound mesh's tangents, positions and indices — the three attributes the gates below charge
-    /// against each other. Panics rather than returns, because every one of them is a bind-time
-    /// invariant, not a case to handle.
-    fn bound_attributes(mesh: &Mesh, what: &str) -> (Vec<[f32; 4]>, Vec<Vec3>, Vec<u32>) {
-        let Some(VertexAttributeValues::Float32x4(tangents)) =
-            mesh.attribute(Mesh::ATTRIBUTE_TANGENT)
-        else {
-            panic!(
-                "{what} has no tangents - it renders under the track's normal-mapped material and \
-                 would light flat",
-            )
-        };
-        let Some(VertexAttributeValues::Float32x3(positions)) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            panic!("positions survive the bind ({what})")
-        };
-        let Some(Indices::U32(indices)) = mesh.indices() else {
-            panic!("the bound mesh is indexed ({what})")
-        };
-        (
-            tangents.clone(),
-            positions.iter().copied().map(Vec3::from).collect(),
-            indices.clone(),
-        )
-    }
-
-    /// NO SHIPPED SHOE CARRIES A DEFAULTED TANGENT — the standing gate on what the glbs actually
-    /// hold, and on the fact that bevy generates none of it.
-    ///
-    /// # Why a zeroed tangent is a defect and not a gap
-    ///
-    /// mikktspace hands back NO tangent frame for a vertex it cannot solve, and `bevy_mesh`'s
-    /// `set_tangent` writes its default — `[0, 0, 0, 1]` — in that case, which the shader treats as
-    /// a valid frame and lights garbage from. So "the attribute exists" is not the assertion. A
-    /// sliver leaves such a vertex, and it lights a streak of wrong normal under the track's
-    /// normal-mapped material with no silhouette change and no error message anywhere: on a 50 mm
-    /// triangle it drew 16 pixels wide at the 55.9 m that shoe switched at (MEASURED).
-    ///
-    /// The belt draws the shipped mesh on the right and its analytic reflection on the left
-    /// ([`Shoe::level`]), so both are surveyed. No defaulted tangent is allowed, even below a pixel:
-    /// the pixel size is reported to explain visibility, never to decide admission.
-    ///
-    /// Source-data numeric checks cannot certify a solver: survey the shipped bytes.
-    ///
-    /// If this ever goes red again the FIX IS AN ASSET, not a number.
-    /// If it has to be parked, park it as `#[ignore = "..."]` naming what it waits on — never by
-    /// widening a budget.
-    #[test]
-    fn no_shipped_shoe_carries_a_defaulted_tangent() {
-        // EVERY level is surveyed before anything is asserted, and the whole survey is the failure
-        // message. A test that panicked on the first bad level would report one row of a ladder
-        // whose other rows are the evidence for what is actually wrong with it.
-        let mut report = String::new();
-        let mut failed = false;
-
-        let shipped = shipped_shoe_chains();
-        assert!(
-            !shipped.is_empty(),
-            "no shipped shoe is reduced: this surveys nothing"
-        );
-        let levels = (shipped.iter())
-            .flat_map(|shoe| (0..shoe.1.rungs.len()).map(move |index| (shoe, index)));
-        for ((id, chain), index) in levels {
-            let name = chain.rungs[index].mesh.as_str();
-            let glb = &format!("{id} {name}");
-            let from_m = chain.switches(ViewProfile::corpus())[index];
-            let shoe = shipped_reduced_shoe(id, name);
-            let bound = PerSide::new(mirrored_mesh(&shoe), shoe);
-            // What the pixel budget covers, in metres, at the distance this level takes over — the
-            // SAME exact projection `ViewProfile::switch_distance_m` inverts, less the bounding
-            // radius slack it adds (the conservative direction here: a smaller pixel to clear).
-            let view = ViewProfile::corpus();
-            let pixel_m = (from_m - chain.radius_m) * 2.0 * (view.facts.vfov_rad / 2.0).tan()
-                / view.facts.height_px
-                * view.budget_px;
-            let right = bound.get(Side::Right);
-            let Some(VertexAttributeValues::Float32x2(uvs)) = right.attribute(Mesh::ATTRIBUTE_UV_0)
-            else {
-                panic!("{glb} carries TEXCOORD_0")
-            };
-
-            for (side, mesh) in bound.iter() {
-                let what = format!("{side:?} {glb}");
-                let (tangents, positions, indices) = bound_attributes(mesh, &what);
-                assert_eq!(
-                    tangents.len(),
-                    positions.len(),
-                    "one tangent per vertex ({what})",
-                );
-                let usable = |v: u32| {
-                    let t = tangents[v as usize];
-                    Vec3::new(t[0], t[1], t[2]).length() > 0.5 && t[3].abs() > 0.5
-                };
-                let defaulted_verts = (0..tangents.len() as u32).filter(|&v| !usable(v)).count();
-                // The WORST offender, so a failure names the triangle to go and look at rather than
-                // whichever one the index order happened to reach first.
-                let mut worst: Option<(f32, [u32; 3])> = None;
-                let mut touching = 0usize;
-                let mut uv_degenerate = 0usize;
-                for tri in indices.as_chunks::<3>().0 {
-                    if tri.iter().all(|&v| usable(v)) {
-                        continue;
-                    }
-                    touching += 1;
-                    // Twice the signed area of the triangle's UV image: without one there is no
-                    // direction to solve a tangent for, which is the commonest cause.
-                    let uv = |i: usize| Vec2::from(uvs[tri[i] as usize]);
-                    let (a, b) = (uv(1) - uv(0), uv(2) - uv(0));
-                    if (a.x * b.y - a.y * b.x).abs() < 1e-12 {
-                        uv_degenerate += 1;
-                    }
-                    let p = |i: usize| positions[tri[i] as usize];
-                    let extent = [
-                        (p(1) - p(0)).length(),
-                        (p(2) - p(1)).length(),
-                        (p(0) - p(2)).length(),
-                    ]
-                    .into_iter()
-                    .fold(0.0_f32, f32::max);
-                    if worst.is_none_or(|(e, _)| extent > e) {
-                        worst = Some((extent, [tri[0], tri[1], tri[2]]));
-                    }
-                }
-                let Some((extent, tri)) = worst else {
-                    report.push_str(&format!("  LOD{} {what}: clean\n", index + 1));
-                    continue;
-                };
-                // The tangents themselves, for the worst triangle's bad vertices. `[0, 0, 0, 1]`
-                // exactly is `bevy_mesh`'s DEFAULT — mikktspace declined to solve the vertex.
-                // Anything else small is a fan whose contributions CANCELLED, which is a different
-                // asset defect with the same consequence in the shader, and only this line tells
-                // the two apart.
-                let bad: Vec<_> = tri
-                    .iter()
-                    .filter(|&&v| !usable(v))
-                    .map(|&v| (v, tangents[v as usize]))
-                    .collect();
-                // ANY defaulted tangent fails, not just a resolvable one — the levels are
-                // certified to have none. The extent is what the report explains it WITH.
-                failed = true;
-                report.push_str(&format!(
-                    "  LOD{level} {what}: {defaulted_verts} defaulted verts on {touching} triangles \
-                     ({uv_degenerate} of them without an area in UV); worst is \
-                     {tri:?} at {:.2} mm on its longest edge, and one {:.2} px budget at \
-                     the {from_m:.1} m this level takes over is {:.2} mm — {:.2} px of garbage \
-                     normal frame; bad tangents {bad:?}\n",
-                    extent * 1000.0,
-                    view.budget_px,
-                    pixel_m * 1000.0,
-                    extent / pixel_m,
-                    level = index + 1,
-                ));
-            }
-        }
-
-        assert!(
-            !failed,
-            "a SHIPPED shoe carries a defaulted tangent, under the track's normal-mapped \
-             material:\n{report}\nFIX THE ASSET (give the far shape's faces an area in UV, or drop \
-             the sliver, and build the tank again), never a budget here. The px figures are how \
-             visible it is, not the bar it has to clear: a level carries NONE.",
-        );
-    }
-
     /// STABLE LINK IDENTITY, the whole reason a shoe's identity rides the belt: driving one pitch
     /// forward must move each material link ONE station along the loop, so the record that held
     /// station `i` now holds station `i+1`, and a whole loop of travel brings it home. A fixed
@@ -2643,7 +2228,7 @@ pub(crate) mod tests {
     #[test]
     fn every_shipped_view_file_passes_its_gate() {
         use crate::geometry_lod::certificate::{TrioMember, load};
-        use crate::tank_surface::{Parts, VisualLibrary};
+        use crate::tank_surface::Parts;
         let library = VisualLibrary::shipped();
         for kind in crate::kind::shipped_kinds() {
             let tank = &kind.id().tank;
@@ -2652,6 +2237,7 @@ pub(crate) mod tests {
             verify_shoes(&document, &file, &kind.sheet().track.shoes);
             let certificate = load(&crate::assets::asset_root(), tank);
             Parts::of(&document, &file, &certificate, kind, &library);
+            ShoeFinish::of(kind, &library);
         }
     }
 }

@@ -51,7 +51,8 @@ local `pre-push` hook is the git-lfs upload and nothing else):
 cargo fmt --all --check                                                # job `fmt`
 cargo deny --locked check -W unmaintained                              # job `deny`
 cargo clippy --locked --workspace --all-targets --features dev_ui -- -D warnings   # `check (clippy)`
-cargo test --locked --workspace --features dev_ui -- --skip ballistics::field_casts::                # `check (tests)`
+cargo test --locked -p overmatch-tools --features overmatch/dev_ui     # `check (clippy)`
+cargo test --locked -p overmatch --features dev_ui                     # `check (tests)`
 ```
 
 The asset door is `.github/workflows/assets.yml`, under its own required context, `assets`.

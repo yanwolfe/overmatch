@@ -3,8 +3,9 @@
 
 import constants::MATERIAL_BIND_GROUP;
 
-// The plates, the rows, the entries and the edges of the kind's file, one after another.
-@group(MATERIAL_BIND_GROUP) @binding(109) var<storage, read> edge_table: array<vec4<u32>>;
+// The plates, the rows, the entries and the edges of the kind's file, one after another, and behind them its
+// cells and places (`tank_places.wesl`).
+@group(MATERIAL_BIND_GROUP) @binding(109) var<storage, read> kind_table: array<vec4<u32>>;
 
 // Where one primitive's part of the table lies.
 struct Edges {
@@ -33,14 +34,14 @@ struct Plate {
 // A triangle's row: its first entry and how many more, and its plate.
 fn row_of(part: Edges, triangle: u32) -> vec2<u32> {
     let row = part.row + triangle;
-    let two = edge_table[row >> 1u];
+    let two = kind_table[row >> 1u];
     return select(two.xy, two.zw, (row & 1u) == 1u);
 }
 
 // The plate a triangle's `row` names. The table measures it from the origin of the mesh, which lies `foot`
 // over that of the frame its heights are asked in.
 fn plate_of(row: vec2<u32>, foot: f32) -> Plate {
-    let plate = bitcast<vec4<f32>>(edge_table[row.y]);
+    let plate = bitcast<vec4<f32>>(kind_table[row.y]);
     return Plate(plate.x + foot, plate.y + foot, plate.z, plate.w);
 }
 
@@ -61,10 +62,10 @@ fn to_edge(part: Edges, row: vec2<u32>, at: vec3<f32>) -> f32 {
     for (var entry = first; entry < first + (list >> 24u); entry++) {
         if entry >> 3u != read {
             read = entry >> 3u;
-            eight = edge_table[read];
+            eight = kind_table[read];
         }
         let two = eight[(entry >> 1u) & 3u];
-        let edge = edge_table[part.edge + ((two >> (16u * (entry & 1u))) & 0xffffu)];
+        let edge = kind_table[part.edge + ((two >> (16u * (entry & 1u))) & 0xffffu)];
         let start = vec3<f32>(vec3(edge.x & 0xffffu, edge.x >> 16u, edge.y & 0xffffu)) * part.step;
         let end = vec3<f32>(vec3(edge.y >> 16u, edge.z & 0xffffu, edge.z >> 16u)) * part.step;
         let along = end - start;

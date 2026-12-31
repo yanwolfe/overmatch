@@ -28,7 +28,7 @@ listed at the end. Labels: **MEASURED**, **DERIVED**, **ASSUMED**, **CLAIMED**. 
   3. paint: one colour and a sheen;
   4. camouflage: one shared pattern plus a palette;
   5. markings: the number on the turret;
-  6. weather, wear and dirt, in this order.
+  6. weather, wear, dirt and what is kept bright, in this order.
 
   Everything above the visual is data. Blender sets only the materials and, later, an unwrap.
 - **Era-agnostic.** The library and the material list serve any era and any tank. The Tiger is the
@@ -78,7 +78,7 @@ The two interior rows take paint because their visual does. Nothing draws them t
 so the livery reaches them only in principle. If an interior ever shows (a launched turret's open
 ring), the honest fix is an interior livery, not a second copy of a visual.
 
-**Cast Mild is worn by no mesh yet, Track Steel by spare shoes and the tracks a round meets.** Each carries its handbook
+**Cast Mild is worn by no mesh yet, Track Steel by spare shoes and the belts.** Each carries its handbook
 facts; neither factor is a tuned fit. Cast Mild's factor is Mild Sheet's declared 800 on purpose: the
 machinery castings this row will take over (sprockets, idlers) are in `MildSteel` today, so moving
 them changes nothing ballistic until a law reads the facts (`balance-lives-in-data`: a declared factor
@@ -99,8 +99,7 @@ scout §1.4). Each folder's `cc.txt` names the source.
 | `rolled_steel` | ambientCG Metal046A | CC0 | 1.0 m ASSUMED | yes |
 | `cast_steel` | ambientCG Metal052C | CC0 | 0.5 m ASSUMED | yes |
 | `machined_steel` | ambientCG Metal009 | CC0 | 0.5 m ASSUMED | yes |
-| `track_steel` | ambientCG Metal046B (the track link's own source) | CC0 | 0.5 m ASSUMED | no |
-| `rubber` and every look's visual | a finish: no picture (below) | — | — | no |
+| `track_steel`, `rubber` and every look's visual | a finish: no picture (below) | — | — | no |
 
 The library also states what the constructions wear, each a `Layer` of arrays of their own
 (`construction_surface`), and no tank may wear one.
@@ -135,7 +134,7 @@ JSON, 2026-12-27).
 | engine, transmission (2) | `EngineBlock` | cast | interior |
 | stowed shells (one a place, from the sheet) | `Ammunition` | machined | interior |
 | crew stations (5) | `Flesh` (witness) | none | — |
-| track link | `Mat_Track_Link` (not a material) | — | **unverified** (C: cast steel; pins forged). `TrackSteel` once the link wears a material; the belt keeps its own textured look until then |
+| track link | `TrackSteel`, by the sheet (`track.substance`) | track steel | **unverified** (C: cast steel; pins forged). The link's own `Mat_Track_Link` is drawn nowhere |
 | exhaust pipes (2) | `BurntSteel`, of mild steel | burnt steel | GAP: judged by eye |
 | shovel's blade, cleaning rods (3) | `ToolSteel`, of mild steel | tool steel | GAP: judged by eye |
 | wooden handles, the jack's block (4) | `BareWood`, of wood | bare wood | GAP: judged by eye |
@@ -214,12 +213,14 @@ of a shot have none of it.
 | plate tones | each plate a little lighter or darker than the next, paler toward its top, darker toward its foot | the plate a triangle belongs to (below), the way the face looks |
 | fading | paler, greyer, duller | how far the face looks up, how open its sky is |
 | grime | the tank's own soil, rubbed in | hollows most, flat tops next, a little all over |
-| rain streaks | pale soil and dark dirt, carried down in threads | walls: how far below its part's top a point lies, and across the way it faces |
+| seam wash | the soil's darkest, a line a finger wide | the seams (below): inward corners, crossings, rims that all but touch |
 | pale edges | thin paint, dried first | the edge lists (below), wider with the pixel so that they hold past 30 m |
+| rain streaks | pale soil and dark dirt, carried down in threads | walls: how far below its part's top a point lies, and across the way it faces; and below the fittings, one drip each |
+| stains | soot, spilled fuel, rust | the places the tank's `.wear.ron` names |
 
 - **How much** of each is one file for all tanks (`assets/materials/weather.ron`), times the tank's one number,
   `weathered`. The plate tones and the pale edges leave that number out: they come from the spray gun, not
-  from age.
+  from age. So does the polish (below), which every day renews.
 - **Where a part rests** is what every layer reads: the row of a part (§7) holds its way to the frame of the
   hull, or of the turret it rides, every part at rest, and the box it fills there. So a raised gun keeps its
   streaks, and the open sky is read as it was baked, once for all layers and the dirt.
@@ -228,15 +229,25 @@ of a shot have none of it.
   one fitting (a bolt, a hinge, a grip), somewhat lighter and with half the pale edge. The table of edges holds
   a number a triangle, read with its list, and 16 bytes a plate: how high it reaches, its tone, its size.
   MEASURED: 2 465 plates on the Tiger, 1 842 on the T-34, counted once for each mesh they run over.
-- **What turns** has met every side of its turn: it takes one constant for its sky, no plate tones, no streaks
-  and no pale edges.
+- **What turns** has met every side of its turn: it takes one constant for its sky, no plate tones, no lines, no
+  streaks and no stains.
+- **Seams and drips** the build finds for each year (`<tank>.<year>.seams.bin`, `scripts/tank/seams.py`), the
+  hull's and the turret's apart, all parts at rest: a part that moves carries the seams of the place it rests in.
+  The distance to a seam is a texture of small bricks, kept only near one. A drip starts at the foot of a fitting
+  that stands on a wall. MEASURED: 808 m of seams and 318 drips on the Tiger in 3.7 MB, 598 m and 252 on the
+  T-34-85 of 1944 in 2.9 MB.
+- **Places** are written by hand (`stains` in `<tank>.wear.ron`), each in metres on the tank at rest with the part
+  it lies on: where boots go, which rubs fading and grime off and wears the edges, and where soot, fuel and rust
+  come out. The game lays them into the cells of the bricks as it loads, so an edited place needs no build. A pixel
+  reads one word for its cell, and a place only where one reaches it.
 - **One noise for all:** three reads, over a metre, a hand and a fingertip, that the worn edges break up by
   too. Streaks add three of their own, on walls alone.
 - **Turned down:** joining plates whatever they are made of, by which a cast hatch melts into its rolled roof
   and the boxes nobody draws glue the deck together; a picture of streaks a plate, which needs an unwrap; a
   record a moving part, found by a table of its own, where the row a pixel has already read has room; and a
   streak followed up its wall to the part's top by the slope at the pixel, which is right on straight walls
-  and turns to spots on a drum that lies on its side.
+  and turns to spots on a drum that lies on its side; seams in the cells of the open sky, which are 5 cm where a
+  line needs 1.5; and places looked up by part, since soot and boots go on from one part to the next.
 
 **Where the paint is worn.** `assets/<tank>/<tank>.wear.ron` says how often each part is handled, a lid's
 grip at every mounting and a side plate hardly ever; the livery says how worn the tank is; the shader
@@ -255,6 +266,14 @@ the visual library). Two pieces do it, so that whatever else takes paint off loo
   is wide; and distances written into the corners of the mesh, which cost 81 % more corners.
 - **Far away** the wear melts into the paint as a pixel grows to the size of a flake: whole up to 8 mm a
   pixel, nothing from 20 mm.
+
+**What is kept bright** (`assets/shaders/tank_polish.wesl`; `polished_steel` in the visual library, how much in
+`weather.ron`). Steel that something rubs every day keeps neither paint nor dirt, so this lies over both: the
+teeth and rims the belts run on, by the distance from the hub; the sharp edges that hands and boots use most, as
+wide as the wear's and gone with it far away; and on the shoes (§6) what meets the ground, far more than what meets
+the wheels. Only what takes paint shines so, or the rubber of a road wheel would. Of a shoe that is its raised
+part, within `rubbed_to_mm` of the farthest face, read off its mesh as a belt's is built
+(`src/track/shoe_rub.rs`): a far shape that has lost its ribs shows their share of the area evenly.
 
 **What eyes must find equal.** A paint only ever works on eyes, so it has to look alike to everyone: no
 setting and no level of detail may change the marks' filtering or their contrast.
@@ -282,9 +301,17 @@ View only, and each client does it alone for every tank it shows: nothing is on 
 - **What turns has no up and no down.** A wheel's dirt goes by the distance from its hub, muddy at the rim
   and cleaner inside, a raised wheel's like the others, and every shoe is as dirty as one on the ground, wherever on its way it is. Where
   something runs on them, they are rubbed clean again.
-- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it. All of it
-  dries together, with time: a film drawn dry at once makes a tank in the wet look clean. On what turns the flecks are finer and weigh less, so that the
+- **How it looks:** thin mud is a film the paint shows through, thick mud clods that hide it. A film dries
+  with the clods beside it: drawn dry at once, it makes a tank in the wet look clean. On what turns the flecks are finer and weigh less, so that the
   distance from the hub says more than they do. Without the film a half-dirty wheel looks like camouflage.
+- **Old mud and fresh.** The belts keep bringing wet mud, close beside them and as deep as they stand in it; what
+  lies farther off came earlier and has dried pale (`dried` in `dirt.ron`). Both colours are the soil's own.
+  Without it a tank in the wet is one dark brown all over. When it stands, all of it dries with time.
+- **The belts** wear the visual of the substance the sheet says the track is of, as every part does its own, a
+  finish read in the shoe's own frame (`assets/shaders/track_shoe.wesl`), each shoe at another stretch of the
+  noise; then this dirt, then what the ground keeps bright (§5). Turned down: the material in the model, which
+  each file drew its own way, one of them in one flat colour; and a pack of maps, which on both tanks' shoes no
+  eye told from the finish and which would bind three textures more.
 - **Where it is kept:** in the tank's record of the contact table, which its surfaces and its belts bind
   already, so no new texture and no material a tank. A cut tank's copies read the same record.
 
@@ -325,14 +352,19 @@ View only, and each client does it alone for every tank it shows: nothing is on 
   from it. Normals are blended by the whiteout rule; a projection whose weight is zero is not sampled.
 - **Cost.** Texture requests per pixel, DERIVED from the shader: a flat face reads one projection, 1 map
   under paint (its relief) plus 1 pattern, or 3 maps without paint; an edge blending two projections
-  reads twice that; a pixel inside a digit reads 1 more. A finish reads no projection: 2 of the noise under
+  reads twice that; a pixel inside a digit reads 1 more. What is kept bright reads the noise once more, on such
+  edges, teeth and rims alone. A shoe reads 2 of the noise for its grain, 1 where it is kept bright, and its
+  dirt's 2. A finish reads no projection: 2 of the noise under
   patches, 3 on bare wood. Paint adds 3 of the noise, which the weather and the worn edges share, 1 of the open
-  sky, and 3 of the noise where rain streaks run; and from buffers the triangle's row, its plate and, up to
-  60 mm a pixel, the edges it lists. Dirt adds 2 of the noise, and takes the sky the paint has read; a tank
+  sky, 3 of the noise where rain streaks run, 1 of the seams near one, and 1 of the noise where fuel or
+  rust runs and 2 at a drip; and from buffers the triangle's row, its plate, its cell, each place that cell lists
+  (DERIVED from the shipped files: 1.0 on average on the Tiger, 1.6 on the T-34-85, at worst 13) and, up to 60 mm
+  a pixel, the edges it lists. Dirt adds 2 of the noise, and takes the sky the paint has read; a tank
   without any asks for none.
-- **What to leave out first** on a card that cannot hold its frame rate: the rain streaks. Upper bounds, DERIVED
-  for a GTX 1650 on LOW with tanks over 30 % of the picture, none timed: streaks 0.09 ms; fading, grime and
-  pale edges 0.18 ms together, which the worn edges then get for nothing; plate tones 0.03 ms.
+- **What to leave out first** on a card that cannot hold its frame rate: the rain streaks, then the seam wash, then
+  the places. Upper bounds, DERIVED for a GTX 1650 on LOW with tanks over 30 % of the picture, none timed:
+  streaks 0.09 ms; seams and places 0.05 ms together; fading, grime and pale edges 0.18 ms together, which the
+  worn edges then get for nothing; plate tones 0.03 ms.
 
 ## 8. What rounds leave
 
@@ -369,8 +401,6 @@ bare. The view draws them from that alone, so whoever joins late sees what the o
 ## 9. Not built yet
 
 - **Zimmerit,** the stack's layer 2.
-- **The rest of layer 6,** approved on a page of both tanks: a wash along the plates' seams, soot, fuel and
-  rust where they come out, polished steel where boots go, and dried mud.
 - **Other markings:** crosses, stars, unit signs. And the Garage's icon of a tank, which shows its first
   paint.
 - **The pen cam's own views** (the stage, the kill cam's shooter, the demo) are separate scene

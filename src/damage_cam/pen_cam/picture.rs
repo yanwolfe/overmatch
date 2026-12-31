@@ -26,8 +26,8 @@
 //! ([`REACH_TOLERANCE_DIAGONALS`]), and the results weighed bilinearly; [`Picture::lit`] is the
 //! same read on the CPU.
 //!
-//! The record wins: a field whose recorded directions all end at its origin holds no picture and
-//! is drawn nowhere ([`Picture::of`]). Design doc §5, "Potency colour"
+//! A field all of whose directions end at its origin holds no picture and is drawn nowhere
+//! ([`Picture::of`]). Design doc §5, "Potency colour"
 //! (`.agents/docs/design/armor-penetration-and-damage.md`).
 
 use std::f32::consts::{PI, SQRT_2};
@@ -60,26 +60,12 @@ use crate::damage_cam::shapes::HardBodies;
 
 /// Resolution: eight field slots bound atlas and shader work while allowing multi-exit bursts.
 pub const PICTURE_FIELDS: usize = 8;
-/// The game's damage-model view ranks by emitted HP potency (`S/2`, hence by `S`),
-/// ties by record index, then lays the selected fields in record order. Dose is untouched.
-pub(super) fn pictured_fields(cones: &[Cone]) -> Vec<usize> {
-    let mut indices: Vec<_> = (0..cones.len()).collect();
-    indices.sort_by(|&a, &b| {
-        cones[b]
-            .strength
-            .total_cmp(&cones[a].strength)
-            .then(a.cmp(&b))
-    });
-    indices.truncate(PICTURE_FIELDS);
-    indices.sort_unstable();
-    indices
-}
-
-/// Only selected picture fields reach the shader; overflow here is a view construction bug.
+/// A plan holds no more fields than the shader draws (`plan::folded`): more here is a view
+/// construction bug.
 pub(super) fn require_field_capacity(count: usize) {
     assert!(
         count <= PICTURE_FIELDS,
-        "selected picture fields exceed the atlas/shader budget"
+        "a plan's fields exceed the atlas/shader budget"
     );
 }
 /// A field's face lanes in the volume's uniform: two for each face of the cube (`fields::pack`).
@@ -101,15 +87,24 @@ fn caster_culling() -> Option<RayCullingMode> {
     })
 }
 
-/// Whether the line from `origin` along unit `direction` (record frame) meets a face of `bodies`
-/// the picture keeps ([`CASTER_CULL`]) within `reach` (m): where it does, the picture ends the
+/// How far (m) along unit `direction` from `origin` (record frame) the line meets a face of `bodies`
+/// the picture keeps ([`CASTER_CULL`]) within `reach`: where it does, the picture ends the
 /// direction on a hard body, and where it does not, on the horizon. The GPU's near plane
 /// (`pen_cam_picture.wesl`) is not applied: that differs only for a face nearer the origin than
 /// the plane, 10⁻⁴ m along a cube face's forward.
-pub fn meets_a_body(bodies: &HardBodies, origin: Vec3, direction: Vec3, reach: f32) -> bool {
-    bodies
-        .cast(origin, direction, reach, caster_culling())
-        .is_some()
+pub fn body_ahead(bodies: &HardBodies, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
+    let (along, _) = bodies.cast(origin, direction, reach, caster_culling())?;
+    Some(along)
+}
+
+/// Whether debris thrown along unit `axis` from `from` enters a hard body on the straight way to
+/// `to`: the first face met there stands against `axis`. The body it left is none, however it
+/// curves: its face looks along the debris thrown off it.
+pub fn a_wall_before(bodies: &HardBodies, from: Vec3, axis: Vec3, to: Vec3) -> bool {
+    let way = to - from;
+    let met = (way.try_normalize())
+        .and_then(|direction| bodies.cast(from, direction, way.length(), caster_culling()));
+    met.is_some_and(|(_, normal)| normal.dot(axis) < 0.0)
 }
 
 /// How far past a texel's own reach the volume counts a point within it, at most: this many texel
@@ -308,14 +303,13 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// `cone`'s picture at `pitch`, unplaced. A field with no recorded direction off its origin
-    /// (every fragment ended where it was thrown) has every face empty: the record wins, and the
-    /// volume draws nothing of it.
+    /// `cone`'s picture at `pitch`, unplaced. A field none of whose directions leaves its origin has
+    /// every face empty, and the volume draws nothing of it.
     pub fn of(cone: &Cone, pitch: f32) -> Self {
         Self::with_cells(cone, &Self::cells(cone), pitch)
     }
 
-    /// The cells `cone`'s support covers on each face; none where the record wins.
+    /// The cells `cone`'s support covers on each face; none where no direction leaves its origin.
     fn cells(cone: &Cone) -> Cells {
         if cone.rays.is_empty() {
             [None; 6]
@@ -511,7 +505,7 @@ impl Casters {
         let hit = self
             .bodies
             .cast(start, direction, leave, caster_culling())
-            .unwrap_or(leave);
+            .map_or(leave, |(along, _)| along);
         hit.min(leave) + near
     }
 }
@@ -640,13 +634,11 @@ fn skyline(sizes: &[UVec2], order: &[usize], width: u32) -> (Vec<UVec2>, UVec2) 
     (places, extent)
 }
 
-/// A record's pictures: the fields selected by [`pictured_fields`], each face placed in one
+/// A record's pictures: a plan's fields in their order, each face placed in one
 /// atlas of `size` texels, rendered from `casters` the first time a frame asks
 /// ([`Self::image`]).
 #[derive(Debug)]
 pub struct Pictures {
-    /// Original plan indices, paired with `fields`; timing always uses the full plan.
-    pub indices: Vec<usize>,
     pub fields: Vec<Picture>,
     pub size: UVec2,
     /// The details the pitches were derived at, ascending ([`Self::of`]).
@@ -667,10 +659,8 @@ impl Pictures {
         sightings: &[(Transform, Projection)],
         details: &[UVec2],
     ) -> Self {
-        let indices = pictured_fields(cones);
         let reached = super::fields::bounds(cones);
-        let cones: Vec<_> = indices.iter().map(|&index| &cones[index]).collect();
-        let cells: Vec<Cells> = cones.iter().map(|cone| Picture::cells(cone)).collect();
+        let cells: Vec<Cells> = cones.iter().map(Picture::cells).collect();
         let mut pitches: Vec<f32> = cones
             .iter()
             .map(|cone| {
@@ -703,7 +693,6 @@ impl Pictures {
                     crop.place = place;
                 }
                 return Self {
-                    indices,
                     fields,
                     size,
                     details,
@@ -1341,7 +1330,11 @@ pub(super) mod tests {
     }
 
     /// A box from `lo` to `hi` added to `bodies`: 12 triangles wound outward.
-    fn cuboid(lo: Vec3, hi: Vec3, bodies: &mut (Vec<Vec3>, Vec<[u32; 3]>)) {
+    pub(in crate::damage_cam::pen_cam) fn cuboid(
+        lo: Vec3,
+        hi: Vec3,
+        bodies: &mut (Vec<Vec3>, Vec<[u32; 3]>),
+    ) {
         let base = bodies.0.len() as u32;
         let centre = 0.5 * (lo + hi);
         for k in 0..8 {
@@ -1506,27 +1499,18 @@ pub(super) mod tests {
         assert!((up - 0.01).abs() < 1e-4, "{up}: the horizon's top");
     }
 
-    /// The pictures' CPU mirror ends every recorded direction of every shipped record where the
-    /// pen cam draws it. Along each direction a fragment ended off its field's origin, where the
-    /// casters ([`Casters::reach`], the GPU's clip and cull rule computed on the CPU, about the
-    /// record's bodies and fields) end it within 10⁻⁴ m of the fragment's end, a hard body stopped
-    /// it, and the plan draws it to that end. Everywhere else it met no hard body of the struck
-    /// tank, and the plan draws it on, never short of the record, to where its own intensity
-    /// (`I = e / r²`, `e` its emission from its recorded strength, [`Potency::emission`]) falls to
-    /// the floor band, or not past the record where it is under the floor there; the casters run
-    /// at least that far. A field whose every fragment ended at its origin is the record-wins case
-    /// and is skipped here (`a_field_the_record_stops_at_its_origin_draws_nothing`). A fragment that
-    /// ended nearer its origin than the near plane ([`near_along`]) is left out: the pictures cannot
-    /// see the face that stopped it and may draw a cone there the record never threw, a fault (#617)
-    /// this test does not hold. Casters other
-    /// than the record's hard bodies (crew stations cast as hard bodies stop the fields that run
-    /// through them), a stopped direction drawn on, an unstopped one ended at the record, a reach
-    /// off the field's own floor, or a horizon that ends a drawing fail here. This holds the mirror
-    /// alone: no test reads the GPU's pictures back.
+    /// The pictures' CPU mirror ends every direction of every shipped record's fields where the pen
+    /// cam draws it. A direction runs to where its own intensity (`I = e / r²`, `e` its emission
+    /// from its strength, [`Potency::emission`]) falls to the floor band, or to the hard body of the
+    /// struck tank that stops it before: where the casters ([`Casters::reach`], the GPU's clip and
+    /// cull rule computed on the CPU, about the record's bodies and fields) end it. A burst's
+    /// direction never ends short of the record's own march. Casters other than the record's hard
+    /// bodies (crew stations cast as hard bodies stop the fields that run through them), a stopped
+    /// direction drawn on, a reach off the field's own floor, or a horizon that ends a drawing fail
+    /// here. This holds the mirror alone: no test reads the GPU's pictures back.
     #[test]
-    fn the_cpu_mirror_ends_every_recorded_direction_where_it_is_drawn() {
-        use crate::ballistics::spall_cone::{self, BurstFields};
-        let units = (spall_cone::cone_unit(), BurstFields::shipped().unit());
+    fn the_cpu_mirror_ends_every_direction_where_it_is_drawn() {
+        use crate::ballistics::spall_cone::ConeShape;
         let (mut stopped, mut open) = (0, 0);
         for (name, report) in super::super::plan::tests::records() {
             let shapes = super::super::plan::tests::shapes(&report);
@@ -1537,48 +1521,46 @@ pub(super) mod tests {
             let potency = plan.potency.expect("the shipped tank has crew stations");
             let reached = super::super::fields::bounds(&plan.cones);
             let casters = Casters::of(bodies, reached).expect("the bodies have vertices");
-            for (k, (field, cone)) in report.fields().zip(&plan.cones).enumerate() {
-                let unit = if k < report.spall.len() {
-                    units.0
-                } else {
-                    units.1
-                };
-                let origin = Vec3::from(field.origin);
-                let left = field.fragments.iter().filter_map(|fragment| {
-                    let span = Vec3::from(fragment.end) - origin;
-                    Some((fragment, span.try_normalize()?, span.length()))
-                });
-                let mut ended = 0;
-                for ((fragment, d, recorded), ray) in left.zip(&cone.rays) {
-                    ended += 1;
-                    if recorded < near_along(cone.axis, d) {
+            let burst = plan.burst.as_ref().and_then(|burst| burst.cone);
+            for (k, cone) in plan.cones.iter().enumerate() {
+                let shape = ConeShape::new(cone.strata).unwrap();
+                let spread = shape.spread(cone.field).unwrap();
+                let axis = Dir3::new(cone.axis).unwrap();
+                let recorded: Vec<(Vec3, f32)> = (report.burst.iter())
+                    .filter(|_| burst == Some(k))
+                    .flat_map(|burst| &burst.field.as_ref().unwrap().fragments)
+                    .filter_map(|fragment| {
+                        let span = Vec3::from(fragment.end) - cone.origin;
+                        Some((span.try_normalize()?, span.length()))
+                    })
+                    .collect();
+                for (ray, (thrown, profile)) in cone.rays.iter().zip(spread.directions(axis)) {
+                    let strength = cone.strength * profile;
+                    let emission = potency.emission(strength, cone.inner(), cone.half_angle());
+                    let floor = (emission / potency.floor).sqrt();
+                    let got = casters.reach(cone.origin, cone.axis, ray.direction);
+                    let at = format!("{name} field {k} along {}: {got} m", ray.direction);
+                    if burst == Some(k) {
+                        let (_, march) = (recorded.iter())
+                            .find(|(direction, _)| *direction == ray.direction)
+                            .expect("a burst is drawn along its recorded directions");
+                        assert!(ray.reach >= *march, "{at}: short of the record's {march}");
+                        assert!(ray.reach <= got.max(*march) + 1e-4, "{at}: {}", ray.reach);
                         continue;
                     }
-                    let got = casters.reach(origin, cone.axis, d);
-                    let at = format!("{name} field {k} along {d}: {got} m, {recorded} recorded");
-                    if (got - recorded).abs() <= 1e-4 {
-                        assert_eq!(ray.reach, recorded, "{at}");
+                    assert_eq!(ray.direction, Vec3::from(thrown), "{at}");
+                    let want = floor.min(got);
+                    assert!(
+                        (ray.reach - want).abs() <= 1e-4 + 1e-5 * want,
+                        "{at}: drawn to {}, its floor {floor}",
+                        ray.reach
+                    );
+                    if got < floor {
                         stopped += 1;
                     } else {
-                        let strength = (f64::from(fragment.strength) * unit.hp_per_joule()) as f32;
-                        let emission = potency.emission(strength, cone.inner(), cone.half_angle());
-                        let floor = potency.floor;
-                        let there = super::super::potency::intensity(emission, ray.reach);
-                        assert!(ray.reach >= recorded, "{at}: drawn to {}", ray.reach);
-                        assert!(
-                            if ray.reach > recorded {
-                                (there - floor).abs() <= 1e-5 * floor
-                            } else {
-                                there <= floor * (1.0 + 1e-5)
-                            },
-                            "{at}: drawn to {} m at {there} against the floor's {floor}",
-                            ray.reach
-                        );
-                        assert!(got >= ray.reach - 1e-4, "{at}: drawn to {}", ray.reach);
                         open += 1;
                     }
                 }
-                assert_eq!(ended, cone.rays.len(), "{name} field {k}");
             }
         }
         // Not empty: the library holds directions of both kinds, so each comparison above ran.
@@ -1637,13 +1619,7 @@ pub(super) mod tests {
                 .iter()
                 .map(|picture| picture.pitch)
                 .collect();
-            cones.extend(
-                pictures
-                    .indices
-                    .iter()
-                    .map(|&index| plan.cones[index].clone())
-                    .zip(pitches),
-            );
+            cones.extend(plan.cones.iter().cloned().zip(pitches));
         }
         let mut checked = 0;
         for (cone, pitch) in &cones {
@@ -2201,88 +2177,5 @@ pub(super) mod tests {
         }
         let (own, _) = a.drawn().expect("the corner draws the pictures");
         assert_eq!(own.details, vec![small], "a view's ask kept after it went");
-    }
-    /// The game's damage-model view keeps the greatest HP potency, whether spall or burst, and the dose
-    /// stays whole. Mutant: the first eight.
-    #[test]
-    fn nine_live_fields_draw_the_most_potent_without_changing_dose() {
-        let records = super::super::plan::tests::records();
-        println!(
-            "MEASURED recorded library maximum: {} fields",
-            records
-                .iter()
-                .map(|(_, r)| r.fields().count())
-                .max()
-                .unwrap()
-        );
-        let base = &records.iter().find(|(_, r)| !r.spall.is_empty()).unwrap().1;
-        let burst = records
-            .iter()
-            .find_map(|(_, r)| r.burst.as_ref().filter(|b| b.field.is_some()))
-            .unwrap();
-        // Fixture cases: a strong late spall, strong late burst, weak late burst and equal spall.
-        for (is_burst, last_strength, equal) in [
-            (false, 10.0, false),
-            (true, 10.0, false),
-            (true, 0.0, false),
-            (false, 1.0, true),
-        ] {
-            let mut report = base.clone();
-            report.burst = None;
-            report.spall = (0..=PICTURE_FIELDS)
-                .map(|i| {
-                    let mut field = base.spall[0].clone();
-                    field.strength = if i == PICTURE_FIELDS {
-                        last_strength
-                    } else if equal {
-                        1.0
-                    } else {
-                        (i + 1) as f32
-                    };
-                    field.origin[0] = i as f32;
-                    field
-                })
-                .collect();
-            if is_burst {
-                let mut burst = burst.clone();
-                burst.field = report.spall.pop();
-                report.burst = Some(burst);
-            }
-            let plan = super::super::plan::Plan::new(&report, &Default::default());
-            let pictures = Pictures::of(&plan.cones, None, &[], &[]);
-            assert_eq!(pictures.fields.len(), PICTURE_FIELDS);
-            let expected: Vec<_> = if last_strength > PICTURE_FIELDS as f32 {
-                (1..=PICTURE_FIELDS).collect()
-            } else {
-                (0..PICTURE_FIELDS).collect()
-            };
-            assert_eq!(pictures.indices, expected);
-            let origins: Vec<_> = pictures
-                .fields
-                .iter()
-                .map(|p| p.origin.x as usize)
-                .collect();
-            assert_eq!(origins, expected);
-            let atlas = (Arc::new(pictures), Handle::default());
-            let prints = super::super::stage::Playing::new(&plan, f32::MAX, false)
-                .drawing(Some(&atlas))
-                .prints(&GlobalTransform::IDENTITY)
-                .unwrap();
-            assert_eq!(
-                prints.iter().map(|p| p.strength).collect::<Vec<_>>(),
-                expected
-                    .iter()
-                    .map(|&i| plan.cones[i].strength)
-                    .collect::<Vec<_>>()
-            );
-            assert_eq!(plan.lay()(&[]).indices, expected);
-            assert_eq!(plan.cones.len(), report.fields().count());
-            for b in &plan.boxes {
-                if let Some(dose) = report.doses.iter().find(|d| d.volume == b.name) {
-                    assert_eq!(b.field, dose.field);
-                    assert_eq!(b.line, dose.line);
-                }
-            }
-        }
     }
 }
