@@ -104,8 +104,8 @@ impl Toy {
 fn gone(answer: Answer) -> (Vec<usize>, Vec<usize>) {
     match answer {
         Answer::Holds(_) => (Vec::new(), Vec::new()),
-        Answer::LetGo { blocks, joints, .. } => (blocks, joints),
-        Answer::Open => panic!("a fixture's solve ends"),
+        Answer::LetGo(gone, _) => (gone.blocks, gone.joints),
+        Answer::Open { .. } => panic!("a fixture's solve ends"),
     }
 }
 
@@ -305,10 +305,10 @@ fn the_answer_is_the_states_alone() {
     let (structure, whole) = toy.structure();
     let (plan, state) = (Plan::new(&structure), State::new(&structure));
     for last in [shelf(1.3).ask(), toy.ask()] {
-        let (Answer::Holds(forces) | Answer::LetGo { forces, .. }) = last else {
+        let (Answer::Holds(forces) | Answer::LetGo(_, forces)) = last else {
             panic!("a fixture's solve ends");
         };
-        let on = ask(&structure, &whole, &plan, &state, Some(forces));
+        let on = ask(&structure, &whole, &plan, &state, Some(&forces));
         assert_eq!(gone(on), toy.gone());
     }
 }

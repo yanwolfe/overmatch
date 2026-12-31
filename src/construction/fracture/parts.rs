@@ -1,4 +1,6 @@
-//! Parts decide what stands, in the game's environment destruction model (game state only).
+//! Parts decide what a moving group's joints hold, in the game's environment destruction model (game
+//! state only); what a placed construction's hold is [`super::carry`]'s, and the field here gives the
+//! contact law its preload ([`Gravity`]).
 //!
 //! A part ([`Part`]) is the standing chunks of one baked element that intact bonds inside it
 //! join, its buried chunks a fixed part of their own: one rigid node with six degrees. An
@@ -24,6 +26,7 @@
 use bevy::math::{DMat3, DVec3, Vec3};
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::bondsolve::{Crack, Edge, Node, Readings, Wrench, accelerating_frame, joint_edge};
 use super::{ChunkGroup, ContactCause, Failure, Load, Side, State, Structure};
@@ -997,19 +1000,16 @@ impl Signature {
     }
 }
 
-/// The game's environment destruction: gravity-only joint preloads, in N (positive tension), from
-/// the owner's one equilibrium: the gravity column [`Assessment`] solves on its own factor and
-/// contact active set, so a press is never counted again as the preload its own cut reads. Its
-/// attachments and anchors read the part field, and each set's seams that set's kernel under them
-/// ([`Kernel::sets`]). That field is the structure law's last, and the state can run one stage
-/// ahead of it (the law commits one stage per tick): a joint that cracked or opened since reads
-/// the field at its current strength, and matter that left since carries no load inside its set
-/// but still loads the attachments below it. Until an instance's first law stage commits its
-/// design's at-rest verdict, the field is that verdict's, a stage ahead of the state. Cached until
-/// the field or the state's topology changes.
-#[derive(Clone, Debug, Default)]
+/// The game's environment destruction: a placed owner's gravity-only joint preloads, in N (positive
+/// tension), from its spring field at rest ([`Assessment::rest`]). Its attachments and anchors read
+/// the part field, and each set's seams that set's kernel under them ([`Kernel::sets`]). Both are
+/// solved anew when a preload is asked of a state whose topology changed, and no verdict of theirs
+/// reaches that state: a joint they open bears no preload and stands.
+#[derive(Clone, Debug)]
 pub(crate) struct Gravity {
-    cached: Option<((u64, Signature), Vec<f64>)>,
+    /// Of the last state asked; its design's, shared, until its own first change.
+    field: Arc<Assessment>,
+    cached: Option<(Signature, Vec<f64>)>,
     /// The edge stiffnesses of the kernels it builds, at chunk scale.
     stiffness: StiffnessCache,
     #[cfg(test)]
@@ -1039,14 +1039,24 @@ struct SetPreload {
 }
 
 impl Gravity {
-    pub(crate) fn get(
-        &mut self,
-        structure: &Structure,
-        state: &State,
-        equilibrium: &Assessment,
-    ) -> &[f64] {
-        let key = (equilibrium.revision, Signature::of(structure, state));
-        if self.cached.as_ref().is_none_or(|(old, _)| *old != key) {
+    /// Of an owner standing as `design` was built.
+    pub(crate) fn of(design: Arc<Assessment>) -> Self {
+        Self {
+            field: design,
+            cached: None,
+            stiffness: StiffnessCache::default(),
+            #[cfg(test)]
+            work: PreloadWork::default(),
+        }
+    }
+
+    pub(crate) fn get(&mut self, structure: &Structure, state: &State) -> &[f64] {
+        let signature = Signature::of(structure, state);
+        if (self.cached.as_ref()).is_none_or(|(old, _)| *old != signature) {
+            if self.field.signature != signature {
+                Arc::make_mut(&mut self.field).rest(structure, state);
+            }
+            let equilibrium = &*self.field;
             #[cfg(test)]
             {
                 self.work = PreloadWork::default();
@@ -1092,8 +1102,7 @@ impl Gravity {
                         &built
                     }
                 };
-                // Only the settled field is read: the kernel's failures are the law's to
-                // commit at its next stage.
+                // Only the settled field is read: what fails is the question's to say.
                 let hold = record_factors(recorder.as_ref(), || kernel.hold(structure, &loads));
                 // An anchor is the part field's; a seam inside the set is the kernel's.
                 let seam = |j: usize| {
@@ -1138,7 +1147,7 @@ impl Gravity {
                 normal.iter().all(|p| p.is_finite()),
                 "a factor that passed the mechanism pivot test solves a finite gravity field"
             );
-            self.cached = Some((key, normal));
+            self.cached = Some((signature, normal));
         }
         &self
             .cached
@@ -1163,15 +1172,11 @@ pub(crate) struct Assessment {
     answer: Vec<Wrench>,
     /// Per part: gravity alone, re-solved on each new factor; [`Gravity`]'s preload field.
     gravity: Vec<Wrench>,
-    /// Counts the factors `gravity` was solved on: a changed count is a changed field.
-    revision: u64,
     /// Its [`contact::scale`].
     scale: (f64, f64),
     topology_changed: bool,
     initialized: bool,
     impulsive: bool,
-    /// Gravity overloads compiled at load await the first authoritative failure stage.
-    initial_verdict: Vec<Failure>,
     /// Every push-only joint sliding at Coulomb friction. It slips until its face lifts or tips,
     /// or its part is released.
     pub(crate) slipping: BTreeMap<usize, Slip>,
@@ -1186,49 +1191,30 @@ pub(crate) struct Assessment {
 }
 
 impl Assessment {
-    #[cfg(test)]
-    pub(crate) fn applied_force(&self) -> DVec3 {
-        self.loads[self.graph.parts.len()..]
-            .iter()
-            .map(|l| l.linear)
-            .sum()
-    }
-
-    /// The joints gravity alone overloads as built.
-    pub(crate) fn initial_verdict(&self) -> &[Failure] {
-        &self.initial_verdict
-    }
-
     pub(crate) fn needs_tick(&self) -> bool {
-        !self.initialized
-            || !self.initial_verdict.is_empty()
-            || self.topology_changed
-            || self.impulsive
+        !self.initialized || self.topology_changed || self.impulsive
     }
 
-    /// Factor and settle initial gravity once per construction asset, slips included; instances
-    /// share it until their own first change. The load gate refuses an overload on level ground; one
-    /// on a site's own ground is committed by the authority, never during loading.
+    /// `structure` untouched under its own weight, factored once per construction asset; instances
+    /// share it until their own first change.
     pub(crate) fn at_rest(structure: &Structure) -> Self {
         let pristine = State::new(structure);
-        let mut state = pristine.clone();
         let mut assessment = Self::default();
-        let mut verdict = assessment.rebuild(structure, &mut state);
-        if verdict.is_empty() {
-            assessment.loads = assessment.loads_of(&[], Vec3::ZERO, 1.0);
-            verdict = assessment
-                .settle(structure, &mut state, &[], Vec3::ZERO, 1.0)
-                .0;
-        }
-        // The authority's first tick commits them on the instance's own state.
-        assessment.initial_verdict = verdict;
+        assessment.rest(structure, &pristine);
         // A design assessment keeps no cache: every owner's first factorization is cold.
         assessment.stiffness = StiffnessCache::default();
         assessment.designs = Designs::of(structure, &pristine);
-        assessment.support = super::loose_groups(structure, &pristine);
-        // A disconnected initial component is released even when nothing loads it.
-        assessment.topology_changed = !assessment.support.is_empty();
         assessment
+    }
+
+    /// Its field under the weight of what stands in `state`, contacts settled and no bond judged. What
+    /// settling opens or slips is the field's alone.
+    fn rest(&mut self, structure: &Structure, state: &State) {
+        let mut settled = state.clone();
+        self.rebuild(structure, &mut settled);
+        self.loads = self.loads_of(&[], Vec3::ZERO, 1.0);
+        self.settle_contacts(structure, &mut settled, &[], Vec3::ZERO, 1.0);
+        self.signature = Signature::of(structure, state);
     }
 
     /// Rebuild the part graph and factor it. A mechanism separates the slipping rests that leave
@@ -1294,7 +1280,6 @@ impl Assessment {
             self.work += self.factor.solve_ops();
             self.factor.solve(&self.loads_of(&[], Vec3::ZERO, 1.0)[..n])
         };
-        self.revision += 1;
         self.signature = Signature::of(structure, state);
         self.scale =
             contact::scale((self.graph.parts.iter()).map(|p| (p.mass, p.node.centre, p.inertia)));
@@ -1408,7 +1393,6 @@ impl Assessment {
             step.is_finite() && step > 0.0,
             "the part solve has a positive numerical tick"
         );
-        let pending = !std::mem::take(&mut self.initial_verdict).is_empty();
         self.work = 0;
         let topology = !self.initialized
             || self.topology_changed
@@ -1428,7 +1412,7 @@ impl Assessment {
             .any(|s| s.blow != Vec3::ZERO && self.graph.part[s.chunk].is_some());
         let (failures, columns) = if !lost.is_empty() {
             (lost, 0) // A mechanism's rests left; the next tick solves what stands.
-        } else if !topology && !pending && self.within_tolerance(&loads) {
+        } else if !topology && self.within_tolerance(&loads) {
             return (Vec::new(), 0);
         } else {
             self.loads = loads;

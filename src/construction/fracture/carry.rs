@@ -15,6 +15,7 @@
 //! again without it, until nothing moves.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use bevy::math::{DMat3, DVec3, Vec3};
 
@@ -24,7 +25,8 @@ use super::{Block, Side, State, Structure, root};
 
 /// Resolution, of g: the motion that counts as none, at a joint's faces and for a body. Five times
 /// what a finished solve leaves on a held block, a fiftieth of what blocks take 5 % past a limit
-/// (MEASURED, the paper).
+/// (MEASURED, the paper). What moves slower reads as held: a wall hanging on 2 cm ledges until about 2 %
+/// past what holds it, where its halves turn at 0.0025 g per metre for each hundredth (DERIVED).
 const NONE: f64 = 1e-4;
 
 /// Resolution, of g: what an unfinished answer may be wrong by. The interior point leaves up to 3.7e-3
@@ -209,24 +211,39 @@ impl Few {
     }
 }
 
+/// What the question keeps of a kind, found once as it loads.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Kept {
+    pub(crate) plan: Plan,
+    /// What holds it untouched on level ground: where the first asking of an owner there starts.
+    pub(crate) rests: Arc<Forces>,
+}
+
 /// One asking's answer.
 #[derive(Clone, Debug)]
 pub(crate) enum Answer {
     /// The joints can hold every block that stands.
     Holds(Forces),
-    LetGo {
-        /// The blocks they cannot hold, ascending.
-        blocks: Vec<usize>,
-        /// Those blocks' joints that passed motion as they went, ascending: spent, as Part reads them.
-        joints: Vec<usize>,
-        forces: Forces,
+    LetGo(Gone, Forces),
+    /// A solve that did not end, of this many blocks and forces: it lets go of nothing.
+    Open {
+        blocks: usize,
+        forces: usize,
     },
-    /// A solve that did not end, which lets go of nothing.
-    Open,
+}
+
+/// What the joints of an owner cannot hold.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Gone {
+    /// Ascending.
+    pub(crate) blocks: Vec<usize>,
+    /// Those blocks' joints that passed motion as they went, ascending: every one between a block that
+    /// goes and one that stays or went in another round.
+    pub(crate) joints: Vec<usize>,
 }
 
 /// The forces an asking ended with, by joint: where the next one starts, and never a result.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Forces {
     joints: Vec<Held>,
     by: Vec<f64>,
@@ -240,44 +257,43 @@ pub(crate) fn ask(
     whole: &[Block],
     plan: &Plan,
     state: &State,
-    mut last: Option<Forces>,
+    last: Option<&Forces>,
 ) -> Answer {
     let bodies: Vec<Body> = (plan.chunk.iter())
         .map(|&c| Body::of(structure, whole, c))
         .collect();
     let mut stands: Vec<bool> = (0..plan.chunk.len()).map(|c| state.standing(c)).collect();
-    let (mut blocks, mut joints) = (Vec::new(), Vec::new());
+    let (mut gone, mut before) = (Gone::default(), None);
     let forces = loop {
         let question = Question::new(structure, plan, &bodies, state, &stands);
-        let from = last.map(|last| question.onto(&last));
+        let from = before.as_ref().or(last).map(|last| question.onto(last));
         let Some(solved) = question.settle(from) else {
-            return Answer::Open;
+            return Answer::Open {
+                blocks: stands.iter().filter(|stands| **stands).count(),
+                forces: question.pushes.len(),
+            };
         };
-        let (gone, parted) = question.leaves(&solved);
+        let (places, parted) = question.leaves(&solved);
         let forces = Forces {
             joints: question.joints,
             by: solved.forces,
         };
-        if gone.is_empty() {
+        if places.is_empty() {
             break forces;
         }
-        for place in gone {
+        for place in places {
             stands[plan.chunk[place]] = false;
-            blocks.push(plan.chunk[place]);
+            gone.blocks.push(plan.chunk[place]);
         }
-        joints.extend(parted);
-        last = Some(forces);
+        gone.joints.extend(parted);
+        before = Some(forces);
     };
-    if blocks.is_empty() {
+    if gone.blocks.is_empty() {
         return Answer::Holds(forces);
     }
-    blocks.sort_unstable();
-    joints.sort_unstable();
-    Answer::LetGo {
-        blocks,
-        joints,
-        forces,
-    }
+    gone.blocks.sort_unstable();
+    gone.joints.sort_unstable();
+    Answer::LetGo(gone, forces)
 }
 
 /// A block as a rigid body about its centre.
@@ -349,7 +365,7 @@ fn largest(v: &[f64]) -> f64 {
 }
 
 /// One joint of a question.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Held {
     joint: usize,
     /// The places of its two blocks, `a` first; `None` for the ground and what the soil holds whole.
@@ -472,7 +488,8 @@ impl<'a> Question<'a> {
         });
     }
 
-    /// The forces of `last` on the joints that still hold as they did, and none on the others.
+    /// The forces of `last` on the joints that still hold as they did, and none on the others. A site's
+    /// cut may give a joint more or fewer corners than its kind has.
     fn onto(&self, last: &Forces) -> Vec<f64> {
         let mut by = vec![0.0; self.pushes.len()];
         for held in &self.joints {
@@ -481,6 +498,7 @@ impl<'a> Question<'a> {
                 .binary_search_by_key(&held.joint, |was| was.joint);
             if let Ok(was) = was.map(|at| &last.joints[at])
                 && was.dry == held.dry
+                && was.forces.len() == held.forces.len()
             {
                 by[held.forces.clone()].copy_from_slice(&last.by[was.forces.clone()]);
             }

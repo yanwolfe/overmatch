@@ -706,98 +706,6 @@ fn wall(courses: usize, bricks: usize, seam: Seam) -> (Structure, Vec<(usize, f3
     (structure(chunks, part_of, joints), layout)
 }
 
-/// A HOLE IN A STANDING WALL SETTLES WITH A FINITE FIELD, AND THE PIERS BESIDE IT STAND. A fixture
-/// running-bond wall loses the middle bricks of its lowest courses. Its chunk graph is solved for
-/// gravity, its joints judged at chunk scale (mortar tension included), and the part law then
-/// judges the pieces. Invariant: the cascade ends with a finite field, and the wall beside the
-/// opening, below its head, keeps standing. The bricks that drop, by where they sit against the
-/// 45° triangle over the opening that arching leaves to a lintel (CLAIMED, NCMA TEK 17-01D), are
-/// printed for the report: observations, never pins. With a no-tension seam they reach the free
-/// top beside the triangle, the settle's known limit (the construction design's **Limits**; #445).
-#[test]
-fn a_hole_in_a_wall_settles_with_a_finite_field_and_its_piers_standing() {
-    compute_pool();
-    let (courses, bricks) = (12, 12);
-    let (l, h) = (0.24_f32, 0.08_f32);
-    for (label, mortar) in [
-        ("shipped mortar", brick().seam),
-        ("no-tension fixture mortar", seam(0.0, 0.0)),
-    ] {
-        let (structure, layout) = wall(courses, bricks, mortar);
-        let mut live = crate::construction::breakage::Live::from_structure(structure, 1);
-        let element_of = vec![0_u16; layout.len()];
-        let (quiet, causes, _) = settle(&element_of, &mut live, |_| Vec::new());
-        assert!(
-            causes.is_empty(),
-            "{label}: the intact wall stands: {causes:?}"
-        );
-        let (left, right, head) = (4.0 * l, 8.0 * l, 3.0 * h);
-        let opening = |&(k, x0, x1): &(usize, f32, f32)| {
-            (k as f32) * h < head && x0 >= left - 1e-4 && x1 <= right + 1e-4
-        };
-        let hole: Vec<usize> = (0..layout.len()).filter(|&c| opening(&layout[c])).collect();
-        for &c in &hole {
-            let volume = live.structure.chunks[c].volume;
-            assert!(super::super::wear(
-                &live.structure,
-                &mut live.state,
-                c,
-                volume
-            ));
-        }
-        let event = crate::construction::breakage::run_laws(
-            &element_of,
-            &mut live,
-            &[],
-            Vec::new(),
-            Vec3::ZERO,
-            STEP,
-        );
-        let event_work = live.assessment.work;
-        let (ticks, mut causes, released) = settle(&element_of, &mut live, |_| Vec::new());
-        for failure in &event.failures {
-            *causes.entry(format!("{:?}", failure.cause)).or_default() += 1;
-        }
-        let middle = (left + right) / 2.0;
-        let in_triangle = |&(k, x0, x1): &(usize, f32, f32)| {
-            let y = (k as f32 + 0.5) * h - head;
-            let x = (x0 + x1) / 2.0;
-            y > 0.0 && (x - middle).abs() < (right - left) / 2.0 - y
-        };
-        let dropped: Vec<usize> = (0..layout.len())
-            .filter(|&c| !hole.contains(&c) && !live.state.standing(c))
-            .collect();
-        let triangle = (0..layout.len())
-            .filter(|&c| in_triangle(&layout[c]))
-            .count();
-        let inside = dropped.iter().filter(|&&c| in_triangle(&layout[c])).count();
-        println!(
-            "HOLE {label}: removed={} quiet_after={quiet} ticks={ticks} failures={causes:?} released={released:?} dropped={} triangle_bricks={triangle} dropped_in_triangle={inside} dropped_outside={} event_work={event_work}",
-            hole.len(),
-            dropped.len(),
-            dropped.len() - inside,
-        );
-        // Each course from the top, the opening's middle at the centre: o stands, x dropped.
-        for k in (0..courses).rev() {
-            let row: String = (0..layout.len())
-                .filter(|&c| layout[c].0 == k)
-                .map(|c| match (hole.contains(&c), dropped.contains(&c)) {
-                    (true, _) => ' ',
-                    (false, true) => 'x',
-                    (false, false) => 'o',
-                })
-                .collect();
-            println!("HOLE {label} course {k:2}: {row}");
-        }
-        let beside =
-            |&(k, x0, x1): &(usize, f32, f32)| (k as f32) * h < head && (x1 <= left || x0 >= right);
-        assert!(
-            dropped.iter().all(|&c| !beside(&layout[c])),
-            "{label}: the piers beside the opening stand"
-        );
-    }
-}
-
 /// The rest normal stiffness of a fixture cube's ground rest of `area` under its bottom face, N/m:
 /// the unit the reviewer's normalized fixtures state stiffness in.
 fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
@@ -1594,224 +1502,6 @@ fn one_factorization_parts_every_independent_mechanism() {
     assert_eq!(counts["factor_attempts"], 2);
 }
 
-fn shipped(id: &str) -> crate::construction::ConstructionLibrary {
-    compute_pool();
-    crate::construction::ConstructionLibrary::load(&crate::map::tests::shipped_assets(), [id])
-}
-
-/// Run the game's law pass on `live` with `loads` each tick until it rests: a tick with no
-/// failure, no release, no solve and no work, after which the owner asks for no tick. Asserts a
-/// finite field; returns the ticks taken, the failures by cause and the released groups.
-fn settle(
-    element_of: &[u16],
-    live: &mut crate::construction::breakage::Live,
-    loads: impl Fn(&crate::construction::breakage::Live) -> Vec<Load>,
-) -> (usize, BTreeMap<String, usize>, Vec<usize>) {
-    let (mut causes, mut released) = (BTreeMap::new(), Vec::new());
-    for t in 0..crate::sim_tick::seconds(4) {
-        let changes = crate::construction::breakage::run_laws(
-            element_of,
-            live,
-            &loads(live),
-            Vec::new(),
-            Vec3::ZERO,
-            STEP,
-        );
-        assert!(
-            live.assessment
-                .answer
-                .iter()
-                .all(|w| w.linear.is_finite() && w.angular.is_finite()),
-            "tick {t}: a finite field"
-        );
-        for failure in &changes.failures {
-            *causes.entry(format!("{:?}", failure.cause)).or_default() += 1;
-        }
-        released.extend(changes.groups.iter().map(|(group, _)| group.len()));
-        if changes.failures.is_empty()
-            && changes.groups.is_empty()
-            && changes.solves == 0
-            && live.assessment.work == 0
-            && !live.assessment.needs_tick()
-        {
-            return (t as usize, causes, released);
-        }
-    }
-    panic!("the owner did not come to rest within four seconds: {causes:?}, groups {released:?}");
-}
-
-fn live_of(kind: &crate::construction::ConstructionKind) -> crate::construction::breakage::Live {
-    let mut live = crate::construction::breakage::Live::from_structure(
-        Structure::clone(&kind.structure),
-        kind.layout.elements.len(),
-    );
-    live.assessment = crate::construction::breakage::Assessed::new(kind.equilibrium.clone());
-    live
-}
-
-/// THE UNIT HOUSE UNDER GRAVITY SETTLES AND THEN RESTS AT ZERO WORK. Its design's part graph is
-/// factored once at load. Under gravity alone it settles in finitely many ticks with a finite
-/// field, and once settled it solves nothing. Its census, its failures by cause and the groups
-/// it releases are printed for the lane report: observations, never pins.
-#[test]
-fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
-    let library = shipped("house_1");
-    let kind = library.get("house_1").expect("the library holds the house");
-    let at_rest = &kind.equilibrium;
-    let graph = &at_rest.graph;
-    let bonded: usize = graph.interfaces.iter().map(|i| i.bonded.len()).sum();
-    let push: usize = graph.interfaces.iter().map(|i| i.push.len()).sum();
-    println!(
-        "HOUSE parts={} fixed={} interfaces={} push_only={} ground={} bonded_joints={bonded} push_joints={push} unknowns={} factor_entries={} factor_ops={} solve_ops={}",
-        graph.parts.len(),
-        graph.parts.iter().filter(|p| p.node.fixed).count(),
-        graph.interfaces.len(),
-        graph
-            .interfaces
-            .iter()
-            .filter(|i| i.bonded.is_empty())
-            .count(),
-        graph.interfaces.iter().filter(|i| i.b.is_none()).count(),
-        at_rest.factor.unknowns(),
-        at_rest.factor.entries(),
-        at_rest.factor.ops,
-        at_rest.factor.solve_ops(),
-    );
-    let mut live = live_of(kind);
-    let (ticks, causes, released) = settle(&kind.layout.element_of, &mut live, |_| Vec::new());
-    println!("HOUSE GRAVITY ticks={ticks} failures={causes:?} released_group_sizes={released:?}");
-    let assessment = &live.assessment;
-    let graph = &assessment.graph;
-    let n = graph.parts.len();
-    // Each bonded joint's demand over its capacity in the settled sustained field.
-    let (mut tension, mut shear) = ((0.0_f64, 0), (0.0_f64, 0));
-    for interface in &graph.interfaces {
-        for &e in &interface.bonded {
-            let edge = &graph.edges[e];
-            let joint = &kind.structure.joints[graph.joints[e]];
-            let seam = joint.seam().expect("a bonded edge holds by a seam");
-            let carried = edge.resultant(&graph.nodes, &assessment.answer[..n]);
-            let traction = edge.stress(carried, edge.normal);
-            let (t, s) = (traction.tension(&seam), traction.shear);
-            let compression = (-carried.linear.dot(edge.normal) / edge.area).max(0.0);
-            let holds = f64::from(seam.shear.cohesion)
-                + bondsolve::pair_friction(&kind.structure, joint) * compression;
-            for (worst, ratio) in [
-                (&mut tension, t / f64::from(seam.tensile)),
-                (&mut shear, s / holds),
-            ] {
-                if ratio > worst.0 {
-                    *worst = (ratio, graph.joints[e]);
-                }
-            }
-        }
-    }
-    // Each rest by the lean of its normal: (count, slipping).
-    let mut lean = BTreeMap::<&str, (usize, usize)>::new();
-    for interface in &graph.interfaces {
-        for &e in &interface.push {
-            let y = graph.edges[e].normal.y.abs();
-            let class = if y > 0.999 {
-                "level"
-            } else if y > 0.5 {
-                "pitched"
-            } else {
-                "upright"
-            };
-            let entry = lean.entry(class).or_default();
-            entry.0 += 1;
-            entry.1 += usize::from(assessment.slipping.contains_key(&graph.joints[e]));
-        }
-    }
-    println!("HOUSE RESTS by_lean(count, slipping)={lean:?}");
-    let kernels = kind.equilibrium.designs.kernels();
-    let largest = kernels
-        .iter()
-        .max_by_key(|k| k.factor.unknowns())
-        .expect("the house has components");
-    println!(
-        "HOUSE MARGINS slipping_joints={} worst_tension_utilisation={tension:?} worst_shear_utilisation={shear:?} kernels={} kernel_factor_ops_total={} largest_kernel chunks={} unknowns={} entries={} factor_ops={} solve_ops={}",
-        assessment.slipping.len(),
-        kernels.len(),
-        kernels.iter().map(|k| k.factor.ops).sum::<u64>(),
-        largest.chunks.len(),
-        largest.factor.unknowns(),
-        largest.factor.entries(),
-        largest.factor.ops,
-        largest.factor.solve_ops(),
-    );
-    for _ in 0..3 {
-        let changes = crate::construction::breakage::run_laws(
-            &kind.layout.element_of,
-            &mut live,
-            &[],
-            Vec::new(),
-            Vec3::ZERO,
-            STEP,
-        );
-        assert!(changes.failures.is_empty() && changes.groups.is_empty());
-        assert_eq!(
-            (changes.solves, live.assessment.work),
-            (0, 0),
-            "an owner at rest does no work"
-        );
-        assert!(!live.assessment.needs_tick());
-    }
-}
-
-/// EVERY COMPONENT HOLDS ITS OWN WEIGHT AT CHUNK SCALE: at rest no bond of a shipped
-/// construction's sets ([`Kernel::sets`]) passes its strength under its weight and what its
-/// attachments hand it, judged on its design as a hole asks it; every event that asks a kernel
-/// relies on it. MEASURED mutant: seams between elements handed over as loads of the rigid part
-/// field crack the shipped hall's gable at rest (`.agents/scratch/hall-gable-at-rest-2026-12-12.md`).
-#[test]
-fn every_component_holds_its_own_weight_at_chunk_scale() {
-    let (mut sets, mut spanning, mut frictional) = (0, 0, 0);
-    for (id, kind) in &crate::construction::tests::shipped_library().kinds {
-        let (structure, rest) = (&kind.structure, &kind.equilibrium);
-        let state = State::new(structure);
-        let loads = rest.chunk_loads(structure, &rest.answer[..rest.graph.parts.len()], &[]);
-        for set in Kernel::sets(structure, &state) {
-            let component = &kind.asset.components[structure.component(set[0])];
-            let design = (rest.designs.current(structure, &state, &set))
-                .unwrap_or_else(|| panic!("{id}, {component}: a set as built has its design"));
-            let on_set: Vec<_> = set.iter().map(|&c| loads[c]).collect();
-            let hold = design.hold(structure, &on_set);
-            assert!(
-                hold.failures.is_empty(),
-                "{id}, {component}: {:?}",
-                hold.failures
-            );
-            for &(j, carried) in &hold.carried {
-                let joint = &structure.joints[j];
-                if joint.seam().is_none() {
-                    continue; // A rest holds by friction already.
-                }
-                let (normal, area) = (
-                    bondsolve::joint_normal(structure, joint),
-                    f64::from(joint.area),
-                );
-                let pull = carried.linear.dot(normal) / area;
-                let shear = (carried.linear - normal * carried.linear.dot(normal)).length() / area;
-                let [_, holds] =
-                    bondsolve::JointStrength::of(None, bondsolve::pair_friction(structure, joint))
-                        .limits((-pull).max(0.0));
-                frictional += usize::from(pull > 0.0 || shear > holds);
-            }
-            sets += 1;
-            spanning += usize::from(
-                set.iter()
-                    .any(|&c| structure.part_of[c] != structure.part_of[set[0]]),
-            );
-        }
-    }
-    assert!(
-        sets > 0 && spanning > 0 && frictional > 0,
-        "fixture: {sets} sets, {spanning} across an element line, {frictional} bonds a cracked \
-         one would not hold"
-    );
-}
-
 /// AN ELEMENT LINE CHANGES NO KERNEL VERDICT. A fixture wall baked as one element, and as two
 /// elements of one component parted along its bond, is one set either way, with the same
 /// chunks, seams and anchors: every seam's preload is the same, bit for bit, and so is the hole
@@ -1837,7 +1527,7 @@ fn an_element_line_changes_no_kernel_verdict() {
     let verdict = |structure: &Structure| {
         let mut rest = Assessment::at_rest(structure);
         let mut state = State::new(structure);
-        let preload = Gravity::default().get(structure, &state, &rest).to_vec();
+        let preload = (Gravity::of(Arc::new(rest.clone())).get(structure, &state)).to_vec();
         state.fate[hole] = super::super::Fate::Dust;
         let failures = rest.holes(structure, &mut state, &[hole], &[]);
         (rest.graph.parts.len(), preload, failures)
@@ -1899,42 +1589,6 @@ fn an_element_line_changes_no_kernel_verdict() {
     assert_eq!(of(&both, false), of(&kernel, false), "the kernel's off it");
 }
 
-/// A FIXTURE PRESS ON THE UNIT HOUSE ENDS ITS CASCADE WITH A FINITE FIELD. A 1 MN press pushes
-/// the highest chunk of the first part standing on the ground horizontally, through the game's own
-/// law pass (`run_laws`), which releases each unsupported group; [`settle`] asserts that it comes
-/// to rest with a finite field. What fails is printed for the report: an observation, since every
-/// house part is held by several interfaces, so its capacity has no closed form to bracket.
-#[test]
-fn a_fixture_press_on_the_house_comes_to_rest_with_a_finite_field() {
-    let library = shipped("house_1");
-    let kind = library.get("house_1").expect("the library holds the house");
-    let graph = &kind.equilibrium.graph;
-    let free = |p: usize| !graph.parts[p].node.fixed;
-    let base = graph
-        .interfaces
-        .iter()
-        .find_map(|i| match i.b {
-            None => free(i.a).then_some(i.a),
-            Some(b) => (free(i.a) != free(b)).then(|| if free(i.a) { i.a } else { b }),
-        })
-        .expect("the house stands parts on the ground");
-    let height = |c: usize| kind.structure.chunks[c].centroid.y;
-    let chunk = *graph.parts[base]
-        .chunks
-        .iter()
-        .max_by(|&&a, &&b| height(a).total_cmp(&height(b)))
-        .expect("a part holds chunks");
-    let mut live = live_of(kind);
-    let at = kind.structure.chunks[chunk].centroid;
-    let (ticks, causes, released) = settle(&kind.layout.element_of, &mut live, |live| {
-        [press(chunk, at, Vec3::X * 1.0e6)]
-            .into_iter()
-            .filter(|l| live.state.standing(l.chunk))
-            .collect()
-    });
-    println!("HOUSE PRESS ticks={ticks} failures={causes:?} released_group_sizes={released:?}");
-}
-
 /// THE PLACED WORLD AT SPAWN: every construction the shipped map places, counted by design, with
 /// each design's part graph (observations for the lane report).
 /// Invariant: each design's parts partition its chunks, and each free part carries six unknowns.
@@ -1979,9 +1633,10 @@ fn the_shipped_map_census_at_spawn() {
 }
 
 /// The game's environment destruction: cut preloads include seams and the loads an attachment
-/// hands in from another component, read from the owner's own gravity column. Each re-solve the
-/// structure law makes after removal, a crack or a separation refreshes the owner's cache; a read
-/// before it lags one stage, as [`Gravity`] declares.
+/// hands in from another component, all of the state asked about: removal, a crack or a separation is
+/// in the next read, and the design other owners share stays as it was. A body's bound reads them in
+/// the tick after a change. Mutants: a cached preload read over a change; the field kept at its
+/// design's.
 #[test]
 fn gravity_preloads_cover_internal_joints_and_refresh_after_structure_changes() {
     compute_pool();
@@ -2002,28 +1657,26 @@ fn gravity_preloads_cover_internal_joints_and_refresh_after_structure_changes() 
         ],
     );
     let mut state = State::new(&structure);
-    let mut live = Assessment::at_rest(&structure);
-    let mut gravity = Gravity::default();
-    let mut check = |state: &mut State, solve: bool, masses: [f64; 3]| {
-        if solve {
-            live.advance(&structure, state, &[], Vec3::ZERO, 1.0, true);
-        }
-        let actual = gravity.get(&structure, state, &live);
+    let design = Arc::new(Assessment::at_rest(&structure));
+    let mut gravity = Gravity::of(design.clone());
+    let check = |gravity: &mut Gravity, state: &State, masses: [f64; 3]| {
+        let actual = gravity.get(&structure, state);
         for (&actual, mass) in actual.iter().zip(masses) {
             close(actual, -mass * g(), "weight carried by joint");
         }
     };
-    check(&mut state, true, [2.0, 1.0, 3.0]);
-    check(&mut state, true, [2.0, 1.0, 3.0]);
+    check(&mut gravity, &state, [2.0, 1.0, 3.0]);
     state.fate[2] = super::super::Fate::Dust;
-    // The attachment and the ground read the last solved field, where chunk 2 still stands; the
-    // seam carries its set's standing chunk and that attachment's load.
-    check(&mut state, false, [2.0, 1.0, 3.0]);
-    check(&mut state, true, [1.0, 0.0, 2.0]);
+    check(&mut gravity, &state, [1.0, 0.0, 2.0]);
     state.cracked[0] = true;
-    check(&mut state, true, [1.0, 0.0, 2.0]);
+    check(&mut gravity, &state, [1.0, 0.0, 2.0]);
     state.separated[0] = true;
-    check(&mut state, true, [0.0, 0.0, 1.0]);
+    check(&mut gravity, &state, [0.0, 0.0, 1.0]);
+    check(
+        &mut Gravity::of(design),
+        &State::new(&structure),
+        [2.0, 1.0, 3.0],
+    );
 }
 
 /// The game's environment destruction: a first touch must not scan the owner's whole graph
@@ -2066,8 +1719,8 @@ fn grounded_singletons_prepare_preload_with_linear_joint_visits() {
     compute_pool();
     let design = Assessment::at_rest(&structure);
     assert_eq!(design.designs.kernels().len(), count);
-    let mut gravity = Gravity::default();
-    let field = gravity.get(&structure, &state, &design);
+    let mut gravity = Gravity::of(Arc::new(design));
+    let field = gravity.get(&structure, &state);
     for c in 0..count {
         close(
             field[2 * c],
@@ -2089,12 +1742,12 @@ fn grounded_singletons_prepare_preload_with_linear_joint_visits() {
     // An interface crack changes no singleton's kernel stiffness.
     let mut changed = state.clone();
     changed.cracked[1] = true;
-    gravity.get(&structure, &changed, &design);
+    gravity.get(&structure, &changed);
     assert_eq!(gravity.work.builds, 0);
     assert_eq!(gravity.work.reused, count);
     // A cracked ground anchor does change its own kernel, without refactoring its neighbours.
     changed.cracked[0] = true;
-    gravity.get(&structure, &changed, &design);
+    gravity.get(&structure, &changed);
     assert_eq!(gravity.work.builds, 1);
     assert_eq!(gravity.work.reused, count - 1);
     println!("MEASURED changed singleton preload: {:?}", gravity.work);
@@ -2605,13 +2258,11 @@ fn a_face_the_preload_opens_carries_no_preload() {
     );
     let mut state = State::new(&structure);
     state.cracked[1] = true;
-    let mut assessment = Assessment::default();
-    assessment.rebuild(&structure, &mut state);
     let kernel = Kernel::of(&structure, &state, &[0, 1], &StiffnessCache::default()).0;
     let hold = kernel.hold(&structure, &[Wrench::default(); 2]);
     let opened: Vec<_> = hold.failures.iter().map(|f| (f.joint, f.cause)).collect();
     assert_eq!(opened, [(1, Cause::Tip)], "premise: the seam's face tips");
-    let preload = Gravity::default().get(&structure, &state, &assessment)[1];
+    let preload = Gravity::of(Arc::default()).get(&structure, &state)[1];
     assert_eq!(preload, 0.0, "an open face carries no preload");
 }
 

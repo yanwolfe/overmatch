@@ -1,7 +1,8 @@
 //! The game's environment destruction laws (game state only). [`wear`] consumes volume,
-//! [`crack`] opens kinetic-cavity seams, [`parts::Assessment`] decides at the part scale which
-//! interfaces fail, and [`loose_groups`] releases matter disconnected from support.
-//! The authority records their effects; replicas derive geometry from that record.
+//! [`crack`] opens kinetic-cavity seams, [`carry`] decides what the joints of a placed construction
+//! can hold and [`parts::Assessment`] which interfaces of a moving group fail, and [`loose_groups`]
+//! releases matter disconnected from support. The authority records their effects; replicas derive
+//! geometry from that record.
 //!
 //! [`Structure`] supplies chunk volume, mass, centroid and material, and the joints' area, centre,
 //! normal and attachment kind. [`Load`] supplies crushed volume, cavity energy, impulse and press
@@ -11,7 +12,6 @@
 
 pub(crate) mod bondsolve;
 pub(crate) mod bound;
-#[cfg_attr(not(test), expect(dead_code, reason = "the tick asks it next"))]
 pub(crate) mod carry;
 pub(crate) mod elimination;
 pub(crate) mod parts;
@@ -1552,9 +1552,10 @@ pub(crate) fn wear(structure: &Structure, state: &mut State, chunk: usize, volum
 }
 
 /// One source at one point in the game's environment destruction model (game state only).
-/// Crushed volume consumes the pool, cavity energy enters [`crack`], and impulse and press enter
-/// [`parts::Assessment`]. Field loads never press; a moving group's landing supplies its press
-/// without cavity energy. The construction design owns their derivations.
+/// Crushed volume consumes the pool and cavity energy enters [`crack`]; a moving group's impulse and
+/// press enter [`parts::Assessment`], and an impulse launches the group its chunk leaves in. Field
+/// loads never press; a moving group's landing supplies its press without cavity energy. The
+/// construction design owns their derivations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Load {
     /// The chunk it enters.
@@ -2941,6 +2942,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::construction::breakage::{Assessed, Changes, Judge, Live, run_laws};
     use crate::physical_laws::gravity_mps2;
 
     /// [`trace_blast`] over `blocks` in place of a world query: a ray stops at the nearest one
@@ -3151,17 +3153,15 @@ mod tests {
         }
     }
 
-    fn assess_slab(slab: Structure, loads: &[Load]) -> (State, super::super::breakage::Changes) {
+    fn assess_slab(slab: Structure, loads: &[Load]) -> (State, Changes) {
         let n = slab.chunks.len();
-        let mut live = super::super::breakage::Live::from_structure(slab, 1);
-        let changes = super::super::breakage::run_laws(
-            &vec![0; n],
-            &mut live,
-            loads,
-            Vec::new(),
-            Vec3::ZERO,
-            DT,
-        );
+        let mut live = Live::from_structure(slab, 1);
+        let judge = Judge::Springs {
+            assessed: &mut Assessed::default(),
+            spin: Vec3::ZERO,
+            step: DT,
+        };
+        let changes = run_laws(&vec![0; n], &mut live, judge, loads, Vec::new());
         (live.state, changes)
     }
 
@@ -3474,19 +3474,18 @@ mod tests {
                 hold.at = slab.chunks[1].centroid;
                 hold.press = Vec3::Y * 0.01;
                 let n = slab.chunks.len();
-                let mut live = super::super::breakage::Live::from_structure(slab, 1);
-                super::super::breakage::run_laws(
-                    &vec![0; n],
-                    &mut live,
-                    if source_survives {
-                        std::slice::from_ref(&hold)
-                    } else {
-                        &[]
-                    },
-                    Vec::new(),
-                    Vec3::Y * omega,
-                    DT,
-                );
+                let mut live = Live::from_structure(slab, 1);
+                let judge = Judge::Springs {
+                    assessed: &mut Assessed::default(),
+                    spin: Vec3::Y * omega,
+                    step: DT,
+                };
+                let loads = if source_survives {
+                    std::slice::from_ref(&hold)
+                } else {
+                    &[]
+                };
+                run_laws(&vec![0; n], &mut live, judge, loads, Vec::new());
                 assert_eq!(
                     live.state.cracked[0] || live.state.cracked[1],
                     opens,

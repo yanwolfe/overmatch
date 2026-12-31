@@ -13,10 +13,13 @@
 //! # Task-pool sizing
 //!
 //! [`task_pool_options`]: the compute pool gets every core the process may use; async compute and
-//! IO keep one worker each for background work. Bevy 0.20.1's multi-threaded executor calls
-//! `scope_with_executor(false, ...)`, so the scheduling thread does not steal compute tasks.
-//! Avian's fork shares that compute budget: `collider_tree/optimization.rs::optimize_trees`
-//! queues one task for its tree jobs, and the finalization thread can claim pending jobs too.
+//! IO keep one worker each for background work. Async compute's is whether damaged constructions
+//! hold (`construction::breakage`): while it worked 5 s on end, a tick on two cores took as long as
+//! without it (MEASURED, hosted runner: medians 1.9 to 2.0 ms against 2.0 to 2.2). Bevy 0.20.1's
+//! multi-threaded executor calls `scope_with_executor(false, ...)`, so the scheduling thread does
+//! not steal compute tasks. Avian's fork shares that compute budget:
+//! `collider_tree/optimization.rs::optimize_trees` queues one task for its tree jobs, and the
+//! finalization thread can claim pending jobs too.
 //!
 //! The core count is `std::thread::available_parallelism`. On Linux that is the smaller of the
 //! affinity mask (the cpuset) and the cgroup v1/v2 CPU quota rounded down, at least 1 (Rust 1.98

@@ -703,17 +703,6 @@ impl Edge {
         )
     }
 
-    /// The affine spring field's tractions over its face, Pa ([`Patch::traction`]).
-    #[cfg(test)]
-    pub(crate) fn stress(&self, carried: Wrench, toward_a: DVec3) -> Traction {
-        (self.patch).traction(
-            (self.patch.bending, self.patch.polar),
-            self.area,
-            carried,
-            toward_a,
-        )
-    }
-
     /// The readings of `joint`, this edge's, under `carried` ([`Readings`]): one per plane its
     /// seam is read on ([`super::Joint::planes`]), at the pair's friction ([`pair_friction`]).
     pub(crate) fn readings(

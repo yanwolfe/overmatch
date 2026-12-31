@@ -25,9 +25,7 @@ impl Owner {
 
     fn of(kind: Arc<ConstructionKind>) -> Self {
         let state = State::new(&kind.structure);
-        let preload = Gravity::default()
-            .get(&kind.structure, &state, &kind.equilibrium)
-            .to_vec();
+        let preload = (Gravity::of(kind.equilibrium.clone()).get(&kind.structure, &state)).to_vec();
         Self {
             work: vec![0.0; kind.structure.chunks.len()],
             kind,

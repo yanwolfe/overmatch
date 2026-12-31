@@ -350,8 +350,8 @@ Existing ring geometry may remain an angular sampling stand-in if it passes the 
 
 Subject: the game's environment destruction, game state only. A standing cell returns a body no
 more than its bonds can, through the physics contact solver, and a cell whose bonds are spent
-leaves at rest as ordinary rubble. Structural collapse remains the part graph's decision. Neither
-law names a vehicle or construction. The law, its terms, what was tried and lost (the hull sweep
+leaves at rest as ordinary rubble. What then has nothing left to hold it is asked apart (**Parts
+decide what stands**). Neither law names a vehicle or construction. The law, its terms, what was tried and lost (the hull sweep
 that stood here until 2026-11-22 among them) and what is known and accepted are in
 `.agents/scratch/strength-limited-contact-design-2026-11-21.md`, "As built"; the modules are
 `construction::fracture::bound` (the prices), `construction::breakage::bounded` (the step) and
@@ -360,8 +360,8 @@ that stood here until 2026-11-22 among them) and what is known and accepted are 
 **A member moves as its run in the block law.** A body that presses a length of a member presses
 its run, the lengths its intact sections join, and a plug that takes a length behind the pressed
 cells takes its run (`fracture::bound::Standing::blocks`, `Standing::walk`). So the block law,
-which translates matter, never parts a section: bending parts one first, and the kernel is its one
-asker. Only a member cut in lengths has a section: the shipped fence's and houses' timber. The pick
+which translates matter, never parts a section: bending parts one first, and what stands
+(`fracture::carry`) and a moving group's kernel are its askers. Only a member cut in lengths has a section: the shipped fence's and houses' timber. The pick
 and its named errors are F1 of `.agents/scratch/plank-fracture-premise-2026-12-12.md`, except that
 the shipped fence boards and rafters are now fixed harder than their sections, so a pressed one
 leaves whole where it should snap (#453); the walk's
@@ -369,18 +369,15 @@ closure is the slice's,
 since the gather's alone left the posts behind a pressed board and the sill above a pressed plinth
 to part at their sections (`.agents/scratch/plank-slice-1-2026-12-12.md`).
 
-**A standing construction's structure check hears no contact.** It reads its own weight and the
-field impulses of rounds and bursts; no solver transfer from any body, awake or asleep, enters it
-(`a_standing_structure_hears_no_contact`). What a body does to standing matter is the contact
-law's to judge, block by block. The price, accepted: a body's weight resting on a floor does not
-load the floor's supports, so a floor fails under its own weight or a field, never under what
-stands on it.
+**A standing structure hears no contact.** Whether its joints hold it is asked of its own weight
+alone (**What stands of a placed construction**); no solver transfer from any body, awake or asleep,
+enters or asks it (`a_standing_structure_hears_no_contact`). What a body does to standing matter is
+the contact law's to judge, block by block. The price, accepted until what rests counts (landing 7 of
+the one breaking design): a floor fails under its own weight, never under what stands on it.
 
-The gravity preloads the prices read are one more column of the owner's one equilibrium:
-`parts::Assessment` solves gravity alone on its own factor and contact active set whenever that
-factor changes, so contact loads never enter the preload. The column is the structure law's last;
-the state can run one stage ahead of it (one stage per tick): a joint that cracked or opened since
-reads it at its current strength, and matter that left since still loads the interfaces below it.
+The gravity preloads the prices read are the owner's spring field at rest: `parts::Gravity` solves
+its weight alone on the part graph and the sets' kernels, when a body asks it of a state whose joints
+or blocks changed. It decides nothing: a joint it opens bears no preload and stands.
 
 A moving group's landings crumble it (`debris::crumble`), from the solver's transfers
 (`contact_transfer`).
@@ -409,7 +406,7 @@ No HP pool, segment grid, tree schedule or cut-range ownership supplements those
 Wood exterior and foliage belong to the common dressing and follow their owning chunks.
 The shared ledger carries wear, holes, dust and cracks; swaps and departures derive from those
 causes. Pieces use source construction/chunk addresses, and the shared cursor controls their
-membership as described in “One assessment path for fixed and moving chunk groups” below.
+membership as described in “One owner state, two judges of its joints” below.
 
 ## Cells and drawn breaks
 
@@ -591,10 +588,23 @@ Any shared spall source must respect rear surfaces and intervening separations.
 
 ## Parts decide what stands
 
-Subject: the game's environment destruction model, game state only. **Owner decision
-(2026-11-05):** structural collapse is decided at the part scale only; released parts crumble on
-their own, and the physics engine owns touching between separate bodies. Candidate cuts, section
-searches, punch rings and a per-chunk force solve have no role in this model.
+Subject: the game's environment destruction model, game state only. Released parts crumble on their
+own, and the physics engine owns touching between separate bodies (owner decision, 2026-11-05).
+
+**What stands of a placed construction** (`fracture::carry`; the law, its measures and the
+alternatives: `.agents/scratch/breaking-one-design-2026-12-30.md`, section 4, "Carry"). One question
+is put to every standing block of an owner at once: can its joints, each within what it bears, hold
+the blocks' weights? What they cannot hold goes, the fastest first, and the rest is asked again until
+it holds. It reads no stiffness, no contact and no impulse. Only a change of the owner's state asks
+it: a block crushed or gone, a joint cracked, a site on ground of its own. It is asked beside the
+tick, on a copy, one asking an owner; until the answer enters, in the first tick after it ends, the
+owner stands as last judged, and an answer that did not end lets go of nothing and is logged
+(`breakage::asking`). So a round's or a burst's push opens no standing joint: it crushes, cracks what
+its cavity reaches, and launches the group its chunk leaves in. The load gate asks every kind once,
+untouched on level ground, and refuses one whose joints do not hold it.
+
+The rest of this section, the spring field, judges a moving group's joints in its flight and its
+landing, and gives standing matter the preload a pressing body meets (**Bodies in contact**).
 
 **The part graph** (`fracture::parts::Graph`, built at load from the construction data). A part
 is the standing chunks of one baked element that intact bonds inside it join: one rigid node
@@ -641,12 +651,11 @@ friction on its compression joins its shear capacity. The roof's construction au
 
 **Load sharing** (`fracture::parts::Assessment`). An owner's interface joints assemble one
 `K u = f` over its parts, factored by sparse LU without pivoting on the symmetric pattern, ordered
-by exact minimum degree on part blocks (`parts::Factor`, from the bonded-factor experiment), once
-per design at load. LU, because a slipping rest's friction makes the system non-symmetric; it does
+by exact minimum degree on part blocks (`parts::Factor`, from the bonded-factor experiment). LU, because a slipping rest's friction makes the system non-symmetric; it does
 the Cholesky's updates on both triangles, about twice its operations (DERIVED), and one column
-solve costs `4 (entries − n) + n`. Instances
-share that factor until their first change; a topology change refactors, which at part scale costs
-less than one crack's rank-six downdates would on the chunk graph. Two load columns are solved:
+solve costs `4 (entries − n) + n`. A design's field at rest is factored at load, and its instances
+share it as their preload until their first change; a topology change refactors, which at part scale
+costs less than one crack's rank-six downdates would on the chunk graph. Two load columns are solved:
 sustained (gravity and presses) and total (plus each blow as its mean force over the tick, capped
 by its stated peak). Bonded joints are solved exactly; push-only joints (rests and cracked seams)
 join the same linear field with their bulk stiffness until their contact verdict opens or slips
@@ -758,26 +767,13 @@ joint by joint on events. An anchor has one chunk, so by the load gate each join
 the sets solve apart. A landing reaches the same entry through the same two levels (**Crumble on
 landing**).
 
-**Holes.** When chunks are removed, each set beside them is solved at chunk scale for gravity, the
-presses on its chunks and the sustained forces its attachments hand it, friction included
-(`Assessment::holes`). A bond that cannot hold, mortar tension included, cracks, a pulled one
-separates, and the set is solved again on what is left, its cracked seams now faces that lift, tip
-or slide, until it holds. The cracks then split the part law's parts, and that law judges the
+**Holes.** When chunks of a moving group are removed, each set beside them is solved at chunk scale
+for gravity, the presses on its chunks and the sustained forces its attachments hand it, friction
+included (`Assessment::holes`). A bond that cannot hold, mortar tension included, cracks, a pulled
+one separates, and the set is solved again on what is left, its cracked seams now faces that lift,
+tip or slide, until it holds. The cracks then split the part law's parts, and that law judges the
 pieces: a chunk or cluster whose faces lift, tip or slip as a mechanism separates and connectivity
-releases it. Arching is not authored: compression runs across whatever overlaps the cut leaves, a
-running bond's bed joints in the fixture wall below, slanted cell faces in the shipped house. No
-masonry flag or per-material rule exists.
-
-MEASURED (`parts::tests`, a fixture 12-course running-bond wall, observations): a hole of 11 bricks,
-three courses high and four bricks wide at the base, drops nothing with the shipped brick seam; the
-event costs 3,701,572 scalar operations (the part refactor, and the kernel factor and solves over
-the wall's 139 remaining chunks). With a no-tension, no-cohesion fixture seam, 41 bricks drop, all
-in the event, and the wall rests 1 tick after it: all 11 of the 45° triangle over the opening, which
-NCMA TEK 17-01D CLAIMS arching leaves to a lintel, in a column two to four bricks wide up to course
-8, and seven to nine bricks of each of the top three courses, among them bricks whose rest below
-stands. The event costs 19,796,722 operations. A brick left on half its overlap has its centre of
-mass over the edge of its rest (DERIVED), so a corbel stands only while the course above pins its
-tail. The top three courses are the settle's known limit (**Limits**), not the wall's answer.
+releases it. No masonry flag or per-material rule exists.
 
 **Hand-checkable gates** (`parts::tests`, fixture geometry): a lintel's two pier shares
 `P/2 ± P a s / (2 s² + r²/2)`; a cantilever's interface carrying `W + P` and `W d + P L` and
@@ -799,38 +795,21 @@ different pair frictions past `μ₁N₁ + μ₂N₂`, not the mean `μ` times `
 ligament cracks it past `f_t = 4 W d/(r A)`, and a press beside the hole loads it:
 `P* = (f_t r A/4 − W d)/L`; only the chunk-scale solve sees either.
 
-**The unit house under gravity** (MEASURED, `parts::tests`, observations). Its
-30 roof-board rests lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
-friction 0.57 (DERIVED from the slope normal and the shipped wood): every rest slips at load, keeps
-bearing, and hands the excess to the boards' nails. The house stands, as the load gate asks of every
-construction on level ground (`src/construction.rs`): no joint fails, nothing is released, and its
-compiled field is already at rest: its first tick solves nothing and does zero work, as does every
-tick after. In the settled sustained field the most loaded bonded joint uses 0.017 of its tensile
-strength and the most loaded in shear 0.121 of its cohesion plus friction (margins 58× and 8.3×).
-Its 22 sets' kernels cost 187,211 scalar operations to factor at load; the largest, of 19 chunks,
-114 unknowns and 2,127 entries, factors in 85,139 operations and solves one column in 8,166. A
-fixture 1 MN press on a wall part's top (MEASURED on an earlier cut) fails parts in tension, shear,
-lift, tip and slip (as mechanisms) and comes to rest 3 ticks after, every value finite (an
-observation: every house part is held by several interfaces, so no part capacity has a closed form
-to bracket).
-
 **Limits.** Contacts settle within a tick; a bond's crack redistributes from the next tick. Friction
 keeps its first direction and a slip never re-sticks, so a demand that turns or eases within a slip
 is not followed; a rest that joins a slipping face takes the direction and reach of the rest it
 joined. A kernel's slips last one event, so each event starts its set's cracked seams stuck. A
 settling pass judges every face on one field, in which the faces it opens still hold, and an open
 face never closes. So a face that only a neighbouring seam pulls opens with that seam: in a
-no-tension fixture wall, the bricks still hanging from a hole's cracked seams open the faces of the
-column above them up to the free top, among them bricks whose rest below stands (MEASURED,
-`parts::tests`). Closing a face that the next field presses, or opening one face a pass, would
-answer it at both levels (#445). A set's attachments hand it the rigid part field's forces, so a
-mortared corner or a bedded plate hands over the rigid plane: the walls hold it at rest (MEASURED,
-`.agents/scratch/gable-fix-2026-12-16.md`), and how far it misplaces a ram's forces is unmeasured. A
-pulse is a tick-duration quasi-static load, not a transient elastic wave; changing the tick can
-change a blow's verdict, while sustained limits are independent of it. The pulse work criterion is
-recoverable elastic work, not a measured dynamic fracture law. Pulse fracture work follows the
-cracked joints into the common launch debit (`fracture::debit_work`), split once between departing
-owners.
+no-tension wall, the bricks still hanging from a hole's cracked seams open the faces of the column
+above them up to the free top, among them bricks whose rest below stands. Closing a face that the
+next field presses, or opening one face a pass, would answer it at both levels (#445). A set's
+attachments hand it the rigid part field's forces, so a mortared corner or a bedded plate hands over
+the rigid plane; how far that misplaces a landing's forces is unmeasured. A pulse is a tick-duration
+quasi-static load, not a transient elastic wave; changing the tick can change a blow's verdict,
+while sustained limits are independent of it. The pulse work criterion is recoverable elastic work,
+not a measured dynamic fracture law. Pulse fracture work follows the cracked joints into the common
+launch debit (`fracture::debit_work`), split once between departing owners.
 
 ## Energy and momentum budget
 
@@ -938,27 +917,23 @@ No separate landing-fragility multiplier is selected.
 Loose and resting pieces retain their material in ballistics.
 Landing and pushing may fracture masonry without creating contact HP dose to tanks.
 
-### One assessment path for fixed and moving chunk groups
+### One owner state, two judges of its joints
 
 Subject: the game's environment destruction, game state only. A moving body keeps the same
 `Breakage` and `Live` construction state as a placed construction: pools, internal bonds, opened
-joints and holes. The immutable structure table is shared; each group's state names exactly
-its owned chunks. Every field deposit, and every solver contact on a placed construction, enters
-`run_laws`: wear, cavity cracks, joint equilibrium and connectivity have one implementation. The
-laws read the solver's `Position` and `Rotation`, never an eased display transform.
+joints and holes. The immutable structure table is shared; each group's state names exactly its
+owned chunks. Every field deposit enters `run_laws`: wear, cavity cracks and connectivity have one
+implementation, and what judges the joints is the owner's (`breakage::Judge`): a placed
+construction's is the answer to whether they can hold its weight, a moving group's its spring field,
+both specified in **Parts decide what stands**. The laws read the solver's `Position` and
+`Rotation`, never an eased display transform.
 
-A solver contact on a placed construction is a transient point resting joint to the other
-physics body. Its normal, point, signed impulse and press come from `contact_transfer`; the fixed
-side has zero inverse inertia. The contact's transferred impulse has already changed the other
-body's motion, so it gets no second plastic exchange or launch. A moving group's own contacts
-do not enter the laws: they crumble it (**Crumble on landing**). External fields still apply
-their own impulse. There is no landing-fragility factor or switch for a piece's kind.
+No solver contact enters either: standing matter answers one through its bound (**Bodies in
+contact**), and a moving group's landings crumble it (**Crumble on landing**). There is no
+landing-fragility factor or switch for a piece's kind.
 
-The part verdict and accelerating-frame reduction are specified once in **Parts decide what
-stands**. Every changed owner runs one stage per tick; a topology change or an ended pulse keeps
-it active on the following tick, even when no new deposit arrives. Spin changes also wake
-assessment. Fixed and moving groups share that path; contacts remain applied loads rather than
-invented supports.
+A changed moving group runs one stage per tick; a topology change or an ended pulse keeps it active
+on the following tick, even when no new deposit arrives, and a changed spin wakes it.
 
 A failed seam partitions ownership at the same authoritative tick. `PendingSplit` creates children after the law stage and before publication.
 Children inherit `v + omega cross r` at their actual occupied centres of mass and the parent's
@@ -1344,6 +1319,6 @@ A quoted spring force alone supplies none of the missing acceleration coupling.
 | Three-property material model | **Provisional (2026-10-31):** keep the summary, add sourced constitutive and attachment profiles; do not infer missing properties from strength. |
 | Hard-pool dose | **Provisional (2026-10-31):** exclude outgoing kinetic energy from absorbed damaging work; retain the shared conversion and abstract crew line rate. |
 | Rubble rest | **Decided (2026-12-28, #569):** Avian's island sleep alone; no body-type switching (see Rubble settlement and the cap). |
-| Structural collapse | **Decided (2026-11-05):** at the part scale only; one factored solve per changed owner, interfaces failing whole, one stage per tick; between bodies Avian owns contact (see Parts decide what stands). |
+| Structural collapse | **Decided (2026-12-30):** a placed construction's joints are asked together, chunk by chunk, whether they can hold its weight, beside the tick; a moving group's are judged at the part scale, one stage per tick (2026-11-05); between bodies Avian owns contact (see Parts decide what stands). |
 | Debris cap | Cap detailed bodies and use finite-mass overflow; accept that total coarse work still needs a measured limit. No cap applies until a sleeping piece's per-tick cost is measured. |
 | Empirical acceptance data | **Provisional (2026-10-31):** require verified source fixtures before declaring handbook validation complete; do not substitute plausible-looking prototype outcomes. |

@@ -86,8 +86,19 @@ pub(crate) struct ConstructionKind {
     pub(crate) structure: Arc<fracture::bound::Built>,
     /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
+    /// What asking whether joints can hold `structure` keeps of it.
+    pub(crate) carry: fracture::carry::Kept,
     pub(crate) hulls: hulls::Hulls,
     pub(crate) element_hulls: hulls::Elements,
+}
+
+/// What the laws read of a kind's geometry ([`ConstructionKind::law_state`]).
+pub(crate) struct LawState {
+    /// Its structure as baked.
+    pub(crate) baked: fracture::bound::Built,
+    pub(crate) structure: Arc<fracture::bound::Built>,
+    pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
+    pub(crate) carry: fracture::carry::Kept,
 }
 
 impl ConstructionKind {
@@ -159,26 +170,12 @@ impl ConstructionKind {
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
         let relief = view::Reliefs::of(&asset, &layout, registry)?;
         let element_hulls = hulls::Elements::new(&asset)?;
-        let (baked, structure, equilibrium) = Self::law_state(&layout, &asset)?;
-        // Every instance on level ground shares this field: the first tick would part what it opens.
-        if let Some(failure) = equilibrium.initial_verdict().first() {
-            let joint = &structure.joints[failure.joint];
-            let element = |c: usize| {
-                let e = usize::from(layout.element_of[c]);
-                asset.elements[e].name.as_str()
-            };
-            let on = match joint.b {
-                fracture::Side::Chunk(b) => element(b),
-                fracture::Side::Ground => "the ground",
-            };
-            return Err(format!(
-                "joint {} of {} on {on} opens under its own weight ({:?}): hold it by an attachment \
-                 that bears that, or lay it so that the weight closes it",
-                failure.joint,
-                element(joint.a),
-                failure.cause
-            ));
-        }
+        let LawState {
+            baked,
+            structure,
+            equilibrium,
+            carry,
+        } = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
         let kind = Self {
             hulls,
@@ -193,25 +190,18 @@ impl ConstructionKind {
             layout,
             structure,
             equilibrium,
+            carry,
         };
         view::refuse_folds(&kind)?;
         Ok(kind)
     }
 
-    /// The law state of `layout`, `asset`'s: its structure as baked, the structure every level
-    /// site shares ([`breakage::on_level`]) and the equilibrium its weight finds there. Refuses a
-    /// chunk no ground joint holds through its joints, and what level ground's footing refuses.
+    /// The law state of `layout`, `asset`'s. Refuses a chunk no ground joint holds through its joints,
+    /// what level ground's footing refuses, and matter its joints cannot hold.
     pub(crate) fn law_state(
         layout: &breakage::Layout,
         asset: &ConstructionAsset,
-    ) -> Result<
-        (
-            fracture::bound::Built,
-            Arc<fracture::bound::Built>,
-            Arc<fracture::parts::Assessment>,
-        ),
-        String,
-    > {
+    ) -> Result<LawState, String> {
         let baked = fracture::bound::Built::new(layout.checked_structure(asset)?);
         // Whatever a site foots ([`breakage::Site`]): the ground holds nothing here.
         if let Some(group) = fracture::loose_groups(&baked, &fracture::State::new(&baked)).first() {
@@ -225,8 +215,54 @@ impl ConstructionKind {
             format!("on level ground, {unfaced}: cut the chunk so its part there keeps that face")
         })?;
         let structure = Arc::new(level);
+        let carry = Self::carried(layout, asset, &structure)?;
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
-        Ok((baked, structure, equilibrium))
+        Ok(LawState {
+            baked,
+            structure,
+            equilibrium,
+            carry,
+        })
+    }
+
+    /// Asks once whether the joints of `structure`, `asset`'s on level ground, hold it untouched.
+    /// Refuses what they do not: every instance would lose it as the match starts.
+    fn carried(
+        layout: &breakage::Layout,
+        asset: &ConstructionAsset,
+        structure: &fracture::Structure,
+    ) -> Result<fracture::carry::Kept, String> {
+        use fracture::carry::{Answer, Kept, Plan, ask};
+        let plan = Plan::new(structure);
+        let state = fracture::State::new(structure);
+        let element = |c: usize| {
+            let e = usize::from(layout.element_of[c]);
+            asset.elements[e].name.as_str()
+        };
+        match ask(structure, &layout.blocks, &plan, &state, None) {
+            Answer::Holds(rests) => Ok(Kept {
+                plan,
+                rests: Arc::new(rests),
+            }),
+            Answer::LetGo(gone, _) => {
+                let falls: BTreeSet<&str> = gone.blocks.iter().map(|&c| element(c)).collect();
+                let gives = |&j: &usize| {
+                    let joint = &structure.joints[j];
+                    let on = joint.across(joint.a).map_or("the ground", element);
+                    format!("joint {j} of {} on {on}", element(joint.a))
+                };
+                Err(format!(
+                    "its joints cannot hold {falls:?} under their own weight, and part at {:?}: hold \
+                     them by an attachment that bears that, or lay them so that the weight closes it",
+                    gone.joints.iter().map(gives).collect::<Vec<_>>()
+                ))
+            }
+            Answer::Open { blocks, forces } => Err(format!(
+                "whether its joints hold its {blocks} blocks under their own weight has no answer: \
+                 the solve over {forces} forces does not end; look for joints or chunks far thinner \
+                 than the others"
+            )),
+        }
     }
 
     /// The friction element `k`'s colliders carry, standing or loose: its substance's.
