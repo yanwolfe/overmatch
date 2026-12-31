@@ -74,7 +74,7 @@ Timed: `rate/`, a Rust crate (release for AVX2, one thread, hosted runners; `rat
 
 - **Section 1, Carry's row.** "`spent`, worst joint first, one stage a tick" becomes *the blocks that must move are let go, `spent` on every bond they held, and the rest is asked again*. "In balance" now means: forces exist, each within what its joint bears.
 - **Section 4, Carry.** "Among joints over their strength, one opens only if no worse one shares a part with it" goes. New Resolution: the edges of the friction pyramid; the acceleration that counts as none.
-- **Section 6, landing 1** becomes *Carry asks, among every block, whether the joints can hold them, and hears held forces*. "Gable and roof over a lost corner come down in a second or two" and "absurd, nothing above the lost corner comes down" go: a corner gone brings nothing down in any mortar asked.
+- **Section 6, landing 1** becomes *Carry asks, among every block, whether the joints can hold them, and hears held forces* (the held forces since replaced by weights: section 7). "Gable and roof over a lost corner come down in a second or two" and "absurd, nothing above the lost corner comes down" go: a corner gone brings nothing down in any mortar asked.
 - **Section 6, landing 4.** "A lost corner costs the gable, the roof to the next gable, half a ton of ceiling" holds only for a house cracked through as well, in a weak mortar.
 - **The mortar's row** is a decision the design lacks. Today's keeps every gable up; the measured row at about 1 MPa gives the falls the eye expects.
 - **Section 7.** Carry's "0.6 to 1.2 ms" becomes 26 to 46 ms a changed house at the median, beside the tick (section 4).
@@ -89,3 +89,32 @@ Timed: `rate/`, a Rust crate (release for AVX2, one thread, hosted runners; `rat
 5. **What is let go** no longer weighs on what stands; in the game its press returns through contact. Laid on the case of play in the measured row (`lean.py`), pieces the tank touches bring down 0.2 t more of a clipped corner, 25.6 t more side to side. **Milliseconds** are hosted runners', not the game's host's.
 
 **What proves me wrong:** a reference with every block a live body that, under own weight alone, brings down a gable the question holds or holds one it lets go.
+
+## 7. What Carry hears: twelve recorded drives
+
+31 December, all MEASURED. Twelve hosted drives in the chosen mortar, recorded with no support law (the builder's recorder: each tick every owner's state, every loose body and its contact points): the town house's corner and wall, the village house's face, the hall's junction, three nudged trajectories each. The recordings were then asked tick by tick, hosted (`fresh/loads/`: `pieces.py` and the crate `carry/ask`; runs in `loads/runs.txt`).
+
+**The held force** (the builder's asking, step 1 of landing 1). All 82 untouched buildings hold to twice their weight. By weight alone 0 to 5.6 t come down in a drive; with each contact's held force as a load, 12 to 106 t. The 16 to 37 t that go first are one tick's force of pieces just broken off (420 to 450 kN) and pieces slow for one to four ticks; a 7 kN piece squeezes 33 kN.
+
+**The four blocks let go untouched, their support standing.** The rule judged a block by its own acceleration against a line of 0.05 g. Each of the four turned as one with slower neighbours: a chimney's top block (0.98 t) at 0.072 g on a block at 0.041 g, their joint parting at 0.00000 g with none of its nine forces at a bound; roof boards at 0.052 to 0.097 g, 0.041 to 0.087 g of it by turning, their faces parting at 0.016 g at most. Elsewhere in the house blocks moved at 18 to 94 g under one tick's force.
+
+**The slide.** A chimney whose foot was taken (4 blocks, 5.59 t), under its own weight: on cohesion alone it falls at 0.76 g. With friction on a bond's press it stands, pressed with 2.4 to 19.8 kN against boards and beams that hold 7 to 2,118 N of slide.
+
+**Loose bodies as bodies of the question**, each on a dry face at every point it touches, in three rounds.
+
+1. With the rule as it was: 18 to 69 t in seven drives. An artefact of the reading: slow motions taken block by block from answers the interior point had left unfinished. At one state 194 blocks read as moving at 0.001 g; by their joints, three. The forces that hold the pieces, laid on as loads instead: 66 to 104 t in five drives.
+2. Blocks that stick as one body, a body going when nothing it touches moves faster, answers still unfinished: 0 to 15.7 t, blocks let go untouched in seven drives.
+3. As 2, with every answer finished by Newton, a body being what joints that pass no motion lock together, and an unfinished answer read only over 0.05 g: the table, in tons Carry lets go.
+
+| Drive | weight alone, the old rule | weight alone | with what rests | a piece never takes a block | a piece never one with a block |
+|---|---|---|---|---|---|
+| town house, corner a, b, c | 0, 0.40, 0 | 0, 0.40, 0 | 0.37, 1.28, 0 | 0, 0.40, 0 | 0, 0.40, 0 |
+| town house, wall a, b, c | 0, 0, 5.59 | 0, 0, 5.59 | 0, 0.86, 5.59 | 0, 0, 5.59 | 0, 0.76, 5.59 |
+| village house, face a, b, c | 1.33, 0.49, 3.24 | 1.33, 0.49, 3.24 | 0.49, 2.94, 0.25 | 0.49, 0.49, 1.84 | 0.49, 0.49, 1.84 |
+| hall, junction a, b, c | 4.20, 2.02, 4.36 | 4.14, 1.96, 3.66 | 4.73, 1.19, 3.66 | 3.87, 1.19, 3.66 | 3.91, 1.19, 2.85 |
+
+In no column does a block leave untouched with its support whole. With the motion that counts as none at 1e-3 or 1e-5 g, weight alone names the same blocks but for 0.4 t in one drive. "With what rests" is the design's reading: a piece that rides a moving block is one body with it. It brings 0.4 to 2.5 t more down than weight alone in five drives and holds 0.8 to 3.0 t up in three. In 25 of its askings the first answer moved blocks and none was let go: at the most 69 blocks, 30 t, creeping at 0.05 g behind two pieces of 1.0 and 1.5 t that slid at 0.6 and 0.9 g. At the drives' ends the town house keeps 84 to 91 % of its 143 t and the hall 71 to 72 % of 128 t; the village house 7.3 to 9.3 of 21.8 t, of which the drive's own laws took 12 to 14 t and Carry 0.2 to 2.9.
+
+**Cost** (one thread, EPYC 9V45 and Xeon 6975P-C; an asking with all its rounds). Weight alone: half 20 to 56 ms, nine in ten 28 to 145, most 0.08 to 0.43 s; the village house 16 ms at most. With what rests: half 27 to 158 ms, nine in ten 49 to 548, most 0.34 to 1.85 s (village house 6 to 14, 10 to 20, 62 ms); 7 to 29 loose bodies in the question, 5 to 15 % more forces; 44 to 255 askings a drive against 16 to 42; 14 rounds left unfinished by Newton's 300 steps in 1,154 askings, the slowest askings among them.
+
+**Not in it.** The hull, whose support points the recorder did not write: it was held still. A piece's turning: its inertia was taken the same in every direction (ASSUMED). And what Carry lets go, which lands on nothing in a recording.
