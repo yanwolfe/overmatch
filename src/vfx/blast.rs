@@ -1178,9 +1178,8 @@ mod tests {
     }
 
     /// However many shells burst, only so many clouds stand: those that will fill most of the player's view.
-    /// Jets and flashes take none's place. The time of a picture relies on it, and a new cloud close by on
-    /// being let in. Mutants: a bound over all that is thrown; the oldest or the most faded goes; a cloud
-    /// ranked by what it fills in its first instant, which is nothing.
+    /// Jets and flashes take none's place. The time of a picture relies on it. Mutants: a bound over all that
+    /// is thrown; the oldest or the most faded goes; one far off counts as much as one close by.
     #[test]
     fn the_clouds_that_fill_most_of_the_view_stand() {
         let mut app = battlefield();

@@ -15,8 +15,8 @@ use crate::camera::GunnerCameraPlaced;
 use crate::view::PlayerView;
 
 /// Resolution: this many clouds stand at once: a bound on what one picture costs. DERIVED: eight tanks that
-/// each fire every 7 s and hit something keep some 26 standing, and a machine gun that does not stop 7 more:
-/// 6 of smoke and 1 of fire alone.
+/// each fire every 7 s and hit earth keep some 23 standing, and a machine gun that does not stop 7 more: 6 of
+/// smoke and 1 of fire alone.
 pub(super) const MOST_CLOUDS: usize = 48;
 /// Resolution: this many flashes cast shadows at once, or the picture's time would grow with the battle: each
 /// is drawn round about, six times, and costs some 1 ms of the 8.3 on the slowest card we promise 120 pictures
