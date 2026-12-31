@@ -1,0 +1,51 @@
+name: Which loads the support question hears (never merged)
+on:
+  push:
+    branches: [try/carry-loads-held-2]
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+env:
+  PYTHONUNBUFFERED: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  ask:
+    name: ${{ matrix.drive }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        drive: [corner-a, corner-b, corner-c, face-a, face-b, face-c, junction-a, junction-b, junction-c, wall-a, wall-b, wall-c]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Python packages
+        run: python3 -m pip install --quiet --disable-pip-version-check numpy scipy || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages numpy scipy
+      - name: Build
+        run: |
+          mkdir -p rec work out
+          { grep -m1 'model name' /proc/cpuinfo; echo "cores: $(nproc)"; rustc --version; } | tee out/machine.txt
+          cd carry/ask && RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release 2>&1 | tail -n 80
+      - name: The recordings
+        run: |
+          gh run download 52907381969 -R "$GITHUB_REPOSITORY" -n look -D rec
+          ls rec | head -80
+      - name: Scenes
+        run: cd carry && python3 pieces.py ../rec ${{ matrix.drive }} ../work 2>&1 | tee ../out/scenes.txt
+      - name: Ask
+        run: |
+          ASK=carry/ask/target/release/ask; n=${{ matrix.drive }}
+          printf '%s\n' F Q N V M | xargs -P 4 -I{} sh -c "timeout 7000 $ASK work/$n.house work/$n.scenes out/$n.{}.txt $n scene {} || echo 'did not end: {}'"
+          cat out/$n.?.txt | grep -E '^(END|GO)' | cut -c1-420 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loads-${{ matrix.drive }}
+          path: out
+          retention-days: 14

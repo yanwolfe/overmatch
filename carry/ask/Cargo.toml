@@ -1,0 +1,13 @@
+[package]
+name = "ask"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+yardstick = []
+
+[profile.release]
+codegen-units = 1
