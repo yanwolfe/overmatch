@@ -65,7 +65,8 @@ struct Course {
     steps: usize,
 }
 
-/// From the last asking's forces: about the steps the interior point takes ([`INTERIOR`]).
+/// From the last asking's forces, or from nothing: about the steps the interior point takes
+/// ([`INTERIOR`]).
 const AGAIN: Course = Course {
     stiffer: 3.0,
     rounds: 200,
@@ -88,8 +89,9 @@ const AFRESH: Course = Course {
 
 /// Resolution: [`Question::interior`]'s. The unit it counts forces in, N, scaling alone; the give it
 /// adds per unit of force, m/s², which keeps the forces of a wedged block finite; the motion, m/s²,
-/// and the mean product of room and price it ends at; and its steps, of which it took 97 at most
-/// (MEASURED, the paper).
+/// and the mean product of room and price it ends at; and its steps, of which it took 97 at most on
+/// recorded states (MEASURED, the paper). An untouched wall of 820 blocks it does not end on at all:
+/// Newton's method does from nothing, in 14 steps (MEASURED, hosted).
 const UNIT: f64 = 1e4;
 const GIVE: f64 = 1e-8;
 const PRICED: f64 = 1e-7;
@@ -266,8 +268,9 @@ pub(crate) fn ask(
     let (mut gone, mut before) = (Gone::default(), None);
     let forces = loop {
         let question = Question::new(structure, plan, &bodies, state, &stands);
-        let from = before.as_ref().or(last).map(|last| question.onto(last));
-        let Some(solved) = question.settle(from) else {
+        let from = (before.as_ref().or(last))
+            .map_or_else(|| question.nothing(), |last| question.onto(last));
+        let Some(solved) = question.settle(&from) else {
             return Answer::Open {
                 blocks: stands.iter().filter(|stands| **stands).count(),
                 forces: question.pushes.len(),
@@ -506,6 +509,13 @@ impl<'a> Question<'a> {
         by
     }
 
+    /// No force but a little on every dry face, so that the first step holds everything.
+    fn nothing(&self) -> Vec<f64> {
+        (self.bounds.iter())
+            .map(|[least, _]| f64::from(*least == 0.0))
+            .collect()
+    }
+
     /// How fast each force's point gives way to it by `motion`, m/s².
     fn speeds(&self, motion: &[Six]) -> Vec<f64> {
         self.pushes.iter().map(|push| push.along(motion)).collect()
@@ -542,15 +552,13 @@ impl<'a> Question<'a> {
         self.order.factor(m, 0.0)
     }
 
-    /// The answer from the forces `from`, or from nothing; none where no solve ends. One the interior
-    /// point alone ended is not `ended`: Newton's forces could not be finished, but a block moves
-    /// faster than what the interior point may be wrong by, so its fast motions can be read.
-    fn settle(&self, from: Option<Vec<f64>>) -> Option<Solved> {
-        if let Some(from) = from {
-            let solved = self.newton(&from, &AGAIN);
-            if solved.ended {
-                return Some(solved);
-            }
+    /// The answer from the forces `from`; none where no solve ends. One the interior point alone ended
+    /// is not `ended`: Newton's forces could not be finished, but a block moves faster than what the
+    /// interior point may be wrong by, so its fast motions can be read.
+    fn settle(&self, from: &[f64]) -> Option<Solved> {
+        let solved = self.newton(from, &AGAIN);
+        if solved.ended {
+            return Some(solved);
         }
         let near = self.interior();
         let solved = self.newton(&near.forces, &FINISH);
@@ -565,11 +573,7 @@ impl<'a> Question<'a> {
                 ..near
             });
         }
-        // Every dry face pressed a little, the first step holds everything.
-        let nothing: Vec<f64> = (self.bounds.iter())
-            .map(|[least, _]| f64::from(*least == 0.0))
-            .collect();
-        let solved = self.newton(&nothing, &AFRESH);
+        let solved = self.newton(&self.nothing(), &AFRESH);
         solved.ended.then_some(solved)
     }
 
