@@ -5,7 +5,7 @@
 //! the variable every plugin here is inert. The operator's hand-driving lever `OVERMATCH_START`
 //! and scenario levers with tracked performance-script users
 //! (`OVERMATCH_TARGET`, `OVERMATCH_PROBE_FAR`, `OVERMATCH_PROBE_TANKS`,
-//! `OVERMATCH_BATTLE`, `OVERMATCH_XRAY`) also select the scene; a capture inherits their values.
+//! `OVERMATCH_BATTLE`) also select the scene; a capture inherits their values.
 //!
 //! [`CapturePlugin`] takes the plan's `frames` and `keys`. It is mounted after `crate::windowed_runtime`
 //! by every windowed root: the offline route, both sandboxes, and the windowed network client,

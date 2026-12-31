@@ -17,8 +17,8 @@
 #   corner-on/off   offline target-ahead duel; the scripted trigger fires the player's guns
 #                   (SPIKE_AUTO_FIRE: MG 20-50 s, main gun 60-75 s). PEN CAM CORNER All / Off.
 #   glass-on/off    offline target-fires: the target's main gun into the player's flank at
-#                   25/40/55 s. The x-ray on 65-95 s (OVERMATCH_XRAY, the scripted
-#                   preference: the live tank as its damage model under the latest shot) / never on.
+#                   25/40/55 s. The x-ray's key held 65-95 s (a capture plan's `keys`: the live
+#                   tank as its damage model under the latest shot) / never held.
 #   killcam-on/off  offline target-kills: the target fires into the player's ammunition from 25 s
 #                   every 10 s until the knockout. KILL CAM On / Off. Reported twice: the whole
 #                   run (`killcam`: hit beat, lesson, killer beat) and the lesson alone
@@ -35,8 +35,8 @@
 #                   stops at the kill cam run's start (the on-run's mark, shifted by the release
 #                   difference for the off-run), where
 #                   the frames turn into the death screen. The MP numbers are the corner's over
-#                   the net before that, nothing more: the x-ray is a player's key with an
-#                   offline-only scripted preference, so it is measured offline.
+#                   the net before that, nothing more: the harness script owns this client's
+#                   input and holds no keys, so the x-ray is measured offline.
 #
 # Validity conditions are the frame sweep's (scripts/perf/run-frame-sweep.sh): `perf` binaries,
 # the game window VISIBLE, frontmost and unoccluded on the primary display at 2560x1440 physical,
@@ -140,7 +140,7 @@ wait_span() {
 for cond in "${CONDITIONS[@]}"; do
   # Per-condition shape. `origin` is the stream second the workload starts at: 0 offline, the
   # combat release online.
-  mode=offline; corner=Off; killcam=Off; glass=""; armed=""; surfaces=(); scen=(); origin=0
+  mode=offline; corner=Off; killcam=Off; keys=""; armed=""; surfaces=(); scen=(); origin=0
   case "$cond" in
     corner-*)  run_s=82;  scen=(OVERMATCH_TARGET=ahead SPIKE_AUTO_FIRE=1); armed="auto_fire: armed";    surfaces=(corner) ;;
     glass-*)   run_s=100; scen=(OVERMATCH_TARGET=fires);                armed="target fires: armed"; surfaces=(glass) ;;
@@ -150,7 +150,7 @@ for cond in "${CONDITIONS[@]}"; do
   if [[ "$cond" == *-on ]]; then
     case "$cond" in
       corner-on)  corner=All ;;
-      glass-on)   glass="65-95" ;;
+      glass-on)   keys="(key: KeyX, from: 65.0, to: 95.0)" ;;
       killcam-on) killcam=On ;;
       mp-on)      corner=All; killcam=On ;;
     esac
@@ -165,13 +165,14 @@ for cond in "${CONDITIONS[@]}"; do
 
   stream="$OUT/$cond.client.jsonl"
   log="$OUT/$cond.log"
-  echo "== $cond: $mode, corner $corner, kill cam $killcam${glass:+, x-ray on $glass s} (${run_s}s) =="
+  echo "== $cond: $mode, corner $corner, kill cam $killcam${keys:+, holding $keys} (${run_s}s) =="
 
   if [[ "$mode" == offline ]]; then
-    glass_env=()
-    [[ -n "$glass" ]] && glass_env=(OVERMATCH_XRAY="$glass")
-    env OVERMATCH_WINDOW=visible \
-      OVERMATCH_UNATTENDED=1 OVERMATCH_CONFIG_DIR="$cfg" "${scen[@]}" "${glass_env[@]}" \
+    # A plan with no `frames`: only its keys, on a normal window. The pair shares its loading clock.
+    plan="$OUT/$cond.plan.ron"
+    print -r -- "(keys: [$keys])" >"$plan"
+    env OVERMATCH_WINDOW=visible OVERMATCH_CAPTURE="$plan" \
+      OVERMATCH_UNATTENDED=1 OVERMATCH_CONFIG_DIR="$cfg" "${scen[@]}" \
       SPIKE_FRAME_COST="$OUT/$cond.jsonl" RUST_LOG="$LOG_FILTER" \
       "$CLIENT" --offline >"$log" 2>&1 &
     CLIENT_PID=$!
