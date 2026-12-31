@@ -6,12 +6,15 @@
 //! (`tank::integrity::sweep_launched_turret_on_root_despawn`), so no part names a slot given on. A
 //! combatant's wreck goes as its next tank comes (`net::server`), so the slots held are bounded by who
 //! plays ([`BATTLE_TANKS`]), however long, with the Garage's tank and the x-ray's. Slot 0 is what is no
-//! tank and carries no tag, which the shader reads as 0: a warm-up specimen. Whoever owns a table
-//! writes it at the slot; [`tag`] packs what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl`
-//! takes it apart.
+//! tank and carries no tag, which the shader reads as 0: a warm-up specimen. What a slot says stands in a
+//! [`SlotTable`]; [`tag`] packs what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl` takes it
+//! apart.
 
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
+
+mod table;
+pub(crate) use table::{SlotRow, SlotTable, SlotTablePlugin};
 
 /// Places in every table, slot 0 included. Resolution: 6 bits of the tag, twice what a Battle of 30
 /// shows.

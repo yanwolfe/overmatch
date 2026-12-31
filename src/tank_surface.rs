@@ -54,7 +54,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use bevy::asset::{AssetEventSystems, RenderAssetUsages, uuid_handle};
+use bevy::asset::{RenderAssetUsages, uuid_handle};
 use bevy::gltf::GltfMaterialName;
 use bevy::image::{CompressedImageFormats, ImageSampler, ktx2_buffer_to_image};
 use bevy::math::Affine3A;
@@ -97,7 +97,6 @@ pub(crate) mod shoe;
 mod wear;
 mod weather;
 
-use coat::Coats;
 use edges::{EdgeFile, Edges, Listed};
 use seams::{BODIES, Cells, Laid, Placed, SeamFile};
 use wear::Wear;
@@ -795,7 +794,7 @@ pub(crate) struct TankSurface {
     /// The noise every grain and the dirt read ([`NOISE`]).
     #[texture(107, dimension = "3d")]
     pub noise: Handle<Image>,
-    /// What each tank wears ([`Coats`]), indexed by the slot of the primitive's tag.
+    /// What each tank wears ([`coat::TABLE`]), indexed by the slot of the primitive's tag.
     #[storage(108, read_only)]
     pub coats: Handle<ShaderBuffer>,
     /// The kind's plates and sharp edges ([`edges`]), then its cells and the places in them ([`Laid`]).
@@ -1025,7 +1024,6 @@ fn blank(
     rows: &[RestRow],
     laid: Laid,
     library: &VisualLibrary,
-    coats: &Coats,
     server: &AssetServer,
     loads: &mut PresentationLoads,
 ) -> TankSurface {
@@ -1054,7 +1052,7 @@ fn blank(
         marks,
         rest_frames: server.add(rest_table(rows)),
         noise: NOISE,
-        coats: coats.buffer().clone(),
+        coats: coat::TABLE,
         kind_table: server.add(ShaderBuffer::new(
             laid.table,
             RenderAssetUsages::RENDER_WORLD,
@@ -1093,7 +1091,6 @@ impl SurfacePlan {
         file: &str,
         certificate: &Certificate,
         kind: &Kind,
-        coats: &Coats,
         server: &AssetServer,
         loads: &mut PresentationLoads,
     ) -> Self {
@@ -1102,7 +1099,7 @@ impl SurfacePlan {
         let Parts {
             worn, rows, stands, ..
         } = parts;
-        let blank = blank(&rows, laid, &library, coats, server, loads);
+        let blank = blank(&rows, laid, &library, server, loads);
         let mut looks = HashMap::new();
         for part in worn.values() {
             looks.entry(part.visual).or_insert_with(|| {
@@ -1302,13 +1299,11 @@ fn show_specimens(
 pub(crate) fn plugin(app: &mut App) {
     app.add_plugins((
         MaterialPlugin::<TankSurfaceMaterial>::default(),
+        coat::plugin,
         hits::plugin,
     ))
     .init_resource::<TerrainShadow>()
-    .init_resource::<Coats>()
     .add_systems(Startup, lay_noise)
-    // Before the render world is told which assets changed this frame.
-    .add_systems(PostUpdate, coat::write.before(AssetEventSystems))
     .add_observer(dress)
     .add_observer(show_specimens);
 }
@@ -1889,8 +1884,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
-            .init_asset::<ShaderBuffer>()
-            .init_resource::<Coats>();
+            .init_asset::<ShaderBuffer>();
         app
     }
 
@@ -1900,9 +1894,8 @@ mod tests {
         let laid = SeamFile::parse(&[0; 80]).expect("a file of nothing");
         let laid = laid.laid(Vec::new(), &[]);
         let library = VisualLibrary::shipped();
-        let world = app.world();
-        let (coats, server) = (world.resource(), world.resource());
-        let blank = blank(&[], laid, &library, coats, server, &mut loads);
+        let server = app.world().resource();
+        let blank = blank(&[], laid, &library, server, &mut loads);
         (blank, loads)
     }
 

@@ -221,6 +221,7 @@ pub(crate) mod gpu_layout_tests {
 
     use bevy::math::Vec4;
     use bevy::render::render_resource::ShaderType;
+    use bevy::render::render_resource::encase::{self, internal::WriteInto};
     use wgpu::naga;
 
     use super::{billboard::VfxParams, trail::TrailParams};
@@ -329,9 +330,26 @@ pub(crate) mod gpu_layout_tests {
             .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)))
     }
 
-    /// What `module` reads in `bytes`, a struct `name` laid for it, in the words of a derived `Debug` of the
-    /// Rust struct: the two are the same text where names, types and places agree.
-    pub(crate) fn as_the_shader_reads(module: &naga::Module, name: &str, bytes: &[u8]) -> String {
+    /// `module` reads in the bytes of `laid`, by its struct `name`, what `laid` says: both are put in the
+    /// words of a derived `Debug`, the same text where names, types and places agree.
+    pub(crate) fn assert_read_as_laid<T: ShaderType + WriteInto + std::fmt::Debug>(
+        module: &naga::Module,
+        name: &str,
+        laid: &T,
+    ) {
+        let mut bytes = encase::StorageBuffer::new(Vec::<u8>::new());
+        bytes.write(laid).expect("a vector grows");
+        let (read, laid) = (
+            as_the_shader_reads(module, name, &bytes.into_inner()),
+            format!("{laid:?}"),
+        );
+        for (read, laid) in read.split(", ").zip(laid.split(", ")) {
+            assert_eq!(read, laid);
+        }
+        assert_eq!(read.len(), laid.len());
+    }
+
+    fn as_the_shader_reads(module: &naga::Module, name: &str, bytes: &[u8]) -> String {
         let (_, laid) = (module.types.iter())
             .find(|(_, ty)| ty.name.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("no `struct {name}` in the shader"));
@@ -355,21 +373,33 @@ pub(crate) mod gpu_layout_tests {
                 other => panic!("no table holds a {other:?}"),
             }
         };
+        let vector = |size: naga::VectorSize, kind: naga::ScalarKind, at: usize| {
+            let unsigned = if kind == naga::ScalarKind::Uint {
+                "U"
+            } else {
+                ""
+            };
+            let lanes: Vec<_> = (0..size as usize)
+                .map(|nth| scalar(kind, at + 4 * nth))
+                .collect();
+            format!("{unsigned}Vec{}({})", lanes.len(), lanes.join(", "))
+        };
         let of = |ty: naga::Handle<naga::Type>, at: u32| {
             read(module, &module.types[ty], &bytes[at as usize..])
         };
         match &ty.inner {
             naga::TypeInner::Scalar(is) => scalar(is.kind, 0),
-            naga::TypeInner::Vector { size, scalar: is } => {
-                let unsigned = if is.kind == naga::ScalarKind::Uint {
-                    "U"
-                } else {
-                    ""
-                };
-                let lanes: Vec<_> = (0..*size as usize)
-                    .map(|n| scalar(is.kind, 4 * n))
+            naga::TypeInner::Vector { size, scalar: is } => vector(*size, is.kind, 0),
+            // The lanes of three rows and of four are laid alike.
+            naga::TypeInner::Matrix {
+                columns,
+                rows,
+                scalar: is,
+            } => {
+                let columns: Vec<_> = (0..*columns as usize)
+                    .map(|nth| vector(*rows, is.kind, 16 * nth))
                     .collect();
-                format!("{unsigned}Vec{}({})", lanes.len(), lanes.join(", "))
+                format!("[{}]", columns.join(", "))
             }
             naga::TypeInner::Array {
                 base,

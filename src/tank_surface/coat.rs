@@ -1,20 +1,19 @@
-//! What each shown tank wears, as the shader reads it: one [`Coat`] a [`Slot`], in one buffer every
+//! What each shown tank wears, as the shader reads it: one [`Coat`] a [`Slot`], in the table every
 //! surface binds. A tank's material is its kind's, so what tells two tanks of a kind apart is here.
 //!
 //! [`write`] writes a record in the frame its tank is first drawn, and again when the tank's paint or
-//! combatant changes. The buffer never changes size: a write of the same size lands in the same GPU
-//! buffer (`GpuShaderBuffer::prepare_asset`), so every material's bind group stays valid.
+//! combatant changes.
 
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::uuid_handle;
 use bevy::prelude::*;
-use bevy::render::render_resource::{ShaderType, encase};
+use bevy::render::render_resource::ShaderType;
 use bevy::render::storage::ShaderBuffer;
 
 use super::weather::{Strengths, Weather};
 use crate::CombatantId;
 use crate::kind::Kind;
 use crate::kind::livery::{Livery, PATTERN_COLOURS, TurretNumber, WornPaint};
-use crate::tank_slot::{SLOTS, Slot};
+use crate::tank_slot::{Slot, SlotRow, SlotTable, SlotTablePlugin};
 
 /// A tank's paint, its number and how weathered and worn both are (`Coat` in
 /// `assets/shaders/tank_surface.wesl`).
@@ -98,67 +97,39 @@ impl Coat {
     }
 }
 
-/// `worn` as the shader reads it.
-fn table(worn: &[Coat]) -> ShaderBuffer {
-    let mut bytes = encase::StorageBuffer::new(Vec::<u8>::new());
-    (bytes.write(worn)).expect("a vector grows to what is written");
-    ShaderBuffer::new(bytes.into_inner(), RenderAssetUsages::default())
+/// The table.
+pub(super) const TABLE: Handle<ShaderBuffer> = uuid_handle!("e8f1a6c3-52d7-4be0-8f39-0b6a7d94c215");
+
+impl SlotRow for Coat {
+    const TABLE: Handle<ShaderBuffer> = TABLE;
 }
 
-/// Every slot's record, and the buffer that holds them on the GPU.
-#[derive(Resource)]
-pub(crate) struct Coats {
-    worn: Vec<Coat>,
-    weather: Strengths,
-    buffer: Handle<ShaderBuffer>,
+/// The paint the parts tagged with `slot` are drawn in.
+#[cfg(test)]
+pub(crate) fn paint(world: &World, slot: usize) -> Vec4 {
+    world.resource::<SlotTable<Coat>>().said(slot).paint
 }
 
-impl FromWorld for Coats {
-    fn from_world(world: &mut World) -> Self {
-        let worn = vec![Coat::BARE; SLOTS];
-        let mut buffers = world.resource_mut::<Assets<ShaderBuffer>>();
-        let buffer = buffers.add(table(&worn));
-        Self {
-            worn,
-            weather: Strengths::shipped(),
-            buffer,
-        }
-    }
-}
-
-impl Coats {
-    pub(super) fn buffer(&self) -> &Handle<ShaderBuffer> {
-        &self.buffer
-    }
-
-    /// The paint the parts tagged with `slot` are drawn in.
-    #[cfg(test)]
-    pub(crate) fn paint(&self, slot: usize) -> Vec4 {
-        self.worn[slot].paint
-    }
+pub(super) fn plugin(app: &mut App) {
+    app.insert_resource(Strengths::shipped())
+        .add_plugins(SlotTablePlugin(Coat::BARE))
+        .add_systems(PostUpdate, write);
 }
 
 /// Write the record of every tank that took its slot, its paint or its combatant since the last frame.
 /// One without a combatant, the Garage's, has no number.
-pub(super) fn write(
-    mut coats: ResMut<Coats>,
+fn write(
+    mut coats: ResMut<SlotTable<Coat>>,
+    weather: Res<Strengths>,
     changed: Query<
         (&Slot, &Kind, &WornPaint, Option<&CombatantId>),
         Or<(Added<Slot>, Changed<WornPaint>, Changed<CombatantId>)>,
     >,
-    mut buffers: ResMut<Assets<ShaderBuffer>>,
 ) {
-    if changed.is_empty() {
-        return;
-    }
     for (slot, kind, &worn, combatant) in &changed {
         let number = combatant.map(|&combatant| TurretNumber::of(combatant));
-        coats.worn[slot.index()] = Coat::of(kind.livery(), &coats.weather, worn, number);
+        coats.write(slot, Coat::of(kind.livery(), &weather, worn, number));
     }
-    let mut buffer = buffers
-        .get_mut(&coats.buffer)
-        .expect("held by the resource");
-    *buffer = table(&coats.worn);
 }
 
 #[cfg(test)]
@@ -167,51 +138,42 @@ mod tests {
     use crate::tank_slot::Slots;
 
     /// EACH TANK'S RECORD IS ITS OWN AND FOLLOWS IT. The shader finds a tank's paint and number by slot
-    /// alone. Mutants: two tanks written to one slot, a repaint in the Garage or a combatant not written, a
-    /// buffer that changes size.
+    /// alone. Mutants: two tanks written to one slot, a repaint in the Garage or a combatant not written,
+    /// what is no tank left black.
     #[test]
     fn a_slot_says_what_its_tank_wears_now() {
         let kind = crate::kind::shipped_kinds()
             .find(|kind| kind.livery().paints().len() > 1)
             .expect("the fixture needs a tank of two paints");
         let livery = kind.livery();
-        let mut world = World::new();
-        world.init_resource::<Slots>();
-        world.init_resource::<Assets<ShaderBuffer>>();
-        world.init_resource::<Coats>();
-        let write = world.register_system(write);
-        let shown = |world: &mut World, paint: WornPaint| {
+        let mut app = App::new();
+        app.init_resource::<Assets<ShaderBuffer>>()
+            .add_plugins(plugin);
+        let shown = |app: &mut App, paint: WornPaint| {
+            let world = app.world_mut();
             let slot = world.resource_mut::<Slots>().take();
             world.spawn((kind.share(), paint, slot)).id()
         };
-        let record = |world: &World, tank: Entity| {
-            let slot = world.get::<Slot>(tank).expect("a shown tank has a slot");
-            world.resource::<Coats>().worn[slot.index()]
+        let record = |app: &App, tank: Entity| {
+            let slot = (app.world().get::<Slot>(tank)).expect("a shown tank has a slot");
+            *app.world().resource::<SlotTable<Coat>>().said(slot.index())
         };
         let [first, second] = [0, 1].map(WornPaint);
-        let size = |world: &World| {
-            let buffer = world.resource::<Coats>().buffer();
-            let buffers = world.resource::<Assets<ShaderBuffer>>();
-            buffers.get(buffer).expect("held").buffer_size()
-        };
         let weather = Strengths::shipped();
         let coat = |paint, number| Coat::of(livery, &weather, paint, number);
-        let whole = size(&world);
-        assert_eq!(whole, SLOTS as u64 * Coat::min_size().get());
 
-        let (garage, fielded) = (shown(&mut world, first), shown(&mut world, second));
-        world.entity_mut(fielded).insert(CombatantId(7));
-        world.run_system(write).expect("the system runs");
-        assert_eq!(record(&world, garage), coat(first, None));
+        let (garage, fielded) = (shown(&mut app, first), shown(&mut app, second));
+        app.world_mut().entity_mut(fielded).insert(CombatantId(7));
+        app.update();
+        assert_eq!(record(&app, garage), coat(first, None));
         let number = TurretNumber::of(CombatantId(7));
         let numbered = coat(second, Some(number));
-        assert_eq!(record(&world, fielded), numbered);
+        assert_eq!(record(&app, fielded), numbered);
         assert!(numbered.height > 0.0);
 
-        world.entity_mut(garage).insert(second);
-        world.run_system(write).expect("the system runs");
-        assert_eq!(record(&world, garage), coat(second, None));
-        assert_eq!(world.resource::<Coats>().worn[0], Coat::BARE);
-        assert_eq!(size(&world), whole);
+        app.world_mut().entity_mut(garage).insert(second);
+        app.update();
+        assert_eq!(record(&app, garage), coat(second, None));
+        assert_eq!(paint(app.world(), 0), Coat::BARE.paint);
     }
 }

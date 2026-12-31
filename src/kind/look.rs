@@ -29,7 +29,6 @@ use crate::spec::versions;
 use crate::tank::Tank;
 use crate::tank_dirt::{self, Dirt};
 use crate::tank_slot::{self, Slots};
-use crate::tank_surface::coat::Coats;
 use crate::tank_surface::{self, SurfacePlan, Surfaces, TankSurfaceMaterial};
 use crate::terrain_shadow::TerrainShadow;
 use crate::track::link_view::{self, TrackShoes};
@@ -117,17 +116,11 @@ struct Asked {
 impl Looks {
     /// Check `kind`'s view files, stopping the game on one that cannot be shown, ask for its glb and
     /// hold the loading screen for it. For `PreStartup` alone.
-    pub(crate) fn ask(
-        &mut self,
-        kind: &Kind,
-        coats: &Coats,
-        server: &AssetServer,
-        loads: &mut PresentationLoads,
-    ) {
+    pub(crate) fn ask(&mut self, kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) {
         if self.0.iter().any(|asked| asked.kind.id() == kind.id()) {
             return;
         }
-        let asked = Asked::new(kind, coats, server, loads);
+        let asked = Asked::new(kind, server, loads);
         (loads.0).push((asked.file.clone(), asked.glb.clone().untyped()));
         self.0.push(asked);
     }
@@ -181,19 +174,14 @@ impl Looks {
 
 impl Asked {
     /// Check `kind`'s certificate and view glb, then ask for the glb and its surfaces' maps.
-    fn new(
-        kind: &Kind,
-        coats: &Coats,
-        server: &AssetServer,
-        loads: &mut PresentationLoads,
-    ) -> Self {
+    fn new(kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) -> Self {
         let (root, tank) = (crate::assets::asset_root(), &kind.id().tank);
         let certificate = certificate::load(&root, tank);
         certificate::verify_member(&certificate, &root, tank, TrioMember::View);
         let file = super::folder_file(tank, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_shoes(&document, &file, &kind.sheet().track.shoes);
-        let surfaces = SurfacePlan::of(&document, &file, &certificate, kind, coats, server, loads);
+        let surfaces = SurfacePlan::of(&document, &file, &certificate, kind, server, loads);
         Self {
             kind: kind.share(),
             glb: server.load(&file),
@@ -232,13 +220,12 @@ pub(crate) fn plugin(app: &mut App) {
 /// Ask for every kind the lineup fields.
 fn ask_for_the_lineup(
     lineup: Res<Lineup>,
-    coats: Res<Coats>,
     server: Res<AssetServer>,
     mut looks: ResMut<Looks>,
     mut loads: ResMut<PresentationLoads>,
 ) {
     for kind in lineup.kinds() {
-        looks.ask(kind, &coats, &server, &mut loads);
+        looks.ask(kind, &server, &mut loads);
     }
 }
 
