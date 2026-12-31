@@ -1,10 +1,11 @@
-//! The game's visual effects: what a blast throws, and the flash of a burst. View only (ADR-0014).
+//! The game's visual effects: what a blast throws, and its flash. View only (ADR-0014).
 //!
-//! A blast is thrown once, by a strike on the ground ([`Blaster::throw`]) or by a [`ShellBurst`], and
-//! never written again: all that is drawn of it follows from its age ([`draw`]). `assets/vfx/blast.ron`
-//! states one of size 1; its size is the cube root of its energy over the reference. A length grows with
-//! the size, a time and a speed with its root, light with its square, and nothing with the viewer's
-//! distance (ADR-0023). Only the splinters of a flash and the life of its glow are the same at every size.
+//! A blast is thrown once, by a strike on the ground ([`Blaster::throw`]), by a [`ShellBurst`] or by a shot
+//! ([`gun`]), and all that is drawn of it follows from its age ([`draw`]). Only the smoke of a belt is written
+//! again, by the rounds that follow it. `assets/vfx/blast.ron` states one of size 1; its size is the cube root
+//! of its energy over the reference. A length grows with the size, a time and a speed with its root
+//! ([`Clock`]), light with its square, and nothing with the viewer's distance (ADR-0023). Only the splinters
+//! of a flash and the life of a glow are the same at every size.
 //!
 //! What pushes the earth: the filler along the ground's normal, the round's own energy along the normal
 //! and, by the cosine of its angle to the ground, onward. So a flat solid shot throws its earth forward.
@@ -18,23 +19,28 @@
 use std::collections::VecDeque;
 use std::sync::LazyLock;
 
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
 use crate::ballistics::{BurstFace, ShellBurst};
+use crate::render_policy::LightProfile;
 use crate::terrain_grid::HeightGrid;
+use crate::warm_up;
 
 use super::ViewRng;
 use film::Pour;
-use look::{ClodLook, look};
+use look::{ClodLook, LightLook, look};
 
 mod draw;
 mod film;
+mod gun;
 mod look;
 
-/// Resolution: this many clouds stand at once, the oldest going first: a bound on what one picture costs.
-const MOST_CLOUDS: usize = 16;
+/// Resolution: this many clouds stand at once: a bound on what one picture costs. DERIVED: eight tanks that each
+/// fire every 7 s and hit something keep some 26 standing, and two machine guns that do not stop 13 more.
+const MOST_CLOUDS: usize = 48;
 /// Resolution: how far toward the sun a hill is looked for that hides it, m: a farther one would have to
 /// stand 900 m over the blast at the sun's 17°.
 const HILLS_M: f32 = 3000.0;
@@ -42,6 +48,9 @@ const HILLS_M: f32 = 3000.0;
 /// on the ground, laid into it; a steeper one the wall's, upright. From behind, the wall's shows its flat
 /// back at 0 and 8° and no longer at 20° (seen on the design's page).
 const LEVEL_DEG: f32 = 20.0;
+/// Resolution: a flash whose light comes no farther than the tank it lights throws no shadows, which cost six
+/// pictures of all that stands round it.
+const SHADOWS_FROM_M: f32 = 10.0;
 /// Resolution: a jet of dust is drawn in this many pieces, each half as long again as its share of the way,
 /// so that they run into one another.
 const JET_PIECES: u32 = 9;
@@ -73,25 +82,142 @@ enum Kind {
     Jets {
         sunlit: f32,
     },
-    Flash,
+    Flash(Flash),
 }
 
 /// A cloud, shown from the film of a pour.
 struct Filmed {
     pour: Pour,
-    /// Its box's axes: the second leads away from what was struck, the way it is thrown. One way or the
-    /// other round.
+    /// Its box's axes, as [`Pour`] says what each is. One way or the other round.
     axes: Mat3,
     /// The way its body goes, unit, by which its shade stands, and how high over the ground it starts, m.
     rises: Vec3,
     above: f32,
-    /// The share of its push that burns.
-    burns: f32,
-    /// The colour of what the film calls soil, linear, and how much of that there is, 0..1.
+    /// The colours of what the film calls smoke and soil, linear, and how much of the film's there is of both.
+    smoke: Vec3,
     soil: Vec3,
-    lifted: f32,
+    thick: f32,
+    /// How much of the film's fire there is of its own, and how bright that is, cd/m².
+    fire: f32,
+    fire_cd_m2: f32,
+    /// What lights it from within.
+    flash: Flash,
     /// How much of the sun reaches it past the hills.
     sunlit: f32,
+    /// For a shot's: the mount whose smoke it is, and when, s after it was thrown, each later round came
+    /// that thickens it.
+    belt: Option<Belt>,
+}
+
+struct Belt {
+    mount: gun::Mount,
+    later_s: Vec<f32>,
+}
+
+impl Filmed {
+    /// How much of the film's smoke and soil there is of it `age` seconds in.
+    fn thick(&self, age: f32) -> f32 {
+        let later = (self.belt.iter()).flat_map(|belt| &belt.later_s);
+        let later: f32 = later.map(|at| ramp(0.0, gun::JOINS_S, age - at)).sum();
+        self.thick * (1.0 + later)
+    }
+}
+
+/// How a blast's time goes with its size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Clock {
+    /// What is thrown and what heat lifts: by the size's root.
+    Thrown,
+    /// A shot's gas. While it drives itself it is as fast at every size, so its time goes by the size; then its
+    /// heat lifts it.
+    Gas,
+}
+
+impl Clock {
+    fn of(pour: Pour) -> Self {
+        match pour {
+            Pour::Earth | Pour::Wall | Pour::Ring => Self::Thrown,
+            Pour::Brake | Pour::Plain => Self::Gas,
+        }
+    }
+
+    /// The time at size 1, by which a film and a look go, that one of `size` reaches at `age`.
+    fn at_size_1(self, size: f32, age: f32) -> f32 {
+        let driven = self.driven_s();
+        if age < driven * size {
+            age / size
+        } else {
+            driven + (age - driven * size) / size.sqrt()
+        }
+    }
+
+    /// The age at which one of `size` reaches `time` at size 1.
+    fn at_size(self, size: f32, time: f32) -> f32 {
+        let driven = self.driven_s().min(time);
+        driven * size + (time - driven) * size.sqrt()
+    }
+
+    /// How long it goes by the size itself.
+    fn driven_s(self) -> f32 {
+        match self {
+            Self::Thrown => 0.0,
+            Self::Gas => look().gas.drives_itself_s,
+        }
+    }
+}
+
+/// The light of a blast's first instants: one of white, and that of the gas that burns on.
+#[derive(Clone, Copy)]
+struct Flash {
+    clock: Clock,
+    look: &'static LightLook,
+    size: f32,
+    /// Where each stands.
+    white_at: Vec3,
+    embers_at: Vec3,
+    /// How much there is of each beside the look's.
+    white: f32,
+    embers: f32,
+}
+
+impl Flash {
+    /// A burst's, of which `burns` is filler.
+    fn of_burst(at: Vec3, size: f32, burns: f32) -> Self {
+        Self {
+            clock: Clock::Thrown,
+            look: &look().burst_light,
+            size,
+            white_at: at,
+            embers_at: at,
+            white: burns,
+            embers: burns,
+        }
+    }
+
+    /// What it gives `age` seconds in, candela, and where the middle of that is.
+    fn gives(&self, age: f32) -> (Vec3, Vec3) {
+        let (look, t) = (self.look, self.clock.at_size_1(self.size, age));
+        let white = look.peak_cd * (self.white * (-t / look.fades_s).exp());
+        let embers = look.embers_cd * (self.embers * (-t / look.embers_fade_s).exp());
+        let of_embers =
+            embers.element_sum() / (white + embers).element_sum().max(f32::MIN_POSITIVE);
+        (
+            self.size * self.size * (white + embers),
+            self.white_at.lerp(self.embers_at, of_embers),
+        )
+    }
+
+    /// The same as a light, and where it stands.
+    fn shines(&self, age: f32) -> (PointLight, Transform) {
+        let (cd, at) = self.gives(age);
+        let most = cd.max_element();
+        let light = PointLight {
+            color: Color::LinearRgba(LinearRgba::from_vec3(cd / most)),
+            intensity: most * 4.0 * std::f32::consts::PI,
+            ..default()
+        };
+        (light, Transform::from_translation(at))
+    }
 }
 
 /// One clod or chip, one piece of a jet, or one glowing thing, as `blast_bits.wesl` reads it.
@@ -223,15 +349,21 @@ impl Blaster<'_> {
             (self.blasts).add(&self.time, contact.at, size, jets, Kind::Jets { sunlit });
         }
         let bits = self.tear(&torn, &look().clods, 1.0, dice);
+        let look = &look().burst;
+        let smoke = look.smoke_share * burns;
         let cloud = Filmed {
-            pour: Pour::Earth,
-            axes: laid(contact.normal, way, dice),
             rises: way,
-            above: 0.0,
-            burns,
+            smoke: soil.lerp(look.smoke_linear, burns),
             soil,
-            lifted: contact.lifted,
+            thick: smoke + (1.0 - smoke) * contact.lifted,
             sunlit,
+            ..Filmed::of_burst(
+                Pour::Earth,
+                laid(contact.normal, way, dice),
+                contact.at,
+                size,
+                burns,
+            )
         };
         (self.blasts).add(&self.time, contact.at, size, bits, Kind::Cloud(cloud));
     }
@@ -265,14 +397,13 @@ impl Blaster<'_> {
         let of_face = dust / (own + (1.0 - own) * dust);
         let soil = look.burst.smoke_linear.lerp(powder, of_face);
         let cloud = Filmed {
-            pour,
-            axes,
             rises,
             above: (at.y - self.ground(at.xz())).max(0.0),
-            burns: 1.0,
+            smoke: look.burst.smoke_linear,
             soil,
-            lifted: dust,
+            thick: own + (1.0 - own) * dust,
             sunlit: self.sunlit(at, size),
+            ..Filmed::of_burst(pour, axes, at, size, 1.0)
         };
         (self.blasts).add(&self.time, at, size, bits, Kind::Cloud(cloud));
     }
@@ -280,6 +411,24 @@ impl Blaster<'_> {
     /// The ground's height at `xz`; the top of the flat slab is at 0.
     fn ground(&self, xz: Vec2) -> f32 {
         (self.ground.as_ref()).map_or(0.0, |grid| grid.height_at(xz.x, xz.y))
+    }
+
+    /// The flash itself: `bits`, all that glows of it, and its light on the world.
+    fn flash(&mut self, at: Vec3, bits: Vec<Bit>, flash: Flash, commands: &mut Commands) {
+        let (light, stands) = flash.shines(0.0);
+        let range = flash.look.range_m * flash.size;
+        let name = (self.blasts).add(&self.time, at, flash.size, bits, Kind::Flash(flash));
+        commands.spawn((
+            LightOf(name),
+            PointLight {
+                range,
+                radius: flash.look.radius_m * flash.size,
+                shadow_maps_enabled: range > SHADOWS_FROM_M,
+                ..light
+            },
+            LightProfile::BattlefieldMuzzleFlash,
+            stands,
+        ));
     }
 
     /// How much of the sun reaches a cloud of `size` past the hills. Resolution: at three heights of it.
@@ -335,17 +484,23 @@ impl Blasts {
         bits: Vec<Bit>,
         kind: Kind,
     ) -> u64 {
+        let now_s = time.elapsed_secs_f64();
         if matches!(kind, Kind::Cloud(_)) {
-            let mut standing = (self.live.iter().enumerate())
-                .filter(|(_, blast)| matches!(blast.kind, Kind::Cloud(_)));
-            if let Some((oldest, _)) = standing.nth_back(MOST_CLOUDS - 1) {
-                self.live.remove(oldest);
+            let clouds = (self.live.iter().enumerate())
+                .filter(|(_, blast)| matches!(blast.kind, Kind::Cloud(_)))
+                .map(|(place, blast)| (place, blast.age(now_s) / blast.stands_s()));
+            // The one nearest its end goes, not the oldest: a belt's puffs never push out a gun's smoke.
+            if clouds.clone().count() >= MOST_CLOUDS
+                && let Some((most_faded, _)) =
+                    clouds.max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+            {
+                self.live.remove(most_faded);
             }
         }
         self.thrown += 1;
         self.live.push_back(Blast {
             name: self.thrown,
-            since_s: time.elapsed_secs_f64(),
+            since_s: now_s,
             at,
             size,
             bits,
@@ -363,7 +518,8 @@ impl Blasts {
     #[cfg(test)]
     pub(super) fn with_one() -> Self {
         let mut one = Self::default();
-        one.add(&default(), Vec3::ZERO, 1.0, Vec::new(), Kind::Flash);
+        let flash = Flash::of_burst(Vec3::ZERO, 1.0, 1.0);
+        one.add(&default(), Vec3::ZERO, 1.0, Vec::new(), Kind::Flash(flash));
         one
     }
 
@@ -378,14 +534,44 @@ impl Blast {
         (now_s - self.since_s) as f32
     }
 
+    fn clock(&self) -> Clock {
+        match &self.kind {
+            Kind::Cloud(cloud) => Clock::of(cloud.pour),
+            Kind::Jets { .. } => Clock::Thrown,
+            Kind::Flash(flash) => flash.clock,
+        }
+    }
+
     /// How long it shows, s.
     fn stands_s(&self) -> f32 {
         let stands_s = match &self.kind {
-            Kind::Cloud(cloud) => look().stands(cloud.pour).0,
+            Kind::Cloud(cloud) if cloud.thick == 0.0 => gun::FIRE_ENDS_S,
+            Kind::Cloud(cloud) => look().life(cloud.pour).stands_s,
             Kind::Jets { .. } => look().jets.fades_s.1,
-            Kind::Flash => look().flash.ends_s,
+            Kind::Flash(flash) => flash.look.ends_s,
         };
-        stands_s * self.size.sqrt()
+        self.clock().at_size(self.size, stands_s)
+    }
+}
+
+impl Filmed {
+    /// A burst's cloud before it is said what it is made of, `burns` of its push being filler.
+    fn of_burst(pour: Pour, axes: Mat3, at: Vec3, size: f32, burns: f32) -> Self {
+        let stands_off = axes.y_axis * look().flash.height_m * size;
+        Self {
+            pour,
+            axes,
+            rises: axes.y_axis,
+            above: 0.0,
+            smoke: Vec3::ZERO,
+            soil: Vec3::ZERO,
+            thick: 0.0,
+            fire: 1.0,
+            fire_cd_m2: look().burst.fire_cd_m2 * burns,
+            flash: Flash::of_burst(at + stands_off, size, burns),
+            sunlit: 1.0,
+            belt: None,
+        }
     }
 }
 
@@ -568,18 +754,7 @@ fn burst(
         }
     });
     let bits = std::iter::once(glow).chain(splinters).collect();
-    let name = (blaster.blasts).add(&blaster.time, at, size, bits, Kind::Flash);
-    commands.spawn((
-        LightOf(name),
-        PointLight {
-            range: look.range_m * size,
-            radius: look.radius_m * size,
-            shadow_maps_enabled: true,
-            ..shining(size, 0.0)
-        },
-        crate::render_policy::LightProfile::BattlefieldMuzzleFlash,
-        Transform::from_translation(at),
-    ));
+    blaster.flash(at, bits, Flash::of_burst(at, size, 1.0), &mut commands);
 }
 
 /// The size of what `push_j` throws or lights.
@@ -588,46 +763,41 @@ fn size_of(push_j: f32) -> f32 {
     look.size * (push_j / look.reference_j).cbrt()
 }
 
-/// What a flash of `size` gives `age` seconds in, candela: an instant of white, then the gas that burns.
-fn flash_cd(size: f32, age: f32) -> Vec3 {
-    let (look, t) = (&look().flash, age / size.sqrt());
-    let peak = look.peak_cd * (-t / look.fades_s).exp();
-    size * size * (peak + look.embers_cd * (-t / look.embers_fade_s).exp())
-}
-
-/// The same as a light.
-fn shining(size: f32, age: f32) -> PointLight {
-    let cd = flash_cd(size, age);
-    let most = cd.max_element();
-    PointLight {
-        color: Color::LinearRgba(LinearRgba::from_vec3(cd / most)),
-        intensity: most * 4.0 * std::f32::consts::PI,
-        ..default()
-    }
-}
-
 /// The light of the flash of this name.
 #[derive(Component)]
 struct LightOf(u64);
+
+/// For the warm-up: a light whose shadows, a point light's, are pipelines of their own for every mesh that casts.
+fn show_specimen(add: On<Add<warm_up::Rig>>, mut commands: Commands) {
+    commands.spawn((
+        PointLight {
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        LightProfile::BattlefieldMuzzleFlash,
+        Transform::IDENTITY,
+        NoFrustumCulling,
+        ChildOf(add.entity),
+    ));
+}
 
 /// Forget what no longer shows, and let each flash's light fade with it.
 fn grow_old(
     time: Res<Time<Virtual>>,
     mut blasts: ResMut<Blasts>,
-    mut lights: Query<(Entity, &LightOf, &mut PointLight)>,
+    mut lights: Query<(Entity, &LightOf, &mut PointLight, &mut Transform)>,
     mut commands: Commands,
 ) {
     let now = time.elapsed_secs_f64();
     (blasts.live).retain(|blast| blast.age(now) < blast.stands_s());
-    for (entity, of, mut light) in &mut lights {
-        match blasts.live.iter().find(|blast| blast.name == of.0) {
-            Some(blast) => {
-                let PointLight {
-                    color, intensity, ..
-                } = shining(blast.size, blast.age(now));
-                (light.color, light.intensity) = (color, intensity);
-            }
-            None => commands.entity(entity).despawn(),
+    for (entity, of, mut light, mut stands) in &mut lights {
+        let blast = blasts.live.iter().find(|blast| blast.name == of.0);
+        if let Some((blast, Kind::Flash(flash))) = blast.map(|blast| (blast, &blast.kind)) {
+            let (shines, at) = flash.shines(blast.age(now));
+            (light.color, light.intensity) = (shines.color, shines.intensity);
+            *stands = at;
+        } else {
+            commands.entity(entity).despawn();
         }
     }
 }
@@ -673,6 +843,8 @@ pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Blasts>()
         .add_plugins(draw::plugin)
         .add_observer(burst)
+        .add_observer(gun::fired)
+        .add_observer(show_specimen)
         // Before the frame's own events throw anew: what is thrown now is first drawn at its brightest.
         .add_systems(First, grow_old.after(bevy::time::TimeSystems))
         .add_systems(Startup, || _ = light());
@@ -723,7 +895,7 @@ mod tests {
         live.iter()
             .filter_map(|blast| match &blast.kind {
                 Kind::Cloud(cloud) => Some((cloud, &blast.bits[..])),
-                Kind::Jets { .. } | Kind::Flash => None,
+                Kind::Jets { .. } | Kind::Flash(_) => None,
             })
             .collect()
     }
@@ -777,6 +949,7 @@ mod tests {
                     let up = cloud.axes.z_axis.y;
                     assert!(up >= look().wall.leans_rad.cos() - 1e-5, "{degrees}: {up}");
                 }
+                other => panic!("{degrees}: a burst from the film {other:?}"),
             }
         }
     }
@@ -1003,7 +1176,7 @@ mod tests {
             seen.push(lights(&mut app).into_iter().fold(0.0, f32::max));
         }
         assert!((seen[1] / seen[0] - 4.0).abs() < 1e-2, "{seen:?}");
-        let ends_s = look().flash.ends_s * size_of(8.0e6).sqrt();
+        let ends_s = look().burst_light.ends_s * size_of(8.0e6).sqrt();
         let later = std::time::Duration::from_secs_f32(ends_s * 1.01);
         app.world_mut()
             .resource_mut::<Time<Virtual>>()
@@ -1013,10 +1186,35 @@ mod tests {
         assert_eq!(app.world().resource::<Blasts>().count(), 0);
     }
 
-    /// A storm of shells keeps to the bound: each new cloud takes the place of the oldest, and jets and a
-    /// flash take none. Mutant: a bound over all, by which a shell's own flash clears away a standing cloud.
+    /// A storm of shells keeps to the bound: each new cloud takes the place of the one nearest its end, of
+    /// two alike the older, and jets and a flash take none. A gun's smoke relies on it beside a belt's puffs,
+    /// which are younger and gone sooner. Mutants: a bound over all, by which a shell's own flash clears away
+    /// a standing cloud; one that takes the oldest.
     #[test]
-    fn the_oldest_cloud_makes_room_and_a_flash_takes_none() {
+    fn the_most_faded_cloud_makes_room_and_a_flash_takes_none() {
+        let mut app = battlefield();
+        let wait = |app: &mut App, s: f32| {
+            let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
+            time.advance_by(std::time::Duration::from_secs_f32(s));
+        };
+        // FIXTURE DATA: a great blast, then one a thousandth of it, which stands a tenth as long and more.
+        for blast_j in [1.0e7, 1.0e4] {
+            throw(&mut app, contact(Vec3::NEG_Y, 0.0, blast_j));
+            wait(&mut app, 1.0);
+        }
+        let standing = |app: &App| -> Vec<f32> {
+            (clouds(app).iter().map(|(cloud, _)| cloud.flash.size)).collect()
+        };
+        let [great, little] = standing(&app)[..] else {
+            panic!("two clouds");
+        };
+        for _ in 1..MOST_CLOUDS {
+            throw(&mut app, contact(Vec3::NEG_Y, 0.0, 1.5e6));
+        }
+        let left = standing(&app);
+        assert_eq!(left.len(), MOST_CLOUDS);
+        assert!(left.contains(&great) && !left.contains(&little));
+
         let mut app = battlefield();
         let all = MOST_CLOUDS + 3;
         for _ in 0..all {

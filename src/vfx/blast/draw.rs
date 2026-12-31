@@ -56,7 +56,7 @@ use bevy::shader::{Shader, ShaderDefVal};
 
 use super::film::{Film, Pictures, Pour};
 use super::look::look;
-use super::{Bit, Blast, Blasts, Filmed, Kind, flash_cd, gravity_mps2, light, ramp};
+use super::{Bit, Blast, Blasts, Clock, Filmed, Kind, gravity_mps2, light, ramp};
 use crate::assets::PresentationLoads;
 use crate::render_policy::sees_battlefield;
 use crate::render_scale::ready_pipeline;
@@ -369,24 +369,24 @@ impl SharedLook {
 impl Cloud {
     /// The cloud `filmed`, thrown by `blast` `age` seconds ago, from its film.
     fn of(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> Self {
-        let (stands, thins_from) = look().stands(filmed.pour);
-        let (look, flash_height_m) = (&look().burst, look().flash.height_m);
+        let life = look().life(filmed.pour);
         let size = blast.size;
-        let t = age / size.sqrt();
+        let t = Clock::of(filmed.pour).at_size_1(size, age);
         let (frame, toward_next) = film.at(t);
         let (now, next) = (film.frames[frame], film.frames[frame + 1]);
-        let gone = ramp(thins_from * stands, stands, t);
+        let gone = ramp(life.thins_from * life.stands_s, life.stands_s, t);
         let in_box = |share: Vec3| (share - film.foot) * film.size_m * now.grown;
         let (low, high) = (in_box(now.holds.0), in_box(now.holds.1));
-        let at = blast.at + drift(size, age);
+        let at = blast.at + drift(filmed.pour, size, age);
 
         let light = light();
         let middle = at + filmed.axes * (0.5 * (low + high)) * size;
-        let flash = blast.at + filmed.axes.y_axis * flash_height_m * size - middle;
+        let (flash_cd, flash_at) = filmed.flash.gives(age);
+        let flash = flash_at - middle;
         let half = 0.5 * (high.x - low.x) * size;
         // As bright as at the middle of a ball of its width, or the flash inside it would have no bound.
-        let flash_cd_m2 = filmed.burns * flash_cd(size, age)
-            / (std::f32::consts::PI * (flash.length_squared() + half * half / 3.0));
+        let flash_cd_m2 =
+            flash_cd / (std::f32::consts::PI * (flash.length_squared() + half * half / 3.0));
         let flash_way = flash.normalize_or_zero();
         // The light that comes along a side reaches deep, that which slants little: hence the squares.
         let reaching = |way: Vec3| {
@@ -397,11 +397,9 @@ impl Cloud {
         let axes = [filmed.axes.x_axis, filmed.axes.y_axis, filmed.axes.z_axis];
         let (from_high, from_low) = (axes.map(reaching), axes.map(|way| reaching(-way)));
         let mean = (from_high.iter().chain(&from_low)).sum::<Vec3>() / 6.0;
-        let evened = |side: Vec3| side.lerp(mean, look.even).extend(0.0);
+        let evened = |side: Vec3| side.lerp(mean, life.even).extend(0.0);
 
-        // How much of the film's smoke and soil there is of this one.
-        let smoke = look.smoke_share * filmed.burns;
-        let share = smoke + (1.0 - smoke) * filmed.lifted;
+        let share = filmed.thick(age);
         let left = 1.0 - gone;
         let dense = now.dense + (next.dense - now.dense) * toward_next;
         Self {
@@ -417,15 +415,15 @@ impl Cloud {
             from_low: from_low.map(evened),
             sun: filmed.axes.transpose() * light.toward_sun,
             grown: now.grown,
-            smoke: filmed.soil.lerp(look.smoke_linear, filmed.burns),
+            smoke: filmed.smoke,
             next_grown: next.grown,
             soil: filmed.soil,
             // The film's is per metre of its largest box; a smaller one is as thick over fewer metres.
             thickest: film.thickest / now.grown * share,
-            fire_cd_m2: look.fire_cd_m2 * filmed.burns,
-            brightest: film.brightest / now.grown,
+            fire_cd_m2: filmed.fire_cd_m2,
+            brightest: film.brightest / now.grown * filmed.fire,
             left,
-            worn: gone * look.wears,
+            worn: gone * life.wears,
             // Fire hides too, and `dense` does not count it.
             longer: if frame < film.burning as usize {
                 1.0
@@ -460,36 +458,67 @@ impl Shade {
 }
 
 /// How far the wind has carried a cloud of `size`.
-fn drift(size: f32, age: f32) -> Vec3 {
-    let look = &look().burst;
-    look.wind_mps * (age - look.drifts_after_s * size.sqrt()).max(0.0)
+fn drift(pour: Pour, size: f32, age: f32) -> Vec3 {
+    let life = look().life(pour);
+    look().cloud.wind_mps * life.drifts * (age - life.drifts_after_s * size.sqrt()).max(0.0)
 }
 
-/// The shade of a cloud: its foot and its head as two balls, which grow with the film's box.
-fn shades(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> [Shade; 2] {
-    let (stands, _) = look().stands(filmed.pour);
-    let (look, light, size) = (&look().shade, light(), blast.size);
-    let t = age / size.sqrt();
-    let there =
-        ramp(look.comes_s.0, look.comes_s.1, t) * (1.0 - ramp(look.thins_from * stands, stands, t));
+/// A ball of a cloud, which throws its shade: from where the cloud was thrown to its middle, m; its radius, m;
+/// and the most it takes of the sun.
+type Ball = (Vec3, f32, f32);
+
+/// The shade of a cloud. Dust that lies on the ground throws none.
+fn shades(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> Vec<Shade> {
+    let (light, size) = (light(), blast.size);
+    let t = Clock::of(filmed.pour).at_size_1(size, age);
+    let (balls, there) = match filmed.pour {
+        Pour::Earth | Pour::Wall => of_burst(filmed, film, size, t),
+        Pour::Brake | Pour::Plain => of_shot(filmed, size, t),
+        Pour::Ring => return Vec::new(),
+    };
+    let there = there * filmed.thick(age).min(1.0);
     // Of the ground's light it takes the sun's share alone.
     let sun = (light.sun * filmed.sunlit * light.toward_sun.y).element_sum();
     let of_sun = sun / (sun + light.sky[2].element_sum());
+    let throws = |(off, radius, takes): Ball| Shade {
+        at: blast.at + drift(filmed.pour, size, age) + off,
+        radius,
+        toward_sun: light.toward_sun,
+        takes: takes * there * of_sun,
+        // To the ground on a level field, and as much again for a slope that falls away.
+        reach: 2.0 * (filmed.above + off.y.max(0.0)) / light.toward_sun.y,
+    };
+    balls.into_iter().map(throws).collect()
+}
+
+/// The foot and the head of a burst's cloud, which grow with the film's box, and how much of them there is.
+fn of_burst(filmed: &Filmed, film: &Film, size: f32, t: f32) -> (Vec<Ball>, f32) {
+    let (look, stands) = (&look().shade, look().life(filmed.pour).stands_s);
     let (frame, toward_next) = film.at(t);
     let (now, next) = (film.frames[frame].grown, film.frames[frame + 1].grown);
     let whole = film.size_m * (now + (next - now) * toward_next) * size;
-    [look.low, look.high].map(|ball| {
+    let ball = |ball: Vec3| {
         let height = ball.x * whole.y * (1.0 - film.foot.y);
-        let radius = ball.y * 0.5 * whole.x;
-        Shade {
-            at: blast.at + drift(size, age) + filmed.rises * height,
-            radius,
-            toward_sun: light.toward_sun,
-            takes: ball.z * there * of_sun,
-            // To the ground on a level field, and as much again for a slope that falls away.
-            reach: 2.0 * (filmed.above + height) / light.toward_sun.y,
-        }
-    })
+        (filmed.rises * height, ball.y * 0.5 * whole.x, ball.z)
+    };
+    let there =
+        ramp(look.comes_s.0, look.comes_s.1, t) * (1.0 - ramp(look.thins_from * stands, stands, t));
+    (vec![ball(look.low), ball(look.high)], there)
+}
+
+/// The gas ahead of a muzzle, and that on each side of a brake, likewise.
+fn of_shot(filmed: &Filmed, size: f32, t: f32) -> (Vec<Ball>, f32) {
+    let look = &look().gas_shade;
+    let ball = |way: Vec3, ball: Vec3| {
+        let radius = (ball.y + look.widens_mps * t) * size;
+        (way * ball.x * size, radius, ball.z)
+    };
+    let mut balls = vec![ball(-filmed.axes.z_axis, look.ahead)];
+    if filmed.pour == Pour::Brake {
+        balls.extend([-1.0, 1.0].map(|side| ball(filmed.axes.x_axis * side, look.aside)));
+    }
+    let there = ramp(0.0, look.whole_at_s, t) * (1.0 - ramp(look.thins_s.0, look.thins_s.1, t));
+    (balls, there)
 }
 
 fn extract(
@@ -541,10 +570,10 @@ fn extract(
             Kind::Jets { sunlit } => {
                 thrown.sun *= *sunlit;
                 let (from, to) = look().jets.fades_s;
-                thrown.left = 1.0 - ramp(from, to, age / blast.size.sqrt());
+                thrown.left = 1.0 - ramp(from, to, Clock::Thrown.at_size_1(blast.size, age));
                 Step::Jets
             }
-            Kind::Flash => Step::Embers,
+            Kind::Flash(_) => Step::Embers,
         };
         if count > 0 {
             drawn.bits.all.push(thrown);
@@ -805,7 +834,7 @@ struct CloudGroups {
     shades: BindGroup,
     clouds: BindGroup,
     /// Beside [`Pour::ALL`].
-    films: [BindGroup; Pour::ALL.len()],
+    films: Vec<BindGroup>,
 }
 
 #[expect(
@@ -966,7 +995,8 @@ fn bind(
             &BindGroupEntries::sequential((
                 drawn.shared[pour as usize].binding()?,
                 picture(&film.thickness)?,
-                picture(&film.glow)?,
+                // The shader reads no glow of a film that has none.
+                picture(film.glow.as_ref().unwrap_or(&film.thickness))?,
                 picture(&film.light_high)?,
                 picture(&film.light_low)?,
                 picture(&film.filled)?,
@@ -982,7 +1012,7 @@ fn bind(
             .expect("the player's camera copies its main pass's depth (`scene_depth`)");
         // The warm-up waits for the film; its first pictures come before that.
         let clouds = picture.and_then(|picture| {
-            let [earth, wall] = Pour::ALL.map(of_film);
+            let films: Option<Vec<_>> = Pour::ALL.into_iter().map(of_film).collect();
             Some(CloudGroups {
                 picture: device.create_bind_group(
                     "blast_picture",
@@ -999,7 +1029,7 @@ fn bind(
                     &layout(one_layout::<Cloud>("blast_cloud")),
                     &BindGroupEntries::single(drawn.clouds.buffer.binding()?),
                 ),
-                films: [earth?, wall?],
+                films: films?,
             })
         });
         let bits = (drawn.thrown.iter())
@@ -1179,33 +1209,24 @@ mod tests {
     #[test]
     fn the_shaders_read_what_is_written() {
         let film = Film::shipped(Pour::Earth);
-        let filmed = Filmed {
-            pour: Pour::Earth,
-            axes: Mat3::IDENTITY,
-            rises: Vec3::Y,
-            above: 0.0,
-            burns: 1.0,
-            soil: Vec3::ONE,
-            lifted: 1.0,
-            sunlit: 1.0,
-        };
+        let filmed = Filmed::of_burst(Pour::Earth, Mat3::IDENTITY, Vec3::ZERO, 1.0, 1.0);
         let blast = Blast {
             name: 1,
             since_s: 0.0,
             at: Vec3::ZERO,
             size: 1.0,
             bits: Vec::new(),
-            kind: Kind::Flash,
+            kind: Kind::Jets { sunlit: 1.0 },
         };
         let cloud = Cloud::of(&blast, &filmed, 1.0, &film);
-        let [shade, _] = shades(&blast, &filmed, 1.0, &film);
+        let shade = &shades(&blast, &filmed, 1.0, &film)[0];
         let shared = SharedLook::of(Pour::Earth, &film, &SmokeDetail::High.into());
         let thrown = Thrown::of(1.0);
         let (clouds, bits) = ("blast_cloud.wesl", "blast_bits.wesl");
         for (rust, size, file, name) in [
             (rust_lanes(&cloud), Cloud::min_size(), clouds, "Cloud"),
             (rust_lanes(&shared), SharedLook::min_size(), clouds, "Film"),
-            (rust_lanes(&shade), Shade::min_size(), clouds, "Shade"),
+            (rust_lanes(shade), Shade::min_size(), clouds, "Shade"),
             (rust_lanes(&thrown), Thrown::min_size(), bits, "Thrown"),
             (rust_lanes(&STILL), Bit::min_size(), bits, "Bit"),
         ] {

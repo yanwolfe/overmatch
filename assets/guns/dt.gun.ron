@@ -23,9 +23,5 @@
     },
     // Fired on a held trigger, never gated on crew.
     mechanism: Automatic(cyclic_rpm: (600.0, Measured("DTM manual, p. 4: 600 rounds a minute"))),
-    // The muzzle's construction, the one per-gun fact of its view-only muzzle emission
-    // (`src/guns/muzzle.rs`): each round's muzzle energy sizes the rest (`assets/vfx/muzzle.ron`).
-    muzzle_shape: (FlashHider, StandIn("the DTM manual describes no flash hider, and the shapes hold no
-        plain muzzle; the one that sends its gas forward is the nearer of the two. A plain shape
-        replaces it")),
+    muzzle_shape: (Plain, Derived("the DTM manual describes no flash hider")),
 )

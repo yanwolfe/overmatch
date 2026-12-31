@@ -12,13 +12,12 @@
 //!
 //! `names`: the gun's display designations, several where one tube was named for several cradles;
 //! `caliber`: its nominal calibre (m); `ammunition`: `{ "<round key>": (muzzle_speed: (m/s, Kind),
-//! powder_kg: (kg, Kind)) }`, the powder read only for the shot's sound ([`MuzzleBlast`]);
+//! powder_kg: (kg, Kind)) }`, the powder read only for the shot's flash, smoke and report
+//! ([`MuzzleBlast`]);
 //! `mechanism`: `Single` (one round per trigger edge) or `Automatic(cyclic_rpm: (rpm, Kind))` (a
 //! belt fired on a held trigger, one round every 60/rpm s);
-//! `muzzle_shape`: `(MuzzleBrake|FlashHider, Kind)`, the gun's muzzle construction
-//! ([`MuzzleShape`]), the one per-gun fact of its view-only muzzle emission: the muzzle law
-//! (`guns::muzzle`) sizes each round's emission from that round's muzzle energy, and every round
-//! carries its own ([`MuzzleEmission`]). The names
+//! `muzzle_shape`: `(MuzzleBrake|Plain|FlashHider, Kind)`, how its barrel ends
+//! ([`MuzzleShape`]), which says where the gas goes. The names
 //! and nominal calibre form its instrument label ([`Gun::display_name`]); nominal calibre is a
 //! designation, not an inferred chamber-fit rule. Every number is authored
 //! `(value, Kind("source or reason"))` ([`crate::provenance`]); a value without one does not load.
@@ -38,7 +37,6 @@
 //! [`RoundFacts::fired_at`]: crate::rounds::RoundFacts::fired_at
 
 mod blast;
-mod muzzle;
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -49,11 +47,8 @@ use crate::rounds::{Round, RoundError, RoundRegistry};
 use crate::sim_tick::StepInterval;
 use crate::spec::FireMechanism;
 
-pub(crate) use blast::MuzzleBlast;
-pub(crate) use muzzle::{
-    CoreSprite, FlameJet, Flames, FlashLight, GroundBlast, MuzzleEmission, MuzzleEnergy,
-    MuzzleEnergyError, MuzzleLook, MuzzleRenderer, MuzzleShape,
-};
+pub(crate) use blast::{MuzzleBlast, MuzzleShape};
+use blast::{MuzzleEnergy, MuzzleEnergyError};
 
 /// One gun as authored.
 #[derive(Deserialize)]
@@ -223,7 +218,6 @@ fn resolved(key: &str, file: GunFile, rounds: &RoundRegistry) -> Result<Gun, Str
         },
     };
     let Sourced(shape) = file.muzzle_shape;
-    let look = MuzzleLook::shipped();
     if file.ammunition.0.is_empty() {
         return Err("the ammunition table is empty — a gun chambers at least one round".into());
     }
@@ -251,14 +245,11 @@ fn resolved(key: &str, file: GunFile, rounds: &RoundRegistry) -> Result<Gun, Str
                      {speed}, so the shot has no muzzle energy — author a finite positive speed"
                     ),
                 })?;
-            let muzzle = look.emission(shape, energy, mechanism).map_err(|error| format!(
-                "assets/guns/{key}.gun.ron's ammunition[{round_key:?}] with assets/vfx/muzzle.ron: {error}"
-            ))?;
             let blast = MuzzleBlast::of(row.powder_kg.0, energy, shape).map_err(|error| {
                 format!("assets/guns/{key}.gun.ron's ammunition[{round_key:?}]: {error}")
             })?;
             let round = facts
-                .fired_at(speed, muzzle, blast)
+                .fired_at(speed, blast)
                 .map_err(|reason| format!("ammunition {round_key:?} at {speed} m/s: {reason}"))?;
             Ok((round_key, round))
         })
@@ -487,11 +478,10 @@ mod tests {
     }
 
     /// The game's damage model: a gun fires each round of its table as the round registry states
-    /// it, at the table's speed and with the muzzle emission the muzzle law gives that row's
-    /// energy and the gun's shape, whether looked up by gun or by round alone. Spawn and the shot
+    /// it, at the table's speed and with the blast that row's powder leaves behind it, whether looked up by gun or by round alone. Spawn and the shot
     /// read this record. FIXTURE DATA: one fixture round (5 kg) under two keys at two speeds; a
-    /// mutant that drops a row's speed, reads another row's, or sizes the emission per gun rather
-    /// than per row fails here.
+    /// mutant that drops a row's speed, reads another row's, or takes one blast for the gun rather
+    /// than one for the row fails here.
     #[test]
     fn a_gun_fires_each_tabled_round_at_its_speed_with_the_registry_facts() {
         let rounds = fixture_rounds(&["Probe", "Other"]);
@@ -504,21 +494,18 @@ mod tests {
             GunRegistry::from_files(&[("Gun", &text)], &rounds).expect("the fixture gun loads");
         for (key, speed) in [("Probe", 700.0), ("Other", 650.0)] {
             let energy = MuzzleEnergy::of(5.0, speed).expect("a positive fixture");
-            let muzzle = MuzzleLook::shipped()
-                .emission(MuzzleShape::FlashHider, energy, Mechanism::Single)
-                .unwrap();
             let blast = MuzzleBlast::of(3.0, energy, MuzzleShape::FlashHider).unwrap();
             let expected = rounds
                 .get(key)
                 .expect("the fixture registry carries every key it was built with")
-                .fired_at(speed, muzzle, blast)
+                .fired_at(speed, blast)
                 .expect("the fixture round is inside the force law's domain at its speed");
             assert_eq!(guns.round("Gun", key).as_ref(), Ok(&expected), "{key}");
             assert_eq!(guns.round_by_key(key).as_ref(), Ok(&expected), "{key}");
         }
         assert_ne!(
-            guns.round("Gun", "Probe").unwrap().muzzle,
-            guns.round("Gun", "Other").unwrap().muzzle,
+            guns.round("Gun", "Probe").unwrap().blast,
+            guns.round("Gun", "Other").unwrap().blast,
             "two speeds are two energies"
         );
     }

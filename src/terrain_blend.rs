@@ -69,8 +69,8 @@ fn slot_grounds(table: &GroundTypes) -> [&crate::ground_types::GroundType; 4] {
     surface().grounds().map(|ground| table.get(ground))
 }
 
-/// What ground of print weights `weights` ([`print_weights`]) gives a muzzle blast, per slot: its
-/// share of a fully erodible ground's cloud (the slot's painted weight times its
+/// What ground of print weights `weights` ([`print_weights`]) gives a gun's blast over it, per slot: its
+/// share of a fully erodible ground's dust (the slot's painted weight times its
 /// [`crate::ground_types::DustResponse::erodibility`]) and the colour of its soil, sRGB. The
 /// shares sum to the blended erodibility, in 0..=1.
 pub(crate) fn dust_sources(table: &GroundTypes, weights: Vec4) -> [(f32, [f32; 3]); 4] {

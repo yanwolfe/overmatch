@@ -1,9 +1,9 @@
 // The game's visual effects: what a blast throws and lights, once for every round and gun. The law is
-// `src/vfx/blast.rs`, the look was made on a page (.agents/scratch/effects/landing-burst.md). What is
-// given here is a blast of size 1, whose size is the cube root of its energy over `reference_j`: a
-// length grows with the size, a time and a speed with its root, light with its square; the splinters and
-// the glow's life alone are the same at every size. Never the viewer's distance (ADR-0023). Light is in
-// cd/m2 and candela, as the sun's is in lux.
+// `src/vfx/blast.rs`, the look was made on a page (.agents/scratch/effects/landing-burst.md, landing-guns.md).
+// What is given here is a blast of size 1, whose size is the cube root of its energy over `reference_j`, or
+// over `gas.reference_j` for a shot's: a length grows with the size, a time and a speed with its root, light
+// with its square; the splinters and the life of a glow alone are the same at every size. Never the viewer's
+// distance (ADR-0023). Light is in cd/m2 and candela, as the sun's is in lux.
 (
     scale: (
         reference_j: (1.60e6, Derived("the blast a film shows, which is how large filmed shells' clouds are (.agents/scratch/effects/craters.md, section 3), for the 8.8 cm shell: its 0.9 kg of amatol in a steel case leaves 1.3 MJ for the air (`ballistics::burst`), and own_share of 3.1 MJ of flight is 0.27 MJ. A burst on a wall adds none of its flight, so the same shell is drawn there at 0.94")),
@@ -14,20 +14,44 @@
         smoke_share: (0.35, StandIn("the film keeps smoke and soil in one thickness: how much of a burst's cloud is left over a surface that gives nothing. ASSUMED")),
         lumps_shade: (0.6, Taste("a burst's cloud: the light that lumps shading each other send back, as a share of a flat face of the same soil's or powder's")),
         fire_cd_m2: (2800.0, Taste("a burst's cloud: how bright the fire inside it is, scales the share of the blast that burns")),
-        wears: (0.7, Taste("a burst's cloud: how far its rim has worn away at the end")),
-        wind_mps: ((0.41, 0.0, 0.23), StandIn("the match's one wind (#544): the drift of a cloud at rest")),
-        drifts_after_s: (1.2, StandIn("the match's one wind (#544): how long the blast's own push outweighs it")),
-        even: (0.06, Taste("a burst's cloud: how much of the light that reaches one side of it reaches all")),
     ),
     earth: (
         own_share: (0.086, StandIn("the law of craters: how much of a round's own energy throws earth. ASSUMED, so that a solid shot throws its earth half as high as an explosive shell of its bore")),
-        stands_s: (9.2, Taste("thrown earth: how long a cloud stands. Its film is over at 0.70 of it, and the last picture thins in the rest")),
-        thins_from: (0.385, Taste("thrown earth: the share of that time after which it thins")),
     ),
     wall: (
-        stands_s: (6.8, Taste("a burst on a wall: how long its cloud stands. Its film is over at 0.70 of it, and the last picture thins in the rest")),
-        thins_from: (0.385, Taste("a burst on a wall: the share of that time after which it thins")),
         leans_rad: (0.21, Taste("a burst on a wall: how far a cloud leans to one side along the wall, at most, so that no two look alike")),
+    ),
+    earth_life: (
+        stands_s: (9.2, Taste("thrown earth: how long its cloud stands. Its film is over at 0.70 of it, and the last picture thins in the rest")),
+        thins_from: (0.385, Taste("thrown earth: the share of that time after which its cloud thins")),
+        wears: (0.7, Taste("thrown earth: how far its cloud's rim has worn away at the end")),
+        even: (0.06, Taste("thrown earth: how much of the light that reaches one side of its cloud reaches all")),
+        drifts: (0.55, Taste("thrown earth: how fast its cloud drifts, a share of the wind's speed")),
+        drifts_after_s: (1.2, Taste("thrown earth: how long its own push outweighs the wind")),
+    ),
+    wall_life: (
+        stands_s: (6.8, Taste("a burst on a wall: how long its cloud stands. Its film is over at 0.70 of it, and the last picture thins in the rest")),
+        thins_from: (0.385, Taste("a burst on a wall: the share of that time after which its cloud thins")),
+        wears: (0.7, Taste("a burst on a wall: how far its cloud's rim has worn away at the end")),
+        even: (0.06, Taste("a burst on a wall: how much of the light that reaches one side of its cloud reaches all")),
+        drifts: (0.55, Taste("a burst on a wall: how fast its cloud drifts, a share of the wind's speed")),
+        drifts_after_s: (1.2, Taste("a burst on a wall: how long its own push outweighs the wind")),
+    ),
+    gas_life: (
+        stands_s: (6.0, Taste("a shot: how long its cloud stands. Its film is over at 0.70 of it, and the last picture thins in the rest. With it goes how long a sight is blind behind its own gun: trials of the time say 1 to 6 s (.agents/scratch/effects/landing-guns.md, section 4)")),
+        thins_from: (0.317, Taste("a shot: the share of that time after which its cloud thins")),
+        wears: (0.8, Taste("a shot: how far its cloud's rim has worn away at the end")),
+        even: (0.10, Taste("a shot: how much of the light that reaches one side of its cloud reaches all")),
+        drifts: (0.8, Taste("a shot: how fast its cloud drifts, a share of the wind's speed")),
+        drifts_after_s: (0.6, Taste("a shot: how long its own push outweighs the wind")),
+    ),
+    ring_life: (
+        stands_s: (4.5, Taste("dust under a muzzle: how long its cloud stands. Its film is over at 0.67 of it, and the last picture thins in the rest")),
+        thins_from: (0.222, Taste("dust under a muzzle: the share of that time after which its cloud thins")),
+        wears: (0.5, Taste("dust under a muzzle: how far its cloud's rim has worn away at the end")),
+        even: (0.12, Taste("dust under a muzzle: how much of the light that reaches one side of its cloud reaches all")),
+        drifts: (0.0, Taste("dust under a muzzle: how fast its cloud drifts, a share of the wind's speed")),
+        drifts_after_s: (0.0, Taste("dust under a muzzle: how long its own push outweighs the wind")),
     ),
     clods: (
         fingers: (52, Taste("thrown clods: earth leaves in fingers, this many")),
@@ -81,15 +105,47 @@
         soft: ((0.22, 0.9), Taste("clods, chips and jets: how soft an edge is, a share of the radius, and how much softer on one drawn long")),
         tumbles_rad_per_s: ((6.0, 28.0), Taste("chips longer than wide: how fast they tumble")),
     ),
-    flash: (
+    gas: (
+        reference_j: (5.8e6, Derived("what the 8.8 cm KwK 36 leaves in the 2.5 kg of powder that the films are poured for: 3.8 MJ a kilogram, less 1.2 times its explosive shell's 3.1 MJ")),
+        smoke_linear: ((0.235, 0.228, 0.218), Taste("a shot's cloud: the colour of powder smoke")),
+        fire_cd_m2: (1925.0, Taste("a shot's cloud: how bright the fire inside it is")),
+        hidden_burns: (0.15, Taste("a shot's cloud: how much of the gas still burns outside a barrel that ends in a flash hider")),
+        drives_itself_s: (0.12, Taste("a shot's cloud: how much of its film the gas drives itself, as fast at every size; from then on its heat lifts it, and time goes with the size's root")),
+    ),
+    ring: (
+        ahead_m: (0.8, Taste("dust under a muzzle: how far ahead of it the middle of the ring lies")),
+        under_m: (4.0, Taste("dust under a muzzle: how high over the ground a muzzle lifts none; one on the ground lifts all that the ground gives, one between them its share")),
+    ),
+    burst_light: (
         peak_cd: ((5.66e6, 3.96e6, 2.38e6), Taste("a burst's flash: the light of its first instant")),
         fades_s: (0.0035, Taste("a burst's flash: how fast that goes")),
         embers_cd: ((3.96e5, 1.66e5, 4.75e4), Taste("a burst's flash: the light of the gas that still burns")),
         embers_fade_s: (0.030, Taste("a burst's flash: how fast that goes")),
         ends_s: (0.25, Taste("a burst's flash: when all of it is out")),
-        height_m: (0.75, Taste("a burst's flash: how far its middle stands off the ground")),
         radius_m: (0.6, Taste("a burst's flash: how large the thing is that lights")),
         range_m: (45.0, Taste("a burst's flash: how far its light reaches")),
+    ),
+    muzzle_light: (
+        peak_cd: ((2.68e6, 1.77e6, 9.65e5), Taste("a shot's flash: the light of its first instant")),
+        fades_s: (0.0045, Taste("a shot's flash: how fast that goes")),
+        embers_cd: ((4.96e5, 2.18e5, 6.45e4), Taste("a shot's flash: the light of the gas that burns ahead of the muzzle")),
+        embers_fade_s: (0.061, Taste("a shot's flash: how fast that goes")),
+        ends_s: (0.40, Taste("a shot's flash: when all of it is out")),
+        radius_m: (0.6, Taste("a shot's flash: how large the thing is that lights")),
+        range_m: (45.0, Taste("a shot's flash: how far its light reaches")),
+    ),
+    muzzle_flash: (
+        lights_ahead_m: ((1.1, 3.7), Taste("a shot's flash: how far ahead of the muzzle its first light stands, and that of the gas that burns")),
+        glow_s: (0.012, Taste("a shot's flash: the life of the glow at the muzzle, a picture")),
+        ahead_m: (0.30, Taste("a shot's flash: how far ahead of the muzzle its glow stands")),
+        glow_m: (0.62, Taste("a shot's flash: the glow's radius")),
+        glow_cd_m2: ((2.08e5, 1.55e5, 9.5e4), Taste("a shot's flash: how bright the glow is")),
+        aside_m: (0.55, Taste("a shot's flash: how far off the barrel the glow on each side of a muzzle brake stands")),
+        aside_glow_m: (0.36, Taste("a shot's flash: the radius of that one")),
+        aside_glow_cd_m2: ((1.49e5, 1.04e5, 5.96e4), Taste("a shot's flash: how bright that one is")),
+    ),
+    flash: (
+        height_m: (0.75, Taste("a burst's flash: how far its middle stands off the ground")),
         glow_m: (1.3, Taste("a burst's flash: the glow's radius")),
         glow_cd_m2: ((2.68e5, 1.97e5, 1.25e5), Taste("a burst's flash: how bright the glow is")),
         glow_s: (0.017, Taste("a burst's flash: the glow's life, a picture or two")),
@@ -107,7 +163,15 @@
         thins_from: (0.25, Taste("a cloud's shade on the ground: the share of the cloud's time after which it thins")),
         comes_s: ((0.02, 0.25), Taste("a cloud's shade on the ground: when it begins, and when it is whole")),
     ),
+    gas_shade: (
+        ahead: ((3.0, 1.9, 0.62), Taste("the shade of a shot's cloud, a ball: how far ahead of the muzzle its middle is, m; its radius, m; the most it takes of the sun")),
+        aside: ((2.6, 1.3, 0.50), Taste("the shade of a shot's cloud: the ball on each side of a muzzle brake, likewise")),
+        widens_mps: (0.55, Taste("the shade of a shot's cloud: how fast a ball's radius grows")),
+        whole_at_s: (0.12, Taste("the shade of a shot's cloud: when it is whole")),
+        thins_s: ((0.6, 4.6), Taste("the shade of a shot's cloud: when it begins to thin, and when it is gone")),
+    ),
     cloud: (
+        wind_mps: ((0.75, 0.0, 0.42), StandIn("the match's one wind (#544)")),
         light_power: (1.8, Taste("all clouds: how deep their hollows are: the film's light, stored as a root, is raised to this")),
         thin_more: (0.5, Taste("all clouds: how much thicker than the film the thinnest smoke is drawn")),
         lump_m: ((0.7, 1.2), Taste("all clouds: the size of a pattern of heaps at birth, and how much it grows with the cloud")),

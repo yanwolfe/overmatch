@@ -12,7 +12,6 @@ mod ground;
 mod impact;
 pub(crate) mod look;
 pub(crate) use look::{ConstructionCracks, construction_cracks, diagram};
-mod muzzle;
 mod rubble_dust;
 pub(crate) use rubble_dust::RubbleDust;
 mod scatter_hit;
@@ -101,7 +100,6 @@ pub fn plugin(app: &mut App) {
         billboard::plugin,
         impact::plugin,
         blast::plugin,
-        muzzle::plugin,
         trail::plugin,
         ember::plugin,
         tracer::plugin,
@@ -117,36 +115,17 @@ pub fn plugin(app: &mut App) {
 /// have no file dependency. Each path is stated once, here.
 #[derive(Clone, Copy)]
 pub(super) enum Texture {
-    FlashCore,
-    BlastCoreA,
-    BlastCoreB,
-    MgCore,
-    FlashFlames,
-    Smoke,
+    Glow,
     ImpactDust,
     Spark,
 }
 
 impl Texture {
-    const ALL: [Self; 8] = [
-        Self::FlashCore,
-        Self::BlastCoreA,
-        Self::BlastCoreB,
-        Self::MgCore,
-        Self::FlashFlames,
-        Self::Smoke,
-        Self::ImpactDust,
-        Self::Spark,
-    ];
+    const ALL: [Self; 3] = [Self::Glow, Self::ImpactDust, Self::Spark];
 
     const fn path(self) -> &'static str {
         match self {
-            Self::FlashCore => "vfx/flash_core_atlas.png",
-            Self::BlastCoreA => "vfx/blast_core_a.ktx2",
-            Self::BlastCoreB => "vfx/blast_core_b.ktx2",
-            Self::MgCore => "vfx/mg_core.png",
-            Self::FlashFlames => "vfx/flash_flames_atlas.png",
-            Self::Smoke => "vfx/smoke_atlas.png",
+            Self::Glow => "vfx/glow.png",
             Self::ImpactDust => "vfx/impact_dust.png",
             Self::Spark => "vfx/spark_atlas.png",
         }

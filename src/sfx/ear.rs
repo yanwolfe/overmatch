@@ -27,7 +27,7 @@ pub(super) fn peak_db(blast: MuzzleBlast, along: Dir3, way: Vec3, hull_db: f32) 
     let law = &mix().ear;
     // Resolution: no ear is nearer than this to a muzzle, and the law has no end there.
     let distance_m = way.length().max(1.0);
-    let brake_db = if blast.brake {
+    let brake_db = if blast.braked() {
         // It throws its gas aside and back, none of it ahead.
         law.brake_db.0.0 * (1.0 - along.dot(way.normalize_or_zero()).max(0.0))
     } else {
@@ -168,6 +168,7 @@ fn ring(mut samples: ResMut<Assets<AudioSample>>, mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::guns::MuzzleShape;
 
     /// Struck at `db`, then left alone for `seconds`.
     fn struck(ear: Ear, db: f32, seconds: f32) -> Ear {
@@ -264,7 +265,7 @@ mod tests {
     fn distance_spares_the_ear_and_a_brake_does_not() {
         let braked = MuzzleBlast::fixture();
         let bare = MuzzleBlast {
-            brake: false,
+            shape: MuzzleShape::Plain,
             ..braked
         };
         let at = |blast, way| peak_db(blast, Dir3::NEG_Z, way, 0.0);

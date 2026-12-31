@@ -65,7 +65,6 @@ mod tests {
     fn fire_shell(ago_s: f32, shot: Option<crate::ShotId>) -> FireShell {
         FireShell {
             effects: crate::rounds::FlightEffects::fixture_traced(),
-            muzzle: crate::guns::MuzzleEmission::fixture_cannon(),
             blast: crate::guns::MuzzleBlast::fixture(),
             birth: MUZZLE,
             origin: MUZZLE,

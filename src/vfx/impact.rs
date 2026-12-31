@@ -16,16 +16,16 @@ use std::collections::BTreeMap;
 use crate::ballistics::{Impact, ImpactOutcome, ImpactSurface};
 use crate::rounds::{ImpactPreset, ImpactStyle};
 use crate::view::PlayerView;
+use crate::warm_up;
 
 use super::ViewRng;
 use super::billboard::{
-    BILLBOARD_CAP, BillboardLook, BillboardMaterials, BillboardRing, BillboardSpec, CLOD_CELL,
-    Flipbook, POWDER_CELLS, VfxParams, gradient_lut, powder_flipbook, soft_particle_depth,
-    spawn_ballistic_billboard, spawn_billboard, unit_quad,
+    self, BILLBOARD_CAP, BillboardLook, BillboardMaterials, BillboardRing, BillboardSpec,
+    CLOD_CELL, Flipbook, POWDER_CELLS, VfxParams, gradient_lut, powder_flipbook,
+    soft_particle_depth, spawn_ballistic_billboard, spawn_billboard, unit_quad,
 };
 use super::blast::{Blaster, Contact};
-use super::ground::{PaintedGround, soil_light, soil_of};
-use super::muzzle::DustPalettes;
+use super::ground::{DustPalettes, PaintedGround, soil_light, soil_of};
 
 // Alpha blending lets dust darken and occlude rather than behave as an emissive effect.
 
@@ -45,7 +45,9 @@ impl Default for GroundMarkRing {
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<GroundMarkRing>()
+        .init_resource::<DustPalettes>()
         .add_systems(Startup, setup_impact_assets)
+        .add_observer(show_specimens)
         // The ship impact read: a view-side subscriber to `ballistics`' sim `Impact` event
         // (ADR-0014) — the same seam the debug marker and the sandbox subscribe to. Dust/ping/sparks
         // ride the shared billboard ring + ager, so no impact-local ring or aging system is needed.
@@ -261,14 +263,32 @@ fn setup_impact_assets(
     commands.insert_resource(ImpactAssets {
         quad: unit_quad(&mut meshes),
         dust_atlas: asset_server.load(super::Texture::ImpactDust.path()),
-        // A generic round glow (the same `light_01`-derived sprite the MG core uses; the asset
-        // server dedupes the load and shares the GPU texture).
-        ping_atlas: asset_server.load(super::Texture::MgCore.path()),
+        ping_atlas: asset_server.load(super::Texture::Glow.path()),
         spark_atlas: asset_server.load(super::Texture::Spark.path()),
         spark_lut,
         powder_luts,
         hot_lut,
     });
+}
+
+/// For the warm-up: a billboard of each blend, whichever effect draws it first in play.
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    assets: Res<ImpactAssets>,
+    mut materials: BillboardMaterials,
+    mut commands: Commands,
+) {
+    let looks = [
+        assets.ping_material(),
+        assets.ground_mark_material(assets.spark_lut.clone()),
+    ];
+    billboard::show_specimens(
+        &mut commands,
+        &mut materials,
+        add.entity,
+        &assets.quad,
+        &looks,
+    );
 }
 
 #[derive(SystemParam)]
@@ -349,8 +369,8 @@ impl PowderRead {
     }
 }
 
-/// One contact's read of the painted ground: one roll picks the soil by each ground's lift share, as
-/// a muzzle puff's does, and the blended lift sets how much of the recipe it throws. Sparks are the
+/// One contact's read of the painted ground: one roll picks the soil by each ground's lift share,
+/// and the blended lift sets how much of the recipe it throws. Sparks are the
 /// struck ground's own fact, independent of its lift: one roll by painted weight picks that ground,
 /// under every style.
 fn spawn_ground_read(
@@ -503,7 +523,7 @@ fn spawn_contact_sparks(position: Vec3, normal: Vec3, to_camera: Vec3, kit: &mut
             origin: position + normal * look().surface_clearance_m,
             drift: Vec3::ZERO,
             frames: 1,
-            flipbook: Flipbook::Loop {
+            flipbook: Flipbook {
                 start: 0.0,
                 rate: 0.0,
             },
@@ -538,7 +558,7 @@ fn spawn_contact_sparks(position: Vec3, normal: Vec3, to_camera: Vec3, kit: &mut
                 origin: position + dir * (length * 0.5),
                 drift: dir * speed,
                 frames: 4,
-                flipbook: Flipbook::Loop {
+                flipbook: Flipbook {
                     start: rng.range(0.0, 4.0),
                     rate: 0.0,
                 },
@@ -588,7 +608,7 @@ fn spawn_scar(
             origin: position + normal * look().surface_clearance_m,
             drift: Vec3::ZERO,
             frames: 4,
-            flipbook: Flipbook::Loop {
+            flipbook: Flipbook {
                 start: CLOD_CELL,
                 rate: 0.0,
             },
@@ -654,7 +674,7 @@ fn spawn_sparking_read(
             origin: position + normal * look().wide_quad_clearance_m,
             drift: Vec3::ZERO,
             frames: 1,
-            flipbook: Flipbook::Loop {
+            flipbook: Flipbook {
                 start: 0.0,
                 rate: 0.0,
             },
@@ -691,7 +711,7 @@ fn spawn_sparking_read(
                 origin: position + dir * (length * 0.5),
                 drift: dir * speed,
                 frames: 4,
-                flipbook: Flipbook::Loop {
+                flipbook: Flipbook {
                     start: rng.range(0.0, 4.0),
                     rate: 0.0,
                 },
@@ -1410,8 +1430,7 @@ mod tests {
                 drawn += 1;
                 for step in 0..=64 {
                     let age = lifetime * step as f32 / 64.0;
-                    let on_clods =
-                        flipbook_frame(flipbook, age, lifetime, frames) as f32 == CLOD_CELL;
+                    let on_clods = flipbook_frame(flipbook, age, frames) as f32 == CLOD_CELL;
                     assert_eq!(
                         on_clods,
                         scars.contains(&sprite),

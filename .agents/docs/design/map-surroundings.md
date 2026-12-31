@@ -247,7 +247,7 @@ on the shipped composition.
 - The view's `Exposure`, or `Exposure::default()` (EV100 9.7, `bevy_camera-0.20.1/src/camera.rs`)
   when it has none; today no camera carries one.
 - Bevy does not scale the fog's base colour by exposure (`render/fog.rs:70-110`), so the fog system
-  multiplies once, reading `Option<&Exposure>` as `vfx/muzzle.rs:426-438` does.
+  multiplies once, reading `Option<&Exposure>` as `vfx/impact.rs` does (`to_viewer`).
 - DERIVED for today's rows: (0.51, 0.39, 0.25) linear.
 
 **Toward the sun: one unshadowed scattering law for sky and fog (L2b).**
