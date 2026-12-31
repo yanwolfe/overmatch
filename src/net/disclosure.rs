@@ -11,18 +11,11 @@ use crate::damage::KnockoutHit;
 use crate::tank::{WeaponFuzes, WeaponGate};
 use crate::track::sim::{DriveSignal, TankTransmission};
 
-/// Owner-private admission and independent pick feedback. A refusal keeps the accepted point
-/// and any automatic request; the wire carries meaning, never UI text.
+/// Owner-private: whether the respawn this tank's player asked for waits for its place. The wire
+/// carries meaning, never UI text.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct RespawnState {
     pub waiting: bool,
-    pub pick_refusal: Option<SpawnPickRefusal>,
-}
-
-/// Why an outside map choice was refused; admission and the accepted destination are unaffected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum SpawnPickRefusal {
-    NonFinite,
 }
 
 /// Shows [`RespawnState`] to the player it answers, and to nobody else. A filter of its own, which
@@ -179,10 +172,7 @@ mod tests {
             .spawn((
                 Replicated,
                 repair_snapshot.clone(),
-                RespawnState {
-                    waiting: true,
-                    pick_refusal: None,
-                },
+                RespawnState { waiting: true },
                 CombatDisclosure::owner(owner_link),
                 RespawnDisclosure::to(owner_link),
                 transmission,
@@ -245,10 +235,7 @@ mod tests {
                 .query::<&RespawnState>()
                 .single(owner.world())
                 .unwrap(),
-            &RespawnState {
-                waiting: true,
-                pick_refusal: None
-            }
+            &RespawnState { waiting: true }
         );
         assert_eq!(
             other

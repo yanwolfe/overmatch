@@ -148,21 +148,17 @@ ground it holds. A map with no free ground at all is an error, logged once.
 
 The owner receives typed `RespawnState`, scoped by `RespawnDisclosure`; no UI text travels on the
 wire. `RespawnState::waiting` means the request remains pending and retries automatically. The death
-screen says "WAITING FOR SPAWN SPACE", explains automatic respawn when clear, and offers M to
-re-pick. Its status line carries the same meaning through a map or menu, with the action appropriate
-to that overlay. R sends no redundant request and cannot re-arm the local retry timeout. That timeout
-covers only an unacknowledged request, not an authority-reported placement wait.
+screen says "WAITING FOR SPAWN DISTANCE", names tanks in action too close to every spawn point as
+the cause, and offers M to pick a place. Its status line carries the same meaning through a map or
+menu, with the action appropriate to that overlay. R sends no redundant request and cannot re-arm the
+local retry timeout. That timeout covers only an unacknowledged request, not an authority-reported
+placement wait.
 
 The authority reads only the newest pick per link in each frame; earlier clicks in that drain
-change nothing. It refuses nonfinite coordinates (`SpawnPickRefusal`) and clamps finite ones to the
-spawn region. A pick never waits: the respawn asked for stands on the nearest free ground to it, so
-picking is a waiting player's way out. A refused pick costs nothing: R still requests the previous
-accepted point, or the automatic map spawn rule when there was no accepted point. Admission waiting
-and pick refusal are independent owner-private facts. The death prompt retains R and its countdown;
-the status line tells a living player why the pick was refused and that the previous spawn choice
-was kept. The requested dot turns red on refusal, retains that feedback across respawns, and clears
-at the next Battle. The most recent accepted point persists until replaced or the Battle boundary
-clears choices; a refused point never replaces it.
+change nothing. It clamps the coordinates to the spawn region. Our client cannot send one that is no
+finite number; the authority drops such a pick with a line in its log, and the previous choice stays.
+A pick never waits: the respawn asked for stands on the nearest free ground to it, so picking is a
+waiting player's way out. The last pick persists until replaced or the Battle boundary clears it.
 
 MEASURED: the expanded authored candidate set admits the owner's 30-player
 stationary lobby from every possible first point; all candidates pass ground
