@@ -255,6 +255,8 @@ pub(crate) struct BeltLoad {
     /// reaction's slope against its own speed (N s/m).
     pub(crate) reaction: [f32; 2],
     pub(crate) slope: [f32; 2],
+    /// The rolling resistance each belt meets ([`SideReport::rolling_left`], N).
+    pub(crate) rolling: [f32; 2],
     /// The contacts the Driver feels.
     pub(super) contacts: driver::Contacts,
 }
@@ -282,6 +284,7 @@ impl BeltLoad {
                 .each_ref()
                 .map(|r| r.belt_reaction - r.reaction_slope.under(motion)),
             slope: reports.each_ref().map(|r| r.reaction_slope.belt),
+            rolling: reports.each_ref().map(|r| r.rolling_left),
             contacts: driver::Contacts {
                 soft: reports
                     .each_ref()

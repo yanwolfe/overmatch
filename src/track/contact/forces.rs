@@ -158,19 +158,22 @@ pub(crate) fn ground_rolling_resistance(reference: f32, nominal_pressure_kpa: f3
     hard + (reference - hard) * nominal_pressure_kpa / rolling_reference_kpa()
 }
 
-/// Hull contact-point speed (m/s, relative to support) below which rolling fades to zero.
-/// Resolution: regularize the sign change of Coulomb drag in the explicit hull step.
+/// Hull contact-point speed (m/s, relative to support) below which the hull hands its rolling
+/// resistance to the belt under it. Resolution: the hull meets it as a force set once a step, which
+/// cannot stop a body, only turn it about; the belt meets it as a bounded row, which holds at rest.
+/// The two make up the whole at every speed, so the band decides where it acts, never how much.
 /// DERIVED for uniform support: c*dt/M = rolling*g*dt/band, monotone below one and stable
-/// below two. No rolling damper acts directly on belt inertia. At 32 Hz on mud at nominal
-/// pressure 107 kPa, rolling is about .1715 and the ratio about .21 (DERIVED); this is no
-/// certificate for arbitrary pressure or coupled modes. The fade admits a flat crawl at
-/// band*min(engine pull, grip)/rolling_load. With locked belts on uniform support and brakes
+/// below two. At 32 Hz on mud at nominal pressure 107 kPa, rolling is about .1715 and the ratio
+/// about .21 (DERIVED); this is no certificate for arbitrary pressure or coupled modes. A hull that
+/// slides on its belts keeps only its own share: with locked belts on uniform support and brakes
 /// able to hold them, slopes between atan(mu) and atan(mu + rolling) creep at
-/// band*(tan(slope) - mu)/rolling instead of accelerating (DERIVED force balance).
+/// band*(tan(slope) - mu)/rolling instead of accelerating, and belts spinning on ground whose
+/// rolling exceeds its grip push the hull at band*mu/rolling (DERIVED force balance).
 pub const ROLLING_FADE_SPEED: f32 = 0.25;
 
-/// One patch's signed rolling resistance (N), opposing hull travel relative to its support.
-/// Coefficient times normal load fades over [`ROLLING_FADE_SPEED`] to zero at rest.
+/// One patch's signed rolling resistance on the hull (N), opposing its travel relative to its
+/// support: coefficient times normal load past [`ROLLING_FADE_SPEED`], and none at rest, where the
+/// belt meets all of it ([`SideReport::rolling_left`]).
 pub fn rolling_resistance(rolling_load: f32, speed: f32) -> f32 {
     rolling_load * (speed / ROLLING_FADE_SPEED).clamp(-1.0, 1.0)
 }
@@ -186,6 +189,9 @@ pub struct GripParams {
     /// Nominal weight on one side (N), half the vehicle's: the scale of the element membership
     /// bounds and the vehicle share of the transmission's shift-landing inertia.
     pub side_weight: f32,
+    /// One belt's own weight (N), part of [`Self::side_weight`]: what its wheels meet from it wherever
+    /// the tank stands.
+    pub belt_weight: f32,
     /// How much faster the footprint moves under a tangent force than the centre of mass alone
     /// does: κ = 1 + m·h²/I, h the centre of mass's rest height over the footprint, I the softer
     /// of the hull's pitch and roll moments. Dimensionless, at least 1; DERIVED at spawn.
@@ -217,8 +223,14 @@ impl GripParams {
             track: spec.track.friction(),
             nominal_pressure_kpa,
             side_weight: spec.mass * crate::track::derive::G / 2.0,
+            belt_weight: spec.track.belt_mass() as f32 * crate::track::derive::G,
             hull_coupling,
         }
+    }
+
+    /// The rolling resistance (N) a belt meets under its own weight, whatever the ground carries.
+    fn belt_rolling(&self) -> f32 {
+        rigid_rolling_resistance() * self.belt_weight
     }
 
     /// [`Self::step_shear_on`] support that does not yield: the field, static or kinematic bodies.
@@ -773,6 +785,10 @@ pub struct SideReport {
     /// The rolling resistance its contacts apply to a hull travelling forward past the fade
     /// (N, world): each contact's [`BeltContact::rolling_force`] unfaded, `-long_dir r N`.
     pub rolling_budget: Vec3,
+    /// What the belt meets of its side's rolling resistance (N): the contacts' `Σ r N`, or the
+    /// belt's own ([`GripParams::belt_weight`]) where that is greater, less what the hull meets.
+    /// Never their sum: the contacts carry the belt with the tank.
+    pub rolling_left: f32,
 }
 
 /// Integrate `max(0, pen(x))` over one linear piece of a pressure profile: `pen` runs
@@ -992,12 +1008,13 @@ impl SideReading {
             &mut report,
             &cols,
             &grips,
-            elements_mode,
+            params.grip.as_ref(),
             affine.translation.into(),
         );
 
         // The grip slot carries the summed element force (long, lat), telemetry only: the
-        // element state is the caller's. Only grip reacts on the belt; rolling acts on the hull.
+        // element state is the caller's. The reaction is grip's alone: what the belt meets of the
+        // rolling is `rolling_left`, which resists it and never drives it.
         report.state.grip = elem_sum;
         report.belt_reaction = belt_reaction;
         report
@@ -1650,16 +1667,19 @@ impl ColumnContact<'_> {
 }
 
 /// Emit support then total tangent force per contact, and sum the reaction's slope with moments
-/// about `origin`. Returns summed grip and longitudinal belt reaction, each in N.
+/// about `origin`. `law` is the side's grip, `None` for support alone. Returns summed grip and
+/// longitudinal belt reaction, each in N.
 fn emit_contact_forces(
     report: &mut SideReport,
     cols: &[ColumnContact],
     grips: &[ContactGrip],
-    elements_mode: bool,
+    law: Option<&GripParams>,
     origin: Vec3,
 ) -> (Vec2, f32) {
+    let elements_mode = law.is_some();
     let mut elem_sum = Vec2::ZERO;
     let mut belt_reaction = 0.0;
+    let (mut rolling_whole, mut rolling_met) = (0.0_f32, 0.0_f32);
     for (idx, c) in cols.iter().enumerate() {
         report.apps.push(ForceApp {
             force: c.bearing.normal * c.load,
@@ -1691,8 +1711,12 @@ fn emit_contact_forces(
             report.reaction_slope.angular += (c.bearing.point - origin).cross(hull);
         }
         let rolling = if c.has_plane {
-            report.rolling_budget -= c.long_dir * c.bearing.rolling * c.load;
-            rolling_resistance(c.bearing.rolling * c.load, c.travel_speed)
+            let whole = c.bearing.rolling * c.load;
+            let met = rolling_resistance(whole, c.travel_speed);
+            report.rolling_budget -= c.long_dir * whole;
+            rolling_whole += whole;
+            rolling_met += met.abs();
+            met
         } else {
             0.0 // No longitudinal tangent exists on this contact.
         };
@@ -1721,6 +1745,8 @@ fn emit_contact_forces(
             mu: c.bearing.mu,
         });
     }
+    let own = law.map_or(0.0, GripParams::belt_rolling);
+    report.rolling_left = rolling_whole.max(own) - rolling_met;
     (elem_sum, belt_reaction)
 }
 
@@ -1890,6 +1916,7 @@ mod tests {
                 track: crate::substances::contact_friction(0.9),
                 nominal_pressure_kpa: rolling_reference_kpa(),
                 side_weight: 30_000.0 * 9.81 / 2.0,
+                belt_weight: 1_000.0 * 9.81,
                 // Fixture: a point-mass hull, no pitch or roll coupling.
                 hull_coupling: 1.0,
             }),
@@ -3002,9 +3029,9 @@ mod tests {
     }
 
     /// THE SAME VEHICLE ON TWO GROUNDS COASTS TO REST OVER THE DISTANCES ITS TWO ROLLING
-    /// RESISTANCES DERIVE, and takes none at rest. A declutched side (no sprocket force) rolling
-    /// with its hull decelerates as one body at `a = c_rr·N/(M + I)` down to the fade band and
-    /// decays inside it, so it coasts `d = (v₀² + V²)/(2a)`. The driving feel of every ground and
+    /// RESISTANCES DERIVE, and its hull meets none at rest. A declutched side (no sprocket force) rolling
+    /// with its hull decelerates as one body at `a = c_rr·N/(M + I)` down to rest, whichever of the two
+    /// meets the resistance, so it coasts `d = v₀²/(2a)`. The driving feel of every ground and
     /// the coast-down distances the design doc derives rely on it. A law that ignored the
     /// contact's ground, read one ground everywhere, or applied hull drag with the wrong sign
     /// or load fails here. Grip transmits the declutched belt's inertia to the slowing hull.
@@ -3053,28 +3080,30 @@ mod tests {
                 let hull_step = push / mass * dt;
                 hull += hull_step;
                 // The game's belt step (`contact::BeltLoad::of`): the reaction at the hull's
-                // stepped velocity, solved against its own slope in belt speed.
+                // stepped velocity, solved against its own slope in belt speed; then the rolling the
+                // hull leaves, which slows the belt as far as rest.
                 let slope = report.reaction_slope;
                 let reaction =
                     report.belt_reaction - slope.under((Vec3::NEG_Z * hull_step, Vec3::ZERO));
-                state.speed -= reaction * dt / (inertia + slope.belt * dt);
+                let mobility = dt / (inertia + slope.belt * dt);
+                state.speed -= reaction * mobility;
+                let slowed = report.rolling_left * mobility;
+                state.speed -= state.speed.clamp(-slowed, slowed);
                 state.phase += f64::from(state.speed * dt);
                 distance += hull * dt;
                 load_travel += load * hull * dt;
-                if hull.abs() < 1e-4 && state.speed.abs() < 1e-4 {
-                    state.speed = 0.0;
+                if hull.abs() < 1e-4 && state.speed == 0.0 {
                     let at_rest = grounded_tick(&oracle, &mut state, &mut elems, 0.0);
                     assert!(
                         at_rest
                             .contacts
                             .iter()
                             .all(|c| c.rolling_force == Vec3::ZERO),
-                        "a vehicle at rest takes no rolling resistance"
+                        "a hull at rest meets no rolling resistance: its belts do"
                     );
                     let a = c_rr * (load_travel / distance) / (mass + inertia);
                     // Travel at each tick's closing speed is half a tick's short of the integral.
-                    let derived = (v0 * v0 + ROLLING_FADE_SPEED * ROLLING_FADE_SPEED) / (2.0 * a)
-                        - 0.5 * v0 * dt;
+                    let derived = v0 * v0 / (2.0 * a) - 0.5 * v0 * dt;
                     // The share of its mass's slowing the belt needs from grip, and the share of its
                     // speed it leads the hull by to have it from shoes that slide while they are down.
                     let carried = inertia / (mass + inertia);
@@ -3634,11 +3663,12 @@ mod tests {
         }
     }
 
-    /// Rolling follows hull travel, not belt spin; grip alone reacts on the belt. A spinning
-    /// stationary rig and a coasting hull therefore read different rolling loads. The rolling
-    /// budget reads neither: `r N` against forward travel, unfaded, which the Driver prices a gear
-    /// against once it moves the hull past the fade. Mutants: a faded budget reads none at rest;
-    /// one signed by travel reads backward travel as pushing. Fixture pad.
+    /// Rolling on the hull follows its travel, not belt spin, and grip alone reacts on the belt as
+    /// contact. What the hull leaves is the belt's: the two make up `r N` at every speed, all of it
+    /// the belt's at rest, which a tank at rest relies on to stay there. The rolling budget reads
+    /// neither: `r N` against forward travel, unfaded, which the Driver prices a gear against.
+    /// Mutants: a faded budget reads none at rest; one signed by travel reads backward travel as
+    /// pushing; a share left signed by travel exceeds the whole going backward. Fixture pad.
     #[test]
     fn rolling_reads_hull_motion_independently_of_belt_spin() {
         let ground = crate::ground_field::ContactGround {
@@ -3668,11 +3698,43 @@ mod tests {
                 assert!((rolling - expected).abs() < load * 1e-6);
                 let budget = ground.rolling_resistance * load;
                 assert!((report.rolling_budget.z - budget).abs() < load * 1e-6);
+                assert!((report.rolling_left + rolling.abs() - budget).abs() < load * 1e-6);
                 let reaction: f32 = report.contacts.iter().map(|c| c.f_long).sum();
                 assert_eq!(report.belt_reaction, reaction);
                 let hull_force: f32 = report.apps.iter().map(|a| -a.force.z).sum();
                 assert!((hull_force - (reaction - expected)).abs() < load * 1e-6);
             }
+        }
+    }
+
+    /// A belt runs on its own wheels under its own weight whatever the ground carries: clear of the
+    /// ground, or barely touching it, that is what stops it, and under a tank's weight the ground's
+    /// rolling already counts it. A tank off the ground whose transmission is out of action relies on
+    /// it to come to rest. Mutants: the contacts' share alone; the belt's own only where nothing
+    /// bears; the two added. Fixture: the pad at rest 5 mm deep, 0.1 mm deep and clear.
+    #[test]
+    fn a_belt_meets_its_own_rolling_wherever_the_ground_carries_less() {
+        let own = rigid_rolling_resistance() * rig_params().grip.unwrap().belt_weight;
+        for (surface_y, bears, stopped_by_ground) in [
+            (0.0, true, true),
+            (-0.0049, true, false),
+            (-1.0, false, false),
+        ] {
+            let ground = crate::ground_field::ContactGround {
+                grip: 0.9,
+                rolling_resistance: 0.1,
+                elastic_length_m: 0.010,
+            };
+            let report = grounded_tick(
+                &GroundedFlat { surface_y, ground },
+                &mut SideState::default(),
+                &mut GripElements::for_stations(25, 3),
+                0.0,
+            );
+            let load: f32 = report.contacts.iter().map(|c| c.load).sum();
+            let carried = ground.rolling_resistance * load;
+            assert_eq!((load > 0.0, carried > own), (bears, stopped_by_ground));
+            assert!((report.rolling_left - carried.max(own)).abs() <= own * 1e-4);
         }
     }
 
@@ -3733,7 +3795,7 @@ mod tests {
                 let grip_reaction: f32 = report.contacts.iter().map(|c| c.f_long).sum();
                 assert_eq!(
                     report.belt_reaction, grip_reaction,
-                    "rolling must not directly load the belt"
+                    "rolling is no part of the contact's reaction on the belt"
                 );
                 let emitted: Vec3 = report.apps.iter().map(|a| a.force).sum();
                 let reconstructed: Vec3 = report
@@ -3749,7 +3811,7 @@ mod tests {
             assert_eq!(ground_rolling_resistance(hard, pressure), hard);
         }
         // Fixture heavy ground: r=hard+.2 at reference, mu=hard+.3. DERIVED threshold from r(p)=mu;
-        // at twice the threshold drag exceeds grip, so no engine can leave the rolling fade.
+        // at twice the threshold drag exceeds grip, so no engine can leave the fade band.
         let (rolling, mu) = (hard + 0.2, hard + 0.3);
         let threshold = reference * (mu - hard) / (rolling - hard);
         assert!(ground_rolling_resistance(rolling, threshold / 2.0) < mu);

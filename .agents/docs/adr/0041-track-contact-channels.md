@@ -73,11 +73,12 @@ battle. What else is left, the measurements and the costs are the design doc's
 - **A tank at rest sleeps whatever carries it**, with its pile, through the engine's island sleep
   and its rest threshold and time: no sampled force touches the rest timer, and a sleeping tank
   runs no belt pass. Each pass judges what motion cannot show and restarts the timer when the tank
-  is not at rest however slowly it moves: drive demand, a belt its brake does not hold, a brake or
-  every gripping patch sliding, or a sampled support that can move. The drivetrain is no part of
-  the rest: drive demand wakes a sleeping tank within its tick, and without it the tank's
+  is not at rest however slowly it moves: drive demand, a belt that turned, every gripping patch
+  sliding, or a sampled support that can move. The drivetrain is no part of
+  the rest: drive demand, read as the axes the controls serve and never the raw keys, wakes a
+  sleeping tank within its tick, and without it the tank's
   transmission keeps stepping on its last pass's belt loads with the belts at rest; a step that
-  holds both belts and slides no brake commits once after the physics substeps, even after a late
+  holds both belts commits once after the physics substeps, even after a late
   island wake, so a repaired engine spools up under the resting hull; any other step wakes the
   tank (`track::sim::wake_driven_tanks`, `track::sim::commit_drivetrains`). A support that goes, is
   disabled, turns sensor or changes wakes it as it wakes a sleeping piece (`debris`); a round's

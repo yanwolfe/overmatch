@@ -1560,6 +1560,7 @@ mod tests {
             track,
             nominal_pressure_kpa: super::super::forces::rolling_reference_kpa(),
             side_weight: 30_000.0 * 9.81 / 2.0,
+            belt_weight: 1_000.0 * 9.81,
             hull_coupling: 1.0, // Fixture point-mass hull.
         }
     }

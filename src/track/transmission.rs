@@ -441,8 +441,9 @@ impl TransmissionParams {
     /// Construction data becomes the full row family here; runtime removes inactive members.
     /// Certifies the unloaded metric only: both effective belt inertias equal `belt_inertia`.
     /// Runtime requires a resolvable optimal independent KKT basis, including any crank-limit
-    /// border, in the actual metric M_i = belt_inertia + reaction_slopes[i] * dt. There is no authored
-    /// upper bound on those contact slopes. For the mean clutch/steering pair at equal M, the
+    /// border (the crank's own friction stands outside it, `prepare_rows`), in the actual metric
+    /// M_i = belt_inertia + reaction_slopes[i] * dt. There is no authored upper bound on those
+    /// contact slopes. For the mean clutch/steering pair at equal M, the
     /// Gram determinant is (1/(2M) + k²c²/(2M)) / engine_inertia + k²/(4M²): increasing M
     /// can reduce rank separation, so this admission is not a loaded-metric certificate.
     /// Sign reflections preserve conditioning; positive magnitudes cover both ladders and signs.
@@ -463,8 +464,13 @@ impl TransmissionParams {
                     DrivePath::Sided { .. } => SIDES.map(|side| clutch_row(k, side)).to_vec(),
                 };
                 rows.extend(SIDES.map(belt_row));
+                let friction = rows.len();
+                rows.push(CRANK_ROW);
                 if !super::block::conditioning_resolvable(
-                    &inertias, &rows, 0, // This construction's crank coordinate.
+                    &inertias,
+                    &rows,
+                    0, // This construction's crank coordinate.
+                    Some(friction),
                 ) {
                     return Err("transmission.steering / gearbox.forward_speeds_kmh / gearbox.reverse_speeds_kmh / engine.rated_rpm / engine.inertia_kgm2 / track.shoes[].mass / track.link_count / roadwheels[].spin_inertia_kgm2 / roadwheels[].tread.radius / track.sprocket.spin_inertia_kgm2 / track.idler.spin_inertia_kgm2 / track.sprocket.teeth / track.idler.radius: row conditioning falls below the solver rank resolution; separate near-dependent ratios or correct the inertias".into());
                 }
@@ -968,6 +974,9 @@ pub struct TransmissionInput {
     /// Each reaction's slope against its own belt's speed over the tick (N s/m); the belt solves
     /// against it implicitly.
     pub reaction_slopes: [f32; 2],
+    /// The rolling resistance each belt meets, which holds it at rest (N): what the hull leaves of
+    /// its side's ([`super::contact::forces::SideReport::rolling_left`]).
+    pub rolling: [f32; 2],
     /// What the Driver feels of the hull this tick; `None` until the ledger has closed two ticks.
     pub sensed: Option<super::driver::Sensed>,
 }
@@ -977,11 +986,11 @@ pub struct TransmissionInput {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TransmissionReport {
     pub next_speeds: [f32; 2],
-    /// Each side's capacity-limited brake supplied the exact stop force: a held constraint.
+    /// Each belt ended at rest, exactly: whatever holds it, a brake, the engine's friction through a
+    /// closed clutch or the ground's rolling resistance, bears what it met.
     pub held: [bool; 2],
-    /// A holding brake (a side's stop brake or the held mean path) met a stop beyond its
-    /// capacity: what it holds slides under it.
-    pub brakes_slide: bool,
+    /// What the block's rows put on each belt (N): the gear's, the brakes', and the rolling
+    /// resistance it met ([`TransmissionInput::rolling`]).
     pub forces: [f32; 2],
     /// What of `forces` came through the engaged gear, no brake's share in it (N).
     pub gear_forces: [f32; 2],
@@ -1006,7 +1015,7 @@ pub struct TransmissionReport {
     pub straight: bool,
     /// What the engine burned ([`burn_share`]).
     pub burn: f32,
-    /// What the brakes and the shaft, then the solver's contacts, did on the belts over the tick (J).
+    /// What `forces`, then the solver's contacts, did on the belts over the tick (J).
     #[cfg(test)]
     pub(crate) belt_work_j: f64,
 }
@@ -1042,9 +1051,10 @@ pub(super) fn drag_throttle_release() -> f32 {
 
 /// The game's damage model: construction motoring drag at the crank (N m), independent of
 /// pedal and combustion. It is `drag_fraction × peak torque` at the middle of the idle to
-/// governed band; the affine Coulomb/viscous shape rises with speed, odd in crank speed.
-/// [`free_crank_impulse`] stops it at rest. A descent settles only where this drag and rolling
-/// resistance balance the grade before the clutch guard caps what the clutch passes.
+/// governed band; the affine Coulomb/viscous shape rises with speed, odd in crank speed. It is
+/// friction, so at rest its Coulomb share is the most it holds (`prepare_rows`). A descent settles
+/// only where this drag and rolling resistance balance the grade before the clutch guard caps what
+/// the clutch passes.
 /// Combustion reconstructs the gross torque behind the authored net curve (`engine_torques`).
 fn engine_drag(tp: &TransmissionParams, omega_e: f32) -> f32 {
     let omega_mid = (tp.engine.idle_rpm + tp.engine.governed_rpm) * 0.5 * RPM_TO_RAD;
@@ -1269,6 +1279,7 @@ pub(super) fn candidate_pull(
         speeds: [shaft; 2],
         reactions: [load * 0.5; 2],
         reaction_slopes: [0.0; 2],
+        rolling: [0.0; 2], // Whole in the load a gear is priced against (`Sensed::load`).
         sensed: None,
     };
     let h = crate::sim_tick::SIM_STEP.solver_dt();
@@ -1292,7 +1303,7 @@ pub(super) fn candidate_pull(
         tp,
         &mut state,
         &controls,
-        free_crank_impulse(tp, omega, fuel + catch, drag, h),
+        CrankImpulse::of(fuel + catch, drag, h),
         &mut WarmStart::default(),
         h,
     );
@@ -1406,6 +1417,9 @@ fn tie_row(ratio: f64) -> [f64; 3] {
     [-ratio, 0.5, -0.5]
 }
 
+/// The crank against its block.
+const CRANK_ROW: [f64; 3] = [1.0, 0.0, 0.0];
+
 /// An output's belts against the hull.
 fn belt_row(w: [f64; 2]) -> [f64; 3] {
     [0.0, w[0], w[1]]
@@ -1459,9 +1473,10 @@ impl Hold {
     }
 }
 
-/// The brakes' rows over an interval of `dt` s, with their static/dynamic capacity and the
-/// mean brake's make-before-break transfer; `capacity` is a side brake's impulse over it, and
-/// `shares` what each has in use.
+/// The rows that stop the belts over an interval of `dt` s. The brakes', with their static/dynamic
+/// capacity and the mean brake's make-before-break transfer; `capacity` is a side brake's impulse
+/// over it, and `shares` what each has in use. On the same belts, the rolling resistance they meet
+/// ([`TransmissionInput::rolling`]), which resists either way and has no static excess.
 fn passive_rows(
     tp: &TransmissionParams,
     st: &TransmissionState,
@@ -1472,28 +1487,41 @@ fn passive_rows(
 ) -> Vec<super::block::Row> {
     use super::block::{Bounds, Inline, Row};
     let static_factor = f64::from(tp.brake_static_factor);
+    let rolling = controls.input.rolling.map(|n| f64::from(n) * dt);
     if let Some(rating_n) = mean_stop(st, &controls.order) {
         let rating = f64::from(rating_n) * dt;
-        return vec![Row {
+        let mean = Row {
             jacobian: Inline::from_slice(&belt_row(MEAN)),
             target: 0.0,
             bounds: Bounds::symmetric(rating * static_factor),
             dynamic: Some(Bounds::symmetric(rating)),
-        }];
+        };
+        let ground = SIDES
+            .into_iter()
+            .zip(rolling)
+            .filter(|&(_, rolling)| rolling > 0.0)
+            .map(|(output, rolling)| Row {
+                jacobian: Inline::from_slice(&belt_row(output)),
+                target: 0.0,
+                bounds: Bounds::symmetric(rolling),
+                dynamic: None,
+            });
+        return std::iter::once(mean).chain(ground).collect();
     }
     // Park and a launch hold with the lining's static capacity; the foot and a turn slide it.
     let lever = st.park || controls.hold_back;
     SIDES
         .into_iter()
         .zip(shares)
-        .filter(|&(_, share)| lever || share > 0.0)
-        .map(|(output, share)| {
+        .zip(rolling)
+        .filter(|&((_, share), rolling)| lever || share > 0.0 || rolling > 0.0)
+        .map(|((output, share), rolling)| {
             let applied = f64::from(share) * capacity;
             // The foot and a turn slow motion along the gear; a lever refuses motion back against
             // it.
             let bounds = |held: f64| {
-                let slows = if st.park { held } else { applied };
-                let holds = if lever { held } else { applied };
+                let slows = rolling + if st.park { held } else { applied };
+                let holds = rolling + if lever { held } else { applied };
                 if controls.dir > 0.0 {
                     Bounds {
                         lower: -slows,
@@ -1520,15 +1548,17 @@ fn passive_rows(
         .collect()
 }
 
-/// The crank guards' one impulse budget beside its free `crank_impulse`, shared by every row that
-/// loads the crank: it bounds the actual sum of the reactions, never reserved path ratings.
+/// The crank guards' one impulse budget beside its own `crank` impulse, shared by every row that
+/// loads the crank through the drive: it bounds the actual sum of the reactions, never reserved path
+/// ratings. The crank's friction is charged whole along its motion.
 fn crank_guard(
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
-    crank_impulse: f64,
+    crank: CrankImpulse,
 ) -> super::block::Bounds {
-    let crank_free = f64::from(st.omega_e) + crank_impulse / f64::from(tp.engine_inertia);
+    let own = crank.fuel - crank.friction.copysign(f64::from(st.omega_e));
+    let crank_free = f64::from(st.omega_e) + own / f64::from(tp.engine_inertia);
     let over = tp.overrev_rpm() * RPM_TO_RAD;
     let floor = if st.launch != LaunchState::Locked && controls.propulsive >= dead() {
         tp.launch_omega(controls.propulsive)
@@ -1562,6 +1592,24 @@ fn main_clutch(tp: &TransmissionParams, controls: &Controls, dt: f64) -> super::
     }
 }
 
+/// What the engine puts on its crank over one interval (N m s): its fuel, and the most its friction
+/// takes, which resists motion either way and holds the crank at rest.
+#[derive(Clone, Copy, Debug)]
+struct CrankImpulse {
+    fuel: f64,
+    friction: f64,
+}
+
+impl CrankImpulse {
+    /// `fuel` and construction `drag` ([`engine_drag`]) torques (N m) over `h` s.
+    fn of(fuel: f32, drag: f32, h: f32) -> Self {
+        Self {
+            fuel: f64::from(fuel) * f64::from(h),
+            friction: f64::from(drag.abs()) * f64::from(h),
+        }
+    }
+}
+
 /// The crank and belts share bounded rows; contact impulses enter their free momenta.
 #[derive(Clone, Debug)]
 pub(crate) struct MechanicalRows {
@@ -1572,7 +1620,9 @@ pub(crate) struct MechanicalRows {
     /// The clutch rows, each with whether its clutch is closed rather than holding a belt; none with
     /// the crank off the shaft.
     clutches: Vec<(usize, bool)>,
-    stops: std::ops::Range<usize>,
+    /// The first row that is not the gear's: the stops' come next, then the brakes' and the crank's
+    /// friction.
+    first_stop: usize,
 }
 
 impl MechanicalRows {
@@ -1591,7 +1641,7 @@ fn prepare_rows(
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
-    crank_impulse: f64,
+    crank_impulse: CrankImpulse,
     h: f32,
 ) -> MechanicalRows {
     use super::block::{Bounds, ImpulseLimit, Inline, Row, Speed};
@@ -1602,7 +1652,7 @@ fn prepare_rows(
     let mut speeds = vec![Speed {
         value: f64::from(st.omega_e),
         inertia: f64::from(tp.engine_inertia),
-        free_impulse: crank_impulse,
+        free_impulse: crank_impulse.fuel,
     }];
     for i in 0..2 {
         let inertia = f64::from(fp.belt_inertia) + f64::from(inp.reaction_slopes[i]) * dt;
@@ -1634,7 +1684,8 @@ fn prepare_rows(
     let capacity = f64::from(tp.brake_capacity_n) * dt;
     let mut shares = order.foot(st.brake_pedal, inp.speeds.map(|speed| controls.dir * speed));
     let hold = order.pulled().map(|pulled| {
-        let slowing = f64::from(shares[pulled.side.index()]) * capacity;
+        let i = pulled.side.index();
+        let slowing = f64::from(shares[i]) * capacity + f64::from(inp.rolling[i]) * dt;
         (
             pulled.side,
             Hold::of(pulled, &speeds[1..], slowing, dir, dt),
@@ -1727,7 +1778,6 @@ fn prepare_rows(
     };
     let first_stop = rows.len();
     rows.extend(passive_rows(tp, st, controls, shares, capacity, dt));
-    let stops = first_stop..rows.len();
     // Belts the brakes only slow, to a speed along travel: the crank's ceiling and a turn's hold.
     // They work with the capacity the foot leaves: one device, used once.
     let ceiling = controls.ceiling && !controls.clutch_open && !st.steer.holds_mean() && !st.park;
@@ -1753,8 +1803,13 @@ fn prepare_rows(
         }
     }
 
+    // The crank's friction holds it, and through a closed clutch the belts. It is the engine's own, so
+    // it stands outside what bounds the drive's impulse on the crank.
+    let mut coefficients: Inline<_> = rows.iter().map(|r| r.jacobian[0]).collect();
+    rows.push(row(CRANK_ROW, Bounds::symmetric(crank_impulse.friction)));
+    coefficients.push(0.0);
     let limits = vec![ImpulseLimit {
-        coefficients: rows.iter().map(|r| r.jacobian[0]).collect(),
+        coefficients,
         bounds: crank,
     }];
     MechanicalRows {
@@ -1763,7 +1818,7 @@ fn prepare_rows(
         limits,
         main,
         clutches,
-        stops,
+        first_stop,
     }
 }
 
@@ -1779,10 +1834,9 @@ fn finish_rows(
         rows,
         main,
         clutches,
-        stops,
+        first_stop,
         ..
     } = mechanical;
-    let mut stops = stops.clone();
     let dt = f64::from(h);
     let forces_of_first = |count: usize| {
         let mut forces = [0.0_f64; 2];
@@ -1794,7 +1848,7 @@ fn finish_rows(
         forces.map(|force| force as f32)
     };
     let forces = forces_of_first(rows.len());
-    let gear_forces = forces_of_first(stops.start); // The gear's rows come before every brake's.
+    let gear_forces = forces_of_first(*first_stop);
     // A held belt's clutch slips by intent; the crank is held by the side still closed.
     let locked = main.lower != main.upper
         && clutches
@@ -1818,20 +1872,13 @@ fn finish_rows(
     st.omega_e = solved.speeds[0] as f32;
     let through: f64 = clutches.iter().map(|&(i, _)| solved.rows[i].impulse).sum();
     // An open or released main clutch passes no drive: what remains runs from one belt to the other
-    // through the shaft between closed side clutches.
-    let driving = main.lower < 0.0 && through < 0.0;
+    // through the shaft between closed side clutches. Nor does a crank at rest, whose friction and the
+    // brakes share a load as the solve finds them.
+    let driving = main.lower < 0.0 && through < 0.0 && solved.speeds[0] != 0.0;
     let next_speeds = [solved.speeds[1] as f32, solved.speeds[2] as f32];
-    let held = [0, 1].map(|side| {
-        !st.steer.holds_mean()
-            && next_speeds[side] == 0.0
-            && stops.clone().any(|i| rows[i].jacobian[side + 1] != 0.0)
-    });
-    let brakes_slide =
-        stops.any(|i| solved.rows[i].impulse != 0.0 && rows[i].starts_sliding(&solved.speeds));
     TransmissionReport {
         next_speeds,
-        held,
-        brakes_slide,
+        held: next_speeds.map(|speed| speed == 0.0),
         forces,
         gear_forces,
         gear: st.gear,
@@ -1853,7 +1900,7 @@ fn advance_rows(
     tp: &TransmissionParams,
     st: &mut TransmissionState,
     controls: &Controls,
-    crank_impulse: f64,
+    crank_impulse: CrankImpulse,
     warm: &mut WarmStart,
     h: f32,
 ) -> TransmissionReport {
@@ -2115,34 +2162,12 @@ fn driver(
     }
 }
 
-/// The crank's free impulse over one interval of `dt` (N m s): `fuel` torque whole, construction
-/// `drag` stopped at rest. The stop is stated in speed: drag takes `drag·dt/J` off the crank,
-/// clamped to ±|ω|. Motoring drag is odd in ω ([`engine_drag`]), so the one clamp serves a crank
-/// turning either way and leaves nothing at ω = 0: drag alone never carries a free crank across
-/// rest, while clutch work may still back-drive it. `J·ω` of two f32 values is exact in f64 (48
-/// significant bits), so with no fuel a stopped crank's free speed `ω − (J·ω)/J` is exactly zero.
-/// The solver keeps ω as its interval-start speed (`block::Speed::value`) for its stick/slide
-/// test; the stop reaches it only through this impulse.
-fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32, dt: f32) -> f64 {
-    let (omega, inertia, dt) = (
-        f64::from(omega),
-        f64::from(tp.engine_inertia),
-        f64::from(dt),
-    );
-    assert!(
-        omega.is_finite(),
-        "crank speed is finite: construction bounds its energy (`check_derived`)"
-    );
-    let decrement = (f64::from(drag) * dt / inertia).clamp(-omega.abs(), omega.abs());
-    f64::from(fuel) * dt - inertia * decrement
-}
-
-/// Engine force law at the starting crank speed: the crank's free impulse (N m s) over an
-/// interval of `h` s and the [`burn_share`]. Pedal, steering and shift matching request one fuel
-/// rack; idle catch and construction drag retain their own data-owned laws.
+/// Engine force law at the starting crank speed: the crank's own impulse over an interval of `h` s
+/// and the [`burn_share`]. Pedal, steering and shift matching request one fuel rack; idle catch and
+/// construction drag retain their own data-owned laws.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the free-impulse law's inputs: params, supply, the turn's crank speed, engagement, throttle, belt speed, ratio, crank speed and the interval"
+    reason = "the crank law's inputs: params, supply, the turn's crank speed, engagement, throttle, belt speed, ratio, crank speed and the interval"
 )]
 fn crank_free(
     tp: &TransmissionParams,
@@ -2155,7 +2180,7 @@ fn crank_free(
     k: f32,
     omega_e: f32,
     h: f32,
-) -> (f64, f32) {
+) -> (CrankImpulse, f32) {
     let matching = shifting.then(|| (m * k).max(tp.launch_omega(propulsive)));
     let asked = matching.into_iter().chain(turning).reduce(f32::max);
     let steer_fuel = asked.map_or(0.0, |omega| {
@@ -2170,7 +2195,7 @@ fn crank_free(
 
     let torques = engine_torques(tp, supply, omega_e, u_fuel);
     let [tau_ind, tau_idle, tau_drag] = torques;
-    let impulse = free_crank_impulse(tp, omega_e, tau_ind + tau_idle, tau_drag, h);
+    let impulse = CrankImpulse::of(tau_ind + tau_idle, tau_drag, h);
     (impulse, burn_share(tp, omega_e, torques))
 }
 
