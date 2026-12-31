@@ -37,7 +37,7 @@ export const step = (t) =>
 
 /// The air and the source at a moment (`Now` in `fluid.js` says what each is).
 export const air = (t) => ({
-    seed: 200,
+    seed: 11,
     lift: 34,
     weight: 0.9,
     swirl: 6 * Math.exp(-0.6 * t) + 0.8,
@@ -49,24 +49,23 @@ export const air = (t) => ({
     burns: 40,
     heat_per_fuel: 1.3,
     smoke_per_fuel: 1.0,
+    needs_air: 0,
     spreads: 0.003 + 0.011 * Math.min(t, 3),
     calms: 2.5 * Math.exp(-t / 0.02),
     drag: 0.05,
     lost_at_sides: 6,
     // Black soot and pale dust stay two colours only if the dust comes once the soot has left the wall.
-    sheds_from: 0.015,
-    source: t < 0.006
-        ? { at: FOOT, radius: 0.48, speed: [0, 60, 0], spread: 60, pours: [24000, 0, 2300, 700],
-            swells: 3000, uneven: 0.85, grip: 420 }
-        : null,
+    sheds: { at_rest: 0.25, flying: 0.16, from: 0.015, dying: 0, matter: [0, 1, 0, 0] },
+    sources: t < 0.006
+        ? [{ at: FOOT, radius: 0.48, speed: [0, 60, 0], spread: 60, pours: [24000, 0, 2300, 700],
+            swells: 3000, uneven: 0.85, grip: 420, stream: 0 }]
+        : [],
 });
 
 /// The clods: finer than earth's, so the air stops them sooner, and thrown flatter.
-export const clods = () => thrown({
-    foot: FOOT,
-    seed: 951280,
-    fingers: { count: 38, clods: 395, speed: 46, steepest: 1.56, flat: 1.0, bend: 0.75, held: 2.6, mass: 27,
-        drag: [0.1, 0.42] },
-    skirt: 3600,
-    streams: { count: 15, clods: 800, speed: 34 },
-});
+export const clods = () => thrown(951280)
+    .fingers({ foot: FOOT, count: 38, clods: 395, speed: 46, steepest: 1.56, flat: 1.0, bend: 0.75, held: 2.6,
+        mass: 27, drag: [0.1, 0.42] })
+    .skirt({ foot: FOOT, clods: 3600, speed: 46, mass: 27 })
+    .streams({ foot: FOOT, count: 15, clods: 800, speed: 34, mass: 5 })
+    .list();
