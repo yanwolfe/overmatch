@@ -83,7 +83,7 @@ use super::breakage::{
 use super::drawn::{self, Corner, Drawn, ElementCut, HeldBy, Parts, Patch, Surface};
 use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
-use crate::checked::Amount;
+use crate::checked::Positive;
 use crate::construction_surface::{ConstructionMaterial, Layer, OwnSurface, Shown, holed};
 use crate::debris::{Drove, Moved, PresentationClock, StepShown};
 use crate::keyed_map::KeyedMap;
@@ -338,7 +338,8 @@ impl Dressing {
         let mut view = (view.map(drawn::View::read).transpose()).map_err(refused)?;
         let mut shapes = || view.take().ok_or_else(|| refused("there is none".into()));
         let limb = |part: &str, patch: &Patch, held: HeldBy, wear: Wear| {
-            let faces = Faces::wood("near", [(part, patch, wear)]).map_err(refused)?;
+            let faces =
+                Faces::wood("near", NEAR_SHARE_MIN, [(part, patch, wear)]).map_err(refused)?;
             Limb::resolve(part, faces, held, layout)
         };
         let crown = match &file.crown {
@@ -553,7 +554,7 @@ pub(super) fn bake(
     assert_eq!(drawn.far.len(), gaps_m.len(), "one gap a far shape");
     let far = (drawn.far.iter().zip(gaps_m).enumerate())
         .map(|(k, (parts, &gap_m))| {
-            let gap_m = Amount::try_from(gap_m)
+            let gap_m = Positive::try_from(gap_m)
                 .map_err(|must| refused(format!("{}: its gap {must}", drawn::far_name(k))))?;
             let parts = parts.clone();
             Ok::<_, String>(drawn::Far { gap_m, parts })
@@ -979,17 +980,21 @@ fn tint(field: &str, srgb: Vec3) -> Result<[f32; 4], String> {
         .to_f32_array())
 }
 
-/// Resolution: the least area of its bark's picture a triangle of drawn wood spans, as a share of its
-/// own. A far shape may wear a picture of the whole thing, a tenth as fine as the near one's (0.01). Under this a
-/// triangle a hand wide spans 3 mm of picture, which the file rounds to a tenth of one: the bark is a streak whose
-/// direction is noise.
-const BARK_SHARE_MIN: f32 = 0.001;
+/// Resolution: the least area of its picture a triangle of a near shape spans, as a share of its own: under it the
+/// picture is one streak, whose direction is the noise of the file's rounding.
+const NEAR_SHARE_MIN: f32 = 0.01;
+/// Resolution: the same of a far shape, which may wear a picture of the whole thing, a tenth as fine as the near
+/// one's: a triangle a hand wide still spans 3 mm of it, and the file rounds to a tenth of one.
+const FAR_SHARE_MIN: f32 = 0.001;
 
 /// Which way the bark's picture runs to its right over a triangle of drawn wood, unit, and whether it
 /// is mirrored there. `corners` are each a place, a normal and a place in the picture. Refuses a
-/// triangle with no area, one that turns against its normals, and one with no bark over it
-/// ([`BARK_SHARE_MIN`]).
-fn bark_right(corners: [(Vec3, Vec3, Vec2); 3]) -> Result<(Vec3, bool), &'static str> {
+/// triangle with no area, one that turns against its normals, and one that spans less than `share_min` of its own
+/// area of the picture.
+fn bark_right(
+    corners: [(Vec3, Vec3, Vec2); 3],
+    share_min: f32,
+) -> Result<(Vec3, bool), &'static str> {
     let [(a, na, ua), (b, nb, ub), (c, nc, uc)] = corners;
     let (ab, ac) = (b - a, c - a);
     let out = ab.cross(ac);
@@ -1001,7 +1006,7 @@ fn bark_right(corners: [(Vec3, Vec3, Vec2); 3]) -> Result<(Vec3, bool), &'static
     let (to_b, to_c) = (ub - ua, uc - ua);
     // Positive where the picture is mirrored: its v runs down.
     let spanned = to_b.perp_dot(to_c);
-    if spanned.abs() < BARK_SHARE_MIN * out.length() {
+    if spanned.abs() < share_min * out.length() {
         return Err("spread it over the bark's picture, a metre of bark for a metre of limb");
     }
     let right = (ab * to_c.y - ac * to_b.y) / spanned;
@@ -1009,8 +1014,8 @@ fn bark_right(corners: [(Vec3, Vec3, Vec2); 3]) -> Result<(Vec3, bool), &'static
 }
 
 /// `patch` with its picture's frame at each corner. Refuses a corner whose normal is not unit, what
-/// [`bark_right`] refuses, and a corner whose triangles run the picture different ways.
-fn framed(patch: &Patch) -> Result<Surface, String> {
+/// [`bark_right`] refuses at `share_min`, and a corner whose triangles run the picture different ways.
+fn framed(patch: &Patch, share_min: f32) -> Result<Surface, String> {
     let corners: Vec<(Vec3, Vec3, Vec2)> = (patch.corners.iter())
         .map(|&(at, normal, uv)| (at.into(), normal.into(), uv.into()))
         .collect();
@@ -1020,7 +1025,7 @@ fn framed(patch: &Patch) -> Result<Surface, String> {
     // Per corner: the picture's right, summed over its triangles, and whether it is mirrored.
     let mut frames = vec![(Vec3::ZERO, None); corners.len()];
     for (k, &triangle) in patch.triangles.iter().enumerate() {
-        let (right, mirrored) = bark_right(triangle.map(|v| corners[v as usize]))
+        let (right, mirrored) = bark_right(triangle.map(|v| corners[v as usize]), share_min)
             .map_err(|error| format!("triangles[{k}]: {error}"))?;
         for v in triangle {
             let (sum, hand) = &mut frames[v as usize];
@@ -1059,17 +1064,40 @@ fn framed(patch: &Patch) -> Result<Surface, String> {
     })
 }
 
+/// Refuses a corner of `patch` past an edge of the sheet it wears, whose read repeats: it would show what lies at
+/// the other edge. A layer has no edge.
+fn on_its_sheet(patch: &Patch, wear: Wear) -> Result<(), String> {
+    let Shown::Laid { coat, .. } = wear.shown else {
+        return Ok(());
+    };
+    let Some(side_m) = coat.sheet_side_m() else {
+        return Ok(());
+    };
+    let past = |(_, _, uv): &([f32; 3], [f32; 3], [f32; 2])| {
+        uv.iter().any(|along| !(0.0..=side_m).contains(along))
+    };
+    match patch.corners.iter().position(past) {
+        Some(k) => Err(format!(
+            "corners[{k}]: author its place on the sheet, from 0 to {side_m} m"
+        )),
+        None => Ok(()),
+    }
+}
+
 impl Faces {
-    /// What `patches` draw, each under its name in what it wears: what the view file calls `shape`.
-    /// Refuses a shape with no triangle, and what [`framed`] refuses, by the patch's name.
+    /// What `patches` draw, each under its name in what it wears: what the view file calls `shape`. Refuses a
+    /// shape with no triangle, and what [`on_its_sheet`] and, at `share_min`, [`framed`] refuse, by the patch's
+    /// name.
     fn wood<'a>(
         shape: &str,
+        share_min: f32,
         patches: impl IntoIterator<Item = (&'a str, &'a Patch, Wear)>,
     ) -> Result<Self, String> {
         let mut faces = Self::default();
         for (part, patch, wear) in patches {
-            let surface =
-                framed(patch).map_err(|error| format!("{shape} wood of {part:?}: {error}"))?;
+            let surface = on_its_sheet(patch, wear)
+                .and_then(|()| framed(patch, share_min))
+                .map_err(|error| format!("{shape} wood of {part:?}: {error}"))?;
             faces.worn(&surface, wear);
         }
         if faces.indices.is_empty() {
@@ -4651,18 +4679,23 @@ pub(crate) mod tests {
         (patch, across)
     }
 
-    /// What `patch` draws as the bough of a tree's near shape.
-    fn drawn_wood(patch: &Patch) -> Result<Faces, String> {
+    /// What `patch` draws as the bough of a tree's near shape, or of what `shown` says.
+    fn drawn_in(shown: Shown, patch: &Patch) -> Result<Faces, String> {
         let untinted = BarkTint {
             foot: Vec4::ONE,
             top: Vec4::ONE,
             top_m: 1.0,
         };
-        let bark = Wear {
-            shown: Shown::Bark,
+        let wear = Wear {
+            shown,
             tint: untinted,
         };
-        Faces::wood("near", [("bough", patch, bark)])
+        Faces::wood("near", NEAR_SHARE_MIN, [("bough", patch, wear)])
+    }
+
+    /// What `patch` draws as the bough of a tree's near shape.
+    fn drawn_wood(patch: &Patch) -> Result<Faces, String> {
+        drawn_in(Shown::Bark, patch)
     }
 
     /// THE LIGHT IN A BARK'S FURROWS FALLS FROM THE SIDE IT COMES FROM, however the limb leans: from the
@@ -4719,6 +4752,42 @@ pub(crate) mod tests {
         }
         let error = drawn_wood(&Patch::default()).expect_err("nothing drawn");
         assert!(error.contains("near: draw"), "{error}");
+    }
+
+    /// A PART LIES ON ITS SHEET: a sheet shows one thing in one place, so a corner past its edge, which would show
+    /// what lies at the other one, is refused by its part and number; a layer runs on for ever. Mutants: the edge
+    /// of a layer minded, or that of a sheet not; one of its two ways alone read.
+    #[test]
+    fn a_part_past_the_edge_of_its_sheet_is_refused() {
+        let worn = |visual| {
+            let layer = Layer::of_visual(visual).expect("a visual of the constructions");
+            let shown = Shown::Laid {
+                coat: layer,
+                bare: layer,
+            };
+            (shown, layer.sheet_side_m())
+        };
+        let (sheet, side_m) = worn("firewood");
+        let side_m = side_m.expect("the premise: a sheet");
+        // It spans 0.2 m across the picture and 0.4 m up it.
+        let at = |u: f32, v: f32| {
+            let (mut patch, _) = leaning_wood();
+            for (_, _, uv) in &mut patch.corners {
+                *uv = [uv[0] * 0.2 + u, uv[1] * 0.2 + v];
+            }
+            patch
+        };
+        drawn_in(sheet, &at(0.0, 0.4)).expect("on it, from its corner on");
+        for past in [
+            at(-0.05, 0.4),
+            at(side_m - 0.05, 0.4),
+            at(0.0, 0.3),
+            at(0.0, side_m + 0.05),
+        ] {
+            let error = drawn_in(sheet, &past).expect_err("past an edge");
+            assert!(error.contains("\"bough\": corners["), "{error}");
+            drawn_in(worn("dark_planks").0, &past).expect("a layer has none");
+        }
     }
 
     /// BARK HAS ONE TINT IN ONE PLACE, WHATEVER DRAWS IT: near or far, whole, broken or fallen, it is

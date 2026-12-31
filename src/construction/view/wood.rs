@@ -66,7 +66,7 @@ impl Far {
             .map(|(k, far)| {
                 let parts = (far.parts.iter()).map(|(part, patch)| (&**part, patch, wears(part)));
                 Ok(Self {
-                    faces: Faces::wood(&far_name(k), parts)?,
+                    faces: Faces::wood(&far_name(k), FAR_SHARE_MIN, parts)?,
                     gap_m: far.gap_m.0,
                 })
             })

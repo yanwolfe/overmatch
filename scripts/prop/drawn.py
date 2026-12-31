@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import ron
 import shapes
 import steady
 
@@ -336,8 +337,9 @@ def refuse_faults(prop):
     ]
     wrong += [
         f"{patch.limb!r}: a corner's picture is mirrored on one side alone, or a triangle has none; split it"
-        for patch in prop.patches()
-        if not pictured_one_way(patch)
+        for shape, least in ((prop.near, NEAR_PICTURE_MIN), *((far, FAR_PICTURE_MIN) for far in prop.far))
+        for patch in shape
+        if not pictured_one_way(patch, least)
     ]
     bodies = {solid.body: solid.name for solid in prop.solids if solid.body}
     of_one = [(bodies[solid.body], solid.name, None) for solid in prop.solids if solid.body]
@@ -348,6 +350,14 @@ def refuse_faults(prop):
         worn = {patch.wears for patch in prop.patches()}
         wrong += [f"a patch wears {name!r}, and no surface is" for name in worn - set(prop.look)]
         wrong += [f"nothing wears the surface {name!r}" for name in set(prop.look) - worn]
+        sides_m = sheet_sides_m()
+        sides_m = {name: sides_m.get(surface.visual, math.inf) for name, surface in prop.look.items()}
+        wrong += [
+            f"{patch.limb!r} lies past the edge of the sheet {patch.wears!r}; place it from 0 to {side_m} m"
+            for patch in prop.patches()
+            if (side_m := sides_m.get(patch.wears, math.inf)) < math.inf
+            and any(not 0 <= along <= side_m for *_, uv in patch.corners for along in rounded(uv))
+        ]
         wrong += [
             f"{patch.limb!r} is a skin; hang it: only one pack of wood is cut open"
             for patch in prop.near
@@ -357,8 +367,20 @@ def refuse_faults(prop):
         sys.exit("\n".join(f"{prop.id}: {line}" for line in wrong))
 
 
-#: The least area of its picture a triangle spans, as a share of its own: the game's `BARK_SHARE_MIN`.
-PICTURE_MIN = 0.001
+#: The least area of its picture a triangle of a near and of a far shape spans, as a share of its own: the game's
+#: `NEAR_SHARE_MIN` and `FAR_SHARE_MIN`.
+NEAR_PICTURE_MIN, FAR_PICTURE_MIN = 0.01, 0.001
+
+
+def sheet_sides_m():
+    """How wide the picture of each sheet is, by its visual."""
+    visuals = ron.load(REPO / "assets/materials/visuals.ron")["visuals"]
+    sheets = {
+        key: visual.args[0]
+        for key, visual in visuals.items()
+        if isinstance(visual, ron.Call) and visual.name == "Sheet"
+    }
+    return {key: sheet["side_m"][0] for key, sheet in sheets.items()}
 
 
 def pictured(corners):
@@ -368,12 +390,13 @@ def pictured(corners):
     return ((uc - ua) * (vb - va) - (ub - ua) * (vc - va)) / math.sqrt(dot(across, across))
 
 
-def pictured_one_way(patch):
-    """Whether every triangle spans its picture, and no corner has it mirrored on one side alone."""
+def pictured_one_way(patch, least):
+    """Whether every triangle spans `least` of its area of the picture, and no corner has it mirrored on one side
+    alone."""
     hands = {}
     for triangle in patch.triangles:
         share = pictured([patch.corners[k] for k in triangle])
-        if abs(share) < PICTURE_MIN or any(hands.setdefault(k, share > 0) != (share > 0) for k in triangle):
+        if abs(share) < least or any(hands.setdefault(k, share > 0) != (share > 0) for k in triangle):
             return False
     return True
 

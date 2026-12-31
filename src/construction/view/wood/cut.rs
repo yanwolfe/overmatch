@@ -37,7 +37,7 @@ pub(super) fn pieces(
     };
     for sheath in sheaths {
         let named = |error| format!("near wood of {:?}: {error}", sheath.part);
-        let drawn = framed(sheath.patch).map_err(named)?;
+        let drawn = framed(sheath.patch, NEAR_SHARE_MIN).map_err(named)?;
         let cells = Cells::resolve(sheath, cuts, layout)
             .map_err(|error| named(format!("held: {error}")))?;
         cells.cut(&drawn, air(asset, layout), &mut pieces);

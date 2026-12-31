@@ -106,16 +106,20 @@ pub(super) fn lay(
 /// One array of `sheets`, a slice each in their order, without the `dropped` finest levels of any.
 fn array_of(sheets: &[&Image], dropped: u32) -> Image {
     let one = &sheets[0].texture_descriptor;
-    let alike = sheets.iter().all(|sheet| {
+    let unlike = sheets.iter().position(|sheet| {
         let other = &sheet.texture_descriptor;
         (other.size, other.format, other.mip_level_count)
-            == (one.size, one.format, one.mip_level_count)
+            != (one.size, one.format, one.mip_level_count)
     });
-    assert!(
-        alike,
-        "every sheet is as wide and as deep as the others: cut them with \
-         `scripts/encode-terrain-ktx2.sh <name>_sheet`"
-    );
+    if let Some(k) = unlike {
+        let maps = |k: usize| &palette().sheets[k].1.maps;
+        panic!(
+            "{} is not as wide and as deep as {}: cut every sheet with \
+             `scripts/encode-terrain-ktx2.sh <name>_sheet`",
+            maps(k),
+            maps(0)
+        );
+    }
     // A picture of one slice holds its levels one after another, the finest first.
     let (across, up) = one.format.block_dimensions();
     let block = (one.format.block_copy_size(None)).expect("a colour's blocks have one size");

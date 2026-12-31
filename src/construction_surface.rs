@@ -122,6 +122,13 @@ impl Layer {
         })
     }
 
+    /// [`SheetSpec::side_m`]; `None` of a layer, whose picture runs on past its edges.
+    pub(crate) fn sheet_side_m(self) -> Option<f32> {
+        let Palette { layers, sheets } = palette();
+        let sheet = usize::from(self.0).checked_sub(layers.len())?;
+        Some(sheets[sheet].1.side_m.0.0)
+    }
+
     /// Its [`LayerSpec::tint`]; a sheet is painted as it is seen.
     pub(crate) fn tint(self) -> Vec3 {
         (palette().layers.get(usize::from(self.0))).map_or(Vec3::ONE, |(_, spec)| spec.tint.0.0)

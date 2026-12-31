@@ -180,8 +180,8 @@ _Avoid_: decimated mesh, LOD mesh
 Worst-case point-to-surface distance (mm) between a far shape and the source, the parts it leaves out included. Measured **two-way** (one-way misses holes); never an average (averages hide the spike that pops). Travels with the shape as `deviation_mm` in the certificate's `rungs`. It says nothing about light: how a far shape is lit is judged by eye.
 _Avoid_: error percentage, triangle reduction (those are inputs/outputs, not the lie)
 
-**Gap** (a grown tree's):
-What stands for the deviation between a grown tree's near and far wood, m, measured by the bake and carried in its view file: the distance the worst limb of either shape strays from the other over nine tenths of its area, and never more than that limb's thickness. Not a worst case: a far tree leaves out rods and moves buried feet, and the worst of those would keep the near shape at every range. The sub-pixel distance is taken to the nearest point of the tree's box, so with no radius.
+**Gap** (a tree's or a prop's):
+What stands for the deviation between the near shape a tree or a prop is drawn in and a far one, m, measured by the bake for each far shape and carried in the view file: the distance the worst connected piece of either shape strays from the other over nine tenths of its area, and never more than that piece's breadth, which is all the eye misses of one left out. Not a worst case: a far shape leaves out rods and irons and moves buried feet, and the worst of those would keep the near shape at every range. The sub-pixel distance is taken to the nearest point of the construction's box, so with no radius.
 _Avoid_: deviation (that one is a bound)
 
 **Pixel budget**:

@@ -1,6 +1,6 @@
 //! `assets/constructions/<id>/<id>.view.glb`: the shapes a construction is drawn in where it is not
 //! drawn as its hulls. View only: the server opens none. The one definition of the format: the bake
-//! writes it ([`write`]) and the game reads it ([`read`]), both through these types. What a prop's
+//! writes it ([`View::write`]) and the game reads it ([`View::read`]), both through these types. What a prop's
 //! script draws, or a tree's, comes to the bake in the same format
 //! (`tools/constructions/<id>.drawn.glb`), less what the bake adds.
 //!
@@ -20,9 +20,6 @@
 //!   number of its chunk at each corner (`_CHUNK`). `walls` has at each corner the wall's own number and
 //!   those of the two chunks it parts (`_WALL`), and the normal of the bark its edge to the next corner
 //!   runs along, zero inside the wood (`_BARK`).
-//!
-//! Room for more: a prop's own picture sheet states how many metres it spans, as a bark does, so that
-//! `TEXCOORD_0` over it is in metres too.
 
 use std::collections::BTreeMap;
 
@@ -36,7 +33,7 @@ use gltf::json::{self, Index};
 use gltf::mesh::{Mode, Semantic};
 use serde::{Deserialize, Serialize};
 
-use crate::checked::Amount;
+use crate::checked::Positive;
 use crate::geometry_lod::certificate;
 
 /// The shapes a construction is drawn in, as whoever draws it states them (module doc).
@@ -65,8 +62,9 @@ pub(crate) struct View {
 /// A shape that stands in for the near one.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Far {
-    /// How far it strays from the near one to the eye, m.
-    pub(crate) gap_m: Amount,
+    /// How far it strays from the near one to the eye, m. One that strays nowhere would stand in for it at every
+    /// distance.
+    pub(crate) gap_m: Positive,
     pub(crate) parts: Parts,
 }
 
@@ -268,7 +266,7 @@ impl View {
         let far = (far.into_iter().enumerate())
             .map(|(k, (extras, parts))| {
                 let gap_m = (extras.ok_or("is missing"))
-                    .and_then(|extras: FarExtras| Amount::try_from(extras.gap_m))
+                    .and_then(|extras: FarExtras| Positive::try_from(extras.gap_m))
                     .map_err(|must| format!("{}: extras: `gap_m` {must}", far_name(k)))?;
                 Ok::<_, String>(Far { gap_m, parts })
             })
@@ -993,7 +991,7 @@ mod tests {
                 "near wood of \"bough\": a node \"bough\" hangs under it",
             ),
             ("\"gap_m\"", "\"gap_x\"", "far 1: extras"),
-            ("0.375", "-0.375", "far 2: extras: `gap_m` must be"),
+            ("0.375", "0.0", "far 2: extras: `gap_m` must be"),
             ("\"far 1\"", "\"far 3\"", "\"far 2\": name each root node"),
             ("\"sources\"", "\"origins\"", "cut: extras"),
             (
