@@ -19,7 +19,7 @@ use crate::net::NetBot;
 use crate::camera::GunnerCameraPlaced;
 use crate::flow::{Flow, FlowScoped, InMatchSystems};
 use crate::kind::Kind;
-use crate::tank::Tank;
+use crate::tank::{Controlled, Tank};
 use crate::ui_font::{UiFonts, set_text};
 use crate::view::PlayerView;
 
@@ -444,12 +444,16 @@ pub(crate) fn labels_for_test(world: &mut World) -> Vec<Entity> {
         .collect()
 }
 
-/// Float a nameplate over each tank the pool reaches, in query order, reprojected to screen; hide
+/// Float a nameplate over each other tank the pool reaches, in query order, reprojected to screen; hide
 /// the leftover plates. Anchored above the top of the tank's own kind so it clears the model. The
-/// controlled tank's aggregate status is the fixed corner panel's (`crew_ui::update_status_panel`).
+/// controlled tank needs none: its player knows it, and its status is the fixed corner panel's
+/// (`crew_ui::update_status_panel`).
 fn update_tank_nameplates(
     camera: Single<(&Camera, &GlobalTransform), With<PlayerView>>,
-    tanks: Query<(Entity, &GlobalTransform, Option<&Name>, &Kind), With<Tank>>,
+    tanks: Query<
+        (Entity, &GlobalTransform, Option<&Name>, &Kind),
+        (With<Tank>, Without<Controlled>),
+    >,
     // A bot carries the replicated `NetBot` marker (`Name` doesn't ride the wire), so its nameplate
     // is prefixed `[BOT]`.
     bots: Query<(), With<NetBot>>,
@@ -617,6 +621,23 @@ mod tests {
             *world.get::<Visibility>(plate).unwrap(),
             Visibility::Visible
         );
+    }
+
+    /// The player's own tank carries no plate and takes none from the pool, which would leave another
+    /// tank unnamed.
+    #[test]
+    fn the_controlled_tank_takes_no_plate() {
+        let mut world = World::new();
+        spawn_view(&mut world);
+        let at = GlobalTransform::from_xyz(0.0, 0.0, -30.0);
+        let kind = crate::kind::fixture();
+        world.spawn((Tank, Controlled, kind.share(), Name::new("Own"), at));
+        world.spawn((Tank, kind.share(), Name::new("Other"), at));
+        let only = spawn_plate(&mut world);
+        world
+            .run_system_once(update_tank_nameplates)
+            .expect("the plate is placed");
+        assert_eq!(world.get::<Text>(only).unwrap().0, "Other");
     }
 
     /// A plate floats over the top of its own tank's kind, so a low tank's name sits as close to it
