@@ -126,13 +126,23 @@ server's lineup is refused with `JoinRefusal::Loadout`, shown the same way.
 The Worker must deploy its `closed` support before a server using this cycle ships.
 The lane performs no deployment.
 
+## The parting
+
+In the game's damage model a tank out of action stays on the map until the Battle's end. When its
+player respawns, or leaves, they part from it (`net::server::part`): everything their life put on
+the tank goes in one removal, its command falls to neutral and nobody is shown its inside. Its
+body, marks, turret number and the record of its end stay, and no later spawn touches it. A player
+who leaves takes a tank still in action along.
+
 ## Crowded placement
 
-The minimum distance is never relaxed. A crowded automatic join or requested
-respawn waits and retries; a phase boundary clears pending placement, and the
+The minimum distance is never relaxed, and it is kept to tanks in action alone. Clear ground is
+kept to every tank: a new one stands outside the contact radius of each, on the nearest free ground
+when a tank stands where it was meant to go (`net::server::FreeGround`). A crowded automatic join
+or requested respawn waits and retries; a phase boundary clears pending placement, and the
 next Battle places all connected players from an empty combatant field.
 
-The owner receives typed `RespawnState`, scoped by `CombatDisclosure`; no UI text travels on the
+The owner receives typed `RespawnState`, scoped by `RespawnDisclosure`; no UI text travels on the
 wire. `RespawnState::waiting` means the request remains pending and retries automatically. The death
 screen says "WAITING FOR SPAWN SPACE", explains automatic respawn when clear, and offers M to
 re-pick. Its status line carries the same meaning through a map or menu, with the action appropriate
@@ -142,9 +152,9 @@ covers only an unacknowledged request, not an authority-reported placement wait.
 The authority evaluates only the newest pick per link in each frame; earlier clicks in that drain
 are superseded before admission. It rejects nonfinite coordinates, clamps finite ones to the
 spawn region, then searches for a candidate clear of standing map footprints. If none exists, refuse
-it as `SpawnPickRefusal::NoClearGround` rather than waiting. Body occupancy is different: tanks can move or their owners
-can replace them, so a geometrically admissible pick may wait for space. This distinction promises no
-deadline for another player's action; re-picking is the waiting player's way out. Placement checks
+it as `SpawnPickRefusal::NoClearGround` rather than waiting. Body occupancy is different: tanks can
+move, so a geometrically admissible pick may wait for space. This distinction promises no deadline
+for another player's action; re-picking is the waiting player's way out. Placement checks
 again against current geometry and occupants before spawning. Any re-pick preserves a pending
 request. A refused pick costs nothing: R still requests the previous accepted point, or the automatic
 map spawn rule when there was no accepted point. Admission waiting and pick refusal are independent

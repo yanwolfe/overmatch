@@ -36,7 +36,7 @@ enum DeathScreenNode {
         opens_in_s: Option<u32>,
         pick_refusal: Option<SpawnPickRefusal>,
     },
-    /// Request sent; wait for authoritative admission, a live replacement, or the retry deadline.
+    /// Request sent; wait for authoritative admission, the next tank, or the retry deadline.
     Respawning,
     WaitingForSpace {
         pick_refusal: Option<SpawnPickRefusal>,
@@ -69,8 +69,8 @@ impl OwnRespawn<'_, '_> {
         }
     }
 
-    /// The replicated phase closes respawn outside combat, even while the old tank's despawn is
-    /// still in flight. Without a Battle yet (or in an isolated death-view fixture), the authority
+    /// The replicated phase closes respawn outside combat, even while the Battle's tanks still
+    /// despawn. Without a Battle yet (or in an isolated death-view fixture), the authority
     /// still decides a request against the life; absence cannot invent a phase.
     fn between_combats(&self) -> bool {
         match self.battles.single() {
@@ -123,10 +123,10 @@ impl OwnRespawn<'_, '_> {
 /// acknowledge the respawn request.
 const RESPAWN_TIMEOUT_SECS: f64 = 5.0;
 
-/// In-flight request state. The overlay remains visible through the dead-to-replacement gap.
+/// In-flight request state. The overlay remains visible until the next tank arrives.
 #[derive(Resource, Default)]
 struct AwaitingRespawn {
-    /// True while the request awaits authoritative admission or a replacement.
+    /// True while the request awaits authoritative admission or the next tank.
     active: bool,
     /// Wall-clock deadline (`Time::elapsed_secs_f64`) past which an unfulfilled request reverts to
     /// `Died`. Meaningful only while `active`.
@@ -296,8 +296,8 @@ fn request_respawn(
     }
     for mut command in &mut dead_own {
         command.respawn = true;
-        // The game's damage-model view: keep the wait through the old tank's despawn gap;
-        // a missing authority answer expires at the retry deadline.
+        // The game's damage-model view: keep the wait through the gap between the old tank and the
+        // next; a missing authority answer expires at the retry deadline.
         awaiting.active = true;
         awaiting.deadline = time.elapsed_secs_f64() + RESPAWN_TIMEOUT_SECS;
     }

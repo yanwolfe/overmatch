@@ -1,7 +1,9 @@
 //! Server-side combat disclosure policy: which facts of a tank only its own player gets.
 
 use bevy::prelude::*;
-use bevy_replicon::prelude::{AppVisibilityExt, AuthorizedClient, VisibilityFilter};
+use bevy_replicon::prelude::{
+    AppVisibilityExt, AuthorizedClient, SingleComponent, VisibilityFilter,
+};
 use serde::{Deserialize, Serialize};
 
 use super::protocol::NetCrew;
@@ -24,10 +26,36 @@ pub(super) enum SpawnPickRefusal {
     NoClearGround,
 }
 
-/// Immutable policy attached at tank spawn. It exposes the replicated internal snapshots
-/// (`NetCrew`, `WeaponGate`, `WeaponFuzes`, `TankTransmission`, `DriveSignal`) and which record
-/// shows its knockout (`KnockoutHit`) only to `owner`; what every client needs of the drivetrain
-/// rides public `EngineRun` and `TrackDrive`.
+/// Shows [`RespawnState`] to the player it answers, and to nobody else. A filter of its own, which
+/// comes and goes with the state while [`CombatDisclosure`] stays on the tank: replicon panics on a
+/// component removed in the tick its filter hides it from a client that has it, so the two must
+/// leave in one removal.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[component(immutable)]
+pub(super) struct RespawnDisclosure {
+    owner: Entity,
+}
+
+impl RespawnDisclosure {
+    pub(super) const fn to(owner: Entity) -> Self {
+        Self { owner }
+    }
+}
+
+impl VisibilityFilter for RespawnDisclosure {
+    type ClientComponent = AuthorizedClient;
+    type Scope = SingleComponent<RespawnState>;
+
+    fn is_visible(&self, client: Entity, authorized: Option<&AuthorizedClient>) -> bool {
+        authorized.is_some() && self.owner == client
+    }
+}
+
+/// Immutable policy attached at tank spawn, and replaced by [`Self::hidden`] when the tank's player
+/// parts from it. It exposes the replicated internal snapshots (`NetCrew`, `WeaponGate`,
+/// `WeaponFuzes`, `TankTransmission`, `DriveSignal`) and which record shows its knockout
+/// (`KnockoutHit`) only to `owner`; what every client needs of the drivetrain rides public
+/// `EngineRun` and `TrackDrive`.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(immutable)]
 pub(super) struct CombatDisclosure {
@@ -52,7 +80,6 @@ impl VisibilityFilter for CombatDisclosure {
         WeaponFuzes,
         TankTransmission,
         DriveSignal,
-        RespawnState,
         KnockoutHit,
     );
 
@@ -61,10 +88,11 @@ impl VisibilityFilter for CombatDisclosure {
     }
 }
 
-/// Registers the authority-only disclosure policy. The server's player and bot spawns attach the
-/// filter in the initial replicated bundle.
+/// Registers the authority-only disclosure policies. The server's player and bot spawns attach the
+/// filters in the initial replicated bundle.
 pub(super) fn install_server(app: &mut App) {
-    app.add_visibility_filter::<CombatDisclosure>();
+    app.add_visibility_filter::<CombatDisclosure>()
+        .add_visibility_filter::<RespawnDisclosure>();
 }
 
 #[cfg(test)]
@@ -92,7 +120,7 @@ mod tests {
     /// The owner-only scope through replicon's own send path: one tank root replicated to its owner
     /// and to one other client. The owner receives every scoped component; the other client
     /// receives the public crank speed and none of the scoped state. Dropping a component from
-    /// [`CombatDisclosure`]'s `Scope` hands it to the non-owner and fails here. The game's
+    /// either filter's `Scope` hands it to the non-owner and fails here. The game's
     /// damage model includes module repair progress in this owner-only combat snapshot.
     #[test]
     fn scoped_drivetrain_state_reaches_only_the_owner() {
@@ -118,7 +146,7 @@ mod tests {
             .replicate::<KnockoutHit>()
             .replicate::<EngineRun>();
         }
-        server.add_visibility_filter::<CombatDisclosure>();
+        install_server(&mut server);
         for app in [&mut server, &mut owner, &mut other] {
             app.finish();
         }
@@ -157,6 +185,7 @@ mod tests {
                     pick_refusal: None,
                 },
                 CombatDisclosure::owner(owner_link),
+                RespawnDisclosure::to(owner_link),
                 transmission,
                 signal,
                 EngineRun::at_rpm(712),
