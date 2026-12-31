@@ -1085,9 +1085,9 @@ fn on_its_sheet(patch: &Patch, wear: Wear) -> Result<(), String> {
 }
 
 impl Faces {
-    /// What `patches` draw, each under its name in what it wears: what the view file calls `shape`. Refuses a
-    /// shape with no triangle, and what [`on_its_sheet`] and, at `share_min`, [`framed`] refuse, by the patch's
-    /// name.
+    /// What `patches` draw, each under its name in what it wears and as dark as its shades say: what the view file
+    /// calls `shape`. Refuses a shape with no triangle, and what [`on_its_sheet`] and, at `share_min`, [`framed`]
+    /// refuse, by the patch's name.
     fn wood<'a>(
         shape: &str,
         share_min: f32,
@@ -1098,7 +1098,11 @@ impl Faces {
             let surface = on_its_sheet(patch, wear)
                 .and_then(|()| framed(patch, share_min))
                 .map_err(|error| format!("{shape} wood of {part:?}: {error}"))?;
+            let first = faces.colors.len();
             faces.worn(&surface, wear);
+            for (color, shade) in faces.colors[first..].iter_mut().zip(&patch.shades) {
+                (color[..3].iter_mut()).for_each(|channel| *channel *= shade);
+            }
         }
         if faces.indices.is_empty() {
             return Err(format!("{shape}: draw the tree's wood"));
@@ -4067,6 +4071,7 @@ pub(crate) mod tests {
             let corner = |x: f32, y: f32| ([x, y, z], [0.0, 0.0, 1.0], [x, -y]);
             let patch = Patch {
                 corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
+                shades: Vec::new(),
                 triangles: vec![[0, 1, 2]],
             };
             BTreeMap::from([("twig".to_owned(), patch)])
@@ -4599,6 +4604,7 @@ pub(crate) mod tests {
         let corner = |u: f32, v: f32| ([x + u, y + v, z], [0.0, 0.0, 1.0], [u, -v]);
         let patch = Patch {
             corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
+            shades: Vec::new(),
             triangles: vec![[0, 1, 2]],
         };
         let shape = BTreeMap::from(worn.map(|(visual, _)| (visual.to_owned(), patch.clone())));
@@ -4674,22 +4680,22 @@ pub(crate) mod tests {
                 corner(across, [1.0, 0.0]),
                 corner(across + 2.0 * along, [1.0, -2.0]),
             ],
+            shades: Vec::new(),
             triangles: vec![[0, 1, 2]],
         };
         (patch, across)
     }
 
+    /// Fixture: the tint that leaves a picture as it is.
+    const PLAIN: BarkTint = BarkTint {
+        foot: Vec4::ONE,
+        top: Vec4::ONE,
+        top_m: 1.0,
+    };
+
     /// What `patch` draws as the bough of a tree's near shape, or of what `shown` says.
     fn drawn_in(shown: Shown, patch: &Patch) -> Result<Faces, String> {
-        let untinted = BarkTint {
-            foot: Vec4::ONE,
-            top: Vec4::ONE,
-            top_m: 1.0,
-        };
-        let wear = Wear {
-            shown,
-            tint: untinted,
-        };
+        let wear = Wear { shown, tint: PLAIN };
         Faces::wood("near", NEAR_SHARE_MIN, [("bough", patch, wear)])
     }
 
@@ -4718,6 +4724,26 @@ pub(crate) mod tests {
                 assert!(tangent.abs_diff_eq(right, 1e-5), "{tangent}, not {right}");
             }
         }
+    }
+
+    /// A SHADED CORNER IS DARKER THAN ITS PICTURE BY ITS OWN SHARE, and no others: its light alone, never what it
+    /// lets through. Mutants: the shades left out, which draws a wagon's joints as clean as its boards; those of
+    /// one part laid on the next.
+    #[test]
+    fn a_shade_darkens_its_own_corner() {
+        let (plain, _) = leaning_wood();
+        let shaded = Patch {
+            shades: vec![1.0, 0.5, 0.25],
+            ..plain.clone()
+        };
+        let wear = Wear {
+            shown: Shown::Bark,
+            tint: PLAIN,
+        };
+        let parts = [&plain, &shaded].map(|patch| ("bough", patch, wear));
+        let drawn = Faces::wood("near", NEAR_SHARE_MIN, parts).expect("sound wood");
+        let grey = |shade: f32| [shade, shade, shade, 1.0];
+        assert_eq!(drawn.colors, [1.0, 1.0, 1.0, 1.0, 0.5, 0.25].map(grey));
     }
 
     /// WOOD THAT WOULD DRAW BLACK, SMEARED OR WITH A HOLE IS REFUSED BEFORE PLAY, by the bake and by

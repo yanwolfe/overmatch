@@ -193,8 +193,9 @@ pub(super) struct Sheath<'a> {
 }
 
 impl<'a> Sheath<'a> {
-    /// Those among the parts `near`. Refuses, by the part's name, one that names no component, or one
-    /// whose elements do not lie along one grain, and what [`Field::of_limb`] refuses.
+    /// Those among the parts `near`. Refuses, by the part's name, one with shades, which its pieces would not keep,
+    /// one that names no component, or one whose elements do not lie along one grain, and what
+    /// [`Field::of_limb`] refuses.
     pub(super) fn all(
         near: &[(&'a str, &'a Patch, HeldBy)],
         asset: &ConstructionAsset,
@@ -215,6 +216,9 @@ impl<'a> Sheath<'a> {
         asset: &ConstructionAsset,
         layout: &Layout,
     ) -> Result<Self, String> {
+        if !patch.shades.is_empty() {
+            return Err("it has shades: hang it, or leave `_SHADE` out".into());
+        }
         let component = (asset.components.iter())
             .position(|name| name == part)
             .ok_or("no component of the construction has its name")?;

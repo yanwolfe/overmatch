@@ -477,8 +477,8 @@ fn every_wall_of_a_shipped_tree_fills_its_outline() {
 
 /// WOOD THAT WOULD HANG IN THE AIR, OR GO WITH THE WRONG CHUNK, ONCE THE TREE BREAKS IS REFUSED BY THE
 /// BAKE, by its limb's name: a limb the construction does not have, one cut about other sites than its
-/// chunks', a thin one that grows from nothing, and one along two grains. So is a limb whose lengths meet
-/// along their grain: no cut across the grain parts them, so nothing there tears.
+/// chunks', a thin one that grows from nothing, one with shades, and one along two grains. So is a limb whose
+/// lengths meet along their grain: no cut across the grain parts them, so nothing there tears.
 #[test]
 fn wood_the_construction_does_not_hold_is_refused() {
     let refused = |fault: &dyn Fn(&mut Authored), words: &[&str]| {
@@ -516,6 +516,13 @@ fn wood_the_construction_does_not_hold_is_refused() {
             stem.dressing = stem.dressing.replace("\"bough\": Cut", adrift);
         },
         &["\"bough\"", "lies in no chunk"],
+    );
+    refused(
+        &|stem| {
+            let trunk = stem.drawn.near.get_mut("trunk").expect("a trunk");
+            trunk.shades = vec![0.5; trunk.corners.len()];
+        },
+        &["\"trunk\": held: it has shades"],
     );
     let across = SurfaceFrame::Grain([0.0, 0.0, 1.0]);
     refused(

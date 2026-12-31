@@ -25,6 +25,8 @@ class Shape(NamedTuple):
     corners: list
     #: Corner numbers, counter-clockwise seen from outside.
     triangles: list
+    #: How much of its picture's light each corner gives back, over 0 and at most 1; () where each gives it all.
+    shades: tuple = ()
 
 
 class Kite(NamedTuple):
@@ -101,6 +103,8 @@ def write(near, far, kites=()):
                 "NORMAL": file.column(normals),
                 "TEXCOORD_0": file.column(uvs),
             }
+            if shape.shades:
+                columns["_SHADE"] = file.column([(shade,) for shade in shape.shades])
             children.append(file.mesh(part, columns, shape.triangles))
         roots.append(file.node({"name": name, "children": children}))
     if kites:
@@ -150,6 +154,7 @@ def read(data):
             name: Shape(
                 list(zip(columns["POSITION"], columns["NORMAL"], columns["TEXCOORD_0"])),
                 list(zip(numbers[::3], numbers[1::3], numbers[2::3])),
+                tuple(shade for (shade,) in columns.get("_SHADE", ())),
             )
             for name, columns, numbers in parts
         }

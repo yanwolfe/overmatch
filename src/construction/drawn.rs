@@ -11,8 +11,9 @@
 //!
 //! - `near`, the shape seen from close by, and `far 1`, `far 2` and on, as many as it has, each coarser than
 //!   the one before: in each a child for each part, under the key the dressing hangs and clothes it by, with
-//!   `TEXCOORD_0` in metres of the picture it wears, u to the right and v down. The bake measures how far each
-//!   far one strays from `near` and adds that to its extras (`gap_m`).
+//!   `TEXCOORD_0` in metres of the picture it wears, u to the right and v down, and where some corner is darker than
+//!   its picture `_SHADE` ([`Patch::shades`]). The bake measures how far each far one strays from `near` and adds
+//!   that to its extras (`gap_m`).
 //! - `twigs`, the kites over every shape: a child for each limb, four corners a kite, `TEXCOORD_0` in the twig
 //!   picture and `_BASE` the point it grows from, which the bake moves into the solid that carries it.
 //! - `cut`, which the bake adds: the near parts that break with their solid, dealt out to its chunks
@@ -33,7 +34,7 @@ use gltf::json::{self, Index};
 use gltf::mesh::{Mode, Semantic};
 use serde::{Deserialize, Serialize};
 
-use crate::checked::Positive;
+use crate::checked::{Fraction, Positive};
 use crate::geometry_lod::certificate;
 
 /// The shapes a construction is drawn in, as whoever draws it states them (module doc).
@@ -75,6 +76,9 @@ pub struct Patch {
     /// one normal, so that light runs on across the join. A limb's round closes without a seam where it spans
     /// whole repeats of the bark's picture.
     pub corners: Vec<([f32; 3], [f32; 3], [f32; 2])>,
+    /// How much of its picture's light each corner gives back, over 0 and at most 1: less in a joint, where dirt
+    /// stays, and on what is dark all over. Empty where each gives it all.
+    pub shades: Vec<f32>,
     /// Each three of the corners, counter-clockwise seen from outside.
     pub triangles: Vec<[u32; 3]>,
 }
@@ -329,10 +333,19 @@ fn patch_of(node: &gltf::Node, blob: &[u8]) -> Result<Patch, String> {
     let mesh = Mesh::of(node, blob)?;
     let normals = mesh.column::<[f32; 3]>(Semantic::Normals)?;
     let uvs = mesh.column::<[f32; 2]>(Semantic::TexCoords(0))?;
+    let shade = Semantic::Extras("SHADE".into());
+    let shades = match mesh.primitive.get(&shade) {
+        Some(_) => mesh.column::<f32>(shade)?,
+        None => Vec::new(),
+    };
+    for (v, &shade) in shades.iter().enumerate() {
+        Fraction::try_from(shade).map_err(|must| format!("_SHADE[{v}]: {must}"))?;
+    }
     Ok(Patch {
         corners: (mesh.places.iter().zip(normals).zip(uvs))
             .map(|((&at, normal), uv)| (at, normal, uv))
             .collect(),
+        shades,
         triangles: mesh.triangles,
     })
 }
@@ -631,7 +644,7 @@ struct File {
 impl File {
     fn patch(&mut self, name: &str, patch: &Patch) -> Index<json::Node> {
         let corners = &patch.corners;
-        let columns = vec![
+        let mut columns = vec![
             self.places(corners.iter().map(|corner| corner.0)),
             self.column(Semantic::Normals, corners.iter().map(|corner| corner.1)),
             self.column(
@@ -639,6 +652,10 @@ impl File {
                 corners.iter().map(|corner| corner.2),
             ),
         ];
+        if !patch.shades.is_empty() {
+            let shades = patch.shades.iter().map(|&shade| [shade]);
+            columns.push(self.column(Semantic::Extras("SHADE".into()), shades));
+        }
         self.mesh(name, columns, &patch.triangles)
     }
 
@@ -874,12 +891,17 @@ mod tests {
         let corner = |x: f32, y: f32| ([x, y, z], [0.0, 0.0, 1.0], [x, -y]);
         Patch {
             corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
+            shades: Vec::new(),
             triangles: vec![[0, 1, 2]],
         }
     }
 
     /// Fixture: one of everything a file holds, no two numbers of a kind alike.
     fn whole() -> View {
+        let shaded = Patch {
+            shades: vec![0.875, 0.625, 0.1875],
+            ..patch(1.0)
+        };
         let kite = |limb: &str, x: f32| Kite {
             limb: limb.into(),
             base: [x, 0.5, 0.25],
@@ -912,7 +934,7 @@ mod tests {
             triangles: vec![[0, 1, 2]],
         };
         View {
-            near: [("bough".into(), patch(1.0)), ("trunk".into(), patch(2.0))].into(),
+            near: [("bough".into(), shaded), ("trunk".into(), patch(2.0))].into(),
             far: vec![far(0.125, 3.0), far(0.375, 3.5)],
             kites: vec![kite("bough", 1.0), kite("bough", 2.0), kite("trunk", 3.0)],
             pieces: Some(Pieces {
@@ -1011,6 +1033,7 @@ mod tests {
         }
         for (sound, fault, words) in [
             (2.0, f32::NAN, "near wood of \"trunk\": POSITION[0]"),
+            (0.1875, 0.0, "near wood of \"bough\": _SHADE[2]: a fraction"),
             (4.0, f32::INFINITY, "cut: \"bark\": POSITION[0]"),
             (7.0, -7.0, "cut: \"bark\": -7 is the number of no chunk"),
             (8.0, 8.5, "cut: \"walls\": 8.5 is the number of no chunk"),
