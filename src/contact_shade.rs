@@ -17,8 +17,9 @@
 //! A tank's own parts name it by its [`Slot`]. The ground finds the tanks near it in a [`grid`] of its own,
 //! which names those of a match while they are drawn: the shade of a tank the player cannot see would
 //! give it away. DERIVED: a pixel of the ground pays 8 bytes to ask, and for each tank its cell names 84
-//! bytes and one sample of the texture; hulls parked side to side and nose to tail, a cell names about 10
-//! and never over 15, however many tanks there are.
+//! bytes and at most one sample of the texture. Of hulls parked side to side and nose to tail a cell names
+//! about 10 at one place, and never over 15. The cells repeat every 512 m, so up to nine places of a 1,500 m
+//! map share one, and its ground pays the bytes for the tanks at all of them.
 
 use std::collections::HashMap;
 

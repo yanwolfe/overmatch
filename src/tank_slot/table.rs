@@ -7,11 +7,17 @@
 //! # As it grows
 //!
 //! In the frame the slots double, [`fit`] lays a buffer twice as long under the same handle. Before that
-//! frame is drawn Bevy 0.20.1 copies the old one into it (`copy_on_resize`, in
-//! `GpuShaderBuffer::prepare_asset`) and rebuilds the bind group of every material that binds it
-//! (`RenderChangedShaderBuffers`, in `prepare_material_bind_groups`); [`send`] comes between the two. No
-//! pipeline is built anew, for no layout says how long a buffer is. The card holds both until it has drawn
-//! the frames that read the old one.
+//! frame is drawn:
+//!
+//! 1. Bevy 0.20.1 copies the old one into it (`copy_on_resize`, in `GpuShaderBuffer::prepare_asset`).
+//! 2. [`send`] writes the frame's rows over that.
+//! 3. Bevy rebuilds the bind group of every material that binds it (`RenderChangedShaderBuffers`, in
+//!    `prepare_material_bind_groups`).
+//!
+//! The test below holds the first two, on a card. The third is READ in Bevy's source and no test holds it;
+//! were it to fail, the materials would go on reading the old buffer. No pipeline is built anew, for no
+//! layout says how long a buffer is (READ). The card holds both buffers until it has drawn the frames that
+//! read the old one.
 
 use std::collections::HashMap;
 

@@ -388,8 +388,8 @@ bare. The view draws them from that alone, so whoever joins late sees what the o
   not rust within a match.
 - **What a pixel costs.** What moves as one is cut into cells of 25 cm, and a table a tank says which marks
   reach into each. A pixel far from every mark reads one number; one near a mark works out that mark, and
-  asks the noise twice, thrice inside it and in the metal thrown round it. DERIVED: 13.8 KB a tank, 0.9 MB for all slots, of which a new mark sends
-  its own tank's part.
+  asks the noise twice, thrice inside it and in the metal thrown round it. DERIVED: 13.8 KB a tank, sent
+  when a mark is new on it.
 - **Not marked:** wood, which has a frame of its own, and the belts. Seen by no one yet, for no wooden part is
   armour.
 

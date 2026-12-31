@@ -8,9 +8,13 @@
 //! what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl` takes it apart.
 //!
 //! Every tank shown holds one, whatever its state, and there are as many as it takes: [`Slots`] doubles
-//! its room when every slot is held, and each [`SlotTable`] follows in the same frame. DERIVED: the tag ends
-//! it at 16,383 tanks, and a card that binds no more than WebGPU's 128 MiB at 8,191, by the marks; a Battle
-//! of 30 leaves at most 2,700 (`.agents/scratch/wrecks-that-stay-2026-12-31.md`).
+//! its room when every slot is held, and each [`SlotTable`] follows in the same frame.
+//!
+//! Past either end the client stops. DERIVED: a tag names 16,383 tanks, and [`Slots::take`] panics at one
+//! more. A card that binds no more than WebGPU's 128 MiB takes the marks of 8,191: at one more wgpu refuses
+//! to bind the longer table, and Bevy's `RenderErrorHandler` logs that and quits. A Battle of 30 leaves at
+//! most 2,700, 90 a seat (`.agents/scratch/wrecks-that-stay-2026-12-31.md`); a full server of 256 could pass
+//! both ends.
 
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
@@ -65,7 +69,7 @@ impl Slots {
         if free == room {
             assert!(
                 room < 1 << SLOT_BITS,
-                "{room} slots are held, all a tag can name: tanks that went kept theirs"
+                "a tag names {room} slots, and every one is held"
             );
             self.held.resize(room * 2, false);
         }
