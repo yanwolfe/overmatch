@@ -20,7 +20,7 @@ use lightyear::prelude::server::{
 use lightyear::prelude::*;
 
 use super::client::install_fire_ingress;
-use super::disclosure::{CombatDisclosure, NetTankStatus};
+use super::disclosure::CombatDisclosure;
 use super::hit_feel::LocalHitConfirmed;
 use super::protocol::{DamageReceipt, NetCrew, NetTank, VolumeSnapshot, protocol_id};
 use super::server::attach_replication_sender;
@@ -29,7 +29,7 @@ use crate::ballistics::{
     BallisticVolume, ComponentHealth, FireShell, FireShellOrigin, Impact, RoundBody, ShellDamage,
     Shot, ShotSource,
 };
-use crate::damage::VolumeOf;
+use crate::damage::{KnockoutReason, TankKnockedOut, VolumeOf};
 use crate::sim_tick::StepPart;
 use crate::tank::{Muzzle, TankRoot, TankServos, Weapon, WeaponGate, WeaponIndex, WeaponRound};
 use crate::{ClientReplica, CombatantId, Layer, ShotId};
@@ -440,7 +440,6 @@ fn spawn_owned_shooter(
                 },
                 owner_gate(),
                 TankServos::for_count(2),
-                NetTankStatus::Active,
                 CombatDisclosure::owner(link),
                 Replicate::to_clients(NetworkTarget::All),
                 DisableReplicateHierarchy,
@@ -472,7 +471,6 @@ fn spawn_volley_roots(
                     NetTank,
                     crate::kind::fixture().share(),
                     CombatantId(combatant),
-                    NetTankStatus::Active,
                     Replicate::to_clients(NetworkTarget::All),
                     DisableReplicateHierarchy,
                     InterpolationTarget::to_clients(NetworkTarget::All),
@@ -1144,7 +1142,6 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
             With<NetTank>,
             With<NetCrew>,
             With<WeaponGate>,
-            With<NetTankStatus>,
         )>()
         .iter(shooter.world())
         .any(|(crew, gate)| {
@@ -1157,9 +1154,9 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
                 && crew.swap.is_none()
                 && *gate == owner_gate()
         });
-    let observer_has_public_status = observer
+    let observer_has_public_tank = observer
         .world_mut()
-        .query_filtered::<(), (With<NetTank>, With<NetTankStatus>)>()
+        .query_filtered::<(), (With<NetTank>, With<CombatantId>)>()
         .iter(observer.world())
         .next()
         .is_some();
@@ -1298,8 +1295,8 @@ fn every_shot_spawns_exactly_one_shell_under_ten_percent_loss() {
         "the owning shooter did not receive the expected private NetCrew/WeaponGate snapshot"
     );
     assert!(
-        observer_has_public_status && !observer_has_private_combat,
-        "combat disclosure leaked NetCrew/WeaponGate to the observer or hid its public tank status"
+        observer_has_public_tank && !observer_has_private_combat,
+        "combat disclosure leaked NetCrew/WeaponGate to the observer or hid its public tank"
     );
 
     println!(
@@ -1465,10 +1462,10 @@ fn a_total_loss_of_200_ms_inside_a_burst_leaves_no_hole() {
     );
 }
 
-/// A client that joins after the replicated combat root exists receives public life state but never
-/// the root's owner-private crew or weapon-gate snapshots.
+/// The game's damage model: a client that joins after a tank is out of action receives the whole
+/// record of its end, and never the root's owner-private crew or weapon-gate snapshots. Fixture record.
 #[test]
-fn late_observer_receives_public_status_without_private_combat() {
+fn a_late_observer_receives_the_record_of_the_end_without_private_combat() {
     let _udp = lock_real_udp_test();
     let port = free_port();
     let mut server = build_server(port);
@@ -1484,10 +1481,18 @@ fn late_observer_receives_public_status_without_private_combat() {
 
     for _ in 0..1_200 {
         step_many(&mut server, std::slice::from_mut(&mut shooter));
-        if client_connected(&mut shooter) {
+        if client_connected(&mut shooter) && server.world().resource::<ShooterTank>().0.is_some() {
             break;
         }
     }
+    let tank = (server.world().resource::<ShooterTank>().0).expect("the shooter has its tank");
+    let record = TankKnockedOut {
+        reason: KnockoutReason::Cookoff {
+            shells_burst: std::num::NonZeroU16::new(2).unwrap(),
+        },
+        shells_left: 7,
+    };
+    server.world_mut().entity_mut(tank).insert(record);
 
     let mut observer = build_client(
         port,
@@ -1499,23 +1504,17 @@ fn late_observer_receives_public_status_without_private_combat() {
     finish(&mut observer);
     let mut clients = vec![shooter, observer];
 
-    let mut late_public_ready = false;
+    let mut received = Vec::new();
     for _ in 0..1_200 {
         step_many(&mut server, &mut clients);
-        late_public_ready = clients[1]
-            .world_mut()
-            .query_filtered::<(), (With<NetTank>, With<NetTankStatus>)>()
-            .iter(clients[1].world())
-            .next()
-            .is_some();
-        if client_connected(&mut clients[1]) && late_public_ready {
+        let observer = clients[1].world_mut();
+        let mut tanks = observer.query_filtered::<&TankKnockedOut, With<NetTank>>();
+        received = tanks.iter(observer).copied().collect();
+        if client_connected(&mut clients[1]) && !received.is_empty() {
             break;
         }
     }
-    assert!(
-        late_public_ready,
-        "the late observer never received the existing tank's public life state"
-    );
+    assert_eq!(received, [record]);
     let leaked = clients[1]
         .world_mut()
         .query_filtered::<(), (With<NetTank>, Or<(With<NetCrew>, With<WeaponGate>)>)>()
@@ -1524,7 +1523,7 @@ fn late_observer_receives_public_status_without_private_combat() {
         .is_some();
     let arrivals = clients[1].world().resource::<PrivateCombatArrivals>();
     println!(
-        "MEASURED late-join disclosure: public_status=1, crew_arrivals={}, weapon_gate_arrivals={}",
+        "MEASURED late-join disclosure: crew_arrivals={}, weapon_gate_arrivals={}",
         arrivals.crew, arrivals.weapon_gate,
     );
     assert!(

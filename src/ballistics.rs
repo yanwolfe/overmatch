@@ -1462,7 +1462,7 @@ pub struct ArmorVolume;
 
 /// Armour outside the main armour ([`crate::spec::VolumeSpec::External`]), on every entity that
 /// carries the volume's [`BallisticVolume`]. The walk never reads it; the pen cam's shot verdict
-/// does not count perforating it.
+/// does not count perforating it, and a round that went through no more has not burst inside.
 #[derive(Component)]
 pub struct ExternalArmour;
 
@@ -3012,7 +3012,7 @@ fn integrate_projectiles(
         recorder.log_emptied(
             shot.map(|shot| shot.0),
             recording.as_deref(),
-            shell.dose,
+            (shell.marks, shell.dose),
             emptied_from,
             &world.owners,
         );

@@ -1,6 +1,6 @@
 //! Net-client death overlay and respawn request.
 //!
-//! Life state comes from public `NetTankStatus`; private crew state must not drive an observer's UI.
+//! Life state comes from the public [`TankKnockedOut`]; private crew state must not drive an observer's UI.
 //! The respawn's opening comes from the server's replicated `score::Scoreboard`: the overlay
 //! counts down to it and the key is inert before it.
 //! Owner-private `RespawnState` names waiting/refusal independently of that opening.
@@ -552,9 +552,7 @@ mod tests {
                 let own = world
                     .spawn((
                         Controlled,
-                        TankKnockedOut {
-                            reason: crate::damage::KnockoutReason::CrewLoss,
-                        },
+                        TankKnockedOut::crew_loss(),
                         TankCommand::default(),
                         who,
                         life,
@@ -608,9 +606,7 @@ mod tests {
         let own = world
             .spawn((
                 Controlled,
-                TankKnockedOut {
-                    reason: crate::damage::KnockoutReason::CrewLoss,
-                },
+                TankKnockedOut::crew_loss(),
                 TankCommand::default(),
             ))
             .id();
@@ -656,9 +652,7 @@ mod tests {
             let own = world
                 .spawn((
                     Controlled,
-                    TankKnockedOut {
-                        reason: crate::damage::KnockoutReason::CrewLoss,
-                    },
+                    TankKnockedOut::crew_loss(),
                     TankCommand::default(),
                     state,
                 ))
@@ -730,9 +724,7 @@ mod tests {
             let own = world
                 .spawn((
                     Controlled,
-                    TankKnockedOut {
-                        reason: crate::damage::KnockoutReason::CrewLoss,
-                    },
+                    TankKnockedOut::crew_loss(),
                     TankCommand::default(),
                     RespawnState {
                         waiting: false,

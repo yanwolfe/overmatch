@@ -428,9 +428,7 @@ mod tests {
     #[test]
     fn knocked_out_tank_cannot_start_or_finish_repair() {
         let (mut world, tank, modules) = fixture();
-        world.entity_mut(tank).insert(TankKnockedOut {
-            reason: super::super::KnockoutReason::CrewLoss,
-        });
+        world.entity_mut(tank).insert(TankKnockedOut::crew_loss());
         press(&mut world, tank);
         assert!(
             world
@@ -441,9 +439,7 @@ mod tests {
         );
         world.entity_mut(tank).remove::<TankKnockedOut>();
         press(&mut world, tank);
-        world.entity_mut(tank).insert(TankKnockedOut {
-            reason: super::super::KnockoutReason::CrewLoss,
-        });
+        world.entity_mut(tank).insert(TankKnockedOut::crew_loss());
         advance(&mut world, finishing_tick(POOL_HP[0]));
         assert!(world.get::<ComponentHealth>(modules[0]).unwrap().is_empty());
     }

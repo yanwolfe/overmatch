@@ -1,17 +1,18 @@
 //! Consequences in the game's damage model: module condition and emptied HP pools. A crew member
 //! whose HP pool is emptied is knocked out (latched as `Dead`); a stowed shell whose pool is
 //! emptied is lost, and may burst, a cook-off; a module whose pool is emptied is out of action and
-//! stops supplying the capabilities that need it; and a tank carries a knocked-out label.
+//! stops supplying the capabilities that need it; and a tank carries the record of its end.
 //! Ballistics owns *how* a dose is deposited; this module owns what an emptied pool means.
 //!
 //! A tank is knocked out when fewer than two crew members remain in action. Capability
 //! effectiveness is per-capability: a capability scores in [0, 1] from its requirement groups
 //! against the live world — crew still in action and modules whose pools are not empty supply
 //! quality, combined `min` across groups. The
-//! requirements are per-tank RON data. `TankKnockedOut` survives as a *label only* — it never gates
-//! sim capability (on the client it takes the player's device from the tank:
-//! `command::DeviceOwner`). A cookoff empties every crew HP pool of its tank at once and launches
+//! requirements are per-tank RON data. [`TankKnockedOut`] is the *record* of a tank's end — it never
+//! gates sim capability. A cookoff empties every crew HP pool of its tank at once and launches
 //! the turret; that hook triggers off `CookedOff` directly.
+
+use std::num::NonZeroU16;
 
 use avian3d::prelude::{AngularVelocity, CenterOfMass, LinearVelocity, Position, Rotation};
 use bevy::ecs::query::QueryData;
@@ -429,27 +430,62 @@ impl Bursts {
     }
 }
 
-/// Latched tank knockout label (not a capability gate). Latches by the one knockout rule
-/// ([`mark_dead_tanks`]): fewer than two crew members in action. Read by HUD/scoring and the
-/// client's death flow (which owns the player's device while it stands: `command::DeviceOwner`);
-/// no sim system gates drive/fire on this. Normal play never removes it; sandbox reset may.
-#[derive(Component)]
+/// The tank is out of action, and the record of what ended it: written once by the one knockout rule
+/// ([`mark_dead_tanks`], fewer than two crew members in action), public, and kept for as long as the
+/// tank stands: another of its shells that bursts later is not in it.
+/// No capability is gated on it: no sim system reads it to stop a drive or a gun. The client's death
+/// flow owns the player's device while it stands (`command::DeviceOwner`). Only the sandbox's reset
+/// removes it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[component(immutable)]
 pub struct TankKnockedOut {
     pub reason: KnockoutReason,
+    /// The main gun's shells still in the tank, the one in the gun or in hand among them.
+    pub shells_left: u16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What emptied the HP pool that decided a knockout, with what that end alone knows. By every one of
+/// them the crew leaves the tank, and leaves its hatches open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KnockoutReason {
+    /// A round's line or what it threw off the armour, or a burst outside.
     CrewLoss,
-    Cookoff,
+    /// The burst of a round that had gone through the tank's main armour.
+    BurstInside,
+    /// Stowed shells burst and emptied every one of them.
+    Cookoff { shells_burst: NonZeroU16 },
 }
 
 impl KnockoutReason {
     pub fn label(self) -> &'static str {
         match self {
             KnockoutReason::CrewLoss => "crew loss",
-            KnockoutReason::Cookoff => "ammo cookoff",
+            KnockoutReason::BurstInside => "burst inside",
+            KnockoutReason::Cookoff { .. } => "ammo cookoff",
         }
+    }
+}
+
+#[cfg(test)]
+impl KnockoutReason {
+    /// Fixture: one shell burst.
+    pub(crate) const COOKOFF: Self = Self::Cookoff {
+        shells_burst: NonZeroU16::MIN,
+    };
+}
+
+/// Fixtures: a tank out of action, with no shells left, for a test that asks no more of it.
+#[cfg(test)]
+impl TankKnockedOut {
+    pub(crate) fn by(reason: KnockoutReason) -> Self {
+        Self {
+            reason,
+            shells_left: 0,
+        }
+    }
+
+    pub(crate) fn crew_loss() -> Self {
+        Self::by(KnockoutReason::CrewLoss)
     }
 }
 
@@ -480,6 +516,12 @@ impl EmptiedPools {
         self.pools.push((volume, by));
     }
 
+    /// The reasons it holds, in the pools' order.
+    #[cfg(test)]
+    pub(crate) fn reasons(&self) -> Vec<KnockoutReason> {
+        self.pools.iter().map(|(_, by)| by.reason).collect()
+    }
+
     /// Whether the chain has closed it.
     #[cfg(test)]
     pub(crate) fn is_closed(&self) -> bool {
@@ -490,7 +532,7 @@ impl EmptiedPools {
 /// What emptied an HP pool.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Emptier {
-    /// How a knockout decided by this pool is named.
+    /// The reason of a knockout decided by this pool.
     pub(crate) reason: KnockoutReason,
     /// The round behind it; `None` for one with no network identity (a fixture's).
     pub(crate) shot: Option<ShotId>,
@@ -520,8 +562,8 @@ pub(crate) enum KnockoutCause {
 /// The game's damage-model consequence chain (cookoff → crew knockout → tank label → turret launch →
 /// knockouts announced). Labeled so any producer of this tick's `ComponentHealth` can order itself
 /// BEFORE it: the authority's local deposition (`ballistics`, same-frame in `GameplaySet`) lands
-/// before the consequences read HP. On the net client this whole chain is gated off. Owner-private
-/// `NetCrew` realizes detail, while public `NetTankStatus` realizes the authority's knockout reason.
+/// before the consequences read HP. On the net client this whole chain is gated off: `NetCrew` brings
+/// its own tank's detail, and every tank's [`TankKnockedOut`] comes as the authority wrote it.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DamageConsequences;
 
@@ -539,9 +581,8 @@ pub fn plugin(app: &mut App) {
     //
     // **AUTHORITY-ONLY on a net client.** Both this seam and the whole [`DamageConsequences`] chain
     // are the *deciding* systems (start/time/apply a swap; latch crew knockout; cook off; launch the turret)
-    // — server-owned under authoritative multiplayer. On the net client, `NetCrew` realizes private
-    // crew detail and `NetTankStatus` realizes public knockout state. Running these systems there
-    // would re-decide authority outcomes from re-assertable local state. The gate is
+    // — server-owned under authoritative multiplayer. Running these systems on the net client would
+    // re-decide authority outcomes from re-assertable local state. The gate is
     // the `ClientReplica` resource (present only on the net client — single-player, the sandbox, and
     // the dedicated server are all authorities and keep running the chain). Same discriminator
     // `ballistics` and `launch_turrets_on_cookoff` already use.
@@ -984,8 +1025,11 @@ fn process_cookoffs(
         let round = (emptied.pools.iter())
             .find(|(volume, _)| volumes.contains(volume))
             .map(|&(_, by)| by);
+        let shells_burst = (u16::try_from(volumes.len()).ok())
+            .and_then(NonZeroU16::new)
+            .expect("a tank is listed by its first shell to burst, and a gun's places fit a u16");
         let by = Emptier {
-            reason: KnockoutReason::Cookoff,
+            reason: KnockoutReason::Cookoff { shells_burst },
             shot: round.and_then(|by| by.shot),
             encounter: round.and_then(|by| by.encounter),
         };
@@ -1119,17 +1163,16 @@ fn kill_crew(
 /// The authority's one knockout rule (#227): a tank is knocked out when fewer than two of its crew
 /// members are in action. A tank whose every module is out of action stays in the Battle while two
 /// are. One emptied pool decides it, the one that took the count from two to one, and what emptied
-/// that pool gives the knockout its reason, its round and its record. A pool emptied outside the
+/// that pool gives the knockout its reason, its round and its hit's record. A pool emptied outside the
 /// tick's log (a fixture's, a tool's) names no round, and is crew loss.
 ///
-/// The label is not a gameplay gate: no system reads `TankKnockedOut` to disable capabilities.
-/// Replicas receive the reason through public `NetTankStatus`; they do not re-decide it from
-/// private crew detail. It runs after [`process_cookoffs`] and [`kill_crew`], so a cook-off's
-/// emptied crew pools are out of action, and before [`launch_turrets_on_cookoff`], so every tank
-/// whose turret launches is already labelled: the shot recorder opens encounters only for
-/// unlabelled tanks and reads their servo nodes as mounted (`damage_cam::record::servo_angles`).
+/// It runs after [`process_cookoffs`] and [`kill_crew`], so a cook-off's emptied crew pools are out of
+/// action and its lost shells are out of the racks, and before [`launch_turrets_on_cookoff`], so every
+/// tank whose turret launches is already out of action: the shot recorder opens encounters only for
+/// tanks in action and reads their servo nodes as mounted (`damage_cam::record::servo_angles`).
 fn mark_dead_tanks(
     tanks: Query<(Entity, &TankVolumes), Without<TankKnockedOut>>,
+    gates: Query<&WeaponGate>,
     volumes: Query<(Has<CrewStation>, Has<Dead>)>,
     mut emptied: ResMut<EmptiedPools>,
     mut commands: Commands,
@@ -1153,9 +1196,11 @@ fn mark_dead_tanks(
             .checked_sub(2)
             .and_then(|at| lost.get(at));
         let shot = decided.and_then(|by| by.shot);
+        let gate = (gates.get(tank)).expect("a tank carries its weapons' gate from spawn");
         let mut root = commands.entity(tank);
         root.insert(TankKnockedOut {
             reason: decided.map_or(KnockoutReason::CrewLoss, |by| by.reason),
+            shells_left: gate.shells_left(),
         });
         if let Some((shot, encounter)) = shot.zip(decided.and_then(|by| by.encounter)) {
             root.insert(KnockoutHit { shot, encounter });
@@ -1280,8 +1325,8 @@ mod tests {
         let rows: [(&[usize], u32, KnockoutReason); 4] = [
             (&[0, 1], 2, KnockoutReason::CrewLoss),
             (&[2, 0, 1], 2, KnockoutReason::CrewLoss),
-            (&[0, SHELL], 2, KnockoutReason::Cookoff),
-            (&[0, 1, SHELL, 2], 3, KnockoutReason::Cookoff),
+            (&[0, SHELL], 2, KnockoutReason::COOKOFF),
+            (&[0, 1, SHELL, 2], 3, KnockoutReason::COOKOFF),
         ];
         for (order, round, reason) in rows {
             let mut world = World::new();
@@ -1388,7 +1433,7 @@ mod tests {
                 &[false, false],
                 Shell::Bursts,
                 false,
-                Some(KnockoutReason::Cookoff),
+                Some(KnockoutReason::COOKOFF),
             ),
             (&[false, false], Shell::Lost, false, None),
             (
@@ -1441,28 +1486,53 @@ mod tests {
                 "{row}"
             );
         }
-        // The game's damage model latches the cause read by scoring. A later cook-off empties
-        // the remaining pools but cannot replace an already decided crew-loss label.
-        let mut world = World::new();
-        world.init_resource::<EmptiedPools>();
-        world.insert_resource(Bursts::new(1.0));
-        let already_out = world
-            .spawn((
-                WeaponGate::with_shells(1),
-                TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                },
-            ))
-            .id();
-        world.spawn((CrewStation::Gunner, pool(false), VolumeOf(already_out)));
-        world.spawn((CrewStation::Driver, pool(false), VolumeOf(already_out)));
-        world.spawn((Ammo(0), pool(true), VolumeOf(already_out)));
-        settle(&mut world);
-        assert_eq!(
-            world.get::<TankKnockedOut>(already_out).unwrap().reason,
-            KnockoutReason::CrewLoss,
-            "a later cook-off cannot rewrite a latched cause"
-        );
+    }
+
+    /// The game's damage model: a tank's record counts its shells as they were at the knockout, and
+    /// nothing that happens to the tank later is in it. The score reads it that tick, and a player who
+    /// joins late is told what the others were. Mutants: one burst counted for a whole tick's, a lost
+    /// shell counted as left, a record written again.
+    #[test]
+    fn the_record_is_of_the_knockout_and_never_written_again() {
+        use bevy::ecs::system::RunSystemOnce;
+        let burst = |shells| KnockoutReason::Cookoff {
+            shells_burst: NonZeroU16::new(shells).unwrap(),
+        };
+        // The pools emptied in the knockout's tick: 0 is one of two crew members, 1 to 4 are the shells
+        // in the racks. A fifth shell is in the gun.
+        let rows: [(&[usize], KnockoutReason, u16); 3] = [
+            (&[0], KnockoutReason::CrewLoss, 5),
+            (&[2], burst(1), 4),
+            (&[1, 3], burst(2), 3),
+        ];
+        for (emptied, reason, shells_left) in rows {
+            let mut world = World::new();
+            world.init_resource::<EmptiedPools>();
+            world.insert_resource(Bursts::new(1.0));
+            let tank = world.spawn(WeaponGate::with_shells(4)).id();
+            let pool = || (ComponentHealth::full(10), VolumeOf(tank));
+            world.spawn((CrewStation::Driver, pool()));
+            let mut pools = vec![world.spawn((CrewStation::Gunner, pool())).id()];
+            pools.extend([0, 1, 2, 3].map(|place| world.spawn((Ammo(place), pool())).id()));
+            let settle = |world: &mut World, emptied: &[usize]| {
+                for &at in emptied {
+                    (world.get_mut::<ComponentHealth>(pools[at]).unwrap()).drain();
+                }
+                world.run_system_once(process_cookoffs).unwrap();
+                world.run_system_once(kill_crew).unwrap();
+                world.run_system_once(mark_dead_tanks).unwrap();
+            };
+            settle(&mut world, emptied);
+            let record = TankKnockedOut {
+                reason,
+                shells_left,
+            };
+            assert_eq!(world.get::<TankKnockedOut>(tank), Some(&record));
+
+            settle(&mut world, &[4]);
+            assert!(world.get::<CookedOff>(pools[4]).is_some(), "it burst too");
+            assert_eq!(world.get::<TankKnockedOut>(tank), Some(&record));
+        }
     }
 
     /// The game's damage model: controls require complete staffing alternatives, independent

@@ -296,7 +296,6 @@ mod tests {
     use super::*;
     use crate::Layer;
     use crate::aim::CommittedAim;
-    use crate::damage::KnockoutReason;
     use crate::firecontrol::{RangeTable, Ranging, lay::SightLine};
     use crate::settings::Settings;
     use crate::sight::instrument::Instrument;
@@ -636,9 +635,9 @@ mod tests {
             assert!(out.dot(side) > 0.95, "{case}: the gun is shown {out}");
         }
 
-        app.world_mut().entity_mut(tank).insert(TankKnockedOut {
-            reason: KnockoutReason::CrewLoss,
-        });
+        app.world_mut()
+            .entity_mut(tank)
+            .insert(TankKnockedOut::crew_loss());
         app.update();
         let left = shown(app.world_mut());
         assert!(left.is_empty(), "a knocked-out tank: {left:?}");

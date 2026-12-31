@@ -13,7 +13,7 @@ use lightyear::prelude::*;
 use super::admission::JoinAdmission;
 use super::admission::loadout::{JoinBattle, Loadout, LoadoutRefusal};
 use super::battle::{BattleState, Boundary, CycleRules, HoldCommands, in_combat, places_tanks};
-use super::disclosure::{CombatDisclosure, NetTankStatus, RespawnState, SpawnPickRefusal};
+use super::disclosure::{CombatDisclosure, RespawnState, SpawnPickRefusal};
 use super::hosting::{Hosted, HostedConfig};
 use super::protocol::{
     LaunchedTurretPose, NetCrew, NetTank, ServoAngles, SetSpawnPoint, SpawnChannel, protocol_id,
@@ -1249,7 +1249,6 @@ fn spawn_player_tank(
                 Rotation(spawn_rot),
                 ServoAngles(kind.body().initial_servo_angles()),
                 NetCrew::default(),
-                NetTankStatus::Active,
                 LaunchedTurretPose::default(),
                 CombatDisclosure::owner(link),
                 Replicate::to_clients(NetworkTarget::All),
@@ -1584,7 +1583,6 @@ fn spawn_bot_entity(
                 NetCrew::default(),
             ),
             (
-                NetTankStatus::Active,
                 LaunchedTurretPose::default(),
                 HullMarks::default(),
                 CombatDisclosure::hidden(),
@@ -3343,9 +3341,9 @@ mod tests {
     /// Knock `root` out as the authority's transition does: the label, then its scored fact, at
     /// the current [`crate::ShotClock`] tick.
     fn knock_out(app: &mut App, root: Entity) {
-        app.world_mut().entity_mut(root).insert(TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        });
+        app.world_mut()
+            .entity_mut(root)
+            .insert(TankKnockedOut::crew_loss());
         app.world_mut().trigger(crate::damage::TankKnockout {
             tank: root,
             cause: crate::damage::KnockoutCause::NoKeyedRound,
@@ -3614,9 +3612,9 @@ mod tests {
             1,
             "the only authored point is too close to a live tank"
         );
-        app.world_mut().entity_mut(blocker).insert(TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        });
+        app.world_mut()
+            .entity_mut(blocker)
+            .insert(TankKnockedOut::crew_loss());
         app.update();
         assert!(app.world().resource::<PendingClients>().0.is_empty());
         let root = app
@@ -3653,9 +3651,9 @@ mod tests {
             .get_mut::<TankCommand>(root)
             .expect("tank command")
             .respawn = false;
-        app.world_mut().entity_mut(blocker).insert(TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        });
+        app.world_mut()
+            .entity_mut(blocker)
+            .insert(TankKnockedOut::crew_loss());
         app.update();
         assert!(
             app.world().get_entity(root).is_err(),
@@ -3869,9 +3867,9 @@ mod tests {
         };
         assert_eq!(spawned, low, "the lower client id spawns first");
         let lower = join(&mut app, 0);
-        app.world_mut().entity_mut(first).insert(TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        });
+        app.world_mut()
+            .entity_mut(first)
+            .insert(TankKnockedOut::crew_loss());
         app.update();
         let [(_, spawned)] = owner(&mut app)[..] else {
             panic!("one join takes the freed point");

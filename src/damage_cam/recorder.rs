@@ -42,8 +42,8 @@ use super::record::{self, HullFrame, ShotFacts, ShotLog, StruckTank};
 use super::wire::TankLife;
 use super::{PenetrationReport, Stance};
 use crate::ballistics::{
-    ArmourMark, BurstField, ComponentHealth, FireShell, PenetrationMarks, Projectile as Flying,
-    ShellPath, ShotDose, SpallCone, SpallMarks,
+    ArmourMark, BurstField, ComponentHealth, ExternalArmour, FireShell, PenetrationMarks,
+    Projectile as Flying, ShellPath, ShotDose, SpallCone, SpallMarks,
 };
 use crate::damage::{
     DamageConsequences, EmptiedPools, Emptier, KnockoutReason, TankKnockedOut, TankVolumes,
@@ -192,6 +192,28 @@ pub(crate) struct MarchRecorder<'w, 's> {
     clock: Option<Res<'w, ShotClock>>,
     tanks: Query<'w, 's, &'static TankVolumes>,
     knocked_out: Query<'w, 's, (), With<TankKnockedOut>>,
+    main_armour: MainArmour<'w, 's>,
+}
+
+/// The volumes of the main armour, as a record classes them (`record::class_of`).
+type MainArmour<'w, 's> =
+    Query<'w, 's, &'static VolumeOf, (Without<ComponentHealth>, Without<ExternalArmour>)>;
+
+/// The game's damage model: whether the last of `log` is the round's burst inside `tank`: behind main
+/// armour the round went through. The mark's own `inside` is the tank's box, which also holds a burst
+/// on its outer face or beside its turret.
+fn burst_inside(log: &[ArmourMark], tank: Entity, main_armour: &MainArmour) -> bool {
+    let Some((ArmourMark::Burst { inside, .. }, before)) = log.split_last() else {
+        return false;
+    };
+    let of_tank = |volume| (main_armour.get(volume)).is_ok_and(|owner| owner.tank() == tank);
+    *inside == Some(tank)
+        && before.iter().any(|mark| match mark {
+            ArmourMark::Crossing { volumes, .. } => {
+                (volumes.iter()).any(|crossed| crossed.perforated && of_tank(crossed.volume))
+            }
+            _ => false,
+        })
 }
 
 impl MarchRecorder<'_, '_> {
@@ -294,7 +316,7 @@ impl MarchRecorder<'_, '_> {
         &mut self,
         shot: Option<ShotId>,
         recording: Option<&ShotRecording>,
-        dose: &ShotDose,
+        (marks, dose): (&PenetrationMarks, &ShotDose),
         emptied_from: usize,
         owners: &Query<&VolumeOf>,
     ) {
@@ -303,13 +325,22 @@ impl MarchRecorder<'_, '_> {
         };
         for &volume in &dose.emptied()[emptied_from..] {
             let owner = owners.get(volume).ok();
+            let by = (dose.settles(volume).iter().find(|settle| settle.emptied()))
+                .expect("a pool is emptied by a settle of its box");
+            let burst_inside = owner.is_some_and(|owner| {
+                burst_inside(&marks.log[..=by.mark], owner.tank(), &self.main_armour)
+            });
             let encounter = recording
                 .zip(owner)
                 .and_then(|(recording, owner)| recording.open_with(owner.tank()));
             log.push(
                 volume,
                 Emptier {
-                    reason: KnockoutReason::CrewLoss,
+                    reason: if burst_inside {
+                        KnockoutReason::BurstInside
+                    } else {
+                        KnockoutReason::CrewLoss
+                    },
                     shot,
                     encounter,
                 },
@@ -622,9 +653,7 @@ mod tests {
             world.init_resource::<ShotRecorder>();
             let tank = world.spawn_empty().id();
             if husk_at_contact {
-                world.entity_mut(tank).insert(TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                });
+                world.entity_mut(tank).insert(TankKnockedOut::crew_loss());
             }
             let mut marks = PenetrationMarks::default();
             let mut contacted = Vec::new();
@@ -636,9 +665,7 @@ mod tests {
                 marks.reached.push((step, tank));
                 let (mut recorder, owners, health) = state.get_mut(&mut world).unwrap();
                 recorder.note(&mut contacted, None, &marks, (0, step), &owners, &health);
-                world.entity_mut(tank).insert(TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                });
+                world.entity_mut(tank).insert(TankKnockedOut::crew_loss());
             }
             assert_eq!(
                 world.resource::<ShotRecorder>().husk_strikes(),
@@ -662,9 +689,7 @@ mod tests {
                 Position(Vec3::ZERO),
                 Rotation::IDENTITY,
                 crate::tank::TankServos::for_count(1),
-                TankKnockedOut {
-                    reason: KnockoutReason::Cookoff,
-                },
+                TankKnockedOut::by(KnockoutReason::COOKOFF),
             ))
             .id();
         world.entity_mut(tank).insert(Rig {

@@ -583,9 +583,7 @@ mod tests {
             .spawn((
                 CombatantId(1),
                 CombatantLife(0),
-                TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                },
+                TankKnockedOut::crew_loss(),
             ))
             .id();
         let knockout = TankKnockout {
@@ -636,9 +634,7 @@ mod tests {
             .spawn((
                 CombatantId(1),
                 CombatantLife(0),
-                TankKnockedOut {
-                    reason: KnockoutReason::Cookoff,
-                },
+                TankKnockedOut::by(KnockoutReason::COOKOFF),
             ))
             .id();
         world.spawn((LaunchedTurret, TankRoot(cooked)));
@@ -646,9 +642,7 @@ mod tests {
             .spawn((
                 CombatantId(2),
                 CombatantLife(3),
-                TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                },
+                TankKnockedOut::crew_loss(),
             ))
             .id();
         let lines = world
@@ -663,7 +657,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (lines[0].kind, lines[0].turret),
-            (KnockoutReason::Cookoff, TurretFate::Launched)
+            (KnockoutReason::COOKOFF, TurretFate::Launched)
         );
         assert_eq!(
             (lines[1].kind, lines[1].turret),
