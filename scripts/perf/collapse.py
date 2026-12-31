@@ -159,7 +159,7 @@ def match_rows(text, recipe):
             for key in ("sequence", "send_bytes", "awake_bodies", "construction_pieces", "constructions", "events_fired"):
                 if type(load[key]) is not int or load[key] < 0:
                     raise ValueError(f"invalid loadtest.{key}")
-            for key in ("tanks", "clients", "ticks"):
+            for key in ("tanks", "parted_tanks", "clients", "ticks"):
                 if type(row[key]) is not int or row[key] < 0:
                     raise ValueError(f"invalid {key}")
             for key in ("period_s", "budget_us"):
@@ -269,13 +269,13 @@ def report_core_balance(rows):
 def report_match(rows):
     report_core_balance(rows)
     print("MEASURED instrument observations; each row is one complete server window. CPU is % of one core; shares use summed tick/physics wall time; send is queued encrypted payload bytes, excluding IP/UDP headers.")
-    print("| end s | span s | tanks | tick p50/p95/p99 ms | budget ms | CPU % | physics/other tick % | awake | pieces | send B | Hz |")
-    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("| end s | span s | tanks | parted | tick p50/p95/p99 ms | budget ms | CPU % | physics/other tick % | awake | pieces | send B | Hz |")
+    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for row in rows:
         load = row["loadtest"]
         tick = row["tick_us"]
         share = 100 * row["physics_us"]["total"] / tick["total"]
-        print(f"| {load['elapsed_s']:.2f} | {load['elapsed_s'] - load['window_start_s']:.2f} | {row['tanks']} | "
+        print(f"| {load['elapsed_s']:.2f} | {load['elapsed_s'] - load['window_start_s']:.2f} | {row['tanks']} | {row['parted_tanks']} | "
               + "/".join(f"{tick[q] / 1000:.3f}" for q in ("p50", "p95", "p99"))
               + f" | {row['budget_us'] / 1000:.3f} | {row['cpu_pct']:.1f} | {share:.1f}/{100-share:.1f} | {load['awake_bodies']} | {load['construction_pieces']} | {load['send_bytes']} | {row['tick_hz']:.1f} |")
 

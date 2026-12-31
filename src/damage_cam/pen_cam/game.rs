@@ -1365,9 +1365,9 @@ mod tests {
             match ending {
                 "key" => press_x(&mut app),
                 "knockout" => {
-                    app.world_mut().entity_mut(player).insert(TankKnockedOut {
-                        reason: crate::damage::KnockoutReason::CrewLoss,
-                    });
+                    app.world_mut()
+                        .entity_mut(player)
+                        .insert(TankKnockedOut::crew_loss());
                 }
                 "sight" => {
                     app.insert_resource(crate::sight::SightMode::Gunner);
@@ -1435,9 +1435,9 @@ mod tests {
             Some(ExplanationKey::of(&shot)),
             "the player's shooter record"
         );
-        app.world_mut().entity_mut(target).insert(TankKnockedOut {
-            reason: crate::damage::KnockoutReason::CrewLoss,
-        });
+        app.world_mut()
+            .entity_mut(target)
+            .insert(TankKnockedOut::crew_loss());
         run(&mut app, 0.2);
         assert_eq!(drawn_as_met(&mut app), [target], "knocked out");
     }
@@ -1716,12 +1716,9 @@ mod tests {
             encounter: explanation.encounter,
         };
         receive(&mut app, explanation, &vocabulary);
-        app.world_mut().entity_mut(player).insert((
-            TankKnockedOut {
-                reason: crate::damage::KnockoutReason::CrewLoss,
-            },
-            hit,
-        ));
+        app.world_mut()
+            .entity_mut(player)
+            .insert((TankKnockedOut::crew_loss(), hit));
         step(&mut app);
         assert!(
             drawn_as_met(&mut app).is_empty(),

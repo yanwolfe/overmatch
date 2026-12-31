@@ -340,7 +340,7 @@ fn record_unresolved_contact(
 fn record_walk_world(
     clock: Res<crate::ShotClock>,
     constructions: Query<(), With<crate::construction::Body>>,
-    tanks: Query<(), With<crate::tank::Tank>>,
+    tanks: crate::cost::TankCensus,
     record: Res<crate::construction::breakage::Record>,
     mut trace: ResMut<ShotTrace>,
 ) {
@@ -350,7 +350,8 @@ fn record_walk_world(
             "walk_world",
             clock.0.raw(),
             json!({
-                "constructions": constructions.iter().count(), "tanks": tanks.iter().count(),
+                "constructions": constructions.iter().count(),
+                "tanks": tanks.held(), "parted_tanks": tanks.parted(),
                 "construction_changes": record.entries.len(),
             }),
         );

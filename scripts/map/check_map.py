@@ -345,9 +345,10 @@ def misdrawn(folder, ground):
 
 def too_deep(folder, assets):
     """The ponds of a drawing that lets water stand deeper than a tank wades."""
-    file = folder / "derived/ponds.ron"
+    file = folder / "ponds.ron"
     if not file.is_file():
-        return  # Not every map's folder has ponds.
+        yield f"{file.name} is not there; build the folder again with build_map.py"
+        return
     written = ron.load(file)
     drawing = REPO / "scripts/map" / written["drawing"]
     deepest = tomllib.loads(drawing.read_text())["ponds"]["deepest_m"]

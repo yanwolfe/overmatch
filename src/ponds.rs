@@ -1,9 +1,9 @@
-//! The map's ponds: standing water that is only looked at. Tracks, rounds and the aim meet the bed under
-//! it, whose floor is slow because the map paints it with its slowest ground
-//! (`ponds::tests::the_shipped_ponds_stand_over_the_slowest_ground`).
+//! The map's ponds: standing water that is looked at, and kept clear of new tanks ([`footprints`]). Tracks,
+//! rounds and the aim meet the bed under it, whose floor is slow because the map paints it with its slowest
+//! ground (`ponds::tests::the_shipped_ponds_stand_over_the_slowest_ground`).
 //!
-//! View only (ADR-0014): the client's roots mount [`plugin`]. Where the water stands is the map's
-//! `derived/ponds.ron`, which `scripts/map/build_map.py` writes from the drawing the land was made from.
+//! The water itself is view only (ADR-0014): the client's roots mount [`plugin`]. Where it stands is the map's
+//! `ponds.ron`, which `scripts/map/build_map.py` writes from the drawing the land was made from.
 //! How it looks and how deep it may be is one for every map (`assets/terrain/ponds.ron`), and it mirrors as
 //! the ground's pools do ([`crate::terrain_blend::water_reflectance`]): the sky, and before it the land
 //! round the pond ([`bank`]), under a ripple ([`water`]).
@@ -12,7 +12,7 @@
 //! So its shore is where the ground cuts the plane, and no outline can disagree with the land.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -70,7 +70,7 @@ impl Look {
 /// The map's file as written. Its names are for a refusal alone: they lead to what has to be mended.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Written {
+pub(crate) struct Written {
     /// The drawing the land was made from, a file beside `scripts/map/build_map.py`.
     drawing: String,
     ponds: Vec<WrittenPond>,
@@ -185,17 +185,48 @@ fn facing(grid: &HeightGrid, at: Vec2) -> Vec3 {
     Vec3::new(falls(Vec2::X * step), 2.0 * step, falls(Vec2::Y * step)).normalize()
 }
 
-fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Filled> {
-    let path = root.join(crate::map::derived_asset("ponds.ron"));
-    let text = require_text(&path, DRAW_AGAIN);
-    parse(&path.display().to_string(), &text, grid, wade_m)
-        .unwrap_or_else(|error| panic!("{error}"))
+/// The ground in world XZ that the played map's ponds cover, on its own heights: where no new tank stands
+/// ([`crate::world::SpawnObstacles`]).
+pub(crate) fn footprints(grid: &HeightGrid) -> Vec<Rect> {
+    let wade_m = Look::shipped().wade_m.0.0;
+    (load(&crate::assets::asset_root(), grid, wade_m).into_iter())
+        .flat_map(|pond| strips(grid, pond.cells))
+        .collect()
 }
 
-/// The ponds `text` holds, filled on `grid`, or what is wrong with `file`, or with the drawing it was
-/// made from.
-fn parse(file: &str, text: &str, grid: &HeightGrid, wade_m: f32) -> Result<Vec<Filled>, String> {
-    let written: Written = from_shipped_str(file, text)?;
+/// `cells` of `grid` in world XZ, each run of them along a row as one rectangle.
+fn strips(grid: &HeightGrid, mut cells: Vec<[usize; 2]>) -> Vec<Rect> {
+    cells.sort_unstable_by_key(|&[i, j]| [j, i]);
+    let node = |i, j| Vec2::new(node_world_coord(grid, i), node_world_coord(grid, j));
+    (cells.chunk_by(|west, east| west[1] == east[1] && west[0] + 1 == east[0]))
+        .map(|run| {
+            let ([west, row], [east, _]) = (run[0], run[run.len() - 1]);
+            Rect::from_corners(node(west, row), node(east + 1, row + 1))
+        })
+        .collect()
+}
+
+/// Where the selected map says its ponds are.
+pub(crate) fn path(root: &Path) -> PathBuf {
+    crate::map::map_dir(root).join("ponds.ron")
+}
+
+/// The selected map's ponds under `root`, the file's text and what it says; a file that is missing or
+/// refused panics naming itself. The map's digest folds the text this returns.
+pub(crate) fn written(root: &Path) -> (String, Written) {
+    let path = path(root);
+    let text = require_text(&path, DRAW_AGAIN);
+    let written = from_shipped_str(&path.display().to_string(), &text)
+        .unwrap_or_else(|error| panic!("map: {error}"));
+    (text, written)
+}
+
+fn load(root: &Path, grid: &HeightGrid, wade_m: f32) -> Vec<Filled> {
+    filled(&written(root).1, grid, wade_m).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// The ponds `written`, filled on `grid`, or what is wrong with the drawing they were made from.
+fn filled(written: &Written, grid: &HeightGrid, wade_m: f32) -> Result<Vec<Filled>, String> {
     let mut wet = HashSet::new();
     let mut ponds = Vec::with_capacity(written.ponds.len());
     for pond in &written.ponds {
@@ -402,7 +433,8 @@ pub(crate) mod tests {
         };
         let ponds: String = inside.iter().map(pond).collect();
         let text = format!(r#"(drawing: "land.toml", ponds: [{ponds}])"#);
-        parse("ponds.ron", &text, grid, WADE)
+        let written = from_shipped_str("ponds.ron", &text)?;
+        filled(&written, grid, WADE)
     }
 
     /// The bowl's pond as a match draws it.
@@ -469,6 +501,48 @@ pub(crate) mod tests {
         assert!(
             places.iter().all(|place| place.xz() != HOLLOW),
             "the hollow behind the ridge is wet"
+        );
+    }
+
+    /// The middles of the shipped ponds' wet cells in world XZ, pond by pond; first in each, the cell its
+    /// file puts it in.
+    pub(crate) fn shipped_cells(grid: &HeightGrid) -> Vec<Vec<Vec2>> {
+        let ponds = load(
+            &crate::map::tests::shipped_assets(),
+            grid,
+            Look::shipped().wade_m.0.0,
+        );
+        (ponds.iter())
+            .map(|pond| pond.cells.iter().map(|&cell| middle(grid, cell)).collect())
+            .collect()
+    }
+
+    fn middle(grid: &HeightGrid, [i, j]: [usize; 2]) -> Vec2 {
+        let node = |i, j| Vec2::new(node_world_coord(grid, i), node_world_coord(grid, j));
+        node(i, j).midpoint(node(i + 1, j + 1))
+    }
+
+    /// A pond's strips cover its wet cells and nothing else. A new tank is kept off the water by them.
+    /// Mutants: a run that goes on over dry ground or into the next row; one that ends a cell short.
+    #[test]
+    fn a_ponds_strips_are_its_wet_cells() {
+        let grid = bowl();
+        let ponds = water(&grid, &[[0.5, 0.5]], LEVEL).expect("a bowl holds water");
+        let [pond] = &ponds[..] else {
+            panic!("one pond is written, not {}", ponds.len());
+        };
+        let strips = strips(&grid, pond.cells.clone());
+        for &cell in &pond.cells {
+            let at = middle(&grid, cell);
+            assert_eq!(strips.iter().filter(|strip| strip.contains(at)).count(), 1);
+        }
+        let covered: f32 = (strips.iter())
+            .map(|strip| strip.size().element_product())
+            .sum();
+        let wet = pond.cells.len() as f32 * grid.cell_m().powi(2);
+        assert!(
+            (covered - wet).abs() < 1e-3 * wet,
+            "{covered} m², not {wet}"
         );
     }
 

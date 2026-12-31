@@ -220,6 +220,13 @@ impl PlayArea {
             })
     }
 
+    /// The least upright box round the polygon.
+    pub(crate) fn bounds(&self) -> Rect {
+        (self.polygon.iter()).fold(Rect::EMPTY, |bounds, &vertex| {
+            bounds.union_point(vertex.into())
+        })
+    }
+
     pub(crate) fn polygon(&self) -> &[[f32; 2]] {
         &self.polygon
     }

@@ -15,10 +15,29 @@ pub(crate) mod stages;
 
 use std::time::Instant;
 
-use bevy::{app::FixedMain, prelude::*};
+use bevy::{app::FixedMain, ecs::system::SystemParam, prelude::*};
 use serde::Serialize;
 use serde_json::json;
 use stages::NamedTimes;
+
+/// The tanks on the map, as every instrument counts them. A tank a combatant holds, in action or
+/// out of it, is the run's population, which a respawn leaves as it was. One its combatant has
+/// parted from lies there to the Battle's end: it is counted apart, so a run can price it.
+#[derive(SystemParam)]
+pub(crate) struct TankCensus<'w, 's> {
+    held: Query<'w, 's, (), (With<Tank>, With<CombatantId>)>,
+    parted: Query<'w, 's, (), (With<Tank>, Without<CombatantId>)>,
+}
+
+impl TankCensus<'_, '_> {
+    pub(crate) fn held(&self) -> usize {
+        self.held.iter().len()
+    }
+
+    pub(crate) fn parted(&self) -> usize {
+        self.parted.iter().len()
+    }
+}
 
 /// One fixed tick's measurements: the ram and scheduled-collapse instruments' shared schema.
 #[derive(Clone, Copy, Serialize)]
@@ -33,7 +52,9 @@ pub(crate) struct TickSample {
     pub(crate) stages_cpu_us: NamedTimes<{ stages::COUNT }>,
     pub(crate) tick_cpu_us: f64,
     pub(crate) awake: usize,
+    /// [`TankCensus::held`] and [`TankCensus::parted`].
     pub(crate) tanks: usize,
+    pub(crate) parted_tanks: usize,
     pub(crate) dt_s: f64,
     /// Nested diagnostics for `scripts/perf/collapse.py`; the key lacks `_us` so its
     /// additive tick parts do not count these timers again.
@@ -111,6 +132,7 @@ impl TickSample {
             tick_cpu_us: 0.0,
             awake: 0,
             tanks: 0,
+            parted_tanks: 0,
             dt_s: 0.0,
             detail: NamedTimes::new(&stages::DETAIL_NAMES, [0.0; stages::DETAIL_COUNT]),
             avian: AvianStep {
@@ -230,8 +252,8 @@ impl<E> Trace<E> {
 
 use crate::ballistics::Projectile;
 use crate::state::MatchCommands;
-use crate::tank::Tank;
 use crate::trace::{JsonlSink, role_path};
+use crate::{CombatantId, tank::Tank};
 
 /// The cost runner's shared start file. `scripts/cost/run.sh` creates it only after every
 /// scripted client holds an input slot; scripts and recorders wait without delaying the Battle.
@@ -443,7 +465,7 @@ fn write_tick(
     clock: Res<TickClock>,
     match_commands: Res<MatchCommands>,
     projectiles: Query<(), With<Projectile>>,
-    tanks: Query<(), With<Tank>>,
+    tanks: TankCensus,
     all: Query<Entity>,
 ) {
     let Some(closed) = clock.closed() else {
@@ -458,7 +480,6 @@ fn write_tick(
         return;
     }
     let np = projectiles.iter().count();
-    let nt = tanks.iter().count();
     let ne = all.iter().count();
     let row = json!({
         "k": "tick",
@@ -467,7 +488,8 @@ fn write_tick(
         "mus": closed.march_us,
         "mc": closed.march_calls,
         "np": np,
-        "nt": nt,
+        "nt": tanks.held(),
+        "npt": tanks.parted(),
         "ne": ne,
     });
     cost.sink.write(&row);

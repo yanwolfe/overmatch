@@ -1,8 +1,8 @@
 //! Net-client spawn map: `M` opens terrain; a click requests a persistent spawn point.
 //!
 //! The click is a REQUEST ([`SetSpawnPoint`]) — nothing teleports, nothing moves now. The authority
-//! validates bounds and standing geometry, resolves ground height, and retains the last accepted
-//! point for subsequent respawns (`net::server::respawn_player_tanks`). This module is view + input only.
+//! validates bounds and retains the last accepted point; each later respawn stands on the nearest
+//! free ground to it (`net::server::respawn_player_tanks`). This module is view + input only.
 //!
 //! It joins the `overlay::Overlays` authority as [`Overlay::SpawnMap`], which is what releases the
 //! cursor (a click needs a cursor position) and zeroes the wire command while the map is up.
@@ -89,7 +89,6 @@ struct SpawnMapStyle {
     backdrop: Sourced<[f32; 4]>,
     frame: Sourced<[f32; 4]>,
     chosen: Sourced<[f32; 4]>,
-    refused: Sourced<[f32; 4]>,
     own: Sourced<[f32; 4]>,
 }
 
@@ -116,7 +115,6 @@ fn style() -> &'static SpawnMapStyle {
             ("backdrop", &style.backdrop),
             ("frame", &style.frame),
             ("chosen", &style.chosen),
-            ("refused", &style.refused),
             ("own", &style.own),
         ] {
             assert!(
@@ -127,10 +125,6 @@ fn style() -> &'static SpawnMapStyle {
                 "{STYLE_FILE}: {field} needs finite sRGBA channels in [0, 1]; author a valid colour"
             );
         }
-        assert_ne!(
-            style.chosen.0, style.refused.0,
-            "{STYLE_FILE}: refused must differ from chosen; make refusal visible on the marker"
-        );
         style
     })
 }
@@ -217,12 +211,8 @@ pub(crate) fn mount_bare(app: &mut App) {
             origin_px: Vec2::ZERO,
         },
     ));
-    app.world_mut().spawn((
-        Node::default(),
-        Visibility::Hidden,
-        BackgroundColor::default(),
-        ChosenMarker,
-    ));
+    app.world_mut()
+        .spawn((Node::default(), Visibility::Hidden, ChosenMarker));
     app.world_mut()
         .spawn((Node::default(), Visibility::Hidden, SelfMarker));
 }
@@ -326,7 +316,8 @@ fn click_spawn_map(
     let Some(uv) = panel_uv(panel.single().expect(PANEL_SPAWNED), cursor) else {
         return;
     };
-    // Where a tank fits is the authority's to say; its refusal colours the marker.
+    // Where a tank fits is the authority's to say: it stands on the nearest free ground to the point, so the
+    // marker names a request, not a guaranteed destination.
     let world = uv_to_world(world_half_extent(grid.as_deref()), uv);
     let mut sender = match senders.single_mut() {
         Ok(sender) => sender,
@@ -392,11 +383,8 @@ fn world_to_uv(half_extent: f32, world: Vec2) -> Vec2 {
 fn place_markers(
     map: Res<SpawnMap>,
     panel: Query<&SpawnMapPanel>,
-    own: Query<(&GlobalTransform, Option<&super::disclosure::RespawnState>), With<Controlled>>,
-    mut chosen: Query<
-        (&mut Node, &mut Visibility, &mut BackgroundColor),
-        (With<ChosenMarker>, Without<SelfMarker>),
-    >,
+    own: Query<&GlobalTransform, With<Controlled>>,
+    mut chosen: Query<(&mut Node, &mut Visibility), (With<ChosenMarker>, Without<SelfMarker>)>,
     mut own_marker: Query<(&mut Node, &mut Visibility), (With<SelfMarker>, Without<ChosenMarker>)>,
     grid: Option<Res<crate::terrain_grid::HeightGrid>>,
 ) {
@@ -413,14 +401,6 @@ fn place_markers(
         node.left = Val::Px(uv.x * edge - style().marker_px.0 * 0.5);
         node.top = Val::Px(uv.y * edge - style().marker_px.0 * 0.5);
     };
-    let own = crate::tank::controlled_one(own.single());
-    let refused =
-        own.is_some_and(|(_, state)| state.is_some_and(|state| state.pick_refusal.is_some()));
-    chosen.2.set_if_neq(BackgroundColor(if refused {
-        colour(&style().refused)
-    } else {
-        colour(&style().chosen)
-    }));
     match map.chosen {
         Some(world) => {
             place(world_to_uv(half, world), &mut chosen.0);
@@ -430,8 +410,8 @@ fn place_markers(
             chosen.1.set_if_neq(Visibility::Hidden);
         }
     }
-    match own {
-        Some((transform, _)) => {
+    match crate::tank::controlled_one(own.single()) {
+        Some(transform) => {
             let pos = transform.translation();
             place(
                 world_to_uv(half, Vec2::new(pos.x, pos.z)),
@@ -491,7 +471,7 @@ fn spawn_map_overlay(
                     ..default()
                 },
                 children![(
-                    Text::new("CLICK TO PICK — red: refused — M to close"),
+                    Text::new("CLICK TO PICK — M to close"),
                     TextFont {
                         font: fonts.hud.clone().into(),
                         font_size: FontSize::Px(style().title_font_px.0),
@@ -565,59 +545,6 @@ mod tests {
     /// The square these pure-mapping pins are made over: the flat-slab fixture world's,
     /// which `world_half_extent` answers with when no heightmap decoded.
     const HALF: f32 = crate::terrain_grid::FIXTURE_EXTENT.half_extent();
-
-    /// The player's marker displays the authority's refusal, including while a respawn is pending.
-    #[test]
-    fn the_requested_marker_shows_refusal_independently_of_waiting() {
-        use super::super::disclosure::RespawnState;
-        use bevy::ecs::system::RunSystemOnce;
-        for waiting in [false, true] {
-            let mut app = App::new();
-            mount_bare(&mut app);
-            app.world_mut().resource_mut::<SpawnMap>().open = true;
-            app.world_mut().resource_mut::<SpawnMap>().chosen = Some(Vec2::ZERO);
-            let own = app
-                .world_mut()
-                .spawn((
-                    Controlled,
-                    GlobalTransform::default(),
-                    RespawnState {
-                        waiting,
-                        pick_refusal: None,
-                    },
-                ))
-                .id();
-            app.world_mut().run_system_once(place_markers).unwrap();
-            let colour = |world: &mut World| {
-                world
-                    .query_filtered::<&BackgroundColor, With<ChosenMarker>>()
-                    .single(world)
-                    .unwrap()
-                    .0
-            };
-            let accepted = colour(app.world_mut());
-            app.world_mut()
-                .get_mut::<RespawnState>(own)
-                .unwrap()
-                .pick_refusal = Some(super::super::disclosure::SpawnPickRefusal::NoClearGround);
-            app.world_mut().run_system_once(place_markers).unwrap();
-            assert_ne!(
-                colour(app.world_mut()),
-                accepted,
-                "refusal must change the marker itself"
-            );
-            app.world_mut()
-                .get_mut::<RespawnState>(own)
-                .unwrap()
-                .pick_refusal = None;
-            app.world_mut().run_system_once(place_markers).unwrap();
-            assert_eq!(
-                colour(app.world_mut()),
-                accepted,
-                "an admitted re-pick clears refusal"
-            );
-        }
-    }
 
     /// The authority clears picks at the Battle boundary, so the client cannot advertise an old dot.
     #[test]

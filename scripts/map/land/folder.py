@@ -23,7 +23,7 @@ STRAW = "derived/terrain_straw.png"
 STANDING = "derived/straw.ron"
 WORKED = "derived/worked.png"
 WAYS = "derived/ways.ron"
-PONDS = "derived/ponds.ron"
+PONDS = "ponds.ron"
 GROUNDS = "derived/grounds.ron"
 MADE = "derived/made.json"
 #: A height's greatest value in the picture.

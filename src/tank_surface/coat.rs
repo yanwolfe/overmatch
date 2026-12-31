@@ -2,7 +2,7 @@
 //! surface binds. A tank's material is its kind's, so what tells two tanks of a kind apart is here.
 //!
 //! [`write`] writes a record in the frame its tank is first drawn, and again when the tank's paint or
-//! combatant changes.
+//! number changes.
 
 use bevy::asset::uuid_handle;
 use bevy::prelude::*;
@@ -10,7 +10,6 @@ use bevy::render::render_resource::ShaderType;
 use bevy::render::storage::ShaderBuffer;
 
 use super::weather::{Strengths, Weather};
-use crate::CombatantId;
 use crate::kind::Kind;
 use crate::kind::livery::{Livery, PATTERN_COLOURS, TurretNumber, WornPaint};
 use crate::tank_slot::{Slot, SlotRow, SlotTable, SlotTablePlugin};
@@ -116,19 +115,18 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(PostUpdate, write);
 }
 
-/// Write the record of every tank that took its slot, its paint or its combatant since the last frame.
-/// One without a combatant, the Garage's, has no number.
+/// Write the record of every tank that took its slot, its paint or its number since the last frame.
 fn write(
     mut coats: ResMut<SlotTable<Coat>>,
     weather: Res<Strengths>,
     changed: Query<
-        (&Slot, &Kind, &WornPaint, Option<&CombatantId>),
-        Or<(Added<Slot>, Changed<WornPaint>, Changed<CombatantId>)>,
+        (&Slot, &Kind, &WornPaint, Option<&TurretNumber>),
+        Or<(Added<Slot>, Changed<WornPaint>, Changed<TurretNumber>)>,
     >,
 ) {
-    for (slot, kind, &worn, combatant) in &changed {
-        let number = combatant.map(|&combatant| TurretNumber::of(combatant));
-        coats.write(slot, Coat::of(kind.livery(), &weather, worn, number));
+    for (slot, kind, &worn, number) in &changed {
+        let coat = Coat::of(kind.livery(), &weather, worn, number.copied());
+        coats.write(slot, coat);
     }
 }
 
@@ -138,7 +136,7 @@ mod tests {
     use crate::tank_slot::Slots;
 
     /// EACH TANK'S RECORD IS ITS OWN AND FOLLOWS IT. The shader finds a tank's paint and number by slot
-    /// alone. Mutants: two tanks written to one slot, a repaint in the Garage or a combatant not written,
+    /// alone. Mutants: two tanks written to one slot, a repaint in the Garage or a number not written,
     /// what is no tank left black.
     #[test]
     fn a_slot_says_what_its_tank_wears_now() {
@@ -163,10 +161,10 @@ mod tests {
         let coat = |paint, number| Coat::of(livery, &weather, paint, number);
 
         let (garage, fielded) = (shown(&mut app, first), shown(&mut app, second));
-        app.world_mut().entity_mut(fielded).insert(CombatantId(7));
+        let number = TurretNumber::of(crate::CombatantId(7));
+        app.world_mut().entity_mut(fielded).insert(number);
         app.update();
         assert_eq!(record(&app, garage), coat(first, None));
-        let number = TurretNumber::of(CombatantId(7));
         let numbered = coat(second, Some(number));
         assert_eq!(record(&app, fielded), numbered);
         assert!(numbered.height > 0.0);

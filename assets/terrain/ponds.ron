@@ -1,6 +1,6 @@
 // How a pond looks and how deep it may be, one for every map (`src/ponds.rs`). Where a map's ponds stand
-// is the map's own (`derived/ponds.ron`), and how water mirrors is `ground_look.ron`'s, for a pool and a pond
-// alike.
+// is the map's own (the `ponds.ron` in its folder), and how water mirrors is `ground_look.ron`'s, for a
+// pool and a pond alike.
 (
     srgb: ((0.20, 0.175, 0.13), Taste("pond: muddy water, as it would look with no mirror over it")),
     ripple: (

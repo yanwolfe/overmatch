@@ -158,7 +158,7 @@ mod overlay;
 mod painting;
 mod photographs;
 mod physical_laws;
-/// The map's ponds, as the player sees them (view only, ADR-0014). See the module doc.
+/// The map's ponds, as the player sees them and as new tanks keep out of them. See the module doc.
 mod ponds;
 #[cfg(test)]
 mod presentation_authored;

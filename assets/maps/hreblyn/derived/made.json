@@ -4,7 +4,7 @@
   "scripts/map/build_map.py": "e8eff4ae9219ddca4fdc77a6094c69daf88dfd140d9dbb810db1c2ee32d82a06",
   "scripts/map/land/drawing.py": "7888ac25ddde8202a23f85f822dbfb34083f7d322e411033143336c2f8c8ac7a",
   "scripts/map/land/earthworks.py": "616849f65a61a6b393483a96fa4a784ddbc96eec5c8c753ac94dd55febec0fc8",
-  "scripts/map/land/folder.py": "b3e95c68404dcc1599f0110a1474754f295e4660562352e9f00b4e38656064ef",
+  "scripts/map/land/folder.py": "6260313bd19ed5c2dd91396b7ca6232c713c8bef25224164b425559e7018c181",
   "scripts/map/land/heights.py": "aea25ad2b9cd3dcf1eaf95709240bb768cf18e310e3acd80ef00244f33bdf8b9",
   "scripts/map/land/paint.py": "fa68f52c36d8db944bf4ac49bc9d9e02c73ab3fa50e614c98ec2298375126223",
   "scripts/map/land/placing.py": "228419e43e76cc57e8eebb3b0f0a4e5043942df25c71a701329d90e8ba811983",
@@ -171,7 +171,7 @@
   "prototypes.ron": "10fedf1048fa58bcce1c9643433ec089e4fc9be761abf7a229b2e7092164c277",
   "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
   "derived/ways.ron": "4f72b3687d03e761ef3b0f0c1c4188ac47df111ec70d758aebe7b1e944c2e435",
-  "derived/ponds.ron": "c94b9b873eeb75afd7d42348d86ecc88be9f29e0e0d774c0725231d0d2046204",
+  "ponds.ron": "c94b9b873eeb75afd7d42348d86ecc88be9f29e0e0d774c0725231d0d2046204",
   "derived/grounds.ron": "3c0805833f55290d2fb4306925c2cf0f4afaf32b4160a5f4cc5b1a61937b008b"
  }
 }

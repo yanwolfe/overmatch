@@ -128,37 +128,44 @@ server's lineup is refused with `JoinRefusal::Loadout`, shown the same way.
 The Worker must deploy its `closed` support before a server using this cycle ships.
 The lane performs no deployment.
 
+## The parting
+
+In the game's damage model a tank out of action stays on the map until the Battle's end. When its
+player respawns, or leaves, they part from it (`net::server::part`): everything their life put on
+the tank goes in one removal, its command falls to neutral and nobody is shown its inside. Its
+body, marks, turret number and the record of its end stay, and no later spawn touches it. A player
+who leaves takes a tank still in action along.
+
 ## Crowded placement
 
-The minimum distance is never relaxed. A crowded automatic join or requested
-respawn waits and retries; a phase boundary clears pending placement, and the
-next Battle places all connected players from an empty combatant field.
+The minimum distance is never relaxed, and it is kept to tanks in action alone. An automatic join or
+respawn waits while it denies every map point, and retries; a phase boundary clears pending
+placement, and the next Battle places all connected players from an empty combatant field.
 
-The owner receives typed `RespawnState`, scoped by `CombatDisclosure`; no UI text travels on the
+Clear ground is kept to every tank: a new one stands outside the contact radius of each. One law
+places it, whoever named the place, the map, a player's pick, a bot's home or an operator: on that
+place or, when something stands there, on the nearest free ground to it, however far over the map
+(`net::server::FreeGround`). A tank out of action stays to the Battle's end, so nobody waits for the
+ground it holds. A map with no free ground at all is an error, logged once.
+
+The owner receives typed `RespawnState`, scoped by `RespawnDisclosure`; no UI text travels on the
 wire. `RespawnState::waiting` means the request remains pending and retries automatically. The death
-screen says "WAITING FOR SPAWN SPACE", explains automatic respawn when clear, and offers M to
-re-pick. Its status line carries the same meaning through a map or menu, with the action appropriate
-to that overlay. R sends no redundant request and cannot re-arm the local retry timeout. That timeout
-covers only an unacknowledged request, not an authority-reported placement wait.
+screen says "WAITING FOR SPAWN DISTANCE", names tanks in action too close to every spawn point as
+the cause, and offers M to pick a place. Its status line carries the same meaning through a map or
+menu, with the action appropriate to that overlay. R sends no redundant request and cannot re-arm the
+local retry timeout. That timeout covers only an unacknowledged request, not an authority-reported
+placement wait.
 
-The authority evaluates only the newest pick per link in each frame; earlier clicks in that drain
-are superseded before admission. It rejects nonfinite coordinates, clamps finite ones to the
-spawn region, then searches for a candidate clear of standing map footprints. If none exists, refuse
-it as `SpawnPickRefusal::NoClearGround` rather than waiting. Body occupancy is different: tanks can move or their owners
-can replace them, so a geometrically admissible pick may wait for space. This distinction promises no
-deadline for another player's action; re-picking is the waiting player's way out. Placement checks
-again against current geometry and occupants before spawning. Any re-pick preserves a pending
-request. A refused pick costs nothing: R still requests the previous accepted point, or the automatic
-map spawn rule when there was no accepted point. Admission waiting and pick refusal are independent
-owner-private facts. The death prompt retains R and its countdown; the status line tells a living
-player why the pick was refused and that the previous spawn choice was kept. The requested dot
-turns red on refusal, retains that feedback across respawns, and clears at the next Battle.
-The most recent accepted point persists until replaced or the Battle boundary clears choices; a refused point never replaces it.
+The authority reads only the newest pick per link in each frame; earlier clicks in that drain
+change nothing. It clamps the coordinates to the spawn region. Our client cannot send one that is no
+finite number; the authority drops such a pick with a line in its log, and the previous choice stays.
+A pick never waits: the respawn asked for stands on the nearest free ground to it, so picking is a
+waiting player's way out. The last pick persists until replaced or the Battle boundary clears it.
 
 MEASURED: the expanded authored candidate set admits the owner's 30-player
 stationary lobby from every possible first point; all candidates pass ground
 and construction-footprint checks. It has 36 candidates with minimum pair separation
-240 m. Moving players can still block candidates during combat, but a connected
+240 m. Tanks in action can still deny every candidate during combat, but a connected
 waiter cannot remain blocked across the next Battle's fresh layout.
 
 ## Match UI

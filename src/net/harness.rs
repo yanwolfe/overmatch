@@ -716,21 +716,19 @@ pub(crate) struct RunUp<'w> {
 }
 
 impl RunUp<'_> {
-    /// How far a hull runs from `origin` along flat unit `heading` before it can touch a construction,
-    /// m: to the first one's bounds, grown by the lineup's contact radius. Infinite where the line
+    /// How far a hull runs from `origin` along flat unit `heading` before it can touch a construction or
+    /// a pond, m: to the first footprint, grown by the lineup's contact radius. Infinite where the line
     /// meets none.
     fn metres(&self, origin: Vec3, heading: Vec3) -> f32 {
         let radius = self.lineup.contact_radius();
+        let way = Dir2::new(heading.xz()).expect("a line's heading is flat and of unit length");
+        let line = bevy::shape::RayCast2d::new(origin.xz(), way, f32::INFINITY);
         (self.standing.0.iter())
-            .filter_map(|bounds| {
-                let turn = bounds.rotation.inverse();
-                let from = turn * (origin - bounds.translation);
-                let way = Dir2::new((turn * heading).xz()).expect(
-                    "a construction stands upright, so a flat heading stays flat in its frame",
-                );
-                bevy::shape::RayCast2d::new(from.xz(), way, f32::INFINITY).aabb_intersection_at(
-                    &bevy::shape::Aabb2d::new(Vec2::ZERO, bounds.scale.xz() / 2.0 + radius),
-                )
+            .filter_map(|footprint| {
+                line.aabb_intersection_at(&bevy::shape::Aabb2d::new(
+                    footprint.center(),
+                    footprint.half_size() + radius,
+                ))
             })
             .fold(f32::INFINITY, f32::min)
     }
@@ -2240,35 +2238,29 @@ mod tests {
         }
     }
 
-    /// THE RUN-UP ENDS WHERE A HULL CAN FIRST TOUCH A CONSTRUCTION: at the bounds of the nearest one its
-    /// line meets, a contact radius short of them, whatever way the construction is turned; one beside the
-    /// line or behind the hull ends nothing. A mutant that reads the bounds in the world's axes, takes
-    /// the last construction or counts one behind the hull holds the line into the contact or not at all.
+    /// THE RUN-UP ENDS WHERE A HULL CAN FIRST TOUCH A CONSTRUCTION: at the nearest footprint its line
+    /// meets, a contact radius short of it; one beside the line or behind the hull ends nothing. A mutant
+    /// that takes the last footprint or counts one behind the hull holds the line into the contact or not
+    /// at all.
     #[test]
     fn the_run_up_ends_a_contact_radius_short_of_the_first_construction_on_the_line() {
         use bevy::ecs::system::RunSystemOnce;
-        use bevy::prelude::{Transform, World};
+        use bevy::prelude::{Rect, World};
         let lineup = Lineup::of_every_shipped_kind();
         let radius = lineup.contact_radius();
-        // Fixture: a house 4 m wide and 10 m long, its length along the line once turned, 60 m on.
-        let house = |x: f32, z: f32, turn: f32| Transform {
-            translation: Vec3::new(x, 0.0, z),
-            rotation: Quat::from_rotation_y(turn),
-            scale: Vec3::new(4.0, 5.0, 10.0),
-        };
-        let quarter = std::f32::consts::FRAC_PI_2;
+        // Fixture: a house 4 m wide and 10 m long along the line.
+        let house = |x: f32, z: f32| Rect::from_center_size(Vec2::new(x, z), Vec2::new(4.0, 10.0));
         let mut world = World::new();
         world.insert_resource(lineup);
         for (standing, expected) in [
             (vec![], f32::INFINITY),
-            (vec![house(0.0, -60.0, 0.0)], 60.0 - 5.0 - radius),
-            (vec![house(0.0, -60.0, quarter)], 60.0 - 2.0 - radius),
+            (vec![house(0.0, -60.0)], 60.0 - 5.0 - radius),
             (
-                vec![house(0.0, -90.0, 0.0), house(0.0, -60.0, 0.0)],
+                vec![house(0.0, -90.0), house(0.0, -60.0)],
                 60.0 - 5.0 - radius,
             ),
-            (vec![house(2.5 + radius, -60.0, 0.0)], f32::INFINITY),
-            (vec![house(0.0, 60.0, 0.0)], f32::INFINITY),
+            (vec![house(2.5 + radius, -60.0)], f32::INFINITY),
+            (vec![house(0.0, 60.0)], f32::INFINITY),
         ] {
             world.insert_resource(crate::world::SpawnObstacles(standing.clone()));
             let metres = world
@@ -2483,6 +2475,7 @@ mod tests {
                 .world_mut()
                 .spawn((
                     crate::tank::Tank,
+                    crate::CombatantId(1),
                     TankCommand::default(),
                     ParsedTankCommand::hold(),
                     avian3d::prelude::LinearVelocity::ZERO,

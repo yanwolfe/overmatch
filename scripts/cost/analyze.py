@@ -37,7 +37,7 @@ import sys
 from pathlib import Path
 
 # The numbers every tick row carries (src/cost.rs, `write_tick`).
-TICK_FIELDS = ("us", "mus", "np", "ne", "nt", "mc")
+TICK_FIELDS = ("us", "mus", "np", "ne", "nt", "npt", "mc")
 
 
 class Refused(Exception):
@@ -149,6 +149,7 @@ def summarize(label, path):
 def print_block(s):
     print(f"\n=== {s['label']}  (role={s['role']}) ===")
     print(f"  ticks {s['n']}  ({s['dur']:.1f} s)   tanks {min(s['nt']):.0f}-{max(s['nt']):.0f}"
+          f" + {min(s['npt']):.0f}-{max(s['npt']):.0f} parted"
           f"   entities {min(s['ne']):.0f}-{max(s['ne']):.0f}   march re-runs(mc>1): "
           f"{sum(1 for m in s['mc'] if m > 1)}")
     print(f"  projectiles alive/tick: mean {mean(s['np']):.2f}  p50 {pct(s['np'],50):.0f}"

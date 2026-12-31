@@ -38,7 +38,7 @@ from online_cost import (  # noqa: E402
 # The shape src/net/server_stats.rs prints (`stats_line`), keys in its order.
 STATS = (
     'server_stats {"budget_us":15625,"clients":1,"cpu_pct":11.2,"entities":812,"overruns":0,'
-    '"period_s":1.0,"projectiles":3,"rss_mb":null,"tanks":3,"tick_hz":64.0,'
+    '"period_s":1.0,"projectiles":3,"rss_mb":null,"tanks":3,"parted_tanks":0,"tick_hz":64.0,'
     '"tick_us":{"max":900,"p50":210,"p95":480,"p99":700,"total":20000},"ticks":64,'
     '"inputs":[{"link":"9v1","arrival":{"state":"live","silence_ms":0,"gap_ms":null,'
     '"stale_threshold_ms":100,"stale_declarations":1,"stale_arrivals":2}}],'
@@ -153,7 +153,7 @@ class BotsSpawned(unittest.TestCase):
             "INFO server: spawned circling bot 0 tank 12v1 (OVERMATCH_BOT) at (0.0, 1.0, 12.0)",
             "INFO server: spawned circling bot 1 tank 13v1 (OVERMATCH_BOT) at (8.0, 1.0, 12.0)",
             "INFO server: bot 12v1 knocked out; respawning in 5s",
-            "INFO server: respawned bot as 40v1 (was 12v1)",
+            "INFO server: respawned bot as 40v1 (parted from 12v1)",
             "INFO server: spawned tank 9v1 for client 77 — owner interpolates",
         ]
         self.assertEqual(bots_spawned(lines), 2)
@@ -181,7 +181,7 @@ def debris_line(tick_p50: float, live: int) -> str:
     # The shape src/net/server_stats.rs prints with the debris stress lever armed (`stats_line`).
     return (
         'server_stats {"budget_us":15625,"clients":0,"cpu_pct":40.0,"entities":4000,"overruns":0,'
-        '"period_s":1.0,"projectiles":0,"rss_mb":90.0,"tanks":30,"tick_hz":64.0,'
+        '"period_s":1.0,"projectiles":0,"rss_mb":90.0,"tanks":30,"parted_tanks":0,"tick_hz":64.0,'
         f'"tick_us":{{"max":3000,"p50":{tick_p50},"p95":2500}},"ticks":64,'
         '"physics_us":{"max":900,"p50":400,"p95":700},"send_us":{"max":300,"p50":100,"p95":200},'
         f'"debris":{{"live":{live},"sleeping":120,"breaches":4,"released":{40 * live}}},'

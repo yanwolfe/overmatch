@@ -82,12 +82,54 @@ pub struct TerrainMap {
     pub blocks: Vec<Transform>,
 }
 
-/// What stands on the map without being terrain: each construction's bounds in the [`TerrainMap`]
-/// block encoding (a unit cube posed and scaled; `crate::construction::footprint`). Never part of the
-/// track field: belts read its colliders. Spawn avoidance refuses a spawn inside one exactly as inside
-/// a standing block (`net::server`).
+/// What stands on the map, as the ground spawn avoidance keeps a new tank off (`net::server`): the
+/// footprint of each terrain block and each construction (`crate::construction::footprint`) that
+/// stands on it, and the water of its ponds (`crate::ponds::footprints`). [`spawn_environment`] makes
+/// them as it builds the map, and nothing changes them after: a construction that comes down keeps its ground, and the next Battle stands it up there
+/// again.
 #[derive(Resource, Default)]
-pub struct SpawnObstacles(pub Vec<Transform>);
+pub struct SpawnObstacles(pub Vec<Rect>);
+
+impl SpawnObstacles {
+    /// Those of `blocks`, in the [`TerrainMap`] encoding, that stand on the ground of `height`, y = 0
+    /// without one.
+    pub(crate) fn standing<'a>(
+        blocks: impl IntoIterator<Item = &'a Transform>,
+        height: Option<&crate::terrain_grid::HeightGrid>,
+    ) -> Self {
+        Self(
+            (blocks.into_iter())
+                .filter_map(|block| block_footprint(block, height))
+                .collect(),
+        )
+    }
+}
+
+/// The XZ footprint of a terrain block that stands on the map, or `None` for a block that IS ground
+/// rather than something standing on it.
+///
+/// That distinction is the vertical test, taken against the block's OWN ground — the surface under
+/// its centre, where `scatter` projected it — so the margin is the construction's own height. A block
+/// whose top does not clear that surface is drivable ground (the flat-slab world's 1500 m ground
+/// block, a buried course slab) and denies nothing. Against the CANDIDATE's ground the margin
+/// would instead be the roof's clearance over `spawn_pos`'s max-over-footprint sample, which the
+/// shipped map cuts to 0.08 m on one house.
+///
+/// The footprint is the [`crate::track::oracle::TerrainBlock`] encoding the analytic track field is
+/// built from (`track::terrain::build_track_field`) — the unit cube posed by the Transform — taken
+/// as its world AABB: exact for an axis-aligned block, conservative for a yawed one.
+pub(crate) fn block_footprint(
+    block: &Transform,
+    height: Option<&crate::terrain_grid::HeightGrid>,
+) -> Option<Rect> {
+    let (min, max) =
+        crate::track::oracle::TerrainBlock::new(block.translation, block.rotation, block.scale)
+            .world_aabb();
+    let ground = height.map_or(0.0, |grid| {
+        grid.height_at(block.translation.x, block.translation.z)
+    });
+    (max.y > ground).then(|| Rect::from_corners(Vec2::new(min.x, min.z), Vec2::new(max.x, max.z)))
+}
 
 /// Side length of the (square) ground plane, in metres — the flat fixture world's extent
 /// (`terrain_grid::FIXTURE_EXTENT`), which is what the spawn map's UV mapping and the authority's
@@ -446,11 +488,15 @@ pub(crate) fn spawn_environment(
                 ),
             );
         }
+        let mut standing = SpawnObstacles::standing(blocks.iter().chain(&obstacles), Some(&grid));
+        if (ground_field.as_deref()).is_some_and(crate::ground_field::GroundField::is_the_maps) {
+            standing.0.extend(crate::ponds::footprints(&grid));
+        }
+        commands.insert_resource(standing);
         commands.insert_resource(TerrainMap {
             revision: 0,
             blocks,
         });
-        commands.insert_resource(SpawnObstacles(obstacles));
         return;
     }
 
@@ -475,12 +521,12 @@ pub(crate) fn spawn_environment(
     let ramp_mat = materials.add(Color::srgb(0.45, 0.38, 0.28));
     let bump_mat = materials.add(Color::srgb(0.40, 0.33, 0.24));
     spawn_test_course(&mut commands, &mut blocks, &cube, &ramp_mat, &bump_mat);
+    // The course stands no constructions: every block is terrain.
+    commands.insert_resource(SpawnObstacles::standing(&blocks, None));
     commands.insert_resource(TerrainMap {
         revision: 0,
         blocks,
     });
-    // The course stands no constructions: every block is terrain.
-    commands.insert_resource(SpawnObstacles::default());
 }
 
 /// Spawn a static, unit-cube collision block scaled/posed by `transform` (the Avian idiom: a
@@ -732,6 +778,52 @@ mod tests {
                 usize::from(windowed),
             );
         }
+    }
+
+    /// Spawn avoidance (`net::server`) relies on it: whatever the map stands up, a graybox block or a
+    /// construction, is an obstacle where it stands, and a test course's blocks are. A world that left
+    /// them out would build a tank into a house.
+    #[test]
+    fn whatever_the_map_stands_up_is_an_obstacle_to_a_spawn() {
+        let build = |world: fn(&mut App)| {
+            let mut app = crate::headless_test::headless_shell();
+            world(&mut app);
+            app.add_plugins(plugin);
+            crate::headless_test::finish_plugins(&mut app);
+            app.world_mut().run_schedule(Startup);
+            app
+        };
+        let map = build(|app| {
+            let manifest = crate::map::tests::construction_fixture_manifest();
+            let flat =
+                crate::terrain_grid::HeightGrid::new(vec![0.0; 81].into(), 9, manifest.extent);
+            app.insert_resource(manifest).insert_resource(flat);
+        });
+        let obstacles = &map.world().resource::<SpawnObstacles>().0;
+        let instances = &map.world().resource::<crate::map::MapManifest>().instances;
+        assert_eq!(obstacles.len(), instances.len());
+        for instance in instances {
+            let at = instance.pose.xz();
+            assert!(
+                obstacles.iter().any(|footprint| footprint.contains(at)),
+                "{} stands at {at}",
+                instance.id
+            );
+        }
+        let course = build(|app| {
+            app.insert_resource(crate::terrain_grid::ForceFlatWorld);
+        });
+        let obstacles = &course.world().resource::<SpawnObstacles>().0;
+        assert!(
+            !obstacles.is_empty(),
+            "the course's blocks stand on its slab"
+        );
+        assert!(
+            obstacles
+                .iter()
+                .all(|footprint| footprint.size().max_element() < GROUND_SIZE),
+            "the slab is the ground itself"
+        );
     }
 
     /// The production world installer with a component-only Window and no winit or GPU, after

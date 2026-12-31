@@ -137,12 +137,39 @@ impl Livery {
 /// digits is the form `tank_surface::coat` draws.
 const NUMBERS: std::ops::Range<u64> = 100..1000;
 
-/// The number a combatant's tank wears in every life.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The number painted on a tank's turret, by whoever spawns it for a combatant. It is the tank's from
+/// then on, whoever has it. A tank without one, the Garage's, shows none.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[component(immutable)]
+#[serde(try_from = "u16")]
 pub(crate) struct TurretNumber(u16);
 
+/// A peer sent a number no turret is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoTurretNumber(u16);
+
+impl std::fmt::Display for NoTurretNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} is no turret number", self.0)
+    }
+}
+
+impl std::error::Error for NoTurretNumber {}
+
+impl TryFrom<u16> for TurretNumber {
+    type Error = NoTurretNumber;
+
+    fn try_from(number: u16) -> Result<Self, NoTurretNumber> {
+        if NUMBERS.contains(&u64::from(number)) {
+            Ok(Self(number))
+        } else {
+            Err(NoTurretNumber(number))
+        }
+    }
+}
+
 impl TurretNumber {
-    /// Tanks that join one after another do not count up.
+    /// The number of a combatant's tank in every life. Tanks that join one after another do not count up.
     pub(crate) fn of(combatant: crate::CombatantId) -> Self {
         const COUNT: u64 = NUMBERS.end - NUMBERS.start;
         // Resolution: the golden section of `COUNT`, by which numbers given in turn lie far apart. It
@@ -451,6 +478,17 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(TurretNumber(407).digits(), [4, 0, 7]);
+    }
+
+    /// A NUMBER OFF THE WIRE HAS THREE DIGITS: the shader draws three cells, and a fourth digit would
+    /// index past the hand's ten. A mutant that takes the bare integer lets the others in.
+    #[test]
+    fn a_number_that_is_not_three_digits_is_unreadable() {
+        for (sent, reads) in [(99, false), (100, true), (999, true), (1000, false)] {
+            let bytes = postcard::to_allocvec(&TurretNumber(sent)).unwrap();
+            let read = postcard::from_bytes(&bytes).ok();
+            assert_eq!(read, reads.then_some(TurretNumber(sent)));
+        }
     }
 
     /// EVERY NUMBER STAYS IN THE PLACE ITS LIVERY WAS CHECKED FOR. A view file is held against

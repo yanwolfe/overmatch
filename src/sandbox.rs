@@ -52,6 +52,7 @@ use crate::battle_mode::Lineup;
 use crate::command::Bindings;
 use crate::damage::{self, CookedOff, Dead, KnockoutHit, LaunchedTurret, TankKnockedOut, VolumeOf};
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRaySubject};
+use crate::kind::livery::TurretNumber;
 use crate::kind::{Kind, Kinds};
 use crate::settings::{PenCamCorner, Settings};
 use crate::tank::shell_load::ShellLoad;
@@ -540,6 +541,7 @@ fn spawn_target(
             RigidBody::Static,
             RANGE_TARGET,
             CombatantLife(life.0),
+            TurretNumber::of(RANGE_TARGET),
         ),
     );
     commands.remove_resource::<PendingTarget>();

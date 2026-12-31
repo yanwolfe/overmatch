@@ -1,9 +1,9 @@
 //! Net-client death overlay and respawn request.
 //!
-//! Life state comes from public `NetTankStatus`; private crew state must not drive an observer's UI.
+//! Life state comes from the public [`TankKnockedOut`]; private crew state must not drive an observer's UI.
 //! The respawn's opening comes from the server's replicated `score::Scoreboard`: the overlay
 //! counts down to it and the key is inert before it.
-//! Owner-private `RespawnState` names waiting/refusal independently of that opening.
+//! Owner-private `RespawnState` tells of a respawn asked for that waits for its place.
 
 use bevy::ecs::query::QuerySingleError;
 use bevy::ecs::schedule::ScheduleConfigs;
@@ -11,7 +11,7 @@ use bevy::ecs::system::{ScheduleSystem, SystemParam};
 use bevy::prelude::*;
 
 use super::battle::BattleState;
-use super::disclosure::{RespawnState, SpawnPickRefusal};
+use super::disclosure::RespawnState;
 use super::score::{Opening, Scoreboard};
 use super::view_clock::ViewClock;
 use crate::command::TankCommand;
@@ -32,16 +32,15 @@ const RESPAWN_KEY: KeyCode = KeyCode::KeyR;
 enum DeathScreenNode {
     /// Dead with no outstanding request; the respawn opens in `opens_in_s` whole seconds, `None`
     /// once the key may be pressed ([`OwnRespawn::seconds_left`]).
-    Died {
-        opens_in_s: Option<u32>,
-        pick_refusal: Option<SpawnPickRefusal>,
-    },
-    /// Request sent; wait for authoritative admission, a live replacement, or the retry deadline.
+    Died { opens_in_s: Option<u32> },
+    /// Request sent; wait for authoritative admission, the next tank, or the retry deadline.
     Respawning,
-    WaitingForSpace {
-        pick_refusal: Option<SpawnPickRefusal>,
-    },
+    /// Admitted, and waiting while tanks in action are nearer every spawn point than the mode allows.
+    WaitingForDistance,
 }
+
+/// The title of that wait, on the death screen and its status line.
+const WAITING_FOR_DISTANCE: &str = "WAITING FOR SPAWN DISTANCE";
 
 /// The own knocked-out life's respawn opening, as the replicated scoreboard names it.
 #[derive(SystemParam)]
@@ -69,8 +68,8 @@ impl OwnRespawn<'_, '_> {
         }
     }
 
-    /// The replicated phase closes respawn outside combat, even while the old tank's despawn is
-    /// still in flight. Without a Battle yet (or in an isolated death-view fixture), the authority
+    /// The replicated phase closes respawn outside combat, even while the Battle's tanks still
+    /// despawn. Without a Battle yet (or in an isolated death-view fixture), the authority
     /// still decides a request against the life; absence cannot invent a phase.
     fn between_combats(&self) -> bool {
         match self.battles.single() {
@@ -119,14 +118,13 @@ impl OwnRespawn<'_, '_> {
 }
 
 /// Resolution: bound the unacknowledged request wait so a dropped input can be retried.
-/// An authoritative placement wait takes over without a timeout; a pick refusal alone does not
-/// acknowledge the respawn request.
+/// An authoritative placement wait takes over without a timeout.
 const RESPAWN_TIMEOUT_SECS: f64 = 5.0;
 
-/// In-flight request state. The overlay remains visible through the dead-to-replacement gap.
+/// In-flight request state. The overlay remains visible until the next tank arrives.
 #[derive(Resource, Default)]
 struct AwaitingRespawn {
-    /// True while the request awaits authoritative admission or a replacement.
+    /// True while the request awaits authoritative admission or the next tank.
     active: bool,
     /// Wall-clock deadline (`Time::elapsed_secs_f64`) past which an unfulfilled request reverts to
     /// `Died`. Meaningful only while `active`.
@@ -221,13 +219,10 @@ fn toggle_death_screen(
         Some(DeathScreenNode::Respawning)
     } else if !dead_own.is_empty() && !gate.is_some_and(|gate| gate.holds_death_screen) {
         Some(if server_state.waiting {
-            DeathScreenNode::WaitingForSpace {
-                pick_refusal: server_state.pick_refusal,
-            }
+            DeathScreenNode::WaitingForDistance
         } else {
             DeathScreenNode::Died {
                 opens_in_s: opening.seconds_left(),
-                pick_refusal: server_state.pick_refusal,
             }
         })
     } else {
@@ -296,17 +291,10 @@ fn request_respawn(
     }
     for mut command in &mut dead_own {
         command.respawn = true;
-        // The game's damage-model view: keep the wait through the old tank's despawn gap;
-        // a missing authority answer expires at the retry deadline.
+        // The game's damage-model view: keep the wait through the gap between the old tank and the
+        // next; a missing authority answer expires at the retry deadline.
         awaiting.active = true;
         awaiting.deadline = time.elapsed_secs_f64() + RESPAWN_TIMEOUT_SECS;
-    }
-}
-
-fn refusal_reason(reason: SpawnPickRefusal) -> &'static str {
-    match reason {
-        SpawnPickRefusal::NonFinite => "invalid map coordinates",
-        SpawnPickRefusal::NoClearGround => "no clear ground near this point",
     }
 }
 
@@ -318,35 +306,14 @@ fn refusal_reason(reason: SpawnPickRefusal) -> &'static str {
 /// hides it with the death screen. The state enum doubles as the node's marker + despawn handle.
 fn spawn_death_screen(commands: &mut Commands, state: DeathScreenNode, font: &Handle<Font>) {
     let text = match state {
+        DeathScreenNode::Died { opens_in_s: None } => "YOU DIED\npress R to respawn".to_owned(),
         DeathScreenNode::Died {
-            opens_in_s,
-            pick_refusal,
-        } => {
-            let mut text = match opens_in_s {
-                None => "YOU DIED\npress R to respawn".to_owned(),
-                Some(seconds) => format!("YOU DIED\nrespawn in {seconds} s"),
-            };
-            if let Some(reason) = pick_refusal {
-                text.push_str(&format!(
-                    "\n{}; previous spawn choice kept\npress M to re-pick",
-                    refusal_reason(reason)
-                ));
-            }
-            text
-        }
+            opens_in_s: Some(seconds),
+        } => format!("YOU DIED\nrespawn in {seconds} s"),
         DeathScreenNode::Respawning => "RESPAWNING…".to_owned(),
-        DeathScreenNode::WaitingForSpace { pick_refusal } => {
-            let mut text =
-                "WAITING FOR SPAWN SPACE\nrespawn is automatic when clear\npress M to re-pick"
-                    .to_owned();
-            if let Some(reason) = pick_refusal {
-                text.push_str(&format!(
-                    "\n{}; previous spawn choice kept",
-                    refusal_reason(reason)
-                ));
-            }
-            text
-        }
+        DeathScreenNode::WaitingForDistance => format!(
+            "{WAITING_FOR_DISTANCE}\ntanks in action too close to every spawn point\nrespawn is automatic; press M to pick a place"
+        ),
     };
     // Two markers: the stateful `DeathScreenNode` enum (text form + despawn handle) and the shared
     // `OverlayNode(Death)`, which stamps the one-scrim `GlobalZIndex` via its hook and hands the full
@@ -367,7 +334,7 @@ fn spawn_death_screen(commands: &mut Commands, state: DeathScreenNode, font: &Ha
     commands.entity(screen).with_child(overlay::death_tint());
 }
 
-/// One no-scrim status line carries admission through the map/menu, and refusal while alive.
+/// One no-scrim status line carries admission through the map/menu.
 /// Death's z-layer keeps it above those backdrops; the connect screen still covers it.
 #[derive(Component)]
 struct DeathStatusLine;
@@ -439,7 +406,7 @@ fn spawn_death_status_line(mut commands: Commands, fonts: Res<UiFonts>) {
 }
 
 /// The no-scrim status line also carries owner-private admission while a map/menu hides the death
-/// screen, or a living player has just picked an invalid point. Its action follows the top overlay.
+/// screen. Its action follows the top overlay.
 fn apply_death_status_line(
     overlays: Res<Overlays>,
     opening: OwnRespawn,
@@ -450,27 +417,21 @@ fn apply_death_status_line(
     let message =
         if opening.between_combats() || overlay::draws_scrim(&overlays, Overlay::ConnectStatus) {
             None
-        } else if !state.waiting && state.pick_refusal.is_none() {
+        } else if !state.waiting {
             overlay::death_status_line(&overlays).then(|| "DEAD — respawn on menu close".to_owned())
         } else if overlay::draws_scrim(&overlays, Overlay::Death) {
             None // The full death screen already names the admission and action.
         } else {
             let action = if overlay::draws_scrim(&overlays, Overlay::SpawnMap) {
-                "click map to re-pick"
+                "click map to pick a place"
             } else if overlay::draws_scrim(&overlays, Overlay::Menu) {
-                "close menu, then M to re-pick"
+                "close menu, then M to pick a place"
             } else {
-                "press M to re-pick"
+                "press M to pick a place"
             };
-            let refusal = state
-                .pick_refusal
-                .map(|reason| format!("{}; previous spawn choice kept; ", refusal_reason(reason)))
-                .unwrap_or_default();
-            Some(if state.waiting {
-                format!("WAITING FOR SPAWN SPACE — {refusal}automatic when clear; {action}")
-            } else {
-                format!("SPAWN PICK REFUSED — {refusal}{action}")
-            })
+            Some(format!(
+                "{WAITING_FOR_DISTANCE} — tanks in action too close; respawn is automatic; {action}"
+            ))
         };
     let mut visibility = match status.single_mut() {
         Ok(status) => status,
@@ -552,9 +513,7 @@ mod tests {
                 let own = world
                     .spawn((
                         Controlled,
-                        TankKnockedOut {
-                            reason: crate::damage::KnockoutReason::CrewLoss,
-                        },
+                        TankKnockedOut::crew_loss(),
                         TankCommand::default(),
                         who,
                         life,
@@ -608,9 +567,7 @@ mod tests {
         let own = world
             .spawn((
                 Controlled,
-                TankKnockedOut {
-                    reason: crate::damage::KnockoutReason::CrewLoss,
-                },
+                TankKnockedOut::crew_loss(),
                 TankCommand::default(),
             ))
             .id();
@@ -630,82 +587,72 @@ mod tests {
     #[test]
     fn authoritative_respawn_admission_outlives_the_request_timeout() {
         use bevy::ecs::system::RunSystemOnce;
-        for pick_refusal in [None, Some(SpawnPickRefusal::NoClearGround)] {
-            let state = RespawnState {
-                waiting: true,
-                pick_refusal,
-            };
-            let node = DeathScreenNode::WaitingForSpace { pick_refusal };
-            let mut world = World::new();
-            let mut time = Time::<()>::default();
-            time.advance_by(std::time::Duration::from_secs_f64(
-                RESPAWN_TIMEOUT_SECS * 2.0,
-            )); // Fixture past the local deadline.
-            world.insert_resource(time);
-            world.insert_resource(Time::<Fixed>::from_duration(
-                crate::sim_tick::SIM_STEP.timestep,
-            ));
-            world.insert_resource(ButtonInput::<KeyCode>::default());
-            world.insert_resource(Overlays::default());
-            world.resource_mut::<Overlays>().declare_in_match(true);
-            world.insert_resource(UiFonts {
-                hud: Handle::default(),
-                body: Handle::default(),
-            });
-            world.insert_resource(awaiting(true, RESPAWN_TIMEOUT_SECS));
-            let own = world
-                .spawn((
-                    Controlled,
-                    TankKnockedOut {
-                        reason: crate::damage::KnockoutReason::CrewLoss,
-                    },
-                    TankCommand::default(),
-                    state,
-                ))
-                .id();
-            world.run_system_once(toggle_death_screen).unwrap();
-            assert_eq!(
-                *world.query::<&DeathScreenNode>().single(&world).unwrap(),
-                node
+        let mut world = World::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f64(
+            RESPAWN_TIMEOUT_SECS * 2.0,
+        )); // Fixture past the local deadline.
+        world.insert_resource(time);
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(Overlays::default());
+        world.resource_mut::<Overlays>().declare_in_match(true);
+        world.insert_resource(UiFonts {
+            hud: Handle::default(),
+            body: Handle::default(),
+        });
+        world.insert_resource(awaiting(true, RESPAWN_TIMEOUT_SECS));
+        let own = world
+            .spawn((
+                Controlled,
+                TankKnockedOut::crew_loss(),
+                TankCommand::default(),
+                RespawnState { waiting: true },
+            ))
+            .id();
+        world.run_system_once(toggle_death_screen).unwrap();
+        assert_eq!(
+            *world.query::<&DeathScreenNode>().single(&world).unwrap(),
+            DeathScreenNode::WaitingForDistance
+        );
+        assert!(
+            !world.resource::<AwaitingRespawn>().active,
+            "the authority replaces the local timeout"
+        );
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(RESPAWN_KEY);
+        world.run_system_once(request_respawn).unwrap();
+        assert!(!world.get::<TankCommand>(own).unwrap().respawn);
+        assert!(!world.resource::<AwaitingRespawn>().active);
+        world.run_system_once(spawn_death_status_line).unwrap();
+        let line = world
+            .query_filtered::<Entity, With<DeathStatusLine>>()
+            .single(&world)
+            .unwrap();
+        let text = world
+            .query_filtered::<Entity, With<DeathStatusText>>()
+            .single(&world)
+            .unwrap();
+        for top in [Overlay::Menu, Overlay::SpawnMap] {
+            for overlay in [Overlay::Menu, Overlay::SpawnMap] {
+                world
+                    .resource_mut::<Overlays>()
+                    .declare(overlay, overlay == top);
+            }
+            world.run_system_once(apply_death_status_line).unwrap();
+            assert_eq!(world.get::<Visibility>(line), Some(&Visibility::Visible));
+            let message = &world.get::<Text>(text).unwrap().0;
+            assert!(
+                message.contains(WAITING_FOR_DISTANCE) && message.contains("automatic"),
+                "a hidden death screen must explain the automatic respawn: {message}"
             );
             assert!(
-                !world.resource::<AwaitingRespawn>().active,
-                "the authority replaces the local timeout"
+                message.contains("pick a place"),
+                "the status supplies the way out"
             );
-            world
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(RESPAWN_KEY);
-            world.run_system_once(request_respawn).unwrap();
-            assert!(!world.get::<TankCommand>(own).unwrap().respawn);
-            assert!(!world.resource::<AwaitingRespawn>().active);
-            world.run_system_once(spawn_death_status_line).unwrap();
-            let line = world
-                .query_filtered::<Entity, With<DeathStatusLine>>()
-                .single(&world)
-                .unwrap();
-            let text = world
-                .query_filtered::<Entity, With<DeathStatusText>>()
-                .single(&world)
-                .unwrap();
-            for top in [Overlay::Menu, Overlay::SpawnMap] {
-                for overlay in [Overlay::Menu, Overlay::SpawnMap] {
-                    world
-                        .resource_mut::<Overlays>()
-                        .declare(overlay, overlay == top);
-                }
-                world.run_system_once(apply_death_status_line).unwrap();
-                assert_eq!(world.get::<Visibility>(line), Some(&Visibility::Visible));
-                let message = &world.get::<Text>(text).unwrap().0;
-                assert!(
-                    message.contains("WAITING FOR SPAWN SPACE")
-                        && message.contains("automatic when clear"),
-                    "a hidden death screen must explain the automatic respawn: {message}"
-                );
-                assert!(
-                    message.contains("re-pick"),
-                    "the status supplies the way out"
-                );
-            }
         }
     }
 
@@ -713,53 +660,42 @@ mod tests {
     #[test]
     fn pending_request_refuses_another_edge_without_extending_its_deadline() {
         use bevy::ecs::system::RunSystemOnce;
-        for pick_refusal in [
-            None,
-            Some(SpawnPickRefusal::NonFinite),
-            Some(SpawnPickRefusal::NoClearGround),
-        ] {
-            let mut world = World::new();
-            world.insert_resource(Time::<()>::default());
-            world.insert_resource(Time::<Fixed>::from_duration(
-                crate::sim_tick::SIM_STEP.timestep,
-            ));
-            world.insert_resource(ButtonInput::<KeyCode>::default());
-            world.insert_resource(Overlays::default());
-            world.resource_mut::<Overlays>().declare_in_match(true);
-            world.insert_resource(AwaitingRespawn::default());
-            let own = world
-                .spawn((
-                    Controlled,
-                    TankKnockedOut {
-                        reason: crate::damage::KnockoutReason::CrewLoss,
-                    },
-                    TankCommand::default(),
-                    RespawnState {
-                        waiting: false,
-                        pick_refusal,
-                    },
-                ))
-                .id();
-            world
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(RESPAWN_KEY);
-            world.run_system_once(request_respawn).unwrap();
-            assert!(world.get::<TankCommand>(own).unwrap().respawn);
-            let deadline = world.resource::<AwaitingRespawn>().deadline;
-            world.get_mut::<TankCommand>(own).unwrap().respawn = false;
-            world
-                .resource_mut::<Time>()
-                .advance_by(std::time::Duration::from_secs_f64(
-                    RESPAWN_TIMEOUT_SECS / 2.0,
-                )); // Fixture within the retry horizon.
-            world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
-            world
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(RESPAWN_KEY);
-            world.run_system_once(request_respawn).unwrap();
-            assert!(!world.get::<TankCommand>(own).unwrap().respawn);
-            assert_eq!(world.resource::<AwaitingRespawn>().deadline, deadline);
-        }
+        let mut world = World::new();
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(Overlays::default());
+        world.resource_mut::<Overlays>().declare_in_match(true);
+        world.insert_resource(AwaitingRespawn::default());
+        let own = world
+            .spawn((
+                Controlled,
+                TankKnockedOut::crew_loss(),
+                TankCommand::default(),
+                RespawnState::default(),
+            ))
+            .id();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(RESPAWN_KEY);
+        world.run_system_once(request_respawn).unwrap();
+        assert!(world.get::<TankCommand>(own).unwrap().respawn);
+        let deadline = world.resource::<AwaitingRespawn>().deadline;
+        world.get_mut::<TankCommand>(own).unwrap().respawn = false;
+        world
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f64(
+                RESPAWN_TIMEOUT_SECS / 2.0,
+            )); // Fixture within the retry horizon.
+        world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(RESPAWN_KEY);
+        world.run_system_once(request_respawn).unwrap();
+        assert!(!world.get::<TankCommand>(own).unwrap().respawn);
+        assert_eq!(world.resource::<AwaitingRespawn>().deadline, deadline);
     }
 
     fn awaiting(active: bool, deadline: f64) -> AwaitingRespawn {

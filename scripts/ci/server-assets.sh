@@ -19,6 +19,9 @@
 #                                    content digest; `map::load` panics without it
 #   maps/*/surface.ron               crate::terrain_surface::read, the ground type each painted layer
 #                                    is, and the content digest; both panic without it
+#   maps/*/ponds.ron                 crate::ponds::footprints, the water no new tank stands in
+#                                    (world::spawn_environment), and the content digest; both panic
+#                                    without it
 #   maps/*/skies.ron                 crate::sky::listed::read, the names a Battle's sky is picked from,
 #                                    and the content digest; both panic without it
 #   constructions/**/*.construction.ron

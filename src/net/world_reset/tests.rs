@@ -30,7 +30,10 @@ fn build_scene(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
         revision: 0,
         blocks: Vec::new(),
     });
-    commands.insert_resource(crate::world::SpawnObstacles(obstacles));
+    commands.insert_resource(crate::world::SpawnObstacles::standing(
+        &obstacles,
+        Some(&grid),
+    ));
     commands.insert_resource(grid);
 }
 

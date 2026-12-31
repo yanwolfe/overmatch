@@ -70,7 +70,7 @@ const BOUNDARY_FILE: &str = "boundary.ron";
 
 /// Map asset ownership (best practice): root files are authored inputs both binaries read,
 /// belonging in the content digest and server pack. `view/` holds authored client-only
-/// data; `derived/` holds generated client products (the UI map image, the roads' ruts, the ponds, how
+/// data; `derived/` holds generated client products (the UI map image, the roads' ruts, how
 /// much each ground covers, the ground's texture arrays [`crate::terrain_blend::PackMap`]). Neither client
 /// folder enters the digest or server pack. See `.agents/docs/design/map-surroundings.md`.
 const DERIVED_DIR: &str = "derived";
@@ -628,6 +628,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
     let constructions = ConstructionLibrary::load(root, construction_assets(&parsed.prototypes));
     let (surface, _) = crate::terrain_surface::read(root);
     let (skies, _) = crate::sky::listed::read(root);
+    let (ponds, _) = crate::ponds::written(root);
     let play_area = PlayArea::checked(&boundary, parsed.extent, &boundary_path);
     parsed.check_play_area(&play_area, &constructions, &path);
     let mut files = vec![
@@ -638,6 +639,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
         masks.as_slice(),
         surface.as_bytes(),
         skies.as_bytes(),
+        ponds.as_bytes(),
     ];
     files.extend(constructions.texts());
     let digest = digest_of(&files);
@@ -1366,6 +1368,7 @@ pub(crate) mod tests {
         let masks = std::fs::read(manifest.dir.join(&manifest.masks)).unwrap();
         let (surface, _) = crate::terrain_surface::read(&root);
         let (skies, _) = crate::sky::listed::read(&root);
+        let (ponds, _) = crate::ponds::written(&root);
         let mut files = vec![
             text.as_bytes(),
             library.as_bytes(),
@@ -1374,6 +1377,7 @@ pub(crate) mod tests {
             masks.as_slice(),
             surface.as_bytes(),
             skies.as_bytes(),
+            ponds.as_bytes(),
         ];
         let assets: std::collections::BTreeSet<_> =
             construction_assets(&manifest.prototypes).collect();
@@ -1440,6 +1444,11 @@ pub(crate) mod tests {
             std::fs::create_dir_all(grounds.parent().unwrap()).unwrap();
             std::fs::copy(crate::ground_types::GroundTypes::shipped_path(), grounds).unwrap();
             std::fs::write(crate::sky::listed::path(&root), r#"["noon", "dusk"]"#).unwrap();
+            std::fs::write(
+                crate::ponds::path(&root),
+                r#"(drawing: "land.toml", ponds: [])"#,
+            )
+            .unwrap();
             image::GrayImage::new(4, 4).save(dir.join("h.png")).unwrap();
             image::RgbImage::new(4, 4).save(dir.join("m.png")).unwrap();
             Self(root)
@@ -1673,10 +1682,10 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// Compatibility must change with the bytes of the boundary, the surface, the list of skies or a mask,
-    /// including edits that still pass admission: a client whose painted mud is another ground would drive
-    /// on a map the server does not have, and one with its skies in another order would stand under another
-    /// than its match. Both consumers use the same snapshot and neither may skip its checks.
+    /// Compatibility must change with the bytes of the boundary, the surface, the list of skies, the ponds or
+    /// a mask, including edits that still pass admission: a client whose painted mud is another ground would
+    /// drive on a map the server does not have, one with its skies in another order would stand under another
+    /// than its match, and one with another pond would see a new tank stand in the water. Both consumers use the same snapshot and neither may skip its checks.
     #[test]
     fn mutations_of_the_maps_root_files_change_the_admitted_digest() {
         let fixture = MapFixture::new();
@@ -1715,6 +1724,15 @@ pub(crate) mod tests {
             "another order of the skies changes the compatibility term"
         );
         std::fs::write(&path, skies).unwrap();
+        let path = crate::ponds::path(root);
+        let ponds = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, ponds.replace("land.toml", "field.toml")).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "another drawing's ponds change the compatibility term"
+        );
+        std::fs::write(&path, ponds).unwrap();
         let masks = map_dir(root).join("m.png");
         let mut image = image::RgbImage::new(4, 4);
         image.put_pixel(0, 0, image::Rgb([1, 0, 0])); // Fixture: a different valid mask sample.

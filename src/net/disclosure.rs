@@ -1,60 +1,53 @@
-//! Server-side combat disclosure policy and the public tank-life summary.
+//! Server-side combat disclosure policy: which facts of a tank only its own player gets.
 
 use bevy::prelude::*;
-use bevy_replicon::prelude::{AppVisibilityExt, AuthorizedClient, VisibilityFilter};
+use bevy_replicon::prelude::{
+    AppVisibilityExt, AuthorizedClient, SingleComponent, VisibilityFilter,
+};
 use serde::{Deserialize, Serialize};
 
-use super::protocol::{NetCrew, NetTank};
-use crate::damage::{KnockoutHit, KnockoutReason, TankKnockedOut};
+use super::protocol::NetCrew;
+use crate::damage::KnockoutHit;
 use crate::tank::{WeaponFuzes, WeaponGate};
 use crate::track::sim::{DriveSignal, TankTransmission};
 
-/// Public, server-authored tank-life fact. Detailed damage and ammunition state stay owner-only.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum NetTankStatus {
-    #[default]
-    Active,
-    KnockedOut,
-    CookedOff,
-}
-
-/// Owner-private admission and independent pick feedback. A refusal keeps the accepted point
-/// and any automatic request; the wire carries meaning, never UI text.
+/// Owner-private: whether the respawn this tank's player asked for waits for its place. The wire
+/// carries meaning, never UI text.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct RespawnState {
     pub waiting: bool,
-    pub pick_refusal: Option<SpawnPickRefusal>,
 }
 
-/// Why an outside map choice was refused; admission and the accepted destination are unaffected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum SpawnPickRefusal {
-    NonFinite,
-    NoClearGround,
+/// Shows [`RespawnState`] to the player it answers, and to nobody else. A filter of its own, which
+/// comes and goes with the state while [`CombatDisclosure`] stays on the tank: replicon panics on a
+/// component removed in the tick its filter hides it from a client that has it, so the two must
+/// leave in one removal.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[component(immutable)]
+pub(super) struct RespawnDisclosure {
+    owner: Entity,
 }
 
-impl NetTankStatus {
-    fn from_knockout(knocked_out: Option<&TankKnockedOut>) -> Self {
-        match knocked_out.map(|knocked_out| knocked_out.reason) {
-            None => Self::Active,
-            Some(KnockoutReason::CrewLoss) => Self::KnockedOut,
-            Some(KnockoutReason::Cookoff) => Self::CookedOff,
-        }
-    }
-
-    fn knockout_reason(self) -> Option<KnockoutReason> {
-        match self {
-            Self::Active => None,
-            Self::KnockedOut => Some(KnockoutReason::CrewLoss),
-            Self::CookedOff => Some(KnockoutReason::Cookoff),
-        }
+impl RespawnDisclosure {
+    pub(super) const fn to(owner: Entity) -> Self {
+        Self { owner }
     }
 }
 
-/// Immutable policy attached at tank spawn. It exposes the replicated internal snapshots
-/// (`NetCrew`, `WeaponGate`, `WeaponFuzes`, `TankTransmission`, `DriveSignal`) and which record
-/// shows its knockout (`KnockoutHit`) only to `owner`; what every client needs of the drivetrain
-/// rides public `EngineRun` and `TrackDrive`.
+impl VisibilityFilter for RespawnDisclosure {
+    type ClientComponent = AuthorizedClient;
+    type Scope = SingleComponent<RespawnState>;
+
+    fn is_visible(&self, client: Entity, authorized: Option<&AuthorizedClient>) -> bool {
+        authorized.is_some() && self.owner == client
+    }
+}
+
+/// Immutable policy attached at tank spawn, and replaced by [`Self::hidden`] when the tank's player
+/// parts from it. It exposes the replicated internal snapshots (`NetCrew`, `WeaponGate`,
+/// `WeaponFuzes`, `TankTransmission`, `DriveSignal`) and which record shows its knockout
+/// (`KnockoutHit`) only to `owner`; what every client needs of the drivetrain rides public
+/// `EngineRun` and `TrackDrive`.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(immutable)]
 pub(super) struct CombatDisclosure {
@@ -79,7 +72,6 @@ impl VisibilityFilter for CombatDisclosure {
         WeaponFuzes,
         TankTransmission,
         DriveSignal,
-        RespawnState,
         KnockoutHit,
     );
 
@@ -88,52 +80,15 @@ impl VisibilityFilter for CombatDisclosure {
     }
 }
 
-/// Registers the authority-only disclosure policy and public status publisher.
-///
-/// Installed with the server's player and bot spawn constructors, which attach both the filter and
-/// public status in the initial replicated bundle.
+/// Registers the authority-only disclosure policies. The server's player and bot spawns attach the
+/// filters in the initial replicated bundle.
 pub(super) fn install_server(app: &mut App) {
-    app.add_visibility_filter::<CombatDisclosure>().add_systems(
-        FixedPostUpdate,
-        publish_net_tank_status.in_set(crate::state::SimPhase::Publish),
-    );
-}
-
-fn publish_net_tank_status(
-    mut tanks: Query<(&mut NetTankStatus, Option<&TankKnockedOut>), With<NetTank>>,
-) {
-    for (mut status, knocked_out) in &mut tanks {
-        status.set_if_neq(NetTankStatus::from_knockout(knocked_out));
-    }
-}
-
-/// Realizes the public life fact without requiring a remote client to receive private internals.
-pub(super) fn apply_net_tank_status(
-    mut tanks: Query<
-        (Entity, &NetTankStatus, Option<&mut TankKnockedOut>),
-        With<lightyear::prelude::client::Remote>,
-    >,
-    mut commands: Commands,
-) {
-    for (tank, status, existing) in &mut tanks {
-        match (status.knockout_reason(), existing) {
-            (Some(reason), None) => {
-                commands.entity(tank).insert(TankKnockedOut { reason });
-            }
-            (Some(reason), Some(mut existing)) if existing.reason != reason => {
-                existing.reason = reason;
-            }
-            (None, Some(_)) => {
-                commands.entity(tank).remove::<TankKnockedOut>();
-            }
-            _ => {}
-        }
-    }
+    app.add_visibility_filter::<CombatDisclosure>()
+        .add_visibility_filter::<RespawnDisclosure>();
 }
 
 #[cfg(test)]
 mod tests {
-    use bevy::ecs::system::RunSystemOnce;
     use bevy_replicon::prelude::VisibilityFilter;
     use lightyear::prelude::client::Remote;
 
@@ -157,7 +112,7 @@ mod tests {
     /// The owner-only scope through replicon's own send path: one tank root replicated to its owner
     /// and to one other client. The owner receives every scoped component; the other client
     /// receives the public crank speed and none of the scoped state. Dropping a component from
-    /// [`CombatDisclosure`]'s `Scope` hands it to the non-owner and fails here. The game's
+    /// either filter's `Scope` hands it to the non-owner and fails here. The game's
     /// damage model includes module repair progress in this owner-only combat snapshot.
     #[test]
     fn scoped_drivetrain_state_reaches_only_the_owner() {
@@ -183,7 +138,7 @@ mod tests {
             .replicate::<KnockoutHit>()
             .replicate::<EngineRun>();
         }
-        server.add_visibility_filter::<CombatDisclosure>();
+        install_server(&mut server);
         for app in [&mut server, &mut owner, &mut other] {
             app.finish();
         }
@@ -217,11 +172,9 @@ mod tests {
             .spawn((
                 Replicated,
                 repair_snapshot.clone(),
-                RespawnState {
-                    waiting: true,
-                    pick_refusal: None,
-                },
+                RespawnState { waiting: true },
                 CombatDisclosure::owner(owner_link),
+                RespawnDisclosure::to(owner_link),
                 transmission,
                 signal,
                 EngineRun::at_rpm(712),
@@ -282,10 +235,7 @@ mod tests {
                 .query::<&RespawnState>()
                 .single(owner.world())
                 .unwrap(),
-            &RespawnState {
-                waiting: true,
-                pick_refusal: None
-            }
+            &RespawnState { waiting: true }
         );
         assert_eq!(
             other
@@ -302,43 +252,5 @@ mod tests {
         };
         assert_eq!(named(&mut owner), [hit], "the owner learns which record");
         assert!(named(&mut other).is_empty(), "nobody else does");
-    }
-
-    #[test]
-    fn public_status_drives_remote_knockout_without_a_crew_snapshot() {
-        let mut world = World::new();
-        let active = world.spawn((Remote, NetTankStatus::Active)).id();
-        let cooked = world.spawn((Remote, NetTankStatus::CookedOff)).id();
-        let revived = world
-            .spawn((
-                Remote,
-                NetTankStatus::Active,
-                TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                },
-            ))
-            .id();
-        let cookoff_upgrade = world
-            .spawn((
-                Remote,
-                NetTankStatus::CookedOff,
-                TankKnockedOut {
-                    reason: KnockoutReason::CrewLoss,
-                },
-            ))
-            .id();
-
-        world.run_system_once(apply_net_tank_status).unwrap();
-
-        assert!(world.get::<TankKnockedOut>(active).is_none());
-        assert_eq!(
-            world.get::<TankKnockedOut>(cooked).unwrap().reason,
-            KnockoutReason::Cookoff,
-        );
-        assert!(world.get::<TankKnockedOut>(revived).is_none());
-        assert_eq!(
-            world.get::<TankKnockedOut>(cookoff_upgrade).unwrap().reason,
-            KnockoutReason::Cookoff,
-        );
     }
 }

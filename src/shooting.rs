@@ -8,7 +8,7 @@
 use std::cell::LazyCell;
 
 use avian3d::prelude::{
-    Collider, CollisionLayers, Forces, Position, ReadRigidBodyForces, Rotation,
+    Collider, CollisionLayers, Forces, Position, ReadRigidBodyForces, RigidBodyColliders, Rotation,
 };
 use bevy::prelude::*;
 
@@ -255,6 +255,7 @@ fn fire(
     mut sims: Query<&mut TankSim>,
     (mut gates, fuzes): (Query<&mut WeaponGate>, Query<&WeaponFuzes>),
     mut bodies: Query<Forces, With<Tank>>,
+    attached: Query<&RigidBodyColliders>,
     proxies: Query<(Entity, &Collider, &CollisionLayers)>,
     parents: Query<&ChildOf>,
     locals: Query<&Transform>,
@@ -347,12 +348,18 @@ fn fire(
         // A client's replica body is `Static` (`net::rig`), with no solver state to read or to push.
         let hull = bodies.get_mut(root.0).ok();
         {
+            let own = attached.get(root.0).expect(
+                "a tank's collision proxies attach to its body in the flush that spawns it",
+            );
             let shapes: Vec<_> = proxies
-                .iter()
+                .iter_many(own)
+                .unwrapped()
                 .filter(|(_, _, layers)| layers.memberships.has_all(crate::Layer::Vehicle))
-                .filter_map(|(entity, shape, _)| {
-                    rig_world_pose(entity, root.0, position.0, rotation.0, &parents, &locals)
-                        .map(|(at, turn)| (at, turn, shape))
+                .map(|(entity, shape, _)| {
+                    let (at, turn) =
+                        rig_world_pose(entity, root.0, position.0, rotation.0, &parents, &locals)
+                            .expect("a body's collider hangs under it, each link with a Transform");
+                    (at, turn, shape)
                 })
                 .collect();
             let birth = outside_source(muzzle_position, bore, -weapon.bore_length, &shapes);
@@ -532,7 +539,7 @@ pub(crate) fn spawn_bot_gate_fixture(world: &mut World, cycle: FireCycle) -> Ent
 
 #[cfg(test)]
 mod tests {
-    use avian3d::prelude::{Collider, CollisionLayers, Position, Rotation};
+    use avian3d::prelude::{Collider, ColliderOf, CollisionLayers, Position, RigidBody, Rotation};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
 
@@ -699,10 +706,13 @@ mod tests {
                     weapons: vec![fuzes],
                 },
                 crate::CombatantId(1),
+                (RigidBody::Dynamic, Transform::default()),
                 Collider::cuboid(2.0, 2.0, 2.0),
                 CollisionLayers::new([crate::Layer::Vehicle], avian3d::prelude::LayerMask::ALL),
             ))
             .id();
+        // Avian's hierarchy plugin attaches a spawned tank's colliders.
+        world.entity_mut(root).insert(ColliderOf { body: root });
         let loader = world.spawn(native_loader(root)).id();
         let muzzle = world
             .spawn((

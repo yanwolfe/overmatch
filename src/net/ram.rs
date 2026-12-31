@@ -32,7 +32,7 @@ use crate::{
     },
     contact_transfer::ContactTransfers,
     cost::{
-        TickSample, Trace, phases,
+        TankCensus, TickSample, Trace, phases,
         stages::{self, NamedCounts, NamedTimes},
     },
     debris::DebrisPiece,
@@ -662,6 +662,7 @@ impl Hull<'_, '_> {
 pub(super) struct Census<'w, 's> {
     ram: Option<ResMut<'w, Ram>>,
     hull: Hull<'w, 's>,
+    tanks: TankCensus<'w, 's>,
     pieces: Query<'w, 's, (), (With<Piece>, With<Breakage>, Without<Sleeping>)>,
     constructions: Query<'w, 's, (Entity, &'static MapInstance, &'static Breakage), With<Body>>,
     poses: Query<'w, 's, (&'static Position, &'static Rotation)>,
@@ -850,7 +851,8 @@ impl Census<'_, '_> {
                 .sum(),
             detail: NamedTimes::new(&stages::DETAIL_NAMES, [0.0; stages::DETAIL_COUNT]),
             awake: self.pieces.iter().len(),
-            tanks: self.hull.tanks.iter().len(),
+            tanks: self.tanks.held(),
+            parted_tanks: self.tanks.parted(),
             dt_s: dt,
             avian: self.avian.step(),
         }
@@ -998,7 +1000,7 @@ fn shipped_recipe(name: &str) -> Recipe {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::track::rig_geom::fixture_sheet;
 
@@ -1225,8 +1227,6 @@ mod tests {
         let mut world = World::new();
         let target = world.spawn_empty().id();
         world.despawn(target);
-        world.init_resource::<ContactTransfers>();
-        world.init_resource::<BoundAccount>();
         let mut ram = armed();
         ram.target = Some(target);
         world.insert_resource(ram);
@@ -1234,10 +1234,11 @@ mod tests {
         assert_eq!(world.resource::<Ram>().done, Some(End::WorldChanged));
     }
 
-    /// Runs the census once on an idle tick (fixture: one-second step); whether it captured.
-    fn record(world: &mut World) -> bool {
-        use bevy::ecs::system::RunSystemOnce;
+    /// What a [`Census`] reads of a world with no contact in it.
+    pub(in crate::net) fn init_census(world: &mut World) {
         ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        world.init_resource::<ContactTransfers>();
+        world.init_resource::<BoundAccount>();
         world.init_resource::<avian3d::dynamics::solver::SolverDiagnostics>();
         world.init_resource::<crate::avian_ext::solver_cost::ContactVisits>();
         world.init_resource::<avian3d::collision::CollisionDiagnostics>();
@@ -1248,17 +1249,28 @@ mod tests {
         world.init_resource::<avian3d::prelude::PhysicsLengthUnit>();
         world.init_resource::<avian3d::prelude::TimeToSleep>();
         world.init_resource::<StepSnapshot>();
+    }
+
+    /// An idle tick's sample (fixture: one-second step).
+    pub(in crate::net) fn idle_sample(census: &mut Census) -> TickSample {
+        let cpu = NamedTimes::new(&stages::NAMES, [0.0; stages::COUNT]);
+        census.sample(
+            0.0,
+            0.0,
+            0.0,
+            ([0.0; stages::COUNT], cpu),
+            &phases::Phases::default(),
+            1.0,
+        )
+    }
+
+    /// Runs the census once on an idle tick; whether it captured.
+    fn record(world: &mut World) -> bool {
+        use bevy::ecs::system::RunSystemOnce;
+        init_census(world);
         world
             .run_system_once(|mut census: Census| {
-                let cpu = NamedTimes::new(&stages::NAMES, [0.0; stages::COUNT]);
-                let sample = census.sample(
-                    0.0,
-                    0.0,
-                    0.0,
-                    ([0.0; stages::COUNT], cpu),
-                    &phases::Phases::default(),
-                    1.0,
-                );
+                let sample = idle_sample(&mut census);
                 census
                     .record(
                         sample,
