@@ -478,10 +478,10 @@ mod tests {
     }
 
     /// The game's damage model: a gun fires each round of its table as the round registry states
-    /// it, at the table's speed and with the blast that row's powder leaves behind it, whether looked up by gun or by round alone. Spawn and the shot
-    /// read this record. FIXTURE DATA: one fixture round (5 kg) under two keys at two speeds; a
-    /// mutant that drops a row's speed, reads another row's, or takes one blast for the gun rather
-    /// than one for the row fails here.
+    /// it, at the table's speed and with the blast that row's powder leaves behind it, whether
+    /// looked up by gun or by round alone. Spawn and the shot read this record. FIXTURE DATA: one
+    /// fixture round (5 kg) under two keys at two speeds; a mutant that drops a row's speed, reads
+    /// another row's, or takes one blast for the gun rather than one for the row fails here.
     #[test]
     fn a_gun_fires_each_tabled_round_at_its_speed_with_the_registry_facts() {
         let rounds = fixture_rounds(&["Probe", "Other"]);

@@ -1,13 +1,13 @@
-//! The game's visual effects: what a shot throws at its muzzle. Its gas burns, then stands as smoke; it flashes;
-//! and under a low muzzle it blows dust off the ground.
+//! The game's visual effects: what a shot throws at its muzzle. Its gas burns, then stands as smoke; it
+//! flashes; and under a low muzzle it blows dust off the ground.
 //!
 //! One number sizes all three: what the powder's gas still holds once the shell has left
-//! ([`crate::guns::MuzzleBlast`]), whatever the gun. The [`MuzzleShape`] says which film shows the gas and how much of it
-//! still burns outside the barrel. As the same share of every charge turns to smoke, a cloud half as large is
-//! half as thick to look through.
+//! ([`crate::guns::MuzzleBlast`]), whatever the gun. The [`MuzzleShape`] says which film shows the gas and
+//! how much of it still burns outside the barrel. As the same share of every charge turns to smoke, a cloud
+//! half as large is half as thick to look through.
 //!
-//! A mount that fires on throws one cloud of smoke in [`ONE_CLOUD_S`]: a round that comes sooner thickens the one
-//! that stands, so no smoke is lost, and shows its fire alone.
+//! A mount that fires on throws one cloud of smoke in [`ONE_CLOUD_S`]: a round that comes sooner thickens
+//! the one that stands, so no smoke is lost, and shows its fire alone.
 
 use bevy::prelude::*;
 
@@ -19,13 +19,13 @@ use crate::guns::MuzzleShape;
 use crate::vfx::ViewRng;
 use crate::vfx::ground::PaintedGround;
 
-/// Resolution: how finely the smoke of a mount that fires on is told apart. At 14 rounds a second a cloud for each
-/// would hang 27 in front of the sight.
+/// Resolution: how finely the smoke of a mount that fires on is told apart. At 14 rounds a second a cloud
+/// for each would hang 27 in front of the sight.
 const ONE_CLOUD_S: f32 = 0.3;
 /// Resolution: how long a later round's smoke takes to join the cloud, or that would jump.
 pub(super) const JOINS_S: f32 = 0.03;
-/// Resolution: how long a cloud of nothing but fire is looked for, in the film's time. MEASURED on the films: the
-/// last of it is out before.
+/// Resolution: how long a cloud of nothing but fire is looked for, in the film's time. MEASURED on the
+/// films: the last of it is out before.
 pub(super) const FIRE_ENDS_S: f32 = 0.5;
 
 /// A tank and which of its guns.
@@ -125,8 +125,9 @@ impl Blasts {
 }
 
 impl Blaster<'_> {
-    /// The dust a shot blows off the ground under its muzzle, which is dry: it sweeps the surface, where a shell
-    /// digs. The nearer the muzzle, in lengths of the shot, the more; so a machine gun's gas lifts none.
+    /// The dust a shot blows off the ground under its muzzle, which is dry: it sweeps the surface, where a
+    /// shell digs. The nearer the muzzle, in lengths of the shot, the more; so a machine gun's gas lifts
+    /// none.
     fn blow(
         &mut self,
         muzzle: Vec3,
@@ -293,10 +294,10 @@ mod tests {
         assert!((thicker / thick - 2.0).abs() < 1e-4);
     }
 
-    /// A gun that fires on loses none of its rounds' smoke, throws no more than one cloud of it in 0.3 s, and
-    /// shows the fire of every round; another gun's rounds do not count. The sight behind a machine gun relies on
-    /// it. Mutants: a round that is dropped; one cloud a round; a cloud that takes rounds for as long as it stands;
-    /// two mounts that share one.
+    /// A gun that fires on loses none of its rounds' smoke, throws no more than one cloud of it in 0.3 s,
+    /// and shows the fire of every round; another gun's rounds do not count. The sight behind a machine gun
+    /// relies on it. Mutants: a round that is dropped; one cloud a round; a cloud that takes rounds for as
+    /// long as it stands; two mounts that share one.
     #[test]
     fn a_belt_loses_no_smoke_and_throws_few_clouds() {
         let mut app = field(1.0, [0.5; 3]);
@@ -325,9 +326,9 @@ mod tests {
         }
     }
 
-    /// The dust under a muzzle is the ground's: paving gives none, a field its own colour, half as much where it
-    /// gives half; and a muzzle too high over it for its size stirs none. Mutants: a dust of its own colour; one
-    /// that leaves out the share or the height.
+    /// The dust under a muzzle is the ground's: paving gives none, a field its own colour, half as much
+    /// where it gives half; and a muzzle too high over it for its size stirs none. Mutants: a dust of its
+    /// own colour; one that leaves out the share or the height.
     #[test]
     fn dust_under_a_muzzle_is_the_grounds() {
         let ring = |erodibility: f32, colour: [f32; 3], energy_j: f32| {
@@ -349,8 +350,8 @@ mod tests {
         assert!(0.0 < all && all < 1.0, "from 2 m up: {all}");
     }
 
-    /// A shot that comes too late to be shown is not shown in part. The report, which reads the same bound, relies on
-    /// it. Mutant: smoke with neither flash nor sound.
+    /// A shot that comes too late to be shown is not shown in part. The report, which reads the same bound,
+    /// relies on it. Mutant: smoke with neither flash nor sound.
     #[test]
     fn a_stale_shot_draws_nothing() {
         for (ago_s, drawn) in [(STALE_FIRE_S, true), (STALE_FIRE_S.next_up(), false)] {
@@ -367,9 +368,9 @@ mod tests {
         }
     }
 
-    /// A shot's gas is as fast at every size while it drives itself, then goes as heat lifts it, and the film and the
-    /// time its cloud stands are read by the same clock. Mutant: an inverse of another law, by which a small gun's
-    /// smoke would vanish in the middle of its film.
+    /// A shot's gas is as fast at every size while it drives itself, then goes as heat lifts it, and the
+    /// film and the time its cloud stands are read by the same clock. Mutant: an inverse of another law, by
+    /// which a small gun's smoke would vanish in the middle of its film.
     #[test]
     fn a_shots_clock_runs_back_as_it_ran_on() {
         let driven = look().gas.drives_itself_s;

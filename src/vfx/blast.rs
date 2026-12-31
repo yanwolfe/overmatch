@@ -38,8 +38,9 @@ mod film;
 mod gun;
 mod look;
 
-/// Resolution: this many clouds stand at once: a bound on what one picture costs. DERIVED: eight tanks that each
-/// fire every 7 s and hit something keep some 26 standing, and two machine guns that do not stop 13 more.
+/// Resolution: this many clouds stand at once: a bound on what one picture costs. DERIVED: eight tanks that
+/// each fire every 7 s and hit something keep some 26 standing, and two machine guns that do not stop 13
+/// more.
 const MOST_CLOUDS: usize = 48;
 /// Resolution: how far toward the sun a hill is looked for that hides it, m: a farther one would have to
 /// stand 900 m over the blast at the sun's 17°.
@@ -767,7 +768,8 @@ fn size_of(push_j: f32) -> f32 {
 #[derive(Component)]
 struct LightOf(u64);
 
-/// For the warm-up: a light whose shadows, a point light's, are pipelines of their own for every mesh that casts.
+/// For the warm-up: a light whose shadows, a point light's, are pipelines of their own for every mesh that
+/// casts.
 fn show_specimen(add: On<Add<warm_up::Rig>>, mut commands: Commands) {
     commands.spawn((
         PointLight {

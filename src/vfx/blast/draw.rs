@@ -467,7 +467,7 @@ fn drift(pour: Pour, size: f32, age: f32) -> Vec3 {
 /// and the most it takes of the sun.
 type Ball = (Vec3, f32, f32);
 
-/// The shade of a cloud. Dust that lies on the ground throws none.
+/// The shade of a cloud. Dust that lies on the ground throws none, nor does fire without smoke.
 fn shades(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> Vec<Shade> {
     let (light, size) = (light(), blast.size);
     let t = Clock::of(filmed.pour).at_size_1(size, age);
@@ -476,6 +476,9 @@ fn shades(blast: &Blast, filmed: &Filmed, age: f32, film: &Film) -> Vec<Shade> {
         Pour::Brake | Pour::Plain => of_shot(filmed, size, t),
         Pour::Ring => return Vec::new(),
     };
+    if filmed.thick == 0.0 {
+        return Vec::new();
+    }
     let there = there * filmed.thick(age).min(1.0);
     // Of the ground's light it takes the sun's share alone.
     let sun = (light.sun * filmed.sunlit * light.toward_sun.y).element_sum();
