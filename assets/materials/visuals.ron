@@ -6,17 +6,16 @@
 // visual is the bottom of a surface's stack; paint, camouflage, markings and wear are layered over it
 // at runtime from the vehicle's livery (`assets/<tank>/<tank>.livery.ron`).
 //
-// `takes_paint` belongs to the visual, not to the material: the three plate and gun steels take the
-// livery's paint and camouflage; every other visual keeps its own look.
+// Whether a surface takes paint belongs to the visual, not to the material: the three plate and gun steels, a
+// texture pack each, take the livery's paint and camouflage; every other visual keeps its own look.
 //
 // Three kinds:
 // - `Finish(..)`: no maps and no paint, a colour (sRGB) and two PBR factors, and over them a `grain`
 //   or `None`: a `second` colour on a `share` of the surface and a `relief`, drawn from the one shared
 //   noise (`surface_noise.ktx2`), in patches or, with `ring` (metres from one growth ring to the
 //   next), as wood along the piece.
-// - `Maps(..)`: a texture pack, KTX2 maps at `<maps>_nor_gl.ktx2` (OpenGL-convention normal) and,
-//   unless it takes paint, which covers them, `<maps>_diff.ktx2` (albedo, sRGB) and `<maps>_arm.ktx2`
-//   (R ambient occlusion, G roughness, B metallic). `scripts/encode-visuals-ktx2.sh` cuts what takes paint.
+// - `Maps(..)`: the relief of a texture pack under the tank's paint, which covers the rest of it: a KTX2 map
+//   at `<maps>_nor_gl.ktx2` (OpenGL-convention normal), cut by `scripts/encode-visuals-ktx2.sh`.
 //   `metres_per_repeat` is the real-world size one repeat of the pack stands for; the pack's `cc.txt`
 //   names its source and licence.
 // - `Layer(..)`: what a construction wears and no tank does: a slice of the three arrays that
@@ -37,21 +36,18 @@
             metres_per_repeat: (1.0, Taste("material surface appearance: ASSUMED: ambientCG
                 publishes no size for Metal046A; its mill-scale mottling reads at plate scale at one
                 repeat per metre")),
-            takes_paint: true,
         ),
         "cast_steel": Maps(
             maps: "materials/visuals/cast_steel/cast_steel",
             metres_per_repeat: (0.5, Taste("material surface appearance: ASSUMED: ambientCG
                 publishes no size for Metal052C; its pits come out about 1 mm across at half a metre
                 per repeat, a sand-cast grain")),
-            takes_paint: true,
         ),
         "machined_steel": Maps(
             maps: "materials/visuals/machined_steel/machined_steel",
             metres_per_repeat: (0.5, Taste("material surface appearance: ASSUMED: ambientCG
                 publishes no size for Metal009; its tool marks come out sub-millimetre at half a
                 metre per repeat")),
-            takes_paint: true,
         ),
         "track_steel": Finish(
             colour: ("#444446", Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
