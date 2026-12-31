@@ -38,7 +38,7 @@ use crate::construction::breakage::{Breakage, ChunkCollider, PendingSplit, Piece
 use crate::construction::fracture::bondsolve::Wrench;
 use crate::construction::fracture::parts::{Assessment, Designs};
 use crate::construction::fracture::{
-    Cause, ChunkGroup, Failure, Load, Origin, Side, State, Structure,
+    Cause, ChunkGroup, Failure, Load, Origin, Side, State, Structure, root,
 };
 use crate::contact_law::{Contactor, peak_force};
 use crate::contact_transfer::{BodyAtStep, ContactGroup, ContactTransfer, ContactTransfers};
@@ -126,15 +126,6 @@ fn overload(failure: &Failure) -> f32 {
 /// fails at least one joint or ends the landing, and a part's joints are finite; a field still
 /// cracking after them leaves the rest standing for the next landing.
 const PASSES: usize = 16;
-
-/// Union-find: the representative of `i`, halving the path to it.
-fn root(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
 
 /// What stays connected of `group` over its joints `state` has not parted, ordered by first chunk.
 /// Each joint is read once, from its first chunk's incident joints; a component's root is its

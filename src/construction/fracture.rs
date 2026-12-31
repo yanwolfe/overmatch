@@ -11,6 +11,9 @@
 
 pub(crate) mod bondsolve;
 pub(crate) mod bound;
+#[cfg_attr(not(test), expect(dead_code, reason = "the tick asks it next"))]
+pub(crate) mod carry;
+pub(crate) mod elimination;
 pub(crate) mod parts;
 pub(crate) mod sections;
 
@@ -1857,6 +1860,15 @@ impl PartialEq<Vec<usize>> for ChunkGroup {
     fn eq(&self, chunks: &Vec<usize>) -> bool {
         self.0 == *chunks
     }
+}
+
+/// Union-find: the representative of `i`, halving the path to it.
+pub(crate) fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
 }
 
 /// The groups of standing chunks with no path of cohesive or closed contact joints to a ground
