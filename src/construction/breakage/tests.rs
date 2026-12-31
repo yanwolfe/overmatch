@@ -17,6 +17,29 @@ use crate::scatter::MapInstance;
 /// A fixture physics step, s: the simulation owner's tick (fixture data).
 const STEP: f32 = crate::sim_tick::SIM_STEP.dt();
 
+/// Fixture: `kind` with every joint a bond of `seam`, by the fixing it had, and every substance's
+/// own seam `seam`.
+pub(crate) fn seamed(kind: &ConstructionKind, seam: fracture::Seam) -> Arc<ConstructionKind> {
+    let mut kind = kind.clone();
+    for joint in &mut kind.layout.joints {
+        joint.bond = fracture::Bond::Bonded(fracture::Seam {
+            fixing: joint.seam().and_then(|s| s.fixing),
+            ..seam
+        });
+    }
+    for material in &mut kind.layout.materials {
+        material.seam = seam;
+    }
+    relaid(kind)
+}
+
+/// `kind` with what the laws read of its layout built anew.
+fn relaid(mut kind: ConstructionKind) -> Arc<ConstructionKind> {
+    (_, kind.structure, kind.equilibrium) =
+        ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
+    Arc::new(kind)
+}
+
 /// The breakage sim on the offline physics with the solver's contact reading, the march probe,
 /// and the shipped house spawned at the origin (unit scale), one fixed tick per update. `replica`
 /// adds the replica marker.
@@ -2397,9 +2420,7 @@ fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
         }
     }
     assert_eq!(internal, 2, "the fixture is a chain, not a loop");
-    (_, kind.structure, kind.equilibrium) =
-        ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
-    (Arc::new(kind), ChunkGroup::new(group))
+    (relaid(kind), ChunkGroup::new(group))
 }
 
 /// [`landing_slab`]'s group released tilted, its lowest corner 3 m over flat ground (fixture
@@ -3500,7 +3521,6 @@ fn a_marched_line_keeps_carrier_work_and_bend_at_entry() {
 /// These probes challenge collider hand-off and contact energy, independently of structural
 /// failure elsewhere in the construction. Density, geometry and stiffness remain the asset's.
 fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
-    let mut kind = (**kind).clone();
     let seam = fracture::Seam {
         fixing: None,
         tensile: 1e12,
@@ -3511,18 +3531,7 @@ fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
             energy: 1e12,
         },
     };
-    for joint in &mut kind.layout.joints {
-        joint.bond = Bond::Bonded(fracture::Seam {
-            fixing: joint.seam().and_then(|s| s.fixing),
-            ..seam
-        });
-    }
-    for material in &mut kind.layout.materials {
-        material.seam = seam;
-    }
-    (_, kind.structure, kind.equilibrium) =
-        ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
-    Arc::new(kind)
+    seamed(kind, seam)
 }
 
 /// `group` freed where it stood in a composed house `offset` from the origin, its neighbours still

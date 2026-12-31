@@ -703,6 +703,19 @@ pub(crate) mod tests {
         }
     }
 
+    /// Fixture: a strong cement-lime mortar, for a test whose masonry has to carry its own weight far
+    /// under its strength, whatever mortar the shipped brick is laid in.
+    pub(crate) const STRONG_MORTAR: fracture::Seam = fracture::Seam {
+        fixing: None,
+        tensile: 0.69e6,
+        bending: 0.69e6,
+        fracture_energy: 10.0,
+        shear: fracture::Shear {
+            cohesion: 0.165e6,
+            energy: 28.4,
+        },
+    };
+
     /// Fixture: `asset` scaled uniformly by `scale`, its geometry, masses and areas kept
     /// consistent, through the loader.
     pub(crate) fn scaled(

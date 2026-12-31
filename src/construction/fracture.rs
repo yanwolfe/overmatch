@@ -4953,10 +4953,11 @@ mod tests {
             let [scab] = scabs[..] else {
                 panic!("{x}: the fixture pulse scabs: {scabs:?}")
             };
-            assert_eq!(
-                scab.at,
-                Vec3::new(x, 0.0, 0.25),
-                "{x}: it leaves the back face"
+            // A centroid is a weighted sum over its weights: two roundings.
+            assert!(
+                (scab.at).abs_diff_eq(Vec3::new(x, 0.0, 0.25), 2.0 * f32::EPSILON),
+                "{x}: it leaves the back face, at {}",
+                scab.at
             );
         }
     }
