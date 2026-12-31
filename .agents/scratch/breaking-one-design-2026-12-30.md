@@ -118,7 +118,7 @@ Also left out: gas in a shut room (shells D); the push law's drag, `slid` and cl
 
 ## 6. Landings
 
-Each is playable alone. "Before" is what is measured before the next starts.
+Each is playable alone. "Before" is what is measured before the next starts. Built in the order 0, 1, 2, 6, 3, 4, 5, 7, 8: the trees read nothing of 3 to 5.
 
 | | Landing | One would see | Deletes | Before the next |
 |---|---|---|---|---|
