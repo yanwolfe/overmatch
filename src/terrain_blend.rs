@@ -274,6 +274,8 @@ pub(crate) struct TerrainBlend {
     pub contact_table: Handle<ShaderBuffer>,
     #[texture(153, dimension = "3d")]
     pub contact_blocks: Handle<Image>,
+    #[storage(155, read_only)]
+    pub contact_grid: Handle<ShaderBuffer>,
 }
 
 /// Shader features removed from the terrain fragment to price them by difference. It is the

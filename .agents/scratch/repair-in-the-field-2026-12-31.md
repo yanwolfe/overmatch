@@ -2,6 +2,8 @@
 
 The game's damage model, game state only: HP pools of parts, crew as HP pools at stations. For #565; it would change point 2 of #244. Numbers are MEASURED, DERIVED or Unknown. What another game's page reports was measured by nobody here: read it as Unknown. *Excerpt* means only a search excerpt was read.
 
+**Decided, 31 December, the owner, after driving the page:** a belt being put back is not drawn ("it throws out realism too much. makes it feel like an arcade game"): it is off until the repair allows driving, then on, whole. Built on the page as one repair of A and B: free crew work, the belt drives from a third of its pool. The owner has not yet ruled on that joining.
+
 ## 1. Repair
 
 **Today** (read in `repair.rs`): F brakes the tank, then mends every part at once, each on its own timer at 20 HP/s, a game unit. The gun stays in use. A second press throws unfinished work away.
@@ -24,7 +26,7 @@ A slipped track was laid flat ahead, the tank [driven onto it](https://www.tanka
 
 - **One does:** press F. The tank stops, and every crew member in action with nothing else to do works, 4 HP/s each (DERIVED: today's 20 over five). Turning the turret keeps the gunner busy, loading keeps the loader busy.
 - **Cost:** standing still. Tiger track (437 HP) 22 s, or 36 s while fighting; T-34-85 (169 HP) 8 or 14 s (DERIVED). Crew out of action are missing hands.
-- **Enemy sees:** a standing tank, hammering to be heard, the belt drawn back over the wheels link by link as its pool fills.
+- **Enemy sees:** a standing tank, hammering to be heard, bare wheels and the thrown belt on the ground; then the belt is back on, whole.
 - **Friend:** covers; later, once sides exist, stands alongside, presses F and lends free hands.
 - **Deletes** the timers and the lost work: the pool itself fills, and an emptied part works again when full. **Adds** a count of free hands and an order: least work left first.
 
@@ -36,7 +38,7 @@ Its weak spots: jobs now add up. With every large part out a Tiger needs 82 s, a
 
 - **One does:** press F. At a third of its pool a part works again; go, or stay until it is full.
 - **Cost:** a patched track has a third of its HP, so the next hit throws it sooner. Tiger 7 s or 22 s, T-34-85 3 or 8 s (DERIVED).
-- **Enemy sees:** the belt back on, with a gap where shoes are missing.
+- **Enemy sees:** the belt back on.
 - **Friend:** covers while one stays.
 - **Deletes** the lost work. **Adds** one threshold; the gun never waits.
 
@@ -97,4 +99,4 @@ A real manual agrees on the main point: with one track missing, the lever on the
 
 ## Open for the owner
 
-Should crew be seen outside at the track, where they can be put out of action? Taken for now: no; the work is seen on the belt and heard.
+Should crew be seen outside at the track, where they can be put out of action? Taken for now: no; the work is heard, not seen.

@@ -362,6 +362,7 @@ pub(crate) fn spawn_environment(
                     terrain_shadow: shadow.uniform,
                     contact_table: crate::contact_shade::TABLE,
                     contact_blocks: crate::contact_shade::BLOCKS,
+                    contact_grid: crate::contact_shade::GRID,
                 },
             });
             // The world layer spans the square the material's `print_world` lane maps it over.

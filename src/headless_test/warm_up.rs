@@ -28,7 +28,7 @@ use crate::scene_depth::MainPassDepth;
 use crate::tank::{TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::tank_slot;
 use crate::tank_surface::TankSurfaceMaterial;
-use crate::tank_surface::coat::Coats;
+use crate::tank_surface::coat;
 use crate::tank_viewer::{CutHull, CutPlane, DrawnAsMet, Glass, PartLook, Standing};
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
@@ -606,14 +606,13 @@ pub(crate) fn under(world: &World, root: Entity) -> Vec<Entity> {
 /// The paint each surface of `nodes` that wears one is drawn in.
 pub(crate) fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
     let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
-    let coats = world.resource::<Coats>();
     (nodes.iter())
         .filter_map(|&node| {
             let worn = world.get::<MeshMaterial3d<TankSurfaceMaterial>>(node)?;
             let surface = surfaces.get(&worn.0).expect("a drawn mesh's material");
             let tag = world.get::<MeshTag>(node).expect("a surface has a tag");
             let painted = surface.extension.painted();
-            painted.then(|| coats.paint(tank_slot::slot_of(tag)))
+            painted.then(|| coat::paint(world, tank_slot::slot_of(tag)))
         })
         .collect()
 }

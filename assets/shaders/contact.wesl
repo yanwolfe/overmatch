@@ -1,6 +1,6 @@
 import constants::MATERIAL_BIND_GROUP;
 
-// The contact shade (`src/contact_shade.rs`, which owns the table and the texture): how much of the
+// The contact shade (`src/contact_shade.rs`, which owns the tables and the texture): how much of the
 // sky's light the tanks leave to a point, and what that does to its light. One law for the ground,
 // the tanks' surfaces, their belts and the Garage's floor.
 
@@ -8,19 +8,21 @@ import bevy_pbr::render::pbr_lighting::perceptualRoughnessToRoughness;
 import bevy_pbr::render::pbr_types::PbrInput;
 
 // One shown tank, at its slot. `hull` and `turret`: the rows that take a place in the world into the
-// hull's and the turret node's frames. `blocks`: its kind's hull block; the turret's and the ground's
-// follow it. `bared`: not 0 while the tank is not whole, as it was baked. `dust` and `mud`: rgb the dry
-// colour, linear, a how much of it lies on the tank, 0 to 1. `wet_mud`: rgb the mud's colour where it is
-// wet, a the share of it that is.
-struct Tank {
+// hull's and the turret node's frames. `hull_sky`, `turret_sky` and `ground_sky`: its kind's blocks, the
+// first and the last in the hull's frame. `dust` and `mud`: rgb the dry colour, linear, a how much of it
+// lies on the tank, 0 to 1. `wet_mud`: rgb the mud's colour where it is wet, a the share of it that is.
+// `bared`: not 0 while the tank is not whole, as it was baked.
+struct Shown {
     hull: mat3x4<f32>,
     turret: mat3x4<f32>,
-    blocks: u32,
-    bared: u32,
+    hull_sky: Block,
+    turret_sky: Block,
+    ground_sky: Block,
     dust: vec4<f32>,
     mud: vec4<f32>,
     wet_mud: vec4<f32>,
     gear: Gear,
+    bared: u32,
 }
 
 // Where a kind's belts lie at rest, in the hull's frame, m, the right one's for both
@@ -56,18 +58,23 @@ struct Block {
     first_layer: f32,
 }
 
-// `cells`: squares of the world, by whole cell & 127, so they repeat. Bit `s` of a cell's 64 names the
-// tank in slot `s`, whose block refuses what only the repeat brought in.
 struct Contact {
+    tanks: array<Shown>,
+}
+
+// `cells`: squares of the world, by whole cell & 127, so they repeat. Each says where in `near` its tanks
+// start and how many they are, by slot; a tank's block refuses what only the repeat brought in.
+struct Grid {
     cells: array<vec2<u32>, 16384>,
-    tanks: array<Tank, 64>,
-    blocks: array<Block>,
+    near: array<u32>,
 }
 
 @group(MATERIAL_BIND_GROUP) @binding(152) var<storage, read> contact_table: Contact;
 // The pictures of the open sky (`scripts/tank/openness.py`), x across, z down and height in layers. A
 // texel's `a` and its rgb, stretched to −1..1, are the `a` and `b` of `open = a + b · normal`.
 @group(MATERIAL_BIND_GROUP) @binding(153) var contact_blocks: texture_3d<f32>;
+// Bound by the ground alone, the only one to ask which tanks are near.
+@group(MATERIAL_BIND_GROUP) @binding(155) var<storage, read> contact_grid: Grid;
 
 // `ACROSS` and one over `CELL_M` of `src/contact_shade.rs`.
 const ACROSS: u32 = 128u;
@@ -76,16 +83,15 @@ const CELLS_PER_M: f32 = 0.25;
 // What `block` holds of the sky over `place`, in its own frame, asked `off` cells along `facing` off the
 // surface: `b` in rgb and `a`. Outside the block is open. The clamp keeps the read off the block's
 // neighbours, so any filtering sampler does.
-fn sky_in(block: u32, place: vec3<f32>, facing: vec3<f32>, off: f32, filtering: sampler) -> vec4<f32> {
-    let size = contact_table.blocks[block].size;
-    let cell = (place - contact_table.blocks[block].low) * contact_table.blocks[block].cells_per_m
-        + facing * off;
+fn sky_in(block: Block, place: vec3<f32>, facing: vec3<f32>, off: f32, filtering: sampler) -> vec4<f32> {
+    let size = block.size;
+    let cell = (place - block.low) * block.cells_per_m + facing * off;
     let within = min(cell, size - cell);
     if min(within.x, min(within.y, within.z)) < 0.0 {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     let texel = clamp(cell, vec3<f32>(0.5), size - vec3<f32>(0.5))
-        + vec3<f32>(0.0, contact_table.blocks[block].first_layer, 0.0);
+        + vec3<f32>(0.0, block.first_layer, 0.0);
     let share = textureSampleLevel(
         contact_blocks,
         filtering,
@@ -103,7 +109,7 @@ fn open_toward(sky: vec4<f32>, facing: vec3<f32>) -> f32 {
 // The open share at `place` facing `normal`, both the world's, by `block`, into whose frame `rows`
 // take them; asked `off` cells off the surface.
 fn open_in(
-    block: u32,
+    block: Block,
     rows: mat3x4<f32>,
     place: vec3<f32>,
     normal: vec3<f32>,
@@ -116,22 +122,17 @@ fn open_in(
 
 // What the tank in `slot` leaves the ground at `place` facing `normal`.
 fn ground_open_under(slot: u32, place: vec3<f32>, normal: vec3<f32>, filtering: sampler) -> f32 {
-    let ground = contact_table.tanks[slot].blocks + 2u;
+    let ground = contact_table.tanks[slot].ground_sky;
     return open_in(ground, contact_table.tanks[slot].hull, place, normal, 0.0, filtering);
 }
 
 // What every tank near leaves of what the others left.
 fn ground_open(place: vec3<f32>, normal: vec3<f32>, filtering: sampler) -> f32 {
     let at = vec2<u32>(vec2<i32>(floor(place.xz * CELLS_PER_M)) & vec2<i32>(127));
-    let near = contact_table.cells[at.y * ACROSS + at.x];
+    let cell = contact_grid.cells[at.y * ACROSS + at.x];
     var open = 1.0;
-    for (var word = 0u; word < 2u; word++) {
-        var bits = near[word];
-        while bits != 0u {
-            let slot = word * 32u + firstTrailingBit(bits);
-            bits &= bits - 1u;
-            open *= ground_open_under(slot, place, normal, filtering);
-        }
+    for (var nth = 0u; nth < cell.y; nth++) {
+        open *= ground_open_under(contact_grid.near[cell.x + nth], place, normal, filtering);
     }
     return open;
 }
@@ -149,10 +150,11 @@ fn part_open(
     if slot == 0u || contact_table.tanks[slot].bared != 0u {
         return 1.0;
     }
-    let hull = contact_table.tanks[slot].blocks;
     if rides_turret {
-        return open_in(hull + 1u, contact_table.tanks[slot].turret, place, normal, 0.5, filtering);
+        let turret = contact_table.tanks[slot].turret_sky;
+        return open_in(turret, contact_table.tanks[slot].turret, place, normal, 0.5, filtering);
     }
+    let hull = contact_table.tanks[slot].hull_sky;
     return open_in(hull, contact_table.tanks[slot].hull, place, normal, 0.5, filtering);
 }
 
@@ -167,8 +169,10 @@ fn sky_at_rest(
     facing: vec3<f32>,
     filtering: sampler,
 ) -> vec4<f32> {
-    let hull = contact_table.tanks[slot].blocks;
-    return sky_in(hull + select(0u, 1u, rides_turret), place, facing, 1.7, filtering);
+    if rides_turret {
+        return sky_in(contact_table.tanks[slot].turret_sky, place, facing, 1.7, filtering);
+    }
+    return sky_in(contact_table.tanks[slot].hull_sky, place, facing, 1.7, filtering);
 }
 
 // Leave the surface `open` of the sky's light, and never touch the sun's. What light gets in goes on

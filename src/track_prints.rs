@@ -758,6 +758,7 @@ mod tests {
                     terrain_shadow: default(),
                     contact_table: default(),
                     contact_blocks: default(),
+                    contact_grid: default(),
                 },
             });
         let mut prints = TrackPrints::new(
