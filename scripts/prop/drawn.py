@@ -244,6 +244,22 @@ def modelled(name):
     ]
 
 
+def hung(patch, solid):
+    """The patch on that solid: it goes whole with it."""
+    return patch._replace(held=tuple(round(along, 3) for along in solid.volume_and_centre()[1]))
+
+
+def modelled_on(solids, name):
+    """The shapes of `modelled(name)`, a model made for `solids`: each part `<solid> <surface>` hangs on that solid and
+    wears that surface."""
+    solids = {solid.name: solid for solid in solids}
+    shapes = [
+        [patch._replace(wears=patch.limb.rsplit(" ", 1)[1]) for patch in shape] for shape in modelled(name)
+    ]
+    shapes[0] = [hung(patch, solids[patch.limb.rsplit(" ", 1)[0]]) for patch in shapes[0]]
+    return shapes
+
+
 def leaning(prop, x, z):
     """The prop with everything `x` and `z` to a side for each metre up: its foot stays where it is, and
     level, so the ground holds it as it holds an upright one."""

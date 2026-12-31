@@ -50,7 +50,7 @@
 #                                                 `scripts/visuals/<pack>.py`
 #   log_ends                            1024  2k  a slice of the surfaces, mirrored out of one scan by
 #                                                 `scripts/visuals/log_ends.py`
-#   cloth, straw                        1024  2k  slices of the surfaces, each one scan of ambientCG (`AMBIENT`)
+#   straw                               1024  2k  a slice of the surfaces, one scan of ambientCG (`AMBIENT`)
 #   <kind>_bark                         BARKS 2k  the bark of a kind of tree (its trees' `bark`)
 #   <sheet>_sheet                       1024  2k  a `Sheet` of `assets/materials/visuals.ron`, colour and normals
 #
@@ -126,12 +126,11 @@ GARAGE_PACKS="concrete_floor_damaged_01:2048 whitewashed_brick:1024"
 
 # The packs whose colour is brightened, each as `pack:times as much light`. Weathered pine that has stood
 # grey in the sun for years is ASSUMED 0.35 to 0.45 in sRGB when dry, and darker in a wet spring; the boards
-# of `wood_planks_grey` were scanned at a mean of 0.27 (MEASURED), and 1.7 brings them to 0.35. The cloth's own dark
-# grey goes to near white, so that the colour a dressing gives it can only darken it.
-LIFTED="wood_planks_grey:1.7 cloth:7"
+# of `wood_planks_grey` were scanned at a mean of 0.27 (MEASURED), and 1.7 brings them to 0.35.
+LIFTED="wood_planks_grey:1.7"
 
 # The packs that are one scan of ambientCG, each as `pack:scan`.
-AMBIENT="cloth:Fabric030 straw:ThatchedRoof002A"
+AMBIENT="straw:ThatchedRoof002A"
 
 # The packs a script of ours draws, `scripts/visuals/<pack>.py`, each as `pack:texels`.
 DRAWN_PACKS="woven_rods:512"
@@ -380,7 +379,7 @@ encode_surfaces() {
                 fetch wood_planks_grey disp jpg ;;
             log_ends)
                 fetch_ambient TreeEnd002 Color NormalGL Roughness ;;
-            cloth | straw)
+            straw)
                 stage_ambient "$pack"
                 albedo_sources="$albedo_sources $SRC/${pack}_diff.png"
                 nor_sources="$nor_sources $SRC/${pack}_nor_gl.png"

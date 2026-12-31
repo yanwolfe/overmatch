@@ -69,10 +69,7 @@ def firewood():
         drawn.dressed(shape, lambda part: "dull wood" if part.endswith(" dark") else "wood")
         for shape in drawn.modelled("firewood")
     )
-    near = [
-        patch._replace(held=tuple(round(c, 3) for c in bearer(patch, solids).volume_and_centre()[1]))
-        for patch in near
-    ]
+    near = [drawn.hung(patch, bearer(patch, solids)) for patch in near]
     return Prop("firewood_1", -SUNK_M, "resting", solids, [], LUMP_WHY, LOOK, near, far)
 
 

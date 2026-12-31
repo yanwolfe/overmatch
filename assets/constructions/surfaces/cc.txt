@@ -3,7 +3,6 @@ Everything is licensed under CC0 (https://creativecommons.org/publicdomain/zero/
 
 brick: "brick_wall_006" (https://polyhaven.com/a/brick_wall_006) by Poly Haven (Jan Burghardt). 3 x 3 m
 (Poly Haven `dimensions: [3000, 3000]` mm).
-cloth: "Fabric030" (https://ambientcg.com/a/Fabric030) by ambientCG, brightened.
 dark_planks: "dark_planks" (https://polyhaven.com/a/dark_planks) by Poly Haven (Rob Tuytel). 2 x 2 m
 (Poly Haven `dimensions: [2000, 2000]` mm).
 grey_planks: "wood_planks_grey" (https://polyhaven.com/a/wood_planks_grey) by Poly Haven, brightened. 1.5 x 1.5 m

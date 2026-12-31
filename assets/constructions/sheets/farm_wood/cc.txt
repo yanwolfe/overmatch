@@ -1,0 +1,24 @@
+What the farm wagons, the household goods in the street and the yard's table are made of: boards, beams, round and
+turned wood, painted boards, tyres and irons, rope, and sawn ends. Strips and squares of the scans below, laid side by
+side, evened, joined end to end and darkened in places by a script of our own; the rope, the nail heads and the enamel
+are drawn by it.
+
+Everything is licensed under CC0 (https://creativecommons.org/publicdomain/zero/1.0/).
+
+By Poly Haven:
+"Brown Planks 03" (https://polyhaven.com/a/brown_planks_03), Rob Tuytel
+"Brown Planks 09" (https://polyhaven.com/a/brown_planks_09), Rob Tuytel
+"Rough Wood" (https://polyhaven.com/a/rough_wood), Rob Tuytel
+"Dark Wooden Planks" (https://polyhaven.com/a/dark_wooden_planks), Amal Kumar
+"Weathered Brown Planks" (https://polyhaven.com/a/weathered_brown_planks), Dimitrios Savva and Rico Cilliers
+"Wood Table Worn" (https://polyhaven.com/a/wood_table_worn), Dimitrios Savva and Rico Cilliers
+"Rust Coarse 01" (https://polyhaven.com/a/rust_coarse_01), Dimitrios Savva and Rico Cilliers
+"Wood Peeling Paint Weathered" (https://polyhaven.com/a/wood_peeling_paint_weathered), Rob Tuytel and Dimitrios Savva
+
+By ambientCG:
+"Tree End 002" (https://ambientcg.com/view?id=TreeEnd002)
+"Tree End 004" (https://ambientcg.com/view?id=TreeEnd004)
+"Tree End 005" (https://ambientcg.com/view?id=TreeEnd005)
+
+Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 1024², cut from 2048² masters by
+`scripts/encode-terrain-ktx2.sh farm_wood_sheet`.

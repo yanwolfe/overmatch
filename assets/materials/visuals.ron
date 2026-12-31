@@ -9,7 +9,7 @@
 // Whether a surface takes paint belongs to the visual, not to the material: the three plate and gun steels, a
 // texture pack each, take the livery's paint and camouflage; every other visual keeps its own look.
 //
-// Three kinds:
+// Four kinds:
 // - `Finish(..)`: no maps and no paint, a colour (sRGB) and two PBR factors, and over them a `grain`
 //   or `None`: a `second` colour on a `share` of the surface and a `relief`, drawn from the one shared
 //   noise (`surface_noise.ktx2`), in patches or, with `ring` (metres from one growth ring to the
@@ -186,13 +186,6 @@
             washes: None,
             comes_off: false,
         )),
-        "cloth": Layer((
-            pack: "cloth",
-            metres_per_repeat: (0.5, Taste("material surface appearance: ambientCG publishes no size for Fabric030; a thread is then a millimetre, homespun linen")),
-            tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: near white, for the colour a dressing gives it")),
-            washes: None,
-            comes_off: false,
-        )),
         "dark_planks": Layer((
             pack: "dark_planks",
             metres_per_repeat: (2.0, Measured("Poly Haven dark_planks dimensions: 2000 by 2000 mm; assets/constructions/dark_planks/cc.txt")),
@@ -263,6 +256,16 @@
             maps: "constructions/sheets/chest_wood/chest_wood",
             side_m: (4.64, Derived("the root of the area of all the parts on it over the share of it they cover")),
             roughness: (0.8, Taste("material surface appearance: oil paint gone dull, on boards")),
+        )),
+        "farm_cloth": Sheet((
+            maps: "constructions/sheets/farm_cloth/farm_cloth",
+            side_m: (3.2, Derived("2048 texels of the master at 640 a metre, and one width of canvas over a wagon's hoops")),
+            roughness: (0.95, Taste("material surface appearance: canvas, sacking and coarse wool")),
+        )),
+        "farm_wood": Sheet((
+            maps: "constructions/sheets/farm_wood/farm_wood",
+            side_m: (3.2, Derived("2048 texels of the master at 640 a metre, and the longest board of a wagon")),
+            roughness: (0.8, Taste("material surface appearance: old boards, and rusty iron among them")),
         )),
         "firewood": Sheet((
             maps: "constructions/sheets/firewood/firewood",
