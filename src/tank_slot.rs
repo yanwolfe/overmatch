@@ -3,12 +3,14 @@
 //!
 //! A tank's root takes a [`Slot`] with its scene (`kind::look::show_scenes`) and gives it back when it
 //! goes. A thrown turret leaves its root and keeps the tag, and goes with it
-//! (`tank::integrity::sweep_launched_turret_on_root_despawn`), so no part names a slot given on. A
-//! combatant's wreck goes as its next tank comes (`net::server`), so the slots held are bounded by who
-//! plays ([`BATTLE_TANKS`]), however long, with the Garage's tank and the x-ray's. Slot 0 is what is no
-//! tank and carries no tag, which the shader reads as 0: a warm-up specimen. What a slot says stands in a
-//! [`SlotTable`]; [`tag`] packs what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl` takes it
-//! apart.
+//! (`tank::integrity::sweep_launched_turret_on_root_despawn`), so no part names a slot given on. Slot 0
+//! is what is no tank and carries no tag, which the shader reads as 0: a warm-up specimen. [`tag`] packs
+//! what a part's `MeshTag` says and `assets/shaders/tank_tag.wesl` takes it apart.
+//!
+//! Every tank shown holds one, whatever its state, and there are as many as it takes: [`Slots`] doubles
+//! its room when every slot is held, and each [`SlotTable`] follows in the same frame. DERIVED: the tag ends
+//! it at 16,383 tanks, and a card that binds no more than WebGPU's 128 MiB at 8,191, by the marks; a Battle
+//! of 30 leaves at most 2,700 (`.agents/scratch/wrecks-that-stay-2026-12-31.md`).
 
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
@@ -16,23 +18,19 @@ use bevy::prelude::*;
 mod table;
 pub(crate) use table::{SlotRow, SlotTable, SlotTablePlugin};
 
-/// Places in every table, slot 0 included. Resolution: 6 bits of the tag, twice what a Battle of 30
-/// shows.
-pub(crate) const SLOTS: usize = 1 << SLOT_BITS;
+/// Slots there is room for at first, slot 0 included. Resolution: a Battle of 30 with room to spare, for
+/// each doubling copies every table once.
+const FIRST_ROOM: usize = 128;
 
-/// The most tanks a Battle may hold: every slot but 0, the Garage's and the x-ray's. The server refuses
-/// to start for more (`net::server`), for each client shows them all.
-pub(crate) const BATTLE_TANKS: usize = SLOTS - 3;
-
-const ROW_BITS: u32 = 24;
+const ROW_BITS: u32 = 16;
 const FRAME_BITS: u32 = 2;
-const SLOT_BITS: u32 = 6;
+const SLOT_BITS: u32 = 14;
 const _: () = assert!(ROW_BITS + FRAME_BITS + SLOT_BITS == u32::BITS);
 
-/// A shown tank's place, 1 to `SLOTS - 1`. [`Slots::take`] alone makes one.
+/// A shown tank's place, never 0. [`Slots::take`] alone makes one.
 #[derive(Component, Debug, PartialEq, Eq)]
 #[component(immutable)]
-pub(crate) struct Slot(u8);
+pub(crate) struct Slot(u16);
 
 impl Slot {
     pub(crate) fn index(&self) -> usize {
@@ -40,34 +38,39 @@ impl Slot {
     }
 }
 
-/// Which slots are free.
+/// Which slots are held, of those there is room for.
 #[derive(Resource)]
 pub(crate) struct Slots {
-    held: [bool; SLOTS],
+    held: Vec<bool>,
 }
 
 impl Default for Slots {
     fn default() -> Self {
-        let mut held = [false; SLOTS];
+        let mut held = vec![false; FIRST_ROOM];
         held[0] = true;
         Self { held }
     }
 }
 
 impl Slots {
-    /// The lowest free slot.
+    /// How many rows a table has, slot 0's included.
+    fn room(&self) -> usize {
+        self.held.len()
+    }
+
+    /// The lowest free slot, in twice the room if every one is held.
     pub(crate) fn take(&mut self) -> Slot {
-        let free = (self.held.iter())
-            .position(|held| !held)
-            .unwrap_or_else(|| {
-                panic!(
-                    "{} tanks are shown at once, and a tag names no more; a Battle holds at most \
-                     {BATTLE_TANKS}",
-                    SLOTS - 1
-                )
-            });
+        let room = self.room();
+        let free = (self.held.iter().position(|held| !held)).unwrap_or(room);
+        if free == room {
+            assert!(
+                room < 1 << SLOT_BITS,
+                "{room} slots are held, all a tag can name: tanks that went kept theirs"
+            );
+            self.held.resize(room * 2, false);
+        }
         self.held[free] = true;
-        Slot(free as u8)
+        Slot(free as u16)
     }
 }
 
@@ -156,9 +159,11 @@ fn held(row: u32) {
 mod tests {
     use super::*;
 
-    /// NO TWO SHOWN TANKS HOLD ONE SLOT, and one that goes gives its slot back: two on one slot would
-    /// wear each other's paint and number, and a slot kept would end a long match. Mutants: a slot not
-    /// freed, freed twice, or 0 handed out, which would dress every specimen.
+    /// NO TWO SHOWN TANKS HOLD ONE SLOT, however many are shown, and one that goes gives its slot back
+    /// before there is more room: two on one slot would wear each other's paint and number, and a slot kept
+    /// would lengthen every table for good. Mutants: a slot not freed, freed twice, or 0 handed out, which
+    /// would dress every specimen; room made by one, which copies every table for each tank; the slots held
+    /// before a doubling forgotten in it.
     #[test]
     fn every_shown_tank_holds_a_slot_of_its_own_and_gives_it_back() {
         let mut world = World::new();
@@ -168,17 +173,24 @@ mod tests {
             let slot = world.resource_mut::<Slots>().take();
             world.spawn(slot).id()
         };
-        let tanks: Vec<Entity> = (1..SLOTS).map(|_| show(&mut world)).collect();
+        let shown = FIRST_ROOM * 2 + 1;
+        let tanks: Vec<Entity> = (0..shown).map(|_| show(&mut world)).collect();
         let held = |world: &World, tank: Entity| world.get::<Slot>(tank).expect("held").index();
         let mut all: Vec<usize> = tanks.iter().map(|&tank| held(&world, tank)).collect();
         all.sort_unstable();
-        assert_eq!(all, (1..SLOTS).collect::<Vec<_>>());
-        for gone in [tanks[4], tanks[SLOTS - 2]] {
+        assert_eq!(all, (1..=shown).collect::<Vec<_>>());
+        let room = world.resource::<Slots>().room();
+        assert_eq!(room, FIRST_ROOM * 4);
+        for _ in shown + 1..room {
+            show(&mut world);
+        }
+        for gone in [tanks[4], tanks[shown - 1]] {
             let slot = held(&world, gone);
             world.despawn(gone);
             let next = show(&mut world);
             assert_eq!(held(&world, next), slot);
         }
+        assert_eq!(world.resource::<Slots>().room(), room);
     }
 
     /// A TAG SAYS THREE THINGS AND MIXES NONE, to the largest of each, and the shader takes it apart as
@@ -186,15 +198,16 @@ mod tests {
     /// the turret and its row by them.
     #[test]
     fn a_tag_keeps_slot_frame_and_row_apart() {
-        let last = Slot((SLOTS - 1) as u8);
+        let last = Slot((1 << SLOT_BITS) - 1);
         let apart = |tag: MeshTag| {
             let bits = tag.value;
-            (bits >> 26, bits >> 24 & 3, bits & 0x00ff_ffff)
+            (bits >> 18, bits >> 16 & 3, bits & 0xffff)
         };
         let row = (1u32 << ROW_BITS) - 1;
-        assert_eq!(apart(tag(&last, Frame::OnTurret, row)), (63, 3, row));
-        assert_eq!(apart(tag(&last, Frame::Hull, 0)), (63, 0, 0));
+        assert_eq!(apart(tag(&last, Frame::OnTurret, row)), (16_383, 3, row));
+        assert_eq!(apart(tag(&last, Frame::Hull, 0)), (16_383, 0, 0));
         assert_eq!(apart(tag(&Slot(1), Frame::Turret, 7)), (1, 1, 7));
+        assert_eq!(slot_of(&tag(&last, Frame::OnHull, row)), last.index());
 
         let shader = crate::vfx::gpu_layout_tests::shader("tank_tag.wesl");
         let (slot, frames) = (ROW_BITS + FRAME_BITS, (1 << FRAME_BITS) - 1);

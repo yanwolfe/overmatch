@@ -242,7 +242,7 @@ impl HostedConfig {
         self.netcode_key.0
     }
 
-    /// The player cap, which `net::server` holds against what a client can show.
+    /// The player cap.
     pub(super) fn capacity(&self) -> usize {
         self.capacity as usize
     }
@@ -1578,7 +1578,7 @@ mod tests {
         let server = app
             .world_mut()
             .spawn((
-                crate::net::server::netcode_server(Some(config), config.capacity(), admission),
+                crate::net::server::netcode_server(Some(config), admission),
                 LocalAddr(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port)),
                 ServerUdpIo,
             ))

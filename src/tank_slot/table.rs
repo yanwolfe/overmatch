@@ -3,10 +3,19 @@
 //!
 //! The rows written in a frame are sent in that frame, and no others: in a fight a mark comes nearly every
 //! frame, and the marks of a hundred tanks are 1.8 MB.
+//!
+//! # As it grows
+//!
+//! In the frame the slots double, [`fit`] lays a buffer twice as long under the same handle. Before that
+//! frame is drawn Bevy 0.20.1 copies the old one into it (`copy_on_resize`, in
+//! `GpuShaderBuffer::prepare_asset`) and rebuilds the bind group of every material that binds it
+//! (`RenderChangedShaderBuffers`, in `prepare_material_bind_groups`); [`send`] comes between the two. No
+//! pipeline is built anew, for no layout says how long a buffer is. The card holds both until it has drawn
+//! the frames that read the old one.
 
 use std::collections::HashMap;
 
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{AssetEventSystems, RenderAssetUsages};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::ShaderSize;
@@ -15,7 +24,7 @@ use bevy::render::renderer::RenderQueue;
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 
-use super::{SLOTS, Slot, Slots};
+use super::{Slot, Slots};
 
 /// What a table says of one tank.
 pub(crate) trait SlotRow: ShaderSize + WriteInto + Clone + Send + Sync + 'static {
@@ -56,7 +65,7 @@ impl<T: SlotRow> Plugin for SlotTablePlugin<T> {
     fn build(&self, app: &mut App) {
         app.init_resource::<Slots>()
             .insert_resource(SlotTable(HashMap::from([(0, self.0.clone())])))
-            .add_systems(Startup, lay::<T>);
+            .add_systems(PostUpdate, fit::<T>.before(AssetEventSystems));
         // Absent from a world that draws nothing.
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
@@ -67,11 +76,16 @@ impl<T: SlotRow> Plugin for SlotTablePlugin<T> {
     }
 }
 
-/// Lay the buffer. A row never written is 0.
-fn lay<T: SlotRow>(mut buffers: ResMut<Assets<ShaderBuffer>>) {
-    let size = SLOTS as u64 * T::SHADER_SIZE.get();
-    let table = ShaderBuffer::with_size(size, RenderAssetUsages::RENDER_WORLD);
-    (buffers.insert(&T::TABLE, table)).expect("a fixed handle is of no generation");
+/// Lay the buffer as long as there is room for slots, which are taken before `PostUpdate`. A row never
+/// written is 0.
+fn fit<T: SlotRow>(slots: Res<Slots>, mut buffers: ResMut<Assets<ShaderBuffer>>) {
+    let size = slots.room() as u64 * T::SHADER_SIZE.get();
+    if (buffers.get(&T::TABLE)).is_some_and(|laid| laid.buffer_size() == size) {
+        return;
+    }
+    let mut longer = ShaderBuffer::with_size(size, RenderAssetUsages::RENDER_WORLD);
+    longer.copy_on_resize = true;
+    (buffers.insert(&T::TABLE, longer)).expect("a fixed handle is of no generation");
 }
 
 fn take<T: SlotRow>(mut main: ResMut<MainWorld>, mut unsent: ResMut<SlotTable<T>>) {
@@ -93,5 +107,77 @@ fn send<T: SlotRow>(
         (bytes.write(&row)).expect("a vector grows to what is written");
         let at = slot as u64 * T::SHADER_SIZE.get();
         queue.write_buffer(&table.buffer, at, &bytes.into_inner());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::asset::uuid_handle;
+    use bevy::render::gpu_readback::{Readback, ReadbackComplete};
+
+    use super::*;
+    use crate::headless_test::finish_plugins;
+    use crate::tests::gpu::Gpu;
+
+    impl SlotRow for Vec4 {
+        const TABLE: Handle<ShaderBuffer> = uuid_handle!("2c5de0a4-7b19-4f63-9a0e-d18c64f3b752");
+    }
+
+    /// Every table of twice the first room that the card has read out, in the order of its frames.
+    #[derive(Resource, Default)]
+    struct Doubled(Vec<Vec<f32>>);
+
+    /// A TABLE THAT DOUBLES STILL SAYS OF EACH TANK WHAT IT SAID, on the card, in the very frame it doubles,
+    /// and what that frame says besides: a row is written when something changes, so one lost here leaves a
+    /// tank without its paint or its marks until it is next struck. Mutants: the old buffer not copied; a
+    /// frame's rows sent before the longer buffer is there; the buffer left as long as it was.
+    #[test]
+    fn a_table_that_doubles_keeps_every_row() {
+        let gpu = Gpu::take();
+        let mut app = gpu.app();
+        app.add_plugins(SlotTablePlugin(Vec4::splat(-1.0)))
+            .init_resource::<Doubled>();
+        finish_plugins(&mut app);
+        let first = app.world().resource::<Slots>().room();
+        app.world_mut()
+            .spawn(Readback::buffer(Vec4::TABLE))
+            .observe(
+                move |read: On<ReadbackComplete>, mut doubled: ResMut<Doubled>| {
+                    let lanes = read.data.as_chunks::<4>().0.iter();
+                    let lanes: Vec<f32> = lanes.map(|&lane| f32::from_le_bytes(lane)).collect();
+                    if lanes.len() == first * 2 * 4 {
+                        doubled.0.push(lanes);
+                    }
+                },
+            );
+        let say = |app: &mut App, slot: &Slot, row: f32| {
+            let mut table = app.world_mut().resource_mut::<SlotTable<Vec4>>();
+            table.write(slot, Vec4::splat(row));
+        };
+        let shown: Vec<Slot> = (1..first)
+            .map(|_| app.world_mut().resource_mut::<Slots>().take())
+            .collect();
+        for slot in &shown {
+            say(&mut app, slot, slot.index() as f32);
+        }
+        app.update();
+
+        let next = app.world_mut().resource_mut::<Slots>().take();
+        assert_eq!(next.index(), first);
+        say(&mut app, &next, 0.5);
+        say(&mut app, &shown[0], 0.25);
+        // Resolution: the frames a card takes to answer.
+        for _ in 0..100 {
+            app.update();
+        }
+        let mut says = vec![0.0; first * 2];
+        says[0] = -1.0;
+        for slot in &shown {
+            says[slot.index()] = slot.index() as f32;
+        }
+        (says[shown[0].index()], says[next.index()]) = (0.25, 0.5);
+        let says: Vec<f32> = says.into_iter().flat_map(|row| [row; 4]).collect();
+        let doubled = &app.world().resource::<Doubled>().0;
+        assert_eq!(doubled.first(), Some(&says));
     }
 }
