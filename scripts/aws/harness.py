@@ -1182,6 +1182,7 @@ class Stats:
     """What the tables read of a counted window's `server_stats` line (src/net/server_stats.rs). A
     field such a line leaves null (no tick, no send, no platform reading) is refused."""
     tanks: int
+    parted_tanks: int  # their combatants have gone on without them; they lie on the map
     projectiles: int
     tick_ms: tuple[float, float, float, float]  # p50, p95, p99, max
     overruns: int
@@ -1203,7 +1204,7 @@ def stats(row: Fields) -> Stats:
     if len(set(links)) != len(links) or connected != links:
         raise Refused(f"{row.where}: `inputs` holds connected entries for {connected}, not one for each "
                       f"`send_clients` link {links}")
-    return Stats(row.count("tanks"), row.count("projectiles"),
+    return Stats(row.count("tanks"), row.count("parted_tanks"), row.count("projectiles"),
                  tuple(row.num(f"tick_us.{p}") / 1e3 for p in ("p50", "p95", "p99", "max")),
                  row.count("overruns"), row.num("wall.discarded_ms"), row.num("cpu_pct"), row.num("rss_mb"),
                  row.num("send_us.p95"), tuple(link.num("bytes_per_s") / 1e3 for link in sent), census)
@@ -1396,8 +1397,8 @@ def interval(series: list[Sample], start: float, end: float) -> Interval:
     return Interval(inside[0], inside[-1], inside)
 
 
-COLUMNS = ["win", "at_s", "tanks", "proj", "p50_ms", "p95_ms", "p99_ms", "max_ms", "overrun", "drop_ms",
-           "srv_cpu%", "srv_mb", "srv_busy%", "steal%", "send_p95_us", "link_kB/s", "link_max_kB/s",
+COLUMNS = ["win", "at_s", "tanks", "parted", "proj", "p50_ms", "p95_ms", "p99_ms", "max_ms", "overrun",
+           "drop_ms", "srv_cpu%", "srv_mb", "srv_busy%", "steal%", "send_p95_us", "link_kB/s", "link_max_kB/s",
            "stale_decl", "stale_arr", "held_ms", "cli_busy%", "cli_cpu%", "cli_cpu_max%", "cli_mb"]
 
 
@@ -1406,8 +1407,8 @@ def window_cells(index: int, window: Window, combat_open: float, server: Interva
     row = window.row
     units = [f"om-client-{k}" for k in range(1, len(lines) + 1)]
     cpu = [client.cpu_pct(u) for u in units]
-    return [index, window.start - combat_open, row.tanks, row.projectiles, *row.tick_ms, row.overruns,
-            row.discarded_ms, row.cpu_pct, row.rss_mb, server.busy_pct(), server.steal_pct(), row.send_p95_us,
+    return [index, window.start - combat_open, row.tanks, row.parted_tanks, row.projectiles, *row.tick_ms,
+            row.overruns, row.discarded_ms, row.cpu_pct, row.rss_mb, server.busy_pct(), server.steal_pct(), row.send_p95_us,
             statistics.median(row.link_kb_per_s), max(row.link_kb_per_s),
             sum(link.arrival.declarations for link in row.inputs),
             sum(link.arrival.stale_arrivals for link in row.inputs),

@@ -443,7 +443,7 @@ def stats_row(clients: int, period_s: float, arrival: dict | None = ARRIVAL) -> 
     """A server_stats object in src/net/server_stats.rs's shape; arrival None: a release without the
     input-gap census."""
     links = [f"{k}v1" for k in range(clients)]
-    return {"period_s": period_s, "clients": clients, "tanks": 30, "projectiles": 3, "overruns": 2,
+    return {"period_s": period_s, "clients": clients, "tanks": 30, "parted_tanks": 2, "projectiles": 3, "overruns": 2,
             "tick_us": {"p50": 7000.0, "p95": 9000.0, "p99": 11000.0, "max": 20000.0, "total": 1.0},
             "wall": {"discarded_ms": 0.0}, "cpu_pct": 80.0, "rss_mb": 220.0, "send_us": {"p95": 500.0},
             "send_clients": [{"link": l, "bytes": 1, "bytes_per_s": 180000.0, "max_packets": 3} for l in links],

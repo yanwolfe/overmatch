@@ -23,7 +23,7 @@ def tick_fixture(i, tanks):
     # Fixture: unequal ticks expose percentile-of-percentile and nested-cost bugs.
     tick = dict(tick=i, tick_us=100*i, physics_us=30, sleep_us=10,
                 intake_us=5, structure_us=15, refit_us=10, publish_us=5, contacts_us=2,
-                bound_us=2, release_us=1, crumble_us=7, collector_us=1, dt_s=0.1, awake=4-i, tanks=tanks,
+                bound_us=2, release_us=1, crumble_us=7, collector_us=1, dt_s=0.1, awake=4-i, tanks=tanks, parted_tanks=0,
                 phases_us=dict(fixed_update_us=10, physics_step_us=28, construction_ecs_us=10, fixed_last_us=2))
     tick["phases_cpu_us"] = dict(tick["phases_us"])
     tick["stages_cpu_us"] = {name: us for name, us in tick.items() if name.endswith("_us") and name not in collapse.RAM_NON_ADDITIVE}
@@ -141,7 +141,7 @@ class CollapseTests(unittest.TestCase):
     def match_fixture(self):
         # Fixture: two unequal server periods, with a real link and actual ledger outcomes.
         recipe = dict(tanks=2, events=[dict(at_s=0.5, instances=["a", "b"])])
-        row = dict(period_s=1, ticks=64, budget_us=15625, tick_hz=64, tanks=2,
+        row = dict(period_s=1, ticks=64, budget_us=15625, tick_hz=64, tanks=2, parted_tanks=0,
                    clients=1, cpu_pct=80, send_clients=[dict(link="fixture", bytes=12000, bytes_per_s=12000)],
                    tick_us=dict(p50=1000, p95=2000, p99=3000, total=100000),
                    physics_us=dict(p50=200, p95=300, p99=400, total=25000),
@@ -153,7 +153,7 @@ class CollapseTests(unittest.TestCase):
                                  ticks=[tick_fixture(1, 2)], sends=[dict(tick=1, us=10)],
                                  pieces=EMPTY_PIECES))
         second = copy.deepcopy(row)
-        second.update(period_s=2, ticks=128)
+        second.update(period_s=2, ticks=128, parted_tanks=1)
         second["loadtest"].update(sequence=2, elapsed_s=3.1, window_start_s=1.1,
                                   ticks=[tick_fixture(2, 2)], sends=[])
         return recipe, [row, second]
@@ -346,6 +346,7 @@ class CollapseTests(unittest.TestCase):
             collapse.report_match(rows)
         self.assertIn("1.000/2.000/3.000", output.getvalue())
         self.assertIn("25.0/75.0", output.getvalue(), "ratios of percentiles are not a time share")
+        self.assertIn("| 2 | 1 |", output.getvalue(), "a parted tank is priced beside the population it left")
 
     def test_schedule_refuses_reused_ids_and_reordered_or_nonfinite_times(self):
         with tempfile.TemporaryDirectory() as directory:
