@@ -168,12 +168,14 @@ impl Asking {
 
     /// Holds back the answer of the asking that is out until told.
     #[cfg(test)]
-    pub(super) fn held(&mut self) -> std::sync::mpsc::Sender<()> {
+    pub(super) fn held(&mut self) -> async_channel::Sender<()> {
         let Out { changed, task } = self.out.take().expect("an asking is out");
-        let (tell, told) = std::sync::mpsc::channel();
+        let (tell, told) = async_channel::bounded(1);
         let task = AsyncComputeTaskPool::get().spawn(async move {
             let answer = task.await;
-            told.recv().expect("the test tells it");
+            // Awaited: on few cores this is the one thread other tests' answers come from, and the test
+            // that tells it may have to run a system of theirs that waits for one.
+            (told.recv().await).expect("the test tells it");
             answer
         });
         self.out = Some(Out { changed, task });

@@ -6809,6 +6809,7 @@ dependencies = [
 name = "overmatch"
 version = "26.12.2"
 dependencies = [
+ "async-channel",
  "audioadapter-buffers",
  "avian3d",
  "bevy",
