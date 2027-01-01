@@ -95,11 +95,16 @@ impl Rubble {
         step: Step,
     ) -> Option<RubbleDust> {
         let kind = &*breakage.kind;
-        let centroid = kind.baked_centroid(c);
-        let before: Vec<Solid> = (breakage.live.holes[c].iter())
-            .take_while(|&&hole| !matches!(left, Left::By(this) if this == hole))
-            .map(|hole| hole.solid(centroid))
-            .collect();
+        let before = match left {
+            Left::By(hole) => breakage.lost_before(c, hole),
+            Left::Whole(_) => {
+                let centroid = kind.baked_centroid(c);
+                (breakage.live.holes[c]
+                    .iter()
+                    .map(|hole| hole.solid(centroid)))
+                .collect()
+            }
+        };
         let laid = Laid::of(kind, c, matter);
         let units = units(kind, c, &laid, left, &before);
         if units.is_empty() {

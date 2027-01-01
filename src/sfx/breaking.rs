@@ -515,12 +515,28 @@ impl Heard {
                     (what, at, crushing_j(breakage, c))
                 }
                 Broke::Hole(c, hole) => {
-                    let centroid = kind.baked_centroid(c);
-                    let Some((middle, m3)) = hole.crushed(centroid, &kind.layout.blocks[c]) else {
-                        continue; // What a burst throws off a wall's far side is not heard.
-                    };
-                    let joules = m3 * structure.chunks[c].material.crush;
-                    (What::Pierced(stuff_of(kind, c)), frame(c) * middle, joules)
+                    if shown.late() {
+                        continue;
+                    }
+                    let (stuff, centroid) = (stuff_of(kind, c), kind.baked_centroid(c));
+                    let (chunk, block) = (&structure.chunks[c], &kind.layout.blocks[c]);
+                    let solid = hole.solid(centroid);
+                    let took = solid.takes(block, &breakage.lost_before(c, hole));
+                    let mut crushed = 0.0;
+                    if let Some((middle, m3)) = hole.crushed(centroid, block) {
+                        crushed = m3;
+                        self.happened.push(Happened {
+                            what: What::Pierced(stuff),
+                            to: of,
+                            at: frame(c) * middle,
+                            joules: m3 * chunk.material.crush,
+                        });
+                    }
+                    // What was not crushed came out of its beds.
+                    let share = (took - crushed).max(0.0) / chunk.volume;
+                    let back = solid.from + solid.axis * f64::from(hole.long());
+                    let joules = share * crushing_j(breakage, c);
+                    (What::Opened(stuff), frame(c) * back.as_vec3(), joules)
                 }
             };
             if !shown.late() {

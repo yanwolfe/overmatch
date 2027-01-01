@@ -1414,6 +1414,15 @@ impl Breakage {
         Bored::new(&self.live.holes[c], at)
     }
 
+    /// What chunk `c` had lost, in the construction frame, before `hole` was cut in it.
+    pub(crate) fn lost_before(&self, c: usize, hole: Hole) -> Vec<Solid> {
+        let centroid = self.kind.baked_centroid(c);
+        (self.live.holes[c].iter())
+            .take_while(|&&earlier| earlier != hole)
+            .map(|earlier| earlier.solid(centroid))
+            .collect()
+    }
+
     /// Chunk `c`'s occupied mass about its centroid: what its body's mass sums ([`launch`]).
     pub(crate) fn occupied_mass(
         &self,
