@@ -356,7 +356,7 @@ pub(super) fn drive(
         .is_some_and(|burst| burst.cone.is_some())
     {
         match plan.body {
-            Some(model) => lone_material(&asset_server, model.flight),
+            Some(model) => lone_material(&asset_server, model.near),
             None => Handle::default(), // No authored body means no pieces to wear its material.
         }
     } else {
@@ -379,8 +379,8 @@ pub(super) fn drive(
     {
         let shell = state
             .shells
-            .entry(model.flight)
-            .or_insert_with(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.flight)))
+            .entry(model.near)
+            .or_insert_with(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.near)))
             .clone();
         commands.spawn((
             WorldAssetRoot(shell),

@@ -723,7 +723,7 @@ fn show_specimens(
         &meshes.add(layout()),
         &materials.add(StandardMaterial::default()),
     );
-    for round in glbs.rounds(&meshes) {
+    for round in glbs.flying_rounds(&meshes) {
         warm_up::show(&mut commands, group, &round.mesh, &round.material);
     }
 }

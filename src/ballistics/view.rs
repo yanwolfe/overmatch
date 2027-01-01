@@ -200,7 +200,7 @@ fn show_specimens(
     mut commands: Commands,
 ) {
     let bodies = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
-    for round in glbs.rounds(&meshes) {
+    for round in glbs.flying_rounds(&meshes) {
         warm_up::show(&mut commands, bodies, &round.mesh, &round.material);
     }
     let rounds = RoundRegistry::shipped();

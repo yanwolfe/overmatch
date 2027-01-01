@@ -272,7 +272,10 @@ fn show_specimens(
     let inside = meshes.add(super::inside::layout());
     let cut = super::section::layouts(&glbs, &mut meshes);
     let whole = glbs.tank_layouts(&meshes);
-    let shells = glbs.rounds(&meshes).into_iter().map(|round| round.mesh);
+    let shells = glbs
+        .flying_rounds(&meshes)
+        .into_iter()
+        .map(|round| round.mesh);
     let shells: Vec<_> = shells.collect();
     for mesh in whole.iter().chain([&inside]).chain(&shells).chain(&cut) {
         warm_up::show(&mut commands, group, mesh, &glow.handles[0]);

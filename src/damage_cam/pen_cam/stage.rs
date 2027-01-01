@@ -368,7 +368,7 @@ pub(super) fn prepare_round(
     let Some(model) = exhibit.plan.body else {
         return;
     }; // This round authors no drawn body.
-    if stage.round_model == Some(model.flight) {
+    if stage.round_model == Some(model.near) {
         return;
     }
     if roots.is_empty() {
@@ -379,17 +379,17 @@ pub(super) fn prepare_round(
         .expect("the game's damage-model inset has exactly one round root");
     let (scene, material) = stage
         .round_models
-        .entry(model.flight)
+        .entry(model.near)
         .or_insert_with(|| {
             (
-                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.flight)),
-                lone_material(&asset_server, model.flight),
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.near)),
+                lone_material(&asset_server, model.near),
             )
         })
         .clone();
     commands.entity(root).insert(WorldAssetRoot(scene));
     stage.round_material = material;
-    stage.round_model = Some(model.flight);
+    stage.round_model = Some(model.near);
     stage.invalidate();
 }
 
@@ -1852,10 +1852,12 @@ mod tests {
     #[test]
     fn every_round_model_has_its_tip_at_the_origin() {
         for model in BodyModel::shipped() {
-            let path = crate::assets::asset_root().join(model.flight);
-            let document = gltf::Gltf::open(&path).unwrap().document;
-            let bounds = scene_bounds(&document);
-            assert!(model_fits(model, bounds), "{}: {bounds:?}", model.flight);
+            for glb in [model.flight, model.near] {
+                let path = crate::assets::asset_root().join(glb);
+                let document = gltf::Gltf::open(&path).unwrap().document;
+                let bounds = scene_bounds(&document);
+                assert!(model_fits(model, bounds), "{glb}: {bounds:?}");
+            }
         }
         // FIXTURE DATA: a synthetic body; parent scale must participate in the bounds.
         let model = BodyModel::fixture("fixture.glb", 0.06, 0.4);
@@ -1934,7 +1936,7 @@ mod tests {
             app.world_mut()
                 .resource_mut::<Stage>()
                 .round_models
-                .insert(model.flight, (scene, material));
+                .insert(model.near, (scene, material));
         }
         for (index, (scene, material)) in expected.into_iter().enumerate() {
             app.world_mut()

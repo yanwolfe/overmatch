@@ -65,7 +65,7 @@ pub(super) fn show_specimens(
     let sources = Sources {
         tank: glbs.tank_layouts(meshes),
         authored: glbs.tank(meshes),
-        rounds: glbs.rounds(meshes),
+        rounds: glbs.near_rounds(meshes),
     };
     draw(&mut commands, add.entity, &sources, &models, &mut stores);
 }

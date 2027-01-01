@@ -124,15 +124,17 @@ impl FlightEffects {
     }
 }
 
-/// A round's drawn body. Scene 0 of `flight` places the projectile's tip at the origin
+/// A round's drawn body. Scene 0 of `flight` and of `near` places the projectile's tip at the origin
 /// and its body along +Z for `length_m`, centred on the axis and `diameter_m` across, past which its
 /// driving bands stand. The pen cam's stage tests read every model's glbs against its file.
 #[derive(Debug, PartialEq)]
 pub(crate) struct BodyModel {
     /// What a round's `effects.body.model` names: the asset path of its files, without their endings.
     pub(crate) name: &'static str,
-    /// The glb of the projectile.
+    /// The glb of the projectile as it flies past.
     pub(crate) flight: &'static str,
+    /// The glb of the same seen from close by, in more triangles.
+    pub(crate) near: &'static str,
     /// The glb of the whole round, its case's base at the origin and its nose along +X: one mesh in one material.
     pub(crate) rack: &'static str,
     pub(crate) diameter_m: f32,
@@ -150,6 +152,7 @@ struct BodyModelFile {
 struct ModelFiles {
     name: &'static str,
     flight: &'static str,
+    near: &'static str,
     rack: &'static str,
     text: &'static str,
 }
@@ -159,6 +162,7 @@ macro_rules! models {
         &[$(ModelFiles {
             name: $name,
             flight: concat!($name, ".flight.glb"),
+            near: concat!($name, ".near.glb"),
             rack: concat!($name, ".rack.glb"),
             text: include_str!(concat!("../../assets/", $name, ".model.ron")),
         }),*]
@@ -194,6 +198,7 @@ impl BodyModel {
         Ok(Self {
             name: files.name,
             flight: files.flight,
+            near: files.near,
             rack: files.rack,
             diameter_m: number("diameter_m", file.diameter_m.0, true)?,
             length_m: number("length_m", file.length_m.0, true)?,
@@ -217,6 +222,7 @@ impl BodyModel {
         Self {
             name,
             flight: name,
+            near: name,
             rack: name,
             diameter_m,
             length_m,
