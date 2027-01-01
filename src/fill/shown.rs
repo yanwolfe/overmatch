@@ -128,7 +128,7 @@ impl Runs {
         poured: Vec<(IVec2, Stand)>,
         tick: u32,
     ) -> Heaped {
-        let rises = self.told.lift(&poured);
+        let rises = self.told.keep(&poured);
         let stood = |(node, stands): &(IVec2, Stand)| shown.top(*node).unwrap_or(stands.ground);
         let away = |node: IVec2| crush.away(node.as_vec2() * NODE);
         let under = poured.iter().filter(|(node, _)| away(*node) <= 0.0);
@@ -180,7 +180,7 @@ impl Runs {
             let Some(age) = since(run.tick) else {
                 return true;
             };
-            rose.extend(shown.lift(&run.at(age)).iter().map(|rise| rise.node));
+            rose.extend(shown.keep(&run.at(age)).iter().map(|rise| rise.node));
             age < run.ends_s
         });
     }

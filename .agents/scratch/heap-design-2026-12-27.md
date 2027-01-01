@@ -247,7 +247,7 @@ Tests, each naming what a mutant breaks: a pour adds exactly `k·V` of free room
 - **It never gives.** No rut, no berm, nothing scraped by a pivot.
 - **The hull passes through it:** straddling a 57 cm lane at 47 cm of clearance overlaps 10 cm (DERIVED; the clearance is draft 3's).
 - **Matter pushed out of the fill** leaves a hollow until the next pour near it. Brick poured beside a standing wall can reach about 10 cm past it.
-- **Ground steeper than 27°** gives a pour no foot. I did not check whether any building stands on such ground.
+- **Ground steeper than 27°** holds no rubble, and what goes over its brink is gone. A ditch beside a wall therefore stays empty unless one chunk's rubble fills it: in nature it would fill a little with each. Keeping what runs down would need a second level a pour, on the wire. The worst bank falls just as rubble stands: 10 m of it costs one pour about 1,000 nodes to read for an ordinary chunk (DERIVED, a model of the search), where looking for room all round read over 20,000.
 - **Rounds and bursts** neither move fill nor feed it: `Event::Dust` still leaves nothing.
 - **The desk heap** has no tilted pieces, no sliding and no real press law. Read it as a direction and a rough size.
 
