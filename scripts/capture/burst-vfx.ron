@@ -4,7 +4,7 @@
 // silent under the machine's build lock:
 //
 //   /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_UNATTENDED=1 \
-//     OVERMATCH_WINDOW=hidden OVERMATCH_START=599.9,-599.9,195 \
+//     OVERMATCH_WINDOW=hidden OVERMATCH_START=520.04,-558.36,195 \
 //     OVERMATCH_CAPTURE=scripts/capture/burst-vfx.ron target/debug/overmatch --offline
 //
 // writes tmp/capture/burst-vfx-<second>.png at 0.1, 0.6 and 2 s of each, then exits. Places, times, size
@@ -18,10 +18,10 @@
         ui: false,
         gizmos: false,
         step_s: 0.1,
-        camera: Pose(eye: (623.36, 14.63, -607.63), look: (609.86, 17.03, -591.54)),
+        camera: Pose(eye: (543.5, 47.41, -566.09), look: (530.0, 49.39, -550.0)),
     ),
     impacts: [
-        (x: 609.86, z: -591.54, round: "88mm_HE", surface: Terrain, at: 0.49),
-        (x: 598.0, z: -601.0, round: "88mm_AP", surface: Terrain, at: 5.49, along: (0.7544, -0.1736, 0.6330)),
+        (x: 530.0, z: -550.0, round: "88mm_HE", surface: Terrain, at: 0.49),
+        (x: 526.1, z: -553.2, round: "88mm_AP", surface: Terrain, at: 5.49, along: (0.7544, -0.1736, 0.6330)),
     ],
 )
