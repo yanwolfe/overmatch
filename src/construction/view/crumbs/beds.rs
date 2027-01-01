@@ -12,9 +12,9 @@ use crate::fill::ShownGround;
 /// Resolution: the side of a terrain square, m: a belt's own width spans one or two, so it is
 /// handed few crumbs it does not meet.
 const SQUARE_M: f32 = 1.0;
-/// Resolution: how many crumbs stay when room is made: the rest of the table holds what some 30 chunks
-/// of a village house break into (DERIVED, from the count at [`CAPACITY`]), so the whole is filed anew
-/// twice a house, not once a chunk.
+/// Resolution: how many crumbs stay when room is made: the rest of the table holds what some 20 chunks
+/// of a brick house break into (DERIVED, from the count at [`CAPACITY`]), so the whole is filed anew once
+/// in so many, not at each.
 const KEPT: usize = CAPACITY - 4 * BATCH;
 
 fn square(at: Vec3) -> IVec2 {
