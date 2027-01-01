@@ -15,7 +15,7 @@
 use std::f32::consts::PI;
 
 use bevy::ecs::system::SystemParam;
-use bevy::math::DVec3;
+use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -31,10 +31,10 @@ const PAST_M: f64 = 5e-3;
 /// millimetre, so a thinner one is rounding.
 const LEAST_M: f64 = 1e-3;
 
-/// Resolution: how many lines a hole's volume is read on, in its bore and about it. DERIVED: a bound
-/// of a chunk across an opening moves its volume there by under a fiftieth.
-const IN_BORE: usize = 64;
-const ABOUT_BORE: usize = 128;
+/// Resolution: how many lines read what a hole takes of a chunk, in its bore and about it. DERIVED, on
+/// openings of 5 to 57 cm in chunks of 8 cm to a metre: to a hundredth of its volume.
+const IN_BORE: usize = 128;
+const ABOUT_BORE: usize = 256;
 
 /// One hole in one chunk, as the record carries it: in millimetres about the baked chunk's centroid
 /// ([`super::schema::Chunk::centroid`]) in the construction frame. A coordinate saturates at the
@@ -363,8 +363,8 @@ impl Solid {
 
     /// What it takes of `block` that none of `before` took, m³, all in one frame.
     pub(crate) fn takes(&self, block: &Block, before: &[Solid]) -> f32 {
-        /// Turns of the golden angle spread the lines evenly.
-        const TURN: f32 = 2.399_963_2;
+        /// The plane's most even spread of points: powers of the plastic number, `x³ = x + 1`.
+        const EVEN: DVec2 = DVec2::new(0.754_877_666_246_692_7, 0.569_840_290_998_053_2);
         let (axis, start) = (
             self.axis.as_vec3(),
             (self.from + self.axis * self.opens).as_vec3(),
@@ -377,18 +377,32 @@ impl Solid {
                 .map(|left| left.leaves.at - left.enters.at)
                 .sum()
         };
+        // The chunk's own outline across the axis: a small one of a wide hole's is read as finely.
+        let (low, high) = (block.points.iter())
+            .map(|&p| Vec2::new((p - start).dot(u), (p - start).dot(v)))
+            .fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(low, high), p| {
+                (low.min(p), high.max(p))
+            });
         let over = |inner: f32, outer: f32, lines: usize| -> f32 {
-            let (inner, outer) = (inner * inner, outer * outer);
+            let low = low.max(Vec2::splat(-outer));
+            let wide = high.min(Vec2::splat(outer)) - low;
+            if wide.min_element() <= 0.0 {
+                return 0.0; // It lies beside that part of the hole.
+            }
             let taken: f64 = (0..lines)
                 .filter_map(|k| {
-                    let off = (inner + (outer - inner) * (k as f32 + 0.5) / lines as f32).sqrt();
-                    let turn = k as f32 * TURN;
-                    let at = start + (u * turn.cos() + v * turn.sin()) * off;
+                    let even = (0.5 + EVEN * k as f64).fract().as_vec2();
+                    let across = low + wide * even;
+                    let off = across.length();
+                    if off < inner || off >= outer {
+                        return None;
+                    }
+                    let at = start + u * across.x + v * across.y;
                     let span = block.span(at, axis)?;
                     Some(matter(before, at, span) - matter(&with, at, span))
                 })
                 .sum();
-            PI * (outer - inner) * taken as f32 / lines as f32
+            wide.element_product() * taken as f32 / lines as f32
         };
         let (front, back) = (self.front as f32, self.back as f32);
         over(0.0, front, IN_BORE) + over(front, back, ABOUT_BORE)
