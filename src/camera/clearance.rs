@@ -755,9 +755,9 @@ mod tests {
         }
     }
 
-    /// Rubble is ground to the camera: it stands before a heap behind the tank, its ball out of the
-    /// rubble, and never beyond the heap, where the line is free again; and a heap that the line passes
-    /// over brings it in where that hides the tank.
+    /// Rubble is ground to the camera: from the frame a heap stands behind the tank it stands before that,
+    /// its ball out of the rubble, and never beyond the heap, where the line is free again; and a heap
+    /// that the line passes over brings it in where that hides the tank.
     /// Mutants: the line blind to rubble; the ball's own size left out; rubble that hides nothing.
     #[test]
     fn a_heap_behind_the_tank_holds_the_camera_before_it() {
@@ -778,6 +778,7 @@ mod tests {
                 end.z > CREST && over(end) > line.ball,
                 "fixture: the line is free again behind the heap"
             );
+            bed.frame(Vec3::ZERO);
             bed.app.insert_resource(ShownFill(ridge()));
             for step in 0..=40_u8 {
                 let (behind, eye) = bed.frame(Vec3::NEG_Z * 0.25 * f32::from(step));
