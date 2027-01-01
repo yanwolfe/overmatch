@@ -14,6 +14,8 @@ pub(crate) mod bondsolve;
 pub(crate) mod bound;
 pub(crate) mod carry;
 pub(crate) mod elimination;
+#[cfg_attr(not(test), expect(dead_code, reason = "no deposit reads it yet"))]
+pub(crate) mod opening;
 pub(crate) mod parts;
 pub(crate) mod sections;
 
@@ -52,8 +54,7 @@ pub(crate) struct Material<G = Grain> {
     pub grain: G,
     /// How a blast's pulse crushes it (Law 1, [`Compaction`]).
     pub compaction: Compaction,
-    /// How a blast's pulse throws a rear scab off it (Law 2, [`Spall`]).
-    pub spall: Spall,
+    pub loosening: Loosening,
     /// The seam between its chunks, across its grain where [`Self::grain`] states one.
     pub seam: Seam,
     /// The friction coefficient its surface brings to a contact, dimensionless: one side of a
@@ -225,28 +226,26 @@ pub(crate) struct Compaction {
     pub zone: f32,
 }
 
-/// How a material throws a rear scab under a blast's pulse, about the game's environment
-/// destruction (game state only): Law 2's material inputs ([`scab`]). The construction design ("Standoff
-/// blast", Law 2) owns the model.
+/// How a push loosens a material, about the game's environment destruction (game state only):
+/// what the opening law reads ([`opening`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Spall {
+pub(crate) struct Loosening {
     /// The bar wave speed `c = √(E / ρ)`, m/s, DERIVED from the row's Young's modulus and density:
-    /// what turns the pulse's duration into its length `λ = c τ`.
-    pub bar_speed: f32,
+    /// how fast a push runs through it.
+    pub wave: f32,
     /// The dynamic tensile strength `σ_t,d`, Pa: the row's least static tension
     /// ([`crate::substances::BulkFacts::tensile`]) times its stated tensile dynamic increase
     /// factor, read as one effective plateau (ASSUMED, as [`Compaction::strength`] is).
-    pub tensile: f32,
+    pub strength: f32,
 }
 
-impl Spall {
-    /// The spall inputs of a row of bulk `density` (kg/m³) and least static tension `least` (Pa)
-    /// stating `facts`. The registry refuses a row whose products are not positive and finite in
-    /// f32.
+impl Loosening {
+    /// The registry refuses a row whose products are not positive and finite in f32. `density` is the
+    /// row's bulk one, kg/m³, `least` its least static tension, Pa.
     fn of(facts: &BlastFacts, density: f64, least: f64) -> Self {
         Self {
-            bar_speed: (facts.youngs_modulus / density).sqrt() as f32,
-            tensile: (least * facts.tensile_dif) as f32,
+            wave: (facts.youngs_modulus / density).sqrt() as f32,
+            strength: (least * facts.tensile_dif) as f32,
         }
     }
 }
@@ -340,7 +339,7 @@ impl Unlaid {
             crush: (share * registry.reference_facts().cavity_strength()) as f32,
             grain: bulk.along_grain,
             compaction: Compaction::of(&blast, bulk.density, least),
-            spall: Spall::of(&blast, bulk.density, least),
+            loosening: Loosening::of(&blast, bulk.density, least),
             seam,
             friction,
             units: bulk.units,
@@ -365,7 +364,7 @@ impl Unlaid {
             crush,
             grain,
             compaction,
-            spall,
+            loosening,
             seam,
             friction,
             units,
@@ -402,7 +401,7 @@ impl Unlaid {
             crush,
             grain,
             compaction,
-            spall,
+            loosening,
             seam,
             friction,
             units,
@@ -2590,7 +2589,10 @@ pub(crate) fn scab(rays: &[&RayHit], load: &Load, backing: &Backing) -> Option<S
         .expect("a loaded face has at least one ray")
         .normal;
     let material = &backing.material;
-    let Spall { bar_speed, tensile } = material.spall;
+    let Loosening {
+        wave: bar_speed,
+        strength: tensile,
+    } = material.loosening;
     let crush = material.compaction.strength;
     let depth = backing.block.exit(load.at, -normal);
     let back = load.at - normal * depth;
@@ -4789,7 +4791,7 @@ mod tests {
             let material = Material::of(&registry, name).unwrap().unwrap();
             grained += usize::from(bulk.along_grain.is_some());
             assert_eq!(
-                material.spall.tensile,
+                material.loosening.strength,
                 (bulk.tensile.unwrap() * facts.tensile_dif) as f32,
                 "{name}: the load gate and simulation must use the same product"
             );
@@ -4819,7 +4821,7 @@ mod tests {
     /// `λ = c τ`, `τ = 2J / F`.
     fn scab_blow(material: &Material, lengths: f32) -> f32 {
         let force = 0.1 * material.compaction.strength;
-        lengths * 0.25 * force / (2.0 * material.spall.bar_speed)
+        lengths * 0.25 * force / (2.0 * material.loosening.wave)
     }
 
     /// The game's environment Law 2 gate reads intact material behind Law 1's crater. A front
@@ -5094,10 +5096,10 @@ mod tests {
         let material = brick();
         for thickness in [0.12_f32, 0.25, 0.5] {
             let slab = Block::cuboid(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, thickness));
-            let stress = 2.0 * material.spall.tensile;
+            let stress = 2.0 * material.loosening.strength;
             // DERIVED central Boussinesq stress F/(2*pi*t²); lambda=c*2J/F=t.
             let force = stress * 2.0 * PI * thickness.powi(2);
-            let impulse = thickness * force / (2.0 * material.spall.bar_speed);
+            let impulse = thickness * force / (2.0 * material.loosening.wave);
             let hit = RayHit {
                 at: Vec3::ZERO,
                 normal: Vec3::NEG_Z,

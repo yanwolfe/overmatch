@@ -5514,11 +5514,11 @@ fn a_joint_under_the_cut_still_touches() {
         "fixture: the ground buries the middle cube and crosses the top one"
     );
     let material = kind.layout.materials[footed];
-    let force = 4.0 * std::f32::consts::PI * material.spall.tensile;
+    let force = 4.0 * std::f32::consts::PI * material.loosening.strength;
     let hit = fracture::RayHit {
         at: Vec3::new(0.0, 0.4, 0.0),
         normal: Vec3::Y,
-        impulse: Vec3::NEG_Y * force / (4.0 * material.spall.bar_speed),
+        impulse: Vec3::NEG_Y * force / (4.0 * material.loosening.wave),
         peak: Vec3::NEG_Y * force,
         pressure: material.compaction.strength,
         crushed: 0.0,
