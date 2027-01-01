@@ -17,10 +17,11 @@ use super::{Block, Rows, State, Structure};
 /// slides along it. DERIVED: cos 45°, where the two modes of one rigid translation are equal.
 const BEHIND: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
-/// Resolution: sideways directions within about 8 degrees (cos) are priced as one side to shed
-/// through, since each side priced costs a plug and a boundary sum. The faces of one wall plane
-/// differ by rounding only, far inside it; the angle itself is not measured.
-const SAME_SIDE: f64 = 0.99;
+/// Resolution: directions within about 8 degrees (cos) are priced as one, since each costs a plug
+/// and a boundary sum: the ways a body pushes (`breakage::bounded::pushes`), and the sides it sheds
+/// cells through. Faces of one wall plane differ by rounding only, far inside it, and the normals of
+/// one body lying against a wall by a little more; the angle itself is not measured.
+pub(crate) const SAME_WAY: f64 = 0.99;
 
 /// One joint as the chunk on one of its sides meets it.
 struct Face {
@@ -653,7 +654,7 @@ impl Standing<'_> {
     }
 
     /// The directions a push `along` may shed `pressed` in, into `sides`: along each pressed
-    /// cell's face the push slides along, those within [`SAME_SIDE`] of one another as one.
+    /// cell's face the push slides along, those within [`SAME_WAY`] of one another as one.
     fn sides(&self, pressed: &[usize], along: DVec3, sides: &mut Vec<DVec3>) {
         sides.clear();
         for &c in pressed {
@@ -663,7 +664,7 @@ impl Standing<'_> {
                     continue; // The push closes or opens this face more than it slides along it.
                 }
                 let side = (normal - along * normal.dot(along)).normalize();
-                if !sides.iter().any(|known| known.dot(side) > SAME_SIDE) {
+                if !sides.iter().any(|known| known.dot(side) > SAME_WAY) {
                     sides.push(side);
                 }
             }
