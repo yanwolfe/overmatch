@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{PenetrationReport, RoundEnd};
+use super::{MERGED_M, PathPoint, PenetrationReport, RoundEnd, ShotVerdict};
 use crate::ballistics::spall_cone::FieldDescriptor;
 use bevy::prelude::*;
 
@@ -242,6 +242,16 @@ fn check_path(report: &PenetrationReport) -> Result<(), ValidationError> {
     for node in &report.path {
         point(node.point, "path.point")?;
     }
+    let origin = Vec3::from(report.origin);
+    let is_there = |node: &PathPoint| Vec3::from(node.point).distance(origin) < MERGED_M;
+    if report.path.iter().all(is_there) {
+        return Err(ValidationError::Path("the path must go somewhere"));
+    }
+    if report.impact.verdict == ShotVerdict::Ricochet && report.ricochets.is_empty() {
+        return Err(ValidationError::Path(
+            "a shot that bounced names its bounce",
+        ));
+    }
     for plate in &report.plates {
         point(plate.entry, "plate.entry")?;
         if let Some(exit) = plate.exit {
@@ -417,6 +427,11 @@ mod tests {
             |r| r.projectile.caliber_mm = -1.0,
             |r| r.path[1].t = r.path[0].t - 1.0,
             |r| r.path[0].point[0] += 1.0,
+            |r| r.path.iter_mut().for_each(|node| node.point = r.origin),
+            |r| {
+                r.impact.verdict = ShotVerdict::Ricochet;
+                r.ricochets.clear();
+            },
             |r| r.components[0].held = u32::MAX,
             |r| r.doses[0].line = -1.0,
             |r| r.impact.incoming = [0.0; 3],

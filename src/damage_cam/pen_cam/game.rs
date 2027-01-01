@@ -1,7 +1,7 @@
 //! The game's damage-model view, game state only.
 //!
 //! The corner slot in play: the shooter's corner, each explanation of the local player's own hit
-//! on another tank in the frame for its verdict ([`CornerKind::of`]). One owner, one slot. The
+//! on another tank, told by its plan's way ([`super::plan::Way`]). One owner, one slot. The
 //! player's own tank is never a turn here: the x-ray ([`xray`]) draws the live tank as its damage
 //! model on the battlefield, its own presentation beside the slot, and the two show at once.
 //!
@@ -11,24 +11,22 @@
 //!   ([`PenCamCorner::opens`]). A victim projection opens nothing.
 //! * **When.** It opens once its world impact is drawn ([`ImpactPresence::Presented`]); one
 //!   released undrawn ([`ImpactPresence::TimedOut`]) is skipped, as the slot rides on the impact
-//!   the player saw. Each explanation is considered once. It opens [`timeline::OPEN_LATENCY_S`]
-//!   later by the replacement rule ([`Lineup`]): the newest event replaces the one on show once
-//!   that one has shown [`timeline::MIN_SHOWN_S`]; one arriving sooner waits, and only the latest
-//!   waiting is kept. A replacement keeps the frame open and crossfades
-//!   ([`timeline::turn_presence`]); a replaced turn never resumes. The timings are the UX spec's,
-//!   TUNED.
+//!   the player saw. Each explanation is considered once. It opens a moment later (`hit.clock.after_s`), in which
+//!   it is told off the frame ([`super::telling`]), or as soon as it is, by the replacement rule ([`Lineup`]): the
+//!   newest event replaces the one on show once that one has had its own moment (`own_s`); one arriving sooner
+//!   waits, and only the latest waiting is kept. A replacement keeps the frame open and crossfades
+//!   ([`timeline::turn_presence`]); a replaced turn never resumes.
 //! * **Which is newer.** The encounter's first contact, then its record's completion, identity
 //!   breaking ties ([`Recency`]); never arrival, as the store's channel is unordered. One older
 //!   than any the slot has admitted since it last held nothing, or than any admitted one still
 //!   waiting on its impact, is dropped; of several presented together only the newest opens.
-//! * **What it draws.** The struck tank's stage view, of the tank the record names, under
-//!   the record's plan over that tank's shapes ([`TankShapes`]); a component the
+//! * **What it draws.** The tank the record names, as the record found it; a component the
 //!   shooter's projection does not list stands whole.
 //! * **Teardown.** The slot's entities exist from an arrival until the slot closes with nothing
 //!   queued, a new life of that combatant (a tank's knockout or absence ends one; a free
 //!   shooter's never ends), a change of the corner setting, or a [`CloseCorner`] (the network
-//!   client's disconnect). Every one goes at once ([`Rig::teardown`]): the camera, lights, stage
-//!   view, UI and the images they own.
+//!   client's disconnect). Every one goes at once ([`Rig::teardown`]): the camera, lights, stage,
+//!   UI and the images they own.
 //!
 //! No input reaches the corner. While the player's tank is knocked out the slot holds nothing and
 //! its rig is the kill cam's ([`killcam`]); a player firing as a free shooter has no kill cam.
@@ -36,8 +34,7 @@
 mod killcam;
 mod xray;
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Weak};
+use std::collections::BTreeSet;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -45,17 +42,15 @@ use bevy::prelude::*;
 pub(crate) use self::killcam::{GameDeathScreen, KillCamGate, KillCamGateSet};
 pub(crate) use self::xray::XRaySubject;
 use super::hud::{self, CornerImages, Glyphs};
-use super::picture::RecordAtlas;
-use super::plan::Plan;
-use super::stage::{self, Stage};
-use super::timeline::{self, CornerKind, Lineup};
-use super::view::{self, StageView};
+use super::plan::{Plan, Way};
+use super::stage::{self, Workshop};
+use super::timeline::{self, Lineup};
 use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Showing, Surface};
 use crate::damage::TankKnockedOut;
+use crate::damage_cam::PenetrationReport;
 use crate::damage_cam::delivery::{ExplanationKey, ImpactPresence, ShotExplanations};
-use crate::damage_cam::shapes::TankShapes;
 use crate::damage_cam::wire::{Audience, ShotExplanation, TankLife};
-use crate::kind::{Kind, Kinds, Looks};
+use crate::kind::Kinds;
 use crate::settings::{PenCamCorner, Settings};
 use crate::tank::Controlled;
 use crate::{CombatantId, CombatantLife, FreeShooter};
@@ -86,7 +81,6 @@ pub(crate) struct PenCamSet;
 fn wire(app: &mut App) {
     super::presentation(app);
     app.init_resource::<Slot>()
-        .init_resource::<RecordPictures>()
         .init_resource::<XRaySubject>()
         .init_resource::<xray::XRayState>()
         .add_observer(close)
@@ -99,11 +93,7 @@ fn wire(app: &mut App) {
                 killcam::give_way
                     .after(crate::state::PlayerInputSet)
                     .after(crate::overlay::OverlaySet::Toggle),
-                (view::prepare_stage, view::pose_stage, hud::layout)
-                    .chain()
-                    .run_if(resource_exists::<StageView>),
-                hud::detail,
-                super::present().run_if(resource_exists::<StageView>),
+                super::present(),
                 // The x-ray reads this frame's kill cam run, so after its drive.
                 xray::drive,
                 xray::animate,
@@ -119,43 +109,47 @@ fn wire(app: &mut App) {
 /// Log each change of what the slot shows, on `Time<Real>` — the frame-cost stream's clock
 /// (`src/frame_cost.rs`), so `scripts/perf/pencam_cost.py` can window that stream by these marks.
 fn log_presence(
-    corner: Res<Corner>,
+    (corner, exhibits): (Res<Corner>, Res<Exhibits>),
     time: Res<Time<Real>>,
-    mut shown: Local<Option<(CornerKind, Surface)>>,
+    mut shown: Local<Option<(&'static str, &'static str)>>,
 ) {
-    let now = corner
-        .showing
-        .as_ref()
-        .map(|showing| (showing.kind, showing.surface));
+    let now = corner.showing.map(|showing| {
+        let way = match exhibits.0[showing.record].plan.way {
+            Way::Cut { .. } => "Cut",
+            Way::Bounce { .. } => "Bounce",
+            Way::Outside => "Outside",
+            Way::Glass => "Glass",
+        };
+        let surface = match showing.surface {
+            Surface::Corner => "Corner",
+            Surface::World(_) => "World",
+        };
+        (way, surface)
+    });
     if now == *shown {
         return;
     }
     let t = time.elapsed_secs_f64();
     match now {
-        Some((kind, surface)) => {
-            debug!("pen cam: the slot shows {kind:?} on {surface:?} at t={t:.3} s (Time<Real>)");
+        Some((way, surface)) => {
+            debug!("pen cam: the slot shows {way} on {surface} at t={t:.3} s (Time<Real>)");
         }
         None => debug!("pen cam: the slot shows nothing at t={t:.3} s (Time<Real>)"),
     }
     *shown = now;
 }
 
-/// One explanation queued for the slot: its exhibit, and its length in its frame
-/// ([`stage::pace`]).
+/// One explanation queued for the slot.
 #[derive(Clone)]
 struct Queued {
     serial: usize,
-    kind: CornerKind,
-    duration: f32,
-    vehicle: String,
     exhibit: Exhibit,
 }
 
-/// The turn on show: its serial, frame and length, and when it started on the slot's clock.
+/// The turn on show: its serial and length, and when it started on the slot's clock.
 #[derive(Clone, Copy)]
 struct Turn {
     serial: usize,
-    kind: CornerKind,
     duration: f32,
     start: f32,
     /// Whether it replaced a turn still open when it started.
@@ -178,27 +172,6 @@ impl Recency {
             contact_tick: explanation.contact_tick,
             completion_tick: explanation.completion_tick,
             key,
-        }
-    }
-}
-
-/// The pictures of every record a view's plan holds, by record: each plan a view builds of a
-/// record adopts the record's while any plan of it holds them ([`Plan::adopt_pictures`]), so the
-/// corner, the kill cam and the x-ray lay a record's pictures out as one, at the finest pitch any
-/// of them asks, and render them into one atlas.
-#[derive(Resource, Default)]
-pub(crate) struct RecordPictures(HashMap<ExplanationKey, Weak<RecordAtlas>>);
-
-impl RecordPictures {
-    /// Give `plan`, of record `key`, the record's pictures: those a plan of it holds, else its
-    /// own, kept for the next. Pictures no plan holds any more are forgotten.
-    fn share(&mut self, key: ExplanationKey, plan: &mut Plan) {
-        self.0.retain(|_, held| held.strong_count() > 0);
-        match self.0.get(&key).and_then(Weak::upgrade) {
-            Some(cell) => plan.adopt_pictures(cell),
-            None => {
-                self.0.insert(key, Arc::downgrade(plan.picture_cell()));
-            }
         }
     }
 }
@@ -253,45 +226,27 @@ impl Slot {
 pub(crate) struct Rig<'w, 's> {
     commands: Commands<'w, 's>,
     kinds: Res<'w, Kinds>,
-    looks: Res<'w, Looks>,
-    images: ResMut<'w, Assets<Image>>,
-    view: Option<Res<'w, StageView>>,
-    stage: ResMut<'w, Stage>,
+    shop: Workshop<'w>,
     corner: ResMut<'w, Corner>,
     exhibits: ResMut<'w, Exhibits>,
-    pictures: ResMut<'w, RecordPictures>,
     entities: Query<'w, 's, (Entity, Option<&'static ChildOf>), With<CornerRig>>,
     rigged: Query<'w, 's, (), With<CornerRig>>,
 }
 
 impl Rig<'_, '_> {
-    /// The kind of the struck tank, which a decoded record calls `vehicle`.
-    fn kind(&self, vehicle: &str) -> &Kind {
-        (self.kinds.named(vehicle))
-            .expect("a record decodes against the vocabulary of this build's own kinds")
+    /// Begin to tell `report` by `plan`, on the tank that a decoded record calls `vehicle`.
+    fn exhibit(&self, vehicle: &str, report: &PenetrationReport, plan: Plan) -> Exhibit {
+        let kind = (self.kinds.named(vehicle))
+            .expect("a record decodes against the vocabulary of this build's own kinds");
+        Exhibit::begin(kind, report, plan)
     }
 
-    /// The inset, its lights and the corner's UI, and the stage view of `vehicle`, spawning what
-    /// is missing. Whether the stage view is placed.
-    fn ready(&mut self, state: &mut Slot, vehicle: &str) -> bool {
+    /// Spawn the inset, its lights, the stage and the corner's UI, where they are not.
+    fn ready(&mut self, state: &mut Slot) {
         if !state.rigged {
-            *self.stage = Stage::default();
-            stage::spawn_inset(&mut self.commands, &mut self.images);
-            hud::spawn_corner(&mut self.commands, &mut self.images);
+            stage::spawn(&mut self.commands, &mut self.shop);
+            hud::spawn_corner(&mut self.commands, self.shop.images());
             state.rigged = true;
-        }
-        let kind = self.kind(vehicle).share();
-        match self.view.as_deref() {
-            Some(view) if view.kind.id() == kind.id() => view.placed(),
-            stale => {
-                if let Some(old) = stale {
-                    self.commands.entity(old.root).despawn();
-                }
-                self.stage.invalidate();
-                let view = StageView::spawn(&mut self.commands, &self.looks, kind);
-                self.commands.insert_resource(view);
-                false
-            }
         }
     }
 
@@ -303,18 +258,11 @@ impl Rig<'_, '_> {
                 self.commands.entity(entity).despawn();
             }
         }
-        self.commands.remove_resource::<StageView>();
         self.commands.remove_resource::<CornerImages>();
         self.commands.remove_resource::<Glyphs>();
-        *self.stage = Stage::default();
         self.corner.set_if_neq(Corner::default());
         self.exhibits.0.clear();
         state.rigged = false;
-    }
-
-    /// Whether anything of the corner exists.
-    fn exists(&self, state: &Slot) -> bool {
-        state.rigged || self.view.is_some()
     }
 }
 
@@ -386,7 +334,7 @@ fn drive(
     let life = player.shooter();
     let admits = settings.pen_cam_corner;
     if life != state.life || Some(admits) != state.admits {
-        if rig.exists(&state) {
+        if state.rigged {
             rig.teardown(&mut state);
         }
         state.forget(store);
@@ -440,31 +388,14 @@ fn drive(
         if floor.is_some_and(|floor| recency < floor) {
             continue;
         }
-        let tank = rig.kind(&vehicle);
-        let shapes = TankShapes::met(tank, &entry.report);
-        let stance = entry.report.stance.clone();
-        let mut plan = Plan::new(&entry.report, &shapes);
-        let cut = (plan.kind == CornerKind::Slice)
-            .then(|| stage::Cut::begin(tank, &plan, &stance, &shapes));
-        rig.pictures.share(recency.key, &mut plan);
-        let exhibit = Exhibit {
-            stance,
-            plan: Arc::new(plan),
-            cut,
-        };
+        let exhibit = rig.exhibit(&vehicle, &entry.report, Plan::new(&entry.report));
         let now = state.clock(&time);
         state.serials += 1;
         state.newest = Some(recency);
         floor = Some(recency);
-        let kind = exhibit.plan.kind;
-        let queued = Queued {
-            serial: state.serials,
-            kind,
-            duration: stage::pace(&exhibit.plan, kind).duration,
-            vehicle,
-            exhibit,
-        };
-        state.lineup.arrive(queued, now + timeline::OPEN_LATENCY_S);
+        let serial = state.serials;
+        let opens = now + timeline::clock().after_s.0.0;
+        state.lineup.arrive(Queued { serial, exhibit }, opens);
     }
 
     let Some(epoch) = state.epoch else {
@@ -472,87 +403,76 @@ fn drive(
     };
     let now = (time.elapsed_secs_f64() - epoch) as f32;
     state.lineup.advance(now, |_, _| {});
-    let current = state.lineup.current().map(|(queued, start)| {
-        let ended = now - start > queued.duration;
-        (queued.clone(), start, ended)
-    });
-    let ended = current.as_ref().is_none_or(|(_, _, ended)| *ended);
-    if ended && !state.lineup.pending() {
+    let current = (state.lineup.current())
+        .filter(|(queued, start)| now - start <= queued.exhibit.pace.long)
+        .map(|(queued, start)| (queued.clone(), start));
+    if current.is_none() && !state.lineup.pending() {
         rig.teardown(&mut state);
         state.reset();
         return;
     }
-    let showing = current.as_ref().filter(|(_, _, ended)| !ended);
-    let wanted = showing
-        .map(|(queued, _, _)| queued.vehicle.clone())
-        .or_else(|| state.lineup.next().map(|next| next.vehicle.clone()));
-    let Some(wanted) = wanted else {
-        return;
-    };
-    let placed = rig.ready(&mut state, &wanted);
-    let Some((queued, _, false)) = current else {
-        rig.corner.set_if_neq(Corner::default());
-        return;
-    };
-    if !placed {
-        // The stage cannot draw yet: the turn waits for it.
-        state.lineup.hold_until(now);
-        rig.corner.set_if_neq(Corner::default());
-        return;
+    rig.ready(&mut state);
+    match current {
+        // It waits until it is told, and the turn before it plays on.
+        Some((queued, _)) if queued.exhibit.telling.told().is_none() => {
+            state.lineup.hold_until(now);
+        }
+        Some((Queued { serial, exhibit }, start))
+            if state.turn.is_none_or(|shown| shown.serial != serial) =>
+        {
+            state.turn = Some(Turn {
+                serial,
+                duration: exhibit.pace.long,
+                start,
+                replacing: rig.corner.showing.is_some(),
+            });
+            rig.exhibits.0 = vec![exhibit];
+        }
+        Some(_) | None => {}
     }
-    let start = state.lineup.current().map_or(now, |(_, start)| start);
-    let turn = match state.turn {
-        Some(turn) if turn.serial == queued.serial => Turn { start, ..turn },
-        previous => Turn {
-            serial: queued.serial,
-            kind: queued.kind,
-            duration: queued.duration,
-            start,
-            replacing: previous.is_some_and(|previous| {
-                start < previous.start + previous.duration && rig.corner.showing.is_some()
+    let shown = (state.turn).filter(|turn| now - turn.start <= turn.duration);
+    let corner = shown.map_or_else(Corner::default, |turn| {
+        let c = now - turn.start;
+        let (opacity, scale, fading) = timeline::turn_presence(c, turn.duration, turn.replacing);
+        Corner {
+            showing: Some(Showing {
+                record: 0,
+                turn: turn.serial,
+                c,
+                opacity,
+                scale,
+                surface: Surface::Corner,
             }),
-        },
-    };
-    if state.turn.is_none_or(|shown| shown.serial != turn.serial) {
-        rig.exhibits.0 = vec![queued.exhibit];
-    }
-    state.turn = Some(turn);
-    let duration = turn.duration;
-    let c = now - turn.start;
-    let (opacity, scale, fading) = timeline::turn_presence(c, duration, turn.replacing);
-    rig.corner.set_if_neq(Corner {
-        showing: Some(Showing {
-            record: 0,
-            turn: turn.serial,
-            kind: turn.kind,
-            c,
-            opacity,
-            scale,
-            remaining: 1.0 - (c / duration).clamp(0.0, 1.0),
-            surface: Surface::Corner,
-        }),
-        fading,
+            fading,
+        }
     });
+    rig.corner.set_if_neq(corner);
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
+    use bevy::render::storage::ShaderBuffer;
+
     use super::*;
     use crate::command::Bindings;
-    use crate::damage_cam::PenetrationReport;
+    use crate::damage_cam::ShotVerdict;
     use crate::damage_cam::delivery::tests::{SHOOTER, STRUCK, recorded, report, vocabulary};
-    use crate::damage_cam::pen_cam::fields::FieldsMaterial;
+    use crate::damage_cam::pen_cam::form::Forms;
+    use crate::damage_cam::pen_cam::light::LightMaterial;
+    use crate::damage_cam::pen_cam::material::BodyMaterial;
     use crate::damage_cam::pen_cam::stage::StageCamera;
+    use crate::damage_cam::pen_cam::timeline::{Pace, clock};
     use crate::damage_cam::wire::{BuiltExplanation, ShotVocabulary};
+    use crate::kind::Kind;
     use crate::tank_viewer::{DrawnAsMet, Standing};
 
     /// The test's frame step (s), a 30 Hz frame: fixture data.
     pub(super) const STEP_S: f32 = 1.0 / 30.0;
 
     /// The corner's systems over a headless app, the player's tank (the shooter's combatant, of the
-    /// fixture kind), no view glb landed, an empty store, an idle keyboard and mouse, no turret
+    /// fixture kind), tanks drawn as nothing, an empty store, an idle keyboard and mouse, no turret
     /// pivot, empty collider trees and bevy's shared default image ([`default_image_kept`]), one
     /// frame run.
     fn corner_app(settings: Settings) -> (App, Entity) {
@@ -581,12 +501,12 @@ mod tests {
         app.finish();
         app.cleanup();
         app.insert_resource(crate::kind::shipped().share())
-            .insert_resource(Looks::unmade())
+            .insert_resource(Forms::blank())
             .init_asset::<Mesh>()
-            .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
-            .init_asset::<super::super::material::GlowMaterial>()
-            .init_asset::<FieldsMaterial>()
+            .init_asset::<ShaderBuffer>()
+            .init_asset::<BodyMaterial>()
+            .init_asset::<LightMaterial>()
             .init_resource::<Time>()
             .init_resource::<Time<Real>>()
             .init_resource::<ShotExplanations>()
@@ -600,17 +520,6 @@ mod tests {
             .insert(&Handle::<Image>::default(), Image::default())
             .unwrap();
         wire(&mut app);
-        app.add_systems(
-            Update,
-            load_stand_ins
-                .after(killcam::KillCamGateSet)
-                .before(view::prepare_stage),
-        );
-        // A 4K corner's detail: the headless app has no window for the UI to size the corner in.
-        app.insert_resource(super::super::picture::PictureDetail {
-            corner: Some(super::super::picture::tests::DETAIL),
-            ..default()
-        });
         let player = app
             .world_mut()
             .spawn((
@@ -639,60 +548,9 @@ mod tests {
         ));
     }
 
-    fn stage_ready(app: &mut App, report: &PenetrationReport) {
-        stage_of(
-            app,
-            report
-                .vehicle
-                .as_deref()
-                .expect("the record names its vehicle"),
-        );
-    }
-
-    /// Vehicles whose view glb lands in the fixture ([`stage_of`]).
-    #[derive(Resource, Default)]
-    struct StandIns(BTreeSet<String>);
-
-    /// The view glb of `vehicle` lands: once the slot rigs the corner and spawns the stage view
-    /// (`Rig::ready`), [`load_stand_ins`] gives the view what its glb would.
-    pub(super) fn stage_of(app: &mut App, vehicle: &str) {
-        app.world_mut()
-            .get_resource_or_init::<StandIns>()
-            .0
-            .insert(vehicle.to_owned());
-    }
-
-    /// Spawns a stage view's scene in place of the glb the headless app has no loader for: under the
-    /// view's root the hull node and every node the sheet moves. A view of a vehicle [`stage_of`] has not
-    /// named is never placed, as a view whose glb has not landed.
-    fn load_stand_ins(
-        mut commands: Commands,
-        staged: Option<Res<StageView>>,
-        stand_ins: Option<Res<StandIns>>,
-        loaded: Query<(), With<Children>>,
-    ) {
-        // No view spawned, or none whose glb lands: nothing to spawn.
-        let (Some(staged), Some(stand_ins)) = (staged, stand_ins) else {
-            return;
-        };
-        if !stand_ins.0.contains(&staged.kind.id().to_string()) || loaded.contains(staged.root) {
-            return;
-        }
-        commands.entity(staged.root).with_children(|scene| {
-            scene.spawn((
-                Name::new(crate::damage_cam::shapes::HULL_NODE),
-                Transform::IDENTITY,
-            ));
-            for name in staged.kind.sheet().articulated_nodes() {
-                scene.spawn((Name::new(name.to_owned()), Transform::IDENTITY));
-            }
-        });
-    }
-
-    /// How long `report`'s corner runs in its verdict's frame ([`stage::pace`]).
-    fn corner_length(report: &PenetrationReport) -> f32 {
-        let plan = Plan::new(report, &super::super::plan::tests::shapes(report));
-        stage::pace(&plan, plan.kind).duration
+    /// How long `report`'s corner runs.
+    pub(super) fn corner_length(report: &PenetrationReport) -> f32 {
+        Pace::of(&Plan::new(report)).long
     }
 
     /// `name`'s record fired by the shooter at the struck tank's first life on `fire_tick`: the
@@ -808,6 +666,27 @@ mod tests {
             .resource_mut::<Time<Real>>()
             .advance_by(Duration::from_secs_f32(seconds));
         app.update();
+        settle(app);
+    }
+
+    /// Wait until every record that `app` holds is told: the fixture's clock does not run while one is, as the
+    /// game's does, so how fast this machine is decides nothing.
+    fn settle(app: &App) {
+        let world = app.world();
+        let queued = world
+            .resource::<Slot>()
+            .lineup
+            .all()
+            .map(|queued| &queued.exhibit);
+        let shown = world.resource::<Exhibits>().0.iter();
+        let over = world.resource::<xray::XRayState>().exhibit();
+        let begun = std::time::Instant::now();
+        for exhibit in queued.chain(shown).chain(over) {
+            while exhibit.telling.told().is_none() {
+                assert!(begun.elapsed() < Duration::from_secs(120), "never told");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
     }
 
     /// The corner's entities, inset cameras and every entity but the resources', in that order.
@@ -828,8 +707,8 @@ mod tests {
         (rig, insets, all)
     }
 
-    /// Run `seconds` of frames, collecting each shown turn's frame; at most one inset at a time.
-    fn run(app: &mut App, seconds: f32) -> Vec<(usize, CornerKind)> {
+    /// Run `seconds` of frames, collecting each shown turn and the verdict it shows; at most one inset at a time.
+    fn run(app: &mut App, seconds: f32) -> Vec<(usize, ShotVerdict)> {
         let mut shown = Vec::new();
         for _ in 0..(seconds / STEP_S).ceil() as usize {
             step(app);
@@ -840,23 +719,23 @@ mod tests {
             );
             if let Some(showing) = app.world().resource::<Corner>().showing {
                 assert_eq!(showing.surface, Surface::Corner);
-                if shown.last() != Some(&(showing.turn, showing.kind)) {
-                    shown.push((showing.turn, showing.kind));
+                let plan = &app.world().resource::<Exhibits>().0[showing.record].plan;
+                let turn = (showing.turn, plan.verdict);
+                if shown.last() != Some(&turn) {
+                    shown.push(turn);
                 }
             }
         }
         shown
     }
 
-    /// The player's shooter explanation opens exactly one corner, in its verdict's frame, for its
+    /// The player's shooter explanation opens exactly one corner, for its
     /// record's corner length, then closes it and leaves nothing of it.
     #[test]
-    fn a_shooter_explanation_opens_one_corner_in_its_frame_and_closes_it() {
+    fn a_shooter_explanation_opens_one_corner_and_closes_it() {
         for name in ["s1_through_crew", "s2_stopped_mantlet", "s3_ricochet"] {
             let (mut app, _) = corner_app(Settings::default());
             let (shooter, _, vocabulary, report) = explained(name, 1200);
-            let kind = CornerKind::of(report.impact.verdict);
-            stage_ready(&mut app, &report);
             receive(&mut app, shooter, &vocabulary);
             let duration = corner_length(&report);
             let mut frames = 0;
@@ -868,7 +747,6 @@ mod tests {
                     if shown.last() != Some(&showing.turn) {
                         shown.push(showing.turn);
                     }
-                    assert_eq!(showing.kind, kind, "{name}");
                     assert_eq!(census(&mut app).1, 1, "{name}: one inset");
                 }
             }
@@ -880,7 +758,6 @@ mod tests {
             );
             assert!(app.world().resource::<Corner>().showing.is_none());
             assert_eq!(census(&mut app).0, 0, "{name}: nothing of the corner left");
-            assert!(!app.world().contains_resource::<StageView>());
         }
     }
 
@@ -892,8 +769,7 @@ mod tests {
             ..Settings::default()
         };
         let (mut app, _) = corner_app(off);
-        let (shooter, _, vocabulary, report) = explained("s1_through_crew", 1200);
-        stage_ready(&mut app, &report);
+        let (shooter, _, vocabulary, _) = explained("s1_through_crew", 1200);
         let staged = census(&mut app);
         receive(&mut app, shooter, &vocabulary);
         assert!(run(&mut app, 2.0).is_empty());
@@ -904,13 +780,12 @@ mod tests {
             ..Settings::default()
         };
         let (mut app, _) = corner_app(through);
-        let (pen, _, pen_vocabulary, report) = explained("s1_through_crew", 1300);
+        let (pen, _, pen_vocabulary, _) = explained("s1_through_crew", 1300);
         let (stopped, _, stopped_vocabulary, _) = explained("s2_stopped_mantlet", 1200);
-        stage_ready(&mut app, &report);
         receive(&mut app, stopped, &stopped_vocabulary);
         receive(&mut app, pen, &pen_vocabulary);
-        let kinds: Vec<CornerKind> = run(&mut app, 6.0).into_iter().map(|(_, k)| k).collect();
-        assert_eq!(kinds, [CornerKind::Glass]);
+        let shown: Vec<ShotVerdict> = run(&mut app, 6.0).into_iter().map(|(_, v)| v).collect();
+        assert_eq!(shown, [ShotVerdict::Penetration]);
     }
 
     /// A victim's projection never opens the corner: the slot admits no victim turn, whether the
@@ -921,8 +796,7 @@ mod tests {
             let (mut app, player) = corner_app(Settings::default());
             app.world_mut().entity_mut(player).insert(combatant);
             app.update();
-            let (_, victim, vocabulary, report) = explained("s1_through_crew", 1200);
-            stage_ready(&mut app, &report);
+            let (_, victim, vocabulary, _) = explained("s1_through_crew", 1200);
             receive(&mut app, victim, &vocabulary);
             assert!(run(&mut app, 4.0).is_empty(), "{combatant:?}");
         }
@@ -936,8 +810,7 @@ mod tests {
             let (mut app, player) = corner_app(Settings::default());
             let (_, _, entities) = census(&mut app);
             let images = app.world().resource::<Assets<Image>>().len();
-            let (shooter, _, vocabulary, report) = explained("s1_through_crew", 1200);
-            stage_ready(&mut app, &report);
+            let (shooter, _, vocabulary, _) = explained("s1_through_crew", 1200);
             receive(&mut app, shooter, &vocabulary);
             assert!(!run(&mut app, 1.0).is_empty(), "the corner opened");
             assert!(census(&mut app).0 > 0);
@@ -961,7 +834,6 @@ mod tests {
             assert!(app.world().resource::<Corner>().showing.is_none());
             assert_eq!(census(&mut app), (0, 0, entities), "ending {ending}");
             assert_eq!(app.world().resource::<Assets<Image>>().len(), images);
-            assert!(!app.world().contains_resource::<StageView>());
             assert!(!app.world().contains_resource::<CornerImages>());
             assert!(!app.world().contains_resource::<Glyphs>());
             // The explanation already shown never reopens.
@@ -977,7 +849,6 @@ mod tests {
         let (first, _, vocabulary, report) = explained("s1_through_crew", 1200);
         let (waiting, _, _, _) = explained("s1_through_crew", 1100);
         let (released, _, _, _) = explained("s1_through_crew", 1400);
-        stage_ready(&mut app, &report);
         receive(&mut app, first, &vocabulary);
         let now = app.world().resource::<Time>().elapsed_secs_f64();
         let mut store = app.world_mut().resource_mut::<ShotExplanations>();
@@ -993,7 +864,6 @@ mod tests {
         );
         assert_eq!(census(&mut app).0, 0, "the corner closed");
 
-        stage_ready(&mut app, &report);
         app.world_mut()
             .resource_mut::<ShotExplanations>()
             .drew(waiting.shot, waiting.outcome.unwrap());
@@ -1012,7 +882,6 @@ mod tests {
             for disconnect in [false, true] {
                 let (mut app, _) = corner_app(Settings::default());
                 let (shooter, _, vocabulary, report) = explained(name, 1200);
-                stage_ready(&mut app, &report);
                 receive(&mut app, shooter, &vocabulary);
                 assert!(!run(&mut app, 1.0).is_empty(), "{name}: the corner opened");
                 if disconnect {
@@ -1034,20 +903,16 @@ mod tests {
     #[test]
     fn an_older_explanation_arriving_late_never_replaces_a_newer_one() {
         let (mut app, _) = corner_app(Settings::default());
-        let (newer, _, vocabulary, report) = explained("s1_through_crew", 1300);
+        let (newer, _, vocabulary, _) = explained("s1_through_crew", 1300);
         let (older, _, ricochet_vocabulary, _) = explained("s3_ricochet", 1200);
-        stage_ready(&mut app, &report);
         receive(&mut app, newer, &vocabulary);
-        let mut shown = run(
-            &mut app,
-            timeline::OPEN_LATENCY_S + timeline::MIN_SHOWN_S + 0.2,
-        );
+        let mut shown = run(&mut app, clock().after_s.0.0 + clock().own_s.0.0 + 0.2);
         assert_eq!(shown.len(), 1, "the newer shot is on show");
         receive(&mut app, older, &ricochet_vocabulary);
         shown.extend(run(&mut app, 8.0));
         shown.dedup();
-        let kinds: Vec<CornerKind> = shown.into_iter().map(|(_, kind)| kind).collect();
-        assert_eq!(kinds, [CornerKind::Glass]);
+        let shown: Vec<ShotVerdict> = shown.into_iter().map(|(_, verdict)| verdict).collect();
+        assert_eq!(shown, [ShotVerdict::Penetration]);
     }
 
     /// A newer explanation still waiting on its impact holds the order across the corner closing:
@@ -1058,7 +923,6 @@ mod tests {
         let (a, _, a_vocabulary, report) = explained("s1_through_crew", 1200);
         let (b, _, b_vocabulary, _) = explained("s2_stopped_mantlet", 1400);
         let (c, _, c_vocabulary, _) = explained("s3_ricochet", 1100);
-        stage_ready(&mut app, &report);
         receive(&mut app, a, &a_vocabulary);
         let mut shown = run(&mut app, corner_length(&report));
         let now = app.world().resource::<Time>().elapsed_secs_f64();
@@ -1067,26 +931,25 @@ mod tests {
             .receive(b.clone(), &b_vocabulary, now);
         shown.extend(run(&mut app, 1.0));
         assert_eq!(census(&mut app).0, 0, "the first corner closed");
-        stage_ready(&mut app, &report);
         receive(&mut app, c, &c_vocabulary);
         shown.extend(run(&mut app, 1.0));
         app.world_mut()
             .resource_mut::<ShotExplanations>()
             .drew(b.shot, b.outcome.unwrap());
         let drawn = shown.len();
-        let after = run(&mut app, timeline::OPEN_LATENCY_S + 4.0 * STEP_S);
+        let after = run(&mut app, clock().after_s.0.0 + 4.0 * STEP_S);
         assert_eq!(
-            after.first().map(|(_, kind)| *kind),
-            Some(CornerKind::Slice),
+            after.first().map(|(_, verdict)| *verdict),
+            Some(ShotVerdict::NonPen),
             "the newer opens once drawn, at once"
         );
         shown.extend(after);
         shown.extend(run(&mut app, 5.0));
         shown.dedup();
-        let kinds: Vec<CornerKind> = shown.iter().map(|(_, kind)| *kind).collect();
+        let shown: Vec<ShotVerdict> = shown.iter().map(|(_, verdict)| *verdict).collect();
         assert_eq!(
-            kinds,
-            [CornerKind::Glass, CornerKind::Slice],
+            shown,
+            [ShotVerdict::Penetration, ShotVerdict::NonPen],
             "drawn at {drawn}"
         );
     }
@@ -1099,11 +962,9 @@ mod tests {
         assert!(LOWER != SHOOTER);
         for later_first in [true, false] {
             let (mut app, _) = corner_app(Settings::default());
-            let (bounce, _, bounce_vocabulary, report) =
-                encounter("s3_ricochet", 1200, STRUCK, 1201, 0);
+            let (bounce, _, bounce_vocabulary, _) = encounter("s3_ricochet", 1200, STRUCK, 1201, 0);
             let (later, _, later_vocabulary, _) =
                 encounter("s1_through_crew", 1200, LOWER, 1204, 1);
-            stage_ready(&mut app, &report);
             let mut arrivals = [(bounce, bounce_vocabulary), (later, later_vocabulary)];
             if later_first {
                 arrivals.reverse();
@@ -1115,23 +976,21 @@ mod tests {
             }
             shown.extend(run(&mut app, 6.0));
             shown.dedup();
-            let kinds: Vec<CornerKind> = shown.iter().map(|(_, kind)| *kind).collect();
-            let expected: &[CornerKind] = if later_first {
-                &[CornerKind::Glass]
+            let shown: Vec<ShotVerdict> = shown.iter().map(|(_, verdict)| *verdict).collect();
+            let expected: &[ShotVerdict] = if later_first {
+                &[ShotVerdict::Penetration]
             } else {
-                &[CornerKind::Ricochet, CornerKind::Glass]
+                &[ShotVerdict::Ricochet, ShotVerdict::Penetration]
             };
-            assert_eq!(kinds, expected, "later first: {later_first}");
+            assert_eq!(shown, expected, "later first: {later_first}");
         }
         let (mut app, _) = corner_app(Settings::default());
-        let (bounce, _, bounce_vocabulary, report) =
-            encounter("s3_ricochet", 1200, STRUCK, 1201, 0);
+        let (bounce, _, bounce_vocabulary, _) = encounter("s3_ricochet", 1200, STRUCK, 1201, 0);
         let (later, _, later_vocabulary, _) = encounter("s1_through_crew", 1200, LOWER, 1204, 1);
-        stage_ready(&mut app, &report);
         receive(&mut app, bounce, &bounce_vocabulary);
         receive(&mut app, later, &later_vocabulary);
-        let kinds: Vec<CornerKind> = run(&mut app, 6.0).into_iter().map(|(_, k)| k).collect();
-        assert_eq!(kinds, [CornerKind::Glass], "arriving together");
+        let shown: Vec<ShotVerdict> = run(&mut app, 6.0).into_iter().map(|(_, v)| v).collect();
+        assert_eq!(shown, [ShotVerdict::Penetration], "arriving together");
     }
 
     /// The components of the model in the fixture `s9_breech_and_loader`: its shells are in none.
@@ -1163,8 +1022,7 @@ mod tests {
     }
 
     /// Of the player's records the x-ray draws strictly the newest by recency, whatever it tells:
-    /// a later clean ricochet replaces an earlier penetration, whichever arrives first, and the
-    /// x-ray then draws the bounce and no crossing.
+    /// a later clean ricochet replaces an earlier penetration, whichever arrives first.
     #[test]
     fn a_later_ricochet_replaces_an_earlier_penetration() {
         let (mut app, ..) = world_xray_app();
@@ -1178,24 +1036,17 @@ mod tests {
         receive(&mut app, crossing.clone(), &vocabulary);
         assert_eq!(latest(&app), Some(ExplanationKey::of(&crossing)));
         run(&mut app, 0.2);
-        let plan = |app: &App| {
+        let verdict = |app: &App| {
             let xray = app.world().resource::<xray::XRayState>();
-            let plan = xray.plan().expect("the x-ray is built");
-            (
-                plan.kind,
-                !plan.crossings.is_empty(),
-                !plan.bounces.is_empty(),
-            )
+            let plan = &xray.exhibit().expect("the x-ray draws a record").plan;
+            assert_eq!(plan.way, Way::Glass, "over the whole tank");
+            plan.verdict
         };
-        assert_eq!(
-            plan(&app),
-            (CornerKind::Glass, true, false),
-            "the crossing's path"
-        );
+        assert_eq!(verdict(&app), ShotVerdict::Penetration, "the crossing");
         receive(&mut app, ricochet.clone(), &ricochet_vocabulary);
         assert_eq!(latest(&app), Some(ExplanationKey::of(&ricochet)));
         run(&mut app, 0.2);
-        assert_eq!(plan(&app), (CornerKind::Glass, false, true), "the bounce");
+        assert_eq!(verdict(&app), ShotVerdict::Ricochet, "the bounce");
 
         let (mut app, ..) = world_xray_app();
         receive(&mut app, ricochet.clone(), &ricochet_vocabulary);
@@ -1253,6 +1104,7 @@ mod tests {
         world.spawn((
             crate::view::PlayerView,
             crate::render_policy::CameraProfile::Battlefield,
+            Projection::default(),
             RenderTarget::Image(ImageRenderTarget {
                 handle: image,
                 scale_factor: 1.0,
@@ -1304,11 +1156,11 @@ mod tests {
         met.standings.get(component).copied()
     }
 
-    /// The x-ray's footprint: its elements, images and field volumes stored, and every entity but the
+    /// The x-ray's footprint: its elements, the meshes and tables stored, and every entity but the
     /// resources'.
     fn xray_census(app: &mut App) -> (usize, usize, usize, usize) {
-        let images = app.world().resource::<Assets<Image>>().len();
-        let volumes = app.world().resource::<Assets<FieldsMaterial>>().len();
+        let meshes = app.world().resource::<Assets<Mesh>>().len();
+        let tables = app.world().resource::<Assets<ShaderBuffer>>().len();
         let world = app.world_mut();
         let items = world
             .query_filtered::<(), With<xray::XRayItem>>()
@@ -1318,7 +1170,7 @@ mod tests {
             .query_filtered::<(), Without<bevy::ecs::resource::IsResource>>()
             .iter(world)
             .count();
-        (items, images, volumes, all)
+        (items, meshes, tables, all)
     }
 
     /// X draws the player's live tank as its damage model and no other tank, the record's elements
@@ -1346,7 +1198,7 @@ mod tests {
 
     /// Every deactivation — the key let go, a cursor freed under the key still down (a menu, a pause,
     /// a lost focus), a knockout, the gunner's optic, the tank gone — ends the damage model and leaves
-    /// nothing of the x-ray: no element, no image and no field volume beyond what stood before. A
+    /// nothing of the x-ray: no element, no mesh and no table beyond what stood before. A
     /// view that outlived its key would be left on for the whole match. Mutant: a key that toggles,
     /// or one read without the cursor.
     #[test]
@@ -1467,57 +1319,10 @@ mod tests {
         hold_x(&mut app);
         assert_eq!(stands(&app, player, &struck), Some(Standing::Whole));
         let xray = app.world().resource::<xray::XRayState>();
-        let plays = stage::pace(xray.plan().expect("built"), CornerKind::Glass).hold_from;
+        let plays = xray.exhibit().expect("a record lies over it").pace.hold;
         run(&mut app, plays);
         let end = stands(&app, player, &struck);
         assert!(matches!(end, Some(Standing::Reduced(_))), "{end:?}");
-    }
-
-    /// The corner and the x-ray showing one record share its pictures: once both draw it, every
-    /// field volume of either reads one atlas, and no frame queues more than one job of it. Two
-    /// views laying a record's pictures out apiece allocate it and render it twice. Fixture: the
-    /// struck subject under the player's shot, the corner admitted, every job submitted at the end
-    /// of the frame that queued it.
-    #[test]
-    fn the_corner_and_the_xray_share_one_atlas_of_a_record() {
-        let (mut app, ..) = struck_xray_app();
-        // The corner admitted before the shot lands: a change of admission forgets every record
-        // stored.
-        app.insert_resource(Settings::default());
-        step(&mut app);
-        let (shot, _, vocabulary, report) = explained("s1_through_crew", 1200);
-        stage_ready(&mut app, &report);
-        receive(&mut app, shot, &vocabulary);
-        let mut together = 0;
-        for _ in 0..(1.0 / STEP_S) as usize {
-            step(&mut app);
-            let jobs = app.world().resource::<super::super::picture::PictureJobs>();
-            assert!(jobs.queued() <= 1, "the record rendered twice");
-            jobs.submit_all();
-            let mut volumes = app.world_mut().query_filtered::<
-                (&MeshMaterial3d<FieldsMaterial>, Has<xray::XRayItem>),
-                With<stage::FieldVolume>,
-            >();
-            let world = app.world();
-            let stored = world.resource::<Assets<FieldsMaterial>>();
-            let atlases: Vec<_> = volumes
-                .iter(world)
-                .filter_map(|(m, in_xray)| {
-                    Some((in_xray, stored.get(&m.0)?.pictures.as_ref()?.id()))
-                })
-                .collect();
-            if atlases.iter().any(|(x, _)| *x) && atlases.iter().any(|(x, _)| !*x) {
-                assert!(
-                    atlases.iter().all(|(_, id)| *id == atlases[0].1),
-                    "two atlases of one record: {atlases:?}"
-                );
-                together += 1;
-            }
-        }
-        assert!(
-            together > 0,
-            "the corner and the x-ray never drew the record together"
-        );
     }
 
     /// `name`'s record of another tank's round striking the player's first life: the player's
@@ -1574,9 +1379,6 @@ mod tests {
         let (mut app, player, _) = world_xray_app();
         hold_x(&mut app);
         assert_eq!(xray_census(&mut app).0, 0, "no element");
-        let plan = app.world().resource::<xray::XRayState>().plan();
-        let plan = plan.expect("built");
-        assert!(plan.line.points.len() < 2 && plan.cones.is_empty());
         let met: &DrawnAsMet = app.world().get(player).unwrap();
         assert_eq!(met.standings.len(), modelled().count());
         let mut all = met.standings.values();
@@ -1602,17 +1404,12 @@ mod tests {
         run(&mut app, 0.2);
 
         let world = app.world_mut();
-        let drawn =
-            warm::tests::drawn::<With<xray::XRayItem>>(world, View::Player, &Projection::default());
+        let drawn = warm::tests::drawn::<With<xray::XRayItem>>(world, View::Player);
         let part = Mesh::from(Cuboid::default());
-        let warm = warm::tests::warmed(&part, &part);
+        let warm = warm::tests::warmed(&part);
         let cold: Vec<_> = drawn.difference(&warm).collect();
         assert!(cold.is_empty(), "cold: {cold:?}");
-        let materials: std::collections::HashSet<_> = drawn
-            .iter()
-            .map(|(_, _, pipeline)| pipeline.material)
-            .collect();
-        assert_eq!(materials.len(), 2, "the fields and the glow: {materials:?}");
+        assert!(!drawn.is_empty(), "the record's light");
     }
 
     /// A record plays once, from the moment it first shows: a record that lands while X is up waits

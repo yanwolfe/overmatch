@@ -46,8 +46,6 @@
 //! cam is the only writer of [`Corner`] then: one surface at a time. Every duration is the law's,
 //! TUNED.
 
-use std::sync::Arc;
-
 use avian3d::prelude::SpatialQuery;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -58,9 +56,8 @@ use super::super::killcam::{
     Index, Killer, Prompt, card_lines, lesson_length, lesson_showing,
 };
 use super::super::plan::Plan;
-use super::super::stage::StageShell;
 use super::super::timeline;
-use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
+use super::super::{Corner, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::camera::{
     CameraCaptive, CaptiveCameraPlaced, Eye, OrbitCamera, commander_view, eye_ball, orbit_body,
@@ -68,10 +65,7 @@ use crate::camera::{
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
 use crate::damage::{KnockoutHit, TankKnockedOut};
-use crate::damage_cam::delivery::{
-    ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
-};
-use crate::damage_cam::shapes::TankShapes;
+use crate::damage_cam::delivery::{ImpactPresence, ShotExplanations, StoredExplanation};
 use crate::damage_cam::wire::TankLife;
 use crate::fill::ShownFill;
 use crate::kind::Kind;
@@ -310,11 +304,6 @@ impl Death {
 #[derive(Component)]
 struct KillCamUi;
 
-/// The stage's place in the world while the lesson draws it: the record's frame. The stage view's
-/// root and the shell hang under it, so the slot's teardown takes all three at once.
-#[derive(Component)]
-struct StageAnchor;
-
 /// The kill cam's state and systems, beside the slot's ([`super::wire`]); its [`drive`] and
 /// [`give_way`] run in the slot's chain.
 pub(super) fn wire(app: &mut App) {
@@ -469,8 +458,6 @@ pub(super) struct Scene<'w, 's> {
     globals: Query<'w, 's, &'static GlobalTransform>,
     parents: Query<'w, 's, &'static ChildOf>,
     locals: Query<'w, 's, &'static Transform>,
-    anchors: Query<'w, 's, Entity, With<StageAnchor>>,
-    shells: Query<'w, 's, (Entity, Option<&'static ChildOf>), With<StageShell>>,
     ui: Query<'w, 's, Entity, With<KillCamUi>>,
     fonts: Option<Res<'w, UiFonts>>,
     /// A free shooter the player fires as: its held tank's knockout is no death.
@@ -623,17 +610,12 @@ pub(super) fn drive(
     if let (Some((run_zero, impact)), Some(record)) = (start, victim.record.as_ref()) {
         let report = &record.stored.report;
         // The lesson's record, for the stage the slot keeps.
-        let plan = report.vehicle.as_deref().map(|vehicle| {
-            let shapes = TankShapes::met(rig.kind(vehicle), report);
-            let mut plan = Plan::new(report, &shapes);
-            let key = ExplanationKey::of(&record.stored.explanation);
-            rig.pictures.share(key, &mut plan);
-            Arc::new(plan)
-        });
+        let exhibit = (report.vehicle.as_deref())
+            .map(|vehicle| rig.exhibit(vehicle, report, Plan::through_glass(report)));
         let beats = Beats {
             impact,
             shooter: false,
-            lesson_s: lesson_length(plan.as_deref()),
+            lesson_s: lesson_length(exhibit.as_ref().map(|exhibit| &*exhibit.pace)),
         };
         let own_rig = tank.and_then(|(.., tank_rig)| tank_rig);
         death.run = Some(Run::start(record, run_zero, beats, own_rig, &scene));
@@ -644,14 +626,7 @@ pub(super) fn drive(
         {
             *escape = EscapeAction::None;
         }
-        rig.exhibits.0.clear();
-        if let Some(plan) = plan {
-            rig.exhibits.0.push(Exhibit {
-                plan,
-                stance: report.stance.clone(),
-                cut: None,
-            });
-        }
+        rig.exhibits.0 = exhibit.into_iter().collect();
         info!(
             "kill cam: plays {:?} from {:.2} s after the knockout (record at {:.2} s)",
             record.stored.explanation.shot,
@@ -664,7 +639,9 @@ pub(super) fn drive(
     let delta = time.delta_secs();
     if let Some(run) = death.run.as_mut() {
         let real = (now - run.zero) as f32;
-        if hold {
+        // The lesson waits until it is told.
+        let is_told = (rig.exhibits.0.iter()).all(|exhibit| exhibit.telling.told().is_some());
+        if hold || run.beat() == Beat::Lesson && !is_told {
             run.held += delta;
         }
         run.real = real;
@@ -694,12 +671,7 @@ pub(super) fn drive(
         release(&mut captive, &mut rig.commands, camera_entity);
     }
 
-    // The stage, from the run's start through its lesson.
-    let vehicle = victim
-        .record
-        .as_ref()
-        .and_then(|record| record.stored.report.vehicle.as_deref());
-    stage(death.run, vehicle, &mut rig, &mut slot, &scene);
+    stage(death.run, &mut rig, &mut slot);
 
     *gate = KillCamGate {
         holds_death_screen: death.holds_death_screen(),
@@ -708,41 +680,17 @@ pub(super) fn drive(
     };
 }
 
-/// The stage through the hit and lesson beats of `run`: the stage view of `vehicle` (the record's)
-/// readied, its root and the shell hung under the [`StageAnchor`] at the record's frame, and the
-/// corner showing the lesson once the view is placed. Any other beat, or no run: the corner shows
-/// nothing.
-fn stage(
-    run: Option<Run>,
-    vehicle: Option<&str>,
-    rig: &mut SlotRig,
-    slot: &mut Slot,
-    scene: &Scene,
-) {
-    let Some(run) = run.filter(|run| matches!(run.beat(), Beat::Hit | Beat::Lesson)) else {
-        rig.corner.set_if_neq(Corner::default());
-        return;
-    };
-    let placed = vehicle.is_some_and(|vehicle| rig.ready(slot, vehicle));
-    if let Some(view) = rig.view.as_deref() {
-        let anchor = match scene.anchors.iter().next() {
-            Some(anchor) => anchor,
-            None => rig
-                .commands
-                .spawn((run.frame, Visibility::Inherited, StageAnchor, CornerRig))
-                .id(),
-        };
-        rig.commands.entity(anchor).insert(run.frame);
-        if scene.parents.get(view.root).ok().map(ChildOf::parent) != Some(anchor) {
-            rig.commands.entity(view.root).insert(ChildOf(anchor));
-        }
-        for (shell, parent) in &scene.shells {
-            if parent.map(ChildOf::parent) != Some(anchor) {
-                rig.commands.entity(shell).insert(ChildOf(anchor));
-            }
-        }
-    }
-    let showing = lesson_showing(run.beats, run.t, 0).filter(|_| placed);
+/// The stage through the hit and lesson beats of `run`: spawned in the first, and the corner showing the record on it in
+/// the second, once it is told. Any other beat, no run or no record the stage can draw: the corner shows nothing.
+fn stage(run: Option<Run>, rig: &mut SlotRig, slot: &mut Slot) {
+    let run = run.filter(|run| matches!(run.beat(), Beat::Hit | Beat::Lesson));
+    let showing = run
+        .zip(rig.exhibits.0.first().cloned())
+        .and_then(|(run, exhibit)| {
+            rig.ready(slot);
+            lesson_showing(run.beats, run.t, 0, run.frame)
+                .filter(|_| exhibit.telling.told().is_some())
+        });
     rig.corner.set_if_neq(Corner {
         showing,
         fading: None,
@@ -780,7 +728,7 @@ fn end_run(
         return;
     }
     release(captive, &mut rig.commands, camera);
-    if rig.exists(slot) {
+    if slot.rigged {
         rig.teardown(slot);
         slot.reset();
     }

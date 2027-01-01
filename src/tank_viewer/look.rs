@@ -11,6 +11,42 @@ use crate::provenance::{Sourced, from_shipped_str};
 use crate::substances::SubstanceRegistry;
 use crate::tank_surface::Srgb;
 
+mod hit;
+
+pub(crate) use hit::{HitClock, HitEyes, HitLook, OfPart, StrokeLook, light};
+
+/// What the picture of a hit has of the damage model's look.
+pub(crate) struct DamageTones {
+    /// A unit in the eye's frame.
+    pub(crate) light_from: Vec3,
+    pub(crate) edges_narrow: f32,
+    pub(crate) upright: f32,
+    /// How much of its light what is behind the tank keeps.
+    pub(crate) keeps: f32,
+}
+
+pub(crate) fn damage_tones() -> DamageTones {
+    let look = &get().damage;
+    DamageTones {
+        light_from: *look.light_from.0.0,
+        edges_narrow: look.edges_narrow.0.0,
+        upright: look.upright.0.0,
+        keeps: 1.0 - look.behind.0.0,
+    }
+}
+
+/// The light of a glass volume of `matter`, by its name in `materials.ron`; `None` is steel.
+pub(crate) fn glass_light(matter: Option<&str>) -> Vec3 {
+    let look = &get().damage;
+    let other = (look.others.iter()).find(|(name, _)| matter == Some(name));
+    light(other.map_or(&look.armour, |(_, tint)| tint).0)
+}
+
+/// How the picture of a hit looks.
+pub(crate) fn hit_look() -> &'static HitLook {
+    &get().hit
+}
+
 pub(super) fn get() -> &'static ViewerLook {
     static LOOK: LazyLock<ViewerLook> = LazyLock::new(|| {
         const FILE: &str = "assets/ui/tank_viewer.ron";
@@ -38,6 +74,7 @@ pub(super) struct ViewerLook {
     pub(super) panel: PanelLook,
     pub(super) section: SectionLook,
     pub(super) damage: DamageLook,
+    pub(super) hit: HitLook,
     pub(super) moving: MovingLook,
     pub(super) racks: RacksLook,
     pub(super) card: CardLook,
@@ -145,7 +182,6 @@ pub(super) struct DamageLook {
     pub(super) crew_pale: Sourced<Srgb>,
     pub(super) crew_pale_from: Sourced<Share>,
     pub(super) crew_out: Sourced<Srgb>,
-    pub(super) fields_keep: Sourced<Share>,
 }
 
 #[derive(Deserialize)]

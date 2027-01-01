@@ -1,37 +1,36 @@
 //! The game's damage-model view, game state only.
 //!
-//! The pen cam: a hit explained in a corner inset, top-right over the game, one frame per verdict
-//! — the damage model for a penetration or for damage, cut through the chord for a non-pen, the tank
-//! as built for a ricochet — opening 0.2 s after the impact and closing on its own. Specification:
-//! `.agents/scratch/damage-cam-2026-10-08/demo/ux-spec.md` (§3–§5) under the owner record
-//! `…/product/in-battle/owner-direction-2026-10-10.md` (four verdicts).
+//! The pen cam: a hit told in a small corner picture, top-right over the game. It shows what happened as the record has
+//! it, much slowed, and no word or number: a tank opened along the path of a round that it held, the tank as glass round what
+//! the shot took HP from, or the tank from outside ([`plan::Way`]). It opens just after the impact and closes on its
+//! own.
 //!
-//! The presentation (this module's [`Corner`], [`Exhibits`], [`Knobs`], and the stage, fields, plan,
-//! timeline and corner HUD under it) draws whatever its driver puts in [`Corner`]: a record on
-//! show, its frame and its clock. The driver is [`game`], the corner slot in play: the shooter's
-//! corner, each explanation of the local player's own hit once its world impact is drawn, by the
-//! delivery store's rule, and the victim's kill cam. Beside it the x-ray, the player's own tank
-//! drawn as its damage model on the battlefield (`crate::tank_viewer::DrawnAsMet`) under the latest
-//! record that struck it, is its own presentation (`game::xray`): no corner, no stage copy. The
-//! recorded scenarios in `assets/dev/pen_cam/` are the tests' fixtures.
+//! The presentation (this module's [`Corner`], [`Exhibits`], [`Knobs`], the stage and the corner's frame under it) draws
+//! whatever its driver puts in [`Corner`]: a record on show and its clock. The driver is [`game`], the corner slot in
+//! play: the shooter's corner, each explanation of the local player's own hit once its world impact is drawn, by
+//! the delivery store's rule, and the victim's kill cam. Beside it the x-ray, the player's own tank drawn as
+//! its damage model on the battlefield (`crate::tank_viewer::DrawnAsMet`) under the latest record that struck it, is
+//! its own presentation (`game::xray`), which shares the light ([`light`]). The recorded scenarios in
+//! `assets/dev/pen_cam/` are the tests' fixtures.
 //!
-//! A view over the record: nothing here marches a shell or reads the sim. Every position the shot
-//! reached is the record's (hull-local, the stage's frame); the tank asset, posed by the record's
-//! servo angles ([`super::shapes`]), supplies only each component's shape and the whole tank's
-//! bounds, which the camera frames. Every timing comes from [`timeline`] and the record's own
-//! places, and the record's few derived quantities are named in [`plan`].
+//! A view over the record: nothing here marches a shell or reads the sim. [`plan`] is what the record says, [`telling`]
+//! what of it is shown and from where ([`framing`]), worked out once off the frame over the tank's own bodies
+//! ([`bodies`], [`rays`]), and [`timeline`] when. How it looks is `hit` in `assets/ui/tank_viewer.ron`.
 
-mod fields;
+mod bodies;
+mod form;
+mod framing;
 pub mod game;
 mod hud;
 mod killcam;
+mod light;
 mod material;
-mod picture;
 mod plan;
 pub(crate) mod potency;
+mod rays;
 mod stage;
+mod telling;
 mod timeline;
-mod view;
 mod warm;
 
 use std::sync::Arc;
@@ -41,8 +40,10 @@ use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 
 use self::plan::Plan;
-use self::timeline::CornerKind;
-use crate::damage_cam::Stance;
+use self::telling::Telling;
+use self::timeline::Pace;
+use crate::damage_cam::PenetrationReport;
+use crate::kind::Kind;
 
 /// The game's damage-model view may be unmounted during loading or teardown. Multiple viewers
 /// for one declared role are a construction bug and must never be read as that pending state.
@@ -73,42 +74,45 @@ pub struct Showing {
     pub record: usize,
     /// Which turn of the driver's: a new turn rebuilds the stage even for the same record.
     pub turn: usize,
-    pub kind: CornerKind,
     /// Corner seconds since the turn opened, holds excluded.
     pub c: f32,
     pub opacity: f32,
     pub scale: f32,
-    /// Fraction of the turn still to play, for the progress hairline.
-    pub remaining: f32,
     /// Where the record is drawn.
     pub surface: Surface,
 }
 
 /// Where a [`Showing`] is drawn. The x-ray is on neither: it is no showing of the corner but the
 /// live tank drawn otherwise.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Surface {
     /// The corner inset.
     Corner,
-    /// On the battlefield, over the struck tank itself: the kill cam's lesson.
-    World,
+    /// On the battlefield, over the struck tank itself, the record's frame standing there: the kill cam's lesson.
+    World(Transform),
 }
 
-/// One record as the stage draws it: its plan, and how the struck tank stood, as the stage view
-/// stands.
+/// One record as the stage draws it.
 #[derive(Clone)]
 pub struct Exhibit {
-    pub plan: Arc<Plan>,
-    pub stance: Stance,
-    /// What a slice takes of it, where its verdict asks for one.
-    pub cut: Option<stage::Cut>,
+    /// The struck tank's.
+    kind: Kind,
+    plan: Arc<Plan>,
+    pace: Arc<Pace>,
+    /// Shown once it is told.
+    telling: Arc<Telling>,
 }
 
 impl Exhibit {
-    /// What frame `kind` cuts away of the struck tank: nothing but in a slice.
-    fn cut_in(&self, kind: CornerKind) -> Option<&stage::Cut> {
-        let is_cut = kind == CornerKind::Slice;
-        is_cut.then(|| (self.cut.as_ref()).expect("whoever shows a slice has cut the tank for it"))
+    /// Begin to tell `report`, of a tank of `kind`, by `plan`.
+    fn begin(kind: &Kind, report: &PenetrationReport, plan: Plan) -> Self {
+        let plan = Arc::new(plan);
+        Self {
+            kind: kind.share(),
+            pace: Arc::new(Pace::of(&plan)),
+            telling: Telling::begin(kind.share(), report.clone(), Arc::clone(&plan)),
+            plan,
+        }
     }
 }
 
@@ -119,12 +123,12 @@ pub struct Exhibits(pub Vec<Exhibit>);
 /// How the game's damage-model presentation draws: the player's reduce-motion setting.
 #[derive(Resource, Clone, PartialEq, Debug, Default)]
 pub struct Knobs {
-    /// No orbit or drift, and the record's events land with short fades.
+    /// The eye stands still, near from the start.
     pub reduce_motion: bool,
 }
 
-/// Every entity the corner spawns for its own drawing: the inset camera, its lights, the shell, the
-/// stage view, the corner's UI. A driver that closes the corner for good despawns
+/// Every entity the corner spawns for its own drawing: the inset camera, its lights, the stage, the
+/// corner's UI. A driver that closes the corner for good despawns
 /// them all ([`game`]).
 #[derive(Component, Default, Clone, Copy)]
 pub struct CornerRig;
@@ -147,41 +151,31 @@ pub(crate) fn spawn_corner_for_layout_test(world: &mut World) -> Entity {
 #[derive(Component, Default, Clone, Copy)]
 pub struct WorldViewer;
 
-/// The materials the stage draws with, the damage model of the tanks that it and the x-ray show, their
-/// specimens for the warm-up ([`warm`]), and the render world's pass that draws the fields' depth
-/// pictures they read, which queues its one pipeline at startup itself.
+/// The materials the stage draws with and the form of each tank, the damage model that the x-ray shows, and their
+/// specimens for the warm-up ([`warm`]).
 pub(crate) fn materials(app: &mut App) {
     app.add_plugins((
-        MaterialPlugin::<material::GlowMaterial>::default(),
-        MaterialPlugin::<fields::FieldsMaterial>::default(),
+        MaterialPlugin::<material::BodyMaterial>::default(),
+        MaterialPlugin::<light::LightMaterial>::default(),
         crate::tank_viewer::damage_model,
     ))
+    .add_systems(Startup, form::forge)
     .add_observer(warm::show_specimens);
-    picture::render(app);
 }
 
-/// The presentation's resources and the depth pictures' jobs, which a driver mounts once.
+/// The presentation's resources, which a driver mounts once.
 pub(super) fn presentation(app: &mut App) {
     app.init_resource::<Corner>()
         .init_resource::<Exhibits>()
-        .init_resource::<Knobs>()
-        .init_resource::<picture::PictureDetail>();
-    picture::jobs(app);
-    stage::plugin(app);
+        .init_resource::<Knobs>();
 }
 
-/// The corner's drawing, in order, from [`Corner`] as its driver left it this frame: the stage, its
-/// animation and the corner's frame. A driver runs the corner's size and images (`hud::layout`)
-/// first, then the detail each view asks of the pictures ([`hud::detail`]), and then this; the game
-/// gates the corner's halves on its stage view, the x-ray draws beside them.
+/// The corner's drawing, in order, from [`Corner`] as its driver left it this frame: its size and image, the stage,
+/// the record played on it and the corner's frame.
 pub(super) fn present() -> ScheduleConfigs<ScheduleSystem> {
-    (
-        stage::prepare_round,
-        stage::rebuild,
-        stage::animate,
-        hud::animate,
-    )
+    (hud::layout, stage::rebuild, stage::animate, hud::animate)
         .chain()
+        .run_if(any_with_component::<stage::Stage>)
         .into_configs()
 }
 

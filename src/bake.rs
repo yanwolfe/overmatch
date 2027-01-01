@@ -353,6 +353,9 @@ pub(crate) struct TankGeometry {
     /// substance primitive, or the bake refuses it. Name-sorted, so spawn order is deterministic
     /// without depending on the glTF node order.
     pub ballistic_volumes: Vec<usize>,
+    /// What is drawn of the tank and no round meets, by its node, for a picture of the whole: a
+    /// fender, a tool box, an exhaust. No shadow proxy is among it.
+    pub dressing: Vec<(usize, MeshGeometry)>,
     /// Where the hull holds the Gunner's gun up. `None` for a sheet with no Gunner, and for a gun
     /// whose weapon names no `barrel` node to come down on it.
     pub deck_stop: Option<DeckStop>,
@@ -1195,6 +1198,7 @@ fn capture_tank_geometry(
     by_name.insert(nodes[0].name.clone(), 0);
     let mut findings: Vec<Finding> = Vec::new();
     let mut decor: BTreeSet<String> = BTreeSet::new();
+    let mut dressing: Vec<(usize, MeshGeometry)> = Vec::new();
 
     // Depth-first traversal mirrors the loader's spawn recursion.
     let mut stack: Vec<(gltf::Node, usize)> = scene.nodes().map(|n| (n, 0usize)).collect();
@@ -1225,18 +1229,24 @@ fn capture_tank_geometry(
         // Avian's own composition, verbatim (`collider_transform/plugin.rs:133`).
         let root_scale = nodes[parent].root_scale * transform.scale;
 
+        let index = nodes.len();
         let primitives = match node.mesh() {
             Some(mesh) if capture.declares(&name) => {
                 capture.primitives(&mesh, &name, root_scale, &mut findings)
             }
             Some(mesh) => {
                 capture.undeclared(&mesh, &name, &mut decor, &mut findings);
+                if !spec.shadow_proxies.contains(&name) {
+                    for primitive in mesh.primitives() {
+                        let body = capture.geometry(&primitive, &name, None, &mut findings);
+                        dressing.extend(body.map(|body| (index, body)));
+                    }
+                }
                 Vec::new()
             }
             None => Vec::new(),
         };
 
-        let index = nodes.len();
         // Blender enforces unique object names and the fallback names are unique by index; a
         // collision would make the name-keyed join ambiguous, so it is fatal at extract time.
         if by_name.insert(name.clone(), index).is_some() {
@@ -1294,6 +1304,7 @@ fn capture_tank_geometry(
         roadwheels,
         collision_proxies,
         ballistic_volumes,
+        dressing,
         deck_stop: None,
     };
     let refused_at_capture: BTreeSet<String> = findings
@@ -1666,26 +1677,8 @@ impl MeshCapture<'_> {
                 .primitives()
                 .nth(index)
                 .expect("`captured` indexes this mesh's own primitives");
-            let reader = primitive.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
-            let Some(positions) = reader.read_positions() else {
-                findings.push(Finding::new(
-                    &L2_PRIMITIVE_FORM,
-                    Subject::node(name).element(format!("primitive {index}")),
-                    "no POSITION accessor",
-                    "re-export the mesh — a primitive the sim consumes must carry its vertex \
-                     positions",
-                ));
+            let Some(geometry) = self.geometry(&primitive, name, substance, findings) else {
                 continue;
-            };
-            let indices: Vec<u32> = reader
-                .read_indices()
-                .map(|i| i.into_u32().collect())
-                .unwrap_or_default();
-            let geometry = MeshGeometry {
-                positions: positions.collect(),
-                indices,
-                substance,
-                colliders: ColliderCache::default(),
             };
             if self.prove
                 && (geometry.substance.is_some() || is_air)
@@ -1696,6 +1689,34 @@ impl MeshCapture<'_> {
             primitives.push(geometry);
         }
         primitives
+    }
+
+    /// The places and triangles of `primitive` of node `name`, which wears `substance`. One without
+    /// places joins `findings`.
+    fn geometry(
+        &self,
+        primitive: &gltf::Primitive,
+        name: &str,
+        substance: Option<PrimitiveSubstance>,
+        findings: &mut Vec<Finding>,
+    ) -> Option<MeshGeometry> {
+        let reader = primitive.reader(|b| self.buffers.get(b.index()).map(Vec::as_slice));
+        let Some(positions) = reader.read_positions() else {
+            findings.push(Finding::new(
+                &L2_PRIMITIVE_FORM,
+                Subject::node(name).element(format!("primitive {}", primitive.index())),
+                "no POSITION accessor",
+                "re-export the mesh — a primitive the game reads must carry its vertex positions",
+            ));
+            return None;
+        };
+        let indices = (reader.read_indices()).map(|indices| indices.into_u32().collect());
+        Some(MeshGeometry {
+            positions: positions.collect(),
+            indices: indices.unwrap_or_default(),
+            substance,
+            colliders: ColliderCache::default(),
+        })
     }
 }
 

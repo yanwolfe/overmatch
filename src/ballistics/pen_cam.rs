@@ -20,7 +20,7 @@ use super::march_tests::{FIXTURE_88, fixture_round, fixture_round_with};
 use super::*;
 use crate::damage::VolumeOf;
 use crate::damage_cam::record::{self, ShotFacts, StruckTank};
-use crate::damage_cam::shapes::{ComponentShape, TankShapes};
+use crate::damage_cam::shapes::{self, ComponentShape};
 use crate::damage_cam::{PenetrationReport, PlateClass, RoundEnd, Shooter, ShotVerdict, Stance};
 use crate::kind::Kind as TankKind;
 use crate::shooting::BreechBlock;
@@ -287,28 +287,22 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         .world()
         .get::<GlobalTransform>(rig.hull)
         .expect("a posed hull");
-    let at_rest = TankShapes::of(kind, &Stance::default());
-    let elevated = TankShapes::of(
-        kind,
-        &Stance {
-            servo_deg: [(gun.clone(), ELEVATION_DEG)].into(),
-            ..default()
-        },
-    );
+    let at_rest = Stance::default();
+    let elevated = Stance {
+        servo_deg: [(gun.clone(), ELEVATION_DEG)].into(),
+        ..default()
+    };
+    let center = |stance: &Stance, name: &str| shapes::component(kind, stance, name).center();
     let (component, _) = (kind.sheet().volumes)
         .iter()
         .filter(|(_, volume)| volume.component().is_some())
         .map(|(name, _)| {
-            let moved = at_rest
-                .get(name)
-                .expect("a component resolves")
-                .center()
-                .distance(elevated.get(name).expect("a component resolves").center());
+            let moved = center(&at_rest, name).distance(center(&elevated, name));
             (name.clone(), moved)
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .expect("the tank has components");
-    let target = elevated.get(&component).unwrap().center();
+    let target = center(&elevated, &component);
     let across = Vec3::X * 4.0;
     let world = |hull_local: Vec3| hull.transform_point(hull_local) - PROBE_TANK_AT;
     let report = record_scenario(kind, &posed_scenario(world(target + across), world(target)));
@@ -327,11 +321,12 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         .unwrap_or_else(|| panic!("the line enters {component}: {:?}", report.doses));
     let origin = Vec3::from(report.origin);
     let direction = (entered - origin).normalize();
-    let drawn = |shapes: &TankShapes| {
-        ray_hit(shapes.get(&component).unwrap(), origin, direction).map(|t| origin + direction * t)
+    let drawn = |stance: &Stance| {
+        let shape = shapes::component(kind, stance, &component);
+        ray_hit(&shape, origin, direction).map(|t| origin + direction * t)
     };
     let calibre = report.projectile.caliber_mm * 1.0e-3;
-    let posed_hit = drawn(&TankShapes::met(kind, &report));
+    let posed_hit = drawn(&report.stance);
     assert!(
         posed_hit.is_some_and(|hit| hit.distance(entered) <= 0.5 * calibre),
         "{component} is drawn where the path enters it, {entered}: met at {posed_hit:?}"
@@ -393,8 +388,8 @@ fn a_round_meets_the_breech_block_where_it_stands() {
             };
             let report = record_scenario(kind, &scenario);
             let (origin, onward) = (Vec3::from(report.origin), Vec3::NEG_Z);
-            let shapes = TankShapes::met(kind, &report);
-            let drawn = ray_hit(shapes.get(breech).unwrap(), origin, onward);
+            let shape = shapes::component(kind, &report.stance, breech);
+            let drawn = ray_hit(&shape, origin, onward);
             let met = (report.doses.iter())
                 .find(|dose| dose.volume == breech)
                 .and_then(|dose| dose.entered)

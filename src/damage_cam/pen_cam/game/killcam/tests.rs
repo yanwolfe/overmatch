@@ -1,7 +1,7 @@
 //! The game's damage-model view tests, game state only.
 
 use super::super::tests::{
-    STEP_S as FRAME_S, census, corner_app_with, default_image_kept, receive, stage_of, step_by,
+    STEP_S as FRAME_S, census, corner_app_with, corner_length, default_image_kept, receive, step_by,
 };
 use bevy::camera::visibility::RenderLayers;
 
@@ -43,7 +43,7 @@ fn lesson_s(app: &App) -> f32 {
         .0
         .first()
         .expect("a run presents its record");
-    lesson_length(Some(&exhibit.plan))
+    lesson_length(Some(&exhibit.pace))
 }
 
 /// Two fixture frames allow receipt and presentation after the authored record wait.
@@ -225,7 +225,8 @@ fn until(app: &mut App, seconds: f32, done: impl Fn(&App) -> bool) -> bool {
             "never two surfaces"
         );
         if let Some(showing) = app.world().resource::<Corner>().showing {
-            assert_eq!(showing.surface, Surface::World, "the slot stays closed");
+            let is_world = matches!(showing.surface, Surface::World(_));
+            assert!(is_world, "the slot stays closed");
         }
         if done(app) {
             return true;
@@ -250,13 +251,12 @@ fn killed_in(
     (mut app, player, camera): (App, Entity, Entity),
     record_after_s: f32,
 ) -> (App, Entity, Entity) {
-    let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0));
+    let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0));
     if record_after_s < 0.0 {
         receive(&mut app, explanation.clone(), &vocabulary);
     }
     knock_out(&mut app, player, Some(named(&explanation)));
     step(&mut app);
-    stage_of(&mut app, report.vehicle.as_deref().unwrap());
     if record_after_s >= 0.0 {
         run(&mut app, record_after_s);
         receive(&mut app, explanation, &vocabulary);
@@ -321,7 +321,7 @@ fn either_arrival_order_plays_the_four_beats() {
         assert!(captive(&app));
         let showing = app.world().resource::<Corner>().showing;
         assert!(
-            showing.is_some_and(|s| s.surface == Surface::World),
+            showing.is_some_and(|s| matches!(s.surface, Surface::World(_))),
             "{record_after_s}: the lesson draws on the world"
         );
         assert_eq!(app.world().resource::<Exhibits>().0.len(), 1);
@@ -498,11 +498,10 @@ fn respawn_or_disconnect_mid_beat_leaves_nothing() {
     ] {
         let (mut app, player, camera) = app(replay_settings());
         let baseline = census(&mut app);
-        let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0));
+        let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0));
         knock_out(&mut app, player, Some(named(&explanation)));
         receive(&mut app, explanation, &vocabulary);
         step(&mut app);
-        stage_of(&mut app, report.vehicle.as_deref().unwrap());
         reach(&mut app, at);
         if at == Beat::Lesson {
             // The captive placement's profile, which runs in `PostUpdate` with the camera plugin.
@@ -611,16 +610,11 @@ fn composed() -> (App, Entity, Entity) {
 fn the_gate_is_read_on_the_frame_it_is_written() {
     for key in [KeyCode::KeyR, KeyCode::KeyM] {
         let (mut app, player, _) = composed();
-        let (explanation, _, vocabulary, report) = shot(STRUCK, player_life(0));
+        let (explanation, _, vocabulary, _) = shot(STRUCK, player_life(0));
         knock_out(&mut app, player, Some(named(&explanation)));
         receive(&mut app, explanation, &vocabulary);
-        let mut staged = false;
         loop {
             press(&mut app, key);
-            if !staged {
-                stage_of(&mut app, report.vehicle.as_deref().unwrap());
-                staged = true;
-            }
             let zero = victim(&app)
                 .death
                 .as_ref()
@@ -1007,15 +1001,15 @@ fn a_free_shooters_held_tank_knocked_out_is_no_death() {
         life: CombatantLife(0),
     };
     let (victim_projection, shooter, vocabulary, report) = shot(SHOOTER, struck);
-    stage_of(&mut app, report.vehicle.as_deref().unwrap());
     knock_out(&mut app, held, Some(named(&victim_projection)));
     receive(&mut app, victim_projection, &vocabulary);
     receive(&mut app, shooter, &vocabulary);
     let mut cornered = false;
-    let plan = Plan::new(&report, &crate::damage_cam::shapes::TankShapes::default());
-    let corner_s = crate::damage_cam::pen_cam::stage::pace(&plan, plan.kind).duration;
     // Allow receipt and presentation frames around the corner's owned duration.
-    for _ in 0..(((timeline::OPEN_LATENCY_S + corner_s) / frame_s()).ceil() as usize + 2) {
+    for _ in 0..(((timeline::clock().after_s.0.0 + corner_length(&report)) / frame_s()).ceil()
+        as usize
+        + 2)
+    {
         step(&mut app);
         assert!(victim(&app).death.is_none(), "no death");
         assert!(!captive(&app), "the camera stays the player's");

@@ -1,11 +1,10 @@
-//! The flat half: the corner's frame over the stage camera's picture — a 1 px border, the accent
-//! bar in the verdict colour, the verdict glyph, the progress hairline.
+//! The corner's frame on the screen: the stage camera's picture, over its upper edge a line in the verdict's colour and under that
+//! the verdict's sign, no word. It sits top-right on [`Overlay::PEN_CAM_CORNER_Z`]; its sizes are `hit.frame` in
+//! `assets/ui/tank_viewer.ron`.
 //!
-//! The corner sits top-right, 16 px in, 16:10, 30 % of the window's logical width clamped to
-//! 384–640 px, on [`Overlay::PEN_CAM_CORNER_Z`]. The stage camera renders into an image the corner
-//! shows, so the corner can fade and scale as a whole; a replacement crossfades from the last frame
-//! of the old image while the camera draws the new record into the other one. The corner draws no
-//! text; the verdict glyphs are rasterized shapes. The default UI camera sizes it.
+//! The stage camera renders into an image the corner shows, so the corner can fade and scale as a whole; a
+//! replacement crossfades from the last frame of the old image while the camera draws the new record into the
+//! other one. The signs are rasterized shapes. The default UI camera sizes the corner.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::RenderTarget;
@@ -13,26 +12,15 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use bevy::ui::DefaultUiCamera;
-use bevy::window::{PrimaryWindow, WindowRef};
 
-use super::picture::{PictureDetail, detail_of};
+use super::CornerRig;
 use super::stage::StageCamera;
 use super::timeline;
-use super::{CornerRig, WorldViewer};
 use crate::damage_cam::ShotVerdict;
 use crate::overlay::Overlay;
-use crate::render_scale::{NativeResolution, RenderScale};
-use crate::view::PlayerView;
+use crate::tank_viewer::hit_look;
 
-const INSET_PX: f32 = 16.0;
-const WIDTH_FRACTION: f32 = 0.30;
-const WIDTH_PX: (f32, f32) = (384.0, 640.0);
-/// The corner's width over its height.
-pub(super) const ASPECT: f32 = 1.6;
-const ACCENT_PX: f32 = 3.0;
-const HAIRLINE_PX: f32 = 2.0;
-const GLYPH_PX: f32 = 20.0;
-const GLYPH_INSET_PX: f32 = 10.0;
+/// Resolution: a sign's side, more than it has pixels on any screen.
 const GLYPH_TEXELS: u32 = 64;
 
 #[derive(Component)]
@@ -44,9 +32,6 @@ pub(super) struct CornerImage(usize);
 
 #[derive(Component)]
 pub(super) struct Accent;
-
-#[derive(Component)]
-pub(super) struct Hairline;
 
 #[derive(Component)]
 pub(super) struct Glyph;
@@ -91,20 +76,22 @@ pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
         .collect(),
     };
     let blank = corner_image(images, UVec2::new(16, 10));
+    let look = &hit_look().frame;
+    let (least, sign_in) = (look.width_px.0.low, look.sign_in_px.0.0);
     commands
         .spawn((
             CornerRoot,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(INSET_PX),
-                right: Val::Px(INSET_PX),
-                width: Val::Px(WIDTH_PX.0),
-                height: Val::Px(WIDTH_PX.0 / ASPECT),
+                top: Val::Px(look.in_px.0.0),
+                right: Val::Px(look.in_px.0.0),
+                width: Val::Px(least),
+                height: Val::Px(least / look.aspect.0.0),
                 overflow: Overflow::clip(),
                 ..default()
             },
             GlobalZIndex(Overlay::PEN_CAM_CORNER_Z),
-            UiTransform::from_scale(Vec2::splat(0.96)),
+            UiTransform::from_scale(Vec2::splat(look.opens_from.0.0)),
             Visibility::Hidden,
             CornerRig,
         ))
@@ -122,23 +109,13 @@ pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
                 ));
             }
             corner.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.12)),
-            ));
-            corner.spawn((
                 Accent,
                 Node {
                     position_type: PositionType::Absolute,
                     top: Val::Px(0.0),
                     left: Val::Px(0.0),
                     width: Val::Percent(0.0),
-                    height: Val::Px(ACCENT_PX),
+                    height: Val::Px(look.edge_px.0.0),
                     ..default()
                 },
                 BackgroundColor(Color::WHITE),
@@ -148,24 +125,12 @@ pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
                 ImageNode::new(glyphs.images[0].1.clone()),
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(GLYPH_INSET_PX),
-                    left: Val::Px(GLYPH_INSET_PX),
-                    width: Val::Px(GLYPH_PX),
-                    height: Val::Px(GLYPH_PX),
+                    top: Val::Px(sign_in.y),
+                    left: Val::Px(sign_in.x),
+                    width: Val::Px(look.sign_px.0.0),
+                    height: Val::Px(look.sign_px.0.0),
                     ..default()
                 },
-            ));
-            corner.spawn((
-                Hairline,
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: Val::Px(0.0),
-                    left: Val::Px(0.0),
-                    width: Val::Percent(100.0),
-                    height: Val::Px(HAIRLINE_PX),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.55)),
             ));
         });
     commands.insert_resource(CornerImages {
@@ -176,104 +141,6 @@ pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
         turn: None,
     });
     commands.insert_resource(glyphs);
-}
-
-/// The physical size and scale factor of `camera`'s target this frame, read from the window or
-/// image `target` names as it stands now, as bevy's camera system will resolve them later in the
-/// frame: a window's physical size and scale factor, an image's size and the target's scale
-/// factor. The camera's own cached values lag a retarget or resize by a frame; they are read only
-/// for a texture-view or colourless target.
-fn target_now(
-    camera: &Camera,
-    target: &RenderTarget,
-    windows: &Query<&Window>,
-    primary: Option<Entity>,
-    images: &Assets<Image>,
-) -> Option<(UVec2, f32)> {
-    match target {
-        RenderTarget::Window(window) => {
-            let entity = match window {
-                WindowRef::Primary => primary?,
-                WindowRef::Entity(entity) => *entity,
-            };
-            let window = windows.get(entity).ok()?;
-            Some((window.physical_size(), window.resolution.scale_factor()))
-        }
-        RenderTarget::Image(image) => Some((images.get(&image.handle)?.size(), image.scale_factor)),
-        RenderTarget::TextureView(_) | RenderTarget::None { .. } => Some((
-            camera.physical_target_size()?,
-            camera.target_scaling_factor()?,
-        )),
-    }
-}
-
-/// The physical viewport size and scale factor `camera` renders at this frame
-/// ([`target_now`]): its viewport clamped to its target.
-fn viewport_now(
-    camera: &Camera,
-    target: &RenderTarget,
-    windows: &Query<&Window>,
-    primary: Option<Entity>,
-    images: &Assets<Image>,
-) -> Option<(UVec2, f32)> {
-    let (size, scale) = target_now(camera, target, windows, primary, images)?;
-    let size = camera
-        .viewport
-        .as_ref()
-        .map_or(size, |viewport| viewport.physical_size.min(size));
-    Some((size, scale))
-}
-
-/// The expanded corner's size (logical px) in a target of `window` (logical px): the target less
-/// the insets.
-fn expanded(window: Vec2) -> Vec2 {
-    window - 2.0 * INSET_PX
-}
-
-/// The detail each view asks of the pictures ([`PictureDetail`]), from the camera that draws it,
-/// its target read as it stands this frame ([`target_now`]): the expanded corner's image in
-/// the default UI camera's target, sized as [`layout`] sizes it; the main pass of the camera a
-/// world-surface record is drawn on ([`WorldViewer`]) and of the x-ray's, the player's
-/// ([`PlayerView`]), each its viewport's physical size, at the render scale where its main
-/// pass runs at it ([`RenderScale`]: no viewport, not [`NativeResolution`]). A camera not resolved
-/// leaves its view's detail as it stands.
-pub fn detail(
-    ui: DefaultUiCamera,
-    world: Query<Entity, With<WorldViewer>>,
-    xray: Query<Entity, With<PlayerView>>,
-    cameras: Query<(&Camera, &RenderTarget, Has<NativeResolution>)>,
-    (windows, primary, images): (
-        Query<&Window>,
-        Query<Entity, With<PrimaryWindow>>,
-        Res<Assets<Image>>,
-    ),
-    render_scale: Option<Res<RenderScale>>,
-    mut detail: ResMut<PictureDetail>,
-) {
-    let primary = crate::state::primary_window(primary.single());
-    let mut next = *detail;
-    if let Some((camera, target, _)) = ui.get().and_then(|ui| cameras.get(ui).ok())
-        && let Some((full, scale)) = target_now(camera, target, &windows, primary, &images)
-    {
-        let corner = expanded(full.as_vec2() / scale) * scale;
-        next.corner = Some(detail_of(corner.round().max(Vec2::ONE).as_uvec2()));
-    }
-    let main_pass = |viewer: Entity| {
-        let (camera, target, native) = cameras.get(viewer).ok()?;
-        let (size, _) = viewport_now(camera, target, &windows, primary, &images)?;
-        let scaled = render_scale
-            .as_deref()
-            .filter(|_| camera.viewport.is_none() && !native)
-            .and_then(|render_scale| render_scale.main_pass_size(size));
-        Some(detail_of(scaled.unwrap_or(size)))
-    };
-    next.world = super::pending_viewer(world.single())
-        .and_then(main_pass)
-        .or(next.world);
-    next.xray = super::pending_viewer(xray.single())
-        .and_then(main_pass)
-        .or(next.xray);
-    detail.set_if_neq(next);
 }
 
 /// Size the corner from the default UI camera's logical target width, (re)make its render images
@@ -300,8 +167,9 @@ pub fn layout(
     else {
         return; // The UI camera's target has no size yet.
     };
-    let width = (window.x * WIDTH_FRACTION).clamp(WIDTH_PX.0, WIDTH_PX.1);
-    let height = width / ASPECT;
+    let look = &hit_look().frame;
+    let width = (window.x * look.width.0.0).clamp(look.width_px.0.low, look.width_px.0.high);
+    let height = width / look.aspect.0.0;
     let mut node = root
         .single_mut()
         .expect("the game's damage-model corner images are spawned with exactly one HUD root");
@@ -348,7 +216,7 @@ pub fn layout(
     }
 }
 
-/// The corner's presence, accent, glyph and hairline.
+/// The corner's presence, and the verdict's edge and sign, which come with the contact.
 #[expect(
     clippy::too_many_arguments,
     reason = "one query per disjoint corner element, kept disjoint by their `Without` filters"
@@ -360,8 +228,7 @@ pub fn animate(
     glyphs: Res<Glyphs>,
     mut root: Query<(&mut Visibility, &mut UiTransform), With<CornerRoot>>,
     mut images: Query<(&CornerImage, &mut ImageNode), Without<Glyph>>,
-    mut accent: Query<(&mut Node, &mut BackgroundColor), (With<Accent>, Without<Hairline>)>,
-    mut hairline: Query<(&mut Node, &mut BackgroundColor), (With<Hairline>, Without<Accent>)>,
+    mut accent: Query<(&mut Node, &mut BackgroundColor), With<Accent>>,
     mut glyph: Query<&mut ImageNode, With<Glyph>>,
 ) {
     let (mut visibility, mut transform) = root
@@ -375,7 +242,7 @@ pub fn animate(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let plan = &exhibits.0[showing.record].plan;
+    let super::Exhibit { plan, pace, .. } = &exhibits.0[showing.record];
     visibility.set_if_neq(Visibility::Inherited);
     let scale = Vec2::splat(showing.scale);
     if transform.scale != scale {
@@ -389,24 +256,15 @@ pub fn animate(
         };
         node.color = Color::WHITE.with_alpha(alpha);
     }
-    let verdict = plan
-        .verdict
-        .expect("the corner shows a shot's record, and only a plan with no record has no verdict");
-    let color = timeline::verdict_color(verdict);
+    let color = timeline::verdict_color(plan.verdict);
+    let over = timeline::clock().verdict_s.0.0;
+    let drawn = timeline::ease_enter(timeline::progress(showing.c, pace.contact, over));
     {
         let (mut node, mut background) = accent
             .single_mut()
             .expect("the game's damage-model mounted corner has exactly one accent");
-        let drawn = timeline::ease_enter(timeline::progress(showing.c, 0.0, timeline::ACCENT_S));
         node.width = Val::Percent(100.0 * drawn);
         background.0 = color.with_alpha(showing.opacity);
-    }
-    {
-        let (mut node, mut background) = hairline
-            .single_mut()
-            .expect("the game's damage-model mounted corner has exactly one hairline");
-        node.width = Val::Percent(100.0 * showing.remaining);
-        background.0 = Color::srgba(1.0, 1.0, 1.0, 0.55 * showing.opacity);
     }
     {
         let mut node = glyph
@@ -415,12 +273,12 @@ pub fn animate(
         let (_, handle) = glyphs
             .images
             .iter()
-            .find(|(of, _)| *of == verdict)
+            .find(|(of, _)| *of == plan.verdict)
             .expect("`spawn_corner` rasterizes a glyph of every verdict");
         if node.image != *handle {
             node.image = handle.clone();
         }
-        node.color = color.with_alpha(showing.opacity);
+        node.color = color.with_alpha(showing.opacity * drawn);
     }
 }
 

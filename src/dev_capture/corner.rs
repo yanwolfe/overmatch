@@ -6,11 +6,10 @@ use bevy::prelude::*;
 use serde::Deserialize;
 use std::path::PathBuf;
 
-use crate::assets::PresentationLoads;
 use crate::damage_cam::PenetrationReport;
 use crate::damage_cam::delivery::ShotExplanations;
 use crate::damage_cam::wire::{ShooterReplay, TankLife};
-use crate::kind::{Kinds, Looks};
+use crate::kind::Kinds;
 use crate::tank::{Controlled, Tank};
 use crate::{CombatantId, CombatantLife, ShotClock, ShotId};
 
@@ -54,7 +53,6 @@ pub(crate) fn offline_corner_plugin(app: &mut App) {
         return;
     };
     install(app, cue);
-    app.add_systems(PreStartup, ask_for_the_struck_kind);
 }
 
 pub(super) fn install(app: &mut App, cue: &super::plan::CornerReplay) {
@@ -73,20 +71,6 @@ pub(super) fn install(app: &mut App, cue: &super::plan::CornerReplay) {
             .in_set(super::clock::Cues)
             .before(crate::damage_cam::pen_cam::game::PenCamSet),
     );
-}
-
-/// The report may strike any shipped kind, the lineup's or not: its look is asked for with theirs.
-fn ask_for_the_struck_kind(
-    cue: Res<Replay>,
-    kinds: Res<Kinds>,
-    server: Res<AssetServer>,
-    mut looks: ResMut<Looks>,
-    mut loads: ResMut<PresentationLoads>,
-) {
-    let report = (cue.report.as_ref()).expect("no cue fires before startup");
-    let kind = (kinds.named(report.payload.vehicle()))
-        .expect("the report decoded against this build's own kinds");
-    looks.ask(kind, &server, &mut loads);
 }
 
 fn replay(

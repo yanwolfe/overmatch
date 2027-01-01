@@ -1697,7 +1697,7 @@ fn an_unshadowed_dose_falls_as_the_inverse_square() {
 /// face's (DERIVED: `A / r²` over the square's exact solid angle).
 #[test]
 fn the_pen_cam_intensity_times_a_face_is_its_dose() {
-    use crate::damage_cam::pen_cam::potency::{Potency, intensity};
+    use crate::damage_cam::pen_cam::potency::{emission, intensity};
     let ring = FieldDescriptor::ring(0.45, 10.0_f32.to_radians());
     let middle = libm::atan2(1.0, 0.45) as f32;
     let fields = [
@@ -1705,8 +1705,6 @@ fn the_pen_cam_intensity_times_a_face_is_its_dose() {
         (ring, Vec3::new(middle.sin(), -middle.cos(), 0.0), 0.2),
     ];
     for (field, face, side) in fields {
-        // The fixture square's face sets only the thresholds, unread here.
-        let potency = Potency::of_crew_face(side * side);
         let spread = ConeShape::new(16384).unwrap().spread(field).unwrap();
         let (_, weight) = spread
             .directions(Dir3::NEG_Y)
@@ -1725,7 +1723,7 @@ fn the_pen_cam_intensity_times_a_face_is_its_dose() {
                 )]
             });
             let dose = field_doses_of(&mut app, &boxes, field, 10.0, 16384)[0];
-            let e = potency.emission(10.0 * weight, field.inner_angle(), field.half_angle());
+            let e = emission(10.0 * weight, field);
             let drawn = intensity(e, depth - 0.001) as f64 * (side * side) as f64;
             let ratio = drawn / dose;
             assert!(
