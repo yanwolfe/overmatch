@@ -612,6 +612,20 @@ impl Surface {
         raised.then_some(corners)
     }
 
+    /// The highest rubble stands over the square of half-side `reach` about plan point `at`; `None`
+    /// where none does.
+    pub(crate) fn highest(&self, at: Vec2, reach: f32) -> Option<f32> {
+        if self.is_empty() {
+            return None;
+        }
+        let low = ((at - reach) / NODE).floor().as_ivec2();
+        let high = ((at + reach) / NODE).ceil().as_ivec2();
+        (each(low, high).filter_map(|at| self.node(at)))
+            .filter(|node| node.rubble > node.ground)
+            .map(|node| node.rubble)
+            .reduce(f32::max)
+    }
+
     /// Conservative: false only when no part of it can face a ray along `out`.
     pub(crate) fn may_face(&self, out: Vec3) -> bool {
         !self.is_empty() && may_face(self.steepest, out)

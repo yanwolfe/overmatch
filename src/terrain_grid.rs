@@ -34,6 +34,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 
+use crate::fill::Surface;
+
 /// Map-declared horizontal and vertical scale ([`crate::map::MapManifest`]), carried by each
 /// [`HeightGrid::extent`]. Oracle, collider, render and spawn mapping all read that owner.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -217,9 +219,22 @@ fn spawn_surface_height(grid: Option<&HeightGrid>, xz: Vec2, reach_m: f32) -> f3
 
 /// Where a tank standing as `stance` spawns at horizontal `xz`: its root set so its lowest point
 /// starts [`SpawnRule::drop_clearance_m`] above the highest ground under it
-/// ([`spawn_surface_height`], which owns why spawn definitions carry no Y).
+/// ([`spawn_surface_height`], which owns why spawn definitions carry no Y). For a world nothing has
+/// been crushed in yet: [`spawn_pos_on`] is for any other.
 pub(crate) fn spawn_pos(grid: Option<&HeightGrid>, xz: Vec2, stance: Stance) -> Vec3 {
+    spawn_pos_on(grid, &Surface::default(), xz, stance)
+}
+
+/// [`spawn_pos`] in a match, whose crushed `rubble` is ground too: firm, it would hold a tank that
+/// starts in it.
+pub(crate) fn spawn_pos_on(
+    grid: Option<&HeightGrid>,
+    rubble: &Surface,
+    xz: Vec2,
+    stance: Stance,
+) -> Vec3 {
     let ground = spawn_surface_height(grid, xz, stance.reach_m);
+    let ground = (rubble.highest(xz, stance.reach_m)).map_or(ground, |rubble| ground.max(rubble));
     Vec3::new(
         xz.x,
         ground + SPAWN_RULE.drop_clearance_m + stance.depth_m,
