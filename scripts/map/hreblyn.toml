@@ -478,6 +478,18 @@ gauge_m = 2.5
 wander_m = 0.9
 wander_over_m = 30
 
+# A farm's own cart, which keeps to its yard's one way in.
+[ruts.wheels.farm_carts]
+tread_m = 0.10
+wall_m = [0.05, 0.05]
+bars = [0, 0.0]
+fallen_m = 0.05
+fallen_over_m = 5
+closed = 0.85
+gauge_m = 1.3
+wander_m = 0.75
+wander_over_m = 11
+
 # ---- What stands on the land ----
 
 # The kinds. The name of a kind of building or prop is its id in prototypes.ron; `construction` is the
@@ -663,8 +675,7 @@ step_back_m = [0, 3, 6, 10]
 askew_deg = 3
 
 # Settlements, built in this order, and in each its yards before its streets: the earlier ones have
-# first choice of the ground. `every_m` is from one building to the next along the road, `back_m`
-# from the road's middle to the building's: each between the two numbers.
+# first choice of the ground. How close the houses of a street stand, its `[density]` says.
 
 [[settlement]]
 name = "town"
@@ -673,18 +684,18 @@ yards = [
     { kind = "hall", at = [60, 512], heading_deg = 181.5, from_road = 2.25 },
 ]
 streets = [
-    { kind = "house", road = "town road", start = [-196, 498], end = [196, 474], every_m = [19, 32], back_m = [13.5, 19] },
-    { kind = "house", road = "hill track", start = [4, 498], end = [176, 614], every_m = [19, 27], back_m = [13, 15] },
-    { kind = "house", road = "lane", start = [118, 440], end = [196, 330], every_m = [25, 38], back_m = [13, 16] },
+    { kind = "house", road = "town road", start = [-196, 498], end = [196, 474] },
+    { kind = "house", road = "hill track", start = [4, 498], end = [176, 614] },
+    { kind = "house", road = "lane", start = [118, 440], end = [196, 330] },
 ]
 
 [[settlement]]
 name = "village"
 yards = []
 streets = [
-    { kind = "house", road = "village to town", start = [-505, -90], end = [-484, 165], every_m = [34, 52], back_m = [15, 20] },
-    { kind = "house", road = "lower west track", start = [-520, 66], end = [-620, 56], every_m = [34, 52], back_m = [14, 17] },
-    { kind = "house", road = "village road", start = [-497, -330], end = [-496, -225], every_m = [34, 52], back_m = [15, 19] },
+    { kind = "house", road = "village to town", start = [-505, -90], end = [-484, 165] },
+    { kind = "house", road = "lower west track", start = [-600, 58], end = [-655, 55] },
+    { kind = "house", road = "village road", start = [-497, -330], end = [-496, -225] },
 ]
 
 [[settlement]]
@@ -716,6 +727,131 @@ yards = [
 ]
 streets = []
 
+# ---- How full the land is ----
+
+# How close houses stand, what was fenced, dug and planted round them and what stands in their yards differs from
+# place to place. A place has the density of the nearest `region` whose line it is within `reach_m` of, and
+# `elsewhere` near none. A density is a town's, of lots side by side, or one of farms.
+[density]
+elsewhere = "single"
+region = [
+    { name = "middle of the village", density = "middle", line = [[-511, -100], [-497, 62]], reach_m = 45 },
+    { name = "the village toward the town", density = "ends", line = [[-497, 62], [-482, 170]], reach_m = 45 },
+    { name = "the village toward the north", density = "ends", line = [[-500, -335], [-505, -222]], reach_m = 45 },
+    { name = "the village on the west track", density = "ends", line = [[-595, 59], [-660, 55]], reach_m = 45 },
+    { name = "the town's main street", density = "main_street", line = [[-200, 499], [0, 487], [200, 474]], reach_m = 45 },
+    { name = "the town's hill", density = "side_street", line = [[2, 495], [24, 540], [90, 590], [180, 616]], reach_m = 45 },
+    { name = "the town's edge", density = "town_edge", line = [[116, 440], [128, 410], [166, 352], [200, 328]], reach_m = 45 },
+]
+
+# Every density: from one house to the next along a street, and from the road's middle to the house's; the line of
+# the fences, from that middle; what share of them has a piece missing; and how many of the yards hold each of the
+# things of `[props.yards]`.
+
+# A town's lots. Each has one of the `fences` before it by its share, or none by what is left over. So many of the
+# houses have an orchard.
+[density.lot.main_street]
+every_m = [19, 32]
+back_m = [13.5, 19]
+fence_m = 7.2
+fences = { stakes = 0.6, woven = 0.1 }
+gap = 0.3
+orchard = 0.72
+things = { firewood = 0.55, wagon = 0.32 }
+
+[density.lot.side_street]
+every_m = [19, 27]
+back_m = [13, 15]
+fence_m = 6.4
+fences = { stakes = 0.5, woven = 0.25 }
+gap = 0.3
+orchard = 0.72
+things = { firewood = 0.55, wagon = 0.32 }
+
+[density.lot.town_edge]
+every_m = [25, 38]
+back_m = [13, 16]
+fence_m = 6.5
+fences = { stakes = 0.5, woven = 0.25 }
+gap = 0.3
+orchard = 0.72
+things = { firewood = 0.55, wagon = 0.32 }
+
+# Farms. So many have a fence along the road (`front`), and so many of the borders between two plots one or a farm's
+# own at a row's end (`sides`). The yard is so wide. So many gardens are dug, so many of an orchard's trees still
+# stand, and so many tall trees stand about a plot, fewest and most. Behind it a farm's `strips` run on: dug, orchard
+# or old grass, each by its share and nothing but the field by what is left over, to `strip_m` from the road.
+# MEASURED on photographs from the air of 1944 and maps of the 1880s: neighbouring buildings of a village stand 17 to
+# 19 m apart, the middle half of them 14 to 26. Houses stand twice that, for the sheds and barns between them.
+[density.farm.middle]
+every_m = [32, 42]
+back_m = [15, 18]
+fence_m = 7.4
+fences = { woven = 0.55, stakes = 0.45 }
+gap = 0
+front = 1
+sides = 1
+yard_m = [9, 12.5]
+garden = 1
+fruit = 0.85
+tall = [2, 5]
+strips = { dug = 0.5, orchard = 0.3, grass = 0.2 }
+strip_m = [65, 90]
+things = { firewood = 0.7, table = 0.35, straw = 0.5, wagon = 0.55, well = 0.35 }
+
+[density.farm.ends]
+every_m = [40, 56]
+back_m = [15, 20]
+fence_m = 7.4
+fences = { woven = 0.55, stakes = 0.45 }
+gap = 0.35
+front = 0.9
+sides = 0.7
+yard_m = [10, 14]
+garden = 1
+fruit = 0.7
+tall = [1, 4]
+strips = { dug = 0.6, orchard = 0.15, grass = 0.15 }
+strip_m = [75, 110]
+things = { firewood = 0.5, table = 0.25, straw = 0.35, wagon = 0.4, well = 0.25 }
+
+[density.farm.single]
+every_m = [70, 120]
+back_m = [16, 26]
+fence_m = 7.4
+fences = { woven = 0.35, stakes = 0.65 }
+gap = 0.5
+front = 0.7
+sides = 0
+yard_m = [12, 16]
+garden = 0.6
+fruit = 0.45
+tall = [3, 6]
+strips = { dug = 0.3, orchard = 0.2 }
+strip_m = [60, 75]
+things = { firewood = 0.55, table = 0.3, straw = 0.4, wagon = 0.45, well = 0.3 }
+
+# What a farm is, whatever its density (`land/farms.py`).
+[farms]
+# A plot reaches half way to the next house, and so far along the road at the most.
+plot_m = 27
+# The fence along the road stands no farther than this before the house, and there is an opening so wide in one that
+# has no gate.
+front_m = 7
+opening_m = 4.4
+# Every second border between two plots is a lane to the fields, which a tank passes.
+lane_m = 6.4
+# The yard is trodden bare to so far past the house's back wall, and the plot ends so far past it.
+yard_past_m = 8
+deep_m = 17
+# From a border or a wall to what is dug or planted.
+edge_m = 1.6
+# What is kept clear for carts, from the gate to the fields, and how often each kind of wheels has gone there.
+drive_m = 3.2
+passes = { farm_carts = 3 }
+# A farm's fences run down a slope in steps no higher than this.
+fence_relief_m = [-0.22, 0.22]
+
 # Things people set up out of doors, placed after the buildings and before the trees.
 [props]
 from_map_edge_m = 3
@@ -735,13 +871,13 @@ by_hand = [
     { kind = "sweep_well", at = [390, -596], heading_deg = 78 },
     { kind = "sweep_well", at = [5, -660], heading_deg = 6 },
     # The village's street, where those who left loaded up: on the verge between the road and the fences.
-    { kind = "covered_wagon", at = [-498.2, 16.9], heading_deg = 5 },
+    { kind = "covered_wagon", at = [-500.2, 11.7], heading_deg = 5 },
     { kind = "broken_wagon", at = [-490.2, 93.9], heading_deg = 190 },
     { kind = "carried_out_1", at = [-515.2, -98.7], heading_deg = 87 },
-    { kind = "carried_out_2", at = [-496.5, 38.7], heading_deg = -84 },
+    { kind = "carried_out_2", at = [-496.3, 49.1], heading_deg = -84 },
     { kind = "carried_out_3", at = [-502, -75.2], heading_deg = -91 },
     { kind = "wagon", at = [-490.8, -367.3], heading_deg = -5 },
-    { kind = "carried_out_1", at = [-493.4, -319.4], heading_deg = -94 },
+    { kind = "carried_out_1", at = [-492.6, -319.2], heading_deg = -94 },
     { kind = "broken_wagon", at = [-356.7, -170.5], heading_deg = 103 },
     # The village's stacks of straw, beside those that its yards draw by lot.
     { kind = "round_straw_stack", at = [-544.93, -30.74], heading_deg = 20.29 },
@@ -789,13 +925,11 @@ stretches = [
     { along = "village to town", start = [-150, 482], end = [-505, -95], side = "left", off_m = 5.4 },
 ]
 
-# Fences along the streets, on the line `off_m` from the road's middle. Each house has its own before its
-# plot, which reaches half way to the next house and `plot_m` at the most: one of `fences` by its share, or
-# none by what is left over. An opening `opening_m` wide, or a gate, is `beside_m` along the road from the
-# house's middle, where no prop stands within `clear_m` of it.
+# The fences before a town's houses. A plot reaches half way to the next house and `plot_m` at the most. An opening
+# `opening_m` wide, or a gate, is `beside_m` along the road from the house's middle, where no prop stands within
+# `clear_m` of it.
 # Panels stand `apart_m` from each other, at least `least_run` in a row unless the plot has no room for so
-# many. To one side of its opening a fence is whole, or, by the share of `gap`, one piece of it is gone, so many
-# panels long, fewest and most.
+# many. Where a piece of a fence is gone it is so many panels long, fewest and most.
 [props.fronts]
 plot_m = 17
 beside_m = [5, 7.5]
@@ -803,15 +937,7 @@ opening_m = 3.2
 clear_m = 2.5
 apart_m = 0.03
 least_run = 3
-gap = { share = 0.3, panels = [2, 4] }
-front = [
-    { settlement = "village", road = "village to town", off_m = 7.4, fences = { woven = 0.5, stakes = 0.4 } },
-    { settlement = "village", road = "lower west track", off_m = 6.6, fences = { woven = 0.6, stakes = 0.25 } },
-    { settlement = "village", road = "village road", off_m = 7.4, fences = { woven = 0.6, stakes = 0.25 } },
-    { settlement = "town", road = "town road", off_m = 7.2, fences = { stakes = 0.6, woven = 0.1 } },
-    { settlement = "town", road = "hill track", off_m = 6.4, fences = { stakes = 0.5, woven = 0.25 } },
-    { settlement = "town", road = "lane", off_m = 6.5, fences = { stakes = 0.5, woven = 0.25 } },
-]
+gap_panels = [2, 4]
 
 # A fence is made of `panels`, each kind by its share and `alike` of them, fewest and most, in a row. One of
 # `broken`, which fall off toward their +z, stands where it breaks off. One of `gates` stands in its opening;
@@ -828,23 +954,23 @@ alike = [2, 5]
 broken = []
 gates = ["stakes_gate"]
 
-# What stands in the yards of a street's houses, in this order: of each entry a house has one of `kinds`, by its
-# share, or none by what is left over. It stands at the first of `tries` places drawn by lot that has room in the
-# house's plot and lies `off_way_m` from the way to its door.
+# What may stand in a yard, in this order, as often as its density says: one of `kinds` by its share. It stands at the
+# first of `tries` places drawn by lot that has room in the house's plot and lies `off_way_m` from the way to its door.
 [props.yards]
 tries = 40
 off_way_m = 0.5
+
 # Before one of the house's walls, its back to it and `off_wall_m` from what the house covers.
-at_walls = [
-    { settlements = ["village", "town"], kinds = { firewood = 0.55 }, off_wall_m = [0.8, 1.1] },
-    { settlements = ["village"], kinds = { yard_table = 0.25 }, off_wall_m = [0.8, 1.4] },
-]
-# So far from the house's middle along the road, to either side, and so far away from the road, along the road give
-# or take `stray_deg`.
-loose = [
-    { settlements = ["village"], kinds = { round_straw_stack = 0.22, hay_rest = 0.22 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 },
-    { settlements = ["village", "town"], kinds = { wagon = 0.22, broken_wagon = 0.1 }, beside_m = [7, 14], behind_m = [-5, 9], stray_deg = 30 },
-]
+[props.yards.at_walls]
+firewood = { kinds = { firewood = 1 }, off_wall_m = [0.8, 1.1] }
+table = { kinds = { yard_table = 1 }, off_wall_m = [0.8, 1.4] }
+
+# So far from the house's middle along the road, on a farm's yard or to either side in a town, and so far away from the
+# road, along the road give or take `stray_deg`.
+[props.yards.loose]
+straw = { kinds = { round_straw_stack = 0.5, hay_rest = 0.5 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 }
+wagon = { kinds = { wagon = 0.6875, broken_wagon = 0.3125 }, beside_m = [7, 14], behind_m = [-5, 9], stray_deg = 30 }
+well = { kinds = { well_curb = 1 }, beside_m = [6, 12], behind_m = [-7, 2], stray_deg = 20 }
 
 [trees]
 from_map_edge_m = 10
@@ -897,17 +1023,25 @@ from_pond_m = 5
 from_stream_m = 12
 steepest_deg = 16
 
-# A few fruit trees in two rows beside most buildings of one kind.
+# A few fruit trees in two rows beside a town's buildings of one kind, as many as its density says.
 [trees.orchards]
 beside = "house"
 kind = "fruit"
-share = 0.72
 # Fewest and most trees, how far the middle of them stands from the building, and from tree to tree.
 trees = [2, 4]
 away_m = 13
 every_m = 7.5
 stray_m = 0.3
 steepest_deg = 12
+
+# A farm's trees: the orchard in rows `every_m` apart either way, and the tall ones.
+[trees.farms]
+fruit = "fruit"
+every_m = 5.4
+stray_m = 0.3
+tall = { linden = 0.35, poplar = 0.4, willow = 0.25 }
+tall_apart_m = 4.5
+steepest_deg = 16
 
 # Woods, as many trees as fit up to `count`, on ground whose slope and distance from the map's edge
 # lie between the two numbers. `patches` breaks them up: trees stand where it is above `patch_over`.

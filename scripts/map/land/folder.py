@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .drawing import REPO, TEXELS, WrongDrawing
+from .drawing import REPO, TEXELS, WrongDrawing, spot
 from .straw import TONE_ONE
 
 LEVEL = "level.json"
@@ -46,7 +46,7 @@ def write(folder, drawing, source, sizes, standing, painted, across, worked, str
         LEVEL: json.dumps(level(drawing, standing), indent=1),
         KINDS: prototypes(drawing, source.name),
         STANDING: standing_straw(drawing.straw, source.name),
-        WAYS: ways(drawing, source.name),
+        WAYS: ways(drawing, source.name, standing.plots),
         PONDS: ponds(sheets, source.name),
         GROUNDS: cover(painted, straw.tone, source.name),
     }
@@ -225,7 +225,7 @@ def written_from(source):
     return f"// Written by scripts/map/build_map.py from {source}: change the drawing, not this."
 
 
-def ways(drawing, source):
+def ways(drawing, source, plots):
     """Where wheels have run before the match, as `src/track_prints/ways.rs` lays them."""
     ruts = drawing.ruts
     lines = [
@@ -252,12 +252,18 @@ def ways(drawing, source):
             "        ),",
         ]
     lines += ["    ],", "    ways: ["]
-    for road in drawing.roads.road:
-        passes = [road.passes.get(name, 0) for name in ruts.wheels]
+    driven = [(road.name, road.passes, drawing.roads.way(road)) for road in drawing.roads.road]
+    driven += [
+        (f"{plot.house.kind} at {spot(round(plot.house.x), round(plot.house.z))}", drawing.farms.passes, plot.drive)
+        for plot in plots
+        if plot.drive
+    ]
+    for name, passes, line in driven:
+        passes = [passes.get(wheels, 0) for wheels in ruts.wheels]
         if any(passes):
-            points = ", ".join(f"({x:.2f}, {z:.2f})" for x, z in drawing.roads.way(road))
+            points = ", ".join(f"({x:.2f}, {z:.2f})" for x, z in line)
             lines += [
-                f"        // {road.name}",
+                f"        // {name}",
                 f'        (passes: ({passes}, Taste("road ruts: how many times each kind of wheels has gone along it")), points: [{points}]),',
             ]
     return "\n".join([*lines, "    ],", ")", ""])

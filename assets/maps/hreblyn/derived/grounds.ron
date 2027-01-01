@@ -1,6 +1,6 @@
 // Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
 // How much of the map each ground of surface.ron covers, and the mean tone the straw picture gives it.
 (
-    shares: ((0.5031, 0.3725, 0.0591, 0.0653), Derived("the mean over the map of what terrain_masks.png shows of the base and of the layers in red, green and blue")),
-    tones: ((0.8912, 0.9922, 0.9613, 0.9160), Derived("the mean over each of the tone in terrain_straw.png, in blue")),
+    shares: ((0.5005, 0.3682, 0.0660, 0.0652), Derived("the mean over the map of what terrain_masks.png shows of the base and of the layers in red, green and blue")),
+    tones: ((0.8917, 0.9918, 0.9618, 0.9173), Derived("the mean over each of the tone in terrain_straw.png, in blue")),
 )

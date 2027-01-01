@@ -57,9 +57,13 @@ def paint(drawing, grid, ground, standing, sizes):
     pale = np.maximum(np.maximum.reduce((bed, yard, yards.floors)) * ~wet, bare_slope(rules.pale, grid, ground.road, slope))
     pale = np.minimum(pale, 1 - mud)
     strips = parted(rules.strips, grid, *blocks(rules.strips, grid, ground.heights))
-    strips = strips._replace(turf=np.maximum(strips.turf, props))
-    grass = grassy(rules, grid, ground, slope, hollow, strips.fallow)
-    grass = np.minimum(np.maximum.reduce((grass, yards.plots, sedge)), 1 - mud - pale)
+    # Nobody digs what is too steep to plough.
+    dug = yards.dug * (slope < rules.grass.over_deg)
+    strips = strips._replace(
+        turf=np.maximum(strips.turf * (1 - dug), props), across=np.where(dug > 0, yards.across, strips.across)
+    )
+    grass = np.maximum(grassy(rules, grid, ground, slope, hollow, strips.fallow), yards.plots) * (1 - dug)
+    grass = np.minimum(np.maximum(grass, sedge), 1 - mud - pale)
     strips = Strips(*(ndimage.zoom(one, TEXELS / len(one), order=0) for one in strips))
     steep = to_picture(slope) > rules.mud.never_over_deg
     near_road = to_picture((ground.road < rules.pale.bed_reach).astype(float)) > 0.5

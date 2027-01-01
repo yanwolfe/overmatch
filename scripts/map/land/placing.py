@@ -15,7 +15,8 @@ from typing import NamedTuple
 import numpy as np
 from scipy import ndimage
 
-from .drawing import WrongDrawing, spot
+from .drawing import Lots, WrongDrawing, spot
+from .farms import lay_out
 from .plane import smooth
 from .props import Fitter
 from .room import Placed, accidents, apart, into, open_ground, outline, wider
@@ -38,7 +39,7 @@ class Standing(NamedTuple):
     heights: np.ndarray
     buildings: list[Placed]
     props: list[Placed]
-    #: Those of the houses beside a street, street by street and side by side.
+    #: The plots of the town's houses and of the farms, road by road and side by side.
     plots: list[Plot]
     trees: list[Placed]
     #: [x, z] each.
@@ -50,10 +51,11 @@ def place(drawing, grid, ground, sizes):
     builder = Builder(drawing, grid, ground, {kind: size.half() for kind, size in sizes.items()})
     for settlement in drawing.settlement:
         builder.settle(settlement)
+    farms = lay_out(drawing, builder, sizes)
     fitter = Fitter(drawing, grid, ground, builder, sizes)
-    fitter.set_up()
+    fitter.set_up(farms)
     planter = Planter(drawing, grid, ground, builder, fitter)
-    planter.plant()
+    planter.plant(farms)
     starts = find_starts(drawing, grid, builder, [*fitter.standing(), *planter.placed], sizes)
     buildings = [rounded(one, 4) for one in builder.placed]
     props = [rounded(one, 4) for one in fitter.standing()]
@@ -84,6 +86,8 @@ class Builder:
         #: The houses of each side of a street: by settlement, road and side, 1 for the right, each as the
         #: metres walked along the road and the building.
         self.sides = {}
+        #: The houses drawn by hand.
+        self.by_hand = []
         self.water_m = grid.distance_to(ground.water > ground.heights - drawing.placing.damp_m)
 
     def settle(self, settlement):
@@ -102,6 +106,7 @@ class Builder:
             for angle in np.arange(0, 2 * np.pi, YARD_ANGLES):
                 place = x + ring * np.cos(angle), z + ring * np.sin(angle)
                 if self.build(yard.kind, *place, yaw, yard.from_road):
+                    self.by_hand.append(self.placed[-1])
                     if ring:
                         print(
                             f"buildings, {settlement}: no room for the {yard.kind} at {spot(x, z)},"
@@ -126,8 +131,9 @@ class Builder:
             metres += rng.uniform(0, rules.first_m)
             while metres < end:
                 place, ahead, right = walk.at(metres)
+                row = self.drawing.density_at(*place)
                 gable = rng.random() < rules.gable_share
-                back = rng.uniform(*street.back_m) + (rules.gable_back_m if gable else 0)
+                back = rng.uniform(*row.back_m) + (rules.gable_back_m if gable else 0)
                 askew = rng.normal(0, math.radians(rules.askew_deg))
                 yaw = np.arctan2(*ahead) + (np.pi / 2 if gable else 0) + askew
                 for step in rules.step_back_m:
@@ -135,7 +141,7 @@ class Builder:
                     if self.build(street.kind, x, z, yaw):
                         houses.append((metres, self.placed[-1]))
                         break
-                metres += rng.uniform(*street.every_m)
+                metres += rng.uniform(*row.every_m)
         return len(self.placed) - before
 
     def build(self, kind, x, z, yaw, from_road=0.0):
@@ -218,7 +224,7 @@ class Planter:
         self.crowns = drawing.crowns()
         self.placed = []
 
-    def plant(self):
+    def plant(self, farms):
         trees = self.drawing.trees
         for row in trees.row:
             self.report(row.name, self.plant_row, row)
@@ -227,6 +233,10 @@ class Planter:
         for wood in trees.wood:
             self.report(wood.name, self.plant_wood, wood)
         self.report("standing alone", self.plant_single, trees.single)
+        before = len(self.placed)
+        for farm in farms:
+            farm.plant(self)
+        print(f"trees, farms: {len(self.placed) - before}")
 
     def report(self, name, rule, entry):
         before = len(self.placed)
@@ -235,7 +245,7 @@ class Planter:
         print(f"trees, {name}: {len(self.placed) - before}{asked}")
 
     def tree(self, kind, x, z, yaw, apart_m=None, steepest_deg=None):
-        """Plants one of the kind's shapes if it has room."""
+        """Plants one of the kind's shapes if it has room; returns whether it had."""
         rules, own = self.drawing.trees, self.drawing.tree_kinds[kind]
         shapes = list(own.shapes_m)
         kin = [one for one in self.placed if one.kind in shapes]
@@ -249,14 +259,14 @@ class Planter:
             steepest_deg = rules.steepest_deg
         read = self.grid.sample
         if max(abs(x), abs(z)) > self.grid.side / 2 - rules.from_map_edge_m:
-            return
+            return False
         if read(self.slope, x, z) > steepest_deg:
-            return
+            return False
         from_road = rules.from_road + rules.from_road_per_crown_m * crown_m
         if read(self.ground.road, x, z) < from_road:
-            return
+            return False
         if read(self.builder.water_m, x, z) < own.water_m:
-            return
+            return False
         wall = rules.from_wall_m + rules.from_wall_crowns * crown_m
         beside = self.builder.near(x, z, math.sqrt(2) * wall)
         walls = [self.builder.outline(one, wall) for one in beside]
@@ -264,13 +274,14 @@ class Planter:
         around = self.fitter.near(x, z, math.sqrt(2) * rules.from_prop_m)
         props = [self.fitter.outline(one, rules.from_prop_m) for one in around]
         if not all(apart(one, trunk) for one in walls + self.open + props):
-            return
+            return False
         for other in self.placed:
             crowns = crown_m + self.crowns[other.kind]
             room = rules.apart_crowns * crowns if apart_m is None else apart_m
             if math.hypot(other.x - x, other.z - z) < room:
-                return
+                return False
         self.placed.append(Placed(shape, float(x), float(z), yaw))
+        return True
 
     def plant_row(self, row):
         walk = self.drawing.walk(row.along)
@@ -319,11 +330,12 @@ class Planter:
     def plant_orchards(self, orchards):
         fewest, most = orchards.trees
         for building in self.builder.placed:
-            if building.kind != orchards.beside:
+            row = self.drawing.density_at(building.x, building.z)
+            if building.kind != orchards.beside or not isinstance(row, Lots):
                 continue
             # To the metre: a building that a distant edit moves by a hair keeps its orchard.
             rng = accidents(self.drawing, "orchard", round(building.x), round(building.z))
-            if rng.random() >= orchards.share:
+            if rng.random() >= row.orchard:
                 continue
             angle = rng.uniform(0, 2 * np.pi)
             count = rng.integers(fewest, most + 1)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -19,29 +20,47 @@ ROUND_CORNER_M = 1.2
 
 
 class Plot(NamedTuple):
-    """A house's ground beside a street: from the road back past the house, between two places along it."""
+    """A house's ground beside a road: from the road back past the house, between two places along it. A
+    rectangle of ground is as `outline` takes it: half its width and half its length, its middle, its yaw."""
 
     house: Placed
-    settlement: str
     road: str
     #: 1 for the right of the road, -1 for the left.
     side: int
     #: The metres walked along the road at its two ends.
     first: float
     last: float
-    #: Where one comes in, on the line of the fences.
-    way_in: tuple[float, float]
+    #: How far from the road's middle it ends.
+    deep_m: float
+    #: How often its yard holds each of the things of `props.yards`.
+    things: dict[str, float]
+    #: What is trodden bare, as lines, and the places where everyone treads.
+    ways: list
+    entered: list
+    #: Which side of the house its yard is on, 1 for ahead along the road; 0 where it is on neither.
+    yard: int = 0
+    #: The line that carts take through it.
+    drive: Sequence = ()
+    #: Rectangles that are trodden bare, those that are dug, their furrows along z, and those of turf beyond
+    #: the plot.
+    bare: Sequence = ()
+    dug: Sequence = ()
+    turf: Sequence = ()
 
 
 class Yards(NamedTuple):
     """Shares of every place."""
 
+    #: Turf, and in it or beyond it what is dug.
     plots: np.ndarray
+    dug: np.ndarray
     bare: np.ndarray
     #: Under a house as far as its eaves drip, where nothing grows.
     floors: np.ndarray
     #: Metres to the nearest door or way in, where everyone treads.
     entered_m: np.ndarray
+    #: The line across the furrows of what is dug, radians from +X toward +Z.
+    across: np.ndarray
 
 
 class House:
@@ -78,40 +97,36 @@ class House:
         return min(clear, key=lambda way: sum(math.dist(*one) for one in itertools.pairwise(way)))
 
 
-def way_from_road(walk, plot, house):
-    """What one walks from the road through the fence and round the house to its door, as lines."""
-    road = tuple(walk.at(walk.nearest(*plot.way_in)[0])[0])
-    return [[road, plot.way_in], house.way(plot.way_in, house.door(plot.way_in))]
+def town_plot(drawing, sizes, row, house, road, side, first, last, way_in):
+    """The plot of a house in a town: one walks from the road through the fence and round the house to its door."""
+    rules, walk = drawing.paint.yards, drawing.walk(road)
+    walls = House(house, drawing.building_kinds[house.kind].doors, sizes[house.kind])
+    door, start = walls.door(way_in), tuple(walk.at(walk.nearest(*way_in)[0])[0])
+    ways = [[start, way_in], walls.way(way_in, door), walls.front(door, rules.doorstep_m)]
+    deep_m = rules.behind_m + max(walk.nearest(*corner)[1] for corner in walls.outline(0))
+    return Plot(house, road, side, first, last, deep_m, row.things, ways, [door, way_in])
 
 
 def lay_out(drawing, grid, standing, sizes):
-    """The plots, and what is worn on them. A house beside a street has its plot there, one drawn by hand has
-    turf round it and a way to the road and to the next such house. `sizes` holds the `Bounds` of each kind of
-    building and prop."""
+    """The plots, and what is worn on them. A house without a plot has turf round it and a way to the road and to
+    the next such house. `sizes` holds the `Bounds` of each kind of building and prop."""
     rules = drawing.paint.yards
     for name, kind in drawing.building_kinds.items():
         check_doors(name, kind.doors, sizes[name])
-    beside_street = {plot.house: plot for plot in standing.plots}
+    has_plot = {plot.house for plot in standing.plots}
     houses = [
         House(one, drawing.building_kinds[one.kind].doors, sizes[one.kind]) for one in standing.buildings
     ]
-    alone = [one for one in houses if one.placed not in beside_street]
-    walks = {road.name: drawing.walk(road.name) for road in drawing.roads.road}
-    ways, entered = [], []
-    for house in houses:
-        plot = beside_street.get(house.placed)
-        if plot:
-            door = house.door(plot.way_in)
-            entered += [door, plot.way_in]
-            ways += way_from_road(walks[plot.road], plot, house)
-        else:
-            nearest = ((*one.nearest(*house.at), one) for one in walks.values())
-            metres, off_m, walk = min(nearest, key=lambda one: one[1])
-            road = tuple(walk.at(metres)[0])
-            door = house.door(road)
-            entered.append(door)
-            if off_m < rules.to_road_m:
-                ways.append(house.way(road, door))
+    alone = [one for one in houses if one.placed not in has_plot]
+    ways = [way for plot in standing.plots for way in plot.ways]
+    entered = [place for plot in standing.plots for place in plot.entered]
+    for house in alone:
+        _, metres, off_m, walk = drawing.nearest_road(*house.at)
+        road = tuple(walk.at(metres)[0])
+        door = house.door(road)
+        entered.append(door)
+        if off_m < rules.to_road_m:
+            ways.append(house.way(road, door))
         ways.append(house.front(door, rules.doorstep_m))
     for house in alone:
         others = (one for one in alone if one is not house)
@@ -128,20 +143,39 @@ def lay_out(drawing, grid, standing, sizes):
             house = min(houses, key=lambda one: math.dist(one.at, place))
             ways.append(house.way(place, house.door(place)))
     way_m = metres_to(grid, ways, max(*rules.way_m, *rules.thin_m))
+    for plot in standing.plots:
+        for yard in plot.bare:
+            np.minimum(way_m, past(grid, *yard), out=way_m)
     bare = worn(grid, way_m, rules.way_m, rules.way_ragged)
-    plots = turf(drawing, grid, standing.plots, houses)
+    plots = turf(drawing, grid, standing.plots, alone)
+    dug, across = spaded(grid, [bed for plot in standing.plots for bed in plot.dug], rules.border)
     thin = clamp(rules.thin + grid.waves(rules.thin_ragged)) * clamp(fade(way_m, rules.thin_m)) * plots
-    past = [past_walls(grid, house) for house in houses]
-    floors = clamp(0.5 - np.minimum.reduce(past, initial=FAR) / grid.spacing)
+    walls = [past_walls(grid, house) for house in houses]
+    floors = clamp(0.5 - np.minimum.reduce(walls, initial=FAR) / grid.spacing)
     entered_m = metres_to(grid, [[one, one] for one in entered], max(*drawing.paint.worked.doors_m))
-    return Yards(plots, np.maximum(bare, thin), floors, entered_m)
+    return Yards(plots, dug, np.maximum(bare, thin), floors, entered_m, across)
 
 
 def past_walls(grid, house):
     """Metres from every place to the line that a house covers, its eaves among it; below 0 within."""
-    (a, b), x, z, yaw = house.half, *house.stands
+    return past(grid, house.half, *house.stands)
+
+
+def past(grid, half, x, z, yaw):
+    """Metres from every place to the nearer pair of a rectangle's sides; below 0 within."""
     across, along = into(yaw, grid.x - x, grid.z - z)
-    return np.maximum(np.abs(across) - a, np.abs(along) - b)
+    return np.maximum(np.abs(across) - half[0], np.abs(along) - half[1])
+
+
+def spaded(grid, beds, border):
+    """What is dug, and the line across its furrows, which run along each bed's z."""
+    dug, across = np.zeros(grid.x.shape), np.zeros(grid.x.shape)
+    for half, x, z, yaw in beds:
+        inside = clamp((grid.waves(border) - past(grid, half, x, z, yaw)) / grid.spacing + 0.5)
+        # `yaw` turns +z toward +x, and the line across runs along the bed's x.
+        across[inside > dug] = -yaw
+        np.maximum(dug, inside, out=dug)
+    return dug, across
 
 
 def check_doors(name, doors, bounds):
@@ -177,22 +211,20 @@ def metres_to(grid, ways, reach_m):
     return away
 
 
-def turf(drawing, grid, plots, houses):
-    """1 on every plot and round every house that has none, 0 elsewhere, the borders as straight as a spade
-    leaves them."""
+def turf(drawing, grid, plots, alone):
+    """1 on every plot and round every house that stands `alone`, 0 elsewhere, the borders as straight as a
+    spade leaves them."""
     rules, inside = drawing.paint.yards, np.full(grid.x.shape, -FAR)
-    walls = {house.placed: house for house in houses}
     for (road, side), row in itertools.groupby(plots, lambda plot: (plot.road, plot.side)):
         row, walk = list(row), drawing.walk(road)
-        depths = [
-            rules.behind_m + max(walk.nearest(*corner)[1] for corner in walls.pop(plot.house).outline(0))
-            for plot in row
-        ]
-        near = grid.nearest(np.c_[walk.points, walk.along], max(depths) + 2 * grid.spacing)
-        for plot, depth in zip(row, depths):
+        reach_m = max(plot.deep_m for plot in row) + 2 * grid.spacing
+        near = grid.nearest(np.c_[walk.points, walk.along], reach_m)
+        for plot in row:
             along = np.minimum(near.values[0] - plot.first, plot.last - near.values[0])
-            within = np.where(near.side * side > 0, np.minimum(along, depth - near.distance), -FAR)
+            within = np.where(near.side * side > 0, np.minimum(along, plot.deep_m - near.distance), -FAR)
             np.maximum(inside, within, out=inside)
-    for house in walls.values():
+            for ground in plot.turf:
+                np.maximum(inside, -past(grid, *ground), out=inside)
+    for house in alone:
         np.maximum(inside, rules.round_m - past_walls(grid, house), out=inside)
     return clamp((inside + grid.waves(rules.border)) / grid.spacing + 0.5)

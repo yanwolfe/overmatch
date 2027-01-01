@@ -22,6 +22,8 @@ import ron  # noqa: E402
 
 #: What the ground's picture is made of (`paint.py`), as a drawing's [masks] may name it.
 GROUNDS = ("field", "grass", "road", "yard", "floor", "slope", "mud")
+#: What the strip of land behind a farm may be (`farms.py`).
+STRIPS = ("dug", "orchard", "grass")
 #: Spots a side of every picture of the ground. They are stretched over the map, so this is about one to a
 #: ground cell; a finer picture would describe shape the ground does not have.
 TEXELS = 1024
@@ -285,8 +287,6 @@ class Street:
     road: str
     start: Point
     end: Point
-    every_m: Gaps
-    back_m: Range
 
 
 @dataclass(frozen=True)
@@ -294,6 +294,71 @@ class Settlement:
     name: str
     yards: list[Yard]
     streets: list[Street]
+
+
+@dataclass(frozen=True)
+class Region:
+    name: str
+    density: str
+    line: list[Point]
+    reach_m: Above0
+
+
+@dataclass(frozen=True)
+class Houses:
+    """What every density says of the houses in it."""
+
+    every_m: Gaps
+    back_m: Range
+    fence_m: Above0
+    gap: Share
+    things: dict[str, Share]
+
+
+@dataclass(frozen=True)
+class Lots(Houses):
+    """A town's houses."""
+
+    fences: Mix
+    orchard: Share
+
+
+@dataclass(frozen=True)
+class Farms(Houses):
+    """Farms, as `farms.py` lays them out."""
+
+    fences: Shares
+    front: Share
+    sides: Share
+    yard_m: Range
+    garden: Share
+    fruit: Share
+    tall: Counts
+    strips: Mix
+    strip_m: Range
+
+
+@dataclass(frozen=True)
+class Density:
+    elsewhere: str
+    region: list[Region]
+    lot: dict[str, Lots]
+    farm: dict[str, Farms]
+
+
+@dataclass(frozen=True)
+class FarmRules:
+    plot_m: Above0
+    front_m: From0
+    opening_m: Above0
+    lane_m: Above0
+    yard_past_m: From0
+    deep_m: Above0
+    edge_m: Above0
+    drive_m: Above0
+    #: How often each kind of `ruts.wheels` went into each yard, and on to the fields.
+    passes: dict[str, Whole]
+    fence_relief_m: Range
 
 
 @dataclass(frozen=True)
@@ -350,20 +415,6 @@ class Fence:
 
 
 @dataclass(frozen=True)
-class Gap:
-    share: Share
-    panels: Counts
-
-
-@dataclass(frozen=True)
-class Front:
-    settlement: str
-    road: str
-    off_m: From0
-    fences: Mix
-
-
-@dataclass(frozen=True)
 class Fronts:
     plot_m: Above0
     beside_m: Range
@@ -371,22 +422,19 @@ class Fronts:
     clear_m: From0
     apart_m: Above0
     least_run: Whole
-    gap: Gap
+    gap_panels: Counts
     fences: dict[str, Fence]
-    front: list[Front]
 
 
 @dataclass(frozen=True)
 class AtWalls:
-    settlements: list[str]
-    kinds: Mix
+    kinds: Shares
     off_wall_m: Range
 
 
 @dataclass(frozen=True)
 class InYards:
-    settlements: list[str]
-    kinds: Mix
+    kinds: Shares
     beside_m: Range
     behind_m: Range
     stray_deg: Angle
@@ -396,8 +444,8 @@ class InYards:
 class YardThings:
     tries: Whole
     off_way_m: From0
-    at_walls: list[AtWalls]
-    loose: list[InYards]
+    at_walls: dict[str, AtWalls]
+    loose: dict[str, InYards]
 
 
 @dataclass(frozen=True)
@@ -428,11 +476,20 @@ class Shores:
 class Orchards:
     beside: str
     kind: str
-    share: Share
     trees: Counts
     away_m: From0
     every_m: From0
     stray_m: From0
+    steepest_deg: From0
+
+
+@dataclass(frozen=True)
+class FarmTrees:
+    fruit: str
+    every_m: Above0
+    stray_m: From0
+    tall: Shares
+    tall_apart_m: From0
     steepest_deg: From0
 
 
@@ -483,6 +540,7 @@ class Trees:
     row: list[Row]
     shores: Shores
     orchards: Orchards
+    farms: FarmTrees
     wood: list[Wood]
     single: Single
 
@@ -795,6 +853,8 @@ class Drawing:
     buildings: Buildings
     streets: Streets
     settlement: list[Settlement]
+    density: Density
+    farms: FarmRules
     props: Props
     trees: Trees
     starts: Starts
@@ -805,6 +865,18 @@ class Drawing:
     def crowns(self):
         """How far the twigs of each shape of tree reach from its trunk, m."""
         return {name: reach for kind in self.tree_kinds.values() for name, reach in kind.shapes_m.items()}
+
+    def density_at(self, x, z):
+        """The `Houses` that a place has: those of the nearest region that reaches it."""
+        density = self.density
+        away = ((Walk(np.array(one.line)).nearest(x, z)[1], one) for one in density.region)
+        near = min((one for one in away if one[0] <= one[1].reach_m), key=lambda one: one[0], default=None)
+        return (density.lot | density.farm)[near[1].density if near else density.elsewhere]
+
+    def nearest_road(self, x, z):
+        """The road nearest to a place: its name, the metres walked there, how far it is, and its `Walk`."""
+        walks = ((one.name, self.walk(one.name)) for one in self.roads.road)
+        return min(((name, *walk.nearest(x, z), walk) for name, walk in walks), key=lambda one: one[2])
 
     def walk(self, name):
         """Along the middle of the road or stream of this name, as it is built."""
@@ -918,6 +990,7 @@ def check_lines(drawing):
     on_map += [(f'the dam of pond "{one.name}"', one.dam) for one in drawing.ponds.pond]
     elsewhere = [(f'swell "{one.name}"', one.crest) for one in drawing.land.swell]
     elsewhere += [(f'valley "{one.name}"', one.floor) for one in drawing.land.valley]
+    elsewhere += [(f'density.region "{one.name}"', one.line) for one in drawing.density.region]
     for entry, line in on_map + elsewhere:
         need(len(line) > 1, entry, "has fewer than two points", "draw a line")
         for a, b in zip(line, line[1:]):
@@ -988,7 +1061,8 @@ def check_names(drawing):
         ("masks", painted),
         ("settlements", [one.name for one in drawing.settlement]),
         ("props.line", [line.name for line in drawing.props.line]),
-        ("props.fronts.front", [f"{one.settlement}, {one.road}" for one in drawing.props.fronts.front]),
+        ("density.lot and density.farm", [*drawing.density.lot, *drawing.density.farm]),
+        ("props.yards.at_walls and props.yards.loose", [*drawing.props.yards.at_walls, *drawing.props.yards.loose]),
         ("trees.row", [row.name for row in drawing.trees.row]),
         ("trees.wood", [wood.name for wood in drawing.trees.wood]),
     ):
@@ -1019,30 +1093,31 @@ def check_names(drawing):
             known(kind, drawing.prop_kinds, entry, "prop kinds")
         for stretch in line.stretches:
             known(stretch.along, lines, entry, "roads or streams")
-    check_front_names(drawing)
+    check_density_names(drawing)
     check_tree_names(drawing, lines)
 
 
-def check_front_names(drawing):
-    fronts = drawing.props.fronts
-    for name, fence in fronts.fences.items():
+def check_density_names(drawing):
+    fences, yards, density = drawing.props.fronts.fences, drawing.props.yards, drawing.density
+    for name, fence in fences.items():
         for kind in (*fence.panels, *fence.broken, *fence.gates):
             known(kind, drawing.prop_kinds, f"props.fronts.fences.{name}", "prop kinds")
-    streets = [f"{one.name}, {street.road}" for one in drawing.settlement for street in one.streets]
-    for front in fronts.front:
-        entry = f'props.fronts.front "{front.settlement}, {front.road}"'
-        known(f"{front.settlement}, {front.road}", streets, entry, "streets of the settlements")
-        for fence in front.fences:
-            known(fence, fronts.fences, entry, "fences")
-    settlements = [one.name for one in drawing.settlement]
-    yards = drawing.props.yards
     for where, things in (("at_walls", yards.at_walls), ("loose", yards.loose)):
-        for k, thing in enumerate(things):
-            entry = f"props.yards.{where}[{k}]"
+        for name, thing in things.items():
             for kind in thing.kinds:
-                known(kind, drawing.prop_kinds, entry, "prop kinds")
-            for settlement in thing.settlements:
-                known(settlement, settlements, entry, "settlements")
+                known(kind, drawing.prop_kinds, f"props.yards.{where}.{name}", "prop kinds")
+    rows = density.lot | density.farm
+    known(density.elsewhere, rows, "density.elsewhere", "densities")
+    for region in density.region:
+        known(region.density, rows, f'density.region "{region.name}"', "densities")
+    for name, row in rows.items():
+        for fence in row.fences:
+            known(fence, fences, f"fences of the density {name!r}", "fences")
+        for thing in row.things:
+            known(thing, [*yards.at_walls, *yards.loose], f"things of the density {name!r}", "things in yards")
+    for name, row in density.farm.items():
+        for kind in row.strips:
+            known(kind, STRIPS, f"density.farm.{name}.strips", "strips of land")
 
 
 def check_tree_names(drawing, lines):
@@ -1052,6 +1127,7 @@ def check_tree_names(drawing, lines):
     growing = [(f'trees.row "{row.name}"', row.kind) for row in trees.row]
     growing += [(f'trees.wood "{wood.name}"', wood.kind) for wood in trees.wood]
     growing += [("trees.shores", trees.shores.kind), ("trees.orchards", trees.orchards.kind)]
+    growing += [("trees.farms", kind) for kind in (trees.farms.fruit, *trees.farms.tall)]
     growing += [("trees.single.kinds", kind) for kind in trees.single.kinds]
     for entry, kind in growing:
         known(kind, drawing.tree_kinds, entry, "tree kinds")
@@ -1118,6 +1194,8 @@ def check_junctions(drawing):
 def check_ruts(drawing):
     """Two ruts of a pass lie side by side, and all of them on the bed of their road."""
     kinds = drawing.ruts.wheels
+    for name in drawing.farms.passes:
+        known(name, kinds, "farms.passes", "ruts.wheels")
     for name, wheels in kinds.items():
         least_m = wheels.tread_m + 2 * wheels.wall_m[0]
         need(
