@@ -7,6 +7,9 @@
 use crate::state::{AppState, GameplaySet, SimPhase};
 use bevy::prelude::*;
 
+mod air;
+#[cfg(all(test, feature = "audio"))]
+pub(crate) use air::tests::{drawn, seat_and_side};
 // The battle scene (`OVERMATCH_BATTLE`): its spawn is the scenario's, its runtime `run_offline`'s.
 pub(crate) mod battle;
 pub(crate) mod belt;

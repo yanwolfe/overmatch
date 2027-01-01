@@ -5,8 +5,8 @@
 // Sonniss: a file of the GDC bundles, https://sonniss.com/gdc-bundle-license/ (free in a finished game, never passed on
 // as sounds, never used to train AI). CC0: public domain, freesound.org by number. Own: computed by us.
 (
-    commit: "f920b57dc1411266ab2e2305205bede2ef236884",
-    sha256: "f6fddca8850d9b473a0f8bf35034d828b826e220bf06c46f36eac8ef43892d9c",
+    commit: "5e3dfe3df3292922b60e3aa189649a711381f53d",
+    sha256: "bbd6d7ff8e2e26683e262ad3eca874bdd15b08d802743cca9165a291f2ae2963",
     clips: (
         // The switch under the player's finger.
         click: (file: "click", takes: 1, from: [
@@ -524,6 +524,41 @@
         ]),
         hull_on_timber: (file: "hull_timber", takes: 1, from: [
             CC0(469024),
+        ]),
+        // The burst of an explosive shell: its first milliseconds, its body, the deep push under it, one clod of the
+        // earth it threw as it lands, and many.
+        shell_edge: (file: "burst_edge", takes: 8, from: [
+            CC0(609588),
+            CC0(60885),
+            CC0(336010),
+            CC0(336011),
+            CC0(455453),
+            CC0(336009),
+        ]),
+        shell_body: (file: "burst_body", takes: 6, from: [
+            CC0(455453),
+            CC0(613673),
+            CC0(60885),
+            CC0(336010),
+            CC0(609588),
+        ]),
+        shell_low: (file: "burst_low", takes: 6, from: [
+            CC0(530162),
+            CC0(67472),
+            CC0(182429),
+            CC0(455453),
+            Sonniss("EFX_EXT_Mortar_Explosion_08"),
+            CC0(151076),
+        ]),
+        shell_clod: (file: "burst_clod", takes: 12, from: [
+            CC0(384361),
+            CC0(384362),
+        ]),
+        earth_falls: (file: "earth_falls", takes: 1, from: [
+            CC0(569735),
+            CC0(569736),
+            CC0(569743),
+            CC0(569746),
         ]),
     ),
 )

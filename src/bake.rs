@@ -377,6 +377,17 @@ impl TankGeometry {
 }
 
 impl NodeGeometry {
+    /// The middle of the box about it, in its own frame.
+    pub(crate) fn middle(&self) -> Vec3 {
+        let corners = (self.primitives.iter()).flat_map(|part| &part.positions);
+        let (low, high) = corners
+            .map(|&corner| Vec3::from(corner))
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), at| {
+                (low.min(at), high.max(at))
+            });
+        low.midpoint(high)
+    }
+
     /// Whether this node holds any ballistic primitive: it is declared armour, since only a
     /// declared node's substance primitives are captured.
     pub fn is_ballistic(&self) -> bool {
@@ -1756,9 +1767,6 @@ fn component_substances(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding
         .collect()
 }
 
-/// Resolution: metres a line from a seat is followed either way, past the ends of any tank.
-const PAST_A_TANK: f32 = 100.0;
-
 /// The crew boxes whose middle lies in no compartment of the crew's, as the tank stands at rest: a
 /// compartment that is missing or misplaced would leave the plates before that seat out of what stands in
 /// a round's way.
@@ -1774,19 +1782,8 @@ fn crew_outside(geometry: &TankGeometry, spec: &TankSpec) -> Vec<Finding> {
     seats
         .filter_map(|(name, _)| {
             let node = node(name);
-            let corners = (node.primitives.iter())
-                .flat_map(|part| &part.positions)
-                .map(|&corner| Vec3::from(corner));
-            let (low, high) = corners
-                .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), at| {
-                    (low.min(at), high.max(at))
-                });
-            let middle = node.root_position + node.root_rotation * low.midpoint(high);
-            let inside = air.iter().any(|shape| {
-                let up = shape.spans(Ray3d::new(middle, Dir3::Y), PAST_A_TANK);
-                up.iter().any(|&(from, to)| from < 0.0 && 0.0 < to)
-            });
-            (!inside).then(|| {
+            let middle = node.root_position + node.root_rotation * node.middle();
+            (!air.iter().any(|shape| shape.holds(middle))).then(|| {
                 Finding::new(
                     &L2_ROLE_COHERENCE,
                     Subject::node(name),

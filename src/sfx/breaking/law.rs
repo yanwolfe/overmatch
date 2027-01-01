@@ -16,7 +16,7 @@ use crate::provenance::Sourced;
 const REACH_M: f32 = 3.0;
 
 /// How many beds there are ([`Bed`]).
-pub(in crate::sfx) const BEDS: usize = 19;
+pub(in crate::sfx) const BEDS: usize = 20;
 
 /// What a substance sounds like as it breaks.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -146,6 +146,8 @@ pub(in crate::sfx) enum Power {
     Landed(Stuff),
     /// A crown going through the air.
     Air,
+    /// The earth that a shell's burst threw up, coming down.
+    Earth,
 }
 
 /// A kind of recording that goes round.
@@ -163,6 +165,7 @@ pub(in crate::sfx) enum Tape {
     Foliage,
     HullOnMasonry,
     HullOnTimber,
+    EarthFalls,
 }
 
 impl Tape {
@@ -180,6 +183,7 @@ impl Tape {
             Self::Foliage => &clips.foliage,
             Self::HullOnMasonry => &clips.hull_on_masonry,
             Self::HullOnTimber => &clips.hull_on_timber,
+            Self::EarthFalls => &clips.earth_falls,
         }
     }
 }

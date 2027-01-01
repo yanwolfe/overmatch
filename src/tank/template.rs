@@ -16,6 +16,7 @@ use std::sync::Arc;
 use avian3d::prelude::{AngularInertia, Collider, CollisionLayers, Friction, LayerMask};
 use bevy::prelude::*;
 
+use super::air::Air;
 use super::belt::Belts;
 use super::gunner::GunnerView;
 use super::integrity::authored_attachment;
@@ -86,6 +87,8 @@ pub(crate) struct Body {
     bounds: [Vec3; 2],
     /// DERIVED ([`Self::collision_solids`]).
     collision_solids: Vec<CollisionSolid>,
+    /// Asked by [`Self::air_at`].
+    pub(super) air: Vec<Air>,
 }
 
 /// One convex solid of a tank's collision construction: the hull it collides with, and where that stands
@@ -390,6 +393,7 @@ impl Body {
                 weapons: vec![WeaponState::default(); rig.weapon_entries.len()],
             },
         };
+        let air = Air::all(geometry, spec, |index| member[index].is_some());
         let contact_radius = contact_radius(geometry, &track_colliders);
         let collision_solids = collision_solids(geometry, &track_colliders);
         let bounds = (collision_solids.iter().flat_map(CollisionSolid::corners))
@@ -424,6 +428,7 @@ impl Body {
             contact_radius,
             bounds,
             collision_solids,
+            air,
         }
     }
 

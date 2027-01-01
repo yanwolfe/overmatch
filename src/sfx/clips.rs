@@ -127,6 +127,11 @@ pub(super) struct Recordings<T: Send + Sync + 'static> {
     pub foliage: T,
     pub hull_on_masonry: T,
     pub hull_on_timber: T,
+    pub shell_edge: T,
+    pub shell_body: T,
+    pub shell_low: T,
+    pub shell_clod: T,
+    pub earth_falls: T,
 }
 
 impl<T: Send + Sync + 'static> Recordings<T> {
@@ -227,6 +232,11 @@ impl<T: Send + Sync + 'static> Recordings<T> {
             foliage: to(&self.foliage),
             hull_on_masonry: to(&self.hull_on_masonry),
             hull_on_timber: to(&self.hull_on_timber),
+            shell_edge: to(&self.shell_edge),
+            shell_body: to(&self.shell_body),
+            shell_low: to(&self.shell_low),
+            shell_clod: to(&self.shell_clod),
+            earth_falls: to(&self.earth_falls),
         }
     }
 }

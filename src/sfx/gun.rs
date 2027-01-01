@@ -18,7 +18,7 @@ use firewheel::nodes::sampler::PlayFrom;
 use super::burst::{Action, Burst, behind_s};
 use super::clips::{Clips, Which};
 use super::ear::{Struck, peak_db};
-use super::graph::{Layer, around, dulled, own, placed, starting_at};
+use super::graph::{Layer, OPEN_HZ, around, dulled, own, placed, starting_at};
 use super::hill::Hill;
 use super::mix::{GunMix, Piece, mix};
 use crate::ballistics::{FireShell, FireShellOrigin, Projectile, STALE_FIRE_S, ShotSource};
@@ -77,7 +77,7 @@ const HARDLY: f32 = 0.02;
 
 /// One recording to play, `after_s` from now.
 pub(super) struct Voice {
-    layer: Layer,
+    pub(super) layer: Layer,
     pub(super) clip: Handle<AudioSample>,
     /// Amplitude, and playback speed.
     pub(super) level: f32,
@@ -93,14 +93,14 @@ pub(super) struct Voice {
 
 /// Where the player hears from, and what they sit in.
 #[derive(SystemParam)]
-struct Player<'w, 's> {
+pub(super) struct Player<'w, 's> {
     ears: Query<'w, 's, &'static GlobalTransform, With<SpatialListener3D>>,
     tank: Query<'w, 's, (Entity, &'static Kind, &'static GlobalTransform), With<Controlled>>,
-    view: Res<'w, SightMode>,
+    pub(super) view: Res<'w, SightMode>,
 }
 
 impl Player<'_, '_> {
-    fn ears(&self) -> Vec3 {
+    pub(super) fn ears(&self) -> Vec3 {
         (self.ears.single())
             .expect("the player's camera wears the one pair of ears")
             .translation()
@@ -110,14 +110,65 @@ impl Player<'_, '_> {
         self.tank.contains(source.tank)
     }
 
+    /// They hear from inside `tank`.
+    pub(super) fn sits_in(&self, tank: Entity) -> bool {
+        *self.view == SightMode::Gunner && self.tank.contains(tank)
+    }
+
+    /// They hear from inside the tank whose steel was struck `at` a place. A face does not say whose it is:
+    /// what is near enough to be theirs is taken for it.
+    pub(super) fn sits_behind(&self, at: Vec3) -> bool {
+        let reaches = |(_, kind, stands): (Entity, &Kind, &GlobalTransform)| {
+            stands.translation().distance(at) < kind.body().contact_radius()
+        };
+        *self.view == SightMode::Gunner && self.tank.iter().any(reaches)
+    }
+
     /// What a peak that arrives at their ears has lost to the steel around them.
-    fn hull_db(&self) -> f32 {
+    pub(super) fn hull_db(&self) -> f32 {
         match *self.view {
             SightMode::ThirdPerson => 0.0,
             // Between two tanks there is no steel around anyone.
             SightMode::Gunner => controlled_one(self.tank.single())
                 .map_or(0.0, |(_, kind, _)| kind.sheet().hull_keeps_out_db.0),
         }
+    }
+}
+
+/// The way of a loud sound from where it was made to the player's ears.
+pub(super) struct Way {
+    from: Vec3,
+    pub(super) distance_m: f32,
+    hill: Hill,
+}
+
+impl Way {
+    pub(super) fn of(ground: &HeightGrid, from: Vec3, ears: Vec3) -> Self {
+        Self {
+            from,
+            distance_m: from.distance(ears),
+            hill: Hill::between(ground, from, ears),
+        }
+    }
+
+    /// How long the sound takes, s.
+    pub(super) fn takes_s(&self) -> f32 {
+        self.distance_m / mix().gun.sound_speed_mps.0.0
+    }
+
+    /// What places a sound of `layer` at its start, that is let through up to `highest_hz`.
+    pub(super) fn place(&self, layer: Layer, highest_hz: f32) -> impl Bundle {
+        let placed = mix().gun.placed();
+        let placed = match layer {
+            // The land answers from beyond the hill and from this side of it.
+            Layer::Land => placed,
+            _ => self.hill.dulls(placed),
+        };
+        let air_hz = mix().air_dulls_hz_m.0.0 / self.distance_m;
+        (
+            Transform::from_translation(self.from),
+            sample_effects![placed, dulled(air_hz.min(highest_hz))],
+        )
     }
 }
 
@@ -226,6 +277,16 @@ impl Hands<'_, '_> {
         } else {
             self.later(voice.after_s - AHEAD_S, waits, hand_over);
         }
+    }
+
+    /// Strikes the player's ears in `after_s`. It is on its way like the sounds: the end of the match
+    /// takes it along too.
+    pub(super) fn strike(&mut self, strike: Struck, after_s: f32) {
+        let on_its_way = self.commands.spawn(FlowScoped(Flow::InMatch)).id();
+        self.later(after_s, on_its_way, move |mut way: EntityWorldMut| {
+            way.world_scope(|world| world.trigger(strike));
+            way.despawn();
+        });
     }
 
     /// Does `act` to `entity` in `after_s`, unless it is gone by then.
@@ -411,33 +472,14 @@ fn on_shot(
         ),
     };
     let Some(source) = by_player else {
-        let distance_m = fire.origin.distance(player.ears());
-        let arrives_s = heard_in(distance_m / law.sound_speed_mps.0.0);
-        let hill = Hill::between(&ground, fire.origin, player.ears());
+        let way = Way::of(&ground, fire.origin, player.ears());
+        let arrives_s = heard_in(way.takes_s());
         for mut voice in report {
             voice.after_s += arrives_s;
-            let placed = match voice.layer {
-                // The land answers from beyond the hill and from this side of it.
-                Layer::Land => law.placed(),
-                _ => hill.dulls(law.placed()),
-            };
-            let place = (
-                Transform::from_translation(fire.origin),
-                sample_effects![placed, dulled(mix().air_dulls_hz_m.0.0 / distance_m)],
-            );
+            let place = way.place(voice.layer, OPEN_HZ);
             hands.play(voice, place);
         }
-        let strike = struck(player.ears());
-        // On its way like the sounds: the end of the match takes it along too.
-        let on_its_way = hands.commands.spawn(FlowScoped(Flow::InMatch)).id();
-        hands.later(
-            arrives_s.max(0.0),
-            on_its_way,
-            move |mut way: EntityWorldMut| {
-                way.world_scope(|world| world.trigger(strike));
-                way.despawn();
-            },
-        );
+        hands.strike(struck(player.ears()), arrives_s.max(0.0));
         return;
     };
 

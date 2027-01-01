@@ -1,7 +1,7 @@
 //! Where a line passes through bodies that stand in no world, by the collector and the walk a round
 //! resolves with: overlapping shells are there once, and a gap the walk welds is none.
 
-use avian3d::prelude::{Collider, Position, Rotation};
+use avian3d::prelude::{Collider, Position, Rotation, SimpleCollider};
 use bevy::prelude::*;
 
 use super::BallisticSurfaces;
@@ -103,6 +103,17 @@ impl Shape {
             .flat_map(|shape| shape.spans)
             .map(|(enters, leaves)| (along(enters), along(leaves)))
             .collect()
+    }
+
+    /// Whether `at` is inside.
+    pub(crate) fn holds(&self, at: Vec3) -> bool {
+        let about = self.collider.aabb(self.position, self.rotation, 0.0);
+        if at.cmplt(about.min).any() || at.cmpgt(about.max).any() {
+            return false;
+        }
+        // From inside the box its own diagonal leads out of it, whichever way.
+        let up = self.spans(Ray3d::new(at, Dir3::Y), about.size().length());
+        up.iter().any(|&(from, to)| from < 0.0 && 0.0 < to)
     }
 }
 
