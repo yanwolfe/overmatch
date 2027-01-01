@@ -1,5 +1,5 @@
 //! The shown rubble's surface ([`ShownFill`]), in the game's environment destruction (game state
-//! only): one mesh a tile of its nodes, built anew where a crush raised it, in the colours of the
+//! only): one mesh a tile of its nodes, built anew while rubble runs out over it, in the colours of the
 //! bricks and the mortar it is made of. The loose bricks on it are [`super::Rubble`]'s.
 //!
 //! Its sides are drawn on into the ground, so it ends where they meet and not at a node. In that last
@@ -23,7 +23,7 @@ use super::matter;
 use super::{BreakShown, Broke};
 use crate::construction::breakage::{Breakage, Piece, Record};
 use crate::contact_shade;
-use crate::fill::{NODE, ShownFill, Surface, TILE};
+use crate::fill::{NODE, Runs, ShownFill, Surface, TILE, run_out};
 use crate::render_policy::VisualScope;
 use crate::terrain_shadow::{SHADOWED_STANDARD_SHADER, TerrainShadow, TerrainShadowUniform};
 use crate::vfx::ViewRng;
@@ -101,11 +101,11 @@ fn setup(
     });
 }
 
-/// Draws anew each tile a crush presented this frame raised.
+/// Draws anew each tile that rose in this frame.
 fn draw(
     mut heaps: ResMut<Heaps>,
     record: Res<Record>,
-    shown: Res<ShownFill>,
+    (shown, runs): (Res<ShownFill>, Res<Runs>),
     mut breaks: MessageReader<BreakShown>,
     constructions: Query<&Breakage, Without<Piece>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -119,9 +119,8 @@ fn draw(
         heaps.colours.clear();
         heaps.generation = record.generation;
     }
-    let mut stale = HashSet::new();
     for shown in breaks.read() {
-        let Broke::Chunk(.., rose) = &shown.broke else {
+        let Broke::Chunk(.., heaped) = &shown.broke else {
             continue;
         };
         let Ok(breakage) = constructions.get(shown.construction) else {
@@ -129,35 +128,40 @@ fn draw(
         };
         let matter = (shown.broke.matter(&breakage.kind))
             .expect("every substance a press crushes has a row in crumbs.ron");
-        for rise in rose {
+        for rise in &heaped.rises {
             let at = rise.node;
             let mut rng = ViewRng::seeded(u64::from(at.x as u32) << 32 | u64::from(at.y as u32));
             let [r, g, b] = matter.skin(rng.next_f32());
             heaps.colours.insert(at, [r, g, b, 1.0]);
-            // A node is drawn in the four cells about it, and leans the ones beside them.
-            let tile = |by: i32| (at + by).div_euclid(IVec2::splat(TILE));
-            let (low, high) = (tile(-2), tile(1));
-            for x in low.x..=high.x {
-                stale.extend((low.y..=high.y).map(|z| IVec2::new(x, z)));
-            }
+        }
+    }
+    let mut stale = HashSet::new();
+    for &at in runs.rose() {
+        // A node is drawn in the four cells about it, and leans the ones beside them.
+        let tile = |by: i32| (at + by).div_euclid(IVec2::splat(TILE));
+        let (low, high) = (tile(-2), tile(1));
+        for x in low.x..=high.x {
+            stale.extend((low.y..=high.y).map(|z| IVec2::new(x, z)));
         }
     }
     for tile in stale {
         let Some((mesh, bounds)) = tile_mesh(&shown.0, tile, &heaps.colours) else {
             continue; // Nothing rose in it.
         };
-        let drawn = commands
-            .spawn((
-                Transform::IDENTITY,
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(heaps.material.clone()),
-                bounds,
-                VisualScope::WORLD_SOLID,
-            ))
-            .id();
-        if let Some(old) = heaps.tiles.insert(tile, drawn) {
-            commands.entity(old).despawn();
+        let mesh = Mesh3d(meshes.add(mesh));
+        if let Some(&drawn) = heaps.tiles.get(&tile) {
+            commands.entity(drawn).insert((mesh, bounds));
+            continue;
         }
+        let drawn = commands.spawn((
+            Transform::IDENTITY,
+            mesh,
+            MeshMaterial3d(heaps.material.clone()),
+            bounds,
+            VisualScope::WORLD_SOLID,
+        ));
+        let drawn = drawn.id();
+        heaps.tiles.insert(tile, drawn);
     }
 }
 
@@ -213,7 +217,7 @@ fn tile_mesh(
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(MaterialPlugin::<MoundMaterial>::default())
         .add_systems(Startup, setup.after(crate::world::spawn_environment))
-        .add_systems(Update, draw.after(super::super::present_record))
+        .add_systems(Update, draw.after(run_out))
         .add_observer(show_specimen);
 }
 

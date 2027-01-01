@@ -72,7 +72,7 @@ use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::construction_surface::{ConstructionMaterial, holed};
 use crate::debris::{Drove, Moved, PresentationClock, StepShown};
-use crate::fill::{Raising, ShownFill};
+use crate::fill::{Raising, Runs, ShownFill, run_out};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
@@ -139,7 +139,6 @@ struct Card {
 pub(crate) struct Dressing {
     skin: Option<Exterior>,
     crown: Crown,
-    #[allow(dead_code, reason = "the small rubble that draws them lands next")]
     halves: halves::Halves,
     /// Per law chunk, per face, its cut ([`relief::across`]).
     across: Vec<Vec<Option<relief::Cut>>>,
@@ -495,7 +494,6 @@ impl Faces {
 
     /// One plain face of outward normal `n` where its matter was broken open, its corners
     /// counter-clockwise seen from outside, drawn `offset` back.
-    #[allow(dead_code, reason = "the small rubble that draws them lands next")]
     fn cut(&mut self, n: Vec3, corners: &[Vec3], look: &ElementLook, offset: Vec3, tag: f32) {
         let vertices: Vec<(Vec3, Vec3)> = corners.iter().map(|&p| (p, n)).collect();
         self.polygon(
@@ -990,7 +988,7 @@ struct OwnMesh {
 /// Present the record up to the presentation clock ([`PresentationClock`]: the interpolation cursor on a
 /// replica, the sim tick elsewhere), so a break appears when the round that made it is drawn
 /// arriving (ADR-0037), and redraw every construction whose shown shape moved. The rubble of each
-/// crushed chunk rises here ([`Raising`]). Small rubble and the sounds of it are told what broke
+/// crushed chunk starts to run out here ([`Raising`]). Small rubble and the sounds of it are told what broke
 /// ([`crumbs::BreakShown`]).
 fn present_record(
     record: Res<Record>,
@@ -1081,8 +1079,8 @@ fn present_record(
                         "no authority writes a lay with no turn, and admission refuses one",
                     );
                     let c = usize::from(c);
-                    let rose = rubble.raise(&breakage.crush(c, lay), level);
-                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), rose));
+                    let heaped = rubble.raise(&breakage.crush(c, lay), level, tick);
+                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), heaped));
                 }
                 Event::Dust(c) => tell(crumbs::Broke::Dust(usize::from(c))),
                 Event::Hole(c, hole) => {
@@ -1669,6 +1667,7 @@ pub(crate) struct ViewSet;
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
         .init_resource::<ShownFill>()
+        .init_resource::<Runs>()
         .add_message::<crumbs::BreakShown>()
         .add_message::<StepShown>()
         .add_observer(show_specimens)
@@ -1686,7 +1685,7 @@ pub(crate) fn plugin(app: &mut App) {
         )
         .add_systems(
             Update,
-            (present_record, dress_pieces, show_pieces, redraw)
+            (present_record, run_out, dress_pieces, show_pieces, redraw)
                 .chain()
                 .after(ReplicaSet)
                 .in_set(ViewSet),
@@ -1953,6 +1952,7 @@ mod tests {
         let mut schedule = Schedule::default();
         world.init_resource::<Messages<crumbs::BreakShown>>();
         world.init_resource::<ShownFill>();
+        world.init_resource::<Runs>();
         world.init_resource::<TrackField>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
@@ -1995,6 +1995,7 @@ mod tests {
             world.init_resource::<Record>();
             world.init_resource::<Messages<crumbs::BreakShown>>();
             world.init_resource::<ShownFill>();
+            world.init_resource::<Runs>();
             world.insert_resource(ground());
             world.spawn((
                 MapInstance {
@@ -2004,7 +2005,7 @@ mod tests {
                 Breakage::new(kind.clone(), construction),
             ));
             let mut frame = Schedule::default();
-            frame.add_systems(present_record);
+            frame.add_systems((present_record, run_out).chain());
             for entries in frames {
                 (world.resource_mut::<Record>().entries).extend_from_slice(entries);
                 frame.run(&mut world);
@@ -2044,6 +2045,7 @@ mod tests {
         let mut schedule = Schedule::default();
         world.init_resource::<Messages<crumbs::BreakShown>>();
         world.init_resource::<ShownFill>();
+        world.init_resource::<Runs>();
         world.init_resource::<TrackField>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
@@ -2798,8 +2800,8 @@ mod tests {
 
     /// EVERY MESH A CONSTRUCTION DRAWS HAS ITS PIPELINES AMONG THOSE OF THE UNCULLED [`Specimens`],
     /// or the warm-up that spawns them leaves the player's first break to stall: a holed
-    /// construction, its cracks and a plain fallen piece, against the specimens of the construction
-    /// standing whole. The fates, cracks and hole are ASSUMED fixture state, set directly rather
+    /// construction, its cracks, a plain fallen piece and a half-size one, against the specimens of the
+    /// construction standing whole. The fates, cracks and hole are ASSUMED fixture state, set directly rather
     /// than reached by law.
     #[test]
     fn constructions_draw_nothing_the_specimens_lack() {
@@ -2817,7 +2819,7 @@ mod tests {
                 Breakage::new(kind.clone(), 3),
             ))
             .id();
-        let whole = (View, Mesh3d(intact), MeshMaterial3d(shared));
+        let whole = (View, Mesh3d(intact), MeshMaterial3d(shared.clone()));
         world.spawn((whole, ChildOf(root)));
         let rig = world.spawn_empty().id();
         world
@@ -2856,9 +2858,21 @@ mod tests {
         schedule.add_systems((dress_pieces, show_pieces, redraw).chain());
         schedule.run(&mut world);
 
+        let brick = shipped_house();
+        let (c, part) = (0..brick.layout.blocks.len())
+            .find_map(|c| Some((c, brick.dressing.halves.of_chunk(c).first()?)))
+            .expect("a crushed chunk of the brick house leaves halves");
+        let half = halves::half_mesh(&brick, c, part, Vec3::ZERO);
+        let half = world.resource_mut::<Assets<Mesh>>().add(half);
+        world.spawn((Mesh3d(half), MeshMaterial3d(shared)));
+
         let specimens = pipelines::<With<NoFrustumCulling>>(&mut world);
         let drawn = pipelines::<Without<NoFrustumCulling>>(&mut world);
-        assert_eq!(drawn.len(), 3, "the construction, its cracks and the piece");
+        assert_eq!(
+            drawn.len(),
+            4,
+            "the construction, its cracks, the piece and a half"
+        );
         for key in &drawn {
             assert!(specimens.contains(key), "{key:?} is not in {specimens:?}");
         }

@@ -36,7 +36,9 @@
 mod shown;
 mod world;
 
-pub(crate) use shown::{Raising, Rise, ShownFill, ShownGround};
+pub(crate) use shown::{
+    Heaped, Raising, Rise, Runs, ShownFill, ShownGround, falls_s, run_out, runs_s, seconds_since,
+};
 pub(crate) use world::{Pours, plugin, reconstruct};
 
 use avian3d::prelude::{Collider, Friction, SimpleCollider};
@@ -185,17 +187,25 @@ impl Crush {
         }
     }
 
-    /// How far plan point `at` lies outside the outline, m; zero inside.
-    fn away(&self, at: Vec2) -> f32 {
-        let (mut inside, mut nearest) = (true, f32::INFINITY);
+    /// The point of the outline nearest to plan point `at`; `at` itself inside.
+    fn nearest(&self, at: Vec2) -> Vec2 {
+        let (mut inside, mut nearest) = (true, Vec2::INFINITY);
         let ends = self.outline.iter().cycle().skip(1);
         for (&a, &b) in self.outline.iter().zip(ends) {
             let (edge, to) = (b - a, at - a);
             inside &= edge.perp_dot(to) >= 0.0;
             let along = (to.dot(edge) / edge.length_squared()).clamp(0.0, 1.0);
-            nearest = nearest.min(to.distance(edge * along));
+            let on = a + edge * along;
+            if at.distance(on) < at.distance(nearest) {
+                nearest = on;
+            }
         }
-        if inside { 0.0 } else { nearest }
+        if inside { at } else { nearest }
+    }
+
+    /// How far plan point `at` lies outside the outline, m; zero inside.
+    fn away(&self, at: Vec2) -> f32 {
+        at.distance(self.nearest(at))
     }
 
     /// How far out its rubble goes on bare ground: a cone of it, which an outline only makes lower.
@@ -225,6 +235,30 @@ impl Crush {
     /// `lowest` there.
     fn held_within(&self, reach: f32, lowest: f32) -> f32 {
         lowest + self.rubble.slope * (reach - NODE)
+    }
+
+    /// What its rubble poured to `level` over `ground` comes to at every node it reaches.
+    fn poured(&self, level: Level, ground: impl Fn(Vec2) -> Option<f32>) -> Vec<(IVec2, Stand)> {
+        let level = level.height();
+        let mut reach = self.reach();
+        let nodes = loop {
+            let (low, size) = self.window(reach);
+            let nodes: Vec<(IVec2, f32)> = (0..size.x * size.y)
+                .map(|k| low + IVec2::new(k % size.x, k / size.x))
+                .filter_map(|at| Some((at, ground(at.as_vec2() * NODE)?)))
+                .collect();
+            let lowest = (nodes.iter()).fold(f32::INFINITY, |low, &(_, ground)| low.min(ground));
+            if level <= self.held_within(reach, lowest) || reach >= WIDEST {
+                break nodes;
+            }
+            reach *= 1.5;
+        };
+        (nodes.into_iter())
+            .map(|(at, ground)| {
+                let rubble = self.surface(level, self.away(at.as_vec2() * NODE));
+                (at, Stand { ground, rubble })
+            })
+            .collect()
     }
 
     /// The surface of its rubble poured to `level`, at plan distance `away`.
@@ -546,40 +580,28 @@ impl Surface {
         level: Level,
         ground: impl Fn(Vec2) -> Option<f32>,
     ) -> Vec<Rise> {
-        let level = level.height();
-        let mut reach = crush.reach();
-        let nodes = loop {
-            let (low, size) = crush.window(reach);
-            let nodes: Vec<(IVec2, f32)> = (0..size.x * size.y)
-                .map(|k| low + IVec2::new(k % size.x, k / size.x))
-                .filter_map(|at| Some((at, ground(at.as_vec2() * NODE)?)))
-                .collect();
-            let lowest = (nodes.iter()).fold(f32::INFINITY, |low, &(_, ground)| low.min(ground));
-            if level <= crush.held_within(reach, lowest) || reach >= WIDEST {
-                break nodes;
-            }
-            reach *= 1.5;
-        };
+        self.lift(&crush.poured(level, ground))
+    }
+
+    /// Raises each of these nodes to what stands there, and returns those that rose.
+    fn lift(&mut self, nodes: &[(IVec2, Stand)]) -> Vec<Rise> {
         let mut rose = Vec::new();
-        for &(at, ground) in &nodes {
-            let y = crush.surface(level, crush.away(at.as_vec2() * NODE));
-            let node = (self.nodes).get_or_insert(
-                at,
-                Stand {
-                    ground,
-                    rubble: f32::NEG_INFINITY,
-                },
-            );
+        for &(at, stands) in nodes {
+            let bare = Stand {
+                rubble: f32::NEG_INFINITY,
+                ..stands
+            };
+            let node = self.nodes.get_or_insert(at, bare);
             let stood = node.top();
-            node.rubble = node.rubble.max(y);
-            if y > stood {
+            node.rubble = node.rubble.max(stands.rubble);
+            if stands.rubble > stood {
                 rose.push(Rise {
                     node: at,
-                    by: y - stood,
+                    by: stands.rubble - stood,
                 });
             }
         }
-        for &(at, _) in &nodes {
+        for &(at, _) in nodes {
             let here = self.top(at).expect("every node read is in");
             let rise = |by| (self.top(at + by)).map_or(0.0, |there| (there - here).abs() / NODE);
             self.steepest = (self.steepest).max(Vec2::new(rise(IVec2::X), rise(IVec2::Y)));

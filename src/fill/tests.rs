@@ -186,3 +186,50 @@ fn a_ray_meets_the_surface_its_facets_are() {
     assert!(met > 50, "fixture: {met} of them end in the rubble");
     assert_eq!(surface.cast(Vec3::Y * 0.1, Vec3::Y, 1.0), Some(0.0));
 }
+
+/// THE SHOWN SURFACE ENDS AT THE AUTHORITY'S, to the last bit, and never stands over it on the way: the
+/// drawn belts ride it, and the sim's ride the other. It runs: some node rises only after the crush, none
+/// sinks, and a player who joins late sees the end at once. Mutants: the last node left where its own
+/// arrival had it; a node beyond the chunk that rises at once.
+#[test]
+fn rubble_runs_out_to_the_authoritys_surface() {
+    let nodes = |surface: &Surface| -> Vec<Stand> {
+        let at = (-20..=20).flat_map(|x| (-20..=20).map(move |y| IVec2::new(x, y)));
+        at.filter_map(|at| surface.node(at)).collect()
+    };
+    // Two that overlap, the second while the first still runs; ticks of 10 ms.
+    let crushes = [(0, Vec3::ZERO), (10, Vec3::new(0.6, 0.1, 0.4))]
+        .map(|(tick, at)| (tick, chunk(at, Quat::IDENTITY)));
+    let to = Level::of(0.3);
+    let shows = |ticks: &[u32]| {
+        let (mut runs, mut shown, mut ends_s) = (Runs::default(), Surface::default(), 0.0);
+        let mut seen: Vec<Vec<Stand>> = Vec::new();
+        let mut waiting = crushes.iter().peekable();
+        for &now in ticks {
+            while let Some((tick, crush)) = waiting.next_if(|(tick, _)| *tick <= now) {
+                let heaped = runs.start(&shown, crush, crush.poured(to, level), *tick);
+                ends_s = heaped.ends_s;
+            }
+            runs.advance(&mut shown, |tick| Some((now - tick) as f32 * 0.01));
+            seen.push(nodes(&shown));
+        }
+        (seen, ends_s)
+    };
+    let mut told = Surface::default();
+    for (_, crush) in &crushes {
+        told.keep(crush, to, level);
+    }
+    let told = nodes(&told);
+    let (seen, ends_s) = shows(&(0..300).collect::<Vec<_>>());
+    assert!(seen[0].iter().any(|stand| stand.top() > 0.0), "under it");
+    let stands = |seen: &[Stand]| seen.iter().filter(|stand| stand.top() > 0.0).count();
+    assert!(stands(&seen[10]) < stands(&told), "beyond it later");
+    for pair in seen[10..].windows(2) {
+        let mut risen = pair[0].iter().zip(&pair[1]).zip(&told);
+        assert!(risen.all(|((was, is), ends)| was.rubble <= is.rubble && is.rubble <= ends.rubble));
+    }
+    assert!(seen.last() == Some(&told), "where it ends");
+    // Believable: a wall piece's brick lies still within a second or so.
+    assert!((0.1..1.5).contains(&ends_s), "{ends_s} s");
+    assert!(shows(&[300]).0[0] == told, "read late");
+}

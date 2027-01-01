@@ -1,6 +1,6 @@
 //! Low dust over broken masonry, in the game's environment destruction (game state only): the
 //! mortar a cracked joint and a crushed chunk lose to dust (`construction::view::crumbs`), drawn as
-//! short-lived puffs where the joint opened and where the chunk's units land.
+//! short-lived puffs where the joint opened and where a track's edges cross the chunk.
 //!
 //! The same on every graphics preset: dust can hide a tank, so no setting may thin it. One taste
 //! turns matter into cloud (`rubble_dust.cloud_per_matter`). Dust gathers by nearness, and a place

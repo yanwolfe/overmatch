@@ -15,6 +15,7 @@
             head_m: (0.142857, Measured("brick_wall_006's diffuse holds 21 head joints per 3 m along a course: the column luminance spectra of its courses' brick rows, summed, peak at 21 cycles")),
             leaf_m: (0.13, Unknown("one leaf of a wall's depth, the photograph showing none: ASSUMED a 120 mm brick (the GOST 250 × 120 × 65 mm brick the fixture house states) and a 10 mm joint. Settled by a section of a wall laid in this brick")),
             stagger: (0.5, Derived("a running bond's half unit: brick_wall_006's consecutive courses' 21-cycle head phases differ by 0.40 of a head on average, folded into [0, 0.5], which a half-head shift with scatter gives, folding pulling the scatter below one half")),
+            headers_every: (2, Measured("brick_wall_006's diffuse: its courses show about 21 and about 11 head joints per 3 m by turns, one head and two heads a brick")),
         )),
     ),
     "dark_planks": Torn(

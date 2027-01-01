@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
+use super::bodies::Shape;
 use super::matter::Matter;
 use crate::construction::ConstructionKind;
 use crate::construction::fracture::Block;
@@ -80,7 +81,7 @@ struct Drawn {
     /// The fallen piece that draws it; `None` while the construction does.
     by: Option<Entity>,
     moved: u32,
-    /// Spent: drawn nowhere.
+    /// Spent: drawn nowhere. It keeps the pose it was last drawn at, and `last` the one before.
     gone: bool,
 }
 
@@ -88,6 +89,8 @@ struct Drawn {
 pub(super) struct Site {
     pub(super) kind: Arc<ConstructionKind>,
     chunks: Vec<Drawn>,
+    /// Per chunk, what a loose body meets of it.
+    pub(super) shapes: Vec<Shape>,
     /// Per chunk, a world sphere about its hull.
     pub(super) spheres: Vec<(Vec3, f32)>,
     pub(super) bounds: Bounds,
@@ -109,6 +112,7 @@ impl Site {
             .collect();
         Self {
             chunks: vec![still; kind.layout.blocks.len()],
+            shapes: kind.layout.blocks.iter().map(Shape::of).collect(),
             spheres,
             bounds: Bounds::default(),
             moved: now,
@@ -138,8 +142,25 @@ impl Site {
     pub(super) fn spend(&mut self, c: usize, now: u32) {
         let chunk = &mut self.chunks[c];
         if !chunk.gone {
+            if !(now.wrapping_sub(1)..=now).contains(&chunk.moved) {
+                chunk.last = chunk.frame; // It had come to rest.
+            }
             (chunk.gone, chunk.moved, self.moved) = (true, now, now);
         }
+    }
+
+    /// How chunk `c`, spent in this frame, was moving when it was last drawn: its velocity at world
+    /// point `at`, m/s, and its turning, rad/s.
+    pub(super) fn left(&self, c: usize, at: Vec3, step: Step) -> (Vec3, Vec3) {
+        let chunk = &self.chunks[c];
+        let before = chunk.last * Vec3::from(chunk.frame.inverse_transform_point(at));
+        let velocity = step.velocity(before, at);
+        if velocity == Vec3::ZERO {
+            return default();
+        }
+        let by = chunk.frame.rotation * chunk.last.rotation.inverse();
+        let by = if by.w < 0.0 { -by } else { by };
+        (velocity, by.to_scaled_axis() / step.dt)
     }
 
     pub(super) fn gone(&self, c: usize) -> bool {
@@ -178,6 +199,17 @@ impl Site {
 
     pub(super) fn frame(&self, c: usize) -> Isometry3d {
         self.chunks[c].frame
+    }
+
+    /// Where chunk `c` was drawn a frame before `now`, and where it is.
+    pub(super) fn frames(&self, c: usize, now: u32) -> (Isometry3d, Isometry3d) {
+        let chunk = &self.chunks[c];
+        let last = if chunk.moved == now {
+            chunk.last
+        } else {
+            chunk.frame
+        };
+        (last, chunk.frame)
     }
 
     /// The face of chunk `c` that world point `at` lies nearest: how far outside it, m, negative
@@ -309,25 +341,22 @@ pub(super) fn sweep(
         let share = (above / (above - below)).clamp(0.0, 1.0);
         if hit.is_none() || share * length < first {
             let p = from.lerp(to, share);
-            let rise = |step: Vec3| {
-                let (a, b) = (p + step, p - step);
-                ground.height_at(a.xz()) - ground.height_at(b.xz())
-            };
-            let normal = Vec3::new(
-                -rise(Vec3::X * SLOPE_M),
-                2.0 * SLOPE_M,
-                -rise(Vec3::Z * SLOPE_M),
-            )
-            .normalize();
             hit = Some(Hit {
                 share,
                 at: p.with_y(ground.height_at(p.xz()) + half + CLEAR_M),
-                normal,
+                normal: slope(ground, p.xz()),
                 on: None,
             });
         }
     }
     hit
+}
+
+/// The unit normal of the ground at plan point `at`, as far apart as [`SLOPE_M`].
+pub(super) fn slope(ground: ShownGround, at: Vec2) -> Vec3 {
+    let rise = |step: Vec2| ground.height_at(at + step) - ground.height_at(at - step);
+    let (x, z) = (rise(Vec2::X * SLOPE_M), rise(Vec2::Y * SLOPE_M));
+    Vec3::new(-x, 2.0 * SLOPE_M, -z).normalize()
 }
 
 /// Whether friction holds a crumb on a face of unit `normal`.
@@ -384,13 +413,12 @@ pub(super) enum Touch {
     Edge(Vec3),
 }
 
-/// One bearing shoe as drawn: its sole's centre and axes in the world.
+/// One bearing shoe as drawn.
 pub(super) struct Shoe {
-    pub(super) sole: Vec3,
-    pub(super) lateral: Vec3,
-    /// From the sole toward the wheels.
-    pub(super) inner: Vec3,
-    pub(super) along: Vec3,
+    /// Its sole's middle, and its turn: across the belt, from the sole toward the wheels, and along.
+    pub(super) sole: Isometry3d,
+    /// That a frame ago.
+    pub(super) last: Isometry3d,
     pub(super) velocity: Vec3,
 }
 
@@ -408,11 +436,12 @@ impl Tread {
     /// How a crumb of half sides `half` at `at` meets `shoe`, `None` clear of it. One under a
     /// side edge is met at its shoulder, half way between the sole's normal and the edge's.
     pub(super) fn touch(&self, shoe: &Shoe, at: Vec3, half: Vec3) -> Option<Touch> {
-        let from = at - shoe.sole;
-        let along = from.dot(shoe.along).abs();
-        let side = from.dot(shoe.lateral);
-        let up = from.dot(shoe.inner);
-        if along > self.half_pitch
+        let Vec3 {
+            x: side,
+            y: up,
+            z: along,
+        } = shoe.sole.inverse_transform_point(at).into();
+        if along.abs() > self.half_pitch
             || side.abs() > self.half_width + half.x
             || up + half.y < 0.0
             || up - half.y > self.thickness
@@ -420,9 +449,9 @@ impl Tread {
             return None;
         }
         Some(if side.abs() > self.half_width - half.x {
-            Touch::Edge((shoe.lateral * side.signum() - shoe.inner).normalize())
+            Touch::Edge(shoe.sole.rotation * Vec3::new(side.signum(), -1.0, 0.0).normalize())
         } else {
-            Touch::Under(shoe.lateral * side)
+            Touch::Under(shoe.sole.rotation * Vec3::X * side)
         })
     }
 }
@@ -475,11 +504,10 @@ mod tests {
             thickness: 0.1,
             ..default()
         };
+        let sole = Isometry3d::from_translation(Vec3::Y * 0.05);
         let shoe = Shoe {
-            sole: Vec3::Y * 0.05,
-            lateral: Vec3::NEG_X,
-            inner: Vec3::Y,
-            along: Vec3::Z,
+            sole,
+            last: sole,
             velocity: Vec3::ZERO,
         };
         let (at, half) = (Vec3::new(0.2, 0.03, 0.0), Vec3::new(0.12, 0.03, 0.06));

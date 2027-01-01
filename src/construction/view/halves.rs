@@ -26,7 +26,6 @@ impl Halves {
         Self(vec![Vec::new(); layout.blocks.len()])
     }
 
-    #[allow(dead_code, reason = "the small rubble that draws them lands next")]
     pub(super) fn of_chunk(&self, c: usize) -> &[Block] {
         &self.0[c]
     }
@@ -78,7 +77,6 @@ const REBAKE: &str = "bake again (`bake-constructions`)";
 /// The mesh of `part`, cut from law chunk `c`, about `origin` (asset frame) and framed where it stood:
 /// its element's hull where the cuts left that, its exposed matter elsewhere, every face plain. In the
 /// vertex layout of every construction's mesh.
-#[allow(dead_code, reason = "the small rubble that draws them lands next")]
 pub(super) fn half_mesh(kind: &ConstructionKind, c: usize, part: &Block, origin: Vec3) -> Mesh {
     let e = usize::from(kind.layout.element_of[c]);
     let look = ElementLook::of(kind, e);
