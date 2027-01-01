@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 
 use crate::construction::view::DrawnPieces;
+use crate::fill::{ShownFill, Surface};
 use crate::kind::{Kind, Look};
 use crate::render_policy::VisualScope;
 use crate::spec::RoadwheelSpec;
@@ -54,7 +55,8 @@ pub fn view_plugin(app: &mut App) {
     wheel_lift_rise_omega();
     super::wrap::wrap_feel_zeta();
     phase_heal_omega();
-    app.add_observer(rebind_on_reinstance)
+    app.init_resource::<ShownFill>()
+        .add_observer(rebind_on_reinstance)
         .add_observer(show_ribbon);
     // The belts' draw, their rung selection and the bare shoes' hiding, shared with the sandbox.
     app.add_plugins(link_view::plugin);
@@ -159,18 +161,20 @@ impl<F: Fn(Vec2) -> f32> DepthOracle for Sunk<'_, F> {
     }
 }
 
-/// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the deeper
-/// surface. The sim's belt meets a loose piece with its face (`super::contact::run_face`), so a
+/// The ground the drawn belt fits with the shown rubble and the drawn loose pieces on it: each probe
+/// reads the deepest surface. The sim's belt meets a loose piece with its face (`super::contact::run_face`), so a
 /// wheel drawn lifted by the overlap draws the belt on the piece.
 struct OnPieces<'a, O> {
     ground: &'a O,
+    rubble: &'a Surface,
     pieces: &'a HullField,
 }
 
 impl<O: DepthOracle> DepthOracle for OnPieces<'_, O> {
     fn depth_along(&self, station: Vec3, out: Vec3, reach: f32) -> f32 {
         let ground = self.ground.depth_along(station, out, reach);
-        ground.max(self.pieces.depth_along(station, out, reach))
+        let rubble = self.rubble.depth_along(station, out, reach);
+        (ground.max(rubble)).max(self.pieces.depth_along(station, out, reach))
     }
 }
 
@@ -212,6 +216,8 @@ struct TrackRig {
     /// The drawn pieces near the tank when its wheels and belt last sampled: a later gather that
     /// differs (a piece moved, hid, went or came) re-probes both at the next sample.
     pieces: HullField,
+    /// When the shown rubble last rose, as of that fit ([`ShownFill`]'s change tick).
+    rubble: u32,
 }
 
 impl TrackRig {
@@ -566,6 +572,7 @@ fn bind_track_rigs(
             fit_affine: None,
             contacts: Default::default(),
             pieces: Default::default(),
+            rubble: Default::default(),
         });
     }
 }
@@ -668,7 +675,7 @@ fn show_ribbon(
 #[expect(
     clippy::too_many_arguments,
     reason = "the per-frame track view: clocks, field, proxy meshes, tanks, views, belt tables, \
-              print depths and drawn pieces"
+              print depths, shown rubble and drawn pieces"
 )]
 fn drive_track_views(
     time: Res<Time>,
@@ -694,6 +701,7 @@ fn drive_track_views(
     // The belt sink: the depth the ground's shader draws a print at. Absent without a printed
     // world, where nothing sinks.
     depths: Option<Res<crate::track_prints::PrintDepths>>,
+    rubble: Res<ShownFill>,
     // The loose pieces as drawn, gathered per tank within its running gear's bounding sphere.
     drawn: DrawnPieces,
     mut hulls: Local<HullField>,
@@ -754,15 +762,18 @@ fn drive_track_views(
         let gather_m = kind.body().track_colliders().contact_radius() + gear.wheel_probes_m();
         hulls.clear();
         drawn.near(affine.translation.into(), gather_m, &mut hulls);
-        let pieces_changed = refresh && rig.pieces != *hulls;
+        let raised = rubble.last_changed().get();
+        let pieces_changed = refresh && (rig.pieces != *hulls || rig.rubble != raised);
         if pieces_changed {
             rig.pieces.clone_from(&hulls);
+            rig.rubble = raised;
             for cache in &mut rig.contacts {
                 cache.stale();
             }
         }
         let field = &OnPieces {
             ground: &sunk,
+            rubble: &rubble.0,
             pieces: &hulls,
         };
 
@@ -1118,6 +1129,7 @@ mod tests {
             fit_affine: None,
             contacts: Default::default(),
             pieces: Default::default(),
+            rubble: Default::default(),
         }
     }
 
@@ -1125,6 +1137,7 @@ mod tests {
     /// [`drive_track_views`] reads.
     fn stand(world: &mut World, rig: TrackRig) -> Entity {
         let (kind, geom) = fixture_gear();
+        world.init_resource::<ShownFill>();
         world.insert_resource(Assets::<Mesh>::default());
         world.insert_resource(TrackField {
             revision: Some(0),
@@ -1932,6 +1945,7 @@ mod tests {
         };
         let oracle = OnPieces {
             ground: &ground,
+            rubble: &Surface::default(),
             pieces: &pieces,
         };
         let mut met = 0;

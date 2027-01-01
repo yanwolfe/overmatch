@@ -187,7 +187,7 @@ impl Owners<'_, '_> {
     }
 
     /// The body of `collider`, if it is a loose one.
-    fn loose(&self, collider: Entity) -> Option<Entity> {
+    pub(super) fn loose(&self, collider: Entity) -> Option<Entity> {
         loose(self.layers(collider)).then(|| self.body(collider))
     }
 }

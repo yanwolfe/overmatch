@@ -35,7 +35,8 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// Every wire change bumps this revision and re-pins the affected manifest hashes (ADR-0018).
 /// The game's environment destruction model carries shared causes and chunk-addressed groups;
 /// replacement and departure derive from the admitted graph each peer sites on its ground, a seam
-/// foot numbered by its chunk (`construction::breakage::RecordJoint`). The construction ledger
+/// foot numbered by its chunk (`construction::breakage::RecordJoint`). A crushed chunk's entry tells
+/// the level its rubble stands to (`fill::Level`). The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
 /// history; a hull's marks reach it the same way, unnumbered. A kind crosses the wire as its place
@@ -1656,6 +1657,7 @@ mod tests {
         ("src/construction/breakage.rs", "RecordJoint"),
         ("src/construction/breakage.rs", "Hole"),
         ("src/construction/breakage.rs", "Lay"),
+        ("src/fill.rs", "Level"),
         ("src/construction/breakage.rs", "Piece"),
         ("src/net/score.rs", "Scoreboard"),
         ("src/net/tick_stamp.rs", "TickStamp"),

@@ -22,6 +22,7 @@
 use bevy::math::{Dir3, Mat3, Quat, Vec2, Vec3};
 use bevy::prelude::Transform;
 
+use crate::fill::Fill;
 use crate::ground_field::{ContactGround, GroundField};
 use crate::terrain_grid::HeightGrid;
 
@@ -98,6 +99,11 @@ pub trait ContactOracle {
         None
     }
 
+    /// The crushed rubble lying on this ground, sampled as the grid is; `None` where none lies.
+    fn fill(&self) -> Option<&Fill> {
+        None
+    }
+
     /// Rounded analytic surfaces need normal refinement; a sampled facet plane does not.
     fn refine_profile_normals(&self) -> bool {
         true
@@ -111,6 +117,16 @@ pub trait ContactOracle {
     fn profile_contact_along(&self, station: Vec3, out: Vec3, reach: f32) -> TerrainContact {
         self.contact_along(station, out, reach)
     }
+}
+
+/// Whether a facet of a height surface that rises by at most `steepest` along x and along z can
+/// face a ray along unit `out`. Every facet has an upward normal proportional to
+/// `(-dh/dx, 1, -dh/dz)`.
+pub(crate) fn may_face(steepest: Vec2, out: Vec3) -> bool {
+    let slope = steepest.dot(Vec2::new(out.x.abs(), out.z.abs()));
+    // Resolution: a conservative float budget for the gradient products and dot product.
+    let roundoff = 16.0 * f32::EPSILON * (1.0 + slope);
+    out.y <= slope + roundoff
 }
 
 /// `Resolution`: edge rounding radius (m) of the block field, smoothing its contact direction.
@@ -421,6 +437,21 @@ impl BlockField {
         self
     }
 
+    /// The highest ground over plan point `at`: the heightmap's or a block's; `None` off both.
+    pub(crate) fn height_at(&self, at: Vec2) -> Option<f32> {
+        let mut highest = (self.height_grid())
+            .filter(|grid| grid.contains_xz(at.x, at.y))
+            .map(|grid| grid.height_at(at.x, at.y));
+        let line = |y: f32| Vec3::new(at.x, y, at.y);
+        self.candidates(line(f32::MIN), line(f32::MAX), |block| {
+            let above = block.world_aabb().1.y + 1.0;
+            if let Some(down) = block.ray_hit(line(above), Vec3::NEG_Y) {
+                highest = Some(highest.map_or(above - down, |high| high.max(above - down)));
+            }
+        });
+        highest
+    }
+
     /// Visit every block whose AABB overlaps `[lo, hi]`, in fixed order, possibly more than
     /// once (callers must be duplicate-tolerant — min-folds are).
     fn candidates(&self, lo: Vec3, hi: Vec3, mut visit: impl FnMut(&TerrainBlock)) {
@@ -538,13 +569,7 @@ impl ContactOracle for BlockField {
         let Some(height) = &self.height else {
             return false; // This field contains no surfaces.
         };
-        // Every facet has upward normal proportional to (-dh/dx, 1, -dh/dz).
-        let slope = height
-            .gradient_bounds
-            .dot(Vec2::new(out.x.abs(), out.z.abs()));
-        // Resolution: a conservative float budget for the gradient products and dot product.
-        let roundoff = 16.0 * f32::EPSILON * (1.0 + slope);
-        out.y <= slope + roundoff
+        may_face(height.gradient_bounds, out)
     }
 
     fn refine_profile_normals(&self) -> bool {
@@ -575,6 +600,53 @@ impl DepthOracle for BlockField {
 
     fn depth_along(&self, station: Vec3, out: Vec3, reach: f32) -> f32 {
         self.depth_along_lowered_ground(station, out, reach, 0.0)
+    }
+}
+
+/// The ground a tank drives on: the terrain field and the crushed rubble lying on it, which its
+/// reader samples beside the grid ([`ContactOracle::fill`]).
+pub(crate) struct Covered<'a> {
+    pub(crate) field: &'a BlockField,
+    pub(crate) fill: &'a Fill,
+}
+
+impl DepthOracle for Covered<'_> {
+    fn depth_along(&self, station: Vec3, out: Vec3, reach: f32) -> f32 {
+        self.field.depth_along(station, out, reach)
+    }
+
+    fn profile_depth_along(&self, station: Vec3, out: Vec3, reach: f32) -> f32 {
+        self.field.profile_depth_along(station, out, reach)
+    }
+}
+
+impl ContactOracle for Covered<'_> {
+    fn ground_at(&self, point: Vec3) -> Option<ContactGround> {
+        self.field.ground_at(point)
+    }
+
+    fn contact_along(&self, station: Vec3, out: Vec3, reach: f32) -> TerrainContact {
+        self.field.contact_along(station, out, reach)
+    }
+
+    fn height_grid(&self) -> Option<&HeightGrid> {
+        self.field.height_grid()
+    }
+
+    fn fill(&self) -> Option<&Fill> {
+        (!self.fill.surface.is_empty()).then_some(self.fill)
+    }
+
+    fn refine_profile_normals(&self) -> bool {
+        self.field.refine_profile_normals()
+    }
+
+    fn profile_may_hit(&self, out: Vec3) -> bool {
+        self.field.profile_may_hit(out) || self.fill.surface.may_face(out)
+    }
+
+    fn profile_contact_along(&self, station: Vec3, out: Vec3, reach: f32) -> TerrainContact {
+        self.field.profile_contact_along(station, out, reach)
     }
 }
 

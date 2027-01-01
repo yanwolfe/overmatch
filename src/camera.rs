@@ -38,6 +38,7 @@ use bevy::prelude::*;
 
 use crate::aim::CommittedAim;
 use crate::aim::laying::GunnerPost;
+use crate::fill::ShownFill;
 use crate::firecontrol::Ranging;
 use crate::near_blur::Pupil;
 use crate::settings::Settings;
@@ -162,6 +163,7 @@ pub fn plugin(app: &mut App) {
     // The camera's `Pupil`, mounted by the module that spawns it.
     app.add_plugins(crate::near_blur::plugin);
     app.init_resource::<CameraCaptive>()
+        .init_resource::<ShownFill>()
         .configure_sets(
             PostUpdate,
             CaptiveCameraPlaced
@@ -374,6 +376,7 @@ pub(crate) fn orbit_body(
 fn orbit_camera(
     mut camera: Query<(&mut Transform, Option<&mut OrbitCamera>, Eye), With<PlayerView>>,
     spatial: SpatialQuery,
+    rubble: Res<ShownFill>,
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     views: Query<Option<&TankViews>, With<Controlled>>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
@@ -406,7 +409,7 @@ fn orbit_camera(
     let pivot_point = orbit_pivot(tank_transform, view.pivot);
     let distance = orbit.radius();
     transform.translation = orbit_body(pivot_point, transform.forward(), distance, |ray, max| {
-        ground_distance(&spatial, eye_ball(lens), ray, max)
+        ground_distance(&spatial, &rubble, eye_ball(lens), ray, max)
     });
 }
 
@@ -804,6 +807,7 @@ mod tests {
         app.init_resource::<avian3d::collider_tree::ColliderTrees>()
             .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<Time>()
+            .init_resource::<ShownFill>()
             .add_systems(Update, orbit_camera);
         app.world_mut().spawn(PlayerView);
         app.update();
@@ -819,6 +823,7 @@ mod tests {
         world.init_resource::<avian3d::collider_tree::ColliderTrees>();
         world.init_resource::<AccumulatedMouseScroll>();
         world.init_resource::<Time>();
+        world.init_resource::<ShownFill>();
         let camera = world
             .spawn((
                 PlayerView,

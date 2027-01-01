@@ -31,6 +31,7 @@ use crate::construction::fracture::{Block, Fate, Joint};
 use crate::construction::view::crumbs::{BreakShown, Broke, CrumbLanded, Gave};
 use crate::construction::view::{PieceDressed, ShownShape, ViewSet};
 use crate::debris::{Drove, Moved, StepShown};
+use crate::fill::ShownFill;
 use crate::kind::Kind;
 use crate::physical_laws::PhysicalLaws;
 use crate::sight::SightMode;
@@ -83,6 +84,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_message::<BreakShown>()
         .add_message::<CrumbLanded>()
         .init_resource::<Record>()
+        .init_resource::<ShownFill>()
         .init_resource::<Heard>()
         .add_systems(Update, hear.after(ViewSet).before(beds::Follows));
     beds::plugin(app);
@@ -298,6 +300,7 @@ struct Drawn<'w, 's> {
         ),
     >,
     ground: Option<Res<'w, HeightGrid>>,
+    rubble: Res<'w, ShownFill>,
     record: Res<'w, Record>,
 }
 
@@ -355,19 +358,19 @@ impl Drawn<'_, '_> {
         hulls
     }
 
-    /// One of these blocks lies on the terrain.
-    fn grounded<'b>(
+    /// What stands still under one of these blocks that lies on it: the terrain, or crushed rubble on it.
+    fn lies_on<'b>(
         &self,
-        (frame, mut blocks): (Isometry3d, impl Iterator<Item = &'b Block>),
-    ) -> bool {
-        let Some(ground) = &self.ground else {
-            return false; // A world without terrain.
-        };
-        blocks.any(|block| {
-            (block.points.iter()).any(|&point| {
-                let at = frame * point;
-                ground.contains_xz(at.x, at.z) && at.y - ground.height_at(at.x, at.z) < AT_GROUND_M
-            })
+        (frame, blocks): (Isometry3d, impl Iterator<Item = &'b Block>),
+    ) -> Option<On> {
+        let ground = self.ground.as_ref()?; // A world without terrain has neither.
+        (blocks.flat_map(|block| &block.points)).find_map(|&point| {
+            let at = frame * point;
+            let (top, on) = match self.rubble.0.facet(at.xz()) {
+                Some((top, _)) => (top, On::Hard),
+                None => (ground.height_at(at.x, at.z), On::Earth),
+            };
+            (ground.contains_xz(at.x, at.z) && at.y - top < AT_GROUND_M).then_some(on)
         })
     }
 
@@ -494,7 +497,7 @@ impl Heard {
                     let at = frame(joint.a) * joint.centroid;
                     (what, at, opening_j(joint))
                 }
-                Broke::Chunk(c, lay) => {
+                Broke::Chunk(c, lay, _) => {
                     let block = structure.block(c, &kind.layout.blocks);
                     let (stuff, at) = (stuff_of(kind, c), lay.translation.into());
                     self.crushed.push(Crushed {
@@ -617,7 +620,7 @@ impl Heard {
         let rests = rests + (carried - rests) * RESTS_FOLLOWS;
         // Off the ground it lies on what it slides over least: what stands still, or a tank near it.
         let along = (hulls.iter())
-            .filter(|hull| hull.may_bear(body, at) && !drawn.grounded(body.at(way.from)))
+            .filter(|hull| hull.may_bear(body, at) && drawn.lies_on(body.at(way.from)).is_none())
             .map(|hull| (mps - hull.carries(at)).xz().length())
             .fold(mps.xz().length(), f32::min);
         let drags = along > DRAGS.0 && rests > DRAGS.1;
@@ -636,8 +639,7 @@ impl Heard {
         if contact {
             let on = match touched {
                 Some((hull, _)) => On::Hull { own: hull.own },
-                None if drawn.grounded(body.at(way.from)) => On::Earth,
-                None => On::Hard,
+                None => drawn.lies_on(body.at(way.from)).unwrap_or(On::Hard),
             };
             let what = What::Struck {
                 stuff: body.stuff,
@@ -1100,6 +1102,7 @@ mod tests {
             let mut world = World::new();
             world.init_resource::<Heard>();
             world.init_resource::<Record>();
+            world.init_resource::<ShownFill>();
             world.insert_resource(super::super::hill::tests::ground(&[]));
             let house = (Breakage::new(shipped_house(), 0), Transform::default());
             let house = world.spawn(house).id();

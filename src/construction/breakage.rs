@@ -115,6 +115,7 @@ use crate::ballistics::{
     SpallMarks,
 };
 use crate::debris::launch::{Launch, launch_mass};
+use crate::fill::{Crush, Level};
 use crate::{ClientReplica, Layer, ShotClock};
 
 /// Resolution: face-stop tolerance, m, for repeated f32 intersection rounding.
@@ -667,7 +668,7 @@ impl Layout {
     pub(crate) fn admits(&self, event: Event) -> bool {
         let within = |len: usize, i: u16| usize::from(i) < len;
         match event {
-            Event::Wear(c) | Event::Dust(c) | Event::Crushed(c, _) | Event::Hole(c, _) => {
+            Event::Wear(c) | Event::Dust(c) | Event::Crushed(c, ..) | Event::Hole(c, _) => {
                 within(self.chunks.len(), c)
             }
             Event::Crack(j) | Event::Separate(j) => within(self.record_joints(), j.0),
@@ -763,8 +764,9 @@ impl Lay {
 pub(crate) enum Event {
     Wear(u16),
     Dust(u16),
-    /// A loose chunk a press broke into its units (`debris::press`).
-    Crushed(u16, Lay),
+    /// A loose chunk a press broke into its units (`debris::press`), where it lay, and the level its
+    /// rubble stands to.
+    Crushed(u16, Lay, Level),
     Crack(RecordJoint),
     Hole(u16, Hole),
     /// Loss of compression contact; cohesion alone may already have cracked.
@@ -855,7 +857,7 @@ impl Entry {
         {
             return Err(EntryError::NoSeamFoot(self.construction, c));
         }
-        if let Event::Crushed(c, lay) = self.event
+        if let Event::Crushed(c, lay, _) = self.event
             && lay.pose().is_none()
         {
             return Err(EntryError::NoTurn(self.construction, c));
@@ -905,7 +907,7 @@ impl Shape {
         match event {
             Event::Wear(c) => touch(usize::from(c)),
             Event::Hole(..) => {}
-            Event::Dust(c) | Event::Crushed(c, _) => {
+            Event::Dust(c) | Event::Crushed(c, ..) => {
                 touch(usize::from(c));
                 self.fate[usize::from(c)] = Fate::Dust;
             }
@@ -1318,6 +1320,21 @@ impl Breakage {
 
     pub(crate) fn shape(&self) -> Shape {
         self.live.shape(&self.kind.layout)
+    }
+
+    /// The rubble of chunk `c`, crushed as `lay` records it: the same from the chunk's own body and
+    /// from its construction.
+    pub(crate) fn crush(&self, c: usize, lay: Lay) -> Crush {
+        let pose = lay
+            .pose()
+            .expect("the authority states a turn ([`Lay::pose`])");
+        let block = (self.live.structure).block(c, &self.kind.layout.blocks);
+        let chunk = &self.live.structure.chunks[c];
+        let corners: Vec<Vec3> = (block.points.iter())
+            .map(|&corner| pose.transform_point(corner - chunk.centroid))
+            .collect();
+        let units = (chunk.material.units).expect("a press crushes only a chunk of units");
+        Crush::of(&corners, chunk.volume, units.rubble)
     }
 }
 
@@ -3672,8 +3689,8 @@ fn split_groups(
     }
 }
 
-/// A loose chunk's contact filter: debris meets ground, constructions, hulls, the belts' run faces
-/// and other pieces, never a tank's armour volumes.
+/// A loose chunk's contact filter: debris meets ground, crushed rubble, constructions, hulls, the
+/// belts' run faces and other pieces, never a tank's armour volumes.
 pub(crate) fn piece_layers() -> CollisionLayers {
     CollisionLayers::new(
         [Layer::Debris],
@@ -3682,6 +3699,7 @@ pub(crate) fn piece_layers() -> CollisionLayers {
             Layer::Vehicle,
             Layer::Debris,
             Layer::TrackBelt,
+            Layer::Fill,
         ],
     )
 }

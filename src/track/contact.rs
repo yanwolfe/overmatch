@@ -6,10 +6,10 @@
 //! THE PASS ([`plugin`]). Every awake authority tank's belts are read, settled and closed once in
 //! each physics step, inside it:
 //! - **Read** ([`BeltRead`]), after the broad phase and before the narrow phase: advances
-//!   [`Step`]. Each awake tank places its stations at its belt phase and reads the terrain field
-//!   and the solids near it ([`forces::read`]), and writes the rise the faces' hook reads in the
-//!   same step ([`TrackRise`]). A sleeping dynamic body a station bears on is woken, so it is in
-//!   this step's solver when its force is set.
+//!   [`Step`]. Each awake tank places its stations at its belt phase and reads the terrain field,
+//!   the crushed rubble on it (`crate::fill`) and the solids near it ([`forces::read`]), and writes
+//!   the rise the faces' hook reads in the same step ([`TrackRise`]). A sleeping dynamic body a
+//!   station bears on is woken, so it is in this step's solver when its force is set.
 //! - **Settle** ([`BeltStep`]), in the solver after the joints are prepared and before the contact
 //!   constraints: a tank in the solver that Read did not read (one the narrow phase woke, or one
 //!   Read woke as a support) is read here, late. Each reading sets its patches on loose bodies
@@ -76,8 +76,10 @@ use bevy::utils::Parallel;
 
 use crate::contact_transfer::ContactTransfers;
 use crate::cost::stages::{Stage, Stages, Work};
+use crate::fill::Fill;
 use crate::kind::Kind;
 use crate::track::driver;
+use crate::track::oracle::Covered;
 use crate::track::running_gear::RunningGear;
 use crate::track::side::Side;
 use crate::track::sim::{
@@ -216,8 +218,10 @@ struct HullBody {
     /// 1/kg, and the world-frame inverse inertia (1/(kg m²)).
     inverse_mass: f32,
     inverse_inertia: Mat3,
-    /// The acceleration the world adds to the applied forces (m/s²).
-    gravity: Vec3,
+    /// The linear (m/s²) and angular (rad/s²) acceleration it has before the belts' forces: gravity,
+    /// and what the step has already set, as the pressure of crushed rubble (`crate::fill`).
+    linear: Vec3,
+    turning: Vec3,
 }
 
 impl HullBody {
@@ -239,8 +243,8 @@ impl HullBody {
             .fold((Vec3::ZERO, Vec3::ZERO), |(sum, torque), (force, point)| {
                 (sum + force, torque + (point - centre).cross(force))
             });
-        let spin = self.inverse_inertia * torque * dt;
-        let accel = force * self.inverse_mass + self.gravity - angular.cross(linear);
+        let spin = (self.inverse_inertia * torque + self.turning) * dt;
+        let accel = force * self.inverse_mass + self.linear - angular.cross(linear);
         (accel * dt + spin.cross(origin - centre), spin)
     }
 }
@@ -537,11 +541,13 @@ impl Rest<'_, '_> {
     }
 }
 
-/// The world each read stands on: each tank's running gear, the terrain field and the solids.
+/// The world each read stands on: each tank's running gear, the terrain field, the crushed rubble
+/// on it and the solids.
 #[derive(SystemParam)]
 pub(crate) struct Ground<'w, 's> {
     kinds: Query<'w, 's, &'static Kind>,
     field: Option<Res<'w, TrackField>>,
+    fill: Res<'w, Fill>,
     rubble: RubbleQuery<'w, 's>,
     sleeping: Query<'w, 's, (), With<Sleeping>>,
     stages: Option<Res<'w, Stages>>,
@@ -593,8 +599,12 @@ impl Ground<'_, '_> {
         sources: &[Source],
         bodies: &Query<D, F>,
     ) -> (Vec<Reading>, Arc<RubbleBodies<'static>>) {
-        let oracle = (self.field.as_deref().and_then(|field| field.field.as_ref()))
+        let field = (self.field.as_deref().and_then(|field| field.field.as_ref()))
             .expect("a dynamic tank is admitted only after its world publishes the terrain field");
+        let oracle = &Covered {
+            field,
+            fill: &self.fill,
+        };
         // Bevy 0.20.1's slice map returns chunks in input order, whichever worker ran them.
         let pool = ComputeTaskPool::get();
         let near: Vec<Vec<Entity>> = (sources.par_splat_map(pool, None, |_, chunk| {
@@ -870,7 +880,8 @@ fn settle_tank(
         motion: HullMotion::of(&tank.forces, tank.center_of_mass.0),
         inverse_mass: tank.mass.inverse(),
         inverse_inertia: tank.inertia.rotated(rotation).inverse().to_mat3(),
-        gravity: shared.gravity,
+        linear: shared.gravity + tank.forces.accumulated_linear_acceleration(),
+        turning: tank.forces.accumulated_angular_acceleration(),
     };
     let loose = sides.each_mut().map(|side| {
         side.set_aside(
@@ -1065,6 +1076,7 @@ where
     app.add_plugins((world_contact::plugin, run_face::plugin))
         .init_resource::<Step>()
         .init_resource::<LooseLoads>()
+        .init_resource::<Fill>()
         .add_systems(Startup, refuse_in_place_tree)
         .add_systems(
             PhysicsSchedule,

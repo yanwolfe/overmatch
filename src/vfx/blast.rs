@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::ShaderType;
 
 use crate::ballistics::{BurstFace, ShellBurst};
+use crate::fill::{ShownFill, ShownGround};
 use crate::render_policy::LightProfile;
 use crate::terrain_grid::HeightGrid;
 use crate::warm_up;
@@ -317,6 +318,7 @@ pub(super) struct Blaster<'w> {
     blasts: ResMut<'w, Blasts>,
     /// Absent in a world that is one flat slab.
     ground: Option<Res<'w, HeightGrid>>,
+    rubble: Res<'w, ShownFill>,
     /// The view's own: in a tick of the simulation `Time` alone is the tick's, a part of a frame behind.
     time: Res<'w, Time<Virtual>>,
 }
@@ -402,9 +404,11 @@ impl Blaster<'_> {
         (self.blasts).add(&self.time, at, size, bits, Kind::Cloud(cloud));
     }
 
-    /// The ground's height at `xz`; the top of the flat slab is at 0.
+    /// The height at `xz` of the ground as it is shown; the top of the flat slab is at 0. A round passes
+    /// through crushed rubble and bursts under it (`crate::fill`): what it throws and lights starts on it.
     fn ground(&self, xz: Vec2) -> f32 {
-        (self.ground.as_ref()).map_or(0.0, |grid| grid.height_at(xz.x, xz.y))
+        let rubble = &self.rubble.0;
+        (self.ground.as_ref()).map_or(0.0, |terrain| ShownGround { terrain, rubble }.height_at(xz))
     }
 
     /// The flash itself: `bits`, all that glows of it, and its light on the world, to which [`limit`] gives its
@@ -822,6 +826,7 @@ fn ramp(from: f32, to: f32, at: f32) -> f32 {
 pub(super) fn plugin(app: &mut App) {
     look();
     app.init_resource::<Blasts>()
+        .init_resource::<ShownFill>()
         .add_plugins((draw::plugin, limit::plugin))
         .add_observer(burst)
         .add_observer(gun::fired)
@@ -856,6 +861,7 @@ mod tests {
     fn battlefield() -> App {
         let mut app = App::new();
         app.init_resource::<Blasts>()
+            .init_resource::<ShownFill>()
             .init_resource::<Time<Virtual>>()
             .insert_resource(ViewRng::seeded(42))
             .add_observer(burst)
@@ -1047,6 +1053,33 @@ mod tests {
                 bits.is_sorted_by(|a, b| a.radius() >= b.radius()),
                 "{what}: a prefix is the large ones"
             );
+        }
+    }
+
+    /// A shell that lands on crushed rubble bursts on the ground under it, for rounds pass through, and is
+    /// seen all the same: its light stands clear of the rubble, whose shadow would else put it out, and
+    /// no clod starts inside. Mutant: the terrain's height for the shown ground's.
+    #[test]
+    fn a_burst_under_rubble_is_seen_over_it() {
+        let rubble = crate::fill::Surface::specimen();
+        let xz = Vec2::splat(0.02);
+        let (over, _) = rubble.facet(xz).expect("the specimen's one cell stands");
+        let mut app = battlefield();
+        app.insert_resource(HeightGrid::new(vec![0.0; 4].into(), 2, FIXTURE_EXTENT))
+            .insert_resource(ShownFill(rubble));
+        app.world_mut().trigger(ShellBurst {
+            position: xz.extend(0.0).xzy(),
+            blast_j: 1.0e6,
+            face: None,
+        });
+        let flash = &app.world().resource::<Blasts>().live[0];
+        let clear = look().flash.height_m * flash.size;
+        assert!((flash.at.y - over - clear).abs() < 1e-3, "{}", flash.at.y);
+        throw(&mut app, contact(Vec3::NEG_Y, 0.0, 1.0e6));
+        let rubble = &app.world().resource::<ShownFill>().0;
+        for bit in clouds(&app)[0].1 {
+            let over = rubble.facet(bit.start.xz()).map_or(0.0, |(top, _)| top);
+            assert!(bit.start.y >= over, "{} under {over}", bit.start.y);
         }
     }
 

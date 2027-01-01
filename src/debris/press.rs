@@ -7,8 +7,10 @@
 //! its sections for stress (`fracture::sections`). Asked past what they hold it is [`Yielding`]
 //! from then on: each step it returns the bodies pressing it down at most what it carries, and gives
 //! while they push harder, until what they did on it is the work that opens every unit face in it.
-//! It then leaves (`debris::retire`), recorded where it lay: in that tick, or the next where
-//! rounding left a remainder of its budget. It is asked:
+//! It is then crushed: in that tick, or the next where rounding left a remainder of its budget. Its
+//! rubble stands on the ground (`crate::fill`), so it leaves (`debris::retire`), recorded where it
+//! lay, once it lies on ground or on rubble ([`lies_on_ground`]). Until then, on a tank's deck or
+//! on another piece, it stays a body and goes on giving: no work makes it carry more. It is asked:
 //! - a piece of one chunk whose material states its units (`fracture::Material::units`); a chunk
 //!   of other matter carries any press, and a piece of several breaks at its joints
 //!   ([`super::crumble`]);
@@ -23,7 +25,7 @@
 //! The bound follows the load by a step: a chunk returns next step what the last step it was asked
 //! in would leave its presses at its strength (`fracture::sections::Sections::share`).
 //!
-//! **StandIns**: crushed matter bears nothing, though a heap of units would carry the next chunk; a
+//! **StandIns**: a crushed chunk that lies on no ground yet keeps its shape and its strength; a
 //! lone chunk has no law for a blow, so one that lasts a whole step, as through several pieces that
 //! rest on it, is a press for that step, and a shorter one asks nothing; and those of
 //! [`Met::contacts`] and `fracture::sections`.
@@ -32,7 +34,7 @@ use std::collections::BTreeMap;
 
 use avian3d::dynamics::solver::schedule::SolverSystems;
 use avian3d::prelude::{
-    AngularVelocity, ContactGraph, PhysicsSchedule, PhysicsStepSystems, RigidBody,
+    AngularVelocity, CollisionLayers, ContactGraph, PhysicsSchedule, PhysicsStepSystems, RigidBody,
     RigidBodyColliders,
 };
 use bevy::prelude::*;
@@ -40,6 +42,7 @@ use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 
 use super::DebrisPiece;
 use super::crumble::{crumble_landings, moved};
+use crate::Layer;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use crate::construction::breakage::bounded::bound_contacts;
 use crate::construction::breakage::{Breakage, LandingSet, PendingSplit, Piece};
@@ -99,6 +102,21 @@ const LEVEL: f32 = 1e-3;
 /// Whether a contact of outward unit `normal` on a chunk pushes it down, world.
 fn pushes_down(normal: Vec3) -> bool {
     normal.y > LEVEL
+}
+
+/// Whether ground, or rubble, held `piece` up through the last step, itself or with other bodies.
+pub(super) fn lies_on_ground(
+    transfers: &ContactTransfers,
+    piece: Entity,
+    layers: &Query<&CollisionLayers>,
+) -> bool {
+    transfers.touching(piece).any(|group| {
+        (group.iter().zip(group.held())).any(|(point, held)| {
+            held > 0.0
+                && pushes_down(-point.normal)
+                && layers.get(point.other_collider).is_ok_and(Layer::is_ground)
+        })
+    })
 }
 
 /// The bodies a chunk meets, as its reading tells them apart.
@@ -363,11 +381,10 @@ fn name(
             continue;
         }
         let members = points.iter().map(|&at| Member { at, lean: 1.0 }).collect();
-        bounds.budget(
-            *entity,
-            points.iter().copied(),
-            (yielding.price - yielding.taken) as f32,
-        );
+        let left = yielding.price - yielding.taken;
+        if left > 0.0 {
+            bounds.budget(*entity, points.iter().copied(), left as f32);
+        }
         yielding.named = Some((bounds.group(members, most), points));
     }
 }
@@ -391,4 +408,4 @@ pub(crate) fn sim_plugin(app: &mut App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

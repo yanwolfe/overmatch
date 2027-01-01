@@ -15,6 +15,7 @@ pub(crate) struct BoundaryWall;
 
 use crate::Layer;
 use crate::assets::PresentationLoads;
+use crate::fill::ShownFill;
 
 /// The world's construction generation. Streamed environment pieces belong to exactly this
 /// generation; consumers must not resolve an older piece against a newly constructed map.
@@ -56,6 +57,7 @@ pub(crate) fn reconstruct(world: &mut World) {
             "environment roots have disjoint ownership"
         );
     }
+    crate::fill::reconstruct(world);
     if let Some(mut record) = world.get_resource_mut::<crate::construction::breakage::Record>() {
         *record = crate::construction::breakage::Record {
             generation: record.generation.wrapping_add(1),
@@ -603,18 +605,29 @@ fn spawn_test_course(
 /// supplies the sky point when a ray meets no surface; simulation does not read this cap.
 pub(crate) const VIEW_CAST_MAX_M: f32 = 2_500.0;
 
-/// How far a ball of `radius` goes along `ray` before it touches the terrain, capped at `max`, and
-/// `max` when it touches none (sky / above the horizon). A cast against the `Terrain` layer ONLY —
+/// How far a ball of `radius` goes along `ray` before it touches the terrain or the shown `rubble`,
+/// capped at `max`, and `max` when it touches none (sky / above the horizon). A cast against the
+/// `Terrain` layer ONLY —
 /// the orbit camera's ground pull-in, which must ignore tanks (a tank crossing behind the player must
 /// not yank the camera in). Aim rays use `aim::aim_distance` instead, which adds the `Armor` layer so
 /// the aim predicts what a shell would actually meet, tanks included. The CAST is clamped to
 /// [`VIEW_CAST_MAX_M`] (nothing exists beyond the world diagonal); the miss fallback stays `max`.
-pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32) -> f32 {
+pub(crate) fn ground_distance(
+    spatial: &SpatialQuery,
+    rubble: &ShownFill,
+    radius: f32,
+    ray: Ray3d,
+    max: f32,
+) -> f32 {
     let cast = ShapeCastConfig {
         // A ball that starts against one face of the ground may still leave it.
         ignore_origin_penetration: true,
         ..ShapeCastConfig::from_max_distance(max.min(VIEW_CAST_MAX_M))
     };
+    // The ball's lowest point alone: against rubble that rises 1 in 2 the rest of it dips an eighth
+    // of `radius` in (DERIVED).
+    let sole = ray.origin - Vec3::Y * radius;
+    let max = (rubble.0.cast(sole, *ray.direction, max)).unwrap_or(max);
     spatial
         .cast_shape(
             &Collider::sphere(radius),
@@ -674,7 +687,7 @@ mod tests {
                 app.world_mut()
                     .run_system_once(move |spatial: SpatialQuery| {
                         orbit_body(pivot, forward, ORBIT_FAR, |ray, max| {
-                            ground_distance(&spatial, radius, ray, max)
+                            ground_distance(&spatial, &ShownFill::default(), radius, ray, max)
                         })
                     })
                     .unwrap()

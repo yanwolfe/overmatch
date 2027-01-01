@@ -72,6 +72,7 @@ use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::construction_surface::{ConstructionMaterial, holed};
 use crate::debris::{Drove, Moved, PresentationClock, StepShown};
+use crate::fill::{Raising, ShownFill};
 use crate::provenance::Sourced;
 use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
@@ -959,8 +960,9 @@ struct OwnMesh {
 
 /// Present the record up to the presentation clock ([`PresentationClock`]: the interpolation cursor on a
 /// replica, the sim tick elsewhere), so a break appears when the round that made it is drawn
-/// arriving (ADR-0037), and redraw every construction whose shown shape moved. Small rubble and the
-/// sounds of it are told what broke ([`crumbs::BreakShown`]).
+/// arriving (ADR-0037), and redraw every construction whose shown shape moved. The rubble of each
+/// crushed chunk rises here ([`Raising`]). Small rubble and the sounds of it are told what broke
+/// ([`crumbs::BreakShown`]).
 fn present_record(
     record: Res<Record>,
     clock: Res<PresentationClock>,
@@ -976,6 +978,7 @@ fn present_record(
         Without<Piece>,
     >,
     mut breaks: MessageWriter<crumbs::BreakShown>,
+    mut rubble: Raising,
     mut commands: Commands,
 ) {
     let reset = presented.0 != record.generation;
@@ -988,6 +991,7 @@ fn present_record(
                 holes.set_if_neq(ShownHoles::default());
             }
         }
+        rubble.clear();
         *presented = (record.generation, 0, 0);
     }
     assert!(
@@ -1043,11 +1047,13 @@ fn present_record(
                 .map(|(j, gave)| crumbs::Broke::Joint(j, gave))
                 .for_each(&mut tell);
             match event {
-                Event::Crushed(c, lay) => {
+                Event::Crushed(c, lay, level) => {
                     let pose = lay.pose().expect(
                         "no authority writes a lay with no turn, and admission refuses one",
                     );
-                    tell(crumbs::Broke::Chunk(usize::from(c), pose.to_isometry()));
+                    let c = usize::from(c);
+                    let rose = rubble.raise(&breakage.crush(c, lay), level);
+                    tell(crumbs::Broke::Chunk(c, pose.to_isometry(), rose));
                 }
                 Event::Dust(c) => tell(crumbs::Broke::Dust(usize::from(c))),
                 Event::Hole(c, hole) => {
@@ -1107,7 +1113,7 @@ fn gives(shape: &Shape, event: Event, layout: &Layout) -> Vec<(usize, Gave)> {
                 false => (j, Gave::PartedLater),
             })
             .collect(),
-        Event::Dust(c) | Event::Crushed(c, _) => {
+        Event::Dust(c) | Event::Crushed(c, ..) => {
             let c = usize::from(c);
             let of = |&j: &usize| {
                 let joint = &layout.joints[j];
@@ -1633,6 +1639,7 @@ pub(crate) struct ViewSet;
 /// the fallen groups dressed and shown, then the broken constructions redrawn around them.
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
+        .init_resource::<ShownFill>()
         .add_message::<crumbs::BreakShown>()
         .add_message::<StepShown>()
         .add_observer(show_specimens)
@@ -1665,6 +1672,7 @@ mod tests {
     use super::*;
     use crate::construction::fracture::Block;
     use crate::construction::tests::{material_renamed, shipped_house, shipped_house_with};
+    use crate::track::terrain::TrackField;
     use crate::warm_up::Pipeline;
 
     /// Every triangle of `mesh`, as its three corners.
@@ -1915,6 +1923,8 @@ mod tests {
             .id();
         let mut schedule = Schedule::default();
         world.init_resource::<Messages<crumbs::BreakShown>>();
+        world.init_resource::<ShownFill>();
+        world.init_resource::<TrackField>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
         assert!(world.get::<ShownShape>(root).is_none());
@@ -1930,6 +1940,60 @@ mod tests {
                 .0
                 .swapped[0]
         );
+    }
+
+    /// EVERY MACHINE SHOWS THE RUBBLE THE AUTHORITY'S TRACKS STAND ON: one that saw the chunks crushed
+    /// and one that reads them from the record it joined with. A belt would else be drawn in the rubble
+    /// or over it. Mutants: the level read before the pour; the chunk placed about its construction's
+    /// origin; a surface that adds what it should raise.
+    #[test]
+    fn every_machine_shows_the_rubble_the_authority_poured() {
+        use crate::construction::breakage::Entry;
+        use crate::debris::press::tests::{ground, two_crushed};
+        use crate::fill::{Fill, NODE};
+        let (kind, authority) = two_crushed();
+        let poured = &authority.world().resource::<Fill>().surface;
+        let entries = &authority.world().resource::<Record>().entries;
+        let wire = postcard::to_allocvec(entries).unwrap();
+        let entries: Vec<Entry> = postcard::from_bytes(&wire).unwrap();
+        let construction = entries[0].construction;
+        let shown = |frames: Vec<&[Entry]>| {
+            let mut world = World::new();
+            world.insert_resource(PresentationClock::At {
+                tick: u32::MAX / 2,
+                overstep: 0.0,
+            });
+            world.init_resource::<Record>();
+            world.init_resource::<Messages<crumbs::BreakShown>>();
+            world.init_resource::<ShownFill>();
+            world.insert_resource(ground());
+            world.spawn((
+                MapInstance {
+                    id: "fixture".to_owned(),
+                    ordinal: construction,
+                },
+                Breakage::new(kind.clone(), construction),
+            ));
+            let mut frame = Schedule::default();
+            frame.add_systems(present_record);
+            for entries in frames {
+                (world.resource_mut::<Record>().entries).extend_from_slice(entries);
+                frame.run(&mut world);
+            }
+            (world.remove_resource::<ShownFill>()).expect("the view shows the rubble")
+        };
+        let (seen, joined) = (shown(entries.chunks(1).collect()), shown(vec![&entries]));
+        // Fixture: the slabs lie within 8 m of (50, 0).
+        let middle = IVec2::new((50.0 / NODE) as i32, 0);
+        let mut met = 0;
+        for k in 0..64 * 64 {
+            let node = middle + IVec2::new(k % 64, k / 64) - 32;
+            let here = poured.raised(node);
+            met += usize::from(here.is_some());
+            assert_eq!(seen.0.raised(node), here, "seen at {node}");
+            assert_eq!(joined.0.raised(node), here, "joined at {node}");
+        }
+        assert!(met > 0, "fixture: rubble stands");
     }
 
     /// Even unpresented future entries are append-only. Presentation may reset only on a new
@@ -1950,6 +2014,8 @@ mod tests {
         });
         let mut schedule = Schedule::default();
         world.init_resource::<Messages<crumbs::BreakShown>>();
+        world.init_resource::<ShownFill>();
+        world.init_resource::<TrackField>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
         world.resource_mut::<Record>().entries.clear();
@@ -2826,6 +2892,7 @@ mod tests {
         let mut app = App::new();
         shared_look(app.world_mut());
         app.init_resource::<Record>()
+            .init_resource::<TrackField>()
             .insert_resource(crate::ClientReplica);
         plugin(&mut app);
         let (e, range) = chunked_element(&kind);
@@ -3103,7 +3170,7 @@ mod tests {
         let (kind, firsts) = carded_house(&[fallen, dusted]);
         let kind = std::sync::Arc::new(kind);
         let mut app = App::new();
-        app.add_plugins(plugin);
+        app.add_plugins(plugin).init_resource::<TrackField>();
         let world = app.world_mut();
         let shared = shared_look(world);
         world.insert_resource(Time::<Fixed>::from_duration(
