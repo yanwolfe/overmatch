@@ -39,6 +39,8 @@ labelled!(Stage, NAMES, COUNT {
     // A press on a lone chunk (`debris::press`): naming its bound inside the step, and the reading
     // after it.
     Press = "press_us",
+    // Crushed rubble (`fill`): pouring it, and its pressure under hulls inside the step.
+    Fill = "fill_us",
     ChildColliderWriteback = "child_collider_writeback_us",
     // The belts' pass (`track::contact`), one bracket per instant of the step.
     BeltRead = "belt_read_us",

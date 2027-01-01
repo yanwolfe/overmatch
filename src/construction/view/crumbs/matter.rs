@@ -27,7 +27,9 @@ struct CrumbsFile {
 look_table! { pub(super) Look {
     chipped: f32 => fraction,
     tips_rad_s: f32 => positive,
+    gape_m: f32 => positive,
     roughness: f32 => fraction,
+    between: f32 => fraction,
 }}
 
 look_table! { pub(super) Shed {
@@ -36,6 +38,16 @@ look_table! { pub(super) Shed {
     skin_linear_rgb: Vec3 => fraction_vec3,
     mortar_cover: f32 => fraction,
     restitution: f32 => fraction,
+    joints_hold: f32 => fraction,
+    clump_bricks: f32 => positive,
+    loose_bulking: f32 => positive,
+    sinks_m: f32 => positive,
+    slips: f32 => fraction,
+    bites_per_s: f32 => positive,
+    drags_per_s: f32 => positive,
+    slides_m_s2: f32 => positive,
+    crushed_s: f32 => positive,
+    pinned_share: f32 => fraction,
 }}
 
 /// A substance that sheds small rubble: its visual's row and the substance's own facts.
@@ -45,7 +57,8 @@ pub(super) struct Matter {
     pub(super) units: UnitFormat,
     pub(super) friction: f32,
     pub(super) feedback: SurfaceFeedback,
-    mortar_linear: Vec3,
+    /// The units its walls show it laid in.
+    pub(super) bond: &'static relief::Units,
 }
 
 impl Matter {
@@ -80,8 +93,13 @@ impl Matter {
     /// The linear colour of a unit that mortar clings to by `share` of the most it does.
     pub(super) fn skin(&self, share: f32) -> [f32; 3] {
         (self.shed.skin_linear_rgb)
-            .lerp(self.mortar_linear, share * self.shed.mortar_cover)
+            .lerp(self.mortar().into(), share * self.shed.mortar_cover)
             .to_array()
+    }
+
+    /// The linear colour of its mortar.
+    pub(super) fn mortar(&self) -> [f32; 3] {
+        self.bond.mortar_linear.0
     }
 }
 
@@ -129,9 +147,8 @@ fn parse(text: &str) -> Result<Data, String> {
                 refuse("author its substance's friction in materials.ron, or drop the row")
             })?,
             feedback: substance.feedback,
-            mortar_linear: relief::mortar_linear(&visual)
-                .ok_or_else(|| refuse("author its units' mortar in fracture.ron, or drop the row"))?
-                .into(),
+            bond: relief::units(&visual)
+                .ok_or_else(|| refuse("author its units in fracture.ron, or drop the row"))?,
             shed,
         };
         matter.insert(name.to_owned(), row);

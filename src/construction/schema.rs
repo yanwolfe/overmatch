@@ -461,3 +461,12 @@ pub fn substance_density(name: &str) -> Result<f64, String> {
         .density()
         .ok_or_else(|| format!("substance {name:?} states no density"))
 }
+
+/// Whether the shipped substance `name` is laid of units, as masonry is of bricks: what a crushed chunk
+/// of it comes apart into. Refuses an unknown name and a substance that is not hard matter.
+pub fn laid_of_units(name: &str) -> Result<bool, String> {
+    let substance = crate::substances::SubstanceRegistry::shipped_static()
+        .hard(name)
+        .map_err(|err| err.to_string())?;
+    Ok(substance.bulk.is_some_and(|bulk| bulk.units.is_some()))
+}

@@ -8,7 +8,8 @@
 //! refuses. What holds each joint between two components is the attachment kind the
 //! spec's join for their elements' part names names ([`spec::Join`]), written by name: the strengths
 //! stay in the shared list, which the game reads; each chunk's mass is its volume times its
-//! material row's density. The output is canonical
+//! material row's density. A chunk laid of units also gets the parts it may break into, in its
+//! construction's dressing ([`halves`]). The output is canonical
 //! ([`write`]): every number rounded to a micrometre (or its unit's millionth) and printed by the
 //! same formatter, every list in a fixed order, so two bakes of one spec are the same bytes.
 
@@ -22,6 +23,7 @@ pub mod certify;
 pub mod contact;
 pub mod fracture;
 pub mod geom;
+mod halves;
 pub mod spec;
 
 use building::Building;
@@ -334,6 +336,7 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
 /// One admitted bake written under the caller's output root.
 pub struct Written {
     pub asset: ConstructionAsset,
+    /// Of its construction and its dressing.
     pub bytes: usize,
     pub unchanged: bool,
 }
@@ -387,14 +390,41 @@ pub fn bake_to(root: &Path, spec: &Spec) -> Result<Written, BakeError> {
         .map_err(|err| BakeError::Admission(format!("{}: {err}", spec.path)))?;
     let text = admitted(&asset, &spec.path).map_err(BakeError::Admission)?;
     within_budget(&spec.path, &text).map_err(BakeError::Admission)?;
-    let path = asset_path(root, &spec.construction.id);
-    let unchanged = match std::fs::read_to_string(&path) {
+    let dressing = dressed(spec, &text).map_err(BakeError::Admission)?;
+    let id = &spec.construction.id;
+    let mut unchanged = write_changed(&asset_path(root, id), &text)?;
+    if let Some(dressing) = &dressing {
+        unchanged &= write_changed(&dressing_path(root, id), dressing)?;
+    }
+    Ok(Written {
+        asset,
+        bytes: text.len() + dressing.map_or(0, |text| text.len()),
+        unchanged,
+    })
+}
+
+/// The dressing the bake writes beside `text`, `spec`'s admitted construction ([`halves::dressing`]),
+/// refused unless the game's load gate admits it there.
+fn dressed(spec: &Spec, text: &str) -> Result<Option<String>, String> {
+    let refused = |err| format!("{}: its dressing: {err}", spec.path);
+    let Some(dressing) = halves::dressing(&spec.construction, &spec.path).map_err(refused)? else {
+        return Ok(None);
+    };
+    overmatch::construction::admit_dressing(&spec.construction.id, text, &dressing)
+        .map_err(refused)?;
+    within_budget(&spec.path, &dressing)?;
+    Ok(Some(dressing))
+}
+
+/// Writes `text` to `path` where it holds other bytes; whether it held these.
+fn write_changed(path: &Path, text: &str) -> Result<bool, BakeError> {
+    let unchanged = match std::fs::read_to_string(path) {
         Ok(old) => old == text,
         // A first bake has no previous output to compare.
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
         Err(source) => {
             return Err(BakeError::Io {
-                path,
+                path: path.to_path_buf(),
                 operation: "compare output",
                 source,
             });
@@ -407,22 +437,23 @@ pub fn bake_to(root: &Path, spec: &Spec) -> Result<Written, BakeError> {
             operation: "create output directory",
             source,
         })?;
-        std::fs::write(&path, &text).map_err(|source| BakeError::Io {
-            path: path.clone(),
+        std::fs::write(path, text).map_err(|source| BakeError::Io {
+            path: path.to_path_buf(),
             operation: "write output",
             source,
         })?;
     }
-    Ok(Written {
-        asset,
-        bytes: text.len(),
-        unchanged,
-    })
+    Ok(unchanged)
 }
 
 /// Where the game reads construction `id` from, under the repository root.
 pub fn asset_path(root: &Path, id: &str) -> PathBuf {
     overmatch::construction::construction_file(&root.join("assets"), id)
+}
+
+/// Where the game reads construction `id`'s dressing from, under the repository root.
+pub fn dressing_path(root: &Path, id: &str) -> PathBuf {
+    overmatch::construction::dressing_file(&root.join("assets"), id)
 }
 
 /// Each authored form's file suffix and its reader.

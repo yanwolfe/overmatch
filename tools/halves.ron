@@ -1,0 +1,11 @@
+// How a chunk laid of bricks is cut into the parts that may come out of a crush whole, in the game's
+// environment destruction (view only: `overmatch_tools::construction::halves`). Metres.
+(
+    whole_m3: (0.052, Taste("the middle layer's size: a part over this is cut in two, so that two lie well under it and none a track can lift is left")),
+    least_m3: (0.012, Taste("the middle layer's size: a smaller part is a clump's, not a layer of its own")),
+    longest_m: ((0.43, 0.50), Taste("the middle layer's size: half a wall piece, about a road wheel's radius; a part's tips snap off down to a length drawn between these")),
+    wander: (0.23, Taste("masonry break look: the most a cut turns off square to the longest way, as a tangent, so that parts are no grid")),
+    lean: (0.4, Taste("masonry break look: the most a cut leans off the wall's depth, as a tangent: a break seldom runs square through a wall")),
+    off_middle: (0.08, Taste("masonry break look: the farthest a cut lies off the part's middle, as a share of its length")),
+    knocked: ((0.80, 0.93), Taste("masonry break look: one corner is knocked off down to this share of its reach")),
+)

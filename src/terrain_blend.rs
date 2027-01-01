@@ -91,9 +91,23 @@ pub(crate) struct Soil {
     pub(crate) wet_mud: Vec3,
 }
 
-/// The soil at world XZ `at`, the one answer to its colour, dry and wet, how wet it is and how much sticks:
-/// the dry share of each ground there gives its dust as readily as a blast lifts it, the wet share its mud
-/// as well as it sticks.
+impl Soil {
+    /// That of `ground`, the one answer to its colour, dry and wet, how wet it is and how much sticks: its
+    /// dry share gives its dust as readily as a blast lifts it, the wet share its mud as well as it sticks.
+    pub(crate) fn of(ground: &crate::ground_types::GroundType) -> Self {
+        let [r, g, b] = ground.dust.colour_srgb;
+        let colour = Color::srgb(r, g, b).to_linear().to_vec3().extend(1.0);
+        let wet = ground.holds_water.value;
+        let mud = colour * ground.sticks.value * wet;
+        Self {
+            dust: colour * ground.dust.erodibility * (1.0 - wet),
+            mud,
+            wet_mud: mud.truncate() * ground.dust.damp_albedo.value,
+        }
+    }
+}
+
+/// The painted ground's soil at world XZ `at`: each ground's there by its share.
 pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil {
     let weights = painted.ground_weights(at);
     let mut soil = Soil {
@@ -102,13 +116,10 @@ pub(crate) fn soil(table: &GroundTypes, painted: &PrintDepths, at: Vec2) -> Soil
         wet_mud: Vec3::ZERO,
     };
     for (ground, share) in slot_grounds(table).into_iter().zip(weights.to_array()) {
-        let [r, g, b] = ground.dust.colour_srgb;
-        let colour = Color::srgb(r, g, b).to_linear().to_vec3().extend(1.0);
-        let wet = ground.holds_water.value;
-        let mud = colour * (share * ground.sticks.value * wet);
-        soil.dust += colour * (share * ground.dust.erodibility * (1.0 - wet));
-        soil.mud += mud;
-        soil.wet_mud += mud.truncate() * ground.dust.damp_albedo.value;
+        let own = Soil::of(ground);
+        soil.dust += own.dust * share;
+        soil.mud += own.mud * share;
+        soil.wet_mud += own.wet_mud * share;
     }
     soil
 }

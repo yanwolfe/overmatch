@@ -226,9 +226,14 @@ Two to four from one whole piece, made on each player's machine when it breaks. 
    - Under 5 cm of mean height in the lanes after the first crossing: not worth building.
    - Hull or end wheels over 11 cm inside the fill (what November's best arm left) for over half a second: the hull's force comes before step 2. It is November's bounded pressure, `F = A · min(k_f·e + c·v, p_y)`, never a rigid contact. The recorded tank did not ride the brick, so a fail here is confirmed in step 1.
 1. **Server arm:** the pour and the belts, no wire or drawing. Five passes, three nudged starts, against today. Refuted by: a drop over 15 cm at a flat 0.25 m chunk; upward peaks above today's; a tank standing at throttle over 4 s; a mean tick 0.3 ms worse.
-2. **Wire, drawn belts and wheels, the small brick.** The drawn wheel follows what the belt bears on, not the highest piece under it. The owner drives it here.
-3. **Pieces, rounds, camera and aim;** then the look.
-4. **The half-size pieces and the clumps,** one solver for both, once the surface, the belts and the bricks are drawn from it. Refuted by over 0.5 ms a frame at one heap on a GTX 1650's machine (GUESS), or by the owner's eye.
+2. **The clients, in six parts.** The owner drives after part 2; until then nothing of it lands.
+   1. **The wire and the shown surface.** The record tells each crush's level, and every machine keeps the surface with the server's own function. Drawn belts and wheels, loose bricks and the free camera meet it.
+   2. **The surface drawn,** with today's loose bricks laid on it. Stand-in for part 3.
+   3. **The settled block of broken brick** shown over the surface. The strewn bricks go.
+   4. **The half-size pieces,** on each client.
+   5. **The clumps,** in the solver of part 4. Both refuted by over 0.5 ms a frame at one heap on a GTX 1650's machine (GUESS), or by the owner's eye.
+   6. **The drawn wheel** follows what the belt bears on, not the highest piece under it.
+3. **Rounds and the aim ray, together:** the ray finds what a round meets, and rounds pass through rubble until this step.
 
 Tests, each naming what a mutant breaks: a pour adds exactly `k·V` of free room; no node rises above the chunk's top; no side exceeds `s`; two orders of the same entries give one surface; a late joiner's surface equals the server's; a resting tank wakes when its ground rises.
 

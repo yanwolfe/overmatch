@@ -9,7 +9,9 @@
     look: (
         chipped: (0.12, Taste("small rubble silhouette: a corner is knocked in by up to this share of its half side: enough that no two bricks look alike, little enough that a brick reads as one")),
         tips_rad_s: (5.0, Taste("small rubble motion: how fast a brick in the air turns to lie flat, so that one off a tilted chunk lands lying rather than snapping flat")),
+        gape_m: (0.007, Taste("fresh break look: how far the joints of a crushed piece stand open as it breaks, so that one sees what it comes apart into before it falls")),
         roughness: (0.95, Taste("small rubble optics: broken masonry is matt")),
+        between: (0.45, Taste("small rubble optics: the share of a brick's own light that the fine rubble between the bricks sends back: its grains shade each other, and the bricks on it stand out")),
     ),
     matter: {
         "brick": (
@@ -18,6 +20,16 @@
             skin_linear_rgb: ((0.428, 0.154, 0.073), Measured("brick_wall_006's shipped diffuse, level 0: the mean in linear light of its brick pixels, those over 6 px from each bed and head joint's line, sRGB (175, 109, 76). Leaving out 4 to 8 px moves no channel by more than 0.006. A whole brick shows this skin, not the core a break face does")),
             mortar_cover: (0.5, Unknown("the most of a loose brick's skin that old mortar covers, each brick's own share drawn evenly up to it: ASSUMED half. Settled by photographs of bricks taken out of a wall in this mortar")),
             restitution: (0.2, Unknown("speed a brick keeps along the normal of a hard landing: ASSUMED; broken masonry lands nearly dead. Settled by a drop test on masonry")),
+            joints_hold: (0.25, Unknown("share of a crushed chunk's mortar joints that still hold, in what does not stay whole as a half-size piece: ASSUMED a quarter, which leaves clumps of one to seven bricks. Settled by taking a demolition heap apart")),
+            clump_bricks: (7.0, Taste("the middle layer's size: the most bricks one clump holds, under what a half-size piece is laid of")),
+            loose_bulking: (1.67, Derived("the room broken masonry takes lying loose over its wall's volume, from the same table as bulk.units.rubble.bulking in materials.ron; CLAIMED, not re-read")),
+            sinks_m: (0.03, Unknown("how far loose brick gives under a piece that comes to lie on it: ASSUMED half a brick's height. Settled by setting a half-size piece down on a demolition heap")),
+            slips: (0.3, Unknown("friction of a track's steel on a broken edge: ASSUMED, lower than brick on brick, since the edge crumbles under it. Settled by dragging masonry over a grouser")),
+            bites_per_s: (3.0, StandIn("for rough edges that catch in what they turn over, which a contact of points has not: the share of its turning a touching piece loses a second")),
+            drags_per_s: (24.0, StandIn("for the brick a half-buried piece must shove aside to move: the share of its speeds that costs a second")),
+            slides_m_s2: (3.0, StandIn("for how two loose pieces topple off each other, which find no hold on each other here: what the upper one gains sideways")),
+            crushed_s: (0.08, StandIn("for the strength of a half-size piece between a track and what it stands on: how long one is caught before it is brick")),
+            pinned_share: (0.05, StandIn("for the same strength under a whole piece, which bears on more than one: the share of the wait that counts there")),
         ),
     },
 )

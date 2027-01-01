@@ -276,7 +276,7 @@ pub(super) enum On {
         own: bool,
     },
     Earth,
-    /// Other pieces, a house, a rock.
+    /// Other pieces, a house, a rock, crushed rubble.
     Hard,
 }
 

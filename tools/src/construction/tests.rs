@@ -56,6 +56,16 @@ fn two_bakes_write_the_same_bytes_and_the_shipped_file_is_one() {
             "{} is stale against its spec or the bake — run bake-constructions",
             path.display()
         );
+        if let Some(dressing) = dressed(&spec, &text).unwrap_or_else(|err| panic!("{err}")) {
+            let path = dressing_path(&root, id);
+            let shipped = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("{}: {err} — run bake-constructions", path.display()));
+            assert!(
+                shipped == dressing,
+                "{} is stale against its spec or the bake — run bake-constructions",
+                path.display()
+            );
+        }
     }
 }
 
