@@ -64,8 +64,8 @@
             shine_roughness: (0.4, Taste("churned mud: the roughness of that shine, a wet sheen and no mirror")),
         ),
         banks_deg: ((8.0, 22.0), Taste("churned mud: the slope of a bank on which it begins to be missing, and on which there is none: a cut bank is of the same earth, and nobody has driven there")),
-        edge_m: ((3.1, 0.8), Taste("churned mud: metres a tongue and a bite where a road's edge and the turf have eaten into each other")),
-        frays: (2.4, Taste("churned mud: how far that edge strays, over the width that the map's picture of the ground blurs it to")),
+        edge_m: ((3.1, 0.8), Taste("churned mud: metres a tongue and a bite where bare earth and the turf or the mud beside it have been carried into each other")),
+        frays: (2.4, Taste("churned mud: how far that edge strays, over the width on which the map's picture of the ground goes from the one to the other")),
     ),
     // A place holds the match's wetness times its pack's `holds_water`, 1 being soaked, and more in a track.
     water: (

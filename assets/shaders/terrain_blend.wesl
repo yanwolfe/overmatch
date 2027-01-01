@@ -130,7 +130,7 @@ struct TerrainBlendParams {
     churned_water: vec4<f32>,
     // xy: `shines_from`, z: `shine_roughness`, w: `fresh_kpa`.
     churned_shine: vec4<f32>,
-    // The two noises that fray its edge, xy: periods per metre, z: how far. w: the snow's `slush`.
+    // The two noises by which bare earth strays (`strayed`), xy: periods per metre, z: how far. w: the snow's `slush`.
     churned_edge: vec4<f32>,
     // x: `track_gain`, y: `damp_roughness`, z: `clod_gain`. w: unused.
     wet: vec4<f32>,
@@ -359,6 +359,40 @@ fn holds(occlusion: f32, matted: f32, clump: f32, p: vec2<f32>, pixel_m: f32) ->
         hold += blend.blend_tufts.x * clump + blend.blend_tufts.y * frays;
     }
     return max(hold, LEAST_HOLD);
+}
+
+// What is painted of each pack at one place, once it has strayed.
+struct Strayed {
+    painted: vec4<f32>,
+    // The variance of one pack's lead over another that is too fine to draw.
+    lost: f32,
+}
+
+// Where bare earth meets any other ground, turf or mud, wheels and feet have carried the one into the other, here
+// this way and there that. `painted`: the map's weights at world XZ `p`, where a pixel is `pixel_m` wide.
+fn strayed(painted: vec4<f32>, p: vec2<f32>, pixel_m: f32) -> Strayed {
+    let earth = blend.toned - blend.tufted;
+    let bare = dot(painted, earth);
+    let other = 1.0 - bare;
+    if bare <= 0.0 || other <= 0.0 {
+        return Strayed(painted, 0.0);
+    }
+    let per_m = blend.churned_edge.xy;
+    let drawn = vec2(shown(pixel_m * per_m.x), shown(pixel_m * per_m.y));
+    let far = 0.5 * blend.churned_edge.z * bare * other;
+    let moved = clamp(far * dot(drawn, vec2(patch_noise(p * per_m.x), patch_noise(p * per_m.y))), -bare, other);
+    // What the one gains the other loses, so the lead between them moves twice as far.
+    return Strayed(painted * mix(vec4(1.0 - moved / other), vec4(1.0 + moved / bare), earth),
+        4.0 * far * far * PATCH_VARIANCE * (2.0 - dot(drawn, drawn)));
+}
+
+// THE BLEND LAW. What shows of each pack by how well it `held` the place: everything more than a window behind the
+// leader is cut. The window widens by what has `lost` its pattern (`Strayed::lost`), so a road that is half mud is
+// so from afar too, and no edge that is ragged near by is a line there.
+fn shows_of(held: vec4<f32>, lost: f32) -> vec4<f32> {
+    let leader = max(max(held.x, held.y), max(held.z, held.w));
+    let weights = held * max(1.0 - (leader - held) / widened(blend.blend_law.y, lost), vec4(0.0));
+    return weights / dot(weights, vec4(1.0));
 }
 
 // The luminance of linear Rec. 709 colour.
@@ -1012,30 +1046,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         & pbr_types::STANDARD_MATERIAL_FLAGS_DOUBLE_SIDED_BIT) != 0u;
     let TBN = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
 
-    // Gather each pack that lies here. A skipped one keeps a zero raw weight, which the law below
-    // carries through to a zero final weight.
+    // Gather each pack that lies here, its weight biased by how well it holds the place. A skipped one holds
+    // nothing, which the blend law carries through to a zero final weight.
     var albedo = array<vec3<f32>, SLOTS>();
     var normal = array<vec3<f32>, SLOTS>();
     var occlusion = array<f32, SLOTS>();
     var roughness = array<f32, SLOTS>();
     var lumps = array<f32, SLOTS>();
-    var raw = array<f32, SLOTS>();
+    var held = vec4(0.0);
     let pixel = pixel_size(ddx_xz, ddy_xz);
     var painted = ground;
+    var lost = 0.0;
 @if(TERRAIN_BASE_ONLY) {
     painted = vec4(1.0, 0.0, 0.0, 0.0);
 }
 @if(!TERRAIN_NO_CHURNED) {
-    // Where turf and bare earth meet, wheels and feet have bitten into the turf here and it has grown out there.
-    let turf = dot(painted, blend.tufted);
-    let bare = dot(painted, blend.toned - blend.tufted);
-    if turf > 0.0 && bare > 0.0 {
-        let per_m = blend.churned_edge.xy;
-        let drawn = vec2(shown(pixel * per_m.x), shown(pixel * per_m.y));
-        let strays = 0.5 * dot(drawn, vec2(patch_noise(world_xz * per_m.x), patch_noise(world_xz * per_m.y)));
-        let moved = clamp(blend.churned_edge.z * strays * turf * bare, -bare, turf);
-        painted += moved * (blend.toned - 2.0 * blend.tufted);
-    }
+    let strays = strayed(painted, world_xz, pixel);
+    painted = strays.painted;
+    lost = strays.lost;
 }
     // Per slot, 1 where the pack is matted: it grows straw, whose lanes hold nothing until it stands, and never
     // where none does.
@@ -1066,27 +1094,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             pack_arm_texture, pack_arm_sampler, uv, slice, ddx, ddy).rgb;
         occlusion[slot] = arm.r;
         roughness[slot] = roughness_factor * arm.g;
-        raw[slot] = weight;
         if matted[slot] > 0.0 {
             lumps[slot] = clump_at(straw_lanes.mat, slice, landed_xz, ddx_xz, ddy_xz);
         }
+        held[slot] = weight * holds(occlusion[slot], matted[slot], lumps[slot], world_xz, pixel);
     }
-
-    // THE BLEND LAW: bias every weight by how well its own pack holds the place, cut everything more than a
-    // window behind the leader, normalize.
-    var biased = array<f32, SLOTS>();
-    var leader = 0.0;
-    for (var i = 0u; i < SLOTS; i++) {
-        biased[i] = raw[i] * holds(occlusion[i], matted[i], lumps[i], world_xz, pixel);
-        leader = max(leader, biased[i]);
-    }
-    var weights = array<f32, SLOTS>();
-    var total = 0.0;
-    for (var i = 0u; i < SLOTS; i++) {
-        weights[i] = biased[i] * max(1.0 - (leader - biased[i]) / blend.blend_law.y, 0.0);
-        total += weights[i];
-    }
-    let shows = vec4(weights[0], weights[1], weights[2], weights[3]) / total;
+    let shows = shows_of(held, lost);
 
     var blended_albedo = vec3(0.0);
     var blended_normal = vec3(0.0);

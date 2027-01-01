@@ -692,6 +692,54 @@ fn straw_holds_its_ground_on_its_tufts() {
     }
 }
 
+/// BARE EARTH AND WHAT IT MEETS END IN TONGUES AND BITES, NEVER ON A LINE, and a road is as muddy from afar as it is
+/// near by: where the map paints four to six tenths of another ground over bare earth both show, and the share that
+/// shows is the same, to within 0.06, where the pattern is too fine to draw. Else a hollow's mud lies across a road
+/// with a drawn edge, or a road darkens ahead of the player. Mutants: the rule asks for turf alone, and six tenths
+/// of mud hide the whole road; the window keeps its width, and they do so from afar.
+#[test]
+fn bare_earth_strays_into_what_it_meets_near_and_far() {
+    let mut params = look(0.0, 0.0);
+    // FIXTURE: turf, a field, bare earth and mud, no ground standing out of its crevices.
+    params.tufted = Vec4::X;
+    params.toned = Vec4::X + Vec4::Z;
+    params.blend_law = Vec4::new(0.0, 0.1, 0.0, 0.5);
+    // Per ground beside the earth and tenth of it painted: the share of it that shows, with both noises drawn whole,
+    // the fine one half, the coarse one half and neither. Below 0 where what is painted no longer adds up to 1.
+    let results = evaluate_look(
+        "var widths = array( // Of a pixel, m.
+        0.0, 0.375 / blend.churned_edge.y, 0.375 / blend.churned_edge.x, 1.0 / blend.churned_edge.x);
+    var beside = array(0u, 1u, 3u);
+    for (var i = 0u; i < 27u; i++) {
+        let other = beside[i / 9u];
+        var painted = vec4(0.0);
+        painted[other] = 0.1 * f32(i % 9u + 1u);
+        painted.z = 1.0 - painted[other];
+        for (var seen = 0u; seen < 4u; seen++) {
+            var share = 0.0;
+            for (var k = 0u; k < 16384u; k++) {
+                let p = (vec2(f32(k % 128u), f32(k / 128u)) + 0.5) * 0.618;
+                let strays = strayed(painted, p, widths[seen]);
+                let whole = abs(dot(strays.painted, vec4(1.0)) - 1.0) < 1e-4 && all(strays.painted >= vec4(0.0));
+                share += select(-1e6, shows_of(strays.painted, strays.lost)[other], whole) / 16384.0;
+            }
+            result[i][seen] = share;
+        }
+    }",
+        &params,
+        27,
+    );
+    for tenths in results.as_chunks::<9>().0 {
+        for (tenth, shares) in tenths.iter().enumerate() {
+            let steady = shares.iter().all(|share| (share - shares[0]).abs() < 0.06);
+            assert!(steady, "{} tenths: {shares:?}", tenth + 1);
+        }
+        for shares in &tenths[3..6] {
+            assert!((0.1..0.9).contains(&shares[0]), "both show: {tenths:?}");
+        }
+    }
+}
+
 /// A PLOUGHED FIELD IS ITS PACK'S COLOUR FROM NEAR TO FAR: what its furrows, clods and crevices give the light
 /// of one place they take from another, and its gaps take as much of the sky's light on the mean where they are
 /// too fine to draw, or pressed flat; else a ring of another colour walks ahead of the player, and a pond
