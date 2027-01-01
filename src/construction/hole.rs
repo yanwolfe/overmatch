@@ -32,8 +32,8 @@ const PAST_M: f64 = 5e-3;
 const LEAST_M: f64 = 1e-3;
 
 /// Resolution: how many lines read what a hole takes of a chunk, in its bore and about it. DERIVED, on
-/// openings of 5 to 57 cm in chunks of 8 cm to a metre: to a hundredth of its volume.
-const IN_BORE: usize = 128;
+/// openings 1 to 57 cm in radius in walls cut anywhere: to a fiftieth of its volume at worst.
+const IN_BORE: usize = 192;
 const ABOUT_BORE: usize = 256;
 
 /// One hole in one chunk, as the record carries it: in millimetres about the baked chunk's centroid
