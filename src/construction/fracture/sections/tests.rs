@@ -24,6 +24,14 @@ fn brick() -> Material {
     Material::shipped("Brick", SurfaceFrame::Upright)
 }
 
+/// [`brick`] laid in a mortar that holds a slab across its own rests, and slides sooner than it opens.
+fn strong_brick() -> Material {
+    Material {
+        seam: crate::construction::tests::STRONG_MORTAR,
+        ..brick()
+    }
+}
+
 fn sections(block: &Block) -> Sections {
     Sections::of(block, DQuat::IDENTITY).expect("a slab's sections are no slivers")
 }
@@ -164,7 +172,7 @@ fn a_free_slab_pushed_at_its_middle_bends_by_its_inertia() {
 /// inside the section; a patch wholly on the side its resultant is.
 #[test]
 fn a_press_above_its_own_rest_asks_no_more_however_hard_it_presses() {
-    let brick = brick();
+    let brick = strong_brick();
     for block in [slab(), leaning()] {
         let sections = sections(&block);
         let middle = sections.centre;
@@ -207,7 +215,7 @@ fn a_press_above_its_own_rest_asks_no_more_however_hard_it_presses() {
 /// where each patch may spread to leave no shear.
 #[test]
 fn a_chunk_is_sheared_between_two_patches_side_by_side() {
-    let (block, brick) = (slab(), brick());
+    let (block, brick) = (slab(), strong_brick());
     let push = 50e3;
     let patch = |from: f64, to: f64, up: f64, force: f64| {
         let points: Vec<Point> = [(from, -1.0), (from, 1.0), (to, -1.0), (to, 1.0)]

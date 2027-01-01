@@ -17,6 +17,60 @@ use crate::scatter::MapInstance;
 /// A fixture physics step, s: the simulation owner's tick (fixture data).
 const STEP: f32 = crate::sim_tick::SIM_STEP.dt();
 
+/// A placed owner's laws on `loads` and `holes` in a tick no answer enters.
+fn placed_laws(
+    kind: &ConstructionKind,
+    live: &mut Live,
+    loads: &[Load],
+    holes: Vec<(usize, Hole)>,
+) -> Changes {
+    let judge = Judge::Answer {
+        gone: None,
+        changed: false,
+    };
+    run_laws(&kind.layout.element_of, live, judge, loads, holes)
+}
+
+/// Whether chunk `c` is a side of `joint`.
+fn joins(joint: &Joint, c: usize) -> bool {
+    joint.a == c || joint.b == Side::Chunk(c)
+}
+
+/// Placed construction `root`'s askings.
+fn asking(app: &App, root: Entity) -> &Asking {
+    match &app.world().get::<Breakage>(root).unwrap().hold {
+        Hold::Placed(placed) => &placed.asking,
+        Hold::Moving(_) => panic!("a placed construction"),
+    }
+}
+
+/// Fixture: `kind` with every joint a bond of `seam`, by the fixing it had, and every substance's
+/// own seam `seam`.
+pub(crate) fn seamed(kind: &ConstructionKind, seam: fracture::Seam) -> Arc<ConstructionKind> {
+    let mut kind = kind.clone();
+    for joint in &mut kind.layout.joints {
+        joint.bond = fracture::Bond::Bonded(fracture::Seam {
+            fixing: joint.seam().and_then(|s| s.fixing),
+            ..seam
+        });
+    }
+    for material in &mut kind.layout.materials {
+        material.seam = seam;
+    }
+    relaid(kind)
+}
+
+/// `kind` with what the laws read of its layout built anew.
+fn relaid(kind: ConstructionKind) -> Arc<ConstructionKind> {
+    let law = ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
+    Arc::new(ConstructionKind {
+        structure: law.structure,
+        equilibrium: law.equilibrium,
+        carry: default(),
+        ..kind
+    })
+}
+
 /// The breakage sim on the offline physics with the solver's contact reading, the march probe,
 /// and the shipped house spawned at the origin (unit scale), one fixed tick per update. `replica`
 /// adds the replica marker.
@@ -625,14 +679,8 @@ fn the_record_a_replica_derives_from_is_the_authoritys() {
             (c, chunk.centroid, energy, Vec3::ZERO)
         })
         .collect();
-    let changes = run_laws(
-        &kind.layout.element_of,
-        &mut authority,
-        &Load::field(&hits, |c| structure.chunks[c].material.crush),
-        Vec::new(),
-        Vec3::ZERO,
-        STEP,
-    );
+    let loads = Load::field(&hits, |c| structure.chunks[c].material.crush);
+    let changes = placed_laws(&kind, &mut authority, &loads, Vec::new());
     for kind_of in [
         |e: &Event| matches!(e, Event::Dust(_)),
         |e: &Event| matches!(e, Event::Crack(_)),
@@ -1025,24 +1073,11 @@ fn the_clients_hold_the_authoritys_holes_a_late_joiner_too() {
         0.05,
     )];
     let loads = line_loads(&authority.structure, &lines);
-    let first = run_laws(
-        &kind.layout.element_of,
-        &mut authority,
-        &loads,
-        holes_of(&kind, &lines, &[]),
-        Vec3::ZERO,
-        STEP,
-    );
+    let holes = holes_of(&kind, &lines, &[]);
+    let first = placed_laws(&kind, &mut authority, &loads, holes);
     let (removal, scabs) = scab_on(&authority.structure, dish_chunk, 0.05);
     let holes = holes_of(&kind, &[], &scabs);
-    let second = run_laws(
-        &kind.layout.element_of,
-        &mut authority,
-        &removal,
-        holes,
-        Vec3::ZERO,
-        STEP,
-    );
+    let second = placed_laws(&kind, &mut authority, &removal, holes);
     let [channel] = authority.holes[channel_chunk][..] else {
         panic!("one channel: {:?}", authority.holes[channel_chunk]);
     };
@@ -1146,22 +1181,8 @@ fn a_hole_changes_no_collider_mass_or_structural_result() {
     let holes = holes_of(&kind, &[line], &[]);
     let mut record = Vec::new();
     for tick in [7, 9] {
-        let with = run_laws(
-            &kind.layout.element_of,
-            &mut cut,
-            &loads,
-            holes.clone(),
-            Vec3::ZERO,
-            STEP,
-        );
-        let without = run_laws(
-            &kind.layout.element_of,
-            &mut whole,
-            &loads,
-            Vec::new(),
-            Vec3::ZERO,
-            STEP,
-        );
+        let with = placed_laws(&kind, &mut cut, &loads, holes.clone());
+        let without = placed_laws(&kind, &mut whole, &loads, Vec::new());
         assert!(
             with.events.contains(&Event::Hole(c as u16, holes[0].1)),
             "round {tick} holes the chunk: {:?}",
@@ -1175,7 +1196,7 @@ fn a_hole_changes_no_collider_mass_or_structural_result() {
             .collect();
         assert_eq!(kept, without.events);
         assert_eq!(with.groups, without.groups);
-        assert_eq!(with.failures, without.failures);
+        assert_eq!(with.asks, without.asks);
         record.extend(entries(&with, tick));
     }
     assert_eq!(cut.state, whole.state);
@@ -1253,14 +1274,7 @@ fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
     let spent_at = (1..=to_spend + 1)
         .find(|&k| {
             let pool = live.state.pool[c];
-            let changes = run_laws(
-                &kind.layout.element_of,
-                &mut live,
-                &loads,
-                holes.clone(),
-                Vec3::ZERO,
-                STEP,
-            );
+            let changes = placed_laws(&kind, &mut live, &loads, holes.clone());
             if changes.events.contains(&Event::Dust(c as u16)) {
                 return true;
             }
@@ -1859,10 +1873,10 @@ fn contact_cube(app: &mut App, at: Vec3, velocity: Vec3) -> Entity {
         .id()
 }
 
-/// The game's building model: a standing construction's support check hears no contact. A body
-/// asleep on it and one a force holds pressed against it, awake in the solver every step, leave
-/// the part solve's loads what gravity alone makes them; what a body does to standing matter is
-/// the contact law's to judge ([`bounded`]). Mutant: any contact's transfer, awake or resting, entered as a press.
+/// The game's building model: a standing construction hears no contact. A body asleep on it and one
+/// a force holds pressed against it, awake in the solver every step, ask nothing of its joints and
+/// change nothing of it; what a body does to standing matter is the contact law's to judge
+/// ([`bounded`]). Mutant: any contact, awake or resting, entered as a change.
 /// Fixture: a column, a 400 N press down on its crown and one along +x on its side.
 #[test]
 fn a_standing_structure_hears_no_contact() {
@@ -1871,16 +1885,6 @@ fn a_standing_structure_hears_no_contact() {
     for _ in 0..3 {
         app.update();
     }
-    let run_laws = |app: &mut App| {
-        app.world_mut().resource_mut::<Queue>().0.push(RawDeposit {
-            changed: vec![root],
-            ..default()
-        });
-        app.update();
-        let owner = app.world().get::<Breakage>(root).unwrap();
-        owner.live.assessment.applied_force()
-    };
-    let gravity = run_laws(&mut app);
     let top = kind.layout.blocks.last().unwrap();
     let centre = (top.min + top.max) / 2.0;
     let gap = CUBE_SIDE / 2.0 + 0.002;
@@ -1894,7 +1898,8 @@ fn a_standing_structure_hears_no_contact() {
     app.world_mut().entity_mut(pressed).insert(SleepingDisabled);
     let mut slept = false;
     for tick in 0..crate::sim_tick::seconds(10) {
-        assert_eq!(run_laws(&mut app), gravity, "tick {tick}");
+        app.update();
+        assert!(asking(&app, root).idle(), "tick {tick}");
         let held = |cube| {
             (app.world()
                 .resource::<ContactTransfers>()
@@ -1909,6 +1914,132 @@ fn a_standing_structure_hears_no_contact() {
         "the fixture rests one body on the column while the solver holds the other against it"
     );
     assert!(app.world().resource::<Record>().entries.is_empty());
+}
+
+/// The game's environment destruction: what the joints of a placed construction cannot hold leaves as
+/// anything leaves, a body of its own with the joints it left by recorded separated, in the tick
+/// after the asking; until then the owner stands as last judged, and the answer itself asks nothing.
+/// Relied on by everything that takes a construction's support away. Mutants: a change nobody asks
+/// about; an answer laid on nothing; what an answer lets go marked as a change.
+/// An answer that is ticks late leaves the owner standing until the tick it ends in, and a change that
+/// came meanwhile is asked about in that tick. Mutant: an answer read before it ended, or dropped for
+/// the later change.
+/// Fixture: a wall two courses high and two cells long, a cell of the lower course dust and the one
+/// over it cracked from its neighbour: one upright face, which nothing presses.
+#[test]
+fn what_the_joints_cannot_hold_leaves_as_a_body() {
+    for late in [0, 5] {
+        what_leaves_after(late);
+    }
+}
+
+/// [`what_the_joints_cannot_hold_leaves_as_a_body`], its answer `late` ticks late.
+fn what_leaves_after(late: u32) {
+    let upright = crate::construction::schema::SurfaceFrame::Upright;
+    let size = Vec3::new(1.0, 1.0, 0.25);
+    let kind = crate::construction::tests::wall_construction(size, [2, 2, 1], "Brick", upright);
+    let (under, over) = (1, 3);
+    let (mut app, root) = composed_kind(false, &kind);
+    for _ in 0..3 {
+        app.update();
+    }
+    let structure = kind.structure.clone();
+    let mut owner = app.world_mut().get_mut::<Breakage>(root).unwrap();
+    owner.live.state.fate[under] = Fate::Dust;
+    let held: Vec<usize> = (0..structure.joints.len())
+        .filter(|&j| joins(&structure.joints[j], over) && !joins(&structure.joints[j], under))
+        .collect();
+    let [held] = held[..] else {
+        panic!("fixture: the cell has one neighbour in its course");
+    };
+    owner.live.state.cracked[held] = true;
+    app.world_mut().resource_mut::<Queue>().0.push(RawDeposit {
+        changed: vec![root],
+        ..default()
+    });
+    app.update();
+    let fate = |app: &App| app.world().get::<Breakage>(root).unwrap().live.state.fate[over];
+    assert_eq!(fate(&app), Fate::Standing, "its answer is out");
+    assert!(!asking(&app, root).idle());
+    if late > 0 {
+        app.insert_resource(LateAnswers);
+        let mut owner = app.world_mut().get_mut::<Breakage>(root).unwrap();
+        let Hold::Placed(placed) = &mut owner.hold else {
+            panic!("a placed construction");
+        };
+        let tell = placed.asking.held();
+        for _ in 0..late {
+            app.world_mut().resource_mut::<Queue>().0.push(RawDeposit {
+                changed: vec![root],
+                ..default()
+            });
+            app.update();
+            assert_eq!(fate(&app), Fate::Standing, "its answer is still out");
+        }
+        tell.send(()).unwrap();
+        app.world_mut().remove_resource::<LateAnswers>();
+    }
+    app.update();
+    assert_eq!(fate(&app), Fate::Fallen);
+    assert_eq!(
+        asking(&app, root).idle(),
+        late == 0,
+        "an answer asks nothing"
+    );
+    app.update();
+    assert!(asking(&app, root).idle());
+    let record = &app.world().resource::<Record>().entries;
+    let events: Vec<Event> = record.iter().map(|entry| entry.event).collect();
+    assert_eq!(events, [Event::Separate(RecordJoint(structure.wire(held)))]);
+    let world = app.world_mut();
+    let pieces: Vec<Vec<u16>> = (world.query::<&Piece>().iter(world))
+        .map(|piece| piece.chunks.clone())
+        .collect();
+    assert_eq!(pieces, [[over as u16]]);
+}
+
+/// The game's environment destruction: an answer is laid on what still stands when it enters. Of a
+/// column let go cube by cube from its base, whose top cube is dust since the asking, the middle one
+/// leaves by the joint below it; the joint to the dust is no event of its own. Mutant: every joint
+/// of the answer parted and recorded.
+#[test]
+fn an_answer_is_laid_on_what_still_stands() {
+    let kind = column_construction();
+    let mut live = Live::new(&kind);
+    let seams = (0..kind.structure.joints.len())
+        .filter(|&j| matches!(kind.structure.joints[j].b, Side::Chunk(_)));
+    let (above, below): (Vec<usize>, Vec<usize>) =
+        seams.partition(|&j| joins(&kind.structure.joints[j], 2));
+    let (&[above], &[below]) = (&above[..], &below[..]) else {
+        panic!("fixture: a column of three cubes has two seams");
+    };
+    let gone = fracture::carry::Gone {
+        blocks: vec![1, 2],
+        joints: vec![below.min(above), below.max(above)],
+    };
+    live.state.fate[2] = Fate::Dust;
+    let judge = Judge::Answer {
+        gone: Some(&gone),
+        changed: false,
+    };
+    let changes = run_laws(&kind.layout.element_of, &mut live, judge, &[], Vec::new());
+    let separate = Event::Separate(RecordJoint(live.structure.wire(below)));
+    assert_eq!(changes.events, [separate]);
+    assert_eq!(changes.groups, [(ChunkGroup::new(vec![1]), Vec::new())]);
+    assert!(!changes.asks, "an answer is no change");
+}
+
+/// A construction on ground of its own, which no load gate asked about, is asked at its first tick.
+/// Relied on by every site off level ground. Mutant: every site taken as its kind was found.
+#[test]
+fn a_site_on_its_own_ground_is_asked_at_its_first_tick() {
+    let (kind, grid, pose) = crate::construction::tests::footed_wall();
+    let (mut app, root) = composed_at(false, &kind, pose, Site::Terrain(&grid, pose));
+    assert!(asking(&app, root).due());
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(asking(&app, root).idle());
 }
 
 /// The game's damage model delivers each march before its shell despawns. Construction deposits
@@ -2397,9 +2528,7 @@ fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
         }
     }
     assert_eq!(internal, 2, "the fixture is a chain, not a loop");
-    (_, kind.structure, kind.equilibrium) =
-        ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
-    (Arc::new(kind), ChunkGroup::new(group))
+    (relaid(kind), ChunkGroup::new(group))
 }
 
 /// [`landing_slab`]'s group released tilted, its lowest corner 3 m over flat ground (fixture
@@ -3500,7 +3629,6 @@ fn a_marched_line_keeps_carrier_work_and_bend_at_entry() {
 /// These probes challenge collider hand-off and contact energy, independently of structural
 /// failure elsewhere in the construction. Density, geometry and stiffness remain the asset's.
 fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
-    let mut kind = (**kind).clone();
     let seam = fracture::Seam {
         fixing: None,
         tensile: 1e12,
@@ -3511,18 +3639,7 @@ fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
             energy: 1e12,
         },
     };
-    for joint in &mut kind.layout.joints {
-        joint.bond = Bond::Bonded(fracture::Seam {
-            fixing: joint.seam().and_then(|s| s.fixing),
-            ..seam
-        });
-    }
-    for material in &mut kind.layout.materials {
-        material.seam = seam;
-    }
-    (_, kind.structure, kind.equilibrium) =
-        ConstructionKind::law_state(&kind.layout, &kind.asset).unwrap();
-    Arc::new(kind)
+    seamed(kind, seam)
 }
 
 /// `group` freed where it stood in a composed house `offset` from the origin, its neighbours still
@@ -3724,7 +3841,7 @@ fn set_back_at_joints<'a>(
     // Resolution: f32 construction-frame coordinates (ulp 3.8 µm below 32 m, DERIVED).
     let tolerance = 2e-5;
     let mut expected = BTreeSet::new();
-    for joint in joints.filter(|joint| joint.a == c || joint.b == Side::Chunk(c)) {
+    for joint in joints.filter(|joint| joins(joint, c)) {
         let inward = if joint.normal.dot(centroid - joint.centroid) > 0.0 {
             joint.normal
         } else {
@@ -4006,14 +4123,13 @@ fn a_jointless_owner_still_wears_keeps_holes_and_launches() {
         to: [1; 3],
         radius: 1,
     };
-    let changes = run_laws(
-        &kind.layout.element_of,
-        &mut live,
-        &[load],
-        vec![(1, hole)],
-        Vec3::ZERO,
-        STEP,
-    );
+    let judge = Judge::Springs {
+        assessed: &mut Assessed::default(),
+        spin: Vec3::ZERO,
+        step: STEP,
+    };
+    let element_of = &kind.layout.element_of;
+    let changes = run_laws(element_of, &mut live, judge, &[load], vec![(1, hole)]);
     assert_eq!(live.state.pool[1], pool - load.crushed);
     assert_eq!(live.holes[1], vec![hole]);
     assert!(changes.events.contains(&Event::Hole(1, hole)));
@@ -4046,6 +4162,7 @@ fn owner_laws_and_prepared_groups_do_not_depend_on_worker_assignment() {
                 if let Some(owned) = &owned {
                     let group = ChunkGroup::new(owned.iter().map(|&c| usize::from(c)).collect());
                     breakage.live = breakage.live.group(&group);
+                    breakage.hold = Hold::Moving(Assessed::default());
                 }
                 // Fixture separated partitions exercise launches and splits without a strength calibration.
                 if i < 2 {
@@ -4054,6 +4171,7 @@ fn owner_laws_and_prepared_groups_do_not_depend_on_worker_assignment() {
                 }
                 let c = if i == 2 { 1 } else { 2 };
                 let taken = Taken {
+                    changed: i < 2,
                     line_loads: vec![Load {
                         chunk: c,
                         at: breakage.live.structure.chunks[c].centroid,
@@ -4546,45 +4664,9 @@ fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
     );
 }
 
-/// Initial gravity is construction data prepared before play. Live owners share it, but a
-/// changed owner's warm iteration and topology can never write into another owner's solution.
-#[test]
-fn owners_share_initial_equilibrium_until_their_first_changed_load() {
-    let kind = column_construction();
-    let mut first = Live::new(&kind);
-    let second = Live::new(&kind);
-    assert!(std::ptr::eq(&*first.assessment, &*second.assessment));
-    assert!(
-        !first.assessment.needs_tick(),
-        "the supported column is at rest"
-    );
-    let c = first.structure.chunks.len() - 1;
-    let load = Load {
-        chunk: c,
-        at: first.structure.chunks[c].centroid,
-        press: Vec3::X,
-        blow: Vec3::ZERO,
-        energy: 0.0,
-        crushed: 0.0,
-        peak: None,
-        origin: Origin::Field,
-    };
-    run_laws(
-        &kind.layout.element_of,
-        &mut first,
-        &[load],
-        Vec::new(),
-        Vec3::ZERO,
-        STEP,
-    );
-    assert!(!std::ptr::eq(&*first.assessment, &*second.assessment));
-    assert!(std::ptr::eq(&*second.assessment, &*kind.equilibrium));
-    assert!(!second.assessment.needs_tick());
-}
-
-/// The deposits' every-tick scan ([`apply_deposits`]) runs an owner's laws without a deposit
-/// exactly when they need a tick, or when a moving group's spin in its own frame is not the spin
-/// they last ran at. The structure check relies on the first (a turning group's loads follow its
+/// The deposits' every-tick scan ([`apply_deposits`]) runs a moving group's laws without a deposit
+/// exactly when they need a tick, or when its spin in its own frame is not the spin they last ran at.
+/// The structure check relies on the first (a turning group's loads follow its
 /// spin) and settled rubble's tick on the second (nothing reruns at rest). Mutants: the need unset,
 /// unread or not refreshed by a law run, the spin not stored, the spin read in the world frame.
 /// Fixture spin and turn.
@@ -4592,7 +4674,7 @@ fn owners_share_initial_equilibrium_until_their_first_changed_load() {
 fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
     use bevy::ecs::system::RunSystemOnce;
     let kind = column_construction();
-    let (mut app, column) = composed_kind(false, &kind);
+    let (mut app, _) = composed_kind(false, &kind);
     app.world_mut().init_resource::<Stages>();
     let live = Live::new(&kind);
     let structure = &live.structure;
@@ -4641,13 +4723,6 @@ fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
         0,
         "the spin they ran at, in the group's frame"
     );
-    // A ledger reset leaves a standing owner's assessment to rebuild.
-    let mut standing = app
-        .world_mut()
-        .get_mut::<Breakage>(column)
-        .expect("the column");
-    standing.live.reset();
-    assert_eq!(assessed(&mut app), 1, "a standing owner's need");
 }
 
 /// Fixture: a column scaled uniformly, with geometry, mass and joint areas kept consistent.

@@ -11,11 +11,13 @@
 # which name inlined frames at a fraction of the size. The client is the release's either way.
 set -euo pipefail
 
+export RUSTFLAGS='-C target-cpu=x86-64-v3' # The release's server build says why.
 case "${1:-release}" in
   release) server_profile=(--release) server_dir=release ;;
   profiled)
     server_profile=(--profile profiling) server_dir=profiling
-    export RUSTFLAGS='-C force-frame-pointers=yes' CARGO_PROFILE_PROFILING_DEBUG=line-tables-only
+    RUSTFLAGS+=' -C force-frame-pointers=yes'
+    export CARGO_PROFILE_PROFILING_DEBUG=line-tables-only
     ;;
   *) echo "build-remote.sh: unknown build '$1'" >&2; exit 2 ;;
 esac

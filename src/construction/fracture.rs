@@ -1,7 +1,8 @@
 //! The game's environment destruction laws (game state only). [`wear`] consumes volume,
-//! [`crack`] opens kinetic-cavity seams, [`parts::Assessment`] decides at the part scale which
-//! interfaces fail, and [`loose_groups`] releases matter disconnected from support.
-//! The authority records their effects; replicas derive geometry from that record.
+//! [`crack`] opens kinetic-cavity seams, [`carry`] decides what the joints of a placed construction
+//! can hold and [`parts::Assessment`] which interfaces of a moving group fail, and [`loose_groups`]
+//! releases matter disconnected from support. The authority records their effects; replicas derive
+//! geometry from that record.
 //!
 //! [`Structure`] supplies chunk volume, mass, centroid and material, and the joints' area, centre,
 //! normal and attachment kind. [`Load`] supplies crushed volume, cavity energy, impulse and press
@@ -11,6 +12,8 @@
 
 pub(crate) mod bondsolve;
 pub(crate) mod bound;
+pub(crate) mod carry;
+pub(crate) mod elimination;
 pub(crate) mod parts;
 pub(crate) mod sections;
 
@@ -832,7 +835,7 @@ impl Structure {
     /// Whether joint `j` lies under the cut: a baked joint between a footed chunk and a buried one,
     /// soil on both sides. Every peer's site is born with it cracked and separated, which no entry
     /// records ([`Self::born_parted`]). It loses its hold, not its contact: the readers of a hold
-    /// (the support check, the part solve, the bound, the contact cut) find it parted, and every
+    /// (connectivity, Carry's question, the part solve, the bound, the contact cut) find it parted, and every
     /// footed chunk has a ground hold of its own, so nothing is loose by it; [`State::contacts`]
     /// finds it touching while both its chunks stand. Any other joint of a footed chunk bears its
     /// whole baked area, even where the ground crosses or covers its face: a stand-in, erring
@@ -1549,9 +1552,10 @@ pub(crate) fn wear(structure: &Structure, state: &mut State, chunk: usize, volum
 }
 
 /// One source at one point in the game's environment destruction model (game state only).
-/// Crushed volume consumes the pool, cavity energy enters [`crack`], and impulse and press enter
-/// [`parts::Assessment`]. Field loads never press; a moving group's landing supplies its press
-/// without cavity energy. The construction design owns their derivations.
+/// Crushed volume consumes the pool and cavity energy enters [`crack`]; a moving group's impulse and
+/// press enter [`parts::Assessment`], and an impulse launches the group its chunk leaves in. Field
+/// loads never press; a moving group's landing supplies its press without cavity energy. The
+/// construction design owns their derivations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Load {
     /// The chunk it enters.
@@ -1857,6 +1861,15 @@ impl PartialEq<Vec<usize>> for ChunkGroup {
     fn eq(&self, chunks: &Vec<usize>) -> bool {
         self.0 == *chunks
     }
+}
+
+/// Union-find: the representative of `i`, halving the path to it.
+pub(crate) fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
 }
 
 /// The groups of standing chunks with no path of cohesive or closed contact joints to a ground
@@ -2929,6 +2942,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::construction::breakage::{Assessed, Changes, Judge, Live, run_laws};
     use crate::physical_laws::gravity_mps2;
 
     /// [`trace_blast`] over `blocks` in place of a world query: a ray stops at the nearest one
@@ -3139,17 +3153,15 @@ mod tests {
         }
     }
 
-    fn assess_slab(slab: Structure, loads: &[Load]) -> (State, super::super::breakage::Changes) {
+    fn assess_slab(slab: Structure, loads: &[Load]) -> (State, Changes) {
         let n = slab.chunks.len();
-        let mut live = super::super::breakage::Live::from_structure(slab, 1);
-        let changes = super::super::breakage::run_laws(
-            &vec![0; n],
-            &mut live,
-            loads,
-            Vec::new(),
-            Vec3::ZERO,
-            DT,
-        );
+        let mut live = Live::from_structure(slab, 1);
+        let judge = Judge::Springs {
+            assessed: &mut Assessed::default(),
+            spin: Vec3::ZERO,
+            step: DT,
+        };
+        let changes = run_laws(&vec![0; n], &mut live, judge, loads, Vec::new());
         (live.state, changes)
     }
 
@@ -3462,19 +3474,18 @@ mod tests {
                 hold.at = slab.chunks[1].centroid;
                 hold.press = Vec3::Y * 0.01;
                 let n = slab.chunks.len();
-                let mut live = super::super::breakage::Live::from_structure(slab, 1);
-                super::super::breakage::run_laws(
-                    &vec![0; n],
-                    &mut live,
-                    if source_survives {
-                        std::slice::from_ref(&hold)
-                    } else {
-                        &[]
-                    },
-                    Vec::new(),
-                    Vec3::Y * omega,
-                    DT,
-                );
+                let mut live = Live::from_structure(slab, 1);
+                let judge = Judge::Springs {
+                    assessed: &mut Assessed::default(),
+                    spin: Vec3::Y * omega,
+                    step: DT,
+                };
+                let loads = if source_survives {
+                    std::slice::from_ref(&hold)
+                } else {
+                    &[]
+                };
+                run_laws(&vec![0; n], &mut live, judge, loads, Vec::new());
                 assert_eq!(
                     live.state.cracked[0] || live.state.cracked[1],
                     opens,
@@ -4754,7 +4765,7 @@ mod tests {
     #[test]
     fn dynamic_tension_uses_the_validated_material_product() {
         let text = include_str!("../../assets/materials/materials.ron");
-        let fixture = text.replace("tensile: Some((0.69e6,", "tensile: Some((690000.04,");
+        let fixture = text.replace("tensile: Some((0.03e6,", "tensile: Some((30000.00125,");
         assert_ne!(fixture, text, "the fixture changes the static strength");
         let registry = SubstanceRegistry::from_ron(&fixture).unwrap();
         let mut grained = 0;
@@ -4941,10 +4952,11 @@ mod tests {
             let [scab] = scabs[..] else {
                 panic!("{x}: the fixture pulse scabs: {scabs:?}")
             };
-            assert_eq!(
-                scab.at,
-                Vec3::new(x, 0.0, 0.25),
-                "{x}: it leaves the back face"
+            // A centroid is a weighted sum over its weights: two roundings.
+            assert!(
+                (scab.at).abs_diff_eq(Vec3::new(x, 0.0, 0.25), 2.0 * f32::EPSILON),
+                "{x}: it leaves the back face, at {}",
+                scab.at
             );
         }
     }
