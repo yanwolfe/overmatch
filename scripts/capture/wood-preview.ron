@@ -15,8 +15,9 @@
 // writes tmp/capture/wood-preview-<second>.png at each frame second, then exits. Aim points
 // are town_house asset metres read from its bake (board 4's section corners (2.435, 5.049),
 // (2.465, 5.089), (3.051, 4.587), (3.081, 4.627); the seam is its lower edge, shared with board 5);
-// the slope's outward normal is (0.6, 0.8, 0). Offsets, camera, frame size, times, the rounds and the
-// charge's mass are capture configuration (ASSUMED), chosen to frame what the laws do.
+// the slope's outward normal is (0.6, 0.8, 0). Offsets, camera, frame size, times and the rounds are
+// capture configuration (ASSUMED), chosen to frame what the laws do. Of charges of 2, 4, 8 and 16 kg
+// only the last fells the willow (MEASURED, one run of each); 8 kg opens its foot and leaves it standing.
 (
     frames: (
         out: "tmp/capture/wood-preview.png",
