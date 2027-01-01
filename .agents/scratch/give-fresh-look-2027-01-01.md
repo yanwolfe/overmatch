@@ -1,3 +1,33 @@
+# Before a fourth try at Give: read this page
+
+Game state only: blocks, joints, tons of a building in the video game. **Give stays as main has it.** Three laws and one separating measurement were driven beside main. Numbers are MEASURED on hosted drives unless marked.
+
+|Tried|Commit|What the drives showed|
+|---|---|---|
+|1. The cheapest cut through the joints, by force|`18fe2e3d3`, mended `d475a2bc1`|The whole roof left in 15 of 15 drives. Mended so that a squeeze pays nothing, the tank stood at 2 of 3 corners and the wall's roof still left|
+|2. An account of work by joint, and only a body pressing past what the block holds pays into it|`bf07a48ce`|The town house's holes shrank and its roof stayed. The tank stood for good at all three town corners, pushing 320 kN against 550 kN|
+|3. The same, and what parts takes its momentum from the body that broke it loose|`5eac6d404`|Better, and still a stand of 25 s at one corner and of 1.5 s where the hall's walls meet|
+|The account by joint alone, paid by every body as on main|`a3707f87e`|No roof off the town house, no hole past main's. But under 0.3 m/s for 2.0 s at one of three corners and for 1.2 s at one of three junctions, where main never is; 1.2 to 1.4 s later through each corner; the T-34-85 leaves 36 of the village house's blocks out, main 66 to 76|
+
+The last row splits the second. "Only a body pressing past what holds pays" is what made the tank stand for good; the account by joint alone costs it seconds. Neither law is main's with a better ledger: main gets the tank through by two credits.
+
+## What main's law credits that nature has no name for
+
+1. **Blocks squeezed between the tank and a block that holds.** The solver works them against the faces of their sockets, and main books that as work towards parting the block that holds: on the town house's cross wall such a block is paid 5, then 28 kJ in 14 s while the tank is at rest. With payments counted once (the last row's law, three town corners, first 2 s) such pieces pay 302 of 506 kJ, the hull 154; main's recordings give only bounds for the whole, 220 to 1,249 kJ. Take them out and the tank stands for good (row 2). In nature a block that holds and does not move takes no work.
+2. **The same joule, for every way and every block that shares a cell** (READ, `bounded.rs` on main). Main keeps work by cell: a push reads the full account of the cells it finds, whichever joints the work went to and whichever way the block would leave. By joint a joule counts once, for the ways that need that joint. That is all the last row takes away, and it costs the seconds and the stands above.
+
+An earlier report gave the first credit as 1,922 of 3,043 kJ. That figure adds up main's running account tick after tick; it is no amount of work and is not to be quoted.
+
+## What the credits stand in for
+
+A real wall struck at a corner does not wait for one block to leave its socket: several blocks turn and slide together, each joint giving a little (READ: limit analysis over all blocks, 20 to 145 ms, too slow as a law). Main moves one block or one plug at a time, along the push or straight out at a side; where that one motion is dear, the credits pay for it. So:
+
+- A more honest ledger alone makes the tank stand. Do not start there.
+- A fourth try names first the motion by which the tank gets round a corner without these credits, and its price on the recorded corner and junction drives, before any code.
+- The bar it has to pass: the fifteen drives, three to a place; no hole past main's spread, no roof off the town house whole, no stand longer than main's.
+
+What follows is the paper the second and third try were built from.
+
 # Give: is "the cheapest body" the right question? A fresh look (2027-01-01)
 
 Game state only: blocks, joints, tons of a building in the video game. Read for it: both designs, the lane at 18fe2e3d3 and its mend a3f50d183, the 30 drives in `tmp/orchestrator/out/look-give-{town6,hall6}/` (`passed` is Give, `before` is main), and the mend's 12 town drives in `look-give-town7/`, which arrived while this was written; its hall drives had not. The scripts lie beside this paper; each runs in under a minute. Numbers are MEASURED (the recordings), DERIVED (worked here), READ (design or code) or GUESS.
