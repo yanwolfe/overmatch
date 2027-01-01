@@ -1531,8 +1531,8 @@ pub(crate) struct Load {
     pub energy: f32,
     /// The volume it wears its chunk's pool by, m³: a fragment's energy over its chunk's crush
     /// energy ([`Material::crush`]); a blast's, its rays' Law 1 volumes ([`Material::crushed_by`]),
-    /// which its energy never enters. None for a round's line, whose channel takes the matter
-    /// ([`crate::construction::hole`]).
+    /// which its energy never enters. None for a round's line with a length, whose channel takes the
+    /// matter ([`crate::construction::hole`]).
     pub crushed: f32,
     /// N·s.
     pub blow: Vec3,

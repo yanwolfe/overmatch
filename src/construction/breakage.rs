@@ -2124,7 +2124,8 @@ fn take_owner_lines(layout: &Layout, frame: Frame, lines: &[LineInput<'_>]) -> T
         let chord: f32 = shares.iter().map(|(_, _, _, weight)| weight).sum();
         let turned = frame.turn(impulse - entrance_impulse);
         let (work, matter) = (energy - entrance_energy, line.crossing.chord);
-        if work > 0.0 && matter > 0.0 && length > 0.0 {
+        let bores = matter > 0.0 && length > 0.0;
+        if work > 0.0 && bores {
             let inside = a + dir * cutting::BEHIND_M;
             let outside = |c: usize| layout.blocks[c].outside(inside);
             let &(chunk, ..) = (shares.iter())
@@ -2169,15 +2170,28 @@ fn take_owner_lines(layout: &Layout, frame: Frame, lines: &[LineInput<'_>]) -> T
                 entrance_energy: entry_energy,
                 entrance_momentum: entry_blow,
             };
-            output.line_loads.extend(resolved_line_loads(c, &part));
+            // Work with no way to bore crushes the matter it is spent on, as a fragment's does.
+            let crushed = if bores {
+                0.0
+            } else {
+                work.max(0.0) * share / layout.materials[c].crush
+            };
+            output
+                .line_loads
+                .extend(resolved_line_loads(c, &part, crushed));
         }
     }
     output
 }
 
 /// The game's damage-model construction loads: entrance work and momentum stay at entry;
-/// the remaining work and momentum follow the chord.
-fn resolved_line_loads(chunk: usize, line: &DeliveredLine) -> impl Iterator<Item = Load> {
+/// the remaining work and momentum follow the chord. A line with no length, whose work is spent at
+/// one point, crushes `crushed` m³ there.
+fn resolved_line_loads(
+    chunk: usize,
+    line: &DeliveredLine,
+    crushed: f32,
+) -> impl Iterator<Item = Load> {
     let crossing = line.crossing;
     let entrance = (line.entrance_energy, line.entrance_momentum);
     let along = (crossing.energy - entrance.0, line.momentum - entrance.1);
@@ -2188,13 +2202,10 @@ fn resolved_line_loads(chunk: usize, line: &DeliveredLine) -> impl Iterator<Item
         entrance.0,
         entrance.1,
     )
-    .chain(Load::line(
-        chunk,
-        crossing.entry,
-        crossing.end,
-        along.0,
-        along.1,
-    ))
+    .chain(
+        Load::line(chunk, crossing.entry, crossing.end, along.0, along.1)
+            .map(move |load| Load { crushed, ..load }),
+    )
 }
 
 /// Effects evaluated from one owner's state; shared bodies and the record change only at commit.
