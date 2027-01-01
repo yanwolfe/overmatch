@@ -1298,6 +1298,66 @@
    "id": "broken_wagon_0002"
   },
   {
+   "prototype": "round_straw_stack",
+   "translation": [
+    -544.93,
+    0.0,
+    -30.74
+   ],
+   "rotation": [
+    0.0,
+    0.1761265,
+    0.0,
+    0.9843675
+   ],
+   "id": "round_straw_stack_0001"
+  },
+  {
+   "prototype": "round_straw_stack",
+   "translation": [
+    -477.27,
+    0.0,
+    -81.75
+   ],
+   "rotation": [
+    0.0,
+    0.9999212,
+    0.0,
+    -0.0125533
+   ],
+   "id": "round_straw_stack_0002"
+  },
+  {
+   "prototype": "round_straw_stack",
+   "translation": [
+    -468.17,
+    0.0,
+    49.59
+   ],
+   "rotation": [
+    0.0,
+    -0.149537,
+    0.0,
+    0.9887561
+   ],
+   "id": "round_straw_stack_0003"
+  },
+  {
+   "prototype": "round_straw_stack",
+   "translation": [
+    -618.37,
+    0.0,
+    17.72
+   ],
+   "rotation": [
+    0.0,
+    -0.6576538,
+    0.0,
+    0.7533203
+   ],
+   "id": "round_straw_stack_0004"
+  },
+  {
    "prototype": "pole",
    "translation": [
     -744.68,
@@ -5483,6 +5543,21 @@
    "id": "stakes_0065"
   },
   {
+   "prototype": "round_straw_stack",
+   "translation": [
+    -541.56,
+    0.0,
+    -88.05
+   ],
+   "rotation": [
+    0.0,
+    0.0653035,
+    0.0,
+    0.9978654
+   ],
+   "id": "round_straw_stack_0005"
+  },
+  {
    "prototype": "broken_wagon",
    "translation": [
     -527.35,
@@ -5496,21 +5571,6 @@
     -0.0810646
    ],
    "id": "broken_wagon_0003"
-  },
-  {
-   "prototype": "round_straw_stack",
-   "translation": [
-    -544.93,
-    0.0,
-    -30.74
-   ],
-   "rotation": [
-    0.0,
-    0.1761757,
-    0.0,
-    0.9843587
-   ],
-   "id": "round_straw_stack_0001"
   },
   {
    "prototype": "wagon",
@@ -5618,21 +5678,6 @@
    "id": "firewood_0002"
   },
   {
-   "prototype": "round_straw_stack",
-   "translation": [
-    -477.27,
-    0.0,
-    -81.75
-   ],
-   "rotation": [
-    0.0,
-    0.9999212,
-    0.0,
-    -0.0125533
-   ],
-   "id": "round_straw_stack_0002"
-  },
-  {
    "prototype": "firewood",
    "translation": [
     -483.82,
@@ -5663,7 +5708,7 @@
    "id": "yard_table_0003"
   },
   {
-   "prototype": "straw_stack",
+   "prototype": "round_straw_stack",
    "translation": [
     -472.09,
     0.0,
@@ -5675,7 +5720,7 @@
     0.0,
     0.1436477
    ],
-   "id": "straw_stack_0001"
+   "id": "round_straw_stack_0006"
   },
   {
    "prototype": "broken_wagon",
@@ -5738,21 +5783,6 @@
    "id": "firewood_0005"
   },
   {
-   "prototype": "round_straw_stack",
-   "translation": [
-    -468.17,
-    0.0,
-    49.59
-   ],
-   "rotation": [
-    0.0,
-    -0.149537,
-    0.0,
-    0.9887561
-   ],
-   "id": "round_straw_stack_0003"
-  },
-  {
    "prototype": "firewood",
    "translation": [
     -472.46,
@@ -5811,21 +5841,6 @@
     0.0575146
    ],
    "id": "firewood_0008"
-  },
-  {
-   "prototype": "round_straw_stack",
-   "translation": [
-    -618.37,
-    0.0,
-    17.72
-   ],
-   "rotation": [
-    0.0,
-    -0.6576161,
-    0.0,
-    0.7533532
-   ],
-   "id": "round_straw_stack_0004"
   },
   {
    "prototype": "hay_rest",

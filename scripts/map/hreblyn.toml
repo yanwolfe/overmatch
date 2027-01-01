@@ -597,11 +597,6 @@ construction = "yard_table_1"
 beside = []
 relief_m = [-0.08, 0.15]
 
-[prop_kinds.straw_stack]
-construction = "straw_stack_1"
-beside = []
-relief_m = [-0.3, 0.35]
-
 [prop_kinds.round_straw_stack]
 construction = "straw_stack_2"
 beside = []
@@ -748,6 +743,11 @@ by_hand = [
     { kind = "wagon", at = [-490.8, -367.3], heading_deg = -5 },
     { kind = "carried_out_1", at = [-493.4, -319.4], heading_deg = -94 },
     { kind = "broken_wagon", at = [-356.7, -170.5], heading_deg = 103 },
+    # The village's stacks of straw, beside those that its yards draw by lot.
+    { kind = "round_straw_stack", at = [-544.93, -30.74], heading_deg = 20.29 },
+    { kind = "round_straw_stack", at = [-477.27, -81.75], heading_deg = 181.44 },
+    { kind = "round_straw_stack", at = [-468.17, 49.59], heading_deg = -17.2 },
+    { kind = "round_straw_stack", at = [-618.37, 17.72], heading_deg = -82.24 },
 ]
 
 # Lines of poles. One follows its `stretches` in their order, each from `start` to `end` along a road and
@@ -842,7 +842,7 @@ at_walls = [
 # So far from the house's middle along the road, to either side, and so far away from the road, along the road give
 # or take `stray_deg`.
 loose = [
-    { settlements = ["village"], kinds = { straw_stack = 0.22, hay_rest = 0.22, round_straw_stack = 0.2 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 },
+    { settlements = ["village"], kinds = { round_straw_stack = 0.22, hay_rest = 0.22 }, beside_m = [0, 9], behind_m = [11, 24], stray_deg = 25 },
     { settlements = ["village", "town"], kinds = { wagon = 0.22, broken_wagon = 0.1 }, beside_m = [7, 14], behind_m = [-5, 9], stray_deg = 30 },
 ]
 

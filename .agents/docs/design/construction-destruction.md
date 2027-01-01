@@ -627,7 +627,7 @@ factor. MEASURED (`parts::tests`, the shipped data): house_1 has 43 parts, one p
 split at grade; one fixed), 111 interfaces (24 push-only, 18 to the ground), 168 bonded and 30
 push-only joints crossing them, 252 unknowns and 5,526 factor entries; its factorization costs
 255,918 scalar operations and one load column 21,348 (DERIVED loop counts, no timing).
-Hreblyn places 56 houses and 568 trees among its 975 constructions.
+Hreblyn places 56 houses and 568 trees among its 976 constructions.
 
 **The joint law** (`fracture::bondsolve::Edge`). Each joint is a compliant patch over the actual
 convex overlap of its authored chunk faces; the load gate reconstructs that overlap and refuses an
