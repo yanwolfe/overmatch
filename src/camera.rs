@@ -1,10 +1,12 @@
 //! The game's damage-model view: camera transform kernels.
 //!
 //! The game's third-person orbit camera provides free-aim look and scroll-to-zoom dolly, and gets out
-//! of the way of what hides the tank ([`clearance`]). The camera is also the aiming device, so look
-//! direction stays the player's: zoom and clearance only slide it along the view axis, and the aim is
-//! picked from the pivot on ([`OrbitCamera::past_pivot`]). [`free_fly_transform`] is the shared pure
-//! transform kernel behind the dev sandboxes' distinct ECS adapters.
+//! of the way of what hides the tank ([`clearance`]). Both move it on one [`Path`]: in along the look,
+//! and over its last stretch down to the commander's eyes, out of their hatch. The camera is also the
+//! aiming device: the aim is picked past the centre it turns about ([`OrbitCamera::past_centre`]), and as
+//! that slides over the bend, the look turns by the parallax alone, so that the aim stays under the mark
+//! ([`held_on`]). [`free_fly_transform`] is the shared pure transform kernel behind the dev sandboxes'
+//! distinct ECS adapters.
 //!
 //! # Who writes the player's camera, and when (`PostUpdate`)
 //!
@@ -51,7 +53,7 @@ use crate::view::PlayerView;
 
 mod clearance;
 
-use clearance::{Line, Room, Surroundings};
+use clearance::{Path, Room, Surroundings};
 
 include!(concat!(env!("OUT_DIR"), "/camera_authored.rs"));
 
@@ -107,36 +109,37 @@ pub(crate) fn free_fly_transform(
 }
 
 /// The orbit's state on the camera entity. Scroll sets `target_zoom`; `zoom` eases toward it for a
-/// smooth dolly. 0 = out (far), 1 = in (near).
+/// smooth dolly. 0 = out (far), 1 = in (at the commander's eyes).
 #[derive(Component, Default)]
 pub(crate) struct OrbitCamera {
     zoom: f32,
     target_zoom: f32,
     /// `None` before it has stood behind a tank.
     room: Option<Room>,
-    /// How far behind [`orbit_pivot`] [`orbit_eye`] last put it (m), less than zero ahead of it.
+    /// How far behind its centre ([`Path::centre`]) [`orbit_eye`] last put it (m).
     behind: f32,
+    /// How far that centre stood off [`orbit_pivot`].
+    slid: Vec3,
 }
 
 impl OrbitCamera {
-    /// The orbit radius the player's zoom sets: the farthest [`orbit_eye`] places the body from
-    /// [`orbit_pivot`]. Zoom stays in 0..=1; required near <= far
-    /// makes `ORBIT_FAR` an upper bound, including when the camera sits toward another tank.
+    /// The orbit radius the player's zoom sets: the farthest behind its centre that [`orbit_eye`] places
+    /// the camera. Zoom stays in 0..=1, so `ORBIT_FAR` is an upper bound.
     pub(crate) fn radius(&self) -> f32 {
-        ORBIT_FAR + (ORBIT_NEAR - ORBIT_FAR) * self.zoom
+        ORBIT_FAR * (1.0 - self.zoom)
     }
 
     /// Of `look`, the line of sight from this camera through the view's middle, what lies past the
-    /// orbit's pivot. The aim is picked on it: nothing between the camera and its tank takes the aim's
+    /// orbit's centre. The aim is picked on it: nothing between the camera and its tank takes the aim's
     /// place, and it is the same wherever on that line the camera stands.
-    pub(crate) fn past_pivot(&self, look: Ray3d) -> Ray3d {
-        Ray3d::new(look.get_point(self.behind.max(0.0)), look.direction)
+    pub(crate) fn past_centre(&self, look: Ray3d) -> Ray3d {
+        Ray3d::new(look.get_point(self.behind), look.direction)
     }
 }
 
 #[cfg(test)]
 impl OrbitCamera {
-    /// Standing `behind` (m) its pivot.
+    /// Standing `behind` (m) its centre.
     pub(crate) fn standing(behind: f32) -> Self {
         Self {
             behind,
@@ -402,21 +405,34 @@ pub(crate) fn orbit_body(
     back_ray.get_point(ground(back_ray, distance))
 }
 
-/// Give the outside camera its lens, and tell where it stands this frame: as far back from the pivot as
-/// the player's zoom sets and [`clearance`] allows. `None` without a tank to stand behind.
+/// `look`, turned as its centre has `slid` so that what it has under its mark stays there: the `aim`, told
+/// from where the centre stood. An aim nearer than [`AIM_HELD_FROM`] over the ground is taken for one that
+/// far off: close before a wall, holding the place on it would swing the look about.
+fn held_on(aim: Vec3, look: Quat, slid: Vec3) -> Quat {
+    let forward = look * Vec3::NEG_Z;
+    // The look keeps off the vertical ([`PITCH_LIMIT`]).
+    let far = (forward.dot(aim)).max(AIM_HELD_FROM / forward.xz().length());
+    Transform::IDENTITY
+        .looking_to(forward * far - slid, Vec3::Y)
+        .rotation
+}
+
+/// Give the outside camera its lens, and tell its pose this frame: as far back on its path as the
+/// player's zoom sets and [`clearance`] allows. `None` without a tank to stand behind.
 ///
 /// Its rotation is [`orbit_look`]'s (the device-reading half, gated on the cursor and ordered before
-/// this) and only read here, so the orbit stays frozen behind the menu while the follow keeps
-/// tracking the tank.
+/// this), turned by the parallax alone ([`held_on`]), so the orbit stays frozen behind the menu while
+/// the follow keeps tracking the tank.
 fn orbit_eye(
     mut camera: Query<(&Transform, Option<&mut OrbitCamera>, Eye), With<PlayerView>>,
     mut surroundings: Surroundings,
     tank: Query<(Entity, &Transform), (With<Tank>, With<Controlled>)>,
     views: Query<Option<&TankViews>, With<Controlled>>,
     mode: Res<SightMode>,
+    committed: Res<CommittedAim>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
-) -> Option<Vec3> {
+) -> Option<Transform> {
     let (transform, orbit, mut eye) = camera
         .single_mut()
         .expect("the installed orbit camera has exactly one declared player view");
@@ -432,13 +448,14 @@ fn orbit_eye(
         (orbit.target_zoom + mouse_scroll.delta.y * ORBIT_ZOOM_SPEED).clamp(0.0, 1.0);
     orbit.zoom += (orbit.target_zoom - orbit.zoom) * eased(ORBIT_ZOOM_GLIDE, dt);
 
-    let line = Line {
+    let path = Path {
         // Shared with the optic-exit re-aim.
         pivot: orbit_pivot(tank_transform, view.pivot),
+        eyes: surroundings.eyes(tank, view),
         back: transform.back(),
         ball: eye_ball(lens),
     };
-    let met = surroundings.along(tank, line);
+    let met = surroundings.along(tank, path);
     // Behind another tank, and back out of the sight, the camera cuts to where it may stand.
     let mut room = (orbit.room)
         .filter(|room| room.tank == tank && !mode.is_changed())
@@ -446,19 +463,36 @@ fn orbit_eye(
     room.follow(&met, dt);
     orbit.behind = met.stand(orbit.radius().min(room.back));
     orbit.room = Some(room);
-    Some(line.at(orbit.behind))
+
+    let centre = path.centre(orbit.behind);
+    let slid = centre - path.pivot;
+    let was = std::mem::replace(&mut orbit.slid, slid);
+    let mut look = transform.rotation;
+    // Nothing is under the mark before a tank's first aim.
+    if slid != was
+        && let Some(aim) = committed.get(tank)
+    {
+        let aim = surroundings.on_hull(tank, aim) - (path.pivot + was);
+        look = held_on(aim, look, slid - was);
+    }
+    let stands = centre + look * (Vec3::Z * orbit.behind);
+    Some(Transform::from_translation(stands).with_rotation(look))
 }
 
-fn place_orbit_camera(In(eye): In<Option<Vec3>>, camera: Single<&mut Transform, With<PlayerView>>) {
-    if let Some(eye) = eye {
-        camera.into_inner().translation = eye;
+fn place_orbit_camera(
+    In(pose): In<Option<Transform>>,
+    camera: Single<&mut Transform, With<PlayerView>>,
+) {
+    if let Some(pose) = pose {
+        *camera.into_inner() = pose;
     }
 }
 
 /// Re-aim the orbit camera through the committed point when leaving the gunner view.
 ///
-/// Invariant: the orbit pivot, camera body, and committed point remain collinear. A fresh or newly
-/// possessed tank has no keyed [`CommittedAim`], so the transition is a no-op.
+/// Invariant: the look leaves here from the orbit pivot through the committed point, and the placement
+/// holds that point as its centre slides off the pivot ([`held_on`]). A fresh or newly possessed tank has
+/// no keyed [`CommittedAim`], so the transition is a no-op.
 fn reaim_orbit_on_optic_exit(
     mode: Res<SightMode>,
     committed: Res<CommittedAim>,
@@ -466,7 +500,7 @@ fn reaim_orbit_on_optic_exit(
     tank: Query<&Transform, (With<Tank>, With<Controlled>, Without<PlayerView>)>,
     hull: Query<&GlobalTransform, With<Hull>>,
     views: Query<Option<&TankViews>, With<Controlled>>,
-    camera: Single<&mut Transform, With<PlayerView>>,
+    camera: Single<(&mut Transform, &mut OrbitCamera), With<PlayerView>>,
 ) {
     // Only the exit direction re-aims; entering the optic needs nothing (`place_optic_camera` owns the
     // pose outright while in it).
@@ -502,7 +536,9 @@ fn reaim_orbit_on_optic_exit(
         return; // A commitment exactly at the orbit pivot has no bearing to re-aim toward.
     }
     let direction = Dir3::new(span).expect("the finite, nonzero aim span defines a direction");
-    camera.into_inner().look_to(direction, Vec3::Y);
+    let (mut camera, mut orbit) = camera.into_inner();
+    camera.look_to(direction, Vec3::Y);
+    orbit.slid = Vec3::ZERO;
 }
 
 /// The optic camera's pose and the instrument it looks through.
@@ -816,6 +852,7 @@ mod tests {
             commander: CommanderView {
                 fov,
                 pivot: Vec3::ZERO,
+                eyes: Vec3::ZERO,
                 requires: Vec::new(),
             },
             ..crate::tests::tank_views(1.0)
@@ -851,6 +888,7 @@ mod tests {
             .init_resource::<Time>()
             .init_resource::<ShownFill>()
             .init_resource::<SightMode>()
+            .init_resource::<CommittedAim>()
             .add_systems(Update, orbit_eye.pipe(place_orbit_camera));
         app.world_mut().spawn(PlayerView);
         app.update();
@@ -868,6 +906,7 @@ mod tests {
         world.init_resource::<Time>();
         world.init_resource::<ShownFill>();
         world.init_resource::<SightMode>();
+        world.init_resource::<CommittedAim>();
         let camera = world
             .spawn((
                 PlayerView,

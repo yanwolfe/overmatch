@@ -525,7 +525,7 @@ impl OnScreen<'_, '_> {
     pub(super) fn middle(&self) -> Ray3d {
         let (_, pose) = self.camera();
         let orbit = (self.orbit.single()).expect("the third-person view is the one orbit camera's");
-        orbit.past_pivot(Ray3d::new(pose.translation(), pose.forward()))
+        orbit.past_centre(Ray3d::new(pose.translation(), pose.forward()))
     }
 
     /// Where the view draws `point`, or `None` for one behind it.
