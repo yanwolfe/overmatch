@@ -4,8 +4,8 @@
     python3 scripts/map/check_map.py <map folder> <assets folder>
 
 Checks what the tests of the shipped map say only after a build, or nothing says: the room between
-objects, level ground, start points, the map picture, the depth of its ponds, the duel's places and the
-battle strip.
+objects, level ground, start points, the bots' homes, the map picture, the depth of its ponds, the duel's
+places and the battle strip.
 Of what the game refuses to load, only the files that a person authors are looked for: `src/map.rs`
 owns the other rules. An authoring tool, not a CI gate; needs numpy and Pillow. Exits 1 on a fault;
 a warning is for an author to look at. The game accepts some of the faults too.
@@ -50,9 +50,10 @@ HOLDS = {
 # depth it was built for must be in the soil, where a post still holds 4/9 of what turns the whole (DERIVED by
 # the law beside `dug_in_mud`).
 DUG = 0.75
+# How far the widest tank that ships reaches from its middle, m (MEASURED from its collision shapes).
+WIDEST_M = 3.7
 # From a parked tank to an object, m. Stricter than the start points' test, which asks for the
-# widest tank's radius along one axis: 10 m leaves at least 7 m there, and the tanks that ship
-# reach 3.7 m and 3.3 m (MEASURED from their collision shapes).
+# widest tank's radius along one axis: 10 m leaves at least 7 m there, and that tank needs `WIDEST_M`.
 CLEAR_M = 10.0
 # A slope to look at under the duel's parked tanks, degrees (ASSUMED).
 LEVEL_DEG = 3.0
@@ -306,10 +307,24 @@ def crowded(points, placed):
                 yield f"{spot(point)} is {room:.1f} m from {thing.id}, under {CLEAR_M} m"
 
 
+def lobby_size():
+    return source("net/spawn_placement.rs", "capacity")
+
+
+def homes(assets):
+    """Where `src/net/server.rs` stands a full lobby of bots: in lanes to both sides of their home. It builds
+    a bot there whatever stands on the place."""
+    x, z = ron.load(assets / "net/bot.ron")["home_xz"][0]
+    apart = 2 * WIDEST_M + source("net/server.rs", "LANE_GAP_M")
+    lanes = np.arange(lobby_size())
+    steps = (lanes + 1) // 2 * np.where(lanes % 2, 1, -1)
+    return np.array([(x + step * apart, z) for step in steps])
+
+
 def lobby_short(spawns, assets):
     """`src/net/spawn_placement.rs`'s choice, from every first point, for a full standing lobby."""
     mode = ron.load(assets / "modes/battle.ron")
-    lobby = source("net/spawn_placement.rs", "capacity")
+    lobby = lobby_size()
     apart = np.hypot(*(spawns[:, None] - spawns[None]).transpose(2, 0, 1))
     for first, nearest in enumerate(apart):
         for standing in range(1, lobby):
@@ -519,6 +534,7 @@ def check(folder, assets):
         ("not deep enough", not_deep(placed, ground)),
         ("start point", crowded(spawns, placed)),
         ("start points", lobby_short(spawns, assets)),
+        ("bot's home", crowded(homes(assets), placed)),
         ("map picture", misdrawn(folder, ground)),
         ("pond", too_deep(folder, assets)),
         ("duel", bad_duel(placed, ground)),
