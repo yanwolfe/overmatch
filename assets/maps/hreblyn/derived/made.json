@@ -5,12 +5,12 @@
   "scripts/map/land/drawing.py": "0d70d3bdea28fe5cc7cbfe56effec069a98b62c4a2793ba6551ca20f36538855",
   "scripts/map/land/earthworks.py": "616849f65a61a6b393483a96fa4a784ddbc96eec5c8c753ac94dd55febec0fc8",
   "scripts/map/land/farms.py": "b8e28eb105db21aaecef430471dbe35f5413ce110d411e4edc6bf20574329292",
-  "scripts/map/land/folder.py": "57ed8659e691df35c25a4611f177514ceb3348b0a68f8ed349399bdbab39756a",
+  "scripts/map/land/folder.py": "ec600ded3cf7e716054e8648fcb201a48d03c7bbbe5022a98599fb8dbca23838",
   "scripts/map/land/heights.py": "aea25ad2b9cd3dcf1eaf95709240bb768cf18e310e3acd80ef00244f33bdf8b9",
   "scripts/map/land/paint.py": "698f9e6abbf0b5308206dbc311d96ba219b9f3e84bd7d37cd375c358f5dee832",
-  "scripts/map/land/placing.py": "57171b401c8b08c7076d95830f19c29d7197a80d9e012e5295e2ef1860f7c68b",
+  "scripts/map/land/placing.py": "ea4a0e286259cf68f5c1e0d4e3327c77f894eb4dcfb383b3d03077488ae21a98",
   "scripts/map/land/plane.py": "fd6e5ed909daabc608401074564d21424c64e303905ca86844fec95b8ebaaf64",
-  "scripts/map/land/props.py": "5fe025cee00a73f3e0da59e9cd39765d6112e8bfc972da531c18db00b7118211",
+  "scripts/map/land/props.py": "652490254c1a0fc4533b72e02a44d6502fbbe85fcbf03b8906927c35bdd266ed",
   "scripts/map/land/room.py": "e2079f9002fa63b98f71155cdeae0dde2ed75d74137566ef6ec406776fa0bfbb",
   "scripts/map/land/straw.py": "f92c46b33b31c763d504a81445e70f74e5897a21be4b8b32bc39e97cec6f153e",
   "scripts/map/land/yards.py": "f056585008491c2df01a054f678fe536a994f2acb76bd2043d418445b95edb17",
@@ -166,6 +166,7 @@
   "prototypes.ron": "fd05189435c9fbe6d46c8d9b35b9f823378c4a2a58b0d8508aacc26dd330f98e",
   "derived/straw.ron": "e45425d183c11a853da07473367bb148a50b1adc85a2ba0e0cb9102fc22a2f15",
   "derived/ways.ron": "ac48231861e3e6ab14cb7607cea4ac82a1e34066e538922a828570d578cbdf73",
+  "derived/wires.ron": "87ceb94fc8b728fc0bb5d665ca7196b69f9094485217a156de5fcbd2be6cbb4c",
   "ponds.ron": "c94b9b873eeb75afd7d42348d86ecc88be9f29e0e0d774c0725231d0d2046204",
   "derived/grounds.ron": "de0da1b3b4ecae9eac2db9df19cb61408422df398f1cab72da97e285b6fdda91"
  }

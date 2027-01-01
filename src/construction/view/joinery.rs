@@ -93,7 +93,7 @@ fn set_of(number: u16, sets: usize) -> usize {
 }
 
 /// A number in [0, 1) that `of` alone says.
-fn told(of: (usize, usize, usize)) -> f32 {
+pub(super) fn told(of: (usize, usize, usize)) -> f32 {
     (FixedHasher.hash_one(of) >> 40) as f32 / (1 << 24) as f32
 }
 

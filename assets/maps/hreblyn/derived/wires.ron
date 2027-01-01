@@ -1,0 +1,11 @@
+// Written by scripts/map/build_map.py from hreblyn.toml: change the drawing, not this.
+// The poles that wires run along, by their ids in level.json: from each of a run to the next.
+(
+    runs: [
+        ["pole_0001", "pole_0002"],
+        ["pole_0003", "pole_0004", "braced_pole_0001", "braced_pole_0002", "braced_pole_0003", "pole_0005", "pole_0006", "pole_0007", "pole_0008"],
+        ["pole_0009", "pole_0010", "pole_0011", "pole_0012", "leaning_pole_0001", "pole_0013", "leaning_pole_0002", "pole_0014", "leaning_pole_0003", "pole_0015", "pole_0016", "leaning_pole_0004", "pole_0017", "pole_0018", "pole_0019"],
+        ["braced_pole_0004", "braced_pole_0005", "pole_0020", "pole_0021", "pole_0022", "pole_0023"],
+        ["braced_pole_0006", "pole_0024", "leaning_pole_0005", "pole_0025", "pole_0026", "leaning_pole_0006", "leaning_pole_0007", "pole_0027", "pole_0028", "pole_0029", "pole_0030", "pole_0031", "pole_0032", "pole_0033", "pole_0034", "pole_0035", "braced_pole_0007"],
+    ],
+)

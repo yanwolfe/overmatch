@@ -40,6 +40,8 @@ class Fitter:
         junctions = [end.nearest for end in road_ends(drawing) if end.off_m < end.other.half_width_m]
         self.junctions = np.array(junctions).reshape(-1, 2)
         self.placed = []
+        #: The poles that a wire runs along, one after the other: a line's, in pieces where one is missing.
+        self.wired = []
         #: The plots, those of the town's houses first.
         self.plots = []
 
@@ -137,16 +139,19 @@ class Fitter:
                 places.append((one, gone))
                 metres += line.every_m * rng.uniform(1 - line.uneven, 1 + line.uneven)
             metres -= way.length_m
-        braced = 0
+        braced, wired = 0, [[]]
         # Every place counts for the line's bends: what is missing stood there once.
         for (one, gone), brace in zip(places, braces(line, [one for one, _ in places])):
             if gone:
+                wired.append([])
                 continue
             if brace is not None:
                 propped = one._replace(kind=line.braced, yaw=brace)
                 if self.has_room(propped):
                     one, braced = propped, braced + 1
             self.placed.append(one)
+            wired[-1].append(one)
+        self.wired += (run for run in wired if len(run) > 1)
         return braced
 
     def fence_street(self, settlement, road, side, houses):

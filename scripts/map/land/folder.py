@@ -23,6 +23,7 @@ STRAW = "derived/terrain_straw.png"
 STANDING = "derived/straw.ron"
 WORKED = "derived/worked.png"
 WAYS = "derived/ways.ron"
+WIRES = "derived/wires.ron"
 PONDS = "ponds.ron"
 GROUNDS = "derived/grounds.ron"
 MADE = "derived/made.json"
@@ -47,6 +48,7 @@ def write(folder, drawing, source, sizes, standing, painted, across, worked, str
         KINDS: prototypes(drawing, source.name),
         STANDING: standing_straw(drawing.straw, source.name),
         WAYS: ways(drawing, source.name, standing.plots),
+        WIRES: wires(standing, source.name),
         PONDS: ponds(sheets, source.name),
         GROUNDS: cover(painted, straw.tone, source.name),
     }
@@ -190,26 +192,26 @@ def level(drawing, standing):
             "masks": {"asset": MASKS, "resolution": [TEXELS, TEXELS]},
         },
         "spawn_points": standing.starts,
-        "instances": instances(standing.buildings + standing.props + standing.trees),
+        "instances": [instance(id_, one) for id_, one in named(standing)],
     }
 
 
-def instances(objects):
-    """Ids count up within a kind, padded so that they sort by number."""
-    seen, records = Counter(), []
-    for one in objects:
+def named(standing):
+    """Every thing placed, with its id. Ids count up within a kind, padded so that they sort by number."""
+    seen = Counter()
+    for one in standing.buildings + standing.props + standing.trees:
         seen[one.kind] += 1
-        turn = [0.0, round(math.sin(one.yaw / 2), 7), 0.0, round(math.cos(one.yaw / 2), 7)]
-        records.append(
-            {
-                "prototype": one.kind,
-                # The game stands an object on the ground under it and ignores this height.
-                "translation": [one.x, 0.0, one.z],
-                "rotation": turn,
-                "id": f"{one.kind}_{seen[one.kind]:04d}",
-            }
-        )
-    return records
+        yield f"{one.kind}_{seen[one.kind]:04d}", one
+
+
+def instance(id_, one):
+    return {
+        "prototype": one.kind,
+        # The game stands an object on the ground under it and ignores this height.
+        "translation": [one.x, 0.0, one.z],
+        "rotation": [0.0, round(math.sin(one.yaw / 2), 7), 0.0, round(math.cos(one.yaw / 2), 7)],
+        "id": id_,
+    }
 
 
 def prototypes(drawing, source):
@@ -266,6 +268,21 @@ def ways(drawing, source, plots):
                 f"        // {name}",
                 f'        (passes: ({passes}, Taste("road ruts: how many times each kind of wheels has gone along it")), points: [{points}]),',
             ]
+    return "\n".join([*lines, "    ],", ")", ""])
+
+
+def wires(standing, source):
+    """The poles that wires run along, as `src/construction/view/wires.rs` hangs them."""
+    ids = {one: id_ for id_, one in named(standing)}
+    lines = [
+        written_from(source),
+        "// The poles that wires run along, by their ids in level.json: from each of a run to the next.",
+        "(",
+        "    runs: [",
+    ]
+    for run in standing.wired:
+        names = ", ".join(f'"{ids[one]}"' for one in run)
+        lines += [f"        [{names}],"]
     return "\n".join([*lines, "    ],", ")", ""])
 
 

@@ -289,6 +289,7 @@ def leaning(prop, x, z):
         solids=[solid(one) for one in prop.solids],
         near=[patch(one) for one in prop.near],
         far=[[patch(one) for one in shape] for shape in prop.far],
+        wires=tuple((moved(at), moved(held)) for at, held in prop.wires),
     )
 
 
@@ -327,6 +328,8 @@ class Prop(NamedTuple):
     #: The shapes that stand in for them farther away, each its patches, from the finest to the coarsest. The
     #: bake measures how far each strays from the near one, and the game picks by that.
     far: list
+    #: Where wires hang: each place, and the point of a solid that what holds the wire there is fixed in.
+    wires: tuple = ()
 
     def patches(self):
         """Those of every shape."""
@@ -344,16 +347,21 @@ def refuse_faults(prop):
         for name in repeated(patch.limb for patch in prop.near)
         if name in skins
     ]
+
+    def in_none(place):
+        return not any(
+            all(dot(normal, place) <= out for normal, out in solid.planes()) for solid in prop.solids
+        )
+
     for *parts, _ in prop.joins:
         wrong += [f"a join names {part!r}, and no solid is" for part in parts if part not in solids]
     for patch in prop.near:
         if isinstance(patch.held, str):
             if patch.limb != patch.held or patch.held not in solids:
                 wrong.append(f"{patch.limb!r} is the skin of {patch.held!r}; name both as the solid is")
-        elif not any(
-            all(dot(normal, patch.held) <= out for normal, out in solid.planes()) for solid in prop.solids
-        ):
+        elif in_none(patch.held):
             wrong.append(f"{patch.limb!r} hangs from {point(patch.held)}, which lies in no solid")
+    wrong += [f"a wire is held at {point(held)}, which lies in no solid" for _, held in prop.wires if in_none(held)]
     wrong += [
         f"{patch.limb!r} is flat and has no back; make it with `both_sides`"
         for patch in prop.patches()
@@ -550,6 +558,9 @@ def dressing_text(prop, script):
         "(",
         "    coats: [],",
     ]
+    if prop.wires:
+        seats = (f"        (at: {point(at)}, held_by: {point(held)})," for at, held in prop.wires)
+        head += ["    wires: [", *seats, "    ],"]
     near = keyed(prop.near)
     if not isinstance(prop.look, Look):
         return "\n".join([*head, *laid_lines(prop, near), ")", ""])

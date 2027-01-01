@@ -1,6 +1,12 @@
 // Written by scripts/prop/poles.py, with this prop's solids and shapes. Change that script and run it again.
 (
     coats: [],
+    wires: [
+        (at: (0.371, 7.253, 0.1791), held_by: (0.1761, 7.13, 0.1761)),
+        (at: (-0.0187, 7.053, 0.1742), held_by: (0.1711, 6.93, 0.1711)),
+        (at: (0.3631, 6.853, 0.1692), held_by: (0.1662, 6.73, 0.1662)),
+        (at: (-0.0425, 6.253, 0.1544), held_by: (0.1514, 6.13, 0.1514)),
+    ],
     crown: Limbs(
         bark: "constructions/wood_planks_grey/wood_planks_grey",
         bark_foot_srgb: ((0.8, 0.76, 0.7), Taste("a pole's wood at the ground: damp, with mud splashed on it")),
@@ -13,8 +19,6 @@
             "hook 3": Hung((0.1612, 6.53, 0.1612)),
             "hook 4": Hung((0.1563, 6.33, 0.1563)),
             "hook 5": Hung((0.1514, 6.13, 0.1514)),
-            "wire 0": Hung((0.1761, 7.13, 0.1761)),
-            "wire 5": Hung((0.1514, 6.13, 0.1514)),
         },
         twigs: None,
     ),

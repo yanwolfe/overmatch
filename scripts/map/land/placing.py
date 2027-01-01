@@ -39,6 +39,8 @@ class Standing(NamedTuple):
     heights: np.ndarray
     buildings: list[Placed]
     props: list[Placed]
+    #: The poles that a wire runs along, one after the other.
+    wired: list[list[Placed]]
     #: The plots of the town's houses and of the farms, road by road and side by side.
     plots: list[Plot]
     trees: list[Placed]
@@ -59,9 +61,10 @@ def place(drawing, grid, ground, sizes):
     starts = find_starts(drawing, grid, builder, [*fitter.standing(), *planter.placed], sizes)
     buildings = [rounded(one, 4) for one in builder.placed]
     props = [rounded(one, 4) for one in fitter.standing()]
+    wired = [[rounded(one, 4) for one in run] for run in fitter.wired]
     trees = [rounded(one, 3) for one in planter.placed]
     plots = [one._replace(house=rounded(one.house, 4)) for one in fitter.plots]
-    return Standing(builder.heights, buildings, props, plots, trees, starts)
+    return Standing(builder.heights, buildings, props, wired, plots, trees, starts)
 
 
 def rounded(one, yaw_digits):

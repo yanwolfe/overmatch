@@ -97,6 +97,13 @@
         ajar: (0.35, StandIn("doors that swing: the share left ajar by whoever fled")),
         ajar_deg: ((12.0, 75.0), StandIn("doors that swing: how far such a one stands open")),
     ),
+    wires: (
+        thick_m: (0.014, Taste("wires along poles: how thick one is drawn, which at the 4 mm of an iron line wire would hardly show")),
+        srgb: ((0.13, 0.12, 0.11), Taste("wires along poles: iron rusted dark, seen against the sky")),
+        taut_m: ((330.0, 600.0), Taste("wires along poles: the pull in one over its weight, as the length of it that weighs as much, of the slackest and the tautest: a line that nobody has tightened for years")),
+        torn_m: ((1.2, 2.2), Taste("wires along poles: what is left of one at a pole when the next is gone, the shortest and the longest")),
+        torn_deg: ((42.0, 290.0), Taste("wires along poles: how steeply a torn one leaves its pole, and how far round its end has curled")),
+    ),
     rubble_dust: (
         cloud_per_matter: (600.0, Taste("dust over broken masonry: ASSUMED m3 of drawn cloud per m3 of matter lost to dust. The one scale between the two: a village wall's typical cracked joint (0.17 m2, 0.85 L of dust) makes a puff 0.5 m in radius (DERIVED)")),
         radius_m: ((0.25, 0.6), Taste("dust over broken masonry: ASSUMED radii of the least puff drawn and the largest, half the sprite's side: below a belt's top run, so it hides no vehicle")),

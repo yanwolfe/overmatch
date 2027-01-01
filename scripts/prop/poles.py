@@ -8,8 +8,8 @@ writes them, as `drawn.py` says, which also says what `--check` does.
 
 A pole's line runs along z and its hooks stand to both sides, along x; the leg stands off toward +x: turn
 that side to the inside of a bend, or back along the line at its end. The others lean between the two, so
-a pole turned by half a turn leans the other way. No wire runs from pole to pole; the torn ends of two
-hang from their bells.
+a pole turned by half a turn leans the other way. Each bell holds a wire, which the game hangs from pole to
+pole (`src/construction/view/wires.rs`).
 """
 
 import math
@@ -19,7 +19,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
-from drawn import Look, Prop, add, joined, leaning, log, round_as, strip, tube  # noqa: E402
+from drawn import Look, Prop, add, joined, leaning, log, round_as, tube  # noqa: E402
 import steady  # noqa: E402
 
 SCRIPT = "scripts/prop/poles.py"
@@ -43,13 +43,8 @@ BOWED = ((2.4, 0.022, -0.012), (5.2, 0.015, 0.02))
 FIRST_HOOK_M, HOOK_STEP_M, HOOKS, BARE = 7.12, 0.2, 6, (3, 4)
 HOOK_OUT_M, HOOK_UP_M, HOOK_THICK_M = 0.11, 0.09, 0.02
 BELL_M, BELL_THICK_M, NECK_THICK_M = 0.13, 0.09, 0.05
-# The torn wires: the hook each hangs from, its length, m, and which way along the line it leaves. It
-# leaves sinking, hangs, and curls up toward its end: from the first of these headings to the second,
-# degrees, over so many pieces. Drawn thicker than a wire is, m, or no screen would show it.
-WIRES, WIRE_TURNS_DEG, WIRE_PIECES = ((0, 1.9, 1), (5, 1.5, -1)), (-42, -290), 7
-WIRE_THICK_M = (0.014, 0.005)
-# Across the band: off every axis, so that no side sees it edge on.
-WIRE_ACROSS = (0.62, 0.48, 0.62)
+# Up a bell: to the shoulder its wire is tied over, as a share of it.
+SHOULDER = 0.6
 
 # The leg, m: where its middle meets the ground and the trunk, and its thickness at foot and head.
 LEG_OUT_M, LEG_UP_M = 2.3, 4.9
@@ -114,48 +109,39 @@ def hook(k):
     return (side * wood * 0.8, y + 0.01, 0.0), bend, add(bend, UP, HOOK_UP_M)
 
 
+def bell(k):
+    """The `k`-th bell's foot, shoulder and top."""
+    base = add(hook(k)[1], UP, HOOK_UP_M - 0.035)
+    return base, *(add(base, UP, BELL_M * share) for share in (SHOULDER, 1.0))
+
+
+def fixed(k):
+    """Where the `k`-th hook is fixed in the trunk, and goes with it."""
+    return 0.0, hook(k)[0][1], 0.0
+
+
 def hooks(bare):
     for k in range(HOOKS):
         foot, bend, tip = hook(k)
         parts = [tube("hook", None, [foot, bend, tip], [HOOK_THICK_M / 2] * 3, 3)]
         if k not in bare:
-            base = add(bend, UP, HOOK_UP_M - 0.035)
-            shoulder, top = (add(base, UP, BELL_M * share) for share in (0.6, 1.0))
             radii = [BELL_THICK_M / 2, BELL_THICK_M * 0.42, NECK_THICK_M / 2]
-            parts.append(tube("bell", None, [base, shoulder, top], radii, 5, cut=UP))
-        yield joined(f"hook {k}", (0.0, foot[1], 0.0), parts)
-
-
-def wires():
-    first, last = WIRE_TURNS_DEG
-    for k, length_m, ahead in WIRES:
-        at = add(hook(k)[2], UP, 0.02)
-        spine, widths = [at], [WIRE_THICK_M[0]]
-        for piece in range(1, WIRE_PIECES + 1):
-            gone = (piece - 0.5) / WIRE_PIECES
-            turn = math.radians(first + (last - first) * steady.pow(gone, 2.2))
-            # Shorter pieces toward the end, where it curls tighter.
-            step = 2 * length_m / WIRE_PIECES * (1 - 0.9 * gone) / 1.1
-            way = (math.copysign(0.12, at[0]), steady.sin(turn), ahead * steady.cos(turn))
-            at = add(at, way, step)
-            spine.append(at)
-            widths.append(WIRE_THICK_M[0] + (WIRE_THICK_M[1] - WIRE_THICK_M[0]) * piece / WIRE_PIECES)
-        yield strip(f"wire {k}", (0.0, hook(k)[0][1], 0.0), spine, drawn.unit(WIRE_ACROSS), widths)
+            parts.append(tube("bell", None, bell(k), radii, 5, cut=UP))
+        yield joined(f"hook {k}", fixed(k), parts)
 
 
 def far_hooks(bare):
     """Each hook that has its bell, as one three-sided stub."""
     for k in range(HOOKS):
         if k not in bare:
-            bend = hook(k)[1]
-            top = add(bend, UP, HOOK_UP_M - 0.035 + BELL_M)
-            yield tube(f"hook {k}", None, [bend, top], [BELL_THICK_M * 0.5, BELL_THICK_M * 0.4], 3)
+            yield tube(f"hook {k}", None, [hook(k)[1], bell(k)[2]], [BELL_THICK_M * 0.5, BELL_THICK_M * 0.4], 3)
 
 
-def pole(id_, bare=BARE, torn=True):
-    near = [bark(BOWED, 8), *hooks(bare), *(wires() if torn else ())]
+def pole(id_, bare=BARE):
+    near = [bark(BOWED, 8), *hooks(bare)]
     far = [bark((), 5)._replace(held=None), *far_hooks(bare)]
-    return Prop(id_, FOOT_M, "dug_in_mud", [trunk()], [], LENGTHS_WHY, LOOK, near, [far])
+    wires = tuple((bell(k)[1], fixed(k)) for k in range(HOOKS) if k not in bare)
+    return Prop(id_, FOOT_M, "dug_in_mud", [trunk()], [], LENGTHS_WHY, LOOK, near, [far], wires)
 
 
 def on_a_leg(prop):
@@ -180,7 +166,7 @@ def poles():
     return (
         between_ways(pole("pole_1"), LEANS_DEG),
         on_a_leg(pole("pole_2")),
-        between_ways(pole("pole_3", bare=range(HOOKS), torn=False), SUNK_DEG),
+        between_ways(pole("pole_3", bare=range(HOOKS)), SUNK_DEG),
     )
 
 
