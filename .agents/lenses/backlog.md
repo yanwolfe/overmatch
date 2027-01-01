@@ -14,7 +14,6 @@ This file only shrinks, and a closed row is deleted, never struck through.
 
 | id | P | file::symbol | lens: class | finding, one line with the concrete case | fix, one line | owner |
 |---|---|---|---|---|---|---|
-| net-15 | P3 | `assets/maps/kalinovo/prototypes.ron` | brevity: Stale or repeated | It cites `scripts/perf/proving/`, which does not exist. | It goes with the map. | ratchet |
 
 ## dev
 

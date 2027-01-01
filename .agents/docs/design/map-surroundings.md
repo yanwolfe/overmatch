@@ -35,20 +35,10 @@ Classes:
 
 Where code and prose disagree, the code wins, and the row says so.
 
-### 1.1 Files in `assets/maps/kalinovo/`
+### 1.1 The map's folder
 
-The game loads `assets/maps/hreblyn/`, which `scripts/map/build_map.py` writes from a tracked drawing,
-`scripts/map/hreblyn.toml`. These rows survey the folder it replaces, which the game can no longer
-load: a map needs a `surface.ron` with its ground's texture arrays, and a `skies.ron` with a file for each
-sky it lists, and this one has none of them.
-
-| File | Producer | Read by | Class | Evidence |
-|---|---|---|---|---|
-| `level.json` | Houdini export, format `overmatch_bevy_level` v1, hand-edited since. The Houdini scene is not in the repo. | `map::parse` (`src/map.rs:558-623`); the content digest (`map.rs:485-504`); the server pack (`.github/actions/build-server/action.yml:114-115`) | **P**: the source is off-repo and edits land on the exported product. Replaced by #221's pipeline with tracked source. The provisional marks are already in the data: `"placeholder": true` on `house_proxy` and `church_proxy`, `spawn_points_note: "ASSUMED…"`. | 710 instances. MEASURED: `fir_a_0201` stands at x = 749.9 m, 0.09 m from the edge; 26 instances stand within 10 m. Houses are ≥ 117.9 m from the edge, spawn points ≥ 30 m. `church_proxy` has 0 instances. |
-| `terrain_height.png` | the same off-repo export | `terrain_grid::decode_height_grid` reads the bytes itself and decodes them (`grid_from_png`); the digest reads them again (`map.rs:493`) | Product **B** (LFS, `.gitattributes:20`); source **P**, as above. | Decoded once and downsampled once to 1025² (`terrain_grid.rs:90`). |
-| `terrain_masks.png` | `scripts/map/extract_masks.py`, from a TIFF kept off-repo (`extract_masks.py:6-8`, `:39`) | `ground_field` for sim ground types (`GroundField::load_painted`); the view's mask image, built from that decode (`world::ground_mask_image`) | Product **B**. Script **P**: its source is off-repo, replaced by #221. **U**: the server reads the masks but the digest does not fold them (`map.rs:485-504`); W1a folds them (R1). | The script refuses misalignment at full resolution before writing (`extract_masks.py:17-20`). |
-| `prototypes.ron` | hand-authored, game-owned | `map::parse` (`map.rs:562-584`), `check_prototype` (`:524`), the digest | **B** | Every id the placement uses or the author declares must resolve, or `map::parse` panics (`map.rs:571-584`). |
-| `derived/map_ui.png` | a python/PIL recipe that is not in the repo | `net::spawn_map`, a client plugin; excluded from the server pack (`action.yml:114-115`); pushed-asset list (`scripts/hooks/test_pushed_assets.sh:382`) | **P**: untracked generator. Replaced by a startup derivation from `HeightGrid` (R3a), a pure 1024² downshift, which deletes the recipe and the LFS product. No lane here does it. | `derived/` is "what WE generate from the authored data" (`map.rs:59-62`, `:86-89`). |
+The game plays Hreblyn, `assets/maps/hreblyn/`. `scripts/map/build_map.py` writes the whole folder from
+a tracked drawing, `scripts/map/hreblyn.toml`, and `scripts/map/check_map.py` checks what it wrote.
 
 ### 1.2 What the map places, and its sources
 
@@ -106,8 +96,7 @@ Only rules the pieces below exercise.
 **R2. Source and product.**
 - A generated file starts with a header naming its generator and source, and says not to edit it
   (the construction and dressing headers).
-- Its source is tracked (ADR-0036). A product whose source is off-repo is P (Kalinovo's heightmap
-  and masks).
+- Its source is tracked (ADR-0036). A product whose source is off-repo is P.
 
 **R3. Generators.** Best practice is defined by what a generator does, not where it lives:
 - tracked inputs;
@@ -120,8 +109,7 @@ Where each kind lives follows from its toolchain:
   writes nothing to disk (`terrain_lod.rs:11-15`, `terrain_shadow`).
 - (b) **Offline**, when it is expensive, needs authoring tools, or certifies. Rust stages go in
   `tools/` (`bake-constructions`); Blender pipelines go in `scripts/` (`scripts/tank/build.py`).
-- (c) **Provisional**: an untracked or uncertified one-off (`extract_masks.py`, whose source is
-  off-repo; the `map_ui.png` recipe). Each names its replacement.
+- (c) **Provisional**: an untracked or uncertified one-off. Each names its replacement.
 
 **R4. Provisional is marked in one form per layer.**
 - Data: `StandIn("<the missing law or fact>; replaced by <what>")` (`src/provenance.rs`), or the
@@ -455,7 +443,7 @@ hull close-up; bake time MEASURED.
 - Scope `OUTLAND`, `CasterClass::Outland`.
 
 **Bindings are data (L5a).** `view/outland.ron` lists kinds. Each kind names a construction id
-(Kalinovo's file names `fir_1` and `house_1`), a clump shape (`Spire` or `Roof`), a count and a
+(say a tree's and a house's), a clump shape (`Spire` or `Roof`), a count and a
 seed.
 - The loader resolves each id through the map's `ConstructionLibrary` and takes size from its bounds
   (`construction::footprint`, `src/construction.rs:320`).
@@ -641,8 +629,7 @@ W1b:
    leaves no room for its widest tank (`MapManifest::admit_starts`), and puts a player's pick only where
    the polygon holds their tank (`PlayArea::holds`).
 4. No placement's footprint (`construction::footprint`, or the Block transform) crosses the polygon;
-   the refusal names the instance id. W1b moves Kalinovo's refused instances (`fir_a_0201` first)
-   inward in `level.json` by the least distance that clears them, and lists them in its commit.
+   the refusal names the instance id.
 5. No edge's outward box enters the polygon's interior (a notch narrower than the wall).
 
 **Aim (A1).** The aim ray takes the march's first-surface query: the height grid's exact caster
@@ -782,7 +769,7 @@ to `tmp/capture/sky/`.
 
 | Lane | Builder | Blocked by | Change | Acceptance | Capture | Leaves P |
 |---|---|---|---|---|---|---|
-| **V0** View folder | Codex | none | Moves `lighting.ron` to `maps/kalinovo/view/sky.ron`, read at first use. The sun spawns under the window guard; `world::plugin` stops parsing. Adds the `view/` allowlist line. States R1 in `map.rs`. | A missing or malformed `sky.ron` panics, naming file, field and fix (test). The server artifact smoke passes without `view/`. Frames compared once in the report; no behaviour change claimed. | 1, 6 | none |
+| **V0** View folder | Codex | none | Moves `lighting.ron` to the map's `view/sky.ron`, read at first use. The sun spawns under the window guard; `world::plugin` stops parsing. Adds the `view/` allowlist line. States R1 in `map.rs`. | A missing or malformed `sky.ron` panics, naming file, field and fix (test). The server artifact smoke passes without `view/`. Frames compared once in the report; no behaviour change claimed. | 1, 6 | none |
 | **V1** Sky module | Codex | V0 | Moves the sky code into `src/sky.rs`, mechanically. | Existing sky tests pass unmoved in meaning; frames compared once in the report. | 1 | none |
 | **L1a** World-oriented light bake | Claude | V1 | Adds `Bake`, `Rgba16Float`, and the (x, y, −z) evaluation; refuses `sky_intensity_cd_m2 = 0`. | Asymmetric-bearing test (§3.1). The fill glow moves to the sun's side; hull shading compared in the report. | hull close-up, 6 | none |
 | **L1b** Draw the sky | Claude | L1a | Adds the `Drawn` bake (512², Cube view, horizon value below the horizon), and the `Skybox` on battlefield views. | Cube-view test; face-size test covers both bakes; grey gone in frames 1–7; pen cam corner unchanged; sky-to-ground luminance reported. | 1, 2, 4, 6; kill cam lesson | none |
@@ -797,7 +784,7 @@ to `tmp/capture/sky/`.
 | **L5a** Clump data | Codex | L3a | Kinds in `view/outland.ron` resolved through the construction library, with refusals and the seeded placement (pure). | Every refusal fires on its fixture; placement lies in the band and on the height function. | none | seeded placement |
 | **L5b** Clump draw | Claude | L5a, L3b | Instanced meshes per kind, scope and caster class. | Draw count and ms MEASURED. | 4 (the culling witness); optic traverse | none |
 | **W1a** Play area | Codex | none | `boundary.ron`, `PlayArea`, gate checks 1–2, the R6 sequence with `content_digest = load().digest`, masks in the digest, and the Play area and Boundary glossary entries. | Each refusal fires on its fixture. Editing `boundary.ron` or the masks changes the digest. | none | square polygon |
-| **W1b** Cross-file gate | Codex | W1a | Gate checks 3–5; the refused Kalinovo instances moved in `level.json`. | Each refusal fires on its fixture; the shipped map loads. | none | none |
+| **W1b** Cross-file gate | Codex | W1a | Gate checks 3–5; the map's refused instances moved in `level.json`. | Each refusal fires on its fixture; the shipped map loads. | none | none |
 | **W1c** Wall | Codex | W1b; trackworld session 3 on main | Spawns the edge boxes with the `friction` row through `contact_friction`, plus its refusal. | W1c witnesses (§3.6), the no-grip pair witness included. | none | invisible; routed landing response |
 | **W1d** Hulls at the wall | Codex | W1c | Driving witnesses with bounds from live contact softness, fixture inertia, traction capacity and arrival energy. | All W1d containment and no-lift witnesses (§3.6). | east edge, third person | none |
 | **W2** Round floor | Codex | W1a | Subject: the game's damage model; the brief carries the vocabulary section. The march retires below `PlayArea.floor_m`; `physical_laws.ron`'s `floor_m` is deleted. | A round fired outward over the edge is retired once below the floor (invariant: every march ends; relied on by the server's per-round cost). | none | none |

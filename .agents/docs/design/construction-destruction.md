@@ -1072,7 +1072,8 @@ landing: a chunk the narrow phase has not reached (its band is 20 mm), or whose 
 left parting, reads as one the joints stopped. MEASURED on hosted runs, 324 panel drops from 0.05 to
 3 m, untilted and at 1 and 2 mrad, each at four places in the step: with the joints' part 12,486 of
 14,259 cracks came from landings with a chunk no point showed, and 5,116 from landings that spent
-more than the contact's share. A level panel first shown on 2 of its 21 chunks, the rest 20 to 24 mm
+more than the contact's share. (Of the walls these tables name,
+`wall_brick_long`, `wall_brick_double` and `wall_brick_corner` no longer ship.) A level panel first shown on 2 of its 21 chunks, the rest 20 to 24 mm
 clear, broke wholly from 0.05 m. Fragments at the four places, untilted:
 
 | drop | with the joints' part | contact's share alone (the law) |
@@ -1095,7 +1096,7 @@ Open limits:
 - **The stop's cost on a fine wall.** Solved in the bodies' freedoms, a landing of 2,772 points, 693
   blocks on three loose bodies, takes 6 ms for the whole group's stop and its chunks' own; solved
   in the points' it took 3.2 s (MEASURED, hosted runner). `wall_brick_fine`'s largest component,
-  3,181 points, would take about 7 ms (DERIVED), a quarter of a tick; the map places one such wall.
+  3,181 points, would take about 7 ms (DERIVED), a quarter of a tick.
   Of 14,248 landings on 20 hosted drives the dearest, 426 points on 16 moving bodies, took 26 ms
   (157 in the points' freedoms); one of under ten points takes 52 µs (14) (MEASURED).
 
