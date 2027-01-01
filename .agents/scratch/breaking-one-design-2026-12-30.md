@@ -62,6 +62,8 @@ Also left out: gas in a shut room (shells D); the push law's drag, `slid` and cl
 
 ### Give
 
+**Found since (2027-01-02):** how the surface is searched, how a turn is priced and which words below change stand in `give-by-the-cheapest-cut-2027-01-02.md`; where the two differ, that paper holds.
+
 - **A joint's price along a push**, all from its row and polygon. Pulled open: tensile strength × area. Shifted: cohesion × area + friction × the weight on it. Turned: bending strength × section modulus ÷ the distance from the push's line. Pressed shut: the weaker side's crushing strength × area.
 - **The surface** is the cheapest cut through joints between the pressed cells and the ground. The block returns that force until the cut's unpaid bond work is done; then everything on the pusher's side is loose where it stands. A joint pressed shut is priced, not paid: what stands behind is asked when the push reaches it.
 - **Checks** (DERIVED). A 3.2 m length of the town house's plate (0.2 m thick READ, 0.15 m high ASSUMED): two sections at 25 kN each and 35 kN of bed, against 132 kN of bed for all 12 m: the length goes alone. A 74 cm trunk: the section under the bow holds about 3.6 MN, the foot 210 to 350 kN: the tree goes whole, at its foot. A fence board: section 1.67 kN, nails 10.5 kN (READ, `bound.rs`): it snaps (#453).
