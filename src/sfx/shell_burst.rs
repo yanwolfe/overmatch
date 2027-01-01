@@ -4,35 +4,36 @@
 //! a gun's shot, by the cube root of its blast; what it bursts on says how loud each is. The
 //! numbers are the mix's, the design is `.agents/docs/design/sound.md`, "Shell bursts".
 
-use avian3d::prelude::{Collider, CollisionLayers, RigidBodyColliders};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use firewheel::dsp::volume::db_to_amp;
 use serde::Deserialize;
 
-use super::breaking::law::{Power, Stuff};
+use super::breaking::law::{Crash, Power, Stuff};
 use super::breaking::{Heard, Place, Sound, TICK_S};
 use super::clips::Which;
 use super::ear::{Struck, blast_db};
 use super::graph::Layer;
 use super::gun::{Hands, Player, Way};
 use super::mix::{Piece, mix};
-use crate::Layer as Collides;
 use crate::ballistics::ShellBurst;
 use crate::checked::{Amount, Finite, Positive, Share};
+use crate::fill::{ShownFill, ShownGround};
 use crate::flow::{Flow, FlowScoped};
 use crate::kind::Kind;
 use crate::provenance::Sourced;
 use crate::substances::{SubstanceRegistry, SurfaceFeedback};
-use crate::tank::Tank;
+use crate::tank::{SimParts, Tank};
 use crate::terrain_grid::HeightGrid;
-use crate::vfx::{Lump, Scattered};
+use crate::vfx::{Lump, Scattered, middle_of_burst};
 
 /// Resolution: a burst this near the ground is on it, m: a shell's path ends on the very facet.
 const AT_GROUND_M: f32 = 0.1;
-/// Resolution: how far before its face a burst is asked whether it is in a hull, m: more than the
-/// plates of a hull are thick, and less than a crew's room is deep.
-const BEFORE_FACE_M: f32 = 0.3;
+/// Resolution: how far before its face a burst is asked whether it is in a tank's air, m: more than the
+/// 15 mm by which that may reach into a plate, and less than most of what stands before a plate inside.
+/// Of the hits from outside 0.8 % are so taken for inside on the T-34-85 and 0.3 % on the Tiger
+/// (MEASURED, 1,500 lines at each).
+const BEFORE_FACE_M: f32 = 0.05;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_observer(on_burst)
@@ -44,12 +45,17 @@ pub(super) fn plugin(app: &mut App) {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ShellBurstMix {
-    /// The blast of a burst as large as the shot of a gun of size 1.
+    /// The blast of a burst as large as the shot of a gun of size 1, to the ear too.
     blast_j: Sourced<Positive>,
+    /// The size of a burst that plays its recordings as recorded.
+    recorded: Sourced<Positive>,
     on_earth: Sourced<Face>,
     on_hard: Sourced<Face>,
     on_steel: Sourced<Face>,
     in_hull: Sourced<Face>,
+    /// A hull struck, if the player does not hear it from inside.
+    thud: Sourced<Crash>,
+    clank: Sourced<Crash>,
     clods: Sourced<Singles>,
     earth_kg_m3: Sourced<Positive>,
     chips: Sourced<Singles>,
@@ -59,8 +65,8 @@ pub(super) struct ShellBurstMix {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Face {
-    /// The size of a burst that plays its recordings as recorded.
-    recorded: Positive,
+    /// How many times as large as by its blast a burst sounds.
+    sounds_larger: Positive,
     /// How much louder each is than that piece of a gun's shot of the same size, dB, and the
     /// highest note let through, Hz.
     pieces: Vec<(Part, Finite, Positive)>,
@@ -104,7 +110,7 @@ struct Ring {
     of: Steel,
     /// Of the blast's energy.
     takes: Share,
-    /// How much louder it is than the player's own hull struck with as much, dB.
+    /// How much louder it is than a hull struck with as much, dB.
     db: Finite,
     /// The soonest and the latest.
     after_s: (Amount, Amount),
@@ -114,6 +120,22 @@ struct Ring {
 enum Steel {
     Thud,
     Clank,
+}
+
+impl Steel {
+    /// Struck, `around` the player or anywhere else.
+    fn rings(self, around: bool) -> Sound {
+        let (own, other) = (&mix().breaking, &mix().shell_burst);
+        let [thud, clank] = if around {
+            [&own.thud.0, &own.clank.0]
+        } else {
+            [&other.thud.0, &other.clank.0]
+        };
+        match self {
+            Self::Thud => Sound::of(thud, |clips| &mut clips.hull_thud),
+            Self::Clank => Sound::of(clank, |clips| &mut clips.hull_clank),
+        }
+    }
 }
 
 /// Of what is torn off, how many of the hardest to land are heard one by one, how far apart, s, and
@@ -126,33 +148,22 @@ struct Singles {
     db: Finite,
 }
 
-/// The tanks' hulls, as they are drawn. One whose rig still loads has none.
+/// The tanks, as they are drawn. One whose body still loads shuts nothing in.
 #[derive(SystemParam)]
 struct Hulls<'w, 's> {
-    tanks: Query<'w, 's, (Entity, &'static Kind, &'static RigidBodyColliders), With<Tank>>,
-    steel: Query<
-        'w,
-        's,
-        (
-            &'static Collider,
-            &'static CollisionLayers,
-            &'static GlobalTransform,
-        ),
-    >,
+    tanks: Query<'w, 's, (Entity, &'static Kind, &'static SimParts), With<Tank>>,
+    drawn: Query<'w, 's, &'static GlobalTransform>,
 }
 
 impl Hulls<'_, '_> {
     /// The tank that `at` is inside of.
     fn about(&self, at: Vec3) -> Option<(Entity, &Kind)> {
-        let holds = |part: Entity| {
-            (self.steel.get(part)).is_ok_and(|(collider, layers, place)| {
-                let (_, turn, origin) = place.to_scale_rotation_translation();
-                layers.memberships.has_all(Collides::Vehicle)
-                    && collider.contains_point(origin, turn, at)
-            })
+        let stands = |part: Entity| {
+            let (_, turned, origin) = (self.drawn.get(part).ok()?).to_scale_rotation_translation();
+            Some((origin, turned))
         };
         (self.tanks.iter())
-            .find(|(_, _, colliders)| colliders.iter().any(holds))
+            .find(|&(tank, kind, parts)| kind.body().air_at(at, (tank, parts), stands).is_some())
             .map(|(tank, kind, _)| (tank, kind))
     }
 }
@@ -173,35 +184,37 @@ fn on_burst(
     burst: On<ShellBurst>,
     player: Player,
     hulls: Hulls,
-    ground: Res<HeightGrid>,
+    (terrain, rubble): (Res<HeightGrid>, Res<ShownFill>),
     mut hands: Hands,
 ) {
-    let (law, at, ears) = (&mix().shell_burst, burst.position, player.ears());
+    let (law, ears) = (&mix().shell_burst, player.ears());
     let before = burst.face.map_or(Vec3::ZERO, |face| face.normal) * BEFORE_FACE_M;
-    let hull = hulls.about(at + before);
+    let hull = hulls.about(burst.position + before);
     let beside = hull.is_some_and(|(tank, _)| player.sits_in(tank));
-    let face = heard_as(&burst, hull.is_some() && !beside, &ground);
+    let face = heard_as(&burst, hull.is_some() && !beside, &terrain);
+    // From where its flash stands. A way from the very ground is hidden or not by how its numbers round.
+    let (terrain, rubble) = (&*terrain, &rubble.0);
+    let ground_m = ShownGround { terrain, rubble }.height_at(burst.position.xz());
+    let at = middle_of_burst(&burst, ground_m);
+    let way = Way::of(terrain, at, ears);
     let size = (burst.blast_j / law.blast_j.0.0).cbrt();
-    let way = Way::of(&ground, at, ears);
+    let sounds = size * face.sounds_larger.0;
     for &(part, db, highest_hz) in &face.pieces {
         let (layer, takes, piece) = part.plays(beside);
-        let mut voice = hands.voice(layer, takes, piece, size);
+        let mut voice = hands.voice(layer, takes, piece, sounds);
         voice.level *= db_to_amp(db.0);
-        voice.speed *= piece.speed(face.recorded.0, 0.0).recip();
+        voice.speed *= piece.speed(law.recorded.0.0, 0.0).recip();
         voice.after_s = way.takes_s();
         hands.play(voice, way.place(layer, highest_hz.0));
     }
     let place = Place::new(at, ears, *player.view);
     for ring in &face.rings {
-        let breaking = &mix().breaking;
-        let mut sound = match ring.of {
-            Steel::Thud => Sound::of(&breaking.thud.0, |clips| &mut clips.hull_thud),
-            Steel::Clank => Sound::of(&breaking.clank.0, |clips| &mut clips.hull_clank),
-        };
+        let mut sound = ring.of.rings(player.sits_behind(burst.position));
         let (soonest, latest) = ring.after_s;
         sound.db = ring.db.0;
         sound.after_s = hands.rng.range(soonest.0, latest.0);
-        sound.play(ring.takes.0 * burst.blast_j, &place, &mut hands);
+        let struck_j = ring.takes.0 * burst.blast_j * face.sounds_larger.0.powi(3);
+        sound.play(struck_j, &place, &mut hands);
     }
     // Steel about both is no steel between them.
     let steel_db = if beside {
@@ -209,19 +222,25 @@ fn on_burst(
     } else {
         player.hull_db() + hull.map_or(0.0, |(_, kind)| kind.sheet().hull_keeps_out_db.0)
     };
+    // What a gun of its size strikes it with.
     let energy_j = mix().gun.blast_j.0.0 * size.powi(3);
     let db = blast_db(energy_j, way.distance_m, steel_db);
     hands.strike(Struck { db }, way.takes_s());
 }
 
-/// What a face with this `feedback` is made of, as it sounds, and how heavy that is, kg/m³.
-fn matter(feedback: SurfaceFeedback) -> Option<(Stuff, f32)> {
+/// What gives the chips of a face with this `feedback`, as it sounds, and how heavy that is, kg/m³.
+fn matter(feedback: SurfaceFeedback) -> (Stuff, f32) {
     let substances = SubstanceRegistry::shipped_static();
-    (mix().breaking.stuff.0.iter()).find_map(|(name, stuff)| {
-        let row = substances.get(name).ok()?;
-        let hard = row.hard().filter(|hard| hard.feedback == feedback)?;
-        Some((stuff.0, hard.density()? as f32))
-    })
+    (mix().breaking.stuff.0.iter())
+        .find_map(|(name, stuff)| {
+            let row = substances.get(name).ok()?;
+            let hard = row.hard().filter(|hard| hard.feedback == feedback)?;
+            Some((stuff.0, hard.bulk?.density as f32))
+        })
+        .expect(
+            "matter that gives chips has `bulk`, or the registry is refused, and with that a sound, \
+             or the mix is",
+        )
 }
 
 fn on_scattered(
@@ -235,9 +254,7 @@ fn on_scattered(
     let (singles, kg_m3, stuff) = match torn.off {
         None => (&law.clods.0, law.earth_kg_m3.0.0, None),
         Some(feedback) => {
-            let Some((stuff, kg_m3)) = matter(feedback) else {
-                return; // Nothing that breaks is made of it: how it sounds is not known.
-            };
+            let (stuff, kg_m3) = matter(feedback);
             (&law.chips.0, kg_m3, Some(stuff))
         }
     };
@@ -301,9 +318,12 @@ fn fall(
 mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use avian3d::prelude::{ColliderOf, LayerMask, RigidBody};
-    use bevy_seedling::prelude::{AudioSample, PlaybackSettings, SamplePlayer};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy_seedling::prelude::{
+        AudioSample, EffectOf, PlaybackSettings, SamplePlayer, SpatialBasicNode,
+    };
 
+    use super::super::breaking::beds::fit;
     use super::super::clips::Clips;
     use super::super::ear::Ear;
     use super::super::gun::tests::{CANNON, shot, tank};
@@ -311,7 +331,10 @@ mod tests {
     use super::super::studio::{Studio, peak, peaks};
     use super::*;
     use crate::ballistics::BurstFace;
+    use crate::debris::StepShown;
     use crate::sight::SightMode;
+    use crate::tank::{drawn, seat_and_side};
+    use crate::vfx::{ViewRng, thrown_up};
 
     /// Fixture: near the blast of a middling shell.
     const BLAST_J: f32 = 1.0e6;
@@ -365,17 +388,33 @@ mod tests {
             .collect()
     }
 
-    /// A tank whose hull is a box about `at`.
-    fn hull(studio: &mut Studio, own: bool, at: Vec3) {
+    /// A tank, the middle of a seat in it `at` a place; and how far to the right of that the inner face of
+    /// its side is, m.
+    fn hull(studio: &mut Studio, own: bool, at: Vec3) -> f32 {
         let (tank, _) = tank(studio, own, CANNON);
         let world = studio.app.world_mut();
-        world.entity_mut(tank).insert((Tank, RigidBody::Static));
-        world.spawn((
-            Collider::cuboid(3.0, 2.0, 6.0),
-            CollisionLayers::new([Collides::Vehicle], LayerMask::ALL),
-            GlobalTransform::from_translation(at),
-            ColliderOf { body: tank },
-        ));
+        let kind = world.get::<Kind>(tank).unwrap().share();
+        let (seat, side_m) = seat_and_side(&kind);
+        let parts = drawn(world, &kind, at - seat);
+        let stands = GlobalTransform::from_translation(at - seat);
+        world.entity_mut(tank).insert((Tank, parts, stands));
+        side_m
+    }
+
+    /// `studio` for `seconds` in which the world moves, and what `looks` after each step.
+    fn moves(
+        studio: &mut Studio,
+        seconds: f32,
+        mut looks: impl FnMut(&mut World),
+    ) -> Vec<[f32; 2]> {
+        let mut heard = Vec::new();
+        for tick in 0..(seconds / TICK_S) as u32 {
+            let (moved, tanks) = (Vec::new(), Vec::new());
+            (studio.app.world_mut()).write_message(StepShown { tick, moved, tanks });
+            heard.extend(studio.roll(TICK_S));
+            looks(studio.app.world_mut());
+        }
+        heard
     }
 
     /// A SHELL IS HEARD TO BURST WHERE IT DID, AND IT STRIKES THE EAR, ONCE ITS SOUND HAS COME THE
@@ -454,19 +493,20 @@ mod tests {
     #[test]
     fn a_hull_shuts_in_what_bursts_inside_it() {
         let (out, inside) = (SightMode::ThirdPerson, SightMode::Gunner);
-        let side = Vec3::X * 1.5;
-        for (own, view, at, face, shut) in [
-            (false, out, Vec3::ZERO, None, true),
-            (false, out, side, steel(Vec3::NEG_X), true),
-            (false, out, side, steel(Vec3::X), false),
-            (false, out, Vec3::X * 5.0, None, false),
-            (false, inside, Vec3::ZERO, None, true),
-            (true, out, Vec3::ZERO, None, true),
-            (true, inside, Vec3::ZERO, None, false),
+        // At the seat, or so far past the inner face of the side, m: a plate's outer face is at least that.
+        for (own, view, past_side_m, face, shut) in [
+            (false, out, None, None, true),
+            (false, out, Some(0.0), steel(Vec3::NEG_X), true),
+            (false, out, Some(0.02), steel(Vec3::X), false),
+            (false, out, Some(5.0), None, false),
+            (false, inside, None, None, true),
+            (true, out, None, None, true),
+            (true, inside, None, None, false),
         ] {
             let mut studio = Studio::new(0);
             studio.app.insert_resource(view);
-            hull(&mut studio, own, Vec3::ZERO);
+            let side_m = hull(&mut studio, own, Vec3::ZERO);
+            let at = Vec3::X * past_side_m.map_or(0.0, |past_m| side_m + past_m);
             let act = move |world: &mut World| world.trigger(burst(at, BLAST_J, face));
             let played = played(studio, 0.1, act);
             let heard: HashSet<Layer> = played.iter().map(|one| one.layer).collect();
@@ -510,40 +550,113 @@ mod tests {
         assert!(lost(false, true, inside) >= open);
     }
 
-    /// SIX SHELLS THAT BURST AT ONCE ARE ALL HEARD, AND A GUN OVER THEM WITH ITS ECHO: no recording
-    /// takes another's voice, and the sum stays under full scale. Mutants: a burst of more
-    /// recordings than the pools hold six of; one that plays past the limiter.
+    /// A PLATE THAT IS STRUCK RINGS THROUGH THE HULL THE PLAYER SITS IN, unless it is of that hull: else a
+    /// shell on a friend 200 m off sounds as one on the own tank. Mutant: every plate heard as the own.
+    #[test]
+    fn a_plate_rings_bright_in_the_tank_it_is_of_alone() {
+        let heard = |root: Vec3| {
+            let mut studio = Studio::new(100);
+            // Fixture: a note between what steel lets through and what is heard inside it.
+            let (note, silence) = (studio.note(2_000.0, 0.3), studio.note(0.0, 0.3));
+            studio.app.insert_resource(Clips::of(|name| {
+                let of_steel = name.starts_with("hull_thud") || name.starts_with("hull_clank");
+                if of_steel { &note } else { &silence }.clone()
+            }));
+            studio.app.insert_resource(SightMode::Gunner);
+            let (tank, _) = tank(&mut studio, true, CANNON);
+            let world = studio.app.world_mut();
+            (world.entity_mut(tank)).insert(GlobalTransform::from_translation(root));
+            // Fixture: so small that nothing rounds its sound off.
+            world.trigger(burst(Vec3::X * 2.0, 1e-3 * BLAST_J, steel(Vec3::X)));
+            peak(&studio.roll(0.2))
+        };
+        let (own, other) = (heard(Vec3::ZERO), heard(Vec3::X * 50.0));
+        assert!(own > 5.0 * other && other > 0.0, "{own}, {other}");
+    }
+
+    /// A BURST IS HEARD FROM WHERE ITS FLASH STANDS, over the bumps of the ground it is on, and a hill
+    /// hides it as it does a gun. Mutants: a way from where the shell met the ground, which the next bump
+    /// cuts; one that no hill cuts.
+    #[test]
+    fn a_burst_is_heard_over_the_ground_it_is_on() {
+        let lost = |crest: f32| {
+            let mut studio = Studio::sounding(0);
+            studio.app.insert_resource(ground(&[(10.0, crest)]));
+            let at = Vec3::new(12.0, -2.0, 0.0);
+            studio.app.world_mut().trigger(burst(at, BLAST_J, None));
+            studio.roll(0.1);
+            let world = studio.app.world_mut();
+            let of = |world: &mut World, layer: Layer| {
+                let mut placed = world.query::<(&SpatialBasicNode, &EffectOf)>();
+                (placed.iter(world))
+                    .find(|(_, of)| world.get(of.0) == Some(&layer))
+                    .map(|(placed, _)| placed.volume.decibels())
+                    .unwrap()
+            };
+            // The land answers from both sides of a hill.
+            of(world, Layer::Land) - of(world, Layer::Shot)
+        };
+        // Fixture: the ears are 2 m over the ground. A line to them from its foot meets this bump.
+        assert_eq!(lost(-1.5), 0.0);
+        assert!(lost(5.0) > 3.0);
+    }
+
+    /// SIX SHELLS THAT BURST AT ONCE ARE ALL HEARD, THEIR EARTH AS IT COMES DOWN, AND A GUN OVER EITHER WITH
+    /// ITS ECHO: no recording loses its voice before its end, and the sum stays under full scale. Mutants:
+    /// a burst of more recordings than the pools hold six of; more clods heard one by one than what
+    /// breaks has voices for; one that plays past the limiter.
     #[test]
     fn six_bursts_leave_a_gun_its_voices() {
-        let heard = |bursts: usize, gun: bool| {
-            let mut studio = Studio::new(0);
-            let cannon = tank(&mut studio, false, CANNON);
-            let act = move |world: &mut World| {
-                for n in 0..bursts {
-                    let at = Vec3::new(5.0 + n as f32, -2.0, 0.0);
-                    world.trigger(burst(at, BLAST_J, None));
-                }
-                if gun {
-                    world.trigger(shot(cannon.0, &cannon.1, Vec3::NEG_Z * 10.0));
-                }
-            };
-            let mut voices: HashMap<Layer, usize> = HashMap::new();
-            for one in played(studio, 0.1, act) {
-                *voices.entry(one.layer).or_default() += 1;
-            }
-            voices
+        let mut studio = Studio::new(100);
+        studio.app.insert_resource(ViewRng::seeded(1));
+        // Fixture: a clod's recordings are half a second long, as the shipped ones are.
+        let (clod, other) = (studio.tone(0.5), studio.tone(1.0));
+        studio.app.insert_resource(Clips::of(|name| {
+            let of_clod = name.starts_with("burst_clod");
+            if of_clod { &clod } else { &other }.clone()
+        }));
+        let cannon = tank(&mut studio, false, CANNON);
+        let fires = |world: &mut World| {
+            world.trigger(shot(cannon.0, &cannon.1, Vec3::NEG_Z * 10.0));
         };
-        let (burst_alone, gun_alone, all) = (heard(1, false), heard(0, true), heard(6, true));
-        for (layer, voices) in all {
-            let of = |alone: &HashMap<Layer, usize>| alone.get(&layer).copied().unwrap_or(0);
-            assert_eq!(voices, 6 * of(&burst_alone) + of(&gun_alone), "{layer:?}");
-        }
-        let mut studio = Studio::sounding(100);
+        let world = studio.app.world_mut();
+        world.run_system_once(fit).unwrap();
         for n in 0..6 {
             let at = Vec3::new(5.0 + n as f32, -2.0, 0.0);
-            studio.app.world_mut().trigger(burst(at, BLAST_J, None));
+            world.trigger(burst(at, BLAST_J, None));
+            world.trigger(thrown_up(at, BLAST_J, n));
         }
-        let loudest = peak(&studio.roll(0.3));
+        fires(world);
+        // Of each recording its layer, how long it lasts, and for how long it has had its voice, s.
+        let mut voices: HashMap<Entity, (Layer, f32, f32)> = HashMap::new();
+        let mut steps = 0;
+        let heard = moves(&mut studio, 6.0, |world| {
+            steps += 1;
+            // Fixture: when the clods come down the thickest.
+            if steps == (3.0 / TICK_S) as u32 {
+                fires(world);
+            }
+            let mut playing = world.query::<(Entity, &Layer, &SamplePlayer, &PlaybackSettings)>();
+            for (one, &layer, player, settings) in playing.iter(world) {
+                let whole_s = if player.sample.id() == clod.id() {
+                    0.5
+                } else {
+                    1.0
+                };
+                let lasts_s = whole_s / settings.speed as f32;
+                voices.entry(one).or_insert((layer, lasts_s, 0.0)).2 += TICK_S;
+            }
+        });
+        for (layer, lasts_s, had_s) in voices.values() {
+            assert!(
+                *had_s > lasts_s - 2.0 * TICK_S,
+                "{layer:?}: {had_s} of {lasts_s} s"
+            );
+        }
+        let of = |layer| voices.values().filter(|voice| voice.0 == layer).count();
+        assert!(of(Layer::Breaking) > Layer::Breaking.voices());
+        assert_eq!(of(Layer::Edge), 6 + 2);
+        let loudest = peak(&heard);
         assert!(0.1 < loudest && loudest < 1.0, "{loudest}");
     }
 
@@ -596,6 +709,14 @@ mod tests {
         assert!((fell_j(&studio) / rest_j - 1.0).abs() < 1e-3);
         assert!(studio.app.world().get_entity(of).is_err());
 
+        // All but the singles is heard for as long as it comes down.
+        let mut studio = Studio::hearing(|clips| &mut clips.earth_falls, 1.0);
+        studio.app.world_mut().run_system_once(fit).unwrap();
+        scattered(studio.app.world_mut());
+        let mut hears = |seconds| peak(&moves(&mut studio, seconds, |_| {}));
+        assert_eq!(hears(0.1), 0.0);
+        assert!(hears(0.5) > 0.0);
+
         // A clod that lands a tenth of a second of sound away half a second from now.
         let mut studio = Studio::hearing(|clips| &mut clips.shell_clod, 0.2);
         let clod = Lump {
@@ -610,33 +731,33 @@ mod tests {
         assert!(peak(&studio.roll(0.1)) > 0.0);
     }
 
-    /// WHAT A SHELL CHIPS OFF IS HEARD AS THE MATTER IT IS OF, for every one the game ships.
-    /// Mutant: a substance that gives chips and has no sound of its own.
+    /// WHAT A SHELL CHIPS OFF IS HEARD AS THE MATTER IT IS OF, for every one the game ships, and of two that
+    /// land together the harder. Mutants: one sound for all matter; chips that all sound.
     #[test]
     fn a_chip_sounds_as_what_it_is_off() {
         let substances = SubstanceRegistry::shipped_static();
-        let mut chipped = 0;
-        for name in substances.keys() {
-            let substance = substances.get(name).unwrap();
-            let feedback = substance.hard().map(|hard| hard.feedback);
-            let Some(feedback) = feedback.filter(|face| face.thrown.chips().is_some()) else {
-                continue; // It gives none.
-            };
-            chipped += 1;
-            let (stuff, kg_m3) = matter(feedback).unwrap_or_else(|| panic!("{name}"));
+        let chipped: Vec<_> = (substances.keys().into_iter())
+            .filter_map(|name| {
+                let feedback = substances.get(name).unwrap().hard()?.feedback;
+                feedback.thrown.chips().map(|_| (name, feedback))
+            })
+            .collect();
+        for &(name, feedback) in &chipped {
+            let (stuff, _) = matter(feedback);
             assert_eq!(stuff, mix().breaking.stuff.0[name].0, "{name}");
-            // Fixture: two that land together, and hard enough to be heard.
-            let lump = |at| Lump {
-                after_s: 0.05,
-                at,
-                mps: 10.0,
-                m3: 0.5 / kg_m3,
-            };
-            let lumps = vec![lump(Vec3::X * 5.0), lump(Vec3::X * 6.0)];
-            let off = Some(feedback);
-            let act = |world: &mut World| world.trigger(Scattered { off, lumps });
-            assert_eq!(played(Studio::new(0), 0.15, act).len(), 1, "{name}");
         }
-        assert!(chipped > 0);
+        let off = Some(chipped[0].1);
+        // Fixture: hard enough to be heard, whatever it is of.
+        let lump = |at, mps| Lump {
+            after_s: 0.05,
+            at,
+            mps,
+            m3: 1e-3,
+        };
+        let lumps = vec![lump(Vec3::X * 5.0, 10.0), lump(Vec3::X * 6.0, 20.0)];
+        let act = |world: &mut World| world.trigger(Scattered { off, lumps });
+        let played = played(Studio::new(0), 0.15, act);
+        let places: Vec<Vec3> = played.iter().map(|one| one.at).collect();
+        assert_eq!(places, [Vec3::X * 6.0]);
     }
 }

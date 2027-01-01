@@ -52,7 +52,7 @@ macro_rules! layers {
             /// Resolution: how many of it sound at once, a bound on what a frame of sound costs. Past
             /// it the one that has played longest gives way ([`starting_at`]), by then a tail under
             /// all the others.
-            const fn voices(self) -> usize {
+            pub(super) const fn voices(self) -> usize {
                 match self {
                     $(Self::$layer => $voices,)+
                 }

@@ -115,6 +115,15 @@ impl Player<'_, '_> {
         *self.view == SightMode::Gunner && self.tank.contains(tank)
     }
 
+    /// They hear from inside the tank whose steel was struck `at` a place. A face does not say whose it is:
+    /// what is near enough to be theirs is taken for it.
+    pub(super) fn sits_behind(&self, at: Vec3) -> bool {
+        let reaches = |(_, kind, stands): (Entity, &Kind, &GlobalTransform)| {
+            stands.translation().distance(at) < kind.body().contact_radius()
+        };
+        *self.view == SightMode::Gunner && self.tank.iter().any(reaches)
+    }
+
     /// What a peak that arrives at their ears has lost to the steel around them.
     pub(super) fn hull_db(&self) -> f32 {
         match *self.view {

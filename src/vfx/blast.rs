@@ -802,11 +802,7 @@ fn burst(
     }
     let look = &look().flash;
     let size = size_of(burst.blast_j);
-    // Its middle stands clear of the face it burst on, and of the ground; one in the air is where it is.
-    let off = (burst.face.as_ref()).map_or(Vec3::ZERO, |face| *outward(face));
-    let at = burst.position + off * look.height_m * size;
-    let least = blaster.ground(burst.position.xz()) + look.height_m * size;
-    let at = at.with_y(at.y.max(least));
+    let at = middle(&burst, blaster.ground(burst.position.xz()));
     let glow = Bit {
         start: at,
         size: look.glow_m * size,
@@ -831,6 +827,15 @@ fn burst(
     });
     let bits = std::iter::once(glow).chain(splinters).collect();
     blaster.flash(at, bits, Flash::of_burst(at, size, 1.0), &mut commands);
+}
+
+/// The middle of its flash, and where it is heard from: clear of the face it burst on and of the ground,
+/// whose shown height there is `ground_m`. One in the air is where it is.
+pub(crate) fn middle(burst: &ShellBurst, ground_m: f32) -> Vec3 {
+    let clear_m = look().flash.height_m * size_of(burst.blast_j);
+    let off = (burst.face.as_ref()).map_or(Vec3::ZERO, |face| *outward(face));
+    let at = burst.position + off * clear_m;
+    at.with_y(at.y.max(ground_m + clear_m))
 }
 
 /// The size of what `push_j` throws or lights.
@@ -924,7 +929,7 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::terrain_grid::FIXTURE_EXTENT;
     use crate::view::PlayerView;
@@ -994,6 +999,34 @@ mod tests {
             .filter(|blast| matches!(blast.kind, Kind::Jets { .. }))
             .flat_map(|blast| blast.bits.clone())
             .collect()
+    }
+
+    #[derive(Resource, Default)]
+    struct Told(Vec<Scattered>);
+
+    /// Keeps what is told of as torn off.
+    fn listen(app: &mut App) {
+        app.init_resource::<Told>().add_observer(
+            |mut told: On<Scattered>, mut all: ResMut<Told>| {
+                let Scattered { off, lumps } = &mut *told;
+                let (off, lumps) = (*off, std::mem::take(lumps));
+                all.0.push(Scattered { off, lumps });
+            },
+        );
+    }
+
+    /// The earth that a shell throws up as it bursts at `at` on level ground with `blast_j`, as it is told
+    /// of.
+    #[cfg(feature = "audio")]
+    pub(crate) fn thrown_up(at: Vec3, blast_j: f32, seed: u64) -> Scattered {
+        let mut app = battlefield();
+        listen(&mut app);
+        app.insert_resource(ViewRng::seeded(seed));
+        throw(&mut app, contact(Vec3::NEG_Y * 800.0, 3.0e6, blast_j));
+        let mut told = app.world_mut().resource_mut::<Told>();
+        let mut thrown = told.0.pop().expect("level ground gives up its earth");
+        (thrown.lumps.iter_mut()).for_each(|lump| lump.at += at);
+        thrown
     }
 
     /// FIXTURE DATA: a shell of 1.5 MJ bursts at `height` on a face of this `feedback`.
@@ -1149,16 +1182,8 @@ mod tests {
     /// told of as the matter of a wall.
     #[test]
     fn what_a_burst_tears_off_is_told_as_it_lands() {
-        #[derive(Resource, Default)]
-        struct Told(Vec<Scattered>);
         let mut app = battlefield();
-        app.init_resource::<Told>().add_observer(
-            |mut told: On<Scattered>, mut all: ResMut<Told>| {
-                let Scattered { off, lumps } = &mut *told;
-                let (off, lumps) = (*off, std::mem::take(lumps));
-                all.0.push(Scattered { off, lumps });
-            },
-        );
+        listen(&mut app);
         throw(&mut app, contact(Vec3::NEG_Y * 800.0, 3.0e6, 0.0));
         burst_on(&mut app, 5.0, Vec3::X, SurfaceFeedback::fixture());
         assert!(app.world().resource::<Told>().0.is_empty());
