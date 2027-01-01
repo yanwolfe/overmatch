@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::asset::UntypedAssetLoadFailedEvent;
-use bevy::prelude::{MessageReader, Res};
+use bevy::prelude::{AssetServer, GltfAssetLabel, Handle, MessageReader, Res, StandardMaterial};
 
 /// The checkout arm requires a Git marker before its assets can be used. A player's folder
 /// can imitate Cargo's path shape; that ambiguity must refuse startup, never select another tree.
@@ -188,7 +188,7 @@ impl PresentationLoads {
     /// Whether all of it has loaded. THE ONE READINESS PREDICATE: the offline game, the net client
     /// and the server all gate play on it, the server with nothing to wait for. A load that failed
     /// stops the game here ([`required_loaded`]).
-    pub(crate) fn loaded(&self, server: &bevy::asset::AssetServer) -> bool {
+    pub(crate) fn loaded(&self, server: &AssetServer) -> bool {
         (self.0.iter()).all(|(path, load)| required_loaded(server, path, load.id()))
     }
 }
@@ -211,7 +211,7 @@ pub(crate) fn report_failed_load(
 /// not one still in flight: read as "not yet" it holds its waiter for the rest of the session with
 /// no error, so it panics in every build, naming the asset (ADR-0011).
 pub(crate) fn required_loaded(
-    server: &bevy::asset::AssetServer,
+    server: &AssetServer,
     path: &str,
     asset: impl Into<bevy::asset::UntypedAssetId>,
 ) -> bool {
@@ -224,6 +224,17 @@ pub(crate) fn required_loaded(
              game has no default to fall back to"
         ),
     }
+}
+
+/// The material of `glb`, a model that has one, unscaled: bevy_pbr's glTF handler adds each glTF material's
+/// `StandardMaterial` under `<label>/std` and gives a mesh of that material that handle
+/// (`bevy_pbr-0.20.1/src/gltf.rs`, `on_material`).
+pub(crate) fn lone_material(server: &AssetServer, glb: &str) -> Handle<StandardMaterial> {
+    let label = GltfAssetLabel::Material {
+        index: 0,
+        is_scale_inverted: false,
+    };
+    server.load(format!("{glb}#{label}/std"))
 }
 
 /// The text of a shipped file that play cannot do without: one that cannot be read panics, naming the file,

@@ -1,12 +1,15 @@
 //! What lies inside a tank: `<tank>.inside.glb`, which only this viewer draws, and `<tank>.inside.ron`,
-//! which says what of the tank's own model it draws better and which shell lies where.
+//! which says what of the tank's own model it draws better and which shell lies where. A shell, in a rack or in
+//! the gun, is drawn as its round's own model ([`BodyModel::rack`]).
 //!
 //! Both are held against the tank as the game starts ([`Inside::read`]). The drawing itself is asked for as
-//! the player first opens the tank, read off the main thread and let go with the last tank on view; until it
-//! is there an opened tank is empty. Its nodes hang from the tank's own by name, so what a joint carries
-//! inside moves with what it carries outside, and its meshes are one for each part, joint and material.
+//! the player first opens the tank, and with it the models of the shells it carries; they are read off the main
+//! thread and let go with the last tank on view, and until they are there an opened tank is empty. Its nodes hang
+//! from the tank's own by name, so what a joint carries inside moves with what it carries outside, and its meshes
+//! are one for each part, joint and material.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::gltf::{Gltf, GltfMaterial, GltfMaterialName, GltfMesh, GltfNode};
 use bevy::mesh::PrimitiveTopology;
@@ -17,16 +20,17 @@ use serde::Deserialize;
 
 use super::damage::{Block, Models};
 use super::landing::Landing;
-use super::moving::{Moving, MovingFile};
+use super::moving::{InGun, Moving, MovingFile};
 use super::stowage::{self, Place, Run};
 use super::{Carried, Drawn, Landed, Opening, Thing, Viewed, When, look, spots};
-use crate::assets::{require_file, required_loaded};
+use crate::assets::{lone_material, require_file, required_loaded};
 use crate::battle_mode::Lineup;
 use crate::geometry_lod::certificate::TrioMember;
 use crate::kind::livery::WornPaint;
 use crate::kind::words::{Layer, Spot};
 use crate::kind::{Kind, folder_file};
 use crate::render_policy::VisualScope;
+use crate::rounds::{BodyModel, RoundRegistry};
 use crate::spec::{Feed, ShellPlace};
 use crate::tank::proxy_of;
 use crate::track::link_view::view_document;
@@ -38,7 +42,7 @@ pub(super) struct Stowed;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(Startup, read)
-        .add_observer(show_specimen)
+        .add_observer(show_specimens)
         .add_observer(make_room)
         .add_systems(
             SpawnScene,
@@ -69,6 +73,9 @@ pub(super) struct Inside {
     replaced: BTreeSet<String>,
     /// By the sheet's numbers.
     places: Vec<Place>,
+    /// How far behind its muzzle the base of the shell in the gun stands; `None` for a gun without a breech
+    /// block to rest it against.
+    seat: Option<f32>,
     pub(super) moving: Moving,
 }
 
@@ -78,7 +85,57 @@ pub(super) struct Insides {
     of: HashMap<String, Inside>,
     /// The tank last on view.
     tank: Option<String>,
-    drawing: Option<Handle<Gltf>>,
+    loads: Option<Loads>,
+}
+
+/// What an opened tank is drawn from.
+struct Loads {
+    drawing: Handle<Gltf>,
+    shells: Vec<Shell>,
+}
+
+/// A kind of shell as its round's own model draws it, by its place in the sheet's stowage.
+type Shell = (Mesh3d, MeshMaterial3d<StandardMaterial>);
+
+impl Loads {
+    fn ask(server: &AssetServer, drawing: &str, kind: &Kind) -> Self {
+        let mesh = GltfAssetLabel::Primitive {
+            mesh: 0,
+            primitive: 0,
+        };
+        let shell = |model: &BodyModel| {
+            (
+                Mesh3d(server.load(mesh.from_asset(model.rack))),
+                MeshMaterial3d(lone_material(server, model.rack)),
+            )
+        };
+        Self {
+            drawing: server.load(drawing.to_owned()),
+            shells: shells(kind).map(shell).collect(),
+        }
+    }
+
+    fn are_there(&self, server: &AssetServer) -> bool {
+        let shells = (self.shells.iter())
+            .flat_map(|(mesh, material)| [mesh.id().untyped(), material.id().untyped()]);
+        std::iter::once(self.drawing.id().untyped())
+            .chain(shells)
+            .all(|asset| {
+                let path = server
+                    .get_path(asset)
+                    .expect("each was asked for by its path");
+                required_loaded(server, &path.to_string(), asset)
+            })
+    }
+}
+
+/// The models of the shells `kind` carries, in the sheet's order.
+fn shells(kind: &Kind) -> impl Iterator<Item = &'static BodyModel> {
+    (kind.sheet().main_gun().stowage().iter()).map(|stowed| {
+        (RoundRegistry::shipped().body_model(&stowed.round))
+            .expect("the sheet's gate resolves every stowed round")
+            .expect("the gun registry refuses a tank gun's round without a body")
+    })
 }
 
 impl Insides {
@@ -91,7 +148,7 @@ impl Insides {
         let another = self.tank.as_ref() != Some(&kind.id().tank);
         if another {
             self.tank = Some(kind.id().tank.clone());
-            self.drawing = None;
+            self.loads = None;
         }
         another
     }
@@ -102,7 +159,7 @@ fn read(lineup: Res<Lineup>, mut commands: Commands) {
     commands.insert_resource(Insides {
         of: lineup.tanks().map(of).collect(),
         tank: None,
-        drawing: None,
+        loads: None,
     });
 }
 
@@ -147,7 +204,44 @@ fn astray<'a>(model: &gltf::Document, inside: &'a gltf::Document) -> Option<&'a 
     (places(inside).into_iter()).find_map(|node| (!at_one_place(&node)).then_some(node.0))
 }
 
-/// Whether the warm-up has drawn what `primitive` is drawn with ([`show_specimen`]).
+/// How far behind the muzzle of `kind`'s gun the front of its shut breech block stands, as `drawing` has it.
+fn seat(
+    kind: &Kind,
+    model: &gltf::Document,
+    drawing: &gltf::Document,
+) -> Result<Option<f32>, String> {
+    let gun = kind.sheet().main_gun();
+    let Some(block) = gun.block() else {
+        return Ok(None);
+    };
+    let to_muzzle = places(model)[&*gun.muzzle].inverse();
+    let stands = places(drawing);
+    let is_block = |node: &gltf::Node| node.name() == Some(&*block.node);
+    let mut open: Vec<_> = drawing.nodes().filter(is_block).collect();
+    let mut front = f32::INFINITY;
+    while let Some(node) = open.pop() {
+        open.extend(node.children());
+        let place = to_muzzle * stands[node.name().unwrap_or_default()];
+        for piece in node.mesh().iter().flat_map(|mesh| mesh.primitives()) {
+            let bounds = piece.bounding_box();
+            for corner in 0..8_usize {
+                let end = |axis: usize| [bounds.min, bounds.max][corner >> axis & 1][axis];
+                let corner = Vec3::from_array(std::array::from_fn(end));
+                front = front.min(place.transform_point3(corner).z);
+            }
+        }
+    }
+    if front.is_finite() {
+        Ok(Some(front))
+    } else {
+        Err(format!(
+            "the drawing has nothing of the breech block {:?}",
+            block.node
+        ))
+    }
+}
+
+/// Whether the warm-up has drawn what `primitive` is drawn with ([`show_specimens`]).
 fn is_warmed(primitive: &gltf::Primitive) -> bool {
     use gltf::Semantic::{Colors, Normals, Positions};
     let attributes: Vec<_> = primitive
@@ -205,7 +299,7 @@ impl Inside {
         if !names.contains(COAT) {
             refuse(format!("{glb} has no material {COAT:?}"));
         }
-        let mut told = HashSet::new();
+        let (mut told, mut stowed) = (HashSet::new(), HashSet::new());
         let rows = &look::get().panel.layers;
         for kind in years {
             let (year, sheet, spots) = (kind.id().year, kind.sheet(), spots(kind));
@@ -228,16 +322,38 @@ impl Inside {
             if let Some(node) = wordless {
                 refuse(format!("{node:?} is drawn, and has no words in {year}"));
             }
-            if let Some(shell) =
-                (sheet.main_gun().stowage().iter()).find(|stowed| !inside.contains(&*stowed.round))
-            {
-                refuse(format!("{glb} draws no shell {:?}", shell.round));
+            for (model, shell) in shells(kind).zip(sheet.main_gun().stowage()) {
+                let document = view_document(model.rack);
+                let pieces = document.meshes().map(|mesh| mesh.primitives().len());
+                let is_moved = |place| place != Mat4::IDENTITY;
+                if pieces.sum::<usize>() != 1 || places(&document).into_values().any(is_moved) {
+                    refuse(format!(
+                        "{}: a shell is one mesh in one material, unmoved",
+                        model.rack
+                    ));
+                }
+                if !spots.contains_key(&*shell.round) {
+                    refuse(format!(
+                        "{:?} is stowed, and has no words in {year}",
+                        shell.round
+                    ));
+                }
+                stowed.insert(&*shell.round);
             }
+        }
+        if let Some(shell) = inside.intersection(&stowed).next() {
+            refuse(format!(
+                "{glb} draws the shell {shell:?}, which has a model of its own"
+            ));
         }
         if let Some(node) = inside.iter().find(|&&node| !told.contains(node)) {
             refuse(format!("{glb} draws {node:?}, which has no words"));
         }
-        let is_drawn = |node: &&String| outside.contains(&***node) || inside.contains(&***node);
+        let is_drawn = |node: &&String| {
+            [&outside, &inside, &stowed]
+                .iter()
+                .any(|of| of.contains(&***node))
+        };
         if let Some(node) = told.iter().find(|node| !is_drawn(node)) {
             refuse(format!("{node:?} has words, and neither model draws it"));
         }
@@ -255,12 +371,14 @@ impl Inside {
                 "the sheet's racks are on {node:?}, which the tank's model has not"
             ));
         }
+        let seat = seat(&years[0], &model, &document).unwrap_or_else(|fault| refuse(fault));
         let moving =
             Moving::read(written.moving, &model, &document).unwrap_or_else(|fault| refuse(fault));
         Self {
             glb,
             replaced: written.replaced,
             places,
+            seat,
             moving,
         }
     }
@@ -274,7 +392,7 @@ fn racks(kind: &Kind) -> &[ShellPlace] {
 /// With no tank on view its drawing is let go, and the next one opens whole.
 fn let_go(mut insides: ResMut<Insides>) {
     if insides.tank.is_some() {
-        (insides.tank, insides.drawing) = (None, None);
+        (insides.tank, insides.loads) = (None, None);
     }
 }
 
@@ -289,15 +407,19 @@ const COAT: &str = "Inside_Coat";
 /// On the root whose inside hangs in it.
 #[derive(Component)]
 pub(super) struct Hung {
-    /// Each kind of shell, by its place in the sheet's stowage.
-    shells: Vec<Vec<Dressed>>,
+    shells: Vec<Shell>,
     /// What [`COAT`] is drawn in.
     coat: Handle<StandardMaterial>,
 }
 
-/// Where a shell can lie, from its base along X: which of [`Inside`]'s places it is.
+/// Where a shell can lie, from its base along X.
 #[derive(Component)]
-struct Room(usize);
+enum Room {
+    /// The one of this number of [`Inside`]'s places.
+    Rack(usize),
+    /// Loaded.
+    Gun,
+}
 
 /// On a [`Room`] a shell lies in.
 #[derive(Component, PartialEq, Clone, Copy)]
@@ -307,7 +429,7 @@ struct Holds {
     is_drawn: bool,
 }
 
-/// The kind of shell the entity a [`Thing`] names holds, and the group it lies in.
+/// The kind of shell the entity a [`Thing`] names holds, and where it lies.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Racks<'w, 's> {
     insides: Res<'w, Insides>,
@@ -315,17 +437,24 @@ pub(super) struct Racks<'w, 's> {
 }
 
 impl Racks<'_, '_> {
-    /// The kind of the shell in `place` and the group it lies in, each by its place in the sheet's list.
-    pub(super) fn shell(&self, kind: &Kind, place: Entity) -> Option<(usize, usize)> {
+    /// The kind of the shell in `place` and the group it lies in, each by its place in the sheet's list; no
+    /// group for the one in the gun.
+    pub(super) fn shell(&self, kind: &Kind, place: Entity) -> Option<(usize, Option<usize>)> {
         let (room, holds) = self.rooms.get(place).ok()?;
-        Some((holds.kind, self.insides.of(kind).places[room.0].group))
+        Some((holds.kind, self.group(kind, room)))
+    }
+
+    fn group(&self, kind: &Kind, room: &Room) -> Option<usize> {
+        match room {
+            Room::Rack(nth) => Some(self.insides.of(kind).places[*nth].group),
+            Room::Gun => None,
+        }
     }
 
     /// How many shells lie in `group`.
     pub(super) fn lying(&self, kind: &Kind, group: usize) -> usize {
-        let places = &self.insides.of(kind).places;
         (self.rooms.iter())
-            .filter(|(room, _)| places[room.0].group == group)
+            .filter(|(room, _)| self.group(kind, room) == Some(group))
             .count()
     }
 }
@@ -348,6 +477,7 @@ fn make_room(
     ready: On<WorldInstanceReady>,
     landing: Landing,
     tanks: Query<&Kind, With<Viewed>>,
+    insides: Res<Insides>,
     mut commands: Commands,
 ) {
     let Ok(kind) = tanks.get(ready.entity) else {
@@ -356,7 +486,19 @@ fn make_room(
     let nodes = landing.nodes(ready.instance_id);
     for (nth, place) in racks(kind).iter().enumerate() {
         let carrier = ChildOf(nodes[&*place.on]);
-        commands.spawn((Room(nth), place.stands, Visibility::default(), carrier));
+        commands.spawn((
+            Room::Rack(nth),
+            place.stands,
+            Visibility::default(),
+            carrier,
+        ));
+    }
+    if let Some(behind) = insides.of(kind).seat {
+        // A muzzle looks along -Z.
+        let seat = Transform::from_xyz(0.0, 0.0, behind);
+        let seat = InGun(seat.with_rotation(Quat::from_rotation_y(FRAC_PI_2)));
+        let carrier = ChildOf(nodes[&*kind.sheet().main_gun().muzzle]);
+        commands.spawn((Room::Gun, seat, Visibility::default(), carrier));
     }
 }
 
@@ -372,21 +514,20 @@ fn hang(
     mut commands: Commands,
 ) {
     for (root, kind) in &tanks {
-        if insides.drawing.is_none() && !opening.is_open() {
-            continue;
+        if insides.loads.is_none() {
+            if !opening.is_open() {
+                continue;
+            }
+            insides.loads = Some(Loads::ask(&drawing.server, &insides.of(kind).glb, kind));
         }
-        let glb = insides.of(kind).glb.clone();
-        let handle = (insides
-            .drawing
-            .get_or_insert_with(|| drawing.server.load(&glb)))
-        .clone();
-        if !required_loaded(&drawing.server, &glb, &handle) {
+        let loads = insides.loads.as_ref().expect("asked for above");
+        if !loads.are_there(&drawing.server) {
             continue;
         }
         let joints = (children.iter_descendants(root))
             .filter_map(|node| Some((joints.get(node).ok()?.to_string(), node)))
             .collect();
-        let glb = drawing.glbs.get(&handle).expect(LOADED);
+        let glb = drawing.glbs.get(&loads.drawing).expect(LOADED);
         let mut graft = Graft {
             joints,
             spots: spots(kind),
@@ -400,26 +541,19 @@ fn hang(
                 .map(|(name, material)| (material.id(), name.trim_start_matches("Inside_")))
                 .collect(),
         };
-        let stowage = kind.sheet().main_gun().stowage();
-        let shells: Vec<_> = (stowage.iter())
-            .map(|stowed| {
-                let node = &glb.named_nodes[&*stowed.round];
-                let node = graft.nodes.get(node).expect(LOADED);
-                graft.dressed(node)
-            })
-            .collect();
         let below: HashSet<AssetId<GltfNode>> = (glb.nodes.iter())
             .flat_map(|node| &graft.nodes.get(node).expect(LOADED).children)
             .map(Handle::id)
             .collect();
         for node in glb.nodes.iter().filter(|node| !below.contains(&node.id())) {
             let node = graft.nodes.get(node).expect(LOADED);
-            if !stowage.iter().any(|stowed| stowed.round == node.name) {
-                graft.hang(node, root, &mut commands);
-            }
+            graft.hang(node, root, &mut commands);
         }
-        let coat = graft.worn(&glb.named_materials[COAT]);
-        commands.entity(root).insert(Hung { shells, coat });
+        let hung = Hung {
+            shells: loads.shells.clone(),
+            coat: graft.worn(&glb.named_materials[COAT]),
+        };
+        commands.entity(root).insert(hung);
     }
 }
 
@@ -480,7 +614,8 @@ impl Graft<'_> {
                 return;
             };
             for dressed in self.dressed(node) {
-                commands.spawn(lying(dressed, Thing::from(spot.clone()), entity));
+                let of = Thing::from(spot.clone());
+                commands.spawn((dressed, under(entity, of, When::Opened)));
             }
         }
         for child in &node.children {
@@ -516,19 +651,10 @@ impl Graft<'_> {
     }
 }
 
-/// A mesh of the inside under `parent`, out of sight until `super::show` comes to it.
-fn lying(dressed: Dressed, of: Thing, parent: Entity) -> impl Bundle {
-    (dressed, under(parent, of, When::Opened))
-}
-
+/// What a mesh under `parent` has beside it, out of sight until `super::show` comes to it.
 fn under(parent: Entity, of: Thing, when: When) -> impl Bundle {
     let of = Some(of);
-    (
-        Drawn { of, when },
-        Transform::IDENTITY,
-        Visibility::Hidden,
-        ChildOf(parent),
-    )
+    (Drawn { of, when }, Visibility::Hidden, ChildOf(parent))
 }
 
 /// The shells aboard have changed, or the drawing they are drawn from has come.
@@ -546,7 +672,11 @@ fn stow(
         let (spots, stowage) = (spots(kind), kind.sheet().main_gun().stowage());
         for (place, room, holds) in &rooms {
             let is_drawn = hung.is_some();
-            let holding = lies[room.0].map(|kind| Holds { kind, is_drawn });
+            let lies = match *room {
+                Room::Rack(nth) => lies[nth],
+                Room::Gun => carried.0.chambered().map(usize::from),
+            };
+            let holding = lies.map(|kind| Holds { kind, is_drawn });
             if holds.copied() == holding {
                 continue;
             }
@@ -560,19 +690,28 @@ fn stow(
                 shell: Some(place),
                 ..Thing::from(spots[&*stowage[holding.kind].round].clone())
             };
-            let met = under(place, of.clone(), When::Met(Block::Shell));
-            commands.spawn((models.body(kind, room.0), met));
-            for dressed in hung.iter().flat_map(|hung| &hung.shells[holding.kind]) {
-                commands.spawn(lying(dressed.clone(), of.clone(), place));
+            let mut turned = 0.0;
+            if let Room::Rack(nth) = *room {
+                let met = under(place, of.clone(), When::Met(Block::Shell));
+                commands.spawn((models.body(kind, nth), met));
+                turned = look::get().racks.turned_degrees.0 * nth as f32;
+            }
+            if let Some(hung) = hung {
+                commands.spawn((
+                    hung.shells[holding.kind].clone(),
+                    under(place, of, When::Opened),
+                    Transform::from_rotation(Quat::from_rotation_x(turned.to_radians())),
+                ));
             }
         }
     }
 }
 
-/// The specimen for the warm-up, of the one layout and the one kind of material every drawing of an inside
-/// has, so that none is loaded for it.
-fn show_specimen(
+/// The specimens for the warm-up: one of the one layout and the one kind of material every drawing of an inside
+/// has, so that none is loaded for it, and the rounds as they fly, whose other models are laid out and dressed alike.
+fn show_specimens(
     add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
@@ -584,6 +723,9 @@ fn show_specimen(
         &meshes.add(layout()),
         &materials.add(StandardMaterial::default()),
     );
+    for round in glbs.rounds(&meshes) {
+        warm_up::show(&mut commands, group, &round.mesh, &round.material);
+    }
 }
 
 /// One triangle as a drawing of an inside lays its vertices out.

@@ -258,7 +258,7 @@ fn light(
     }
 }
 
-/// The glow over each layout of a tank's meshes, of its inside's and of its belts.
+/// The glow over each layout of a tank's meshes, of its inside's, of its shells' and of its belts.
 fn show_specimens(
     add: On<Add<warm_up::Rig>>,
     glbs: warm_up::Glbs,
@@ -272,7 +272,9 @@ fn show_specimens(
     let inside = meshes.add(super::inside::layout());
     let cut = super::section::layouts(&glbs, &mut meshes);
     let whole = glbs.tank_layouts(&meshes);
-    for mesh in whole.iter().chain([&inside]).chain(&cut) {
+    let shells = glbs.rounds(&meshes).into_iter().map(|round| round.mesh);
+    let shells: Vec<_> = shells.collect();
+    for mesh in whole.iter().chain([&inside]).chain(&shells).chain(&cut) {
         warm_up::show(&mut commands, group, mesh, &glow.handles[0]);
     }
     for (shoe, finish) in glbs.shoes(&meshes) {
@@ -346,10 +348,12 @@ fn name(
         (Some((shell, group)), Feed::Shells { stowage, racks, .. }) => {
             let name = (RoundRegistry::shipped().name(&stowage[shell].round))
                 .expect("the sheet's gate resolves every stowed round");
-            let line = if *view == View::Damage {
-                damage.shell(racks, group, shells.lying(kind, group))
-            } else {
-                format!("Load time {:.1} s", racks.groups()[group].load.secs())
+            let line = match group {
+                None => "Loaded".to_owned(),
+                Some(group) if *view == View::Damage => {
+                    damage.shell(racks, group, shells.lying(kind, group))
+                }
+                Some(group) => format!("Load time {:.1} s", racks.groups()[group].load.secs()),
             };
             (name, Some(line))
         }

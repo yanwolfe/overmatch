@@ -133,6 +133,8 @@ pub(crate) struct BodyModel {
     pub(crate) name: &'static str,
     /// The glb of the projectile.
     pub(crate) flight: &'static str,
+    /// The glb of the whole round, its case's base at the origin and its nose along +X: one mesh in one material.
+    pub(crate) rack: &'static str,
     pub(crate) diameter_m: f32,
     pub(crate) length_m: f32,
 }
@@ -148,6 +150,7 @@ struct BodyModelFile {
 struct ModelFiles {
     name: &'static str,
     flight: &'static str,
+    rack: &'static str,
     text: &'static str,
 }
 
@@ -156,6 +159,7 @@ macro_rules! models {
         &[$(ModelFiles {
             name: $name,
             flight: concat!($name, ".flight.glb"),
+            rack: concat!($name, ".rack.glb"),
             text: include_str!(concat!("../../assets/", $name, ".model.ron")),
         }),*]
     };
@@ -190,6 +194,7 @@ impl BodyModel {
         Ok(Self {
             name: files.name,
             flight: files.flight,
+            rack: files.rack,
             diameter_m: number("diameter_m", file.diameter_m.0, true)?,
             length_m: number("length_m", file.length_m.0, true)?,
         })
@@ -212,6 +217,7 @@ impl BodyModel {
         Self {
             name,
             flight: name,
+            rack: name,
             diameter_m,
             length_m,
         }

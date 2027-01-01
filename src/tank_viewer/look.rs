@@ -39,6 +39,7 @@ pub(super) struct ViewerLook {
     pub(super) section: SectionLook,
     pub(super) damage: DamageLook,
     pub(super) moving: MovingLook,
+    pub(super) racks: RacksLook,
     pub(super) card: CardLook,
 }
 
@@ -153,6 +154,15 @@ pub(super) struct MovingLook {
     pub(super) hatches_per_s: Sourced<Positive>,
     pub(super) breech_per_s: Sourced<Positive>,
     pub(super) engine_turns_per_s: Sourced<Positive>,
+    pub(super) shell_from_m: Sourced<Positive>,
+    pub(super) shell_tipped_degrees: Sourced<f32>,
+    pub(super) shell_in_share: Sourced<Share>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RacksLook {
+    pub(super) turned_degrees: Sourced<f32>,
 }
 
 #[derive(Deserialize)]
