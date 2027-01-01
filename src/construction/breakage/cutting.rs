@@ -1,0 +1,525 @@
+//! The openings a tick's deposits cut in one owner, about the game's environment destruction (game
+//! state only): which wall a push met, how thick it stands there and what lies behind it, asked of
+//! the opening law ([`opening`]), and what each chunk loses to the solid it answers
+//! ([`super::super::hole`]).
+//!
+//! - **A round's way** ([`Way`]) bores a channel as wide as what the line crushed over the matter it
+//!   crossed, and its push may throw out the back. What a round leaves at the face alone (a skid, a
+//!   carrier it sheds) crushes a pit as deep as wide (ASSUMED) along its push ([`Pit`]).
+//! - **A burst** ([`Burst`]) pushes each plane face it sees with the blast and the casing that stop on
+//!   it, about the middle of the push that reaches the back. One inside a wall pushes its own cavity
+//!   apart, toward the nearest free face and the one behind it.
+//! - **The back** ([`back`]) is the first face along the push that no touching chunk covers. Other
+//!   matter there, or the ground, takes the push instead: nothing leaves into it.
+//! - **The pool** of every chunk of that wall gives what the solid takes of it that no earlier hole
+//!   took; what leaves takes its push off the loads in the opening.
+//!
+//! SIMPLIFIED: an earlier hole thins no wall for a later push, a round whose way through a wall falls
+//! into two ticks opens it by its last part alone, and the weight on the beds is the untouched
+//! building's. ASSUMED: the air takes no time from the burst to the wall and nothing slows a fragment
+//! on its way; in a wall's width both are under what the push needs to reach the back.
+
+use std::collections::BTreeSet;
+use std::f32::consts::PI;
+use std::ops::Range;
+
+use bevy::prelude::*;
+
+use super::super::ConstructionKind;
+use super::super::fracture::opening::{self, Arrival, Opening, Stroke, Wall};
+use super::super::fracture::{self, Load, Material, RayHit, Side, State, Structure, full_pool};
+use super::super::hole::{Cut, Hole, Solid};
+use super::{FieldStop, HOLES_PER_CHUNK, Live, STOP_TOLERANCE_M, Taken};
+
+/// Resolution: how far apart two faces, or the ends of two stretches of a round's way, still lie on
+/// one place, m: the stop tolerance of a field's ray.
+const SAME_PLACE_M: f32 = STOP_TOLERANCE_M;
+/// Resolution: unit directions at a cosine past this are one: 0.8°, over what a round's way bends
+/// inside one wall.
+const SAME_WAY_COS: f32 = 0.9999;
+/// Resolution: how far past a face the chunk behind it is looked for, m: over the gap a freed chunk's
+/// joint faces stand back by.
+pub(super) const BEHIND_M: f32 = 5e-3;
+/// Resolution: the share of a chunk under which what its holes leave is a crumb their sampled volume
+/// cannot tell from nothing.
+const CRUMB_SHARE: f32 = 0.02;
+
+/// A round's way through one volume of a wall, in the construction frame.
+pub(super) struct Way {
+    /// The chunk its axis meets first.
+    pub(super) chunk: usize,
+    pub(super) from: Vec3,
+    pub(super) to: Vec3,
+    /// The matter it crossed, the mean over its disc, m.
+    pub(super) chord: f32,
+    /// What the line spent, J, and lost along its way, N·s, over that matter.
+    pub(super) energy: f32,
+    pub(super) push: f32,
+}
+
+/// What a round left at the face alone: `energy` J with the push `blow`, N·s.
+pub(super) struct Pit {
+    pub(super) chunk: usize,
+    pub(super) at: Vec3,
+    pub(super) energy: f32,
+    pub(super) blow: Vec3,
+}
+
+/// One burst's stops on the owner, as places in its [`Taken::field`] and [`Taken::blast`].
+pub(super) struct Burst {
+    pub(super) at: Vec3,
+    pub(super) field: Range<usize>,
+    pub(super) blast: Range<usize>,
+}
+
+/// An opening, the chunks of its wall to take it out of from, and how much of it is crushed and not
+/// thrown, m³.
+struct Opened {
+    cut: Cut,
+    seeds: Vec<usize>,
+    crushed: f32,
+}
+
+/// What a tick's openings did to an owner: the holes its standing chunks keep, in the order they were
+/// cut, the chunks they wore and keep none in, and the chunks they emptied, both ascending.
+#[derive(Debug, Default)]
+pub(crate) struct Cuts {
+    pub(crate) holes: Vec<(usize, Hole)>,
+    pub(crate) worn: Vec<usize>,
+    pub(crate) dusted: Vec<usize>,
+}
+
+/// Cut what `taken` opens in `live`, of `kind`, whose chunks' beds the building's own weight presses
+/// by `beds`, Pa (`None` for a moving group, which carries nothing), and take what left off `loads`,
+/// the same deposits' loads.
+pub(super) fn cut(
+    kind: &ConstructionKind,
+    live: &mut Live,
+    beds: Option<&[f32]>,
+    taken: &Taken,
+    loads: &mut [Load],
+) -> Cuts {
+    let owner = Owner { kind, live, beds };
+    let opened: Vec<Opened> = (taken.pits.iter())
+        .filter_map(|pit| owner.pit(pit))
+        .chain(strokes(owner.live, &taken.ways).filter_map(|ways| owner.by_round(ways)))
+        .chain(
+            (taken.bursts.iter())
+                .flat_map(|burst| owner.by_burst(burst, &taken.field, &taken.blast)),
+        )
+        // One that rounds to nothing takes nothing.
+        .filter(|opened| opened.cut.hole(opened.cut.from).is_some())
+        .collect();
+    let mut cuts = Cuts::default();
+    for opened in &opened {
+        let solid = opened.cut.solid();
+        let Some(&seed) = opened.seeds.first() else {
+            continue; // No chunk is pushed within it.
+        };
+        let material = live.structure.chunks[seed].material;
+        let volume = take(kind, live, &material, opened, &solid, &mut cuts);
+        let mass = (volume - opened.crushed).max(0.0) * material.density;
+        thrown(loads, &solid, mass * opened.cut.speed);
+    }
+    cuts.worn.sort_unstable();
+    cuts.worn.dedup();
+    cuts.worn.retain(|&c| live.state.standing(c));
+    cuts.dusted.sort_unstable();
+    cuts
+}
+
+/// The chunks that touch chunk `c`.
+fn touching<'a>(
+    structure: &'a Structure,
+    state: &'a State,
+    c: usize,
+) -> impl Iterator<Item = usize> + 'a {
+    (state.incident(c).iter())
+        .filter(move |&&j| !state.separated[j] && state.live(&structure.joints[j]))
+        .filter_map(move |&j| structure.joints[j].across(c))
+}
+
+/// A wall's free back along a push.
+pub(super) struct Back {
+    pub(super) at: Vec3,
+    /// Outward.
+    pub(super) normal: Vec3,
+}
+
+/// Where the matter of chunk `c` that holds the line from `at` along unit `dir` ends in the open;
+/// `None` where the ground or other matter stands behind it, or the line misses the chunk.
+pub(super) fn back(
+    kind: &ConstructionKind,
+    live: &Live,
+    c: usize,
+    at: Vec3,
+    dir: Vec3,
+) -> Option<Back> {
+    let (structure, state) = (&*live.structure, &live.state);
+    let material = structure.chunks[c].material;
+    let mut crossed = vec![c];
+    loop {
+        let c = crossed[crossed.len() - 1];
+        if structure.buried(c) {
+            return None;
+        }
+        let block = structure.block(c, &kind.layout.blocks);
+        let (_, far) = block.span(at, dir)?;
+        let (_, normal) = block.entry_face(at + dir * (far + 1.0), -dir)?;
+        let leaves = at + dir * far;
+        let grounded = (state.incident(c).iter()).any(|&j| {
+            let joint = &structure.joints[j];
+            joint.b == Side::Ground
+                && !state.separated[j]
+                && joint.normal.dot(normal).abs() > SAME_WAY_COS
+                && normal.dot(joint.centroid - leaves).abs() < SAME_PLACE_M
+        });
+        if grounded {
+            return None;
+        }
+        let behind = leaves + dir * BEHIND_M;
+        let next = touching(structure, state, c).find(|&n| {
+            !crossed.contains(&n) && structure.block(n, &kind.layout.blocks).outside(behind) == 0.0
+        });
+        match next {
+            None => return Some(Back { at: leaves, normal }),
+            Some(n) if structure.chunks[n].material == material => crossed.push(n),
+            Some(_) => return None,
+        }
+    }
+}
+
+/// `ways`, in the order a round made them, each run of them that is one way through one wall.
+fn strokes<'a>(live: &'a Live, ways: &'a [Way]) -> impl Iterator<Item = &'a [Way]> {
+    ways.chunk_by(move |a, b| {
+        let (one, other) = (a.to - a.from, b.to - b.from);
+        let way = one.normalize();
+        // On from where it was, never a second round on the same line.
+        way.dot(other.normalize()) > SAME_WAY_COS
+            && (b.from - a.from).dot(way) > SAME_PLACE_M
+            && (b.from - a.to).dot(way) < SAME_PLACE_M
+            && (b.from - a.to).reject_from(one).length() < SAME_PLACE_M
+            && live.structure.chunks[a.chunk].material == live.structure.chunks[b.chunk].material
+    })
+}
+
+/// What the blast's `hit` brings along unit `way`, its distance from the axis still to be told.
+fn pulse(hit: &RayHit, way: Vec3) -> Arrival {
+    Arrival {
+        off: 0.0,
+        push: hit.impulse.dot(way),
+        at: 0.0,
+        // DERIVED: the base of a triangular pulse of this impulse and peak.
+        lasts: 2.0 * hit.impulse.length() / hit.peak.length(),
+    }
+}
+
+/// One plane face a burst pushes, or a plane through its own cavity.
+struct Face {
+    normal: Vec3,
+    offset: f32,
+    material: Material,
+    /// The radius already crushed there, m.
+    bored: f32,
+    /// Each push on it: the chunk, where, and what came, its distance from the axis still to be told.
+    hits: Vec<(usize, Vec3, Arrival)>,
+}
+
+struct Owner<'a> {
+    kind: &'a ConstructionKind,
+    live: &'a Live,
+    beds: Option<&'a [f32]>,
+}
+
+impl Owner<'_> {
+    /// The pressure on the beds of chunk `c`, Pa.
+    fn bedded(&self, c: usize) -> f32 {
+        self.beds.map_or(0.0, |beds| beds[c])
+    }
+
+    fn pit(&self, pit: &Pit) -> Option<Opened> {
+        let material = &self.live.structure.chunks[pit.chunk].material;
+        let crushed = pit.energy / material.crush;
+        let wide = (crushed / PI).cbrt();
+        let way = pit.blow.try_normalize()?;
+        Some(Opened {
+            cut: Cut {
+                from: pit.at,
+                to: pit.at + way * wide,
+                front: wide,
+                back: 0.0,
+                speed: 0.0,
+                burst: false,
+            },
+            seeds: vec![pit.chunk],
+            crushed,
+        })
+    }
+
+    /// What one way through one wall opens, `ways` its stretches.
+    fn by_round(&self, ways: &[Way]) -> Option<Opened> {
+        let (first, last) = (ways.first()?, ways.last()?);
+        let way = (last.to - first.from).try_normalize()?;
+        let material = &self.live.structure.chunks[first.chunk].material;
+        let crushed = ways.iter().map(|way| way.energy).sum::<f32>() / material.crush;
+        let chord: f32 = ways.iter().map(|way| way.chord).sum();
+        let channel = (crushed / (PI * chord)).sqrt();
+        let back = back(self.kind, self.live, first.chunk, first.from, way);
+        let opening = back.as_ref().and_then(|back| {
+            let strokes: Vec<Stroke> = (ways.iter())
+                .map(|way| Stroke {
+                    length: way.chord,
+                    energy: way.energy,
+                    momentum: way.push,
+                })
+                .collect();
+            let wall = Wall {
+                material,
+                thickness: (back.at - first.from).dot(back.normal),
+                bedded: self.bedded(first.chunk),
+            };
+            opening::by_nose(&wall, &strokes, way.dot(back.normal), channel)
+        });
+        let seeds: Vec<usize> = ways.iter().map(|way| way.chunk).collect();
+        let (to, wide, speed) = match (opening, back) {
+            (Some(Opening { back, speed, .. }), Some(at)) => (at.at, back, speed),
+            _ => {
+                // It stopped in the wall, or came out of it, or into other matter behind.
+                let beyond = last.to + way * BEHIND_M;
+                let (structure, blocks) = (&self.live.structure, &self.kind.layout.blocks);
+                let inside = touching(structure, &self.live.state, last.chunk)
+                    .filter(|&n| structure.chunks[n].material == *material)
+                    .chain([last.chunk])
+                    .any(|c| structure.block(c, blocks).outside(beyond) == 0.0);
+                (last.to, if inside { 0.0 } else { channel }, 0.0)
+            }
+        };
+        Some(Opened {
+            cut: Cut {
+                from: first.from,
+                to,
+                front: channel,
+                back: wide,
+                speed,
+                burst: false,
+            },
+            seeds,
+            crushed,
+        })
+    }
+
+    /// What `burst` opens, a plane face of a wall at a time.
+    fn by_burst(
+        &self,
+        burst: &Burst,
+        field: &[FieldStop],
+        blast: &[(usize, RayHit)],
+    ) -> Vec<Opened> {
+        let chunks = &self.live.structure.chunks;
+        let holds = |c: usize| self.kind.layout.blocks[c].outside(burst.at) == 0.0;
+        let (within, on): (Vec<&(usize, RayHit)>, Vec<_>) = (blast[burst.blast.clone()].iter())
+            // A cone whose intercepted share is zero delivers nothing.
+            .filter(|(_, hit)| hit.impulse != Vec3::ZERO)
+            .partition(|(c, _)| holds(*c));
+        let mut faces = self.cavity(burst.at, &within);
+        for (c, hit) in on {
+            let (normal, material) = (hit.normal, chunks[*c].material);
+            let on = |face: &Face| {
+                face.normal.dot(normal) > SAME_WAY_COS
+                    && (normal.dot(hit.at) - face.offset).abs() < SAME_PLACE_M
+                    && face.material == material
+            };
+            let push = (*c, hit.at, pulse(hit, -normal));
+            match faces.iter_mut().rev().find(|face| on(face)) {
+                Some(face) => face.hits.push(push),
+                None => faces.push(Face {
+                    normal,
+                    offset: normal.dot(hit.at),
+                    material,
+                    bored: 0.0,
+                    hits: vec![push],
+                }),
+            }
+        }
+        for &(c, at, energy, blow) in &field[burst.field.clone()] {
+            let Some(face) = faces.iter_mut().find(|face| {
+                (face.normal.dot(at) - face.offset).abs() < SAME_PLACE_M
+                    && face.normal.dot(blow) < 0.0
+                    && face.material == chunks[c].material
+            }) else {
+                continue; // A spall cone's stop, which pushes nothing, or one on an edge.
+            };
+            // DERIVED: a fragment of energy `E` and momentum `p` flies at `2E / p`.
+            let speed = 2.0 * energy / blow.length();
+            let arrival = Arrival {
+                off: 0.0,
+                push: -face.normal.dot(blow),
+                at: at.distance(burst.at) / speed,
+                lasts: 0.0,
+            };
+            face.hits.push((c, at, arrival));
+        }
+        (faces.into_iter())
+            .filter_map(|face| self.by_pushes(burst.at, face))
+            .collect()
+    }
+
+    /// The planes through `at`, inside the chunk `hits` name, that a burst there pushes apart: toward
+    /// the nearest free face of the chunk's wall, and away from it.
+    fn cavity(&self, at: Vec3, hits: &[&(usize, RayHit)]) -> Vec<Face> {
+        let Some(&&(c, _)) = hits.first() else {
+            return Vec::new(); // It is in the open.
+        };
+        let crushed: f32 = hits.iter().map(|(_, hit)| hit.crushed).sum();
+        let deep = |way: Vec3| {
+            let back = back(self.kind, self.live, c, at, way)?;
+            Some((back.at - at).dot(way)).filter(|&deep| deep > SAME_PLACE_M)
+        };
+        let nearest = (self.kind.layout.blocks[c].planes.iter())
+            .filter_map(|&(way, _)| Some((way, deep(way)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((way, _)) = nearest else {
+            return Vec::new(); // The ground or other matter closes it in every way.
+        };
+        [way, -way]
+            .map(|way| Face {
+                normal: -way,
+                offset: -way.dot(at),
+                material: self.live.structure.chunks[c].material,
+                bored: (crushed * 3.0 / (4.0 * PI)).cbrt(),
+                hits: (hits.iter())
+                    .map(|(c, hit)| (*c, at, pulse(hit, way)))
+                    .filter(|(.., arrival)| arrival.push > 0.0)
+                    .collect(),
+            })
+            .into()
+    }
+
+    /// What the pushes of a burst at `origin` on one face open.
+    fn by_pushes(&self, origin: Vec3, mut face: Face) -> Option<Opened> {
+        let into = -face.normal;
+        let foot = origin + into * (face.normal.dot(origin) - face.offset);
+        let &(c, at, _) = (face.hits.iter())
+            .min_by(|a, b| (a.1.distance_squared(foot)).total_cmp(&b.1.distance_squared(foot)))?;
+        // Inside the chunk its ray entered: a stop can lie on an edge.
+        let inward = (self.live.structure.chunks[c].centroid - at).reject_from(into);
+        let at = at + inward.normalize_or_zero() * SAME_PLACE_M.min(inward.length());
+        let back = back(self.kind, self.live, c, at, into)?;
+        let deep = (back.at - at).dot(into);
+        // The middle of what reaches the back: each push by its share of the stress under the foot.
+        let (mut whole, mut middle) = (0.0, Vec3::ZERO);
+        for (_, at, arrival) in &face.hits {
+            let share = arrival.push * at.distance(foot).hypot(deep).powi(-3);
+            whole += share;
+            middle += (*at - foot) * share;
+        }
+        let from = foot + middle / whole;
+        for (_, at, arrival) in &mut face.hits {
+            arrival.off = at.distance(from);
+        }
+        let wall = Wall {
+            material: &face.material,
+            thickness: deep,
+            bedded: self.bedded(c),
+        };
+        let arrivals: Vec<Arrival> = face.hits.iter().map(|(.., arrival)| *arrival).collect();
+        let Opening { front, back, speed } = opening::by_burst(&wall, &arrivals)?;
+        let (front, back) = (front.max(face.bored), back.max(face.bored));
+        let mut seeds: Vec<usize> = (face.hits.iter())
+            .filter(|(_, at, _)| at.distance(from) <= back)
+            .map(|&(c, ..)| c)
+            .collect();
+        seeds.sort_unstable();
+        seeds.dedup();
+        Some(Opened {
+            cut: Cut {
+                from,
+                to: from + into * deep,
+                front,
+                back,
+                speed,
+                burst: true,
+            },
+            seeds,
+            crushed: 0.0,
+        })
+    }
+}
+
+/// Take `solid`, what `opened` cuts, out of the chunks of its wall, of `material`, that it reaches from
+/// its seeds. Returns the volume it took, m³.
+fn take(
+    kind: &ConstructionKind,
+    live: &mut Live,
+    material: &Material,
+    opened: &Opened,
+    solid: &Solid,
+    cuts: &mut Cuts,
+) -> f32 {
+    let Live {
+        structure,
+        state,
+        holes,
+        ..
+    } = live;
+    let mut reached = opened.seeds.clone();
+    let mut seen: BTreeSet<usize> = reached.iter().copied().collect();
+    let mut taken = 0.0;
+    let mut next = 0;
+    while let Some(&c) = reached.get(next) {
+        next += 1;
+        if !state.standing(c) || structure.buried(c) {
+            continue; // Gone with an earlier opening, or held whole by the soil.
+        }
+        let centroid = kind.baked_centroid(c);
+        let before: Vec<Solid> = holes[c].iter().map(|hole| hole.solid(centroid)).collect();
+        let volume = solid.takes(structure.block(c, &kind.layout.blocks), &before);
+        if volume <= 0.0 {
+            continue;
+        }
+        let beside: Vec<usize> = touching(structure, state, c)
+            .filter(|&n| structure.chunks[n].material == *material)
+            .collect();
+        reached.extend(beside.into_iter().filter(|&n| seen.insert(n)));
+        taken += volume;
+        let left = state.pool[c] - volume;
+        let all = left <= CRUMB_SHARE * full_pool(&structure.chunks[c]);
+        if fracture::wear(
+            structure,
+            state,
+            c,
+            if all { f32::INFINITY } else { volume },
+        ) {
+            cuts.dusted.push(c);
+            continue;
+        }
+        match opened.cut.hole(centroid) {
+            Some(hole) if holes[c].len() < HOLES_PER_CHUNK => {
+                holes[c].push(hole);
+                cuts.holes.push((c, hole));
+            }
+            _ => cuts.worn.push(c),
+        }
+    }
+    taken
+}
+
+/// Take what left through `solid` with `momentum`, N·s, off the blows of the loads that lie in it, each
+/// by its share; what those loads would crush there is gone with it.
+fn thrown(loads: &mut [Load], solid: &Solid, momentum: f32) {
+    let axis = solid.axis.as_vec3();
+    let mut inside: Vec<&mut Load> = (loads.iter_mut())
+        .filter(|load| solid.holds(load.at))
+        .collect();
+    let came: f32 = inside.iter().map(|load| load.blow.dot(axis)).sum();
+    let kept = if came > 0.0 {
+        (1.0 - momentum / came).max(0.0)
+    } else {
+        1.0
+    };
+    for load in &mut inside {
+        load.crushed = 0.0;
+        load.blow *= kept;
+        load.peak = load.peak.map(|peak| peak * kept);
+    }
+}

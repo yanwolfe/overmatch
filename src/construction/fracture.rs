@@ -7,19 +7,19 @@
 //! [`Structure`] supplies chunk volume, mass, centroid and material, and the joints' area, centre,
 //! normal and attachment kind. [`Load`] supplies crushed volume, cavity energy, impulse and press
 //! at a chunk-local point in the construction frame. [`trace_blast`] is the field's nearest-stop
-//! reduction; [`Blast`] and the material's compaction and scab laws supply its surface response.
+//! reduction; [`Blast`] and the material's compaction law supply its surface response, and [`opening`]
+//! what a push throws out of a wall's back.
 //! The construction design's "Parts decide what stands" and "Standoff blast" own the derivations.
 
 pub(crate) mod bondsolve;
 pub(crate) mod bound;
 pub(crate) mod carry;
 pub(crate) mod elimination;
-#[cfg_attr(not(test), expect(dead_code, reason = "no deposit reads it yet"))]
 pub(crate) mod opening;
 pub(crate) mod parts;
 pub(crate) mod sections;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::{f32::consts::PI, sync::Arc};
 
 use bevy::math::{DMat3, DVec3, Vec3};
@@ -219,11 +219,6 @@ pub(crate) struct Compaction {
     /// volumetric strain to lock-up at the row's fully dense density `ρ_s` (DERIVED: the locking
     /// idealization compacts the pores shut and no further).
     pub front_speed: f32,
-    /// The volume the fractured zone about a crushed volume spans, per volume crushed
-    /// ([`BlastFacts::fractured_zone`]). StandIn: the static elastic estimate stands in for a
-    /// dynamic fractured-zone law, which measured fractured volumes against crushed volumes under
-    /// contact charges would settle.
-    pub zone: f32,
 }
 
 /// How a push loosens a material, about the game's environment destruction (game state only):
@@ -251,16 +246,14 @@ impl Loosening {
 }
 
 impl Compaction {
-    /// The compaction of a row of bulk density `density` (kg/m³) stating `facts`, whose least
-    /// static tension is `least` (Pa). The registry refuses a row whose fully dense density does
-    /// not exceed its bulk density, so `ε_v > 0`, and one whose zone is not finite in f32.
-    fn of(facts: &BlastFacts, density: f64, least: f64) -> Self {
+    /// The compaction of a row of bulk density `density` (kg/m³) stating `facts`. The registry
+    /// refuses a row whose fully dense density does not exceed its bulk density, so `ε_v > 0`.
+    fn of(facts: &BlastFacts, density: f64) -> Self {
         let strength = facts.compressive_strength * facts.compressive_dif;
         let lock_up = 1.0 - density / facts.solid_density;
         Self {
             strength: strength as f32,
             front_speed: (strength * lock_up / density).sqrt() as f32,
-            zone: facts.fractured_zone(least) as f32,
         }
     }
 }
@@ -275,7 +268,6 @@ impl<G> Material<G> {
         let Compaction {
             strength,
             front_speed,
-            ..
         } = self.compaction;
         impulse * crush_factor(strength / pressure) / (front_speed * self.density)
     }
@@ -338,7 +330,7 @@ impl Unlaid {
                 .map_err(|reason| format!("substance {name:?}: {reason}"))?,
             crush: (share * registry.reference_facts().cavity_strength()) as f32,
             grain: bulk.along_grain,
-            compaction: Compaction::of(&blast, bulk.density, least),
+            compaction: Compaction::of(&blast, bulk.density),
             loosening: Loosening::of(&blast, bulk.density, least),
             seam,
             friction,
@@ -1177,19 +1169,6 @@ impl Block {
         self.cut(origin, dir, 0.0).map(|(near, far, _)| (near, far))
     }
 
-    /// How far a point on this shape's boundary travels along unit `dir` before it leaves, through
-    /// the nearest plane `dir` points out of. Only those planes bound it: a boundary point one
-    /// rounding outside a side plane parallel to `dir` (a face centroid at the face's edge) still
-    /// exits through the back, and one past a plane `dir` leaves through has left (zero).
-    pub fn exit(&self, from: Vec3, dir: Vec3) -> f32 {
-        self.planes
-            .iter()
-            .filter(|(n, _)| n.dot(dir) > 0.0)
-            .map(|&(n, o)| (o - n.dot(from)).max(0.0) / n.dot(dir))
-            .min_by(f32::total_cmp)
-            .expect("a bounded hull has a plane facing every direction")
-    }
-
     /// [`Self::span`] with every plane moved out by `out`, and the outward normal of the plane the
     /// ray enters through (`-dir` when it starts inside).
     pub(crate) fn cut(&self, origin: Vec3, dir: Vec3, out: f32) -> Option<(f32, f32, Vec3)> {
@@ -1507,19 +1486,6 @@ impl State {
         self.fate[chunk] == Fate::Standing
     }
 
-    /// The contacts between standing matter: every joint not opened (a crack opens a seam's
-    /// tension, never its contact, so the chunks either side still touch), and every joint under
-    /// the cut, parted at birth with soil on both sides ([`Structure::under_cut`]). Each occupies
-    /// area where a blast's rear boundary would otherwise be free; any other opened joint, or a
-    /// departed neighbour, occupies none.
-    pub fn contacts<'a>(&'a self, structure: &'a Structure) -> impl Iterator<Item = Joint> + 'a {
-        self.joints.iter().copied().filter_map(|j| {
-            let joint = &structure.joints[j];
-            let touching = !self.separated[j] || structure.under_cut(j);
-            (touching && self.live(joint)).then_some(*joint)
-        })
-    }
-
     /// Whether `joint` still joins standing matter: its chunk and, unless it is an anchor, the
     /// chunk across it.
     pub fn live(&self, joint: &Joint) -> bool {
@@ -1569,9 +1535,10 @@ pub(crate) struct Load {
     /// Kinetic cavity energy, J: a line's or fragment's source for [`crack`]. Zero for a blast,
     /// whose pressure and impulse act through the blast laws, and for a landing.
     pub energy: f32,
-    /// The volume it crushes, m³: a line's or a fragment's energy over its chunk's crush energy
-    /// ([`Material::crush`]); a blast's, its rays' Law 1 volumes ([`Material::crushed_by`]), which
-    /// its energy never enters, and whose fractured zone the pool gives ([`strike`]).
+    /// The volume it wears its chunk's pool by, m³: a fragment's energy over its chunk's crush
+    /// energy ([`Material::crush`]); a blast's, its rays' Law 1 volumes ([`Material::crushed_by`]),
+    /// which its energy never enters. None for a round's line, whose channel takes the matter
+    /// ([`crate::construction::hole`]).
     pub crushed: f32,
     /// N·s.
     pub blow: Vec3,
@@ -1599,12 +1566,11 @@ pub(crate) enum Origin {
 }
 
 impl Load {
-    /// A round's line through `chunk`, of `material`, from `entry` to `end`, spending `energy` J
-    /// and delivering `blow` N·s: one load at the middle of each of the chord's steps of at most
-    /// [`LINE_STEP`], the steps sharing both evenly, each crushing its energy's volume.
+    /// A round's line through `chunk` from `entry` to `end`, spending `energy` J and delivering
+    /// `blow` N·s: one load at the middle of each of the chord's steps of at most [`LINE_STEP`],
+    /// the steps sharing both evenly.
     pub(crate) fn line(
         chunk: usize,
-        material: &Material,
         entry: Vec3,
         end: Vec3,
         energy: f32,
@@ -1612,12 +1578,11 @@ impl Load {
     ) -> impl Iterator<Item = Self> {
         let chord = end - entry;
         let n = (chord.length() / LINE_STEP).ceil().max(1.0) as usize;
-        let crush = material.crush;
         (0..n).map(move |k| Self {
             chunk,
             at: entry + chord * ((k as f32 + 0.5) / n as f32),
             energy: energy / n as f32,
-            crushed: energy / n as f32 / crush,
+            crushed: 0.0,
             blow: blow / n as f32,
             press: Vec3::ZERO,
             peak: None,
@@ -1652,15 +1617,9 @@ impl Load {
     /// shared by its rays, so their pushes are parallel and this point preserves their angular
     /// impulse about every pivot. Opposing faces stay separate even if their blows cancel.
     /// Energy never gates the volume or the push: a pressure load needs neither chemical-energy
-    /// wear nor a Lamé source to exist. Each face then meets Law 2 ([`scab`]) on the chunk
-    /// `backing` names: a scab it throws takes its momentum off the face's blow, and its volume
-    /// leaves the chunk's pool as one more load at the back point, with no blow. Returns the loads
-    /// and the scabs.
-    pub(crate) fn blast<'a>(
-        hits: &[(usize, RayHit)],
-        backing: impl Fn(usize) -> Backing<'a>,
-    ) -> (Vec<Self>, Vec<Scab>) {
-        let mut faces = std::collections::BTreeMap::new();
+    /// wear nor a Lamé source to exist.
+    pub(crate) fn blast(hits: &[(usize, RayHit)]) -> Vec<Self> {
+        let mut faces = BTreeMap::new();
         for (chunk, hit) in hits {
             let weight = hit.impulse.length();
             if weight == 0.0 {
@@ -1672,7 +1631,7 @@ impl Load {
                 continue;
             }
             let key = (*chunk, hit.normal.to_array().map(f32::to_bits));
-            let (load, total, rays) = faces.entry(key).or_insert_with(|| {
+            let (load, total) = faces.entry(key).or_insert_with(|| {
                 (
                     Self {
                         chunk: *chunk,
@@ -1685,10 +1644,8 @@ impl Load {
                         origin: Origin::Field,
                     },
                     0.0,
-                    Vec::new(),
                 )
             });
-            rays.push(hit);
             load.at += hit.at * weight;
             load.crushed += hit.crushed;
             load.blow += hit.impulse;
@@ -1698,28 +1655,12 @@ impl Load {
                 .expect("a blast load states its peak force") += hit.peak;
             *total += weight;
         }
-        let (mut loads, mut removals, mut scabs) = (Vec::new(), Vec::new(), Vec::new());
-        for (mut load, weight, rays) in faces.into_values() {
-            load.at /= weight;
-            let backing = backing(load.chunk);
-            if let Some(thrown) = scab(&rays, &load, &backing) {
-                load.blow -= thrown.momentum();
-                removals.push(Self {
-                    chunk: load.chunk,
-                    at: thrown.at,
-                    energy: 0.0,
-                    crushed: thrown.mass / backing.material.density,
-                    blow: Vec3::ZERO,
-                    press: Vec3::ZERO,
-                    peak: None,
-                    origin: Origin::Field,
-                });
-                scabs.push(thrown);
-            }
-            loads.push(load);
-        }
-        loads.extend(removals);
-        (loads, scabs)
+        (faces.into_values())
+            .map(|(load, weight)| Self {
+                at: load.at / weight,
+                ..load
+            })
+            .collect()
     }
 
     /// The radius of the ball this load's energy alone crushes in `material`, m: where its stress
@@ -1938,16 +1879,13 @@ pub(crate) struct Struck {
     pub cracked: Vec<usize>,
 }
 
-/// Run `loads` through the removal and the push rule, in that order: every pressure pulse's
-/// fractured zones leave the pools ([`fractured`]), then every other load's crushed volume wears
-/// its chunk's (so a scab's removal follows its face's zone), then every load's energy stresses
-/// the joints still live ([`crack`]). A load that crushes nothing wears nothing. Support is the
-/// caller's next step ([`loose_groups`], [`fall`]), so a check that must see the cracks before
-/// support (the structural one) runs between.
+/// Run `loads` through the removal and the push rule, in that order: every load's crushed volume wears
+/// its chunk's pool, then every load's energy stresses the joints still live ([`crack`]). A load that
+/// crushes nothing wears nothing. Support is the caller's next step ([`loose_groups`], [`fall`]), so a
+/// check that must see the cracks before support (the structural one) runs between.
 pub(crate) fn strike(structure: &Structure, state: &mut State, loads: &[Load]) -> Struck {
     let mut struck = Struck::default();
-    fractured(structure, state, loads, &mut struck);
-    for load in (loads.iter()).filter(|load| load.peak.is_none() && load.crushed > 0.0) {
+    for load in loads.iter().filter(|load| load.crushed > 0.0) {
         if wear(structure, state, load.chunk, load.crushed) {
             struck.dusted.push(load.chunk);
         } else if state.standing(load.chunk) {
@@ -1960,117 +1898,6 @@ pub(crate) fn strike(structure: &Structure, state: &mut State, loads: &[Load]) -
     struck.dusted.sort_unstable();
     struck.cracked = crack(structure, state, loads);
     struck
-}
-
-/// The standing chunks the hoop tension about a cavity in standing chunk `c` reaches next: those
-/// of `c`'s material as laid, across an uncracked seam of that material's own. ASSUMED: the field
-/// is one unbroken solid's, so it ends at another material, at a fixing and at a crack.
-fn continued<'a>(
-    structure: &'a Structure,
-    state: &'a State,
-    c: usize,
-) -> impl Iterator<Item = usize> + 'a {
-    let material = structure.chunks[c].material;
-    (state.topology.neighbours[c].iter())
-        .filter(move |&&(n, j)| {
-            let joint = &structure.joints[j];
-            state.standing(n)
-                && !state.cracked[j]
-                && structure.chunks[n].material == material
-                && match joint.bond {
-                    Bond::Bonded(seam) => seam == material.seam,
-                    Bond::Grained(grained) | Bond::Section(grained) => {
-                        material.grained() == Some(grained)
-                    }
-                    Bond::AreaShare { .. } | Bond::Resting => false,
-                }
-        })
-        .map(|&(n, _)| n)
-}
-
-/// The fractured zone, about the game's environment destruction (game state only): the pressure
-/// pulses of `loads` (those stating a peak) remove the standing matter within `r_f` of each
-/// volume they crush, worn from the pools into `struck`.
-///
-/// - **A crushed volume** is the pulse loads on chunks joined to one another by [`continued`]:
-///   `V_c` (m³) the sum of their Law 1 volumes, at their volume-weighted point. Law 1 is linear in
-///   the impulse, so `V_c` is its face's however the face is cut.
-/// - **Radius.** ASSUMED a half-ball on the struck face, `r_c = (3 V_c / 2π)^⅓` m, whatever dish
-///   the pulse crushed, held at `σ_c,d` in an unbounded solid (no free face enters the field).
-///   The zone reaches `r_f = r_c k^⅓`, `k` the row's [`Compaction::zone`], so the half-ball of
-///   `r_f` holds `k V_c`.
-/// - **Region.** The chunks [`continued`] reaches from the crushed ones, each while its
-///   equal-volume sphere comes within `r_f` of the point: across elements of one bonded wall,
-///   through buried matter, never past another material or a crack. Resolution: a chunk is in
-///   while any of its sphere is, so the region errs outward, by a shell at most one chunk's
-///   sphere thick; a centroid rule would cut a zone smaller than its chunks to the struck chunk
-///   alone, and its volume would follow the cut.
-/// - **Spent.** Each crushed chunk gives its own Law 1 volume, then the region gives the rest of
-///   `k V_c` nearest first, the last chunk worn and not emptied: the zone removes a volume, never
-///   a count of chunks. Where matter fills the half-ball the volume binds and the cut does not
-///   show; in a thin wall, at an edge or beside another material the radius binds, and the zone
-///   removes the region whole.
-fn fractured(structure: &Structure, state: &mut State, loads: &[Load], struck: &mut Struck) {
-    let mut crushed = BTreeMap::<usize, (f32, Vec3)>::new();
-    for load in loads.iter().filter(|load| load.peak.is_some()) {
-        let (volume, moment) = crushed.entry(load.chunk).or_default();
-        *volume += load.crushed;
-        *moment += load.at * load.crushed;
-    }
-    crushed.retain(|_, (volume, _)| *volume > 0.0);
-    while let Some((first, (mut volume, mut moment))) = crushed.pop_first() {
-        // An earlier zone of this deposit may have taken it.
-        if !state.standing(first) {
-            continue;
-        }
-        let mut own = vec![(first, volume)];
-        let mut next = 0;
-        while let Some(&(c, _)) = own.get(next) {
-            next += 1;
-            for n in continued(structure, state, c) {
-                if let Some((more, at)) = crushed.remove(&n) {
-                    own.push((n, more));
-                    volume += more;
-                    moment += at;
-                }
-            }
-        }
-        let at = moment / volume;
-        let zone = structure.chunks[first].material.compaction.zone * volume;
-        let radius = (1.5 * zone / PI).cbrt();
-        let reach = |c: usize| {
-            let chunk = &structure.chunks[c];
-            chunk.centroid.distance(at) - chunk.radius() as f32
-        };
-        let mut region: Vec<usize> = own.iter().map(|&(c, _)| c).collect();
-        let mut seen: BTreeSet<usize> = region.iter().copied().collect();
-        let mut next = 0;
-        while let Some(&c) = region.get(next) {
-            next += 1;
-            for n in continued(structure, state, c) {
-                if reach(n) <= radius && seen.insert(n) {
-                    region.push(n);
-                }
-            }
-        }
-        // A crushed chunk beyond the radius carries the flood and gives its own volume alone.
-        region.retain(|&c| reach(c) <= radius);
-        region.sort_by(|&a, &b| reach(a).total_cmp(&reach(b)).then(a.cmp(&b)));
-        let mut left = zone;
-        let rest = region.iter().map(|&c| (c, f32::INFINITY));
-        for (c, most) in own.iter().copied().chain(rest) {
-            let taken = left.min(most).min(state.pool[c]);
-            if !state.standing(c) || taken <= 0.0 {
-                continue;
-            }
-            left -= taken;
-            if wear(structure, state, c, taken) {
-                struck.dusted.push(c);
-            } else {
-                struck.worn.push(c);
-            }
-        }
-    }
 }
 
 /// Every loose group falls: its chunks' fate becomes [`Fate::Fallen`]. Returns the groups.
@@ -2473,10 +2300,8 @@ impl Blast {
         -normal * (self.peak_pressure(distance, cos) * Self::patch(share, distance, cos))
     }
 
-    /// Law 1's crushed volume and local front depth on the same patch as [`Self::push`]. The
-    /// volume takes the intercepted share of the cone; depth is intensive and keeps its value.
-    /// A cone expanding behind the face holds that volume between its entry and its front
-    /// ([`Crushing`]); the construction design owns the model and its oblique-projection approximation.
+    /// Law 1's crushed volume, m³, on the same patch as [`Self::push`]; the face takes its
+    /// intercepted share of it.
     pub(crate) fn crushed(
         &self,
         material: &Material,
@@ -2484,19 +2309,11 @@ impl Blast {
         distance: f32,
         dir: Vec3,
         normal: Vec3,
-    ) -> Crushing {
+    ) -> f32 {
         let distance = self.distance(distance);
         let cos = -dir.dot(normal);
-        let pressure = self.peak_pressure(distance, cos);
-        let impulse = self.specific_impulse(distance, cos);
-        let volume = material.crushed_by(pressure, impulse * Self::patch(share, distance, cos));
-        let planar = f64::from(material.crushed_by(pressure, impulse));
-        let projected = f64::from(distance) * f64::from(cos.max(GRAZING_COS));
-        let q = (1.0 + 3.0 * planar / projected).cbrt();
-        // DERIVED: projected * (q - 1), rationalized so a shallow front never loses its depth
-        // to subtraction of nearly equal cube roots. The zero-crush case has planar = 0.
-        let depth = (3.0 * planar / (q * q + q + 1.0)) as f32;
-        Crushing { volume, depth }
+        let impulse = self.specific_impulse(distance, cos) * Self::patch(share, distance, cos);
+        material.crushed_by(self.peak_pressure(distance, cos), impulse)
     }
 }
 
@@ -2521,153 +2338,8 @@ pub(crate) fn crush_factor(r: f32) -> f32 {
     }
 }
 
-/// The game's environment Law 1 result on one field patch: its removed volume and the front's
-/// local depth normal to the face, both before limiting to the available chunk material.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Crushing {
-    /// m³, extensive: interception scales it with the patch's share.
-    pub volume: f32,
-    /// m, intensive: cone-volume depth, independent of the patch's share. At normal incidence
-    /// `depth = (R³ + 3 R² V/A)^(1/3) - R` (DERIVED), `R` the floored field distance. Oblique
-    /// depth projects the expanded cone along the face normal; the same incidence floor as the
-    /// field's patch bounds that projection (ASSUMED).
-    pub depth: f32,
-}
-
-/// What Law 2 reads of a loaded chunk ([`Load::blast`]): its authored hull and material.
-pub(crate) struct Backing<'a> {
-    pub block: &'a Block,
-    pub material: Material,
-    /// Contacts between standing matter ([`State::contacts`]), in the hits' frame. Their
-    /// rear-face area is not a free surface, whether bonded or bearing-only.
-    pub contacts: &'a [Joint],
-}
-
-/// A rear scab (Law 2), about the game's environment destruction (game state only): the layer a
-/// loaded face's reflected tension throws off its chunk's back face ([`scab`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Scab {
-    pub chunk: usize,
-    /// The back-face point it leaves from, opposite the face's load, m.
-    pub at: Vec3,
-    /// kg.
-    pub mass: f32,
-    /// m/s, along the face's push.
-    pub velocity: Vec3,
-}
-
-impl Scab {
-    /// What it carries away, N·s: taken off the face's blow, so the pushed chunk and the scab
-    /// share the face's momentum.
-    pub(crate) fn momentum(&self) -> Vec3 {
-        self.velocity * self.mass
-    }
-}
-
-/// Law 2, the rear scab, on one loaded face (its `rays`, aggregated as `load`) of the chunk
-/// `backing` names; the construction design ("Standoff blast", Law 2) owns the model. The ligament `L` is
-/// remaining depth behind the crater to the hull's actual exit. The back point `b` lies the
-/// full hull depth `H` behind the face's load; the patch nearest that load supplies its crater
-/// depth (ASSUMED: nearest-sample reading at the same one back point). The face's compression
-/// reaches `b` as `σ_b`: the solid-angle mean of the face's transmitted stress, the sum over its
-/// patches of `H / (2π R³)` (each patch's solid angle seen from `b`, over `2π`, per area) times
-/// each patch's transmitted force `min(P, σ_c,d) A`; a uniform load over a plane gives back the
-/// load (the #237 study's mean; the construction design names the rejected alternative). The pulse lasts `τ
-/// = 2J / F` (`2i / P` of the face's blow and peak force) and is `λ = c τ` long. Reflected at the
-/// free back face as tension, it lifts a scab where `σ_b min(1, 2L / λ) ≥ σ_t,d`, of thickness `δ =
-/// λ σ_t,d / (2 σ_b)` (where the net tension first reaches the strength; at most `L`), at `v =
-/// (2σ_b − σ_t,d) / (ρ c)`, over `F_t / σ_b`, the area its transmitted force covers at `σ_b`,
-/// bounded by the chunk's exposed rear area projected along the normal (DERIVED: the scab then
-/// carries at most `J F_t / F` of the face's momentum, never more than its blow). ASSUMED: that equivalent area is the
-/// footprint and the gate reads one back point. Contacts take their projected area off
-/// the free rear area; propagation through that contact to a farther free surface is unresolved.
-/// A front that crushes through leaves no ligament and throws no rear scab. `None` where no
-/// ligament remains or the gate fails. Every input is the face's and its row's; no body type enters.
-pub(crate) fn scab(rays: &[&RayHit], load: &Load, backing: &Backing) -> Option<Scab> {
-    let normal = rays
-        .first()
-        .expect("a loaded face has at least one ray")
-        .normal;
-    let material = &backing.material;
-    let Loosening {
-        wave: bar_speed,
-        strength: tensile,
-    } = material.loosening;
-    let crush = material.compaction.strength;
-    let depth = backing.block.exit(load.at, -normal);
-    let back = load.at - normal * depth;
-    let crater = rays
-        .iter()
-        .min_by(|a, b| {
-            a.at.distance_squared(load.at)
-                .total_cmp(&b.at.distance_squared(load.at))
-        })
-        .expect("a loaded face has at least one ray")
-        .depth;
-    let ligament = depth - crater;
-    if ligament <= 0.0 {
-        // Through-crush, or a boundary point already past a plane it leaves through, leaves no
-        // intact rear layer to reflect.
-        return None;
-    }
-    let (mut stress, mut transmitted) = (0.0_f32, 0.0_f32);
-    for ray in rays {
-        let force = ray.peak.length();
-        let through = if ray.pressure > crush {
-            force * crush / ray.pressure
-        } else {
-            force
-        };
-        let reach = (ray.at - back).length();
-        stress += depth / (2.0 * PI * reach.powi(3)) * through;
-        transmitted += through;
-    }
-    let peak = load
-        .peak
-        .expect("a blast face states its peak force")
-        .length();
-    assert!(
-        peak > 0.0,
-        "a blast face with a positive blow peaks at a positive force"
-    );
-    let length = bar_speed * 2.0 * load.blow.length() / peak;
-    if stress * (2.0 * ligament / length).min(1.0) < tensile {
-        return None;
-    }
-    let thickness = length * tensile / (2.0 * stress);
-    let speed = (2.0 * stress - tensile) / (material.density * bar_speed);
-    let shadow = silhouette(&backing.block.face_areas(), -normal);
-    let covered: f32 = backing
-        .contacts
-        .iter()
-        .filter(|joint| {
-            (joint.a == load.chunk || joint.b == Side::Chunk(load.chunk))
-                && joint.normal.dot(back - joint.centroid).abs() <= ON_PLANE
-        })
-        .map(|joint| joint.area * joint.normal.dot(normal).abs())
-        .sum();
-    let exposed = (shadow - covered).max(0.0);
-    if exposed == 0.0 {
-        // A contact transmits compression; it is no free boundary to reflect it as tension.
-        return None;
-    }
-    let mass = material.density * thickness * (transmitted / stress).min(exposed);
-    let thrown = Scab {
-        chunk: load.chunk,
-        at: back,
-        mass,
-        velocity: -normal * speed,
-    };
-    assert!(
-        thrown.momentum().length() <= load.blow.length() * (1.0 + 1e-4),
-        "a scab carries at most its face's blow: {thrown:?} from {load:?}"
-    );
-    Some(thrown)
-}
-
 /// One blast ray's arrival on the surface its stop key names ([`trace_blast`]): where, its impulse
-/// (N·s), peak force (N, [`Blast::peak`]), the peak overpressure on its patch (Pa,
-/// [`Blast::peak_pressure`]) and the volume it crushes (m³, [`Blast::crushed`]).
+/// (N·s), peak force (N, [`Blast::peak`]) and the volume it crushes (m³, [`Blast::crushed`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RayHit {
     pub at: Vec3,
@@ -2675,11 +2347,7 @@ pub(crate) struct RayHit {
     pub normal: Vec3,
     pub impulse: Vec3,
     pub peak: Vec3,
-    /// The patch's peak overpressure, Pa: intensive, so a share of the cone keeps it whole.
-    pub pressure: f32,
     pub crushed: f32,
-    /// The local crater's depth normal to the face, m; intensive under interception.
-    pub depth: f32,
 }
 
 /// One geometric stop for the shared blast driver. Position, normal and direction are in
@@ -2717,15 +2385,9 @@ pub(crate) fn trace_blast<K: Ord + Copy>(
                 Blast::section(share, blast.distance(hit.distance)),
                 hit.silhouette,
             ));
-            let crushed = match hit.material {
-                Some(material) => {
-                    blast.crushed(&material, share, hit.distance, hit.direction, hit.normal)
-                }
-                None => Crushing {
-                    volume: 0.0,
-                    depth: 0.0,
-                },
-            };
+            let crushed = hit.material.map_or(0.0, |material| {
+                blast.crushed(&material, share, hit.distance, hit.direction, hit.normal)
+            });
             Some((
                 hit.target,
                 RayHit {
@@ -2733,9 +2395,7 @@ pub(crate) fn trace_blast<K: Ord + Copy>(
                     normal: hit.normal,
                     impulse: blast.push(share, hit.distance, hit.direction, hit.normal),
                     peak: blast.peak(share, hit.distance, hit.direction, hit.normal),
-                    pressure: blast.peak_pressure(hit.distance, -hit.direction.dot(hit.normal)),
-                    crushed: crushed.volume,
-                    depth: crushed.depth,
+                    crushed,
                 },
             ))
         })
@@ -2949,7 +2609,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::construction::breakage::{Assessed, Changes, Judge, Live, run_laws};
+    use crate::construction::breakage::{Assessed, Changes, Cuts, Judge, Live, run_laws};
     use crate::physical_laws::gravity_mps2;
 
     /// [`trace_blast`] over `blocks` in place of a world query: a ray stops at the nearest one
@@ -3168,7 +2828,7 @@ mod tests {
             spin: Vec3::ZERO,
             step: DT,
         };
-        let changes = run_laws(&vec![0; n], &mut live, judge, loads, Vec::new());
+        let changes = run_laws(&vec![0; n], &mut live, judge, loads, Cuts::default());
         (live.state, changes)
     }
 
@@ -3492,7 +3152,7 @@ mod tests {
                 } else {
                     &[]
                 };
-                run_laws(&vec![0; n], &mut live, judge, loads, Vec::new());
+                run_laws(&vec![0; n], &mut live, judge, loads, Cuts::default());
                 assert_eq!(
                     live.state.cracked[0] || live.state.cracked[1],
                     opens,
@@ -3746,24 +3406,15 @@ mod tests {
             normal,
             impulse: -normal * impulse,
             peak: -normal * (100.0 * impulse),
-            pressure: 100.0,
             crushed: impulse * 1e-5,
-            depth: 0.0,
         };
-        // Two faces of one slab, loaded far too weakly to scab (fixture data).
-        let slab = Block::cuboid(Vec3::new(-10.0, -10.0, -1.0), Vec3::new(10.0, 10.0, 3.0));
         let hits = [
             hit(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 2.0),
             hit(Vec3::new(4.0, -2.0, 3.0), Vec3::Z, 8.0),
             hit(Vec3::new(2.0, 4.0, -1.0), Vec3::NEG_Z, 10.0),
         ];
         let keyed = hits.map(|hit| (3, hit));
-        let (loads, scabs) = Load::blast(&keyed, |_| Backing {
-            block: &slab,
-            material: brick(),
-            contacts: &[],
-        });
-        assert!(scabs.is_empty(), "{scabs:?}");
+        let loads = Load::blast(&keyed);
         assert_eq!(loads.len(), 2, "opposing faces retain their own loads");
         let expected: Vec3 = hits.iter().map(|hit| hit.impulse).sum();
         let delivered: Vec3 = loads.iter().map(|load| load.blow).sum();
@@ -4009,7 +3660,7 @@ mod tests {
     /// OUTSIDE ITS CROSSING THE FIELD IS THE FIT, BIT FOR BIT (the game's environment blast
     /// field). Past the crossing the impulse and peak at every incidence are the ConWep blend
     /// of Swisdak's fits exactly, the expression the far field was before the floor existed.
-    /// Every standoff outcome (the far topple range, the scab fixture numbers, the reach)
+    /// Every standoff outcome (the far topple range, the reach)
     /// relies on it; a floor added to the fit rather than taken over it, or one reaching past
     /// its crossing, fails here. ASSUMED fixture charges.
     #[test]
@@ -4059,7 +3710,7 @@ mod tests {
             let impulse = blast.push(share, distance, Vec3::Z, Vec3::NEG_Z);
             let peak = blast.peak(share, distance, Vec3::Z, Vec3::NEG_Z);
             let crushed = blast.crushed(&material, share, distance, Vec3::Z, Vec3::NEG_Z);
-            assert!(impulse.z > 0.0 && peak.z > 0.0 && crushed.volume > 0.0 && crushed.depth > 0.0);
+            assert!(impulse.z > 0.0 && peak.z > 0.0 && crushed > 0.0);
             assert_eq!(
                 impulse,
                 blast.push(share, blast.radius, Vec3::Z, Vec3::NEG_Z)
@@ -4128,17 +3779,14 @@ mod tests {
 
     /// MOMENTUM SETS THE CRUSHED MASS (the game's environment destruction model, the #237 study's
     /// test 1). At a fixed peak pressure a face patch of each shipped breakable material crushes
-    /// `Δm = J f(σ_c,d / P) / u_c`, so doubling its impulse doubles the mass; and the pool gives
-    /// a blast load's fractured zone (its crushed volume times the row's [`Compaction::zone`],
-    /// [`fractured`]). Law 1 and the crater footprint rely on it: a law squaring the impulse, or a
-    /// pool worn by anything but the zone, fails here. Fixture pressures and impulses.
+    /// `Δm = J f(σ_c,d / P) / u_c`, so doubling its impulse doubles the mass. Law 1
+    /// relies on it: a law squaring the impulse fails here. Fixture pressures and impulses.
     #[test]
     fn momentum_sets_the_crushed_mass() {
         for material in [brick(), wood()] {
             let Compaction {
                 strength,
                 front_speed,
-                ..
             } = material.compaction;
             for over in [1.5_f32, 4.0, 50.0] {
                 let pressure = strength * over;
@@ -4155,32 +3803,6 @@ mod tests {
                 );
             }
         }
-
-        let structure = row(2);
-        let chunk = &structure.chunks[0];
-        let zone = chunk.material.compaction.zone;
-        let crushed = 0.25 * full_pool(chunk) / zone;
-        let hit = RayHit {
-            at: chunk.centroid,
-            normal: Vec3::Z,
-            impulse: Vec3::NEG_Z,
-            peak: Vec3::NEG_Z,
-            pressure: 1.0,
-            crushed,
-            depth: 0.0,
-        };
-        // A hull about the fixture chunk; its one newton peak is far too weak to scab.
-        let hull = Block::cuboid(chunk.centroid - 0.05, chunk.centroid + 0.05);
-        let (loads, _) = Load::blast(&[(0, hit)], |_| Backing {
-            block: &hull,
-            material: chunk.material,
-            contacts: &[],
-        });
-        let mut state = State::new(&structure);
-        strike(&structure, &mut state, &loads);
-        assert_eq!(state.fate[0], Fate::Standing);
-        let left = full_pool(chunk) - crushed * zone;
-        assert!((state.pool[0] - left).abs() <= 1e-6 * full_pool(chunk));
     }
 
     /// A LONG LOW PULSE CRUSHES NOTHING (the game's environment destruction model, the #237
@@ -4225,13 +3847,7 @@ mod tests {
         let structure = row(1);
         let chunk = &structure.chunks[0];
         let mut state = State::new(&structure);
-        let (loads, scabs) = Load::blast(&[(0, hit)], |_| Backing {
-            block: &cube[0],
-            material: brick(),
-            contacts: &[],
-        });
-        assert!(scabs.is_empty(), "a far pulse throws no scab: {scabs:?}");
-        let struck = strike(&structure, &mut state, &loads);
+        let struck = strike(&structure, &mut state, &Load::blast(&[(0, hit)]));
         assert!(
             struck.worn.is_empty() && struck.dusted.is_empty() && struck.cracked.is_empty(),
             "{struck:?}"
@@ -4315,305 +3931,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// A BLAST TAKES THE SAME VOLUME HOWEVER ITS WALL IS CUT (the game's environment destruction
-    /// model): where matter fills the half-ball of `r_f`, the fractured zone is `k V_c`
-    /// ([`fractured`]). One fixture brick slab, the same slab cut into 32 × 32 bonded cells, and
-    /// those cells baked as two elements meeting inside the zone, under the same rays (a near
-    /// burst's, cast on the whole slab and each keyed to the cell it stops on), lose the same
-    /// volume to its faces' loads to f32 rounding, the slab wearing where the cells nearest the
-    /// burst turn to dust, and the two bakes of the cells lose it from the same cells. A zone
-    /// held to the cell a face lies on, or to the element it was baked in, fails here; a breach
-    /// whose size follows the burst and not the bake rests on it. Fixture geometry and burst.
-    #[test]
-    fn a_blast_takes_the_same_volume_however_its_wall_is_cut() {
-        let material = brick();
-        let (side, thick, n) = (2.0_f32, 0.25_f32, 32);
-        let low = Vec3::new(-0.5 * side, -0.5 * side, 0.0);
-        let slab = Block::cuboid(low, low + Vec3::new(side, side, thick));
-        let size = side / n as f32;
-        let cells: Vec<Block> = (0..n * n)
-            .map(|k| {
-                let corner = low + Vec3::new((k % n) as f32, (k / n) as f32, 0.0) * size;
-                Block::cuboid(corner, corner + Vec3::new(size, size, thick))
-            })
-            .collect();
-        // Each cell bonded to its right and upper neighbour.
-        let seams: Vec<Joint> = (0..n * n)
-            .flat_map(|k| {
-                let right = (k % n + 1 < n).then_some((k + 1, Vec3::X));
-                let upper = (k / n + 1 < n).then_some((k + n, Vec3::Y));
-                [right, upper]
-                    .into_iter()
-                    .flatten()
-                    .map(move |(b, normal)| (k, b, normal))
-            })
-            .map(|(a, b, normal)| Joint {
-                a,
-                b: Side::Chunk(b),
-                area: size * thick,
-                centroid: (cells[a].max + cells[b].min) / 2.0,
-                normal,
-                bond: Bond::Bonded(material.seam),
-            })
-            .collect();
-        let blast = Blast::of(1.47e6, 1e-3, FIT_ONLY_PRODUCTS);
-        let origin = Vec3::new(0.1, -0.05, -0.1);
-        let hits = sample_blocks(
-            std::slice::from_ref(&slab),
-            |_| true,
-            |_| material,
-            origin,
-            blast,
-            &ball_directions(16_384),
-        );
-        let pools = |blocks: &[Block], joints: &[Joint], part_of: Vec<usize>, hits: &[_]| {
-            let chunks = (blocks.iter())
-                .map(|block| {
-                    let volume = (block.max - block.min).element_product();
-                    Chunk {
-                        volume,
-                        centroid: (block.min + block.max) / 2.0,
-                        mass: material.density * volume,
-                        material,
-                    }
-                })
-                .collect();
-            // Fixture: the slab is one component, seams joining its elements.
-            let elements = part_of.iter().max().map_or(0, |&e| e + 1);
-            let structure = Structure::new(
-                chunks,
-                part_of,
-                vec![0; elements],
-                joints.to_vec(),
-                bondsolve::Geometry::CircularFixture,
-            );
-            // The faces' loads alone: Law 2 reads each face's own rays, so a scab is no part of
-            // this law.
-            let (loads, _) = Load::blast(hits, |c| Backing {
-                block: &blocks[c],
-                material,
-                contacts: &[],
-            });
-            let faces: Vec<Load> = loads.into_iter().filter(|l| l.peak.is_some()).collect();
-            let mut state = State::new(&structure);
-            strike(&structure, &mut state, &faces);
-            let spent = structure
-                .chunks
-                .iter()
-                .zip(&state.pool)
-                .map(|(chunk, pool)| full_pool(chunk) - pool)
-                .sum::<f32>();
-            (spent, state)
-        };
-        let inside = |block: &Block, at: Vec3| {
-            (block.min - at).max_element() <= ON_PLANE && (at - block.max).max_element() <= ON_PLANE
-        };
-        let keyed: Vec<(usize, RayHit)> = hits
-            .iter()
-            .map(|&(_, hit)| {
-                let cell = cells.iter().position(|cell| inside(cell, hit.at));
-                (cell.expect("a ray stops on the slab's face"), hit)
-            })
-            .collect();
-        let zone = material.compaction.zone * hits.iter().map(|(_, hit)| hit.crushed).sum::<f32>();
-        // The elements meet on the cell boundary nearest the burst's foot, inside its zone.
-        let boundary = ((origin.x - low.x) / size).round() as usize;
-        let halves = (0..n * n).map(|k| usize::from(k % n >= boundary)).collect();
-        let (whole, slab_state) = pools(std::slice::from_ref(&slab), &[], vec![0], &hits);
-        let (cut, cell_state) = pools(&cells, &seams, vec![0; n * n], &keyed);
-        let (_, halved_state) = pools(&cells, &seams, halves, &keyed);
-        println!(
-            "MEASURED fixture zone {zone:.4e} m³, a cell {:.4e} m³",
-            size * size * thick
-        );
-        assert!(
-            zone > size * size * thick && slab_state.fate == [Fate::Standing],
-            "the zone outgrows a cell and not the slab"
-        );
-        let dust = |state: &State, part: usize| {
-            (0..n * n)
-                .any(|k| state.fate[k] == Fate::Dust && usize::from(k % n >= boundary) == part)
-        };
-        assert!(
-            dust(&cell_state, 0) && dust(&cell_state, 1),
-            "cells either side of the boundary go"
-        );
-        assert!((whole / zone - 1.0).abs() < 1e-5, "the slab gives the zone");
-        assert!(
-            (cut / whole - 1.0).abs() < 1e-5,
-            "cut {cut} m³, whole {whole} m³"
-        );
-        assert!(
-            halved_state == cell_state,
-            "an element boundary changes what the zone takes"
-        );
-    }
-
-    /// A ZONE STOPS AT ITS RADIUS AND WHERE ITS SOLID ENDS (the game's environment destruction
-    /// model): a pulse crushing `V_c` at the middle of a fixture brick plate one cell thick
-    /// removes the cells whose equal-volume spheres come within `r_f = (3 k V_c / 2π)^⅓` of its
-    /// point and touches no other, though the plate holds less inside than `k V_c`; and a column
-    /// of another material, of fixed seams or of cracked seams beside the point bounds it, the
-    /// cells past the column untouched ([`fractured`]), while a grained plate's own seams and
-    /// sections, as the loader bonds them, carry it along and across the grain alike. A crushed
-    /// cell past the radius gives its own crushed volume alone, and where the volume binds the
-    /// nearest cells give it. A breach no wider than its burst's reach in a thin wall, and one that
-    /// stops at a timber frame, rest on it: a zone spending its volume with no radius, emptying a
-    /// far crushed cell, taking cells in any order but nearest first, flooding past another
-    /// material, a fixing or a crack, or stopping at a seam or a section of its own grained solid,
-    /// fails here. Fixture geometry and crushed volumes.
-    #[test]
-    fn a_zone_stops_at_its_radius_and_where_its_solid_ends() {
-        let (w, cell) = (13_usize, 0.25_f32);
-        let plate = grid(w, w);
-        let struck = (w / 2) * w + w / 2;
-        let at = plate.chunks[struck].centroid;
-        let zone = plate.chunks[struck].material.compaction.zone;
-        // Fixture: a zone four cells in radius, far more than a plate one cell thick holds.
-        let radius = 4.0 * cell;
-        let crushed = 2.0 * PI * radius.powi(3) / (3.0 * zone);
-        let inside: Vec<usize> = (0..w * w)
-            .filter(|&c| {
-                let chunk = &plate.chunks[c];
-                chunk.centroid.distance(at) - (0.75 * chunk.volume / PI).cbrt() <= radius
-            })
-            .collect();
-        let held: f32 = inside.iter().map(|&c| plate.chunks[c].volume).sum();
-        assert!(held < zone * crushed, "the radius binds, not the volume");
-        let pulse = Load {
-            chunk: struck,
-            at,
-            energy: 0.0,
-            crushed,
-            blow: Vec3::ZERO,
-            press: Vec3::ZERO,
-            peak: Some(Vec3::ZERO),
-            origin: Origin::Field,
-        };
-        let taken = |structure: &Structure, state: &mut State| -> Vec<usize> {
-            strike(structure, state, &[pulse]);
-            (0..w * w)
-                .filter(|&c| state.pool[c] < full_pool(&structure.chunks[c]))
-                .collect()
-        };
-        let mut state = State::new(&plate);
-        assert_eq!(taken(&plate, &mut state), inside, "the cells within r_f");
-        assert!(
-            inside.iter().all(|&c| state.fate[c] == Fate::Dust),
-            "each gives its whole pool"
-        );
-
-        // A dish wider than its zone: a trail of cells right of the struck one, each crushed a
-        // little (fixture volume, too small to move the point past a cell's reach), runs two
-        // cells past the radius.
-        let trail = 1.0e-5_f32;
-        let dish: Vec<Load> = (0..=6)
-            .map(|k| Load {
-                chunk: struck + k,
-                at: plate.chunks[struck + k].centroid,
-                crushed: if k == 0 { crushed } else { trail },
-                ..pulse
-            })
-            .collect();
-        let mut state = State::new(&plate);
-        strike(&plate, &mut state, &dish);
-        for far in [struck + 5, struck + 6] {
-            assert!(!inside.contains(&far));
-            assert_eq!(
-                state.pool[far],
-                full_pool(&plate.chunks[far]) - trail,
-                "a crushed cell past the radius gives what was crushed of it"
-            );
-        }
-
-        // A zone of two and a half cells about a point up and right of the struck cell's middle:
-        // the volume binds, and the cells below and left, inside the radius, stay full.
-        let small = 2.5 * plate.chunks[struck].volume;
-        let near = Load {
-            at: at + Vec3::new(0.1, 0.1, 0.0),
-            crushed: small / zone,
-            ..pulse
-        };
-        let reach = (1.5 * small / PI).cbrt();
-        let mut state = State::new(&plate);
-        strike(&plate, &mut state, &[near]);
-        let spent: f32 = (0..w * w)
-            .map(|c| full_pool(&plate.chunks[c]) - state.pool[c])
-            .sum();
-        assert!((spent / small - 1.0).abs() < 1e-5, "the zone gives k V_c");
-        for far in [struck - 1, struck - w] {
-            let chunk = &plate.chunks[far];
-            assert!(chunk.centroid.distance(near.at) - (0.75 * chunk.volume / PI).cbrt() <= reach);
-            assert_eq!(
-                state.pool[far],
-                full_pool(chunk),
-                "the nearest matter goes first"
-            );
-        }
-
-        // The column of seams two cells right of the struck cell, inside the radius.
-        let edge = w / 2 + 2;
-        let past = |c: usize| c % w >= edge;
-        let crosses = |joint: &Joint| match joint.b {
-            Side::Chunk(b) => past(joint.a) != past(b),
-            Side::Ground => false,
-        };
-        let mut timber = plate.clone();
-        for c in (0..w * w).filter(|&c| past(c)) {
-            timber.chunks_mut()[c].material = wood();
-        }
-        let mut fixed = plate.clone();
-        for joint in fixed.joints_mut().iter_mut().filter(|joint| crosses(joint)) {
-            let seam = joint.seam().expect("the fixture plate's joints are seams");
-            joint.bond = Bond::Bonded(Seam {
-                fixing: Some(Fixing {
-                    normal: 1.0,
-                    shear: 1.0,
-                }),
-                ..seam
-            });
-        }
-        let mut cracked = State::new(&plate);
-        for (j, joint) in plate.joints.iter().enumerate() {
-            cracked.cracked[j] = crosses(joint);
-        }
-        for (name, structure, mut state) in [
-            ("another material", &timber, State::new(&timber)),
-            ("a fixing", &fixed, State::new(&fixed)),
-            ("a crack", &plate, cracked),
-        ] {
-            let near: Vec<usize> = inside.iter().copied().filter(|&c| !past(c)).collect();
-            assert_eq!(taken(structure, &mut state), near, "{name}");
-        }
-
-        // The plate all wood laid along x through the loader, each row a member cut into lengths:
-        // sections along each row and seams between rows, bonded as the layout bonds them, and
-        // crushed to the same radius at wood's zone.
-        let grain = SurfaceFrame::Grain([1.0, 0.0, 0.0]);
-        let size = Vec3::new(w as f32 * cell, w as f32 * cell, cell);
-        let grained = crate::construction::tests::wall_construction(size, [w, w, 1], "Wood", grain);
-        let grained = &grained.structure;
-        let shift = grained.chunks[0].centroid - plate.chunks[0].centroid;
-        assert!(
-            (grained.chunks.iter().zip(plate.chunks.iter())).all(|(a, b)| {
-                a.volume == b.volume && (a.centroid - b.centroid - shift).length() < 1e-5
-            }),
-            "fixture: the loader keeps the plate's cells, in its order"
-        );
-        let wood = grained.chunks[struck].material;
-        let pulse = Load {
-            at: grained.chunks[struck].centroid,
-            crushed: 2.0 * PI * radius.powi(3) / (3.0 * wood.compaction.zone),
-            ..pulse
-        };
-        let mut state = State::new(grained);
-        strike(grained, &mut state, &[pulse]);
-        let reached: Vec<usize> = (0..w * w)
-            .filter(|&c| state.pool[c] < full_pool(&grained.chunks[c]))
-            .collect();
-        assert_eq!(reached, inside, "a grained solid's own seams and sections");
     }
 
     /// A BLAST RAY'S PEAK FORCE IS ITS PEAK PRESSURE OVER THE PATCH ITS PUSH LOADS: square on, at
@@ -4764,10 +4081,10 @@ mod tests {
         Material::shipped("Wood", SurfaceFrame::Grain([1.0, 0.0, 0.0]))
     }
 
-    /// The game's environment scab reads the least tension the material load gate validated
+    /// The game's environment opening law reads the least tension the material load gate validated
     /// ([`crate::substances::BulkFacts::tensile`]), raised by its dynamic ratio, with one final f32
     /// rounding. Asset authors rely on this agreement. Mutants: rounding the static strength first
-    /// breaks it on this ASSUMED fractional fixture datum; a scab read along a grain breaks it on
+    /// breaks it on this ASSUMED fractional fixture datum; a tension read along a grain breaks it on
     /// every grained row.
     #[test]
     fn dynamic_tension_uses_the_validated_material_product() {
@@ -4786,7 +4103,7 @@ mod tests {
                 continue; // Non-bulk matter supplies no environment fracture law.
             };
             let Some(facts) = bulk.blast else {
-                continue; // Unbreakable bulk matter supplies no scab law.
+                continue; // Unbreakable bulk matter supplies no opening law.
             };
             let material = Material::of(&registry, name).unwrap().unwrap();
             grained += usize::from(bulk.along_grain.is_some());
@@ -4797,379 +4114,6 @@ mod tests {
             );
         }
         assert!(grained > 0, "fixture: a shipped row states a grain");
-    }
-
-    /// One fixture patch at the centre of a 0.25 m slab's lower face, at `material`'s dynamic
-    /// compressive strength over 0.1 m², delivering `blow` N·s: a back stress far over every
-    /// shipped row's dynamic tensile strength (ASSUMED fixture loading). With the slab.
-    fn scab_face(material: &Material, blow: f32) -> (RayHit, Block) {
-        let pressure = material.compaction.strength;
-        let hit = RayHit {
-            at: Vec3::ZERO,
-            normal: Vec3::NEG_Z,
-            impulse: Vec3::Z * blow,
-            peak: Vec3::Z * (0.1 * pressure),
-            pressure,
-            crushed: 0.0,
-            depth: 0.0,
-        };
-        let slab = Block::cuboid(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.25));
-        (hit, slab)
-    }
-
-    /// The blow at which `material`'s [`scab_face`] pulse is `lengths` ligaments long:
-    /// `λ = c τ`, `τ = 2J / F`.
-    fn scab_blow(material: &Material, lengths: f32) -> f32 {
-        let force = 0.1 * material.compaction.strength;
-        lengths * 0.25 * force / (2.0 * material.loosening.wave)
-    }
-
-    /// The game's environment Law 2 gate reads intact material behind Law 1's crater. A front
-    /// that reaches the back emits no scab, and a partial crater can leave too short a ligament
-    /// to pass the pulse gate. The wall's retained push and volume accounting rely on it; a
-    /// mutant reading the original full thickness fails. ASSUMED slab and pulse fixture.
-    #[test]
-    fn a_scab_needs_an_intact_ligament_behind_the_crater() {
-        let material = brick();
-        let (hit, slab) = scab_face(&material, scab_blow(&material, 0.1));
-        let thrown = |depth| {
-            Load::blast(&[(0, RayHit { depth, ..hit })], |_| Backing {
-                block: &slab,
-                material,
-                contacts: &[],
-            })
-        };
-        let (_, scabs) = thrown(0.0);
-        let [scab] = scabs[..] else {
-            panic!("a free intact fixture scabs: {scabs:?}")
-        };
-        let stress = hit.peak.length() / (2.0 * PI * 0.25_f32.powi(2));
-        let area = hit.peak.length() / stress;
-        let scab_thickness = scab.mass / (material.density * area);
-        let partial = 0.25 - 0.5 * scab_thickness;
-        assert!(
-            partial > 0.0 && partial < 0.25,
-            "the fixture leaves a partial ligament"
-        );
-        for depth in [partial, 0.25, 0.5] {
-            let (loads, scabs) = thrown(depth);
-            assert!(
-                scabs.is_empty(),
-                "crater depth {depth} leaves no scab: {scabs:?}"
-            );
-            assert_eq!(loads.len(), 1, "no phantom rear volume removal");
-            assert_eq!(loads[0].blow, hit.impulse, "no phantom momentum export");
-        }
-    }
-
-    /// A game's environment crater depth is intensive and holds Law 1's volume in its expanding
-    /// cone. The ligament gate relies on a depth independent of ray count or intercepted share;
-    /// a planar depth or an extensive depth fails. ASSUMED charge, distances and obliquities.
-    #[test]
-    fn a_craters_cone_depth_is_independent_of_its_patch_share() {
-        let blast = Blast::of(
-            5.0 * PhysicalLaws::shipped().tnt_energy_j_per_kg,
-            0.05,
-            FIT_ONLY_PRODUCTS,
-        );
-        for cos in [1.0_f32, 0.5] {
-            let dir = Vec3::new((1.0 - cos * cos).sqrt(), 0.0, cos);
-            let mut previous = None;
-            for share in [1e-3_f32, 1e-5, 1e-7] {
-                let crushed = blast.crushed(&brick(), share, 0.1, dir, Vec3::NEG_Z);
-                assert!(crushed.volume > 0.0 && crushed.depth > 0.0);
-                if let Some(depth) = previous {
-                    assert_eq!(crushed.depth, depth);
-                }
-                previous = Some(crushed.depth);
-                let r = 0.1_f64;
-                let end = r + f64::from(crushed.depth / cos);
-                let volume =
-                    4.0 * std::f64::consts::PI * f64::from(share) * (end.powi(3) - r.powi(3)) / 3.0;
-                assert!((volume / f64::from(crushed.volume) - 1.0).abs() < 1e-5);
-            }
-        }
-    }
-
-    /// A back scab in the game's environment model leaves the actual hull surface. On tapered
-    /// geometry the farthest corner's projection lies beyond that surface. Rear contacts and the
-    /// ligament gate rely on the true exit; a corner-projection mutant fails this ASSUMED wedge
-    /// fixture at its authored dimensions.
-    #[test]
-    fn a_scab_leaves_the_hulls_actual_back_face() {
-        let material = brick();
-        let (hit, _) = scab_face(&material, scab_blow(&material, 0.1));
-        let wedge = Block::hull(vec![
-            Vec3::new(-1.0, -1.0, 0.0),
-            Vec3::new(1.0, -1.0, 0.0),
-            Vec3::new(-1.0, 1.0, 0.0),
-            Vec3::new(1.0, 1.0, 0.0),
-            Vec3::new(-1.0, -1.0, 0.25),
-            Vec3::new(1.0, -1.0, 0.5),
-            Vec3::new(-1.0, 1.0, 0.25),
-            Vec3::new(1.0, 1.0, 0.5),
-        ])
-        .expect("the wedge is a closed solid");
-        let backing = |contacts| Backing {
-            block: &wedge,
-            material,
-            contacts,
-        };
-        let (_, scabs) = Load::blast(&[(0, hit)], |_| backing(&[]));
-        let [scab] = scabs[..] else {
-            panic!("the fixture pulse scabs: {scabs:?}")
-        };
-        assert!((scab.at - Vec3::Z * 0.375).length() < 1e-5);
-        assert!(wedge.planes.iter().all(|(n, o)| n.dot(scab.at) <= o + 1e-5));
-        let (normal, _) = wedge.planes.iter().find(|(n, _)| n.z > 0.0).unwrap();
-        let contact = Joint {
-            a: 0,
-            b: Side::Ground,
-            area: 4.0 / normal.z,
-            centroid: scab.at,
-            normal: *normal,
-            bond: Bond::Bonded(material.seam),
-        };
-        assert!(
-            Load::blast(&[(0, hit)], |_| backing(std::slice::from_ref(&contact)))
-                .1
-                .is_empty(),
-            "a contact on the actual rear plane covers it"
-        );
-    }
-
-    /// A game's environment face load at its face's edge has a rear exit wherever rounding puts
-    /// it. A single ray stopping at an edge sets its face's centroid there, and that centroid,
-    /// one rounding past the side plane, must still read the slab's thickness behind it; the
-    /// server's per-deposit path relies on it, and a law that walks the hull's full span from the
-    /// centroid (refusing a point outside any plane) panics here. ASSUMED slab and pulse fixture.
-    #[test]
-    fn an_edge_load_one_rounding_outside_its_face_exits_through_the_back() {
-        let material = brick();
-        let (hit, slab) = scab_face(&material, scab_blow(&material, 0.1));
-        let edge = 1.0_f32;
-        for x in [f32::from_bits(edge.to_bits() - 1), edge, edge.next_up()] {
-            let at = Vec3::new(x, 0.0, 0.0);
-            assert_eq!(slab.exit(at, Vec3::Z), 0.25, "{x}: the slab's thickness");
-            let (_, scabs) = Load::blast(&[(0, RayHit { at, ..hit })], |_| Backing {
-                block: &slab,
-                material,
-                contacts: &[],
-            });
-            let [scab] = scabs[..] else {
-                panic!("{x}: the fixture pulse scabs: {scabs:?}")
-            };
-            // A centroid is a weighted sum over its weights: two roundings.
-            assert!(
-                (scab.at).abs_diff_eq(Vec3::new(x, 0.0, 0.25), 2.0 * f32::EPSILON),
-                "{x}: it leaves the back face, at {}",
-                scab.at
-            );
-        }
-    }
-
-    /// Only exposed rear area reflects the game's environment blast as tensile stress. A full
-    /// contact, bonded or resting, throws no scab, nor does a cracked seam whose chunks still
-    /// touch; an opened rest, a departed neighbour or a lateral joint covers no rear area.
-    /// Structure loads rely on retaining the blow at internal interfaces, a second burst on a
-    /// cracked wall included. ASSUMED fixture geometry/loading; a mutant that treats each baked
-    /// chunk boundary, or each cracked seam, as air fails here.
-    #[test]
-    fn a_scab_needs_exposed_rear_area() {
-        let material = brick();
-        let (hit, slab) = scab_face(&material, scab_blow(&material, 0.1));
-        let contact = Joint {
-            a: 0,
-            b: Side::Chunk(1),
-            area: 4.0,
-            centroid: Vec3::Z * 0.25,
-            normal: Vec3::Z,
-            bond: Bond::Bonded(material.seam),
-        };
-        let thrown = |contacts: &[Joint]| {
-            Load::blast(&[(0, hit)], |_| Backing {
-                block: &slab,
-                material,
-                contacts,
-            })
-        };
-        assert_eq!(thrown(&[]).1.len(), 1, "the fixture's free rear scabs");
-        for bond in [Bond::Bonded(material.seam), Bond::Resting] {
-            let (loads, scabs) = thrown(&[Joint { bond, ..contact }]);
-            assert!(scabs.is_empty(), "a contact is no free surface: {bond:?}");
-            assert_eq!(loads.len(), 1, "no rear volume is removed");
-            assert_eq!(loads[0].blow, hit.impulse, "the face retains its blow");
-        }
-        let mut structure = row(2);
-        structure.joints = vec![contact].into();
-        let mut state = State::new(&structure);
-        assert!(
-            thrown(&state.contacts(&structure).collect::<Vec<_>>())
-                .1
-                .is_empty()
-        );
-        state.cracked[0] = true;
-        assert!(
-            thrown(&state.contacts(&structure).collect::<Vec<_>>())
-                .1
-                .is_empty(),
-            "a cracked seam's chunks still touch"
-        );
-        structure.joints_mut()[0].bond = Bond::Resting;
-        state.separated[0] = true;
-        assert_eq!(
-            thrown(&state.contacts(&structure).collect::<Vec<_>>())
-                .1
-                .len(),
-            1,
-            "an opened rest exposes the back"
-        );
-        state.cracked[0] = false;
-        state.separated[0] = false;
-        structure.joints_mut()[0].bond = contact.bond;
-        for fate in [Fate::Dust, Fate::Fallen] {
-            state.fate[1] = fate;
-            assert_eq!(
-                thrown(&state.contacts(&structure).collect::<Vec<_>>())
-                    .1
-                    .len(),
-                1
-            );
-        }
-        let lateral = Joint {
-            normal: Vec3::X,
-            centroid: Vec3::X,
-            ..contact
-        };
-        assert_eq!(thrown(&[lateral]).1.len(), 1, "a side bond covers no back");
-        let unrelated = Joint {
-            a: 2,
-            b: Side::Chunk(3),
-            ..contact
-        };
-        assert_eq!(
-            thrown(&[unrelated]).1.len(),
-            1,
-            "other chunks' bonds cover no back"
-        );
-    }
-
-    /// A LONG PULSE THROWS NO SCAB (the game's environment destruction model, the #237 study's
-    /// test 3, Law 2). At a fixed peak stress on a face, lengthening the pulse (a larger blow at
-    /// the same peak force, `τ = 2J / F`) thins the reflected tension by `min(1, 2L / λ)` until
-    /// it no longer beats the dynamic tensile strength: a short pulse scabs, a long one never
-    /// does, and once too long every longer pulse throws none. Thick walls and far, long pulses
-    /// that leave the back face whole rely on it; a mutant that ignores the pulse's length throws a
-    /// scab at every length and fails here. ASSUMED fixture loading; each shipped breakable row.
-    #[test]
-    fn a_long_pulse_throws_no_scab() {
-        for material in [brick(), wood()] {
-            let thrown: Vec<bool> = [0.01_f32, 0.1, 1.0, 10.0, 100.0, 1.0e3, 1.0e4]
-                .into_iter()
-                .map(|lengths| {
-                    let (hit, slab) = scab_face(&material, scab_blow(&material, lengths));
-                    let (_, scabs) = Load::blast(&[(0, hit)], |_| Backing {
-                        block: &slab,
-                        material,
-                        contacts: &[],
-                    });
-                    !scabs.is_empty()
-                })
-                .collect();
-            assert!(thrown[0], "{material:?}: a short pulse scabs");
-            assert!(
-                !thrown[thrown.len() - 1],
-                "{material:?}: a long pulse throws none"
-            );
-            assert!(
-                thrown.windows(2).all(|pair| pair[0] || !pair[1]),
-                "{material:?}: once too long, a longer pulse throws none: {thrown:?}"
-            );
-        }
-    }
-
-    /// The game's environment destruction model conserves the delivered face impulse and
-    /// removed volume. Fixture rays guarantee admission analytically: rear stress 2*sigma_t,
-    /// pulse length one slab thickness, no crater, and an exposed rear face.
-    #[test]
-    fn a_scab_takes_its_momentum_off_its_faces_push() {
-        let material = brick();
-        for thickness in [0.12_f32, 0.25, 0.5] {
-            let slab = Block::cuboid(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, thickness));
-            let stress = 2.0 * material.loosening.strength;
-            // DERIVED central Boussinesq stress F/(2*pi*t²); lambda=c*2J/F=t.
-            let force = stress * 2.0 * PI * thickness.powi(2);
-            let impulse = thickness * force / (2.0 * material.loosening.wave);
-            let hit = RayHit {
-                at: Vec3::ZERO,
-                normal: Vec3::NEG_Z,
-                impulse: Vec3::Z * impulse,
-                peak: Vec3::Z * force,
-                pressure: material.compaction.strength,
-                crushed: 0.0,
-                depth: 0.0,
-            };
-            let (loads, scabs) = Load::blast(&[(0, hit)], |_| Backing {
-                block: &slab,
-                material,
-                contacts: &[],
-            });
-            let [scab] = scabs[..] else {
-                panic!("the independently admitted pulse emits one rear scab: {scabs:?}");
-            };
-            let kept: Vec3 = loads.iter().map(|l| l.blow).sum();
-            assert!((kept + scab.momentum() - hit.impulse).length() <= 1e-4 * impulse);
-            assert!(kept.dot(hit.impulse) > 0.0 && scab.momentum().dot(hit.impulse) > 0.0);
-            let removal = loads
-                .iter()
-                .find(|l| l.crushed > 0.0)
-                .expect("the scab removes its occupied volume");
-            assert_eq!((removal.at, removal.blow), (scab.at, Vec3::ZERO));
-            assert!((removal.crushed * material.density / scab.mass - 1.0).abs() < 1e-5);
-            assert!((scab.at.z - thickness).abs() < 1e-5);
-        }
-    }
-
-    /// THE SCAB IS THE MATERIAL ROW'S, NEVER ITS NAME'S (the game's environment destruction model,
-    /// Law 2; ADR-0034). One face loading on two shipped breakable rows throws two different
-    /// scabs, and on the shipped brick row read under another name throws the identical one.
-    /// Every breakable body's scab relies on reading its row alone; a law branching on a name or
-    /// on a body kind, or reading a constant in place of the row, fails here. ASSUMED fixture
-    /// loading; the rows are the shipped data.
-    #[test]
-    fn a_scab_is_its_rows_and_not_its_names() {
-        let text = include_str!("../../assets/materials/materials.ron");
-        assert_eq!(text.matches("\"Brick\":").count(), 1);
-        let renamed = SubstanceRegistry::from_ron(&text.replacen("\"Brick\":", "\"Clinker\":", 1))
-            .expect("the shipped rows load under another name");
-        let clinker = Material::of(&renamed, "Clinker")
-            .unwrap()
-            .expect("the renamed row states bulk facts")
-            .laid(SurfaceFrame::Upright)
-            .expect("the renamed row bears alike every way");
-        let scab = |material: Material, loaded: &Material| {
-            let (hit, slab) = scab_face(loaded, scab_blow(loaded, 0.1));
-            let (_, scabs) = Load::blast(&[(0, hit)], |_| Backing {
-                block: &slab,
-                material,
-                contacts: &[],
-            });
-            let [scab] = scabs[..] else {
-                panic!("the short fixture pulse scabs {material:?}: {scabs:?}");
-            };
-            scab
-        };
-        let (brick, wood) = (brick(), wood());
-        assert_eq!(
-            scab(clinker, &brick),
-            scab(brick, &brick),
-            "a name changes nothing"
-        );
-        let (on_brick, on_wood) = (scab(brick, &wood), scab(wood, &wood));
-        assert!(
-            on_brick.mass != on_wood.mass && on_brick.velocity != on_wood.velocity,
-            "a row changes the scab: {on_brick:?} vs {on_wood:?}"
-        );
     }
 
     /// The game's environment destruction: an element that lays a grained substance with no grain,

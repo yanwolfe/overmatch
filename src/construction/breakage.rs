@@ -13,13 +13,11 @@
 //!   ground as a body and in every law but the intake, held by its baked anchors or else one seam
 //!   foot over its cut, which the record numbers by its chunk ([`RecordJoint`]). The damage
 //!   model's intake reads whole blocks: where a field's ray stops and the face it meets
-//!   ([`first_chunk`]), the chords a round's line is shared by, [`nearest_chunk`], a blast's loads
-//!   ([`blast_loads`]) and the holes left ([`holes_of`]). The ground stops a round's line and a
-//!   field's ray, so they enter a chunk over it, where part and whole agree; a back face read past
-//!   the entry may lie under the ground. Two readings count faces the soil covers, stand-ins for
-//!   a truth the game does not have (a face under the ground line is no free boundary and shows
-//!   no silhouette): a burst cone's share of a chunk, by its whole block's silhouette
-//!   ([`owner_geometry`]), and a scab's free rear area ([`fracture::scab`]).
+//!   ([`first_chunk`]), the chords a round's line is shared by, and [`nearest_chunk`]. The ground
+//!   stops a round's line and a field's ray, so they enter a chunk over it, where part and whole
+//!   agree. One reading counts faces the soil covers, a stand-in for a truth the game does not have
+//!   (a face under the ground line shows no silhouette): a burst cone's share of a chunk, by its
+//!   whole block's silhouette ([`owner_geometry`]).
 //! * **First touch swaps an element.** An element stays one collider until a deposit, a crack, a
 //!   fall or dust touches one of its chunks; from then on each of its standing chunks is a static
 //!   collider of its substance ([`ChunkCollider`]) and the element's own collider is gone. A
@@ -43,23 +41,17 @@
 //!   across their give leave at rest ([`bounded`]). A standing construction hears no contact, from a
 //!   body awake or asleep: whether its joints hold it is asked of its own weight alone. A moving
 //!   group's landings crumble it ([`crate::debris::crumble`]).
-//! * **The order.** Tick intake reads one geometry snapshot. Each owner runs removal and
-//!   cavity cracks ([`fracture::strike`]), then what judges it ([`Judge`]), then connectivity on
+//! * **The order.** Tick intake reads one geometry snapshot. Each owner cuts its openings
+//!   ([`cutting::cut`]), then runs removal and cavity cracks ([`fracture::strike`]), then what judges it ([`Judge`]), then connectivity on
 //!   change. A placed owner's judge is the answer to whether its joints can hold it
 //!   ([`fracture::carry`]), asked beside the tick when its state has changed ([`asking`]); a moving
 //!   group's is its spring field ([`fracture::parts::Assessment`]), in the tick, which runs on into
 //!   the next where its topology changed or its pulse ended, or its spin changes. Independent owners
 //!   evaluate together; effects commit by entity.
-//! * **Holes** ([`Hole`], drawn only): a line cuts a channel in each chunk it crosses, the cylinder
-//!   about its chord, open across each face it crosses ([`open_ends`]), and a blast's scab a dish
-//!   in the chunk it leaves ([`holes_of`]); a blast's face cuts none: its fractured zone empties
-//!   the pools of the cells nearest it in turn and may only wear the last ([`fracture::strike`]);
-//!   a chunk still standing after the deposit keeps its hole in a per-chunk list
-//!   ([`Live::holes`]), for the view to draw. No law, collider or mass reads a hole: they see the
-//!   whole chunk, and [`Shape`] holds none. A hole holds no more than the volume its load crushed,
-//!   the volume it took from the chunk's pool, so one the size of its chunk is a spent pool,
-//!   recorded as dust. Only the pool decides dust: a chunk holding [`HOLES_PER_CHUNK`] holes keeps
-//!   standing and draws no later one.
+//! * **Holes** ([`super::hole`]): what a deposit's push opens in a wall is one solid, and each chunk
+//!   it takes matter from wears its pool by that volume and, still standing, keeps the solid as a
+//!   [`Hole`] ([`Live::holes`]). The chunk's collider, mass and joints stay whole. Only the pool
+//!   decides dust: a chunk holding [`HOLES_PER_CHUNK`] holes still wears and keeps no later one.
 //! * **The record** ([`Record`]): wear, dust, holes, cohesion cracks and contact separations, in authority order,
 //!   with its tick. The authority appends; the network carries it ([`crate::net`]'s ledger); a
 //!   replica rebuilds the same state from it ([`derive_from_record`]); the view presents it at the
@@ -101,12 +93,14 @@ use bevy::tasks::{ComputeTaskPool, TaskPool};
 use serde::{Deserialize, Serialize};
 
 use asking::Asking;
+pub(crate) use cutting::Cuts;
 
 use super::attachments::Attachments;
 use super::fracture::{
     self, Blast, Block, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin, Side,
     State, Structure,
 };
+use super::hole::Hole;
 use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
 use super::{ConstructionKind, Element};
@@ -443,9 +437,9 @@ fn seam_foot(
     Some((joint, patch))
 }
 
-/// The most holes one chunk draws and the record carries (module doc), the earliest cut kept; a
-/// later one still wears the pool (Resolution: bounds the view's per-chunk table and the shared
-/// record, no law reads it). ASSUMED: no measured cost or look sets its size yet.
+/// The most holes one chunk keeps and the record carries (module doc), the earliest cut; a later one
+/// still wears the pool (Resolution: bounds the view's per-chunk table, the shared record and the
+/// solids a line is asked against). ASSUMED: no measured cost or look sets its size yet.
 pub(crate) const HOLES_PER_CHUNK: usize = 16;
 
 /// The law's view of one construction asset (module doc), at authored size in the construction frame.
@@ -732,39 +726,6 @@ impl Layout {
     }
 }
 
-/// One hole in one chunk (module doc): the chunk's matter within `radius` of the segment
-/// `from`–`to`. A round's channel runs along its line, each end where the line crosses a face
-/// moved out past the chunk ([`open_ends`]), so it is the cylinder the round crossed; a blast's
-/// dish has `from == to`, a ball about its centre. In millimetres of the asset frame at authored size,
-/// about the baked chunk's centroid ([`super::schema::Chunk::centroid`]); each coordinate saturates
-/// at the `i16` range, ±32.767 m from the centroid, which a channel's ends, within two of its chunk's widths of the centroid, keep for
-/// every chunk under 16 m across.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Hole {
-    pub(crate) from: [i16; 3],
-    pub(crate) to: [i16; 3],
-    pub(crate) radius: u16,
-}
-
-impl Hole {
-    /// The hole within `radius` of `from`–`to` (m, asset frame at authored size) in a chunk whose
-    /// centroid is `centroid`, to the millimetre; `None` for one whose radius rounds to nothing.
-    pub(crate) fn cut(centroid: Vec3, from: Vec3, to: Vec3, radius: f32) -> Option<Self> {
-        let mm = |p: Vec3| {
-            ((p - centroid) * 1000.0)
-                .round()
-                .to_array()
-                .map(|x| x as i16)
-        };
-        let radius = (radius * 1000.0).round();
-        (radius >= 1.0).then(|| Self {
-            from: mm(from),
-            to: mm(to),
-            radius: radius as u16,
-        })
-    }
-}
-
 /// Where a crushed chunk lay: its centroid in the world, mm, and its turn from the construction's
 /// frame, a quaternion in 127ths. Resolution: a drawn unit stands within 0.5 mm along each axis
 /// and, turned, within a degree (DERIVED, half a step of each component), which a player cannot
@@ -795,7 +756,7 @@ impl Lay {
 
 /// The game's environment destruction causes, with stable [`Layout`] addresses. Wear disturbs
 /// occupied matter; dust removes it; crushing removes it too and leaves its units drawn where it
-/// lay; cracks remove cohesion; separation ends contact; holes carry presentation geometry.
+/// lay; a hole is what an opening took of it; cracks remove cohesion; separation ends contact.
 /// Peers derive element replacement and departure from these causes and the admitted graph.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Event {
@@ -843,6 +804,8 @@ pub(crate) enum EntryError {
     OutsideLayout(u16, Event),
     /// The entry names the seam foot of this chunk, which its construction's site did not build.
     NoSeamFoot(u16, usize),
+    /// The entry's hole in this chunk opens nothing ([`Hole::opens`]).
+    NoOpening(u16, u16),
     /// The entry crushes this chunk, which is laid of no units a press breaks it into
     /// ([`Layout::laid_of_units`]).
     NoUnits(u16, u16),
@@ -870,6 +833,10 @@ impl std::fmt::Display for EntryError {
                     "construction {construction}'s site built no seam foot at chunk {chunk}"
                 )
             }
+            Self::NoOpening(construction, chunk) => write!(
+                f,
+                "construction {construction}'s chunk {chunk} was cut by a hole that opens nothing"
+            ),
             Self::NoUnits(construction, chunk) => write!(
                 f,
                 "construction {construction}'s chunk {chunk} was crushed, and is laid of no units"
@@ -907,6 +874,11 @@ impl Entry {
             && site.live.structure.foot(c).is_none()
         {
             return Err(EntryError::NoSeamFoot(self.construction, c));
+        }
+        if let Event::Hole(c, hole) = self.event
+            && !hole.opens()
+        {
+            return Err(EntryError::NoOpening(self.construction, c));
         }
         if let Event::Crushed(c, lay, level) = self.event {
             if !layout.laid_of_units(usize::from(c)) {
@@ -963,8 +935,7 @@ impl Shape {
         );
         let mut touch = |c: usize| self.swapped[usize::from(layout.element_of[c])] = true;
         match event {
-            Event::Wear(c) => touch(usize::from(c)),
-            Event::Hole(..) => {}
+            Event::Wear(c) | Event::Hole(c, _) => touch(usize::from(c)),
             Event::Dust(c) | Event::Crushed(c, ..) => {
                 touch(usize::from(c));
                 self.fate[usize::from(c)] = Fate::Dust;
@@ -1013,7 +984,7 @@ impl Shape {
     }
 }
 
-/// One owner's authored construction, law state and drawing holes. Source addresses survive splits;
+/// One owner's authored construction, law state and holes. Source addresses survive splits;
 /// ownership narrows the graph work.
 #[derive(Clone)]
 pub(crate) struct Live {
@@ -1203,6 +1174,7 @@ struct Placed {
     asking: Asking,
     /// What its joints bear at rest, which a body pressing it meets ([`bounded`]).
     preload: fracture::parts::Gravity,
+    beds: Arc<[f32]>,
 }
 
 /// A placed construction on its own ground, untouched: what every Battle starts with
@@ -1214,7 +1186,9 @@ pub(crate) struct Sited {
     construction: u16,
     live: Live,
     /// What its joints bear at rest.
-    design: Arc<fracture::parts::Assessment>,
+    preload: fracture::parts::Gravity,
+    /// Per law chunk: the pressure on its beds at rest, Pa ([`bedded`]).
+    beds: Arc<[f32]>,
     untouched: asking::Untouched,
 }
 
@@ -1231,11 +1205,14 @@ impl Sited {
         } else {
             Arc::new(fracture::parts::Assessment::at_rest(&live.structure))
         };
+        let mut preload = fracture::parts::Gravity::of(design);
+        let beds = bedded(&live, preload.get(&live.structure, &live.state)).into();
         Ok(Self {
             kind,
             construction,
             live,
-            design,
+            preload,
+            beds,
             untouched: asking::Untouched::default(),
         })
     }
@@ -1254,11 +1231,36 @@ impl Sited {
             live: self.live.clone(),
             hold: Hold::Placed(Box::new(Placed {
                 asking,
-                preload: fracture::parts::Gravity::of(self.design.clone()),
+                preload: self.preload.clone(),
+                beds: self.beds.clone(),
             })),
             origin: Vec3::ZERO,
         }
     }
+}
+
+/// Per law chunk of `live`: the press, N, that the joints it lies on and bears by carry at rest, of
+/// `preload` (positive in tension), over their area, Pa. 0 for one that has none.
+fn bedded(live: &Live, preload: &[f64]) -> Vec<f32> {
+    /// Resolution: a joint this near to level is a bed, and one past it an upright joint.
+    const LEVEL_COS: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let structure = &live.structure;
+    (0..structure.chunks.len())
+        .map(|c| {
+            let beds = || {
+                (live.state.incident(c).iter())
+                    .copied()
+                    .filter(|&j| structure.joints[j].normal.y.abs() > LEVEL_COS)
+            };
+            let pressed: f64 = beds().map(|j| (-preload[j]).max(0.0)).sum();
+            let area: f32 = beds().map(|j| structure.joints[j].area).sum();
+            if area > 0.0 {
+                pressed as f32 / area
+            } else {
+                0.0
+            }
+        })
+        .collect()
 }
 
 pub(crate) use assessed::Assessed;
@@ -1645,6 +1647,7 @@ type Colliders<'w, 's> = Query<
 
 mod asking;
 pub(crate) mod bounded;
+mod cutting;
 pub(crate) mod felling;
 
 /// A rigid velocity field: `velocity + spin × (x − centre)`, in the frame its user names.
@@ -1839,18 +1842,21 @@ fn first_chunk(
     best
 }
 
-/// What a construction took of one deposit, in its frame: lines and their loads, field
-/// stops and blast hits.
+/// What a construction took of a tick's deposits, in its frame.
 #[derive(Default)]
 struct Taken {
     /// Whether a law outside this tick's changed its state ([`RawDeposit::changed`]).
     changed: bool,
-    /// Each line's share of a chunk `(chunk, entry, end, energy J)`, which its hole reads.
-    lines: Vec<(usize, Vec3, Vec3, f32)>,
-    /// Those lines' loads, each with its share of the round's lost momentum ([`Load::line`]).
+    /// The rounds' ways and what they left at a face, in the order they were made: what cuts its holes.
+    ways: Vec<cutting::Way>,
+    pits: Vec<cutting::Pit>,
+    /// Their loads, each with its share of the round's lost momentum ([`Load::line`]).
     line_loads: Vec<Load>,
-    field: Vec<(usize, Vec3, f32, Vec3)>,
+    /// Every field ray's stop and every blast ray's.
+    field: Vec<FieldStop>,
     blast: Vec<(usize, fracture::RayHit)>,
+    /// Which of them each burst made.
+    bursts: Vec<cutting::Burst>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1981,11 +1987,12 @@ fn take_lines(
     });
     evaluated.sort_unstable_by_key(|(root, _)| *root);
     for (root, mut result) in evaluated {
-        if result.lines.is_empty() {
+        if result.line_loads.is_empty() {
             continue; // These crossings belong only to unbreakable elements, with no law input.
         }
         let into = taken.entry(root).or_default();
-        into.lines.append(&mut result.lines);
+        into.ways.append(&mut result.ways);
+        into.pits.append(&mut result.pits);
         into.line_loads.append(&mut result.line_loads);
     }
 }
@@ -2056,6 +2063,30 @@ fn take_owner_lines(layout: &Layout, frame: Frame, lines: &[LineInput<'_>]) -> T
             .expect("a breakable element or chunk owns the resolved contact");
         let chord: f32 = shares.iter().map(|(_, _, _, weight)| weight).sum();
         let turned = frame.turn(impulse - entrance_impulse);
+        let (work, matter) = (energy - entrance_energy, line.crossing.chord);
+        if work > 0.0 && matter > 0.0 && length > 0.0 {
+            let inside = a + dir * cutting::BEHIND_M;
+            let outside = |c: usize| layout.blocks[c].outside(inside);
+            let &(chunk, ..) = (shares.iter())
+                .min_by(|a, b| outside(a.0).total_cmp(&outside(b.0)))
+                .expect("a breakable element or chunk owns the resolved contact");
+            output.ways.push(cutting::Way {
+                chunk,
+                from: a,
+                to: b,
+                chord: matter,
+                energy: work,
+                push: turned.dot(dir),
+            });
+        }
+        if entrance_energy > 0.0 {
+            output.pits.push(cutting::Pit {
+                chunk: first,
+                at: a,
+                energy: entrance_energy,
+                blow: frame.turn(entrance_impulse),
+            });
+        }
         for (c, t0, t1, weight) in shares {
             // Rounding can close a single owner's line; it still takes the line whole.
             let share = if chord > 0.0 { weight / chord } else { 1.0 };
@@ -2078,39 +2109,32 @@ fn take_owner_lines(layout: &Layout, frame: Frame, lines: &[LineInput<'_>]) -> T
                 entrance_energy: entry_energy,
                 entrance_momentum: entry_blow,
             };
-            output.lines.push((c, from, to, part.crossing.energy));
-            output
-                .line_loads
-                .extend(resolved_line_loads(c, &layout.materials[c], &part));
+            output.line_loads.extend(resolved_line_loads(c, &part));
         }
     }
     output
 }
 
 /// The game's damage-model construction loads: entrance work and momentum stay at entry;
-/// the remaining work and momentum follow the chord. The line's total energy sizes its chunk's
-/// visual channel independently of how the solver samples its loads.
-fn resolved_line_loads(chunk: usize, material: &Material, line: &DeliveredLine) -> Vec<Load> {
+/// the remaining work and momentum follow the chord.
+fn resolved_line_loads(chunk: usize, line: &DeliveredLine) -> impl Iterator<Item = Load> {
     let crossing = line.crossing;
-    Load::field(
-        &[(
-            chunk,
-            crossing.entry,
-            line.entrance_energy,
-            line.entrance_momentum,
-        )],
-        |_| material.crush,
+    let entrance = (line.entrance_energy, line.entrance_momentum);
+    let along = (crossing.energy - entrance.0, line.momentum - entrance.1);
+    Load::line(
+        chunk,
+        crossing.entry,
+        crossing.entry,
+        entrance.0,
+        entrance.1,
     )
-    .into_iter()
     .chain(Load::line(
         chunk,
-        material,
         crossing.entry,
         crossing.end,
-        crossing.energy - line.entrance_energy,
-        line.momentum - line.entrance_momentum,
+        along.0,
+        along.1,
     ))
-    .collect()
 }
 
 /// Effects evaluated from one owner's state; shared bodies and the record change only at commit.
@@ -2156,17 +2180,20 @@ fn evaluate_owner(
     let kind = breakage.kind.clone();
     let construction = breakage.construction;
     let Breakage { live, hold, .. } = breakage;
-    let (blast, scabs) = blast_loads(&kind, &taken.blast, live);
-    let holes = holes_of(&kind, &taken.lines, &scabs);
-    let loads: Vec<Load> = taken
+    let mut loads: Vec<Load> = taken
         .line_loads
         .iter()
         .copied()
         .chain(Load::field(&taken.field, |c| {
             kind.layout.materials[c].crush
         }))
-        .chain(blast)
+        .chain(Load::blast(&taken.blast))
         .collect();
+    let beds = match hold {
+        Hold::Placed(placed) => Some(&*placed.beds),
+        Hold::Moving(_) => None,
+    };
+    let cuts = cutting::cut(&kind, live, beds, taken, &mut loads);
     let element_of = &kind.layout.element_of;
     let (changes, asks) = match hold {
         Hold::Placed(placed) => {
@@ -2176,7 +2203,7 @@ fn evaluate_owner(
                 gone: gone.as_ref(),
                 changed: taken.changed,
             };
-            let changes = run_laws(element_of, live, judge, &loads, holes);
+            let changes = run_laws(element_of, live, judge, &loads, cuts);
             if changes.asks {
                 placed.asking.change(tick);
             }
@@ -2188,7 +2215,7 @@ fn evaluate_owner(
                 spin,
                 step,
             };
-            (run_laws(element_of, live, judge, &loads, holes), false)
+            (run_laws(element_of, live, judge, &loads, cuts), false)
         }
     };
     if let Some(owned) = moving {
@@ -2333,17 +2360,35 @@ fn apply_deposits(mut p: DepositParam) {
                 });
             let (fields, stops) =
                 reduce_geometry(geometry.drain().collect(), deposit.blast.is_some());
-            for (root, field) in fields {
-                taken.entry(root).or_default().field.extend(field);
-            }
-            if let Some((origin, blast)) = deposit.blast {
+            let burst = deposit.blast.map(|(origin, blast)| {
                 // Leaf brackets never overlap: the blast's casts leave the intake interval.
-                drop(intake);
-                {
+                drop(intake.take());
+                let blown = {
                     let _blast = Stages::start(p.stages.as_deref(), Stage::Blast);
-                    cast_blast(&mut p, stops, &mut taken, origin, blast);
-                }
+                    cast_blast(&mut p, stops, origin, blast)
+                };
                 intake = Stages::start(p.stages.as_deref(), Stage::Intake);
+                (origin, blown)
+            });
+            let (origin, mut blown) = burst.unzip();
+            let fields: BTreeMap<Entity, Vec<FieldStop>> = fields.into_iter().collect();
+            let mut struck: BTreeSet<Entity> = fields.keys().copied().collect();
+            struck.extend(blown.iter().flat_map(BTreeMap::keys));
+            for root in struck {
+                let (_, pose, breakage, ..) =
+                    (p.constructions.get(root)).expect("a deposit's stops lie on its live owners");
+                let into = taken.entry(root).or_default();
+                let (field, blast) = (into.field.len(), into.blast.len());
+                into.field.extend(fields.get(&root).into_iter().flatten());
+                let hits = (blown.as_mut()).and_then(|blown| blown.remove(&root));
+                into.blast.extend(hits.into_iter().flatten());
+                if let Some(origin) = origin {
+                    into.bursts.push(cutting::Burst {
+                        at: Frame::of(breakage, pose).local(origin),
+                        field: field..into.field.len(),
+                        blast: blast..into.blast.len(),
+                    });
+                }
             }
         }
         for root in deposit.changed {
@@ -2455,24 +2500,6 @@ fn apply_deposits(mut p: DepositParam) {
             spawn_prepared(&mut p.commands, departure);
         }
     }
-}
-
-/// A blast's ray hits on one construction as its loads and scabs ([`Load::blast`]), each face's
-/// Law 2 read on its chunk's hull at authored size.
-fn blast_loads(
-    kind: &ConstructionKind,
-    hits: &[(usize, fracture::RayHit)],
-    live: &Live,
-) -> (Vec<Load>, Vec<fracture::Scab>) {
-    if hits.is_empty() {
-        return (Vec::new(), Vec::new()); // This deposit has no blast surface stops.
-    }
-    let contacts: Vec<Joint> = live.state.contacts(&live.structure).collect();
-    Load::blast(hits, |c| fracture::Backing {
-        block: &kind.layout.blocks[c],
-        material: kind.layout.materials[c],
-        contacts: &contacts,
-    })
 }
 
 type FieldStop = (usize, Vec3, f32, Vec3);
@@ -2621,14 +2648,13 @@ fn reduce_geometry(
 /// Each chunk and body collider takes the share of its rays' cones its silhouette intercepts
 /// ([`fracture::intercepted`]): a chunk's from its faces, a collider's from its bounds, the
 /// silhouette of the box that holds it. A collider holding `origin` shades nothing and takes
-/// nothing. A burst inside a tank's box is never cast ([`read_shell`]).
+/// nothing. A burst inside a tank's box is never cast ([`read_shell`]). Returns each owner's hits.
 fn cast_blast(
     p: &mut DepositParam,
     stops: Vec<Option<BlastStop>>,
-    taken: &mut BTreeMap<Entity, Taken>,
     origin: Vec3,
     blast: Blast,
-) {
+) -> BTreeMap<Entity, Vec<(usize, fracture::RayHit)>> {
     let reach = blast.reach();
     let near = moving_near(p, origin, reach);
     let surfaces = SpatialQueryFilter::from_mask(SURFACES);
@@ -2684,9 +2710,10 @@ fn cast_blast(
     if let Some(stages) = p.stages.as_deref() {
         stages.add(Work::BlastCasts, casts);
     }
+    let mut owners = BTreeMap::<Entity, Vec<_>>::new();
     for (target, hit) in hits {
         match target {
-            Stop::Chunk(root, c) => taken.entry(root).or_default().blast.push((c, hit)),
+            Stop::Chunk(root, c) => owners.entry(root).or_default().push((c, hit)),
             Stop::Body(collider) => {
                 let of = p
                     .collider_of
@@ -2700,6 +2727,7 @@ fn cast_blast(
             }
         }
     }
+    owners
 }
 
 /// What a blast ray stopped on ([`cast_blast`]): a construction's law chunk, or a moving body's
@@ -2708,112 +2736,6 @@ fn cast_blast(
 enum Stop {
     Chunk(Entity, usize),
     Body(Entity),
-}
-
-/// The holes one deposit cuts (module doc), each with its law chunk, in the baked chunk's frame
-/// ([`Hole`]); `lines` and the blast's `scabs` ([`Load::blast`]) in the construction frame at
-/// authored size. Each holds the volume its load takes from the chunk's pool: a line's, its
-/// energy over the crush energy ([`Material::crush`]); a scab's, its mass over the density. A
-/// line's channel runs along its chord, its radius the narrower of the cylinder about the chord
-/// and the ball that hold that volume (so a chord grazing a corner never cuts a disc wider than
-/// the ball); a scab's dish is a ball about the back point it leaves whose half holds it. A
-/// blast's face cuts none: its zone empties the pools of the cells nearest it in turn and may only
-/// wear the last, which is drawn whole ([`fracture::strike`]). ASSUMED: a channel's section is a
-/// circle and its width the energy's alone, not the round's diameter; a dish's centre lies on the
-/// chunk's face, so half its ball is in the chunk.
-fn holes_of(
-    kind: &ConstructionKind,
-    lines: &[(usize, Vec3, Vec3, f32)],
-    scabs: &[fracture::Scab],
-) -> Vec<(usize, Hole)> {
-    use std::f32::consts::PI;
-    let layout = &kind.layout;
-    let material = |c: usize| layout.materials[c];
-    let centroid =
-        |c: usize| Vec3::from_array(kind.asset.chunks[layout.chunks[c] as usize].centroid);
-    let channels = lines.iter().filter_map(|&(c, from, to, energy)| {
-        let volume = energy / material(c).crush;
-        let ball = (0.75 * volume / PI).cbrt();
-        let radius = (volume / (PI * from.distance(to))).sqrt().min(ball);
-        let block = &layout.blocks[c];
-        let (from, to) = open_ends(&block.planes, &block.points, from, to);
-        Hole::cut(centroid(c), from, to, radius).map(|hole| (c, hole))
-    });
-    let dishes = scabs.iter().filter_map(|scab| {
-        let radius = (1.5 * scab.mass / material(scab.chunk).density / PI).cbrt();
-        Hole::cut(centroid(scab.chunk), scab.at, scab.at, radius).map(|hole| (scab.chunk, hole))
-    });
-    channels.chain(dishes).collect()
-}
-
-impl Hole {
-    /// What a round crushed of `block`, whose chunk's centroid is `centroid`: the middle of it, and how
-    /// much, m³. It is [`holes_of`] read backwards, to the millimetre a hole is kept to. `None` of a
-    /// blast's dish: that matter was thrown out whole.
-    #[cfg_attr(
-        not(feature = "audio"),
-        expect(dead_code, reason = "only the sound asks what a round spent")
-    )]
-    pub(crate) fn crushed(&self, centroid: Vec3, block: &Block) -> Option<(Vec3, f32)> {
-        if self.from == self.to {
-            return None;
-        }
-        let m = |mm: [i16; 3]| centroid + Vec3::from(mm.map(f32::from)) / 1000.0;
-        let (from, to) = (m(self.from), m(self.to));
-        // The ends lie past the faces ([`open_ends`]).
-        let (mut enters, mut leaves) = (0.0_f32, 1.0_f32);
-        for &(normal, offset) in &block.planes {
-            let (out, over) = (normal.dot(from) - offset, normal.dot(to - from));
-            if over < 0.0 {
-                enters = enters.max(-out / over);
-            } else if over > 0.0 {
-                leaves = leaves.min(-out / over);
-            }
-        }
-        let leaves = leaves.max(enters);
-        let radius = f32::from(self.radius) / 1000.0;
-        let long = (leaves - enters) * from.distance(to);
-        // Cut as wide as the narrower of a cylinder and a ball that hold it: the larger of the two.
-        let volume = std::f32::consts::PI * radius * radius * long.max(4.0 / 3.0 * radius);
-        Some((from.lerp(to, enters.midpoint(leaves)), volume))
-    }
-}
-
-/// Resolution: endpoints within a millimetre of a rounded hull face use the full along-face
-/// opening. This bounds the f32 baked-plane tolerance, never a material or hole-size choice.
-const ON_FACE_M: f32 = 1e-3;
-
-/// The first of a hull's `planes` that `p`, a hole's end, lies on or past ([`ON_FACE_M`]).
-pub(crate) fn on_face(planes: &[(Vec3, f32)], p: Vec3) -> Option<(Vec3, f32)> {
-    (planes.iter().copied()).find(|(n, o)| n.dot(p) >= o - ON_FACE_M)
-}
-
-/// A channel's ends `from`–`to` in a chunk whose hull has `planes` and whose matter reaches `corners`,
-/// each end on the hull moved out along the line to the farthest corner. Inside the chunk the capsule
-/// a [`Hole`] draws is then the cylinder about the line: every point of the matter projects between
-/// the ends, so its distance to the segment is its distance to the line, and each face the line
-/// crosses opens across the cylinder's whole ellipse, with no rim closed by the capsule's rounded
-/// end. An end inside the hull (a round at rest there) stays, so its channel stays closed there. The
-/// ends lie within the matter's width of it.
-pub(crate) fn open_ends(
-    planes: &[(Vec3, f32)],
-    corners: &[Vec3],
-    from: Vec3,
-    to: Vec3,
-) -> (Vec3, Vec3) {
-    let Some(along) = (to - from).try_normalize() else {
-        return (from, to);
-    };
-    let (low, high) = corners
-        .iter()
-        .map(|p| (*p - from).dot(along))
-        .fold((0.0_f32, from.distance(to)), |(low, high), s| {
-            (low.min(s), high.max(s))
-        });
-    (
-        on_face(planes, from).map_or(from, |_| from + along * low),
-        on_face(planes, to).map_or(to, |_| from + along * high),
-    )
 }
 
 /// One owner's recorded causes and released groups in this tick.
@@ -2858,24 +2780,25 @@ fn let_go(live: &mut Live, gone: &fracture::carry::Gone) -> Vec<usize> {
     parted
 }
 
-/// Apply one tick's loads and holes, then its judge's verdict ([`Judge`]), and record what failed
-/// together. Holes are view-only; removal consumes their volume pool. Connectivity follows topology
-/// changes.
+/// Apply one tick's loads, after the openings it cut (`cuts`, [`cutting::cut`]), then its judge's verdict
+/// ([`Judge`]), and record what failed together. Connectivity follows topology changes.
 pub(crate) fn run_laws(
     element_of: &[u16],
     live: &mut Live,
     judge: Judge,
     loads: &[Load],
-    mut holes: Vec<(usize, Hole)>,
+    cuts: Cuts,
 ) -> Changes {
-    let struck = fracture::strike(&live.structure, &mut live.state, loads);
-    holes.retain(|&(c, hole)| {
-        let kept = live.state.standing(c) && live.holes[c].len() < HOLES_PER_CHUNK;
-        if kept {
-            live.holes[c].push(hole);
-        }
-        kept
-    });
+    let mut struck = fracture::strike(&live.structure, &mut live.state, loads);
+    struck.worn.extend(cuts.worn);
+    struck.dusted.extend(cuts.dusted);
+    struck.worn.sort_unstable();
+    struck.worn.dedup();
+    struck.worn.retain(|&c| live.state.standing(c));
+    struck.dusted.sort_unstable();
+    let holes: Vec<(usize, Hole)> = (cuts.holes.into_iter())
+        .filter(|&(c, _)| live.state.standing(c))
+        .collect();
     let loads: Vec<Load> = loads
         .iter()
         .filter(|load| live.state.standing(load.chunk))
@@ -2940,6 +2863,7 @@ pub(crate) fn run_laws(
         .chain(&struck.dusted)
         .chain(groups.iter().flatten())
         .copied()
+        .chain(holes.iter().map(|&(c, _)| c))
         .chain(cracked_sides)
         .map(|c| usize::from(element_of[c]))
         .filter(|&e| !live.swapped[e])

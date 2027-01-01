@@ -401,7 +401,8 @@ fn refuse_peer_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::breakage::{Event, Hole, Lay, RecordJoint, Recorded, Site};
+    use crate::construction::breakage::{Event, Lay, RecordJoint, Recorded, Site};
+    use crate::construction::hole::Hole;
     use lightyear::prelude::client::NetcodeClient;
 
     fn entry(event: Event, tick: u32) -> Entry {
@@ -502,6 +503,15 @@ mod tests {
         let lay = Lay::of(Vec3::ZERO, Quat::IDENTITY);
         let [level, over_all] = [0.0, 1e3].map(crate::fill::Level::of);
         let unturned = Lay::of(Vec3::ZERO, Quat::from_vec4(Vec4::ZERO));
+        // Fixture: a hole with no length, which has no axis to open along.
+        let point = Hole {
+            from: [0; 3],
+            to: [0; 3],
+            front: 50,
+            back: 50,
+            speed: 0,
+            burst: false,
+        };
         for (bad, error) in [
             (
                 Entry {
@@ -518,6 +528,7 @@ mod tests {
                 entry(Event::Crushed(u16::MAX, lay, level), 5),
                 EntryError::OutsideLayout(1, Event::Crushed(u16::MAX, lay, level)),
             ),
+            (entry(Event::Hole(0, point), 5), EntryError::NoOpening(1, 0)),
             (
                 entry(Event::Crushed(wood, lay, level), 5),
                 EntryError::NoUnits(1, wood),
@@ -962,8 +973,8 @@ mod tests {
 
     /// A HOLE CROSSES THE WIRE WHOLE, IN A LATE JOINER'S SNAPSHOT TOO: a ledger holding hole
     /// entries, encoded as replicon encodes it (postcard) and decoded, is the same ledger; so is an
-    /// entry sent alone as a diff, with its position. One hole entry costs 20 bytes for the fixture
-    /// cut (a chunk index past 127, millimetres past ±63, a tick past eight minutes at 32 Hz) and 33
+    /// entry sent alone as a diff, with its position. One hole entry costs 24 bytes for the fixture
+    /// cut (a chunk index past 127, millimetres past ±63, a tick past eight minutes at 32 Hz) and 40
     /// at most; its position adds 3 from 16384 entries to 2097151. The replicas' holes are these
     /// entries, and [`crate::construction::breakage::HOLES_PER_CHUNK`] bounds the record by them.
     #[test]
@@ -975,7 +986,10 @@ mod tests {
                 Hole {
                     from: [-120, 80, 100],
                     to: [-118, 81, -100],
-                    radius: 51,
+                    front: 51,
+                    back: 185,
+                    speed: 13,
+                    burst: false,
                 },
             ),
             tick: 20_000,
@@ -987,7 +1001,10 @@ mod tests {
                 Hole {
                     from: [i16::MIN; 3],
                     to: [i16::MAX; 3],
-                    radius: u16::MAX,
+                    front: u16::MAX,
+                    back: u16::MAX,
+                    speed: u16::MAX,
+                    burst: true,
                 },
             ),
             tick: u32::MAX,
@@ -1001,8 +1018,8 @@ mod tests {
         };
         let sent = postcard::to_allocvec(&diff).unwrap();
         assert_eq!(postcard::from_bytes::<Appended>(&sent).unwrap(), diff);
-        assert_eq!(postcard::to_allocvec(&typical).unwrap().len(), 20);
-        assert_eq!(sent.len(), 23);
-        assert_eq!(postcard::to_allocvec(&widest).unwrap().len(), 33);
+        assert_eq!(postcard::to_allocvec(&typical).unwrap().len(), 24);
+        assert_eq!(sent.len(), 27);
+        assert_eq!(postcard::to_allocvec(&widest).unwrap().len(), 40);
     }
 }

@@ -43,6 +43,7 @@ pub mod attachments;
 pub(crate) mod breakage;
 pub mod drawn;
 pub(crate) mod fracture;
+pub(crate) mod hole;
 pub(crate) mod hulls;
 pub mod schema;
 pub(crate) mod view;
@@ -232,6 +233,12 @@ impl ConstructionKind {
         };
         view::refuse_folds(&kind)?;
         Ok(kind)
+    }
+
+    /// The centroid law chunk `c` was baked with, whole, however its site foots it: what its holes are
+    /// kept about ([`hole::Hole`]).
+    pub(crate) fn baked_centroid(&self, c: usize) -> Vec3 {
+        Vec3::from_array(self.asset.chunks[self.layout.chunks[c] as usize].centroid)
     }
 
     /// The law state of `layout`, `asset`'s. Refuses a chunk no ground joint holds through its joints,

@@ -18,18 +18,13 @@ use crate::scatter::MapInstance;
 /// A fixture physics step, s: the simulation owner's tick (fixture data).
 const STEP: f32 = crate::sim_tick::SIM_STEP.dt();
 
-/// A placed owner's laws on `loads` and `holes` in a tick no answer enters.
-fn placed_laws(
-    kind: &ConstructionKind,
-    live: &mut Live,
-    loads: &[Load],
-    holes: Vec<(usize, Hole)>,
-) -> Changes {
+/// A placed owner's laws on `loads` in a tick whose openings are `cuts` and no answer enters.
+fn placed_laws(kind: &ConstructionKind, live: &mut Live, loads: &[Load], cuts: Cuts) -> Changes {
     let judge = Judge::Answer {
         gone: None,
         changed: false,
     };
-    run_laws(&kind.layout.element_of, live, judge, loads, holes)
+    run_laws(&kind.layout.element_of, live, judge, loads, cuts)
 }
 
 /// Whether chunk `c` is a side of `joint`.
@@ -682,7 +677,7 @@ fn the_record_a_replica_derives_from_is_the_authoritys() {
         })
         .collect();
     let loads = Load::field(&hits, |c| structure.chunks[c].material.crush);
-    let changes = placed_laws(&kind, &mut authority, &loads, Vec::new());
+    let changes = placed_laws(&kind, &mut authority, &loads, Cuts::default());
     for kind_of in [
         |e: &Event| matches!(e, Event::Dust(_)),
         |e: &Event| matches!(e, Event::Crack(_)),
@@ -949,46 +944,45 @@ fn line_through_chunk(
     )
 }
 
-/// Rounds' lines through `structure` as the laws read them with no blow ([`Load::line`]).
+/// Lines through `structure` as the laws read them with no blow ([`Load::line`]), each step crushing its
+/// energy's volume as a fragment there would.
 fn line_loads(structure: &Structure, lines: &[(usize, Vec3, Vec3, f32)]) -> Vec<Load> {
     lines
         .iter()
         .flat_map(|&(c, entry, end, energy)| {
-            Load::line(
-                c,
-                &structure.chunks[c].material,
-                entry,
-                end,
-                energy,
-                Vec3::ZERO,
-            )
+            let crush = structure.chunks[c].material.crush;
+            Load::line(c, entry, end, energy, Vec3::ZERO).map(move |load| Load {
+                crushed: load.energy / crush,
+                ..load
+            })
         })
         .collect()
 }
 
-/// A fixture scab thrown off law chunk `c` at its centroid, taking `share` of its pool, and its
-/// removal load ([`Load::blast`]'s): no cavity energy, impulse or peak force. ASSUMED fixture
-/// volume, not a Law 2 reading.
-fn scab_on(structure: &Structure, c: usize, share: f32) -> (Vec<Load>, Vec<fracture::Scab>) {
-    let chunk = &structure.chunks[c];
-    let crushed = share * fracture::full_pool(chunk);
-    let removal = Load {
+/// A way square through law chunk `c` of element `e`, `off` its centroid, from face to face, boring
+/// `radius` m. Its push is a bullet's: too little to throw a unit out.
+fn bore(kind: &ConstructionKind, e: usize, c: usize, off: Vec3, radius: f32) -> cutting::Way {
+    let (block, way) = (&kind.layout.blocks[c], across(kind, e));
+    let at = kind.baked_centroid(c) + off;
+    let before = at - way * 10.0;
+    let (near, far) = block.span(before, way).expect("the way meets the chunk");
+    let long = far - near;
+    let crush = kind.layout.materials[c].crush;
+    let energy = std::f32::consts::PI * radius * radius * long * crush;
+    cutting::Way {
         chunk: c,
-        at: chunk.centroid,
-        energy: 0.0,
-        blow: Vec3::ZERO,
-        press: Vec3::ZERO,
-        peak: None,
-        origin: Origin::Field,
-        crushed,
-    };
-    let scab = fracture::Scab {
-        chunk: c,
-        at: chunk.centroid,
-        mass: crushed * chunk.material.density,
-        velocity: Vec3::ZERO,
-    };
-    (vec![removal], vec![scab])
+        from: before + way * near,
+        to: before + way * far,
+        chord: long,
+        energy,
+        push: energy / 800.0,
+    }
+}
+
+/// What `ways` alone cut in `live`, as a deposit's.
+fn cut_by(kind: &ConstructionKind, live: &mut Live, ways: Vec<cutting::Way>) -> Cuts {
+    let taken = Taken { ways, ..default() };
+    cutting::cut(kind, live, None, &taken, &mut [])
 }
 
 /// The record entries of `changes` on the composed house (ordinal 3) at `tick`.
@@ -1014,80 +1008,22 @@ fn held_holes(app: &App, root: Entity) -> Vec<Vec<Hole>> {
         .clone()
 }
 
-/// A CHANNEL SAYS WHAT WAS CRUSHED TO MAKE IT, and a dish nothing: a wall is heard to be pierced as hard
-/// as the round spent itself on it (`sfx::breaking`). Mutants: the ends past the faces counted in, a
-/// scab priced as if it had been crushed.
-#[test]
-fn a_channel_says_what_was_crushed_to_make_it() {
-    let kind = shipped_house();
-    let (e, [c, ..]) = fixture_chunks(&kind);
-    let live = Live::new(&kind);
-    let chunk = &live.structure.chunks[c];
-    let block = &kind.layout.blocks[c];
-    let centroid = Vec3::from(kind.asset.chunks[kind.layout.chunks[c] as usize].centroid);
-    let w = across(&kind, e);
-    // From face to face: a hole is as deep as the chunk along it.
-    let deep = |way: Vec3| {
-        (block.planes.iter())
-            .filter(|(n, _)| n.dot(way) > 0.0)
-            .map(|(n, o)| (o - n.dot(centroid)) / n.dot(way))
-            .fold(f32::INFINITY, f32::min)
-    };
-    let (from, to) = (centroid - w * deep(-w), centroid + w * deep(w));
-    // Fixture: a hole narrower than it is deep, and one so wide that it is cut as a ball.
-    for radius in [0.05, 2.0 * from.distance(to)] {
-        let long = from.distance(to).max(4.0 / 3.0 * radius);
-        let joules = std::f32::consts::PI * radius * radius * long * chunk.material.crush;
-        let [(_, hole)] = holes_of(&kind, &[(c, from, to, joules)], &[])[..] else {
-            panic!("one channel");
-        };
-        let (middle, m3) = hole.crushed(centroid, block).expect("a channel");
-        let crushed_j = m3 * chunk.material.crush;
-        // A hole is kept to the millimetre.
-        assert!(
-            (crushed_j / joules - 1.0).abs() < 0.03,
-            "{crushed_j} of {joules} J"
-        );
-        assert!(middle.distance(from.midpoint(to)) < 0.003, "{middle}");
-    }
-    let (_, scabs) = scab_on(&live.structure, c, 0.05);
-    let [(_, dish)] = holes_of(&kind, &[], &scabs)[..] else {
-        panic!("one dish");
-    };
-    assert_eq!(dish.crushed(centroid, block), None);
-}
-
-/// THE CLIENTS HOLD THE AUTHORITY'S HOLES, A LATE JOINER TOO: two deposits on the authority's
-/// house, a round's line through one chunk and a blast's ray on another, each cut a hole the laws
-/// keep (a channel along the line, a dish about the stop); a replica fed the record as it grows and
-/// a late joiner fed it whole hold every chunk's holes as the authority does, in order. The view
-/// draws from a replica's lists, so a derive that dropped a hole event, put it in another chunk or
+/// THE CLIENTS HOLD THE AUTHORITY'S HOLES, A LATE JOINER TOO: two rounds' ways through two chunks of the
+/// authority's house each cut a hole; a replica fed the record as it grows and a late joiner fed it
+/// whole hold every chunk's holes as the authority does, in order. The view draws from a replica's
+/// lists and its aim reads them, so a derive that dropped a hole event, put it in another chunk or
 /// kept it twice fails here.
 #[test]
 fn the_clients_hold_the_authoritys_holes_a_late_joiner_too() {
     let kind = shipped_house();
-    let (e, [channel_chunk, dish_chunk, _]) = fixture_chunks(&kind);
+    let (e, [one, other, _]) = fixture_chunks(&kind);
     let mut authority = Live::new(&kind);
-    let lines = [line_through_chunk(
-        &authority.structure,
-        across(&kind, e),
-        channel_chunk,
-        0.05,
-    )];
-    let loads = line_loads(&authority.structure, &lines);
-    let holes = holes_of(&kind, &lines, &[]);
-    let first = placed_laws(&kind, &mut authority, &loads, holes);
-    let (removal, scabs) = scab_on(&authority.structure, dish_chunk, 0.05);
-    let holes = holes_of(&kind, &[], &scabs);
-    let second = placed_laws(&kind, &mut authority, &removal, holes);
-    let [channel] = authority.holes[channel_chunk][..] else {
-        panic!("one channel: {:?}", authority.holes[channel_chunk]);
-    };
-    let [dish] = authority.holes[dish_chunk][..] else {
-        panic!("one dish: {:?}", authority.holes[dish_chunk]);
-    };
-    assert_ne!(channel.from, channel.to, "a channel runs along its line");
-    assert_eq!(dish.from, dish.to, "a dish is a ball about its stop");
+    let [first, second] = [(one, 0.02), (other, 0.03)].map(|(c, radius)| {
+        let way = bore(&kind, e, c, Vec3::ZERO, radius);
+        let cuts = cut_by(&kind, &mut authority, vec![way]);
+        assert!(authority.holes[c].len() == 1, "{:?}", authority.holes[c]);
+        placed_laws(&kind, &mut authority, &[], cuts)
+    });
 
     let (mut growing, root) = composed(true);
     for (changes, tick) in [(&first, 7), (&second, 9)] {
@@ -1152,316 +1088,49 @@ fn the_clients_lose_a_crushed_chunk_alike_and_read_its_lay_from_the_record() {
     assert!(pose.rotation.angle_between(turn) < 0.02);
 }
 
-/// A HOLE CHANGES NO COLLIDER, MASS OR STRUCTURAL RESULT: two copies of the house take the same
-/// round twice (its line and its push, fixture data under the chunk's punch-ring energy, so the
-/// chunk stands for the second), one cutting the line's hole and one not; the second round meets
-/// the holed chunk whole. Their events but the holes, their loose groups, structural
-/// failures, laws' state, swaps and chunk table are the same. A replica fed the record without its
-/// holes, then the holes, keeps the very same colliders and shape. The owner's decision (a hole is
-/// drawn only) rests on it: a hole read by a law, the mass or the colliders fails here.
-#[test]
-fn a_hole_changes_no_collider_mass_or_structural_result() {
-    let kind = shipped_house();
-    let (e, [c, ..]) = fixture_chunks(&kind);
-    let mut cut = Live::new(&kind);
-    let mut whole = Live::new(&kind);
-    let line = line_through_chunk(&cut.structure, across(&kind, e), c, 0.3);
-    let push = Load {
-        chunk: c,
-        at: cut.structure.chunks[c].centroid,
-        energy: 0.0,
-        crushed: 0.0,
-        blow: (line.2 - line.1).normalize() * 10.0,
-        press: Vec3::ZERO,
-        peak: None,
-        origin: Origin::Field,
-    };
-    let loads: Vec<Load> = line_loads(&cut.structure, &[line])
-        .into_iter()
-        .chain([push])
-        .collect();
-    let holes = holes_of(&kind, &[line], &[]);
-    let mut record = Vec::new();
-    for tick in [7, 9] {
-        let with = placed_laws(&kind, &mut cut, &loads, holes.clone());
-        let without = placed_laws(&kind, &mut whole, &loads, Vec::new());
-        assert!(
-            with.events.contains(&Event::Hole(c as u16, holes[0].1)),
-            "round {tick} holes the chunk: {:?}",
-            with.events
-        );
-        let kept: Vec<Event> = with
-            .events
-            .iter()
-            .copied()
-            .filter(|event| !matches!(event, Event::Hole(..)))
-            .collect();
-        assert_eq!(kept, without.events);
-        assert_eq!(with.groups, without.groups);
-        assert_eq!(with.asks, without.asks);
-        record.extend(entries(&with, tick));
-    }
-    assert_eq!(cut.state, whole.state);
-    assert_eq!(cut.swapped, whole.swapped);
-    assert_eq!(cut.structure.chunks, whole.structure.chunks);
-
-    let (mut app, root) = composed(true);
-    let (holed, unholed): (Vec<Entry>, Vec<Entry>) = record
-        .into_iter()
-        .partition(|entry| matches!(entry.event, Event::Hole(..)));
-    app.world_mut().resource_mut::<Record>().entries = unholed;
-    app.update();
-    let colliders = |app: &mut App| {
-        let world = app.world_mut();
-        let mut chunks: Vec<(Entity, u16)> = world
-            .query::<(Entity, &ChunkCollider)>()
-            .iter(world)
-            .map(|(entity, chunk)| (entity, chunk.0))
-            .collect();
-        chunks.sort_unstable();
-        let mut elements: Vec<Entity> = world
-            .query_filtered::<Entity, With<Element>>()
-            .iter(world)
-            .collect();
-        elements.sort_unstable();
-        (
-            chunks,
-            elements,
-            world.get::<Breakage>(root).unwrap().shape(),
-        )
-    };
-    let before = colliders(&mut app);
-    assert!(!before.0.is_empty(), "the round swapped the element");
-    app.world_mut()
-        .resource_mut::<Record>()
-        .entries
-        .extend(holed);
-    app.update();
-    assert_eq!(held_holes(&app, root)[c].len(), 2);
-    assert_eq!(colliders(&mut app), before, "the holes moved no collider");
-}
-
-/// ONLY THE POOL DECIDES DUST, THE CAP ONLY BOUNDS WHAT IS DRAWN: lines far too weak to spend a
-/// chunk's pool each keep a hole up to [`HOLES_PER_CHUNK`]; every later line still wears the pool,
-/// records no hole and leaves the chunk standing, until the volume they crushed spends the pool.
-/// The view's table and the shared record rely on the bound and the laws on the pool alone: a count
-/// that dusts a chunk, or a wear dropped past the cap, fails this. ASSUMED fixture: one repeated
-/// line sized so that four lines past the cap spend the pool, on seams too strong to open first.
+/// ONLY THE POOL DECIDES DUST, THE CAP ONLY BOUNDS WHAT IS KEPT: bores far too narrow to spend a
+/// chunk's pool each keep a hole up to [`HOLES_PER_CHUNK`]; every later one still wears the pool,
+/// records no hole and leaves the chunk standing, until what is crushed spends the pool. The view's
+/// table and the shared record rely on the bound and the laws on the pool alone: a count that dusts
+/// a chunk, or a wear dropped past the cap, fails this. Fixture: bores of 5 mm, 3 cm apart.
 #[test]
 fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
     let kind = shipped_house();
     let (e, [c, ..]) = fixture_chunks(&kind);
+    let (u, v) = across(&kind, e).any_orthonormal_pair();
     let mut live = Live::new(&kind);
-    let to_spend = HOLES_PER_CHUNK + 4;
-    let line = line_through_chunk(&live.structure, across(&kind, e), c, 1.0 / to_spend as f32);
-    let holes = holes_of(&kind, &[line], &[]);
-    assert_eq!(holes.len(), 1);
+    for k in 0..HOLES_PER_CHUNK + 4 {
+        let off = (u * (k % 5) as f32 + v * (k / 5) as f32) * 0.03;
+        let pool = live.state.pool[c];
+        let cuts = cut_by(&kind, &mut live, vec![bore(&kind, e, c, off, 0.005)]);
+        assert!(live.state.pool[c] < pool, "bore {k} wears the pool");
+        assert_eq!(live.state.fate[c], Fate::Standing, "bore {k}");
+        let kept = k < HOLES_PER_CHUNK;
+        assert_eq!(cuts.holes.iter().any(|&(holed, _)| holed == c), kept);
+        assert_eq!(cuts.worn.contains(&c), !kept);
+        assert_eq!(live.holes[c].len(), (k + 1).min(HOLES_PER_CHUNK));
+    }
+    let line = line_through_chunk(&live.structure, across(&kind, e), c, 1.0);
     let loads = line_loads(&live.structure, &[line]);
-    let mut strong = Structure::clone(&live.structure);
-    for joint in strong.joints_mut() {
-        if let Bond::Bonded(seam) = &mut joint.bond {
-            *seam = fracture::Seam {
-                fixing: seam.fixing,
-                tensile: 1e12,
-                bending: 1e12,
-                fracture_energy: 1e12,
-                shear: fracture::Shear {
-                    cohesion: 1e12,
-                    energy: 1e12,
-                },
-            };
-        }
-    }
-    live.structure = Arc::new(fracture::bound::Built::new(strong));
-    let spent_at = (1..=to_spend + 1)
-        .find(|&k| {
-            let pool = live.state.pool[c];
-            let changes = placed_laws(&kind, &mut live, &loads, holes.clone());
-            if changes.events.contains(&Event::Dust(c as u16)) {
-                return true;
-            }
-            let holed = changes
-                .events
-                .iter()
-                .any(|event| matches!(event, Event::Hole(h, _) if usize::from(*h) == c));
-            assert!(live.state.pool[c] < pool, "line {k} wears the pool");
-            assert_eq!(live.state.fate[c], Fate::Standing, "line {k}");
-            assert_eq!(
-                holed,
-                k <= HOLES_PER_CHUNK,
-                "line {k}: {:?}",
-                changes.events
-            );
-            assert_eq!(live.holes[c].len(), k.min(HOLES_PER_CHUNK));
-            false
-        })
-        .expect("the crushed volume spends the pool");
-    assert!(
-        spent_at.abs_diff(to_spend) <= 1,
-        "the pool, not the count, emptied at line {spent_at} of {to_spend}"
-    );
+    let changes = placed_laws(&kind, &mut live, &loads, Cuts::default());
+    assert!(changes.events.contains(&Event::Dust(c as u16)));
 }
 
-/// A hole's volume against the crushed volume it should hold, and the relative bound the
-/// millimetre rounding allows.
-#[derive(Debug)]
-struct Volume {
-    held: f32,
-    crushed: f32,
-    bound: f32,
-}
-
-impl Volume {
-    fn check(&self) {
-        let error = (self.held - self.crushed).abs() / self.crushed;
-        assert!(error <= self.bound, "{self:?}: off by {error}");
-    }
-}
-
-/// A HOLE HOLDS THE VOLUME ITS LOAD CRUSHED: a line's channel (its cylinder about the chord,
-/// narrower here than the ball) holds `energy / crush` and a scab's dish (its half ball) its
-/// removal's volume, the volume each takes from the chunk's pool, to the millimetre rounding
-/// of their radius and ends. The size rule rests on it: a hole is never
-/// the size of a chunk still standing, since that volume is a spent pool and recorded as dust. A
-/// radius off by a constant factor fails here.
+/// THE POOL GIVES WHAT THE OPENING TAKES, ONCE: a second round down the first one's bore finds nothing
+/// left to crush. Mutant: a hole's own volume taken whatever earlier ones took, by which a belt of
+/// rounds through one hole would empty the wall about it.
 #[test]
-fn a_hole_holds_the_volume_its_load_crushed() {
-    use std::f32::consts::PI;
+fn a_round_down_an_earlier_bore_takes_nothing() {
     let kind = shipped_house();
     let (e, [c, ..]) = fixture_chunks(&kind);
-    let structure = kind.layout.structure(&kind.asset);
-    let crush = structure.chunks[c].material.crush;
-    let metres = |p: [i16; 3]| Vec3::from_array(p.map(|v| f32::from(v) / 1000.0));
-
-    // Fixture: a thousandth of the pool, whose cylinder about the 0.1 m chord is the narrower for
-    // any chunk under 1.7 m³ (DERIVED: under 9πL³/16 crushed).
-    let line = line_through_chunk(&structure, across(&kind, e), c, 0.001);
-    let [(_, channel)] = holes_of(&kind, &[line], &[])[..] else {
-        panic!("one channel");
-    };
-    let r = f32::from(channel.radius) / 1000.0;
-    let length = metres(channel.from).distance(metres(channel.to));
-    let crushed = line.3 / crush;
-    assert!(
-        (crushed / (PI * line.1.distance(line.2))).sqrt() < (0.75 * crushed / PI).cbrt(),
-        "fixture: the cylinder is the narrower"
-    );
-    // DERIVED bounds: the radius rounds by up to half a millimetre, each end by up to half a
-    // millimetre per axis (the chord by up to √3 mm).
-    Volume {
-        held: PI * r * r * length,
-        crushed,
-        bound: 2.0 * 0.0005 / r + 0.0018 / length,
-    }
-    .check();
-
-    let (removal, scabs) = scab_on(&structure, c, 0.01);
-    let [(_, dish)] = holes_of(&kind, &[], &scabs)[..] else {
-        panic!("one dish");
-    };
-    let r = f32::from(dish.radius) / 1000.0;
-    Volume {
-        held: 2.0 / 3.0 * PI * r.powi(3),
-        crushed: removal[0].crushed,
-        bound: 3.0 * 0.0005 / r,
-    }
-    .check();
-}
-
-/// A ROUND'S CHANNEL IS THE CYLINDER IT CROSSED, OPEN ACROSS EACH FACE: a line through a house
-/// chunk's centroid at 30° to its element's axis (fixture data) leaves a hole whose capsule holds,
-/// on each face the line crosses, every point of the cylinder's ellipse that lies on that face, to
-/// the record's millimetre, where the capsule about the bare entry and exit points leaves part of
-/// that rim closed. A line that stops inside the chunk keeps its end there, so its far face stays
-/// closed. A channel stored from entry to exit, whose rounded ends close a crescent at each
-/// oblique rim, fails here; the opening the view draws through a perforated wall rests on it.
-#[test]
-fn a_channel_is_the_cylinder_it_crossed_open_across_each_face() {
-    use std::f32::consts::{PI, TAU};
-    let kind = shipped_house();
-    let (e, [c, ..]) = fixture_chunks(&kind);
-    let block = &kind.layout.blocks[c];
-    let structure = kind.layout.structure(&kind.asset);
-    let centroid = Vec3::from_array(kind.asset.chunks[kind.layout.chunks[c] as usize].centroid);
-    let w = across(&kind, e);
-    // Tilted along the chunk's widest direction across the axis, so both ends sit inside their
-    // faces with room for the rim.
-    let extent = |t: Vec3| {
-        let along = || block.points.iter().map(move |p| p.dot(t));
-        along().fold(f32::MIN, f32::max) - along().fold(f32::MAX, f32::min)
-    };
-    let (a, b) = w.any_orthonormal_pair();
-    let across = (0..16)
-        .map(|k| {
-            let phi = k as f32 / 16.0 * PI;
-            a * phi.cos() + b * phi.sin()
-        })
-        .max_by(|x, y| extent(*x).total_cmp(&extent(*y)))
-        .expect("sixteen directions");
-    let (sin, cos) = 30.0_f32.to_radians().sin_cos();
-    let dir = (w * cos + across * sin).normalize();
-    let (t0, t1) = block
-        .span(centroid - dir * 10.0, dir)
-        .expect("the line crosses the chunk");
-    let (entry, exit) = (centroid + dir * (t0 - 10.0), centroid + dir * (t1 - 10.0));
-    // A 2 cm channel (fixture data): its energy crushes that cylinder about the chord.
-    let r = 0.02;
-    let energy = PI * r * r * entry.distance(exit) * structure.chunks[c].material.crush;
-    let metres = |p: [i16; 3]| centroid + Vec3::from_array(p.map(|v| f32::from(v) / 1000.0));
-    let to_segment = |x: Vec3, a: Vec3, b: Vec3| {
-        let ab = b - a;
-        let s = ((x - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-        x.distance(a + ab * s)
-    };
-    let [(_, channel)] = holes_of(&kind, &[(c, entry, exit, energy)], &[])[..] else {
-        panic!("one channel");
-    };
-    let radius = f32::from(channel.radius) / 1000.0;
-    let (from, to) = (metres(channel.from), metres(channel.to));
-    let inside = |x: Vec3| block.planes.iter().all(|&(n, o)| n.dot(x) <= o + 1e-4);
-    let (e1, e2) = dir.any_orthonormal_pair();
-    let mut closed_by_caps = 0;
-    for end in [entry, exit] {
-        let &(n, o) = block
-            .planes
-            .iter()
-            .max_by(|a, b| (a.0.dot(end) - a.1).total_cmp(&(b.0.dot(end) - b.1)))
-            .expect("a hull has planes");
-        let mut rim = 0;
-        for k in 0..64 {
-            let phi = k as f32 / 64.0 * TAU;
-            // Where the cylinder's line at angle `phi` about the axis meets the face's plane.
-            let base = end + (e1 * phi.cos() + e2 * phi.sin()) * radius;
-            let x = base + dir * ((o - n.dot(base)) / n.dot(dir));
-            if !inside(x) {
-                continue;
-            }
-            rim += 1;
-            assert!(
-                to_segment(x, from, to) <= radius + 0.002,
-                "the rim at {x} on the face through {end} is open"
-            );
-            closed_by_caps += usize::from(to_segment(x, entry, exit) > radius + 0.002);
-        }
-        assert!(rim >= 8, "the face through {end} holds its rim");
-    }
-    assert!(
-        closed_by_caps > 0,
-        "the bare entry-to-exit capsule closes part of the rim"
-    );
-
-    let rest = (entry + exit) / 2.0;
-    let [(_, blind)] = holes_of(&kind, &[(c, entry, rest, energy)], &[])[..] else {
-        panic!("one blind channel");
-    };
-    assert!(
-        metres(blind.to).distance(rest) < 0.002,
-        "a channel ends where its round came to rest"
-    );
-    assert!(
-        metres(blind.from).distance(entry) > 0.002,
-        "and opens past the face it entered"
-    );
+    let mut live = Live::new(&kind);
+    let way = || vec![bore(&kind, e, c, Vec3::ZERO, 0.05)];
+    let first = cut_by(&kind, &mut live, way());
+    assert!(!first.holes.is_empty());
+    let pool = live.state.pool.clone();
+    let second = cut_by(&kind, &mut live, way());
+    assert!(second.holes.is_empty() && second.worn.is_empty() && second.dusted.is_empty());
+    assert_eq!(live.state.pool, pool);
 }
 
 /// A fixture burst's blast energy, J: the 88 mm HE burst's (fixture data).
@@ -2024,7 +1693,13 @@ fn an_answer_is_laid_on_what_still_stands() {
         gone: Some(&gone),
         changed: false,
     };
-    let changes = run_laws(&kind.layout.element_of, &mut live, judge, &[], Vec::new());
+    let changes = run_laws(
+        &kind.layout.element_of,
+        &mut live,
+        judge,
+        &[],
+        Cuts::default(),
+    );
     let separate = Event::Separate(RecordJoint(live.structure.wire(below)));
     assert_eq!(changes.events, [separate]);
     assert_eq!(changes.groups, [(ChunkGroup::new(vec![1]), Vec::new())]);
@@ -3350,12 +3025,13 @@ fn a_line_only_the_rim_met_wears_the_contacted_chunk() {
             (transit, entry_blow),
         )
         .expect("the element's chunk takes the rim's line");
-        let &[(c, from, to, energy)] = taken.lines.as_slice() else {
-            panic!("one chunk takes the whole line: {:?}", taken.lines);
+        let ([way], [pit]) = (&taken.ways[..], &taken.pits[..]) else {
+            panic!("one way in and one exchange at the face");
         };
-        assert_eq!(c, chunks[near]);
-        assert_eq!(energy, 7.0);
-        assert!(from.distance(a) < 1e-4 && to.distance(b) < 1e-4);
+        let c = chunks[near];
+        assert_eq!([way.chunk, pit.chunk], [c, c]);
+        assert_eq!((way.energy, pit.energy), (2.0, 5.0));
+        assert!(way.from.distance(a) < 1e-4 && way.to.distance(b) < 1e-4);
         assert!(taken.line_loads.iter().all(|load| load.chunk == c));
         let total: Vec3 = taken.line_loads.iter().map(|load| load.blow).sum();
         assert!((total - transit - entry_blow).length() < 1e-4);
@@ -3571,29 +3247,14 @@ fn a_marched_line_keeps_carrier_work_and_bend_at_entry() {
             (transit_blow, entry_blow),
         )
         .unwrap();
-        assert_eq!(
-            taken
-                .lines
-                .iter()
-                .map(|line| line.0)
-                .collect::<std::collections::BTreeSet<_>>(),
-            std::collections::BTreeSet::from([front, rear])
-        );
-        let holes = holes_of(&kind, &taken.lines, &[]);
-        assert_eq!(holes.len(), 2, "both crossed chunks keep a visual channel");
-        for &(c, from, to, _) in &taken.lines {
-            let energy = if c == front { 6.0 } else { 1.0 };
-            let volume = energy / kind.layout.materials[c].crush;
-            let radius = (volume / (std::f32::consts::PI * from.distance(to)))
-                .sqrt()
-                .min((0.75 * volume / std::f32::consts::PI).cbrt());
-            let hole = holes.iter().find(|(chunk, _)| *chunk == c).unwrap().1;
-            assert_eq!(
-                hole.radius,
-                (radius * 1000.0).round() as u16,
-                "the game's damage-model view must include the entrance work in its first chunk's hole"
-            );
-        }
+        let ([way], [pit]) = (&taken.ways[..], &taken.pits[..]) else {
+            panic!("one way through both chunks and one exchange at the face");
+        };
+        assert_eq!([way.chunk, pit.chunk], [front, front]);
+        assert_eq!((way.energy, pit.energy), (2.0, 5.0));
+        assert!((way.push - 30.0).abs() < 1e-4 && (pit.blow - entry_blow).length() < 1e-4);
+        assert!(pit.at.distance(a) < 1e-4);
+        assert!(taken.line_loads.iter().any(|load| load.chunk == rear));
         let loads = taken.line_loads;
         let total: Vec3 = loads.iter().map(|load| load.blow).sum();
         assert!((total - entry_blow - transit_blow).length() < 1e-4);
@@ -4106,20 +3767,31 @@ fn a_jointless_owner_still_wears_keeps_holes_and_launches() {
         peak: None,
         origin: Origin::Field,
     };
-    let hole = Hole {
-        from: [0; 3],
-        to: [1; 3],
-        radius: 1,
+    // Fixture: a bore of 1 cm along x, through the cube's middle.
+    let (from, to) = (load.at - Vec3::X * 0.5, load.at + Vec3::X * 0.5);
+    let energy = std::f32::consts::PI * 1e-4 * kind.layout.materials[1].crush;
+    let way = cutting::Way {
+        chunk: 1,
+        from,
+        to,
+        chord: 1.0,
+        energy,
+        push: energy / 800.0,
     };
+    let cuts = cut_by(&kind, &mut live, vec![way]);
+    let [hole] = live.holes[1][..] else {
+        panic!("one bore");
+    };
+    let bored = live.state.pool[1];
+    assert!(bored < pool);
     let judge = Judge::Springs {
         assessed: &mut Assessed::default(),
         spin: Vec3::ZERO,
         step: STEP,
     };
     let element_of = &kind.layout.element_of;
-    let changes = run_laws(element_of, &mut live, judge, &[load], vec![(1, hole)]);
-    assert_eq!(live.state.pool[1], pool - load.crushed);
-    assert_eq!(live.holes[1], vec![hole]);
+    let changes = run_laws(element_of, &mut live, judge, &[load], cuts);
+    assert_eq!(live.state.pool[1], bored - load.crushed);
     assert!(changes.events.contains(&Event::Hole(1, hole)));
     assert_eq!(live.state.fate[1], Fate::Fallen);
     assert_eq!(changes.groups, vec![(ChunkGroup::new(vec![1]), vec![load])]);
@@ -5437,11 +5109,12 @@ fn a_site_level_within_the_ground_line_shares_its_kinds_rest_state() {
         let pose = Isometry3d::new(at.with_y(rise * at.x + off), turn);
         let site = Site::Terrain(&grid, pose);
         let sited = Sited::new(kind.clone(), 0, site).expect(FIXTURE_FOOTS);
+        let on_level = fracture::parts::Gravity::of(kind.equilibrium.clone());
         assert_eq!(
             (
                 Arc::ptr_eq(&sited.live.structure, &kind.structure),
                 Arc::ptr_eq(&sited.live.parts, &kind.parts),
-                Arc::ptr_eq(&sited.design, &kind.equilibrium)
+                sited.preload.shares(&on_level)
             ),
             (shares, shares, shares),
             "ground rising {rise} m a metre, {off} m under grade"
@@ -5493,47 +5166,27 @@ fn rests(world: &World, piece: Entity) -> bool {
         )
 }
 
-/// A JOINT UNDER THE CUT STILL TOUCHES (the game's environment destruction model). Born parted,
-/// it holds nothing, but the soil holds both its sides: while both its chunks stand, a blast on the
-/// footed chunk's top throws no scab off the face it shares with buried matter
-/// ([`fracture::State::contacts`]); freed, the footed chunk touches nothing below. The scab law
-/// relies on it. Fixture: the column 2.6 m down on level ground, its top cube footed on buried
-/// ones; one patch straight down on that top, its peak twice the brick's dynamic tensile strength
-/// 1 m behind (`σ = F / 2π r²`), its pulse half the ligament long (`λ = 2cJ / F`). Mutants: the
-/// birth read as an open face; a contact kept past its chunk's departure.
+/// THE GROUND TAKES THE PUSH THAT REACHES IT: a push down on a chunk the ground crosses finds no free back,
+/// for the soil holds it; freed, the chunk ends in the open there, and sideways it always does. The
+/// openings rely on it: matter thrown into the ground would be lost to the wall for nothing. Fixture:
+/// the column 2.6 m down on level ground, its top cube footed on buried ones. Mutant: the cut read as
+/// an open face.
 #[test]
-fn a_joint_under_the_cut_still_touches() {
+fn a_push_into_the_ground_finds_no_free_back() {
     let kind = crate::construction::tests::column_construction_from(-2.6);
     let live = Live::new(&kind);
-    let (buried, footed) = (1, 2);
-    let under = (live.structure.joints.iter())
-        .position(|joint| joint.a == buried && joint.b == Side::Chunk(footed))
-        .expect("the column joins its middle cube to its top one");
-    assert!(
-        live.structure.under_cut(under),
-        "fixture: the ground buries the middle cube and crosses the top one"
-    );
-    let material = kind.layout.materials[footed];
-    let force = 4.0 * std::f32::consts::PI * material.loosening.strength;
-    let hit = fracture::RayHit {
-        at: Vec3::new(0.0, 0.4, 0.0),
-        normal: Vec3::Y,
-        impulse: Vec3::NEG_Y * force / (4.0 * material.loosening.wave),
-        peak: Vec3::NEG_Y * force,
-        pressure: material.compaction.strength,
-        crushed: 0.0,
-        depth: 0.0,
+    let footed = 2;
+    let at = Vec3::new(0.0, 0.2, 0.0);
+    let back = |live: &Live, way: Vec3| {
+        cutting::back(&kind, live, footed, at, way).map(|back| (back.normal, back.at))
     };
-    let scabs = |live: &Live| blast_loads(&kind, &[(footed, hit)], live).1;
-    assert!(
-        scabs(&live).is_empty(),
-        "the buried cube backs the footed one's bottom face"
-    );
-    assert_eq!(
-        scabs(&live.freed(&ChunkGroup::new(vec![footed]))).len(),
-        1,
-        "freed, the footed cube touches nothing below"
-    );
+    assert_eq!(back(&live, Vec3::NEG_Y), None);
+    let (out, _) = back(&live, Vec3::X).expect("the column stands in the open");
+    assert!(out.abs_diff_eq(Vec3::X, 1e-5));
+    let freed = live.freed(&ChunkGroup::new(vec![footed]));
+    let (out, end) = back(&freed, Vec3::NEG_Y).expect("nothing lies under it");
+    assert!(out.abs_diff_eq(Vec3::NEG_Y, 1e-5));
+    assert!(end.y.abs() < 1e-3, "its part ends at the ground line");
 }
 
 /// A FREED FOOTED CHUNK IS ITS PART ABOVE THE GROUND (the game's environment destruction model).

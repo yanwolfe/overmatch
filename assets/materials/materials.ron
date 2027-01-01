@@ -56,7 +56,7 @@
 // breakable row is refused at load. The punch ring reads the shear facts. A breakable row also
 // states `bulk.blast`: compressive strength (Pa), dynamic/static compressive and tensile ratios,
 // fully dense grain/cell-wall density (kg/m³) and Young's modulus (Pa). The crush law reads the
-// compression, its ratio and the fully dense density; the scab law reads the modulus and tensile
+// compression, its ratio and the fully dense density; the opening law reads the modulus and tensile
 // ratio. Reference strain rates live in the ratios' provenance. Missing or unusable inputs
 // are refused at load.
 // Sources and analogue limits: .agents/scratch/blast-b3-material-sources.md. A non-metal's
@@ -528,7 +528,7 @@
                         at the compressive_strength URL. Same specimens as compressive_strength,
                         ASSUMED analogue for the scalar timber; not the longitudinal modulus"))),
                     tensile_dif: Some((1.0, Unknown("ASSUMED: no dynamic tensile ratio for spruce
-                        across the grain was read, so the scab law holds this row's least static
+                        across the grain was read, so the opening law holds this row's least static
                         tension, perpendicular to grain (bulk.tensile); the #237 study's choice. A sourced across-grain tensile DIF is the missing
                         truth; this one is not borrowed from the compressive DIF. Settled by a
                         measured spruce dynamic/static tensile ratio at the stated reference
@@ -936,7 +936,7 @@
                         dynamic increase factor 3.1 at about 1 /s, Burnett et al. (2007) as
                         Pereira et al. restate it, cited by the #237 study (survey/blast-claude.md
                         section 3). It raises this row's bulk.tensile, the joint's flexural
-                        bond, to the scab law's dynamic tensile strength, 0.093 MPa (DERIVED).
+                        bond, to the opening law's dynamic tensile strength, 0.093 MPa (DERIVED).
                         ASSUMED effective plateau over the pulse's strain rate, and ASSUMED to
                         hold for a mortar this weak"))),
                 )),

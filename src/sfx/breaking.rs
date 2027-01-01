@@ -515,8 +515,7 @@ impl Heard {
                     (what, at, crushing_j(breakage, c))
                 }
                 Broke::Hole(c, hole) => {
-                    let baked = kind.layout.chunks[c] as usize;
-                    let centroid = Vec3::from(kind.asset.chunks[baked].centroid);
+                    let centroid = kind.baked_centroid(c);
                     let Some((middle, m3)) = hole.crushed(centroid, &kind.layout.blocks[c]) else {
                         continue; // What a burst throws off a wall's far side is not heard.
                     };
