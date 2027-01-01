@@ -336,6 +336,9 @@ struct Crushed {
     /// Its construction's frame where it lay, and its centroid.
     frame: Isometry3d,
     middle: Vec3,
+    /// Its highest and its lowest point, m.
+    top: f32,
+    foot: f32,
     kg: f32,
     m3: f32,
     /// The same on every machine.
@@ -431,10 +434,9 @@ impl Rubble {
             },
         );
         let whole = &site.kind.layout.blocks[c];
-        let (_, low) = Shape::of(whole).span(crushed.frame);
         let density = crushed.kg / whole.matter(DVec3::ZERO).volume as f32;
         // Its joints stand open, from its foot up and out.
-        let foot = crushed.middle.with_y(low);
+        let foot = crushed.middle.with_y(crushed.foot);
         let gape = matter::look().gape_m;
         let new = |half: Option<usize>, solid: Solid| {
             let at = crushed.frame * solid.centre;
@@ -523,8 +525,8 @@ impl Rubble {
         for (from, to) in over {
             let half = matter.unit(rng.next_f32() < matter.shed.broken_share);
             let lies = ground.height_at(from) + half.y + motion::CLEAR_M;
-            // Out of any height the chunk took up, as far over its middle as under it.
-            let drop = (crushed.middle.y - lies).max(0.0) * rng.range(0.0, 2.0);
+            // Out of any height the chunk took up.
+            let drop = (rng.range(crushed.foot, crushed.top) - lies).max(0.0);
             let falls_s = falls_s(drop);
             let flat = Quat::from_rotation_y(rng.range(0.0, std::f32::consts::TAU));
             let tips = Quat::from_rotation_x(rng.range(-1.0, 1.0) * std::f32::consts::FRAC_PI_2);
@@ -1167,12 +1169,16 @@ fn drive(
         match shown.broke {
             Broke::Chunk(c, lay, ref heaped) => {
                 let chunk = &breakage.live.structure.chunks[c];
+                let frame = lay * Isometry3d::from_translation(-chunk.centroid);
+                let (top, foot) = Shape::of(&breakage.kind.layout.blocks[c]).span(frame);
                 let crushed = Crushed {
                     of: (shown.construction, c),
                     matter,
                     site,
-                    frame: lay * Isometry3d::from_translation(-chunk.centroid),
+                    frame,
                     middle: lay.translation.into(),
+                    top,
+                    foot,
                     kg: chunk.mass,
                     m3: chunk.volume,
                     seed: (u64::from(breakage.construction) << 32) | c as u64,
@@ -1439,8 +1445,9 @@ mod tests {
     /// A CRUSHED CHUNK'S MATTER IS ALL THERE, ONCE, AND COMES DOWN: its bodies hold no more than it did,
     /// they and its loose bricks weigh what it weighed, and without bodies those land with what all of it
     /// gains in falling as far. Counted by the bricks drawn alone, a crushed wall would patter down like a
-    /// hundredth of one. Mutants: the loose bricks given the whole mass beside the bodies; a clump
-    /// weighed by its box.
+    /// hundredth of one, and one that started below it would hang in the air by itself. Mutants: the loose
+    /// bricks given the whole mass beside the bodies; a clump weighed by its box; a brick let go as far
+    /// over the ground as the chunk's middle lay, or less, or more.
     #[test]
     fn a_crushed_chunks_matter_is_all_there_and_comes_down() {
         let kind = shipped_house();
@@ -1475,10 +1482,15 @@ mod tests {
         let mut far = View::new(&kind, 0.0);
         far.show(&[crushed]);
         assert!((loose(&far) / chunk.mass - 1.0).abs() < 1e-3);
+        let reach = (blocks[c].max - blocks[c].min).length();
+        for crumb in &far.world.resource::<Rubble>().crumbs.all {
+            let off = (crumb.at.y - at.y).abs();
+            assert!(off < reach, "a brick {off} m off it");
+        }
         while (far.show(&[]).0.iter()).any(|crumb| matches!(crumb.place, Place::Out(_))) {}
         let mut landed = far.world.resource_mut::<Messages<CrumbLanded>>();
         let landed: f32 = landed.drain().map(|landed| landed.joules).sum();
-        // Its bricks leave any height it took up, as far over its middle as under it.
+        // Its bricks leave any height it took up.
         let fell = landed / (chunk.mass * G);
         assert!((7.0..13.0).contains(&fell), "as from {fell} m");
     }

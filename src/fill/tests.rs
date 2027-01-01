@@ -233,3 +233,23 @@ fn rubble_runs_out_to_the_authoritys_surface() {
     assert!((0.1..1.5).contains(&ends_s), "{ends_s} s");
     assert!(shows(&[300]).0[0] == told, "read late");
 }
+
+/// RUBBLE FALLS BEFORE IT LIES: under a chunk crushed high in a wall nothing stands until it is down. A
+/// mound there while its bricks are in the air comes out of nothing. Mutant: what is under a chunk
+/// stands at once, whatever that hung over.
+#[test]
+fn rubble_of_a_chunk_that_hung_stands_once_it_is_down() {
+    let crush = chunk(Vec3::Y, Quat::IDENTITY);
+    let (mut runs, mut shown) = (Runs::default(), Surface::default());
+    runs.start(&shown, &crush, crush.poured(Level::of(0.3), level), 0);
+    let mut stands = |runs: &mut Runs, share: f32| {
+        runs.advance(&mut shown, |_| Some(share * falls_s(1.0)));
+        shown.top(IVec2::ZERO)
+    };
+    assert_eq!(stands(&mut runs, 0.9), Some(0.0), "in the air");
+    let down = stands(&mut runs, 1.1);
+    assert!(
+        down > Some(0.1) && down == runs.told().top(IVec2::ZERO),
+        "{down:?}"
+    );
+}

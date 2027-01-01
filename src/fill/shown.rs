@@ -2,10 +2,11 @@
 //! the crushes its view has presented, so the drawn ground, the drawn belts, the loose bricks and
 //! the free camera meet one surface. VIEW ONLY: nothing here reaches the simulation, offline neither.
 //!
-//! A crush's rubble RUNS OUT ([`Runs`]). Under the crushed chunk, where the track presses on it, it
-//! stands at once as the authority has it. Beyond, a node starts to rise when the first brick that
-//! comes to lie there has fallen and run that far, and has risen when the farthest has: nothing here has
-//! a duration of its own. From then on the surface is the one the authority's belts met at the crush.
+//! A crush's rubble RUNS OUT ([`Runs`]). Under the crushed chunk it stands as the authority has it once
+//! the chunk has fallen what it hung over what lay there: at once where a track presses it on that.
+//! Beyond, a node starts to rise when the first brick that comes to lie there has fallen and run that
+//! far, and has risen when the farthest has: nothing here has a duration of its own. From then on the
+//! surface is the one the authority's belts met at the crush.
 //!
 //! The aim ray does not read it: it finds what a round would meet, and rounds pass through rubble
 //! still ([`super`]).
@@ -77,17 +78,19 @@ struct Comes {
     stands: Stand,
     /// What the surface stood at there before it came.
     from: f32,
+    /// How long after the crush it starts to come, and has come, s.
     after_s: f32,
+    whole_s: f32,
 }
 
 impl Run {
     /// What stands at its nodes `age` s after the crush.
     fn at(&self, age: f32) -> Vec<(IVec2, Stand)> {
         let stands = |comes: &Comes| {
-            let share = if age >= self.ends_s || comes.after_s <= 0.0 {
+            let share = if age >= comes.whole_s {
                 1.0
             } else {
-                ((age - comes.after_s) / (self.ends_s - comes.after_s)).clamp(0.0, 1.0)
+                ((age - comes.after_s) / (comes.whole_s - comes.after_s)).clamp(0.0, 1.0)
             };
             let rubble = if share < 1.0 {
                 comes.from.lerp(comes.stands.rubble, share)
@@ -126,25 +129,35 @@ impl Runs {
         tick: u32,
     ) -> Heaped {
         let rises = self.told.lift(&poured);
-        let nodes: Vec<Comes> = (poured.into_iter())
-            .map(|(node, stands)| {
-                let stood = shown.top(node).unwrap_or(stands.ground);
-                let away = crush.away(node.as_vec2() * NODE);
+        let stood = |(node, stands): &(IVec2, Stand)| shown.top(*node).unwrap_or(stands.ground);
+        let away = |node: IVec2| crush.away(node.as_vec2() * NODE);
+        let under = poured.iter().filter(|(node, _)| away(*node) <= 0.0);
+        let lay = under.map(stood).fold(f32::NEG_INFINITY, f32::max);
+        let mut nodes: Vec<Comes> = (poured.iter())
+            .map(|at| {
+                let (stood, away, (node, stands)) = (stood(at), away(at.0), *at);
+                let (after_s, whole_s) = if away > 0.0 {
+                    let runs_s = runs_s(away, crush.rubble.slope);
+                    (falls_s(crush.top - stood) + runs_s, f32::INFINITY)
+                } else {
+                    let falls_s = falls_s(crush.foot - lay);
+                    (falls_s, falls_s)
+                };
                 Comes {
                     node,
                     stands,
                     from: stood.min(stands.rubble),
-                    after_s: if away > 0.0 {
-                        falls_s(crush.top - stood) + runs_s(away, crush.rubble.slope)
-                    } else {
-                        0.0
-                    },
+                    after_s,
+                    whole_s,
                 }
             })
             .collect();
         let ends_s = (nodes.iter())
             .filter(|comes| comes.stands.rubble > comes.from)
             .fold(0.0, |ends: f32, comes| ends.max(comes.after_s));
+        for comes in &mut nodes {
+            comes.whole_s = comes.whole_s.min(ends_s);
+        }
         self.out.push(Run {
             tick,
             nodes,

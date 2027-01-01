@@ -168,8 +168,9 @@ impl FromWorld for Fill {
 pub(crate) struct Crush {
     /// Its outline from above, counter-clockwise in x and z.
     outline: Vec<Vec2>,
-    /// Its highest point.
+    /// Its highest and its lowest point.
     top: f32,
+    foot: f32,
     /// The room its rubble takes, as m of height summed over nodes.
     takes: f32,
     rubble: Rubble,
@@ -182,6 +183,7 @@ impl Crush {
         Self {
             outline: convex_hull(&mut plan, |at| (at.x, at.y)),
             top: (corners.iter()).fold(f32::NEG_INFINITY, |top, corner| top.max(corner.y)),
+            foot: (corners.iter()).fold(f32::INFINITY, |foot, corner| foot.min(corner.y)),
             takes: rubble.bulking * volume / (NODE * NODE),
             rubble,
         }
