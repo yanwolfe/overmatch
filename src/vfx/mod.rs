@@ -7,6 +7,8 @@ use bevy::prelude::*;
 
 pub(crate) mod billboard;
 mod blast;
+#[cfg(feature = "audio")]
+pub(crate) use blast::{Lump, Scattered};
 mod ember;
 mod ground;
 mod impact;

@@ -36,6 +36,7 @@ What to match: the owner's sound page, checkpoint 2026-12-27b (`tmp/art/sound/`,
 | Loading and breech | the load's progress, its direction and who does it (below) | built, off the player's own `WeaponGate` | machines that load |
 | Empty case | gun fired, case material and size | built for a whole brass case, which both tanks' guns throw out | what a gun throws out, once one burns its case |
 | What breaks: walls, trees, what strikes a hull | the energy of it, off the pieces' own ways and the record of breaks (below) | built (`src/sfx/breaking.rs`) | what a tree's branches are; what loose brick costs a belt |
+| The burst of an explosive shell | its blast, by its cube root; what it bursts on; what it tears off, as that is drawn landing (below) | built (`src/sfx/shell_burst.rs`) | the density of each ground |
 | Ears: dulling, ringing | peak decibels at the ear | built (`src/sfx/ear.rs`) | measured numbers for what a hull keeps out |
 
 ## The engine
@@ -180,7 +181,19 @@ The game's buildings and trees, game state only. Built (`src/sfx/breaking.rs`) f
 - **Two stand-ins, for laws the game does not have:** what rolling over rubble costs a tank, and the branches of a tree.
 - A piece is known by its middle, so a long beam that comes down on one end sounds too soft.
 - What a tank pushes over rubble that lies still, and not over the ground, passes for carried by the tank and is not heard to grind: what bears a piece is not told.
-- Not done: the burst of an explosive round, what it throws off a wall's far side and the earth it throws (`effects` owns the first and the last); a hill or a house in the way; the answer of the walls around.
+- Not done: what a burst throws off a wall's far side; a hill or a house in the way; the answer of the walls around.
+
+## Shell bursts
+
+Game state only. Built (`src/sfx/shell_burst.rs`) from a page with three directions. The owner chose "Crack", a sharp edge over a short body and little bass, over "Crump" and "Roll".
+
+- **It reads what the drawn burst reads**, and nothing is sent for it: `ShellBurst` for the burst, `Scattered` for each lump as it is drawn landing.
+- **One law: a burst is played as the pieces of a gun's shot**, of a gun whose size is the cube root of the burst's blast. So it is late, far, dull, hidden by a hill and hard on the ear as a gun is, and no shell has a number of its own. The blast is the filler's energy less what the casing takes.
+- **Where it bursts sets the levels**: the ground dulls its edge; a wall, wood and the air leave it bare, softer below, which keeps room for the breaking; a plate rings. A burst inside a hull is a thud through steel with the hull's notes and its hatches rattling, which tells players that a shell went through. Whoever sits in that hull hears it bare.
+- An armour-piercing shell's casing takes more of its small filler's energy than a high-explosive one's. The page sized both by the filler alone, so the levels inside a hull are set for the armour-piercing shell, the one that gets there.
+- **The earth comes down for seconds**: the nine hardest clods one by one, the rest as a bed that follows their energy, among those of the four loudest places (`beds.rs`). Off a wall only the five hardest chips are heard, as the matter struck.
+- Stand-in: one density for every ground.
+- Not done: a solid shot striking armour or earth is silent; a wall or a house between a burst and the ear takes nothing.
 
 ## How to build it
 
@@ -206,10 +219,10 @@ New data still to come: per gun, gas or spring, what it leaves behind, a plain m
 
 - Public domain (CC0) clips may go in the public repository.
 - Most engine, track, turret and shot layers come from the Sonniss GDC bundles: free to use in the game, not to be passed on as sounds. They must stay out of the public repository, edited or not.
-- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 9.7 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
+- **They live in the private art repository.** This repository holds their register (`assets/sfx/clips.ron`): what each was made from, the art repository's commit and one `sha256` for all of them. `scripts/sound-pack` fetches them, and how each engine's was cut, into `assets/sound.pack`, which git ignores: 10.3 MB (MEASURED), and as much fetched from there by each packed build. Whatever packs a client for a player runs it (`.github/actions/sound-pack`). Compiling, linting and testing need no clip, and neither does a run nobody sits at, which is silent. A person's run without the pack, or with another version's, stops while loading and names the script. The check of the `sha256` costs 0.4 ms at each start (MEASURED, a hosted Linux machine). For a person at a checkout: run it once, and again when it is asked for.
 - **Neither a cache nor an artifact of this public repository may hold a clip on its own:** anyone can open a pull request that reads the cache.
 - Offered, not bought: Panther pack, 299 USD.
 
 ## Later, not in this pass
 
-Crew voices and radio, boots in mud, impacts by material, bursts far away, the howl of a round that glances off, garage ambience.
+Crew voices and radio, boots in mud, impacts by material, the howl of a round that glances off, garage ambience.

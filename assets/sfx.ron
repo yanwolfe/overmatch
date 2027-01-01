@@ -214,7 +214,36 @@
                 seats: (outside: (-27.0, 1100.0), inside: (-21.0, 1100.0)), speed: (0.62, 0.0, 0.62), follows_s: (0.04, 0.12)),
             (tape: (HullOnTimber, 1), follows: [AtHull(Timber), AtHull(GreenTimber)], whole_w: 60000.0, grows: 1.0, most: 3.0,
                 seats: (outside: (-27.0, 1400.0), inside: (-21.0, 2600.0)), speed: (0.85, 0.0, 0.85), follows_s: (0.04, 0.12)),
-        ), Taste("what goes on as things break: dragged, struck too often to tell the blows, under belts, falling small, in the air")),
+            (tape: (EarthFalls, 1), follows: [Earth], whole_w: 900.0, grows: 1.0, most: 1.6,
+                seats: (outside: (-5.0, 20000.0), inside: (-12.0, 900.0)), speed: (1.0, 0.0, 1.0), follows_s: (0.05, 0.16)),
+        ), Taste("what goes on as things break: dragged, struck too often to tell the blows, under belts, falling small, in the air; and the earth that a shell's burst threw up, coming down")),
+    ),
+    // The burst of an explosive shell is played as the pieces of a gun's shot whose size is the cube root of its blast. By
+    // where it bursts: the size that plays its recordings as recorded; each piece's level against that of such a gun in dB,
+    // and the highest note let through in Hz; and the steel that rings, struck with a share of the blast, against the
+    // player's own hull struck so hard, dB, and how soon, s.
+    shell_burst: (
+        blast_j: (2.06e6, Unit("the blast, of the filler's energy what its casing leaves it, of a burst of size 1: an 85 mm shell's 0.78 kg of TNT, whose blast is 1.126 MJ, is of the size 0.818 it was chosen at")),
+        on_earth: ((recorded: 0.818, pieces: [
+            (Edge, -0.54, 7000.0), (Body, 0.79, 20000.0), (Low, -7.37, 20000.0), (Land, -13.37, 20000.0),
+        ], rings: []), Taste("a shell's burst on the ground: a sharp crack over little bass, its edge dulled by the earth")),
+        on_hard: ((recorded: 0.818, pieces: [
+            (Edge, 2.69, 20000.0), (Body, 0.02, 20000.0), (Low, -13.14, 20000.0), (Land, -14.14, 20000.0),
+        ], rings: []), Taste("the same on a wall, on wood or in the air: its edge bare, with room under it for what breaks")),
+        on_steel: ((recorded: 0.818, pieces: [
+            (Edge, 3.62, 20000.0), (Body, -2.06, 20000.0), (Low, -16.2, 20000.0), (Land, -15.2, 20000.0),
+        ], rings: [
+            (of: Thud, takes: 0.0116, db: 6.8, after_s: (0.0, 0.0)), (of: Clank, takes: 0.0116, db: 8.8, after_s: (0.004, 0.004)),
+        ]), Taste("the same on a plate, which rings")),
+        in_hull: ((recorded: 0.62, pieces: [
+            (Body, 8.3, 520.0), (Low, -5.85, 520.0), (Hull, -6.85, 900.0),
+        ], rings: [
+            (of: Thud, takes: 0.0268, db: 16.75, after_s: (0.0, 0.0)), (of: Clank, takes: 0.0268, db: 13.75, after_s: (0.035, 0.035)),
+            (of: Clank, takes: 0.0067, db: 11.75, after_s: (0.13, 0.18)),
+        ]), Taste("the same inside a hull, heard from outside: dull, and the hull and its hatches answer")),
+        clods: ((many: 9, apart_s: 0.11, db: 15.0), Taste("the earth it threw up, as it comes down: the clods that are heard one by one")),
+        earth_kg_m3: (1600.0, StandIn("the density of each ground, which no ground type states: that of moist soil dug up")),
+        chips: ((many: 5, apart_s: 0.16, db: 2.5), Taste("what it chipped off a wall, as it comes down: the few chips that are heard over the breaking")),
     ),
     // Loud shots are rounded off, the edge on its own and the body on its own, as an ear or a microphone does it, so that a
     // sharp edge never pushes the boom under it down. Each is the level nothing gets past.
