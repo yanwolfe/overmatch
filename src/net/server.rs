@@ -3557,16 +3557,7 @@ mod tests {
         let standing: Vec<(&str, Transform)> = (manifest.instances.iter())
             .map(|instance| {
                 let pose = instance.pose.at_height(0.0);
-                let bounds = match &manifest.prototypes[&instance.prototype] {
-                    prototype @ crate::map::Prototype::Block { .. } => prototype
-                        .block(pose)
-                        .expect("a block prototype supplies its unit-cube transform"),
-                    crate::map::Prototype::Construction { asset } => {
-                        let kind = (manifest.constructions.get(asset))
-                            .expect("map load resolved every construction");
-                        crate::construction::footprint(kind, pose)
-                    }
-                };
+                let bounds = crate::construction::footprint(manifest.kind(instance), pose);
                 (instance.id.as_str(), bounds)
             })
             .collect();

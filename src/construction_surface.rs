@@ -5,15 +5,12 @@
 //! picture of its twigs if it holds any ([`OwnSurface`]), and wears a copy with the bark on the standard
 //! half ([`own`]), over fresh wood of the kind's own colour (`construction_wood.wesl`).
 //! Meshes always carry what a face shows in UV1.x ([`Shown`]) and their hole tag in UV1.y, and a
-//! construction and its fallen pieces its number on the map in their `MeshTag`. Graybox face membership
-//! and top tangent are prototype data; destruction elements carry an authored surface frame.
-//! The material's vertex stage converts face units to metres under the instance transform.
-//! A holed construction wears its own alpha-masked copy of the one it wore, with its hole table
-//! bound.
+//! construction and its fallen pieces its number on the map in their `MeshTag`. Elements carry an
+//! authored surface frame. A holed construction wears its own alpha-masked copy of the one it wore, with
+//! its hole table bound.
 //!
-//! Face UVs are `(p dot t, -p dot (n cross t))`, one face unit per cube edge on a graybox,
-//! asset metres on an element mesh. The vertex stage multiplies those lanes by the world
-//! lengths of the transformed tangent and bitangent, respectively. Each layer's sourced
+//! Face UVs are `(p dot t, -p dot (n cross t))`, in metres of the asset. The vertex stage multiplies them
+//! by the world lengths of the transformed tangent and bitangent, respectively. Each layer's sourced
 //! metres per repeat then sets texture scale; anisotropic repeated sampling and OpenGL
 //! normal maps use that same frame. The shared material is opaque; a cut-out and a holed copy
 //! enable the discard path in both the main pass and the prepass used for shadows.
@@ -24,7 +21,6 @@ mod sheets;
 use std::path::Path;
 
 use bevy::math::Affine2;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -550,7 +546,7 @@ fn barked_half(
     StandardMaterial {
         base_color_texture: Some(albedo),
         // `nor_gl` is the OpenGL convention bevy reads (+Y green toward the image's top), so
-        // no flip; `unit_box`'s tangents are built to the same convention.
+        // no flip; a face's tangents (`construction::view::tangent`) are built to the same convention.
         normal_map_texture: Some(normal),
         // glTF ORM packing, which Poly Haven's `arm` is: R ambient occlusion, G roughness,
         // B metallic, one image feeding both slots.
@@ -652,77 +648,6 @@ pub(crate) fn material(
     }
 }
 
-/// The horizontal cube edge a graybox top's tangent runs along (prototype data, `map::BoxSurface`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-pub(crate) enum BoxAxis {
-    X,
-    Z,
-}
-impl BoxAxis {
-    pub(crate) fn direction(self) -> Vec3 {
-        match self {
-            Self::X => Vec3::X,
-            Self::Z => Vec3::Z,
-        }
-    }
-}
-
-/// A construction's view mesh: the unit cube its block transform scales, the collider's own shape, so
-/// the drawn silhouette is the block's. Each face carries its own frame: outward normal `n`, tangent
-/// `t` (the image's right, `u` increasing) and image-up `b = n × t` (tangent `w = +1`), with
-/// `uv = (p·t, −p·b)` at every corner `p` — one unit per cube edge, `v` increasing down the image.
-/// That is the frame bevy's normal mapping reads (`B = w · N × T`, a `nor_gl` map's green toward
-/// image-up), and the one the vertex stage rescales to metres (module doc).
-///
-/// Walls use the upright image convention; the top tangent's cube edge and every face's layer are
-/// authored. The corners are `n ± t ± b` halved, so a face is the cube's own only while its frame
-/// runs along the cube's edges: [`BoxAxis`] admits no other top tangent.
-///
-/// Its vertex layout is a construction's own (`construction::view::Faces`), white where that is
-/// tinted, so that one specimen warms the pipelines of both ([`crate::warm_up`]).
-pub(crate) fn unit_box(top_tangent: BoxAxis, layers: &[Layer; 6]) -> Mesh {
-    // (outward normal, tangent). A wall's tangent is `Y × n`, which makes its image-up `+Y`.
-    let faces = [
-        (Vec3::X, Vec3::Y.cross(Vec3::X)),
-        (Vec3::NEG_X, Vec3::Y.cross(Vec3::NEG_X)),
-        (Vec3::Z, Vec3::Y.cross(Vec3::Z)),
-        (Vec3::NEG_Z, Vec3::Y.cross(Vec3::NEG_Z)),
-        (Vec3::Y, top_tangent.direction()),
-        // The bottom sits in the ground skirt and is never seen; any frame in its plane serves.
-        (Vec3::NEG_Y, Vec3::X),
-    ];
-    let mut packs = Vec::new();
-    let (mut positions, mut normals, mut tangents, mut uvs, mut indices) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for ((n, t), &layer) in faces.into_iter().zip(layers) {
-        let shown = Shown::Laid {
-            coat: layer,
-            bare: layer,
-        };
-        let b = n.cross(t);
-        let first = positions.len() as u16;
-        // Counter-clockwise seen from outside: bottom-left, bottom-right, top-right, top-left.
-        for (along, up) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            let p = 0.5 * (n + along * t + up * b);
-            positions.push(p.to_array());
-            normals.push(n.to_array());
-            tangents.push(t.extend(1.0).to_array());
-            uvs.push([p.dot(t), -p.dot(b)]);
-            packs.push([shown.code(), 0.0]);
-        }
-        indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
-    }
-    let colors = vec![[1.0_f32; 4]; positions.len()];
-    Mesh::new(PrimitiveTopology::TriangleList, default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, packs)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-        .with_inserted_indices(Indices::U16(indices))
-}
-
 /// Mounted by `world` beside the ground's material, on every composition: `world`'s environment
 /// spawn takes this material's asset store wherever it runs, and the plugin's render half is behind
 /// the render app, which the dedicated server does not have.
@@ -734,8 +659,6 @@ pub(crate) fn plugin(app: &mut App) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use bevy::mesh::VertexAttributeValues;
-
     use super::*;
 
     /// Fixture: a kind's own bark and twigs, their files written under `root`: the metres one repeat of
@@ -836,124 +759,6 @@ pub(crate) mod tests {
                 let map = map.clone().expect("a kind's own picture").untyped();
                 let file = format!("{name}/{file}");
                 assert!(loads.0.contains(&(file.clone(), map)), "{file}");
-            }
-        }
-    }
-
-    fn vec3s(mesh: &Mesh, attribute: bevy::mesh::MeshVertexAttribute) -> Vec<Vec3> {
-        match mesh.attribute(attribute) {
-            Some(VertexAttributeValues::Float32x3(values)) => {
-                values.iter().copied().map(Vec3::from_array).collect()
-            }
-            other => panic!("{} is not Float32x3: {other:?}", attribute.name),
-        }
-    }
-
-    /// Every vertex of `unit_box(ridge, ..)`: position, normal, tangent (xyz, w) and uv.
-    fn corners(ridge: BoxAxis) -> Vec<(Vec3, Vec3, Vec4, Vec2)> {
-        let mesh = unit_box(ridge, &[Layer(0); 6]);
-        let positions = vec3s(&mesh, Mesh::ATTRIBUTE_POSITION);
-        let normals = vec3s(&mesh, Mesh::ATTRIBUTE_NORMAL);
-        let Some(VertexAttributeValues::Float32x4(tangents)) =
-            mesh.attribute(Mesh::ATTRIBUTE_TANGENT)
-        else {
-            panic!("the box carries Float32x4 tangents");
-        };
-        let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
-        else {
-            panic!("the box carries Float32x2 uvs");
-        };
-        (0..positions.len())
-            .map(|k| {
-                (
-                    positions[k],
-                    normals[k],
-                    Vec4::from_array(tangents[k]),
-                    Vec2::from_array(uvs[k]),
-                )
-            })
-            .collect()
-    }
-
-    /// THE FACE FRAME THE VERTEX STAGE RESCALES. The shader turns a face's UV into metres by
-    /// multiplying `u` by the world length of the tangent and `v` by that of `w · n × t`, which is
-    /// exact only if every corner's UV IS its position projected on those two axes, `v` downward.
-    /// A mesh whose UV ran against its tangent would mirror the texture and turn its normal map's
-    /// bumps into dents; one whose UV ran along another axis would stretch a face by the box's
-    /// aspect.
-    #[test]
-    fn every_corner_uv_is_its_position_on_the_face_frame() {
-        for ridge in [BoxAxis::X, BoxAxis::Z] {
-            for (p, n, t, uv) in corners(ridge) {
-                let b = t.w * n.cross(t.truncate());
-                assert_eq!(uv, Vec2::new(p.dot(t.truncate()), -p.dot(b)), "corner {p}");
-                assert_eq!(t.w, 1.0);
-                if n == Vec3::Y {
-                    assert_eq!(
-                        t.truncate(),
-                        ridge.direction(),
-                        "the authored top tangent is preserved"
-                    );
-                }
-                assert_eq!(t.truncate().dot(n), 0.0, "the tangent lies in the face");
-            }
-        }
-    }
-
-    /// THE SILHOUETTE IS THE COLLIDER'S. The block transform scales a `Collider::cuboid(1, 1, 1)`;
-    /// the mesh it scales must be exactly that cube, every face drawn from outside (counter-clockwise
-    /// about its outward normal) — a mesh one face short, or one wound inward, shows the player a
-    /// construction the simulation does not have.
-    #[test]
-    fn the_box_is_the_unit_cube_wound_outward() {
-        for top in [BoxAxis::X, BoxAxis::Z] {
-            let mesh = unit_box(top, &[Layer(0); 6]);
-            let positions = vec3s(&mesh, Mesh::ATTRIBUTE_POSITION);
-            let normals = vec3s(&mesh, Mesh::ATTRIBUTE_NORMAL);
-            assert!(
-                positions.iter().all(|p| p.abs() == Vec3::splat(0.5)),
-                "every corner is a corner of the unit cube",
-            );
-            let Some(Indices::U16(indices)) = mesh.indices() else {
-                panic!("the box is indexed u16");
-            };
-            let mut faces = std::collections::BTreeSet::new();
-            for triangle in indices.chunks(3) {
-                let [a, b, c] = [0, 1, 2].map(|k| usize::from(triangle[k]));
-                let n = normals[a];
-                let winding = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
-                assert!(winding.dot(n) > 0.0, "triangle {triangle:?} faces inward");
-                assert!(
-                    [a, b, c].iter().all(|&k| positions[k].dot(n) == 0.5),
-                    "triangle {triangle:?} lies on its face",
-                );
-                faces.insert(n.to_array().map(|c| c as i32));
-            }
-            assert_eq!(
-                (faces.len(), indices.len()),
-                (6, 36),
-                "six faces, two triangles each"
-            );
-        }
-    }
-
-    /// WALLS STAND, THE ROOF RUNS ALONG THE RIDGE. Bricks lie in horizontal courses only if every
-    /// wall's image-up is world-up; the top face preserves its authored tangent independently
-    /// of the box's proportions.
-    #[test]
-    fn side_faces_stand_upright_and_the_top_follows_its_axis() {
-        for ridge in [BoxAxis::X, BoxAxis::Z] {
-            for (_, n, t, _) in corners(ridge) {
-                let b = t.w * n.cross(t.truncate());
-                if n.y == 0.0 {
-                    assert_eq!(b, Vec3::Y, "the side facing {n} stands its image upright");
-                } else if n.y > 0.0 {
-                    assert_eq!(
-                        t.truncate(),
-                        ridge.direction(),
-                        "the top's boards run along the ridge"
-                    );
-                }
             }
         }
     }

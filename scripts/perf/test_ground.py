@@ -55,7 +55,7 @@ def land(root: Path, height=lambda x, z: 20.0, earth=lambda x, z: "turf", huts=(
     (root / "assets/terrain/ground_types.ron").write_text(
         "(types: {" + ", ".join(f'"{name}": (rolling_resistance: ({takes}, Fixture("test")))'
                                 for name, takes in (("turf", 0.04), ("earth", 0.06), ("mud", 0.16))) + "})")
-    (folder / "prototypes.ron").write_text('// Drawn.\n{\n    "hut": Construction(asset: "hut"),\n}\n')
+    (folder / "prototypes.ron").write_text('// Drawn.\n{\n    "hut": "hut",\n}\n')
     (folder / "level.json").write_text(json.dumps({
         "terrain": {"heightmap": {"asset": "height.png", "world_extent_xz": {"minimum": [-HALF_M] * 2, "maximum": [HALF_M] * 2},
                                   "image_axes": {"column_increases_toward": "+X", "row_increases_toward": "+Z"},
@@ -160,7 +160,7 @@ class Ground(unittest.TestCase):
         self.assertEqual([placed["id"] for placed in copy.level["instances"][2:]], brought)
         self.assertEqual(len(set(brought)), 6)
         self.assertEqual({**copy.level, "instances": 0}, {**drawn.level, "instances": 0})
-        self.assertIn('"hut": Construction(asset: "hut")', (copy.folder / "prototypes.ron").read_text())
+        self.assertIn('"hut": "hut"', (copy.folder / "prototypes.ron").read_text())
         for placed in copy.level["instances"][2:]:
             c, r = (int((placed["translation"][axis] + HALF_M) / CELL_M) for axis in (0, 2))
             self.assertEqual((drawn.taken[r][c], copy.taken[r][c]), (False, True), placed)

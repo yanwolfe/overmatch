@@ -8,9 +8,9 @@
 //!
 //! # Metres and declared surface frames
 //!
-//! Each face carries the frame [`crate::construction_surface::unit_box`] uses: outward normal `n`,
-//! tangent `t`, image-up `b = n × t`, `uv = (p·t, −p·b)` at every corner `p`, here in metres of
-//! the construction frame, at authored size. A wall face stands its image
+//! Each face carries the frame its surface's vertex stage reads: outward normal `n`, tangent `t`,
+//! image-up `b = n × t`, `uv = (p·t, −p·b)` at every corner `p`, in metres of the construction frame, at
+//! authored size. A wall face stands its image
 //! upright (`t = Y × n`) when its surface frame declares Upright; a Grain frame projects its
 //! authored direction onto the face; a level face runs along its element's baked run
 //! ([`tangent`]). The second UV channel says what the face shows ([`Shown`]): the layer of its substance's
@@ -1779,8 +1779,7 @@ impl Specimens<'_, '_> {
     /// Under the warm-up's `rig`: a placed mesh in the shared surface, in each that a kind brings, and in a
     /// [`holed`] copy of every one that is opaque, since the others have its pipelines already; one crack
     /// strip; and one pane.
-    /// [`Faces::mesh`], [`crate::construction_surface::unit_box`] and
-    /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a plain block and
+    /// [`Faces::mesh`] and [`Strips::mesh`] give every construction, whole or broken, a fallen piece and
     /// every crack the vertex layouts drawn here.
     fn spawn(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, rig: Entity) {
         let Some(look) = &self.look else {

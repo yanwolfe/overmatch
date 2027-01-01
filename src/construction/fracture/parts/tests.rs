@@ -1597,11 +1597,9 @@ fn the_shipped_map_census_at_spawn() {
     let manifest = crate::map::tests::shipped_manifest();
     let mut placed = BTreeMap::<&str, usize>::new();
     for instance in &manifest.instances {
-        if let crate::map::Prototype::Construction { asset } =
-            &manifest.prototypes[&instance.prototype]
-        {
-            *placed.entry(asset.as_str()).or_default() += 1;
-        } // A block prototype is no construction.
+        *placed
+            .entry(manifest.kind(instance).asset.id.as_str())
+            .or_default() += 1;
     }
     for (id, count) in &placed {
         let kind = manifest

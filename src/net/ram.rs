@@ -37,7 +37,7 @@ use crate::{
     },
     debris::DebrisPiece,
     kind::Kind,
-    map::{InstanceRecord, MapManifest, Prototype},
+    map::{InstanceRecord, MapManifest},
     provenance::{Labelled, Provenance, with_shipped_policy},
     scatter::MapInstance,
     sim_tick::SIM_STEP,
@@ -152,22 +152,16 @@ impl Recipe {
         &self,
         manifest: &'m MapManifest,
     ) -> Result<(&'m InstanceRecord, &'m ConstructionKind), LeverError> {
-        let missing = || {
-            LeverError::invalid(
-                LEVER,
-                &self.instance,
-                "instance must name a construction in the active map",
-            )
-        };
         let instance = (manifest.instances.iter())
             .find(|i| i.id == self.instance)
-            .ok_or_else(missing)?;
-        let Prototype::Construction { asset } = &manifest.prototypes[&instance.prototype] else {
-            return Err(missing());
-        };
-        let kind = (manifest.constructions.get(asset))
-            .expect("map load resolved every construction its instances name");
-        Ok((instance, kind))
+            .ok_or_else(|| {
+                LeverError::invalid(
+                    LEVER,
+                    &self.instance,
+                    "instance must name a construction in the active map",
+                )
+            })?;
+        Ok((instance, manifest.kind(instance)))
     }
 }
 
@@ -1067,21 +1061,18 @@ pub(super) mod tests {
 
     /// Operators get an unusable route refusal before a join can reach the spawn path.
     #[test]
-    fn route_admission_refuses_missing_nonconstruction_and_unreachable_instances() {
+    fn route_admission_refuses_missing_and_unreachable_instances() {
         let manifest = crate::map::tests::construction_fixture_manifest();
         let mut recipe = shipped_recipe("governed");
-        for instance in ["missing", "house_0001"] {
-            // Fixture: absent and graybox targets.
-            recipe.instance = instance.into();
-            let error = planned(&recipe, &manifest)
-                .err()
-                .expect("unusable target refused")
-                .to_string();
-            assert!(
-                error.contains(LEVER) && error.contains("instance"),
-                "{error}"
-            );
-        }
+        recipe.instance = "missing".into(); // Fixture: an absent target.
+        let error = planned(&recipe, &manifest)
+            .err()
+            .expect("unusable target refused")
+            .to_string();
+        assert!(
+            error.contains(LEVER) && error.contains("instance"),
+            "{error}"
+        );
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
         assert!(planned(&recipe, &manifest).is_ok());
         // Fixture: finite input whose derived run-up cannot fit.

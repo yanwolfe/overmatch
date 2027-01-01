@@ -341,8 +341,7 @@ clamped at texel centres, the same weights the prints and the muzzle dust are dr
 the decode does not build from the map (the flat slab and its authored course, a preset or
 flattened grid) is the base pack's ground everywhere, which is what the blend is where the mask is
 silent; the sandbox's course is the same. `BlockField::with_ground` carries the field into the
-track field; an authored block on the map reads the ground at its own XZ (a graybox construction's
-substance is not yet a ground the belt reads).
+track field; an authored block of a course reads the ground at its own XZ.
 
 - Resolution (`Resolution`): the mask's own, 1024² over 1 500 m, 1.46 m a texel (DERIVED). It is
   the finest statement of the ground the map has, and the material sharpens the visible blend edge

@@ -6,7 +6,7 @@
 //!
 //! Metres, `+Y` up, the origin on the instance's ground point: the scatter places a construction at the
 //! terrain height under its origin, so the foundation plane ([`ConstructionAsset::foundation_y_m`])
-//! sits below zero as a skirt into a slope, as the graybox box's `min.y` did.
+//! sits below zero as a skirt into a slope.
 //!
 //! # Elements, chunks, joints, anchors
 //!

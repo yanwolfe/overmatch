@@ -852,8 +852,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Spawn avoidance (`net::server`) relies on it: whatever the map stands up, a graybox block or a
-    /// construction, is an obstacle where it stands, and a test course's blocks are. A world that left
+    /// Spawn avoidance (`net::server`) relies on it: whatever the map stands up is an obstacle where it
+    /// stands, and a test course's blocks are. A world that left
     /// them out would build a tank into a house.
     #[test]
     fn whatever_the_map_stands_up_is_an_obstacle_to_a_spawn() {

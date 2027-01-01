@@ -80,7 +80,7 @@ use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, TankCommand};
 use crate::damage::TankKnockedOut;
 use crate::kind::Kind;
-use crate::map::{MapManifest, Prototype};
+use crate::map::MapManifest;
 use crate::random::Draws;
 use crate::spec::Trigger;
 use crate::state::GameplaySet;
@@ -452,12 +452,6 @@ fn constructions_near(manifest: &MapManifest, eye: Vec2, look: Vec2) -> (usize, 
     manifest
         .instances
         .iter()
-        .filter(|instance| {
-            matches!(
-                manifest.prototypes.get(&instance.prototype),
-                Some(Prototype::Construction { .. })
-            )
-        })
         .map(|instance| instance.pose.xz() - eye)
         .filter(|offset| offset.length() < 150.0)
         .fold((0, 0), |(near, in_view), offset| {
@@ -1024,26 +1018,9 @@ mod tests {
         let mut constructions = Vec::new();
         for instance in &manifest.instances {
             let xz = instance.pose.xz();
-            match manifest.prototypes.get(&instance.prototype) {
-                Some(Prototype::Block { min, max, .. }) => {
-                    let reach = Vec2::new(
-                        min[0].abs().max(max[0].abs()),
-                        min[2].abs().max(max[2].abs()),
-                    );
-                    constructions.push((xz, reach.length()));
-                }
-                Some(Prototype::Construction { asset }) => {
-                    let (min, max) = manifest
-                        .constructions
-                        .get(asset)
-                        .expect("the manifest loads every construction it places")
-                        .bounds();
-                    let reach =
-                        Vec2::new(min.x.abs().max(max.x.abs()), min.z.abs().max(max.z.abs()));
-                    constructions.push((xz, reach.length()));
-                }
-                None => {}
-            }
+            let (min, max) = manifest.kind(instance).bounds();
+            let reach = Vec2::new(min.x.abs().max(max.x.abs()), min.z.abs().max(max.z.abs()));
+            constructions.push((xz, reach.length()));
         }
         assert!(!constructions.is_empty(), "the shipped map's scatter");
         let plan = Plan::new(SEED);

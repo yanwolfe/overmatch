@@ -18,7 +18,6 @@ pub(crate) use look::{
 pub(crate) mod noise;
 mod rubble_dust;
 pub(crate) use rubble_dust::RubbleDust;
-mod scatter_hit;
 mod tracer;
 mod trail;
 
@@ -143,7 +142,6 @@ pub fn plugin(app: &mut App) {
         ember::plugin,
         tracer::plugin,
         // The scatter-crossing read: rides `impact`'s terrain effects, so it mounts after it.
-        scatter_hit::plugin,
         rubble_dust::plugin,
     ));
     app.init_resource::<crate::assets::PresentationLoads>()

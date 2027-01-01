@@ -8,7 +8,7 @@
 //! and CI on the shipped map (`map::tests::shipped_map_ships_a_valid_manifest`).
 //!
 //! The solids are the ones the scatter spawns: each construction element's hull at its instance's
-//! ground pose, and each graybox block's box. Instance bounds first, then solid bounds, then
+//! ground pose. Instance bounds first, then solid bounds, then
 //! parry's GJK on the pairs left ([`deep`]).
 //!
 //! An authoring gate: hulls and queries round in native float math, so two platforms may decide a
@@ -23,8 +23,8 @@ use avian3d::parry::shape::SupportMap;
 use avian3d::prelude::{Collider, ColliderAabb, SimpleCollider};
 use bevy::prelude::*;
 
-use super::{Placement, place, resolve};
-use crate::map::{MapManifest, Prototype};
+use super::{Placement, place};
+use crate::map::MapManifest;
 use crate::terrain_grid::HeightGrid;
 
 /// Resolution: the deepest overlap admitted as touching ([`deep`] states what that means). Solids
@@ -44,7 +44,7 @@ const HEADINGS: u16 = 72;
 /// Resolution: the bisection step of a parting move's length, under half the printed millimetre.
 const BISECT_M: f32 = 1.0e-4;
 
-const SUPPORTED: &str = "convex hulls and boxes are support maps the contact queries take";
+const SUPPORTED: &str = "a convex hull is a support map the contact queries take";
 
 /// One solid, posed where the scatter spawns it.
 struct Solid {
@@ -137,11 +137,8 @@ fn interpenetrations(
     grid: &HeightGrid,
     tolerance: f32,
 ) -> Vec<Interpenetration> {
-    let placements = place(&resolve(&manifest.instances, &manifest.prototypes), grid);
-    let mut placed: Vec<Solids> = placements
-        .iter()
-        .map(|placement| solids(placement, manifest))
-        .collect();
+    let placements = place(manifest, grid);
+    let mut placed: Vec<Solids> = placements.iter().map(solids).collect();
     placed.sort_by(|a, b| a.bounds.min.x.total_cmp(&b.bounds.min.x));
     let mut found = Vec::new();
     for (k, first) in placed.iter().enumerate() {
@@ -175,35 +172,17 @@ fn interpenetrations(
     found
 }
 
-/// `placement`'s solids: a construction's element hulls at its ground pose, a block's box.
-fn solids<'a>(placement: &'a Placement<'_>, manifest: &MapManifest) -> Solids<'a> {
-    let solids: Vec<Solid> = match placement.shape {
-        Prototype::Construction { asset } => manifest
-            .constructions
-            .get(asset)
-            .expect("map::load loaded every construction asset the library names")
-            .element_hulls
-            .iter()
-            .map(|hull| {
-                Solid::new(
-                    hull.clone(),
-                    placement.pose.translation.into(),
-                    placement.pose.rotation,
-                )
-            })
-            .collect(),
-        Prototype::Block { .. } => {
-            let block = placement
-                .shape
-                .block(placement.pose)
-                .expect("a block prototype supplies its unit-cube transform");
-            vec![Solid::new(
-                Collider::cuboid(block.scale.x, block.scale.y, block.scale.z),
-                block.translation,
-                block.rotation,
-            )]
-        }
-    };
+/// `placement`'s solids: its construction's element hulls at its ground pose.
+fn solids<'a>(placement: &'a Placement<'_>) -> Solids<'a> {
+    let solids: Vec<Solid> = (placement.kind.element_hulls.iter())
+        .map(|hull| {
+            Solid::new(
+                hull.clone(),
+                placement.pose.translation.into(),
+                placement.pose.rotation,
+            )
+        })
+        .collect();
     let bounds = solids.iter().fold(ColliderAabb::INVALID, |bounds, solid| {
         bounds.merged(solid.bounds)
     });
@@ -368,45 +347,16 @@ fn interval_end(a: &Solid, b: &Solid, along: Vec3, from: f32, limit: f32) -> Opt
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
-    use crate::construction::tests::{column_construction, library_of};
-    use crate::map::tests::{fixture_box_surface, fixture_manifest, fixture_records};
+    use crate::map::tests::columns_manifest;
     use crate::terrain_grid::{FIXTURE_EXTENT, TerrainExtent};
     use serde_json::json;
 
-    /// Fixture: a map 1000 m across placing `instances` of a 1 m square, 3 m tall construction
-    /// column (`construction::tests::column_construction`) and a graybox box of the same size.
-    fn manifest(instances: serde_json::Value) -> MapManifest {
-        let mut manifest = fixture_manifest(FIXTURE_EXTENT.half_extent(), 0.0, 100.0);
-        manifest.prototypes = BTreeMap::from([
-            (
-                "column".to_owned(),
-                Prototype::Construction {
-                    asset: "column_fixture".to_owned(),
-                },
-            ),
-            (
-                "box".to_owned(),
-                Prototype::Block {
-                    min: [-0.5, 0.0, -0.5],
-                    max: [0.5, 3.0, 0.5],
-                    substance: "Brick".to_owned(),
-                    surface: fixture_box_surface(),
-                },
-            ),
-        ]);
-        manifest.constructions = library_of([column_construction()]);
-        manifest.instances = fixture_records(instances);
-        manifest
-    }
-
-    /// One instance record at XZ `at` and `yaw` radians, with the file's (stale) Y `stale_y`.
-    fn instance(prototype: &str, id: &str, at: Vec2, yaw: f32, stale_y: f32) -> serde_json::Value {
+    /// One record of a fixture column at XZ `at` and `yaw` radians, with the file's (stale) Y `stale_y`.
+    fn instance(id: &str, at: Vec2, yaw: f32, stale_y: f32) -> serde_json::Value {
         let rotation = Quat::from_rotation_y(yaw);
         json!({
-            "prototype": prototype, "id": id, "translation": [at.x, stale_y, at.y],
+            "prototype": "column", "id": id, "translation": [at.x, stale_y, at.y],
             "rotation": [rotation.x, rotation.y, rotation.z, rotation.w],
         })
     }
@@ -417,7 +367,7 @@ mod tests {
 
     /// The ids of the refused pairs of `instances` on `grid`, at the shipped tolerance.
     fn refused(instances: serde_json::Value, grid: &HeightGrid) -> Vec<(String, String)> {
-        interpenetrations(&manifest(instances), grid, TOUCH_M)
+        interpenetrations(&columns_manifest(instances), grid, TOUCH_M)
             .into_iter()
             .map(|pair| (pair.a, pair.b))
             .collect()
@@ -431,22 +381,21 @@ mod tests {
     }
 
     /// The server's rubble rests only if no two pieces are born inside each other, so two
-    /// overlapping instances are refused: two constructions, a construction and a graybox block,
-    /// and an exact duplicate (which the contact query's depth search reads as touching), each
-    /// named with an estimate of its depth and a move that clears it. A gate that read bounds
-    /// alone, ignored blocks or trusted the depth search admits one. The 1 m squares overlap
+    /// overlapping instances are refused, and an exact duplicate (which the contact query's depth
+    /// search reads as touching), each named with an estimate of its depth and a move that clears
+    /// it. A gate that read bounds alone or trusted the depth search admits one. The 1 m squares overlap
     /// 0.4 m and 0.3 m face on, so each pair's depth and shortest clearing move is that, straight
     /// apart, and the duplicate's is the 1 m width along any of four tied headings (DERIVED from
     /// the fixture).
     #[test]
     fn interpenetrating_instances_are_refused_with_their_depth_and_clearing_move() {
-        let manifest = manifest(json!([
-            instance("column", "a", Vec2::new(0.0, 0.0), 0.0, 0.0),
-            instance("column", "b", Vec2::new(0.6, 0.0), 0.0, 0.0),
-            instance("box", "c", Vec2::new(0.0, 50.0), 0.0, 0.0),
-            instance("column", "d", Vec2::new(0.7, 50.0), 0.0, 0.0),
-            instance("column", "e", Vec2::new(0.0, 100.0), 0.0, 0.0),
-            instance("column", "f", Vec2::new(0.0, 100.0), 0.0, 0.0),
+        let manifest = columns_manifest(json!([
+            instance("a", Vec2::new(0.0, 0.0), 0.0, 0.0),
+            instance("b", Vec2::new(0.6, 0.0), 0.0, 0.0),
+            instance("c", Vec2::new(0.0, 50.0), 0.0, 0.0),
+            instance("d", Vec2::new(0.7, 50.0), 0.0, 0.0),
+            instance("e", Vec2::new(0.0, 100.0), 0.0, 0.0),
+            instance("f", Vec2::new(0.0, 100.0), 0.0, 0.0),
         ]));
         let grid = flat(12.0);
         let found = interpenetrations(&manifest, &grid, TOUCH_M);
@@ -490,8 +439,8 @@ mod tests {
         for (left, right) in [("a", "b"), ("b", "a")] {
             for (depth_m, expected) in [(0.9e-3, Vec::new()), (1.1e-3, named(&[("a", "b")]))] {
                 let pair = json!([
-                    instance("column", left, at, 0.0, 0.0),
-                    instance("column", right, at + Vec2::X * (1.0 - depth_m), 0.0, 0.0),
+                    instance(left, at, 0.0, 0.0),
+                    instance(right, at + Vec2::X * (1.0 - depth_m), 0.0, 0.0),
                 ]);
                 assert_eq!(
                     refused(pair, &flat(3.0)),
@@ -513,14 +462,14 @@ mod tests {
         let side = (Quat::from_rotation_y(yaw) * Vec3::X).xz();
         let placing = |inward: f32| {
             json!([
-                instance("column", "a", at, yaw, 0.0),
-                instance("column", "b", at + side * (1.0 - inward), yaw, 0.0),
-                instance("column", "c", at - side * 1.1, yaw, 0.0),
+                instance("a", at, yaw, 0.0),
+                instance("b", at + side * (1.0 - inward), yaw, 0.0),
+                instance("c", at - side * 1.1, yaw, 0.0),
             ])
         };
         let grid = flat(37.0);
         assert_eq!(refused(placing(0.0), &grid), named(&[]));
-        check(&manifest(placing(0.0)), &grid);
+        check(&columns_manifest(placing(0.0)), &grid);
         assert_eq!(refused(placing(2.0e-3), &grid), named(&[("a", "b")]));
     }
 
@@ -534,8 +483,8 @@ mod tests {
     fn each_instance_stands_at_its_terrain_height_and_yaw() {
         let placing = |stale_y: f32| {
             json!([
-                instance("column", "a", Vec2::ZERO, 0.0, 0.0),
-                instance("column", "b", Vec2::new(0.6, 0.0), 0.0, stale_y),
+                instance("a", Vec2::ZERO, 0.0, 0.0),
+                instance("b", Vec2::new(0.6, 0.0), 0.0, stale_y),
             ])
         };
         assert_eq!(refused(placing(100.0), &flat(0.0)), named(&[("a", "b")]));
@@ -551,8 +500,8 @@ mod tests {
         assert_eq!(refused(placing(0.0), &slope), named(&[]));
         let turned = |yaw: f32| {
             json!([
-                instance("column", "a", Vec2::ZERO, yaw, 0.0),
-                instance("column", "b", Vec2::new(1.1, 0.0), 0.0, 0.0),
+                instance("a", Vec2::ZERO, yaw, 0.0),
+                instance("b", Vec2::new(1.1, 0.0), 0.0, 0.0),
             ])
         };
         assert_eq!(refused(turned(0.0), &flat(0.0)), named(&[]));

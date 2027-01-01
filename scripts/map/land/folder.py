@@ -217,7 +217,7 @@ def prototypes(drawing, source):
     kinds = {**drawing.building_kinds, **drawing.prop_kinds}
     assets = {name: kind.construction for name, kind in kinds.items()}
     assets |= {name: name for name in drawing.crowns()}
-    rows = [f'    "{name}": Construction(asset: "{asset}"),' for name, asset in assets.items()]
+    rows = [f'    "{name}": "{asset}",' for name, asset in assets.items()]
     return "\n".join([written_from(source), "{", *rows, "}", ""])
 
 

@@ -226,14 +226,9 @@ class Map:
             self.softest.append(softest)
 
     def _read_placements(self):
-        kinds, built = {}, set()
-        for key, kind in ron.load(str(self.folder / "prototypes.ron")).items():
-            box = (bounds(self.root, kind["asset"]) if kind["__struct__"] == "Construction"
-                   else tuple((kind[corner][0], kind[corner][2]) for corner in ("min", "max")))
-            kinds[key] = reach(*box)
-            if kind["__struct__"] == "Construction":
-                built.add(key)
-        self.construction = next((placed["id"] for placed in self.level["instances"] if placed["prototype"] in built), None)
+        kinds = {key: reach(*bounds(self.root, asset))
+                 for key, asset in ron.load(str(self.folder / "prototypes.ron")).items()}
+        self.construction = next((placed["id"] for placed in self.level["instances"]), None)
         self.taken = [[False] * CELLS for _ in range(CELLS)]
         for placed in self.level["instances"]:
             self._take(placed["translation"][0], placed["translation"][2], kinds[placed["prototype"]])
@@ -384,7 +379,7 @@ class Stage:
             y, w = turn(turn_deg)
             level["instances"].append({"prototype": f"brought_{kind}", "translation": [x, 0.0, z],
                                        "rotation": [0.0, y, 0.0, w], "id": name})
-        kinds = "".join(f'\n    "brought_{kind}": Construction(asset: "{kind}"),'
+        kinds = "".join(f'\n    "brought_{kind}": "{kind}",'
                         for kind in sorted({kind for _, kind, *_ in self.houses}))
         library, opened = re.subn(r"(?m)^\{", "{" + kinds, (self.land.folder / "prototypes.ron").read_text(), count=1)
         if not opened:

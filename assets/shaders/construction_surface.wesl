@@ -3,14 +3,13 @@
 // bark through bevy's standard PBR path. Such a kind's wood, bared by a break or on a hole's inner wall, is
 // freshly split and wears no picture (`construction_wood.wesl`).
 //
-// THE VERTEX STAGE PUTS EVERY FACE IN METRES. The mesh (`construction_surface::unit_box`) is the unit
-// cube each construction's block transform scales, its UV in face units: `uv = (p·t, −p·b)` for a
-// corner `p`, tangent `t` and image-up `b = w · n × t`. Under the instance's transform a face unit
-// along `t` spans `|M t|` metres and one along `b` spans `|M b|`, so scaling the two UV lanes by
-// those lengths maps every face at one UV per metre, whatever the box's proportions and the
-// instance's scale. The pictures' own repeats are applied after: a bark's by the standard half's
-// `uv_transform`, a layer's by its `per_m`. A twig's UV is its place in the twig
-// picture and keeps it: its tangent and image-up are unit vectors, and every instance is posed rigidly.
+// THE VERTEX STAGE PUTS EVERY FACE IN METRES. A mesh (`construction::view::mesh`) carries its UV in units of
+// its own frame: `uv = (p·t, −p·b)` for a corner `p`, tangent `t` and image-up `b = w · n × t`. Under the
+// instance's transform a unit along `t` spans `|M t|` metres and one along `b` spans `|M b|`, so scaling the
+// two UV lanes by those lengths maps every face at one UV per metre, whatever the instance's scale. The
+// pictures' own repeats are applied after: a bark's by the standard half's `uv_transform`, a layer's by its
+// `per_m`. A twig's UV is its place in the twig picture and keeps it: its tangent and image-up are unit
+// vectors, and every instance is posed rigidly.
 //
 // Otherwise bevy's own mesh vertex stage (`bevy_pbr/src/render/mesh.wesl`) for an unskinned,
 // unmorphed mesh, which a construction always is.

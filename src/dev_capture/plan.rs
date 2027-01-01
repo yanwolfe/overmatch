@@ -508,13 +508,7 @@ impl Wall {
     pub(super) fn validate_targets(&self, map: &crate::map::MapManifest) -> Result<(), String> {
         let placed = |name: &str| {
             (map.instances.iter())
-                .filter(|instance| {
-                    instance.id == name
-                        && matches!(
-                            map.prototypes[&instance.prototype],
-                            crate::map::Prototype::Construction { .. }
-                        )
-                })
+                .filter(|instance| instance.id == name)
                 .count()
         };
         let previewed = |name: &str| {
@@ -940,7 +934,7 @@ mod tests {
     }
 
     /// The game's damage-model capture: the wall cue's target check refuses a house that is no
-    /// construction of the map's (a preview's name, a block's, nobody's) and an aim that names no
+    /// construction of the map's (a preview's name, nobody's) and an aim that names no
     /// construction the map or the preview places, naming the field, the name and the repair. That
     /// it runs before any cue fires is the boot system's (`check_names`).
     #[test]
@@ -948,8 +942,8 @@ mod tests {
         let registry = crate::guns::GunRegistry::shipped();
         let (_, key, _) = registry.fired_rounds().next().unwrap();
         let map = crate::map::tests::construction_fixture_manifest();
-        // Fixture: the map places the constructions brick_0001 and fir_0001 and the block
-        // house_0001, and the preview one named beside.
+        // Fixture: the map places the constructions brick_0001 and fir_0001, and the preview one named
+        // beside.
         let named = |house: &str, aimed: &str| {
             let text = format!(
                 r#"(wall: (house: {house:?}, shots: [Round(round: {key:?}, at: 0.0, aim: (instance: {aimed:?}, at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))], preview: (place: [(asset: "fir_1", id: "beside", offset: (9.0, 0.0), yaw_deg: 0.0)], eye: (9.0, 9.0, 9.0), look: (0.0, 0.0, 0.0))))"#
@@ -962,7 +956,6 @@ mod tests {
         }
         for (house, aimed, field, wrong) in [
             ("missing", "beside", "wall.house", "missing"),
-            ("house_0001", "beside", "wall.house", "house_0001"),
             ("beside", "beside", "wall.house", "beside"),
             (
                 "brick_0001",

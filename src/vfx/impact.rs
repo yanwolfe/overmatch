@@ -74,8 +74,7 @@ pub(super) struct ImpactAssets {
 #[cfg(test)]
 impl ImpactAssets {
     /// Every handle default: the tests spawn real billboards and make real family materials, but no
-    /// render app samples the textures behind the handles. Shared with [`super::scatter_hit`]'s
-    /// harness, which drives the same read from a crossing instead of from an [`Impact`].
+    /// render app samples the textures behind the handles.
     pub(super) fn test_stub() -> Self {
         Self {
             quad: Handle::default(),
@@ -420,7 +419,7 @@ fn spawn_ground_read(
 
 /// The resolved substance chooses its emission response. Non-sparking matter produces its own small
 /// powder read under every style: ADR-0023 keeps thrown earth off everything but soil.
-pub(super) fn spawn_material_read(
+fn spawn_material_read(
     position: Vec3,
     normal: Vec3,
     to_camera: Vec3,

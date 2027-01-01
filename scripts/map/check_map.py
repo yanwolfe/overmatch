@@ -168,19 +168,13 @@ class Placed(NamedTuple):
 
 def read_placed(folder, assets, level):
     kinds = {}
-    for name, kind in ron.load(folder / "prototypes.ron").items():
-        feet, toes, holds = np.empty((0, 3)), np.empty((0, 3)), "laid"
-        if kind["__struct__"] == "Block":
-            points = [kind["min"], kind["max"]]
-            solids = [points]
-        else:
-            asset = kind["asset"]
-            baked = ron.load(assets / "constructions" / asset / f"{asset}.construction.ron")
-            points = [p for part in baked["elements"] + baked["chunks"] for p in part["hull"]]
-            solids = [part["hull"] for part in baked["elements"]]
-            feet = np.array([anchor["centroid"] for anchor in baked["anchors"]])
-            toes = np.array([toe for anchor in baked["anchors"] for toe in round_foot(baked, anchor)])
-            holds = how_held(asset, {baked["attachments"][anchor["attachment"]] for anchor in baked["anchors"]})
+    for name, asset in ron.load(folder / "prototypes.ron").items():
+        baked = ron.load(assets / "constructions" / asset / f"{asset}.construction.ron")
+        points = [p for part in baked["elements"] + baked["chunks"] for p in part["hull"]]
+        solids = [part["hull"] for part in baked["elements"]]
+        feet = np.array([anchor["centroid"] for anchor in baked["anchors"]])
+        toes = np.array([toe for anchor in baked["anchors"] for toe in round_foot(baked, anchor)])
+        holds = how_held(asset, {baked["attachments"][anchor["attachment"]] for anchor in baked["anchors"]})
         whole, *solids = [(np.min(one, axis=0), np.max(one, axis=0)) for one in (points, *solids)]
         kinds[name] = Kind(*whole, solids, feet, toes, holds)
     placed = []

@@ -14,7 +14,7 @@
 //!   spawn the terrain colliders (the sandbox's step-19..25 field, generalized), which is the
 //!   authored course geometry in fixture worlds.
 //!
-//! Standing solids outside TerrainMap (grayboxes, standing construction) are Avian colliders that
+//! Standing constructions, which are outside TerrainMap, are Avian colliders that
 //! [`super::contact::rubble::RubbleBodies`] snapshots for the sampled support, beside this field,
 //! loose pieces included (the belt's face carries those, `super::contact::run_face`). The view's
 //! belt reads their drawn hulls through [`HullField`].
