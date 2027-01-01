@@ -5,9 +5,9 @@
 //! renderers consume these records without guessing from calibre, ammunition names or viewer
 //! distance. Units are SI, colours linear HDR.
 //!
-//! A drawn body names a round model ([`BodyModel`]) by its scene path; the model's frame and
-//! dimensions are its `<stem>.model.ron` beside the glb ([`MODEL_FILES`]). The world view draws the
-//! model unscaled, so a round names a model of its own flying diameter, refused at load otherwise.
+//! A drawn body names a round model ([`BodyModel`]), whose dimensions are its `.model.ron` beside its
+//! glbs ([`MODELS`]). Every view draws a model unscaled, so a round names one of its own flying
+//! diameter, refused at load otherwise.
 
 use crate::provenance::Sourced;
 use bevy::math::{Dir3, Vec3};
@@ -124,13 +124,15 @@ impl FlightEffects {
     }
 }
 
-/// A round model's frame and dimensions, as its `<stem>.model.ron` states them: scene 0 places the
-/// tip at the origin and the body along +Z for `length_m`, `diameter_m` across X and Y centred on
-/// the axis. The pen cam's stage tests read every model's glb against its file.
+/// A round's drawn body. Scene 0 of `flight` places the projectile's tip at the origin
+/// and its body along +Z for `length_m`, centred on the axis and `diameter_m` across, past which its
+/// driving bands stand. The pen cam's stage tests read every model's glbs against its file.
 #[derive(Debug, PartialEq)]
 pub(crate) struct BodyModel {
-    /// The glb's asset path, the key a round's `effects.body.model` names.
-    pub(crate) scene: &'static str,
+    /// What a round's `effects.body.model` names: the asset path of its files, without their endings.
+    pub(crate) name: &'static str,
+    /// The glb of the projectile.
+    pub(crate) flight: &'static str,
     pub(crate) diameter_m: f32,
     pub(crate) length_m: f32,
 }
@@ -142,55 +144,77 @@ struct BodyModelFile {
     length_m: Sourced<f32>,
 }
 
-/// Every embedded round model: `(scene path, its .model.ron text)`. A test holds this list to the
-/// `*.model.ron` files under `assets/`.
-pub(crate) const MODEL_FILES: &[(&str, &str)] = &[(
-    "shell/shell.glb",
-    include_str!("../../assets/shell/shell.model.ron"),
-)];
+/// An embedded round model as its files have it: the glbs' paths and the text of its `.model.ron`.
+struct ModelFiles {
+    name: &'static str,
+    flight: &'static str,
+    text: &'static str,
+}
+
+macro_rules! models {
+    ($($name:literal),*) => {
+        &[$(ModelFiles {
+            name: $name,
+            flight: concat!($name, ".flight.glb"),
+            text: include_str!(concat!("../../assets/", $name, ".model.ron")),
+        }),*]
+    };
+}
+
+/// Every embedded round model. A test holds this list to the `*.model.ron` files under `assets/`.
+const MODELS: &[ModelFiles] = models![
+    "shells/br365",
+    "shells/o365k",
+    "shells/pzgr39",
+    "shells/pzgr40",
+    "shells/sprgr"
+];
 
 impl BodyModel {
     /// Every embedded model, parsed once. Panics naming the file and field on a malformed one: a
     /// broken authored contract is a build defect, as for the round registry.
     pub(crate) fn shipped() -> &'static [BodyModel] {
-        static MODELS: std::sync::LazyLock<Vec<BodyModel>> = std::sync::LazyLock::new(|| {
-            MODEL_FILES
-                .iter()
-                .map(|&(scene, text)| {
-                    crate::provenance::shipped(
-                        &format!("assets/{}.model.ron", scene.trim_end_matches(".glb")),
-                        || BodyModel::parse(scene, text),
-                    )
-                    .unwrap_or_else(|reason| {
-                        panic!(
-                            "assets/{}.model.ron: {reason}",
-                            scene.trim_end_matches(".glb")
-                        )
-                    })
-                })
-                .collect()
+        static READ: std::sync::LazyLock<Vec<BodyModel>> = std::sync::LazyLock::new(|| {
+            let read = |files: &ModelFiles| {
+                let file = format!("assets/{}.model.ron", files.name);
+                crate::provenance::shipped(&file, || BodyModel::parse(files))
+                    .unwrap_or_else(|reason| panic!("{file}: {reason}"))
+            };
+            MODELS.iter().map(read).collect()
         });
-        &MODELS
+        &READ
     }
 
-    fn parse(scene: &'static str, text: &str) -> Result<Self, String> {
-        let file: BodyModelFile = ron::from_str(text).map_err(|err| err.to_string())?;
+    fn parse(files: &ModelFiles) -> Result<Self, String> {
+        let file: BodyModelFile = ron::from_str(files.text).map_err(|err| err.to_string())?;
         Ok(Self {
-            scene,
+            name: files.name,
+            flight: files.flight,
             diameter_m: number("diameter_m", file.diameter_m.0, true)?,
             length_m: number("length_m", file.length_m.0, true)?,
         })
     }
 
-    /// The embedded model whose scene is `scene`, or the refusal naming the vocabulary.
-    pub(crate) fn named(scene: &str) -> Result<&'static BodyModel, String> {
+    /// The embedded model `name`, or the refusal naming the vocabulary.
+    fn named(name: &str) -> Result<&'static BodyModel, String> {
         Self::shipped()
             .iter()
-            .find(|model| model.scene == scene)
+            .find(|model| model.name == name)
             .ok_or_else(|| {
-                let known: Vec<&str> = Self::shipped().iter().map(|model| model.scene).collect();
-                format!("no round model {scene:?}; the embedded models are {known:?}")
+                let known: Vec<&str> = Self::shipped().iter().map(|model| model.name).collect();
+                format!("no round model {name:?}; the embedded models are {known:?}")
             })
+    }
+
+    /// FIXTURE DATA: a body whose files are all `name`.
+    #[cfg(test)]
+    pub(crate) const fn fixture(name: &'static str, diameter_m: f32, length_m: f32) -> Self {
+        Self {
+            name,
+            flight: name,
+            diameter_m,
+            length_m,
+        }
     }
 }
 
@@ -208,7 +232,7 @@ pub(crate) struct StreakEmission {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EmberEmission {
     pub(crate) radius_m: f32,
-    /// Offset along the shell's trailing local +Z, metres.
+    /// Along the shell's trailing local +Z, metres: at the tail of its drawn body.
     pub(crate) base_offset_m: f32,
     pub(crate) burn_s: f32,
     pub(crate) fade_s: f32,
@@ -260,7 +284,6 @@ struct StreakFile {
 #[serde(deny_unknown_fields)]
 struct EmberFile {
     radius_m: Sourced<f32>,
-    base_offset_m: Sourced<f32>,
     burn_s: Sourced<f32>,
     fade_s: Sourced<f32>,
     emissive: Sourced<(f32, f32, f32)>,
@@ -291,6 +314,23 @@ fn number(field: &str, value: f32, positive: bool) -> Result<f32, String> {
 impl File {
     /// The effects of a round whose flying body is `flying_caliber` (m) across.
     pub(super) fn resolve(self, flying_caliber: f32) -> Result<FlightEffects, String> {
+        let body = self
+            .body
+            .0
+            .map(|file| -> Result<&'static BodyModel, String> {
+                let model = BodyModel::named(&file.model.0)
+                    .map_err(|reason| format!("effects.body.model: {reason}"))?;
+                if (model.diameter_m - flying_caliber).abs() > 1.0e-4 {
+                    return Err(format!(
+                        "effects.body.model {:?} is {} m across and the round flies {} m across — \
+                         the view draws a model unscaled, so name a model of the round's own \
+                         diameter or draw no body",
+                        model.name, model.diameter_m, flying_caliber
+                    ));
+                }
+                Ok(model)
+            })
+            .transpose()?;
         let ember = self.ember.0.map(|file| -> Result<EmberEmission, String> {
             let (r, g, b) = file.emissive.0;
             let emissive = [number("ember.emissive.red", r, false)?,
@@ -298,9 +338,10 @@ impl File {
             if emissive.iter().all(|&channel| channel == 0.0) {
                 return Err("effects.ember.emissive states no emission — author a nonzero colour or explicitly no ember".into());
             }
+            let body = body.ok_or("effects.ember burns at the tail of the drawn body, and effects.body draws none")?;
             Ok(EmberEmission {
                 radius_m: number("ember.radius_m", file.radius_m.0, true)?,
-                base_offset_m: number("ember.base_offset_m", file.base_offset_m.0, false)?,
+                base_offset_m: body.length_m,
                 burn_s: number("ember.burn_s", file.burn_s.0, true)?,
                 fade_s: number("ember.fade_s", file.fade_s.0, true)?, emissive,
             })
@@ -326,23 +367,6 @@ impl File {
                     start_m: number("smoke.start_m", file.start_m.0, false)?,
                     fade_m: number("smoke.fade_m", file.fade_m.0, true)?,
                 })
-            })
-            .transpose()?;
-        let body = self
-            .body
-            .0
-            .map(|file| -> Result<&'static BodyModel, String> {
-                let model = BodyModel::named(&file.model.0)
-                    .map_err(|reason| format!("effects.body.model: {reason}"))?;
-                if (model.diameter_m - flying_caliber).abs() > 1.0e-4 {
-                    return Err(format!(
-                        "effects.body.model {:?} is {} m across and the round flies {} m across — \
-                         the view draws a model unscaled, so name a model of the round's own \
-                         diameter or draw no body",
-                        model.scene, model.diameter_m, flying_caliber
-                    ));
-                }
-                Ok(model)
             })
             .transpose()?;
         let streak = self
@@ -466,14 +490,14 @@ mod tests {
                 streak: (None, Fixture("f")))"#
             )
         };
-        let drawn = ron::from_str::<File>(&effects(model.scene))
+        let drawn = ron::from_str::<File>(&effects(model.name))
             .unwrap()
             .resolve(model.diameter_m)
             .unwrap();
         assert_eq!(drawn.body, Some(model));
         for (name, caliber, word) in [
-            (model.scene, 2.0 * model.diameter_m, "unscaled"),
-            ("nothing.glb", model.diameter_m, "no round model"),
+            (model.name, 2.0 * model.diameter_m, "unscaled"),
+            ("nothing", model.diameter_m, "no round model"),
         ] {
             let err = ron::from_str::<File>(&effects(name))
                 .unwrap()
@@ -484,6 +508,30 @@ mod tests {
                 "{err}"
             );
         }
+    }
+
+    /// A tracer's ember burns at the tail of the body the player sees, whatever the round: one of a round
+    /// drawn without a body would burn beside nothing, and is refused. FIXTURE DATA: the first embedded
+    /// model, and an ember's numbers.
+    #[test]
+    fn an_ember_burns_at_the_tail_of_the_drawn_body() {
+        let model = &BodyModel::shipped()[0];
+        let effects = |body: &str| {
+            let text = format!(
+                r#"(impact: (Compact, Fixture("f")), smoke: (None, Fixture("f")), streak: (None, Fixture("f")),
+                ember: (Some((radius_m: (0.1, Fixture("f")), burn_s: (1.0, Fixture("f")), fade_s: (1.0, Fixture("f")),
+                    emissive: ((1.0, 1.0, 1.0), Fixture("f")))), Fixture("f")),
+                body: ({body}, Fixture("f")))"#
+            );
+            (ron::from_str::<File>(&text).unwrap()).resolve(model.diameter_m)
+        };
+        let drawn = effects(&format!(
+            r#"Some((model: ({:?}, Fixture("f"))))"#,
+            model.name
+        ));
+        let ember = drawn.unwrap().ember.unwrap();
+        assert_eq!(ember.base_offset_m, model.length_m);
+        assert!(effects("None").unwrap_err().contains("effects.body"));
     }
 
     /// Every `*.model.ron` under `assets/` is an embedded model and every embedded model has its
@@ -501,7 +549,7 @@ mod tests {
                     .to_str()
                     .and_then(|path| path.strip_suffix(".model.ron"))
                 {
-                    found.push(format!("{stem}.glb"));
+                    found.push(stem.to_owned());
                 }
             }
         }
@@ -509,11 +557,8 @@ mod tests {
         let mut found = Vec::new();
         walk(&root, &root, &mut found);
         found.sort();
-        let mut listed: Vec<String> = MODEL_FILES
-            .iter()
-            .map(|(scene, _)| (*scene).to_owned())
-            .collect();
-        listed.sort();
+        let mut listed: Vec<&str> = MODELS.iter().map(|files| files.name).collect();
+        listed.sort_unstable();
         assert_eq!(found, listed);
     }
 }

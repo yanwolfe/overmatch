@@ -367,8 +367,6 @@ fn a_round_is_dressed_from_its_authored_body_and_streak() {
     let mut app = headless_shell();
     app.add_plugins(crate::ballistics::view_plugin);
     finish_plugins(&mut app);
-    // `Startup` builds the shell scene handle and the streak mesh/material the observer clones.
-    app.update();
 
     let streaked_round = FlightEffects {
         streak: Some(StreakEmission {

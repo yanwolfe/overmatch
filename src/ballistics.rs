@@ -5405,7 +5405,7 @@ pub(crate) mod march_tests {
         .add_systems(Update, integrate_projectiles);
 
         if view {
-            // The asset stores `view::setup_assets` fills; the plate world only needed `Mesh`.
+            // The asset stores the view draws from; the plate world only needed `Mesh`.
             app.init_asset::<StandardMaterial>()
                 .init_asset::<WorldAsset>()
                 .add_plugins(view::plugin);

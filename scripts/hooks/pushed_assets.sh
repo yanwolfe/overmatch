@@ -19,7 +19,7 @@ assets_holds() {   # <sha>
 }
 
 # Every asset in one revision, as stems, sorted. The rule IS the trio: a `.blend` whose sibling
-# `.tank.ron` and `.glb` are both there too. A blend with no sheet (`assets/shell/`) is not an asset,
+# `.tank.ron` and `.glb` are both there too. A blend with no sheet (`assets/materials/`) is not an asset,
 # and a glb with no blend beside it is not one either; neither is discovered.
 assets_trios() {   # <rev>
     git ls-tree -r --name-only "$1" | awk '

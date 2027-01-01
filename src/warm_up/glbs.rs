@@ -11,8 +11,8 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 
 use crate::assets::PresentationLoads;
+use crate::battle_mode::Lineup;
 use crate::kind::{Kind, Look, Looks};
-use crate::rounds::BodyModel;
 use crate::tank::{Proxy, proxy_of};
 use crate::tank_surface::shoe::ShoeFinish;
 use crate::tank_surface::{NAMED, TankSurfaceMaterial};
@@ -50,9 +50,9 @@ pub(crate) struct Authored {
 /// A mesh of a standing tank, and the surface it wears for the glb's material.
 type Dressed = (Authored, Option<Handle<TankSurfaceMaterial>>);
 
-/// The rounds' scenes, each asked for as what draws it live asks, so both share one load. They are
-/// in [`PresentationLoads`], which [`super::raise`] waits for, so what reads them ([`Glbs`]) finds
-/// them whole.
+/// The scenes of the rounds the lineup's tanks fire, each asked for as what draws it live asks, so both
+/// share one load. They are in [`PresentationLoads`], which [`super::raise`] waits for, so what reads them
+/// ([`Glbs`]) finds them whole.
 #[derive(Resource)]
 pub(super) struct Rounds(Vec<Handle<WorldAsset>>);
 
@@ -66,13 +66,14 @@ pub(crate) fn plugin(app: &mut App) {
 fn request(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    lineup: Res<Lineup>,
     mut required: ResMut<PresentationLoads>,
 ) {
     let root = crate::assets::asset_root();
-    let rounds = BodyModel::shipped().iter().map(|model| {
-        crate::assets::require_file(&root, model.scene, "rounds::BodyModel");
-        let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene));
-        (required.0).push((model.scene.to_owned(), scene.clone().untyped()));
+    let rounds = lineup.round_bodies().into_iter().map(|body| {
+        crate::assets::require_file(&root, body.flight, "rounds::BodyModel");
+        let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(body.flight));
+        (required.0).push((body.flight.to_owned(), scene.clone().untyped()));
         scene
     });
     commands.insert_resource(Rounds(rounds.collect()));

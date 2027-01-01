@@ -38,11 +38,11 @@ client's whole tree:
 
 The maps' `view/` (authored client sky and outland) and `derived/` (generated client products), and
 what a construction wears, is drawn as and leaves when it is crushed (`*.dressing.ron`, `*.view.glb`,
-`*.halves.ron`), stay out of the server payload. The 64 MB view glb, `shell/shell.glb`, the terrain KTX2, the vfx
+`*.halves.ron`), stay out of the server payload. The 64 MB view glb, the rounds' models (`shells/`), the terrain KTX2, the vfx
 atlases, the shaders and the fonts stay out: every one is loaded by a plugin the server does not
-mount, or behind the `!windows.is_empty()` branch a window-less server never takes. The shell model
-in particular belongs to `ballistics::view_plugin` — the server mounts `ballistics::sim_plugin`,
-whose projectiles carry no scene root at all. `materials/materials.ron` and the `ballistics/`,
+mount, or behind the `!windows.is_empty()` branch a window-less server never takes. A round's model
+in particular belongs to `ballistics::view_plugin` and the other views — the server mounts
+`ballistics::sim_plugin`, whose projectiles carry no scene root at all. `materials/materials.ron` and the `ballistics/`,
 `guns/` and `rounds/` RON are `include_str!`d into the binary.
 
 ## Local and LAN play

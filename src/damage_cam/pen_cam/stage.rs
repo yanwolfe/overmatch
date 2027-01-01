@@ -368,7 +368,7 @@ pub(super) fn prepare_round(
     let Some(model) = exhibit.plan.body else {
         return;
     }; // This round authors no drawn body.
-    if stage.round_model == Some(model.scene) {
+    if stage.round_model == Some(model.flight) {
         return;
     }
     if roots.is_empty() {
@@ -379,17 +379,17 @@ pub(super) fn prepare_round(
         .expect("the game's damage-model inset has exactly one round root");
     let (scene, material) = stage
         .round_models
-        .entry(model.scene)
+        .entry(model.flight)
         .or_insert_with(|| {
             (
-                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene)),
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.flight)),
                 shell_material(&asset_server, model),
             )
         })
         .clone();
     commands.entity(root).insert(WorldAssetRoot(scene));
     stage.round_material = material;
-    stage.round_model = Some(model.scene);
+    stage.round_model = Some(model.flight);
     stage.invalidate();
 }
 
@@ -404,7 +404,7 @@ pub(super) fn shell_material(
         index: 0,
         is_scale_inverted: false,
     };
-    asset_server.load(format!("{}#{label}/std", model.scene))
+    asset_server.load(format!("{}#{label}/std", model.flight))
 }
 
 /// The round on the stage as [`animate`] places it: the shell model and a burst's pieces.
@@ -1844,12 +1844,14 @@ mod tests {
         bounds
     }
 
-    /// Whether the scene's bounds are `model`'s diameter across, its tip at the origin and its body
-    /// along +Z for its length: what the scale law and the nose placement assume.
+    /// Whether the scene's bounds are `model`'s diameter across, and its bands', its tip at the origin and its
+    /// body along +Z for its length: what the scale law and the nose placement assume.
     fn model_fits(model: &BodyModel, (lo, hi): (Vec3, Vec3)) -> bool {
         let size = hi - lo;
-        (size.x - model.diameter_m).abs() < 1e-3
-            && (size.y - model.diameter_m).abs() < 1e-3
+        // A driving band stands past the bore by the depth of a groove.
+        let is_as_wide = |across: f32| (1.0..1.05).contains(&(across / model.diameter_m));
+        is_as_wide(size.x)
+            && is_as_wide(size.y)
             && lo.z.abs() < 1e-4
             && (hi.z - model.length_m).abs() < 1e-3
             && (lo.x + hi.x).abs() < 1e-4
@@ -1863,17 +1865,13 @@ mod tests {
     #[test]
     fn every_round_model_has_its_tip_at_the_origin() {
         for model in BodyModel::shipped() {
-            let path = crate::assets::asset_root().join(model.scene);
+            let path = crate::assets::asset_root().join(model.flight);
             let document = gltf::Gltf::open(&path).unwrap().document;
             let bounds = scene_bounds(&document);
-            assert!(model_fits(model, bounds), "{}: {bounds:?}", model.scene);
+            assert!(model_fits(model, bounds), "{}: {bounds:?}", model.flight);
         }
         // FIXTURE DATA: a synthetic body; parent scale must participate in the bounds.
-        let model = BodyModel {
-            scene: "fixture.glb",
-            diameter_m: 0.06,
-            length_m: 0.4,
-        };
+        let model = BodyModel::fixture("fixture.glb", 0.06, 0.4);
         for scale in [1.0, 2.0] {
             let half = model.diameter_m * 0.5;
             let text = serde_json::json!({
@@ -1896,16 +1894,8 @@ mod tests {
     /// two body models and in-memory scene/material handles, with the same recorded path.
     #[test]
     fn the_stage_switches_scene_and_material_by_authored_body_identity() {
-        static FIRST: BodyModel = BodyModel {
-            scene: "first.glb",
-            diameter_m: 0.04,
-            length_m: 0.2,
-        };
-        static SECOND: BodyModel = BodyModel {
-            scene: "second.glb",
-            diameter_m: 0.08,
-            length_m: 0.5,
-        };
+        static FIRST: BodyModel = BodyModel::fixture("first.glb", 0.04, 0.2);
+        static SECOND: BodyModel = BodyModel::fixture("second.glb", 0.08, 0.5);
         let library = Library::load();
         let record = &library.records[0];
         let shapes = super::super::plan::tests::shapes(&record.report);
@@ -1957,7 +1947,7 @@ mod tests {
             app.world_mut()
                 .resource_mut::<Stage>()
                 .round_models
-                .insert(model.scene, (scene, material));
+                .insert(model.flight, (scene, material));
         }
         for (index, (scene, material)) in expected.into_iter().enumerate() {
             app.world_mut()
@@ -1983,16 +1973,8 @@ mod tests {
     /// FIXTURE DATA: two distinct body dimensions, each under different diagram calibres.
     #[test]
     fn body_dimensions_are_independent_of_diagram_calibre() {
-        static FIRST: BodyModel = BodyModel {
-            scene: "first.glb",
-            diameter_m: 0.04,
-            length_m: 0.2,
-        };
-        static SECOND: BodyModel = BodyModel {
-            scene: "second.glb",
-            diameter_m: 0.08,
-            length_m: 0.5,
-        };
+        static FIRST: BodyModel = BodyModel::fixture("first.glb", 0.04, 0.2);
+        static SECOND: BodyModel = BodyModel::fixture("second.glb", 0.08, 0.5);
         let library = Library::load();
         let record = &library.records[0];
         let mut plan = Plan::new(
@@ -2273,11 +2255,8 @@ mod tests {
     #[test]
     fn a_folded_body_keeps_both_faces_at_the_next_apex() {
         use super::super::plan::{Bounce, Polyline};
-        const BODY: crate::rounds::BodyModel = crate::rounds::BodyModel {
-            scene: "fixture",
-            diameter_m: 0.02,
-            length_m: 0.25,
-        };
+        const BODY: crate::rounds::BodyModel =
+            crate::rounds::BodyModel::fixture("fixture", 0.02, 0.25);
         let mut plan = Plan::bare(&TankShapes::default(), Vec::new());
         plan.body = Some(&BODY);
         let points = vec![

@@ -4,11 +4,13 @@
 //! alone runs the mode's clock, its spawn distances and its respawn wait. A dev tool's lineup is the
 //! one kind its own data file names.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use bevy::prelude::*;
 
 use crate::kind::{Kind, KindId, Kinds};
+use crate::rounds::{BodyModel, RoundRegistry};
 
 /// The file as written. Every field is required: no code default stands in for mode data.
 #[derive(Debug, serde::Deserialize)]
@@ -96,6 +98,22 @@ impl Lineup {
     /// Each tank it fields, in the years it may be fielded in.
     pub(crate) fn tanks(&self) -> impl ExactSizeIterator<Item = &[Kind]> {
         self.0.iter().map(Vec::as_slice)
+    }
+
+    /// The drawn bodies of the rounds its tanks fire, each once.
+    pub(crate) fn round_bodies(&self) -> Vec<&'static BodyModel> {
+        let keys = self
+            .kinds()
+            .map(Kind::sheet)
+            .flat_map(|sheet| (sheet.weapons.values()).flat_map(|weapon| sheet.round_keys(weapon)));
+        let body = |key| {
+            (RoundRegistry::shipped().body_model(key))
+                .expect("the sheet's gate resolves every round a mount fires")
+        };
+        let bodies: BTreeMap<_, _> = (keys.filter_map(body))
+            .map(|body| (body.name, body))
+            .collect();
+        bodies.into_values().collect()
     }
 
     /// The contact radius (m) of the widest kind it fields: tanks set twice this apart clear each

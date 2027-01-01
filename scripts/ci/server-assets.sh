@@ -44,9 +44,9 @@
 # the 64 MB view artifact, and `<id>.edges.bin`, `<id>.wear.ron`, `<id>.<year>.open.ktx2` and
 # `<id>.<year>.seams.bin`, where a tank wears and holds dirt and the shade it lies in (kind::look::plugin, mounted only by the client roots);
 # `photographs/`, shown in the Garage (photographs::plugin, mounted only by garage::plugin);
-# `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
-# server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the
-# terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the
+# `shells/`, the tank-gun rounds' models, loaded only by what draws them (ballistics::view_plugin,
+# tank_viewer, damage_cam::pen_cam): each `.model.ron` is in the binary, and the server mounts
+# ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the
 # vfx atlases, the shaders and the fonts (vfx/render_scale/ui_font plugins, client roots only);
 # and `materials/materials.ron` and the `ballistics/`, `guns/` and `rounds/` RON, which are
 # `include_str!`d into the binary rather than read.

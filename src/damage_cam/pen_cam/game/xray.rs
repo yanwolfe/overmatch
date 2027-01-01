@@ -378,8 +378,8 @@ pub(super) fn drive(
     {
         let shell = state
             .shells
-            .entry(model.scene)
-            .or_insert_with(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene)))
+            .entry(model.flight)
+            .or_insert_with(|| asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.flight)))
             .clone();
         commands.spawn((
             WorldAssetRoot(shell),
