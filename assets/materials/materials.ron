@@ -590,7 +590,7 @@
         "Boarding": Hard(
             resistance: Effective((8.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
                 share of its weight, 90 of 448 kg/m³"))),
-            visual: "grey_planks",
+            visual: "farm_wood",
             feedback: (
                 exposed_linear_rgb: ((0.27, 0.22, 0.16), Taste("material contact and fracture effects: wood inside grey boards")),
                 powder_linear_rgb: ((0.34, 0.27, 0.19), Taste("material contact and fracture effects: dry wood ground to powder")),
@@ -625,7 +625,7 @@
         "Cordwood": Hard(
             resistance: Effective((25.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
                 share of its weight, 280 of 448 kg/m³"))),
-            visual: "log_ends",
+            visual: "firewood",
             feedback: (
                 exposed_linear_rgb: ((0.42, 0.32, 0.20), Taste("material contact and fracture effects: split wood")),
                 powder_linear_rgb: ((0.42, 0.33, 0.22), Taste("material contact and fracture effects: dry wood ground to powder")),
@@ -660,7 +660,7 @@
         "Straw": Hard(
             resistance: Effective((7.1, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
                 share of its weight, 80 of 448 kg/m³"))),
-            visual: "straw",
+            visual: "straw_and_hay",
             feedback: (
                 exposed_linear_rgb: ((0.42, 0.32, 0.14), Taste("material contact and fracture effects: straw inside a stack, which no rain reached")),
                 powder_linear_rgb: ((0.45, 0.36, 0.18), Taste("material contact and fracture effects: chaff")),
