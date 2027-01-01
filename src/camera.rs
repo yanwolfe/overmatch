@@ -122,7 +122,7 @@ impl OrbitCamera {
     /// [`orbit_pivot`]. Zoom stays in 0..=1; required near <= far
     /// makes `ORBIT_FAR` an upper bound, including when the camera sits toward another tank.
     pub(crate) fn radius(&self) -> f32 {
-        radius_at(self.zoom)
+        ORBIT_FAR + (ORBIT_NEAR - ORBIT_FAR) * self.zoom
     }
 
     /// Of `look`, the line of sight from this camera through the view's middle, what lies past the
@@ -142,10 +142,6 @@ impl OrbitCamera {
             ..default()
         }
     }
-}
-
-fn radius_at(zoom: f32) -> f32 {
-    ORBIT_FAR + (ORBIT_NEAR - ORBIT_FAR) * zoom
 }
 
 /// The share of the way an exponential easing of `per_s` goes in `dt` seconds, the same at any frame
@@ -444,14 +440,11 @@ fn orbit_eye(
     // Behind another tank, and back out of the sight, the camera cuts to where it may stand.
     let mut room = (orbit.room)
         .filter(|room| room.tank == tank && !mode.is_changed())
-        .unwrap_or_else(|| Room::new(tank, met.seen));
-    room.follow(met.seen, dt);
-    let wheel = radius_at(orbit.target_zoom);
-    let behind = room.stand(&met, orbit.behind, orbit.radius(), wheel);
-    // Where it has stepped past a thing, the dolly goes on from the thing's far side.
-    orbit.zoom = (orbit.zoom).min((ORBIT_FAR - behind) / (ORBIT_FAR - ORBIT_NEAR));
-    (orbit.room, orbit.behind) = (Some(room), behind);
-    Some(line.at(behind))
+        .unwrap_or_else(|| Room::new(tank, met.way));
+    room.follow(&met, dt);
+    orbit.behind = met.stand(orbit.radius().min(room.back));
+    orbit.room = Some(room);
+    Some(line.at(orbit.behind))
 }
 
 fn place_orbit_camera(In(eye): In<Option<Vec3>>, camera: Single<&mut Transform, With<PlayerView>>) {
