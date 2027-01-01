@@ -692,6 +692,80 @@
                 shear_fracture_energy: Some((50.0, Unknown("ASSUMED: the work of that slide; nothing read for stacked straw; settled by a test of one"))),
             )),
         ),
+        "Brushwood": Hard(
+            resistance: Effective((4.5, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
+                share of its weight, 50 of 448 kg/m³"))),
+            visual: "dark_planks",
+            feedback: (
+                exposed_linear_rgb: ((0.38, 0.31, 0.22), Taste("material contact and fracture effects: twigs snapped through, as the green rows' break")),
+                powder_linear_rgb: ((0.34, 0.27, 0.19), Taste("material contact and fracture effects: dry bark ground to powder")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: (
+                    dust: (0.2, Taste("material contact and fracture effects: twigs give little")),
+                    chips: (1.0, Taste("material contact and fracture effects: it flies to bits of twig")),
+                    chip_length: Some((8.0, Taste("material contact and fracture effects: lengths of twig"))),
+                ),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.5, Unknown("ASSUMED: as the Wood row's; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (50.0, Unknown("34 kg/m³ of dry wood in a heap of cut brush, 5 % of it wood and the rest air: the mean of 58 heaps of brush and hardwood laid by hand, Wright, Balog and Kelly (2010), PNW-GTR-805, read in a search excerpt (range of all heaps 8 to 152); ASSUMED half as much again of water in branches cut that winter. Settled by a weighed heap")),
+                tensile: Some((300.0, Unknown("ASSUMED: a tangle of twigs, far weaker than trodden straw; nothing read for a heap of brush; settled by a test of one"))),
+                fracture_energy: Some((5.0, Unknown("ASSUMED: the work of pulling a tangle apart; nothing read for a heap of brush; settled by a test of one"))),
+                blast: Some((
+                    compressive_strength: Some((1000.0, Unknown("ASSUMED: 1 kPa presses a heap of twigs down, three times its own weight on its foot; nothing read for a heap of brush; settled by a test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for a heap of brush; settled by a test of one"))),
+                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: twigs are cell wall, water and air"))),
+                    youngs_modulus: Some((20000.0, Unknown("ASSUMED: as many times its strength as the Straw row's; nothing read for a heap of brush; settled by a test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for a heap of brush; settled by a test of one"))),
+                )),
+                shear_modulus: Some((8000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for a heap of brush; settled by a test of one"))),
+                shear_cohesion: Some((500.0, Unknown("ASSUMED: what holds one half of the heap from sliding on the other; nothing read for a heap of brush; settled by a test of one"))),
+                shear_fracture_energy: Some((10.0, Unknown("ASSUMED: the work of that slide; nothing read for a heap of brush; settled by a test of one"))),
+                along_grain_youngs_modulus: Some((200000.0, Unknown("ASSUMED: ten times its value across, since the branches lie one way and hold the heap along them; nothing read for a heap of brush; settled by a test of one"))),
+                along_grain_tensile_strength: Some((3000.0, Unknown("ASSUMED: ten times its value across, since the branches lie one way and hold the heap along them; nothing read for a heap of brush; settled by a test of one"))),
+                along_grain_bending_strength: Some((3000.0, Unknown("ASSUMED: ten times its value across, since the branches lie one way and hold the heap along them; nothing read for a heap of brush; settled by a test of one"))),
+                along_grain_fracture_energy: Some((50.0, Unknown("ASSUMED: ten times its value across, since the branches lie one way and hold the heap along them; nothing read for a heap of brush; settled by a test of one"))),
+            )),
+        ),
+        "Dung": Hard(
+            resistance: Effective((16.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: matter without fibres to
+                cut, so the Brick row's factor by the share of its weight, 800 of 1845 kg/m³"))),
+            visual: "straw_and_hay",
+            feedback: (
+                exposed_linear_rgb: ((0.07, 0.05, 0.03), Taste("material contact and fracture effects: wet dung inside the heap, darker than its weathered face")),
+                powder_linear_rgb: ((0.10, 0.075, 0.05), Taste("material contact and fracture effects: dung spattered thin")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: (
+                    dust: (0.05, Taste("material contact and fracture effects: it is wet: hardly any")),
+                    chips: (1.0, Taste("material contact and fracture effects: clods")),
+                    chip_length: Some((1.0, Taste("material contact and fracture effects: round clods"))),
+                ),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.6, Unknown("ASSUMED: wet dung on mud slides at about its own angle of friction, some 35 degrees (read in a search excerpt), less for the wet; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (800.0, Unknown("wet dung with its straw, 80 to 87 % of it water: 780 to 980 kg/m³, as Soil Studies 13(2), 97-103, quotes it, read in a search excerpt; the low end, for a heap thrown up by the fork. Settled by a weighed heap")),
+                tensile: Some((1000.0, Unknown("ASSUMED: a third of its cohesion; the straw in it holds it together; nothing read for a dung heap; settled by a shear test of one"))),
+                fracture_energy: Some((10.0, Unknown("ASSUMED: the work of pulling it apart; nothing read for a dung heap; settled by a shear test of one"))),
+                blast: Some((
+                    compressive_strength: Some((11500.0, Unknown("DERIVED: 2 c tan(45 + phi / 2) with c = 3 kPa and phi = 35 degrees, what a column of cattle manure bears, both from a shear box as a later paper quotes them, read in a search excerpt; settled by a shear test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for a dung heap; settled by a shear test of one"))),
+                    solid_density: Some((1070.0, Derived("dung pressed until no air is left in it: 80 % water at 1000 kg/m³ and 20 % cell wall at 1500, 1 / (0.8 / 1000 + 0.2 / 1500) = 1071"))),
+                    youngs_modulus: Some((230000.0, Unknown("ASSUMED: as many times its strength as the Straw row's; nothing read for a dung heap; settled by a shear test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for a dung heap; settled by a shear test of one"))),
+                )),
+                shear_modulus: Some((92000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for a dung heap; settled by a shear test of one"))),
+                shear_cohesion: Some((3000.0, Unknown("the 3 kPa of cattle manure in a shear box, as a later paper quotes it, read in a search excerpt; settled by a shear test of one"))),
+                shear_fracture_energy: Some((50.0, Unknown("ASSUMED: the Straw row's, whose stalks it has; nothing read for a dung heap; settled by a shear test of one"))),
+            )),
+        ),
         // The living wood of the broadleaved trees, one row for the soft kinds and one for the hard:
         // a construction's trunk and limbs name one. Each value with no source of its own in its note
         // is a green row of the USDA FPL Wood Handbook, FPL-GTR-190 (2010), Table 5-3a, read primary

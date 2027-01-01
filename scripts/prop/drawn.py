@@ -55,10 +55,13 @@ def between(a, b, share):
 
 # ---- Solids ----
 
+#: The matters with a grain, rows of `assets/materials/materials.ron`.
+GRAINED = "Wood", "GreenSoftBroadleaf", "GreenHardBroadleaf", "Brushwood"
+
 
 class Solid(NamedTuple):
-    """One convex piece: of wood, cut across its grain into lengths of about `length_m`, or of a matter
-    without one, which goes whole."""
+    """One convex piece: of wood, dry or living, cut across its grain into lengths of about `length_m`, or of a
+    matter without one, which goes whole."""
 
     name: str
     grain: tuple
@@ -500,7 +503,7 @@ def pieces_text(prop, script):
     ]
     for solid in prop.solids:
         frame, pattern = "Upright", "Whole"
-        if solid.matter == "Wood":
+        if solid.matter in GRAINED:
             pitch = labelled(number(solid.length_m, 3), "Resolution", prop.lengths_why)
             wander = labelled("0.0", "Resolution", "the lowest length ends clear of the ground")
             frame = f"Grain({point(solid.grain, SOLID_DECIMALS)})"

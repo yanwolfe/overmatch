@@ -8,7 +8,7 @@ Construction(
             name: "heap",
             part: "heap",
             component: "heap",
-            material: "Straw",
+            material: "Dung",
             surface_frame: Upright,
             run: (1.0, 0.0),
             corners: [

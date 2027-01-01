@@ -16,6 +16,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import drawn  # noqa: E402
+import steady  # noqa: E402
 from drawn import Prop, Surface, add, between, cross, prism, unit  # noqa: E402
 from firewood import tapered  # noqa: E402
 from skins import BLUE_BOARD, BROWN_BOARD, DARK_BOARD, GREY_BOARDS, STREWN, Skins, noise  # noqa: E402
@@ -40,7 +41,7 @@ HEAP_M, HEAP_HIGH_M = (2.3, 1.65), 0.92
 def heaped(out, turn):
     """How high the heap is `out`, 0 to 1, of the way to its rim: thrown on by the forkful, steep at its sides and
     trodden flat on top, a little higher toward +x."""
-    return HEAP_HIGH_M * (1 - out**3.2) ** 1.25 * (1 + 0.1 * math.cos(turn))
+    return HEAP_HIGH_M * steady.pow(1 - steady.pow(out, 3.2), 1.25) * (1 + 0.1 * steady.cos(turn))
 
 
 def dung_shape(solid, rings, around, near):
@@ -50,8 +51,8 @@ def dung_shape(solid, rings, around, near):
 
     def at(ring, k):
         turn, out = 2 * math.pi * k / around, 1 - ring / rings
-        reach = out * (1 + 0.16 * chance("rim", 3 * math.cos(turn), 3 * math.sin(turn), 1.4))
-        x, z = HEAP_M[0] * reach * math.cos(turn), HEAP_M[1] * reach * math.sin(turn)
+        reach = out * (1 + 0.16 * chance("rim", 3 * steady.cos(turn), 3 * steady.sin(turn), 1.4))
+        x, z = HEAP_M[0] * reach * steady.cos(turn), HEAP_M[1] * reach * steady.sin(turn)
         y = heaped(out, turn) + 0.03 if ring else -0.11
         if near:
             lumps = 0.2 * chance("lump", x, z, 0.62) + 0.13 * chance("lump", x, z, 0.27)
@@ -79,24 +80,24 @@ def dung_shape(solid, rings, around, near):
         rng = random.Random(8)
         for _ in range(260):
             turn, out = rng.uniform(0, 2 * math.pi), 0.95 * math.sqrt(rng.random())
-            foot = HEAP_M[0] * out * math.cos(turn), heaped(out, turn) + 0.05, HEAP_M[1] * out * math.sin(turn)
+            foot = HEAP_M[0] * out * steady.cos(turn), heaped(out, turn) + 0.05, HEAP_M[1] * out * steady.sin(turn)
             lies = rng.uniform(0, 2 * math.pi)
-            tip = add(foot, unit((math.cos(lies), rng.uniform(-0.1, 0.3), math.sin(lies))), rng.uniform(0.15, 0.4))
-            aside = -0.02 * math.sin(lies), 0.0, 0.02 * math.cos(lies)
+            tip = add(foot, unit((steady.cos(lies), rng.uniform(-0.1, 0.3), steady.sin(lies))), rng.uniform(0.15, 0.4))
+            aside = -0.02 * steady.sin(lies), 0.0, 0.02 * steady.cos(lies)
             one, other = add(foot, aside), add(foot, aside, -1)
             for places, shade in (((one, other, tip), 0.9), ((other, one, tip), 0.65)):
                 skins.face("litter", places, add(tip, foot, -1), [shade] * 3)
     low, high = (-3.3, 0.02, 0.35), (-0.9, 0.86, 0.1)
     along = unit(add(high, low, -1))
     side = unit(cross(UP, along))
-    half = 0.13, 0.02, math.dist(low, high) / 2
+    half = 0.13, 0.02, steady.dist(low, high) / 2
     skins.box("boards", between(low, high, 0.5), (side, cross(along, side), along), half, "xXyYzZ", 2, (0.75, 0.9))
     return skins.patches()
 
 
 def dung():
     outline = [(1.5, 0.9), (1.9, 0.0), (1.4, -1.0), (0.0, -1.25), (-1.4, -1.0), (-1.85, 0.1), (-1.3, 1.05), (0.1, 1.3)]
-    solid = tapered("heap", outline, (-0.12, 0.8), 0.5, (0.0, 0.0), 3.0, UP)._replace(matter="Straw")
+    solid = tapered("heap", outline, (-0.12, 0.8), 0.5, (0.0, 0.0), 3.0, UP)._replace(matter="Dung")
     sheet = "straw_and_hay"
     surfaces = {
         "dung": worn(sheet, (0.36, 0.325, 0.3), (0.49, 0.445, 0.41), "a winter's dung and its straw"),
@@ -123,10 +124,10 @@ def log(skins, rng, middle, half, whole):
     front = DEEP_M / 2 + rng.uniform(-0.02, 0.035)
     back, dark = (-DEEP_M / 2, 0.8) if whole else (DEEP_M / 2 - 0.07, 0.35)
     turns = [turned + 2 * math.pi * k / sides for k in range(sides)]
-    ways = [(math.cos(a), math.sin(a)) for a in turns]
+    ways = [(steady.cos(a), steady.sin(a)) for a in turns]
     ring = [tuple(m + h * w * rng.uniform(0.92, 1.12) for m, h, w in zip(middle, half, way)) for way in ways]
     tone, (u, v), spun = rng.uniform(0.72, 1.0), rng.choice(ENDS), rng.uniform(0, 2 * math.pi)
-    pictured = [(u + END_M * math.cos(a + spun), v - END_M * math.sin(a + spun)) for a in turns]
+    pictured = [(u + END_M * steady.cos(a + spun), v - END_M * steady.sin(a + spun)) for a in turns]
     for k in range(1, sides - 1):
         corners = 0, k, k + 1
         skins.face("ends", [(*ring[c], front) for c in corners], None, [tone] * 3, [pictured[c] for c in corners])
@@ -191,7 +192,7 @@ HIVES = ((-1.05, 4.0, "blue"), (0.0, -3.0, "boards"), (1.1, 7.0, "blue"))
 
 def turned(x, deg):
     """The frame of a hive: its axes, and a place of it in the prop's."""
-    sine, cosine = math.sin(math.radians(deg)), math.cos(math.radians(deg))
+    sine, cosine = steady.sin(math.radians(deg)), steady.cos(math.radians(deg))
     axes = (cosine, 0.0, -sine), UP, (sine, 0.0, cosine)
 
     def at(*place):
