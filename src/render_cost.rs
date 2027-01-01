@@ -120,7 +120,7 @@ pub(crate) struct Ablate {
 }
 
 /// The names `SPIKE_ABLATE` takes, each with what it changes.
-static LEVERS: [(&str, fn(&mut Ablate)); 17] = [
+static LEVERS: [(&str, fn(&mut Ablate)); 16] = [
     ("bloom", |ablate| ablate.bloom = true),
     ("env_light", |ablate| ablate.env_light = true),
     ("depth_prepass", |ablate| ablate.depth_prepass = true),
