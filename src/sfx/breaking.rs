@@ -397,9 +397,9 @@ impl Drawn<'_, '_> {
                 let mut since = (self.record.entries.iter().rev())
                     .take_while(|entry| !before(entry.tick))
                     .filter(|entry| entry.construction == construction);
-                since
-                    .any(|entry| matches!(entry.event, Cause::Dust(gone) if usize::from(gone) == c))
-                    && !births.any(before)
+                since.any(
+                    |entry| matches!(entry.event, Cause::Dust(gone, _) if usize::from(gone) == c),
+                ) && !births.any(before)
             }
         }
     }
@@ -1355,7 +1355,7 @@ mod tests {
                 let piece = yard.piece(&[0]);
                 yard.world.get_mut::<Piece>(piece).unwrap().born = gone;
             } else {
-                let (construction, event) = (0, Cause::Dust(0));
+                let (construction, event) = (0, Cause::Dust(0, [0; 3]));
                 yard.world.resource_mut::<Record>().entries.push(Entry {
                     construction,
                     event,

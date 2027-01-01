@@ -521,8 +521,8 @@ mod tests {
                 EntryError::UnknownConstruction(7),
             ),
             (
-                entry(Event::Dust(u16::MAX), 5),
-                EntryError::OutsideLayout(1, Event::Dust(u16::MAX)),
+                entry(Event::Dust(u16::MAX, [0; 3]), 5),
+                EntryError::OutsideLayout(1, Event::Dust(u16::MAX, [0; 3])),
             ),
             (
                 entry(Event::Crushed(u16::MAX, lay, level), 5),
@@ -566,7 +566,7 @@ mod tests {
                 .extend([
                     entry(Event::Crack(RecordJoint(2)), 4),
                     bad,
-                    entry(Event::Dust(0), 9),
+                    entry(Event::Dust(0, [0; 3]), 9),
                 ]);
             app.update();
             assert_eq!(
@@ -599,14 +599,14 @@ mod tests {
             .unwrap()
             .apply_diff(&Appended {
                 at: 1,
-                entry: entry(Event::Dust(4), 5),
+                entry: entry(Event::Dust(4, [0; 3]), 5),
             })
             .unwrap();
         app.update();
         let record = app.world().resource::<Record>().clone();
         assert_eq!(
             record.entries,
-            vec![entry(Event::Wear(0), 3), entry(Event::Dust(4), 5)]
+            vec![entry(Event::Wear(0), 3), entry(Event::Dust(4, [0; 3]), 5)]
         );
         let generation = record.generation;
         app.world_mut().entity_mut(first).despawn();
@@ -632,7 +632,7 @@ mod tests {
         for at in [0, 1] {
             let appended = Appended {
                 at,
-                entry: entry(Event::Dust(4), 5),
+                entry: entry(Event::Dust(4, [0; 3]), 5),
             };
             assert!(replica.apply_diff(&appended).is_err(), "position {at}");
         }
@@ -747,7 +747,7 @@ mod tests {
     /// the replacement event is individually valid. Otherwise the record silently diverges.
     #[test]
     fn a_peer_cannot_rewrite_previously_admitted_entries() {
-        for event in [Event::Dust(0), Event::Dust(u16::MAX)] {
+        for event in [Event::Dust(0, [0; 3]), Event::Dust(u16::MAX, [0; 3])] {
             let (mut app, ledger, before) = admitted_ledger();
             app.world_mut().get_mut::<Ledger>(ledger).unwrap().entries[0] = entry(event, 3);
             app.update();

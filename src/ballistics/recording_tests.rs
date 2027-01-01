@@ -14,6 +14,7 @@ use bevy::ecs::message::Messages;
 use bevy::time::TimeUpdateStrategy;
 
 use super::march_tests::FIXTURE_88;
+use super::path::PathBurst;
 use super::*;
 use crate::damage::{
     Ammo, Bursts, CrewStation, EmptiedPools, KnockoutHit, KnockoutReason, TankKnockedOut,
@@ -4675,9 +4676,10 @@ fn an_instant_contact_burst_moves_with_its_carrier_before_delivery() {
     }
 }
 
-/// Of each published path that bursts, whether it stops there too and how far into its step (s).
+/// Of each published path that bursts, whether it stops there too, in what, and how far into its
+/// step (s).
 #[derive(Resource, Default)]
-struct ToldBursts(Vec<(bool, f64)>);
+struct ToldBursts(Vec<(bool, PathBurst, f64)>);
 
 /// The near face of the first plate [`burst_late_in_a_tank`] meets.
 const LATE_FACE: f32 = 2.0;
@@ -4692,9 +4694,9 @@ fn burst_late_in_a_tank(drive: Vec3, plates: &[Volume], delay: f32) -> App {
     app.insert_resource(RetainSpentShells(true))
         .init_resource::<ToldBursts>()
         .add_observer(|path: On<FlightOutcome>, mut told: ResMut<ToldBursts>| {
-            if path.burst {
-                told.0
-                    .push((path.stopped, path.fraction * TICK.as_secs_f64()));
+            if path.burst != PathBurst::None {
+                let into = path.fraction * TICK.as_secs_f64();
+                told.0.push((path.stopped, path.burst, into));
             }
         });
     let (hull, _) = tank(&mut app, Vec3::ZERO, 0.0, Vec3::ZERO, plates);
@@ -4759,7 +4761,7 @@ fn a_round_at_rest_bursts_the_same_in_a_standing_and_a_driving_tank() {
         let mut app = burst_late_in_a_tank(drive, &[SKIN, inner, deep], 1.2 * AIR / SPEED);
         let told = &app.world().resource::<ToldBursts>().0;
         assert!(
-            matches!(told[..], [(true, _)]),
+            matches!(told[..], [(true, PathBurst::InTank, _)]),
             "driving at {drive}: one burst, where the round stops, not {told:?}"
         );
         let mut fields = app.world_mut().query::<&SpallMarks>();
@@ -4769,6 +4771,40 @@ fn a_round_at_rest_bursts_the_same_in_a_standing_and_a_driving_tank() {
         assert!(
             axis.angle_between(Vec3::NEG_Z) < 2.0e-3,
             "driving at {drive}: the field lies about {axis:?}"
+        );
+    }
+}
+
+/// The game's damage model: a round is told to burst in a tank only behind main armour it went
+/// through, whether it flies or rests there. What is drawn of a burst in a closed hull relies on it.
+/// FIXTURE DATA: a plate too thick to leave, alone and a metre behind the skin, and the air between.
+/// Mutants: the tank's box alone, which also holds a burst in its outer plate; a stop told before the
+/// plates on the way to it are counted.
+#[test]
+fn a_burst_in_a_tank_is_behind_its_main_armour() {
+    let plate = |near: f32| {
+        let size = Vec3::new(3.0, 3.0, 1.0);
+        ("deep", size, Vec3::Z * (near - 0.5), Kind::Plate)
+    };
+    let within = plate(LATE_FACE - 1.0);
+    for (plates, delay, rests, place) in [
+        (&[plate(LATE_FACE)][..], 1.0 / SPEED, true, PathBurst::Open),
+        (&[SKIN, within], 2.0 / SPEED, true, PathBurst::InTank),
+        (&[SKIN, within], 0.5 / SPEED, false, PathBurst::InTank),
+    ] {
+        let app = burst_late_in_a_tank(Vec3::ZERO, plates, delay);
+        let told = &app.world().resource::<ToldBursts>().0;
+        let [(stopped, at, _)] = told[..] else {
+            panic!(
+                "{} plates, {delay} s: one burst, not {told:?}",
+                plates.len()
+            );
+        };
+        assert_eq!(
+            (stopped, at),
+            (rests, place),
+            "{} plates, {delay} s",
+            plates.len()
         );
     }
 }
@@ -4783,7 +4819,7 @@ fn a_delay_runs_on_in_seconds_behind_a_driving_tank() {
     for drive in [Vec3::ZERO, Vec3::Z * 200.0, Vec3::X * 200.0] {
         let app = burst_late_in_a_tank(drive, &[SKIN], DELAY);
         let told = &app.world().resource::<ToldBursts>().0;
-        let [(false, at)] = told[..] else {
+        let [(false, PathBurst::Open, at)] = told[..] else {
             panic!("driving at {drive}: one burst, in flight, not {told:?}");
         };
         let after = at as f32 - LATE_CONTACT;

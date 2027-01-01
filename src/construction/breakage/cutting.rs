@@ -82,12 +82,13 @@ struct Opened {
 }
 
 /// What a tick's openings did to an owner: the holes its standing chunks keep, in the order they were
-/// cut, the chunks they wore and keep none in, and the chunks they emptied, both ascending.
+/// cut, the chunks they wore and keep none in, ascending, and the chunks they emptied, with the
+/// velocity the matter left at, m/s.
 #[derive(Debug, Default)]
 pub(crate) struct Cuts {
     pub(crate) holes: Vec<(usize, Hole)>,
     pub(crate) worn: Vec<usize>,
-    pub(crate) dusted: Vec<usize>,
+    pub(crate) dusted: Vec<(usize, Vec3)>,
 }
 
 /// Cut what `taken` opens in `live`, of `kind`, whose chunks' beds the building's own weight presses
@@ -125,7 +126,6 @@ pub(super) fn cut(
     cuts.worn.sort_unstable();
     cuts.worn.dedup();
     cuts.worn.retain(|&c| live.state.standing(c));
-    cuts.dusted.sort_unstable();
     cuts
 }
 
@@ -495,7 +495,8 @@ fn take(
             c,
             if all { f32::INFINITY } else { volume },
         ) {
-            cuts.dusted.push(c);
+            cuts.dusted
+                .push((c, solid.axis.as_vec3() * opened.cut.speed));
             continue;
         }
         match opened.cut.hole(centroid) {
@@ -528,3 +529,6 @@ fn thrown(loads: &mut [Load], solid: &Solid, momentum: f32) {
         load.peak = load.peak.map(|peak| peak * kept);
     }
 }
+
+#[cfg(test)]
+mod tests;

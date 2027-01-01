@@ -514,7 +514,7 @@ fn freed_matter_of_any_size_stays_a_body_with_centroid_local_colliders() {
         );
         assert!(
             !(app.world().resource::<Record>().entries.iter())
-                .any(|entry| entry.event == Event::Dust(chunk as u16)),
+                .any(|entry| matches!(entry.event, Event::Dust(c, _) if usize::from(c) == chunk)),
             "{}: the ledger writes no dust for freed matter",
             kind.asset.id
         );
@@ -740,7 +740,7 @@ fn the_record_a_replica_derives_from_is_the_authoritys() {
     let loads = Load::field(&hits, |c| structure.chunks[c].material.crush);
     let changes = placed_laws(&kind, &mut authority, &loads, Cuts::default());
     for kind_of in [
-        |e: &Event| matches!(e, Event::Dust(_)),
+        |e: &Event| matches!(e, Event::Dust(..)),
         |e: &Event| matches!(e, Event::Crack(_)),
     ] {
         assert!(changes.events.iter().any(kind_of), "{:?}", changes.events);
@@ -2605,7 +2605,7 @@ fn a_released_part_lands_and_crumbles_into_bodies() {
     assert_eq!(owned, *group, "the bodies partition the released part");
     assert!(pieces.len() > 1, "the landing split the part");
     assert!(
-        !(record.entries.iter()).any(|entry| matches!(entry.event, Event::Dust(_))),
+        !(record.entries.iter()).any(|entry| matches!(entry.event, Event::Dust(..))),
         "a landing sends no matter to dust"
     );
 }
@@ -2706,7 +2706,7 @@ fn a_group_struck_by_one_crossing_the_floor_lands_before_that_one_retires() {
     );
     assert!(
         (app.world().resource::<Record>().entries.iter())
-            .any(|entry| entry.event == Event::Dust(crossing as u16)),
+            .any(|entry| matches!(entry.event, Event::Dust(c, _) if usize::from(c) == crossing)),
         "its chunk is recorded as dust"
     );
 }
@@ -3813,6 +3813,49 @@ fn field_geometry_is_independent_of_workers_and_owner_iteration() {
     }
 }
 
+/// A BURST BEFORE A BREACH REACHES WHAT STANDS BEHIND IT: of a column hidden by another the blast's rays
+/// meet nothing, and meet it through a hole in the nearer. Mutant: a walk that stops a ray on a
+/// chunk's whole hull. Fixture: two columns of metre cubes 2 m apart, the nearer bored along `X`.
+#[test]
+fn a_burst_before_a_breach_reaches_what_stands_behind() {
+    let kind = column_construction();
+    let mut world = World::new();
+    let [near, far] = [(); 2].map(|()| world.spawn_empty().id());
+    let middle = kind.baked_centroid(1);
+    let along = Vec3::X * 0.5;
+    let breach = hole::Cut {
+        from: middle + along,
+        to: middle - along,
+        front: 0.2,
+        back: 0.4,
+        speed: 0.0,
+        burst: true,
+    };
+    let deposit = RawDeposit {
+        blast: Some((
+            middle + Vec3::X,
+            Blast::of(CRUSHING_BLAST_J, 0.05, FIT_ONLY_PRODUCTS),
+        )),
+        ..default()
+    };
+    let reached = |holes: &[Hole]| {
+        let walked = [(near, 0.0), (far, -2.0)].map(|(root, x)| {
+            let mut breakage = Breakage::new(kind.clone(), 0);
+            if root == near {
+                breakage.live.holes[1].extend(holes);
+            }
+            let frame = Frame::new(&Transform::from_xyz(x, 0.0, 0.0), kind.bounds());
+            owner_geometry(root, frame, &breakage, true, &deposit, None)
+        });
+        (reduce_geometry(walked.into(), true).1.into_iter().flatten())
+            .filter_map(|stop| stop.surface)
+            .filter(|surface| matches!(surface.target, Stop::Chunk(root, _) if root == far))
+            .count()
+    };
+    assert_eq!(reached(&[]), 0, "fixture: the nearer hides it");
+    assert!(reached(&[breach.hole(middle).expect("it opens")]) > 0);
+}
+
 /// The game's jointless owners still wear, keep drawing holes and launch. Having no internal
 /// stress degrees of freedom must not swallow the deposit bookkeeping.
 #[test]
@@ -4500,7 +4543,7 @@ fn a_freed_block_leaves_at_rest_with_its_occupied_mass() {
         record
             .entries
             .iter()
-            .all(|entry| !matches!(entry.event, Event::Dust(_)))
+            .all(|entry| !matches!(entry.event, Event::Dust(..)))
     );
     spawn_departures(&mut app, departures);
     app.update();

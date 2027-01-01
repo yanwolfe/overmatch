@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::mechanism::{Mechanism, SolidShot, SolidShotState};
 use super::{Impact, ImpactOutcome, ImpactSurface, Projectile, ShellPath, Shot};
 use crate::ShotId;
+use crate::hull_marks::PackedDirection;
 
 /// The game's damage model: a constant-resistance stretch and its resolved clock (metres, m/s, s).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -78,6 +79,8 @@ pub enum PathImpact {
     Through {
         at: Vec3,
         normal: Vec3,
+        /// Outward from the face it left by, a hair behind [`FlightOutcome::resume`].
+        exit_normal: PackedDirection,
         ordinal: u32,
         feedback: crate::substances::SurfaceFeedback,
     },
@@ -91,8 +94,19 @@ pub enum PathImpact {
         at: Vec3,
         normal: Vec3,
     },
-    /// The round bursts here (`resume`) on a face it has not entered; [`FlightOutcome::burst`] is set.
+    /// The round bursts here (`resume`) on a face it has not entered; [`FlightOutcome::burst`] says
+    /// behind what.
     Burst(super::BurstFace),
+}
+
+/// The game's damage model: whether a round bursts where a stretch of its path ends, and behind
+/// what: a closed hull lets light and smoke out only where it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PathBurst {
+    None,
+    Open,
+    /// In a tank's box, behind main armour of that tank the round went through.
+    InTank,
 }
 
 impl PathImpact {
@@ -124,9 +138,9 @@ pub struct FlightOutcome {
     pub(crate) velocity: Vec3,
     pub(crate) stopped: bool,
     pub(crate) impact: Option<PathImpact>,
-    /// The round bursts where this stretch ends (`resume`). The stretch carries it, so a copy that
+    /// The round's burst where this stretch ends (`resume`). The stretch carries it, so a copy that
     /// retires at a stop has heard of the burst there.
-    pub(crate) burst: bool,
+    pub(crate) burst: PathBurst,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,7 +247,7 @@ impl FlightOutcome {
             if matches!(impact, PathImpact::Ground { .. }) && Dir3::new(self.velocity).is_err() {
                 return Err(OutcomeError::Speed); // Only a round that moves meets the ground.
             }
-            if matches!(impact, PathImpact::Burst(_)) && !self.burst {
+            if matches!(impact, PathImpact::Burst(_)) && self.burst == PathBurst::None {
                 return Err(OutcomeError::Geometry); // A face to burst on, and no burst.
             }
         }
@@ -286,6 +300,7 @@ impl FlightOutcome {
                 normal,
                 ordinal,
                 feedback,
+                ..
             } => (
                 at,
                 normal,
@@ -583,9 +598,10 @@ pub(crate) fn present(
                 outcome.shot,
                 || serde_json::json!({ "seq": outcome.sequence }),
             );
-            let burst = outcome.burst.then(|| projectile.fuze.burst()).flatten();
+            let bursts = outcome.burst != PathBurst::None;
+            let burst = bursts.then(|| projectile.fuze.burst()).flatten();
             outcome.impact(projectile.impact_style, burst, &mut commands);
-            if outcome.burst {
+            if bursts {
                 let Some(burst) = burst else {
                     warn!(shot = ?outcome.shot, "client: refused a burst this round does not carry");
                     continue;
@@ -677,13 +693,14 @@ pub(super) mod tests {
             velocity: Vec3::Z * after as f32 + Vec3::X * 3.0,
             stopped: false,
             impact: None,
-            burst: false,
+            burst: PathBurst::None,
             body: FIXTURE_88,
             drag_k: 0.0,
         }
     }
 
-    /// The game's damage model: the public perforation must publish the exit body's drag.
+    /// The game's damage model: the public perforation must publish the exit body's drag, and the
+    /// face it left by.
     /// A replica and the authority must coincide on later free-flight tick boundaries.
     /// Fixture: a kept carrier three times the core's calibre and four times its mass.
     #[test]
@@ -721,6 +738,10 @@ pub(super) mod tests {
             "the exit leg publishes its own drag"
         );
         assert_ne!(core_drag, drag);
+        let Some(PathImpact::Through { exit_normal, .. }) = through.impact else {
+            unreachable!("found by it");
+        };
+        assert_eq!(exit_normal, PackedDirection::of(Dir3::NEG_Y));
         let mut replica = Replica::born(100, default(), origin, velocity);
         replica.outcomes.extend(
             paths
@@ -879,6 +900,7 @@ pub(super) mod tests {
         through.impact = Some(PathImpact::Through {
             at: through.resume,
             normal: Vec3::NEG_X,
+            exit_normal: PackedDirection::of(Dir3::X),
             ordinal: 0,
             feedback: crate::substances::SurfaceFeedback::fixture(),
         });
@@ -1029,20 +1051,20 @@ pub(super) mod tests {
     fn a_burst_on_no_face_is_refused_at_ingress() {
         let feedback = crate::substances::SurfaceFeedback::fixture();
         for (normal, burst, told) in [
-            (Vec3::X, true, SanctionedInsert::Inserted),
+            (Vec3::X, PathBurst::InTank, SanctionedInsert::Inserted),
             (
                 Vec3::ZERO,
-                true,
+                PathBurst::Open,
                 SanctionedInsert::Refused(OutcomeError::Geometry),
             ),
             (
                 Vec3::NAN,
-                true,
+                PathBurst::Open,
                 SanctionedInsert::Refused(OutcomeError::Geometry),
             ),
             (
                 Vec3::X,
-                false,
+                PathBurst::None,
                 SanctionedInsert::Refused(OutcomeError::Geometry),
             ),
         ] {
@@ -1053,7 +1075,7 @@ pub(super) mod tests {
                 feedback,
             }));
             let mut paths = SanctionedShots::default();
-            assert_eq!(paths.insert(outcome), told, "{normal}, burst {burst}");
+            assert_eq!(paths.insert(outcome), told, "{normal}, burst {burst:?}");
         }
     }
 }

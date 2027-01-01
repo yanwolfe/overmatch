@@ -1,0 +1,134 @@
+//! What openings take out of the shipped brick wall, about the game's environment destruction (game
+//! state only).
+
+use super::super::{
+    Breakage, Event, Frame, Judge, RawDeposit, Stop, owner_geometry, reduce_geometry, run_laws,
+};
+use super::*;
+use crate::construction::fracture::{Blast, FIT_ONLY_PRODUCTS, blast_directions, trace_blast};
+
+/// Fixture: a place on the wall's face, a metre and more from its ends, its top and the ground, and
+/// how thick it stands along `Z`, m.
+const PLACE: Vec3 = Vec3::new(0.5, 1.6, -0.125);
+const THICK: f32 = 0.25;
+
+/// The one wall, baked in cells of a metre and of a brick's length.
+fn walls() -> [Breakage; 2] {
+    ["wall_brick", "wall_brick_fine"].map(|wall| {
+        let library = crate::construction::tests::shipped_library();
+        Breakage::new(library.get(wall).expect("it ships").clone(), 0)
+    })
+}
+
+/// Fixture: a round that crosses `wall` square on at some 750 m/s, in a channel of 5 cm.
+fn round(wall: &Breakage) -> Taken {
+    let layout = &wall.kind.layout;
+    let inside = PLACE + Vec3::Z * BEHIND_M;
+    let chunk = (layout.blocks.iter())
+        .position(|block| block.outside(inside) == 0.0)
+        .expect("the place is on the wall");
+    let energy = layout.materials[chunk].crush * PI * 0.05 * 0.05 * THICK;
+    let way = Way {
+        chunk,
+        from: PLACE,
+        to: PLACE + Vec3::Z * THICK,
+        chord: THICK,
+        energy,
+        push: energy / 750.0,
+    };
+    Taken {
+        ways: vec![way],
+        ..default()
+    }
+}
+
+/// Fixture: a blast of 1.5 MJ `off` m before the place, as the shipped walk casts it on `wall`.
+fn burst(wall: &Breakage, off: f32) -> Taken {
+    let at = PLACE - Vec3::Z * off;
+    let blast = Blast::of(1.5e6, 0.04, FIT_ONLY_PRODUCTS);
+    let deposit = RawDeposit {
+        blast: Some((at, blast)),
+        ..default()
+    };
+    let frame = Frame::new(&Transform::IDENTITY, wall.kind.bounds());
+    let walked = owner_geometry(Entity::PLACEHOLDER, frame, wall, true, &deposit, None);
+    let mut stops = reduce_geometry(vec![walked], true).1.into_iter();
+    let hits = trace_blast(blast, blast_directions(), |_| {
+        stops.next().expect("a stop a ray")?.surface
+    });
+    let blast: Vec<_> = (hits.into_iter())
+        .map(|(stop, hit)| match stop {
+            Stop::Chunk(_, c) => (c, hit),
+            Stop::Body(_) => unreachable!("only the wall stands here"),
+        })
+        .collect();
+    Taken {
+        bursts: vec![Burst {
+            at,
+            field: 0..0,
+            blast: 0..blast.len(),
+        }],
+        blast,
+        ..default()
+    }
+}
+
+/// THE CELLS A WALL IS CUT INTO ARE NO PART OF WHAT A SHELL OPENS IN IT: a round, a burst at the face
+/// and one inside the wall take the same matter out of a few large cells as out of many small ones.
+/// How a building is baked may change for its cost alone, and relies on it. Mutants: an opening kept
+/// to the struck cell; a depth, a weight or a back read of one cell.
+#[test]
+fn an_opening_takes_the_same_of_any_cells() {
+    let shells: [(&str, fn(&Breakage) -> Taken); 3] = [
+        ("a round", round),
+        ("a burst at the face", |wall| burst(wall, 0.2)),
+        ("a burst inside", |wall| burst(wall, -0.1)),
+    ];
+    for (shell, taken) in shells {
+        let [large, small] = walls().map(|mut wall| {
+            let taken = taken(&wall);
+            let pool = |live: &Live| live.state.pool.iter().sum::<f32>();
+            let before = pool(&wall.live);
+            cut(&wall.kind, &mut wall.live, None, &taken, &mut []);
+            before - pool(&wall.live)
+        });
+        // DERIVED: what the sampled volumes and the crumbs of [`CRUMB_SHARE`] leave open.
+        assert!(
+            large > 0.0 && (small / large - 1.0).abs() < 0.05,
+            "{shell} takes {large} m³ of large cells and {small} m³ of small ones"
+        );
+    }
+}
+
+/// WHAT AN OPENING THROWS OUT WHOLE IS TOLD WITH ITS WAY AND ITS SPEED: every cell a burst at the face
+/// empties leaves by the back, as fast as the holes beside it tell. The bricks drawn of a cell that
+/// is gone rely on it. Mutant: a cell told gone as if it wore away where it stood.
+#[test]
+fn a_cell_an_opening_empties_tells_how_it_left() {
+    let [_, mut wall] = walls();
+    let taken = burst(&wall, 0.2);
+    let cuts = cut(&wall.kind, &mut wall.live, None, &taken, &mut []);
+    let speed = cuts.holes[0].1.speed;
+    let judge = Judge::Answer {
+        gone: None,
+        changed: false,
+    };
+    let changes = run_laws(
+        &wall.kind.layout.element_of,
+        &mut wall.live,
+        judge,
+        &[],
+        cuts,
+    );
+    let told: Vec<_> = (changes.events.iter())
+        .filter_map(|event| match event {
+            Event::Dust(_, velocity) => Some(*velocity),
+            _ => None,
+        })
+        .collect();
+    assert!(speed > 0 && !told.is_empty());
+    assert!(
+        told.iter().all(|&left| left == [0, 0, speed as i16]),
+        "{speed} m/s by the back, not {told:?}"
+    );
+}

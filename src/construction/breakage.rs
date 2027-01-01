@@ -695,7 +695,7 @@ impl Layout {
     pub(crate) fn admits(&self, event: Event) -> bool {
         let within = |len: usize, i: u16| usize::from(i) < len;
         match event {
-            Event::Wear(c) | Event::Dust(c) | Event::Crushed(c, ..) | Event::Hole(c, _) => {
+            Event::Wear(c) | Event::Dust(c, _) | Event::Crushed(c, ..) | Event::Hole(c, _) => {
                 within(self.chunks.len(), c)
             }
             Event::Crack(j) | Event::Separate(j) => within(self.record_joints(), j.0),
@@ -762,7 +762,9 @@ impl Lay {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Event {
     Wear(u16),
-    Dust(u16),
+    /// The chunk is gone, and the velocity its matter left with in the construction frame, whole
+    /// m/s: what threw it out told it, and zero is matter worn away where it stood.
+    Dust(u16, [i16; 3]),
     /// A loose chunk a press broke into its units (`debris::press`), where it lay, and the level its
     /// rubble stands to.
     Crushed(u16, Lay, Level),
@@ -937,7 +939,7 @@ impl Shape {
         let mut touch = |c: usize| self.swapped[usize::from(layout.element_of[c])] = true;
         match event {
             Event::Wear(c) | Event::Hole(c, _) => touch(usize::from(c)),
-            Event::Dust(c) | Event::Crushed(c, ..) => {
+            Event::Dust(c, _) | Event::Crushed(c, ..) => {
                 touch(usize::from(c));
                 self.fate[usize::from(c)] = Fate::Dust;
             }
@@ -2841,7 +2843,8 @@ pub(crate) fn run_laws(
 ) -> Changes {
     let mut struck = fracture::strike(&live.structure, &mut live.state, loads);
     struck.worn.extend(cuts.worn);
-    struck.dusted.extend(cuts.dusted);
+    let left: BTreeMap<usize, Vec3> = cuts.dusted.into_iter().collect();
+    struck.dusted.extend(left.keys());
     struck.worn.sort_unstable();
     struck.worn.dedup();
     struck.worn.retain(|&c| live.state.standing(c));
@@ -2936,7 +2939,11 @@ pub(crate) fn run_laws(
         })
         .map(|c| Event::Wear(c as u16))
         .collect();
-    events.extend(struck.dusted.iter().map(|&c| Event::Dust(c as u16)));
+    events.extend(struck.dusted.iter().map(|c| {
+        let velocity = left.get(c).copied().unwrap_or(Vec3::ZERO);
+        // A speed past the `i16` range saturates.
+        Event::Dust(*c as u16, velocity.round().to_array().map(|v| v as i16))
+    }));
     events.extend(holes.iter().map(|&(c, hole)| Event::Hole(c as u16, hole)));
     events.extend(struck.cracked.iter().chain(&parted).map(|&j| {
         let wire = RecordJoint(live.structure.wire(j));

@@ -1715,7 +1715,7 @@ mod tests {
         }
         // A spent chunk opens its every joint, but for one that was open.
         let every: f32 = joints_of(&kind, b).map(mortar).sum();
-        let spent = Event::Dust(b as u16);
+        let spent = Event::Dust(b as u16, [0; 3]);
         for events in [&[spent][..], &[crack, spent], &[crack, separate, spent]] {
             let raised = raised(0.0, events);
             // Summed in another order.

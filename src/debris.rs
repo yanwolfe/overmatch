@@ -332,7 +332,7 @@ fn retire(
             construction: *construction,
             event: match crushed {
                 Some((lay, level)) => Event::Crushed(chunk, lay, level),
-                None => Event::Dust(chunk),
+                None => Event::Dust(chunk, [0; 3]),
             },
             tick,
         }));
@@ -475,7 +475,7 @@ mod tests {
             app.world().resource::<Record>().entries,
             [Entry {
                 construction: 0,
-                event: Event::Dust(0),
+                event: Event::Dust(0, [0; 3]),
                 tick: 7
             }]
         );

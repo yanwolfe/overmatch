@@ -1882,6 +1882,8 @@ pub(crate) enum BiteEnd {
     Perforated {
         /// The aggregate exit face — what the crossing's marks record.
         exit: Vec3,
+        /// Its mean outward normal; the way the round leaves, where the faces under its disc cancel.
+        exit_normal: Dir3,
         /// Where the flight resumes: the axis one [`MARCH_EPS`] past the exit, the point the
         /// continuation's seeds were read at — WORLD, for the cast; the corridor resumes from the
         /// continuation's own anchor-relative origin.
@@ -2287,6 +2289,7 @@ fn bite(
             (
                 BiteEnd::Perforated {
                     exit: world(exit),
+                    exit_normal: Dir3::new(plan.crossing.exit_normal).unwrap_or(incoming),
                     resume: world(origin),
                     direction: incoming,
                     speed: residual,

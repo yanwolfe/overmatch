@@ -886,7 +886,7 @@ fn emit_line(
             }
             crate::construction::breakage::Event::Crushed(..) => crushed += 1,
             crate::construction::breakage::Event::Wear(_)
-            | crate::construction::breakage::Event::Dust(_)
+            | crate::construction::breakage::Event::Dust(..)
             | crate::construction::breakage::Event::Hole(..) => {}
         }
     }

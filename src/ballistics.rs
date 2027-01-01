@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::construction::hole::Bores;
 use crate::damage::{DamageConsequences, VolumeOf, hit_ancestor};
-use crate::damage_cam::recorder::{MarchRecorder, ShotRecorder, ShotRecording};
+use crate::damage_cam::recorder::{self, MainArmour, MarchRecorder, ShotRecorder, ShotRecording};
 use crate::spec::NoseShape;
 use crate::state::{GameplaySet, SimPhase};
 use crate::terrain_grid::HeightGrid;
@@ -1678,6 +1678,14 @@ pub struct VolumeCrossing {
     pub perforated: bool,
 }
 
+/// The volumes the crossings of `log` put a chord into.
+pub(crate) fn crossed(log: &[ArmourMark]) -> impl Iterator<Item = &VolumeCrossing> {
+    log.iter().flat_map(|mark| match mark {
+        ArmourMark::Crossing { volumes, .. } => volumes.as_slice(),
+        _ => &[],
+    })
+}
+
 /// One direction of a spall cone, as marched: where it stopped (where it entered the first hard
 /// body it met, or the struck tank's horizon when it met none), and the boxes it dosed.
 #[derive(Clone)]
@@ -2238,6 +2246,7 @@ struct MarchScene<'w, 's> {
     aabbs: Query<'w, 's, &'static ColliderAabb>,
     volumes: Query<'w, 's, &'static BallisticVolume>,
     owners: Query<'w, 's, &'static VolumeOf>,
+    main_armour: MainArmour<'w, 's>,
     parents: Query<'w, 's, &'static ChildOf>,
     // The heightmap ground, when the heightmap world is live: the march's terrain contacts read
     // the exact deterministic caster (see [`cast_disc_segment`]). Geometry-only fixtures may
@@ -2345,6 +2354,23 @@ impl<'a, 'w, 's> ProjectileMarchWorld<'a, 'w, 's> {
     fn holding_box(&self, tank: Option<Entity>, at: Vec3) -> Option<resolve::TankBox> {
         tank.and_then(|tank| self.tank_box(tank))
             .filter(|bounds| bounds.holds(at))
+    }
+
+    /// The game's damage model: where a round that crossed `volumes` bursts, in the tank's box
+    /// `inside` or in none.
+    fn burst_place<'v>(
+        &self,
+        inside: Option<resolve::TankBox>,
+        volumes: impl Iterator<Item = &'v VolumeCrossing>,
+    ) -> path::PathBurst {
+        match inside {
+            Some(bounds)
+                if recorder::through_main_armour(volumes, bounds.tank(), &self.main_armour) =>
+            {
+                path::PathBurst::InTank
+            }
+            _ => path::PathBurst::Open,
+        }
     }
 
     fn pose(&self, entity: Entity) -> Option<motion::Pose> {
@@ -3444,7 +3470,7 @@ fn march_shell_step(
                     &flight,
                     true,
                     Some(path::PathImpact::Ground { at: entry, normal }),
-                    burst.is_some(),
+                    burst.map_or(path::PathBurst::None, |burst| burst.place),
                 );
                 stopped = true;
                 break;
@@ -3605,7 +3631,7 @@ fn publish_burst(
     burst: &BurstStep,
 ) {
     let face = burst.face.map(path::PathImpact::Burst);
-    publish_path_state(shell, tick, budget, flight, burst.ended, face, true);
+    publish_path_state(shell, tick, budget, flight, burst.ended, face, burst.place);
 }
 
 /// The game's damage model: publish a discrete state change at the seconds budget's cursor.
@@ -3616,7 +3642,7 @@ fn publish_path_state(
     flight: &resolve::Flight,
     stopped: bool,
     impact: Option<path::PathImpact>,
-    burst: bool,
+    burst: path::PathBurst,
 ) {
     let Some(shot) = shell.shot else { return }; // Tank-less sandbox shots have no network audience.
     let at = 1.0 - budget.remaining() / f64::from(tick.dt);
@@ -3868,9 +3894,14 @@ fn decide_playback(
         let bounced = matches!(decision, resolve::Decision::Bounce(_));
         let stopped = follow_fuzed(&mut fuze, &mut flight, decision, speed_left);
         if stopped && fuze.armed().is_some() {
-            out.back_mut()
-                .expect("the crossing that stopped the round was just decided")
-                .bursts_at_rest();
+            let last = out
+                .back()
+                .expect("the crossing that stopped the round was just decided");
+            let inside = context.world.holding_box(last.met(), flight.position);
+            let volumes =
+                crossed(&shell.marks.log).chain(out.iter().flat_map(|crossing| crossing.volumes()));
+            let place = context.world.burst_place(inside, volumes);
+            out.back_mut().expect("found above").bursts_at_rest(place);
         }
         cleared = bounced_out
             || clearance.is_some_and(|bounds| {
@@ -4036,6 +4067,7 @@ struct BurstStep {
     /// The pool units its field removed.
     removed: u64,
     face: Option<BurstFace>,
+    place: path::PathBurst,
 }
 
 /// AUTHORITY: fly the round `metres` of open path, where its fuze runs out, with the witness pass
@@ -4117,6 +4149,7 @@ fn burst_here(
         tank,
         inside: inside.map(|bounds| bounds.tank()),
     });
+    let place = (context.world).burst_place(inside, crossed(&shell.marks.log));
     shell.path.points.push(flight.position);
     commands.trigger(ShellBurst {
         position: flight.position,
@@ -4138,6 +4171,7 @@ fn burst_here(
         ended,
         removed,
         face,
+        place,
     })
 }
 
@@ -8460,7 +8494,7 @@ pub(crate) fn path_fixture(shot: crate::ShotId, tick: u32) -> FlightOutcome {
         velocity: Vec3::X * 500.0,
         stopped: false,
         impact: None,
-        burst: false,
+        burst: path::PathBurst::None,
         body: march_tests::FIXTURE_88,
         drag_k: fixture_drag_k(0.088, 10.2),
     }

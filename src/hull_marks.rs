@@ -265,6 +265,11 @@ impl From<PackedDirection> for [i8; 3] {
 }
 
 impl PackedDirection {
+    pub(crate) fn of(direction: Dir3) -> Self {
+        Self::try_from(direction.to_array().map(|c| (c * 127.0).round() as i8))
+            .expect("a unit vector quantizes to a nonzero snorm8 direction")
+    }
+
     fn direction(self) -> Vec3 {
         Vec3::from_array(self.0.map(f32::from)).normalize()
     }
@@ -314,13 +319,7 @@ impl HullMark {
             let mm = (metres * 1000.0).round();
             (mm.is_finite() && mm.abs() <= i16::MAX as f32).then_some(mm as i16)
         };
-        let snorm = |direction: Vec3| {
-            let unit = direction.try_normalize()?;
-            Some(
-                PackedDirection::try_from(unit.to_array().map(|c| (c * 127.0).round() as i8))
-                    .expect("a unit vector quantizes to a nonzero snorm8 direction"),
-            )
-        };
+        let snorm = |direction: Vec3| Dir3::new(direction).ok().map(PackedDirection::of);
         Some(Self {
             feedback,
             kind,

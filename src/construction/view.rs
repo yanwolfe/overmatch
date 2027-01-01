@@ -1877,7 +1877,7 @@ fn present_record(
                     let heaped = rubble.raise(&breakage.crush(c, lay), level, tick);
                     tell(crumbs::Broke::Chunk(c, pose.to_isometry(), heaped));
                 }
-                Event::Dust(c) => tell(crumbs::Broke::Dust(usize::from(c))),
+                Event::Dust(c, _) => tell(crumbs::Broke::Dust(usize::from(c))),
                 Event::Hole(c, hole) => {
                     holes.0[usize::from(c)].push(hole);
                     tell(crumbs::Broke::Hole(usize::from(c), hole));
@@ -1935,7 +1935,7 @@ fn gives(shape: &Shape, event: Event, layout: &Layout) -> Vec<(usize, Gave)> {
                 false => (j, Gave::PartedLater),
             })
             .collect(),
-        Event::Dust(c) | Event::Crushed(c, ..) => {
+        Event::Dust(c, _) | Event::Crushed(c, ..) => {
             let c = usize::from(c);
             let of = |&j: &usize| {
                 let joint = &layout.joints[j];
@@ -4322,7 +4322,7 @@ pub(crate) mod tests {
         world.insert_resource(Record {
             entries: causes
                 .map(|event| (event, 10))
-                .chain([(Event::Dust(dusted as u16), 12)])
+                .chain([(Event::Dust(dusted as u16, [0; 3]), 12)])
                 .map(|(event, tick)| crate::construction::breakage::Entry {
                     construction: 3,
                     event,
