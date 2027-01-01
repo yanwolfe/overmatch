@@ -424,7 +424,8 @@ fn a_tank_the_server_does_not_field_is_refused_with_its_cause() {
         .insert_resource(Lineup::of(fielded))
         // Fixture map: a spawn point for the tank that must not come, on bare ground.
         .insert_resource(crate::map::tests::fixture_manifest(750.0, 0.0, 50.0))
-        .init_resource::<crate::world::SpawnObstacles>();
+        .init_resource::<crate::world::SpawnObstacles>()
+        .init_resource::<crate::fill::Fill>();
     crate::net::server::install_battle(&mut server, BattleMode::shipped());
     crate::net::server::install_client_spawns(&mut server);
     let mut client = client_app(port);
