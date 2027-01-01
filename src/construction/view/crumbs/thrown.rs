@@ -166,11 +166,11 @@ fn units(
         Left::By(hole) if hole.speed > 0 => {
             let solid = hole.solid(kind.baked_centroid(c));
             let (from, axis) = (solid.from.as_vec3(), solid.axis.as_vec3());
-            let (front, back) = (solid.front as f32, solid.back as f32);
+            let (front, back, long) = (solid.front as f32, solid.back as f32, hole.long());
             let first = if hole.burst { 0.0 } else { solid.flares as f32 };
             // Past the lot of it that stood deepest, and apart as it stood.
-            let out = solid.ends as f32 - first + clear;
-            let pace = f32::from(hole.speed) / mean_pace(&solid, hole.burst);
+            let out = long - first + clear;
+            let pace = f32::from(hole.speed) / mean_pace(&solid, long, hole.burst);
             (laid.cells(kind, c, from, before).into_iter())
                 .filter(|&at| solid.holds(at))
                 .filter_map(|at| {
@@ -215,15 +215,15 @@ fn nearer(off: f32, back: f32) -> f32 {
     (1.0 - off / back).max(0.0)
 }
 
-/// [`nearer`]'s mean over the matter `solid` throws out.
-fn mean_pace(solid: &Solid, burst: bool) -> f32 {
+/// [`nearer`]'s mean over the matter `solid` throws out of a wall it crosses in `long` m.
+fn mean_pace(solid: &Solid, long: f32, burst: bool) -> f32 {
     let (front, back) = (solid.front as f32, solid.back as f32);
-    let widens = (back - front) / (solid.slope.max(f64::MIN_POSITIVE)) as f32;
+    let widens = long - solid.flares as f32;
     let (mut matter, mut pace) = (0.0, 0.0);
     for ring in 0..RINGS {
         let off = back * (ring as f32 + 0.5) / RINGS as f32;
         let deep = match (off < front, burst) {
-            (true, true) => solid.flares as f32 + widens,
+            (true, true) => long,
             (true, false) => 0.0,
             (false, _) => widens * (back - off) / (back - front),
         };

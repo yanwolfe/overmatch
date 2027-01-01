@@ -103,6 +103,12 @@ impl Hole {
         self.from != self.to && self.front > 0 && (self.back == 0 || self.back >= self.front)
     }
 
+    /// From the face the push came to, to its back or its end, m.
+    pub(crate) fn long(&self) -> f32 {
+        let m = |mm: [i16; 3]| Vec3::from(mm.map(f32::from)) / 1000.0;
+        m(self.from).distance(m(self.to))
+    }
+
     /// What it takes of its chunk, in a frame that holds the chunk's baked centroid at `centroid`.
     pub(crate) fn solid(&self, centroid: Vec3) -> Solid {
         let m = |mm: [i16; 3]| centroid.as_dvec3() + DVec3::from(mm.map(f64::from)) / 1000.0;
@@ -131,18 +137,12 @@ impl Hole {
             from, axis, front, ..
         } = self.solid(centroid);
         let (near, far) = block.span(from.as_vec3(), axis.as_vec3())?;
-        let long = m_between(self.from, self.to);
-        let far = far.min(long);
+        let far = far.min(self.long());
         (near < far).then(|| {
             let middle = from + axis * f64::from(near.midpoint(far));
             (middle.as_vec3(), PI * (front * front) as f32 * (far - near))
         })
     }
-}
-
-fn m_between(from: [i16; 3], to: [i16; 3]) -> f32 {
-    let m = |mm: [i16; 3]| Vec3::from(mm.map(f32::from)) / 1000.0;
-    m(from).distance(m(to))
 }
 
 /// What an opening takes of a wall: a bore of radius `front` from before the face it opens, and the
