@@ -8,7 +8,6 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use avian3d::prelude::SpatialQuery;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
@@ -19,8 +18,7 @@ use super::instrument::Shape;
 use super::look::{self, SignsLook};
 use super::plate::{Ink, Marks, PlateMaterial, PlateNode, Shown};
 use crate::aim::laying::{GunnerPost, Way};
-use crate::aim::{CommittedAim, MAX_RANGE, aim_distance};
-use crate::ballistics::armour_set::LiveArmour;
+use crate::aim::{AimField, CommittedAim, MAX_RANGE};
 use crate::damage::TankKnockedOut;
 use crate::flow::{Flow, FlowScoped};
 use crate::overlay::Overlay;
@@ -73,8 +71,7 @@ enum Gun {
 #[derive(SystemParam)]
 pub(super) struct GunWay<'w, 's> {
     post: GunnerPost<'w, 's>,
-    spatial: SpatialQuery<'w, 's>,
-    armour: LiveArmour<'w, 's>,
+    field: AimField<'w, 's>,
     /// Whether the gun had come as near as it can when it was last looked at.
     rested: Local<'s, bool>,
 }
@@ -89,8 +86,8 @@ impl GunWay<'_, '_> {
     fn gun(&mut self, sight: &SightPose, aim: Vec3, range_m: f32, look: Ray3d) -> Option<Gun> {
         let drawn = sight.hull.rotation.inverse() * sight.gun.rotation;
         let way = self.post.laying()?.way(drawn, aim, range_m);
-        let (spatial, armour) = (&self.spatial, &self.armour);
-        let meets = |ray, max_m| aim_distance(spatial, armour, ray, max_m, sight.tank);
+        let field = &self.field;
+        let meets = |ray, max_m| field.distance(ray, max_m, sight.tank);
         Some(standing(sight, way, &mut self.rested, look, meets))
     }
 }

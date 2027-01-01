@@ -14,10 +14,11 @@
 //! - **The pool** of every chunk of that wall gives what the solid takes of it that no earlier hole
 //!   took; what leaves takes its push off the loads in the opening.
 //!
-//! SIMPLIFIED: an earlier hole thins no wall for a later push, a round whose way through a wall falls
-//! into two ticks opens it by its last part alone, and the weight on the beds is the untouched
-//! building's. ASSUMED: the air takes no time from the burst to the wall and nothing slows a fragment
-//! on its way; in a wall's width both are under what the push needs to reach the back.
+//! SIMPLIFIED: an earlier hole thins no wall for a later push, what pushes a hole's own wall opens no
+//! more of it, a round whose way through a wall falls into two ticks opens it by its last part alone,
+//! and the weight on the beds is the untouched building's. ASSUMED: the air takes no time from the
+//! burst to the wall and nothing slows a fragment on its way; in a wall's width both are under what
+//! the push needs to reach the back.
 
 use std::collections::BTreeSet;
 use std::f32::consts::PI;
@@ -316,13 +317,17 @@ impl Owner<'_> {
         blast: &[(usize, RayHit)],
     ) -> Vec<Opened> {
         let chunks = &self.live.structure.chunks;
-        let holds = |c: usize| self.kind.layout.blocks[c].outside(burst.at) == 0.0;
+        let own = |c: usize, normal| {
+            let planes = &self.kind.layout.blocks[c].planes;
+            planes.iter().any(|&(face, _)| face == normal)
+        };
         let (within, on): (Vec<&(usize, RayHit)>, Vec<_>) = (blast[burst.blast.clone()].iter())
             // A cone whose intercepted share is zero delivers nothing.
             .filter(|(_, hit)| hit.impulse != Vec3::ZERO)
-            .partition(|(c, _)| holds(*c));
+            // A ray that starts in matter stops where it starts.
+            .partition(|(_, hit)| hit.at == burst.at);
         let mut faces = self.cavity(burst.at, &within);
-        for (c, hit) in on {
+        for (c, hit) in on.into_iter().filter(|(c, hit)| own(*c, hit.normal)) {
             let (normal, material) = (hit.normal, chunks[*c].material);
             let on = |face: &Face| {
                 face.normal.dot(normal) > SAME_WAY_COS

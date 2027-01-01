@@ -26,7 +26,7 @@ Those empirical acceptance cases remain evidence gates; analytical predictions m
 **Use the cheapest model whose differences cannot affect play.**
 Bake convex blocks instead of simulating individual bricks.
 Resolve support capacity and finite-mass rubble because rounds and tanks expose those differences.
-Draw holes, because sight exposes them; rounds, mass and strength ignore them.
+A hole is a solid taken out of its chunks, because rounds and sight pass through it; no body's contact needs it.
 A stand-in becomes acceptable through bounded error against those observations, not through resemblance in a capture.
 
 **Keep material values inside their physical ranges.**
@@ -62,7 +62,7 @@ Lazy allocation may expand that state; loaded visual assets never initialize it.
 
 An intact element remains one collision proxy until its first relevant load.
 Resolve that load against the underlying geometry before atomically replacing the proxy.
-A subsequent event sees the replacement geometry; holes stay out of it (see Local response and holes).
+A subsequent event sees the replacement geometry, less its holes (see Local response and holes).
 
 Extend #188’s `Swap`, `Dust`, `Crack` and `Fall` record with:
 
@@ -530,14 +530,11 @@ Choose refinement from convergence of aperture, residual speed, rear breakout an
 Baked chunk width is not the minimum hole diameter.
 
 **A hole is a negative volume, and it is real (owner decision, 2026-12-29).**
-A later round flies through it, and the wall stands on the section that is left.
-The code does not do this yet (#602): until it does, a hole is drawn only, as the rest of this section describes.
-A round's channel and a scab's dish are stored as shapes in a per-chunk hole list, carried in the record.
-The chunk's geometry and collider never change.
+Rounds, fragments, a blast's rays and the sight pass through it and meet what is left; what it took is gone from the pool.
+One opening is one solid through the wall (`construction::hole` states its shape and who asks it), kept by every chunk it took matter from and carried in the record.
 The wall's shader skips the surface inside a hole and draws the hole's inner wall, shadow pass included, so sight passes through it.
-Rounds, mass, centroid, inertia and the structural calculation ignore holes: a later round meets the whole chunk.
-A cap on holes per chunk bounds what is drawn and recorded; a later hole still wears the chunk's pool, and only a spent pool turns a chunk to dust.
-A hole the size of a chunk or larger stays a chunk fate (`Dust`, `Fall`), as today.
+A cap on holes per chunk bounds what is kept; a later hole still wears the chunk's pool, and only a spent pool turns a chunk to dust.
+**Not yet (#602):** the structural calculation stands the wall on its whole section, a chunk's mass and inertia stay whole, and its collider does too, so a body can touch the unseen middle of a breach.
 
 **Server cost.**
 **DERIVED `O(N_c N_t + G)`**, from activated local cells, time steps and generated geometric fragments.
@@ -927,7 +924,7 @@ on the following tick, even when no new deposit arrives, and a changed spin wake
 
 A failed seam partitions ownership at the same authoritative tick. `PendingSplit` creates children after the law stage and before publication.
 Children inherit `v + omega cross r` at their actual occupied centres of mass and the parent's
-angular velocity; their whole occupied hulls partition the parent’s occupied geometry. A chunk occupies its whole hull standing and freed: the game's rounds read it, and the parent body owns its occupied mass, inertia and centre. Only contact is separated: a freed chunk's contact hull sets each face carrying one of its joints back `LOOSE_GAP_M` (a `Resolution` against Parry's zero-distance normal noise, its basis beside the constant), and keeps every other face. A freed chunk therefore carries two colliders: its occupied hull, a sensor met only by rounds, and its contact hull. DERIVED: the occupied sensor adds one collider-tree leaf and one AABB refit per chunk per awake step; its empty collision filter creates no contact pair. This adds no kinetic energy. The existing
+angular velocity; their whole occupied hulls partition the parent’s occupied geometry. A chunk occupies its whole hull standing and freed: the game's rounds read it less its holes, and the parent body owns its occupied mass, inertia and centre. Only contact is separated: a freed chunk's contact hull sets each face carrying one of its joints back `LOOSE_GAP_M` (a `Resolution` against Parry's zero-distance normal noise, its basis beside the constant), and keeps every other face. A freed chunk therefore carries two colliders: its occupied hull, a sensor met only by rounds, and its contact hull. DERIVED: the occupied sensor adds one collider-tree leaf and one AABB refit per chunk per awake step; its empty collision filter creates no contact pair. This adds no kinetic energy. The existing
 fracture-work criterion is a threshold, not a resolved cohesive dissipation/strain model.
 Field departures retain their field-impulse launch.
 
@@ -938,7 +935,7 @@ groups have arrived; children wait for their birth tick, and then behind any old
 drawing one of their chunks, so each chunk draws once. A moving group owns its chunks alone:
 the construction's unbreakable elements stay with the placed construction, and a field's blow on a chunk
 it turns to dust moves no group, as on a standing construction. The replacement bodies are server-only, and the client keeps deriving the standing wall's
-shape from the ledger. Continued holes remain drawn data and do not change occupied geometry.
+shape from the ledger. A piece's chunks keep their holes.
 
 The moving group's force solve still takes field loads; its law fixtures use ASSUMED geometry
 and seam characterization: free fall opens no seam, a single chunk has none to open, an even blow
@@ -1302,7 +1299,7 @@ A quoted spring force alone supplies none of the missing acceleration coupling.
 
 | Decision | Recommendation |
 |---|---|
-| Small-hole fidelity | **Decided:** a hole is a negative volume that rounds, mass and strength read; built with #602, drawn only until then (see Local response and holes). |
+| Small-hole fidelity | **Decided:** a hole is a negative volume that rounds, mass and strength read; rounds read it, mass and strength wait on #602 (see Local response and holes). |
 | Rubble persistence and mobility | **Provisional (2026-10-31):** retain gameplay-relevant occupied geometry throughout the match; let mass, friction and track contact determine climbing or pushing. Fine presentation debris may fade. |
 | Collision loads | **Decided:** standing matter answers a body through the solver, bounded by its bonds' force and work; the structural check hears no contact (see Bodies in contact). |
 | Contact-damage scope | **Decided (2026-10-31):** wall material never doses a tank, whether it falls, is pushed or is thrown off a hit; walls still fracture on landing and under pushing loads. |

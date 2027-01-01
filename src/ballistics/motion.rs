@@ -485,8 +485,7 @@ pub(super) fn sweep_collider(
     sweep: Sweep,
     node: Entity,
     primitive: Entity,
-    collider: &Collider,
-    surfaces: Option<&super::BallisticSurfaces>,
+    matter: super::collect::Matter<'_>,
     start: Vec3,
     end: Vec3,
     tested: &mut usize,
@@ -500,7 +499,7 @@ pub(super) fn sweep_collider(
     // already holding the start, without inventing relative motion.
     let axis = Dir3::new(relative).map_or(Vec3::Z, |axis| *axis);
     let distance = relative.length();
-    let bounds = collider.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0);
+    let bounds = (matter.collider).aabb(Vec3::ZERO, Quat::IDENTITY, 0.0);
     let far = (bounds.min - a).abs().max((bounds.max - a).abs()).length();
     let behind = (far + super::MARCH_EPS).next_up();
     let length = (behind + distance.max(behind)).next_up();
@@ -519,8 +518,7 @@ pub(super) fn sweep_collider(
         },
         node,
         primitive,
-        collider,
-        surfaces,
+        matter,
         Position(Vec3::ZERO),
         Rotation::IDENTITY,
         &mut hits,
@@ -565,6 +563,15 @@ mod tests {
     use super::*;
     use crate::avian_ext::child_poses::ReenabledPlugin;
 
+    /// Fixture: a convex collider with no hole in it.
+    fn solid(collider: &Collider) -> super::super::collect::Matter<'_> {
+        super::super::collect::Matter {
+            collider,
+            surfaces: None,
+            bored: default(),
+        }
+    }
+
     /// The game's damage model: the collider-local chord finds an overtaking piece as an
     /// ordinary entering face. A world-only ray misses it; subsequent discovery relies on this.
     #[test]
@@ -589,8 +596,7 @@ mod tests {
             },
             Entity::PLACEHOLDER,
             Entity::PLACEHOLDER,
-            &collider,
-            None,
+            solid(&collider),
             Vec3::ZERO,
             Vec3::Z * 12.5,
             &mut 0,
@@ -624,8 +630,7 @@ mod tests {
             },
             Entity::PLACEHOLDER,
             Entity::PLACEHOLDER,
-            &Collider::cuboid(1.0, 1.0, 1.0),
-            None,
+            solid(&Collider::cuboid(1.0, 1.0, 1.0)),
             Vec3::new(0.0, 0.0, 0.4999),
             Vec3::NEG_Z,
             &mut 0,

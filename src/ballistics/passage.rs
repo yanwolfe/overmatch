@@ -5,7 +5,7 @@ use avian3d::prelude::{Collider, Position, Rotation};
 use bevy::prelude::*;
 
 use super::BallisticSurfaces;
-use super::collect::{Corridor, collect_collider};
+use super::collect::{Corridor, Matter, collect_collider};
 use super::walk::{
     FaceHit, RayCorridor, VolumeMaterial, VolumeTable, WalkLaws, walk_ray, witness_spans,
 };
@@ -83,8 +83,11 @@ impl Shape {
             &ahead,
             volume,
             volume,
-            &self.collider,
-            Some(&self.surfaces),
+            Matter {
+                collider: &self.collider,
+                surfaces: Some(&self.surfaces),
+                bored: default(),
+            },
             Position(self.position),
             Rotation(self.rotation),
             &mut hits,

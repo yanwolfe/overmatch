@@ -4,7 +4,8 @@
 //! came to and on its back. That is one solid through the wall ([`Cut`]): a bore as wide as the
 //! front, widening to the back over its last stretch ([`opening::flare`]). Every chunk it takes
 //! matter from keeps it as a [`Hole`], the record's entry, and every reader asks the [`Solid`] that
-//! entry stands for: the pool what it took ([`Solid::takes`]), the view what to draw.
+//! entry stands for: the pool what it took ([`Solid::takes`]), a round, a fragment, a blast's ray
+//! and the sight what is left on their line ([`left`]), the view what to draw.
 //!
 //! No reader's answer leaves the peer that asked, so peers need not agree on one to the last bit.
 //!
@@ -13,11 +14,13 @@
 
 use std::f32::consts::PI;
 
+use bevy::ecs::system::SystemParam;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
+use super::breakage::{Breakage, ChunkCollider};
 use super::fracture::{Block, opening, plane_axes};
 
 /// Resolution: how far an opening square to its wall goes on past the faces it opens, m: over the
@@ -398,7 +401,6 @@ pub(crate) struct End {
     /// The line's parameter there.
     pub(crate) at: f64,
     /// The matter's outward unit normal where a hole bounds it; `None` at its own face.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no line asks for it yet"))]
     pub(crate) rim: Option<Vec3>,
 }
 
@@ -450,6 +452,51 @@ pub(crate) fn left(
         matter.push(Left { enters, leaves });
     }
     matter
+}
+
+/// The holes cut in a collider, whose frame holds their chunk's baked centroid at `centroid`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Bored<'a> {
+    holes: &'a [Hole],
+    centroid: Vec3,
+}
+
+impl<'a> Bored<'a> {
+    pub(crate) fn new(holes: &'a [Hole], centroid: Vec3) -> Self {
+        Self { holes, centroid }
+    }
+
+    pub(crate) fn is_whole(&self) -> bool {
+        self.holes.is_empty()
+    }
+
+    /// What they leave of a line's stretch in the collider, in its frame ([`left`]).
+    pub(crate) fn left(&self, origin: Vec3, dir: Vec3, stretch: (f64, f64)) -> SmallVec<[Left; 2]> {
+        let holes: SmallVec<[Solid; 8]> = (self.holes.iter())
+            .map(|hole| hole.solid(self.centroid))
+            .collect();
+        left(&holes, origin, dir, stretch)
+    }
+}
+
+/// The holes of every collider of the world.
+#[derive(SystemParam)]
+pub(crate) struct Bores<'w, 's> {
+    chunks: Query<'w, 's, (&'static ChunkCollider, &'static ChildOf)>,
+    owners: Query<'w, 's, &'static Breakage>,
+}
+
+impl Bores<'_, '_> {
+    /// Those of `collider`. None is cut in one that is no chunk, nor in a chunk no construction's laws
+    /// run on (the track sandbox's).
+    pub(crate) fn of(&self, collider: Entity) -> Bored<'_> {
+        (self.chunks.get(collider).ok())
+            .and_then(|(&ChunkCollider(c), parent)| {
+                let owner = self.owners.get(parent.parent()).ok()?;
+                Some(owner.bored(usize::from(c)))
+            })
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]

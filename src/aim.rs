@@ -12,14 +12,17 @@ pub(crate) use data::{INPUT_RON, MAX_RANGE};
 
 use std::sync::LazyLock;
 
-use avian3d::prelude::{LayerMask, Position, Rotation, SpatialQuery, SpatialQueryFilter};
+use avian3d::prelude::{Collider, LayerMask, Position, Rotation, SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::Layer;
 use crate::ballistics::armour_set::LiveArmour;
+use crate::ballistics::convex_interval;
 use crate::camera::OrbitCamera;
 use crate::command::{AimIntent, ParsedTankCommand, TankCommand, TankDeviceSet};
+use crate::construction::hole::Bores;
 use crate::firecontrol::Ranging;
 use crate::flow::MatchResourceExt;
 use crate::sight::{SightToggled, in_third_person};
@@ -34,45 +37,82 @@ use laying::{GunnerPost, HullPoses};
 pub(crate) static AIM_LIMIT: LazyLock<f32> =
     LazyLock::new(|| crate::world::VIEW_CAST_MAX_M + *MAX_RANGE);
 
-/// Distance along an aim ray to the first surface a shell would meet: terrain and scenery on the
-/// `Terrain | Armor` mask the live shell marches against (`ballistics::integrate_projectiles`), and
-/// every tank's armour volumes from its armour set posed live ([`LiveArmour`]), so the signs
-/// predict the shell's truth, tanks included. `own` tank's set is excluded: every aim ray
-/// legitimately starts inside or behind its armour (the optic resolve at the lens inside the
-/// mantlet, the third-person pick behind own turret, the round's way from the gun's pivot inside
-/// the turret), and a self-hit would weld the aim to the tank itself. Falls back to `max` on a miss
-/// (sky / above the horizon); the CAST itself is clamped to [`crate::world::VIEW_CAST_MAX_M`] —
-/// nothing exists between the world diagonal and [`MAX_RANGE`] for a ray to hit, so behavior is
-/// identical at a fraction of the parry traversal.
-pub(crate) fn aim_distance(
-    spatial: &SpatialQuery,
-    armour: &LiveArmour,
-    ray: Ray3d,
-    max: f32,
-    own: Entity,
-) -> f32 {
-    let reach = max.min(crate::world::VIEW_CAST_MAX_M);
-    // Terrain and armour outside every tank (a construction) are colliders; a tank's armour parts
-    // are not, and answer from their set.
-    let scenery = spatial
-        .cast_ray(
-            ray.origin,
-            ray.direction,
-            reach,
-            true,
-            &SpatialQueryFilter::from_mask(
-                LayerMask::from(Layer::Terrain) | LayerMask::from(Layer::Armor),
-            ),
-        )
-        .map(|hit| hit.distance);
-    let tank = armour
-        .cast_ray(ray, reach, |tank| tank != own)
-        .map(|hit| hit.distance);
-    scenery
-        .into_iter()
-        .chain(tank)
-        .reduce(f32::min)
-        .unwrap_or(max)
+/// What an aim ray meets: the surfaces a shell would.
+#[derive(SystemParam)]
+pub(crate) struct AimField<'w, 's> {
+    spatial: SpatialQuery<'w, 's>,
+    armour: LiveArmour<'w, 's>,
+    bores: Bores<'w, 's>,
+    solids: Query<'w, 's, (&'static Collider, &'static Position, &'static Rotation)>,
+}
+
+impl AimField<'_, '_> {
+    /// Distance along an aim ray to the first surface a shell would meet: terrain and scenery on the
+    /// `Terrain | Armor` mask the live shell marches against (`ballistics::integrate_projectiles`), less
+    /// the holes cut in a construction, and every tank's armour volumes from its armour set posed live
+    /// ([`LiveArmour`]), so the signs predict the shell's truth, tanks included. `own` tank's set is
+    /// excluded: every aim ray legitimately starts inside or behind its armour (the optic resolve at the
+    /// lens inside the mantlet, the third-person pick behind own turret, the round's way from the gun's
+    /// pivot inside the turret), and a self-hit would weld the aim to the tank itself. Falls back to
+    /// `max` on a miss (sky / above the horizon); the CAST itself is clamped to
+    /// [`crate::world::VIEW_CAST_MAX_M`] — nothing exists between the world diagonal and [`MAX_RANGE`]
+    /// for a ray to hit, so behavior is identical at a fraction of the parry traversal.
+    pub(crate) fn distance(&self, ray: Ray3d, max: f32, own: Entity) -> f32 {
+        let reach = max.min(crate::world::VIEW_CAST_MAX_M);
+        // Terrain and armour outside every tank (a construction) are colliders; a tank's armour parts
+        // are not, and answer from their set.
+        let tank = (self.armour)
+            .cast_ray(ray, reach, |tank| tank != own)
+            .map(|hit| hit.distance);
+        (self.scenery(ray, reach).into_iter().chain(tank))
+            .reduce(f32::min)
+            .unwrap_or(max)
+    }
+
+    /// The first collider's matter within `reach`. Avian's cast knows no hole, so each holed collider it
+    /// meets is asked what its holes leave on the ray, and the ray goes on past it to what may be nearer
+    /// than that.
+    fn scenery(&self, ray: Ray3d, mut reach: f32) -> Option<f32> {
+        let filter = SpatialQueryFilter::from_mask(
+            LayerMask::from(Layer::Terrain) | LayerMask::from(Layer::Armor),
+        );
+        let (mut asked, mut first) = (Vec::new(), None);
+        loop {
+            let met = self.spatial.cast_ray_predicate(
+                ray.origin,
+                ray.direction,
+                reach,
+                true,
+                &filter,
+                &|collider| !asked.contains(&collider),
+            );
+            let Some(met) = met else {
+                return first;
+            };
+            if self.bores.of(met.entity).is_whole() {
+                return Some(met.distance);
+            }
+            if let Some(distance) = self.left(met.entity, ray).filter(|&d| d <= reach) {
+                (first, reach) = (Some(distance), distance);
+            }
+            asked.push(met.entity);
+        }
+    }
+
+    /// Where `ray` first meets what the holes in `collider` leave of it.
+    fn left(&self, collider: Entity, ray: Ray3d) -> Option<f32> {
+        let (solid, position, rotation) =
+            (self.solids.get(collider)).expect("a collider a ray met has its pose");
+        let inverse = rotation.0.inverse();
+        let (origin, axis) = (
+            inverse * (ray.origin - position.0),
+            inverse * *ray.direction,
+        );
+        let (near, far) = convex_interval(solid, origin, axis)
+            .expect("a hole is cut in a chunk, whose collider is a convex hull")?;
+        let left = (self.bores.of(collider)).left(origin, axis, (near.max(0.0), far));
+        left.first().map(|left| left.enters.at as f32)
+    }
 }
 
 /// Render-rate aim authors (`commit_aim` / `sight::drive_gunner_aim`); fixed-clock
@@ -147,8 +187,7 @@ pub fn client_plugin(app: &mut App) {
 )]
 fn commit_aim(
     mouse: Res<ButtonInput<MouseButton>>,
-    spatial: SpatialQuery,
-    armour: LiveArmour,
+    field: AimField,
     camera_query: Query<(&Camera, &GlobalTransform, &OrbitCamera), With<PlayerView>>,
     window: Query<&Window>,
     post: GunnerPost,
@@ -179,7 +218,7 @@ fn commit_aim(
             "an active aim camera has a finite ray origin"
         );
         let ray = orbit.past_pivot(ray);
-        let point = ray.get_point(aim_distance(&spatial, &armour, ray, *MAX_RANGE, tank));
+        let point = ray.get_point(field.distance(ray, *MAX_RANGE, tank));
         committed.set(tank, hull.inverse() * point);
     }
     // Free-look before a tank's first commitment holds nothing.
@@ -365,7 +404,7 @@ pub(crate) mod tests {
             world.init_resource::<AccumulatedMouseMotion>();
             world.init_resource::<AccumulatedMouseScroll>();
             world.init_resource::<Settings>();
-            // An empty collider set: every aim ray misses, so `aim_distance` returns the shared sky
+            // An empty collider set: every aim ray misses, so its distance is the shared sky
             // fallback and the picked point is a pure bearing off the camera.
             world.init_resource::<ColliderTrees>();
             world.spawn(Window::default());

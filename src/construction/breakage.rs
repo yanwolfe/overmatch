@@ -12,11 +12,11 @@
 //!   footed or buried by its corners ([`fracture::Footing`]). A footed chunk is its part over the
 //!   ground as a body and in every law but the intake, held by its baked anchors or else one seam
 //!   foot over its cut, which the record numbers by its chunk ([`RecordJoint`]). The damage
-//!   model's intake reads whole blocks: where a field's ray stops and the face it meets
-//!   ([`first_chunk`]), the chords a round's line is shared by, and [`nearest_chunk`]. The ground
+//!   model's intake reads the whole block of such a chunk: where a field's ray stops and the face it
+//!   meets ([`Blockers`]), the chords a round's line is shared by, and [`nearest_chunk`]. The ground
 //!   stops a round's line and a field's ray, so they enter a chunk over it, where part and whole
-//!   agree. One reading counts faces the soil covers, a stand-in for a truth the game does not have
-//!   (a face under the ground line shows no silhouette): a burst cone's share of a chunk, by its
+//!   agree. One reading counts faces the soil covers and those a hole opened, a stand-in for a truth
+//!   the game does not have (neither shows a silhouette): a burst cone's share of a chunk, by its
 //!   whole block's silhouette ([`owner_geometry`]).
 //! * **First touch swaps an element.** An element stays one collider until a deposit, a crack, a
 //!   fall or dust touches one of its chunks; from then on each of its standing chunks is a static
@@ -50,7 +50,8 @@
 //!   evaluate together; effects commit by entity.
 //! * **Holes** ([`super::hole`]): what a deposit's push opens in a wall is one solid, and each chunk
 //!   it takes matter from wears its pool by that volume and, still standing, keeps the solid as a
-//!   [`Hole`] ([`Live::holes`]). The chunk's collider, mass and joints stay whole. Only the pool
+//!   [`Hole`] ([`Live::holes`]). Rounds, fragments, a blast's rays and the sight meet what is left.
+//!   The chunk's collider, mass and joints stay whole. Only the pool
 //!   decides dust: a chunk holding [`HOLES_PER_CHUNK`] holes still wears and keeps no later one.
 //! * **The record** ([`Record`]): wear, dust, holes, cohesion cracks and contact separations, in authority order,
 //!   with its tick. The authority appends; the network carries it ([`crate::net`]'s ledger); a
@@ -100,7 +101,7 @@ use super::fracture::{
     self, Blast, Block, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin, Side,
     State, Structure,
 };
-use super::hole::Hole;
+use super::hole::{self, Bored, Hole, Solid};
 use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
 use super::{ConstructionKind, Element};
@@ -1405,6 +1406,12 @@ impl Breakage {
         self.frame(&Transform::from_translation(position.0).with_rotation(rotation.0))
     }
 
+    /// The holes of chunk `c`, in the frame of its collider ([`OccupiedCollider`]).
+    pub(crate) fn bored(&self, c: usize) -> Bored<'_> {
+        let at = self.kind.baked_centroid(c) - self.live.structure.chunks[c].centroid;
+        Bored::new(&self.live.holes[c], at)
+    }
+
     /// Chunk `c`'s occupied mass about its centroid: what its body's mass sums ([`launch`]).
     pub(crate) fn occupied_mass(
         &self,
@@ -1807,39 +1814,81 @@ impl Frame {
     }
 }
 
-/// The present blockers along a ray in the asset frame: the first standing chunk of a
-/// breakable element it enters, or an unbreakable element entered first, which stops it with no
-/// deposit. Returns the law chunk and the distance. `placed` says whether the body is the placed
-/// construction, which holds the unbreakable elements; a moving group ([`Piece`]) holds only its
-/// own chunks, and an unbreakable element stays with the placed construction.
-fn first_chunk(
-    layout: &Layout,
-    shape: &Shape,
+/// A construction's matter as a field's rays meet it, in the asset frame: its standing chunks less
+/// their holes, each hole's solid made once for all the rays.
+struct Blockers<'a> {
+    layout: &'a Layout,
+    fate: &'a [Fate],
+    /// Per law chunk.
+    holes: Vec<Vec<Solid>>,
+    /// Whether the body is the placed construction, which holds the unbreakable elements; a moving
+    /// group ([`Piece`]) holds only its own chunks, and an unbreakable element stays with the placed
+    /// construction.
     placed: bool,
-    origin: Vec3,
-    dir: Vec3,
-) -> Option<(Option<usize>, f32)> {
-    let mut best: Option<(Option<usize>, f32)> = None;
-    for (e, block) in layout.element_blocks.iter().enumerate() {
-        if block.span(origin, dir).is_none() {
-            continue;
-        }
-        let hit = match layout.elements[e] {
-            None if !placed => None,
-            None => block.entry(origin, dir).map(|t| (None, t)),
-            Some(_) => layout
-                .chunks_of(e)
-                .filter(|&c| shape.fate[c] == Fate::Standing)
-                .filter_map(|c| layout.blocks[c].entry(origin, dir).map(|t| (Some(c), t)))
-                .min_by(|a, b| a.1.total_cmp(&b.1)),
-        };
-        if let Some(hit) = hit
-            && best.is_none_or(|b| hit.1 < b.1)
-        {
-            best = Some(hit);
+}
+
+/// Where a ray meets a construction's matter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Met {
+    /// The law chunk; `None` for an unbreakable element, which stops the ray with no deposit.
+    chunk: Option<usize>,
+    distance: f32,
+    /// The matter's outward unit normal there.
+    normal: Vec3,
+}
+
+impl<'a> Blockers<'a> {
+    fn of(kind: &'a ConstructionKind, live: &'a Live, placed: bool) -> Self {
+        let holes = (live.holes.iter().enumerate())
+            .map(|(c, holes)| {
+                let centroid = kind.baked_centroid(c);
+                holes.iter().map(|hole| hole.solid(centroid)).collect()
+            })
+            .collect();
+        Self {
+            layout: &kind.layout,
+            fate: &live.state.fate,
+            holes,
+            placed,
         }
     }
-    best
+
+    /// The first matter on the ray from `origin` along unit `dir`.
+    fn first(&self, origin: Vec3, dir: Vec3) -> Option<Met> {
+        let layout = self.layout;
+        (layout.element_blocks.iter().enumerate())
+            .filter(|(_, block)| block.span(origin, dir).is_some())
+            .filter_map(|(e, block)| match layout.elements[e] {
+                None if !self.placed => None,
+                None => (block.entry_face(origin, dir)).map(|(distance, normal)| Met {
+                    chunk: None,
+                    distance,
+                    normal,
+                }),
+                Some(_) => (layout.chunks_of(e))
+                    .filter(|&c| self.fate[c] == Fate::Standing)
+                    .filter_map(|c| self.chunk(c, origin, dir))
+                    .min_by(|a, b| a.distance.total_cmp(&b.distance)),
+            })
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+    }
+
+    fn chunk(&self, c: usize, origin: Vec3, dir: Vec3) -> Option<Met> {
+        let (near, far, face) = self.layout.blocks[c].cut(origin, dir, 0.0)?;
+        let holes = &self.holes[c];
+        let (distance, normal) = if holes.is_empty() {
+            (near, face)
+        } else {
+            let left = hole::left(holes, origin, dir, (f64::from(near), f64::from(far)));
+            let enters = left.first()?.enters;
+            (enters.at as f32, enters.rim.unwrap_or(face))
+        };
+        Some(Met {
+            chunk: Some(c),
+            distance,
+            normal,
+        })
+    }
 }
 
 /// What a construction took of a tick's deposits, in its frame.
@@ -2539,7 +2588,7 @@ fn owner_geometry(
         };
     }
     let kind = &breakage.kind;
-    let shape = breakage.shape();
+    let matter = Blockers::of(kind, &breakage.live, placed);
     let (lo, hi) = kind.bounds();
     let mut field = Vec::new();
     for ray in &deposit.rays {
@@ -2554,9 +2603,12 @@ fn owner_geometry(
         }
         let turned = frame.turn(dir);
         let back = 2.0 * STOP_TOLERANCE_M;
-        if let Some((Some(c), t)) =
-            first_chunk(&kind.layout, &shape, placed, local - turned * back, turned)
-            && (t - back).abs() <= STOP_TOLERANCE_M
+        if let Some(Met {
+            chunk: Some(c),
+            distance,
+            ..
+        }) = matter.first(local - turned * back, turned)
+            && (distance - back).abs() <= STOP_TOLERANCE_M
         {
             field.push((c, local, energy, frame.turn(ray.blow)));
         }
@@ -2577,23 +2629,21 @@ fn owner_geometry(
                 let turned = frame.turn(dir);
                 bounds.span(local, turned)?;
                 walked += 1;
-                let (chunk, t) = first_chunk(&kind.layout, &shape, placed, local, turned)?;
-                let distance = t;
+                let Met {
+                    chunk,
+                    distance,
+                    normal,
+                } = matter.first(local, turned)?;
                 if distance > reach {
                     return None;
                 }
                 let surface = chunk.map(|c| {
-                    let block = &kind.layout.blocks[c];
-                    let (_, normal) = block
-                        .entry_face(local, turned)
-                        .expect("the ray's stop is where it enters the chunk");
-                    let shown = fracture::silhouette(
-                        faces.entry(c).or_insert_with(|| block.face_areas()),
-                        turned,
-                    );
+                    let areas =
+                        (faces.entry(c)).or_insert_with(|| kind.layout.blocks[c].face_areas());
+                    let shown = fracture::silhouette(areas, turned);
                     fracture::BlastSurface {
                         target: Stop::Chunk(root, c),
-                        at: (local + turned * t),
+                        at: local + turned * distance,
                         normal,
                         direction: turned,
                         distance,
@@ -2660,7 +2710,7 @@ fn cast_blast(
     let surfaces = SpatialQueryFilter::from_mask(SURFACES);
     let inside = p.spatial.point_intersections(origin, &surfaces);
     let surfaces = surfaces.with_excluded_entities(inside);
-    // A construction's colliders are its walk's ([`first_chunk`]); every other surface stops a ray.
+    // A construction's colliders are its walk's ([`Blockers`]); every other surface stops a ray.
     let meets = |collider: Entity| {
         near.binary_search(&collider).is_ok()
             || !p

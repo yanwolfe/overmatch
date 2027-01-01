@@ -12,6 +12,7 @@ use bevy::prelude::*;
 // `shot_trace::record` only evaluates its closure when tracing is armed.
 use serde_json::json;
 
+use crate::construction::hole::Bores;
 use crate::damage::{DamageConsequences, VolumeOf, hit_ancestor};
 use crate::damage_cam::recorder::{MarchRecorder, ShotRecorder, ShotRecording};
 use crate::spec::NoseShape;
@@ -807,7 +808,7 @@ fn cast_disc_segment(
             if world.parts.contains(entity) {
                 world.count(crate::cost::stages::Work::MarchArmourShapes, 1);
             }
-            let (here, collider, surfaces) = world.geometry(entity);
+            let (here, matter) = world.geometry(entity);
             // Over a sweep, its motion through the interval; at a moment, or in a standalone
             // static fixture with no interval history, its pose there.
             let poses = world
@@ -837,19 +838,20 @@ fn cast_disc_segment(
                     },
                     node,
                     entity,
-                    collider,
-                    surfaces,
+                    matter,
                     start + dir * (max * enters),
                     start + dir * (max * leaves),
                     &mut tested,
                 );
+                // Avian's cast knows no hole.
                 let (mut contact, hit) = if let Some(rest) = poses.still()
+                    && matter.bored.is_whole()
                     && !swept.as_ref().is_some_and(|(motion, _)| motion.contained)
                 {
                     if max == 0.0 {
                         continue;
                     } // A stationary point has no static entering face.
-                    let Some((distance, normal)) = collider.cast_ray(
+                    let Some((distance, normal)) = matter.collider.cast_ray(
                         rest.position,
                         rest.rotation,
                         origin + offset,
@@ -2227,6 +2229,8 @@ struct MarchScene<'w, 's> {
     rigs: Query<'w, 's, (Entity, &'static crate::tank::Rig)>,
     locals: Query<'w, 's, &'static Transform, Without<Projectile>>,
     shapes: Query<'w, 's, (&'static Collider, Option<&'static BallisticSurfaces>)>,
+    // The holes rounds and bursts cut in a construction's chunks.
+    bores: Bores<'w, 's>,
     // Avian's tree: every collider, none of them a set's part ([`ProjectileMarchWorld::near`]).
     spatial: SpatialQuery<'w, 's>,
     // Each collider's broad-phase bounds, the ones `spatial`'s AABB queries test a reached leaf
@@ -2446,17 +2450,26 @@ impl<'a, 'w, 's> ProjectileMarchWorld<'a, 'w, 's> {
         }
     }
 
-    /// A broad-query candidate's pose ([`Self::placed`]) and shape: an armour part's from its set,
+    /// A broad-query candidate's pose ([`Self::placed`]) and matter: an armour part's from its set,
     /// any other collider's own.
-    fn geometry(&self, entity: Entity) -> (motion::Pose, &Collider, Option<&BallisticSurfaces>) {
-        let (collider, surfaces) = match self.part(entity) {
-            Some(part) => (&part.shape, part.surfaces.as_ref()),
-            None => self
-                .shapes
-                .get(entity)
-                .expect("game's damage model: a broad-query candidate is a collider"),
+    fn geometry(&self, entity: Entity) -> (motion::Pose, collect::Matter<'_>) {
+        let matter = match self.part(entity) {
+            Some(part) => collect::Matter {
+                collider: &part.shape,
+                surfaces: part.surfaces.as_ref(),
+                bored: default(),
+            },
+            None => {
+                let (collider, surfaces) = (self.shapes.get(entity))
+                    .expect("game's damage model: a broad-query candidate is a collider");
+                collect::Matter {
+                    collider,
+                    surfaces,
+                    bored: self.bores.of(entity),
+                }
+            }
         };
-        (self.placed(entity), collider, surfaces)
+        (self.placed(entity), matter)
     }
 
     /// `entity`'s part in its tank's armour set; `None` for a collider outside every set.
@@ -8319,10 +8332,10 @@ pub(crate) mod march_tests {
         use avian3d::prelude::SimpleCollider;
         use bevy::ecs::system::RunSystemOnce;
         app.world_mut()
-            .run_system_once(move |scene: MarchScene, armour: armour_set::LiveArmour| {
+            .run_system_once(move |scene: MarchScene, sight: crate::aim::AimField| {
                 let world = ProjectileMarchWorld::new(&scene);
-                let (pose, collider, _) = world.geometry(volume);
-                let bounds = collider.aabb(pose.position, pose.rotation, 0.0);
+                let (pose, matter) = world.geometry(volume);
+                let bounds = (matter.collider).aabb(pose.position, pose.rotation, 0.0);
                 let centre = (bounds.min + bounds.max) * 0.5;
                 // Fixture query margin, m: start outside the convex solid and finish beyond it.
                 let margin = 1.0;
@@ -8369,13 +8382,8 @@ pub(crate) mod march_tests {
                         .any(|layer| layer.present.iter().any(|present| present.volume == volume)),
                     "field must meet occupied matter"
                 );
-                let aimed = crate::aim::aim_distance(
-                    &world.spatial,
-                    &armour,
-                    Ray3d::new(origin, Dir3::NEG_Z),
-                    length,
-                    Entity::PLACEHOLDER,
-                );
+                let aimed =
+                    sight.distance(Ray3d::new(origin, Dir3::NEG_Z), length, Entity::PLACEHOLDER);
                 assert!(aimed < length, "aim must meet occupied matter");
             })
             .unwrap();

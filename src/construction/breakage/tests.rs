@@ -218,10 +218,7 @@ fn a_construction_is_complete_at_spawn_and_keeps_its_state_through_splits() {
     let worn = app.world().get::<Breakage>(root).unwrap().live.state.pool[2];
     assert!(worn < fracture::full_pool(&structure.chunks[2]));
     let holes = app.world().get::<Breakage>(root).unwrap().live.holes[2].clone();
-    assert!(
-        !holes.is_empty(),
-        "the delivered line records a visual channel"
-    );
+    assert!(!holes.is_empty(), "the delivered line cuts a hole");
     deposit(&mut app, root, 0, 1.25);
     let (parent, piece) = app
         .world_mut()
@@ -243,7 +240,7 @@ fn a_construction_is_complete_at_spawn_and_keeps_its_state_through_splits() {
     );
     assert_eq!(
         parent_state.live.holes[2], holes,
-        "departure keeps the chunk's view state"
+        "departure keeps the chunk's holes"
     );
     deposit(&mut app, parent, 1, 1.25);
     assert!(
@@ -270,7 +267,7 @@ fn a_construction_is_complete_at_spawn_and_keeps_its_state_through_splits() {
     );
     assert_eq!(
         child_state.live.holes[2], holes,
-        "splitting keeps the chunk's view state"
+        "splitting keeps the chunk's holes"
     );
     assert_eq!(
         child_state.live.state.fate,
@@ -628,6 +625,70 @@ fn a_chunk_gone_never_blocks_as_the_intact_element() {
         "broken, the gone chunks block nothing and the standing one blocks as itself"
     );
     assert!(world.get_entity(element).is_err(), "the element is gone");
+}
+
+/// WHAT FLIES DOWN AN OPENING MEETS NOTHING: a round whose whole disc passes inside a hole goes through
+/// the wall without a contact, and one that clips the hole's edge meets the chunk; a blast's rays, a
+/// fragment's stop and the sight read the same matter. Mutants: a first contact, a field or a sight on
+/// the chunk's whole hull; a hole out of its chunk's place.
+#[test]
+fn what_flies_down_an_opening_meets_nothing() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (mut app, root) = composed(false);
+    let kind = shipped_house();
+    let (e, [c, ..]) = fixture_chunks(&kind);
+    // Fixture, m: a bore's radius and a round's.
+    let (bored, round) = (0.08, 0.044);
+    let (origin, dir, far) = through(&kind, e, c, 0.0);
+    let cut = hole::Cut {
+        from: origin + dir * 0.5,
+        to: origin + dir * far,
+        front: bored,
+        back: bored,
+        speed: 0.0,
+        burst: false,
+    };
+    {
+        let mut breakage = app.world_mut().get_mut::<Breakage>(root).unwrap();
+        breakage.live.swapped[e] = true;
+        for c in kind.layout.chunks_of(e) {
+            let hole = cut.hole(kind.baked_centroid(c)).expect("it opens");
+            breakage.live.holes[c].push(hole);
+        }
+    }
+    // Short of the far face by the round's radius: past it, another element may abut this one.
+    let far = far - round;
+    let side = dir.any_orthonormal_vector();
+    let ways = [0.0, 0.9 * (bored - round), bored].map(|off| origin + side * off);
+    {
+        let mut probe = app.world_mut().resource_mut::<MarchProbe>();
+        probe.radius = round;
+        probe.rays = ways.map(|from| (from, dir, far)).to_vec();
+    }
+    app.update();
+    app.update();
+    let reached = app.world().resource::<MarchProbe>().reached.last();
+    let [down, beside, edge] = reached.expect("the probe ran")[..] else {
+        panic!("three rays")
+    };
+    assert_eq!([down, beside], [None; 2]);
+    let edge = edge.expect("the edge is matter");
+    assert!(app.world().get::<ChunkCollider>(edge).is_some());
+
+    let wall = origin + side * 1.2 * bored;
+    let breakage = app.world().get::<Breakage>(root).unwrap();
+    let matter = Blockers::of(&kind, &breakage.live, true);
+    let blown = |from| {
+        matter
+            .first(from, *dir)
+            .map_or(f32::MAX, |met| met.distance)
+    };
+    assert!(blown(origin) > far && (blown(wall) - 0.5).abs() < 1e-3);
+    let sight = move |field: crate::aim::AimField| {
+        [origin, wall].map(|from| field.distance(Ray3d::new(from, dir), far, Entity::PLACEHOLDER))
+    };
+    let [open, shut] = app.world_mut().run_system_once(sight).unwrap();
+    assert!(open == far && (shut - 0.5).abs() < 1e-3, "{open} {shut}");
 }
 
 /// THE RECORD A REPLICA DERIVES FROM IS THE AUTHORITY'S STATE: the laws run on the authority's
@@ -1281,22 +1342,23 @@ fn a_ray_that_stops_on_a_moving_body_pushes_it_by_its_share_and_deposits_nothing
         app.update();
         // The fixture stands at the origin at unit scale, so its frame is the world.
         // Keep rays that meet the body before the fixture surface.
-        let intact = Shape::intact(&kind.layout);
+        let whole = Live::new(&kind);
+        let intact = Blockers::of(&kind, &whole, true);
         let rays: Vec<_> = body.map_or_else(Vec::new, |body| {
             rays_on(&mut app, body, origin)
                 .into_iter()
                 .filter(|&(dir, _, d, _)| {
-                    first_chunk(&kind.layout, &intact, true, origin, dir).is_none_or(|(_, t)| t > d)
+                    (intact.first(origin, dir)).is_none_or(|met| met.distance > d)
                 })
                 .collect()
         });
         let aimed = fracture::blast_directions()
             .iter()
-            .filter(|sample| first_chunk(&kind.layout, &intact, true, origin, sample.0).is_some())
+            .filter(|sample| intact.first(origin, sample.0).is_some())
             .count();
         let shadowed = rays
             .iter()
-            .filter(|ray| first_chunk(&kind.layout, &intact, true, origin, ray.0).is_some())
+            .filter(|ray| intact.first(origin, ray.0).is_some())
             .count();
         let expected: Vec3 = rays
             .iter()
@@ -2771,16 +2833,18 @@ fn an_unbreakable_element_blocks_only_its_placed_construction() {
     let block = &layout.element_blocks[e];
     let centre = block.points.iter().copied().sum::<Vec3>() / block.points.len() as f32;
     let origin = centre + Vec3::Y * 100.0;
-    let mut shape = Shape::intact(&layout);
-    shape.fate.fill(Fate::Dust);
-    assert!(matches!(
-        first_chunk(&layout, &shape, true, origin, Vec3::NEG_Y),
-        Some((None, _))
-    ));
-    assert_eq!(
-        first_chunk(&layout, &shape, false, origin, Vec3::NEG_Y),
-        None
-    );
+    let fate = vec![Fate::Dust; layout.blocks.len()];
+    let met = |placed| {
+        let matter = Blockers {
+            layout: &layout,
+            fate: &fate,
+            holes: vec![Vec::new(); fate.len()],
+            placed,
+        };
+        matter.first(origin, Vec3::NEG_Y)
+    };
+    assert!(met(true).is_some_and(|met| met.chunk.is_none()));
+    assert_eq!(met(false), None);
 }
 
 /// A moving group's field blows reach its body only where their chunk still stands after the
