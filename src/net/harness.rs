@@ -717,19 +717,13 @@ pub(crate) struct RunUp<'w> {
 
 impl RunUp<'_> {
     /// How far a hull runs from `origin` along flat unit `heading` before it can touch a construction or
-    /// a pond, m: to the first footprint, grown by the lineup's contact radius. Infinite where the line
+    /// a pond, m: to the first outline, grown by the lineup's contact radius. Infinite where the line
     /// meets none.
     fn metres(&self, origin: Vec3, heading: Vec3) -> f32 {
         let radius = self.lineup.contact_radius();
         let way = Dir2::new(heading.xz()).expect("a line's heading is flat and of unit length");
-        let line = bevy::shape::RayCast2d::new(origin.xz(), way, f32::INFINITY);
         (self.standing.0.iter())
-            .filter_map(|footprint| {
-                line.aabb_intersection_at(&bevy::shape::Aabb2d::new(
-                    footprint.center(),
-                    footprint.half_size() + radius,
-                ))
-            })
+            .filter_map(|footprint| footprint.met(origin.xz(), way, radius))
             .fold(f32::INFINITY, f32::min)
     }
 }
@@ -2238,33 +2232,48 @@ mod tests {
         }
     }
 
-    /// THE RUN-UP ENDS WHERE A HULL CAN FIRST TOUCH A CONSTRUCTION: at the nearest footprint its line
+    /// THE RUN-UP ENDS WHERE A HULL CAN FIRST TOUCH A CONSTRUCTION: at the nearest outline its line
     /// meets, a contact radius short of it; one beside the line or behind the hull ends nothing. A mutant
-    /// that takes the last footprint or counts one behind the hull holds the line into the contact or not
-    /// at all.
+    /// that takes the last outline or counts one behind the hull holds the line into the contact or not
+    /// at all; one that takes a turned house's box along the world's axes, or turns it the wrong way, ends
+    /// a drive along a street that runs askew at the first house beside it.
     #[test]
     fn the_run_up_ends_a_contact_radius_short_of_the_first_construction_on_the_line() {
         use bevy::ecs::system::RunSystemOnce;
-        use bevy::prelude::{Rect, World};
+        use bevy::prelude::{Transform, World};
         let lineup = Lineup::of_every_shipped_kind();
         let radius = lineup.contact_radius();
-        // Fixture: a house 4 m wide and 10 m long along the line.
-        let house = |x: f32, z: f32| Rect::from_center_size(Vec2::new(x, z), Vec2::new(4.0, 10.0));
+        // Fixture: a house 4 m wide, 10 m long and 3 m high, and a street 30 degrees off the axes.
+        let house = |at: Vec3, yaw: f32| {
+            Transform::from_translation(at + Vec3::Y * 1.5)
+                .with_rotation(Quat::from_rotation_y(yaw))
+                .with_scale(Vec3::new(4.0, 3.0, 10.0))
+        };
+        let on_z = |x: f32, z: f32| house(Vec3::new(x, 0.0, z), 0.0);
+        let askew = Quat::from_rotation_y(30f32.to_radians());
+        let street = |x: f32, z: f32, yaw: f32| {
+            house(askew * Vec3::new(x, 0.0, z), (30.0 + yaw).to_radians())
+        };
+        let [north, along] = [Vec3::NEG_Z, askew * Vec3::NEG_Z];
         let mut world = World::new();
         world.insert_resource(lineup);
-        for (standing, expected) in [
-            (vec![], f32::INFINITY),
-            (vec![house(0.0, -60.0)], 60.0 - 5.0 - radius),
+        for (standing, heading, expected) in [
+            (vec![], north, f32::INFINITY),
+            (vec![on_z(0.0, -60.0)], north, 60.0 - 5.0 - radius),
             (
-                vec![house(0.0, -90.0), house(0.0, -60.0)],
+                vec![on_z(0.0, -90.0), on_z(0.0, -60.0)],
+                north,
                 60.0 - 5.0 - radius,
             ),
-            (vec![house(2.5 + radius, -60.0)], f32::INFINITY),
-            (vec![house(0.0, 60.0)], f32::INFINITY),
+            (vec![on_z(2.5 + radius, -60.0)], north, f32::INFINITY),
+            (vec![on_z(0.0, 60.0)], north, f32::INFINITY),
+            (vec![street(2.5 + radius, -60.0, 0.0)], along, f32::INFINITY),
+            (vec![street(0.0, -60.0, 0.0)], along, 60.0 - 5.0 - radius),
+            (vec![street(0.0, -60.0, 90.0)], along, 60.0 - 2.0 - radius),
         ] {
-            world.insert_resource(crate::world::SpawnObstacles(standing.clone()));
+            world.insert_resource(crate::world::SpawnObstacles::standing(&standing, None));
             let metres = world
-                .run_system_once(|run_up: super::RunUp| run_up.metres(Vec3::ZERO, Vec3::NEG_Z))
+                .run_system_once(move |run_up: super::RunUp| run_up.metres(Vec3::ZERO, heading))
                 .unwrap();
             assert!(
                 metres == expected || (metres - expected).abs() < 1e-3,

@@ -82,13 +82,53 @@ pub struct TerrainMap {
     pub blocks: Vec<Transform>,
 }
 
-/// What stands on the map, as the ground spawn avoidance keeps a new tank off (`net::server`): the
-/// footprint of each terrain block and each construction (`crate::construction::footprint`) that
-/// stands on it, and the water of its ponds (`crate::ponds::footprints`). [`spawn_environment`] makes
-/// them as it builds the map, and nothing changes them after: a construction that comes down keeps its ground, and the next Battle stands it up there
-/// again.
+/// A rectangle of ground in world XZ, turned about its middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footprint {
+    middle: Vec2,
+    half: Vec2,
+    /// From the world's axes onto the rectangle's own.
+    turn: Rot2,
+}
+
+impl Footprint {
+    /// The box along the world's axes that holds it.
+    pub(crate) fn bounds(&self) -> Rect {
+        let (sin, cos) = (self.turn.sin.abs(), self.turn.cos.abs());
+        let half = Vec2::new(
+            cos * self.half.x + sin * self.half.y,
+            sin * self.half.x + cos * self.half.y,
+        );
+        Rect::from_center_half_size(self.middle, half)
+    }
+
+    /// How far from `from` along `way` lies its outline grown by `margin` on every side, m; `None`
+    /// where the line misses it or has it behind.
+    pub(crate) fn met(&self, from: Vec2, way: Dir2, margin: f32) -> Option<f32> {
+        let from = self.turn * (from - self.middle);
+        bevy::shape::RayCast2d::new(from, self.turn * way, f32::INFINITY)
+            .aabb_intersection_at(&bevy::shape::Aabb2d::new(Vec2::ZERO, self.half + margin))
+    }
+}
+
+impl From<Rect> for Footprint {
+    fn from(rect: Rect) -> Self {
+        Self {
+            middle: rect.center(),
+            half: rect.half_size(),
+            turn: Rot2::IDENTITY,
+        }
+    }
+}
+
+/// What stands on the map: the footprint of each terrain block and each construction
+/// (`crate::construction::footprint`) that stands on it, and the water of its ponds
+/// (`crate::ponds::footprints`). Spawn avoidance (`net::server`) keeps a new tank off them, and a
+/// scripted hull's run-up ends at them (`net::harness`). [`spawn_environment`] makes them as it
+/// builds the map, and nothing changes them after: a construction that comes down keeps its ground,
+/// and the next Battle stands it up there again.
 #[derive(Resource, Default)]
-pub struct SpawnObstacles(pub Vec<Rect>);
+pub struct SpawnObstacles(pub Vec<Footprint>);
 
 impl SpawnObstacles {
     /// Those of `blocks`, in the [`TerrainMap`] encoding, that stand on the ground of `height`, y = 0
@@ -117,18 +157,24 @@ impl SpawnObstacles {
 ///
 /// The footprint is the [`crate::track::oracle::TerrainBlock`] encoding the analytic track field is
 /// built from (`track::terrain::build_track_field`) — the unit cube posed by the Transform — taken
-/// as its world AABB: exact for an axis-aligned block, conservative for a yawed one.
+/// as its box along its own heading: exact for an upright block, conservative for a tilted one.
 pub(crate) fn block_footprint(
     block: &Transform,
     height: Option<&crate::terrain_grid::HeightGrid>,
-) -> Option<Rect> {
+) -> Option<Footprint> {
+    let (yaw, ..) = block.rotation.to_euler(EulerRot::YXZ);
+    let tilt = Quat::from_rotation_y(-yaw) * block.rotation;
     let (min, max) =
-        crate::track::oracle::TerrainBlock::new(block.translation, block.rotation, block.scale)
-            .world_aabb();
+        crate::track::oracle::TerrainBlock::new(Vec3::ZERO, tilt, block.scale).world_aabb();
     let ground = height.map_or(0.0, |grid| {
         grid.height_at(block.translation.x, block.translation.z)
     });
-    (max.y > ground).then(|| Rect::from_corners(Vec2::new(min.x, min.z), Vec2::new(max.x, max.z)))
+    let turn = Rot2::radians(yaw);
+    (block.translation.y + max.y > ground).then(|| Footprint {
+        middle: block.translation.xz() + turn.inverse() * min.midpoint(max).xz(),
+        half: (max - min).xz() / 2.0,
+        turn,
+    })
 }
 
 /// Side length of the (square) ground plane, in metres — the flat fixture world's extent
@@ -490,7 +536,11 @@ pub(crate) fn spawn_environment(
         }
         let mut standing = SpawnObstacles::standing(blocks.iter().chain(&obstacles), Some(&grid));
         if (ground_field.as_deref()).is_some_and(crate::ground_field::GroundField::is_the_maps) {
-            standing.0.extend(crate::ponds::footprints(&grid));
+            (standing.0).extend(
+                crate::ponds::footprints(&grid)
+                    .into_iter()
+                    .map(Footprint::from),
+            );
         }
         commands.insert_resource(standing);
         commands.insert_resource(TerrainMap {
@@ -805,7 +855,7 @@ mod tests {
         for instance in instances {
             let at = instance.pose.xz();
             assert!(
-                obstacles.iter().any(|footprint| footprint.contains(at)),
+                (obstacles.iter()).any(|footprint| footprint.bounds().contains(at)),
                 "{} stands at {at}",
                 instance.id
             );
@@ -821,7 +871,7 @@ mod tests {
         assert!(
             obstacles
                 .iter()
-                .all(|footprint| footprint.size().max_element() < GROUND_SIZE),
+                .all(|footprint| footprint.bounds().size().max_element() < GROUND_SIZE),
             "the slab is the ground itself"
         );
     }

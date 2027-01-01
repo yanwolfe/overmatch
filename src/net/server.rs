@@ -37,7 +37,7 @@ use crate::state::{GameplaySet, SimPhase};
 // drift apart. Spawn points here are HORIZONTAL (XZ) — Y is sampled at the moment of spawn, under
 // the tank's own stance.
 use crate::terrain_grid::{HeightGrid, spawn_pos};
-use crate::world::SpawnObstacles;
+use crate::world::{Footprint, SpawnObstacles};
 use crate::{CombatantId, CombatantLife, SimPlugin};
 
 const PORT: u16 = 5888;
@@ -539,10 +539,10 @@ fn admit_spawns(
 }
 
 /// Whether a standing thing's `footprint` ([`SpawnObstacles`]) denies `candidate` to a tank of
-/// contact `radius`. The boundary is OPEN, exactly like the tank test (touching at the required
-/// clearance is free).
-fn footprint_denies(footprint: Rect, candidate: Vec2, radius: f32) -> bool {
-    let denied = footprint.inflate(radius);
+/// contact `radius`: by its box along the world's axes, more than its outline where it is turned.
+/// The boundary is OPEN, exactly like the tank test (touching at the required clearance is free).
+fn footprint_denies(footprint: Footprint, candidate: Vec2, radius: f32) -> bool {
+    let denied = footprint.bounds().inflate(radius);
     candidate.cmpgt(denied.min).all() && candidate.cmplt(denied.max).all()
 }
 
@@ -569,7 +569,7 @@ fn ring_cells(ring: i32) -> impl Iterator<Item = IVec2> {
 struct FreeGround<'a> {
     area: &'a PlayArea,
     /// [`SpawnObstacles`].
-    standing: &'a [Rect],
+    standing: &'a [Footprint],
     /// Each body's point and contact radius: every tank, in action or out of it, a turret off its
     /// tank, and each place this pass has handed out ([`Self::take`]).
     bodies: Vec<(Vec2, f32)>,
@@ -577,7 +577,7 @@ struct FreeGround<'a> {
 
 impl<'a> FreeGround<'a> {
     /// The map with no body on it.
-    fn bare(area: &'a PlayArea, standing: &'a [Rect]) -> Self {
+    fn bare(area: &'a PlayArea, standing: &'a [Footprint]) -> Self {
         Self {
             area,
             standing,
