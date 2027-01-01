@@ -1,0 +1,31 @@
+// Written by scripts/prop/greens.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Limbs(
+        bark: "trees/fruit/bark",
+        bark_foot_srgb: ((0.68, 0.66, 0.62), Taste("a hedge's bark at the ground, wet and old")),
+        bark_top_srgb: ((0.71, 0.69, 0.65), Taste("a hedge's bark at the top of the wood")),
+        near: {
+            "branch 1": Hung((0.0, 0.0, 0.0)),
+            "branch 2": Hung((0.0, 0.0, 0.0)),
+            "branch 3": Hung((0.0, 0.0, 0.0)),
+            "branch 4": Hung((0.0, 0.0, 0.0)),
+            "branch 5": Hung((0.0, 0.0, 0.0)),
+            "branch 6": Hung((0.0, 0.0, 0.0)),
+            "branch 7": Hung((0.0, 0.0, 0.0)),
+            "branch 8": Hung((0.0, 0.0, 0.0)),
+            "branch 9": Hung((0.0, 0.0, 0.0)),
+            "branch 10": Hung((0.0, 0.0, 0.0)),
+            "branch 11": Hung((0.0, 0.0, 0.0)),
+            "branch 12": Hung((0.0, 0.0, 0.0)),
+            "branch 13": Hung((0.0, 0.0, 0.0)),
+            "branch 14": Hung((0.0, 0.0, 0.0)),
+            "branch 15": Hung((0.0, 0.0, 0.0)),
+            "branch 16": Hung((0.0, 0.0, 0.0)),
+        },
+        twigs: Some((
+            picture: "trees/fruit/twigs",
+            srgb: ((0.3, 0.27, 0.235), Taste("bare thorn and lilac in March")),
+        )),
+    ),
+)

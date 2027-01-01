@@ -1,0 +1,37 @@
+// Written by scripts/prop/greens.py, with this prop's dressing. Change that script and run it again.
+Construction(
+    id: "brush_1",
+    foundation_y_m: -0.2,
+    foundation_attachment: "resting",
+    pieces: [
+        (
+            name: "heap",
+            part: "heap",
+            component: "heap",
+            material: "Wood",
+            surface_frame: Grain((0.0, 0.0, 1.0)),
+            run: (0.0, 1.0),
+            corners: [
+                (-0.25, -0.2, 1.2),
+                (0.25, -0.2, 1.2),
+                (0.25, -0.2, -1.2),
+                (-0.25, -0.2, -1.2),
+                (-0.225, 0.12, 1.08),
+                (0.225, 0.12, 1.08),
+                (0.225, 0.12, -1.08),
+                (-0.225, 0.12, -1.08),
+            ],
+            faces: [
+                [3, 2, 1, 0],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ],
+            pattern: Lengths((pitch_m: (3.0, Resolution("a heap of brush is one lump: it is crushed, never cut")), wander: (0.0, Resolution("the lowest length ends clear of the ground")))),
+        ),
+    ],
+    joins: [
+    ],
+)

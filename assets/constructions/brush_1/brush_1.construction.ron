@@ -1,0 +1,26 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/brush_1.pieces.ron`.
+// Do not edit: change the spec or the bake and bake again.
+ConstructionAsset(
+    id: "brush_1",
+    format: 10,
+    foundation_y_m: -0.2,
+    materials: [
+        "Wood",
+    ],
+    attachments: [
+        "resting",
+    ],
+    components: [
+        "heap",
+    ],
+    elements: [
+        Element(name: "heap", part: "heap", component: 0, material: 0, surface_frame: Grain((0.0, 0.0, 1.0)), hull: [(-0.25, -0.2, 1.2), (0.25, -0.2, 1.2), (0.25, -0.2, -1.2), (-0.25, -0.2, -1.2), (-0.225, 0.12, 1.08), (0.225, 0.12, 1.08), (0.225, 0.12, -1.08), (-0.225, 0.12, -1.08)], run: (0.0, 1.0), chunks: (0, 1)),
+    ],
+    chunks: [
+        Chunk(element: 0, material: 0, hull: [(-0.25, -0.2, 1.2), (0.25, -0.2, 1.2), (0.25, -0.2, -1.2), (-0.25, -0.2, -1.2), (-0.225, 0.12, 1.08), (0.225, 0.12, 1.08), (0.225, 0.12, -1.08), (-0.225, 0.12, -1.08)], volume_m3: 0.34688, centroid: (0.0, -0.045609, 0.0), mass_kg: 155.40224),
+    ],
+    joints: [],
+    anchors: [
+        Anchor(chunk: 0, attachment: 0, area_m2: 1.2, centroid: (0.0, -0.2, 0.0)),
+    ],
+)

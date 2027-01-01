@@ -301,6 +301,8 @@ class Look(NamedTuple):
     pack: str
     foot_srgb: tuple
     top_srgb: tuple
+    #: Of a prop with kites: their twig picture, a path as well, and its tint.
+    twigs: tuple | None = None
 
 
 class Surface(NamedTuple):
@@ -330,6 +332,8 @@ class Prop(NamedTuple):
     far: list
     #: Where wires hang: each place, and the point of a solid that what holds the wire there is fixed in.
     wires: tuple = ()
+    #: Its twigs, `shapes.Kite`s, over every shape.
+    kites: tuple = ()
 
     def patches(self):
         """Those of every shape."""
@@ -549,7 +553,7 @@ def drawn_file(prop):
             for name, patch in keyed(patches).items()
         }
 
-    return shapes.write(shape(prop.near), [shape(far) for far in prop.far])
+    return shapes.write(shape(prop.near), [shape(far) for far in prop.far], prop.kites)
 
 
 def dressing_text(prop, script):
@@ -581,12 +585,20 @@ def dressing_text(prop, script):
                 for name, p in near.items()
             ),
             "        },",
-            "        twigs: None,",
+            *twig_lines(look.twigs),
             "    ),",
             ")",
             "",
         ]
     )
+
+
+def twig_lines(twigs):
+    if not twigs:
+        return ["        twigs: None,"]
+    picture, (value, label, reason) = twigs
+    tint = labelled(point(value), label, reason)
+    return ["        twigs: Some((", f'            picture: "{picture}",', f"            srgb: {tint},", "        )),"]
 
 
 def laid_lines(prop, near):
