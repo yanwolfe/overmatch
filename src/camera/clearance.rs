@@ -7,7 +7,7 @@
 //!
 //! Two laws place it, and neither asks what a thing is:
 //!
-//! * SIGHT: it stands no farther back than from where the player sees the tank ([`seen_from`]), and
+//! * SIGHT: it stands no farther back than from where the player sees the tank ([`in_sight`]), and
 //!   follows that place in quickly and out slowly ([`Room`]).
 //! * ROOM: its ball touches nothing solid ([`Room::stand`]). What counts is where it stands, not what
 //!   it passes on its way there. The ground and the map's edge have no far side, so it follows them at
@@ -15,8 +15,9 @@
 //!
 //! Neither writes the wheel's distance, which stays the farthest the camera stands.
 //!
-//! A frame casts [`SAMPLES`] rays, sweeps the ball along the line twice and lays it against what stands at
-//! either end, all in the terrain layer. The loose pieces, as they are drawn, and the tanks are hulls
+//! A frame casts [`SAMPLES`] rays, and as many again for each place nearer by that it has to look from,
+//! sweeps the ball along the line twice and lays it against what stands at either end, all in the terrain
+//! layer. The loose pieces, as they are drawn, and the tanks are hulls
 //! tested here, since a net client has no colliders of theirs in that layer.
 
 use avian3d::prelude::{Collider, SpatialQuery, SpatialQueryFilter};
@@ -147,23 +148,29 @@ impl Surroundings<'_, '_> {
                 push_box(&mut self.hulls, kind, at);
             }
         }
-        let seen = seen_from(picture(own_kind, own_at, line).map(|place| {
-            let (toward, length) = Dir3::new_and_length(eye - place).ok()?;
-            let solid = (self.spatial).cast_ray(place, toward, length, true, &terrain);
-            let loose = (self.hulls).stretches(place, *toward, length, 0.0);
-            (solid.map(|hit| hit.distance).into_iter())
-                .chain(loose.map(|[near, _]| near.max(0.0)))
-                .reduce(f32::min)
-                .map(|met| line.behind(place + toward * met))
-        }));
+        let start = line.at(-PIVOT_AHEAD);
+        let touched = |hulls: &HullField, solids: &mut Vec<[f32; 2]>| {
+            let met = hulls.stretches(start, *line.back, whole, line.ball);
+            solids.extend(met.map(|stretch| stretch.map(|at| at - PIVOT_AHEAD)));
+        };
+        touched(&self.hulls, &mut solids);
+        let places = picture(own_kind, own_at, line);
+        let seen = in_sight(ground, &solids, |at| {
+            hidden(places.map(|place| {
+                let (toward, length) = Dir3::new_and_length(line.at(at) - place).ok()?;
+                let solid = (self.spatial).cast_ray(place, toward, length, true, &terrain);
+                let loose = (self.hulls).stretches(place, *toward, length, 0.0);
+                (solid.map(|hit| hit.distance).into_iter())
+                    .chain(loose.map(|[near, _]| near.max(0.0)))
+                    .reduce(f32::min)
+                    .map(|met| line.behind(place + toward * met))
+            }))
+        });
 
         // The own tank hides nothing of itself, but the camera may not stand in it.
+        self.hulls.clear();
         push_box(&mut self.hulls, own_kind, own_at);
-        let start = line.at(-PIVOT_AHEAD);
-        solids.extend(
-            (self.hulls.stretches(start, *line.back, whole, line.ball))
-                .map(|stretch| stretch.map(|at| at - PIVOT_AHEAD)),
-        );
+        touched(&self.hulls, &mut solids);
         Met {
             seen,
             ground,
@@ -228,13 +235,33 @@ fn spread(values: impl Iterator<Item = f32>) -> [f32; 2] {
     )
 }
 
-/// How far behind the pivot the camera sees all but [`HIDDEN`] of the samples, each `cut` off from it at
-/// the nearest thing in between, or `None` for one that is free. Never less than nothing: from the
-/// pivot itself the camera looks past whatever stands behind it.
-fn seen_from(cut: [Option<f32>; SAMPLES]) -> f32 {
-    let mut cut = cut.map(|cut| cut.unwrap_or(ORBIT_FAR));
+/// From a place that more than [`HIDDEN`] of the samples are hidden from, how far behind the pivot the
+/// way to them is free again, as what has `cut` each off tells, or `None` for a sample in sight. Never
+/// less than nothing: from the pivot itself the camera looks past whatever stands behind it.
+fn hidden(cut: [Option<f32>; SAMPLES]) -> Option<f32> {
+    let mut cut = cut.map(|cut| cut.unwrap_or(f32::INFINITY));
     cut.sort_unstable_by(f32::total_cmp);
-    cut[HIDDEN].clamp(0.0, ORBIT_FAR)
+    (cut[HIDDEN] < f32::INFINITY).then_some(cut[HIDDEN].max(0.0))
+}
+
+/// How far behind the pivot, up to the `ground`, the player sees the tank from, by what is [`hidden`] from
+/// a place. What lies across the line tells at once how far to come in. A roof along it does not, since
+/// the ways from the tank to a far place meet it farther back than the line does: so each nearer place is
+/// looked from too, and where the tank is hidden there, the next of the `solids` on the line is passed.
+fn in_sight(ground: f32, solids: &[[f32; 2]], hidden: impl Fn(f32) -> Option<f32>) -> f32 {
+    let Some(mut seen) = hidden(ground) else {
+        return ORBIT_FAR;
+    };
+    while seen > 0.0
+        && let Some(cut) = hidden(seen)
+    {
+        let nearer = (solids.iter().map(|[near, _]| *near)).filter(|near| *near < seen);
+        let Some(near) = nearer.reduce(f32::max) else {
+            return cut.min(seen);
+        };
+        seen = cut.min(near).max(0.0);
+    }
+    seen
 }
 
 /// The sides of a solid stretch, by their index in it.
@@ -877,6 +904,51 @@ mod tests {
             }
         }
         assert!(alike > 20, "the ground holds {alike} views");
+    }
+
+    /// Under a roof the camera stays under it, though the far end of its line lies over it and the ways from
+    /// there to the tank meet the roof farther back than the line does.
+    /// Mutant: the place those ways tell of taken without a look from there.
+    #[test]
+    fn the_camera_stays_under_the_roof_that_the_tank_is_under() {
+        // Fixture: a hall 16 m long with a hole as of a tank in either end, at 4 m/s.
+        const SPEED: f32 = 4.0;
+        const LENGTH: f32 = 16.0;
+        let [low, high] = crate::kind::fixture().body().bounds();
+        let mut bed = Bed::new(0.0, -8.0);
+        let roof = bed.line(Vec3::ZERO).pivot.y + 0.35;
+        let middle = -LENGTH / 2.0;
+        bed.stand(
+            Vec3::new(0.0, roof + 0.05, middle),
+            Vec3::new(9.0, 0.1, LENGTH),
+        );
+        for x in [-4.5, 4.5] {
+            bed.stand(
+                Vec3::new(x, roof / 2.0, middle),
+                Vec3::new(0.3, roof, LENGTH),
+            );
+        }
+        for z in [0.0, -LENGTH] {
+            for x in [low.x - 1.6, high.x + 1.6] {
+                bed.stand(Vec3::new(x, roof / 2.0, z), Vec3::new(2.8, roof, 0.3));
+            }
+            let foot = high.y + 0.1;
+            bed.stand(
+                Vec3::new(0.0, (foot + roof) / 2.0, z),
+                Vec3::new(high.x - low.x + 0.4, roof - foot, 0.3),
+            );
+        }
+        let mut z = 8.0;
+        while z > 3.0 - LENGTH {
+            let (behind, eye) = bed.frame(Vec3::Z * z);
+            // From when the tank is in it.
+            assert!(
+                z > -5.0 || eye.y < roof,
+                "at {z}: {behind} m behind, {} m over the roof",
+                eye.y - roof
+            );
+            z -= SPEED * FRAME;
+        }
     }
 
     /// From room to room of a house the camera only comes closer, and it goes back once, behind the
