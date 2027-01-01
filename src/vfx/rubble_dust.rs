@@ -22,6 +22,8 @@ use crate::substances::SurfaceFeedback;
 pub(crate) struct RubbleDust {
     /// World, m.
     pub(crate) at: Vec3,
+    /// What it is blown out at, m/s; zero hangs where it is.
+    pub(crate) blown: Vec3,
     /// Solid volume, m³.
     pub(crate) volume_m3: f32,
     /// The surface feedback of what it was, whose powder it shows.
@@ -31,9 +33,10 @@ pub(crate) struct RubbleDust {
 /// Resolution: how many puffs live at once, which bounds overdraw.
 pub(super) const RUBBLE_DUST_CAP: usize = 16;
 
-/// Resolution: dust raised within this of a haze's first part is of it, m: under a puff's width, so
-/// that a puff stands where its matter does.
-const GATHER_M: f32 = 1.0;
+/// Resolution: how wide a place is, m: dust raised within this of a haze's first part is of it, and one
+/// puff at a time stands there. Under a belt's width, so that what each of its edges blows out is seen
+/// beside it, and not halfway, under the sole.
+const GATHER_M: f32 = 0.4;
 
 /// The puffs, in a ring of their own so that a volley's effects cannot evict them, and the dust that
 /// waits to be one.
@@ -60,8 +63,9 @@ struct Haze {
     /// Where its first part was raised.
     place: Vec3,
     volume_m3: f32,
-    /// The sum of each part's place by its volume.
+    /// The sums of each part's place, and of what it is blown out at, by its volume.
     moment: Vec3,
+    blown: Vec3,
     /// The first part's: one building's masonry.
     feedback: SurfaceFeedback,
     /// When the last part was raised, s.
@@ -100,12 +104,14 @@ fn raise(
             Some(haze) => {
                 haze.volume_m3 += dust.volume_m3;
                 haze.moment += moment;
+                haze.blown += dust.blown * dust.volume_m3;
                 haze.raised_s = now;
             }
             None => hazes.push(Haze {
                 place: dust.at,
                 volume_m3: dust.volume_m3,
                 moment,
+                blown: dust.blown * dust.volume_m3,
                 feedback: dust.feedback,
                 raised_s: now,
             }),
@@ -116,8 +122,7 @@ fn raise(
     let mut room = puffs.room(|puff| alive.contains(puff));
     hazes.retain(|haze| {
         let volume = haze.volume_m3 * look.cloud_per_matter;
-        // No nearer than the widest puff is wide.
-        let taken = (shown.iter()).any(|(_, up)| up.distance(haze.place) < 2.0 * look.radius_m.1);
+        let taken = (shown.iter()).any(|(_, up)| up.distance(haze.place) < GATHER_M);
         if volume < cloud(look.radius_m.0) || taken || room == 0 {
             // What has waited out the longest puff has settled.
             return now - haze.raised_s < look.lifetime_s.1;
@@ -127,6 +132,7 @@ fn raise(
         let mut material = assets.dust_material(assets.powder_lut(haze.feedback));
         material.params.fade.w = look.alpha;
         let start_size = 2.0 * radius * look.birth_scale;
+        let blown = haze.blown / haze.volume_m3;
         let puff = spawn_billboard(
             &mut commands,
             &mut materials,
@@ -135,9 +141,11 @@ fn raise(
             BillboardSpec {
                 material,
                 lifetime: rng.range(look.lifetime_s.0, look.lifetime_s.1),
-                // The middle of its matter, clear of the face it lies on, which would cut it.
-                origin: haze.moment / haze.volume_m3 + Vec3::Y * (start_size * 0.5),
-                drift: Vec3::Y * look.rise_mps,
+                // The middle of its matter, clear of the faces it lies on and comes from, which would
+                // cut it.
+                origin: haze.moment / haze.volume_m3
+                    + (Vec3::Y + blown.normalize_or_zero()) * (start_size * 0.5),
+                drift: blown + Vec3::Y * look.rise_mps,
                 frames: POWDER_CELLS,
                 flipbook: powder_flipbook(&mut rng, impact().dust_frame_rate),
                 start_size,
@@ -191,6 +199,7 @@ mod tests {
                 for (crumb, y) in [0.95, 1.05, 0.95, 1.05].into_iter().enumerate() {
                     app.world_mut().write_message(RubbleDust {
                         at: Vec3::new(x as f32 + 0.1 * crumb as f32, y, 0.0) * GATHER_M,
+                        blown: Vec3::ZERO,
                         volume_m3: 1.0,
                         feedback: SurfaceFeedback::fixture(),
                     });
