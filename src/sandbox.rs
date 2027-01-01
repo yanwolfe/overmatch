@@ -10,8 +10,8 @@
 //!   single-player (`damage_cam::recorder`, `delivery::offline_plugin`). The game's x-ray draws it:
 //!   its subject here is the target ([`XRaySubject::Struck`]), its records the free shooter's of
 //!   hits on the target's current life, its parts as the target's live HP has them. Each record
-//!   replays once on the x-ray's clock to its hold beat and holds until the next shot; X toggles it,
-//!   on from the start. The pen cam corner stays closed by its own setting ([`PenCamCorner::Off`]).
+//!   replays once on the x-ray's clock to its hold beat and holds until the next shot; the panel shows
+//!   and hides it, shown from the start. The pen cam corner stays closed by its own setting ([`PenCamCorner::Off`]).
 //! * **The rebuild.** A knocked-out target stands until R (or the panel's Rebuild) rebuilds it
 //!   ([`TargetRebuild::rebuild`]).
 //! * **The rest is gizmos.** A shot that met no tank — a plate, the ground — draws its path, its
@@ -51,7 +51,7 @@ use crate::ballistics::{
 use crate::battle_mode::Lineup;
 use crate::command::Bindings;
 use crate::damage::{self, CookedOff, Dead, KnockoutHit, LaunchedTurret, TankKnockedOut, VolumeOf};
-use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRaySubject};
+use crate::damage_cam::pen_cam::game::{PenCamSet, XRaySubject};
 use crate::kind::livery::TurretNumber;
 use crate::kind::{Kind, Kinds};
 use crate::settings::{PenCamCorner, Settings};
@@ -294,11 +294,11 @@ pub fn plugin(app: &mut App) {
         // The target's own model makes way for the damage model the x-ray shows.
         crate::sight::body_plugin,
     ))
-    // The x-ray's subject is the target, on from the start unless a capture asks otherwise; the
+    // The x-ray's subject is the target, shown from the start unless a capture asks otherwise; the
     // corner never opens (module doc).
-    .insert_resource(XRaySubject::Struck(RANGE_TARGET))
-    .insert_resource(XRay {
-        on: crate::dev_capture::plan().is_none_or(|plan| plan.scene.xray),
+    .insert_resource(XRaySubject::Struck {
+        combatant: RANGE_TARGET,
+        shown: crate::dev_capture::plan().is_none_or(|plan| plan.scene.xray),
     })
     .insert_resource(Settings {
         pen_cam_corner: PenCamCorner::Off,
@@ -309,7 +309,7 @@ pub fn plugin(app: &mut App) {
     // mounts no `shooting::plugin`: the target's own gun is a passive test article, never armed.
     .init_resource::<crate::WeaponClock>()
     .add_systems(FixedLast, crate::shooting::advance_weapon_clock)
-    // The game's keys for the round selector and the x-ray.
+    // The game's keys, for the round selector.
     .init_resource::<Bindings>()
     .init_resource::<TargetLife>()
     // Keep spent shells frozen in place (with their tracer + marks) for inspection.
@@ -1092,7 +1092,6 @@ fn spawn_hud(mut commands: Commands, fonts: Res<crate::ui_font::UiFonts>) {
             "WASD / Shift / Ctrl  fly\n\
              LMB  fire\n\
              1-9  round\n\
-             X  x-ray\n\
              F2  armour overlay\n\
              C  clear\n\
              R  rebuild\n\

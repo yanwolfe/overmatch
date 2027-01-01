@@ -1034,12 +1034,8 @@ pub fn run_offline() -> AppExit {
     // ride the input bridge to a live server. See `command::offline_auto_fire_plugin`.
     app.add_plugins(command::offline_auto_fire_plugin);
     // The same boundary: the parked target firing at the player (`OVERMATCH_TARGET=fires` or
-    // `kills`) and the scripted x-ray preference (`OVERMATCH_XRAY`), for captures of the player's
-    // own tank struck.
-    app.add_plugins((
-        tank::scenario::offline_target_fires_plugin,
-        damage_cam::pen_cam::game::scripted_xray_plugin,
-    ));
+    // `kills`), for captures of the player's own tank struck.
+    app.add_plugins(tank::scenario::offline_target_fires_plugin);
     // The same boundary: the battle scene's driver (`OVERMATCH_BATTLE`) writes every tank's
     // command, the controlled tank's included.
     app.add_plugins(tank::battle::offline_plugin);

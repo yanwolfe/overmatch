@@ -1,6 +1,6 @@
 //! The x-ray: a tank on the battlefield drawn as its damage model, the latest shot that struck it drawn
-//! over it, its key ([`XRay`], X) a preference kept across lives. The game's damage model, game
-//! state only. Its own presentation beside the corner slot: no corner, no stage copy, no exhibit.
+//! over it, for as long as the player holds its key ([`Bindings::xray`], X). The game's damage model,
+//! game state only. Its own presentation beside the corner slot: no corner, no stage copy, no exhibit.
 //!
 //! The tank is the tank viewer's to draw ([`DrawnAsMet`]), each component as it stands at the moment
 //! ([`animate`]); in place of its own model, whose shadow stays (`crate::sight`). The record's
@@ -11,13 +11,14 @@
 //! * **The subject.** Which tank, and whose records, the composition that mounts the x-ray chooses
 //!   ([`XRaySubject`]): the player's own tank under its victim records (the game's, the default),
 //!   or the tank of a combatant the player fires at under the player's shooter records of hits on
-//!   it (the armour sandbox's). Everything below holds for either; [`Subject`] is the only reader
-//!   of the choice.
-//! * **When it draws.** The preference on, the subject drawable (the player's own tank: a life,
-//!   not knocked out; a struck tank: its current life, knocked out too; either with its rig
-//!   bound), the third-person view and no kill cam run ([`drive`]). Every deactivation — the key,
-//!   a knockout of the player's tank or the run it starts, the gunner's optic, a new tank, a
-//!   disconnect — ends it at once; the preference stays, so the x-ray returns on the next tank.
+//!   it (the armour sandbox's). Everything below holds for either; [`Subject`] and [`Viewing`] alone
+//!   read the choice.
+//! * **When it draws.** It is asked for (the player's own tank: the key down and the cursor captured,
+//!   [`Viewing::held`]; a struck tank: its composition shows it), the subject drawable (the player's
+//!   own tank: a life, not knocked out; a struck tank: its current life, knocked out too; either with
+//!   its rig bound), the third-person view and no kill cam run ([`drive`]). Whatever fails — the key
+//!   let go, a menu or a lost focus, a knockout of the player's tank or the run it starts, the
+//!   gunner's optic, a new tank, a disconnect — ends it at once.
 //! * **The components end on the live state.** Each settles on its live HP points over its pool, out
 //!   of action as live has it ([`LiveState::boxes`]); a record's doses and
 //!   consequences never reach it. A component the record reaches starts from its HP points at the
@@ -28,12 +29,13 @@
 //!   waiting, strictly the newest by recency ([`latest`], [`latest_shot`]; a clean ricochet
 //!   replaces an earlier penetration — a bounce is informative too). With none, the live state
 //!   alone.
-//! * **The clock.** A record plays once: from the moment it first shows (X on with it the latest,
-//!   or its arrival while on), as the glass frame plays it, to its hold beat. Every later showing
-//!   of the same record — X off and on, the optic and back, an older record back as the
-//!   latest — continues that clock ([`XRayState::shown`]), so past the hold beat it is the held end; a
-//!   record that lands while the x-ray is off waits for X. A connection forgets every clock with
-//!   the store ([`forget_shown`]). The components' end follows the live state in the same showing.
+//! * **The clock.** A record plays once: from the moment it first shows (X pressed with it the latest,
+//!   or its arrival while X is down), as the glass frame plays it, to its hold beat. Every later
+//!   showing of the same record — X let go and held again, the optic and back, an older record back
+//!   as the latest — continues that clock ([`XRayState::shown`]), so past the hold beat it is the held
+//!   end; a record that lands while X is up waits for X, and of several the latest alone plays. A
+//!   connection forgets every clock with the store ([`forget_shown`]). The components' end follows the
+//!   live state in the same showing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -72,25 +74,18 @@ use crate::tank::{Controlled, Rig as TankRig, ViewNode, WeaponGate};
 use crate::tank_viewer::DrawnAsMet;
 use crate::{CombatantId, CombatantLife};
 
-/// The player's x-ray preference, which [`Bindings::xray`] toggles: kept across lives,
-/// respawn, the map and a disconnect, so the x-ray returns on the next live tank.
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct XRay {
-    pub(crate) on: bool,
-}
-
 /// Whose tank the x-ray draws and whose records over it, set by the composition that
 /// mounts it (module doc).
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum XRaySubject {
-    /// The player's tank ([`Controlled`]) under its victim records, while it is not knocked out:
-    /// knocked out, the death flow owns the view.
+    /// The player's tank ([`Controlled`]) under its victim records, while the player holds the key
+    /// and it is not knocked out: knocked out, the death flow owns the view.
     #[default]
     OwnTank,
-    /// The [`Tank`] of this combatant under the player's shooter records of hits on its current
-    /// life, knocked out as well as live.
+    /// The [`Tank`] of `combatant` under the player's shooter records of hits on its current life,
+    /// knocked out as well as live, while `shown`. No key reads it.
     #[cfg(any(feature = "dev_ui", test))]
-    Struck(CombatantId),
+    Struck { combatant: CombatantId, shown: bool },
 }
 
 /// A candidate subject tank: who it is, its components, its kind, its rig, its knockout and its
@@ -137,21 +132,11 @@ impl Subject<'_, '_> {
                 crate::tank::controlled_one(self.own.single()).filter(|row| !row.6)
             }
             #[cfg(any(feature = "dev_ui", test))]
-            XRaySubject::Struck(combatant) => {
+            XRaySubject::Struck { combatant, .. } => {
                 let mut matching = self.tanks.iter().filter(|row| *row.1 == combatant);
                 let row = matching.next()?;
                 matching.next().is_none().then_some(row)
             }
-        }
-    }
-
-    /// Whether the key reaches the preference: never while the player's own tank is knocked out
-    /// or absent ([`toggle`]); a struck subject leaves the player's device alone.
-    fn keyed(&self) -> bool {
-        match *self.choice {
-            XRaySubject::OwnTank => self.own.iter().any(|row| !row.6),
-            #[cfg(any(feature = "dev_ui", test))]
-            XRaySubject::Struck(_) => true,
         }
     }
 
@@ -191,25 +176,8 @@ impl Subject<'_, '_> {
         match *self.choice {
             XRaySubject::OwnTank => latest(store, life),
             #[cfg(any(feature = "dev_ui", test))]
-            XRaySubject::Struck(_) => latest_shot(store, life),
+            XRaySubject::Struck { .. } => latest_shot(store, life),
         }
-    }
-}
-
-/// Flip [`XRay`] on the key, while the cursor is captured (a menu or a pause takes the key)
-/// and the subject takes it ([`Subject::keyed`]): the player's own tank knocked out, the death
-/// flow owns the device and a press changes nothing, so a kill cam run never flips it.
-pub(super) fn toggle(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    bindings: Option<Res<Bindings>>,
-    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
-    subject: Subject,
-    mut xray: ResMut<XRay>,
-) {
-    let pressed = bindings.is_some_and(|bindings| bindings.xray.just_pressed(&keys, &mouse));
-    if pressed && subject.keyed() && crate::state::cursor_held(cursor) {
-        xray.on = !xray.on;
     }
 }
 
@@ -285,19 +253,35 @@ pub(super) struct Stores<'w> {
     pictures: ResMut<'w, RecordPictures>,
 }
 
-/// Whether the x-ray draws this frame: the preference on, the third-person view, no kill cam run.
+/// Whether the x-ray draws this frame: asked for, the third-person view, no kill cam run.
 #[derive(SystemParam)]
-pub(super) struct Viewing<'w> {
-    xray: Res<'w, XRay>,
+pub(super) struct Viewing<'w, 's> {
+    subject: Res<'w, XRaySubject>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    bindings: Res<'w, Bindings>,
+    cursor: Query<'w, 's, &'static CursorOptions, With<PrimaryWindow>>,
     sight: Option<Res<'w, SightMode>>,
     victim: Res<'w, Victim>,
 }
 
-impl Viewing<'_> {
+impl Viewing<'_, '_> {
     fn is_on(&self) -> bool {
+        let asked = match *self.subject {
+            XRaySubject::OwnTank => self.held(),
+            #[cfg(any(feature = "dev_ui", test))]
+            XRaySubject::Struck { shown, .. } => shown,
+        };
         let sight = self.sight.as_deref();
         let third_person = sight.is_none_or(|&mode| mode == SightMode::ThirdPerson);
-        self.xray.on && third_person && !self.victim.running()
+        asked && third_person && !self.victim.running()
+    }
+
+    /// Whether the player holds the key. A menu, a pause and a lost focus free the cursor
+    /// (`crate::state`), so none leaves the view standing under a key still down.
+    fn held(&self) -> bool {
+        self.bindings.xray.pressed(&self.keys, &self.mouse)
+            && crate::state::cursor_held(self.cursor)
     }
 }
 
@@ -558,68 +542,6 @@ pub(super) fn log_presence(state: Res<XRayState>, time: Res<Time<Real>>, mut on:
     *on = now;
 }
 
-/// The scripted preference: on from `from` to `to` app seconds, let go at `to`.
-fn scripted(from: f32, to: f32) -> impl FnMut(Res<Time>, ResMut<XRay>, Local<bool>) {
-    move |time: Res<Time>, mut xray: ResMut<XRay>, mut inside: Local<bool>| {
-        let now = (from..to).contains(&time.elapsed_secs());
-        if now != *inside {
-            xray.on = now;
-            *inside = now;
-        }
-    }
-}
-
-/// Dev-only, offline: `OVERMATCH_XRAY=<from>-<to>` holds the x-ray preference on from
-/// `from` to `to` app seconds (`Time` as `Update` sees it) and lets it go at `to`, for captures.
-/// Mounted only by the offline composition. User: `scripts/perf/run-pencam-cost.sh` sets it. An
-/// operator's malformed, non-UTF-8 or unordered window refuses the start, never runs untimed.
-pub(crate) fn scripted_xray_plugin(app: &mut App) {
-    let Some(window) = crate::env_value("OVERMATCH_XRAY").unwrap_or_else(crate::refuse_start)
-    else {
-        return;
-    };
-    let (from, to) = parse_xray_window(&window)
-        .unwrap_or_else(|error| crate::refuse_start(format!("OVERMATCH_XRAY={window:?}: {error}")));
-    info!("pen cam: the x-ray is on from {from} s to {to} s (OVERMATCH_XRAY)");
-    app.add_systems(Update, scripted(from, to).before(toggle));
-}
-
-/// The game's damage-model view: typed refusal of an operator's x-ray window.
-#[derive(Debug, PartialEq, Eq)]
-enum XrayWindowError {
-    Syntax,
-    Number,
-    Bounds,
-}
-
-impl std::fmt::Display for XrayWindowError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Syntax => "expected <from>-<to> app seconds",
-            Self::Number => "both endpoints must parse as app seconds",
-            Self::Bounds => "endpoints must be finite with 0 <= from < to",
-        })
-    }
-}
-
-/// The operator's `<from>-<to>` seconds, parsed once at the input edge.
-fn parse_xray_window(window: &str) -> Result<(f32, f32), XrayWindowError> {
-    let (from, to) = window.split_once('-').ok_or(XrayWindowError::Syntax)?;
-    let from = from
-        .trim()
-        .parse::<f32>()
-        .map_err(|_| XrayWindowError::Number)?;
-    let to = to
-        .trim()
-        .parse::<f32>()
-        .map_err(|_| XrayWindowError::Number)?;
-    if from.is_finite() && to.is_finite() && 0.0 <= from && from < to {
-        Ok((from, to))
-    } else {
-        Err(XrayWindowError::Bounds)
-    }
-}
-
 /// One health-bearing volume of the subject tank as its replicated state stands: its shown HP
 /// points and its pool's size, in whole points.
 #[derive(Clone, Debug, PartialEq)]
@@ -782,18 +704,6 @@ fn newest(
 mod tests {
     use super::*;
     use crate::tank_viewer::Standing;
-
-    /// The operator's x-ray window parses only as finite, ordered, non-negative seconds: the
-    /// pricing script's `65-95` does, and a typo or reversed window is refused, never read as an
-    /// untimed run (a mutant accepting any parse would take `95-65`).
-    #[test]
-    fn the_xray_window_parses_only_an_ordered_finite_span() {
-        assert_eq!(parse_xray_window("65-95"), Ok((65.0, 95.0)));
-        assert_eq!(parse_xray_window(" 0 - 1.5 "), Ok((0.0, 1.5)));
-        for refused in ["95-65", "5-5", "65", "a-95", "65-inf", "NaN-3", ""] {
-            assert!(parse_xray_window(refused).is_err(), "{refused:?}");
-        }
-    }
 
     /// Seventeen moments of a fill's rise, its start and its end among them.
     fn rises() -> impl Iterator<Item = f32> {

@@ -672,8 +672,8 @@ fn spawn_probe_tanks(
     }
     // Self-documenting capture: a frame stream is evidence for a placement, and the placement is
     // this line. Distances are to the CONTROLLED tank's spawn — the camera orbits up to 18 m behind
-    // that point (`camera::orbit_camera`'s `ORBIT_FAR`), so the rendered distances are these or
-    // greater, which is the direction that keeps a "beyond the LOD swap" claim conservative.
+    // that point (`camera::ORBIT_FAR`), so the rendered distances are these or greater, which is the
+    // direction that keeps a "beyond the LOD swap" claim conservative.
     info!(
         "offline: spawned {extra} probe tanks (OVERMATCH_PROBE_TANKS={total}) — {} placement, grid \
          x {:.0}..{:.0} z {:.0}..{:.0}, {nearest:.0}..{furthest:.0} m from the controlled tank at \

@@ -5,15 +5,24 @@
 //!   [`Glass::keeps`] where a plate has darkened it or a component of the tank is drawn (`super::PartLook`).
 //! * [`Glass::veil`] lays the depth of all of it.
 //! * The glass itself is drawn where it is the nearest. Ten plates behind each other so stay as clear as one.
+//!
+//! A track that runs wears the same three over its belt's own shoes ([`BeltGlass`]).
 
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites, ShaderType,
+    AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites,
+    RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
 };
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 use crate::tank_surface::Srgb;
 use crate::tank_viewer::look;
+use crate::track::belt_draw;
 
 /// Resolution: so much nearer than it is, in metres, it sorts among what is see-through, by more than the middles of any
 /// two pieces of a tank lie apart: the backing is drawn before what is see-through in the tank, that before the veil, which
@@ -135,10 +144,10 @@ impl Material for Glass {
 
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+    ) -> Result<(), SpecializedMeshPipelineError> {
         let GlassKey(layer) = key.bind_group_data;
         let fragment = descriptor.fragment.as_mut();
         let targets = &mut fragment.expect("a mesh has a fragment stage").targets;
@@ -154,5 +163,38 @@ impl Material for Glass {
             Layer::Glass => {}
         }
         Ok(())
+    }
+}
+
+/// [`Glass`] over a belt's mesh, each shoe where the belt places it.
+pub(crate) type BeltGlass = ExtendedMaterial<Glass, Placed>;
+
+/// The belt's half: the page of [`belt_draw::BeltTable`] that its block lies on.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub(crate) struct Placed {
+    #[storage(100, read_only)]
+    pub(crate) table: Handle<ShaderBuffer>,
+}
+
+impl MaterialExtension for Placed {
+    fn vertex_shader() -> ShaderRef {
+        belt_draw::MESH_SHADER.into()
+    }
+
+    fn enable_prepass() -> bool {
+        Glass::enable_prepass()
+    }
+
+    fn enable_shadows() -> bool {
+        Glass::enable_shadows()
+    }
+
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        belt_draw::bind_record_attribute(descriptor, layout)
     }
 }
