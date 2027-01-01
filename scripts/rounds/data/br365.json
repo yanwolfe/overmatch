@@ -1,0 +1,22 @@
+{
+ "id": "br365", "name": "BR-365", "gun": "85 mm ZiS-S-53", "caliber": 0.085, "sheet": "85", "case": "case-85", "seat": 195, "seed": 365,
+ "note": "As pzgr39.json.",
+ "outline": [[0, 0], [0.9, 1.5, "steel", {"arc": 1.8}], [111.4, 42.42, "steel", {"arc": 168.5}], [112.0, 41.8, "steel"], [119.4, 41.8, "steel"], [119.9, 41.4, "steel"], [122.2, 37.7, "steel"], [126.2, 37.7, "steel"], [128.3, 41.4, "steel"], [128.8, 41.87, "steel"], [167.1, 41.87, "steel"], [167.2, 42.8, "copper"], [167.8, 43.4, "copper"], [177.5, 43.4, "copper"], [178.1, 42.8, "copper"], [178.2, 41.8, "steel"], [183.7, 41.8, "steel"], [183.8, 42.8, "copper"], [184.4, 43.4, "copper"], [194.1, 43.4, "copper"], [194.7, 42.8, "copper"], [194.8, 41.8, "steel"],
+  [206.5, 41.87, "steel"], [211.9, 41.87, "steel", {"arc": -6.4}], [223, 41.87, "steel"], [265.5, 35.7, "steel"], [266.1, 35.1, "steel"]],
+ "disc": [[266.1, 35.1], [266.1, 17, "steel"], [265.4, 16.8, "steel"], [265.4, 16.4, "fuze"], [270, 16.2, "fuze"], [270.6, 15.6, "fuze"], [290.6, 7.4, "fuze"], [291.3, 6.7, "fuze"], [291.3, 5, "fuze"], [290.2, 4.8, "fuze"], [290.2, 0, "tracer"]],
+ "paint": [{"from": 0, "to": 163.2, "colour": "grey"}, {"from": 196, "to": 266.1, "colour": "grey"}],
+ "knurl": [{"from": 167.8, "to": 177.5, "every": 1.43, "deep": 0.16}, {"from": 184.4, "to": 194.1, "every": 1.43, "deep": 0.16}],
+ "ink": [
+  {"text": "Т", "t": 62, "deg": 180, "cap": 10, "colour": "black"}, {"text": "МД-5", "t": 62, "deg": 0, "cap": 8, "colour": "black"}, {"text": "85", "t": 101, "deg": 180, "cap": 10, "colour": "black", "bridge": true}, {"text": "БР-365", "t": 148, "deg": 180, "cap": 14, "colour": "black", "bridge": true},
+  {"text": "3", "t": 92, "deg": 0, "cap": 9, "colour": "black"}, {"text": "14-44", "t": 104, "deg": 0, "cap": 9, "colour": "black"}, {"text": "85", "t": 142, "deg": 0, "cap": 9, "colour": "black", "bridge": true}, {"text": "+", "t": 155, "deg": 0, "cap": 8, "colour": "black"}],
+ "caseink": [
+  {"text": "УБР-365", "u": 401, "deg": 180, "cap": 14, "colour": "black"}, {"text": "85-39", "u": 421, "deg": 180, "cap": 13, "colour": "black"}, {"text": "14/7 СВ", "u": 441, "deg": 180, "cap": 13, "colour": "black"}, {"text": "25/43 Г 8/3", "u": 461, "deg": 180, "cap": 13, "colour": "black"}, {"text": "160-44-22", "u": 481, "deg": 180, "cap": 13, "colour": "black"}],
+ "baseink": [],
+ "facts": [
+  ["Outline", "266.1 mm long, pointed, no cap; groove 9 mm wide", "DST-1160Z, figure 2-44; collectors and ww2data call BR-365 the blunt one under a cap: taken as the game's data has it", "disputed"],
+  ["Paint", "grey, black stencils, driving bands bare", "US Army colour plate of the UBR-365K (ww2data); instruction of 1938: grey from 76 mm up", "sourced"],
+  ["Wartime finish", "many left bare and greased in the war", "same instruction, wartime clause: not shown", "disputed"],
+  ["Driving bands", "two, copper, 10.9 mm wide, 5.7 mm apart, knurled", "DST-1160Z", "sourced"],
+  ["Stencils, projectile", "Т, 85, БР-365; lot and weight mark behind", "DST-1160Z; FMAM-2284; dates are a guess", "sourced"],
+  ["Stencils, case", "five black lines, 145 to 230 mm above the base", "text: FMAM-2284; place: US Army colour plate", "sourced"]]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "pzgr40", "name": "Pzgr. 40", "gun": "8.8 cm Kw.K. 36", "caliber": 0.088, "sheet": "88", "case": "case-88", "seat": 297.8, "seed": 40,
+ "note": "As pzgr39.json.",
+ "outline": [[0, 0], [7.8, 10.52, "steel", {"arc": 11}], [177.8, 43.0, "steel", {"arc": 780}], [178.1, 42.6, "steel"], [178.7, 42.7, "steel"], [179.2, 43.85, "steel"], [205, 43.85, "steel"], [206, 43.2, "steel"], [251.6, 43.2, "steel"], [252.2, 42.2, "steel"], [254.6, 42.2, "steel"], [255.2, 43.85, "steel"], [268.2, 43.85, "steel"], [268.3, 43.9, "sinter"], [270.9, 45.3, "sinter"], [277.1, 45.3, "sinter"], [279.7, 43.9, "sinter"], [279.8, 43.4, "steel"], [285.2, 43.4, "steel"], [285.3, 43.9, "sinter"], [287.9, 45.35, "sinter"], [295.0, 45.35, "sinter"], [297.6, 43.9, "sinter"], [297.7, 43.5, "steel"],
+  [307, 43.85, "steel"], [312, 43.85, "steel", {"arc": -4.2}], [314.5, 43.85, "steel"], [319.5, 43.85, "steel", {"arc": -4.2}], [322, 43.85, "steel"], [327, 43.85, "steel", {"arc": -4.2}], [331.1, 43.85, "steel"], [331.8, 43.1, "steel"]],
+ "disc": [[331.8, 43.1], [331.8, 38.9, "steel"], [331.2, 38.3, "steel"], [296.5, 33.4, "steel"], [295.5, 32.4, "steel"], [295.5, 18.8, "steel"], [303.4, 16, "steel"], [304, 15.2, "steel"], [304, 12.4, "fuze"], [301.5, 12, "fuze"], [301.5, 0, "tracer"]],
+ "paint": [{"from": 0, "to": 264.5, "colour": "black"}, {"from": 298.5, "to": 331.8, "colour": "black"}],
+ "ink": [{"text": "FES", "t": 230, "deg": 180, "cap": 16, "colour": "white", "bridge": true}, {"text": "FES", "t": 230, "deg": 0, "cap": 16, "colour": "white", "bridge": true}],
+ "caseink": [
+  {"text": "8,8 cm Kw.K. 36", "u": 456, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "2,850 kg", "u": 470.5, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "Digl. R.P.-8-(495·5,5/2,75)", "u": 485, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "dbg 1942/4", "u": 499.5, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "Jg 2.1.43 W", "u": 514, "deg": 180, "cap": 8.6, "colour": "black"}],
+ "baseink": [{"text": "Pzgr 40", "x": 0, "y": 34, "cap": 13, "colour": "white", "bridge": true}, {"text": "FES", "x": 0, "y": -34, "cap": 13, "colour": "white", "bridge": true}],
+ "facts": [
+  ["Outline", "331.8 mm long, windshield 178 mm, body 87.7 mm", "dimensioned drawing 13 C 1307, IAA forum topic 66030", "sourced"],
+  ["Paint", "all black, tip too; driving bands bare", "H.Dv. 481/60 (1943), plate; no photograph of a round found", "sourced"],
+  ["Driving bands", "two, sintered iron (FES), 11.4 and 12.3 mm wide", "read off the drawing", "read off"],
+  ["Stencils, projectile", "white FES on two sides, nothing else", "H.Dv. 481/60, plate", "sourced"],
+  ["Stencils, case", "five black lines; the lot number is blurred on the plate", "text: H.Dv. 481/60; place: a round of 1943, IMA-USA", "sourced"],
+  ["Base", "open skirt, 36 mm deep, tracer in the middle", "drawing 13 C 1307", "sourced"]]
+}

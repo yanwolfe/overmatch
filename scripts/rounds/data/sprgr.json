@@ -1,0 +1,26 @@
+{
+ "id": "sprgr", "name": "Sprgr. L/4.5", "gun": "8.8 cm Kw.K. 36", "caliber": 0.088, "sheet": "88", "case": "case-88", "seat": 361, "seed": 45,
+ "note": "As pzgr39.json.",
+ "outline": [[0, 0], [0.7, 5.8, "fuze", {"arc": 26}], [1.7, 7.0, "fuze"], [14, 9.9, "fuze"], [14.3, 9.4, "fuze"], [14.9, 9.5, "fuze"], [15.3, 10.2, "fuze"], [92.4, 28.9, "fuze", {"arc": 2400}], [92.8, 28.3, "fuze"], [93.4, 28.4, "steel"], [93.8, 29.1, "steel"], [210, 43.85, "steel", {"arc": 466}], [236, 43.85, "steel"], [236.8, 43.5, "steel"], [324, 43.5, "steel"], [324.6, 43.85, "steel"], [328.6, 43.85, "steel"], [328.7, 43.9, "sinter"], [331.3, 45.4, "sinter"], [339.1, 45.4, "sinter"], [341.7, 43.9, "sinter"], [341.8, 43.3, "steel"], [346.9, 43.3, "steel"], [347, 43.9, "sinter"], [349.6, 45.4, "sinter"], [357.9, 45.4, "sinter"], [360.5, 43.9, "sinter"], [360.6, 43.5, "steel"],
+  [372.5, 43.85, "steel"], [378.5, 43.85, "steel", {"arc": -5.6}], [384, 43.85, "steel"], [390, 43.85, "steel", {"arc": -5.6}], [393.3, 43.85, "steel"], [394, 43.1, "steel"]],
+ "disc": [[394, 43.1], [394, 0, "steel"]],
+ "split": [93.1], "dense": [1.45, 1],
+ "paint": [{"from": 93.5, "to": 324.7, "colour": "yellow"}, {"from": 361.5, "to": 394, "colour": "yellow"}],
+ "pits": [{"t": 79, "deg": 172, "round": 4.4, "deep": 0.9, "screw": true}, {"t": 72, "deg": 352, "round": 2.0, "deep": 2.0}],
+ "stamps": [{"text": "0", "t": 69, "deg": 172, "cap": 3.2}, {"text": "M", "t": 81.5, "deg": 146, "cap": 3.2}, {"text": "V 0,1", "t": 81.5, "deg": 204, "cap": 3.2}, {"text": "AZ 23/28", "t": 52, "deg": 352, "cap": 4.6}, {"text": "43", "t": 62, "deg": 325, "cap": 3.8}, {"text": "cjg", "t": 62, "deg": 20, "cap": 3.8}],
+ "ink": [
+  {"text": "14", "t": 114, "deg": 172, "cap": 16, "colour": "black", "bridge": true}, {"text": "Wr. 9.43", "t": 108, "deg": 222, "cap": 8, "colour": "black"},
+  {"text": "IV", "t": 180, "deg": 170, "cap": 31, "colour": "black", "font": "serif"}, {"text": "Stg", "t": 270, "deg": 178, "cap": 15, "colour": "black", "bridge": true},
+  {"text": "Ng. 4.8.43 M", "t": 309, "deg": 172, "cap": 9.5, "colour": "black"}, {"text": "FES", "t": 306, "deg": 249, "cap": 17, "colour": "white", "bridge": true}, {"text": "FES", "t": 306, "deg": 69, "cap": 17, "colour": "white", "bridge": true}],
+ "caseink": [
+  {"text": "8,8cm Kw.K.36", "u": 456, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "2,95 Kg", "u": 470.5, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "Digl.R.P.-KO-(500·4,5/1,8)", "u": 485, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "dgb 1943/8", "u": 499.5, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "Jg. 7.10.43 W", "u": 514, "deg": 180, "cap": 8.6, "colour": "black"}],
+ "baseink": [{"text": "Sprgr. AZ", "x": 0, "y": 34, "cap": 12, "colour": "white", "bridge": true}, {"text": "FES", "x": 0, "y": -34, "cap": 13, "colour": "white", "bridge": true}, {"text": "IV", "x": -35, "y": 0, "cap": 8, "colour": "black", "font": "serif"}, {"text": "1943", "x": 35, "y": 0, "cap": 6, "colour": "white"}],
+ "facts": [
+  ["Outline", "394 mm long with fuze, body 87.7 mm", "TM 9-1985-3 (length); lands and ogive read off a round of 1943, IMA-USA", "sourced"],
+  ["Paint", "yellow, driving bands bare", "H.Dv. 481/60 (1943), “gelb”; tone: a round of 1943, IMA-USA", "sourced"],
+  ["Fuze", "A.Z. 23/28, steel, about 93 mm outside", "photographs of a round of 1943, IMA-USA (light metal on earlier ones)", "sourced"],
+  ["Driving bands", "two, sintered iron (FES), 13 and 13.5 mm wide", "read off the photographs", "read off"],
+  ["Stencils, projectile", "black: 14, IV, Stg, dates; white FES", "photographs of a round of 1943, IMA-USA; Stg from the plate", "sourced"],
+  ["Stencils, case", "five black lines, 55 to 115 mm above the base", "photographs of a round of 1943, IMA-USA", "sourced"],
+  ["Base of the projectile", "flat", "none found", "guess"]]
+}

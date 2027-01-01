@@ -1,0 +1,21 @@
+{
+ "note": "Subject: the outer look of a video game's tank rounds. srgb is the colour as a photograph under neutral light shows it, metal and rough are glTF's. All are read by eye off the photographs named in sources.tsv: Taste, steered by those photographs.",
+ "steel":   {"kind": "steel",  "srgb": [118, 112, 105], "dull": [66, 57, 51], "metal": 0.92, "rough": 0.46, "lathe": 0.010, "wave": 0.03},
+ "fuze":    {"kind": "steel",  "srgb": [106, 98, 90], "dull": [66, 54, 47], "metal": 0.92, "rough": 0.42, "lathe": 0.008, "wave": 0.015},
+ "sinter":  {"kind": "sinter", "srgb": [84, 75, 68],    "dull": [54, 45, 40], "metal": 0.70, "rough": 0.56, "lathe": 0.012, "wave": 0.01},
+ "copper":  {"kind": "metal",  "srgb": [170, 108, 80],  "dull": [98, 62, 48], "metal": 1.0, "rough": 0.38, "lathe": 0.012, "wave": 0.01},
+ "brass":   {"kind": "metal",  "srgb": [178, 149, 78],  "dull": [136, 110, 58], "stain": [56, 41, 25], "rubbed": [218, 190, 116], "metal": 1.0, "rough": 0.27, "lathe": 0.005, "wave": 0.05},
+ "brassturned": {"kind": "metal", "srgb": [160, 130, 72], "dull": [102, 80, 46], "metal": 1.0, "rough": 0.36, "lathe": 0.014, "wave": 0.0},
+ "lacquer": {"kind": "lacquer","srgb": [91, 87, 70], "dull": [71, 66, 52], "stain": [54, 46, 35], "rubbed": [118, 112, 94], "rust": [70, 46, 33],  "metal": 0.62, "rough": 0.44, "lathe": 0.005, "wave": 0.05},
+ "lacquerturned": {"kind": "lacquer", "srgb": [98, 88, 74], "dull": [70, 58, 47], "metal": 0.62, "rough": 0.44, "lathe": 0.016, "wave": 0.0},
+ "tracer":  {"kind": "flat",   "srgb": [92, 72, 58],    "dull": [70, 54, 44],  "metal": 0.0, "rough": 0.85, "lathe": 0.0, "wave": 0.0},
+ "paint": {
+  "black":  {"srgb": [26, 26, 26],    "rough": 0.46},
+  "white":  {"srgb": [212, 206, 188], "rough": 0.56},
+  "yellow": {"srgb": [198, 147, 26],  "rough": 0.50},
+  "green":  {"srgb": [50, 58, 39],    "rough": 0.52},
+  "grey":   {"srgb": [86, 89, 78],  "rough": 0.52}
+ },
+ "ink_keeps_metal": ["black"],
+ "ink": {"black": [22, 22, 22], "white": [222, 217, 200], "red": [176, 44, 30]}
+}

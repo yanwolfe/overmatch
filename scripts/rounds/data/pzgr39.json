@@ -1,0 +1,23 @@
+{
+ "id": "pzgr39", "name": "Pzgr. 39", "gun": "8.8 cm Kw.K. 36", "caliber": 0.088, "sheet": "88", "case": "case-88", "seat": 303, "seed": 39,
+ "note": "Outline from the tip back, mm: [distance behind the tip, radius, material, options].",
+ "outline": [[0, 0], [6.74, 9.45, "steel", {"arc": 10}], [108.0, 35.0, "steel", {"arc": 560}], [108.4, 34.4, "steel"], [108.9, 34.5, "steel"], [109.3, 35.2, "steel"], [172.6, 41.7, "steel", {"arc": 560}], [173.8, 41.0, "steel"], [174.2, 39.64, "steel"], [207, 43.85, "steel", {"arc": 130}],
+  [231, 43.85, "steel"], [231.8, 43.7, "steel"], [254, 43.7, "steel"], [254.6, 43.0, "steel"], [258.4, 43.0, "steel"], [259, 43.7, "steel"], [274.4, 43.7, "steel"], [274.5, 43.9, "sinter"], [277.1, 45.3, "sinter"], [284.2, 45.3, "sinter"], [286.8, 43.9, "sinter"], [286.9, 43.3, "steel"], [290.3, 43.3, "steel"], [290.4, 43.9, "sinter"], [293.0, 45.35, "sinter"], [300.1, 45.35, "sinter"], [302.7, 43.9, "sinter"], [302.8, 43.5, "steel"],
+  [314.5, 43.85, "steel"], [319.5, 43.85, "steel", {"arc": -4.2}], [322, 43.85, "steel"], [327, 43.85, "steel", {"arc": -4.2}], [330, 43.85, "steel"], [335, 43.85, "steel", {"arc": -4.2}], [337.3, 43.85, "steel"], [338, 43.1, "steel"]],
+ "disc": [[338, 43.1], [338, 18.8, "steel"], [336.6, 18.2, "steel"], [336.6, 15.6, "fuze"], [341, 15.2, "fuze"], [341.6, 14.6, "fuze"], [341.6, 9.2, "fuze"], [350.6, 8.6, "fuze"], [351.2, 8.0, "fuze"], [351.2, 6.4, "fuze"], [349.4, 6.1, "fuze"], [349.4, 0, "tracer"]],
+ "paint": [{"from": 0, "to": 40, "colour": "white"}, {"from": 40, "to": 270.5, "colour": "black"}, {"from": 303.5, "to": 338, "colour": "black"}],
+ "ink": [
+  {"text": "92", "t": 184, "deg": 180, "cap": 11, "colour": "red", "bridge": true}, {"text": "Jg 1.9.42 E", "t": 198, "deg": 180, "cap": 8, "colour": "red"},
+  {"text": "2 rdf 8.42", "t": 247, "deg": 180, "cap": 8, "colour": "red"}, {"text": "FES", "t": 247, "deg": 262, "cap": 14, "colour": "white", "bridge": true}, {"text": "FES", "t": 247, "deg": 82, "cap": 14, "colour": "white", "bridge": true}],
+ "caseink": [
+  {"text": "8,8 cm Kw.K. 36", "u": 456, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "2,5 kg", "u": 470.5, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "Digl. R.P.-8-(460·5,5/2,75)", "u": 485, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "dbg 1942/1", "u": 499.5, "deg": 180, "cap": 8.6, "colour": "black"}, {"text": "Jg 1.9.42 E", "u": 514, "deg": 180, "cap": 8.6, "colour": "black"}],
+ "baseink": [{"text": "Pzgr", "x": 0, "y": 34, "cap": 13, "colour": "white", "bridge": true}, {"text": "FES", "x": 0, "y": -34, "cap": 13, "colour": "white", "bridge": true}, {"text": "P", "x": -35, "y": 0, "cap": 7, "colour": "white"}, {"text": "42", "x": 35, "y": 0, "cap": 7, "colour": "white"}],
+ "facts": [
+  ["Outline", "338 mm long, body 87.7 mm, cap edge 173.6 mm behind the tip", "dimensioned drawing 8,8 cm Pzgr. 39, IAA forum topic 66030", "sourced"],
+  ["Windshield seam", "108 mm behind the tip", "read off the same drawing", "read off"],
+  ["Paint", "black, tip white for 40 mm, driving bands bare", "H.Dv. 481/60 (1943), plate; Munster tank museum, photograph by Banznerfahrer", "sourced"],
+  ["Driving bands", "two, sintered iron (FES), 12.3 mm wide, 3.6 mm apart", "drawing of the Pzgr. with bands, IAA forum topic 66030", "sourced"],
+  ["Stencils, projectile", "red dates and numbers, white FES on two sides", "H.Dv. 481/60, plate and its key", "sourced"],
+  ["Stencils, case", "five black lines, 55 to 115 mm above the base", "text: H.Dv. 481/60; place: a round of 1943, IMA-USA (the plate draws them at half height)", "sourced"],
+  ["Base fuze", "outline of the Bd.Z. 5127 with its tracer", "none found with sizes", "guess"]]
+}
