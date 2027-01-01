@@ -391,10 +391,9 @@ impl Rubble {
         let (_, reach) = self.sites[crushed.site].spheres[crushed.of.1];
         let mut at = Vec::new();
         for belt in self.belts.values() {
-            let on: Vec<&Shoe> = (belt.shoes.iter())
-                .filter(|shoe| Vec3::from(shoe.sole.translation).distance(crushed.middle) < reach)
-                .collect();
-            if let Some(shoe) = on.get(on.len() / 2) {
+            let on = (belt.shoes.iter())
+                .filter(|shoe| Vec3::from(shoe.sole.translation).distance(crushed.middle) < reach);
+            for shoe in on {
                 let way = belt.tread.half_width;
                 let speed = way / runs_s(way, crushed.matter.units.rubble.slope);
                 at.extend([-1.0, 1.0].map(|side| {

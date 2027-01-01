@@ -130,7 +130,7 @@ fn raise(
         room -= 1;
         let radius = (volume / cloud(1.0)).cbrt().min(look.radius_m.1);
         let mut material = assets.dust_material(assets.powder_lut(haze.feedback));
-        material.params.fade.w = look.alpha;
+        (material.params.fade.y, material.params.fade.w) = (look.sharpness, look.alpha);
         let start_size = 2.0 * radius * look.birth_scale;
         let blown = haze.blown / haze.volume_m3;
         let puff = spawn_billboard(
@@ -153,7 +153,7 @@ fn raise(
                 aspect: Vec3::ONE,
                 roll: rng.range(0.0, std::f32::consts::TAU),
                 spin: rng.range(-impact().dust_spin_max, impact().dust_spin_max),
-                erosion_end: impact().powder_erosion_end,
+                erosion_end: look.erosion_end,
                 rotation: None,
             },
         );

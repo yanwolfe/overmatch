@@ -246,6 +246,8 @@ look_table! { pub(super) RubbleDustLook {
     birth_scale: f32 => fraction,
     lifetime_s: (f32, f32) => sampled_pair,
     alpha: f32 => fraction,
+    sharpness: f32 => positive,
+    erosion_end: f32 => fraction,
     rise_mps: f32 => nonnegative,
 }}
 pub(super) fn rubble_dust() -> &'static RubbleDustLook {
