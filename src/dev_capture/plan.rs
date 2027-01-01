@@ -942,16 +942,16 @@ mod tests {
         let registry = crate::guns::GunRegistry::shipped();
         let (_, key, _) = registry.fired_rounds().next().unwrap();
         let map = crate::map::tests::construction_fixture_manifest();
-        // Fixture: the map places the constructions brick_0001 and fir_0001, and the preview one named
+        // Fixture: the map places the constructions brick_0001 and tree_0001, and the preview one named
         // beside.
         let named = |house: &str, aimed: &str| {
             let text = format!(
-                r#"(wall: (house: {house:?}, shots: [Round(round: {key:?}, at: 0.0, aim: (instance: {aimed:?}, at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))], preview: (place: [(asset: "fir_1", id: "beside", offset: (9.0, 0.0), yaw_deg: 0.0)], eye: (9.0, 9.0, 9.0), look: (0.0, 0.0, 0.0))))"#
+                r#"(wall: (house: {house:?}, shots: [Round(round: {key:?}, at: 0.0, aim: (instance: {aimed:?}, at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))], preview: (place: [(asset: "willow_1", id: "beside", offset: (9.0, 0.0), yaw_deg: 0.0)], eye: (9.0, 9.0, 9.0), look: (0.0, 0.0, 0.0))))"#
             );
             let wall = CapturePlan::parse(&text).unwrap().wall.unwrap();
             wall.validate_targets(&map)
         };
-        for aimed in ["brick_0001", "fir_0001", "beside"] {
+        for aimed in ["brick_0001", "tree_0001", "beside"] {
             assert_eq!(named("brick_0001", aimed), Ok(()));
         }
         for (house, aimed, field, wrong) in [

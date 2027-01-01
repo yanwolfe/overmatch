@@ -611,38 +611,35 @@ fn a_construction_that_opens_under_its_own_weight_is_refused() {
 /// A STRETCHED CUT LEAVES NO CREASE, AND LOSES NO MATTER TO IT: a chunk holding one
 /// ([`fracture::creased`]) would put a joint on no face of the hull the game rebuilds, so its site
 /// goes and its neighbours take its matter. Mutants: stretched cells returned unchecked, or a
-/// creased cell dropped without cutting again. Fixture: `fir_1`'s trunk cut 0.12 m across its
-/// grain, a draft size whose own cells crease.
+/// creased cell dropped without cutting again. Fixture: a post under a name whose own sites, the
+/// ones the bake draws, cut a crease.
 #[test]
 fn a_stretched_cut_leaves_no_crease_and_loses_no_matter() {
-    let fir = (specs(&crate::repo_root()).expect("the shipped specs parse"))
-        .into_iter()
-        .find(|spec| spec.construction.id == "fir_1")
-        .expect("the fir's spec");
-    let mut trunk = (fir.construction.pieces.into_iter())
-        .find(|piece| piece.name == "trunk")
-        .expect("the fir's trunk");
-    let Pattern::Cells(rule) = &mut trunk.pattern else {
-        panic!("the fir's trunk is cut in stretched cells")
+    let post = lone(box_piece(
+        "post 155",
+        "Post",
+        "Wood",
+        "Grain((0.0, 1.0, 0.0))",
+        DVec3::ZERO,
+        DVec3::new(0.4, 1.5, 0.4),
+        &cells(0.12, 3.0),
+    ));
+    let Pattern::Cells(rule) = &post.pattern else {
+        panic!("the fixture is cut in stretched cells")
     };
-    rule.size_m.0 = 0.12;
-    let rule = rule.clone();
-    let id = fir.construction.id.as_str();
-    let cells = fracture::stretched(&trunk, &fracture::cell_sites(&trunk, id, &rule), &rule);
+    let (solid, sites) = (&post.solid, fracture::cell_sites(&post, "fixture", rule));
     assert!(
-        (cells.iter()).any(|cell| fracture::creased(&trunk.solid, cell)),
+        (fracture::stretched(&post, &sites, rule).iter())
+            .any(|cell| fracture::creased(solid, cell)),
         "the fixture's own cells crease"
     );
-    let chunks = fracture::chunks(&trunk, id).unwrap();
+    let chunks = fracture::chunks(&post, "fixture").unwrap();
     assert!(
-        chunks.len() > 1 && !(chunks.iter()).any(|chunk| fracture::creased(&trunk.solid, chunk)),
+        chunks.len() > 1 && !(chunks.iter()).any(|chunk| fracture::creased(solid, chunk)),
         "{} chunks",
         chunks.len()
     );
-    let (sum, whole): (f64, f64) = (
-        chunks.iter().map(Polyhedron::volume).sum(),
-        trunk.solid.volume(),
-    );
+    let (sum, whole): (f64, f64) = (chunks.iter().map(Polyhedron::volume).sum(), solid.volume());
     assert!((sum - whole).abs() < 1e-9 * whole, "{sum} m³ of {whole}");
 }
 

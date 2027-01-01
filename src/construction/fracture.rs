@@ -131,8 +131,8 @@ pub(crate) struct Shear {
 /// bears nothing), each is checked as a seam on its own plane is, and the seam parts when both
 /// have failed, each paying its own fracture energy, in the mode it failed by, over its own area.
 /// Rejected, in prose only, by the note's table: Hankinson's form at the seam's normal, which
-/// reads the cut's tilt as the load's angle (a member pulled along its grain parts at 13 of its
-/// 36 MPa at 24°); a strength linear in cos²θ; Hankinson at the traction's direction; and Norris
+/// reads the cut's tilt as the load's angle (a soft broadleaf's member pulled along its grain
+/// would part at 11 of its 35 MPa at 24°); a strength linear in cos²θ; Hankinson at the traction's direction; and Norris
 /// or Tsai–Hill on the seam's three tractions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Grained {

@@ -50,18 +50,19 @@
 //!
 //! A coated part's ORIGINAL EXTERIOR — a face on one of its element's planes that other
 //! elements and the ground do not cover whole ([`covered`]) — wears its coat on the sides that has
-//! ([`CoatSide`]): another visual, its image upright whatever way the matter under it lies, or its
-//! substance's own under a tint; every exposed face, a cut inside an element or an element plane other
-//! solids covered, shows its substance (the wood, the bricks). Plaster comes off sooner at the corners of what it covers, so a face carries where they are
-//! ([`Cover`], `assets/shaders/construction_coat.wesl`). A crown is cards (branches), each
-//! drawn front and back, limbs, what people put together (each part of it in one of the shared layers), or a house's
-//! windows and doors ([`joinery`]). Limbs wear the bark their kind brings, so it names no coat, and may hold twigs:
-//! kites, each drawn once and cut out along the kind's twig picture (`assets/shaders/construction_twigs.wesl`). A card, a kite or a limb too thin to be solid belongs to
-//! the one law chunk holding its base ([`holder`]) and is drawn exactly where that chunk's faces are: on
-//! the construction while the chunk stands, on the fallen group holding it, nowhere once it is dust.
+//! ([`CoatSide`]): another visual, its image upright whatever way the matter under it lies; every
+//! exposed face, a cut inside an element or an element plane other solids covered, shows its
+//! substance (the wood, the bricks). Plaster comes off sooner at the corners of what it covers, so a
+//! face carries where they are ([`Cover`], `assets/shaders/construction_coat.wesl`). A crown is limbs,
+//! what people put together (each part of it in one of the shared layers), or a house's windows and
+//! doors ([`joinery`]). Limbs wear the bark their kind brings, so it names no coat, and may hold twigs:
+//! kites, each drawn once and cut out along the kind's twig picture
+//! (`assets/shaders/construction_twigs.wesl`). A kite or a limb too thin to be solid belongs to the one
+//! law chunk holding its base ([`holder`]) and is drawn exactly where that chunk's faces are: on the
+//! construction while the chunk stands, on the fallen group holding it, nowhere once it is dust.
 //! Coats and crown follow the shown shape and piece visibility, so they move at the shared
-//! presentation cursor with the matter and never on a packet's arrival. Their tints are the
-//! dressing's own and ride in the vertex colour; an undressed face's is white.
+//! presentation cursor with the matter and never on a packet's arrival. A crown's tints are the
+//! dressing's own and ride in the vertex colour; a hull face's is white.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -123,9 +124,6 @@ struct CoatFile {
     parts: Vec<String>,
     side: CoatSide,
     visual: Layer,
-    /// A tint over the visual, `None` for the visual as it is; `deserialize_with` refuses its omission.
-    #[serde(deserialize_with = "Option::deserialize")]
-    srgb: Option<Sourced<Vec3>>,
 }
 
 /// Which faces of its parts a coat is laid on.
@@ -142,11 +140,6 @@ enum CoatSide {
 #[serde(deny_unknown_fields)]
 enum CrownFile {
     Bare,
-    /// Its one kind, `fir_1`, stands on no map the game loads ([`crate::map::MAP_ID`]).
-    Cards {
-        srgb: Sourced<Vec3>,
-        cards: Vec<CardFile>,
-    },
     /// [`wood`].
     Limbs {
         /// [`OwnSurface::bark`], under the tints of [`BarkTint`].
@@ -190,59 +183,33 @@ struct TwigsFile {
     srgb: Sourced<Vec3>,
 }
 
-/// Where a card grows from, then its flat polygon's corners in order, construction metres.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CardFile {
-    base: [f32; 3],
-    corners: Vec<[f32; 3]>,
-}
-
-/// One branch card: its owning law chunk and its polygon's corners, construction frame at authored size.
-#[derive(Debug, Clone, PartialEq)]
-struct Card {
-    owner: usize,
-    corners: Vec<Vec3>,
-}
-
-/// One kite of twigs: a card of four corners, and each one's place in the twig picture.
+/// One kite of twigs: its owning law chunk, its four corners on one plane, construction frame at authored
+/// size, and each one's place in the twig picture.
 #[derive(Debug, Clone, PartialEq)]
 struct Kite {
-    card: Card,
+    owner: usize,
+    corners: [Vec3; 4],
     uv: [[f32; 2]; 4],
 }
 
 /// A construction's dressing, resolved against its layout (module doc).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Dressing {
-    /// Per element: the planes of its hull that wear a coat, or their own matter's tint, and what lies there.
+    /// Per element: the planes of its hull that wear a coat, and what lies there.
     coats: Vec<Vec<((Vec3, f32), Cover)>>,
     crown: Crown,
 }
 
-/// What lies on a hull face.
+/// A coat on a hull face.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Cover {
-    /// The visual on its element's matter, its image upright; `None` where that matter's own shows, in its
-    /// element's frame.
-    laid: Option<Layer>,
-    /// Its vertex colour: linear RGB over the picture, then, of what is laid, how far to either side of
-    /// `from` the face's wall turns a corner, m.
-    colour: [f32; 4],
+    /// What it shows, its image upright.
+    visual: Layer,
+    /// How far to either side of `from` the face's wall turns a corner, m: its vertex colour's fourth number.
+    end_m: f32,
     /// Where its image is laid from, along its right and up, m: the middle of that wall and the ground. A level
     /// face has no height along itself, so about its middle its own stands there.
     from: Vec2,
-}
-
-impl Cover {
-    /// What the substance draws, under `tint`.
-    const fn own(tint: [f32; 4]) -> Self {
-        Self {
-            laid: None,
-            colour: tint,
-            from: Vec2::ZERO,
-        }
-    }
 }
 
 /// The end, m, of a wall that turns no corner: farther than any is long.
@@ -261,11 +228,6 @@ struct BarkTint {
 #[derive(Debug, Clone, PartialEq)]
 enum Crown {
     Bare,
-    Cards {
-        /// Their vertex colour.
-        tint: [f32; 4],
-        cards: Vec<Card>,
-    },
     /// Boxed: a bare kind's crown would else hold its room.
     Limbs(Box<Limbs>),
     Joinery(joinery::Joinery),
@@ -295,9 +257,9 @@ struct Twigs {
     kites: Vec<Kite>,
 }
 
-/// Resolution: a card's corners lie within this distance (m) of their mean plane: a
-/// dressing states flat kites, rounded.
-const CARD_PLANE_TOLERANCE_M: f32 = 1e-4;
+/// Resolution: a kite's corners lie within this distance (m) of their mean plane: a file states
+/// flat kites, rounded.
+const KITE_PLANE_TOLERANCE_M: f32 = 1e-4;
 /// Resolution: least cosine between two directions read as one: an element plane and a face or
 /// joint read as lying on it, or a torn relief's grain and an edge it slides along ([`relief`]).
 /// A chunk's faces and joints are refit from f32 corners, so a small one tilts off its element
@@ -321,7 +283,7 @@ impl Dressing {
     /// The coats and crown that `text`, a dressing file, declares for the construction `asset` laid out as
     /// `layout`, whose own text is `construction`, in the shapes of its `view` file. Refuses a coat beside
     /// limbs, a crown without the view file that draws it, a view file its crown is not drawn by, kites on a
-    /// crown that has no twigs, and what [`coats`], [`Card::resolve`], [`Twigs::resolve`], [`Limb::resolve`],
+    /// crown that has no twigs, and what [`coats`], [`Twigs::resolve`], [`Limb::resolve`],
     /// [`refuse_bricks`], [`joinery::Joinery::resolve`] and [`tint`] refuse; and, naming the file `blamed` for
     /// it, what [`drawn::View::read`], [`paired`], [`top_m`], [`Faces::wood`], [`Sheath::all`],
     /// [`Kite::resolve`] and [`Cut::resolve`] refuse.
@@ -344,14 +306,6 @@ impl Dressing {
         };
         let crown = match &file.crown {
             CrownFile::Bare => Crown::Bare,
-            CrownFile::Cards { srgb, cards } => Crown::Cards {
-                tint: tint("crown.srgb", srgb.0)?,
-                cards: (cards.iter().enumerate())
-                    .map(|(k, card)| {
-                        Card::resolve(&format!("card {k}"), card.base, &card.corners, layout)
-                    })
-                    .collect::<Result<_, String>>()?,
-            },
             CrownFile::Limbs {
                 bark,
                 bark_foot_srgb,
@@ -461,27 +415,20 @@ impl Dressing {
         })
     }
 
-    /// The area of the cards or kites law chunk `c` carries, one side of each, m².
+    /// The area of the kites law chunk `c` carries, one side of each, m².
     #[cfg_attr(
         not(feature = "audio"),
         expect(dead_code, reason = "only the sound of a falling crown asks")
     )]
     pub(crate) fn leaves_m2(&self, c: usize) -> f32 {
-        let area = |card: &Card| {
-            let fan = card.corners[1..].windows(2);
-            let across =
-                |pair: &[Vec3]| (pair[0] - card.corners[0]).cross(pair[1] - card.corners[0]);
-            fan.map(across).sum::<Vec3>().length() / 2.0
+        let area = |kite: &Kite| {
+            let [foot, right, tip, left] = kite.corners;
+            (tip - foot).cross(left - right).length() / 2.0
         };
-        let carried = |card: &&Card| card.owner == c;
-        match &self.crown {
-            Crown::Bare | Crown::Joinery(_) => 0.0,
-            Crown::Cards { cards, .. } => cards.iter().filter(carried).map(area).sum(),
-            Crown::Limbs(limbs) => (limbs.kites().map(|(kite, _)| &kite.card))
-                .filter(carried)
-                .map(area)
-                .sum(),
-        }
+        (self.limbs().into_iter().flat_map(Limbs::kites))
+            .filter(|(kite, _)| kite.owner == c)
+            .map(|(kite, _)| area(kite))
+            .sum()
     }
 
     /// What the kind brings beside the shared material; `None` for one that wears that alone.
@@ -492,14 +439,14 @@ impl Dressing {
     /// The limbs of a kind drawn in them.
     fn limbs(&self) -> Option<&Limbs> {
         match &self.crown {
-            Crown::Bare | Crown::Cards { .. } | Crown::Joinery(_) => None,
+            Crown::Bare | Crown::Joinery(_) => None,
             Crown::Limbs(limbs) => Some(limbs),
         }
     }
 
     fn joinery(&self) -> Option<&joinery::Joinery> {
         match &self.crown {
-            Crown::Bare | Crown::Cards { .. } | Crown::Limbs(_) => None,
+            Crown::Bare | Crown::Limbs(_) => None,
             Crown::Joinery(joinery) => Some(joinery),
         }
     }
@@ -546,10 +493,7 @@ pub(super) fn bake(
             let sheaths = Sheath::all(&near, asset, layout).map_err(refused)?;
             wood::dealt(&sheaths, cuts, construction, asset, layout).map_err(refused)?
         }
-        CrownFile::Bare
-        | CrownFile::Cards { .. }
-        | CrownFile::Laid { .. }
-        | CrownFile::Joinery(_) => None,
+        CrownFile::Bare | CrownFile::Laid { .. } | CrownFile::Joinery(_) => None,
     };
     assert_eq!(drawn.far.len(), gaps_m.len(), "one gap a far shape");
     let far = (drawn.far.iter().zip(gaps_m).enumerate())
@@ -629,8 +573,7 @@ fn refuse_bricks(asset: &ConstructionAsset) -> Result<(), String> {
     }
 }
 
-/// [`Dressing::coats`] of `files`. Refuses a coat naming no part of the asset or one that another covers, and
-/// what [`tint`] refuses.
+/// [`Dressing::coats`] of `files`. Refuses a coat naming no part of the asset or one that another covers.
 fn coats(
     files: &[CoatFile],
     asset: &ConstructionAsset,
@@ -652,10 +595,6 @@ fn coats(
                 ));
             }
         }
-        let tint = match &file.srgb {
-            Some(srgb) => tint(&format!("coats[{k}].srgb"), srgb.0)?,
-            None => UNTINTED,
-        };
         let under = |e: &usize| file.parts.contains(&asset.elements[*e].part);
         let matter: Vec<Vec3> = (0..asset.elements.len())
             .filter(under)
@@ -663,7 +602,6 @@ fn coats(
             .collect();
         for e in (0..asset.elements.len()).filter(under) {
             let element = &asset.elements[e];
-            let own = Layer::of_substance(&asset.materials[usize::from(element.material)]);
             let block = &layout.element_blocks[e];
             for (&plane, (_, side_m2)) in block.planes.iter().zip(block.face_areas()) {
                 let (n, offset) = plane;
@@ -674,31 +612,27 @@ fn coats(
                 if off || covered(layout, e, plane, side_m2) {
                     continue;
                 }
-                let cover = if own == file.visual {
-                    Cover::own(tint)
+                // A corner is where all that the coat covers ends, so an opening's sides turn none.
+                let outer = (matter.iter()).all(|p| n.dot(*p) <= offset + PLANE_TOLERANCE_M);
+                let right = tangent(n, SurfaceFrame::Upright, element.run());
+                let span = |points: &[Vec3], along: Vec3| {
+                    let (from, to) = bounds(points.iter().map(|p| Vec3::X * p.dot(along)));
+                    ((from.x + to.x) / 2.0, (to.x - from.x) / 2.0)
+                };
+                let (middle_m, end_m) = if outer {
+                    span(&matter, right)
                 } else {
-                    // A corner is where all that the coat covers ends, so an opening's sides turn none.
-                    let outer = (matter.iter()).all(|p| n.dot(*p) <= offset + PLANE_TOLERANCE_M);
-                    let right = tangent(n, SurfaceFrame::Upright, element.run());
-                    let span = |points: &[Vec3], along: Vec3| {
-                        let (from, to) = bounds(points.iter().map(|p| Vec3::X * p.dot(along)));
-                        ((from.x + to.x) / 2.0, (to.x - from.x) / 2.0)
-                    };
-                    let (middle_m, end_m) = if outer {
-                        span(&matter, right)
-                    } else {
-                        (0.0, NO_CORNER_M)
-                    };
-                    let ground_m = if n.y.abs() > ON_PLANE_MIN_COS {
-                        span(&element.points(), n.cross(right)).0 - offset * n.y
-                    } else {
-                        0.0
-                    };
-                    Cover {
-                        laid: Some(file.visual),
-                        colour: Vec4::from_array(tint).with_w(end_m).to_array(),
-                        from: Vec2::new(middle_m, ground_m),
-                    }
+                    (0.0, NO_CORNER_M)
+                };
+                let ground_m = if n.y.abs() > ON_PLANE_MIN_COS {
+                    span(&element.points(), n.cross(right)).0 - offset * n.y
+                } else {
+                    0.0
+                };
+                let cover = Cover {
+                    visual: file.visual,
+                    end_m,
+                    from: Vec2::new(middle_m, ground_m),
                 };
                 covers[e].push((plane, cover));
             }
@@ -748,8 +682,8 @@ impl Twigs {
 }
 
 impl Kite {
-    /// Refuses what [`Card::resolve`] refuses, and a corner outside the twig picture, whose read repeats:
-    /// past an edge it would show another spray.
+    /// Refuses a kite off its plane or not finite, a corner outside the twig picture, whose read repeats (past an
+    /// edge it would show another spray), and what [`holder`] refuses.
     fn resolve(file: &drawn::Kite, layout: &Layout) -> Result<Self, String> {
         let name = format!("a kite of {:?}", file.limb);
         if !(file.uv.iter().flatten()).all(|part| (0.0..=1.0).contains(part)) {
@@ -757,37 +691,24 @@ impl Kite {
                 "{name}: author each uv in the twig picture, from 0 to 1"
             ));
         }
+        let corners = file.corners.map(Vec3::from_array);
+        let mean = corners.iter().sum::<Vec3>() / 4.0;
+        let flat = Self::normal(&corners).is_some_and(|n| {
+            (corners.iter()).all(|p| n.dot(*p - mean).abs() < KITE_PLANE_TOLERANCE_M)
+        });
+        if !flat {
+            return Err(format!("{name}: author finite corners on one plane"));
+        }
         Ok(Self {
-            card: Card::resolve(&name, file.base, &file.corners, layout)?,
+            owner: holder(&name, file.base.into(), layout)?,
+            corners,
             uv: file.uv,
         })
     }
-}
 
-impl Card {
-    /// The card a refusal calls `name`, grown from `base` through `corners`. Refuses one of fewer than
-    /// three corners, off its plane or not finite, and what [`holder`] refuses.
-    fn resolve(
-        name: &str,
-        base: [f32; 3],
-        corners: &[[f32; 3]],
-        layout: &Layout,
-    ) -> Result<Self, String> {
-        let corners: Vec<Vec3> = corners.iter().map(|p| Vec3::from_array(*p)).collect();
-        let flat = corners.len() >= 3
-            && corners.iter().all(|p| p.is_finite())
-            && card_normal(&corners).is_some_and(|(n, o)| {
-                corners
-                    .iter()
-                    .all(|p| (n.dot(*p) - o).abs() < CARD_PLANE_TOLERANCE_M)
-            });
-        if !flat {
-            return Err(format!(
-                "{name}: author three or more finite corners on one plane"
-            ));
-        }
-        let owner = holder(name, base.into(), layout)?;
-        Ok(Self { owner, corners })
+    /// The unit normal of the plane through `corners`; `None` for a degenerate kite or one not finite.
+    fn normal([foot, right, tip, left]: &[Vec3; 4]) -> Option<Vec3> {
+        (*tip - *foot).cross(*left - *right).try_normalize()
     }
 }
 
@@ -824,8 +745,7 @@ const COVERED_SHORTFALL: f32 = 0.01;
 
 /// Whether other elements and the ground cover the side of `side_m2` that element `e`'s hull has on
 /// the plane `(out, offset)`: the joints on it from the element's chunks to another element's, or to
-/// an anchor, fill its area. A neighbour on part of a side, as a limb is on its trunk's, leaves the
-/// side exterior: when the limb falls off, the patch under it shows bark and not wood.
+/// an anchor, fill its area. A neighbour on part of a side leaves it exterior, since a coat lies on whole sides.
 fn covered(layout: &Layout, e: usize, (out, offset): (Vec3, f32), side_m2: f32) -> bool {
     let joined_m2: f32 = (layout.joints.iter())
         .filter(|joint| {
@@ -841,17 +761,6 @@ fn covered(layout: &Layout, e: usize, (out, offset): (Vec3, f32), side_m2: f32) 
         .map(|joint| joint.area)
         .sum();
     joined_m2 >= side_m2 * (1.0 - COVERED_SHORTFALL)
-}
-
-/// A polygon's unit normal by Newell's sum and its plane offset; `None` for a degenerate one.
-fn card_normal(corners: &[Vec3]) -> Option<(Vec3, f32)> {
-    let mut sum = Vec3::ZERO;
-    for k in 0..corners.len() {
-        sum += corners[k].cross(corners[(k + 1) % corners.len()]);
-    }
-    let n = sum.try_normalize()?;
-    let mean = corners.iter().sum::<Vec3>() / corners.len() as f32;
-    Some((n, n.dot(mean)))
 }
 
 /// Convex boundary faces, excluding redundant coplanar and interior points: the law block's
@@ -953,21 +862,21 @@ struct Faces {
     indices: Vec<u32>,
 }
 
-/// An untinted face's vertex colour: its surface as its substance draws it.
+/// A hull face's vertex colour where no coat lies: its surface as its substance draws it.
 const UNTINTED: [f32; 4] = [1.0; 4];
 
 /// What a face's vertices show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Skin {
-    /// A hull face, and what lies on it.
-    Hull(Cover),
+    /// A hull face, and the coat on it.
+    Hull(Option<Cover>),
     /// A cut face: its substance's exposed matter ([`relief`]).
     Core,
 }
 
 impl Skin {
     /// A hull face of its substance's own surface.
-    const BARE: Self = Self::Hull(Cover::own(UNTINTED));
+    const BARE: Self = Self::Hull(None);
 }
 
 /// The dressing's tint `field` as the vertex colour carries it: linear RGB, opaque. Refuses a
@@ -1166,10 +1075,10 @@ impl Faces {
     ) {
         let bare = look.layer;
         let (shown, frame) = match skin {
-            Skin::Hull(Cover {
-                laid: Some(coat), ..
-            }) => (Shown::Laid { coat, bare }, SurfaceFrame::Upright),
-            Skin::Hull(_) => (Shown::Laid { coat: bare, bare }, look.frame),
+            Skin::Hull(Some(Cover { visual: coat, .. })) => {
+                (Shown::Laid { coat, bare }, SurfaceFrame::Upright)
+            }
+            Skin::Hull(None) => (Shown::Laid { coat: bare, bare }, look.frame),
             Skin::Core => (Shown::Break(bare), look.frame),
         };
         let t = tangent(n, frame, look.run);
@@ -1182,9 +1091,13 @@ impl Faces {
             self.packs.push([shown.code(), tag]);
             match skin {
                 Skin::Hull(cover) => {
-                    let Vec2 { x, y } = Vec2::new(p.dot(t), p.dot(b)) - cover.from;
+                    let (from, colour) = match cover {
+                        Some(cover) => (cover.from, Vec3::ONE.extend(cover.end_m).to_array()),
+                        None => (Vec2::ZERO, UNTINTED),
+                    };
+                    let Vec2 { x, y } = Vec2::new(p.dot(t), p.dot(b)) - from;
                     self.uvs.push([x, -y]);
-                    self.colors.push(cover.colour);
+                    self.colors.push(colour);
                 }
                 Skin::Core => {
                     let (depth, from) = look.depth;
@@ -1199,24 +1112,17 @@ impl Faces {
             .extend(triangles.map(|&v| first + u32::try_from(v).expect("within the mesh")));
     }
 
-    /// Element `e`'s hull faces in its `look`, its original exterior coated, and its share of the
-    /// crown.
+    /// Element `e`'s hull faces in its `look`, its original exterior coated.
     fn element(&mut self, kind: &ConstructionKind, e: usize, look: &ElementLook) {
         for (n, corners) in hull_faces(&kind.asset.elements[e].points()) {
             let skin = hull_skin(kind, e, n, &corners);
             self.face(n, &corners, look, Vec3::ZERO, (0.0, skin));
         }
-        self.crown(
-            kind,
-            look,
-            |c| usize::from(kind.layout.element_of[c]) == e,
-            Vec3::ZERO,
-        );
     }
 
     /// Law chunk `c`'s hull in its element's `look`, drawn `offset` back, its faces tagged `tag`
     /// (module doc), its original exterior coated, relieved beside its element's `breaks`
-    /// ([`relief`]), and its share of the crown.
+    /// ([`relief`]).
     fn chunk(
         &mut self,
         kind: &ConstructionKind,
@@ -1231,7 +1137,6 @@ impl Faces {
             }
             _ => self.hull(kind, c, look, (offset, tag)),
         }
-        self.crown(kind, look, |owner| owner == c, offset);
     }
 
     /// Law chunk `c`'s bare hull faces in its element's `look`, drawn `offset` back and tagged
@@ -1275,37 +1180,15 @@ impl Faces {
             .extend(other.indices.iter().map(|&v| first + v));
     }
 
-    /// The cards whose owner `owns` accepts, each drawn on both sides, `offset` back, under their tint
-    /// and tagged to read no hole.
-    fn crown(
-        &mut self,
-        kind: &ConstructionKind,
-        look: &ElementLook,
-        owns: impl Fn(usize) -> bool,
-        offset: Vec3,
-    ) {
-        let Crown::Cards { tint, cards } = &kind.dressing().crown else {
-            return; // Bare; limbs, which draw no hull their kites could share; or joinery, which has meshes of its own.
-        };
-        let skin = Skin::Hull(Cover::own(*tint));
-        for drawn in cards.iter().filter(|card| owns(card.owner)) {
-            let (n, _) = card_normal(&drawn.corners).expect("an admitted card is flat");
-            self.face(n, &drawn.corners, look, offset, (0.0, skin));
-            let back: Vec<Vec3> = drawn.corners.iter().rev().copied().collect();
-            self.face(-n, &back, look, offset, (0.0, skin));
-        }
-    }
-
     /// `kite` under `tint`, drawn once, as its material culls no side, `offset` back and tagged to read
     /// no hole; its UV is its place in the twig picture.
     fn kite(&mut self, kite: &Kite, tint: [f32; 4], offset: Vec3) {
-        let corners = &kite.card.corners;
-        let (n, _) = card_normal(corners).expect("an admitted kite is flat");
+        let n = Kite::normal(&kite.corners).expect("an admitted kite is flat");
         // Any unit tangent of its plane: the vertex stage reads the instance's scale off it, and a
         // twig wears no normal map.
         let t = n.any_orthonormal_vector();
         let first = u32::try_from(self.positions.len()).expect("a construction's mesh fits u32");
-        for (&corner, uv) in corners.iter().zip(kite.uv) {
+        for (corner, uv) in kite.corners.into_iter().zip(kite.uv) {
             self.positions.push((corner - offset).to_array());
             self.normals.push(n.to_array());
             self.tangents.push(t.extend(1.0).to_array());
@@ -1334,11 +1217,11 @@ impl Faces {
 fn hull_skin(kind: &ConstructionKind, e: usize, n: Vec3, corners: &[Vec3]) -> Skin {
     (kind.dressing().coats[e].iter())
         .find(|(plane, _)| on_plane(*plane, n, corners))
-        .map_or(Skin::BARE, |(_, cover)| Skin::Hull(*cover))
+        .map_or(Skin::BARE, |(_, cover)| Skin::Hull(Some(*cover)))
 }
 
-/// A whole construction's mesh in its own frame at authored size (module doc): every element and the
-/// crown, or the near shape of a kind drawn in limbs.
+/// A whole construction's mesh in its own frame at authored size (module doc): every element, or the
+/// near shape of a kind drawn in limbs.
 pub(crate) fn mesh(kind: &ConstructionKind) -> Mesh {
     if let Some(limbs) = kind.dressing().limbs() {
         return limbs.whole(limbs.wood.near());
@@ -1369,7 +1252,7 @@ impl Limbs {
     /// ([`Wood::part`]) and the kites that grow from them.
     fn broken(&self, kind: &ConstructionKind, tags: &[Option<f32>], fallen: Option<Vec3>) -> Mesh {
         let mut faces = self.wood.part(kind, tags, fallen);
-        for (kite, tint) in (self.kites()).filter(|(kite, _)| tags[kite.card.owner].is_some()) {
+        for (kite, tint) in (self.kites()).filter(|(kite, _)| tags[kite.owner].is_some()) {
             faces.kite(kite, tint, fallen.unwrap_or(Vec3::ZERO));
         }
         faces.mesh()
@@ -1401,7 +1284,7 @@ impl Shapes {
         }
         let bark = wood.near().positions;
         let bark = bark.iter().map(|&at| Vec3::from_array(at));
-        let kites = (limbs.kites()).flat_map(|(kite, _)| kite.card.corners.iter().copied());
+        let kites = (limbs.kites()).flat_map(|(kite, _)| kite.corners);
         Some(Self {
             near: near.clone(),
             far: (wood.far.iter())
@@ -3154,24 +3037,24 @@ pub(crate) mod tests {
         packs.iter().map(|pack| pack[part]).collect()
     }
 
-    /// The shipped house with its brick, material 0, swapped for green spruce grown level and
+    /// The shipped house with its brick, material 0, swapped for green lime wood grown level and
     /// diagonal to every wall (fixture data): a breakable substance bearing by a grain its walls
     /// then declare, whose relief tears only an end square to that grain, so no cut of a wall.
     /// Its chunked walls draw bare however its timber is cut. Its roof is nailed to the gables: laid
     /// loose on walls as light as these, a rest opens under the house's own weight and the load gate
     /// refuses it.
     fn bare_house() -> std::sync::Arc<ConstructionKind> {
-        let spruce = |text: String| {
-            material_renamed(&text, "Brick", "GreenNorwaySpruce")
+        let lime = |text: String| {
+            material_renamed(&text, "Brick", "GreenSoftBroadleaf")
                 .replace(
                     "material: 0, surface_frame: Upright",
                     "material: 0, surface_frame: Grain((0.70710677, 0.0, 0.70710677))",
                 )
                 .replacen("\"resting\"", "\"plank_nailed\"", 1)
         };
-        let kind = shipped_house_with(spruce).expect("a bare wall is admitted");
+        let kind = shipped_house_with(lime).expect("a bare wall is admitted");
         assert_eq!(
-            kind.asset.materials[0], "GreenNorwaySpruce",
+            kind.asset.materials[0], "GreenSoftBroadleaf",
             "premise: the house's brick is material 0"
         );
         std::sync::Arc::new(kind)
@@ -3605,7 +3488,7 @@ pub(crate) mod tests {
         use bevy::ecs::system::RunSystemOnce;
         use bevy::render::render_resource::Face;
         let house = (*bare_house()).clone();
-        let (tree, _) = crowned(house.clone(), Leaf::Kite, &[0]);
+        let (tree, _) = crowned(house.clone(), &[0]);
         let mut world = World::new();
         shared_look(&mut world);
         world
@@ -4054,23 +3937,6 @@ pub(crate) mod tests {
         assert_eq!(world.get::<Visibility>(b), Some(&Visibility::Inherited));
     }
 
-    /// What a fixture's crown is made of.
-    #[derive(Clone, Copy, Debug)]
-    pub(super) enum Leaf {
-        Card,
-        Kite,
-    }
-
-    impl Leaf {
-        /// The faces one is drawn as: a card front and back, a kite once.
-        fn faces(self) -> usize {
-            match self {
-                Self::Card => 2,
-                Self::Kite => 1,
-            }
-        }
-    }
-
     /// Fixture: the places of a kite's corners in the twig picture.
     const KITE_UV: [[f32; 2]; 4] = [[0.25, 1.0], [0.5, 0.5], [0.25, 0.0], [0.125, 0.625]];
 
@@ -4138,31 +4004,14 @@ pub(crate) mod tests {
         format!("srgb: (({r}, {g}, {b}), Fixture(\"crown\"))")
     }
 
-    /// Fixture: a dressing file for `kind` of no coat and a crown of the `leaves` given, each a `leaf`
-    /// tinted [`CROWN_SRGB`], as the point it grows from and its corners; and the shapes that draw it.
-    fn dressed(
-        kind: &ConstructionKind,
-        leaf: Leaf,
-        leaves: &[(Vec3, [Vec3; 4])],
-    ) -> (String, Option<drawn::View>) {
-        let (crown, drawn) = match leaf {
-            Leaf::Card => {
-                let point = |p: Vec3| format!("({:?}, {:?}, {:?})", p.x, p.y, p.z);
-                let cards = leaves.iter().map(|&(base, corners)| {
-                    let corners = corners.map(point).join(", ");
-                    format!("(base: {}, corners: [{corners}])", point(base))
-                });
-                let cards = cards.collect::<Vec<_>>().join(", ");
-                (format!("Cards({}, cards: [{cards}])", crown_srgb()), None)
-            }
-            Leaf::Kite => {
-                let (near, mut drawn) = hung(kind);
-                drawn.kites = (leaves.iter())
-                    .map(|&(base, corners)| kite(base, corners))
-                    .collect();
-                (limbed(&near, !leaves.is_empty()), Some(drawn))
-            }
-        };
+    /// Fixture: a dressing file for `kind` of no coat and a crown of the `kites` given, tinted
+    /// [`CROWN_SRGB`], each as the point it grows from and its corners; and the shapes that draw it.
+    fn dressed(kind: &ConstructionKind, kites: &[(Vec3, [Vec3; 4])]) -> (String, drawn::View) {
+        let (near, mut drawn) = hung(kind);
+        drawn.kites = (kites.iter())
+            .map(|&(base, corners)| kite(base, corners))
+            .collect();
+        let crown = limbed(&near, !kites.is_empty());
         (format!("(coats: [], crown: {crown})"), drawn)
     }
 
@@ -4193,13 +4042,11 @@ pub(crate) mod tests {
         worn
     }
 
-    /// The owner of each card or kite of the crown, in its file's order.
+    /// The owner of each kite of the crown, in its file's order.
     fn owners_of(dressing: &Dressing) -> Vec<usize> {
-        match &dressing.crown {
-            Crown::Bare | Crown::Joinery(_) => Vec::new(),
-            Crown::Cards { cards, .. } => cards.iter().map(|card| card.owner).collect(),
-            Crown::Limbs(limbs) => limbs.kites().map(|(kite, _)| kite.card.owner).collect(),
-        }
+        (dressing.limbs().into_iter().flat_map(Limbs::kites))
+            .map(|(kite, _)| kite.owner)
+            .collect()
     }
 
     /// Fixture: `kind` drawn as timber throughout, as one drawn in limbs must be ([`refuse_bricks`]).
@@ -4208,31 +4055,30 @@ pub(crate) mod tests {
         kind
     }
 
-    /// `kind`, all [`timber`], with a fixture dressing: one `leaf` grown from each of chunks `owners`'
-    /// centroids, its far corners 0.3 m out along a distinct axis per leaf (fixture data). Returns the
-    /// kind and each leaf's first corner, asset frame.
+    /// `kind`, all [`timber`], with a fixture dressing: one kite grown from each of chunks `owners`'
+    /// centroids, its far corners 0.3 m out along a distinct axis per kite (fixture data). Returns the
+    /// kind and each kite's first corner, asset frame.
     pub(super) fn crowned(
         kind: ConstructionKind,
-        leaf: Leaf,
         owners: &[usize],
     ) -> (ConstructionKind, Vec<Vec3>) {
         let mut kind = timber(kind);
-        let mut leaves = Vec::new();
+        let mut kites = Vec::new();
         let mut firsts = Vec::new();
         for (k, &c) in owners.iter().enumerate() {
             let base = Vec3::from_array(kind.asset.chunks[kind.layout.chunks[c] as usize].centroid);
             let out = Vec3::new(0.3, 0.05 * k as f32, 0.0);
             let up = Vec3::Y * 0.2;
             firsts.push(base);
-            leaves.push((base, [base, base + out, base + out + up, base + up]));
+            kites.push((base, [base, base + out, base + out + up, base + up]));
         }
-        let (text, drawn) = dressed(&kind, leaf, &leaves);
-        let dressing = resolve(&kind, &text, drawn.as_ref()).expect("a crown");
+        let (text, drawn) = dressed(&kind, &kites);
+        let dressing = resolve(&kind, &text, Some(&drawn)).expect("a crown");
         kind.dressing = dressing.into();
         assert_eq!(
             owners_of(kind.dressing()),
             owners,
-            "a {leaf:?} belongs to the chunk holding its base"
+            "a kite belongs to the chunk holding its base"
         );
         (kind, firsts)
     }
@@ -4248,14 +4094,14 @@ pub(crate) mod tests {
             .kinds
             .get_mut(id)
             .expect("the library holds the kind");
-        let (mut grown, _) = crowned((**kind).clone(), Leaf::Kite, &[0]);
+        let (mut grown, _) = crowned((**kind).clone(), &[0]);
         limbs_of(&mut grown).brings = Some(own.clone());
         *kind = std::sync::Arc::new(grown);
     }
 
-    /// How many faces `mesh` draws each leaf in `firsts` as, drawn `origin` back from the asset
+    /// How many faces `mesh` draws each kite in `firsts` as, drawn `origin` back from the asset
     /// frame: crown-tinted vertices at its first corner.
-    fn leaf_faces(mesh: &Mesh, firsts: &[Vec3], origin: Vec3) -> Vec<usize> {
+    fn kite_faces(mesh: &Mesh, firsts: &[Vec3], origin: Vec3) -> Vec<usize> {
         let crown = tint("the fixture's", CROWN_SRGB).expect("an sRGB colour");
         let positions = float3(mesh, Mesh::ATTRIBUTE_POSITION);
         let colors = colours(mesh);
@@ -4273,24 +4119,17 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// PLAYERS SEE EACH CARD AND EACH KITE EXACTLY ONCE, ON THE MATTER HOLDING ITS BASE, AT THE SHARED
-    /// CURSOR. The shipped view plugin over a fixture house whose two chunks each grow a leaf: a
-    /// fallen group's carrier arriving before the cursor reaches its fall leaves both leaves on the
-    /// standing construction; at the fall's tick the fallen chunk's leaf leaves with its piece and
-    /// the other stays; a chunk turned to dust draws its leaf nowhere. A view that draws every leaf
-    /// on every mesh duplicates one; one that keeps a fallen chunk's leaf on the construction
-    /// leaves it on departed matter; one that hands a leaf over when the carrier arrives moves it
-    /// before the cursor. The construction and its piece wear what their kind wears
-    /// ([`Look::worn_by`]) throughout: in the opaque surface a fallen kite is a solid leaf. Ticks are
-    /// fixture data.
+    /// PLAYERS SEE EACH KITE EXACTLY ONCE, ON THE MATTER HOLDING ITS BASE, AT THE SHARED CURSOR. The
+    /// shipped view plugin over a fixture house whose two chunks each grow a kite: a fallen group's
+    /// carrier arriving before the cursor reaches its fall leaves both kites on the standing
+    /// construction; at the fall's tick the fallen chunk's kite leaves with its piece and the other
+    /// stays; a chunk turned to dust draws its kite nowhere. A view that draws every kite on every mesh
+    /// duplicates one; one that keeps a fallen chunk's kite on the construction leaves it on departed
+    /// matter; one that hands a kite over when the carrier arrives moves it before the cursor. The
+    /// construction and its piece wear what their kind wears ([`Look::worn_by`]) throughout: in the
+    /// opaque surface a fallen kite is a solid leaf. Ticks are fixture data.
     #[test]
-    fn each_leaf_is_drawn_once_by_the_matter_holding_its_base() {
-        for leaf in [Leaf::Card, Leaf::Kite] {
-            drawn_once_by_the_matter_holding_its_base(leaf);
-        }
-    }
-
-    fn drawn_once_by_the_matter_holding_its_base(leaf: Leaf) {
+    fn each_kite_is_drawn_once_by_the_matter_holding_its_base() {
         use crate::construction::breakage::RecordJoint;
         let source = Breakage::new(shipped_house(), 3);
         let structure = &source.live.structure;
@@ -4306,7 +4145,7 @@ pub(crate) mod tests {
                 joint.a == fallen || joint.b == super::super::fracture::Side::Chunk(fallen)
             })
             .map(|(j, _)| Event::Separate(RecordJoint(structure.wire(j))));
-        let (kind, firsts) = crowned((*shipped_house()).clone(), leaf, &[fallen, dusted]);
+        let (kind, firsts) = crowned((*shipped_house()).clone(), &[fallen, dusted]);
         let kind = std::sync::Arc::new(kind);
         let mut app = App::new();
         app.add_plugins(plugin);
@@ -4358,7 +4197,7 @@ pub(crate) mod tests {
                 Transform::IDENTITY,
             ))
             .id();
-        // Per leaf: its faces on the construction, then on the carrier while shown.
+        // Per kite: its faces on the construction, then on the carrier while shown.
         let drawn = |app: &mut App, tick: u32| {
             *app.world_mut().resource_mut::<PresentationClock>() = PresentationClock::At {
                 tick,
@@ -4370,7 +4209,7 @@ pub(crate) mod tests {
             let standing = world
                 .get::<Mesh3d>(view)
                 .map_or(vec![0; firsts.len()], |m| {
-                    leaf_faces(meshes.get(&m.0).unwrap(), &firsts, Vec3::ZERO)
+                    kite_faces(meshes.get(&m.0).unwrap(), &firsts, Vec3::ZERO)
                 });
             let dressed = world
                 .get::<PieceDressed>(carrier)
@@ -4380,25 +4219,24 @@ pub(crate) mod tests {
                 assert_eq!(
                     surface.map(|surface| &surface.0),
                     Some(&worn),
-                    "the material under a {leaf:?} at tick {tick}"
+                    "the material under a kite at tick {tick}"
                 );
             }
             let shown = world.get::<Visibility>(carrier) == Some(&Visibility::Inherited);
             let piece = world.get::<Mesh3d>(dressed.view).unwrap();
-            let carried = leaf_faces(meshes.get(&piece.0).unwrap(), &firsts, dressed.origin);
+            let carried = kite_faces(meshes.get(&piece.0).unwrap(), &firsts, dressed.origin);
             let carried: Vec<usize> = carried.iter().map(|n| if shown { *n } else { 0 }).collect();
             (standing, carried)
         };
-        let once = leaf.faces();
         for (tick, standing, carried) in [
-            (5, [once, once], [0, 0]),
-            (10, [0, once], [once, 0]),
-            (12, [0, 0], [once, 0]),
+            (5, [1, 1], [0, 0]),
+            (10, [0, 1], [1, 0]),
+            (12, [0, 0], [1, 0]),
         ] {
             assert_eq!(
                 drawn(&mut app, tick),
                 (standing.to_vec(), carried.to_vec()),
-                "a {leaf:?} at tick {tick}: the fall is at 10, the dust at 12"
+                "a kite at tick {tick}: the fall is at 10, the dust at 12"
             );
         }
     }
@@ -4409,7 +4247,7 @@ pub(crate) mod tests {
     /// random; under its chunk's tag a hole in the trunk would cut its twigs too.
     #[test]
     fn a_kite_carries_its_lane_and_its_place_in_the_picture() {
-        let (kind, _) = crowned((*shipped_house()).clone(), Leaf::Kite, &[0, 1]);
+        let (kind, _) = crowned((*shipped_house()).clone(), &[0, 1]);
         let mut shape = Shape::intact(&kind.layout);
         shape.swapped.fill(true);
         let mesh = broken_mesh(&kind, &shape, &mut Sections::default());
@@ -4432,13 +4270,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// A CARD HAS ONE OWNER, OR THE CONSTRUCTION IS REFUSED: its base inside a chunk names that
+    /// A KITE HAS ONE OWNER, OR THE CONSTRUCTION IS REFUSED: its base inside a chunk names that
     /// chunk, a base on a face two chunks share names the lower, and a base outside the
-    /// construction, a card off its plane, or a kite reaching out of the twig
-    /// picture is refused before play naming the fix. Fixture points are offsets from shipped chunk
-    /// centroids.
+    /// construction, a kite off its plane or one reaching out of the twig picture is refused before
+    /// play naming the fix. Fixture points are offsets from shipped chunk centroids.
     #[test]
-    fn a_card_s_owner_is_unique_and_a_stray_card_is_refused() {
+    fn a_kite_s_owner_is_unique_and_a_stray_kite_is_refused() {
         let kind = timber((*shipped_house()).clone());
         let joint = kind
             .layout
@@ -4449,28 +4286,25 @@ pub(crate) mod tests {
         let Side::Chunk(b) = joint.b else {
             unreachable!("filtered above")
         };
-        let grown = |leaf: Leaf, base: Vec3, corners: [Vec3; 4]| {
-            let (text, drawn) = dressed(&kind, leaf, &[(base, corners)]);
-            resolve(&kind, &text, drawn.as_ref())
+        let grown = |base: Vec3, corners: [Vec3; 4]| {
+            let (text, drawn) = dressed(&kind, &[(base, corners)]);
+            resolve(&kind, &text, Some(&drawn))
         };
-        let card = |base: Vec3| {
+        let flat = |base: Vec3| {
             let (x, y) = (Vec3::X * 0.1, Vec3::Y * 0.1);
-            grown(Leaf::Card, base, [base, base + x, base + x + y, base + y])
+            grown(base, [base, base + x, base + x + y, base + y])
         };
-        let shared = card(joint.centroid).expect("a base on a shared face");
+        let shared = flat(joint.centroid).expect("a base on a shared face");
         assert_eq!(owners_of(&shared), [joint.a.min(b)]);
         let (lo, hi) = kind.bounds();
-        let error = card(hi + (hi - lo)).unwrap_err();
+        let error = flat(hi + (hi - lo)).unwrap_err();
         assert!(error.contains("lies in no chunk"), "{error}");
         let bent = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
-        for leaf in [Leaf::Card, Leaf::Kite] {
-            let error = grown(leaf, Vec3::ZERO, bent).expect_err("a stray leaf");
-            assert!(error.contains("one plane"), "{error}");
-        }
-        let (text, drawn) = dressed(&kind, Leaf::Kite, &[(Vec3::ZERO, bent)]);
-        let mut drawn = drawn.expect("limbs");
+        let error = grown(Vec3::ZERO, bent).expect_err("a stray kite");
+        assert!(error.contains("one plane"), "{error}");
+        let (text, mut drawn) = dressed(&kind, &[(Vec3::ZERO, bent)]);
         drawn.kites[0].uv[3][1] = -0.625;
-        let error = resolve(&kind, &text, Some(&drawn)).expect_err("a stray leaf");
+        let error = resolve(&kind, &text, Some(&drawn)).expect_err("a stray kite");
         assert!(
             error.contains("a kite of \"twig\"") && error.contains("uv"),
             "{error}"
@@ -4478,13 +4312,13 @@ pub(crate) mod tests {
     }
 
     /// EVERYTHING A KIND WEARS IS STATED BY ITS OWN FILES, OR THE KIND IS REFUSED BEFORE PLAY: a coat without
-    /// its side, its visual or a word on its tint, one of a visual no construction wears, one on a part that is
-    /// not there or has another, a crown without its tint, limbs without their bark, either of its tints, what
-    /// holds them or a word on twigs, twigs without their picture or their tint, a coat beside bark, a tint off
-    /// the sRGB range, and a file that leaves out its coats or its crown are refused naming the field. So are
-    /// limbs with no shape file, and one that draws a part or kites the dressing leaves out, or none it names.
-    /// A default would draw a new kind bare, or as another, with nothing said. Limbs
-    /// without twigs bring no picture. Colours are fixture data.
+    /// its side or its visual, one of a visual no construction wears, one on a part that is not there or has
+    /// another, limbs without their bark, either of its tints, what holds them or a word on twigs, twigs
+    /// without their picture or their tint, a coat beside bark, a tint off the sRGB range, and a file that
+    /// leaves out its coats or its crown are refused naming the field. So are limbs with no shape file, and
+    /// one that draws a part or kites the dressing leaves out, or none it names. A default would draw a new
+    /// kind bare, or as another, with nothing said. Limbs without twigs bring no picture. Colours are
+    /// fixture data.
     #[test]
     fn a_dressing_that_leaves_out_what_its_kind_wears_is_refused() {
         let kind = timber((*shipped_house()).clone());
@@ -4492,9 +4326,9 @@ pub(crate) mod tests {
         let srgb = r#"srgb: ((0.4, 0.3, 0.2), Fixture("tint"))"#;
         let bright = srgb.replace("0.4", "1.4");
         let (side, visual) = ("side: All", "visual: \"dark_planks\"");
-        let coat = format!("({parts}, {side}, {visual}, srgb: None)");
+        let coat = format!("({parts}, {side}, {visual})");
         let coats = format!("coats: [{coat}]");
-        let crown = format!("crown: Cards({srgb}, cards: [])");
+        let crown = "crown: Bare";
         let (bark, picture) = (r#"bark: "a""#, r#"picture: "b""#);
         let whole = format!("({coats}, {crown})");
         resolve(&kind, &whole, None).expect("a whole dressing");
@@ -4535,23 +4369,10 @@ pub(crate) mod tests {
             (format!("({crown})"), "`coats`"),
             (format!("({coats})"), "`crown`"),
             (whole.replace(&format!("{side}, "), ""), "`side`"),
-            (whole.replace(&format!("{visual}, "), ""), "`visual`"),
-            (whole.replace(", srgb: None", ""), "`srgb`"),
+            (whole.replace(&format!(", {visual}"), ""), "`visual`"),
             (whole.replace("dark_planks", "rolled_steel"), "rolled_steel"),
             (whole.replace(&parts, "parts: [\"spire\"]"), "spire"),
             (whole.replace(&coat, &format!("{coat}, {coat}")), "coats[1]"),
-            (format!("({coats}, crown: Cards(cards: []))"), "`srgb`"),
-            (
-                whole.replace(
-                    "srgb: None",
-                    "srgb: Some(((1.4, 0.3, 0.2), Fixture(\"tint\")))",
-                ),
-                "coats[0].srgb",
-            ),
-            (
-                format!("({coats}, crown: Cards({bright}, cards: []))"),
-                "crown.srgb",
-            ),
         ] {
             let error = resolve(&kind, &text, None).unwrap_err();
             assert!(error.contains(field), "{text}: {error}");
@@ -4606,10 +4427,10 @@ pub(crate) mod tests {
     #[test]
     fn a_kind_drawn_in_limbs_that_holds_bricks_is_refused() {
         let house = (*shipped_house()).clone();
-        let (text, drawn) = dressed(&house, Leaf::Kite, &[]);
-        let error = resolve(&house, &text, drawn.as_ref()).unwrap_err();
+        let (text, drawn) = dressed(&house, &[]);
+        let error = resolve(&house, &text, Some(&drawn)).unwrap_err();
         assert!(error.contains("\"Brick\""), "{error}");
-        resolve(&timber(house), &text, drawn.as_ref()).expect("a kind of timber alone");
+        resolve(&timber(house), &text, Some(&drawn)).expect("a kind of timber alone");
     }
 
     /// EVERY PART OF A THING PUT TOGETHER SHOWS ITS OWN SURFACE, near and far, under its own tint, in the material
@@ -4952,15 +4773,13 @@ pub(crate) mod tests {
         let mut world = World::new();
         let (kind, shapes) = grown_tree(&mut world);
         let limbs = kind.dressing().limbs().expect("a tree");
-        let firsts: Vec<Vec3> = (limbs.kites())
-            .map(|(kite, _)| kite.card.corners[0])
-            .collect();
+        let firsts: Vec<Vec3> = (limbs.kites()).map(|(kite, _)| kite.corners[0]).collect();
         let meshes = world.resource::<Assets<Mesh>>();
         let [(gap, far), (wider, coarsest)] = &shapes.far[..] else {
             panic!("premise: the fixture has two far shapes");
         };
         for shape in [&shapes.near, far, coarsest] {
-            let twigs = leaf_faces(meshes.get(shape).unwrap(), &firsts, Vec3::ZERO);
+            let twigs = kite_faces(meshes.get(shape).unwrap(), &firsts, Vec3::ZERO);
             assert_eq!(twigs, [1], "the same kite on every shape");
         }
         let pose = Transform::from_xyz(40.0, 3.0, -70.0).with_rotation(Quat::from_rotation_y(0.7));
@@ -5066,25 +4885,24 @@ pub(crate) mod tests {
         }
     }
 
-    /// BARK STAYS ON A SIDE A NEIGHBOUR COVERS IN PART: a limb on a trunk's side strips none of it,
-    /// and the limb's own base, which that side covers whole, is wood. Fixture: [`opening_wall`]
+    /// A COAT STAYS ON A SIDE A NEIGHBOUR COVERS IN PART: a lintel's end on a pier's side strips none
+    /// of it, and that end, which the side covers whole, is bare. Fixture: [`opening_wall`]
     /// coated throughout, its lintel's ends each on part of a pier's side and its first pier's foot
     /// on the ground. A rule that bares every side a neighbour touches bares the pier's; one that
     /// reads no neighbour coats the lintel's ends. A level top wears none, so a threshold is no white
     /// slab.
     #[test]
-    fn a_side_covered_in_part_keeps_its_bark() {
+    fn a_side_covered_in_part_keeps_its_coat() {
         let size = Vec3::new(4.0, 3.0, 0.25);
         let mut kind = opening_wall(size, Vec3::new(1.0, 0.8, 0.0), Vec3::new(2.5, 2.2, size.z));
         let text = r#"(
             coats: [(
-                parts: ["pier", "lintel"], side: All, visual: "dark_planks",
-                srgb: Some(((0.4, 0.3, 0.2), Fixture("bark"))),
+                parts: ["pier", "lintel"], side: All, visual: "plaster",
             )],
             crown: Bare,
         )"#;
         kind.dressing = (resolve(&kind, text, None).expect("a coated wall")).into();
-        let barked = |e: usize, side: Vec3| {
+        let coated = |e: usize, side: Vec3| {
             let faces = hull_faces(&kind.asset.elements[e].points());
             let (n, corners) = (faces.iter())
                 .find(|(n, _)| n.dot(side) > ON_PLANE_MIN_COS)
@@ -5092,15 +4910,15 @@ pub(crate) mod tests {
             hull_skin(&kind, e, *n, corners) != Skin::BARE
         };
         let (pier, lintel) = (0, 3);
-        assert!(barked(pier, Vec3::X), "the pier's side beside the lintel");
-        assert!(barked(lintel, Vec3::NEG_Y), "the lintel's open underside");
-        assert!(!barked(lintel, Vec3::Y), "nothing holds on a level top");
+        assert!(coated(pier, Vec3::X), "the pier's side beside the lintel");
+        assert!(coated(lintel, Vec3::NEG_Y), "the lintel's open underside");
+        assert!(!coated(lintel, Vec3::Y), "nothing holds on a level top");
         for (e, side) in [
             (lintel, Vec3::X),
             (lintel, Vec3::NEG_X),
             (pier, Vec3::NEG_Y),
         ] {
-            assert!(!barked(e, side), "element {e}'s covered side {side}");
+            assert!(!coated(e, side), "element {e}'s covered side {side}");
         }
     }
 
@@ -5118,9 +4936,8 @@ pub(crate) mod tests {
             .replace('{', "[")
             .replace('}', "]");
         let coated = |side: &str| {
-            let text = format!(
-                r#"(coats: [({parts}, side: {side}, visual: "plaster", srgb: None)], crown: Bare)"#
-            );
+            let text =
+                format!(r#"(coats: [({parts}, side: {side}, visual: "plaster")], crown: Bare)"#);
             resolve(&kind, &text, None).expect("a coated wall")
         };
         let (all, outside) = (coated("All"), coated("Outside"));
@@ -5176,68 +4993,68 @@ pub(crate) mod tests {
         assert!(covered(&outside, Vec3::NEG_X) && covered(&outside, Vec3::Z));
     }
 
-    /// BARK FOLLOWS THE ORIGINAL EXTERIOR; A CUT READS AS WOOD. Every face of a coated element's
-    /// standing chunks is tinted exactly when it lies on a plane of its element that other elements
-    /// and the ground leave open; the oracle is independent geometry: the face lies on
-    /// its element's boundary, a point just outside it is inside no element, and it is neither the
-    /// foundation's underside nor a level top, which shows its wood.
-    /// The shipped dressed trunk is the fixture (every chunk of every element shown swapped). A view
-    /// that coats every face draws bark on a cut; one that coats none loses the bark.
+    /// A COAT LIES ON THE ORIGINAL EXTERIOR, AND EVERY CUT SHOWS THE MATTER: of the standing chunks of a
+    /// construction coated throughout, a face on a plane of its element with open air before it wears
+    /// the coat, and one inside its element does not, nor the foundation's underside, nor a level top.
+    /// The oracle is independent geometry: whether the face lies on its element's boundary, and
+    /// whether a point just outside it is in no element. What a neighbour covers in part is
+    /// `a_side_covered_in_part_keeps_its_coat`'s. Mutants: a view that coats every face, which
+    /// plasters a broken wall's inside; one that coats none. Fixture: the shipped house, every chunk
+    /// of every element shown swapped.
     #[test]
-    fn bark_is_the_original_exterior_and_every_cut_is_wood() {
-        let kind = (crate::construction::tests::shipped_library().get("fir_1")).expect("the trunk");
-        let mut covers = kind.dressing().coats.iter().flatten();
-        let skin = covers.next().expect("a coated kind").1.colour;
+    fn a_coat_is_on_the_original_exterior_and_every_cut_is_bare() {
+        let mut kind = (*shipped_house()).clone();
+        let parts: BTreeSet<&String> = kind.asset.elements.iter().map(|e| &e.part).collect();
+        let parts = (parts.iter())
+            .map(|part| format!("{part:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text =
+            format!(r#"(coats: [(parts: [{parts}], side: All, visual: "plaster")], crown: Bare)"#);
+        kind.dressing = (resolve(&kind, &text, None).expect("a coated house")).into();
+        let coat = Layer::of_visual("plaster").expect("a layer");
         let mut shape = Shape::intact(&kind.layout);
         shape.swapped.fill(true);
-        let mesh = broken_mesh(kind, &shape, &mut Sections::default());
-        let colors = colours(&mesh);
+        let mesh = broken_mesh(&kind, &shape, &mut Sections::default());
         let Some(Indices::U32(indices)) = mesh.indices() else {
             panic!("u32 indices");
         };
-        // Each vertex's chunk: its hole tag − 1, every element being swapped.
-        let tags = tags(&mesh);
-        let owner = |k: usize| tags[k] as usize - 1;
-        let (mut barked, mut cut) = (0, 0);
+        let (shown, tags) = (packs(&mesh, 0), tags(&mesh));
+        let (mut coated, mut cut) = (0, 0);
         for (triangle, first) in triangles(&mesh).iter().zip(indices.iter().step_by(3)) {
             let k = *first as usize;
-            if tags[k] == 0.0 {
-                continue;
-            }
             let [a, b, c] = *triangle;
             let n = (b - a).cross(c - a).normalize();
             let centre = (a + b + c) / 3.0;
-            let element =
-                &kind.layout.element_blocks[usize::from(kind.layout.element_of[owner(k)])];
-            let boundary = element.planes.iter().any(|(out, offset)| {
+            // Each vertex's chunk: its hole tag − 1, every element being swapped.
+            let e = usize::from(kind.layout.element_of[tags[k] as usize - 1]);
+            let boundary = (kind.layout.element_blocks[e].planes.iter()).any(|(out, offset)| {
                 out.dot(n) > 0.999
-                    && [a, b, c]
-                        .iter()
+                    && (triangle.iter())
                         .all(|p| (out.dot(*p) - offset).abs() < CRACK_FACE_TOLERANCE_M)
             });
             let probe = centre + n * 0.01;
-            let inside = kind.layout.element_blocks.iter().any(|block| {
-                block
-                    .planes
-                    .iter()
-                    .all(|(out, offset)| out.dot(probe) - offset < 0.0)
-            });
+            let covered = (kind.layout.element_blocks.iter())
+                .any(|block| (block.planes.iter()).all(|(out, offset)| out.dot(probe) < *offset));
+            if boundary && covered {
+                continue; // A neighbour's.
+            }
             let underside = n.y < -0.999
                 && (centre.y - kind.asset.foundation_y_m).abs() < CRACK_FACE_TOLERANCE_M;
-            let level = n.y > 0.999;
-            let exterior = boundary && !inside && !underside && !level;
+            let exterior = boundary && !underside && n.y < 0.999;
+            let bare = ElementLook::of(&kind, e).layer;
+            let coat = if exterior { coat } else { bare };
             assert_eq!(
-                colors[k],
-                if exterior { skin } else { UNTINTED },
-                "face at {centre} facing {n}"
+                shown[k],
+                Shown::Laid { coat, bare }.code(),
+                "element {e}, the face at {centre} facing {n}"
             );
-            if exterior {
-                barked += 1;
-            } else {
-                cut += 1;
-            }
+            *(if exterior { &mut coated } else { &mut cut }) += 1;
         }
-        assert!(barked > 0 && cut > 0, "{barked} bark, {cut} cut triangles");
+        assert!(
+            coated > 0 && cut > 0,
+            "{coated} coated, {cut} bare triangles"
+        );
     }
 
     /// A STEP TELLS HOW FAR EACH PIECE WENT IN IT, NOT THAT IT CAME TO BE THERE: what is heard of a piece

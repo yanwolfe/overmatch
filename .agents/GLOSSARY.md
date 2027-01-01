@@ -25,7 +25,7 @@ _Avoid_: hit marker (that names one disposable presentation)
 ## Battlefield
 
 **Construction**:
-Anything the game's environment destruction model breaks, built from its data: a house or a fir alike.
+Anything the game's environment destruction model breaks, built from its data: a house or a tree alike.
 _Avoid_: building, wall (for the generic thing)
 
 **Battlefield destruction**:

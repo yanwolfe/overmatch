@@ -389,7 +389,7 @@ A grown limb is a component of lengths, each one convex element, that meet on th
 lie on and share one grain. So it can part on planes of two kinds, each a bond of green wood over its
 area: those the common cutter's grain-stretched pattern cuts a length into chunks by, long along the
 grain, and those of its bends, across it, which its shape chose and not the pattern. The view tears the
-second kind (*Torn*, below). `fir_1`'s trunk is one element, which the pattern alone cuts. A tree's own data states its shape, material, pattern, ground attachment and colours.
+second kind (*Torn*, below). A tree's own data states its shape, material, pattern, ground attachment and colours.
 `assets/trees/<kind>/` holds the bark and the twigs a grown tree's dressing names, and the colour of its
 wood where it breaks; the placed game reads
 `assets/constructions/` geometry through the common construction library, and a client its dressing and the
@@ -626,8 +626,8 @@ it into two nodes) reaches an interface only through the joint area that remains
 factor. MEASURED (`parts::tests`, the shipped data): house_1 has 43 parts, one per element (none
 split at grade; one fixed), 111 interfaces (24 push-only, 18 to the ground), 168 bonded and 30
 push-only joints crossing them, 252 unknowns and 5,526 factor entries; its factorization costs
-255,918 scalar operations and one load column 21,348 (DERIVED loop counts, no timing). fir_1 is
-one part on one root-plate interface, 6 unknowns. The shipped map places 74 houses and 635 firs.
+255,918 scalar operations and one load column 21,348 (DERIVED loop counts, no timing).
+Hreblyn places 56 houses and 568 trees among its 975 constructions.
 
 **The joint law** (`fracture::bondsolve::Edge`). Each joint is a compliant patch over the actual
 convex overlap of its authored chunk faces; the load gate reconstructs that overlap and refuses an

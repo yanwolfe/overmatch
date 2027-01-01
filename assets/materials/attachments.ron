@@ -230,21 +230,6 @@
         shear_cohesion_pa: (61500.0, Derived("3.62 x 17 kPa: the stakes' hold on a web pushed at the ground")),
         shear_fracture_energy_j_per_m2: (922.0, Unknown("0.3 x 0.05 m of the cohesion above, a low bound: no work past the maximum read. Settled by the same test")),
     ),
-    // A Norway spruce's root plate on freely draining mineral soil, rooting depth 40-80 cm.
-    "norway_spruce_root_plate": RootPlate(
-        overturning_nm_per_kg: (154.6, Measured("MEASURED transcription of a field-data
-            regression: Nicoll (2006), The effects of soil, terrain and wind climate on tree root
-            system development and anchorage, Table 2-6 (printed p. 38), row NS, soil A, root
-            class 2: Creg 154.6 N m/kg fresh stem mass; 22 trees at 2 sites, s.e. 19.2 N m/kg.
-            Species codes in Table 2-3, soil/depth in Table 2-1: Norway spruce, freely draining
-            mineral soil, medium rooting depth 40-80 cm. Rot and snapped trees excluded. Moment
-            includes applied pull and overhanging self-weight; multiply by fresh stem mass in kg,
-            not weight in N. Transferred site profile ASSUMED for the game, not universal soil
-            anchorage. https://era.ed.ac.uk/server/api/core/bitstreams/bf65a702-ade0-4a94-8a60-e1eaf7e8b79c/content")),
-        fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-plate separation work, not a measured near-zero energy; no uprooting force-displacement curve read. Settled by integrated root-plate work per effective footprint area")),
-        shear_cohesion_pa: (1.0e6, Unknown("StandIn root-soil lateral cohesion per effective footprint area; no lateral pull test read. Settled by root-plate sliding force versus contact area")),
-        shear_fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-soil sliding work per effective footprint area; no sliding force-displacement curve read. Settled by integrated lateral separation work")),
-    ),
     // A soft broadleaf's limb in its trunk, a fork's arm on its stem.
     "soft_broadleaf_union": Union(
         substance: "GreenSoftBroadleaf",
@@ -270,8 +255,8 @@
         overturning_nm_per_kg: (146.4, Unknown("ASSUMED Scots-pine analogue for a broadleaved tree:
             Nicoll (2006), Table 2-6 SP/A2 coefficient 146.4 N m/kg fresh stem mass, on freely
             draining mineral soil with rooting depth 40-80 cm; the table lists conifers alone. Site
-            profile also ASSUMED for the game; kg fresh stem mass, no extra g. Same Nicoll thesis URL
-            as norway_spruce_root_plate above. Settled by a root-plate moment versus fresh-stem-mass
+            profile also ASSUMED for the game; kg fresh stem mass, no extra g.
+            https://era.ed.ac.uk/server/api/core/bitstreams/bf65a702-ade0-4a94-8a60-e1eaf7e8b79c/content. Settled by a root-plate moment versus fresh-stem-mass
             regression of lime, willow, poplar or a fruit tree")),
         fracture_energy_j_per_m2: (1.0, Unknown("StandIn root-plate separation work, not a measured near-zero energy; no uprooting force-displacement curve read. Settled by integrated root-plate work per effective footprint area")),
         shear_cohesion_pa: (1.0e6, Unknown("StandIn root-soil lateral cohesion per effective footprint area; no lateral pull test read. Settled by root-plate sliding force versus contact area")),

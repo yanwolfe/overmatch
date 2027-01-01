@@ -252,7 +252,7 @@ mod tests {
     use avian3d::prelude::{Collider, RigidBody};
 
     use crate::construction::breakage::Breakage;
-    use crate::map::tests::construction_fixture_manifest;
+    use crate::map::tests::{construction_fixture_manifest, construction_fixture_of};
 
     /// A tilted fixture surface: height rises with x and z, so a re-projection lands on a different
     /// Y at every XZ (a flat fixture would pass whatever the placement did with the file's Y).
@@ -400,23 +400,23 @@ mod tests {
 
     /// Spawn is the gate every map passes before play, preset or decoded terrain alike: a placement
     /// whose solids interpenetrate ([`clearance`]) never spawns. A spawn without the check would
-    /// stand two firs in one trunk, and their pieces would never come to rest once they break.
+    /// stand two trees in one trunk, and their pieces would never come to rest once they break.
     #[test]
     fn spawn_refuses_a_placement_whose_solids_interpenetrate() {
         let mut manifest = construction_fixture_manifest();
         let mut twin = manifest
             .instances
             .iter()
-            .find(|instance| instance.id == "fir_0001")
-            .expect("the fixture places a fir")
+            .find(|instance| instance.id == "tree_0001")
+            .expect("the fixture places a tree")
             .clone();
-        twin.id = "fir_0002".to_owned();
+        twin.id = "tree_0002".to_owned();
         manifest.instances.push(twin);
         let refusal =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| spawned(&manifest, false).1))
                 .expect_err("a spawn must refuse interpenetrating solids");
         let reason = refusal.downcast_ref::<String>().unwrap();
-        assert!(reason.contains("fir_0001 and fir_0002"), "{reason}");
+        assert!(reason.contains("tree_0001 and tree_0002"), "{reason}");
     }
 
     /// A HOUSE STANDS WITH ITS WINDOWS, AND ALL THAT IS DRAWN OF IT KNOWS ITS NUMBER: by that its walls are
@@ -451,7 +451,7 @@ mod tests {
     /// kind that brings nothing in the shared surface, two that bring the same in one material, so they
     /// batch, and two that differ in two. The player relies on it: in the shared surface every kite of a
     /// crown is a solid leaf, and in another kind's it wears that kind's bark. Each drawn in limbs, and no
-    /// other, has a far shape to draw. The crowns are fixture data.
+    /// other, has a far shape to draw. Two shipped kinds that bring nothing; the crowns are fixture data.
     #[test]
     fn a_construction_stands_in_what_its_kind_wears() {
         use crate::construction::view::tests::grow_twigs;
@@ -460,13 +460,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("overmatch-twigs-{}", std::process::id()));
         let one = brought(&root, "one", (1.0, 1.0), Some(0.5));
         let other = brought(&root, "other", (1.0, 2.0), Some(0.5));
-        for (house, fir, own) in [
+        for (house, boards, own) in [
             (Some(&one), None, 1),
             (Some(&one), Some(&one), 1),
             (Some(&one), Some(&other), 2),
         ] {
-            let mut manifest = construction_fixture_manifest();
-            for (id, brings) in [("house_1", house), ("fir_1", fir)] {
+            let mut manifest = construction_fixture_of("wall_boards", "house_1");
+            for (id, brings) in [("house_1", house), ("wall_boards", boards)] {
                 if let Some(brings) = brings {
                     grow_twigs(&mut manifest.constructions, id, brings);
                 }
@@ -478,10 +478,10 @@ mod tests {
             let world = app.world();
             let shared = &world.resource::<Look>().surface;
             let worn: Vec<_> = views.iter(world).map(|material| &material.0).collect();
-            assert_eq!(worn.len(), 2, "the fixture map places a house and a fir");
-            assert_eq!(worn[0] == worn[1], house == fir);
+            assert_eq!(worn.len(), 2, "the fixture map places two kinds");
+            assert_eq!(worn[0] == worn[1], house == boards);
             let bare = worn.iter().filter(|material| **material == shared);
-            assert_eq!(bare.count(), usize::from(fir.is_none()));
+            assert_eq!(bare.count(), usize::from(boards.is_none()));
             let materials = world.resource::<Assets<ConstructionMaterial>>();
             assert_eq!(
                 materials.len(),
@@ -492,7 +492,7 @@ mod tests {
             let mut shaped = world.query_filtered::<&Shapes, With<View>>();
             assert_eq!(
                 shaped.iter(world).count(),
-                [house, fir].iter().flatten().count(),
+                [house, boards].iter().flatten().count(),
                 "a far shape for each drawn in limbs"
             );
         }
@@ -568,7 +568,7 @@ mod tests {
         let mut manifest = construction_fixture_manifest();
         manifest
             .instances
-            .retain(|record| record.prototype == "fir");
+            .retain(|record| record.prototype == "tree");
         let samples: Vec<f32> = (0..81).map(|k| (k % 9) as f32 * 25.0).collect();
         let steep = HeightGrid::new(samples.into(), 9, crate::terrain_grid::FIXTURE_EXTENT);
         let mut world = World::new();

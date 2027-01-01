@@ -2,8 +2,8 @@
 // under its eaves. The windows and doors stand in the openings of `tools/constructions/town_house.building.ron`.
 (
     coats: [
-        (parts: ["wall"], side: All, visual: "plaster", srgb: None),
-        (parts: ["board"], side: Outside, visual: "shingle", srgb: None),
+        (parts: ["wall"], side: All, visual: "plaster"),
+        (parts: ["board"], side: Outside, visual: "shingle"),
     ],
     crown: Joinery((
         visual: "painted_planks",

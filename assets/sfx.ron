@@ -124,7 +124,6 @@
             "Boarding": (Timber, Taste("what breaks: planks")),
             "Cordwood": (Timber, Taste("what breaks: split logs")),
             "Straw": (Timber, StandIn("the rustle of straw pressed down, which no recording here has: it cracks as wood does")),
-            "GreenNorwaySpruce": (GreenTimber, Taste("what breaks: a living trunk")),
             "GreenSoftBroadleaf": (GreenTimber, Taste("what breaks: a living trunk")),
             "GreenHardBroadleaf": (GreenTimber, Taste("what breaks: a living trunk")),
         },

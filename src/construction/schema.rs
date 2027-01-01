@@ -138,7 +138,7 @@ pub struct Element {
     /// The level way it is laid, in plan `(x, z)`, unit: a wall's length, a board's, beam's or
     /// rafter's seen from above. Its generator states it; its hull's shape never decides it (a pier
     /// narrower than its wall is thick still runs along the wall). A standing element laid no level
-    /// way states `+X` (fir_1's trunk).
+    /// way states `+X` (a limb straight up).
     pub run: [f32; 2],
     /// This element's chunks: `chunks[first..end]` of [`ConstructionAsset::chunks`].
     pub chunks: [u32; 2],

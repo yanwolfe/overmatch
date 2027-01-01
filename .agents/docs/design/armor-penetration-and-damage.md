@@ -1054,7 +1054,7 @@ that came to rest dealt its whole capability, so the belt felled a tree faster t
 Under the energy dose (MEASURED 2026-10-28,
 `.agents/scratch/damage-model-2026-10-28/energy-dose-results.md`) the 88 deals 156 HP there
 (466 710 J) and the machine-gun round 1 HP (2 872 J, all it had): 2 shots against 240 to empty the
-shipped fir.
+fir measured.
 
 **Three energy mechanisms, three declared units** (#258, provisional owner decision).
 Each mechanism has one balance knob whose name says what it converts:
@@ -1122,7 +1122,7 @@ radii at the instance's scale, rounded, at least one point (`hp_per_m2` in
 at its own depths; the segment whose pool empties is where the tree breaks, so only the hits at
 that height count toward that break, and a tree breaks once. The pool grows with the square of
 the diameter while a line's dose grows with its chord, so thin wood breaks in fewer shots: the
-88 mm APCBC breaks the shipped fir's base (193 HP, 0.405 m) at the second centred shot, its
+88 mm APCBC breaks a mature fir's base (193 HP, 0.405 m) at the second centred shot, its
 0.29 m section 10 m up and its 0.13 m top 20 m up at the first, and a 0.2 m young tree or a
 0.1 m sapling at the first; the machine gun breaks the sapling in 34 centred hits and the fir's
 base in 187 (MEASURED, `.agents/scratch/damage-model-2026-10-29/segment-pools-results.md`). An
@@ -1159,7 +1159,7 @@ exactly when what it holds reaches zero. It falls as the shot is resolved, each 
 the converted running total has gained, so it lands on the converted total when the shot ends.
 Pools replicate, and records carry them, in pool units: deterministic on the wire, never rounded
 there. The resolution keeps a single machine-gun hit's dose within 1 %: a dose loses at most half
-a unit, 0.0005 HP, so every dose from 0.05 HP up keeps 1 % (DERIVED); on the shipped mature fir
+a unit, 0.0005 HP, so every dose from 0.05 HP up keeps 1 % (DERIVED); on a mature fir
 (240 HP) the machine gun's hits run from 1.037 HP at the base to 0.483 HP centred 20 m up (kept
 within 0.10 %) and 0.058 HP in a 0.9-radius graze 25 m up (within 0.86 %), and a hundredth of a
 point would put the 0.483 HP hit at 1.04 % (MEASURED with the flight-nose drag). A u32 pool holds

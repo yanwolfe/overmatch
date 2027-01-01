@@ -734,7 +734,7 @@ pub(crate) mod tests {
     /// Fixture: [`column_construction`] anchored by a root plate, which holds its base by an area
     /// share of its footprint ([`fracture::Bond::AreaShare`]).
     pub(crate) fn rooted_column() -> Arc<ConstructionKind> {
-        let (root_plate, upright) = ("norway_spruce_root_plate", schema::SurfaceFrame::Upright);
+        let (root_plate, upright) = ("broadleaf_root_plate", schema::SurfaceFrame::Upright);
         column_of(0.0, root_plate, "Brick", upright, schema::Bond::Seam)
     }
 

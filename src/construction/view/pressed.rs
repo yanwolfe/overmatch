@@ -267,7 +267,7 @@ pub(super) fn press(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Leaf, crowned, shared_look};
+    use super::super::tests::{crowned, shared_look};
     use super::*;
     use crate::construction::tests::shipped_house;
 
@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn what_a_track_presses_is_thin_whichever_way_it_stands() {
         let house = shipped_house();
-        let (tree, _) = crowned((*house).clone(), Leaf::Kite, &[0]);
+        let (tree, _) = crowned((*house).clone(), &[0]);
         let thin_m = construction_pressed().thin_m;
         let leaning = |thick: f32| {
             let half = Vec3::new(0.8, 0.6, 0.5 * thick);
@@ -351,7 +351,7 @@ mod tests {
         let shared = shared_look(&mut world);
         world.init_resource::<Messages<SoleLaid>>();
         let house = shipped_house();
-        let (tree, _) = crowned((*house).clone(), Leaf::Kite, &[0]);
+        let (tree, _) = crowned((*house).clone(), &[0]);
         // FIXTURE: pieces of 2 m by 2 m, 0.4 m high as they lie, and how one falls about its edge.
         let bounds = Aabb {
             center: Vec3::Z.into(),

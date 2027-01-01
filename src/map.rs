@@ -868,19 +868,24 @@ pub(crate) mod tests {
 
     /// The same with the shipped kind `brick` for its brick house.
     pub(crate) fn construction_fixture_with(brick: &str) -> MapManifest {
+        construction_fixture_of("willow_1", brick)
+    }
+
+    /// The same of the shipped kinds `tree` and `brick`.
+    pub(crate) fn construction_fixture_of(tree: &str, brick: &str) -> MapManifest {
         const LIBRARY: &str = r#"{
-            "fir": "fir_1",
+            "tree": "TREE",
             "brick": "BRICK",
         }"#;
-        const INSTANCES: &str = r#"{"prototype":"fir","translation":[0,0,20],
-            "rotation":[0,0,0,1],"id":"fir_0001"},
+        const INSTANCES: &str = r#"{"prototype":"tree","translation":[0,0,20],
+            "rotation":[0,0,0,1],"id":"tree_0001"},
             {"prototype":"brick","translation":[0,0,-20],
             "rotation":[0,0,0,1],"id":"brick_0001"}"#;
         let text = manifest_text(500.0, 0.0, 100.0).replace(
             r#""instances":[]"#,
             &format!(r#""instances":[{INSTANCES}]"#),
         );
-        let library = LIBRARY.replace("BRICK", brick);
+        let library = (LIBRARY.replace("TREE", tree)).replace("BRICK", brick);
         let mut manifest = parse(&text, &library, Path::new("fixture/level.json"));
         crate::construction::tests::compute_pool();
         manifest.constructions = ConstructionLibrary::load(

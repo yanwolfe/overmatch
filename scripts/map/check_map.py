@@ -43,7 +43,6 @@ HOLDS = {
     "mortared": "laid",
     "dug_in_mud": "dug",
     "staked_in_mud": "dug",
-    "norway_spruce_root_plate": "grown",
     "broadleaf_root_plate": "grown",
 }
 # StandIn for a law of a foot by its depth: the game holds one alike however deep it stands. This share of the

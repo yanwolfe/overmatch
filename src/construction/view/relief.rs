@@ -1523,7 +1523,6 @@ mod tests {
                         let (mut relieved, mut bare) = (Faces::default(), Faces::default());
                         relieved.chunk(&kind, c, &look, (Vec3::ZERO, 1.0), &breaks);
                         bare.hull(&kind, c, &look, (Vec3::ZERO, 1.0));
-                        bare.crown(&kind, &look, |owner| owner == c, Vec3::ZERO);
                         assert!(relieved == bare, "chunk {c} beside {fallen:?}");
                     }
                 }

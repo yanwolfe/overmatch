@@ -1,7 +1,7 @@
 // A capture plan (`dev_capture::plan::CapturePlan`), the game's environment destruction (game
 // state only): the wood preview the owner judges. Beside a house that stands alone, the offline root
-// stands two shipped trunk constructions, dev only and never in the shipped map:
-// `preview_fir_intact`, left whole, and `preview_fir_broken`, whose foot a bare charge bursts
+// stands two pollard willows, dev only and never in the shipped map:
+// `preview_tree_intact`, left whole, and `preview_tree_broken`, whose foot a bare charge bursts
 // against. Two rounds then strike the house's east roof slope square to it, aimed in the house's own
 // frame (an aim that names no instance): one inside a board (`roof/left/board_4`'s centre) and one
 // across the nailed seam between `roof/left/board_4` and `roof/left/board_5`. The preview's camera
@@ -15,11 +15,8 @@
 // writes tmp/capture/wood-preview-<second>.png at each frame second, then exits. Aim points
 // are town_house asset metres read from its bake (board 4's section corners (2.435, 5.049),
 // (2.465, 5.089), (3.051, 4.587), (3.081, 4.627); the seam is its lower edge, shared with board 5);
-// the slope's outward normal is (0.6, 0.8, 0). Offsets, camera, frame size, times and the rounds
-// are capture configuration (ASSUMED), chosen to frame what the laws do. The charge's mass is too
-// (ASSUMED), chosen for an outcome: the least of 2, 4, 8 and 16 kg at which the laws turn chunks of
-// the trunk's foot to dust (MEASURED on preview firs beside another such house, charged as here: 2 to
-// 8 kg cut dishes only, 16 kg dusts two chunks; 32 kg still fells nothing).
+// the slope's outward normal is (0.6, 0.8, 0). Offsets, camera, frame size, times, the rounds and the
+// charge's mass are capture configuration (ASSUMED), chosen to frame what the laws do.
 (
     frames: (
         out: "tmp/capture/wood-preview.png",
@@ -32,8 +29,8 @@
         house: "house_0046",
         shots: [
             Charge(kg: 16.0, core: "88mm_burst_core", at: 8.0, aim: (
-                instance: "preview_fir_broken",
-                at: (0.21, 0.0, 0.0),
+                instance: "preview_tree_broken",
+                at: (0.44, 0.0, -0.08),
                 toward: (-1.0, 0.0, 0.0),
             )),
             Round(round: "88mm_AP", at: 10.0, aim: (
@@ -47,8 +44,8 @@
         ],
         preview: (
             place: [
-                (asset: "fir_1", id: "preview_fir_intact", offset: (4.0, -9.0), yaw_deg: 0.0),
-                (asset: "fir_1", id: "preview_fir_broken", offset: (4.0, 9.0), yaw_deg: 0.0),
+                (asset: "willow_1", id: "preview_tree_intact", offset: (4.0, -9.0), yaw_deg: 0.0),
+                (asset: "willow_1", id: "preview_tree_broken", offset: (4.0, 9.0), yaw_deg: 0.0),
             ],
             eye: (18.0, 6.5, 0.0),
             look: (2.0, 2.5, 0.0),
