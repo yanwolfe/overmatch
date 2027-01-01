@@ -708,12 +708,12 @@ impl Rubble {
                 what: What::Shoe,
             })
         });
-        let hulls = (self.hulls.values()).flat_map(|hull| {
-            hull.shapes.iter().map(|shape| Stander {
+        let hulls = (self.hulls.iter()).flat_map(|(&tank, hull)| {
+            hull.shapes.iter().map(move |shape| Stander {
                 shape,
                 now: hull.now,
                 last: hull.last,
-                what: What::Hull,
+                what: What::Hull(tank),
             })
         });
         let steel: Vec<Stander> = shoes.chain(hulls).collect();
