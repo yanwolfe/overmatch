@@ -206,10 +206,11 @@ pub struct UnitFormat {
     pub rubble: Rubble,
 }
 
-/// How a crushed chunk of a coursed material lies (`crate::fill`).
+/// How a crushed chunk lies (`crate::fill`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rubble {
-    /// The room it takes over its solid volume, at least one.
+    /// The room it takes over the chunk's: above one where whole matter breaks up, below where loose
+    /// matter packs.
     pub bulking: f32,
     /// The steepest side it stands with under a load, rise over run.
     pub slope: f32,
@@ -605,12 +606,6 @@ impl UnitsFile {
             }
         }
         let [bulking, slope, bears] = rubble.map(|(_, value)| value as f32);
-        if bulking < 1.0 {
-            return Err(format!(
-                "substance {name:?}: bulk.units.rubble.bulking must be at least 1 (got {bulking}): \
-                 broken matter takes no less room than whole"
-            ));
-        }
         if fracture_energy.is_none() {
             return Err(format!(
                 "substance {name:?}: bulk.units stands beside no seam: author \
@@ -1873,8 +1868,8 @@ mod tests {
                 refusal(text, &["Fixture", &field, "finite and positive", "author"]);
             }
         }
-        let shrunk = row(true, &units(lengths.len(), Some("0.9")));
-        refusal(shrunk, &["Fixture", "bulking", "at least 1"]);
+        let packs = row(true, &units(lengths.len(), Some("0.9")));
+        SubstanceRegistry::from_ron(&packs).expect("loose matter packs under a track");
         refusal(row(false, &whole), &["Fixture", "bulk.units", "no seam"]);
         let grain = r#"along_grain_youngs_modulus: Some((1e10, Fixture("fixture"))),
             along_grain_tensile_strength: Some((3e7, Fixture("fixture"))),
