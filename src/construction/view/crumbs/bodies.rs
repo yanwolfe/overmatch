@@ -746,7 +746,8 @@ impl Body {
         blow
     }
 
-    /// No contact leaves it faster than the faster of the two that met, but for the bounce.
+    /// No contact leaves it faster than it would have gone without one, or than what struck it, but for
+    /// the bounce.
     fn hold_back(&mut self) {
         let bounce = 1.0 + self.matter.shed.restitution;
         let (velocity, spin) = self.came;
@@ -755,7 +756,8 @@ impl Body {
         } else {
             SETTLES_M_S
         };
-        let most = (velocity.length() + G * STEP_S)
+        let most = (velocity - Vec3::Y * G * STEP_S)
+            .length()
             .max(spin.length() * self.solid.reach)
             .max(self.found.struck * bounce)
             .max(least);
@@ -1379,8 +1381,7 @@ mod tests {
     }
 
     /// WHAT FALLS COMES TO REST ON THE GROUND, NO FASTER THAN ITS FALL ON THE WAY, AND AT REST NOTHING OF
-    /// IT MOVES: a heap that trembles costs every frame and reads as jelly. Mutants: what the putting out
-    /// added kept in its speed; rest never looked for.
+    /// IT MOVES: a heap that trembles costs every frame and reads as jelly. Mutant: rest never looked for.
     #[test]
     fn a_fallen_body_comes_to_rest_and_stays() {
         let far = Isometry3d::from_translation(Vec3::X * 20.0);
@@ -1434,9 +1435,8 @@ mod tests {
     }
 
     /// NOTHING LEAVES FASTER THAN WHAT STRUCK IT, BUT FOR ITS BOUNCE, and what drives into it drives it
-    /// on ahead: a push that answered depth alone would shoot bricks out from beside a track. Mutants: the
-    /// cap of [`Body::hold_back`] left out with the depth answered in one step; a stander read where it
-    /// will be at the end of the frame from its first step on.
+    /// on ahead: a push that answered depth alone would let a fast tank through a piece. Mutant: what
+    /// strikes it read as standing still.
     #[test]
     fn a_body_leaves_no_faster_than_what_struck_it() {
         let ram = Shape::of(&block(Vec3::new(1.0, 1.0, 1.0)));
@@ -1464,6 +1464,51 @@ mod tests {
                 "{mps} m/s went through it"
             );
         }
+    }
+
+    /// ONE FOUND INSIDE SOMETHING COMES OUT OF IT AND IS NOT THROWN: pieces are born across each other and
+    /// across the ground, and a heap would burst. Mutant: what the putting out added kept in its speed.
+    #[test]
+    fn a_body_found_in_the_ground_is_not_thrown_out() {
+        let far = Isometry3d::from_translation(Vec3::X * 20.0);
+        let sole = Shape::shoe(0.3, 0.07, 0.1);
+        // Fixture: 3 cm of it in the ground.
+        let mut bench = Bench::with(Isometry3d::from_translation(
+            Vec3::Y * (SIDES.y / 2.0 - 0.03),
+        ));
+        for _ in 0..60 {
+            bench.frame(&sole, (far, far));
+            let fast = bench.body().velocity.length();
+            assert!(fast < EASE_M_S / 2.0, "it goes {fast} m/s");
+        }
+        let (_, low) = bench.body().span();
+        assert!(low.abs() < 0.01, "its foot lies at {low} m");
+    }
+
+    /// A SOLE SQUEEZES ONE OUT BESIDE IT AND DOES NOT SHOOT IT: each step squeezes anew, so what one gave
+    /// it may not add to the next. Mutant: no cap on what it leaves a step with.
+    #[test]
+    fn a_sole_squeezes_a_body_out_and_does_not_shoot_it() {
+        let sole = Shape::shoe(0.36, 0.6, 0.1);
+        // Fixture: under the sole's outer half, which comes down on it at half a metre a second.
+        let from = Vec3::new(0.3, SIDES.y / 2.0, 0.0);
+        let mut bench = Bench::with(Isometry3d::from_translation(from));
+        let closes = 0.5;
+        let at = |k: u32| {
+            let y = (SIDES.y + 0.01 - k as f32 * DT * closes).max(0.15);
+            Isometry3d::from_translation(Vec3::Y * y)
+        };
+        let most = 2.0 * SQUEEZED_M_S;
+        let mut out = from.x;
+        for k in 0..60 {
+            if bench.frame(&sole, (at(k), at(k + 1))).is_some() {
+                break; // Caught after all.
+            }
+            let fast = bench.body().velocity.length();
+            assert!(fast <= most, "{fast} m/s under one that closes at {closes}");
+            out = out.max(bench.body().at().x);
+        }
+        assert!(out > from.x + 0.05, "it came out to {out} m");
     }
 
     /// WHAT A TRACK CLOSES ON IS BRICK, and not in the instant it touches: a half-size piece that lasted
