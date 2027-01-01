@@ -749,7 +749,8 @@
         // names it). No penetration data: the factor is the brick unit's compressive strength over
         // the reference steel's flow strength, scaled to the reference's 1000 — the strength ratio
         // Wood's row reads, not a measured equivalence. The unit, not the masonry assemblage
-        // (12 MPa with Type N mortar): a round's line crosses brick far more than mortar.
+        // (11 MPa in this row's mortar, `blast.youngs_modulus`): a round's line crosses brick far
+        // more than mortar.
         "Brick": Hard(
             resistance: Effective((36.5, StandIn("Stand-in for brick penetration: no penetration data; molded solid clay brick mean
                 unit compressive strength 36.5 MPa (s.d. 12.6; extruded 77.9), Brick Industry
@@ -779,16 +780,23 @@
                     Densities' (read, secondary; the wall prototype's value,
                     .agents/scratch/destruction-2026-10-30-buildings/wall-prototype/README.md).
                     Range 1765–2165 kg/m³, red facings to engineering")),
-                tensile: Some((0.69e6, Measured("CLAIMED: the modulus of rupture normal to bed joints of
-                    solid units in portland cement-lime Type N mortar, 690 kPa, Brick Industry
-                    Association Technical Note 3A (2024) Table 7, read 2026-10-30 (the wall
-                    prototype's value, .agents/scratch/destruction-2026-10-30-buildings/
-                    wall-prototype/README.md); 349-919 kPa across mortar types. A seam is the
-                    wall material's: mortar is no separate material"))),
-                fracture_energy: Some((10.0, Measured("CLAIMED, not read: the brick-mortar interface's
-                    mode-I fracture energy from van der Pluijm's couplet tests as Lourenco (1996)
-                    restates them, 5-20 J/m²; the geometric mean taken (the wall prototype's
-                    value)"))),
+                tensile: Some((0.03e6, Measured("the flexural bond strength of a bed joint by bond
+                    wrench, f'fb = 0.03 f'j, at a mortar crushing strength f'j of 1.0 MPa:
+                    Almesfer, Dizhur, Lumantarna and Ingham (2014), Material properties of
+                    existing unreinforced clay brick masonry buildings in New Zealand, Bulletin of
+                    the New Zealand Society for Earthquake Engineering 47(2), eq. 7 and Figure 18
+                    (fit 0.031, R² 0.82), read primary 2026-12-31; 98 buildings built between
+                    1881 and the 1940s. The mortar's strength is the owner's choice of 2026-12-31; that a
+                    village house's mortar is like those buildings' is ASSUMED. Read as the
+                    direct pull too: the source states one strength for both. A seam is the wall
+                    material's: mortar is no separate material"))),
+                fracture_energy: Some((10.0, Unknown("ASSUMED: the brick-mortar interface's
+                    mode-I fracture energy in van der Pluijm's (1999) tests, 5 to 35 J/m² and not
+                    dependent on the bond strength, 12 J/m² recommended, as Angelillo, Lourenço
+                    and Milani, 'Masonry behaviour and modelling', restate them (read
+                    2026-12-31). Under that 12 since this row's bond is weaker than any it
+                    tested, and inside what was measured. Settled by a couplet test in a lime
+                    mortar of about 1 MPa"))),
                 // Blast inputs: the crush law reads this block. Unit compression and
                 // grain density describe local compaction; E is the effective assemblage's.
                 blast: Some((
@@ -812,32 +820,37 @@
                         Meyer attributes the datum to Williams et al., ERDC/GSL TR-07-24; that
                         underlying test report was not independently inspected. ASSUMED grade SW
                         analogue for this row's London-stock bulk density"))),
-                    youngs_modulus: Some((8.6e9, Derived("BIA TN 3A (June 2024), Table 5 and
-                        eq. 1, read at the compressive_strength URL. Linear interpolation for
-                        36.5 MPa units with Type N mortar between unit strengths 28.61 and
-                        42.75 MPa and prism strengths 10.34 and 13.79 MPa gives f'm = 12.265 MPa;
-                        E_m = 700 f'm = 8.586 GPa, rounded to 8.6 GPa. ASSUMED effective masonry
-                        modulus for the scalar material, not the intact brick unit's modulus"))),
+                    youngs_modulus: Some((3.27e9, Derived("Almesfer et al. (2014), the source of
+                        bulk.tensile: eq. 5, f'm = 0.75 f'b^0.75 f'j^0.31, with this row's unit
+                        strength 36.5 MPa and f'j = 1.0 MPa gives f'm = 11.14 MPa; eq. 6,
+                        E_m = 294 f'm = 3.274 GPa, rounded. ASSUMED effective masonry modulus
+                        for the scalar material, not the intact brick unit's modulus"))),
                     tensile_dif: Some((3.1, Measured("CLAIMED, not read: masonry-joint tensile
                         dynamic increase factor 3.1 at about 1 /s, Burnett et al. (2007) as
                         Pereira et al. restate it, cited by the #237 study (survey/blast-claude.md
-                        section 3). It raises this row's bulk.tensile, the joint's modulus of
-                        rupture, to the scab law's dynamic tensile strength, 2.14 MPa (DERIVED).
-                        ASSUMED effective plateau over the pulse's strain rate"))),
+                        section 3). It raises this row's bulk.tensile, the joint's flexural
+                        bond, to the scab law's dynamic tensile strength, 0.093 MPa (DERIVED).
+                        ASSUMED effective plateau over the pulse's strain rate, and ASSUMED to
+                        hold for a mortar this weak"))),
                 )),
-                shear_modulus: Some((3440000000.0, Unknown("StandIn isotropic G = E / (2 (1 + nu)), with ASSUMED nu = 0.25 and E from this row's bulk.blast.youngs_modulus. No matched shear-modulus measurement was read; settled by a shear-compliance measurement for this material and construction direction"))),
-                shear_cohesion: Some((0.165e6, Measured("cement-mortar and solid clay brick
-                    triplets (TC), Mohr-Coulomb intercept 0.165 MPa: Segura et al. (2021),
-                    Experimental comparison of two testing setups for characterizing the shear
-                    mechanical properties of masonry, Journal of Building Engineering 44,
-                    103277, section 3.3 and Table 5, doi:10.1016/j.jobe.2021.103277;
-                    https://upcommons.upc.edu/bitstream/2117/356908/1/Segura_et_al_JBE_2021_final.pdf,
-                    read primary. ASSUMED mortar-interface analogue, not brick-unit strength"))),
-                shear_fracture_energy: Some((28.4, Derived("0.0284 N/mm x 1000 = 28.4 J/m²:
-                    Segura et al. (2021), same TC material as shear_cohesion, section 3.3 and
-                    Figure 10c, cohesive mode-II energy extrapolated to zero normal stress by
-                    the authors' linear regression of the experimental results. Excludes the
-                    residual-friction work and the distinct G_II_2.5% integral. Read primary"))),
+                shear_modulus: Some((1308000000.0, Derived("G_m = 0.4 E_m with E from this row's
+                    bulk.blast.youngs_modulus: New Zealand's Seismic Assessment of Existing
+                    Buildings, Part C, section C8 (July 2017), eq. C8.5, after ASCE 41-13, read
+                    2026-12-31; that guideline takes its masonry properties from Almesfer et al.
+                    (2014). The isotropic G = E / (2 (1 + nu)) at nu = 0.25"))),
+                shear_cohesion: Some((0.055e6, Measured("bed-joint cohesion c = 0.055 f'j at
+                    f'j = 1.0 MPa, the Mohr-Coulomb intercept of laboratory triplets under 0.2,
+                    0.4 and 0.6 MPa of pre-compression: Lumantarna (2012) as Almesfer et al.
+                    (2014) plot it, Figure 19, read primary 2026-12-31. Tested in the wall the
+                    same source found more, and scattered (R² 0.13): it proposes 0.1 MPa for a
+                    mortar of 0 to 1 MPa and 0.3 for 1 to 2 (Table 2). The laboratory's line is
+                    the owner's choice of 2026-12-31"))),
+                shear_fracture_energy: Some((5.1, Derived("0.093 mm x 0.055 MPa = 5.1 J/m²: the
+                    mode-II ductility index G_II / c of the brick-mortar interface at zero
+                    normal stress, 0.062 to 0.147 mm in van der Pluijm's (1999) tests, 0.093 mm
+                    recommended, as Angelillo, Lourenço and Milani, 'Masonry behaviour and
+                    modelling', restate them (read 2026-12-31), times this row's
+                    shear_cohesion. Excludes the residual-friction work"))),
                 units: Some((
                     length: (0.25, Unknown("ASSUMED the solid brick of the old German Reich
                         format, 250 x 120 x 65 mm; CLAIMED, not read. What this wall is laid of is

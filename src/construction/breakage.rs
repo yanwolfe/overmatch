@@ -40,15 +40,16 @@
 //!   that stops on such a body pushes it the same way, through avian at the point it stops.
 //!   Terrain and other nonstructural surfaces only shade the field.
 //! * **Contacts**: a standing cell returns a body no more than its bonds can, and cells pushed
-//!   across their give leave at rest ([`bounded`]). No contact loads a placed construction's structure
-//!   check, from a body awake or asleep: it reads the construction's own weight and field
-//!   impulses. A moving group's landings crumble it ([`crate::debris::crumble`]).
+//!   across their give leave at rest ([`bounded`]). A standing construction hears no contact, from a
+//!   body awake or asleep: whether its joints hold it is asked of its own weight alone. A moving
+//!   group's landings crumble it ([`crate::debris::crumble`]).
 //! * **The order.** Tick intake reads one geometry snapshot. Each owner runs removal and
-//!   cavity cracks ([`fracture::strike`]), the part-scale verdict
-//!   ([`fracture::parts::Assessment`]), then connectivity on change. Independent owners
-//!   evaluate together; effects commit by entity, respecting [`owner_batches`]. Owners whose
-//!   topology changed or whose pulse ended, and changed spin, continue next tick without requiring
-//!   another deposit.
+//!   cavity cracks ([`fracture::strike`]), then what judges it ([`Judge`]), then connectivity on
+//!   change. A placed owner's judge is the answer to whether its joints can hold it
+//!   ([`fracture::carry`]), asked beside the tick when its state has changed ([`asking`]); a moving
+//!   group's is its spring field ([`fracture::parts::Assessment`]), in the tick, which runs on into
+//!   the next where its topology changed or its pulse ended, or its spin changes. Independent owners
+//!   evaluate together; effects commit by entity.
 //! * **Holes** ([`Hole`], drawn only): a line cuts a channel in each chunk it crosses, the cylinder
 //!   about its chord, open across each face it crosses ([`open_ends`]), and a blast's scab a dish
 //!   in the chunk it leaves ([`holes_of`]); a blast's face cuts none: its fractured zone empties
@@ -98,6 +99,8 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, TaskPool};
 use serde::{Deserialize, Serialize};
+
+use asking::Asking;
 
 use super::attachments::Attachments;
 use super::fracture::{
@@ -950,8 +953,8 @@ impl Shape {
     }
 }
 
-/// One owner's authored construction, law state, drawing holes and reusable assessment storage.
-/// Source addresses survive splits; ownership narrows the graph work.
+/// One owner's authored construction, law state and drawing holes. Source addresses survive splits;
+/// ownership narrows the graph work.
 #[derive(Clone)]
 pub(crate) struct Live {
     pub(crate) structure: Arc<fracture::bound::Built>,
@@ -960,8 +963,6 @@ pub(crate) struct Live {
     pub(crate) parts: Arc<Hulls>,
     pub(crate) state: State,
     pub(crate) swapped: Vec<bool>,
-    pub(crate) assessment: Assessed,
-    pub(crate) gravity: fracture::parts::Gravity,
     /// Per law chunk: its holes, in record order (module doc).
     pub(crate) holes: Vec<Vec<Hole>>,
     /// Per law chunk of standing matter: the work its bonds have taken from the bodies that
@@ -996,23 +997,18 @@ impl Live {
     }
 
     /// `kind` standing on `site` ([`footings`]). A site on the ground the kind's structure stands
-    /// on shares that structure and its equilibrium; any other shares its rows and holds its own
-    /// ground and equilibrium. Every site holds its own parts' hulls. Refuses what [`footings`]
-    /// refuses.
+    /// on shares that structure; any other shares its rows and holds its own ground. Every site holds
+    /// its own parts' hulls. Refuses what [`footings`] refuses.
     fn sited(kind: &ConstructionKind, site: Site) -> Result<Self, Unsited> {
         let (ground, parts) = footings(&kind.layout.blocks, &kind.structure, site)?;
         let structure = kind.structure.sited(ground);
-        let (parts, elements) = (Arc::new(parts), kind.layout.elements.len());
-        if structure.same_ground(&kind.structure) {
-            let mut live = Self::from_shared(kind.structure.clone(), parts, elements);
-            live.assessment = Assessed::new(kind.equilibrium.clone());
-            return Ok(live);
-        }
-        let structure = Arc::new(structure);
-        let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
-        let mut live = Self::from_shared(structure, parts, elements);
-        live.assessment = Assessed::new(equilibrium);
-        Ok(live)
+        let structure = if structure.same_ground(&kind.structure) {
+            kind.structure.clone()
+        } else {
+            Arc::new(structure)
+        };
+        let elements = kind.layout.elements.len();
+        Ok(Self::from_shared(structure, Arc::new(parts), elements))
     }
 
     /// Complete live state built synchronously from a structure with no footed chunk and its
@@ -1032,8 +1028,6 @@ impl Live {
             state: State::new(&structure),
             parts,
             swapped: vec![false; elements],
-            assessment: Assessed::default(),
-            gravity: fracture::parts::Gravity::default(),
             holes: vec![Vec::new(); structure.chunks.len()],
             work: vec![0.0; structure.chunks.len()],
             structure,
@@ -1070,8 +1064,8 @@ impl Live {
             assert!(
                 !self.structure.buried(c) && held.is_none(),
                 "chunk {c} leaves held by the ground (buried: {}, closed ground joint: {held:?}): \
-                 the laws free no buried chunk, and the support check and the contact cut separate \
-                 every ground joint of what they free",
+                 the laws free no buried chunk, and what frees a chunk (an answer, the contact cut, a \
+                 moving group's springs) separates every ground joint of it",
                 self.structure.buried(c)
             );
         }
@@ -1080,8 +1074,6 @@ impl Live {
             parts: self.parts.clone(),
             state: self.state.clone(),
             swapped: vec![true; self.swapped.len()],
-            assessment: Assessed::default(),
-            gravity: fracture::parts::Gravity::default(),
             holes: self.holes.clone(),
             work: Vec::new(),
         };
@@ -1138,39 +1130,58 @@ impl Live {
     }
 }
 
+/// What judges whether an owner's matter holds together, in the game's environment destruction model.
+enum Hold {
+    /// A placed construction. Boxed: most owners are pieces, and their rows are walked every tick.
+    Placed(Box<Placed>),
+    /// A moving group.
+    Moving(Assessed),
+}
+
+struct Placed {
+    /// Whether its joints can hold it.
+    asking: Asking,
+    /// What its joints bear at rest, which a body pressing it meets ([`bounded`]).
+    preload: fracture::parts::Gravity,
+}
+
+impl Placed {
+    /// Of `live`, `kind` as its site holds it, untouched.
+    fn new(kind: &ConstructionKind, live: &Live) -> Self {
+        // On level ground its kind's bake asked already.
+        let (asking, design) = if Arc::ptr_eq(&live.structure, &kind.structure) {
+            (Asking::default(), kind.equilibrium.clone())
+        } else {
+            let design = fracture::parts::Assessment::at_rest(&live.structure);
+            (Asking::unasked(), Arc::new(design))
+        };
+        Self {
+            asking,
+            preload: fracture::parts::Gravity::of(design),
+        }
+    }
+}
+
 pub(crate) use assessed::Assessed;
 
 mod assessed {
-    use std::sync::Arc;
-
     use bevy::math::Vec3;
 
     use super::fracture::{Failure, Load, State, Structure, parts::Assessment};
 
-    /// An owner's [`Assessment`] with the two facts [`super::apply_deposits`] reads of it every
+    /// A moving group's [`Assessment`] with the two facts [`super::apply_deposits`] reads of it every
     /// tick, held inline so that read follows no pointer: whether it needs a tick, and the spin its
     /// laws last ran at. Only [`Self::advance`] changes the assessment, and it writes both with it.
-    #[derive(Clone)]
     pub(crate) struct Assessed {
-        /// Shared with every owner built from it until this owner's first law run copies it.
-        shared: Arc<Assessment>,
-        /// `shared`'s [`Assessment::needs_tick`].
+        assessment: Box<Assessment>,
+        /// Its [`Assessment::needs_tick`].
         needs: bool,
         /// In the construction frame, rad/s; zero before the first run.
         spin: Vec3,
     }
 
     impl Assessed {
-        /// `shared`, which no law has run on for this owner.
-        pub(crate) fn new(shared: Arc<Assessment>) -> Self {
-            Self {
-                needs: shared.needs_tick(),
-                spin: Vec3::ZERO,
-                shared,
-            }
-        }
-
-        /// [`Assessment::advance`] at `spin`, on this owner's own copy.
+        /// [`Assessment::advance`] at `spin`.
         pub(crate) fn advance(
             &mut self,
             structure: &Structure,
@@ -1180,9 +1191,8 @@ mod assessed {
             step: f32,
             changed: bool,
         ) -> (Vec<Failure>, usize) {
-            let verdict = Arc::make_mut(&mut self.shared)
-                .advance(structure, state, sources, spin, step, changed);
-            self.needs = self.shared.needs_tick();
+            let verdict = (self.assessment).advance(structure, state, sources, spin, step, changed);
+            self.needs = self.assessment.needs_tick();
             self.spin = spin;
             verdict
         }
@@ -1199,7 +1209,12 @@ mod assessed {
     impl Default for Assessed {
         /// An assessment no law has built yet.
         fn default() -> Self {
-            Self::new(Arc::default())
+            let assessment = Box::<Assessment>::default();
+            Self {
+                needs: assessment.needs_tick(),
+                spin: Vec3::ZERO,
+                assessment,
+            }
         }
     }
 
@@ -1207,7 +1222,7 @@ mod assessed {
         type Target = Assessment;
 
         fn deref(&self) -> &Assessment {
-            &self.shared
+            &self.assessment
         }
     }
 }
@@ -1221,9 +1236,10 @@ pub(crate) struct Breakage {
     pub(crate) kind: Arc<ConstructionKind>,
     /// Stable source identity, shared by placed matter and every group it releases.
     pub(crate) construction: u16,
-    /// Inline in the owner's row, so [`apply_deposits`] reads its assessment every tick through no
-    /// pointer; the price is a larger row, moved with every archetype change.
     pub(crate) live: Live,
+    /// Inline in the owner's row, so [`apply_deposits`] reads a moving group's every tick through no
+    /// pointer.
+    hold: Hold,
     /// The body's origin in the construction frame; zero for a placed construction.
     pub(crate) origin: Vec3,
 }
@@ -1243,11 +1259,33 @@ impl Breakage {
     ) -> Result<Self, Unsited> {
         let live = Live::sited(&kind, site)?;
         Ok(Self {
+            hold: Hold::Placed(Box::new(Placed::new(&kind, &live))),
             kind,
             construction,
             live,
             origin: Vec3::ZERO,
         })
+    }
+
+    /// The chunks its joints cannot hold as it stands.
+    #[cfg(test)]
+    pub(crate) async fn falls_untouched(&self) -> Vec<usize> {
+        use fracture::carry::{Answer, ask};
+        let (live, kept) = (&self.live, self.kind.carry());
+        let (blocks, last) = (&self.kind.layout.blocks, Some(&kept.rests));
+        match ask(&live.structure, blocks, &kept.plan, &live.state, last).await {
+            Answer::Holds(_) => Vec::new(),
+            Answer::LetGo { gone, .. } => gone.blocks,
+            Answer::Open { .. } => (0..live.structure.chunks.len()).collect(),
+        }
+    }
+
+    /// Asks beside the tick whether its joints hold what stands of it ([`asking`]).
+    fn ask(&mut self) {
+        let Hold::Placed(placed) = &mut self.hold else {
+            panic!("only a placed owner's laws say that it is due an asking");
+        };
+        placed.asking.ask(&self.kind, &self.live);
     }
 
     /// The construction frame's world pose, from the body's pose and its data-space origin.
@@ -1425,7 +1463,7 @@ struct RawDeposit {
     rays: Vec<RayDeposit>,
     /// A burst's blast: where, and its energy and charge.
     blast: Option<(Vec3, Blast)>,
-    /// Owners whose standing matter a contact release freed: the support check reads them anew.
+    /// Owners whose standing matter a contact release freed: their laws run and they are asked anew.
     changed: Vec<Entity>,
 }
 
@@ -1485,6 +1523,7 @@ type Colliders<'w, 's> = Query<
     Or<(With<Element>, With<ChunkCollider>)>,
 >;
 
+mod asking;
 pub(crate) mod bounded;
 pub(crate) mod felling;
 
@@ -1684,6 +1723,8 @@ fn first_chunk(
 /// stops and blast hits.
 #[derive(Default)]
 struct Taken {
+    /// Whether a law outside this tick's changed its state ([`RawDeposit::changed`]).
+    changed: bool,
     /// Each line's share of a chunk `(chunk, entry, end, energy J)`, which its hole reads.
     lines: Vec<(usize, Vec3, Vec3, f32)>,
     /// Those lines' loads, each with its share of the round's lost momentum ([`Load::line`]).
@@ -1962,6 +2003,8 @@ struct OwnerEffects {
     split: Option<PendingSplit>,
     departures: Vec<PreparedDeparture>,
     solves: usize,
+    /// Whether its joints are to be asked about now ([`Asking::due`]).
+    asks: bool,
 }
 
 /// Immutable inputs for one owner's law run; shared-body effects are staged in `OwnerEffects`.
@@ -1992,7 +2035,7 @@ fn evaluate_owner(
     } = inputs;
     let kind = breakage.kind.clone();
     let construction = breakage.construction;
-    let live = &mut breakage.live;
+    let Breakage { live, hold, .. } = breakage;
     let (blast, scabs) = blast_loads(&kind, &taken.blast, live);
     let holes = holes_of(&kind, &taken.lines, &scabs);
     let loads: Vec<Load> = taken
@@ -2004,7 +2047,30 @@ fn evaluate_owner(
         }))
         .chain(blast)
         .collect();
-    let changes = run_laws(&kind.layout.element_of, live, &loads, holes, spin, step);
+    let element_of = &kind.layout.element_of;
+    let (changes, asks) = match hold {
+        Hold::Placed(placed) => {
+            let whose = (construction, &*kind, construction_pose.translation);
+            let gone = placed.asking.ended(whose, tick);
+            let judge = Judge::Answer {
+                gone: gone.as_ref(),
+                changed: taken.changed,
+            };
+            let changes = run_laws(element_of, live, judge, &loads, holes);
+            if changes.asks {
+                placed.asking.change(tick);
+            }
+            (changes, placed.asking.due())
+        }
+        Hold::Moving(assessed) => {
+            let judge = Judge::Springs {
+                assessed,
+                spin,
+                step,
+            };
+            (run_laws(element_of, live, judge, &loads, holes), false)
+        }
+    };
     if let Some(owned) = moving {
         let mut carried: Vec<usize> = (changes.groups.iter())
             .flat_map(|(group, _)| group.iter().copied())
@@ -2093,6 +2159,7 @@ fn evaluate_owner(
         fields,
         events: changes.events,
         solves: changes.solves,
+        asks,
         split,
         departures,
     }
@@ -2101,22 +2168,26 @@ fn evaluate_owner(
 /// AUTHORITY: run the tick's deposits through the laws (module doc), record every change and spawn
 /// a body per loose group.
 fn apply_deposits(mut p: DepositParam) {
-    // The owners whose laws run without a deposit, read from their rows alone, serially: a visit
-    // reads the row's need and, for a moving group, its rotation and angular velocity. Intake
+    // The owners whose laws run without a deposit, read serially: a visit reads a placed owner's
+    // asking, or a moving group's need, rotation and angular velocity from its row alone. Intake
     // pushes no owner ([`DepositParam::bodies`]), so the set holds through it.
     let mut taken: BTreeMap<Entity, Taken> = p
         .constructions
         .iter()
-        .filter(|(_, (_, rotation), breakage, piece, body)| {
-            let assessment = &breakage.live.assessment;
-            assessment.needs_tick()
-                || (piece.is_some() && assessment.spin_changed(group_spin(body.as_ref(), rotation)))
-        })
+        .filter(
+            |(_, (_, rotation), breakage, _, body)| match &breakage.hold {
+                Hold::Placed(placed) => placed.asking.ready(),
+                Hold::Moving(assessed) => {
+                    assessed.needs_tick()
+                        || assessed.spin_changed(group_spin(body.as_ref(), rotation))
+                }
+            },
+        )
         .map(|(root, ..)| (root, Taken::default()))
         .collect();
     if p.queue.0.is_empty() && taken.is_empty() {
         return;
-    } // No changed load, topology, unfinished solve or moving-frame acceleration.
+    } // No changed load, topology or moving-frame acceleration, and no answer.
     let tick = p.clock.0.raw();
     let step = p.fixed.timestep().as_secs_f32();
     for deposit in std::mem::take(&mut p.queue.0) {
@@ -2156,13 +2227,13 @@ fn apply_deposits(mut p: DepositParam) {
             }
         }
         for root in deposit.changed {
-            taken.entry(root).or_default();
+            taken.entry(root).or_default().changed = true;
         }
         drop(intake);
     }
     if taken.is_empty() {
         return;
-    } // Every owner is equilibrated and received no changed loads.
+    } // No deposit reached an owner, and none was due.
     {
         let _structure = Stages::start(p.stages.as_deref(), Stage::Structure);
         let mut departures = Vec::new();
@@ -2228,6 +2299,11 @@ fn apply_deposits(mut p: DepositParam) {
                 "every deposit owner has complete construction state and a physics pose"
             );
             effects.sort_unstable_by_key(|effect| effect.root);
+            for effect in effects.iter().filter(|effect| effect.asks) {
+                let (_, _, mut breakage, ..) = (p.constructions.get_mut(effect.root))
+                    .expect("an owner whose laws ran this tick is still live");
+                breakage.bypass_change_detection().ask();
+            }
             // Records, source impulses and carrier creation keep source-entity order,
             // independent of worker completion. Every owner commits once after tick intake.
             for effect in effects {
@@ -2615,26 +2691,56 @@ fn open_ends(block: &Block, from: Vec3, to: Vec3) -> (Vec3, Vec3) {
 }
 
 /// One owner's recorded causes and released groups in this tick.
-/// `solves` counts the part solve's load columns; zero means the last field was reused.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Changes {
     pub(crate) events: Vec<Event>,
     pub(crate) groups: Vec<(ChunkGroup, Vec<Load>)>,
+    /// Whether a placed owner's state changed otherwise than by an answer, so that it is asked again.
+    pub(crate) asks: bool,
+    /// A moving group's failed joints, and its part solve's load columns; zero means the last field
+    /// was reused.
     pub(crate) failures: Vec<fracture::Failure>,
     pub(crate) solves: usize,
 }
 
-/// Apply one tick's loads and holes, judge every part interface once, and record simultaneous
-/// failures. Holes are view-only; removal consumes their volume pool. Connectivity follows
-/// topology changes; redistribution continues on subsequent ticks. The construction design's "Parts decide
-/// what stands" owns pulse and failure approximations.
+/// What judges an owner's joints in a tick.
+pub(crate) enum Judge<'a> {
+    /// A placed owner's: what the answer that ended lets go, and whether its state changed outside
+    /// this tick's laws.
+    Answer {
+        gone: Option<&'a fracture::carry::Gone>,
+        changed: bool,
+    },
+    /// A moving group's: its spring field, at its spin (construction frame, rad/s) and over a step (s).
+    Springs {
+        assessed: &'a mut Assessed,
+        spin: Vec3,
+        step: f32,
+    },
+}
+
+/// Parts the joints by which what still stands of `gone` leaves `live`: those that hold nothing any
+/// more have parted. Returns them.
+fn let_go(live: &mut Live, gone: &fracture::carry::Gone) -> Vec<usize> {
+    let (structure, state) = (&live.structure, &mut live.state);
+    let bears = |&&j: &&usize| !state.separated[j] && state.live(&structure.joints[j]);
+    let parted: Vec<usize> = gone.joints.iter().filter(bears).copied().collect();
+    for &j in &parted {
+        state.cracked[j] = true;
+        state.separated[j] = true;
+    }
+    parted
+}
+
+/// Apply one tick's loads and holes, then its judge's verdict ([`Judge`]), and record what failed
+/// together. Holes are view-only; removal consumes their volume pool. Connectivity follows topology
+/// changes.
 pub(crate) fn run_laws(
     element_of: &[u16],
     live: &mut Live,
+    judge: Judge,
     loads: &[Load],
     mut holes: Vec<(usize, Hole)>,
-    spin: Vec3,
-    step: f32,
 ) -> Changes {
     let struck = fracture::strike(&live.structure, &mut live.state, loads);
     holes.retain(|&(c, hole)| {
@@ -2650,30 +2756,54 @@ pub(crate) fn run_laws(
         .copied()
         .collect();
     let changed = !struck.dusted.is_empty() || !struck.cracked.is_empty();
-    let (failures, solves) = live.assessment.advance(
-        &live.structure,
-        &mut live.state,
-        &loads,
-        spin,
-        step,
-        changed,
-    );
-    let structural: Vec<usize> = failures.iter().map(|f| f.joint).collect();
-    let groups: Vec<_> = live
-        .assessment
-        .support
-        .iter()
-        .filter(|group| live.state.standing(group[0]))
-        .cloned()
-        .collect();
-    for &c in groups.iter().flatten() {
-        live.state.fate[c] = Fate::Fallen;
-    }
+    let (parted, groups, asks, failures, solves) = match judge {
+        Judge::Answer {
+            gone,
+            changed: told,
+        } => {
+            let asks = changed || told;
+            let parted = gone.map_or_else(Vec::new, |gone| let_go(live, gone));
+            let groups = if asks || !parted.is_empty() {
+                fracture::fall(&live.structure, &mut live.state)
+            } else {
+                Vec::new()
+            };
+            assert!(
+                (gone.iter().flat_map(|gone| &gone.blocks)).all(|&c| !live.state.standing(c)),
+                "every joint between a block an answer lets go and what stays passed motion, so the \
+                 answer parts it: {gone:?}"
+            );
+            (parted, groups, asks, Vec::new(), 0)
+        }
+        Judge::Springs {
+            assessed,
+            spin,
+            step,
+        } => {
+            let (failures, solves) = assessed.advance(
+                &live.structure,
+                &mut live.state,
+                &loads,
+                spin,
+                step,
+                changed,
+            );
+            let groups: Vec<_> = (assessed.support.iter())
+                .filter(|group| live.state.standing(group[0]))
+                .cloned()
+                .collect();
+            for &c in groups.iter().flatten() {
+                live.state.fate[c] = Fate::Fallen;
+            }
+            let parted = failures.iter().map(|f| f.joint).collect();
+            (parted, groups, false, failures, solves)
+        }
+    };
     let joints = &live.structure.joints;
     let cracked_sides = struck
         .cracked
         .iter()
-        .chain(&structural)
+        .chain(&parted)
         .flat_map(|&j| match joints[j].b {
             Side::Chunk(b) => vec![joints[j].a, b],
             Side::Ground => vec![joints[j].a],
@@ -2708,7 +2838,7 @@ pub(crate) fn run_laws(
         .collect();
     events.extend(struck.dusted.iter().map(|&c| Event::Dust(c as u16)));
     events.extend(holes.iter().map(|&(c, hole)| Event::Hole(c as u16, hole)));
-    events.extend(struck.cracked.iter().chain(&structural).map(|&j| {
+    events.extend(struck.cracked.iter().chain(&parted).map(|&j| {
         let wire = RecordJoint(live.structure.wire(j));
         if live.state.separated[j] {
             Event::Separate(wire)
@@ -2720,6 +2850,7 @@ pub(crate) fn run_laws(
     Changes {
         events,
         groups,
+        asks,
         failures,
         solves,
     }
@@ -3323,6 +3454,7 @@ fn spawn_prepared(commands: &mut Commands, prepared: PreparedDeparture) {
             kind,
             construction,
             live,
+            hold: Hold::Moving(Assessed::default()),
             origin,
         },
         (
@@ -3778,6 +3910,13 @@ pub(crate) struct ReplicaSet;
 pub(crate) fn sim_plugin(app: &mut App) {
     crate::collider_rehome::plugin(app);
     bounded::plugin(app);
+    #[cfg(test)]
+    app.add_systems(
+        FixedPostUpdate,
+        wait_for_answers
+            .before(LawSet)
+            .run_if(not(resource_exists::<LateAnswers>)),
+    );
     app.init_resource::<Queue>()
         .init_resource::<Record>()
         .add_observer(read_shell)
@@ -3811,6 +3950,21 @@ pub(crate) fn sim_plugin(app: &mut App) {
                 .in_set(ReplicaSet)
                 .run_if(resource_exists::<ClientReplica>),
         );
+}
+
+/// Fixture: answers enter when the test tells them ([`Asking::held`]).
+#[cfg(test)]
+#[derive(Resource)]
+struct LateAnswers;
+
+/// Every asking that is out ends before the laws read it ([`Asking::wait`]).
+#[cfg(test)]
+fn wait_for_answers(owners: Query<&Breakage>) {
+    for owner in &owners {
+        if let Hold::Placed(placed) = &owner.hold {
+            placed.asking.wait();
+        }
+    }
 }
 
 #[cfg(test)]

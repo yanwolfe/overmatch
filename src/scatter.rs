@@ -362,6 +362,42 @@ mod tests {
         .unwrap()
     }
 
+    /// EVERY CONSTRUCTION OF THE SHIPPED MAP STANDS ON ITS OWN GROUND, UNTOUCHED (the game's environment
+    /// destruction model): its site holds it otherwise than the level ground its bake asked about, and
+    /// one its joints cannot hold there would lose blocks as each match starts, which the server can
+    /// only log.
+    #[test]
+    fn every_shipped_construction_stands_on_its_own_ground() {
+        use crate::construction::breakage::{Breakage, Site};
+        let manifest = crate::map::tests::shipped_manifest();
+        let grid = crate::terrain_grid::tests::shipped_grid();
+        let placements = place(&resolve(&manifest.instances, &manifest.prototypes), &grid);
+        let (placements, grid) = (&placements, &grid);
+        let falls = bevy::tasks::ComputeTaskPool::get().scope(|scope| {
+            for placement in placements {
+                let Prototype::Construction { asset } = placement.shape else {
+                    continue;
+                };
+                let kind = manifest.constructions.get(asset).unwrap().clone();
+                let site = Site::Terrain(grid, placement.pose);
+                scope.spawn(async move {
+                    let placed = Breakage::sited(kind, placement.identity.ordinal, site);
+                    let falls = placed.unwrap().falls_untouched().await;
+                    (asset.clone(), placement.identity.id.clone(), falls)
+                });
+            }
+        });
+        assert!(!falls.is_empty(), "the shipped map places constructions");
+        let falls: Vec<_> = falls
+            .iter()
+            .filter(|(_, _, falls)| !falls.is_empty())
+            .collect();
+        assert!(
+            falls.is_empty(),
+            "on their own ground these lose the listed chunks, untouched: {falls:?}"
+        );
+    }
+
     /// THE stale-Y law: the placed Y is the grid's height under the instance's XZ, and the file's
     /// own Y reaches nothing.
     #[test]

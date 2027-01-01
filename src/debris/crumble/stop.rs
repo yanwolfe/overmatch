@@ -13,10 +13,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::math::{DMat3, DVec3};
-use smallvec::SmallVec;
 
 use super::root;
 use crate::construction::fracture::bondsolve::Wrench;
+use crate::construction::fracture::elimination::{
+    Elimination, Matrix, Push, SIX, Six, dot, factor, less,
+};
 
 /// What a body yields to an impulse, about its centre of mass; zero for one no contact moves.
 #[derive(Clone, Copy, Debug)]
@@ -74,68 +76,18 @@ const SETTLED: f64 = 0.5;
 /// can leave it from some 95,000 like points on (MEASURED on a port).
 const STEPS: usize = 1000;
 
-/// A body's freedoms.
-const SIX: usize = 6;
-/// One body's motion or push, scaled so that half a motion's square is its energy, J ([`felt`]).
-type Six = [f64; SIX];
-/// By rows.
-type Block = [Six; SIX];
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-/// Takes `by` times `of` from `x`.
-fn less(x: &mut [f64], of: &[f64], by: f64) {
-    x.iter_mut().zip(of).for_each(|(x, of)| *x -= by * of);
-}
-
 fn moves(body: &Mobility) -> bool {
     body.linear != DVec3::ZERO || body.angular != DMat3::ZERO
-}
-
-/// The lower `L` of `m = L Lᵀ` in place of `m`'s lower half. `m` is `least` along its diagonal and
-/// squares, so no pivot is under `least` (DERIVED), though rounding over tens of thousands of like
-/// rows would take one there. At a `least` of zero a direction `m` has nothing in is zero in `L`.
-fn factor<const N: usize>(m: &mut [[f64; N]; N], least: f64) {
-    for j in 0..N {
-        let (above, below) = m.split_at_mut(j + 1);
-        let own = &mut above[j];
-        let root = (own[j] - dot(&own[..j], &own[..j])).max(least).sqrt();
-        own[j] = root;
-        for row in below {
-            let left = row[j] - dot(&row[..j], &own[..j]);
-            row[j] = if root > 0.0 { left / root } else { 0.0 };
-        }
-    }
-}
-
-/// `L⁻¹ x`.
-fn forward(l: &Block, mut x: Six) -> Six {
-    for i in 0..SIX {
-        x[i] = (x[i] - dot(&l[i][..i], &x[..i])) / l[i][i];
-    }
-    x
-}
-
-/// `L⁻ᵀ x`.
-fn back(l: &Block, mut x: Six) -> Six {
-    for i in (0..SIX).rev() {
-        let (before, own) = x.split_at_mut(i);
-        own[0] /= l[i][i];
-        less(before, &l[i], own[0]);
-    }
-    x
 }
 
 /// `L` of the body's yield `L Lᵀ`: a motion `L x` has the energy `½ |x|²`. The linear part, and the
 /// angular one transposed.
 fn scale(body: &Mobility) -> (DVec3, DMat3) {
-    let mut turn = body.angular.transpose().to_cols_array_2d();
+    let mut turn = body.angular.to_cols_array_2d();
     factor(&mut turn, 0.0);
     let kept = |i: usize| {
         DVec3::from_array(std::array::from_fn(
-            |j| if j <= i { turn[i][j] } else { 0.0 },
+            |j| if j <= i { turn[j][i] } else { 0.0 },
         ))
     };
     (
@@ -150,21 +102,6 @@ fn felt((linear, turn): (DVec3, DMat3), wrench: Wrench) -> Six {
     [push.x, push.y, push.z, turn.x, turn.y, turn.z]
 }
 
-/// A row of a [`Lot`]: what its unit push is to each body it moves, the one taken out first in
-/// front, and the join of two.
-#[derive(Clone)]
-struct Push {
-    on: SmallVec<[(usize, Six); 2]>,
-    join: Option<usize>,
-}
-
-impl Push {
-    /// How fast its point parts by `motion`.
-    fn along(&self, motion: &[Six]) -> f64 {
-        self.on.iter().map(|(body, q)| dot(q, &motion[*body])).sum()
-    }
-}
-
 /// What [`Lot::meet`] solves: the motion `y` that makes least
 /// `½ stiff |y|² + toward·y + Σ max(0, from − q·y)² / (2 give)` over the rows, `q` a row's unit push.
 /// A row presses by `J = max(0, from − q·y) / give`, and `stiff y = Σ J q − toward`, at each point to
@@ -177,21 +114,14 @@ struct Meeting<'a> {
     within: f64,
 }
 
-/// Rows that share moving bodies, and those bodies in the order they are taken out of the solve: the
-/// one joined to the fewest others left goes first, and leaves those joined to each other.
+/// Rows that share moving bodies, one push a row, each body's motion or push scaled so that half a
+/// motion's square is its energy, J ([`felt`]). The bodies are taken out of the solve by the fewest
+/// others left that each is joined to.
 struct Lot {
     pushes: Vec<Push>,
-    /// Per body, those after it that it is joined to as it goes, ascending, and each join's index.
-    later: Vec<Vec<(usize, usize)>>,
-    joins: usize,
+    order: Elimination,
     /// The most any row's bodies yield to its push, 1/kg.
     freest: f64,
-}
-
-/// The join to the body `to` among a body's `later`.
-fn join(later: &[(usize, usize)], to: usize) -> usize {
-    let at = later.binary_search_by_key(&to, |&(body, _)| body);
-    later[at.expect("two bodies of a row, or that one before them joined, are joined")].1
 }
 
 impl Lot {
@@ -218,122 +148,54 @@ impl Lot {
             places.insert(body, met.len());
             met.push(others);
         }
-        let mut joins = 0;
-        let later: Vec<Vec<(usize, usize)>> = (met.iter())
+        let later = (met.iter())
             .map(|others| {
                 let mut later: Vec<usize> = others.iter().map(|other| places[other]).collect();
                 later.sort_unstable();
-                let from = joins;
-                joins += later.len();
-                later.into_iter().zip(from..).collect()
+                later
             })
             .collect();
+        let order = Elimination::new(later);
         let scales: BTreeMap<usize, _> = (places.keys())
             .map(|&body| (body, scale(&bodies[body])))
             .collect();
         let pushes: Vec<Push> = (own.iter())
             .map(|&r| {
-                let mut on: SmallVec<[(usize, Six); 2]> = on(r)
-                    .map(|(body, wrench)| (places[&body], felt(scales[&body], wrench)))
-                    .collect();
-                on.sort_unstable_by_key(|&(body, _)| body);
-                let join = match on[..] {
-                    [(first, _), (second, _)] => Some(join(&later[first], second)),
-                    _ => None,
-                };
-                Push { on, join }
+                order.push(on(r).map(|(body, wrench)| (places[&body], felt(scales[&body], wrench))))
             })
             .collect();
-        let yields = |push: &Push| push.on.iter().map(|(_, q)| dot(q, q)).sum::<f64>();
         Self {
-            freest: pushes.iter().map(yields).fold(0.0, f64::max),
+            freest: pushes.iter().map(Push::yields).fold(0.0, f64::max),
             pushes,
-            later,
-            joins,
+            order,
         }
     }
 
     /// The motion `impulses` give together.
     fn moved(&self, impulses: &[f64]) -> Vec<Six> {
-        let mut motion = vec![[0.0; SIX]; self.later.len()];
-        for (push, impulse) in self.pushes.iter().zip(impulses) {
-            for (body, q) in &push.on {
-                less(&mut motion[*body], q, -impulse);
-            }
-        }
-        motion
+        self.order.together(&self.pushes, impulses)
     }
 
-    /// `stiff + Σ q qᵀ / give` over the rows that press, with each body taken out of those it is
-    /// joined to: its own `L`, and per join what is left of it, by the later body's freedoms.
-    fn take_out(&self, law: &Meeting, short: &[f64]) -> [Vec<Block>; 2] {
-        let still =
-            std::array::from_fn(|i| std::array::from_fn(|j| if i == j { law.stiff } else { 0.0 }));
-        let mut own: Vec<Block> = vec![still; self.later.len()];
-        let mut joins: Vec<Block> = vec![[[0.0; SIX]; SIX]; self.joins];
-        let gather = |block: &mut Block, a: &Six, b: &Six| {
-            (block.iter_mut().zip(a)).for_each(|(row, a)| less(row, b, -a / law.give));
-        };
+    /// The factor of `stiff + Σ q qᵀ / give` over the rows that press. It is `stiff` along its
+    /// diagonal and squares, so no pivot is under `stiff` (DERIVED), though rounding over tens of
+    /// thousands of like rows would take one there.
+    fn factored(&self, law: &Meeting, short: &[f64]) -> Matrix {
+        let mut matrix = self.order.matrix();
+        for own in &mut matrix.own {
+            (0..SIX).for_each(|i| own[i][i] = law.stiff);
+        }
         for (push, _) in (self.pushes.iter().zip(short)).filter(|&(_, &short)| short > 0.0) {
-            for (body, q) in &push.on {
-                gather(&mut own[*body], q, q);
-            }
-            if let Some(join) = push.join {
-                gather(&mut joins[join], &push.on[1].1, &push.on[0].1);
-            }
+            matrix.add(push, law.give.recip());
         }
-        for (body, later) in self.later.iter().enumerate() {
-            factor(&mut own[body], law.stiff);
-            for &(_, join) in later {
-                joins[join] = joins[join].map(|row| forward(&own[body], row));
-            }
-            for (k, &(a, on_a)) in later.iter().enumerate() {
-                let on_a = joins[on_a];
-                for &(b, on_b) in &later[k..] {
-                    let on_b = joins[on_b];
-                    let left = if a == b {
-                        &mut own[a]
-                    } else {
-                        &mut joins[join(&self.later[a], b)]
-                    };
-                    for (left, b) in left.iter_mut().zip(&on_b) {
-                        (left.iter_mut().zip(&on_a)).for_each(|(left, a)| *left -= dot(b, a));
-                    }
-                }
-            }
-        }
-        [own, joins]
-    }
-
-    /// The motion that `x` is the push of, by what [`Self::take_out`] left.
-    fn put_back(&self, [own, joins]: &[Vec<Block>; 2], mut x: Vec<Six>) -> Vec<Six> {
-        for (body, later) in self.later.iter().enumerate() {
-            let pushed = forward(&own[body], x[body]);
-            x[body] = pushed;
-            for &(other, join) in later {
-                (x[other].iter_mut().zip(&joins[join]))
-                    .for_each(|(x, row)| *x -= dot(row, &pushed));
-            }
-        }
-        for (body, later) in self.later.iter().enumerate().rev() {
-            let mut own_x = x[body];
-            for &(other, join) in later {
-                (joins[join].iter().zip(x[other])).for_each(|(row, by)| less(&mut own_x, row, by));
-            }
-            x[body] = back(&own[body], own_x);
-        }
-        x
+        self.order.factor(&mut matrix, law.stiff);
+        matrix
     }
 
     /// The operations of one step of [`Self::meet`]: its rows read and gathered, its bodies taken
     /// out and put back.
     fn step_ops(&self) -> u64 {
-        let sides: usize = self.pushes.iter().map(|push| push.on.len()).sum();
-        let left: usize = (self.later.iter())
-            .map(|later| later.len() * (later.len() + 1) / 2)
-            .sum();
-        let bodies = 220 * self.later.len() + 400 * self.joins + 430 * left;
-        (20 * self.pushes.len() + 150 * sides + bodies) as u64
+        let sides: usize = self.pushes.iter().map(Push::sides).sum();
+        (20 * self.pushes.len() + 150 * sides) as u64 + self.order.ops()
     }
 
     /// `law`'s pushes and motion, from a `motion` near it, and the operations they took.
@@ -364,7 +226,8 @@ impl Lot {
             if (self.pushes.iter()).all(|push| push.along(&owed).abs() <= law.within) {
                 return (pushes, motion, step as u64 * self.step_ops());
             }
-            let way = self.put_back(&self.take_out(law, &short), owed.clone());
+            let mut way = owed.clone();
+            self.order.solve(&self.factored(law, &short), &mut way);
             // Along the way the slope of what it lowers starts at `-rise` and grows by `rise` a step.
             let mut rise = dot(way.as_flattened(), owed.as_flattened());
             let mut slope = -rise;
@@ -390,7 +253,7 @@ impl Lot {
             "a stop's solve comes to its answer: {} points between {} bodies have not in {STEPS} \
              steps",
             self.pushes.len(),
-            self.later.len()
+            self.order.bodies()
         );
     }
 
@@ -416,7 +279,7 @@ impl Lot {
             return kept; // Nothing closes, or no body yields.
         }
         let over: Vec<f64> = closing.iter().map(|closing| closing - stopped).collect();
-        let still = vec![[0.0; SIX]; self.later.len()];
+        let still = vec![[0.0; SIX]; self.order.bodies()];
         let within = SETTLED * stopped;
         let (mut motion, mut work) = (still.clone(), kept.work);
         for eased in EASED {

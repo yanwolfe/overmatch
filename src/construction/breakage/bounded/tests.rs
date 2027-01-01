@@ -3,10 +3,10 @@
 use avian3d::prelude::*;
 use bevy::ecs::system::RunSystemOnce;
 
-use super::super::tests::composed_kind;
+use super::super::tests::{composed_kind, seamed};
 use super::*;
 use crate::construction::fracture::bound::Price;
-use crate::construction::tests::wall_construction;
+use crate::construction::tests::{STRONG_MORTAR, wall_construction};
 
 /// Invariant: each owner's result comes back in the owners' order, whichever worker took it and
 /// however many there are. [`bound_contacts`], [`BeltYield`] and [`release`] hand bounds,
@@ -524,12 +524,14 @@ const PRESSED: usize = 3 + 6 * 2;
 /// What a way of giving holds, and the cells that leave by it.
 type Parting = (Price, Vec<usize>);
 
-/// The fixture wall with [`press`] mounted, a body of `mass` kg without a collider 5 m before
-/// the middle of the face of one cell, and what that cell holds against a push through the
-/// leaf, with the cells that leave: through its far face, and shed sideways. Returns the app, a
+/// The fixture wall laid in [`STRONG_MORTAR`], where a push through the leaf holds least by one way
+/// and takes least work by another, with [`press`] mounted, a body of `mass` kg without a collider
+/// 5 m before the middle of the face of one cell, and what that cell holds against a push through
+/// the leaf, with the cells that leave: through its far face, and shed sideways. Returns the app, a
 /// force of nothing on the cell for the caller to size, the two ways and the step.
 fn wall_and_belt(mass: f32) -> (App, Pressing, [Parting; 2], f64) {
-    let kind = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
+    let wall = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
+    let kind = seamed(&wall, STRONG_MORTAR);
     let (mut app, root) = composed_kind(false, &kind);
     crate::track::contact::configure_instants(&mut app);
     app.insert_resource(Asking(None)).add_systems(

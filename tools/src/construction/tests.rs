@@ -574,10 +574,10 @@ fn a_planar_cut_leaves_no_crease_the_collision_library_flattens() {
     admitted(&asset, id).expect("the game's gate admits every chunk's joints");
 }
 
-/// A CONSTRUCTION THAT OPENS UNDER ITS OWN WEIGHT IS REFUSED AT ITS BAKE, NAMING THE JOINT: the first
-/// tick would part that joint, so every match on a map that places it would open with pieces falling.
-/// Mutant: a load gate that admits what its own solve at rest opened. Fixture: a ledge laid against a
-/// pier's side, which stays there bedded in mortar and does not with nothing fixing it.
+/// A CONSTRUCTION ITS JOINTS CANNOT HOLD UNDER ITS OWN WEIGHT IS REFUSED AT ITS BAKE, NAMING THE JOINT:
+/// a match asks the same question, and would open with pieces falling wherever its map places one.
+/// Mutant: a gate that admits what the question lets go. Fixture: a ledge laid against a pier's side,
+/// which stays there bedded in mortar and does not with nothing fixing it.
 #[test]
 fn a_construction_that_opens_under_its_own_weight_is_refused() {
     compute_pool();

@@ -87,15 +87,20 @@ runs:
     # One server build cache (`server-net`) — release, dispatch and deploy all warm the
     # same entry on purpose: `shared-key` replaces the job id rust-cache otherwise puts in the key.
     # The vendored crates are cached with their mtimes pinned (`scripts/ci/vendor-outside-root.sh`),
-    # so a change to their content must change the key.
+    # so a change to their content must change the key, and so must the build step's RUSTFLAGS, which
+    # the key does not see.
     - uses: Swatinem/rust-cache@v2
       with:
-        shared-key: server-net-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
+        shared-key: server-net-x86-64-v3-${{ hashFiles('vendor/**', '!vendor/**/*.md') }}
 
     # --locked builds against the committed Cargo.lock (reproducible). release profile = strip +
-    # thin LTO.
+    # thin LTO. x86-64-v3 (AVX2): every host of ours has it, and Carry's factor
+    # (`construction::fracture::elimination`) runs on it. A player's machine may not, so the client's
+    # build does not ask for it; the handshake hashes files and types and no result in floats.
     - name: Build server
       shell: bash
+      env:
+        RUSTFLAGS: -C target-cpu=x86-64-v3
       run: cargo build --release --locked --no-default-features --bin overmatch-server
 
     # Stage a self-contained folder: the binary alongside the assets it opens, so on its host

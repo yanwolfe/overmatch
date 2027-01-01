@@ -2,10 +2,14 @@
 //! state only). Asset-backed fixtures select members by construction properties; inline
 //! fixtures state their geometry and material inputs.
 
+use std::sync::Arc;
+
 use super::*;
+use crate::construction::ConstructionKind;
+use crate::construction::breakage::tests::seamed;
 use crate::construction::fracture::Footing;
 use crate::construction::fracture::parts::Designs;
-use crate::construction::tests::{shipped_house, shipped_kinds};
+use crate::construction::tests::{STRONG_MORTAR, shipped_house, shipped_kinds};
 
 /// A fixture reading's entity: the moving group, another body, and a chunk's collider at `c + 1`.
 fn entity(raw: u32) -> Entity {
@@ -21,8 +25,9 @@ fn collider(c: usize) -> Entity {
     entity(u32::try_from(c).unwrap() + 1)
 }
 
-/// A released part: the shipped house's breakable element with the most internal joints, every
-/// joint leaving it parted (as a release leaves it), and each chunk's lowest point (m).
+/// A released part: the breakable element with the most internal joints of the shipped house laid in
+/// [`STRONG_MORTAR`], whose weight is little beside the least blow that cracks it, every joint
+/// leaving it parted (as a release leaves it), and each chunk's lowest point (m).
 struct Part {
     breakage: Breakage,
     structure: Structure,
@@ -33,7 +38,9 @@ struct Part {
 }
 
 fn released_part() -> Part {
-    let breakage = Breakage::new(shipped_house(), 1);
+    static HOUSE: std::sync::OnceLock<Arc<ConstructionKind>> = std::sync::OnceLock::new();
+    let house = HOUSE.get_or_init(|| seamed(&shipped_house(), STRONG_MORTAR));
+    let breakage = Breakage::new(house.clone(), 1);
     let structure = Structure::clone(&breakage.live.structure);
     let layout = &breakage.kind.layout;
     let internal = |e: usize, joint: &crate::construction::fracture::Joint| {

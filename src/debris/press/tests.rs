@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use super::*;
 use crate::construction::ConstructionKind;
-use crate::construction::breakage::tests::composed_kind;
+use crate::construction::breakage::tests::{composed_kind, seamed};
 use crate::construction::breakage::{
     Entry, Event, LOOSE_GAP_M, Lay, Record, RetirePiece, Site, launch, piece_layers, spawn_piece,
 };
 use crate::construction::schema::{Bond, SurfaceFrame};
-use crate::construction::tests::Column;
+use crate::construction::tests::{Column, STRONG_MORTAR};
 use crate::debris::tests::{
     SIDE, other_body, piece, settling, slab, until_asleep, wakes_and_falls,
 };
@@ -30,7 +30,7 @@ const TOP: f32 = RAISED + THICK - 2.0 * LOOSE_GAP_M;
 /// Fixture: a block's sides, m.
 const BLOCK: Vec3 = Vec3::new(0.2, 0.2, 0.4);
 /// Fixture: a block's mass, kg. The slab holds about 1200 kg at its middle (DERIVED, `P L / 4` and
-/// its own weight's `W L / 8` over the brick row's bending strength): one far under it, one that
+/// its own weight's `W L / 8` over [`STRONG_MORTAR`]'s bending strength): one far under it, one that
 /// asks for near twice what it holds.
 const HELD: f32 = 200.0;
 const HEAVY: f32 = 3000.0;
@@ -39,9 +39,9 @@ const SLAB: u16 = 1;
 /// Fixture: where the slab lies, clear of the placed construction at the origin.
 const AT: Vec3 = Vec3::new(50.0, 0.0, 0.0);
 
-/// The brick column the slab is a length of.
+/// The brick column the slab is a length of, laid in [`STRONG_MORTAR`]: the slab spans its rests.
 fn column() -> Arc<ConstructionKind> {
-    Column {
+    let column = Column {
         base: 0.0,
         attachment: "mortared",
         substance: "Brick",
@@ -50,8 +50,8 @@ fn column() -> Arc<ConstructionKind> {
         width: WIDE,
         length: THICK,
         taper: 0.0,
-    }
-    .kind()
+    };
+    seamed(&column.kind(), STRONG_MORTAR)
 }
 
 /// Lays the slab of the column `placed`, of kind `kind`, at `at` across two rests that are bodies of

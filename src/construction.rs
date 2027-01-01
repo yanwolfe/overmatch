@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
+use bevy::tasks::block_on;
 
 use crate::Layer;
 use crate::ballistics::{BallisticVolume, VolumeMaterial};
@@ -86,8 +87,28 @@ pub(crate) struct ConstructionKind {
     pub(crate) structure: Arc<fracture::bound::Built>,
     /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
+    carry: Asked,
     pub(crate) hulls: hulls::Hulls,
     pub(crate) element_hulls: hulls::Elements,
+}
+
+/// What [`ConstructionKind::carry`] keeps, once it is read. It follows from the rest of its kind: two
+/// kinds are equal with it or without.
+#[derive(Debug, Clone, Default)]
+struct Asked(std::sync::OnceLock<fracture::carry::Kept>);
+
+impl PartialEq for Asked {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// What the laws read of a kind's geometry ([`ConstructionKind::law_state`]).
+pub(crate) struct LawState {
+    /// Its structure as baked.
+    pub(crate) baked: fracture::bound::Built,
+    pub(crate) structure: Arc<fracture::bound::Built>,
+    pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
 }
 
 impl ConstructionKind {
@@ -159,26 +180,11 @@ impl ConstructionKind {
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
         let relief = view::Reliefs::of(&asset, &layout, registry)?;
         let element_hulls = hulls::Elements::new(&asset)?;
-        let (baked, structure, equilibrium) = Self::law_state(&layout, &asset)?;
-        // Every instance on level ground shares this field: the first tick would part what it opens.
-        if let Some(failure) = equilibrium.initial_verdict().first() {
-            let joint = &structure.joints[failure.joint];
-            let element = |c: usize| {
-                let e = usize::from(layout.element_of[c]);
-                asset.elements[e].name.as_str()
-            };
-            let on = match joint.b {
-                fracture::Side::Chunk(b) => element(b),
-                fracture::Side::Ground => "the ground",
-            };
-            return Err(format!(
-                "joint {} of {} on {on} opens under its own weight ({:?}): hold it by an attachment \
-                 that bears that, or lay it so that the weight closes it",
-                failure.joint,
-                element(joint.a),
-                failure.cause
-            ));
-        }
+        let LawState {
+            baked,
+            structure,
+            equilibrium,
+        } = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
         let kind = Self {
             hulls,
@@ -193,25 +199,18 @@ impl ConstructionKind {
             layout,
             structure,
             equilibrium,
+            carry: Asked::default(),
         };
         view::refuse_folds(&kind)?;
         Ok(kind)
     }
 
-    /// The law state of `layout`, `asset`'s: its structure as baked, the structure every level
-    /// site shares ([`breakage::on_level`]) and the equilibrium its weight finds there. Refuses a
-    /// chunk no ground joint holds through its joints, and what level ground's footing refuses.
+    /// The law state of `layout`, `asset`'s. Refuses a chunk no ground joint holds through its joints,
+    /// and what level ground's footing refuses.
     pub(crate) fn law_state(
         layout: &breakage::Layout,
         asset: &ConstructionAsset,
-    ) -> Result<
-        (
-            fracture::bound::Built,
-            Arc<fracture::bound::Built>,
-            Arc<fracture::parts::Assessment>,
-        ),
-        String,
-    > {
+    ) -> Result<LawState, String> {
         let baked = fracture::bound::Built::new(layout.checked_structure(asset)?);
         // Whatever a site foots ([`breakage::Site`]): the ground holds nothing here.
         if let Some(group) = fracture::loose_groups(&baked, &fracture::State::new(&baked)).first() {
@@ -226,7 +225,62 @@ impl ConstructionKind {
         })?;
         let structure = Arc::new(level);
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
-        Ok((baked, structure, equilibrium))
+        Ok(LawState {
+            baked,
+            structure,
+            equilibrium,
+        })
+    }
+
+    /// What asking whether its joints can hold an instance keeps of it: found by the first asking, beside
+    /// the tick, so a client, which asks nothing, never pays it: 0.10 to 0.19 s for each of the two
+    /// largest kinds (MEASURED, hosted runners). The bake refused a kind that has none ([`admit`]).
+    pub(crate) fn carry(&self) -> &fracture::carry::Kept {
+        self.carry.0.get_or_init(|| {
+            self.carried().unwrap_or_else(|refusal| {
+                panic!(
+                    "construction {}: {refusal}; bake it again (`bake-constructions`), which refuses it",
+                    self.asset.id
+                )
+            })
+        })
+    }
+
+    /// Asks once whether its joints hold it, untouched on level ground. Refuses what they do not: every
+    /// instance would lose it as the match starts.
+    fn carried(&self) -> Result<fracture::carry::Kept, String> {
+        use fracture::carry::{Answer, Kept, Plan, ask};
+        let (structure, layout) = (&self.structure, &self.layout);
+        let plan = Plan::new(structure);
+        let state = fracture::State::new(structure);
+        let element = |c: usize| {
+            let e = usize::from(layout.element_of[c]);
+            self.asset.elements[e].name.as_str()
+        };
+        match block_on(ask(structure, &layout.blocks, &plan, &state, None)) {
+            Answer::Holds(rests) => Ok(Kept { plan, rests }),
+            Answer::LetGo { gone, .. } => {
+                let falls: BTreeSet<&str> = gone.blocks.iter().map(|&c| element(c)).collect();
+                let parts = gone.joints.first().map_or(String::new(), |&j| {
+                    let joint = &structure.joints[j];
+                    let on = joint.across(joint.a).map_or("the ground", element);
+                    format!(
+                        ", the first of {} joints that part being {j}, {} on {on}",
+                        gone.joints.len(),
+                        element(joint.a)
+                    )
+                });
+                Err(format!(
+                    "its joints cannot hold {falls:?} under its own weight{parts}: hold them by an \
+                     attachment that bears that, or lay them so that the weight closes it"
+                ))
+            }
+            Answer::Open { blocks, forces } => Err(format!(
+                "whether its joints hold its {blocks} blocks under its own weight has no answer: the \
+                 solve over {forces} forces does not end; look for joints or chunks far thinner than \
+                 the others"
+            )),
+        }
     }
 
     /// The friction element `k`'s colliders carry, standing or loose: its substance's.
@@ -252,15 +306,17 @@ impl ConstructionKind {
 }
 
 /// The map's load gate ([`ConstructionLibrary::load`]) on asset `id`'s file text, against the shipped
-/// substances and attachment kinds, at its authored size: what the bake runs on each asset before it
-/// writes it, so a refusal stops there in the game's own words.
+/// substances and attachment kinds, at its authored size, and whether its joints hold it
+/// ([`ConstructionKind::carry`]): what the bake runs on each asset before it writes it, so a refusal
+/// stops there in the game's own words.
 pub fn admit(id: &str, text: &str) -> Result<(), String> {
     ConstructionKind::resolve(
         id,
         text,
         SubstanceRegistry::shipped_static(),
         Attachments::shipped_static(),
-    )
+    )?
+    .carried()
     .map(drop)
 }
 
@@ -703,6 +759,19 @@ pub(crate) mod tests {
         }
     }
 
+    /// Fixture: a strong cement-lime mortar, for a test whose masonry has to carry its own weight far
+    /// under its strength, whatever mortar the shipped brick is laid in.
+    pub(crate) const STRONG_MORTAR: fracture::Seam = fracture::Seam {
+        fixing: None,
+        tensile: 0.69e6,
+        bending: 0.69e6,
+        fracture_energy: 10.0,
+        shear: fracture::Shear {
+            cohesion: 0.165e6,
+            energy: 28.4,
+        },
+    };
+
     /// Fixture: `asset` scaled uniformly by `scale`, its geometry, masses and areas kept
     /// consistent, through the loader.
     pub(crate) fn scaled(
@@ -1142,6 +1211,25 @@ pub(crate) mod tests {
         asset.anchors.clear();
         let err = resolved(HOUSE_ID, &ron::ser::to_string(&asset).unwrap()).unwrap_err();
         assert!(err.contains("reaches no ground joint"), "{err}");
+    }
+
+    /// A CONSTRUCTION ITS JOINTS CANNOT HOLD IS NOT BAKED: every instance would lose a block as the
+    /// match starts, untouched. `Breakage::sited` relies on it and asks about no site on level ground.
+    /// Fixture: a wall of two cells, each 4 m long and 1 m high, without the anchor of one, which hangs
+    /// from the other by the mortar of their upright face. Mutant: the answer that lets go is admitted.
+    #[test]
+    fn a_construction_its_joints_cannot_hold_is_refused_before_play() {
+        let (size, upright) = (Vec3::new(8.0, 1.0, 0.25), schema::SurfaceFrame::Upright);
+        let anchored = wall_construction(size, [2, 1, 1], "Brick", upright);
+        let mut asset = anchored.asset.clone();
+        asset.anchors.retain(|anchor| anchor.chunk == 0);
+        let admit = |asset: &ConstructionAsset| {
+            compute_pool();
+            admit(&asset.id, &ron::ser::to_string(asset).unwrap())
+        };
+        admit(&anchored.asset).expect("both cells stand on the ground");
+        let err = admit(&asset).unwrap_err();
+        assert!(err.contains("its joints cannot hold"), "{err}");
     }
 
     /// A NON-FINITE OR MALFORMED GEOMETRIC FACT DOES NOT LOAD: NaN passes every `>` and `<`

@@ -199,6 +199,80 @@ impl Patch {
         (project * polar - second, polar)
     }
 
+    /// The corners of this patch's face, of unit `normal`, from its centre. A declared circular
+    /// footprint gives its rim at Resolution 32 sites, which bound the angular discretization cost.
+    pub(crate) fn corners(&self, normal: DVec3) -> Vec<DVec3> {
+        match &self.rim {
+            Rim::Polygon(points) => points.to_vec(),
+            Rim::Circle(radius) => {
+                const SITES: usize = 32;
+                let axis = if normal.x.abs() < 0.5 {
+                    DVec3::X
+                } else {
+                    DVec3::Y
+                };
+                let u = normal.cross(axis).normalize();
+                let v = normal.cross(u);
+                (0..SITES)
+                    .map(|i| {
+                        let angle = std::f64::consts::TAU * i as f64 / SITES as f64;
+                        radius * (u * angle.cos() + v * angle.sin())
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// The second moments `plane`, one a seam over this face of unit `normal` is read on, is read
+    /// by: the face's own, or its shadow's ([`Self::shadow`]).
+    fn seen(&self, normal: DVec3, plane: &Plane) -> (DMat3, f64) {
+        if plane.share == 1.0 {
+            (self.bending, self.polar)
+        } else {
+            self.shadow(normal, plane.normal)
+        }
+    }
+
+    /// What `plane` of a whole bond over this face, of unit `normal` and `area` m², bears
+    /// ([`Bearing`]).
+    ///
+    /// DERIVED: a push that lifts the face to nothing along one edge, `ν` across it and `e` from the
+    /// centre, stands at `−S ν / e`, `S` the second moments per area. Pushes at those points, on top
+    /// of the full uniform pull, make every wrench along the normal that [`Self::reading`]'s tension
+    /// allows and no other. That pull acts at the centre when each point takes its edge's triangle
+    /// with the centre of it (the divergence theorem over the face). Exact for a seam that bends as
+    /// strongly as it pulls; one that bends stronger has its points out by the ratio, exact while it
+    /// is pulled and over the reading by up to that ratio while it is pressed.
+    pub(crate) fn bears(&self, area: f64, normal: DVec3, plane: &Plane) -> Bearing {
+        let toward = plane.normal;
+        let (bending, polar) = self.seen(normal, plane);
+        let second = (DMat3::IDENTITY - outer(toward)) * polar - bending;
+        let [tensile, cohesion] = JointStrength::of(Some(&plane.seam), 0.0).limits(0.0);
+        let out = f64::from(plane.seam.bending) / tensile;
+        let corners = self.corners(normal);
+        // Per edge, `ν` times its length and twice its triangle, both signed as the corners turn.
+        let edges: Vec<(DVec3, f64)> = (corners.iter().zip(corners.iter().cycle().skip(1)))
+            // The bake rounds corners to a micrometre: a shorter edge has no direction.
+            .filter(|(p, q)| p.distance(**q) > f64::from(super::ON_PLANE))
+            .map(|(&p, &q)| {
+                let across = (q - p).cross(toward);
+                (across, across.dot(p))
+            })
+            .collect();
+        let whole: f64 = edges.iter().map(|(_, twice)| twice).sum();
+        let area = area * plane.share;
+        Bearing {
+            pulls: (edges.into_iter())
+                .map(|(across, twice)| {
+                    let at = second * across * (-out / twice);
+                    (at, tensile * area * twice / whole)
+                })
+                .collect(),
+            slide: cohesion * area,
+            arm: polar.sqrt(),
+        }
+    }
+
     /// The affine spring field's tractions, Pa ([`Traction`]), over a face of this patch's centre
     /// and rim, of second moments `bending` and `polar` (the patch's own, or a shadow's,
     /// [`Self::shadow`]) and of `area`, read toward unit `toward`. A convex polygon's extrema lie
@@ -252,11 +326,7 @@ impl Patch {
         carried: Wrench,
         friction: f64,
     ) -> Reading {
-        let second = if plane.share == 1.0 {
-            (self.bending, self.polar)
-        } else {
-            self.shadow(normal, plane.normal)
-        };
+        let second = self.seen(normal, plane);
         let area = area * plane.share;
         let traction = self.traction(second, area, carried, plane.normal);
         let compression = (-carried.linear.dot(plane.normal) / area).max(0.0);
@@ -340,6 +410,18 @@ impl Patch {
     }
 }
 
+/// What one plane of a whole bond bears ([`Patch::bears`]).
+#[derive(Clone, Debug)]
+pub(crate) struct Bearing {
+    /// Points of the plane from the patch's centre, m, each with the pull it bears along the plane's
+    /// normal, N; it bears any push.
+    pub pulls: Vec<(DVec3, f64)>,
+    /// What it bears along the plane, N.
+    pub slide: f64,
+    /// The arm that slide has against a twist, m: the plane's radius of gyration.
+    pub arm: f64,
+}
+
 /// Authored faces in joint order. Circular test fixtures explicitly declare their geometry;
 /// a production graph cannot silently substitute a disk for a missing face.
 #[derive(Clone, Debug, PartialEq)]
@@ -369,7 +451,7 @@ impl Geometry {
         }
     }
 
-    fn patch(&self, _joint: &super::Joint, index: usize) -> Patch {
+    pub(super) fn patch(&self, _joint: &super::Joint, index: usize) -> Patch {
         match self {
             Self::Faces(patches) => patches[index].clone(),
             #[cfg(test)]
@@ -567,28 +649,10 @@ impl Edge {
         normal * self.normal_stiffness + (displacement - normal) * self.shear_stiffness
     }
 
-    /// The patch's corners, in the construction frame. A declared circular footprint
-    /// gives its rim at Resolution 32 sites, which bound the angular discretization cost.
+    /// The patch's corners, in the construction frame ([`Patch::corners`]).
     pub(crate) fn corners(&self) -> Vec<DVec3> {
-        match &self.patch.rim {
-            Rim::Polygon(points) => points.iter().map(|&r| self.centre + r).collect(),
-            Rim::Circle(radius) => {
-                const SITES: usize = 32;
-                let axis = if self.normal.x.abs() < 0.5 {
-                    DVec3::X
-                } else {
-                    DVec3::Y
-                };
-                let u = self.normal.cross(axis).normalize();
-                let v = self.normal.cross(u);
-                (0..SITES)
-                    .map(|i| {
-                        let angle = std::f64::consts::TAU * i as f64 / SITES as f64;
-                        self.centre + radius * (u * angle.cos() + v * angle.sin())
-                    })
-                    .collect()
-            }
-        }
+        let corners = self.patch.corners(self.normal);
+        corners.iter().map(|&r| self.centre + r).collect()
     }
 
     fn couple(&self, rotation: DVec3) -> DVec3 {
@@ -636,17 +700,6 @@ impl Edge {
                 * ((delta - self.normal * normal).length_squared()
                     + self.patch.polar * twist * twist)
                 / 2.0,
-        )
-    }
-
-    /// The affine spring field's tractions over its face, Pa ([`Patch::traction`]).
-    #[cfg(test)]
-    pub(crate) fn stress(&self, carried: Wrench, toward_a: DVec3) -> Traction {
-        (self.patch).traction(
-            (self.patch.bending, self.patch.polar),
-            self.area,
-            carried,
-            toward_a,
         )
     }
 

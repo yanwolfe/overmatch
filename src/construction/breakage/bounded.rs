@@ -30,8 +30,8 @@
 //! `.agents/scratch/strength-limited-contact-design-2026-11-21.md`, "What the tick decides"; the
 //! step itself is playtest fork F22.
 //!
-//! The support check hears none of this: a freed owner is queued for it as changed, and it reads
-//! weights alone.
+//! Whether the joints hold what is left hears none of this: a freed owner is queued as changed, and
+//! it is asked of the weights that stand alone ([`super::asking`]).
 
 use avian3d::collision::contact_types::{ContactGraph, ContactPair};
 use avian3d::dynamics::integrator::VelocityIntegrationData;
@@ -351,17 +351,17 @@ fn pressing(
     }
 }
 
-/// `owner`'s structure as the law reads it. The gravity field it fills is a cache of the
-/// state, so the caller passes the owner past change detection.
+/// `owner`'s structure as the law reads it. The preload it fills is a cache of the state, so the
+/// caller passes the owner past change detection.
 fn standing(owner: &mut Breakage) -> Standing<'_> {
-    let live = &mut owner.live;
+    let (live, Hold::Placed(placed)) = (&owner.live, &mut owner.hold) else {
+        panic!("a body presses standing matter alone: a moving group is a `Piece`, no owner here");
+    };
     Standing {
         structure: &live.structure,
         state: &live.state,
         shapes: &owner.kind.layout.blocks,
-        preload: live
-            .gravity
-            .get(&live.structure, &live.state, &live.assessment),
+        preload: placed.preload.get(&live.structure, &live.state),
         work: &live.work,
     }
 }
