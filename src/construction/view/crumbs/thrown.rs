@@ -266,7 +266,7 @@ mod tests {
         };
         let cuts = [
             cut(0.0, (0.26, 0.7), 12.0, true),
-            cut(0.8, (0.05, 0.3), 13.0, false),
+            cut(0.8, (0.05, 0.5), 13.0, false),
         ];
         for (k, cut) in cuts.iter().enumerate() {
             let (mut took, mut thrown) = (0.0, Vec::new());
@@ -287,9 +287,9 @@ mod tests {
                 thrown.extend(units.into_iter().map(|unit| (unit, each)));
             }
             let flies: f32 = thrown.iter().map(|(_, each)| each).sum();
-            // Fixture slack: a lattice of bricks holds so small a cone to a few of them.
+            // DERIVED: two layers of whole bricks stand for a cone to a tenth here, the worse the smaller it is.
             assert!(
-                (flies / took - 1.0).abs() < 0.25,
+                (flies / took - 1.0).abs() < 0.15,
                 "hole {k}: {flies} of {took} m³"
             );
             let out = |unit: &Unit| unit.velocity.z > 0.0 && unit.at.z > 0.125;
@@ -297,7 +297,7 @@ mod tests {
             let speeds = thrown.iter().map(|(unit, _)| unit.velocity.length());
             let mean = speeds.sum::<f32>() / thrown.len() as f32;
             assert!(
-                (mean / cut.speed - 1.0).abs() < 0.25,
+                (mean / cut.speed - 1.0).abs() < 0.15,
                 "hole {k}: {mean} m/s of {}",
                 cut.speed
             );
