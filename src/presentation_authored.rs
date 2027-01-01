@@ -20,6 +20,7 @@ struct Camera {
     pivot_ahead_m: Sourced<f32>,
     hidden_share: Sourced<f32>,
     hidden_wait_s: Sourced<f32>,
+    come_in_per_s: Sourced<f32>,
     seen_hold_s: Sourced<f32>,
     return_per_s: Sourced<f32>,
     commander_fov_before_bind_rad: Sourced<f32>,
@@ -83,6 +84,7 @@ pub(crate) fn camera_constants(text: &str) -> Result<String, String> {
         ("pivot_ahead_m", "PIVOT_AHEAD", data.pivot_ahead_m.0),
         ("hidden_share", "HIDDEN_SHARE", data.hidden_share.0),
         ("hidden_wait_s", "HIDDEN_WAIT_S", data.hidden_wait_s.0),
+        ("come_in_per_s", "COME_IN_PER_S", data.come_in_per_s.0),
         ("seen_hold_s", "SEEN_HOLD_S", data.seen_hold_s.0),
         ("return_per_s", "RETURN_PER_S", data.return_per_s.0),
         (

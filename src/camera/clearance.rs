@@ -9,23 +9,24 @@
 //!
 //! * SIGHT: it stands no farther back than from where the player sees the tank ([`seen_from`]), and
 //!   follows that place in quickly and out slowly ([`Room`]).
-//! * ROOM: its ball touches nothing solid ([`stand`]). The ground and the map's edge have no far side,
-//!   so it follows them at once both ways, as the look tips.
+//! * ROOM: its ball touches nothing solid ([`Room::stand`]). What counts is where it stands, not what
+//!   it passes on its way there. The ground and the map's edge have no far side, so it follows them at
+//!   once both ways, as the look tips.
 //!
 //! Neither writes the wheel's distance, which stays the farthest the camera stands.
 //!
-//! A frame casts [`SAMPLES`] rays and sweeps the ball along the line twice, against the terrain layer. The
-//! loose pieces, as they are drawn, and the tanks are hulls tested here, since a net client has no
-//! colliders of theirs in that layer.
+//! A frame casts [`SAMPLES`] rays, sweeps the ball along the line twice and lays it against what stands at
+//! either end, all in the terrain layer. The loose pieces, as they are drawn, and the tanks are hulls
+//! tested here, since a net client has no colliders of theirs in that layer.
 
-use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
+use avian3d::prelude::{Collider, SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::shape::{Aabb3d, RayCast3d};
 
 use super::{
-    HIDDEN_SHARE, HIDDEN_WAIT_S, ORBIT_FAR, ORBIT_ZOOM_GLIDE, PIVOT_AHEAD, RETURN_PER_S,
-    SEEN_HOLD_S,
+    COME_IN_PER_S, HIDDEN_SHARE, HIDDEN_WAIT_S, ORBIT_FAR, PIVOT_AHEAD, RETURN_PER_S, SEEN_HOLD_S,
 };
 use crate::Layer;
 use crate::construction::view::DrawnPieces;
@@ -89,8 +90,8 @@ pub(super) struct Surroundings<'w, 's> {
 }
 
 impl Surroundings<'_, '_> {
-    /// What the line of the camera behind the tank `own`, turned as `look`, meets.
-    pub(super) fn along(&mut self, own: Entity, line: Line, look: Quat) -> Met {
+    /// What the line of the camera behind the tank `own` meets.
+    pub(super) fn along(&mut self, own: Entity, line: Line) -> Met {
         let (_, own_at, own_kind) = (self.tanks.get(own))
             .expect("the controlled tank carries its kind and its pose from spawn");
 
@@ -104,23 +105,36 @@ impl Surroundings<'_, '_> {
                 whole,
             )
         };
-        // A ball that starts in a thing leaves it unmet, or meets it at once.
-        let mut far_sides: EntityHashMap<f32> = (sweep(ORBIT_FAR, -line.back).iter())
-            .filter(|hit| hit.distance > 0.0 && !self.no_far_side.contains(hit.entity))
-            .map(|hit| (hit.entity, ORBIT_FAR - hit.distance))
-            .collect();
+        let terrain = SpatialQueryFilter::from_mask(Layer::Terrain);
+        let touching = |at: f32| {
+            let ball = Collider::sphere(line.ball);
+            (self.spatial).shape_intersections(&ball, line.at(at), Quat::IDENTITY, &terrain)
+        };
         let mut ground = ORBIT_FAR;
-        let mut solids = Vec::new();
+        let mut sides: EntityHashMap<[Option<f32>; 2]> = default();
+        // What the ball is in at an end has no side there, whatever the sweep from that end says of it.
+        for entity in touching(-PIVOT_AHEAD) {
+            sides.entry(entity).or_default()[NEAR] = Some(f32::NEG_INFINITY);
+        }
+        for entity in touching(ORBIT_FAR) {
+            sides.entry(entity).or_default()[FAR] = Some(f32::INFINITY);
+        }
         for hit in sweep(-PIVOT_AHEAD, line.back) {
             let near = hit.distance - PIVOT_AHEAD;
             if self.no_far_side.contains(hit.entity) {
                 ground = ground.min(near.max(0.0));
-            } else {
-                let far = far_sides.remove(&hit.entity).unwrap_or(f32::INFINITY);
-                solids.push([near, far]);
             }
+            sides.entry(hit.entity).or_default()[NEAR].get_or_insert(near);
         }
-        solids.extend(far_sides.values().map(|&far| [-PIVOT_AHEAD, far]));
+        for hit in sweep(ORBIT_FAR, -line.back) {
+            sides.entry(hit.entity).or_default()[FAR].get_or_insert(ORBIT_FAR - hit.distance);
+        }
+        // A thing with one side alone is an edge that the ball grazes: one sweep's rounding touches it and
+        // the other's does not, so there is nothing of it to stand in.
+        let mut solids: Vec<[f32; 2]> = (sides.iter())
+            .filter(|&(&entity, _)| !self.no_far_side.contains(entity))
+            .filter_map(|(_, &[near, far])| Some([near?, far?]))
+            .collect();
 
         let eye = line.at(ground);
         let middle = line.pivot.midpoint(eye);
@@ -133,17 +147,11 @@ impl Surroundings<'_, '_> {
                 push_box(&mut self.hulls, kind, at);
             }
         }
-        let seen = seen_from(picture(own_kind, own_at, line.pivot, look).map(|place| {
+        let seen = seen_from(picture(own_kind, own_at, line).map(|place| {
             let (toward, length) = Dir3::new_and_length(eye - place).ok()?;
-            let terrain = self.spatial.cast_ray(
-                place,
-                toward,
-                length,
-                true,
-                &SpatialQueryFilter::from_mask(Layer::Terrain),
-            );
+            let solid = (self.spatial).cast_ray(place, toward, length, true, &terrain);
             let loose = (self.hulls).stretches(place, *toward, length, 0.0);
-            (terrain.map(|hit| hit.distance).into_iter())
+            (solid.map(|hit| hit.distance).into_iter())
                 .chain(loose.map(|[near, _]| near.max(0.0)))
                 .reduce(f32::min)
                 .map(|met| line.behind(place + toward * met))
@@ -175,26 +183,49 @@ fn push_box(hulls: &mut HullField, kind: &Kind, at: &Transform) {
     hulls.push(&faces, about, at);
 }
 
-/// Places spread evenly over what the player looks at: the tank as wide as they see it, and the view
-/// over it up to the pivot, which the middle of the screen passes through. They stand upright in the
-/// tank's middle, so that what lies against its sides is before them and the ground is not.
-fn picture(kind: &Kind, at: &Transform, pivot: Vec3, look: Quat) -> [Vec3; SAMPLES] {
-    let [low, _] = kind.body().bounds();
-    let over = at.compute_affine().inverse().transform_point3(pivot);
-    let foot = at.transform_point(over.with_y(low.y));
-    let across = look * Vec3::X;
-    let (left, right) = kind
-        .body()
-        .collision_points(at.rotation)
-        .map(|point| (at.translation + point - foot).dot(across))
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(left, right), x| {
-            (left.min(x), right.max(x))
-        });
+/// Places spread evenly over what the player looks at: the tank's outline as the camera sees it along its
+/// line, and the view over it up to the pivot, which the middle of the screen passes through. Each is
+/// where the sight meets the box about the tank, so that what lies on its decks is no more in the way
+/// than they are; over the box, where it passes the pivot.
+fn picture(kind: &Kind, at: &Transform, line: Line) -> [Vec3; SAMPLES] {
+    let to_tank = at.rotation.inverse();
+    let pivot = to_tank * (line.pivot - at.translation);
+    // Never from under its tracks, where the ground is.
+    let mut along = to_tank * -*line.back;
+    along.y = along.y.min(0.0);
+    let view = Transform::from_translation(pivot).looking_to(along, to_tank * Vec3::Y);
+
+    let [low, high] = kind.body().bounds();
+    let tank = Aabb3d::from_min_max(low, high);
+    // In the view's own frame, as all that follows but for the box.
+    let corners: [Vec3; 8] = std::array::from_fn(|n| {
+        let pick = |axis: usize| [low, high][(n >> axis) & 1][axis];
+        view.rotation.inverse() * (Vec3::from_array([0, 1, 2].map(pick)) - pivot)
+    });
+    let clear = corners.iter().map(|at| at.length()).fold(0.0, f32::max);
+    let [left, right] = spread(corners.iter().map(|at| at.x));
     let share = |nth: usize, of: usize| (nth as f32 + 0.5) / of as f32;
     std::array::from_fn(|n| {
-        let (column, row) = (n % COLUMNS, n / COLUMNS);
-        foot.lerp(pivot, share(row, ROWS)) + across * left.lerp(right, share(column, COLUMNS))
+        let x = left.lerp(right, share(n % COLUMNS, COLUMNS));
+        // No line from corner to corner leaves the outline, and its edge is such lines.
+        let [foot, top] = spread(corners.iter().flat_map(|from| {
+            (corners.iter())
+                .filter(move |to| from.x <= x && x < to.x)
+                .map(move |to| from.y.lerp(to.y, (x - from.x) / (to.x - from.x)))
+        }));
+        let y = foot.lerp(top.max(0.0), share(n / COLUMNS, ROWS));
+        let sight = Ray3d::new(view.transform_point(Vec3::new(x, y, clear)), view.forward());
+        let met = RayCast3d::from_ray(sight, 2.0 * clear).aabb_intersection_at(&tank);
+        at.transform_point(sight.get_point(met.unwrap_or(clear)))
     })
+}
+
+/// The least and the greatest of `values`.
+fn spread(values: impl Iterator<Item = f32>) -> [f32; 2] {
+    values.fold(
+        [f32::INFINITY, f32::NEG_INFINITY],
+        |[least, most], value| [least.min(value), most.max(value)],
+    )
 }
 
 /// How far behind the pivot the camera sees all but [`HIDDEN`] of the samples, each `cut` off from it at
@@ -206,18 +237,17 @@ fn seen_from(cut: [Option<f32>; SAMPLES]) -> f32 {
     cut[HIDDEN].clamp(0.0, ORBIT_FAR)
 }
 
-/// The place nearest to `want`, from there on in, that lies in none of `solids`: the ball may stand
-/// behind a thing, only never in it. A thing around every place down to the last one searched,
-/// [`PIVOT_AHEAD`] of the pivot, leaves it there.
-pub(super) fn stand(want: f32, mut solids: Vec<[f32; 2]>) -> f32 {
-    // From the farthest near side in, so that no place it moves to lies in one already passed.
-    solids.sort_unstable_by(|a, b| b[0].total_cmp(&a[0]));
-    (solids.iter()).fold(
-        want,
-        |at, &[near, far]| {
-            if near < at && at < far { near } else { at }
-        },
-    )
+/// The sides of a solid stretch, by their index in it.
+const NEAR: usize = 0;
+const FAR: usize = 1;
+
+/// The place nearest to `at` toward the given `side` that lies in none of `solids`: the ball may stand
+/// beside a thing, only never in it.
+fn beside(solids: &[[f32; 2]], mut at: f32, side: usize) -> f32 {
+    while let Some(thing) = solids.iter().find(|[near, far]| *near < at && at < *far) {
+        at = thing[side];
+    }
+    at
 }
 
 /// How far behind the pivot what hides the tank lets the camera stand, as it follows [`Met::seen`].
@@ -243,14 +273,14 @@ impl Room {
         }
     }
 
-    /// `dt` seconds on, with the tank in sight from no farther back than `seen`. In as quickly as the
-    /// wheel's own dolly once the tank has been hidden for the wait; out slowly, and only after it has been
-    /// in sight without a break for the hold, so that a house's rooms do not pump it.
+    /// `dt` seconds on, with the tank in sight from no farther back than `seen`. In quickly, once the tank
+    /// has been hidden for the wait; out slowly, and only after it has been in sight without a break for
+    /// the hold, so that a house's rooms do not pump it.
     pub(super) fn follow(&mut self, seen: f32, dt: f32) {
         let per_s = if seen < self.back {
             self.hidden_s = (self.hidden_s + dt).min(HIDDEN_WAIT_S);
             self.seen_s = 0.0;
-            (self.hidden_s >= HIDDEN_WAIT_S).then_some(ORBIT_ZOOM_GLIDE)
+            (self.hidden_s >= HIDDEN_WAIT_S).then_some(COME_IN_PER_S)
         } else {
             self.hidden_s = (self.hidden_s - dt).max(0.0);
             self.seen_s = (self.seen_s + dt).min(SEEN_HOLD_S);
@@ -261,11 +291,28 @@ impl Room {
         }
     }
 
-    /// The camera has had to come in to `at`, out of a thing it would stand in: it goes back out of
-    /// there slowly too.
-    pub(super) fn cut_to(&mut self, at: f32) {
-        self.back = self.back.min(at.max(0.0));
-        self.seen_s = 0.0;
+    /// Where the camera stands that stood `from`, has come as far as `want` and is on its way to `goal`.
+    /// In a thing it does not stand: on its way out to where it may, it steps past the thing, to its far
+    /// side; else it comes in to the near side, and goes back out of there slowly too. Where nothing is
+    /// free down to [`PIVOT_AHEAD`] of the pivot, it stands there.
+    pub(super) fn stand(&mut self, solids: &[[f32; 2]], from: f32, want: f32, goal: f32) -> f32 {
+        let near = |at: f32| beside(solids, at, NEAR).max(-PIVOT_AHEAD);
+        let goal = near(goal);
+        // `want` is never ahead of the pivot, where only a thing it stepped out of puts it.
+        if want > from.max(0.0) && goal > want {
+            let at = beside(solids, want, FAR);
+            self.back = self.back.max(at);
+            return at;
+        }
+        let at = near(want);
+        if at < want {
+            self.back = at.max(0.0);
+            // Nowhere farther out is free yet.
+            if at == goal {
+                self.seen_s = 0.0;
+            }
+        }
+        at
     }
 }
 
@@ -274,9 +321,14 @@ mod tests {
     use std::time::Duration;
 
     use avian3d::collider_tree::ColliderTrees;
+    use bevy::camera::CameraProjection;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::input::mouse::AccumulatedMouseScroll;
 
-    use super::super::{OrbitCamera, eye_ball, orbit_eye, orbit_pivot, place_orbit_camera};
+    use super::super::{
+        ORBIT_ZOOM_SPEED, OrbitCamera, eye_ball, orbit_body, orbit_eye, orbit_pivot,
+        place_orbit_camera,
+    };
     use super::*;
     use crate::construction::view::drawn_box;
     use crate::sight::SightMode;
@@ -285,8 +337,11 @@ mod tests {
     use crate::track::terrain::FieldSurface;
     use crate::view::PlayerView;
 
-    /// Fixture: a frame (s).
+    /// Fixture: a frame (s), where a test names no other.
     const FRAME: f32 = 1.0 / 60.0;
+
+    /// Fixture: ample time (s) for the camera to settle.
+    const SETTLED: f32 = 8.0;
 
     /// Fixture: a tank of a shipped kind at the world's origin, facing -Z, on ground level with its
     /// tracks, and the outside camera behind it.
@@ -294,6 +349,10 @@ mod tests {
         app: App,
         tank: Entity,
         camera: Entity,
+        /// The length of its frames (s).
+        frame_s: f32,
+        /// How far in the wheel is turned, from 0 to 1.
+        wheel: f32,
     }
 
     fn turned(yaw: f32, pitch: f32) -> Quat {
@@ -323,7 +382,48 @@ mod tests {
             world.flush();
             let ground = stand_box(world, Vec3::NEG_Y, Vec3::new(200.0, 2.0, 200.0));
             world.entity_mut(ground).insert(FieldSurface);
-            Self { app, tank, camera }
+            Self {
+                app,
+                tank,
+                camera,
+                frame_s: FRAME,
+                wheel: 0.0,
+            }
+        }
+
+        /// The player turns the wheel until it is `wheel` of the way in.
+        fn turn_wheel(&mut self, wheel: f32) {
+            let units = (wheel - self.wheel) / ORBIT_ZOOM_SPEED;
+            self.wheel = wheel;
+            let scroll = |bed: &mut Self, units: f32| {
+                let world = bed.app.world_mut();
+                world.resource_mut::<AccumulatedMouseScroll>().delta.y = units;
+            };
+            scroll(self, units);
+            self.frame(Vec3::ZERO);
+            scroll(self, 0.0);
+        }
+
+        /// The line the camera stands on behind the tank `at`.
+        fn line(&self, at: Vec3) -> Line {
+            let world = self.app.world();
+            let Projection::Perspective(lens) = world.get::<Projection>(self.camera).unwrap()
+            else {
+                panic!("the outside camera's lens is a perspective one");
+            };
+            let views = world.get::<TankViews>(self.tank).unwrap();
+            Line {
+                pivot: orbit_pivot(&Transform::from_translation(at), views.commander.pivot),
+                back: world.get::<Transform>(self.camera).unwrap().back(),
+                ball: eye_ball(lens),
+            }
+        }
+
+        /// A place before the given `sample` of the tank at the origin, on its way to the eye.
+        fn before(&self, sample: usize) -> Vec3 {
+            let line = self.line(Vec3::ZERO);
+            let places = picture(crate::kind::fixture(), &Transform::IDENTITY, line);
+            places[sample].lerp(line.at(ORBIT_FAR), 0.4)
         }
 
         fn stand(&mut self, centre: Vec3, size: Vec3) -> Entity {
@@ -335,13 +435,10 @@ mod tests {
         fn frame(&mut self, at: Vec3) -> (f32, Vec3) {
             let world = self.app.world_mut();
             world.get_mut::<Transform>(self.tank).unwrap().translation = at;
-            (world.resource_mut::<Time>()).advance_by(Duration::from_secs_f32(FRAME));
+            (world.resource_mut::<Time>()).advance_by(Duration::from_secs_f32(self.frame_s));
             self.app.update();
             let world = self.app.world();
-            let pivot = orbit_pivot(
-                &Transform::from_translation(at),
-                world.get::<TankViews>(self.tank).unwrap().commander.pivot,
-            );
+            let pivot = self.line(at).pivot;
             let body = world.get::<Transform>(self.camera).unwrap();
             let behind = (pivot - body.translation).dot(*body.forward());
             let orbit = world.get::<OrbitCamera>(self.camera).unwrap();
@@ -355,14 +452,15 @@ mod tests {
                 body.translation,
                 aim.origin
             );
-            // What hides the tank is no word of the wheel's.
-            assert_eq!(orbit.radius(), ORBIT_FAR);
+            assert!(behind > -PIVOT_AHEAD - SAME, "{behind} m behind the pivot");
+            // What is in the way is no word of the wheel's.
+            assert!((orbit.target_zoom - self.wheel).abs() < SAME);
             (behind, body.translation)
         }
 
         /// How far behind its pivot the camera stands on each frame of `seconds`.
         fn wait(&mut self, seconds: f32) -> Vec<f32> {
-            let frames = (seconds / FRAME).ceil() as usize;
+            let frames = (seconds / self.frame_s).ceil() as usize;
             (0..frames).map(|_| self.frame(Vec3::ZERO).0).collect()
         }
     }
@@ -372,15 +470,15 @@ mod tests {
 
     /// The player loses sight of the tank for no longer than a moment, and the camera moves for nothing
     /// less: it comes in front of a wall, a heap of drawn pieces and another tank, the last two without a
-    /// collider, and stays where it was for a thin post, a few bricks, and a wall that is gone before the
-    /// wait is over. Once the way is free it holds, then goes back, slower than it came.
-    /// Mutants: pieces or tanks left out; any hidden sample enough; the wait or the hold skipped; the way
-    /// out at the way in's pace.
+    /// collider, and stays where it was for a thin post, a few bricks, rubble on the tank's own deck, and
+    /// a wall that is gone before the wait is over. Once the way is free it holds, then goes back, slower
+    /// than it came.
+    /// Mutants: pieces or tanks left out; any hidden sample enough; the samples in the tank's middle; the
+    /// wait or the hold skipped; the way out at the way in's pace.
     #[test]
     fn the_camera_comes_in_for_what_hides_the_tank_alone() {
-        // Fixture: how far behind the tank it all stands (m), and what is ample time to settle (s).
+        // Fixture: how far behind the tank it all stands (m).
         const AT: f32 = 9.0;
-        const SETTLED: f32 = 8.0;
         let bed = || Bed::new(0.0, -8.0);
         let is_far = |at: &f32| (at - ORBIT_FAR).abs() < SAME;
         let stays = |mut bed: Bed, what: &str| {
@@ -391,12 +489,12 @@ mod tests {
         stays(bed(), "nothing");
         // Before one column of the samples.
         let mut post = bed();
-        post.stand(Vec3::new(0.2, 5.0, AT), Vec3::new(0.1, 10.0, 0.1));
+        let column = post.before(1).with_y(5.0);
+        post.stand(column, Vec3::new(0.1, 10.0, 0.1));
         stays(post, "a post");
         // Each before one sample.
         let mut bricks = bed();
-        for (x, y) in [(-0.57, 3.75), (0.2, 5.1), (0.57, 4.45)] {
-            let centre = Vec3::new(x, y, AT);
+        for centre in [0, 6, 11].map(|sample| bricks.before(sample)) {
             let half = Vec3::new(0.15, 0.1, 0.1);
             let world = bricks.app.world_mut();
             drawn_box(
@@ -406,6 +504,20 @@ mod tests {
             );
         }
         stays(bricks, "three bricks");
+        // On its rear deck, under its roof, seen from higher and higher.
+        let [low, high] = crate::kind::fixture().body().bounds();
+        for pitch in [-15.0, -30.0, -45.0] {
+            let mut rubble = Bed::new(0.0, pitch);
+            drawn_box(
+                rubble.app.world_mut(),
+                (
+                    low * Vec3::new(0.9, 0.0, 0.0) + high * Vec3::new(0.0, 0.6, 0.4),
+                    high * 0.9,
+                ),
+                (Vec3::ZERO, Transform::IDENTITY),
+            );
+            stays(rubble, "rubble on its rear deck");
+        }
 
         let wall = Vec3::new(20.0, 16.0, 0.3);
         let mut passing = bed();
@@ -481,7 +593,7 @@ mod tests {
     /// a wall, whichever way they look across it, and looking up from behind, the near plane's ball touches
     /// none of them. The ground stops the camera, and lets it go, on the frame the look tips.
     /// Mutants: the ball's own size left out; a place in the wall that stands ahead of the pivot not
-    /// looked for; the own tank left out; the ground.
+    /// looked for, or one farther ahead taken; the own tank left out; the ground.
     #[test]
     fn the_camera_stands_in_nothing_solid() {
         let ball = eye_ball(&PerspectiveProjection {
@@ -520,6 +632,18 @@ mod tests {
             }
         }
 
+        // Brought in by a wall, the camera is in a beam that runs along its line from 3 m behind the pivot
+        // to 3 m ahead of it; it goes no farther ahead than it may (`Bed::frame`).
+        let mut bed = Bed::new(0.0, 0.0);
+        let pivot = bed.line(Vec3::ZERO).pivot;
+        bed.stand(pivot, Vec3::new(0.3, 0.3, 6.0));
+        bed.stand(Vec3::Z * (pivot.z + 2.9), Vec3::new(20.0, 16.0, 0.3));
+        let stood = bed.wait(SETTLED);
+        assert!(
+            (stood.last().unwrap() + PIVOT_AHEAD).abs() < SAME,
+            "in a beam: {stood:?}"
+        );
+
         // The look tips up and back within a tenth of a second, and no wait holds the camera.
         let mut bed = Bed::new(0.0, -8.0);
         for pitch in [-8.0, 10.0, 35.0, 10.0, -8.0] {
@@ -534,6 +658,174 @@ mod tests {
                 "tipped to {pitch}: {behind} m, {eye}"
             );
         }
+    }
+
+    /// What the camera passes on its way out does not keep it from where it may stand: a post it starts in,
+    /// one it comes to, at a low frame rate and a high one, with the wheel too, and one that the tank backs
+    /// past. It is never in the post, and never goes back in.
+    /// Mutants: a step that ends in a thing taken back; the hold begun anew by what it only passes; the
+    /// wheel's dolly left behind a thing the camera has stepped past.
+    #[test]
+    fn nothing_thin_keeps_the_camera_from_going_back_out() {
+        let post = |bed: &mut Bed, at: Vec3, thick: f32| {
+            bed.stand(at.with_y(5.0), Vec3::new(thick, 10.0, thick));
+        };
+        let goes_out = |bed: &mut Bed, seconds: f32, case: &str| {
+            let went = bed.wait(seconds);
+            let only_out = went.windows(2).all(|pair| pair[1] > pair[0] - SAME);
+            assert!(only_out, "{case}: {went:?}");
+            assert!(
+                went.last().unwrap() > &(ORBIT_FAR - 0.1),
+                "{case}: {went:?}"
+            );
+        };
+        for (fps, thick) in [(30.0, 0.1), (30.0, 0.4), (240.0, 0.1), (240.0, 0.4)] {
+            // Fixture: how much farther back than the camera the post stands (m).
+            for off in [0.0, 2.0] {
+                let case = format!("{thick} m thick, {off} m off, {fps} fps");
+                let mut bed = Bed::new(0.0, -8.0);
+                bed.frame_s = 1.0 / fps;
+                let wall = bed.stand(Vec3::Z * 9.0, Vec3::new(20.0, 16.0, 0.3));
+                bed.wait(SETTLED);
+                let (_, eye) = bed.frame(Vec3::ZERO);
+                bed.app.world_mut().despawn(wall);
+                post(&mut bed, eye + Vec3::Z * off, thick);
+                // Out of the post first.
+                bed.frame(Vec3::ZERO);
+                goes_out(&mut bed, SETTLED, &case);
+            }
+
+            // Fixture: where the dolly is quick, and where it is so slow that it is in the post for frames,
+            // a thin one: so close before the eye a thick one hides the tank.
+            for (at, thick) in [(9.0, thick), (16.0, 0.1)] {
+                let case = format!("the wheel, {thick} m thick, {at} m back, {fps} fps");
+                let mut bed = Bed::new(0.0, -8.0);
+                bed.frame_s = 1.0 / fps;
+                bed.turn_wheel(1.0);
+                bed.wait(SETTLED);
+                post(&mut bed, Vec3::Z * at, thick);
+                bed.turn_wheel(0.0);
+                // Sooner than the hold: nothing has hidden the tank.
+                goes_out(&mut bed, SEEN_HOLD_S / 2.0, &case);
+            }
+        }
+
+        // Backing past a post that stands just behind the camera, at 2 m/s.
+        let mut bed = Bed::new(0.0, -8.0);
+        let (_, eye) = bed.frame(Vec3::ZERO);
+        post(&mut bed, eye + Vec3::Z * 0.5, 0.1);
+        let backs = |frame: usize| bed.frame(Vec3::Z * (2.0 * FRAME * frame as f32)).0;
+        let stood: Vec<f32> = (0..360).map(backs).collect();
+        assert!(stood.iter().any(|at| *at < ORBIT_FAR - 0.1), "{stood:?}");
+        assert!(stood.last().unwrap() > &(ORBIT_FAR - 0.1), "{stood:?}");
+    }
+
+    /// An edge that the ball only grazes, where the one sweep's rounding meets it and the other's does
+    /// not, moves the camera nowhere, before it or behind it.
+    /// Mutant: a thing that one sweep alone has met taken for one without an end.
+    #[test]
+    fn a_grazed_edge_moves_the_camera_nowhere() {
+        // Fixture: where the tank stands (m), off the origin as on a map.
+        const TANK: Vec3 = Vec3::new(70.0, 0.0, 40.0);
+        for yaw in [0.0, 30.0] {
+            for wheel in [0.0, 1.0] {
+                let mut bed = Bed::new(yaw, -8.0);
+                bed.turn_wheel(wheel);
+                bed.wait(SETTLED);
+                let line = bed.line(TANK);
+                // A post whose corner the ball touches, 9 m back.
+                let right = line.back.cross(Vec3::Y).normalize() * -1.0;
+                let corner = line.at(9.0) + right * line.ball;
+                let size = Vec3::new(0.3, 10.0, 0.3);
+                let centre =
+                    corner + Vec3::new(right.x.signum(), 0.0, right.z.signum()) * size / 2.0;
+                bed.stand(centre.with_y(5.0), size);
+                let (stood, _) = bed.frame(TANK - right * 0.01);
+                for step in -100..=100 {
+                    let (behind, _) = bed.frame(TANK + right * (step as f32 * 1e-5));
+                    assert!(
+                        (behind - stood).abs() < SAME,
+                        "yaw {yaw}, step {step}: from {stood} m to {behind} m"
+                    );
+                }
+            }
+        }
+    }
+
+    /// On sloped ground too the picture begins above it, and the ground puts the outside camera where it
+    /// puts the kill cam ([`orbit_body`]), unless that is in the own tank.
+    /// Mutants: the ground let go; the ground told from where the sweep begins, ahead of the pivot.
+    #[test]
+    fn sloped_ground_holds_the_camera_as_it_holds_the_kill_cam() {
+        let (mut app, grid) = crate::world::tests::banks_and_a_rut();
+        let world = app.world_mut();
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.init_resource::<SightMode>();
+        let camera = world
+            .spawn((
+                PlayerView,
+                OrbitCamera::default(),
+                Transform::IDENTITY,
+                Projection::default(),
+            ))
+            .id();
+        let kind = crate::kind::fixture();
+        let tank = kind.spawn(&mut world.commands(), (Controlled, Transform::IDENTITY));
+        world.flush();
+        let [low, high] = kind.body().bounds();
+        let turret = kind.body().views().commander.pivot;
+
+        let mut alike = 0;
+        // On the floor, on each bank, and before the rut.
+        for (x, z) in [(0.0, -8.0), (-14.0, -8.0), (14.0, -8.0), (0.5, 0.0)] {
+            let rise = (grid.height_at(x + 1.0, z) - grid.height_at(x - 1.0, z)) / 2.0;
+            let up = Vec3::new(-rise, 1.0, 0.0).normalize();
+            let stands = Transform::from_xyz(x, grid.height_at(x, z), z)
+                .with_rotation(Quat::from_rotation_arc(Vec3::Y, up));
+            *world.get_mut::<Transform>(tank).unwrap() = stands;
+            let pivot = orbit_pivot(&stands, turret);
+            for turn in 0..24_u8 {
+                for pitch in [-30.0, -8.0, 5.0, 20.0, 35.0, 60.0, 85.0] {
+                    let look = turned(f32::from(turn) * 15.0, pitch);
+                    world.get_mut::<Transform>(camera).unwrap().rotation = look;
+                    // Run anew, it finds the sight mode changed, and cuts to where the camera may stand.
+                    (world.run_system_once(orbit_eye.pipe(place_orbit_camera))).unwrap();
+                    let eye = world.get::<Transform>(camera).unwrap().translation;
+                    let Projection::Perspective(lens) = world.get::<Projection>(camera).unwrap()
+                    else {
+                        panic!("the outside camera's lens is a perspective one");
+                    };
+                    let (lens, ball) = (lens.clone(), eye_ball(lens));
+                    let case = format!("from ({x}, {z}), turned {turn} x 15, {pitch} up");
+                    for corner in &lens.get_frustum_corners(-lens.near, -lens.far)[..4] {
+                        let corner = eye + look * Vec3::from(*corner);
+                        let above = corner.y - grid.height_at(corner.x, corner.z);
+                        // Slack: the sweep's own tolerance.
+                        assert!(above > -2e-3, "{case}: a corner stands at {above}");
+                    }
+
+                    let forward = Dir3::new(look * Vec3::NEG_Z).unwrap();
+                    let kill_cam = (world.run_system_once(move |spatial: SpatialQuery| {
+                        orbit_body(pivot, forward, ORBIT_FAR, |ray, max| {
+                            crate::world::ground_distance(&spatial, ball, ray, max)
+                        })
+                    }))
+                    .unwrap();
+                    let own = stands.compute_affine().inverse().transform_point3(kill_cam);
+                    let off = (own - low.midpoint(high)).abs() - (high - low) / 2.0;
+                    // From within the rut its edge hides the tank.
+                    if off.max_element() < ball + SAME || kill_cam.z > 4.0 {
+                        continue;
+                    }
+                    assert!(
+                        eye.distance(kill_cam) < 1e-2,
+                        "{case}: at {eye}, the kill cam at {kill_cam}"
+                    );
+                    alike += usize::from(kill_cam.distance(pivot) < ORBIT_FAR - SAME);
+                }
+            }
+        }
+        assert!(alike > 20, "the ground holds {alike} views");
     }
 
     /// From room to room of a house the camera only comes closer, and it goes back once, behind the

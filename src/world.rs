@@ -645,24 +645,19 @@ pub fn ground_distance(spatial: &SpatialQuery, radius: f32, ray: Ray3d, max: f32
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bevy::camera::CameraProjection;
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
     use crate::camera::{ORBIT_FAR, eye_ball, orbit_body};
 
-    /// The picture begins at the near plane, so ground between it and the eye is not drawn, and the
-    /// player sees the sky under it. Pulled in over flat ground, up, down and along banks and across a
-    /// rut, the whole near plane stays above the ground, and the eye goes as near the ground as that
-    /// allows. A pivot against the floor leaves the camera free to go up. Mutants: the eye cast as a
-    /// point; a ball of the near distance alone, or blind to the window's shape, which a wide window
-    /// along the steep bank shows; a cast that stops where it starts.
-    #[test]
-    fn the_eye_pulled_in_by_the_ground_looks_from_above_it() {
-        // Fixture: a flat floor 16 m wide between two banks that rise 1 in 2 and, 16 m on, 3 in 2;
-        // across all of it a rut 2 m wide, its sides 1 in 2.
-        const STEEP_FROM_M: f32 = 24.0;
+    /// Fixture: how far from the middle each bank of [`banks_and_a_rut`] turns steep (m).
+    const STEEP_FROM_M: f32 = 24.0;
+
+    /// Fixture: a flat floor 16 m wide between two banks that rise 1 in 2 and, 16 m on, 3 in 2; across all
+    /// of it a rut 2 m wide, its sides 1 in 2.
+    pub(crate) fn banks_and_a_rut() -> (App, crate::terrain_grid::HeightGrid) {
         const NODES: u32 = 257;
         let manifest = crate::map::tests::fixture_manifest(64.0, -1.0, 2.0);
         let extent = manifest.extent;
@@ -678,7 +673,19 @@ mod tests {
             })
             .collect();
         let grid = crate::terrain_grid::HeightGrid::new(samples.into(), NODES, extent);
-        let mut app = boundary::tests::world_on(manifest, grid.clone(), false);
+        let app = boundary::tests::world_on(manifest, grid.clone(), false);
+        (app, grid)
+    }
+
+    /// The picture begins at the near plane, so ground between it and the eye is not drawn, and the
+    /// player sees the sky under it. Pulled in over flat ground, up, down and along banks and across a
+    /// rut, the whole near plane stays above the ground, and the eye goes as near the ground as that
+    /// allows. A pivot against the floor leaves the camera free to go up. Mutants: the eye cast as a
+    /// point; a ball of the near distance alone, or blind to the window's shape, which a wide window
+    /// along the steep bank shows; a cast that stops where it starts.
+    #[test]
+    fn the_eye_pulled_in_by_the_ground_looks_from_above_it() {
+        let (mut app, grid) = banks_and_a_rut();
 
         for aspect_ratio in [16.0 / 9.0, 32.0 / 9.0] {
             let lens = PerspectiveProjection {
