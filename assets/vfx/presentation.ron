@@ -10,9 +10,7 @@
         radius_m: ((0.25, 0.6), Taste("dust over broken masonry: ASSUMED radii of the least puff drawn and the largest, half the sprite's side: below a belt's top run, so it hides no vehicle")),
         birth_scale: (0.4, Taste("dust over broken masonry: ASSUMED share of its final size a puff is born at")),
         lifetime_s: ((0.8, 1.5), Taste("dust over broken masonry: ASSUMED how long a puff hangs (s): short, so a driven heap clears behind its tank")),
-        alpha: (0.6, Taste("dust over broken masonry: ASSUMED opacity where the sheet saturates: the ground and the belt show through it, and a piece that is crushed is seen to burst")),
-        sharpness: (12.0, Taste("dust over broken masonry: ASSUMED how fast the sheet's signal saturates a puff's alpha. MEASURED on impact_dust.png: a tenth of a powder cell holds a signal over 0.17, which then stands solid for the first third of a puff's life")),
-        erosion_end: (0.25, Taste("dust over broken masonry: ASSUMED the erosion threshold a puff reaches at the end of its life: the sheet's own ceiling, as powder_erosion_end, so none is cut off")),
+        alpha: (0.35, Taste("dust over broken masonry: ASSUMED opacity where the sheet saturates: thin, the ground and the belt show through it")),
         rise_mps: (0.15, Taste("dust over broken masonry: ASSUMED rise (m/s): under a hand's width a second, so it stays by the ground")),
     ),
     diagram: (

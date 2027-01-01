@@ -378,32 +378,27 @@ impl Rubble {
         let joint = &site.kind.layout.joints[joint];
         RubbleDust {
             at: site.frame(joint.a) * joint.centroid,
-            blown: Vec3::ZERO,
             volume_m3: joint.area * matter.units.joint as f32 * matter.shed.dust_share,
             feedback: matter.feedback,
         }
     }
 
-    /// Where the mortar's dust leaves a chunk that is crushed, and at what speed, m/s: past each edge
-    /// of the soles on it, as fast as rubble runs out from under one on the mean; or from its middle
-    /// where none is drawn on it.
-    fn dusts(&self, crushed: &Crushed) -> Vec<(Vec3, Vec3)> {
+    /// Where the mortar's dust leaves a chunk that is crushed: beside each edge of the soles on it, or
+    /// from its middle where none is drawn on it.
+    fn dusts(&self, crushed: &Crushed) -> Vec<Vec3> {
         let (_, reach) = self.sites[crushed.site].spheres[crushed.of.1];
         let mut at = Vec::new();
         for belt in self.belts.values() {
-            let on = (belt.shoes.iter())
-                .filter(|shoe| Vec3::from(shoe.sole.translation).distance(crushed.middle) < reach);
-            for shoe in on {
-                let way = belt.tread.half_width;
-                let speed = way / runs_s(way, crushed.matter.units.rubble.slope);
-                at.extend([-1.0, 1.0].map(|side| {
-                    let out = Vec3::X * side;
-                    (shoe.sole * (out * way), shoe.sole.rotation * out * speed)
-                }));
+            let on: Vec<&Shoe> = (belt.shoes.iter())
+                .filter(|shoe| Vec3::from(shoe.sole.translation).distance(crushed.middle) < reach)
+                .collect();
+            if let Some(shoe) = on.get(on.len() / 2) {
+                let edge = |side: f32| shoe.sole * (Vec3::X * side * belt.tread.half_width);
+                at.extend([edge(-1.0), edge(1.0)]);
             }
         }
         if at.is_empty() {
-            at.push((crushed.middle, Vec3::ZERO));
+            at.push(crushed.middle);
         }
         at
     }
@@ -1186,10 +1181,9 @@ fn drive(
                 if !shown.late() {
                     let dusts = rubble.dusts(&crushed);
                     let mortar_m3 = crushed.m3 * matter.mortar_share() * matter.shed.dust_share;
-                    for &(at, blown) in &dusts {
+                    for &at in &dusts {
                         dust.write(RubbleDust {
                             at,
-                            blown,
                             volume_m3: mortar_m3 / dusts.len() as f32,
                             feedback: matter.feedback,
                         });
