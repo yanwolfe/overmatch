@@ -152,6 +152,12 @@ pub(crate) struct Placement {
     pub(crate) mirrored: bool,
 }
 
+/// The canonical `x` and `z` axes in world XZ of a shoe that points along `yaw`, rad.
+pub(crate) fn shoe_axes(yaw: f32) -> (Vec2, Vec2) {
+    let (sin, cos) = yaw.sin_cos();
+    (Vec2::new(cos, -sin), Vec2::new(sin, cos))
+}
+
 impl StampEntry {
     /// A stamp of `placement`, `press` (0..1) of the way into its press, laid by a tank whose ground
     /// pressure is `pressure_kpa`.
@@ -198,10 +204,9 @@ impl StampEntry {
             .clamp(1.0, 255.0) as u8
     }
 
-    /// The shoe's canonical `x` and `z` axes in world XZ.
+    /// The shoe's [`shoe_axes`].
     fn axes(&self) -> (Vec2, Vec2) {
-        let (sin, cos) = (f32::from(self.yaw) / YAW_UNITS).sin_cos();
-        (Vec2::new(cos, -sin), Vec2::new(sin, cos))
+        shoe_axes(f32::from(self.yaw) / YAW_UNITS)
     }
 
     /// The underside plane's clearance at canonical `c`, m.
@@ -492,14 +497,14 @@ fn deeper(at: IVec2, old: [u8; 2], new: [u8; 2], depth: TexelDepth) -> [u8; 2] {
 }
 
 /// Spatial stamp history, checkpointed on the global near raster ([module doc](self)).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct StampLog {
     count: usize,
     cells: HashMap<IVec2, LogCell>,
     active: Vec<IVec2>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct LogCell {
     checkpoint: Checkpoint,
     last: usize,
@@ -508,12 +513,13 @@ struct LogCell {
 
 /// Exclusive end of a row-major run, and its value. DERIVED: a cell has 16384 texels,
 /// so an end fits in u16. Raw storage bounds incompressible checkpoints to 32 KiB.
+#[derive(Clone)]
 struct Run {
     end: u16,
     value: [u8; 2],
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum Checkpoint {
     #[default]
     Empty,
@@ -682,6 +688,7 @@ pub(crate) struct Upload {
 
 /// The near store ([module doc](self)): which cells the GPU copy holds, which of their tiles wait
 /// for an upload, and where the GPU copy may still hold marks.
+#[derive(Clone)]
 pub(crate) struct NearStore {
     /// The window's low corner in global texels, a multiple of [`CELL`]; `None` before the first
     /// placement.
@@ -807,6 +814,7 @@ impl NearStore {
 }
 
 /// The world layer ([module doc](self)).
+#[derive(Clone)]
 pub(crate) struct WorldStore {
     side: u32,
     /// The world texel (along either axis) the near texel `near_min + k` falls in, or `u16::MAX`
@@ -992,6 +1000,25 @@ impl WorldStore {
         out
     }
 
+    /// The whole GPU copy, every level's texels in turn, finest first: a new texture's data. It leaves
+    /// nothing to upload.
+    pub(super) fn take_whole(&mut self) -> Vec<u8> {
+        let side = |level: u32| (self.side >> level) as usize;
+        let mut starts = vec![0];
+        for level in 0..self.levels() {
+            starts.push(starts[level as usize] + side(level) * side(level));
+        }
+        let (side, mut texels) = (self.side, vec![0; starts[self.levels() as usize]]);
+        for tile in self.take_uploads() {
+            let (width, at) = ((side >> tile.level) as usize, tile.origin.as_usizevec2());
+            let start = starts[tile.level as usize] + at.y * width + at.x;
+            for (row, data) in tile.data.chunks_exact(tile.size.x as usize).enumerate() {
+                texels[start + row * width..][..data.len()].copy_from_slice(data);
+            }
+        }
+        texels
+    }
+
     /// Rebuild `level`'s square of `tile` texels at `origin` from the level below: each texel the
     /// rounded mean of its four.
     fn rebuild(&mut self, level: u32, origin: UVec2, tile: u32) {
@@ -1010,6 +1037,7 @@ impl WorldStore {
 
 /// The three stores together: every stamp goes through [`Self::stamp`], every frame's GPU writes
 /// come out of [`Self::take_uploads`].
+#[derive(Clone)]
 pub(crate) struct PrintStores {
     pub(crate) log: StampLog,
     pub(crate) near: NearStore,
@@ -1717,5 +1745,31 @@ mod tests {
             stores.take_uploads().is_empty(),
             "nothing new, nothing sent"
         );
+    }
+
+    /// A NEW TEXTURE'S DATA IS THE WHOLE LAYER, each level's texels where the GPU reads that level, and
+    /// nothing is left to send. The picture of the map from the first frame on relies on it. Mutant: a
+    /// level written at the place of the next, or over the one before.
+    #[test]
+    fn the_whole_layer_holds_every_level_at_its_place() {
+        let shoes = vec![ClearanceStamp::pooled(&sole(), NEAR_TEXEL_M)];
+        let side = 256; // FIXTURE DATA: a small map.
+        let mut stores = PrintStores::new(64.0, side);
+        for entry in scatter(Vec2::ZERO, 30.0, 3000, 3) {
+            stores.stamp(&entry, &shoes, &LAW, &hard);
+        }
+        let whole = stores.world.take_whole();
+        let mut texels = whole.iter();
+        for level in 0..stores.world.levels() {
+            let mut printed = false;
+            for (j, i) in (0..side >> level).flat_map(|j| (0..side >> level).map(move |i| (j, i))) {
+                let want = stores.world.coverage(level, i, j);
+                assert_eq!(texels.next(), Some(&want), "level {level}, ({i}, {j})");
+                printed |= want > 0;
+            }
+            assert!(printed, "level {level} shows the tracks");
+        }
+        assert!(texels.next().is_none(), "one texel for each");
+        assert!(stores.take_uploads().is_empty(), "nothing left to send");
     }
 }

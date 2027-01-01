@@ -1,0 +1,44 @@
+// Written by scripts/prop/straw.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "straw_and_hay",
+                foot_srgb: ((0.99, 0.935, 0.855), Taste("old straw: gold where the rain does not strike it")),
+                top_srgb: ((0.906, 0.896, 0.9), Taste("old straw in the weather: grey over gold")),
+                near: {
+                    "foot 1 weathered": (0.864, 0.586, 0.85),
+                    "foot 2 weathered": (-0.887, 0.586, 0.857),
+                    "foot 3 weathered": (-0.888, 0.586, -0.891),
+                    "foot 4 weathered": (0.875, 0.586, -0.895),
+                    "head 1 weathered": (0.64, 2.198, 0.646),
+                    "head 2 weathered": (-0.684, 2.192, 0.656),
+                    "head 3 weathered": (-0.683, 2.197, -0.68),
+                    "head 4 weathered": (0.648, 2.197, -0.676),
+                },
+                far: [
+                    "foot 1 weathered",
+                    "foot 2 weathered",
+                    "foot 3 weathered",
+                    "foot 4 weathered",
+                    "head 1 weathered",
+                    "head 2 weathered",
+                    "head 3 weathered",
+                    "head 4 weathered",
+                ],
+            ),
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.9, 0.85, 0.79), Taste("a pole at the ground, mud on it")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "pole wood": (0.0, 2.325, 0.0),
+                },
+                far: [
+                    "pole wood",
+                ],
+            ),
+        ],
+    ),
+)

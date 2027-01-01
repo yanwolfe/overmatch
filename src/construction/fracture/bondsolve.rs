@@ -442,15 +442,6 @@ impl Geometry {
         }
     }
 
-    /// The site's seam feet's faces.
-    pub(crate) fn feet(&self) -> &[Patch] {
-        match self {
-            Self::Faces(patches) => patches.own(),
-            #[cfg(test)]
-            Self::CircularFixture => &[],
-        }
-    }
-
     pub(super) fn patch(&self, _joint: &super::Joint, index: usize) -> Patch {
         match self {
             Self::Faces(patches) => patches[index].clone(),
@@ -1029,9 +1020,8 @@ impl JointStrength {
     }
 }
 
-/// The friction a joint's two faces hold with. The ground states no friction fact (why
-/// `Attachments::holds_anchor` refuses a resting foundation), so a ground joint reads its chunk's
-/// own for both faces: a StandIn until the ground states one.
+/// The friction a joint's two faces hold with. The ground states no friction fact, so a ground joint reads its
+/// chunk's own for both faces: a StandIn until the ground states one.
 pub(crate) fn pair_friction(structure: &super::Structure, joint: &super::Joint) -> f64 {
     let own = structure.chunks[joint.a].material.friction;
     let other = match joint.b {

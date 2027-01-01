@@ -10,6 +10,9 @@
 //     life fraction indexes Y; the LUT's alpha channel is a HEAT term that multiplies the color
 //     above 1.0 (params.glow.x) so young/hot pixels ride into bloom.
 //
+// What glows is as bright on the screen as its LUT says, whatever the match's light. A mass is lit: its LUT
+// holds an albedo, params.glow.w the light, and the view exposes it with everything else it draws.
+//
 // Plus SOFT PARTICLES (params.glow.z): mass layers fade out as they close on whatever is behind
 // them, so a ground-hugging dust puff meets terrain in a gradient instead of along the quad's own
 // intersection line. Needs `DepthPrepass` on the camera (`camera::spawn_camera`) — without it the
@@ -35,9 +38,10 @@ struct VfxParams {
     // x: erosion threshold 0..1, y: erosion sharpness, z: life fraction 0..1 (gradient LUT row),
     // w: overall alpha multiplier.
     fade: vec4<f32>,
-    // x: emissive boost at LUT heat 1.0 (rgb *= 1 + heat * boost), y: BLEND CONTRACT flag —
+    // x: emissive boost at LUT heat 1.0 (rgb *= light + heat * boost), y: BLEND CONTRACT flag —
     // >0.5 = additive glow, else alpha-over mass (see the fragment output note), z: soft-particle
-    // fade depth in METRES (0 = hard-edged), w: reserved.
+    // fade depth in METRES (0 = hard-edged), w: what a mass of albedo 1 gives off in the match's light,
+    // cd/m2.
     glow: vec4<f32>,
 }
 
@@ -66,7 +70,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let alpha = clamp((signal - params.fade.x) * params.fade.y, 0.0, 1.0);
     // Gradient map: X = grayscale signal, Y = life fraction. LUT alpha = heat.
     let g = textureSample(lut_texture, lut_sampler, vec2(signal, params.fade.z));
-    let rgb = g.rgb * (1.0 + g.a * params.glow.x);
+    let glows = params.glow.y > 0.5;
+    let light = select(params.glow.w * view_bindings::view.exposure, 1.0, glows);
+    let rgb = g.rgb * (light + g.a * params.glow.x);
     var cover = alpha * params.fade.w;
 @if(DEPTH_PREPASS) {
     // Soft particles. Both depths go to VIEW space (negative ahead of the camera, so the fragment's
@@ -101,7 +107,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     //     `rgb*cover + dst` — transparent texels add nothing, hot cores never darken;
     //   * alpha-over (glow.y <= 0.5): straight color with coverage in the alpha lane — `rgb*cover +
     //     (1-cover)*dst`, smoke as occluding mass.
-    if params.glow.y > 0.5 {
+    if glows {
         return vec4(rgb * cover, 0.0);
     }
     return vec4(rgb, cover);

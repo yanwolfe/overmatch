@@ -8,7 +8,7 @@
         wavelength_m: (0.09, Taste("fresh masonry silhouette: relief varies within a third of a brick's length")),
         edge_pitch_m: (0.04, Resolution("an edge a break reaches is cut every 4 cm: two samples per half wavelength resolve its relief at a few vertices per brick")),
         units: Some((
-            mortar_linear: ((0.50, 0.46, 0.38), Taste("fresh masonry optics: a joint's mortar, light warm grey, lighter than the clay")),
+            mortar_linear: ((0.36, 0.37, 0.29), Derived("the mortar of the wall's own face: brick_wall_006's bed joints, the brighter half of their pixels in linear light, (0.61, 0.42, 0.27) (MEASURED on its shipped diffuse), under the brick's `tint` in visuals.ron")),
             joint_m: (0.018, Measured("brick_wall_006's diffuse: its bed joints' row luminance, folded over one course, stays above half its peak for about 6 of its 341 px per metre")),
             course_m: (0.076923, Measured("brick_wall_006's diffuse holds 39 bed joints per 3 m repeat: its row luminance's spectrum peaks at 39 cycles")),
             course_phase_m: (0.0, Measured("brick_wall_006's bed joints lie on its image rows 0 mod 26.3 px, and a wall face's image row is −y × 1024 / 3 at authored size, so a joint lies on y = 0 in the construction frame")),
@@ -19,5 +19,6 @@
     ),
     "dark_planks": Torn(
         tear: (4.0, Taste("broken timber look: a snapped end tears along its grain up to this many of its member's thicknesses either way")),
+        splinter_m: (0.06, Taste("broken trunk look: a limb drawn in its bark tears in splinters this thick, however thick it is, so up to 24 cm either way (DERIVED, by tear)")),
     ),
 }

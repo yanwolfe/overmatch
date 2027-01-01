@@ -1,10 +1,12 @@
-//! The bake's construction data, read by the bake only; the game never sees it. Two authored
+//! The bake's construction data, read by the bake only; the game never sees it. Three authored
 //! forms resolve to one [`Construction`], the common cutter's input:
 //!
 //! - `tools/constructions/<id>.building.ron`, a [`super::building::Building`]: walls, members and
 //!   roofs, laid out and fitted to each other.
 //! - `tools/constructions/<id>.pieces.ron`, a [`ConstructionSpec`]: convex pieces stated
 //!   outright.
+//! - `tools/constructions/<id>.tree.ron`, a [`super::tree::Tree`]: a grown tree's limbs
+//!   ([`super::tree`]), the one form whose dressing the bake writes too.
 //!
 //! A piece names its material (a key of `assets/materials/materials.ron`), its surface frame, its
 //! run, its component and its cut [`Pattern`], and the joins name the attachment kind between
@@ -15,7 +17,7 @@
 use glam::{DVec2, DVec3};
 use overmatch::construction::attachments::Attachments;
 use overmatch::construction::schema::{self, SurfaceFrame};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::fracture::{Pattern, Planar};
 use super::geom::Polyhedron;
@@ -23,11 +25,11 @@ use super::geom::Polyhedron;
 /// A cut parameter and its job, authored `(value, Taste("…"))` or `(value, Resolution("…"))`: how
 /// a break looks or how finely the laws resolve it. A strength claim does not parse here; that
 /// belongs to a material's row.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Choice<T>(pub T, pub Job);
 
 /// What a [`Choice`] does, with its non-blank reason.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub enum Job {
     /// A look; names the effect.
     Taste(String),
@@ -44,7 +46,7 @@ thread_local! {
 }
 
 /// While held, specs read on this thread are shipped files, whose `Fixture` labels are refused in
-/// the test build as in every other: [`super::specs`] holds one.
+/// the test build as in every other: [`super::read_spec`] holds one.
 pub(super) struct Shipped {
     #[cfg(test)]
     was: bool,
@@ -138,7 +140,7 @@ impl Join {
 /// Refuses an anchor or join kind the shared list does not hold and a pair of part names joined twice.
 pub(super) fn check_holds(foundation_attachment: &str, joins: &[Join]) -> Result<(), String> {
     Attachments::shipped_static()
-        .holds_anchor(foundation_attachment)
+        .holds_kind(foundation_attachment)
         .map_err(|err| format!("foundation_attachment: {err}"))?;
     for (k, join) in joins.iter().enumerate() {
         if join.parts.0.trim().is_empty() || join.parts.1.trim().is_empty() {

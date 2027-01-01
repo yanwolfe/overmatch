@@ -27,13 +27,18 @@
 
 pub(crate) mod clearance;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use crate::Layer;
-use crate::construction_surface::ConstructionMaterial;
+use crate::construction::breakage::{Site, Sited};
+use crate::construction::view::{Shapes, joinery};
+use crate::construction_surface::{ConstructionMaterial, OwnSurface, Sheets};
 use crate::map::{InstanceRecord, MapManifest, Prototype};
 use crate::terrain_grid::HeightGrid;
 
@@ -125,42 +130,79 @@ fn place<'a>(instances: &[Instance<'a>], grid: &HeightGrid) -> Vec<Placement<'a>
 
 /// The asset server and stores for the constructions' materials.
 pub(crate) struct ViewAssets<'a> {
+    /// The folder `server` reads, for what is stated beside a picture.
+    pub(crate) root: PathBuf,
     pub(crate) server: &'a AssetServer,
     pub(crate) loads: &'a mut crate::assets::PresentationLoads,
     pub(crate) materials: &'a mut Assets<StandardMaterial>,
+    pub(crate) glass: &'a mut Assets<joinery::GlassMaterial>,
     pub(crate) construction_materials: &'a mut Assets<ConstructionMaterial>,
+    pub(crate) images: &'a Assets<Image>,
     pub(crate) buffers: &'a mut Assets<bevy::render::storage::ShaderBuffer>,
     pub(crate) terrain_shadow: &'a crate::terrain_shadow::TerrainShadow,
 }
 
 /// The view-side handles, built ONCE per world: one mesh per prototype, cloned per instance, and
-/// one material per surface. Only built where there is a window to draw into.
+/// the materials of its [`Look`](crate::construction::view::Look). Only built where there is a window
+/// to draw into.
 struct ScatterView {
     /// The unit cube per construction prototype, keyed by its id: the cube the block transform scales,
     /// its faces framed for the construction surface
     /// ([`crate::construction_surface::unit_box`]).
     construction: BTreeMap<String, Handle<Mesh>>,
-    /// One merged mesh per construction asset of the destruction model, keyed by the asset id: its
-    /// elements' faces in the construction frame ([`crate::construction::view::mesh`]), shared by every
-    /// instance.
-    structure: BTreeMap<String, Handle<Mesh>>,
-    /// The ONE material every construction wears, graybox or not (no instance gets its own, so the
-    /// constructions batch), and what the breaks' view adds.
+    /// Per construction asset of the destruction model, keyed by its id: the mesh every whole instance
+    /// shares, in the construction frame ([`crate::construction::view::mesh`]), the shapes of one
+    /// that draws another from far, and the windows and doors of one that has any.
+    structure: BTreeMap<String, (Handle<Mesh>, Option<Shapes>, Option<joinery::Sets>)>,
+    /// The one material every construction wears, graybox or not, and one for each surface the kinds
+    /// bring (no instance gets its own, so the constructions batch), and what the breaks' view
+    /// adds.
     look: crate::construction::view::Look,
 }
 
-/// Parsed construction data and shared view handles for a fresh scatter. The initial world and
-/// every subsequent world use this same recipe; mutable bodies never supply construction data.
+/// Parsed construction data, each construction's state on its ground and shared view handles for a
+/// fresh scatter. The initial world and every subsequent world use this same recipe; mutable bodies
+/// never supply construction data.
 #[derive(Resource)]
 pub(crate) struct ScatterScene {
     manifest: MapManifest,
     grid: HeightGrid,
+    /// Each construction as it starts every Battle, by its instance's ordinal. Its kind, pose and
+    /// ground are the map's, so its rest state is solved while the map loads and never at a Battle's
+    /// start, which players wait for.
+    sited: BTreeMap<u16, Sited>,
     view: Option<ScatterView>,
 }
 
 impl ScatterView {
-    fn new(meshes: &mut Assets<Mesh>, assets: &mut ViewAssets<'_>, manifest: &MapManifest) -> Self {
+    fn new(
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        assets: &mut ViewAssets<'_>,
+        manifest: &MapManifest,
+    ) -> Self {
+        manifest.constructions.dress(&assets.root);
         let library = &manifest.prototypes;
+        let sheets = Sheets::load(assets.server, assets.loads, assets.images);
+        let surface = crate::construction_surface::material(
+            assets.server,
+            assets.loads,
+            assets.buffers,
+            assets.terrain_shadow,
+            &sheets,
+        );
+        commands.insert_resource(sheets);
+        let brought: BTreeSet<&OwnSurface> = (manifest.constructions.kinds())
+            .filter_map(|kind| kind.dressing().brings())
+            .collect();
+        let own = (brought.into_iter())
+            .map(|brings| {
+                let (server, loads) = (assets.server, &mut *assets.loads);
+                let worn =
+                    crate::construction_surface::own(&surface, brings, &assets.root, server, loads);
+                (brings.clone(), assets.construction_materials.add(worn))
+            })
+            .collect();
         Self {
             construction: library
                 .iter()
@@ -186,23 +228,19 @@ impl ScatterView {
                         .constructions
                         .get(asset)
                         .expect("map::load loaded every construction asset the library names");
-                    (
-                        asset.clone(),
-                        meshes.add(crate::construction::view::mesh(kind)),
-                    )
+                    let mesh = meshes.add(crate::construction::view::mesh(kind));
+                    let shapes = Shapes::of(kind, &mesh, meshes);
+                    let joinery = joinery::Sets::of(kind, meshes);
+                    (asset.clone(), (mesh, shapes, joinery))
                 })
                 .collect(),
             look: crate::construction::view::Look {
-                surface: crate::construction_surface::material(
-                    assets.server,
-                    assets.loads,
-                    assets.construction_materials,
-                    assets.buffers,
-                    assets.terrain_shadow,
-                ),
+                surface: assets.construction_materials.add(surface),
+                own,
                 cracks: assets
                     .materials
                     .add(crate::construction::view::crack_material()),
+                glass: assets.glass.add(joinery::glass(assets.terrain_shadow)),
             },
         }
     }
@@ -223,10 +261,40 @@ pub(crate) fn spawn(
     clearance::check(manifest, grid);
     let view = view_assets
         .as_mut()
-        .map(|assets| ScatterView::new(meshes, assets, manifest));
+        .map(|assets| ScatterView::new(commands, meshes, assets, manifest));
+    let instances = resolve(&manifest.instances, &manifest.prototypes);
+    let site = |placement: &Placement| {
+        let Placement {
+            shape,
+            identity,
+            pose,
+            ..
+        } = placement;
+        let Prototype::Construction { asset } = shape else {
+            return None; // A graybox block has no state.
+        };
+        let kind = (manifest.constructions.get(asset))
+            .expect("map::load loaded every construction asset the library names");
+        let site = Site::Terrain(grid, *pose);
+        let start = crate::construction::sited(kind, identity, *pose, site);
+        Some((identity.ordinal, start))
+    };
+    // A run of placements a task, so that few sitings stand on one stack: a siting opens a scope of
+    // its own, and a thread that waits in one takes up the pool's next task on top of it. MEASURED on
+    // two cores, dev build, 719 placements: with a task a placement the server's start overflows a
+    // worker's stack of 1.75 MiB and passes at 2 MiB, the default; with a run a task it passes at 1 MiB,
+    // the smallest tried.
+    let sited = place(&instances, grid)
+        .par_splat_map(ComputeTaskPool::get(), None, |_, placements| {
+            placements.iter().filter_map(site).collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect();
     let scene = ScatterScene {
         manifest: manifest.clone(),
         grid: grid.clone(),
+        sited,
         view,
     };
     let obstacles = scene.construct(commands);
@@ -234,7 +302,8 @@ pub(crate) fn spawn(
     obstacles
 }
 
-/// Run the startup construction again. No scatter in the immutable test-course world.
+/// Run the startup construction again, from what loading sited. No scatter in the immutable test-course
+/// world.
 pub(crate) fn reconstruct(mut commands: Commands, scene: Option<Res<ScatterScene>>) {
     if let Some(scene) = scene {
         scene.construct(&mut commands);
@@ -250,7 +319,7 @@ impl ScatterScene {
         );
         let view = &self.view;
         if let Some(view) = view {
-            // The breaks' view draws a construction's new meshes in the same one material.
+            // The breaks' view draws a construction's new meshes in the same materials.
             commands.insert_resource(view.look.clone());
         }
         let statics = CollisionLayers::new([Layer::Terrain], LayerMask::ALL);
@@ -259,27 +328,34 @@ impl ScatterScene {
         for placement in &placements {
             match placement.shape {
                 Prototype::Construction { asset } => {
-                    let kind = manifest
-                        .constructions
-                        .get(asset)
-                        .expect("map::load loaded every construction asset the library names");
-                    let root = crate::construction::spawn(
+                    let start = (self.sited.get(&placement.identity.ordinal))
+                        .expect("loading sited every construction the map places");
+                    let kind = &start.kind;
+                    let root = crate::construction::stand(
                         commands,
-                        kind,
                         placement.identity.clone(),
                         placement.pose,
-                        crate::construction::breakage::Site::Terrain(&self.grid, placement.pose),
+                        start,
                     );
                     obstacles.push(crate::construction::footprint(kind, placement.pose));
                     if let Some(view) = view {
-                        commands.spawn((
+                        let (mesh, shapes, joinery) = &view.structure[asset];
+                        let mut drawn = commands.spawn((
                             ChildOf(root),
                             Transform::IDENTITY,
-                            Mesh3d(view.structure[asset].clone()),
-                            MeshMaterial3d(view.look.surface.clone()),
+                            Mesh3d(mesh.clone()),
+                            MeshMaterial3d(view.look.worn_by(kind).clone()),
+                            // What tells it from another of its kind (`construction_coat.wesl`).
+                            MeshTag::new(placement.identity.ordinal.into()),
                             crate::render_cost::CasterClass::Construction,
                             crate::construction::view::View,
                         ));
+                        if let Some(shapes) = shapes {
+                            drawn.insert(shapes.clone());
+                        }
+                        if let Some(joinery) = joinery {
+                            joinery.hang(commands, root, placement.identity.ordinal, &view.look);
+                        }
                     }
                     structures += 1;
                 }
@@ -325,6 +401,7 @@ impl ScatterScene {
 mod tests {
     use super::*;
 
+    use crate::construction::breakage::Breakage;
     use crate::map::tests::construction_fixture_manifest;
 
     /// A tilted fixture surface: height rises with x and z, so a re-projection lands on a different
@@ -368,7 +445,6 @@ mod tests {
     /// only log.
     #[test]
     fn every_shipped_construction_stands_on_its_own_ground() {
-        use crate::construction::breakage::{Breakage, Site};
         let manifest = crate::map::tests::shipped_manifest();
         let grid = crate::terrain_grid::tests::shipped_grid();
         let placements = place(&resolve(&manifest.instances, &manifest.prototypes), &grid);
@@ -437,6 +513,16 @@ mod tests {
     /// Spawn on the sloped fixture grid. Physics registers collider requirements before spawning;
     /// drawing supplies the asset server and shared material stores.
     fn spawned(manifest: &MapManifest, draw: bool, physics: bool) -> (App, Vec<Transform>) {
+        spawned_from(crate::assets::asset_root(), manifest, draw, physics)
+    }
+
+    /// [`spawned`], what is stated beside a picture read under `root`.
+    fn spawned_from(
+        root: PathBuf,
+        manifest: &MapManifest,
+        draw: bool,
+        physics: bool,
+    ) -> (App, Vec<Transform>) {
         let mut app = App::new();
         app.add_plugins((
             TaskPoolPlugin::default(),
@@ -461,7 +547,9 @@ mod tests {
         let server = draw.then(|| app.world().resource::<AssetServer>().clone());
         let terrain_shadow = crate::terrain_shadow::TerrainShadow::default();
         let mut materials = Assets::<StandardMaterial>::default();
+        let mut glass = Assets::<joinery::GlassMaterial>::default();
         let mut loads = crate::assets::PresentationLoads::default();
+        let images = Assets::<Image>::default();
         let world = app.world_mut();
         world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             world.resource_scope(
@@ -476,10 +564,13 @@ mod tests {
                                 manifest,
                                 &grid,
                                 server.as_ref().map(|server| ViewAssets {
+                                    root,
                                     server,
                                     loads: &mut loads,
                                     materials: &mut materials,
+                                    glass: &mut glass,
                                     construction_materials: &mut constructions,
+                                    images: &images,
                                     buffers: &mut buffers,
                                     terrain_shadow: &terrain_shadow,
                                 }),
@@ -515,10 +606,11 @@ mod tests {
         assert!(reason.contains("fir_0001 and fir_0002"), "{reason}");
     }
 
-    /// EVERY CONSTRUCTION WEARS THE ONE MATERIAL, the draw-count invariant the brick-and-timber surface
-    /// rides on: a second house — another id and position (fixture data) — draws with the first
-    /// one's mesh and material handles, and the world holds one construction material in all. A view
-    /// that minted either per instance would split the constructions into a draw each.
+    /// EVERY CONSTRUCTION WEARS ONE MATERIAL, the draw-count invariant the brick-and-timber
+    /// surface rides on: a second house — another id and position (fixture data) — draws with the
+    /// first one's mesh and material handles, and a world whose kinds bring no surface of their own
+    /// holds one construction material. A view that minted either per instance would split the
+    /// constructions into a draw each.
     #[test]
     fn every_construction_draws_with_one_mesh_and_one_material() {
         let mut manifest = construction_fixture_manifest();
@@ -550,6 +642,86 @@ mod tests {
             1,
             "one construction material in the world",
         );
+    }
+
+    /// A HOUSE STANDS WITH ITS WINDOWS, AND ALL THAT IS DRAWN OF IT KNOWS ITS NUMBER: by that its walls are
+    /// washed and worn as no neighbour's are (`construction_coat.wesl`). Mutants: nothing hung; a tag left out,
+    /// or every house the first.
+    #[test]
+    fn a_house_stands_with_its_windows_and_its_number() {
+        let manifest = crate::map::tests::construction_fixture_with("town_house");
+        let (mut app, _) = spawned(&manifest, true, false);
+        let world = app.world_mut();
+        let mut panes =
+            world.query_filtered::<&ChildOf, With<MeshMaterial3d<joinery::GlassMaterial>>>();
+        let glazed = panes.single(world).expect("one house has windows").parent();
+        let mut surfaces = world
+            .query_filtered::<(&ChildOf, Option<&MeshTag>), With<MeshMaterial3d<ConstructionMaterial>>>();
+        let mut drawn = 0;
+        for (root, tag) in surfaces.iter(world) {
+            let instance =
+                (world.get::<MapInstance>(root.parent())).expect("a construction's root");
+            assert_eq!(
+                tag.map(|tag| tag.value),
+                Some(instance.ordinal.into()),
+                "{}",
+                instance.id
+            );
+            drawn += usize::from(root.parent() == glazed);
+        }
+        assert_eq!(drawn, 2, "the house and its windows' wood");
+    }
+
+    /// EACH CONSTRUCTION STANDS IN WHAT ITS KIND WEARS ([`crate::construction::view::Look::worn_by`]): a
+    /// kind that brings nothing in the shared surface, two that bring the same in one material, so they
+    /// batch, and two that differ in two. The player relies on it: in the shared surface every kite of a
+    /// crown is a solid leaf, and in another kind's it wears that kind's bark. Each drawn in limbs, and no
+    /// other, has a far shape to draw. The crowns are fixture data.
+    #[test]
+    fn a_construction_stands_in_what_its_kind_wears() {
+        use crate::construction::view::tests::grow_twigs;
+        use crate::construction::view::{Look, View};
+        use crate::construction_surface::tests::brought;
+        let root = std::env::temp_dir().join(format!("overmatch-twigs-{}", std::process::id()));
+        let one = brought(&root, "one", (1.0, 1.0), Some(0.5));
+        let other = brought(&root, "other", (1.0, 2.0), Some(0.5));
+        for (house, fir, own) in [
+            (Some(&one), None, 1),
+            (Some(&one), Some(&one), 1),
+            (Some(&one), Some(&other), 2),
+        ] {
+            let mut manifest = construction_fixture_manifest();
+            for (id, brings) in [("house_1", house), ("fir_1", fir)] {
+                if let Some(brings) = brings {
+                    grow_twigs(&mut manifest.constructions, id, brings);
+                }
+            }
+            let (mut app, _) = spawned_from(root.clone(), &manifest, true, false);
+            let mut views = app
+                .world_mut()
+                .query_filtered::<&MeshMaterial3d<ConstructionMaterial>, With<View>>();
+            let world = app.world();
+            let shared = &world.resource::<Look>().surface;
+            let worn: Vec<_> = views.iter(world).map(|material| &material.0).collect();
+            assert_eq!(worn.len(), 2, "the fixture map places a house and a fir");
+            assert_eq!(worn[0] == worn[1], house == fir);
+            let bare = worn.iter().filter(|material| **material == shared);
+            assert_eq!(bare.count(), usize::from(fir.is_none()));
+            let materials = world.resource::<Assets<ConstructionMaterial>>();
+            assert_eq!(
+                materials.len(),
+                1 + own,
+                "the shared one, and a kind's each"
+            );
+            let world = app.world_mut();
+            let mut shaped = world.query_filtered::<&Shapes, With<View>>();
+            assert_eq!(
+                shaped.iter(world).count(),
+                [house, fir].iter().flatten().count(),
+                "a far shape for each drawn in limbs"
+            );
+        }
+        std::fs::remove_dir_all(&root).expect("the fixture folder");
     }
 
     /// Belt contacts read a graybox's authored material pair and rigid rolling law, independently
@@ -708,7 +880,7 @@ mod tests {
                 .all(|(k, (_, ordinal))| usize::from(*ordinal) == k)
         );
         let roots: Vec<_> = world
-            .query::<(&MapInstance, &crate::construction::breakage::Breakage)>()
+            .query::<(&MapInstance, &Breakage)>()
             .iter(world)
             .collect();
         assert_eq!(roots.len(), expected_bodies);
@@ -746,6 +918,33 @@ mod tests {
         assert_eq!(world.query::<&Mesh3d>().iter(world).count(), 0);
     }
 
+    /// A LATER BATTLE SOLVES NO REST STATE: what stands on the map again is what loading sited, so
+    /// players wait for no construction's law at a Battle's start. Fixture: a tree on ground rising one in
+    /// five, which no kind's level state fits. A mutant that sites at the boundary holds a structure of
+    /// its own.
+    #[test]
+    fn a_later_battle_stands_the_constructions_that_loading_sited() {
+        let mut manifest = construction_fixture_manifest();
+        manifest
+            .instances
+            .retain(|record| record.prototype == "fir");
+        let samples: Vec<f32> = (0..81).map(|k| (k % 9) as f32 * 25.0).collect();
+        let steep = HeightGrid::new(samples.into(), 9, crate::terrain_grid::FIXTURE_EXTENT);
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        spawn(&mut world.commands(), &mut meshes, &manifest, &steep, None);
+        world.flush();
+        world.run_system_cached(reconstruct).unwrap();
+        let standing: Vec<&Breakage> = world.query::<&Breakage>().iter(&world).collect();
+        let [first, later] = standing[..] else {
+            panic!("one tree a Battle, not {}", standing.len());
+        };
+        let same =
+            |a: &Breakage, b: &std::sync::Arc<_>| std::sync::Arc::ptr_eq(&a.live.structure, b);
+        assert!(!same(first, &first.kind.structure), "fixture: a slope");
+        assert!(same(later, &first.live.structure));
+    }
+
     /// The fixture map with a second instance of each construction it places.
     fn doubled_manifest() -> MapManifest {
         let mut manifest = construction_fixture_manifest();
@@ -775,7 +974,7 @@ mod tests {
         let mut hulls: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (parent, element, collider) in query.iter(world) {
             let body = world
-                .get::<crate::construction::breakage::Breakage>(parent.parent())
+                .get::<Breakage>(parent.parent())
                 .expect("an element's parent is its construction");
             hulls
                 .entry((&body.kind.asset.id, element.0))
@@ -794,8 +993,9 @@ mod tests {
         }
     }
 
-    /// The game's environment destruction view shares a skin-and-card mesh per admitted kind and
-    /// one surface material. Each view and physical root keeps the authored geometry.
+    /// The game's environment destruction view shares a mesh per admitted kind, its crown included, and
+    /// one surface material among the kinds that bring none and among those that bring the same. Each view
+    /// and physical root keeps the authored geometry.
     #[test]
     fn drawing_shares_each_constructions_authored_mesh() {
         let manifest = doubled_manifest();
@@ -815,9 +1015,7 @@ mod tests {
             .collect();
         let mut by_kind: BTreeMap<String, Vec<_>> = BTreeMap::new();
         for (root, scale, mesh, material) in views {
-            let body = world
-                .get::<crate::construction::breakage::Breakage>(root)
-                .unwrap();
+            let body = world.get::<Breakage>(root).unwrap();
             assert_eq!(scale, Vec3::ONE);
             assert_eq!(world.get::<Transform>(root).unwrap().scale, Vec3::ONE);
             by_kind
@@ -841,6 +1039,13 @@ mod tests {
             assert_eq!(views[0].1, views[1].1);
             assert_eq!(views[0].2, views[1].2);
         }
-        assert_eq!(world.resource::<Assets<ConstructionMaterial>>().len(), 1);
+        let brought: BTreeSet<_> = (manifest.constructions.kinds())
+            .filter_map(|kind| kind.dressing().brings())
+            .collect();
+        assert_eq!(
+            world.resource::<Assets<ConstructionMaterial>>().len(),
+            1 + brought.len(),
+            "the shared surface, and one for each brought"
+        );
     }
 }

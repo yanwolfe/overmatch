@@ -1,0 +1,6 @@
+// The bark of a kind of tree (`src/construction_surface.rs`, `Bark`): the limb runs up the picture.
+// And of the wood under it, where the tree breaks.
+(
+    metres_per_repeat: ((1.7, 1.0), Derived("the size the script that joins the picture lays it out at: `trees/` in the repository overmatch-art")),
+    wood_linear: ((0.76, 0.7, 0.55), Taste("poplar, sawn and dry: white. Its sapwood is described as pale yellow to nearly white: https://www.wood-database.com/black-poplar/")),
+)

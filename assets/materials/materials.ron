@@ -455,10 +455,9 @@
         // crew line rate along the chord the shell's disc cut through it, and each spall
         // direction's strength entering it.
         "Flesh": Witness,
-        // Dry timber: a construction's planks and plates. A living trunk uses its species'
-        // green-wood row below. No penetration data: the
-        // factor is the wood's crushing strength along the grain over the reference steel's flow
-        // strength, scaled to the reference's 1000 — a strength ratio, the same reading the steels'
+        // Dry timber: a construction's planks and plates. Living wood uses a green-wood row below.
+        // No penetration data: the factor is the wood's crushing strength along the grain over the
+        // reference steel's flow strength, scaled to the reference's 1000 — a strength ratio, the same reading the steels'
         // DERIVED rows note, not a measured equivalence.
         "Wood": Hard(
             resistance: Effective((40.0, StandIn("Stand-in for porous timber penetration from its own density and strength: no penetration data; spruce/pine crushing
@@ -586,9 +585,115 @@
                     by a measured across-fibre fracture energy of dry spruce"))),
             )),
         ),
-        // A living trunk's green wood, one row per species (`assets/trees/species.ron` names each):
-        // the fresh wood's density, its water in it, and its along-grain facts as ForestGALES
-        // carries them. A trunk's section, two of its chunks parting across its fibres, reads the
+        // Three lumps of loose things, each held as one even matter: boards or logs with the air between them, and
+        // straw. None states units, so what it bears before it packs down is not yet judged.
+        "Boarding": Hard(
+            resistance: Effective((8.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
+                share of its weight, 90 of 448 kg/m³"))),
+            visual: "farm_wood",
+            feedback: (
+                exposed_linear_rgb: ((0.27, 0.22, 0.16), Taste("material contact and fracture effects: wood inside grey boards")),
+                powder_linear_rgb: ((0.34, 0.27, 0.19), Taste("material contact and fracture effects: dry wood ground to powder")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: (
+                    dust: (0.3, Taste("material contact and fracture effects: as wood")),
+                    chips: (1.0, Taste("material contact and fracture effects: thin boards break into many splinters")),
+                    chip_length: Some((8.0, Taste("material contact and fracture effects: long splinters"))),
+                ),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.5, Unknown("ASSUMED: as the Wood row's; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (90.0, Derived("a wardrobe, a chest or a wagon's box of 2 to 3 cm boards of 448 kg/m³ (the Wood row): a fifth of its volume is board")),
+                tensile: Some((20000.0, Unknown("ASSUMED: what holds the lump together when it is pulled apart; nothing read for furniture or a box of boards; settled by a test of one"))),
+                fracture_energy: Some((50.0, Unknown("ASSUMED: the work of pulling it apart; nothing read for furniture or a box of boards; settled by a test of one"))),
+                blast: Some((
+                    compressive_strength: Some((40000.0, Unknown("ASSUMED: the pressure under which the lump gives way and packs down; nothing read for furniture or a box of boards; settled by a test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for furniture or a box of boards; settled by a test of one"))),
+                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: straw and wood are both cell wall and air"))),
+                    youngs_modulus: Some((5000000.0, Unknown("ASSUMED: the lump as a whole, by far softer than the wood or stalk in it; nothing read for furniture or a box of boards; settled by a test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for furniture or a box of boards; settled by a test of one"))),
+                )),
+                shear_modulus: Some((2000000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for furniture or a box of boards; settled by a test of one"))),
+                shear_cohesion: Some((20000.0, Unknown("ASSUMED: what holds one half of the lump from sliding on the other; nothing read for furniture or a box of boards; settled by a test of one"))),
+                shear_fracture_energy: Some((100.0, Unknown("ASSUMED: the work of that slide; nothing read for furniture or a box of boards; settled by a test of one"))),
+            )),
+        ),
+        "Cordwood": Hard(
+            resistance: Effective((25.0, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
+                share of its weight, 280 of 448 kg/m³"))),
+            visual: "firewood",
+            feedback: (
+                exposed_linear_rgb: ((0.42, 0.32, 0.20), Taste("material contact and fracture effects: split wood")),
+                powder_linear_rgb: ((0.42, 0.33, 0.22), Taste("material contact and fracture effects: dry wood ground to powder")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: (
+                    dust: (0.3, Taste("material contact and fracture effects: as wood")),
+                    chips: (1.0, Taste("material contact and fracture effects: bark and splinters")),
+                    chip_length: Some((4.0, Taste("material contact and fracture effects: splinters and short pieces"))),
+                ),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.5, Unknown("ASSUMED: as the Wood row's; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (280.0, Derived("0.62 of a stack of split logs is wood (ASSUMED: a cubic metre stacked is counted 0.6 to 0.7 solid) × 448 kg/m³, the Wood row's, 278 rounded")),
+                tensile: Some((1000.0, Unknown("ASSUMED: what holds the lump together when it is pulled apart; nothing read for a stack of split logs; settled by a test of one"))),
+                fracture_energy: Some((5.0, Unknown("ASSUMED: the work of pulling it apart; nothing read for a stack of split logs; settled by a test of one"))),
+                blast: Some((
+                    compressive_strength: Some((300000.0, Unknown("ASSUMED: the pressure under which the lump gives way and packs down; nothing read for a stack of split logs; settled by a test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for a stack of split logs; settled by a test of one"))),
+                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: straw and wood are both cell wall and air"))),
+                    youngs_modulus: Some((20000000.0, Unknown("ASSUMED: the lump as a whole, by far softer than the wood or stalk in it; nothing read for a stack of split logs; settled by a test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for a stack of split logs; settled by a test of one"))),
+                )),
+                shear_modulus: Some((8000000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for a stack of split logs; settled by a test of one"))),
+                shear_cohesion: Some((3000.0, Unknown("ASSUMED: what holds one half of the lump from sliding on the other; nothing read for a stack of split logs; settled by a test of one"))),
+                shear_fracture_energy: Some((20.0, Unknown("ASSUMED: the work of that slide; nothing read for a stack of split logs; settled by a test of one"))),
+            )),
+        ),
+        "Straw": Hard(
+            resistance: Effective((7.1, StandIn("Stand-in for the penetration of loose matter from its own density and strength: the Wood row's factor by the
+                share of its weight, 80 of 448 kg/m³"))),
+            visual: "straw_and_hay",
+            feedback: (
+                exposed_linear_rgb: ((0.42, 0.32, 0.14), Taste("material contact and fracture effects: straw inside a stack, which no rain reached")),
+                powder_linear_rgb: ((0.45, 0.36, 0.18), Taste("material contact and fracture effects: chaff")),
+                metallic: (0.0, Taste("material contact and fracture effects: no metal in it")),
+                roughness_gain: (2.25, Taste("material contact and fracture effects: as the Wood row's")),
+                sparks: (false, Taste("material contact and fracture effects: it throws no sparks")),
+                thrown: (
+                    dust: (0.5, Taste("material contact and fracture effects: chaff flies")),
+                    chips: (1.0, Taste("material contact and fracture effects: whole wisps come off")),
+                    chip_length: Some((12.0, Taste("material contact and fracture effects: stalks"))),
+                ),
+            ),
+            debris_half_angle_deg: (26.2, Unknown("no measured debris extent; RHA's value")),
+            friction: Some((0.4, Unknown("ASSUMED: stalks slide on each other and on mud more easily than wood; settled by a measured coefficient"))),
+            facts: None,
+            bulk: Some((
+                density: (80.0, Unknown("ASSUMED: rye straw a winter in the stack; pressed bales are said to weigh 100 to 150 kg/m³ and loose straw 30 to 50; settled by a weighed stack")),
+                tensile: Some((2000.0, Unknown("ASSUMED: what holds the lump together when it is pulled apart; nothing read for stacked straw; settled by a test of one"))),
+                fracture_energy: Some((20.0, Unknown("ASSUMED: the work of pulling it apart; nothing read for stacked straw; settled by a test of one"))),
+                blast: Some((
+                    compressive_strength: Some((10000.0, Unknown("ASSUMED: the pressure under which the lump gives way and packs down; nothing read for stacked straw; settled by a test of one"))),
+                    compressive_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pressed fast; nothing read for stacked straw; settled by a test of one"))),
+                    solid_density: Some((1500.0, Derived("the cell wall's density, as the Wood row reads it: straw and wood are both cell wall and air"))),
+                    youngs_modulus: Some((200000.0, Unknown("ASSUMED: the lump as a whole, by far softer than the wood or stalk in it; nothing read for stacked straw; settled by a test of one"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED: no stronger for being pulled fast; nothing read for stacked straw; settled by a test of one"))),
+                )),
+                shear_modulus: Some((80000.0, Unknown("G = E / (2 (1 + nu)) of an even matter with ASSUMED nu = 0.25 and this row's E; nothing read for stacked straw; settled by a test of one"))),
+                shear_cohesion: Some((5000.0, Unknown("ASSUMED: what holds one half of the lump from sliding on the other; nothing read for stacked straw; settled by a test of one"))),
+                shear_fracture_energy: Some((50.0, Unknown("ASSUMED: the work of that slide; nothing read for stacked straw; settled by a test of one"))),
+            )),
+        ),
+        // A living spruce's green wood: the fresh wood's density, its water in it, and its along-grain facts
+        // as ForestGALES carries them. A trunk's section, two of its chunks parting across its fibres, reads the
         // green modulus of rupture and the along-grain opening work; the facts across the grain and
         // those the crush and punch laws read are the dry spruce's, ASSUMED.
         "GreenNorwaySpruce": Hard(
@@ -645,11 +750,19 @@
                 Settled by a living Norway-spruce along-grain opening fracture-energy measurement"))),
             )),
         ),
-        "GreenScotsPine": Hard(
-            resistance: Effective((40.0, StandIn("Stand-in for porous timber penetration from its own density and strength: the Wood row's factor, the trunk's today; no green-wood crushing strength read"))),
+        // The living wood of the broadleaved trees, one row for the soft kinds and one for the hard:
+        // a construction's trunk and limbs name one. Each value with no source of its own in its note
+        // is a green row of the USDA FPL Wood Handbook, FPL-GTR-190 (2010), Table 5-3a, read primary
+        // (https://www.govinfo.gov/content/pkg/GOVPUB-A13-PURL-gpo11821/pdf/GOVPUB-A13-PURL-gpo11821.pdf),
+        // for American kin: the soft row's of poplar, willow and lime, the hard row's black cherry
+        // for the fruit trees. The table lists no European species, so every transfer is Unknown.
+        "GreenSoftBroadleaf": Hard(
+            resistance: Effective((15.0, StandIn("Stand-in for porous timber penetration from its own density and strength: its crushing
+                strength along the grain, mean of eastern cottonwood, black willow and American basswood, 15.7, 14.1 and 15.3 MPa, over the
+                reference flow strength ~1 GPa, x 1000: the Wood row's reading of its own"))),
             visual: "dark_planks",
             feedback: (
-                exposed_linear_rgb: ((0.32, 0.18, 0.08), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                exposed_linear_rgb: ((0.38, 0.31, 0.22), Derived("the crumbs a break throws, as dark as the break: the middle of willow, poplar, lime and fruit wood as their `bark.ron` states each (`wood_linear`), times `split_light` in `presentation.ron`")),
                 powder_linear_rgb: ((0.34, 0.22, 0.12), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -664,40 +777,32 @@
             friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
             facts: None,
             bulk: Some((
-                density: (850.0, Measured("MEASURED transcription: fgr species
-                parameters, row SP, stem_density 850 kg/m3, green wood density (same source as norway_spruce above; the same
-                table states SP mor 4.6e7 Pa). A model parameter, not a measurement of these
-                trees")),
-                tensile: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Scots pine measurement of this quantity"))),
-                fracture_energy: Some((327.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce's across-grain opening work, K_IC² / E_T, Wood Handbook FPL-GTR-282 Tables 5-10 and 5-1). Settled by a green Scots pine measurement of this quantity"))),
+                density: (801.0, Unknown("fresh wood, its water in it: green specific gravity x 1000 kg/m³ x (1 + green moisture), eastern cottonwood 0.37 with 154 % and American basswood 0.32 with 107 %, each moisture the mean of heartwood's and sapwood's (Table 4-1, which lists no black willow): the mean of 940 and 662 kg/m³ (DERIVED). Settled by a green lime, willow or poplar measurement of this quantity")),
+                tensile: Some((2.35e6, Unknown("across the grain: mean of eastern cottonwood's and American basswood's tension perpendicular to grain, 2.8 and 1.9 MPa (none listed for black willow). Settled by a green lime, willow or poplar measurement of this quantity"))),
+                fracture_energy: Some((518.0, Unknown("across the grain, G = K_IC² / E_T: yellow-poplar's, the one soft broadleaf of Table 5-10: mode I toughness, TL system, 517 kPa·√m at 10 to 12 % moisture, over E_T = 0.043 E_L (Table 5-1), E_L its 10,900 MPa at 12 % raised 10 % (DERIVED). Settled by a green lime, willow or poplar measurement of this quantity"))),
                 blast: Some((
-                    compressive_strength: Some((5.6e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential quasi-static compression of dry spruce, Zulkifli et al. 2021). Settled by a green Scots pine measurement of this quantity"))),
-                    compressive_dif: Some((5.960714285714286, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (dynamic over static tangential compression of dry spruce, Zulkifli et al. 2021). Settled by a green Scots pine measurement of this quantity"))),
-                    solid_density: Some((1500.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (cell-wall density, Kamke 2006). Settled by a green Scots pine measurement of this quantity"))),
-                    youngs_modulus: Some((118.23e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential compression modulus of dry spruce, Zulkifli et al. 2021). Settled by a green Scots pine measurement of this quantity"))),
-                    tensile_dif: Some((1.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (no dynamic tensile ratio read for any spruce). Settled by a green Scots pine measurement of this quantity"))),
+                    compressive_strength: Some((5.6e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential quasi-static compression of dry spruce, Zulkifli et al. 2021). Settled by a green lime, willow or poplar measurement of this quantity"))),
+                    compressive_dif: Some((5.960714285714286, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (dynamic over static tangential compression of dry spruce, Zulkifli et al. 2021). Settled by a green lime, willow or poplar measurement of this quantity"))),
+                    solid_density: Some((1500.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (cell-wall density, Kamke 2006). Settled by a green lime, willow or poplar measurement of this quantity"))),
+                    youngs_modulus: Some((118.23e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential compression modulus of dry spruce, Zulkifli et al. 2021). Settled by a green lime, willow or poplar measurement of this quantity"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (no dynamic tensile ratio read for any wood). Settled by a green lime, willow or poplar measurement of this quantity"))),
                 )),
                 shear_modulus: Some((47292000.0, Unknown("StandIn isotropic G = E / (2 (1 + nu)), with ASSUMED nu = 0.25 and E from this row's bulk.blast.youngs_modulus. No matched shear-modulus measurement was read; settled by a shear-compliance measurement for this material and construction direction"))),
-                shear_cohesion: Some((8.9e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce shear parallel to grain at 12 % moisture, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Scots pine measurement of this quantity"))),
-                shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green Scots pine measurement of this quantity"))),
-                along_grain_youngs_modulus: Some((9.68e9, Unknown("ASSUMED related-species value: red pine's (Pinus resinosa) green modulus of elasticity, 8,800 MPa in centre-loaded static bending, raised 10 % for its shear deflection as the table's note c directs: 9,680 MPa (DERIVED) (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no Scots pine value read. Settled by a green Scots pine measurement of this quantity"))),
-                along_grain_tensile_strength: Some((46.0e6, Unknown("ASSUMED: no green pull along the grain read; this row's modulus of rupture carried, so a trunk's section bears pull and bending at one strength. Settled by a green Scots pine measurement of tension parallel to grain"))),
-                along_grain_bending_strength: Some((46.0e6, Measured("MEASURED transcription: Merlin et al.
-                (2025), Table 2, default Scots pine MOR 46 MPa, the green-wood ForestGALES
-                parameter. Same source and MOR unit correction as norway_spruce above."))),
-                along_grain_fracture_energy: Some((22340.0, Unknown("ASSUMED saturated clear-softwood
-                analogue, not measured Scots pine: Murray, FHWA-HRT-04-097 (2007), section 1.7.3,
-                Table 10, saturated parallel mode I 2.234 MPa cm = 22340 J/m2 (DERIVED conversion).
-                Correlated model values for southern yellow pine and Douglas fir; species and
-                living-trunk transfer unverified. Same FHWA source as norway_spruce above. Settled
-                by a living Scots-pine along-grain opening fracture-energy measurement"))),
+                shear_cohesion: Some((4.5e6, Unknown("shear parallel to grain: mean of eastern cottonwood, black willow and American basswood, 4.7, 4.7 and 4.1 MPa. Settled by a green lime, willow or poplar measurement of this quantity"))),
+                shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green lime, willow or poplar measurement of this quantity"))),
+                along_grain_youngs_modulus: Some((7.19e9, Unknown("modulus of elasticity in centre-loaded static bending: mean of eastern cottonwood, black willow and American basswood, 7.0, 5.4 and 7.2 GPa, raised 10 % for its shear deflection as the table's note c directs (DERIVED). Settled by a green lime, willow or poplar measurement of this quantity"))),
+                along_grain_tensile_strength: Some((34.7e6, Unknown("ASSUMED: no green pull along the grain read; this row's modulus of rupture carried, so a section bears pull and bending at one strength. Settled by a green lime, willow or poplar measurement of tension parallel to grain"))),
+                along_grain_bending_strength: Some((34.7e6, Unknown("modulus of rupture: mean of eastern cottonwood, black willow and American basswood, 37, 33 and 34 MPa. Settled by a green lime, willow or poplar measurement of this quantity"))),
+                along_grain_fracture_energy: Some((22340.0, Unknown("ASSUMED saturated clear-softwood analogue for a hardwood: Murray, FHWA-HRT-04-097 (2007), section 1.7.3, Table 10, saturated parallel mode I 2.234 MPa cm = 22340 J/m2 (DERIVED conversion), a model value for southern yellow pine and Douglas fir. https://www.fhwa.dot.gov/publications/research/safety/04097/04097.pdf. Settled by a green lime, willow or poplar measurement of its opening work across the fibres"))),
             )),
         ),
-        "GreenSilverBirch": Hard(
-            resistance: Effective((40.0, StandIn("Stand-in for porous timber penetration from its own density and strength: the Wood row's factor, the trunk's today; no green-wood crushing strength read"))),
+        "GreenHardBroadleaf": Hard(
+            resistance: Effective((24.4, StandIn("Stand-in for porous timber penetration from its own density and strength: its crushing
+                strength along the grain, 24.4 MPa, over the
+                reference flow strength ~1 GPa, x 1000: the Wood row's reading of its own"))),
             visual: "dark_planks",
             feedback: (
-                exposed_linear_rgb: ((0.32, 0.18, 0.08), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
+                exposed_linear_rgb: ((0.38, 0.31, 0.22), Derived("the crumbs a break throws, as dark as the break: the middle of willow, poplar, lime and fruit wood as their `bark.ron` states each (`wood_linear`), times `split_light` in `presentation.ron`")),
                 powder_linear_rgb: ((0.34, 0.22, 0.12), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.25, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
@@ -712,37 +817,23 @@
             friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
             facts: None,
             bulk: Some((
-                density: (900.0, Unknown("ASSUMED species transfer, no silver birch value read:
-                the MEASURED transcription in the fgr species parameters, row BI (birch, not
-                specifically Betula pendula), stem_density 900 kg/m3, green wood density (same
-                source as norway_spruce above; the same table states BI mor 6.3e7 Pa). Settled by a
-                green silver birch measurement of this quantity")),
-                tensile: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green silver birch measurement of this quantity"))),
-                fracture_energy: Some((327.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce's across-grain opening work, K_IC² / E_T, Wood Handbook FPL-GTR-282 Tables 5-10 and 5-1). Settled by a green silver birch measurement of this quantity"))),
+                density: (743.0, Unknown("fresh wood, its water in it: green specific gravity 0.47 x 1000 kg/m³ x (1 + 58 % green moisture of heartwood; Table 4-1 lists no sapwood's) (DERIVED). Settled by a green apple, pear or cherry measurement of this quantity")),
+                tensile: Some((3.9e6, Unknown("across the grain: tension perpendicular to grain, 3.9 MPa. Settled by a green apple, pear or cherry measurement of this quantity"))),
+                fracture_energy: Some((256.0, Unknown("across the grain, G = K_IC² / E_T: sugar maple's, a hard broadleaf of Table 5-10, which lists no cherry: mode I toughness, TL system, 480 kPa·√m at 10 to 12 % moisture, over E_T = 0.065 E_L (Table 5-1), E_L its 12,600 MPa at 12 % raised 10 % (DERIVED). Settled by a green apple, pear or cherry measurement of this quantity"))),
                 blast: Some((
-                    compressive_strength: Some((5.6e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential quasi-static compression of dry spruce, Zulkifli et al. 2021). Settled by a green silver birch measurement of this quantity"))),
-                    compressive_dif: Some((5.960714285714286, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (dynamic over static tangential compression of dry spruce, Zulkifli et al. 2021). Settled by a green silver birch measurement of this quantity"))),
-                    solid_density: Some((1500.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (cell-wall density, Kamke 2006). Settled by a green silver birch measurement of this quantity"))),
-                    youngs_modulus: Some((118.23e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential compression modulus of dry spruce, Zulkifli et al. 2021). Settled by a green silver birch measurement of this quantity"))),
-                    tensile_dif: Some((1.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (no dynamic tensile ratio read for any spruce). Settled by a green silver birch measurement of this quantity"))),
+                    compressive_strength: Some((5.6e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential quasi-static compression of dry spruce, Zulkifli et al. 2021). Settled by a green apple, pear or cherry measurement of this quantity"))),
+                    compressive_dif: Some((5.960714285714286, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (dynamic over static tangential compression of dry spruce, Zulkifli et al. 2021). Settled by a green apple, pear or cherry measurement of this quantity"))),
+                    solid_density: Some((1500.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (cell-wall density, Kamke 2006). Settled by a green apple, pear or cherry measurement of this quantity"))),
+                    youngs_modulus: Some((118.23e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (tangential compression modulus of dry spruce, Zulkifli et al. 2021). Settled by a green apple, pear or cherry measurement of this quantity"))),
+                    tensile_dif: Some((1.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (no dynamic tensile ratio read for any wood). Settled by a green apple, pear or cherry measurement of this quantity"))),
                 )),
                 shear_modulus: Some((47292000.0, Unknown("StandIn isotropic G = E / (2 (1 + nu)), with ASSUMED nu = 0.25 and E from this row's bulk.blast.youngs_modulus. No matched shear-modulus measurement was read; settled by a shear-compliance measurement for this material and construction direction"))),
-                shear_cohesion: Some((8.9e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce shear parallel to grain at 12 % moisture, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green silver birch measurement of this quantity"))),
-                shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green silver birch measurement of this quantity"))),
-                along_grain_youngs_modulus: Some((8.91e9, Unknown("ASSUMED related-species value: paper birch's (Betula papyrifera) green modulus of elasticity, 8,100 MPa in centre-loaded static bending, raised 10 % for its shear deflection as the table's note c directs: 8,910 MPa (DERIVED) (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no silver birch value read. Settled by a green silver birch measurement of this quantity"))),
-                along_grain_tensile_strength: Some((63.0e6, Unknown("ASSUMED: no green pull along the grain read; this row's modulus of rupture carried, so a trunk's section bears pull and bending at one strength. Settled by a green silver birch measurement of tension parallel to grain"))),
-                along_grain_bending_strength: Some((63.0e6, Unknown("ASSUMED species transfer, no
-                silver birch value read: the MEASURED transcription in Merlin et al. (2025), Table
-                2, default birch MOR 63 MPa, the green-wood ForestGALES parameter, for birch and not
-                specifically Betula pendula. Same source and MOR unit correction as norway_spruce
-                above. Settled by a green silver birch measurement of its modulus of rupture"))),
-                along_grain_fracture_energy: Some((22340.0, Unknown("ASSUMED saturated clear-softwood
-                analogue for hardwood, not measured silver birch: Murray, FHWA-HRT-04-097 (2007),
-                section 1.7.3, Table 10, saturated parallel mode I 2.234 MPa cm = 22340 J/m2
-                (DERIVED conversion). Correlated southern yellow pine/Douglas fir model value;
-                neither species nor living-trunk transfer is verified. No suitable birch
-                longitudinal-opening measurement found. Same FHWA source as norway_spruce above.
-                Settled by a living silver-birch along-grain opening fracture-energy measurement"))),
+                shear_cohesion: Some((7.8e6, Unknown("shear parallel to grain: 7.8 MPa. Settled by a green apple, pear or cherry measurement of this quantity"))),
+                shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green apple, pear or cherry measurement of this quantity"))),
+                along_grain_youngs_modulus: Some((9.9e9, Unknown("modulus of elasticity in centre-loaded static bending: 9.0 GPa, raised 10 % for its shear deflection as the table's note c directs (DERIVED). Settled by a green apple, pear or cherry measurement of this quantity"))),
+                along_grain_tensile_strength: Some((55.0e6, Unknown("ASSUMED: no green pull along the grain read; this row's modulus of rupture carried, so a section bears pull and bending at one strength. Settled by a green apple, pear or cherry measurement of tension parallel to grain"))),
+                along_grain_bending_strength: Some((55.0e6, Unknown("modulus of rupture: 55 MPa. Settled by a green apple, pear or cherry measurement of this quantity"))),
+                along_grain_fracture_energy: Some((22340.0, Unknown("ASSUMED saturated clear-softwood analogue for a hardwood: Murray, FHWA-HRT-04-097 (2007), section 1.7.3, Table 10, saturated parallel mode I 2.234 MPa cm = 22340 J/m2 (DERIVED conversion), a model value for southern yellow pine and Douglas fir. https://www.fhwa.dot.gov/publications/research/safety/04097/04097.pdf. Settled by a green apple, pear or cherry measurement of its opening work across the fibres"))),
             )),
         ),
         // Fired clay brick: every construction's masonry (`assets/constructions/<id>/<id>.construction.ron`
@@ -758,7 +849,7 @@
                 flow strength ~1 GPa, × 1000"))),
             visual: "brick",
             feedback: (
-                exposed_linear_rgb: ((0.515, 0.107, 0.042), Taste("material contact and fracture effects: fired clay inside a brick, sRGB (190, 92, 58), as bright as brick_wall_006's photographed bricks' mean (171, 106, 73) and more saturated, unweathered; a hit's mark and a break face show it")),
+                exposed_linear_rgb: ((0.347, 0.109, 0.055), Taste("material contact and fracture effects: fired clay inside a brick, sRGB (159, 93, 66), as bright as a red brick's face (the `tint` of \"brick\" in visuals.ron) and more saturated, unweathered; a hit's mark and a break face show it")),
                 powder_linear_rgb: ((0.4, 0.25, 0.18), Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 metallic: (0.0, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),
                 roughness_gain: (2.4, Taste("material contact and fracture effects: ASSUMED: provisional exposed-surface and powder read; no measured optical response read for this substance")),

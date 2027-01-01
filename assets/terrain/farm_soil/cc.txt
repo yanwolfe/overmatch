@@ -1,0 +1,9 @@
+"farm_soil" (https://polyhaven.com/a/farm_soil) by Poly Haven (Amal Kumar) is licensed under CC0 (https://creativecommons.org/publicdomain/zero/1.0/).
+
+AUTHORED SCALE: 2 x 2 m (Poly Haven `dimensions`: 2000 x 2000 mm). This is part of the pack's
+contract, not a preference: at any other repeat every feature in the scan is rendered at the wrong
+physical size. Declared in the `surface.ron` of the map that wears it. At 2048² that is 1024 px/m.
+
+ON THE MAP hreblyn: ploughed soil, the red layer. No file of its own ships from this folder: the
+pack is one slice of the map's `derived/ground_*.ktx2`, cut from the 4k masters by
+`scripts/encode-terrain-ktx2.sh ground`.

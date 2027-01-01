@@ -175,8 +175,8 @@ impl RenderScale {
 }
 
 /// A camera whose main pass renders at its target's full size whatever [`RenderScale`] says: the
-/// pen cam's inset, a picture so small that a lower scale would leave it unreadable; and the Garage's
-/// curve specimen, a single texel.
+/// pen cam's inset, a picture so small that a lower scale would leave it unreadable; and the specimen of the
+/// Garage's last pass, a single texel.
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub(crate) struct NativeResolution;

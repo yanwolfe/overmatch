@@ -1,0 +1,40 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/fruit_1.tree.ron`.
+// Do not edit: change the spec or the bake and bake again.
+(
+    coats: [],
+    crown: Limbs(
+        bark: "trees/fruit/bark",
+        bark_foot_srgb: ((0.876, 0.86, 0.832), Taste("bark at the ground, wet and old")),
+        bark_top_srgb: ((0.809, 0.798, 0.774), Taste("bark at the top of the wood; the game blends the two by height")),
+        near: {
+            "arm_1": Cut,
+            "arm_1_end": Hung((-1.167146, 1.641488, -0.043905)),
+            "arm_1_side_1": Hung((-1.13, 1.61, -0.036)),
+            "arm_1_side_2": Hung((-1.167146, 1.641488, -0.043905)),
+            "arm_2": Cut,
+            "arm_2_end": Hung((-0.366778, 2.110126, -0.566568)),
+            "arm_2_side_1": Hung((-0.356, 2.067, -0.544)),
+            "arm_2_side_2": Hung((-0.366778, 2.110126, -0.566568)),
+            "arm_3": Cut,
+            "arm_3_end": Hung((0.084912, 2.197024, 0.445801)),
+            "arm_3_side_1": Hung((0.078, 2.151, 0.43)),
+            "arm_3_side_2": Hung((0.084912, 2.197024, 0.445801)),
+            "arm_4": Cut,
+            "arm_4_end": Hung((0.559577, 2.076137, -0.314725)),
+            "arm_4_side_1": Hung((0.538, 2.036, -0.296)),
+            "arm_4_side_2": Hung((0.559577, 2.076137, -0.314725)),
+            "arm_5": Cut,
+            "arm_5_end": Hung((1.392511, 2.483136, 0.378124)),
+            "arm_5_side_1": Hung((0.872, 1.586, 0.485)),
+            "arm_5_side_2": Hung((1.373, 2.439, 0.382)),
+            "bough_1": Hung((-1.167146, 1.641488, -0.043905)),
+            "bough_2": Hung((0.078, 2.151, 0.43)),
+            "bough_3": Hung((1.373, 2.439, 0.382)),
+            "trunk": Cut,
+        },
+        twigs: Some((
+            picture: "trees/fruit/twigs",
+            srgb: ((0.323, 0.3, 0.26), Taste("bare twigs in March")),
+        )),
+    ),
+)

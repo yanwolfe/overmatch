@@ -259,8 +259,8 @@ impl Row {
             }
             // Error budget reverses the usual direction: larger is cheaper and less crisp.
             Row::LodPixelBudget => {
-                "Largest on-screen error, in pixels, a simplified model may show. \
-                 Lower is crisper and costs more."
+                "Largest on-screen error, in pixels, a simplified model or a prop's picture \
+                 may show. Lower is crisper and costs more."
             }
             Row::WindowMode => {
                 "Borderless fullscreen on the current display. \

@@ -22,13 +22,13 @@ def result(onset=3, after=3):
 
 
 class CompareTests(unittest.TestCase):
-    def test_runs_pair_only_under_one_recipe(self):
-        """Two passes of different recipes are no replay pair; the refusal names the field."""
-        record = dict(recipe=dict(instance="house_0001", heading_deg=0.0), plan_sha256="p", clip=dict(frames=49))
-        other = copy.deepcopy(record)
-        other["recipe"]["heading_deg"] = 90.0
-        with self.assertRaisesRegex(SystemExit, "recipe"):
-            debris_lab.admit([record, other])
+    def test_runs_pair_only_under_one_recipe_and_map(self):
+        """Two passes of different recipes are no replay pair, nor two of one recipe on different maps, whose
+        words are the same; the refusal names the field."""
+        record = dict(recipe=dict(instance="brought_house_1_01", heading_deg=0.0), map_digest="a", plan_sha256="p", clip=dict(frames=49))
+        for field, other in (("recipe", dict(instance="brought_house_1_01", heading_deg=90.0)), ("map_digest", "b")):
+            with self.assertRaisesRegex(SystemExit, field):
+                debris_lab.admit([record, {**record, field: other}])
         debris_lab.admit([record, copy.deepcopy(record)])
 
     def test_runs_key_from_their_input_onset(self):

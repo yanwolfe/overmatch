@@ -3135,12 +3135,12 @@ mod tests {
     /// A skid may yield the ground, but cannot store its entire travel as a spring.
     /// Drivers stopping or being pushed rely on recoverable travel being bounded by the
     /// ground's resolved elastic length. FIXTURE: locked 2 m pad on shipped mud, 4 m/s entry;
-    /// dirt shoved 1.2 m sideways.
+    /// black earth shoved 1.2 m sideways.
     #[test]
     fn ground_reversal_returns_at_most_one_elastic_length() {
         for sideways in [false, true] {
             let ground = crate::ground_types::GroundTypes::load_shipped()
-                .get(if sideways { "dirt" } else { "mud" })
+                .get(if sideways { "black earth" } else { "mud" })
                 .contact();
             let oracle = GroundedFlat {
                 surface_y: 0.0,

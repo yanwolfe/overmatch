@@ -5,10 +5,11 @@
 //! whoever changes it leaves the saving to [`plugin`]. The room is the view of it on a client with a
 //! window: [`building`] stands the walls and the yard before the doors, [`room`] lights the lamps,
 //! [`stand`] sets the picked tank down, [`shade`] darkens the floor under it, [`eye`] looks at it from where
-//! the player likes, [`hand`] points and clicks at it for `tank_viewer`, which shows its armour, takes its
-//! layers off and tells what its parts are, and [`curve`] makes the screen's colours of what it sees. Of the screen's controls, [`choices`] picks the tank, its variant and its paint,
-//! and [`about`] tells what is known of them; the others are the matchmaker's (`net::matchmaking`) and
-//! `shell_choice`'s. [`filled`] draws their buttons and [`popover`] closes what they open.
+//! the player likes, and [`hand`] points and clicks at it for `tank_viewer`, which shows its armour, takes its
+//! layers off and tells what its parts are. Of the screen's controls, [`choices`] picks the tank, its variant
+//! and its paint, and [`about`] tells what is known of them; the others are the matchmaker's
+//! (`net::matchmaking`) and `shell_choice`'s. [`filled`] draws their buttons and [`popover`] closes what they
+//! open.
 //! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::borrow::Cow;
@@ -30,7 +31,6 @@ use crate::tank::shell_load::{LoadFault, ShellLoad};
 mod about;
 mod building;
 pub(crate) mod choices;
-mod curve;
 mod eye;
 pub(crate) mod filled;
 mod hand;
@@ -76,7 +76,6 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_plugins((
         room::plugin,
         building::plugin,
-        curve::plugin,
         eye::plugin,
         hand::plugin,
         stand::plugin,

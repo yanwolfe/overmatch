@@ -1,0 +1,38 @@
+// View dressing: `construction::view::Dressing`. The chimneys stay bare brick, and the roof's boards show
+// under its eaves. The windows and doors stand in the openings of `tools/constructions/town_house.building.ron`.
+(
+    coats: [
+        (parts: ["wall"], side: All, visual: "plaster", srgb: None),
+        (parts: ["board"], side: Outside, visual: "shingle", srgb: None),
+    ],
+    crown: Joinery((
+        visual: "painted_planks",
+        plank_m: (0.162, Derived("scripts/visuals/painted_planks.py lays them so wide")),
+        windows_srgb: ((0.83, 0.81, 0.75), Taste("house joinery: white lead, some winters old")),
+        doors_srgb: (
+            [(0.21, 0.36, 0.29), (0.42, 0.29, 0.20), (0.27, 0.36, 0.43), (0.50, 0.45, 0.37)],
+            Taste("house joinery: green, brown, grey-blue and all but bare, a house's doors of one"),
+        ),
+        fittings: [
+            // The street side.
+            (is: Window, foot: (4.5, 0.9, -4.65), faces: (1.0, 0.0, 0.0), size_m: (1.05, 1.575)),
+            (is: Door(hinges: Right), foot: (4.31, 0.0, -3.05), faces: (1.0, 0.0, 0.0), size_m: (0.95, 2.475)),
+            (is: Window, foot: (4.5, 0.9, -1.45), faces: (1.0, 0.0, 0.0), size_m: (1.05, 1.575)),
+            (is: Window, foot: (4.5, 0.9, 1.45), faces: (1.0, 0.0, 0.0), size_m: (1.05, 1.575)),
+            (is: Door(hinges: Right), foot: (4.31, 0.0, 3.05), faces: (1.0, 0.0, 0.0), size_m: (0.95, 2.475)),
+            (is: Window, foot: (4.5, 0.9, 4.65), faces: (1.0, 0.0, 0.0), size_m: (1.05, 1.575)),
+            // The yard's.
+            (is: Window, foot: (-4.5, 0.9, -3.8), faces: (-1.0, 0.0, 0.0), size_m: (1.0, 1.575)),
+            (is: Door(hinges: Left), foot: (-4.31, 0.0, -1.0), faces: (-1.0, 0.0, 0.0), size_m: (0.95, 2.475)),
+            (is: Window, foot: (-4.5, 0.9, 1.6), faces: (-1.0, 0.0, 0.0), size_m: (1.0, 1.575)),
+            (is: Window, foot: (-4.5, 0.9, 4.6), faces: (-1.0, 0.0, 0.0), size_m: (1.0, 1.575)),
+            // The gable ends'.
+            (is: Window, foot: (-2.1, 0.9, 6.0), faces: (0.0, 0.0, 1.0), size_m: (1.25, 1.575)),
+            (is: Window, foot: (0.7, 0.9, 6.0), faces: (0.0, 0.0, 1.0), size_m: (1.25, 1.575)),
+            (is: Window, foot: (2.85, 0.9, 6.0), faces: (0.0, 0.0, 1.0), size_m: (0.75, 1.575)),
+            (is: Window, foot: (-0.1, 0.9, -6.0), faces: (0.0, 0.0, -1.0), size_m: (1.0, 1.575)),
+            // Between the two rooms.
+            (is: Door(hinges: Left), foot: (2.03, 0.0, 0.0), faces: (0.0, 0.0, 1.0), size_m: (0.9, 2.1)),
+        ],
+    )),
+)

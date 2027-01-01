@@ -1,7 +1,0 @@
-// DERIVED generation by scripts/prop/gen_tree.py: species norway_spruce, seed 1, height 27.02 m, dbh 0.4 m (sampled from assets/trees/species.ron). Regenerate rather than edit.
-TreeSource(
-    species: "norway_spruce",
-    seed: 1,
-    height_m: 27.02,
-    dbh_m: 0.4,
-)

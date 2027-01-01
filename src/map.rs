@@ -15,8 +15,6 @@
 //! and ceiling stand in for authored vertical bounds informed by logged escapes. Height and mask
 //! decoders still reread files; the R6 remainder and replacements live in
 //! `.agents/docs/design/map-surroundings.md`.
-//! PROVISIONAL: admission encloses the current square spawn limit; a polygon inset replaces it
-//! when the spawn picker supports irregular boundaries (#200).
 //!
 //! THE LIBRARY IS THE GAME'S, THE PLACEMENT IS THE MAP'S. What a prototype id the placement
 //! references MEANS to the game — a construction's box, a fir's size — is `prototypes.ron` beside the
@@ -51,11 +49,12 @@ mod play_area;
 
 pub(crate) use play_area::PlayArea;
 
+use crate::assets::require_text;
 use crate::construction::ConstructionLibrary;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 
 /// The map every build loads: `assets/maps/<MAP_ID>/`.
-pub(crate) const MAP_ID: &str = "kalinovo";
+pub(crate) const MAP_ID: &str = "hreblyn";
 
 /// Directory holding one folder per map, relative to the resolved asset root
 /// (`crate::assets::asset_root`).
@@ -71,8 +70,9 @@ const BOUNDARY_FILE: &str = "boundary.ron";
 
 /// Map asset ownership (best practice): root files are authored inputs both binaries read,
 /// belonging in the content digest and server pack. `view/` holds authored client-only
-/// data; `derived/` holds generated client products (the UI map image). Neither client folder
-/// enters the digest or server pack. See `.agents/docs/design/map-surroundings.md`.
+/// data; `derived/` holds generated client products (the UI map image, the roads' ruts, how
+/// much each ground covers, the ground's texture arrays [`crate::terrain_blend::PackMap`]). Neither client
+/// folder enters the digest or server pack. See `.agents/docs/design/map-surroundings.md`.
 const DERIVED_DIR: &str = "derived";
 
 /// `<root>/maps/<id>` — the map's directory.
@@ -96,8 +96,11 @@ pub(crate) fn map_asset(name: &str) -> String {
     format!("{MAPS_DIR}/{MAP_ID}/{name}")
 }
 
+/// The repair of a file that the map's drawing decides.
+pub(crate) const DRAW_AGAIN: &str = "build the map's folder again with scripts/map/build_map.py";
+
 /// An asset-server path (`/`-separated, relative to the asset root) into the selected map's
-/// `derived/` folder — the view-only copies generated from the authored data.
+/// `derived/` folder — the view-only products generated for it.
 pub(crate) fn derived_asset(name: &str) -> String {
     format!("{MAPS_DIR}/{MAP_ID}/{DERIVED_DIR}/{name}")
 }
@@ -135,14 +138,28 @@ pub(crate) struct MapManifest {
     pub(crate) constructions: ConstructionLibrary,
 }
 
+impl MapManifest {
+    /// Stop before play where a start point leaves no room for a tank of `radius_m`.
+    pub(crate) fn admit_starts(&self, radius_m: f32) {
+        for (index, &point) in self.spawn_points.as_slice().iter().enumerate() {
+            assert!(
+                self.play_area.holds(point, radius_m),
+                "map: {} field spawn_points[{index}] — move the point {radius_m} m or more inside {BOUNDARY_FILE} field polygon, the room of the widest tank",
+                self.dir.join(LEVEL_FILE).display(),
+            );
+        }
+    }
+}
+
 impl FromWorld for MapManifest {
     fn from_world(_world: &mut World) -> Self {
         load(&crate::assets::asset_root())
     }
 }
 
-/// Authored XZ spawn points certified once at the map load edge. The private slice cannot be
-/// emptied or changed after validation; the server can always draw an index from it.
+/// Authored XZ spawn points. A load refuses one outside the play area, a starting server one without room
+/// for the widest tank ([`MapManifest::admit_starts`]). The private slice cannot be emptied or changed
+/// after the load; the server can always draw an index from it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SpawnPoints(Box<[Vec2]>);
 
@@ -231,12 +248,12 @@ impl MapManifest {
     }
 }
 
-/// The unit cube's face lanes in +X, -X, +Z, -Z, +Y, -Y order, and the cube edge its top's
+/// The visuals of the unit cube's faces in +X, -X, +Z, -Z, +Y, -Y order, and the cube edge its top's
 /// tangent runs along.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BoxSurface {
-    pub(crate) faces: [crate::construction_surface::SurfaceLane; 6],
+    pub(crate) faces: [crate::construction_surface::Layer; 6],
     pub(crate) top_tangent: crate::construction_surface::BoxAxis,
 }
 
@@ -416,9 +433,10 @@ struct TerrainBlock {
     masks: MasksBlock,
 }
 
-/// The surface-weight masks a map paints its ground blend with — R = recesses, G = slopes,
-/// B = lowlands, independent linear weights. REQUIRED of every map, on the failure law's own
-/// terms: the ground is drawn by blending them ([`crate::terrain_blend`]), so a manifest without
+/// The surface-weight masks a map paints its ground blend with: R, G and B are the independent
+/// linear weights of the surface's three layers, in their order
+/// ([`crate::terrain_surface::TerrainSurface::layers`]). REQUIRED of every map, on the failure law's
+/// own terms: the ground is drawn by blending them ([`crate::terrain_blend`]), so a manifest without
 /// them describes a world this build cannot render.
 #[derive(serde::Deserialize)]
 struct MasksBlock {
@@ -590,12 +608,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
     let text = read_manifest(&path);
     let library = read_prototypes(root);
     let boundary_path = path.with_file_name(BOUNDARY_FILE);
-    let boundary = std::fs::read_to_string(&boundary_path).unwrap_or_else(|err| {
-        panic!(
-            "map: {} field boundary: {err} — restore the required boundary.ron",
-            boundary_path.display()
-        )
-    });
+    let boundary = require_text(&boundary_path, "restore the map's boundary");
     let parsed = parse(&text, &library, &path);
     let read = |field: &str, name: &str| {
         let file = parsed.dir.join(name);
@@ -613,6 +626,9 @@ pub(crate) fn load(root: &Path) -> MapManifest {
     );
     let masks = read("terrain.masks.asset", &parsed.level.terrain.masks.asset);
     let constructions = ConstructionLibrary::load(root, construction_assets(&parsed.prototypes));
+    let (surface, _) = crate::terrain_surface::read(root);
+    let (skies, _) = crate::sky::listed::read(root);
+    let (ponds, _) = crate::ponds::written(root);
     let play_area = PlayArea::checked(&boundary, parsed.extent, &boundary_path);
     parsed.check_play_area(&play_area, &constructions, &path);
     let mut files = vec![
@@ -621,6 +637,9 @@ pub(crate) fn load(root: &Path) -> MapManifest {
         boundary.as_bytes(),
         heightmap.as_slice(),
         masks.as_slice(),
+        surface.as_bytes(),
+        skies.as_bytes(),
+        ponds.as_bytes(),
     ];
     files.extend(constructions.texts());
     let digest = digest_of(&files);
@@ -630,9 +649,7 @@ pub(crate) fn load(root: &Path) -> MapManifest {
 /// The selected map's prototype library text. Only read beside a manifest that exists, so there is
 /// no absence to tolerate: any failure is present-but-broken and panics naming the path.
 fn read_prototypes(root: &Path) -> String {
-    let path = prototypes_path(root);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|err| panic!("map: {} cannot be read: {err}", path.display()))
+    require_text(&prototypes_path(root), DRAW_AGAIN)
 }
 
 /// The manifest's text. Both failures panic naming the path (ADR-0011): an ABSENT manifest says
@@ -807,17 +824,6 @@ impl ParsedMap {
                 path.display(),
             );
         }
-        let limit = crate::spawn_limit(self.extent.half_extent());
-        assert!(
-            area.contains_points(&[
-                [-limit, -limit],
-                [limit, -limit],
-                [limit, limit],
-                [-limit, limit]
-            ]),
-            "map: {} field polygon — enclose the entire spawn-limit square declared by assets/ui/spawn_map.ron field limit_fraction, or reduce that fraction",
-            path.with_file_name(BOUNDARY_FILE).display(),
-        );
         for instance in &self.level.instances {
             // Scatter replaces stale authored Y with terrain height; projected bounds use zero.
             let pose = instance.pose.at_height(0.0);
@@ -997,25 +1003,31 @@ pub(crate) mod tests {
     const EMPTY_LIBRARY: &str = "{}";
 
     pub(crate) fn fixture_box_surface() -> BoxSurface {
-        use crate::construction_surface::SurfaceLane::{Primary, Secondary};
+        let layer = |visual| crate::construction_surface::Layer::of_visual(visual).unwrap();
+        let (brick, boards) = (layer("brick"), layer("dark_planks"));
         BoxSurface {
-            faces: [Primary, Primary, Primary, Primary, Secondary, Primary],
+            faces: [brick, brick, brick, brick, boards, brick],
             top_tangent: crate::construction_surface::BoxAxis::Z,
         }
     }
 
     /// A single-construction library and a placement that uses it, for the resolution law.
-    const HOUSE_LIBRARY: &str = r#"{"house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#;
+    const HOUSE_LIBRARY: &str = r#"{"house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#;
     const HOUSE_INSTANCE: &str = r#"{"prototype":"house","translation":[0,0,0],
         "rotation":[0,0,0,1],"id":"house_0001"}"#;
 
     /// The game's environment destruction fixture: one graybox block and two common construction
     /// kinds read from shipped assets, independent of the shipped map's population.
     pub(crate) fn construction_fixture_manifest() -> MapManifest {
+        construction_fixture_with("house_1")
+    }
+
+    /// The same with the shipped kind `brick` for its brick house.
+    pub(crate) fn construction_fixture_with(brick: &str) -> MapManifest {
         const LIBRARY: &str = r#"{
-            "house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z)),
+            "house": Block(min: (-1.0, -0.5, -1.0), max: (1.0, 2.0, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z)),
             "fir": Construction(asset: "fir_1"),
-            "brick": Construction(asset: "house_1"),
+            "brick": Construction(asset: "BRICK"),
         }"#;
         const INSTANCES: &str = r#"{"prototype":"house","translation":[0,0,0],
             "rotation":[0,0,0,1],"id":"house_0001"},
@@ -1027,10 +1039,12 @@ pub(crate) mod tests {
             r#""instances":[]"#,
             &format!(r#""instances":[{INSTANCES}]"#),
         );
-        let mut manifest = parse(&text, LIBRARY, Path::new("fixture/level.json"));
+        let library = LIBRARY.replace("BRICK", brick);
+        let mut manifest = parse(&text, &library, Path::new("fixture/level.json"));
         crate::construction::tests::compute_pool();
         manifest.constructions =
             ConstructionLibrary::load(&shipped_assets(), construction_assets(&manifest.prototypes));
+        manifest.constructions.dress(&shipped_assets());
         manifest
     }
 
@@ -1125,7 +1139,7 @@ pub(crate) mod tests {
     }
 
     /// Decode the declared 8-bit RGB resolution, refusing LFS pointers. Channels are independent
-    /// linear weights: R = recesses, G = slopes, B = lowlands.
+    /// linear weights.
     #[test]
     fn shipped_terrain_masks_decode_as_declared() {
         let manifest = shipped_manifest();
@@ -1222,15 +1236,15 @@ pub(crate) mod tests {
         let text = manifest_text(750.0, 0.0, 50.0, "+Z");
         for (library, field) in [
             (
-                r#"{"p": Block(min: (1.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
+                r#"{"p": Block(min: (1.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#,
                 "`min`",
             ),
             (
-                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, NaN, 1.0), substance: "Brick", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
+                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, NaN, 1.0), substance: "Brick", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#,
                 "`min`",
             ),
             (
-                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Nope", surface: (faces: (Primary, Primary, Primary, Primary, Secondary, Primary), top_tangent: Z))}"#,
+                r#"{"p": Block(min: (0.0, 0.0, 0.0), max: (1.0, 1.0, 1.0), substance: "Nope", surface: (faces: ("brick", "brick", "brick", "brick", "dark_planks", "brick"), top_tangent: Z))}"#,
                 "`substance`",
             ),
         ] {
@@ -1340,8 +1354,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Peers derive construction geometry and dressing from the same admitted bytes. Omitting
-    /// either file from the compatibility term would admit a different collision or foliage view.
+    /// Peers derive construction geometry from the same admitted bytes. Omitting a construction's file from
+    /// the compatibility term would admit a different collision.
     #[test]
     fn the_digest_folds_every_admitted_construction_file() {
         let root = shipped_assets();
@@ -1352,26 +1366,26 @@ pub(crate) mod tests {
         let heightmap = std::fs::read(manifest.heightmap_path()).unwrap();
         let boundary = std::fs::read(path.with_file_name(BOUNDARY_FILE)).unwrap();
         let masks = std::fs::read(manifest.dir.join(&manifest.masks)).unwrap();
+        let (surface, _) = crate::terrain_surface::read(&root);
+        let (skies, _) = crate::sky::listed::read(&root);
+        let (ponds, _) = crate::ponds::written(&root);
         let mut files = vec![
             text.as_bytes(),
             library.as_bytes(),
             boundary.as_slice(),
             heightmap.as_slice(),
             masks.as_slice(),
+            surface.as_bytes(),
+            skies.as_bytes(),
+            ponds.as_bytes(),
         ];
         let assets: std::collections::BTreeSet<_> =
             construction_assets(&manifest.prototypes).collect();
         let construction_texts: Vec<_> = assets
             .iter()
-            .flat_map(|asset| {
-                ["construction", "dressing"].map(|suffix| {
-                    std::fs::read(
-                        root.join("constructions")
-                            .join(asset)
-                            .join(format!("{asset}.{suffix}.ron")),
-                    )
-                    .unwrap()
-                })
+            .map(|asset| {
+                let file = format!("{asset}.construction.ron");
+                std::fs::read(root.join("constructions").join(asset).join(file)).unwrap()
             })
             .collect();
         let construction_files: Vec<_> = construction_texts.iter().map(Vec::as_slice).collect();
@@ -1418,6 +1432,21 @@ pub(crate) mod tests {
             std::fs::write(
                 dir.join(BOUNDARY_FILE),
                 play_area::tests::boundary_text(extent),
+            )
+            .unwrap();
+            std::fs::write(
+                crate::terrain_surface::surface_path(&root),
+                crate::terrain_surface::tests::fixture_text(),
+            )
+            .unwrap();
+            // The shipped grounds: the fixture's surface names four of them.
+            let grounds = root.join(crate::ground_types::GROUND_TYPES_PATH);
+            std::fs::create_dir_all(grounds.parent().unwrap()).unwrap();
+            std::fs::copy(crate::ground_types::GroundTypes::shipped_path(), grounds).unwrap();
+            std::fs::write(crate::sky::listed::path(&root), r#"["noon", "dusk"]"#).unwrap();
+            std::fs::write(
+                crate::ponds::path(&root),
+                r#"(drawing: "land.toml", ponds: [])"#,
             )
             .unwrap();
             image::GrayImage::new(4, 4).save(dir.join("h.png")).unwrap();
@@ -1542,30 +1571,17 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// Player picks fill a square, including its edges. Checking only authored spawns or only
-    /// the square's corners admits picks across a concave notch.
+    /// A MAP WHOSE START LEAVES NO ROOM FOR A TANK IS REFUSED BY THE POINT'S NAME: the tank would
+    /// stand in the wall. Fixture: a square 20 m wide with its one start in the middle.
     #[test]
-    fn the_entire_spawn_limit_square_must_be_inside_the_polygon() {
-        let narrow = MapFixture::new();
-        let x = crate::spawn_limit(10.0) * 0.5;
-        narrow.polygon(&format!("[(-10,-10), ({x},-10), ({x},10), (-10,10)]"));
-        narrow.refuses(&[
-            "boundary.ron",
-            "field polygon",
-            "enclose the entire spawn-limit square",
-            "limit_fraction",
-        ]);
-        // Fixture: the square's corners remain inside, but its top edge bridges this wide notch.
-        let half = play_area::WALL_THICKNESS_M * 10.0 / crate::spawn_limit(1.0);
-        let limit = crate::spawn_limit(half);
-        let (x, z) = (limit * 0.1, limit * 0.9);
-        let concave = MapFixture::with_half_extent(half);
-        concave.polygon(&format!("[(-{half},-{half}), ({half},-{half}), ({half},{half}), ({x},{half}), ({x},{z}), (-{x},{z}), (-{x},{half}), (-{half},{half})]"));
-        concave.refuses(&[
-            "boundary.ron",
-            "field polygon",
-            "enclose the entire spawn-limit square",
-        ]);
+    fn a_start_too_near_the_edge_for_a_tank_is_refused() {
+        let map = fixture_manifest(10.0, -2.0, 5.0);
+        map.admit_starts(10.0);
+        let refusal =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| map.admit_starts(10.1)))
+                .unwrap_err();
+        let refusal = refusal.downcast_ref::<String>().expect("a message");
+        assert!(refusal.contains("spawn_points[0]"), "{refusal}");
     }
 
     /// Scatter's colliders must fit before play. Origins, unrotated bounds, or a base-only
@@ -1611,17 +1627,15 @@ pub(crate) mod tests {
         std::fs::write(prototypes_path(&fixture.0), library).unwrap();
         let dir = fixture.0.join("constructions").join(asset);
         std::fs::create_dir_all(&dir).unwrap();
-        for suffix in ["construction", "dressing"] {
-            let file = format!("{asset}.{suffix}.ron");
-            std::fs::copy(
-                shipped_assets()
-                    .join("constructions")
-                    .join(asset)
-                    .join(&file),
-                dir.join(file),
-            )
-            .unwrap();
-        }
+        let file = format!("{asset}.construction.ron");
+        std::fs::copy(
+            shipped_assets()
+                .join("constructions")
+                .join(asset)
+                .join(&file),
+            dir.join(file),
+        )
+        .unwrap();
         let constructions = ConstructionLibrary::load(&fixture.0, [asset]);
         let (min, max) = constructions.get(asset).unwrap().bounds();
         let x = 10.0 - max.x + (max.x - min.x) * 0.25;
@@ -1658,7 +1672,7 @@ pub(crate) mod tests {
     #[test]
     fn wall_overlap_is_refused_by_load_and_digest() {
         let fixture = MapFixture::with_half_extent(1000.0);
-        // Fixture: a notch beyond the spawn square, narrower than the actual wall depth.
+        // Fixture: a notch narrower than the wall is deep.
         let x = play_area::WALL_THICKNESS_M * 0.25;
         fixture.polygon(&format!("[(-1000,-1000), (1000,-1000), (1000,1000), ({x},1000), ({x},980), (-{x},980), (-{x},1000), (-1000,1000)]"));
         fixture.refuses(&[
@@ -1668,10 +1682,13 @@ pub(crate) mod tests {
         ]);
     }
 
-    /// Compatibility must change with boundary or mask bytes, including edits that still pass
-    /// admission. Both consumers use the same snapshot and neither may skip its checks.
+    /// Compatibility must change with the bytes of the boundary, the surface, the list of skies, the ponds or
+    /// a mask, including edits that still pass admission: a client whose painted mud is another ground would
+    /// drive on a map the server does not have, one with its skies in another order would stand under another
+    /// than its match, and one with another pond would see a new tank stand in the water. Both consumers use
+    /// the same snapshot and neither may skip its checks.
     #[test]
-    fn boundary_and_mask_mutations_change_the_admitted_digest() {
+    fn mutations_of_the_maps_root_files_change_the_admitted_digest() {
         let fixture = MapFixture::new();
         let root = &fixture.0;
         let base = load(root).digest;
@@ -1685,6 +1702,38 @@ pub(crate) mod tests {
             "boundary edit changes the compatibility term"
         );
         std::fs::write(&path, boundary).unwrap();
+        let path = crate::terrain_surface::surface_path(root);
+        let surface = std::fs::read_to_string(&path).unwrap();
+        let another_ground = surface.replace(r#"ground: "mud""#, r#"ground: "turf""#);
+        assert_ne!(
+            another_ground, surface,
+            "the fixture's third layer is ground \"mud\""
+        );
+        std::fs::write(&path, another_ground).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "a layer's ground changes the compatibility term"
+        );
+        std::fs::write(&path, surface).unwrap();
+        let path = crate::sky::listed::path(root);
+        let skies = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, r#"["dusk", "noon"]"#).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "another order of the skies changes the compatibility term"
+        );
+        std::fs::write(&path, skies).unwrap();
+        let path = crate::ponds::path(root);
+        let ponds = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, ponds.replace("land.toml", "field.toml")).unwrap();
+        assert_ne!(
+            content_digest(root),
+            base,
+            "another drawing's ponds change the compatibility term"
+        );
+        std::fs::write(&path, ponds).unwrap();
         let masks = map_dir(root).join("m.png");
         let mut image = image::RgbImage::new(4, 4);
         image.put_pixel(0, 0, image::Rgb([1, 0, 0])); // Fixture: a different valid mask sample.

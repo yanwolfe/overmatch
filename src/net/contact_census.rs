@@ -98,7 +98,9 @@ enum Side {
     Other,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// What a touching pair is, by its two sides; its name is its key in the census row.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Kind {
     PiecePiece,
     PieceStanding,
@@ -106,11 +108,24 @@ enum Kind {
     PieceHull,
     PieceBelt,
     PieceOther,
-    /// No piece on either side.
+    TankStanding,
+    /// No piece on either side, and no tank against a standing construction.
     Other,
 }
 
 impl Kind {
+    /// Each at its own discriminant, so a kind indexes its counts ([`Kinds`]).
+    const ALL: [Self; 8] = [
+        Self::PiecePiece,
+        Self::PieceStanding,
+        Self::PieceGround,
+        Self::PieceHull,
+        Self::PieceBelt,
+        Self::PieceOther,
+        Self::TankStanding,
+        Self::Other,
+    ];
+
     fn of(a: Side, b: Side) -> Self {
         use Side::*;
         match (a, b) {
@@ -120,52 +135,49 @@ impl Kind {
             (Piece(_), Hull) | (Hull, Piece(_)) => Self::PieceHull,
             (Piece(_), Belt) | (Belt, Piece(_)) => Self::PieceBelt,
             (Piece(_), Other) | (Other, Piece(_)) => Self::PieceOther,
+            (Hull | Belt, Standing) | (Standing, Hull | Belt) => Self::TankStanding,
             _ => Self::Other,
         }
     }
 }
 
-/// The per-kind table of one tick.
-#[derive(Clone, Copy, Default, Serialize)]
-pub(crate) struct Kinds {
-    piece_piece: KindCounts,
-    piece_standing: KindCounts,
-    piece_ground: KindCounts,
-    piece_hull: KindCounts,
-    piece_belt: KindCounts,
-    piece_other: KindCounts,
-    other: KindCounts,
+const _: () = {
+    let mut place = 0;
+    while place < Kind::ALL.len() {
+        assert!(Kind::ALL[place] as usize == place);
+        place += 1;
+    }
+};
+
+/// The per-kind table of one tick, indexed by [`Kind`]; a row holds every kind, one with no pair too.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Kinds([KindCounts; Kind::ALL.len()]);
+
+impl std::ops::Index<Kind> for Kinds {
+    type Output = KindCounts;
+
+    fn index(&self, kind: Kind) -> &KindCounts {
+        &self.0[kind as usize]
+    }
 }
 
-impl Kinds {
-    fn get_mut(&mut self, kind: Kind) -> &mut KindCounts {
-        match kind {
-            Kind::PiecePiece => &mut self.piece_piece,
-            Kind::PieceStanding => &mut self.piece_standing,
-            Kind::PieceGround => &mut self.piece_ground,
-            Kind::PieceHull => &mut self.piece_hull,
-            Kind::PieceBelt => &mut self.piece_belt,
-            Kind::PieceOther => &mut self.piece_other,
-            Kind::Other => &mut self.other,
+impl std::ops::IndexMut<Kind> for Kinds {
+    fn index_mut(&mut self, kind: Kind) -> &mut KindCounts {
+        &mut self.0[kind as usize]
+    }
+}
+
+impl std::ops::AddAssign for Kinds {
+    fn add_assign(&mut self, other: Self) {
+        for (mine, theirs) in self.0.iter_mut().zip(other.0) {
+            *mine += theirs;
         }
     }
+}
 
-    fn all_mut(&mut self) -> [&mut KindCounts; 7] {
-        [
-            &mut self.piece_piece,
-            &mut self.piece_standing,
-            &mut self.piece_ground,
-            &mut self.piece_hull,
-            &mut self.piece_belt,
-            &mut self.piece_other,
-            &mut self.other,
-        ]
-    }
-
-    fn add(&mut self, mut other: Self) {
-        for (mine, theirs) in self.all_mut().into_iter().zip(other.all_mut()) {
-            *mine += *theirs;
-        }
+impl Serialize for Kinds {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(Kind::ALL.iter().zip(&self.0))
     }
 }
 
@@ -222,18 +234,6 @@ pub(crate) struct Islands {
     awake_pieces_with_tank: u32,
 }
 
-/// Tanks that pieces hold up, each as of its latest awake step, through their run faces' solver
-/// transfers (`track::contact::run_face`). A sleeping tank's contacts leave the solver, so it keeps
-/// the reading it fell asleep with, and a wake reads afresh. `scripts/perf/pile_park.py` gates a
-/// parked tank's pile on it.
-#[derive(Clone, Copy, Default, Serialize)]
-pub(crate) struct PieceLift {
-    /// Tanks whose upward momentum from pieces over that step exceeds [`SEAM_IMPULSE_NS`].
-    tanks: u32,
-    /// That upward momentum summed over every tank, N·s.
-    impulse_ns: f32,
-}
-
 /// One tick's contact census: a nested row field, so `collapse.py`'s `_us` summation skips it.
 #[derive(Clone, Default, Serialize)]
 pub(crate) struct ContactTick {
@@ -241,7 +241,9 @@ pub(crate) struct ContactTick {
     kinds: Kinds,
     airborne: Airborne,
     islands: Islands,
-    piece_lift: PieceLift,
+    /// Each tank and a standing construction that its hull or belts touch.
+    #[serde(skip)]
+    pub(super) tank_standing: Vec<(Entity, Entity)>,
 }
 
 /// One piece's rest history, on the census's tick numbers (the trace's row numbers).
@@ -604,7 +606,7 @@ pub(super) struct ContactCensus<'w, 's> {
     normal_transfers: Local<'s, HashMap<(Entity, Entity), f32>>,
     bodies: Query<'w, 's, &'static RigidBody>,
     standing: Query<'w, 's, (), With<Body>>,
-    tanks: Query<'w, 's, (Entity, &'static BodyIslandNode, Has<Sleeping>), With<Tank>>,
+    tanks: Query<'w, 's, &'static BodyIslandNode, With<Tank>>,
     tank_marks: Query<'w, 's, (), With<Tank>>,
     belts: Query<'w, 's, (), With<RunFace>>,
     pieces: Query<'w, 's, PieceFields, With<DebrisPiece>>,
@@ -640,8 +642,6 @@ pub(super) struct ContactCensus<'w, 's> {
     /// Each worker's awake-piece counts and awake pieces per island, awaiting the merge.
     awake_parts: Local<'s, bevy::utils::Parallel<(Airborne, HashMap<u32, u32>)>>,
     tank_islands: Local<'s, HashSet<u32>>,
-    /// Each tank's upward momentum from pieces (N·s, [`PieceLift`]).
-    lifts: Local<'s, EntityHashMap<f32>>,
     /// Each worker's evaluated piece records, awaiting the commit ([`Self::record_motion`]).
     observed: Local<'s, bevy::utils::Parallel<Vec<(Entity, PieceRecord, Thresholds)>>>,
 }
@@ -672,7 +672,7 @@ impl ContactCensus<'_, '_> {
         let a = self.side(pair.collider1, pair.body1);
         let b = self.side(pair.collider2, pair.body2);
         let kind = Kind::of(a, b);
-        let counts = work.kinds.get_mut(kind);
+        let counts = &mut work.kinds[kind];
         let points = pair
             .manifolds
             .iter()
@@ -804,22 +804,6 @@ impl ContactCensus<'_, '_> {
         let tick = self.records.tick;
         self.record_motion(tick);
         self.normal_transfers.clear();
-        let lifts = &mut *self.lifts;
-        lifts.retain(|tank, _| self.tanks.contains(*tank));
-        for (tank, _, sleeping) in &self.tanks {
-            if !sleeping {
-                lifts.insert(tank, 0.0);
-            }
-        }
-        for point in (self.transfers).on(|collider| self.belts.contains(collider)) {
-            if self.piece_marks.contains(point.other) {
-                // Up is +Y; the tank takes the opposite of what the piece takes.
-                *lifts
-                    .get_mut(&point.reference)
-                    .expect("a run face's tank is awake while its contacts solve") -=
-                    point.impulse.y;
-            }
-        }
         for point in self.transfers.solver_groups().flatten() {
             let other = point.other_collider;
             let key = (
@@ -842,13 +826,6 @@ impl ContactCensus<'_, '_> {
                 }
             }
         }
-        let piece_lift = PieceLift {
-            tanks: lifts
-                .values()
-                .filter(|&&lift| lift > SEAM_IMPULSE_NS)
-                .count() as u32,
-            impulse_ns: lifts.values().sum(),
-        };
 
         // Each batch owns a disjoint pair range and its reusable buffers.
         let pairs = self.graph.active_pairs();
@@ -874,14 +851,19 @@ impl ContactCensus<'_, '_> {
         let body_pairs = &mut *self.body_pairs;
         body_pairs.clear();
         for work in &mut workers {
-            row.kinds.add(work.kinds);
+            row.kinds += work.kinds;
             body_pairs.append(&mut work.body_pairs);
         }
         // Incidence spans batches; only the keyed reduction is serial.
         body_pairs.sort_unstable();
         body_pairs.dedup();
-        for &(kind, ..) in body_pairs.iter() {
-            row.kinds.get_mut(kind).body_pairs += 1;
+        for &(kind, a, b) in body_pairs.iter() {
+            row.kinds[kind].body_pairs += 1;
+            if kind == Kind::TankStanding {
+                let tank_first = self.tank_marks.contains(a);
+                row.tank_standing
+                    .push(if tank_first { (a, b) } else { (b, a) });
+            }
         }
 
         // First every piece's ground state, so a pair reads both ends as of this tick.
@@ -978,13 +960,12 @@ impl ContactCensus<'_, '_> {
         row.islands.with_tank = self
             .tanks
             .iter()
-            .filter(|(_, island, ..)| {
+            .filter(|island| {
                 let id = island.island_id().0;
                 awake_islands.contains_key(&id) && tank_islands.insert(id)
             })
             .count() as u32;
         row.islands.awake_pieces_with_tank = tank_islands.iter().map(|id| awake_islands[id]).sum();
-        row.piece_lift = piece_lift;
 
         *self.workers = workers;
         row.census_us = started.elapsed().as_secs_f64() * 1.0e6;
@@ -1114,22 +1095,38 @@ mod tests {
         ));
         piece(&mut app, 30.0, 6.5);
         piece(&mut app, 33.0, 6.5);
+        // Fixture: a standing construction under both, two collider pairs of one tank.
+        let wall = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Body,
+                Transform::from_xyz(31.5, 4.5, 0.0),
+                Collider::cuboid(4.0, CUBE, CUBE),
+            ))
+            .id();
         // Fixture: a piece on an unmarked dynamic body, itself on the slab (a pair with no piece).
         app.world_mut()
             .spawn((RigidBody::Dynamic, cube_at(40.0, 0.5)));
         piece(&mut app, 40.0, 1.5);
 
         let row = step(&mut app, 4);
-        let kinds = row.kinds;
-        for (name, counts, pairs, bodies) in [
-            ("piece_ground", kinds.piece_ground, 3, 2),
-            ("piece_piece", kinds.piece_piece, 1, 1),
-            ("piece_standing", kinds.piece_standing, 1, 1),
-            ("piece_hull", kinds.piece_hull, 1, 1),
-            ("piece_belt", kinds.piece_belt, 1, 1),
-            ("piece_other", kinds.piece_other, 1, 1),
-            ("other", kinds.other, 1, 1),
+        let json = serde_json::to_value(row.kinds).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), Kind::ALL.len());
+        // The name that `unit_prices` in scripts/aws/drive_price.py reads.
+        assert_eq!(json["piece_standing"]["pairs"], 1);
+        for (kind, pairs, bodies) in [
+            (Kind::PieceGround, 3, 2),
+            (Kind::PiecePiece, 1, 1),
+            (Kind::PieceStanding, 1, 1),
+            (Kind::PieceHull, 1, 1),
+            (Kind::PieceBelt, 1, 1),
+            (Kind::PieceOther, 1, 1),
+            (Kind::TankStanding, 2, 1),
+            (Kind::Other, 1, 1),
         ] {
+            let (name, counts) = (serde_json::to_value(kind).unwrap(), &row.kinds[kind]);
+            assert_eq!(json[name.as_str().unwrap()]["pairs"], pairs, "{name}");
             assert_eq!(counts.pairs, pairs, "{name} collider pairs");
             assert_eq!(counts.manifolds, pairs, "{name} manifolds");
             assert_eq!(counts.body_pairs, bodies, "{name} body pairs");
@@ -1137,6 +1134,7 @@ mod tests {
             assert!(counts.points >= pairs, "{name} carries points");
             assert_eq!(counts.seam_points, counts.points, "{name} seam points");
         }
+        assert_eq!(row.tank_standing, [(tank, wall)]);
     }
 
     /// Seam share's definition: a pressed pair is no seam, and an unpressed pair is banded by its
@@ -1147,8 +1145,8 @@ mod tests {
         ground(&mut pressed);
         piece(&mut pressed, 0.0, 0.5);
         let row = step(&mut pressed, 8);
-        assert_eq!(row.kinds.piece_ground.pairs, 1);
-        assert_eq!(row.kinds.piece_ground.seam_pairs, 0);
+        assert_eq!(row.kinds[Kind::PieceGround].pairs, 1);
+        assert_eq!(row.kinds[Kind::PieceGround].seam_pairs, 0);
 
         let mut free = app(Vec3::ZERO);
         ground(&mut free);
@@ -1168,7 +1166,7 @@ mod tests {
                 }
             }
             let row = read_pairs(&mut free);
-            let counts = row.kinds.piece_ground;
+            let counts = &row.kinds[Kind::PieceGround];
             assert_eq!(
                 (
                     counts.seam_within_2mm,
@@ -1270,7 +1268,8 @@ mod tests {
             let row = step(&mut app, 1);
             if app.world().get::<Sleeping>(cube).is_some() {
                 assert_eq!(
-                    row.kinds.piece_ground.pairs, 1,
+                    row.kinds[Kind::PieceGround].pairs,
+                    1,
                     "the sleep step still has its final contact"
                 );
                 sleep = Some(());
@@ -1332,7 +1331,8 @@ mod tests {
         );
         let row = step(&mut app, 1);
         assert_eq!(
-            row.kinds.piece_ground.pairs, 1,
+            row.kinds[Kind::PieceGround].pairs,
+            1,
             "the retired body's completed contact survives"
         );
         let mut records = app.world_mut().resource_mut::<PieceRecords>();
@@ -1393,114 +1393,9 @@ mod tests {
                 }
             }
             let row = read_pairs(&mut app);
-            assert_eq!(row.kinds.piece_ground.seam_pairs, u32::from(seam));
+            assert_eq!(row.kinds[Kind::PieceGround].seam_pairs, u32::from(seam));
             assert_eq!(row.airborne.loaded.awake, u32::from(seam));
         }
-    }
-
-    /// A tank with a loose piece under each of its two run faces, once the census has seen them;
-    /// each case then hands it the solver's transfers.
-    fn lift_fixture() -> (App, Entity, [(Entity, Entity); 2]) {
-        let mut app = app(Vec3::ZERO);
-        let tank = app
-            .world_mut()
-            .spawn((RigidBody::Dynamic, Tank, Transform::IDENTITY))
-            .id();
-        let runs = [-3.0, 3.0].map(|x| {
-            let run = app
-                .world_mut()
-                .spawn((
-                    ChildOf(tank),
-                    Transform::from_xyz(x, 0.0, 0.0),
-                    Collider::cuboid(CUBE, CUBE, CUBE),
-                    RunFace,
-                ))
-                .id();
-            (run, piece(&mut app, x, -1.0))
-        });
-        step(&mut app, 4);
-        (app, tank, runs)
-    }
-
-    /// One step's momentum `into_tank` from a piece through its run, the pair ordered with the
-    /// run first or second, as Avian may order it.
-    fn pushing(
-        tank: Entity,
-        (run, piece): (Entity, Entity),
-        into_tank: Vec3,
-        run_first: bool,
-    ) -> crate::contact_transfer::ContactTransfer {
-        let (reference, reference_collider, other, other_collider, impulse) = if run_first {
-            (tank, run, piece, piece, -into_tank)
-        } else {
-            (piece, piece, tank, run, into_tank)
-        };
-        crate::contact_transfer::ContactTransfer {
-            reference,
-            reference_collider,
-            other,
-            other_collider,
-            point: Vec3::ZERO,
-            normal: impulse.normalize(),
-            impulse,
-            effective_mass: 1.0,
-            gap: 0.0,
-            closing_speed: 0.0,
-            friction: 0.0,
-        }
-    }
-
-    /// Under a step whose `points` are a constraint each: the solver holds none without a point.
-    fn lift(app: &mut App, points: Vec<crate::contact_transfer::ContactTransfer>) -> PieceLift {
-        let groups = points.into_iter().map(|point| vec![point]).collect();
-        app.world_mut()
-            .insert_resource(ContactTransfers::fixture(groups, DT));
-        read_pairs(app).piece_lift
-    }
-
-    /// The pile gate (`scripts/perf/pile_park.py`) counts a tank only where loose pieces push it up
-    /// through its run faces, whichever way Avian orders the pair: a press on a run's side or down
-    /// onto it lifts nothing, however hard. Reading the momentum's size, one ordering's sign, or
-    /// counting runs for tanks breaks this.
-    #[test]
-    fn only_upward_momentum_through_a_run_face_lifts_a_tank() {
-        let (mut app, tank, runs) = lift_fixture();
-        let up = Vec3::Y * SEAM_IMPULSE_NS * 2.0;
-        let side = Vec3::X * SEAM_IMPULSE_NS * 1.0e3; // Fixture: a press far past the lift.
-        for run_first in [true, false] {
-            for (into_tank, lifted) in [(up, 1), (side, 0), (-up, 0)] {
-                let reading = lift(&mut app, vec![pushing(tank, runs[0], into_tank, run_first)]);
-                assert_eq!(reading.tanks, lifted, "{into_tank}, run first: {run_first}");
-                assert_eq!(reading.impulse_ns, into_tank.y);
-            }
-        }
-        let both = lift(
-            &mut app,
-            runs.map(|run| pushing(tank, run, up, true)).to_vec(),
-        );
-        assert_eq!(
-            (both.tanks, both.impulse_ns),
-            (1, 2.0 * up.y),
-            "one tank on two runs"
-        );
-    }
-
-    /// The pile gate reads the lift at the settle span's end, where the tank may sleep: asleep,
-    /// its contacts leave the solver and it keeps the lift it fell asleep with; awake, a step
-    /// without one clears it, as when the pile rolls out from under it. Clearing the lift on
-    /// sleep, or holding it through a wake, breaks this.
-    #[test]
-    fn a_tank_keeps_its_lift_asleep_and_loses_it_awake() {
-        let (mut app, tank, runs) = lift_fixture();
-        let up = Vec3::Y * SEAM_IMPULSE_NS * 2.0;
-        assert_eq!(
-            lift(&mut app, vec![pushing(tank, runs[0], up, true)]).tanks,
-            1
-        );
-        app.world_mut().entity_mut(tank).insert(Sleeping);
-        assert_eq!(lift(&mut app, vec![]).tanks, 1, "asleep, it keeps its lift");
-        app.world_mut().entity_mut(tank).remove::<Sleeping>();
-        assert_eq!(lift(&mut app, vec![]).tanks, 0, "awake, the pile is gone");
     }
 
     /// A wake cannot mutate a completed sleep cohort. Impact history belongs to the new awake

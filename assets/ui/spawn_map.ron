@@ -1,5 +1,4 @@
 (
-    limit_fraction: (0.95, Unit("spawn-map region: fraction of the terrain half-extent available to player picks")),
     panel_fraction: (0.8, Taste("spawn map: fit the square inside the smaller window dimension")),
     marker_px: (12.0, Taste("spawn map: readable requested-point and own-tank dots")),
     border_px: (2.0, Taste("spawn map: separate the image from the backdrop")),

@@ -1,0 +1,43 @@
+// Written by the construction bake (`tools/`, `bake-constructions`) from `tools/constructions/poplar_2.tree.ron`.
+// Do not edit: change the spec or the bake and bake again.
+(
+    coats: [],
+    crown: Limbs(
+        bark: "trees/poplar/bark",
+        bark_foot_srgb: ((0.809, 0.798, 0.774), Taste("bark at the ground, wet and old")),
+        bark_top_srgb: ((0.832, 0.815, 0.78), Taste("bark at the top of the wood; the game blends the two by height")),
+        near: {
+            "high_1": Hung((-0.176, 3.493, -0.004)),
+            "high_2": Hung((-0.227, 4.623, 0.009)),
+            "high_3": Hung((-0.206, 5.815, -0.029)),
+            "high_4": Hung((-0.246, 6.764, -0.084)),
+            "high_5": Hung((-0.299, 7.819, -0.151)),
+            "low_1": Cut,
+            "low_1_up": Hung((-0.062976, 4.631047, 0.885697)),
+            "low_2": Hung((-0.03, 1.613, -0.052)),
+            "low_3": Cut,
+            "low_3_up": Hung((-0.938915, 6.674004, 0.177007)),
+            "low_4": Cut,
+            "low_4_up": Hung((-1.197677, 4.613054, -0.302024)),
+            "low_5": Hung((-0.05, 2.117, -0.059)),
+            "low_6": Cut,
+            "low_6_up": Hung((0.297788, 4.36003, -0.90388)),
+            "low_7": Cut,
+            "low_7_up": Hung((0.450876, 6.69201, -0.264931)),
+            "low_8": Hung((-0.039, 1.841, -0.055)),
+            "side_high_1": Hung((-0.176, 3.493, -0.004)),
+            "side_high_2": Hung((-0.227, 4.623, 0.009)),
+            "side_low_1": Hung((-0.062976, 4.631047, 0.885697)),
+            "side_low_3": Hung((-0.889, 4.766, 0.167)),
+            "side_low_4": Hung((-1.165, 4.516, -0.305)),
+            "side_low_7": Hung((0.377, 5.937, -0.198)),
+            "top_1": Hung((-0.31, 8.033, -0.164)),
+            "top_2": Hung((-0.31, 8.033, -0.164)),
+            "trunk": Cut,
+        },
+        twigs: Some((
+            picture: "trees/poplar/twigs",
+            srgb: ((0.501, 0.463, 0.413), Taste("bare twigs in March")),
+        )),
+    ),
+)

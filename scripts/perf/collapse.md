@@ -1,9 +1,9 @@
-The video game's environment-destruction instrument uses real match clients and ordinary server simulation. Run `collapse.sh --help` for the full interface. A rehearsal records counts on the local machine; the hosted server supplies pricing evidence.
+The video game's environment-destruction instrument uses real match clients and ordinary server simulation. Run `collapse.sh --help` for the full interface. It runs a server and its clients on this machine and prices nothing: its counts and shapes are evidence, its timings a comparison at most. Prices are taken on the hosted allocation by the drives of `scripts/aws/harness.py` (`scripts/aws/drive_price.py`).
 
-`rest-1.json`, `rest-3.json`, and `rest-6.json` each fell their named map houses together at 2 s on the recorder's tick clock (`src/net/loadtest.rs`) after combat admission. They schedule no further breaks. Observe for 65 seconds and check `counts.json`: each target must have `falls > 0`, `awake == 0`, `sleeping > 0`, and at least 30 seconds in its unchanged resting suffix. These are sampled per-second observations. `falls` and `dust` count chunks; `awake` and `sleeping` count physical groups. Replicated pose carriers do not count as additional matter.
+`rest-1.json` fells one house at 2 s on the recorder's tick clock (`src/net/loadtest.rs`) after combat admission, and schedules no further break. Observe for 65 seconds and check `counts.json`: the target must have `falls > 0`, `awake == 0`, `sleeping > 0`, and at least 30 seconds in its unchanged resting suffix. These are sampled per-second observations. `falls` and `dust` count chunks; `awake` and `sleeping` count physical groups. Replicated pose carriers do not count as additional matter.
 
 ```sh
-scripts/perf/collapse.sh --target local --rehearsal   --schedule scripts/perf/rest-1.json --tanks 30 --clients 2 --duration 65   --out tmp/harness-spread/clients-2
+scripts/perf/collapse.sh --schedule scripts/perf/rest-1.json --tanks 30 --clients 2 --duration 65 --out tmp/harness-spread/clients-2
 ```
 
 Repeat the same recipe with `--clients 4` and `--clients 8` for replication comparisons. Remaining tanks are ordinary bots. Each real client is a separate GPU-less process, with `OVERMATCH_UNATTENDED=1`, `OVERMATCH_WINDOW=headless`; it creates no window. For prebuilt binaries add `--bin /absolute/binary/directory` and set `BEVY_ASSET_ROOT` to this checkout.
@@ -13,16 +13,6 @@ Repeat the same recipe with `--clients 4` and `--clients 8` for replication comp
 A server falling behind is a measured result. The saved `capacity` object keeps `valid` true when the test is fair, and separately records `server_over_budget`, `server_keeping_up`, and measured `tick_hz`. The console prints a `MEASURED server_over_budget=...` line with that rate; a fair slow-server run prints `COMPLETE` and exits zero. Only the multi-client population-capacity comparison uses `capacity_supported`: it requires both fairness and the server sustaining its fixed rate over complete windows (one boundary tick allowed). A false `capacity_supported` does not invalidate workload counts. Ram captures use the same fairness and server-performance reporting, omitting pre-capture and admission-straddling server periods. Server periods retain their full precision for the rate calculation.
 
 Every armed `server_stats` period includes `send_clients` entries (`link`, `bytes`, `bytes_per_s`), aggregate `send_bytes`, `send_us`, and `send_us_per_client_s`. The last field amortizes shared send work over connected clients and wall seconds; it is not an independently timed path per client. The byte collector is timed as `send_census_us` and excluded from `send_us`. Without the stats lever, none of those collection systems is installed.
-
-For an operator-started hosted match, print its environment first, then run the same client population. Replace `HOSTED_ADDRESS` and `DEPLOYMENT_ID` below with the existing deployment's values. These commands neither create nor stop a deployment.
-
-```sh
-scripts/perf/collapse.sh --target HOSTED_ADDRESS --deployment DEPLOYMENT_ID   --schedule scripts/perf/rest-1.json --tanks 30 --clients 8 --duration 65   --print-server-env
-
-BEVY_ASSET_ROOT="$PWD" scripts/perf/collapse.sh   --target HOSTED_ADDRESS --deployment DEPLOYMENT_ID   --schedule scripts/perf/rest-1.json --tanks 30 --clients 8 --duration 65   --bin "$PWD/target/debug" --out "$PWD/tmp/harness-spread/hosted-8"
-```
-
-The operator passes the printed environment to the hosted server. It selects 22 bots for 8 clients (DERIVED: 30 total minus 8 real players). Repeat with the other client counts and generate the matching environment each time.
 
 The contact census snapshots the completed physics step before sleeping and structural retirement.
 `contact_census_us` is a subtractable tick leaf. The census precedes the sleep timer's opening bracket explicitly. First-contact
@@ -65,9 +55,14 @@ grade still in place (every corner within the recipe's `in_place_m`, a labelled 
 volume-weighted displacement of what still stands on a body, the opening in `plan.panel` (the
 component the approaching tank meets first, chosen before play), and the largest loose piece.
 
-A ram pass file (`ram*.json`) is one instance met on one line, at each of its named `contacts`.
-`heading_deg` turns the approach from `-Z` toward `-X`; `lateral_m` moves the line to the heading's
-right of the instance's origin. A contact is one of three (`src/net/ram.rs`, `Contact`):
+A run brings its own houses, by their kind (`assets/constructions/`): `scripts/perf/ground.py` owns where
+they stand, what a heading and a side offset mean, and what is refused. The server and its clients play a
+copy of the map, under `--out/game`. Each result carries the copy's name and digest, and numbers of two
+digests are not compared.
+
+A ram pass file (`ram*.json`) is one `kind` met on one line, at each of the named `contacts` of
+`every-ram.json`, which holds what every pass shares. A contact is one of three (`src/net/ram.rs`,
+`Contact`):
 
 - `{"Governed": {"minimum_fraction", "runup_margin"}}`: full throttle to governed speed, admitted
   at that fraction of it or over.
@@ -76,62 +71,35 @@ right of the instance's origin. A contact is one of three (`src/net/ram.rs`, `Co
   under it (`src/net/harness.rs`, `HOLD_BAND_M_S`), as a player holding a speed drives. Admitted
   within `within_m_s` of it. The driver settles a little under the held speed, so the measured
   contact speed is the row's fact, not the name.
-- `{"Rest": {"gap_m", "at_most_m_s"}}`: the hull stands with its nearest point `gap_m` short of
-  the face it meets, settles for the harness's four seconds, then takes full throttle. Admitted at
-  `at_most_m_s` or under.
+- `{"Rest": {"gap_m"}}`: the tank stands `gap_m` short of touching what it meets, settles for the
+  harness's four seconds, then takes full throttle. Admitted up to the speed the tank can gain over the
+  gap in its lowest gear.
 
-The run-up is free distance: from the hull's nearest point to the face it meets along the line
+The run-up is free distance: how far the tank's collision solids move along the line until one touches
 (`plan.runup_m`), so a deep building costs no more of it than a thin wall. `runup_margin` scales
 the ideal distance to the contact's speed for terrain and rolling losses; below top gear the ideal
 overstates the distance, which only lengthens the approach. `--contact NAME` runs one contact
-into `--out`; without it every contact runs in turn, each into `--out/NAME`. A deployment runs
-one contact.
+into `--out`; without it every contact runs in turn, each into `--out/NAME`.
 
-The proving ground is a row of plain walls on kalinovo's level ground, each a construction of its
-own (`tools/constructions/wall_*.building.ron`):
+The passes:
 
-| instance | at (x, z) | what | passes (the hull's travel) |
-|---|---|---|---|
-| `wall_brick_double_0001` | (0, -50) | two one-brick leaves, 8 m | `ram-wall-double` (north) |
-| `wall_brick_0001` | (25, -50) | one-brick leaf, 8 m × 2.7 m, the reference | `ram-wall-brick` (north), `ram-wall-brick-45` (south-east) |
-| `wall_brick_coarse_0001` | (50, -50) | the reference at a 1.6 m cell | `ram-wall-coarse` (north) |
-| `wall_brick_fine_0001` | (75, -50) | the reference at a 0.15 m cell | `ram-wall-fine` (north) |
-| `wall_boards_0001` | (100, -50) | boards on posts over a brick plinth, 8 m | `ram-wall-boards` (north, meeting the posts' side) |
-| `wall_brick_corner_0001` | (125, -50) | an L of two 5 m runs, turned 45° so its inside faces north | `ram-wall-corner` (south, into the inside) |
-| `wall_brick_long_0001` | (165, 10) | one-brick leaf, 12 m, laid along `Z` | `ram-wall-long-along` (south, end-on), `ram-wall-long` (east, face-on) |
+| pass | what it meets |
+|---|---|
+| `ram` | a village house end-on, through its gable |
+| `ram-house-face` | the house through a long wall |
+| `ram-hall-wall` | the village hall's west long wall at its middle, between the cross walls |
+| `ram-hall-junction` | the same wall where a cross wall meets it, `side_m` 3 |
+| `ram-hall-gable` | the hall's gable at the doorway |
+| `ram-wall-brick` | a plain one-brick leaf, 8 m × 2.7 m, the reference |
+| `ram-wall-fine` | the reference at a 0.15 m cell |
+| `ram-wall-boards` | boards on posts over a brick plinth, 8 m, meeting the posts' side |
+| `ram-tree` | a tree's trunk |
+| `ram-pole` | a telegraph pole dug into the ground |
+| `ram-pole-leg` | one with a leg, from the leg's side |
 
-The walls stand 25 m apart, so a pass through one leaves its neighbours alone; the 45° pass
-comes from the north-west and passes 15 m from the double wall's end. Ground under each footprint lies within 0.16 m (MEASURED from `terrain_height.png`).
-The ground falls gently northward: a northbound approach descends 4 to 7 m over its 198 m (DERIVED
-from `terrain_height.png`) and meets its wall at governed speed. Southbound it climbs, and the hull
-falls short of admission (DERIVED: 91 % of governed speed at the double wall), so the double wall, the
-reference wall, its two cuts and the board wall are met northbound. The corner's governed contact, southbound, states a margin of 3.
+The plain walls are constructions of their own (`tools/constructions/wall_*.building.ron`).
 
-Three passes state a fact of the run beside the route:
-
-- `ram-fir.json` and `ram-wall-long-along.json` lay their line 1.035 m off the target. The planner
-  finds the met face by rays from the hull's collision points, none of which leads on the centre
-  line, so a trunk or a wall's end is laid on the line of the point that does (MEASURED: the
-  reference wall's `plan.panel.at`; backlog dev-22). The scripted driver does not steer, and over
-  137 m of run-up to the long wall the hull drifted 1.2 m to its left (MEASURED, one run:
-  with the line to the wall's left it passed the wall untouched), so that line lies to the wall's
-  right and the slower contacts meet the wall's end nearer the hull's left side.
-- `ram-wall-boards.json` stands the hull 0.1 m short for its contact from rest and admits it up
-  to 1.0 m/s: at the others' 0.02 m its lowest point met the plinth as it settled, before the
-  capture's first row.
-- `ram-fir.json` admits its contact from rest up to 1.0 m/s: the trunk's round face stands
-  further from the hull's point than the ray's entry, and the hull met it at 0.54 m/s.
-
-Beside them: `ram.json` (the village house `house_0001` end-on through its gable),
-`ram-house-face.json` (another village house, `house_0046` at (152, -296), through a long wall:
-`house_0001`'s long walls are reached only up a 2.7 m climb, on which the hull met the wall at
-88 % of governed speed under a margin of 3, MEASURED, one local run, or from beyond a 12 m drop),
-`ram-hall-wall.json` (the village hall's west long wall at its middle, between the cross walls),
-`ram-hall-junction.json` (the same wall where the north cross wall meets it, `lateral_m` 3),
-`ram-hall-gable.json` (its north gable at the doorway) and `ram-fir.json` (`fir_a_0144`, standing
-clear at (340, -342)).
-
-`scripts/perf/proving.py OUT` runs every shipped pass at every contact, one local rehearsal each
+`scripts/perf/proving.py OUT` runs every shipped pass at every contact, one run each
 into `OUT/PASS/CONTACT`, and writes `OUT/table.md`; it waits while another lane's local run holds
 the instrument's port, and keeps each `result.json` without its per-tick lists (the run's
 `server.log` holds them); it skips what `OUT` already holds, `--only
@@ -139,10 +107,8 @@ STEM` runs one pass file, `--table` prints without running. A row is one run. Tw
 the design asks for are absent because the game has no concrete material row, and no loose object
 (boulder, wreck) is placed.
 
-`--clip PLAN`, local `--ram` with one contact, is `scripts/debris-lab`'s (its plan follows behind
-the hull; `scripts/capture/proving-side.ron` follows square off its side and
-`scripts/capture/proving-raised.ron` holds the proving ground's row of six from a fixed raised
-camera): the driving client renders the
+`--clip PLAN`, `--ram` with one contact, is `scripts/debris-lab`'s (its plan follows behind
+the hull; `scripts/capture/proving-side.ron` follows square off its side): the driving client renders the
 capture plan's frames on a hidden window, in the run's folder (the plan's relative paths land
 there) and with its own settings folder. Its frames open on the tank's approach to the recipe's
 construction (`dev_capture`, `Anchor::Approach`), and the run completes only once the client logs

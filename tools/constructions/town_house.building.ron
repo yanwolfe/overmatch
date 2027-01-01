@@ -1,0 +1,109 @@
+// `town_house`, the town house: one storey of thick solid brick in two rooms, a boarded ceiling on
+// beams, an attic under a steep gable roof. Frame and fields as `house_1.building.ron`, and what
+// that file sources (the foundation and courses, the plates, the boards) is as there.
+//
+// The outline is the paper's (`.agents/scratch/houses-design-2026-12-28.md`, Outlines): 12 m by
+// 9 m, brick 0.38 m, the eaves at 3.2 m and the ridge at 6.6 m, brick walls and one cross wall
+// bearing the roof.
+Building(
+    id: "town_house",
+    foundation_y_m: -0.45,
+    foundation_attachment: "mortared",
+    piece_m: (0.8, Resolution("the village house's")),
+    timber: (pitch_m: (3.2, Resolution("the village house's")), wander: (1.0, Taste("timber break look, the village house's"))),
+    // ASSUMED construction, every timber section and spacing Unknown (settled by a period town
+    // house's roof section): 160 x 200 mm ceiling beams about 1.35 m apart, right across the house
+    // and through both long walls; 100 x 200 mm rafters at up to 1.0 m on a 150 mm ridge beam that
+    // spans from wall to wall. The ridge beam carries the rafters' heads, so the house has no ties.
+    parts: [
+        (name: "chimney", material: "Brick", cut: Cells(keep_share: (0.82, Taste("masonry break look, the village house's")))),
+        (name: "ridge", material: "Wood", cut: Lengths),
+        (name: "joist", material: "Wood", cut: Lengths),
+        (name: "plate", material: "Wood", cut: Lengths),
+        (name: "rafter", material: "Wood", cut: Lengths),
+        (name: "board", material: "Wood", cut: Boards(width_m: (0.75, Resolution("the server pays per piece, so each stands for five or six real ones"))), gives_way_to: ["chimney"]),
+        (name: "ceiling", material: "Wood", cut: Boards(width_m: (0.8, Resolution("the server pays per piece, so each stands for five or six real ones"))), gives_way_to: ["chimney"]),
+        (name: "wall", material: "Brick", cut: Cells(keep_share: (0.82, Taste("masonry break look, the village house's")), lean: ((0.3, 0.6), Taste("masonry break look, the village house's"))), gives_way_to: ["ridge", "joist"]),
+    ],
+    laid: [
+        // Taste, the openings, their sizes Unknown (settled by a survey of the region's town
+        // houses): windows about 1.05 m wide from 0.9 m to 2.475 m, doors 0.95 m wide from the
+        // ground point up. The street side is the east, with two doors.
+        Wall(name: "east", part: "wall", from: (4.31, -6.0), to: (4.31, 6.0), thick_m: 0.38, foot_m: -0.45, top: At(3.15), openings: [
+            (along_m: (0.825, 1.875), up_m: (0.9, 2.475)),
+            (along_m: (2.475, 3.425), up_m: (0.0, 2.475)),
+            (along_m: (4.025, 5.075), up_m: (0.9, 2.475)),
+            (along_m: (6.925, 7.975), up_m: (0.9, 2.475)),
+            (along_m: (8.575, 9.525), up_m: (0.0, 2.475)),
+            (along_m: (10.125, 11.175), up_m: (0.9, 2.475)),
+        ]),
+        Wall(name: "west", part: "wall", from: (-4.31, -6.0), to: (-4.31, 6.0), thick_m: 0.38, foot_m: -0.45, top: At(3.15), openings: [
+            (along_m: (1.7, 2.7), up_m: (0.9, 2.475)),
+            (along_m: (4.525, 5.475), up_m: (0.0, 2.475)),
+            (along_m: (7.1, 8.1), up_m: (0.9, 2.475)),
+            (along_m: (10.1, 11.1), up_m: (0.9, 2.475)),
+        ]),
+        Wall(name: "north", part: "wall", from: (-4.12, 5.81), to: (4.12, 5.81), thick_m: 0.38, foot_m: -0.45, top: At(3.15), openings: [
+            (along_m: (1.395, 2.645), up_m: (0.9, 2.475)),
+            (along_m: (4.195, 5.445), up_m: (0.9, 2.475)),
+            (along_m: (6.595, 7.345), up_m: (0.9, 2.475)),
+        ]),
+        Wall(name: "south", part: "wall", from: (-4.12, -5.81), to: (4.12, -5.81), thick_m: 0.38, foot_m: -0.45, top: At(3.15), openings: [
+            (along_m: (3.52, 4.52), up_m: (0.9, 2.475)),
+        ]),
+        Wall(name: "cross", part: "wall", from: (-4.12, 0.0), to: (4.12, 0.0), thick_m: 0.38, foot_m: -0.45, top: At(3.15), openings: [
+            (along_m: (5.7, 6.6), up_m: (0.0, 2.1)),
+        ]),
+        // Above the ceiling each cross-ways wall is one of its own on the one below, as the village
+        // house's gables, and stands between the plates.
+        Wall(name: "north/gable", part: "wall", from: (-4.3, 5.81), to: (4.3, 5.81), thick_m: 0.38, foot_m: 3.15, top: Under("roof")),
+        Wall(name: "south/gable", part: "wall", from: (-4.3, -5.81), to: (4.3, -5.81), thick_m: 0.38, foot_m: 3.15, top: Under("roof")),
+        Wall(name: "cross/gable", part: "wall", from: (-4.3, 0.0), to: (4.3, 0.0), thick_m: 0.38, foot_m: 3.15, top: Under("roof")),
+        Wall(name: "east/plate", part: "plate", from: (4.4, -6.0), to: (4.4, 6.0), thick_m: 0.2, foot_m: 3.15, top: Under("roof")),
+        Wall(name: "west/plate", part: "plate", from: (-4.4, -6.0), to: (-4.4, 6.0), thick_m: 0.2, foot_m: 3.15, top: Under("roof")),
+        // One ridge beam to a room, meeting over the cross wall.
+        Wall(name: "ridge_south", part: "ridge", from: (0.0, -6.0), to: (0.0, 0.0), thick_m: 0.15, foot_m: 6.35, top: Under("roof")),
+        Wall(name: "ridge_north", part: "ridge", from: (0.0, 0.0), to: (0.0, 6.0), thick_m: 0.15, foot_m: 6.35, top: Under("roof")),
+        Beam(name: "joist_south", part: "joist", from: (-4.5, 3.05, -4.7), to: (4.5, 3.05, -4.7), section_m: (0.16, 0.2), row: (count: 4, over_m: (0.0, 0.0, 4.05))),
+        Beam(name: "joist_north", part: "joist", from: (-4.5, 3.05, 0.65), to: (4.5, 3.05, 0.65), section_m: (0.16, 0.2), row: (count: 4, over_m: (0.0, 0.0, 4.05))),
+        // The attic's floor, 25 mm boards along the house, clear of the walls by more than the least
+        // gap.
+        Beam(name: "ceiling_south", part: "ceiling", from: (0.0, 3.1625, -5.56), to: (0.0, 3.1625, -0.25), section_m: (8.12, 0.025)),
+        Beam(name: "ceiling_north", part: "ceiling", from: (0.0, 3.1625, 0.25), to: (0.0, 3.1625, 5.56), section_m: (8.12, 0.025)),
+        // Taste, a chimney to a room, each on a footing of its own, between two rafters and two
+        // ceiling beams and where no board beside it is left under 0.3 m wide.
+        Wall(name: "chimney_south", part: "chimney", from: (-1.275, -2.48), to: (-0.325, -2.48), thick_m: 0.52, foot_m: -0.45, top: At(7.95)),
+        Wall(name: "chimney_north", part: "chimney", from: (0.525, 2.48), to: (1.245, 2.48), thick_m: 0.58, foot_m: -0.45, top: At(8.1)),
+        // The village house's 3 : 4 pitch.
+        Roof(
+            name: "roof", from: (0.0, -6.0), to: (0.0, 6.0), across_m: 9.0, eaves_m: 3.25, pitch: (3, 4),
+            ends: (Gable, Gable), past_m: (0.4, 0.3), layers: [
+                (part: "rafter", thick_m: 0.2, rafters: (width_m: 0.1, every_m: 1.0)),
+                (part: "board", thick_m: 0.05),
+            ],
+        ),
+    ],
+    joins: [
+        (parts: ("wall", "wall"), by: "mortared"),
+        (parts: ("wall", "plate"), by: "mortared"),
+        // ASSUMED construction: ridge and ceiling beams bedded in their seats, as the hall's ridge.
+        (parts: ("wall", "ridge"), by: "mortared"),
+        (parts: ("wall", "joist"), by: "mortared"),
+        (parts: ("joist", "plate"), by: "rafter_foot_nailed"),
+        (parts: ("rafter", "plate"), by: "rafter_foot_nailed"),
+        (parts: ("rafter", "ridge"), by: "rafter_head_nailed"),
+        (parts: ("rafter", "rafter"), by: "rafter_pair_nailed"),
+        (parts: ("ridge", "ridge"), by: "beam_end_nailed"),
+        (parts: ("board", "rafter"), by: "plank_nailed"),
+        (parts: ("board", "board"), by: "plank_edge_nailed"),
+        (parts: ("ceiling", "joist"), by: "board_nailed"),
+        // ASSUMED construction: the ceiling's boards nailed edge to edge as the roof's, and both
+        // bedded in mortar where a chimney passes through them. Laid `resting`, either opens under the
+        // boards' own weight (MEASURED), which the bake refuses.
+        (parts: ("ceiling", "ceiling"), by: "plank_edge_nailed"),
+        (parts: ("ceiling", "chimney"), by: "mortared"),
+        (parts: ("board", "chimney"), by: "mortared"),
+        // The rafter over a wall laid on its rake, nothing fixing it there; plate and ridge carry it.
+        (parts: ("wall", "rafter"), by: "resting"),
+    ],
+)

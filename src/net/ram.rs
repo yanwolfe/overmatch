@@ -4,8 +4,7 @@
 //!
 //! CONTACT. A recipe states how the hull meets the instance ([`Contact`]): at full throttle from
 //! a run-up long enough for governed speed, at a speed the scripted driver holds, or from rest
-//! against it. The run-up is the free distance between the hull's nearest point and the face it
-//! meets, so a deep construction costs no more of it than a thin one.
+//! against it. The run-up is the tank's free distance to the instance (`scripts/perf/collapse.md`).
 //!
 //! HULL. Each row reads the ram's one tank after the tick's physics step, outside the tick clock
 //! ([`HullRow`]): its motion, and what moved it along its forward over that step, from the step's
@@ -41,10 +40,11 @@ use crate::{
     map::{InstanceRecord, MapManifest, Prototype},
     provenance::{Labelled, Provenance, with_shipped_policy},
     scatter::MapInstance,
+    sim_tick::SIM_STEP,
     spec::TankSpec,
-    tank::Tank,
+    tank::{CollisionSolid, Tank},
     terrain_grid::{HeightGrid, Stance, spawn_pos},
-    track::sim::TrackDrive,
+    track::{sim::TrackDrive, transmission::TransmissionParams},
 };
 
 mod structure;
@@ -87,8 +87,8 @@ enum Contact {
         runup_margin: f64,
     },
     /// Full throttle from a standing hull whose nearest point is `gap_m` short of the instance;
-    /// admitted at `at_most_m_s` or under.
-    Rest { gap_m: f64, at_most_m_s: f64 },
+    /// admitted up to what the tank can gain over the gap ([`gained_m_s`]).
+    Rest { gap_m: f64 },
 }
 
 impl Contact {
@@ -110,7 +110,7 @@ impl Contact {
                     && within_m_s < speed_m_s
                     && margin(runup_margin)
             }
-            Self::Rest { gap_m, at_most_m_s } => positive(gap_m) && positive(at_most_m_s),
+            Self::Rest { gap_m } => positive(gap_m),
         }
     }
 }
@@ -121,7 +121,7 @@ impl Recipe {
             LeverError::invalid(
                 LEVER,
                 text,
-                "JSON ram recipe: nonempty instance, finite heading_deg and lateral_m, contact as {\"Governed\": {\"minimum_fraction\": in (0,1], \"runup_margin\": >= 1}}, {\"Held\": {\"speed_m_s\": > 0, \"within_m_s\": in (0, speed_m_s), \"runup_margin\": >= 1}} or {\"Rest\": {\"gap_m\": > 0, \"at_most_m_s\": > 0}}, positive approach_s/deadline_s/settle_s with settle_s < deadline_s, in_place_m as [metres > 0, {\"Unit\": \"why this scale\"}]",
+                "JSON ram recipe: nonempty instance, finite heading_deg and lateral_m, contact as {\"Governed\": {\"minimum_fraction\": in (0,1], \"runup_margin\": >= 1}}, {\"Held\": {\"speed_m_s\": > 0, \"within_m_s\": in (0, speed_m_s), \"runup_margin\": >= 1}} or {\"Rest\": {\"gap_m\": > 0}}, positive approach_s/deadline_s/settle_s with settle_s < deadline_s, in_place_m as [metres > 0, {\"Unit\": \"why this scale\"}]",
             )
         };
         let recipe: Self =
@@ -377,10 +377,7 @@ pub(super) fn install_fixture(app: &mut App) {
 /// margin buys distance, and measured first-contact speed is the admission gate. It never
 /// substitutes an estimated impact speed.
 fn top_gear(spec: &TankSpec) -> (f32, f32) {
-    let drive = spec
-        .track
-        .nominal_transmission_params(&spec.roadwheels, spec.mass)
-        .expect("spawn uses an admitted tank transmission");
+    let drive = transmission(spec);
     let top = drive
         .gears_fwd
         .last()
@@ -390,14 +387,35 @@ fn top_gear(spec: &TankSpec) -> (f32, f32) {
     (drive.governed_speed(false), acceleration)
 }
 
+/// The most the tank can speed up by, m/s²: all its main clutch can pass, in its lowest gear. The ground
+/// may hold its tracks to less, never to more.
+fn launch(spec: &TankSpec) -> f64 {
+    let drive = transmission(spec);
+    let lowest = (drive.gears_fwd.first()).expect("transmission admission requires forward gears");
+    f64::from(drive.clutch_capacity * lowest / drive.sprocket_radius / spec.mass)
+}
+
+fn transmission(spec: &TankSpec) -> TransmissionParams {
+    spec.track
+        .nominal_transmission_params(&spec.roadwheels, spec.mass)
+        .expect("spawn uses an admitted tank transmission")
+}
+
+/// The most speed a body gains from rest over `gap_m` at no more than `launch` m/s², m/s: v² = 2as, and
+/// one tick's gain more, since it moves and meets things a whole tick at a time.
+fn gained_m_s(launch: f64, gap_m: f64) -> f64 {
+    (2.0 * launch * gap_m).sqrt() + launch * SIM_STEP.dt_f64()
+}
+
 impl Recipe {
-    /// The run's plan for a tank of the kind named `tank`, of `spec`, whose collision construction,
-    /// posed at a spawn turn about its root, has the points `points` gives.
+    /// The run's plan for a tank of the kind named `tank`, of `spec`, whose collision construction is
+    /// `solids`.
     fn plan(
         &self,
         tank: &str,
         spec: &TankSpec,
-        points: impl Fn(Quat) -> Vec<Vec3>,
+        solids: &[CollisionSolid],
+        radius_m: f32,
         manifest: &MapManifest,
         height: Option<&HeightGrid>,
     ) -> Result<Plan, LeverError> {
@@ -429,12 +447,12 @@ impl Recipe {
                 let admitted = (speed_m_s - within_m_s, Some(speed_m_s + within_m_s));
                 (to_speed(runup_margin, speed_m_s), admitted)
             }
-            Contact::Rest { gap_m, at_most_m_s } => (gap_m as f32, (0.0, Some(at_most_m_s))),
+            Contact::Rest { gap_m } => (gap_m as f32, (0.0, Some(gained_m_s(launch(spec), gap_m)))),
         };
         let rotation = self.rotation();
         let direction = rotation * Vec3::NEG_Z;
-        let points = points(rotation);
-        let stance = Stance::enclosing(points.iter().copied());
+        let corners = solids.iter().flat_map(CollisionSolid::corners);
+        let stance = Stance::enclosing(corners.map(|corner| rotation * corner));
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
         let (min, max) = kind.bounds();
         let corners = (0..8)
@@ -444,16 +462,16 @@ impl Recipe {
             let from_origin = (corner.xz() - instance.pose.xz()).length();
             (far.max(corner.dot(direction)), around.max(from_origin))
         });
-        // Each point of the tank on the approach line, in the construction's frame, its root
-        // standing at its stance over its own ground and `back` short of the line's foot: far
-        // enough that no point has entered the construction.
+        // The tank on the approach line, in the construction's frame, its root standing at its
+        // stance over its own ground and `back` short of the line's foot: far enough to stand clear
+        // of the construction.
         let foot = (rotation * Vec3::X) * self.lateral_m as f32;
         let back = around + self.lateral_m.abs() as f32 + stance.reach_m;
         let turn = pose.rotation.inverse();
         let lift = Vec3::Y * (GRADE_M + stance.depth_m);
-        let origins = (points.iter()).map(|&point| turn * (point + foot - direction * back) + lift);
-        let (panel, ahead_m) =
-            structure::Panel::met(kind, origins, turn * direction).map_err(|why| {
+        let clear = Isometry3d::new(turn * (foot - direction * back) + lift, turn * rotation);
+        let (panel, ahead_m) = structure::Panel::met(kind, solids, clear, turn * direction)
+            .map_err(|why| {
                 let value = format!(
                     "instance {} heading_deg {} lateral_m {}",
                     self.instance, self.heading_deg, self.lateral_m
@@ -461,10 +479,9 @@ impl Recipe {
                 LeverError::invalid(LEVER, value, why)
             })?;
         let xz = instance.pose.xz() + (foot - direction * (back - ahead_m + runup_m)).xz();
-        let limit = super::spawn_map::spawn_limit(manifest.extent.half_extent());
-        if !xz.is_finite() || xz.abs().max_element() > limit {
+        if !manifest.play_area.holds(xz, radius_m) {
             return Err(invalid(
-                "derived run-up is outside spawn bounds; choose another approach or instance",
+                "the run-up starts where the play area has no room for the tank; choose another approach or instance",
             ));
         }
         let spawn = spawn_pos(height, xz, stance);
@@ -495,15 +512,12 @@ pub(super) fn prepare(
             .plan(
                 &kind.id().to_string(),
                 kind.sheet(),
-                |turn| kind.body().collision_points(turn).collect(),
+                kind.body().collision_solids(),
+                lineup.contact_radius(),
                 &manifest,
                 height.as_deref(),
             )
             .unwrap_or_else(super::harness::refuse_start),
-    );
-    println!(
-        "ram_plan {}",
-        json!({"recipe": ram.recipe, "plan": ram.plan})
     );
 }
 
@@ -960,16 +974,29 @@ impl Census<'_, '_> {
     }
 }
 
-/// The recipe `collapse.py` hands the server for the shipped pass `scripts/perf/ram.json` at its
-/// contact `name`: the pass's fields with that one of its `contacts` as `contact`.
+/// A recipe as `collapse.py` hands the server for the shipped pass `scripts/perf/ram.json` at the
+/// contact `name`: its line, what every pass shares with that one of the `contacts` as `contact`, and
+/// in place of the kind it names an instance, which a test sets where it needs one that stands.
 #[cfg(test)]
 fn shipped_recipe(name: &str) -> Recipe {
-    let mut pass: Value = serde_json::from_str(include_str!("../../scripts/perf/ram.json"))
-        .expect("the shipped pass is JSON");
-    let fields = pass.as_object_mut().expect("a pass is an object");
-    let mut contacts = fields.remove("contacts").expect("a pass states contacts");
-    fields.insert("contact".into(), contacts[name].take());
-    Recipe::parse(&pass.to_string()).expect("the shipped pass makes an admitted recipe")
+    let read = |text| -> Value { serde_json::from_str(text).expect("a shipped pass is JSON") };
+    let pass = read(include_str!("../../scripts/perf/ram.json"));
+    let mut recipe = read(include_str!("../../scripts/perf/every-ram.json"));
+    let fields = recipe
+        .as_object_mut()
+        .expect("what passes share is an object");
+    let contacts = fields
+        .remove("contacts")
+        .expect("passes share their contacts");
+    for (field, value) in [
+        ("contact", &contacts[name]),
+        ("instance", &pass["kind"]),
+        ("heading_deg", &pass["heading_deg"]),
+        ("lateral_m", &pass["side_m"]),
+    ] {
+        fields.insert(field.into(), value.clone());
+    }
+    Recipe::parse(&recipe.to_string()).expect("the shipped pass makes an admitted recipe")
 }
 
 #[cfg(test)]
@@ -1003,10 +1030,7 @@ pub(super) mod tests {
                 "contact",
                 json!({"Held": {"speed_m_s": 2.0, "within_m_s": 0.5}}),
             ),
-            (
-                "contact",
-                json!({"Rest": {"gap_m": 0.0, "at_most_m_s": 0.5}}),
-            ),
+            ("contact", json!({"Rest": {"gap_m": 0.0}})),
             ("settle_s", json!(0)),
             ("deadline_s", json!(-1)),
             ("approach_s", json!("60")),
@@ -1025,14 +1049,20 @@ pub(super) mod tests {
         );
     }
 
-    /// Fixture: a tank-sized box's corners about a root 0.6 m over its lowest point.
-    fn fixture_points(_: Quat) -> Vec<Vec3> {
-        (0..8)
-            .map(|k| {
-                let pick = |bit, low, high| if k & bit > 0 { high } else { low };
-                Vec3::new(pick(1, -1.7, 1.7), pick(2, -0.6, 2.0), pick(4, -3.5, 3.5))
-            })
-            .collect()
+    /// Fixture: a tank of one solid, a box about a root 0.6 m over its lowest point.
+    fn fixture_solids() -> [CollisionSolid; 1] {
+        [structure::tests::box_solid(
+            Vec3::new(-1.7, -0.6, -3.5),
+            Vec3::new(1.7, 2.0, 3.5),
+        )]
+    }
+
+    /// `recipe`'s plan on the map of `manifest`, for a tank of [`fixture_solids`].
+    fn planned(recipe: &Recipe, manifest: &MapManifest) -> Result<Plan, LeverError> {
+        // Fixture: the room the area must have for that tank.
+        const RADIUS_M: f32 = 4.5;
+        let (spec, solids) = (fixture_sheet(), fixture_solids());
+        recipe.plan("fixture", &spec, &solids, RADIUS_M, manifest, None)
     }
 
     /// Operators get an unusable route refusal before a join can reach the spawn path.
@@ -1040,12 +1070,10 @@ pub(super) mod tests {
     fn route_admission_refuses_missing_nonconstruction_and_unreachable_instances() {
         let manifest = crate::map::tests::construction_fixture_manifest();
         let mut recipe = shipped_recipe("governed");
-        let spec = fixture_sheet();
         for instance in ["missing", "house_0001"] {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
-            let error = recipe
-                .plan("fixture", &spec, fixture_points, &manifest, None)
+            let error = planned(&recipe, &manifest)
                 .err()
                 .expect("unusable target refused")
                 .to_string();
@@ -1055,22 +1083,17 @@ pub(super) mod tests {
             );
         }
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
-        assert!(
-            recipe
-                .plan("fixture", &spec, fixture_points, &manifest, None)
-                .is_ok()
-        );
+        assert!(planned(&recipe, &manifest).is_ok());
         // Fixture: finite input whose derived run-up cannot fit.
         recipe.contact = Contact::Governed {
             minimum_fraction: 0.95,
             runup_margin: f64::MAX,
         };
-        let error = recipe
-            .plan("fixture", &spec, fixture_points, &manifest, None)
+        let error = planned(&recipe, &manifest)
             .err()
             .expect("unreachable route refused")
             .to_string();
-        assert!(error.contains("spawn bounds"), "{error}");
+        assert!(error.contains("no room for the tank"), "{error}");
     }
 
     /// WHERE THE RUN STARTS: the hull's nearest point stands the contact's free distance from the
@@ -1082,29 +1105,22 @@ pub(super) mod tests {
     #[test]
     fn the_run_up_is_free_distance_to_the_met_face_on_the_offset_line() {
         let manifest = crate::map::tests::construction_fixture_manifest();
-        let spec = fixture_sheet();
         let mut recipe = shipped_recipe("governed");
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
         // Fixture: a gap, a heading and an offset inside the fixture box's half-width.
         let (gap_m, lateral_m) = (0.25, 0.5);
         recipe.heading_deg = 20.0;
         recipe.lateral_m = lateral_m;
-        recipe.contact = Contact::Rest {
-            gap_m,
-            at_most_m_s: 1.0,
-        };
-        let turned = |turn: Quat| (fixture_points(turn).into_iter().map(|p| turn * p)).collect();
-        let plan = recipe
-            .plan("fixture", &spec, turned, &manifest, None)
-            .unwrap();
+        recipe.contact = Contact::Rest { gap_m };
+        let plan = planned(&recipe, &manifest).unwrap();
         let (instance, _) = recipe.construction(&manifest).unwrap();
         let pose = Transform::from_isometry(instance.pose.at_height(0.0));
         let direction = recipe.rotation() * Vec3::NEG_Z;
         let spawn = Vec3::from_array(plan.spawn);
         let panel = serde_json::to_value(&plan.panel).unwrap();
         let at: Vec3 = serde_json::from_value(panel["at"].clone()).unwrap();
-        let nearest = (fixture_points(Quat::IDENTITY).iter())
-            .map(|&point| (spawn + recipe.rotation() * point).dot(direction))
+        let nearest = (fixture_solids().iter().flat_map(CollisionSolid::corners))
+            .map(|point| (spawn + recipe.rotation() * point).dot(direction))
             .fold(f32::NEG_INFINITY, f32::max);
         let free = pose.transform_point(at).dot(direction) - nearest;
         assert!((free - gap_m as f32).abs() < 1e-3, "{free}");
@@ -1116,11 +1132,70 @@ pub(super) mod tests {
             within_m_s: 0.5,
             runup_margin: 1.0,
         };
-        let error = recipe.plan("fixture", &spec, turned, &manifest, None).err();
+        let error = planned(&recipe, &manifest).err();
         let error = error
             .expect("an unreachable held speed is refused")
             .to_string();
         assert!(error.contains("Held.speed_m_s"), "{error}");
+    }
+
+    /// A PASS IS PLANNED WHEREVER THE APPROACH LIES: a tank's solids are cast as they are, turned and moved
+    /// with it. The ram investigation samples passes a centimetre apart, and one it cannot plan stops its
+    /// server. A mutant that builds each solid anew from its moved corners is refused some of them by the
+    /// collision library's rounding (MEASURED: 3 of 12 passes, each 2 cm beside one it planned).
+    #[test]
+    fn a_pass_is_planned_wherever_the_approach_lies() {
+        let manifest = crate::map::tests::construction_fixture_manifest();
+        let kind = crate::kind::fixture();
+        let mut recipe = shipped_recipe("governed");
+        recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
+        recipe.contact = Contact::Rest { gap_m: 0.25 };
+        // Fixture: a full turn of headings, each a centimetre beside the last.
+        for k in 0..120_u32 {
+            recipe.heading_deg = f64::from(k) * 3.0;
+            recipe.lateral_m = f64::from(k % 5) * 0.01;
+            let plan = recipe.plan(
+                "fixture",
+                kind.sheet(),
+                kind.body().collision_solids(),
+                kind.body().contact_radius(),
+                &manifest,
+                None,
+            );
+            if let Err(why) = plan {
+                panic!("heading {}: {why}", recipe.heading_deg);
+            }
+        }
+    }
+
+    /// A contact from rest admits whatever speed a standing tank can reach over the gap, whichever tank it
+    /// is and however short the gap, and hardly more: a pass from rest is refused for a tank that came
+    /// from farther off, never for one that pulls well. Mutants: the tick's gain left out, which refuses
+    /// a gap crossed in one tick; the highest gear read for the lowest; a bound that is a number.
+    #[test]
+    fn a_contact_from_rest_admits_what_the_tank_can_gain_over_the_gap() {
+        let dt = SIM_STEP.dt_f64();
+        for kind in crate::kind::shipped_kinds() {
+            // Worked out here, and not asked of `launch`, which this holds: the most that any gear gives.
+            let (drive, mass) = (transmission(kind.sheet()), kind.sheet().mass);
+            let hardest = (drive.gears_fwd.iter())
+                .map(|gear| f64::from(drive.clutch_capacity * gear / drive.sprocket_radius / mass))
+                .fold(0.0, f64::max);
+            for gap_m in [1e-4, 0.02, 0.5] {
+                // Fixture gaps, m: under one tick's way, a pass's, and many ticks' way.
+                let (mut gone, mut speed) = (0.0, 0.0);
+                while gone < gap_m {
+                    speed += hardest * dt;
+                    gone += speed * dt;
+                }
+                let most = gained_m_s(launch(kind.sheet()), gap_m);
+                assert!(
+                    speed <= most && most <= speed + 2.0 * hardest * dt,
+                    "{} over {gap_m} m: {speed} m/s, admitted to {most}",
+                    kind.id()
+                );
+            }
+        }
     }
 
     /// The production installer checks and retains the route without a client, while sampling

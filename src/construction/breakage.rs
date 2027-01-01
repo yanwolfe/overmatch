@@ -129,8 +129,8 @@ pub(crate) const GRADE_M: f32 = 0.0;
 /// corners under it ([`footings`]).
 #[derive(Clone, Copy)]
 pub(crate) enum Site<'a> {
-    /// Level ground at the frame's grade: a fixture's, and the site whose ground a kind's shared
-    /// structure stands on ([`Live::sited`]).
+    /// Level ground at the frame's grade: a fixture's, and the ground a kind's shared rest state
+    /// stands on ([`Live::sited`]).
     Level,
     /// The map's ground under a construction placed at this pose.
     Terrain(&'a crate::terrain_grid::HeightGrid, Isometry3d),
@@ -156,17 +156,51 @@ impl Site<'_> {
             Site::Terrain(_, pose) => pose.rotation.inverse() * Vec3::Y,
         }
     }
+
+    /// The depths of `block`'s corners ([`Self::depth`]).
+    fn depths(self, block: &Block) -> Vec<f32> {
+        block.points.iter().map(|&p| self.depth(p)).collect()
+    }
+
+    /// Whether this ground is level ground at the frame's grade as far as [`footings`] can tell, for
+    /// a kind of whole shapes `blocks`: it holds the same chunks clear and whole, lies within the
+    /// ground line of grade at every corner of the chunks it crosses, and covers none that the level
+    /// part keeps by more than that line, the deepest a body may start ([`footings`]). Only those
+    /// corners are asked: ground under a chunk clear of it enters no law.
+    fn is_level(self, blocks: &[Block]) -> bool {
+        let line = crate::avian_ext::narrow_phase::touching_distance();
+        blocks.iter().all(|block| {
+            let (here, level) = (self.depths(block), Site::Level.depths(block));
+            match (uncrossed(&here, line), uncrossed(&level, line)) {
+                (None, None) => (here.iter().zip(&level))
+                    .all(|(&a, &b)| (a - b).abs() <= line && (a <= line || b > line)),
+                (here, level) => here == level,
+            }
+        })
+    }
+}
+
+/// How the ground holds a chunk it does not cross, by its corners' `depths` against the ground
+/// `line`; none where it has corners under and over.
+fn uncrossed(depths: &[f32], line: f32) -> Option<Footing> {
+    if depths.iter().all(|&d| d <= line) {
+        Some(Footing::Clear)
+    } else if depths.iter().all(|&d| d >= -line) {
+        Some(Footing::Buried)
+    } else {
+        None
+    }
 }
 
 /// `baked`, a kind's structure as baked, `blocks` its whole shapes, on level ground: the structure
-/// the kind shares with every site on the same ground ([`Live::sited`]). Refuses what [`footings`]
-/// refuses.
+/// and the footed parts' hulls the kind shares with every level site ([`Live::sited`]). Refuses what
+/// [`footings`] refuses.
 pub(crate) fn on_level(
     blocks: &[Block],
     baked: &fracture::bound::Built,
-) -> Result<fracture::bound::Built, Unsited> {
-    let (level, _) = footings(blocks, baked, Site::Level)?;
-    Ok(baked.sited(level))
+) -> Result<(fracture::bound::Built, Hulls), Unsited> {
+    let (level, parts) = footings(blocks, baked, Site::Level)?;
+    Ok((baked.sited(level), parts))
 }
 
 /// Why a loaded kind foots on level ground (`ConstructionKind::law_state`).
@@ -227,11 +261,9 @@ pub(crate) fn footings(
     let incident = fracture::incident(blocks.len(), structure.joints.baked().iter());
     let (mut ground, mut hulls) = (fracture::Ground::default(), Hulls::default());
     for (c, block) in blocks.iter().enumerate() {
-        let depths: Vec<f32> = block.points.iter().map(|&p| site.depth(p)).collect();
-        let footing = if depths.iter().all(|&d| d <= line) {
-            Footing::Clear
-        } else if depths.iter().all(|&d| d >= -line) {
-            Footing::Buried
+        let depths = site.depths(block);
+        let footing = if let Some(held) = uncrossed(&depths, line) {
+            held
         } else {
             let joints: Vec<&Joint> = (incident[c].iter())
                 .map(|&j| &structure.joints[j])
@@ -996,19 +1028,19 @@ impl Live {
         placed.group(group)
     }
 
-    /// `kind` standing on `site` ([`footings`]). A site on the ground the kind's structure stands
-    /// on shares that structure; any other shares its rows and holds its own ground. Every site holds
-    /// its own parts' hulls. Refuses what [`footings`] refuses.
+    /// `kind` standing on `site`. A level site ([`Site::is_level`]) shares the kind's structure and
+    /// parts' hulls; any other shares its rows and holds its own of the two on its own ground.
+    /// Refuses what [`footings`] refuses.
     fn sited(kind: &ConstructionKind, site: Site) -> Result<Self, Unsited> {
-        let (ground, parts) = footings(&kind.layout.blocks, &kind.structure, site)?;
-        let structure = kind.structure.sited(ground);
-        let structure = if structure.same_ground(&kind.structure) {
-            kind.structure.clone()
+        let blocks = &kind.layout.blocks;
+        let (structure, parts) = if site.is_level(blocks) {
+            (kind.structure.clone(), kind.parts.clone())
         } else {
-            Arc::new(structure)
+            let (ground, parts) = footings(blocks, &kind.structure, site)?;
+            (Arc::new(kind.structure.sited(ground)), Arc::new(parts))
         };
         let elements = kind.layout.elements.len();
-        Ok(Self::from_shared(structure, Arc::new(parts), elements))
+        Ok(Self::from_shared(structure, parts, elements))
     }
 
     /// Complete live state built synchronously from a structure with no footed chunk and its
@@ -1145,19 +1177,55 @@ struct Placed {
     preload: fracture::parts::Gravity,
 }
 
-impl Placed {
-    /// Of `live`, `kind` as its site holds it, untouched.
-    fn new(kind: &ConstructionKind, live: &Live) -> Self {
-        // On level ground its kind's bake asked already.
-        let (asking, design) = if Arc::ptr_eq(&live.structure, &kind.structure) {
-            (Asking::default(), kind.equilibrium.clone())
+/// A placed construction on its own ground, untouched: what every Battle starts with
+/// ([`Self::start`]). Its rest state is solved as it is sited, for a map's while the map loads.
+#[derive(Clone)]
+pub(crate) struct Sited {
+    pub(crate) kind: Arc<ConstructionKind>,
+    construction: u16,
+    live: Live,
+    /// What its joints bear at rest.
+    design: Arc<fracture::parts::Assessment>,
+}
+
+impl Sited {
+    /// Refuses what [`footings`] refuses.
+    pub(crate) fn new(
+        kind: Arc<ConstructionKind>,
+        construction: u16,
+        site: Site,
+    ) -> Result<Self, Unsited> {
+        let live = Live::sited(&kind, site)?;
+        let design = if Arc::ptr_eq(&live.structure, &kind.structure) {
+            kind.equilibrium.clone()
         } else {
-            let design = fracture::parts::Assessment::at_rest(&live.structure);
-            (Asking::unasked(), Arc::new(design))
+            Arc::new(fracture::parts::Assessment::at_rest(&live.structure))
         };
-        Self {
-            asking,
-            preload: fracture::parts::Gravity::of(design),
+        Ok(Self {
+            kind,
+            construction,
+            live,
+            design,
+        })
+    }
+
+    /// It as a Battle starts it. Its first tick asks whether its joints hold it, unless it stands on
+    /// level ground, about which its kind's bake asked.
+    pub(crate) fn start(&self) -> Breakage {
+        let asking = if Arc::ptr_eq(&self.live.structure, &self.kind.structure) {
+            Asking::default()
+        } else {
+            Asking::unasked()
+        };
+        Breakage {
+            kind: self.kind.clone(),
+            construction: self.construction,
+            live: self.live.clone(),
+            hold: Hold::Placed(Box::new(Placed {
+                asking,
+                preload: fracture::parts::Gravity::of(self.design.clone()),
+            })),
+            origin: Vec3::ZERO,
         }
     }
 }
@@ -1251,20 +1319,14 @@ impl Breakage {
         Self::sited(kind, construction, Site::Level).expect(LEVEL_FOOTS)
     }
 
-    /// Refuses what [`footings`] refuses.
+    /// As a Battle starts it on `site`.
+    #[cfg(test)]
     pub(crate) fn sited(
         kind: Arc<ConstructionKind>,
         construction: u16,
         site: Site,
     ) -> Result<Self, Unsited> {
-        let live = Live::sited(&kind, site)?;
-        Ok(Self {
-            hold: Hold::Placed(Box::new(Placed::new(&kind, &live))),
-            kind,
-            construction,
-            live,
-            origin: Vec3::ZERO,
-        })
+        Ok(Sited::new(kind, construction, site)?.start())
     }
 
     /// The chunks its joints cannot hold as it stands.
@@ -2615,7 +2677,8 @@ fn holes_of(
         let volume = energy / material(c).crush;
         let ball = (0.75 * volume / PI).cbrt();
         let radius = (volume / (PI * from.distance(to))).sqrt().min(ball);
-        let (from, to) = open_ends(&layout.blocks[c], from, to);
+        let block = &layout.blocks[c];
+        let (from, to) = open_ends(&block.planes, &block.points, from, to);
         Hole::cut(centroid(c), from, to, radius).map(|hole| (c, hole))
     });
     let dishes = scabs.iter().filter_map(|scab| {
@@ -2662,31 +2725,36 @@ impl Hole {
 /// opening. This bounds the f32 baked-plane tolerance, never a material or hole-size choice.
 const ON_FACE_M: f32 = 1e-3;
 
-/// A channel's ends `from`–`to` in its chunk's hull `block` (asset frame), each surface end moved
-/// out along the line to the hull's farthest corner. Inside the chunk the capsule a [`Hole`] draws is then the cylinder about the line:
-/// every chunk point projects between the ends, so its distance to the segment is its distance to
-/// the line, and each face the line crosses opens across the cylinder's whole ellipse, with no rim
-/// closed by the capsule's rounded end. An end inside the hull (a round at rest there) stays, so
-/// its channel stays closed there. The ends lie within the hull's width of the hull.
-fn open_ends(block: &Block, from: Vec3, to: Vec3) -> (Vec3, Vec3) {
+/// The first of a hull's `planes` that `p`, a hole's end, lies on or past ([`ON_FACE_M`]).
+pub(crate) fn on_face(planes: &[(Vec3, f32)], p: Vec3) -> Option<(Vec3, f32)> {
+    (planes.iter().copied()).find(|(n, o)| n.dot(p) >= o - ON_FACE_M)
+}
+
+/// A channel's ends `from`–`to` in a chunk whose hull has `planes` and whose matter reaches `corners`,
+/// each end on the hull moved out along the line to the farthest corner. Inside the chunk the capsule
+/// a [`Hole`] draws is then the cylinder about the line: every point of the matter projects between
+/// the ends, so its distance to the segment is its distance to the line, and each face the line
+/// crosses opens across the cylinder's whole ellipse, with no rim closed by the capsule's rounded
+/// end. An end inside the hull (a round at rest there) stays, so its channel stays closed there. The
+/// ends lie within the matter's width of it.
+pub(crate) fn open_ends(
+    planes: &[(Vec3, f32)],
+    corners: &[Vec3],
+    from: Vec3,
+    to: Vec3,
+) -> (Vec3, Vec3) {
     let Some(along) = (to - from).try_normalize() else {
         return (from, to);
     };
-    let on_face = |p: Vec3| block.planes.iter().any(|&(n, o)| n.dot(p) >= o - ON_FACE_M);
-    let (low, high) = block
-        .points
+    let (low, high) = corners
         .iter()
         .map(|p| (*p - from).dot(along))
         .fold((0.0_f32, from.distance(to)), |(low, high), s| {
             (low.min(s), high.max(s))
         });
     (
-        if on_face(from) {
-            from + along * low
-        } else {
-            from
-        },
-        if on_face(to) { from + along * high } else { to },
+        on_face(planes, from).map_or(from, |_| from + along * low),
+        on_face(planes, to).map_or(to, |_| from + along * high),
     )
 }
 

@@ -28,6 +28,9 @@
 //!
 //! The simulation reads chunks and joints only; it never reads how the bake chose the cuts.
 //!
+//! What the game draws of it lies in other files, read view only: its dressing (`super::view`) and the
+//! shapes it is drawn in ([`super::drawn`]).
+//!
 //! [`ConstructionAsset::check`] is the format's contract: every coordinate finite, every index in
 //! range, every element's hull of four corners or more and its run unit, every element's chunk
 //! range contiguous and covering, every joint and anchor of positive area, every joint normal unit,

@@ -9,12 +9,14 @@
 //! [`ViewFacts`] has no `Default`; its resource is absent until a valid measurement. Substituting
 //! a plausible narrow-optic/1080 px view would let an unread camera drive every ladder unnoticed.
 //! Consumers defer explicitly: `geometry_lod` and `track::link_view` delay binding; `terrain_lod`
-//! starts finest and rewrites when facts arrive. No consumer invents missing measurements.
+//! and the grown trees (`construction::view`) start finest and change when facts arrive. No consumer
+//! invents missing measurements.
 //!
 //! [`track_view_facts`] alone reads projection, target and `render_scale::RenderScale` for these
 //! facts, avoiding disagreements between terrain and certified-geometry readers. Budgets belong
 //! to consumers: [`crate::terrain_lod::TERRAIN_LOD_BUDGET_PX`] for terrain and
-//! `settings::LodPixelBudget` for tank chains. [`ViewProfile`] pairs one budget with shared facts.
+//! `settings::LodPixelBudget` for tank chains and grown trees. [`ViewProfile`] pairs one budget with
+//! shared facts.
 //!
 //! Bevy retains each distinct `VisibilityRange` table entry for the app's lifetime (ADR-0033 §11).
 //! Update facts at resolution/render-scale/optic changes; [`FOV_HYSTERESIS`] accumulates slider

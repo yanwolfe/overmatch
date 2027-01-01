@@ -1,0 +1,30 @@
+// After rain: a low sun in a clear sky, through a light haze. The sun stands 14 degrees high and gives
+// 53,500 lux, the sky 8,420. How a sky is set: `skies.ron`.
+(
+    sun_elevation_deg: (14.0, Taste("battlefield lighting: the hour; low, so that every bump throws a shadow")),
+    sun_azimuth_deg: (45.0, Taste("battlefield lighting: sun azimuth deg")),
+    sun_illuminance_lux: (68600.0, Derived("127,500 exp(-0.21 / sin 14 deg) = 53,500 lux, a clear sky, over 0.78, the luminance of the colour below")),
+    sun_srgb: ((1.0, 0.88, 0.70), Taste("battlefield lighting: a low sun's warmth")),
+    sky_intensity_cd_m2: (7300.0, Derived("800 + 15,500 sqrt(sin 14 deg) = 8,420 lux, over 1.15, the luminance of the sum of the colours below")),
+    sun_debug_distance_m: (100.0, Taste("battlefield lighting: sun debug distance m")),
+    zenith_linear: ((0.20, 0.30, 0.45), Taste("battlefield lighting: zenith linear")),
+    haze_linear: ((0.60, 0.64, 0.68), Taste("battlefield lighting: haze linear")),
+    glow_linear: ((1.0, 0.78, 0.5), Taste("battlefield lighting: glow linear")),
+    glow_exponent: (6, Taste("battlefield lighting: glow exponent")),
+    glow_strength: (0.6, Taste("battlefield lighting: glow strength")),
+    climbs: (0.5, Taste("battlefield lighting: the haze's warmth stays low in the sky, as under a low sun")),
+    cloud: (
+        depth: (0.10, Taste("sky's cloud: what the rain left, a thin veil")),
+        rolls: (0.8, Taste("sky's cloud: a little broader than it hangs high")),
+        long: (2.2, Taste("sky's cloud: rolls drawn out by the wind, not streaks")),
+        lies_deg: (37.0, Taste("sky's cloud: along a wind from the north-west")),
+        bends: (0.7, Taste("sky's cloud: enough that no roll is straight")),
+        bends_per_width: (0.6, Taste("sky's cloud: under one, so that a roll bends whole and is not torn")),
+        ends: (10.0, Taste("sky's cloud: rolls that crowd toward the horizon, and not into lines")),
+    ),
+    exposure_ev100: (13.1, Derived("what a light meter gives level ground: log2(21,400 lux / 2.5), of 53,500 sin 14 deg = 12,900 lux of sun and 8,420 of sky")),
+    contrast: (1.35, Taste("battlefield lighting: contrast; as much as Blender's High Contrast look, which the approved pictures were drawn with")),
+    visibility_m: (8000.0, Taste("haze: meteorological visibility; playtest fork haze-visibility")),
+    ground_wetness: (0.85, Taste("wet ground: how wet the ground is, 0 dry to 1 soaked; a March thaw")),
+    snow_left: (0.51, Taste("last snow: how much of the winter's is left, 0 to 1")),
+)

@@ -39,9 +39,10 @@ world in the same authority command flush. Clients derive the same construction
 from that replicated number before their fixed loop or record consumers run. No
 countdown or reset message advances a client world.
 
-`scatter::ScatterScene` retains parsed manifest/grid data and shared view handles.
+`scatter::ScatterScene` retains parsed manifest/grid data, each construction as it starts on its
+ground and shared view handles.
 Its `construct` method builds both startup and subsequent worlds through
-`construction::spawn`, with complete state from data. The first Battle takes the startup world as
+`construction::stand`, with complete state from data. The first Battle takes the startup world as
 it stands, on the authority and on a client (`world_reset::BuiltWorld`); every later one, and the
 first of every later link, gets a rebuilt world. Despawning map roots also removes
 their standing colliders and views. Fallen construction groups are separate lifetime owners
@@ -55,7 +56,8 @@ again, and ECS entity identities are new.
 | Construction debris and stress-fixture debris | Bodies and carriers depart; new Battle starts without loose pieces | Only current Battle carriers are spawned by authority |
 | Cosmetic track prints | Startup print-store constructor, new GPU images and empty shoe memory; old uploads address unbound images | View-local history begins at join |
 | Ground scars and other billboards | Occupants depart and their rings use the startup constructors | View-local effects begin at join |
-| Terrain samples/collider, immutable terrain field, ground material/masks, lighting and shared meshes | Immutable construction retained; terrain has no deformation state | Shared shipped data, checked by the content fingerprint |
+| Sky | The next in the map's list, by `BattleState.sky`; looks only | The Battle's, before the loading screen goes (`world::relight`) |
+| Terrain samples/collider, immutable terrain field, ground material/masks and shared meshes | Immutable construction retained; terrain has no deformation state | Shared shipped data, checked by the content fingerprint |
 
 Each ledger and environment pose carrier carries `WorldGeneration`, selected by
 the Battle number. The authority replaces ledger entities rather than truncating

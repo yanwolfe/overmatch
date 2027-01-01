@@ -4,10 +4,11 @@
     python3 scripts/map/check_map.py <map folder> <assets folder>
 
 Checks what the tests of the shipped map say only after a build, or nothing says: the room between
-objects, level ground, start points, the map picture, the duel's places and the battle strip.
-The rules of the load gate (`src/map.rs`) are not repeated here. An authoring tool, not a CI gate;
-needs numpy and Pillow. Exits 1 on a fault; a warning is for an author to look at. The game accepts
-some of the faults too.
+objects, level ground, start points, the bots' homes, the map picture, the depth of its ponds, the duel's
+places and the battle strip.
+Of what the game refuses to load, only the files that a person authors are looked for: `src/map.rs`
+owns the other rules. An authoring tool, not a CI gate; needs numpy and Pillow. Exits 1 on a fault;
+a warning is for an author to look at. The game accepts some of the faults too.
 """
 
 import ast
@@ -15,6 +16,7 @@ import json
 import math
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -26,13 +28,32 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(REPO / "scripts/prop"))
 import ron  # noqa: E402
 
-# Two objects' plans, m. Stricter than the load gate, which lets solids touch.
+# What a map's folder needs and `build_map.py` does not write, with a file in `view/sky/` for each sky that
+# `skies.ron` lists.
+BY_HAND = "boundary.ron", "surface.ron", "skies.ron"
+# Between the solids of two objects, each solid as the box round it, m. Stricter than the load gate, which
+# lets solids touch and takes their true shapes.
 APART_M = 0.01
 # How far ground under a building may leave its origin's height and still be called level, m.
 PAD_M = 0.02
+# How a thing holds to the ground, by the row of `attachments.ron` its foot has: a bed of mortar, the soil
+# round a post, a tree's roots, or nothing but its weight.
+HOLDS = {
+    "resting": "loose",
+    "mortared": "laid",
+    "dug_in_mud": "dug",
+    "staked_in_mud": "dug",
+    "norway_spruce_root_plate": "grown",
+    "broadleaf_root_plate": "grown",
+}
+# StandIn for a law of a foot by its depth: the game holds one alike however deep it stands. This share of the
+# depth it was built for must be in the soil, where a post still holds 4/9 of what turns the whole (DERIVED by
+# the law beside `dug_in_mud`).
+DUG = 0.75
+# How far the widest tank that ships reaches from its middle, m (MEASURED from its collision shapes).
+WIDEST_M = 3.7
 # From a parked tank to an object, m. Stricter than the start points' test, which asks for the
-# widest tank's radius along one axis: 10 m leaves at least 7 m there, and the tanks that ship
-# reach 3.7 m and 3.3 m (MEASURED from their collision shapes).
+# widest tank's radius along one axis: 10 m leaves at least 7 m there, and that tank needs `WIDEST_M`.
 CLEAR_M = 10.0
 # A slope to look at under the duel's parked tanks, degrees (ASSUMED).
 LEVEL_DEG = 3.0
@@ -109,38 +130,61 @@ def read_ground(folder, level):
     return Ground(heights, half)
 
 
+class Kind(NamedTuple):
+    """What an object is, in its own frame: its bounds `low..high` and those of each of its solids, the
+    middles of its feet, which hold it to the ground, and the corners round them; each (x, y, z)."""
+
+    low: np.ndarray
+    high: np.ndarray
+    solids: list
+    feet: np.ndarray
+    toes: np.ndarray
+    #: How it holds: "laid" on a level bed, "dug" into the ground, "grown" there, or "loose" on it.
+    holds: str
+
+
 class Placed(NamedTuple):
-    """An object: its bounds `low..high` in its own frame, turned by `turn` and moved to `at`."""
+    """An object, turned by `turn` and moved to `at`."""
 
     id: str
     at: np.ndarray
     turn: np.ndarray
-    low: np.ndarray
-    high: np.ndarray
+    kind: Kind
 
     def world(self, plan):
         """Points (x, z) of its own frame, in the world."""
         return self.at + np.asarray(plan) @ self.turn
 
     def corners(self):
-        (a, _, b), (c, _, d) = self.low, self.high
+        return self.round(self.kind.low, self.kind.high)
+
+    def round(self, low, high):
+        """The corners in plan, in the world, of a box of its own frame."""
+        (a, _, b), (c, _, d) = low, high
         return self.world([(a, b), (c, b), (c, d), (a, d)])
 
     def reach(self):
         """The radius the battle scene's test gives it about its origin, m."""
-        return math.hypot(*np.maximum(np.abs(self.low), np.abs(self.high))[[0, 2]])
+        return math.hypot(*np.maximum(np.abs(self.kind.low), np.abs(self.kind.high))[[0, 2]])
 
 
 def read_placed(folder, assets, level):
     kinds = {}
     for name, kind in ron.load(folder / "prototypes.ron").items():
+        feet, toes, holds = np.empty((0, 3)), np.empty((0, 3)), "laid"
         if kind["__struct__"] == "Block":
             points = [kind["min"], kind["max"]]
+            solids = [points]
         else:
             asset = kind["asset"]
             baked = ron.load(assets / "constructions" / asset / f"{asset}.construction.ron")
             points = [p for part in baked["elements"] + baked["chunks"] for p in part["hull"]]
-        kinds[name] = np.min(points, axis=0), np.max(points, axis=0)
+            solids = [part["hull"] for part in baked["elements"]]
+            feet = np.array([anchor["centroid"] for anchor in baked["anchors"]])
+            toes = np.array([toe for anchor in baked["anchors"] for toe in round_foot(baked, anchor)])
+            holds = how_held(asset, {baked["attachments"][anchor["attachment"]] for anchor in baked["anchors"]})
+        whole, *solids = [(np.min(one, axis=0), np.max(one, axis=0)) for one in (points, *solids)]
+        kinds[name] = Kind(*whole, solids, feet, toes, holds)
     placed = []
     for record in level["instances"]:
         x, _, z = record["translation"]
@@ -149,44 +193,108 @@ def read_placed(folder, assets, level):
             sys.exit(f"check_map: {record['id']} is tilted; every check here takes it as upright")
         yaw = 2 * math.atan2(y, w)
         turn = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
-        placed.append(Placed(record["id"], np.array([x, z]), turn, *kinds[record["prototype"]]))
+        placed.append(Placed(record["id"], np.array([x, z]), turn, kinds[record["prototype"]]))
     return placed
 
 
-def too_close(placed):
+def how_held(asset, rows):
+    """The one way in which a construction whose feet have these rows holds to the ground."""
+    for row in rows:
+        if row not in HOLDS:
+            sys.exit(f"check_map: {asset} stands on {row!r}: say in HOLDS how that holds to the ground")
+    ways = sorted({HOLDS[row] for row in rows})
+    if len(ways) != 1:
+        sys.exit(f"check_map: {asset} holds to the ground in {len(ways)} ways {ways}; the checks here know one")
+    return ways[0]
+
+
+def round_foot(baked, anchor):
+    """The corners of a chunk where it stands on the ground."""
+    deep = anchor["centroid"][1]
+    return [p for p in baked["chunks"][anchor["chunk"]]["hull"] if math.isclose(p[1], deep, abs_tol=1e-3)]
+
+
+def missing(folder):
+    skies = folder / "skies.ron"
+    listed = ron.load(skies) if skies.is_file() else []
+    for name in *BY_HAND, *(f"view/sky/{sky}.ron" for sky in listed):
+        if not (folder / name).is_file():
+            yield f"{name} is not there; author it by hand, or copy another map's and change it"
+
+
+def gap(first, second):
+    """The widest gap between two rectangles along a side of either: never more than their distance."""
+    axes = np.array([box[i] - box[0] for box in (first, second) for i in (1, 3)])
+    axes /= np.hypot(*axes.T)[:, None]
+    one, other = axes @ first.T, axes @ second.T
+    return max(np.max(other.min(axis=1) - one.max(axis=1)), np.max(one.min(axis=1) - other.max(axis=1)))
+
+
+def solids_gap(a, b, rise):
+    """The least gap, in plan or in height, between a solid of `a` and one of `b`, whose origin lies `rise`
+    higher."""
+    return min(
+        max(
+            gap(a.round(*one), b.round(*other)),
+            other[0][1] + rise - one[1][1],
+            one[0][1] - other[1][1] - rise,
+        )
+        for one in a.kind.solids
+        for other in b.kind.solids
+    )
+
+
+def too_close(placed, ground):
     boxes = sorted(((thing, thing.corners()) for thing in placed), key=lambda b: b[1][:, 0].min())
     for k, (a, box_a) in enumerate(boxes):
         for b, box_b in boxes[k + 1 :]:
             if box_b[:, 0].min() >= box_a[:, 0].max() + APART_M:
                 break
-            # The widest gap along a side of either: never more than their distance.
-            axes = np.array([box[i] - box[0] for box in (box_a, box_b) for i in (1, 3)])
-            axes /= np.hypot(*axes.T)[:, None]
-            on_a, on_b = axes @ box_a.T, axes @ box_b.T
-            gaps = on_b.min(axis=1) - on_a.max(axis=1), on_a.min(axis=1) - on_b.max(axis=1)
-            if np.max(gaps) < APART_M:
-                yield (
-                    f"{a.id} at {spot(a.at)} and {b.id} at {spot(b.at)} are {np.max(gaps):.3f} m "
-                    f"apart in plan, under {APART_M} m"
-                )
+            if gap(box_a, box_b) >= APART_M:
+                continue
+            if (room := solids_gap(a, b, ground.at(*b.at) - ground.at(*a.at))) < APART_M:
+                yield f"{a.id} at {spot(a.at)} and {b.id} at {spot(b.at)} are {room:.3f} m apart, under {APART_M} m"
 
 
-def footing(placed, ground):
-    """A building's foot reaches below its origin; what has none, a tree, stands on any ground."""
+def depths(thing, points, ground):
+    """How deep each of these points of a thing lies in the ground, m."""
+    return ground.at(*thing.world(points[:, [0, 2]]).T) - ground.at(*thing.at) - points[:, 1]
+
+
+def not_deep(placed, ground):
+    """What was dug in and has too little soil round it to hold."""
     for thing in placed:
-        if thing.low[1] >= 0:
+        if thing.kind.holds != "dug":
             continue
-        sides = zip(thing.low[[0, 2]], thing.high[[0, 2]])
+        made, deep = -thing.kind.feet[:, 1], depths(thing, thing.kind.feet, ground)
+        worst = (deep / made).argmin()
+        if deep[worst] < DUG * made[worst]:
+            yield (
+                f"{thing.id} at {spot(thing.at)}: a foot made to stand {made[worst]:.2f} m deep is "
+                f"{deep[worst]:.2f} m in the ground"
+            )
+
+
+def in_the_air(placed, ground):
+    """What shows the underside of a foot: the game stands a thing by the ground at its origin."""
+    for thing in placed:
+        if len(thing.kind.toes) and (deep := depths(thing, thing.kind.toes, ground).min()) < 0:
+            yield f"{thing.id} at {spot(thing.at)}: {-deep:.2f} m"
+
+
+def not_level(placed, ground):
+    """The ground under what was laid on a bed."""
+    for thing in placed:
+        if thing.kind.holds != "laid":
+            continue
+        sides = zip(thing.kind.low[[0, 2]], thing.kind.high[[0, 2]])
         lines = (np.linspace(a, b, math.ceil((b - a) / 0.25) + 1) for a, b in sides)
         under = thing.world(np.stack(np.meshgrid(*lines), axis=-1).reshape(-1, 2))
         relief = ground.at(*under.T) - ground.at(*thing.at)
-        in_air = relief.min() < thing.low[1]
-        if in_air or np.abs(relief).max() > PAD_M:
+        if np.abs(relief).max() > PAD_M:
             yield (
-                "foot in the air" if in_air else "not level",
                 f"{thing.id} at {spot(thing.at)}: the ground under it runs from "
-                f"{relief.min():.3f} to {relief.max():.3f} m about its origin, its foot is at "
-                f"{thing.low[1]:.2f} m",
+                f"{relief.min():.3f} to {relief.max():.3f} m about its origin"
             )
 
 
@@ -199,10 +307,24 @@ def crowded(points, placed):
                 yield f"{spot(point)} is {room:.1f} m from {thing.id}, under {CLEAR_M} m"
 
 
+def lobby_size():
+    return source("net/spawn_placement.rs", "capacity")
+
+
+def homes(assets):
+    """Where `src/net/server.rs` stands a full lobby of bots: in lanes to both sides of their home. It builds
+    a bot there whatever stands on the place."""
+    x, z = ron.load(assets / "net/bot.ron")["home_xz"][0]
+    apart = 2 * WIDEST_M + source("net/server.rs", "LANE_GAP_M")
+    lanes = np.arange(lobby_size())
+    steps = (lanes + 1) // 2 * np.where(lanes % 2, 1, -1)
+    return np.array([(x + step * apart, z) for step in steps])
+
+
 def lobby_short(spawns, assets):
     """`src/net/spawn_placement.rs`'s choice, from every first point, for a full standing lobby."""
     mode = ron.load(assets / "modes/battle.ron")
-    lobby = source("net/spawn_placement.rs", "capacity")
+    lobby = lobby_size()
     apart = np.hypot(*(spawns[:, None] - spawns[None]).transpose(2, 0, 1))
     for first, nearest in enumerate(apart):
         for standing in range(1, lobby):
@@ -234,6 +356,24 @@ def misdrawn(folder, ground):
     # Written so that a level picture of uneven ground, which correlates as NaN, is a fault.
     if not found > follows:
         yield f"map_ui.png follows the ground at {found:.3f}, over {follows} wanted"
+
+
+def too_deep(folder, assets):
+    """The ponds of a drawing that lets water stand deeper than a tank wades."""
+    file = folder / "ponds.ron"
+    if not file.is_file():
+        yield f"{file.name} is not there; build the folder again with build_map.py"
+        return
+    written = ron.load(file)
+    drawing = REPO / "scripts/map" / written["drawing"]
+    deepest = tomllib.loads(drawing.read_text())["ponds"]["deepest_m"]
+    wade, _ = ron.load(assets / "terrain/ponds.ron")["wade_m"]
+    if deepest > wade:
+        for pond in written["ponds"]:
+            yield (
+                f'pond "{pond["name"]}" may be {deepest} m deep, and a tank wades {wade} m; lower'
+                f" deepest_m in {drawing.name}"
+            )
 
 
 def duel_pairs():
@@ -377,22 +517,26 @@ def bad_strip(placed, ground):
     yield text
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    folder, assets = map(Path, sys.argv[1:])
+def check(folder, assets):
+    """Prints every fault and warning of the map; returns how many faults."""
     level = json.loads((folder / "level.json").read_text())
     ground = read_ground(folder, level)
     placed = read_placed(folder, assets, level)
     spawns = np.array(level["spawn_points"], np.float32)
-    for rule, text in (*footing(placed, ground), *(("duel", t) for t in sloping_duel(ground))):
-        print(f"warning  {rule}: {text}")
+    for rule, found in (("not level", not_level(placed, ground)), ("duel", sloping_duel(ground))):
+        for text in found:
+            print(f"warning  {rule}: {text}")
     faults = 0
     for rule, found in (
-        ("too close", too_close(placed)),
+        ("folder", missing(folder)),
+        ("too close", too_close(placed, ground)),
+        ("foot in the air", in_the_air(placed, ground)),
+        ("not deep enough", not_deep(placed, ground)),
         ("start point", crowded(spawns, placed)),
         ("start points", lobby_short(spawns, assets)),
+        ("bot's home", crowded(homes(assets), placed)),
         ("map picture", misdrawn(folder, ground)),
+        ("pond", too_deep(folder, assets)),
         ("duel", bad_duel(placed, ground)),
         ("battle strip", bad_strip(placed, ground)),
     ):
@@ -400,7 +544,13 @@ def main():
             print(f"FAULT    {rule}: {text}")
             faults += 1
     print(f"{faults} faults")
-    return 1 if faults else 0
+    return faults
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    return 1 if check(*map(Path, sys.argv[1:])) else 0
 
 
 if __name__ == "__main__":

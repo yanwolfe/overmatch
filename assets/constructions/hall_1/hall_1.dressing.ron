@@ -1,5 +1,5 @@
 // View dressing: `construction::view::Dressing`.
 (
-    skin: None,
+    coats: [],
     crown: Bare,
 )

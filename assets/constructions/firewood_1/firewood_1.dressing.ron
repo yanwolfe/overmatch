@@ -1,0 +1,41 @@
+// Written by scripts/prop/firewood.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "firewood",
+                foot_srgb: ((0.86, 0.82, 0.76), Taste("split wood at the ground: wet, with mud splashed on it")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "block": (0.523, 0.181, -0.146),
+                    "chips": (0.523, 0.181, -0.146),
+                    "heap": (0.523, 0.181, -0.146),
+                    "roof": (-0.988, 0.371, -0.3),
+                    "stack": (-0.988, 0.371, -0.3),
+                },
+                far: [
+                    "block",
+                    "chips",
+                    "heap",
+                    "roof",
+                    "stack",
+                    "stack core",
+                ],
+            ),
+            (
+                visual: "firewood",
+                foot_srgb: ((0.76, 0.72, 0.66), Taste("split wood at the ground: wet, with mud splashed on it")),
+                top_srgb: ((0.88, 0.87, 0.85), Taste("logs that lay in the weather a while longer")),
+                near: {
+                    "heap dark": (0.523, 0.181, -0.146),
+                    "stack dark": (-0.988, 0.371, -0.3),
+                },
+                far: [
+                    "heap dark",
+                    "stack dark",
+                ],
+            ),
+        ],
+    ),
+)

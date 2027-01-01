@@ -1,0 +1,57 @@
+// Written by scripts/prop/furniture.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.9, 0.85, 0.79), Taste("a house's furniture at the ground, muddy")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "bed head wood": (0.522, 0.315, -0.061),
+                    "bentwood wood": (1.7, 0.095, 0.72),
+                    "cradle wood": (0.18, 0.141, 1.02),
+                    "table wood": (-0.15, 0.325, -0.45),
+                },
+                far: [
+                    "bed head wood",
+                    "bentwood wood",
+                    "cradle wood",
+                    "table wood",
+                ],
+            ),
+            (
+                visual: "chest_wood",
+                foot_srgb: ((0.8, 0.76, 0.7), Taste("a painted chest at the ground, splashed")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "chest: chest": (-1.62, 0.242, 0.1),
+                    "chest: lid": (-1.62, 0.242, 0.1),
+                },
+                far: [
+                    "chest: chest",
+                    "chest: lid",
+                ],
+            ),
+            (
+                visual: "chest_cloth",
+                foot_srgb: ((0.78, 0.73, 0.66), Taste("bedding at the ground: wet through")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "chest: linen": (-1.62, 0.242, 0.1),
+                    "chest: linen back": (-1.62, 0.242, 0.1),
+                    "chest: towel": (-1.62, 0.242, 0.1),
+                    "bundle: bundle": (-0.74, 0.127, 0.78),
+                    "bundle: knot": (-0.74, 0.127, 0.78),
+                },
+                far: [
+                    "chest: linen",
+                    "chest: linen back",
+                    "chest: towel",
+                    "bundle: bundle",
+                    "bundle: knot",
+                ],
+            ),
+        ],
+    ),
+)

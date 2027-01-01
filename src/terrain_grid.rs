@@ -83,7 +83,7 @@ pub(crate) const FIXTURE_EXTENT: TerrainExtent = TerrainExtent {
 #[cfg(test)]
 pub(crate) const FIXTURE_FLOOR_M: f32 = -100.0;
 
-/// Grid extent, or the flat slab's when absent, for spawn-map UVs and authority spawn bounds.
+/// Grid extent, or the flat slab's when absent.
 pub(crate) fn world_extent(grid: Option<&HeightGrid>) -> TerrainExtent {
     grid.map_or(FIXTURE_EXTENT, HeightGrid::extent)
 }
@@ -195,18 +195,17 @@ impl SpawnRule {
 /// The highest ground under a spawn at `xz` whose construction reaches `reach_m` from its root:
 /// the maximum over the square of that half-side, which covers the reach at any yaw. Never the
 /// centre: MEASURED centre-only placement buried uphill axles 1.65 m. Resolved at spawn time, from
-/// a horizontal definition: authored Y goes stale when a map is re-authored or rescaled (MEASURED
-/// counterexample: fixed `y = 2.0` duel spawns sat ~116 m below terrain). No grid means the flat
-/// slab at y = 0.
+/// a horizontal definition: an authored Y goes stale when a map is re-authored or rescaled, and
+/// starts a tank inside a hill. No grid means the flat slab at y = 0.
 fn spawn_surface_height(grid: Option<&HeightGrid>, xz: Vec2, reach_m: f32) -> f32 {
     grid.map_or(0.0, |grid| {
         // Outside the collider there is no surface; an edge-clamped height would spawn a tank
-        // over void. Callers clamp via `net::spawn_map::spawn_limit` or use constant positions,
-        // so an out-of-span point here is a code bug (ADR-0011), not client input.
+        // over void. Callers ask `map::PlayArea::holds` first, whose polygon lies in the span, or use
+        // constant positions, so an out-of-span point here is a code bug (ADR-0011), not client input.
         assert!(
             grid.contains_xz(xz.x, xz.y),
-            "spawn at ({}, {}) is outside the ±{} m world span — spawn points must be clamped \
-             into the placeable square before they are resolved",
+            "spawn at ({}, {}) is outside the ±{} m world span — ask the play area whether it holds \
+             the tank before the point is resolved",
             xz.x,
             xz.y,
             grid.half_extent(),
@@ -288,6 +287,11 @@ impl HeightGrid {
     /// World side length (m) this grid spans.
     pub fn world_size(&self) -> f32 {
         self.extent.world_size_m
+    }
+
+    /// Metres from a node to the next along X or Z.
+    pub(crate) fn cell_m(&self) -> f32 {
+        self.world_size() / (self.size - 1) as f32
     }
 
     /// World half-extent (m) this grid spans, so consumers holding a grid need not reach through
@@ -372,8 +376,8 @@ impl HeightGrid {
     /// Triangles share [`Self::height_at`]'s anti-diagonal / parry surface. Crossings from either
     /// side report; rays remaining on one side miss.
     ///
-    /// No cells exist outside the collider span, unlike placement-only edge clamping. Spawns
-    /// stay inside `net::spawn_map::spawn_limit` (DERIVED 95 % of half-extent) as maps rescale.
+    /// No cells exist outside the collider span, unlike placement-only edge clamping. A tank spawns whole
+    /// inside it (`map::PlayArea::holds`).
     pub fn cast_ray(&self, origin: Vec3, dir: Vec3, t_max: f32) -> Option<TerrainRayHit> {
         let n = self.size as usize;
         let last = (n - 1) as f32;
@@ -755,8 +759,7 @@ pub(crate) fn heightfield_collider(grid: &HeightGrid, floor_m: f32) -> Collider 
             });
         }
     }
-    // `HeightGrid::new` holds `n ≥ 2`.
-    let span = grid.world_size() / (n - 1) as f32 * (side - 1) as f32;
+    let span = grid.cell_m() * (side - 1) as f32;
     let triangles = 2 * (side - 1) * (side - 1);
     assert!(
         triangles <= crate::avian_ext::solid_ground::SUPPLEMENT as usize,
@@ -874,14 +877,14 @@ pub(crate) fn terrain_mesh_tiles(grid: &HeightGrid) -> Vec<Mesh> {
 /// [`HeightGrid::height_at`] inverts, exposed so the render mesh and the LOD ladder place their
 /// vertices at exactly the same points instead of each rebuilding the arithmetic.
 pub(crate) fn node_world_coord(grid: &HeightGrid, k: usize) -> f32 {
-    -grid.half_extent() + k as f32 * (grid.world_size() / (grid.size() - 1) as f32)
+    -grid.half_extent() + k as f32 * grid.cell_m()
 }
 
 /// Full-grid central-difference normal at `(i, j)`, one-sided at map edges. Read from the grid, not
 /// from a level's triangles, which would pop shading with geometry.
 fn surface_normal_at(grid: &HeightGrid, i: usize, j: usize) -> [f32; 3] {
     let n = grid.size() as usize;
-    let step = grid.world_size() / (n - 1) as f32;
+    let step = grid.cell_m();
     let (il, ih) = (i.saturating_sub(1), (i + 1).min(n - 1));
     let (jl, jh) = (j.saturating_sub(1), (j + 1).min(n - 1));
     let dhdx = (grid.sample(ih, j) - grid.sample(il, j)) / ((ih - il) as f32 * step);
@@ -1176,7 +1179,7 @@ pub(crate) mod tests {
         let field =
             (collider.shape_scaled().as_heightfield()).expect("the terrain is a heightfield");
         assert_eq!(field.root_aabb().mins.y, FIXTURE_FLOOR_M);
-        let spacing = grid.world_size() / (grid.size() - 1) as f32;
+        let spacing = grid.cell_m();
         let (inside, skirt) = (FIXTURE_HALF - 0.5 * spacing, FIXTURE_HALF + 0.5 * spacing);
         for (x, z) in [
             (1.0, 0.0),
@@ -1459,79 +1462,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// CI must catch missing maps, LFS pointers, PNG/JPG single-mip regressions (MEASURED 30 fps),
-    /// and missing `basis-universal` support; the game loads these maps only with a window. All
-    /// three bound maps need mipmapped KTX2 headers; albedo represents their shared transcode law
-    /// through Bevy's loader.
-    /// Transcode target follows flags, not the host GPU: `CompressedImageFormats::BC` chooses BC7,
-    /// Apple Silicon uses ASTC 4x4 (`get_transcoded_formats`), both 8 bpp. Albedo requests sRGB as
-    /// `world::MapEncoding` does.
-    #[test]
-    fn shipped_terrain_surface_maps_are_mipmapped_ktx2() {
-        use bevy::image::{CompressedImageFormats, ktx2_buffer_to_image};
-        // «KTX 20»\r\n\x1a\n — the KTX2 file identifier.
-        const KTX2_MAGIC: &[u8] = b"\xabKTX 20\xbb\r\n\x1a\n";
-        // Header fields after the 12-byte identifier, each a little-endian u32.
-        const PIXEL_WIDTH_AT: usize = 20;
-        const PIXEL_HEIGHT_AT: usize = 24;
-        const LEVEL_COUNT_AT: usize = 40;
-        let header_u32 = |bytes: &[u8], at: usize| {
-            u32::from_le_bytes(bytes[at..at + 4].try_into().expect("a 4-byte header field"))
-        };
-        let read = |path: &str, what: &str| {
-            let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("assets")
-                .join(path);
-            let bytes = std::fs::read(&full)
-                .unwrap_or_else(|err| panic!("terrain map missing at {}: {err}", full.display()));
-            assert!(
-                bytes.len() > 4096,
-                "{path} is {} bytes — a Git LFS POINTER, not the map",
-                bytes.len()
-            );
-            assert!(
-                bytes.starts_with(KTX2_MAGIC),
-                "the {what} map {path} must be KTX2 — rebuild it with scripts/encode-terrain-ktx2.sh"
-            );
-            bytes
-        };
-        let base = &crate::terrain_surface::surface().base;
-        use crate::terrain_surface::PackMap;
-        for (map, what) in [
-            (PackMap::Albedo, "albedo"),
-            (PackMap::Normal, "normal"),
-            (PackMap::Arm, "arm"),
-        ] {
-            let bytes = read(&base.map_path(map), what);
-            let width = header_u32(&bytes, PIXEL_WIDTH_AT);
-            let height = header_u32(&bytes, PIXEL_HEIGHT_AT);
-            let levels = header_u32(&bytes, LEVEL_COUNT_AT);
-            // A full chain runs down to 1×1. A map that lost it reports 1 and thrashes the texture
-            // cache at every grazing angle.
-            let full_chain = width
-                .max(height)
-                .checked_ilog2()
-                .unwrap_or_else(|| panic!("the {what} map declares a {width}×{height} image"))
-                + 1;
-            assert_eq!(
-                levels, full_chain,
-                "the {what} map carries {levels} mip levels, not the full chain of its \
-                 {width}×{height}"
-            );
-        }
-        let albedo = base.map_path(PackMap::Albedo);
-        let image =
-            ktx2_buffer_to_image(&read(&albedo, "albedo"), CompressedImageFormats::BC, true)
-                .unwrap_or_else(|err| panic!("{albedo} failed to transcode: {err:?}"));
-        let format = format!("{:?}", image.texture_descriptor.format);
-        assert_eq!(
-            format, "Bc7RgbaUnormSrgb",
-            "the albedo map transcoded to {format}"
-        );
-    }
-
-    /// Sim-owned spawns must clear real terrain at their XZ and footprint. See
-    /// [`spawn_surface_height`] for the MEASURED ~116 m fixed-Y counterexample.
+    /// Sim-owned spawns must clear real terrain at their XZ and footprint
+    /// ([`spawn_surface_height`]).
     /// Net-owned lane, bot and map-clamp spawns use the same [`assert_spawn_clears_terrain`] in
     /// `net::server`: `src/net/tests/net_boundary.rs` forbids sim dependencies on `crate::net`,
     /// keeping single-player runnable without it. Cover the generated far probe layout too: the first

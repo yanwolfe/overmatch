@@ -1,5 +1,5 @@
 //! The GROUND FIELD: which ground type is under each point of the map, sim side. The map's painted
-//! blend weights (`terrain.masks` in its `level.json`, R recesses, G slopes, B lowlands) are
+//! blend weights (`terrain.masks` in its `level.json`, a channel for each layer of the surface) are
 //! decoded once at the data edge, synchronously at startup beside the height grid
 //! ([`crate::terrain_grid::decode_height_grid`], ADR-0014: never the view's loaded texture), and
 //! held with the ground-type table's row for each of the four packs (the slot order of
@@ -54,6 +54,8 @@ pub struct GroundField {
     /// Each pack's ground, in the shader's slot order: the base pack, then the layers.
     slots: [ContactGround; 4],
     paint: Paint,
+    /// [`Self::is_the_maps`].
+    of_the_map: bool,
 }
 
 /// Whether a map paints this world's ground.
@@ -111,6 +113,7 @@ impl GroundField {
         Self {
             slots: Self::slots(table),
             paint: Paint::Unpainted,
+            of_the_map: false,
         }
     }
 
@@ -120,6 +123,7 @@ impl GroundField {
         Self {
             slots: [ground; 4],
             paint: Paint::Unpainted,
+            of_the_map: false,
         }
     }
 
@@ -137,6 +141,7 @@ impl GroundField {
                     .collect::<Vec<_>>()
                     .into(),
             },
+            of_the_map: false,
         }
     }
 
@@ -179,6 +184,7 @@ impl GroundField {
                 world_size_m,
                 texels: texels.into(),
             },
+            of_the_map: false,
         })
     }
 
@@ -199,7 +205,7 @@ impl GroundField {
                 path.display(),
             )
         });
-        let field = Self::painted(
+        let mut field = Self::painted(
             &bytes,
             manifest.masks_resolution,
             manifest.rows,
@@ -207,6 +213,7 @@ impl GroundField {
             table,
         )
         .unwrap_or_else(|err| panic!("ground field: {}: {err}", path.display()));
+        field.of_the_map = true;
         bevy::log::info!(
             "ground field: masks {}x{} decoded for the sim in {:.1} ms ({} KiB)",
             manifest.masks_resolution[0],
@@ -218,12 +225,32 @@ impl GroundField {
         field
     }
 
-    /// Upload bytes in the file's row order for the shader's manifest mapping. The view
-    /// uploads the already decoded mask; it does not read or decode the PNG a second time.
-    pub(crate) fn mask_rgba(&self, rows: RowOrder) -> (UVec2, Vec<u8>) {
+    /// Whether this is the played map's own land, which [`Self::load_painted`] alone reads. A preset or
+    /// flattened grid is not, so what lies on the map's land, the ruts in its roads for one, does not lie
+    /// there.
+    pub(crate) fn is_the_maps(&self) -> bool {
+        self.of_the_map
+    }
+
+    /// Upload bytes in the file's row order for the shader's manifest mapping: the weights, and in the
+    /// fourth channel what `hollow` stores at each texel's centre, world XZ. The view uploads the already
+    /// decoded mask; it does not read or decode the PNG a second time. An unpainted world's one texel is
+    /// level.
+    pub(crate) fn mask_rgba(
+        &self,
+        rows: RowOrder,
+        hollow: impl Fn(Vec2) -> u8,
+    ) -> (UVec2, Vec<u8>) {
         match &self.paint {
-            Paint::Unpainted => (UVec2::ONE, vec![0, 0, 0, 255]),
-            Paint::Painted { size, texels, .. } => {
+            Paint::Unpainted => (
+                UVec2::ONE,
+                vec![0, 0, 0, crate::terrain_blend::hollows::LEVEL],
+            ),
+            Paint::Painted {
+                size,
+                world_size_m,
+                texels,
+            } => {
                 let mut rgba = Vec::with_capacity(texels.len() * 4);
                 for file_row in 0..size.y {
                     let world_row = match rows {
@@ -231,8 +258,12 @@ impl GroundField {
                         RowOrder::TowardNegativeZ => size.y - 1 - file_row,
                     };
                     let start = (world_row * size.x) as usize;
-                    for [r, g, b] in &texels[start..start + size.x as usize] {
-                        rgba.extend_from_slice(&[*r, *g, *b, 255]);
+                    for (column, [r, g, b]) in
+                        texels[start..start + size.x as usize].iter().enumerate()
+                    {
+                        let centre = Vec2::new(column as f32, world_row as f32) + 0.5;
+                        let at = (centre / size.as_vec2() - 0.5) * *world_size_m;
+                        rgba.extend_from_slice(&[*r, *g, *b, hollow(at)]);
                     }
                 }
                 (*size, rgba)
@@ -319,12 +350,12 @@ mod tests {
         });
         let table = GroundTypes::load(&GroundTypes::shipped_path()).expect("the shipped table");
         let row = |name: &str| table.get(name).contact();
-        let [base, recesses, slopes, lowlands] = crate::terrain_surface::surface().grounds();
+        let [base, first, second, third] = crate::terrain_surface::surface().grounds();
         for (xz, ground) in [
             (Vec2::new(-15.0, -15.0), row(base)),
-            (Vec2::new(15.0, -15.0), row(recesses)),
-            (Vec2::new(-15.0, 15.0), row(slopes)),
-            (Vec2::new(15.0, 15.0), row(lowlands)),
+            (Vec2::new(15.0, -15.0), row(first)),
+            (Vec2::new(-15.0, 15.0), row(second)),
+            (Vec2::new(15.0, 15.0), row(third)),
         ] {
             let read = field.ground_at(xz);
             assert_eq!(
@@ -378,9 +409,10 @@ mod tests {
 
     /// THE SIM READS THE MASK WHERE THE VIEW DRAWS IT: the field's rows run the way the map
     /// declares, so a `-Z` export lands its first row at `+Z` as the material's mask mapping
-    /// (`terrain_blend::mask_map`) puts it. A field that skipped the row fold reads the mirrored
-    /// patch; a mask at another resolution than the map declares is refused, naming the size.
-    /// FIXTURE DATA: a 4² mask over 40 m, its first row fully recesses-painted.
+    /// (`terrain_blend::mask_map`) puts it, and the land's hollows lie under the texels they were measured
+    /// at. A field that skipped the row fold reads the mirrored patch; a mask at another resolution than the
+    /// map declares is refused, naming the size.
+    /// FIXTURE DATA: a 4² mask over 40 m, its first row painted fully with the first layer.
     #[test]
     fn the_field_folds_the_declared_row_order() {
         let side = 4;
@@ -398,19 +430,21 @@ mod tests {
             (RowOrder::TowardNegativeZ, 15.0),
         ] {
             let field = GroundField::painted(&png, [side, side], rows, 40.0, &table).unwrap();
-            let (size, rgba) = field.mask_rgba(rows);
+            // A byte that tells the place: 85 to 115 by its X, and 100 more on the painted side.
+            let hollow = |at: Vec2| {
+                let painted = at.y * painted_z > 0.0;
+                (at.x + if painted { 200.0 } else { 100.0 }) as u8
+            };
+            let (size, rgba) = field.mask_rgba(rows, hollow);
             assert_eq!(size, UVec2::splat(side));
-            assert_eq!(rgba.len(), (side * side) as usize * 4);
-            for (index, texel) in rgba.as_chunks::<4>().0.iter().enumerate() {
-                assert_eq!(
-                    texel,
-                    if index < side as usize {
-                        &[255, 0, 0, 255]
-                    } else {
-                        &[0, 0, 0, 255]
-                    }
-                );
-            }
+            let expected: Vec<[u8; 4]> = (0..side * side)
+                .map(|texel| {
+                    let red = if texel < side { 255 } else { 0 };
+                    let half = if texel < side * side / 2 { 185 } else { 85 };
+                    [red, 0, 0, half + 10 * (texel % side) as u8]
+                })
+                .collect();
+            assert_eq!(rgba.as_chunks::<4>().0, expected, "{rows:?}");
             assert_eq!(
                 field.weights_at(Vec2::new(0.0, painted_z)),
                 Vec4::Y,
@@ -446,6 +480,10 @@ mod tests {
         );
         assert!(
             matches!(field.paint, Paint::Painted { size, .. } if size.to_array() == manifest.masks_resolution)
+        );
+        assert!(
+            field.is_the_maps(),
+            "the roads' ruts and the ponds are left out"
         );
     }
 }

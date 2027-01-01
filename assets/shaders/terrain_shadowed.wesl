@@ -1,8 +1,8 @@
 // A `StandardMaterial` look that receives the terrain shadow (`src/terrain_shadow.rs`): bevy's own
 // forward fragment (`bevy_pbr`'s `render/pbr.wesl`, its forward branch) with the field's visibility
-// multiplied into the sun's shadow. It draws the track belt (`BeltShoes`) and the crumbs of small
-// rubble. The forward-only game runs no meshlet, deferred or OIT pass and lays no forward decal, so
-// their branches are not carried.
+// multiplied into the sun's shadow. It draws the track belt (`BeltShoes`), the crumbs of small rubble, the
+// loose straw and the joinery. The forward-only game runs no meshlet, deferred or OIT pass and lays no
+// forward decal, so their branches are not carried.
 
 import bevy_pbr::{
     render::{

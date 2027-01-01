@@ -193,7 +193,9 @@ for cond in "${CONDITIONS[@]}"; do
     ready="$OUT/$cond.ready"
     rm -f "$ready"
     # The flat patch (scripts/harness/flat-patch.ron); lane 1 spawns 8 m along +x from lane 0.
+    # One sky, so that -on and -off draw the same light.
     env OVERMATCH_HARNESS="$REPO/scripts/harness/flat-patch.ron" \
+      OVERMATCH_CAPTURE="$REPO/scripts/perf/one-sky.ron" \
       "$SERVER" >"$OUT/$cond.server.log" 2>&1 &
     SERVER_PID=$!
     for _ in {1..150}; do

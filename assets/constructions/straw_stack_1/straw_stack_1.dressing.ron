@@ -1,0 +1,62 @@
+// Written by scripts/prop/straw.py, with this prop's solids and shapes. Change that script and run it again.
+(
+    coats: [],
+    crown: Laid(
+        surfaces: [
+            (
+                visual: "straw_and_hay",
+                foot_srgb: ((0.99, 0.935, 0.855), Taste("old straw: gold where the rain does not strike it")),
+                top_srgb: ((0.906, 0.896, 0.9), Taste("old straw in the weather: grey over gold")),
+                near: {
+                    "foot back 1 weathered": (-3.887, 0.715, -1.023),
+                    "foot back 2 weathered": (-2.0, 0.72, -1.227),
+                    "foot back 3 weathered": (-0.3, 0.72, -1.272),
+                    "foot back 4 weathered": (1.4, 0.72, -1.299),
+                    "foot back 5 weathered": (3.368, 0.716, -1.137),
+                    "foot front 1 weathered": (-3.971, 0.716, 1.176),
+                    "foot front 2 weathered": (-2.0, 0.72, 1.276),
+                    "foot front 3 weathered": (-0.3, 0.72, 1.216),
+                    "foot front 4 weathered": (1.4, 0.72, 1.183),
+                    "foot front 5 weathered": (3.31, 0.715, 1.001),
+                    "head 1 weathered": (-3.776, 2.587, 0.145),
+                    "head 2 weathered": (-2.0, 2.789, 0.041),
+                    "head 3 weathered": (-0.3, 2.837, -0.045),
+                    "head 4 weathered": (1.4, 2.828, -0.069),
+                    "head 5 weathered": (3.185, 2.658, -0.08),
+                },
+                far: [
+                    "foot back 1 weathered",
+                    "foot back 2 weathered",
+                    "foot back 3 weathered",
+                    "foot back 4 weathered",
+                    "foot back 5 weathered",
+                    "foot front 1 weathered",
+                    "foot front 2 weathered",
+                    "foot front 3 weathered",
+                    "foot front 4 weathered",
+                    "foot front 5 weathered",
+                    "head 1 weathered",
+                    "head 2 weathered",
+                    "head 3 weathered",
+                    "head 4 weathered",
+                    "head 5 weathered",
+                ],
+            ),
+            (
+                visual: "farm_wood",
+                foot_srgb: ((0.9, 0.85, 0.79), Taste("a pole at the ground, mud on it")),
+                top_srgb: ((1.0, 1.0, 1.0), Taste("as its picture is")),
+                near: {
+                    "head 2 wood": (-2.0, 2.789, 0.041),
+                    "head 3 wood": (-0.3, 2.837, -0.045),
+                    "head 4 wood": (1.4, 2.828, -0.069),
+                },
+                far: [
+                    "head 2 wood",
+                    "head 3 wood",
+                    "head 4 wood",
+                ],
+            ),
+        ],
+    ),
+)

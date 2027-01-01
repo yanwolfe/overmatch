@@ -92,6 +92,20 @@ pub(crate) struct Seam {
     pub fixing: Option<Fixing>,
 }
 
+impl Seam {
+    /// A section across the fibres of grained matter whose seam across its grain this is, `along`
+    /// its facts along it: the grain's pull, bending and opening work, and this seam's shear, since
+    /// shear on a section is met by equal shear along the grain, where the wood bears least.
+    fn section(self, along: &AlongGrain) -> Self {
+        Self {
+            tensile: along.tensile_strength as f32,
+            bending: along.bending_strength as f32,
+            fracture_energy: along.fracture_energy as f32,
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Fixing {
     pub normal: f32,
@@ -124,9 +138,7 @@ pub(crate) struct Shear {
 pub(crate) struct Grained {
     /// What a plane along the grain bears: its row's own seam, across the grain.
     pub across: Seam,
-    /// What a section bears: the grain's pull, bending and opening work along it, and its row's
-    /// shear, since shear on a section is met by equal shear along the grain, where the wood
-    /// bears least.
+    /// What a section bears ([`Seam::section`]).
     pub along: Seam,
     /// Unit, its element's grain in the construction frame.
     pub axis: Vec3,
@@ -335,6 +347,12 @@ impl Unlaid {
         }))
     }
 
+    /// What a section across its fibres bears ([`Seam::section`]); `None` where it bears alike every
+    /// way.
+    pub(crate) fn section(&self) -> Option<Seam> {
+        self.grain.as_ref().map(|along| self.seam.section(along))
+    }
+
     /// This substance's material as an element framed `frame` lays it: a grained substance along
     /// the element's grain. Refuses a grained substance in an element that declares no grain, and
     /// a grain declared on a substance that bears alike every way.
@@ -430,12 +448,7 @@ impl Material {
             Grain::None => None,
             Grain::Laid { along, axis } => Some(Grained {
                 across: self.seam,
-                along: Seam {
-                    tensile: along.tensile_strength as f32,
-                    bending: along.bending_strength as f32,
-                    fracture_energy: along.fracture_energy as f32,
-                    ..self.seam
-                },
+                along: self.seam.section(&along),
                 axis,
             }),
         }
@@ -624,6 +637,7 @@ impl<T> Rows<T> {
     }
 
     /// The site's rows alone.
+    #[cfg(test)]
     pub(crate) fn own(&self) -> &[T] {
         &self.own
     }
@@ -789,15 +803,6 @@ impl Structure {
             joints: self.joints.with_own(feet),
             geometry: self.geometry.sited(patches),
         }
-    }
-
-    /// Whether `other`, a site of the same kind, stands on the same ground: footings, parts and seam
-    /// feet alike, so every law reads the two alike.
-    pub(crate) fn same_ground(&self, other: &Self) -> bool {
-        self.chunks.footing == other.chunks.footing
-            && self.chunks.parts == other.chunks.parts
-            && self.joints.own == other.joints.own
-            && self.geometry.feet() == other.geometry.feet()
     }
 
     pub(crate) fn component(&self, c: usize) -> usize {

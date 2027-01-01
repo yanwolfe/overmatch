@@ -16,7 +16,7 @@ use crate::tank_slot::{Slot, SlotRow, SlotTable, SlotTablePlugin};
 
 /// A tank's paint, its number and how weathered and worn both are (`Coat` in
 /// `assets/shaders/tank_surface.wesl`).
-#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+#[derive(ShaderType, Reflect, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Coat {
     /// As [`Paint::coat`](crate::kind::livery::Paint::coat).
     paint: Vec4,

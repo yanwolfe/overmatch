@@ -664,8 +664,8 @@ fn record_tick(
         Some(contacts) => [
             census.record(sample, work, contacts.clone()),
             load.as_deref_mut().and_then(|load| {
-                load.record(sample, work, contacts, |stillness| {
-                    super::loadtest::tank_rows(tanks, stillness)
+                load.record(sample, work, contacts, |contacts, stillness| {
+                    super::loadtest::tank_rows(tanks, contacts, stillness)
                 })
             }),
         ],

@@ -442,7 +442,7 @@ response:
   with no capacity holds no strain.
 
 DERIVED for the shipped hull at 64 Hz (the spawn log prints `κ` and `k_step`): `k_step` 6.31 mm
-per unit grip; floors of gravel 4.49 mm, concrete 3.79, sand 3.43, dirt 2.64 and mud 1.75.
+per unit grip; floors of gravel 4.49 mm, concrete 3.79, turf and loess 3.62, black earth 2.64 and mud 1.75.
 Ground data governs every soil, and the floor governs concrete and solid recipients. An earlier
 derivation, `3a + 2b < 4` with `b = 2ζ√a`, overstated the spring term and left the coupling out
 of the damper; it put the gravel bound at 3.67 mm. The corrected bare bound on gravel, 2.30 mm,
@@ -457,44 +457,46 @@ output is not their justification. The proxy limitations are explicit pending be
 | Ground | Grip μ (DERIVED, Unknown) | Grip proxy derivation at 89.5 kPa | Rolling seed at 89.5 kPa (CLAIMED, Unknown) | Rolling at Unit 100 kPa (DERIVED, Unknown) | Elastic length `K_ground`, mm (Unknown) |
 |---|---:|---|---:|---:|---:|
 | concrete | .600 | sqrt(.6 × .6) | .04 | .040000000 | 0 |
-| dirt | .418 | tan(20°) + 4830 / 89500 | .06 | .062346369 | 10 |
+| black earth | .418 | tan(20°) + 4830 / 89500 | .06 | .062346369 | 10 |
 | mud | .277 | tan(13°) + 4140 / 89500 | .15 | .162905028 | 25 |
 | gravel | .712 | tan(35°) + 1040 / 89500 | .05 | .051173184 | 10 |
-| sand | .543 | tan(28°) + 1040 / 89500 | .12 | .129385475 | 25 |
-| sandy loam | .574 | tan(29°) + 1720 / 89500 | none: compaction, below | .043340820 | 10 |
+| turf, loess | .574 | tan(29°) + 1720 / 89500 | none: compaction, below | .043340820 | 10 |
 
-Sandy loam is the base pack's ground (`coast_sand_rocks_02`, sand strewn with stones). Its row
-reads one sourced specimen, NASA TM-20250006958 Table 1's sandy loam at 15% moisture (n 0.7,
-kc 5.27 kN/m^(n+1), kphi 1515.04 kN/m^(n+2), c 1.72 kPa, phi 29°), attributed there to Wong's
-*Theory of Ground Vehicles* (2001). Of that table's six sandy loam rows it is the one with a
-sand's strength (beside dry sand's 1.04 kPa and 28°), as the pack's look asks, at a moist, not
-wet, state: the 11% and 23% rows are cohesive (4.83 and 9.65 kPa), and the 22%, 26% and 32% fits
-sink this pressure 0.4 m to metres, the boggy ground the mud layer stands for. Its stones carry
-no load in the row: the soil fit stands for the ground a track crosses, and the stones are left to
-the look and to strike sparks. Its rolling has no recalled seed: it is DERIVED as the hard datum plus Bekker's
-compaction resistance per unit weight, `z / ((n + 1) L)`, at the Unit 100 kPa with the stamping
-note's 0.70 m wide, 3.60 m long track: `z = [100 / (5.27/0.70 + 1515.04)]^(1/0.7)` = 20.446 mm,
-so `.04 + 0.020446 / (1.7 × 3.60)` = .043340820. Compaction is a lower bound beside the other
-rows' totals: it leaves out bulldozing and slip sinkage, and the coefficient divides by that
-track's length, which the per-weight law does not carry. Gravel stays as a row for real gravel; no
-pack is gravel, and the base-ground measurements in this section were taken while the base was.
+Turf (dead grass over black earth), loess (pale, bare, in road beds, yards and cut banks) and black
+earth (ploughed) are the played map's grounds beside mud. No strength, recoverable length or motion
+resistance is read for any of them, so each takes the nearest sourced soil's: a moist sandy loam for the
+two firm ones, the stamping note's firm sandy loam for the ploughed one. The same tests on each ground
+would settle them.
+
+The row of turf and loess reads one sourced specimen, NASA TM-20250006958 Table 1's sandy loam at 15%
+moisture (n 0.7, kc 5.27 kN/m^(n+1), kphi 1515.04 kN/m^(n+2), c 1.72 kPa, phi 29°), attributed there
+to Wong's *Theory of Ground Vehicles* (2001). Of that table's six sandy loam rows it is the one with
+a sand's strength (beside dry sand's 1.04 kPa and 28°), at a moist, not wet, state: the 11% and 23%
+rows are cohesive (4.83 and 9.65 kPa), and the 22%, 26% and 32% fits sink this pressure 0.4 m to
+metres, the boggy ground the mud layer stands for. Its rolling has no recalled seed: it is DERIVED
+as the hard datum plus Bekker's compaction resistance per unit weight, `z / ((n + 1) L)`, at the
+Unit 100 kPa with the stamping note's 0.70 m wide, 3.60 m long track: `z = [100 / (5.27/0.70 +
+1515.04)]^(1/0.7)` = 20.446 mm, so `.04 + 0.020446 / (1.7 × 3.60)` = .043340820. Compaction is a
+lower bound beside the other rows' totals: it leaves out bulldozing and slip sinkage, and the
+coefficient divides by that track's length, which the per-weight law does not carry. Gravel stays as
+a row for real gravel; no pack is gravel, and the base-ground measurements in this section were
+taken on it.
 
 No recoverable length is read for any ground. The rows stand on Wong's MEASURED `K` (2001, *Theory
 of Ground Vehicles*, 3rd ed., §2.4.3), the constant of `1 − exp(−j/K)` over a whole push, as an
 upper bound: that curve's first slope is `μN/K`, and soil unloads no softer than it first loads
-(ASSUMED). 10 mm for firm sandy terrain carries dirt, gravel and sandy loam, 25 mm for loose sand
-carries sand, and mud borrows loose sand's 25 mm because Wong gives no wet-clay value (clay at
-maximum compaction is about 6 mm). Concrete stores no soil shear; the steel link's own give on
-paving is unsourced (Wong's 75 mm, §6.4.3, is a fit for a rubber-padded track on paved road), so
-the floor governs there. The unloading curve of a shear-plate or track-segment test on each
-representative ground would settle them.
+(ASSUMED). 10 mm for firm sandy terrain carries every soil but mud, which borrows loose sand's 25 mm
+because Wong gives no wet-clay value (clay at maximum compaction is about 6 mm). Concrete stores no soil shear; the steel
+link's own give on paving is unsourced (Wong's 75 mm, §6.4.3, is a fit for a rubber-padded track on
+paved road), so the floor governs there. The unloading curve of a shear-plate or track-segment test
+on each representative ground would settle them.
 
 The soil proxies were CLAIMED specimen fits reproduced in the stamping note, not measured map
-soils: sandy loam for dirt, clayey soil for mud, dry loose sand for sand; gravel's angle and
-sand cohesion proxy were provisional. Concrete's sliding coefficients were assumed. The
+soils: a firm sandy loam for black earth, clayey soil for mud; gravel's angle and its cohesion, a
+sand's, were provisional. Concrete's sliding coefficients were assumed. The
 rolling seeds were recalled tracked-vehicle ranges without a checked source. Their uncertainty
 survives the conversion. At half pressure, grip per weight no longer gains a cohesion bonus:
-the model gives up the prior DERIVED 11.4/14.3/1.6/2.1% capacity on dirt/mud/gravel/sand
+the model gives up the prior DERIVED 11.4/14.3/1.6% capacity on black earth/mud/gravel
 (rounded proxy comparison), until construction and ground facts justify a sinking model.
 
 **Capacity-preserving arithmetic mixing.** Painted weights mix `μ`, `r_ground` and `K_ground`

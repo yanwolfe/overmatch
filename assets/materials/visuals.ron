@@ -6,19 +6,27 @@
 // visual is the bottom of a surface's stack; paint, camouflage, markings and wear are layered over it
 // at runtime from the vehicle's livery (`assets/<tank>/<tank>.livery.ron`).
 //
-// `takes_paint` belongs to the visual, not to the material: the three plate and gun steels take the
-// livery's paint and camouflage; every other visual keeps its own look.
+// Whether a surface takes paint belongs to the visual, not to the material: the three plate and gun steels, a
+// texture pack each, take the livery's paint and camouflage; every other visual keeps its own look.
 //
-// Two kinds:
+// Four kinds:
 // - `Finish(..)`: no maps and no paint, a colour (sRGB) and two PBR factors, and over them a `grain`
 //   or `None`: a `second` colour on a `share` of the surface and a `relief`, drawn from the one shared
 //   noise (`surface_noise.ktx2`), in patches or, with `ring` (metres from one growth ring to the
 //   next), as wood along the piece.
-// - `Maps(..)`: a texture pack, KTX2 maps at `<maps>_nor_gl.ktx2` (OpenGL-convention normal) and,
-//   unless it takes paint, which covers them, `<maps>_diff.ktx2` (albedo, sRGB) and `<maps>_arm.ktx2`
-//   (R ambient occlusion, G roughness, B metallic). `scripts/encode-visuals-ktx2.sh` cuts what takes paint.
+// - `Maps(..)`: the relief of a texture pack under the tank's paint, which covers the rest of it: a KTX2 map
+//   at `<maps>_nor_gl.ktx2` (OpenGL-convention normal), cut by `scripts/encode-visuals-ktx2.sh`.
 //   `metres_per_repeat` is the real-world size one repeat of the pack stands for; the pack's `cc.txt`
 //   names its source and licence.
+// - `Layer(..)`: what a construction wears and no tank does: a slice of the three arrays that
+//   `scripts/encode-terrain-ktx2.sh surfaces` cuts from the `pack`s of all of these, in this order (run it when
+//   one is added, dropped or moved). The `tint` is what its picture's linear albedo is multiplied by; `washes`
+//   are eight colours over that, each house in one of them, or `None`; and what `comes_off` does so in patches,
+//   from the matter it is laid on (`assets/shaders/construction_coat.wesl`).
+// - `Sheet(..)`: a picture made for props, which any prop's part may wear by this name where its UVs lie on it:
+//   `<maps>_diff.ktx2` and `<maps>_nor_gl.ktx2`, cut by `scripts/encode-terrain-ktx2.sh <name>_sheet`. `side_m`
+//   is what one side of it covers, so that a UV is in metres as on a layer; `roughness` is one for all that is on
+//   it. The folder's `cc.txt` names its sources and licences.
 //
 // Every number carries its provenance (`src/provenance.rs`), and every colour too.
 (
@@ -28,21 +36,18 @@
             metres_per_repeat: (1.0, Taste("material surface appearance: ASSUMED: ambientCG
                 publishes no size for Metal046A; its mill-scale mottling reads at plate scale at one
                 repeat per metre")),
-            takes_paint: true,
         ),
         "cast_steel": Maps(
             maps: "materials/visuals/cast_steel/cast_steel",
             metres_per_repeat: (0.5, Taste("material surface appearance: ASSUMED: ambientCG
                 publishes no size for Metal052C; its pits come out about 1 mm across at half a metre
                 per repeat, a sand-cast grain")),
-            takes_paint: true,
         ),
         "machined_steel": Maps(
             maps: "materials/visuals/machined_steel/machined_steel",
             metres_per_repeat: (0.5, Taste("material surface appearance: ASSUMED: ambientCG
                 publishes no size for Metal009; its tool marks come out sub-millimetre at half a
                 metre per repeat")),
-            takes_paint: true,
         ),
         "track_steel": Finish(
             colour: ("#444446", Taste("material surface appearance: ASSUMED: cast manganese steel, worn smooth and dark by the road; patches the scale still holds")),
@@ -169,19 +174,88 @@
                 ring: None,
             )),
         ),
-        // The constructions' primary surface lane.
-        "brick": Maps(
-            construction_lane: Some(Primary),
-            maps: "constructions/brick_wall_006/brick_wall_006",
+        "brick": Layer((
+            pack: "brick_wall_006",
             metres_per_repeat: (3.0, Measured("Poly Haven brick_wall_006 `dimensions: [3000, 3000]` mm")),
-            takes_paint: false,
-        ),
-        "dark_planks": Maps(
-            maps: "constructions/dark_planks/dark_planks",
+            tint: ((0.589, 0.877, 1.096), Derived("a red brick's face, (0.252, 0.135, 0.080), over the
+                picture's own bricks', (0.428, 0.154, 0.073) (`skin_linear_rgb` in crumbs.ron). MEASURED:
+                the reflectance of the brick V7, dry-pressed \"McGarvie Red\", in Climate 2018, 6(3), 56,
+                Table 14: 25.2 % at 630 to 690 nm and 13.5 % at 520 to 600 nm, by a spectrophotometer with
+                an integrating sphere; the blue, 8 % at 450 to 500 nm, read off its Figure 8. It lies on the picture's mortar too,
+                which turns from tan to grey; `mortar_linear` in fracture.ron follows it")),
+            washes: None,
+            comes_off: false,
+        )),
+        "dark_planks": Layer((
+            pack: "dark_planks",
             metres_per_repeat: (2.0, Measured("Poly Haven dark_planks dimensions: 2000 by 2000 mm; assets/constructions/dark_planks/cc.txt")),
-            construction_lane: Some(Secondary),
-            takes_paint: false,
-        ),
+            tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: weathered boards as the picture has them")),
+            washes: None,
+            comes_off: false,
+        )),
+        "painted_planks": Layer((
+            pack: "painted_planks",
+            metres_per_repeat: (1.296, Derived("scripts/visuals/painted_planks.py lays eight planks of 16.2 cm")),
+            tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: near white, for the colour a dressing gives it")),
+            washes: None,
+            comes_off: false,
+        )),
+        "plaster": Layer((
+            pack: "plaster",
+            metres_per_repeat: (2.4, Taste("material surface appearance: a brush's strokes a hand wide, as on a limed wall")),
+            tint: ((0.80, 0.77, 0.69), Taste("material surface appearance: lime some winters old, over a picture that is near white")),
+            washes: Some((
+                (
+                    (1.0, 1.0, 1.0),
+                    (0.90, 0.88, 0.84),
+                    (0.95, 0.81, 0.55),
+                    (0.97, 0.96, 0.93),
+                    (0.98, 0.92, 0.80),
+                    (0.72, 0.80, 0.88),
+                    (1.0, 0.98, 0.94),
+                    (0.84, 0.82, 0.77),
+                ),
+                Taste("material surface appearance: houses side by side were not limed in one year, nor all in white: two of eight are tinted, one with ochre and one grey-blue, and the others are whites, greyer or with some clay in them"),
+            )),
+            comes_off: true,
+        )),
+        "shingle": Layer((
+            pack: "shingle",
+            metres_per_repeat: (3.0, Derived("scripts/visuals/shingle.py lays twelve rows of 25 cm")),
+            tint: ((1.0, 1.0, 1.0), Taste("material surface appearance: wet grey shingles as the picture has them")),
+            washes: None,
+            comes_off: false,
+        )),
+        "chest_cloth": Sheet((
+            maps: "constructions/sheets/chest_cloth/chest_cloth",
+            side_m: (2.04, Derived("the root of the area of all the parts on it over the share of it they cover")),
+            roughness: (0.95, Taste("material surface appearance: homespun linen and wool")),
+        )),
+        "chest_wood": Sheet((
+            maps: "constructions/sheets/chest_wood/chest_wood",
+            side_m: (4.64, Derived("the root of the area of all the parts on it over the share of it they cover")),
+            roughness: (0.8, Taste("material surface appearance: oil paint gone dull, on boards")),
+        )),
+        "farm_cloth": Sheet((
+            maps: "constructions/sheets/farm_cloth/farm_cloth",
+            side_m: (3.2, Derived("2048 texels of the master at 640 a metre, and one width of canvas over a wagon's hoops")),
+            roughness: (0.95, Taste("material surface appearance: canvas, sacking and coarse wool")),
+        )),
+        "farm_wood": Sheet((
+            maps: "constructions/sheets/farm_wood/farm_wood",
+            side_m: (3.2, Derived("2048 texels of the master at 640 a metre, and the longest board of a wagon")),
+            roughness: (0.8, Taste("material surface appearance: old boards, and rusty iron among them")),
+        )),
+        "firewood": Sheet((
+            maps: "constructions/sheets/firewood/firewood",
+            side_m: (1.89, Derived("the root of the area of all the near parts on it over the share of it they would cover side by side")),
+            roughness: (0.9, Taste("material surface appearance: split wood and bark")),
+        )),
+        "straw_and_hay": Sheet((
+            maps: "constructions/sheets/straw_and_hay/straw_and_hay",
+            side_m: (2.5, Derived("2048 texels of the master at 819 a metre, straws 3 to 6 mm broad")),
+            roughness: (0.6, Taste("material surface appearance: straw keeps its wax, and the sky lies on it as a pale sheen")),
+        )),
         // Neither Poly Haven nor ambientCG carries a glass pack (their APIs, queried 2026-10-31), and
         // a vision block's glass has no relief to map.
         "glass": Finish(

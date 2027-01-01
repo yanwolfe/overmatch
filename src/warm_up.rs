@@ -212,10 +212,10 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// Stand a rig for the player's settings, unless one stands for them or has fallen for them, once
-/// everything its specimens are made of is there: the loads, then the sky's light, which is in the
-/// key of every pipeline the player's view draws with, and the tanks' looks, which hold levels of
-/// detail of their own. One that stands for other settings falls first: it would be drawn at these
-/// and count for its own.
+/// everything its specimens are made of is there: the loads, then the light, haze, exposure and curve
+/// of the player's view, which choose the pipelines it draws with ([`crate::sky::settled`]), and the
+/// tanks' looks, which hold levels of detail of their own. One that stands for other settings falls
+/// first: it would be drawn at these and count for its own.
 #[expect(
     clippy::too_many_arguments,
     reason = "everything a rig waits for: the sky, the loads, the view, the sun and what already \
@@ -261,7 +261,7 @@ fn raise(
         return;
     }
     let unmade = if !sky_settled {
-        Some("the sky's light")
+        Some("the light, haze, exposure or curve of the player's view")
     } else if !looks.all_made() {
         Some("a tank's look")
     } else {

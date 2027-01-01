@@ -1,6 +1,6 @@
-//! The ground-type tuning panel: the owner sets each ground type's track-print response (cosmetic
+//! The ground-type tuning panel: the owner sets the tastes of each ground type's track prints (cosmetic
 //! terrain marks, view only) by eye in the offline game, and writes the chosen values back to the
-//! table's file (`assets/terrain/ground_types.ron`).
+//! table's file (`assets/terrain/ground_types.ron`). A ground's softness is no taste, so it is only shown.
 //!
 //! Compiled only under `dev_ui`, so `bevy_egui` never lands in the shipping client, and mounted only
 //! by the offline root. Shown while the game is paused (Esc), where the cursor is free: every value
@@ -94,11 +94,9 @@ fn panel(
                     Some(kpa) => format!("This tank bears {kpa:.1} kPa on the ground."),
                     None => "No tank yet.".to_string(),
                 });
-                let surface = crate::terrain_surface::surface();
-                let packs: Vec<String> = std::iter::once(&surface.base)
-                    .chain(&surface.layers)
-                    .map(|pack| format!("{}: {}", pack.pack, pack.ground))
-                    .collect();
+                let packs = crate::terrain_surface::surface()
+                    .packs()
+                    .map(|pack| format!("{}: {}", pack.pack, pack.ground));
                 ui.label(packs.join("\n"));
                 ui.separator();
                 for (name, ground) in &mut table.types {
@@ -106,13 +104,10 @@ fn panel(
                     egui::CollapsingHeader::new(name.as_str())
                         .default_open(true)
                         .show(ui, |ui| {
-                            ui.add(
-                                // Logarithmic: the soil softnesses span 0.05 to 1.6 mm/kPa.
-                                egui::Slider::new(&mut print.softness_mm_per_kpa, 0.0..=3.0)
-                                    .logarithmic(true)
-                                    .smallest_positive(0.01)
-                                    .text("softness, mm/kPa (0 hard)"),
-                            );
+                            ui.label(format!(
+                                "softness {} mm/kPa (0 hard)",
+                                print.softness_mm_per_kpa.value
+                            ));
                             ui.add(
                                 egui::Slider::new(
                                     &mut print.depth_cap_mm.value,
@@ -121,11 +116,11 @@ fn panel(
                                 .text("depth cap, mm"),
                             );
                             ui.add(
-                                egui::Slider::new(&mut print.darkening, 0.0..=1.0)
+                                egui::Slider::new(&mut print.darkening.value, 0.0..=1.0)
                                     .text("darkening"),
                             );
                             ui.add(
-                                egui::Slider::new(&mut print.roughness_gain, 0.2..=1.5)
+                                egui::Slider::new(&mut print.roughness_gain.value, 0.2..=1.5)
                                     .text("roughness gain"),
                             );
                             if let Some(kpa) = kpa {

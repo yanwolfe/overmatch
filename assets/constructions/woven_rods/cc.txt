@@ -1,0 +1,6 @@
+Drawn by `scripts/visuals/woven_rods.py` of this repository, from no photograph.
+
+Four lays of rods as thick as a thumb, each what one drawn band of a woven fence shows, and beside them a
+strip of plain bark for its stakes: 0.84 m across and 2 m along the rods, repeating both ways.
+Shipped as KTX2 (UASTC 4x4 + zstd supercompression, full mip chain) at 512², cut by
+`scripts/encode-terrain-ktx2.sh woven_rods`.

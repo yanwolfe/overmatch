@@ -40,21 +40,13 @@ fn physics(gravity: Vec3) -> App {
     app
 }
 
-fn points(collider: &Collider) -> &[Vec3] {
-    collider
-        .shape()
-        .as_convex_polyhedron()
-        .expect("track shapes are convex prisms")
-        .points()
-}
-
 /// FIXTURE: the shipped rig, its track shapes, and the height (m) of the stops' lowest point over
 /// the ground its rest belt kisses: a body wholly below it meets only the runs and the plates.
 fn rig() -> (RigGeom, TrackColliders, f32) {
     let kind = crate::kind::fixture();
     let geom = kind.running_gear().geometry().clone();
     let shapes = TrackColliders::new(kind.running_gear(), kind.sheet().track.friction());
-    let clearance = points(shapes.colliders.get(Side::Right))
+    let clearance = hull_corners(shapes.colliders.get(Side::Right))
         .iter()
         .map(|p| p.y + geom.hull_rest_y)
         .fold(f32::INFINITY, f32::min);
@@ -121,7 +113,7 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
                     -side.sign()
                 };
                 let depth = geom.thickness.min(geom.model.width / 2.0);
-                let xs: Vec<_> = points(plate)
+                let xs: Vec<_> = hull_corners(plate)
                     .iter()
                     .map(|p| (p.x - edge) * inward)
                     .collect();
@@ -130,7 +122,7 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
                     xs.iter().any(|x| x.abs() < 1e-5),
                     "the exposed face is the true edge"
                 );
-                let low = points(plate)
+                let low = hull_corners(plate)
                     .iter()
                     .map(|p| p.y)
                     .fold(f32::INFINITY, f32::min);
@@ -241,7 +233,7 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
             app.world_mut()
                 .entity_mut(tank)
                 .insert(AngularVelocity(omega));
-            let surface_speed = points(run)
+            let surface_speed = hull_corners(run)
                 .iter()
                 .map(|p| omega.cross(*p).length())
                 .fold(0.0f32, f32::max);
@@ -386,7 +378,7 @@ impl OverBoxes {
     fn new() -> Self {
         let (geom, shapes, clearance) = rig();
         let (ahead, behind): (Vec<Vec3>, Vec<Vec3>) =
-            (points(shapes.runs.get(Self::SIDE).collider()).iter()).partition(|p| p.z < 0.0);
+            (hull_corners(shapes.runs.get(Self::SIDE).collider()).iter()).partition(|p| p.z < 0.0);
         // The lowest line under the origin between a corner ahead of it and one behind.
         let (height, slope) = (ahead.iter())
             .flat_map(|a| {

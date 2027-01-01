@@ -1,0 +1,9 @@
+// From the bay, after scripts/serial-cargo build --features dev_ui --bin overmatch:
+// /usr/bin/lockf -k -t 10800 /tmp/overmatch-cargo.lock env OVERMATCH_START=75,290,270 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/grass/edge.ron target/debug/overmatch --offline
+// Where a field ends at a bank of tall straw, 1.5 m over the ground.
+(
+    frames: (
+        out: "tmp/capture/grass/edge.png", at: [12.0], size: (1920, 1080), scale_factor: 1.0,
+        ui: false, gizmos: false, step_s: 0.015625, camera: Pose(eye: (55.0, 29.7, 297.0), look: (36.5, 24.6, 304.5)),
+    ),
+)

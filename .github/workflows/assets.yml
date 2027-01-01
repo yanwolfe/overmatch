@@ -38,11 +38,8 @@ jobs:
   # source and compared with the tracked glb byte for byte.
   #
   # DISCOVERY, not a list — the one trio rule, sourced from `scripts/hooks/pushed_assets.sh`
-  # (`assets_trios`), so a second vehicle or a second tree is gated by the rule that found the
-  # first and no path is written down here. The trio's sheet names its build (`assets_trio_lane`):
-  # a `.tank.ron` goes through `scripts/tank/build.py`, a `.tree.ron` through
-  # `scripts/prop/build.py`. Zero trios is a failure: a lane that verified nothing would report
-  # success.
+  # (`assets_trios`), so a second vehicle is gated by the rule that found the first and no path is
+  # written down here. Zero trios is a failure: a lane that verified nothing would report success.
   #
   # It installs a foreign toolchain and pays a Blender launch plus a MEASURED minute of texture
   # encode per asset, and none of that belongs in front of clippy.
@@ -71,7 +68,7 @@ jobs:
       # anything is a step no suite can run, which is how a broken one ships green.
       # `scripts/hooks/test_pushed_assets.sh` drives this over synthetic ranges. It answers twice:
       # `affected`, which every step below is conditioned on, and `stems`, the trios the verify step
-      # re-cuts — each trio the range changes and every trio of a lane whose shared surface it moves.
+      # re-cuts — each trio the range changes, or every trio where it moves the shared surface.
       - name: Does this range touch an asset verdict
         id: scope
         env:
@@ -235,13 +232,7 @@ jobs:
             printf 'asset: %s\n' "${stems[@]}"
           fi
           for stem in "${stems[@]}"; do
-            lane=$(sh -c '. scripts/hooks/pushed_assets.sh; assets_trio_lane HEAD "$1"' lane "${stem}")
-            case "${lane}" in
-              tank) build=scripts/tank/build.py ;;
-              tree) build=scripts/prop/build.py ;;
-              *) echo "::error::${stem} is a trio of no lane this workflow dispatches (${lane})"; exit 1 ;;
-            esac
-            python3 "${build}" verify "${stem}.blend" \
+            python3 scripts/tank/build.py verify "${stem}.blend" \
               2>&1 | tee "${RUNNER_TEMP}/asset-reports/$(basename "${stem}").txt"
           done
 
@@ -260,8 +251,7 @@ jobs:
 
       # The derivation's laws, mutated one at a time on a real exported/baked pair; the door's own
       # chain and its refusals; the trio the build assembles and takes apart; the picture of the open
-      # sky against a box; the finding shape; the coverage table; the prop build's laws over the
-      # tracked tree trio and its mutants, with generation under the pinned Blender; and the assets
+      # sky against a box; the finding shape; the coverage table; and the assets
       # lane's own discovery and selection. The compiler's tests in Rust (`bake::`) run in `ci.yml`,
       # which every push that touches an asset starts too.
       - name: The derivation, door and build suites
@@ -277,7 +267,6 @@ jobs:
           python3 scripts/tank/test_edges.py
           python3 scripts/tank/test_plates.py
           python3 scripts/tank/test_asset_door.py
-          python3 scripts/prop/test_prop.py
           sh scripts/hooks/test_pushed_assets.sh
 
       - name: Asset reports
