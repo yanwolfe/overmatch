@@ -509,7 +509,7 @@ impl Heard {
                     });
                     (What::Opened(stuff), at, crushing_j(breakage, c))
                 }
-                Broke::Dust(c) => {
+                Broke::Dust(c, _) => {
                     let at = frame(c) * structure.chunks[c].centroid;
                     let what = What::Opened(stuff_of(kind, c));
                     (what, at, crushing_j(breakage, c))

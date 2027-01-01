@@ -482,10 +482,10 @@ fn take(
         if volume <= 0.0 {
             continue;
         }
-        let beside: Vec<usize> = touching(structure, state, c)
-            .filter(|&n| structure.chunks[n].material == *material)
-            .collect();
-        reached.extend(beside.into_iter().filter(|&n| seen.insert(n)));
+        reached.extend(
+            touching(structure, state, c)
+                .filter(|&n| structure.chunks[n].material == *material && seen.insert(n)),
+        );
         taken += volume;
         let left = state.pool[c] - volume;
         let all = left <= CRUMB_SHARE * full_pool(&structure.chunks[c]);

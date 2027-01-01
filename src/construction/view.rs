@@ -1877,7 +1877,10 @@ fn present_record(
                     let heaped = rubble.raise(&breakage.crush(c, lay), level, tick);
                     tell(crumbs::Broke::Chunk(c, pose.to_isometry(), heaped));
                 }
-                Event::Dust(c, _) => tell(crumbs::Broke::Dust(usize::from(c))),
+                Event::Dust(c, left) => tell(crumbs::Broke::Dust(
+                    usize::from(c),
+                    Vec3::from(left.map(f32::from)),
+                )),
                 Event::Hole(c, hole) => {
                     holes.0[usize::from(c)].push(hole);
                     tell(crumbs::Broke::Hole(usize::from(c), hole));
