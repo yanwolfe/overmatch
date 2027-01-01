@@ -84,6 +84,7 @@ The branch, 2,400 lines, took one bay 30 hours, hosted runs included (M); prices
 - *Files:* `apart.rs`, `bodies.rs`, `crumbs.rs`, `heap.rs`, `view.rs`, `bounded.rs`, `warm_up.rs`, `tools/src/construction/`, dressings. *Goes:* the surface's jump.
 - *Check:* the owner drives it. Tests: parts never exceed the chunk's volume; none leaves faster than what struck it, plus bounce; at rest nothing moves; the shown surface ends at the server's.
 - *Risk:* nine files conflict with main (M). Clumps may read as loose bricks: then the mortar box is wrong, not the solver.
+- *Dust is not in it.* It is raised and not seen, main's joint dust alike: the scene's 16 puffs all go to the falling wall's joints, a crushed piece waits 1.4 s for one or gets none (M), a puff covers 4 to 7 % of its square at half its life (M), and it is darker than sunlit brick. It goes to the effects' baked volumes, for joints and crushed pieces together.
 
 **2. Every size** (one bay, a day). Settled block, lowered skin, run-out, treading, distance.
 - *Files:* bake in `tools/`, its asset, `draw.rs`, `crumb_mesh.wesl`, `heap.rs`, `crumbs.rs`. *Goes:* strewn bricks, `broken_share`, `layer`, the crumbs' motion laws.
