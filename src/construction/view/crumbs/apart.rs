@@ -105,7 +105,7 @@ impl Wall {
 }
 
 /// The bricks of chunk `c` of `kind`, each cut where its middle line leaves the chunk, a share of them
-/// snapped across.
+/// snapped across, anywhere.
 fn bricks(kind: &ConstructionKind, c: usize, matter: &Matter, rng: &mut ViewRng) -> Vec<Brick> {
     let bond = matter.bond;
     let (head, course) = (bond.head_m.0, bond.course_m.0);
@@ -147,7 +147,7 @@ fn bricks(kind: &ConstructionKind, c: usize, matter: &Matter, rng: &mut ViewRng)
                 let Some((low, high, axis)) = cut(&wall, block, whole) else {
                     continue;
                 };
-                let snap = low[axis] + (high[axis] - low[axis]) * rng.range(0.3, 0.7);
+                let snap = low[axis] + (high[axis] - low[axis]) * rng.next_f32();
                 let ends = if rng.next_f32() < matter.shed.broken_share {
                     vec![(low[axis], snap), (snap, high[axis])]
                 } else {
