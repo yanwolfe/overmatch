@@ -2226,6 +2226,29 @@ fn a_slipping_rest_in_a_set_carries_its_friction_and_hands_the_excess_on() {
     }
 }
 
+/// A FIELD AT REST IS ITS STATE'S ALONE: what slipped as the state before settled holds again, as what
+/// opened does, or an owner's preload would tell how it came to be as it is. Relied on by Give, which
+/// reads that preload. Mutant: the slips kept. Fixture: a block on a slope its rest sticks on, with a
+/// slip left on that rest.
+#[test]
+fn a_field_at_rest_keeps_no_slip_of_the_state_before() {
+    compute_pool();
+    let probe = sloped_block(0.0);
+    let mu = bondsolve::pair_friction(&probe, &probe.joints[0]);
+    let structure = sloped_block(0.8 * mu.atan());
+    let fresh = Assessment::at_rest(&structure);
+    assert!(fresh.slipping.is_empty(), "premise: the rest sticks");
+    let mut field = fresh.clone();
+    let slip = Slip {
+        force: DVec3::X,
+        twist: DVec3::ZERO,
+    };
+    field.slipping.insert(0, slip);
+    field.rest(&structure, &State::new(&structure));
+    assert!(field.slipping.is_empty());
+    assert_eq!(field.gravity, fresh.gravity);
+}
+
 /// A FACE THE PRELOAD'S SETTLE OPENS CARRIES NO PRELOAD. A block on a cracked bed seam whose
 /// small patch lies off the block's centroid tips under its own weight at chunk scale, while the
 /// part field's stuck interface still presses the seam. Relied on by the plug law, which reads a

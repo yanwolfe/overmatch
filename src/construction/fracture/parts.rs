@@ -1210,6 +1210,7 @@ impl Assessment {
     /// Its field under the weight of what stands in `state`, contacts settled and no bond judged. What
     /// settling opens or slips is the field's alone.
     fn rest(&mut self, structure: &Structure, state: &State) {
+        self.slipping.clear();
         let mut settled = state.clone();
         self.rebuild(structure, &mut settled);
         self.loads = self.loads_of(&[], Vec3::ZERO, 1.0);
